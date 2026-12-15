@@ -885,3 +885,60 @@ fn tick_format_compares_by_identity() {
     assert_eq!(a, a.clone());
     assert_ne!(a, Axis::linear().tick_format(|v| v.to_string()));
 }
+
+#[test]
+fn sparse_categories_keep_all_ticks_but_thin_labels() {
+    let spec = ChartSpec::new(vec![]).x(Axis::category(["A", "B", "C", "D"]).label_every(2));
+    let out = render(&spec, surface());
+    assert_eq!(out.x.ticks.len(), 4);
+    assert_eq!(labels(&out, LabelRole::AxisX), ["A", "C"]);
+}
+
+#[test]
+fn capped_stacks_leave_surface_visible_without_moving_outer_ends() {
+    let kind = SeriesKind::Bar(BarStyle::default().max_width(24.0).gap(2.0));
+    let data = vec![datum(0.0, 1.0), datum(1.0, -1.0)];
+    let spec = ChartSpec::new(vec![
+        Series::new("a", kind.clone(), BLUE, data.clone()),
+        Series::new("b", kind, PINK, data),
+    ])
+    .x(Axis::category(["a", "b"]))
+    .y(Axis::linear().domain(Domain::fixed(-2.0, 2.0)))
+    .bars(BarLayout::Stacked);
+    let out = render(&spec, Rect::new(0.0, 0.0, 1000.0, 200.0));
+    let rect = |x, y| match out.hit.nearest(pt(x, y)).unwrap().bounds {
+        MarkBounds::Rect(r) => r,
+        _ => panic!("bar"),
+    };
+    assert_eq!(rect(250.0, 10.0), Rect::new(238.0, 0.0, 24.0, 48.0));
+    assert_eq!(rect(250.0, 60.0), Rect::new(238.0, 50.0, 24.0, 50.0));
+    assert_eq!(rect(750.0, 190.0), Rect::new(738.0, 152.0, 24.0, 48.0));
+}
+
+#[test]
+fn measured_legend_keeps_series_colors_off_text() {
+    let spec = ChartSpec::new(vec![
+        Series::new("a very long series name", SeriesKind::line(), BLUE, steps()),
+        Series::new("b", SeriesKind::line(), PINK, steps()),
+    ]).legend(true);
+    let out = render_with(&spec, surface(), &Gutters::Measured(&ApproxMetrics));
+    let entries: Vec<_> = out.scene.labels.iter().filter(|l| l.role == LabelRole::Legend).collect();
+    assert_eq!(entries.len(), 2);
+    assert!(entries.iter().all(|l| l.color.is_none()));
+    assert!(entries[1].anchor.x > entries[0].anchor.x + ApproxMetrics.measure(&entries[0].text, LabelRole::Legend).0);
+    assert_eq!(out.scene.marks.iter().filter(|m| matches!(m, Mark::Fill { layer: Layer::Overlay, .. })).count(), 2);
+}
+
+#[test]
+fn wrapped_legend_reserves_space_for_both_rows() {
+    let spec = ChartSpec::new(vec![
+        Series::new("First series", SeriesKind::line(), BLUE, steps()),
+        Series::new("Second series", SeriesKind::line(), PINK, steps()),
+    ]).legend(true);
+    let out = render_with(&spec, Rect::new(0.0, 0.0, 200.0, 300.0), &Gutters::Measured(&ApproxMetrics));
+    let mut entries = out.scene.labels.iter().filter(|l| l.role == LabelRole::Legend);
+    let first = entries.next().unwrap().anchor;
+    let second = entries.next().unwrap().anchor;
+    assert_eq!(first.x, second.x);
+    assert!(first.y > 0.0 && first.y + 15.0 <= second.y && second.y < out.scene.plot.y);
+}

@@ -315,11 +315,15 @@ pub struct BarStyle {
     /// defers to [`ChartSpec::bar_group_padding`], so the common case of
     /// "same spacing everywhere" stays a single setting.
     pub width_fraction: Option<f32>,
+    /// Maximum width in logical pixels per bar, after grouping.
+    pub max_width: Option<f32>,
+    /// Minimum horizontal clearance and separation inside a stack, in pixels.
+    pub gap: f32,
 }
 
 impl Default for BarStyle {
     fn default() -> Self {
-        Self { radius: 4.0, hover_color: None, width_fraction: None }
+        Self { radius: 4.0, hover_color: None, width_fraction: None, max_width: None, gap: 0.0 }
     }
 }
 
@@ -330,6 +334,18 @@ impl BarStyle {
 
     pub fn hover_color(mut self, color: Color) -> Self {
         self.hover_color = Some(color);
+        self
+    }
+
+    /// Cap the width of each bar. Invalid or nonpositive limits disable the cap.
+    pub fn max_width(mut self, px: f32) -> Self {
+        self.max_width = (px.is_finite() && px > 0.0).then_some(px);
+        self
+    }
+
+    /// Leave the surface visible between bars and same-sign stack segments.
+    pub fn gap(mut self, px: f32) -> Self {
+        self.gap = if px.is_finite() { px.max(0.0) } else { 0.0 };
         self
     }
 
@@ -1013,6 +1029,8 @@ pub struct Axis {
     /// Desired tick count. Advisory — the underlying tick selection rounds
     /// to human-friendly intervals and may return fewer.
     pub tick_count: usize,
+    /// Category label stride, starting at the first category.
+    pub label_every: usize,
     /// Include zero when auto-fitting. Bars are misleading without it;
     /// line charts of a narrow range usually want it off.
     pub include_zero: bool,
@@ -1030,6 +1048,7 @@ impl Default for Axis {
             grid: true,
             labels: true,
             tick_count: 5,
+            label_every: 1,
             include_zero: false,
             tick_format: None,
         }
@@ -1037,6 +1056,12 @@ impl Default for Axis {
 }
 
 impl Axis {
+    /// Label every nth category without removing ticks, grid lines or slots.
+    pub fn label_every(mut self, n: usize) -> Self {
+        self.label_every = n.max(1);
+        self
+    }
+
     pub fn linear() -> Self {
         Self::default()
     }

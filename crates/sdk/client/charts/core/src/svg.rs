@@ -181,7 +181,7 @@ fn label_svg(l: &LabelPlacement, text_color: Color) -> String {
 /// Render a cartesian chart to a standalone SVG document.
 ///
 /// `size` is the full surface; `text_color` is used for every label that
-/// does not carry its own (legend entries do).
+/// does not carry its own (such as an annotation).
 pub fn to_svg(out: &ChartOutput, size: (f32, f32), text_color: Color) -> String {
     scene_to_svg(&out.scene, size, text_color)
 }

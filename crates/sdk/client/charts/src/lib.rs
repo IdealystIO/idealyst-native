@@ -4,6 +4,10 @@
 //! mark IR onto a `Canvas`, materializes labels as real `text` primitives,
 //! and reports hover from the hit index.
 //!
+//! For dense Cartesian charts, use `BarStyle::default().max_width(24.0).gap(2.0)`
+//! on each bar series and `Axis::category(days).label_every(4)` to thin labels.
+//! Legend names follow `ChartProps::label_style` and wrap with their swatches.
+//!
 //! Three components, one per spec type:
 //!
 //! - [`Chart`] — cartesian: line, area, bar, scatter, heatmap.

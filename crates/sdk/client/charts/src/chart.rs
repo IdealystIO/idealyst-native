@@ -60,7 +60,7 @@ use charts_core::{
 };
 use runtime_core::{
     after_animation_frame, component, memo, on_scope_drop, signal, switch, view, AlignItems,
-    AnchorableHandle, Element, FlexDirection, IdealystSchema, IntoElement, LayoutSubscription,
+    AnchorableHandle, Element, FlexDirection, FlexWrap, IdealystSchema, IntoElement, LayoutSubscription,
     Length, Overflow, PointerEvents, Position, Reactive, Ref, StyleRules,
     StyleSheet, TextAlign, Tokenized, Transform, Transition, ViewHandle, ViewportRect,
 };
@@ -228,7 +228,7 @@ pub struct ChartProps {
     #[prop(static)]
     #[schema(constraint = "optional Fn(Option<ChartHover>)")]
     pub on_hover: Option<HoverCallback>,
-    /// Style for tick labels. The SDK ships a deliberately plain default
+    /// Style for tick labels and legend names. The SDK ships a deliberately plain default
     /// (small, inheriting color) so a chart picks up the surrounding theme
     /// rather than imposing one; pass a sheet to size or color them.
     #[prop(static)]
@@ -580,11 +580,8 @@ pub(crate) fn pointer_frame(plot_ref: Ref<ViewHandle>, ev: &TouchEvent) -> Point
 
 /// One legend entry: a color swatch and the series name.
 ///
-/// Built from the SPEC, not from the `LabelRole::Legend` placements the core
-/// emits. Those placements carry a naive fixed spacing because the core
-/// cannot measure text — which is exactly the case the core documents as
-/// "the host lays these out". Here the host is a layout engine, so a flex
-/// row does it properly and the placements go unused.
+/// Native flex layout measures each name in the caller's label style.
+/// Only the swatch takes the series color.
 pub(crate) fn legend_entry(
     name: &str,
     color: MarkColor,
@@ -768,6 +765,8 @@ pub fn Chart(props: &ChartProps) -> Element {
         memo(move || {
             let (w, h) = (plot_w.get(), plot_h.get());
             let mut s = spec.get();
+            // The flex row owns the legend. Exclude standalone swatches from the canvas.
+            s.legend = false;
             if highlight_on_hover {
                 if let Some(x) = hover_col.get() {
                     s.highlight.column = Some(x);
@@ -1168,6 +1167,8 @@ pub fn Chart(props: &ChartProps) -> Element {
                         flex_direction: Some(FlexDirection::Row),
                         align_items: Some(AlignItems::Center),
                         column_gap: px(14.0),
+                        flex_wrap: Some(FlexWrap::Wrap),
+                        row_gap: px(6.0),
                         flex_shrink: Some(Tokenized::Literal(0.0)),
                         padding_bottom: px(6.0),
                         padding_left: px(*y_w),

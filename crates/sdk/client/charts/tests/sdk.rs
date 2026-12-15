@@ -1153,3 +1153,19 @@ fn regression_polar_color_channel_is_independent_of_the_value_clock() {
         "an unstarted colour clock holds the origin colour"
     );
 }
+
+#[test]
+fn grouped_bar_gaps_are_empty_in_the_sdk_hit_index() {
+    let kind = SeriesKind::Bar(BarStyle::new(0.0).width_fraction(1.0).max_width(24.0).gap(2.0));
+    let spec = ChartSpec::new(vec![
+        Series::new("a", kind.clone(), BLUE, vec![datum(0.0, 1.0)]),
+        Series::new("b", kind, PINK, vec![datum(0.0, 1.0)]),
+    ])
+    .x(Axis::category(["one"]).label_every(0))
+    .y(Axis::linear().domain(Domain::fixed(0.0, 1.0)));
+    let out = render(&spec, IrRect::new(0.0, 0.0, 40.0, 100.0));
+    let pick = |x| out.hit.contains(Point { x, y: 50.0 });
+    assert_eq!(pick(10.0).unwrap().bounds, MarkBounds::Rect(IrRect::new(1.0, 0.0, 18.0, 100.0)));
+    assert!(pick(20.0).is_none());
+    assert_eq!(pick(30.0).unwrap().bounds, MarkBounds::Rect(IrRect::new(21.0, 0.0, 18.0, 100.0)));
+}

@@ -2062,6 +2062,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **charts, charts-core** — Cap bars with `BarStyle::max_width`, separate
+  segments with `gap`, and thin category labels with `Axis::label_every`.
+  Cartesian legends wrap measured names in theme text color beside swatches.
+  Exhaustive `BarStyle` and `Axis` literals need the new fields or
+  `..Default::default()` (#3343).
+
 - **backend-ios-mobile** — The keyed-focus simulator test checks that a
   moved editor keeps first responder and the keyboard stays visible (#3358).
 

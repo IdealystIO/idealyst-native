@@ -43,7 +43,7 @@ impl Padding {
 /// framework's own layout sizes the gutter to the widest label and no
 /// measurement is needed here at all. Only hosts that rasterize text
 /// themselves — the bundled SVG renderer, or a standalone raster consumer —
-/// need to supply it, and then only to compute gutter widths.
+/// use it to compute gutters and lay out legend entries.
 ///
 /// This is the inversion plotters could not do: there, measurement is a
 /// required method on the drawing backend, so *every* consumer owns a font
@@ -257,11 +257,19 @@ fn render_inner(
     let x = scale::resolve_with_ticks(&spec.x, x_values(spec).into_iter(), fx);
     let y = scale::resolve_with_ticks(&spec.y, y_values(spec).into_iter(), fy);
 
-    let pad = match gutters {
+    let mut pad = match gutters {
         Gutters::None => Padding::default(),
         Gutters::Fixed(p) => *p,
         Gutters::Measured(m) => measured_padding(spec, &x, &y, *m),
     };
+    let metrics: &dyn LabelMetrics = match gutters {
+        Gutters::Measured(m) => *m,
+        _ => &crate::svg::ApproxMetrics,
+    };
+    let legend = legend_layout(spec, rect.w - pad.left - pad.right, metrics);
+    if matches!(gutters, Gutters::Measured(_)) {
+        pad.top += legend.height;
+    }
     let plot = rect.inset(pad.left, pad.top, pad.right, pad.bottom);
 
     let mut scene = ChartScene { marks: Vec::new(), labels: Vec::new(), plot };
@@ -284,9 +292,7 @@ fn render_inner(
     draw_axis_labels(&mut scene, spec, &x, &y, rect, plot);
     draw_annotations(&mut scene, spec, &x, &y, plot);
     draw_series(&mut scene, &mut hit, spec, &x, &y, plot, color_tween.as_ref());
-    if spec.legend {
-        draw_legend(&mut scene, spec, plot);
-    }
+    legend.draw(&mut scene, plot);
     scene.sort_layers();
 
     ChartOutput { scene, x, y, hit }
@@ -337,6 +343,11 @@ fn y_values(spec: &ChartSpec) -> Vec<f64> {
     spec.visible().flat_map(|(_, s)| s.data.iter().map(|d| d.y)).collect()
 }
 
+fn label_ticks(axis: &ResolvedAxis, stride: usize) -> impl DoubleEndedIterator<Item = &scale::Tick> {
+    let step = if axis.categories.is_some() { stride.max(1) } else { 1 };
+    axis.ticks.iter().step_by(step)
+}
+
 fn measured_padding(
     spec: &ChartSpec,
     x: &ResolvedAxis,
@@ -347,16 +358,14 @@ fn measured_padding(
     // the gutters have to actually vanish or the "no furniture" mode still
     // costs the space the furniture would have taken.
     let widest_y = if spec.y.labels {
-        y.ticks
-            .iter()
+        label_ticks(y, spec.y.label_every)
             .map(|t| m.measure(&t.label, LabelRole::AxisY).0)
             .fold(0.0f32, f32::max)
     } else {
         0.0
     };
     let tallest_x = if spec.x.labels {
-        x.ticks
-            .iter()
+        label_ticks(x, spec.x.label_every)
             .map(|t| m.measure(&t.label, LabelRole::AxisX).1)
             .fold(0.0f32, f32::max)
     } else {
@@ -371,8 +380,7 @@ fn measured_padding(
         // Half the last x label can overhang the right edge; reserve it so
         // it is not clipped by the surface bounds.
         right: if spec.x.labels {
-            x.ticks
-                .last()
+            label_ticks(x, spec.x.label_every).next_back()
                 .map(|t| m.measure(&t.label, LabelRole::AxisX).0 / 2.0)
                 .unwrap_or(0.0)
                 .max(8.0)
@@ -388,9 +396,7 @@ fn measured_padding(
         // The y title is rotated, so it costs its HEIGHT horizontally.
         pad.left += m.measure("X", LabelRole::AxisTitleY).1 + LABEL_GAP;
     }
-    if spec.legend {
-        pad.top += m.measure("X", LabelRole::Legend).1 + LABEL_GAP;
-    }
+
     pad
 }
 
@@ -501,7 +507,7 @@ fn draw_axis_labels(
     plot: Rect,
 ) {
     if spec.y.labels {
-    for t in &y.ticks {
+    for t in label_ticks(y, spec.y.label_every) {
         let py = y.map(t.value, plot.bottom(), plot.y);
         if py < plot.y - 0.5 || py > plot.bottom() + 0.5 {
             continue;
@@ -519,7 +525,7 @@ fn draw_axis_labels(
     }
 
     if spec.x.labels {
-    for t in &x.ticks {
+    for t in label_ticks(x, spec.x.label_every) {
         let px = x.map(t.value, plot.x, plot.right());
         if px < plot.x - 0.5 || px > plot.right() + 0.5 {
             continue;
@@ -729,24 +735,58 @@ fn span_px(
     (hi - lo > f32::EPSILON).then_some((lo, hi))
 }
 
-fn draw_legend(scene: &mut ChartScene, spec: &ChartSpec, plot: Rect) {
-    // Placements only — the host lays the entries out, because their widths
-    // depend on text it will measure and we deliberately do not.
-    //
-    // Heatmaps are skipped: a legend entry is a color swatch, and a heatmap
-    // row has no single color — it has a ramp. The right legend for one is a
-    // gradient scale bar, which is a different thing the host draws from
-    // `HeatmapStyle::ramp`.
-    for (i, (_, s)) in spec.visible().filter(|(_, s)| !s.kind.is_heatmap()).enumerate() {
-        scene.label(LabelPlacement {
-            text: s.name.clone(),
-            anchor: pt(plot.x + i as f32 * 100.0, plot.y - LABEL_GAP * 2.0),
-            h_align: HAlign::Left,
-            v_align: VAlign::Bottom,
-            role: LabelRole::Legend,
-            rotation: 0.0,
-            color: Some(s.color),
-        });
+#[derive(Default)]
+struct LegendLayout<'a> {
+    entries: Vec<(&'a Series, Point)>,
+    height: f32,
+}
+
+// One measurement pass serves both the top gutter and the final placements.
+fn legend_layout<'a>(spec: &'a ChartSpec, width: f32, metrics: &dyn LabelMetrics) -> LegendLayout<'a> {
+    let mut layout = LegendLayout::default();
+    if !spec.legend {
+        return layout;
+    }
+    let (mut x, mut y, mut row_height) = (0.0, 0.0, 0.0f32);
+    // Heatmaps have a ramp, so a single swatch would be misleading.
+    for (_, series) in spec.visible().filter(|(_, s)| !s.kind.is_heatmap()) {
+        let (w, h) = metrics.measure(&series.name, LabelRole::Legend);
+        let entry_width = 15.0 + w;
+        if x > 0.0 && x + entry_width > width {
+            y += row_height + LABEL_GAP;
+            row_height = 0.0;
+            x = 0.0;
+        }
+        let height = h.max(10.0);
+        layout.entries.push((series, pt(x, y + height / 2.0)));
+        row_height = row_height.max(height);
+        layout.height = y + row_height + LABEL_GAP;
+        x += entry_width + 14.0;
+    }
+    layout
+}
+
+impl LegendLayout<'_> {
+    fn draw(self, scene: &mut ChartScene, plot: Rect) {
+        for (s, offset) in self.entries {
+            let x = plot.x + offset.x;
+            let y = plot.y - self.height + offset.y;
+            scene.push(Mark::Fill {
+                layer: Layer::Overlay,
+                path: Path::circle(pt(x + 5.0, y), 5.0),
+                paint: Paint::solid(s.color),
+                rule: FillRule::NonZero,
+            });
+            scene.label(LabelPlacement {
+                text: s.name.clone(),
+                anchor: pt(x + 15.0, y),
+                h_align: HAlign::Left,
+                v_align: VAlign::Middle,
+                role: LabelRole::Legend,
+                rotation: 0.0,
+                color: None,
+            });
+        }
     }
 }
 
@@ -1093,7 +1133,11 @@ fn draw_bars(
             .unwrap_or(1.0 - spec.bar_group_padding)
             .clamp(0.05, 1.0);
     let stacked = spec.bar_layout == BarLayout::Stacked;
-    let bar_w = if stacked { band } else { band / slot_count.max(1) as f32 };
+    let cell = if stacked { band } else { band / slot_count.max(1) as f32 };
+    let gap = style.gap.max(0.0);
+    // Keep each member centred in its own cell even with unequal caps.
+    let clearance = if stacked || slot_count == 1 { slot_w } else { cell };
+    let bar_w = cell.min((clearance - gap).max(0.0)).min(style.max_width.unwrap_or(cell));
 
     let zero_y = if y.min <= 0.0 && y.max >= 0.0 {
         y.map(0.0, plot.bottom(), plot.y)
@@ -1109,9 +1153,9 @@ fn draw_bars(
         }
         let center = x.map(d.x, plot.x, plot.right());
         let left = if stacked {
-            center - band / 2.0
+            center - bar_w / 2.0
         } else {
-            center - band / 2.0 + slot as f32 * bar_w
+            center - band / 2.0 + slot as f32 * cell + (cell - bar_w) / 2.0
         };
 
         let (y_from, y_to) = if stacked {
@@ -1125,7 +1169,13 @@ fn draw_bars(
             let base = if d.y >= 0.0 { &mut e.1 } else { &mut e.2 };
             let from = *base;
             *base += d.y;
-            (y.map(from, plot.bottom(), plot.y), y.map(*base, plot.bottom(), plot.y))
+            // Trim only the inner end, never the baseline or the data total.
+            // Leave actual empty space so the host surface shows through and
+            // the same rectangle drives paint and hit testing.
+            let start = y.map(from, plot.bottom(), plot.y);
+            let end = y.map(*base, plot.bottom(), plot.y);
+            let trim = if from == 0.0 { 0.0 } else { gap.min((end - start).abs()) };
+            (start + (end - start).signum() * trim, end)
         } else {
             (zero_y, y.map(d.y, plot.bottom(), plot.y))
         };

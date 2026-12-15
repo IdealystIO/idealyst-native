@@ -99,6 +99,33 @@ state-over-time series wants — a straight segment between two readings of a
 discrete state asserts a transition that never happened). `Before` jumps at the
 leading sample; `Mid` changes halfway.
 
+### Dense bars and legends
+
+```rust
+let bars = SeriesKind::Bar(BarStyle::new(3.0).max_width(24.0).gap(2.0));
+let spec = ChartSpec::new(vec![
+    Series::new("Read", bars.clone(), blue, reads),
+    Series::new("Write", bars, amber, writes),
+])
+.bars(BarLayout::Stacked)
+.x(Axis::category(days).label_every(4))
+.legend(true);
+```
+
+The cap applies to each bar after slot sizing. Give stacked series the same
+style for aligned edges. A gap leaves the surface visible between touching
+bars and trims the inner end of each subsequent segment of the same sign.
+The total stays put. A segment shorter than the gap can disappear. Width
+and gap use logical pixels and default to uncapped and zero.
+
+`label_every(4)` labels categories 0, 4, 8 and so on. All slots, ticks,
+grid lines and hover targets remain. Zero behaves like one.
+
+Cartesian legends wrap measured entries. Series colors appear in swatches.
+Names inherit the surrounding text color or the text token set in
+`ChartProps::label_style`. Standalone renderers can supply
+`Gutters::Measured` to size the legend with their own font metrics.
+
 ### Axes
 
 ```rust
