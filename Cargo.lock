@@ -2118,7 +2118,7 @@ dependencies = [
 
 [[package]]
 name = "build-web"
-version = "13.0.0"
+version = "13.1.0"
 dependencies = [
  "anyhow",
  "brotli 7.0.0",
@@ -6849,7 +6849,7 @@ dependencies = [
 
 [[package]]
 name = "idealyst-cli"
-version = "3.9.0"
+version = "3.10.0"
 dependencies = [
  "anyhow",
  "backend-roku-transpile",
@@ -8072,7 +8072,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-catalog"
-version = "3.2.0"
+version = "3.2.1"
 dependencies = [
  "catalog-scan",
  "inventory",
