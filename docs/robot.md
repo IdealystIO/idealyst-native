@@ -1022,7 +1022,17 @@ reports itself hidden fails the size: a hidden page's timers clamp to
 once a second and its animation frames stop. A context is off the record,
 so its HTTP cache is in memory and keeps no large entry: a worker's page
 fetches the app's wasm on every load (see the cache paragraph below).
-Firefox workers still get a browser each. Each test runs as its own test-binary process (`--exact
+Firefox workers still get a browser each.
+
+For a web matrix, `--workers 3` can start phone, tablet and desktop tests
+together. The limit covers all sizes combined. Each worker stays at its
+size while tests remain there, then takes work from the size with the
+most tests left. On a switch the runner applies the new emulation and
+reloads the app. A worker can reuse its browser storage and server across
+sizes, so tests should set up their own state. The report groups results
+by size in matrix order. One worker runs sizes in sequence.
+
+Each test runs as its own test-binary process (`--exact
 <name>`): tests can't share state through the binary. A worker's
 environment is the run's `--env` with `{worker}` replaced by its number
 (`--env DATABASE_URL=postgres://…/app_{worker}` gives each worker's
@@ -1160,8 +1170,9 @@ XML for CI, a suite per run and a case per test (a test that didn't apply,
 and a run this machine couldn't make, are `skipped` with the reason; a run
 that never reached its tests is an `error`).
 
-`--jobs N` runs up to N platforms at once (default 1). A platform's own
-rows still run one after another, one device at a time; each platform
+`--jobs N` runs up to N platforms at once (default 1). Native rows on
+the same platform run in sequence. Web sizes can overlap with `--workers`.
+Each platform
 gets its own port and isolation key (`test-<platform>`), and its suites'
 output goes to a log file the run names. Progress lines from a platform's
 worker say which it is (`[test ios] …`), as they interleave. Builds and

@@ -2055,6 +2055,10 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Run web device sizes concurrently** (`idealyst-cli` minor, #3286).
+  [`idealyst test --workers N`](docs/robot.md) shares one build and N workers
+  across the matrix and reports each size separately.
+
 - **Wait for named work, or for the whole app, to settle** (`runtime-vocabulary` minor,
   `runtime-shared` minor, `net` minor, `test-net` minor, `robot-test` minor; #3291). App code
   holds `robot::busy("sheet-period-load")` across work (an empty guard in a build without the

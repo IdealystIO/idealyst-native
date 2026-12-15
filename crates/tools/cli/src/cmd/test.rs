@@ -21,7 +21,7 @@
 //! # Workers
 //!
 //! `--workers N` (web) runs the suite on N copies of the app at once: the
-//! app builds once, each worker has its own port, relay, browser and (for a
+//! app builds once, each worker has its own port, relay, page and (for a
 //! full-stack project) server, and every test runs in its own process on
 //! whichever worker is free — see [`workers`]. Each worker's environment is
 //! the run's with `{worker}` replaced by its number (also
@@ -229,8 +229,8 @@ pub struct Args {
     #[arg(long, value_name = "PATH")]
     pub junit: Option<PathBuf>,
     /// How many platforms of the device matrix run at once (default 1).
-    /// A platform's own rows still run one after another (one device at a
-    /// time); each platform gets its own port and isolation key
+    /// Native rows on one platform run in sequence. Web sizes can overlap
+    /// with `--workers`. Each platform gets its own port and isolation key
     /// (`test-<platform>`), and its suites' output goes to a log file the
     /// run names instead of the terminal. Builds and emulators are heavy:
     /// raise it only on a machine with room.
@@ -254,7 +254,8 @@ pub struct Args {
     #[arg(long, value_name = "CMD")]
     pub after: Vec<String>,
     /// Web only: run the suite on N copies of the app at once, each test on
-    /// whichever copy is free, with the results in one report. The app
+    /// whichever copy is free. Matrix sizes run concurrently in the same
+    /// pool, with results grouped by size in one report. The app
     /// builds once; each worker gets its own port, robot relay, page and
     /// (full-stack) server. On Chromium the workers share one headless
     /// browser, each page in a browser context of its own (its own
@@ -1223,9 +1224,7 @@ enum Job {
     Skip { label: String, why: String },
 }
 
-/// Every web row in one launch: the page is resized and re-emulated between
-/// sizes (as `--viewport` / `--device` lists are), so the app builds and
-/// boots once for all of them. Placed where the first web row was.
+/// Group web sizes at the first web row so they share a build and worker pool.
 fn merge_web(jobs: Vec<Job>) -> Vec<Job> {
     let mut out: Vec<Job> = Vec::with_capacity(jobs.len());
     let mut web_at: Option<usize> = None;
@@ -1424,12 +1423,14 @@ fn run_launch(ctx: &LaunchCtx, launch: &Launch, results: &mut Vec<RunResult>) ->
         for (name, on) in &elsewhere {
             note!("not on {here}: {name} (runs on {})", on.join(", "));
         }
-        for (n, size) in launch.sizes.iter().enumerate() {
-            if planned.is_empty() {
+        if planned.is_empty() {
+            for size in &launch.sizes {
                 results.push(RunResult::new(size.label.clone(), Outcome::Skipped(nothing_to_run(args, &here))));
-                continue;
             }
-            results.push(workers::run_size(&mut pool, &chromium, size, &planned, test_bin, &suite.dir, &format!("{index}-{n}"), suite_log));
+        } else {
+            results.extend(workers::run_matrix(
+                &mut pool, &chromium, &launch.sizes, &planned, test_bin, &suite.dir, &index.to_string(), suite_log,
+            ));
         }
         // Workers 1… first (their servers and browsers), then this
         // launch's own browser and dev session.

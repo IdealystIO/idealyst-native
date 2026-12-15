@@ -31,12 +31,12 @@
 
 use super::browser::ChromiumShare;
 use super::{
-    engines, kill_tree, own_group, read_not_applicable, read_test_log, serve_browser_control, suite_env, tell_relay_runner_control,
-    wait_for_web_server, wait_until_ready, BrowserSlot, Outcome, RunResult, Size, TestStatus,
+    engines, kill_tree, own_group, read_not_applicable, read_test_log, serve_browser_control,
+    suite_env, tell_relay_runner_control, wait_for_web_server, wait_until_ready, BrowserSlot,
+    Outcome, RunResult, Size, TestStatus,
 };
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
 use std::io::Write as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -190,23 +190,59 @@ fn link_tree(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Run `names` on `workers` workers: each worker takes the next name as
-/// soon as it is free, so a slow test holds up only its own worker. Returns
-/// each name's result, in `names`' order.
-pub(super) fn run_queue<T: Send>(names: &[String], workers: usize, run: impl Fn(usize, &str) -> T + Sync) -> Vec<T> {
-    let queue: Mutex<VecDeque<usize>> = Mutex::new((0..names.len()).collect());
-    let results: Mutex<Vec<Option<T>>> = Mutex::new((0..names.len()).map(|_| None).collect());
-    std::thread::scope(|s| {
-        for worker in 0..workers.max(1) {
-            let (queue, results, run) = (&queue, &results, &run);
-            s.spawn(move || loop {
-                let Some(i) = queue.lock().unwrap().pop_front() else { break };
-                let r = run(worker, &names[i]);
-                results.lock().unwrap()[i] = Some(r);
-            });
+/// Spread workers across sizes, then keep each page hot until its size
+/// drains. Steal from the longest remaining queue to amortize a reload.
+/// Only assignment is serialized. Results retain matrix and test order.
+pub(super) fn run_queue<W: Send, T: Send>(
+    workers: &mut [W],
+    sizes: usize,
+    tests: usize,
+    run: impl Fn(&mut W, usize, usize, bool) -> T + Sync,
+) -> Vec<Vec<T>> {
+    if sizes == 0 {
+        return Vec::new();
+    }
+    let next = Mutex::new(vec![0; sizes]);
+    let mut results: Vec<Vec<Option<T>>> = (0..sizes)
+        .map(|_| (0..tests).map(|_| None).collect())
+        .collect();
+    std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for (slot, worker) in workers.iter_mut().enumerate() {
+            let (next, run) = (&next, &run);
+            handles.push(scope.spawn(move || {
+                let mut done = Vec::new();
+                let mut row = slot % sizes;
+                let mut changed = true;
+                loop {
+                    let test = {
+                        let mut next = next.lock().unwrap();
+                        if next[row] == tests {
+                            row = (0..sizes).min_by_key(|&i| next[i]).unwrap();
+                            if next[row] == tests {
+                                break;
+                            }
+                            changed = true;
+                        }
+                        next[row] += 1;
+                        next[row] - 1
+                    };
+                    done.push((row, test, run(worker, row, test, changed)));
+                    changed = false;
+                }
+                done
+            }));
+        }
+        for handle in handles {
+            for (row, test, result) in handle.join().unwrap() {
+                results[row][test] = Some(result);
+            }
         }
     });
-    results.into_inner().unwrap().into_iter().map(|r| r.expect("every name ran")).collect()
+    results
+        .into_iter()
+        .map(|row| row.into_iter().map(Option::unwrap).collect())
+        .collect()
 }
 
 /// One worker of a run: where its app answers, and what was started for it.
@@ -360,139 +396,178 @@ pub(super) fn start_extra(
 /// (a platform-bound one, which needs `--include-ignored`).
 pub(super) type Planned = Vec<(String, bool)>;
 
-/// Run one size on every worker: bring each worker's page to `size` (a
-/// Chromium page is a context in `chromium`'s one browser), wait
-/// for each app, then run `planned` through the queue. One [`RunResult`]
-/// for the size, every test's result in it. Each test's line (and a
-/// failure's output) goes to the terminal, or to `suite_log` when a
-/// `--jobs` run gives one.
+/// Re-emulate only between tests. A page and its relay always belong to
+/// one worker, including while another worker is running the same test.
+fn prepare(w: &mut Worker, chromium: &ChromiumShare, size: &Size) -> Result<()> {
+    let url = format!("http://127.0.0.1:{}/", w.port);
+    if let Some(e) = &size.emulation {
+        let mut slot = w.browser.lock().unwrap();
+        if slot.as_ref().map(|b| b.engine()) != Some(size.engine) {
+            *slot = None;
+            *slot = Some(engines::launch(
+                size.engine,
+                &url,
+                &w.profiles,
+                Some(chromium),
+            )?);
+        }
+        let b = slot.as_mut().expect("launched above");
+        b.show(e)
+            .with_context(|| format!("worker {}: see {}", w.index, b.log().display()))?;
+    }
+    if w.control.is_none() {
+        w.control = Some(serve_browser_control(Arc::downgrade(&w.browser))?);
+    }
+    if let Some(control) = w.control {
+        let devtools = w
+            .browser
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|b| b.devtools());
+        tell_relay_runner_control(w.bridge, control, Some(size.engine), devtools)
+            .with_context(|| format!("worker {}: telling its relay about the runner", w.index))?;
+    }
+
+    wait_until_ready(w.bridge, Duration::from_secs(240))
+        .with_context(|| format!("worker {}'s app did not become ready", w.index))?;
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
-pub(super) fn run_size(
+pub(super) fn run_matrix(
     workers: &mut [Worker],
     chromium: &ChromiumShare,
-    size: &Size,
+    sizes: &[Size],
     planned: &Planned,
     test_bin: &Path,
     dir: &Path,
     tag: &str,
     suite_log: Option<&Path>,
-) -> RunResult {
-    let prepared = (|| -> Result<()> {
-        for w in workers.iter_mut() {
-            let url = format!("http://127.0.0.1:{}/", w.port);
-            if let Some(e) = &size.emulation {
-                let mut slot = w.browser.lock().unwrap();
-                if slot.as_ref().map(|b| b.engine()) != Some(size.engine) {
-                    *slot = None;
-                    *slot = Some(engines::launch(size.engine, &url, &w.profiles, Some(chromium))?);
-                }
-                let b = slot.as_mut().expect("launched above");
-                b.show(e).with_context(|| format!("worker {}: see {}", w.index, b.log().display()))?;
-            }
-            if w.control.is_none() {
-                w.control = Some(serve_browser_control(Arc::downgrade(&w.browser))?);
-            }
-            if let Some(control) = w.control {
-                let devtools = w.browser.lock().unwrap().as_ref().and_then(|b| b.devtools());
-                tell_relay_runner_control(w.bridge, control, Some(size.engine), devtools)
-                    .with_context(|| format!("worker {}: telling its relay about the runner", w.index))?;
-            }
-        }
-        for w in workers.iter() {
-            wait_until_ready(w.bridge, Duration::from_secs(240))
-                .with_context(|| format!("worker {}'s app did not become ready", w.index))?;
-        }
-        Ok(())
-    })();
-    if let Err(e) = prepared {
-        note!("{}: {e:#}", size.label);
-        return RunResult::new(size.label.clone(), Outcome::Error(format!("{e:#}")));
-    }
-    note!("running `{}` at {} on {} workers…\n", planned.len(), size.label, workers.len());
-
-    let names: Vec<String> = planned.iter().map(|(n, _)| n.clone()).collect();
-    let ignored = |name: &str| planned.iter().any(|(n, i)| n == name && *i);
+) -> Vec<RunResult> {
+    note!(
+        "running {} tests at {} sizes on {} workers…",
+        planned.len(),
+        sizes.len(),
+        workers.len()
+    );
     let out_lock = Mutex::new(());
     let scratch = std::env::temp_dir().join(format!("idealyst-test-{}-{tag}", std::process::id()));
     let _ = std::fs::create_dir_all(&scratch);
-    let na_files: Vec<PathBuf> = workers.iter().map(|w| scratch.join(format!("na-w{}.jsonl", w.index))).collect();
-    for f in &na_files {
-        let _ = std::fs::remove_file(f);
-    }
-    // Every worker's tests trace into the size's one directory: their
-    // names differ, so their files do.
-    let trace = super::trace_dir(&size.label);
-    let shared: Vec<(usize, u16, SocketAddr, Vec<(String, String)>, Option<SocketAddr>, engines::Engine)> = workers
+    let traces: Vec<_> = sizes
         .iter()
-        .map(|w| (w.index, w.port, w.bridge, w.env.clone(), w.control, size.engine))
+        .map(|size| super::trace_dir(&size.label))
         .collect();
-    let statuses = run_queue(&names, shared.len(), |slot, name| {
-        let (index, port, bridge, env, control, engine) = &shared[slot];
-        let log = scratch.join(format!("log-w{index}-{}.txt", sanitize(name)));
-        let output = scratch.join(format!("out-w{index}-{}.txt", sanitize(name)));
-        let _ = std::fs::remove_file(&log);
-        let started = Instant::now();
-        let ran = (|| -> Result<std::process::ExitStatus> {
-            let file = std::fs::File::create(&output)?;
-            let mut cmd = Command::new(test_bin);
-            cmd.current_dir(dir)
-                .env("CARGO_MANIFEST_DIR", dir)
-                .envs(suite_env(size, *port, env))
-                .env("IDEALYST_ROBOT_BRIDGE", bridge.to_string())
-                .env(robot_test::RESULTS_ENV, &na_files[slot]);
-            // Workers are web-only.
-            cmd.envs(super::runner_env(*control, true, *engine, "web"));
-            if let Some(trace) = &trace {
-                cmd.env(robot_test::trace::TRACE_ENV, trace);
+    let mut pool: Vec<_> = workers.iter_mut().map(|w| (w, None)).collect();
+    let rows = run_queue(
+        &mut pool,
+        sizes.len(),
+        planned.len(),
+        |(w, error), row, test, changed| {
+            let size = &sizes[row];
+            if changed {
+                *error = prepare(w, chromium, size).err().map(|e| format!("{e:#}"));
             }
-            cmd.args(["--exact", name]);
-            if ignored(name) {
-                cmd.arg("--include-ignored");
+            if let Some(message) = error {
+                return Err(message.clone());
             }
-            cmd.args(["--test-threads=1", "--nocapture"]).arg("--logfile").arg(&log);
-            cmd.stdout(file.try_clone()?).stderr(file);
-            Ok(cmd.status()?)
-        })();
-        let status = read_test_log(&log)
-            .into_iter()
-            .find(|(n, _)| n == name)
-            .map(|(_, s)| s)
-            // No line: the binary never got to the test (it crashed, or
-            // could not start) — a failure, never a quiet pass.
-            .unwrap_or(TestStatus::Failed);
-        let text = std::fs::read_to_string(&output).unwrap_or_default();
-        let _guard = out_lock.lock().unwrap();
-        let verdict = match (&ran, status) {
-            (Err(e), _) => format!("could not run: {e:#}"),
-            (_, TestStatus::Ok) => "ok".into(),
-            (_, TestStatus::Failed) => "FAILED".into(),
-            (_, TestStatus::Ignored) => "ignored".into(),
-        };
-        let mut out: Box<dyn std::io::Write> = match suite_log
-            .and_then(|p| std::fs::OpenOptions::new().create(true).append(true).open(p).ok())
-        {
-            Some(f) => Box::new(f),
-            None => Box::new(std::io::stdout().lock()),
-        };
-        let _ = writeln!(out, "── worker {index}: {name} … {verdict} ({:.1}s)", started.elapsed().as_secs_f64());
-        if status != TestStatus::Ok {
-            let _ = out.write_all(text.as_bytes());
-        }
-        let _ = std::fs::remove_file(&output);
-        let _ = std::fs::remove_file(&log);
-        status
-    });
-    let tests: Vec<(String, TestStatus)> = names.into_iter().zip(statuses).collect();
-    let not_applicable = na_files.iter().flat_map(|f| read_not_applicable(f)).collect();
+            let (name, ignored) = &planned[test];
+            let index = w.index;
+            let na = scratch.join(format!("na-{row}-{test}.jsonl"));
+            let _ = std::fs::remove_file(&na);
+            let log = scratch.join(format!("log-w{index}-{}.txt", sanitize(name)));
+            let output = scratch.join(format!("out-w{index}-{}.txt", sanitize(name)));
+            let _ = std::fs::remove_file(&log);
+            let started = Instant::now();
+            let ran = (|| -> Result<std::process::ExitStatus> {
+                let file = std::fs::File::create(&output)?;
+                let mut cmd = Command::new(test_bin);
+                cmd.current_dir(dir)
+                    .env("CARGO_MANIFEST_DIR", dir)
+                    .envs(suite_env(size, w.port, &w.env))
+                    .env("IDEALYST_ROBOT_BRIDGE", w.bridge.to_string())
+                    .env(robot_test::RESULTS_ENV, &na);
+                // Workers are web-only.
+                cmd.envs(super::runner_env(w.control, true, size.engine, "web"));
+                if let Some(trace) = &traces[row] {
+                    cmd.env(robot_test::trace::TRACE_ENV, trace);
+                }
+                cmd.args(["--exact", name]);
+                if *ignored {
+                    cmd.arg("--include-ignored");
+                }
+                cmd.args(["--test-threads=1", "--nocapture"])
+                    .arg("--logfile")
+                    .arg(&log);
+                cmd.stdout(file.try_clone()?).stderr(file);
+                Ok(cmd.status()?)
+            })();
+            let status = read_test_log(&log)
+                .into_iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, s)| s)
+                // No line: the binary never got to the test (it crashed, or
+                // could not start) — a failure, never a quiet pass.
+                .unwrap_or(TestStatus::Failed);
+            let text = std::fs::read_to_string(&output).unwrap_or_default();
+            let _guard = out_lock.lock().unwrap();
+            let verdict = match (&ran, status) {
+                (Err(e), _) => format!("could not run: {e:#}"),
+                (_, TestStatus::Ok) => "ok".into(),
+                (_, TestStatus::Failed) => "FAILED".into(),
+                (_, TestStatus::Ignored) => "ignored".into(),
+            };
+            let mut out: Box<dyn std::io::Write> = match suite_log.and_then(|p| {
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(p)
+                    .ok()
+            }) {
+                Some(f) => Box::new(f),
+                None => Box::new(std::io::stdout().lock()),
+            };
+            let _ = writeln!(
+                out,
+                "── {} worker {index}: {name} … {verdict} ({:.1}s)",
+                size.label,
+                started.elapsed().as_secs_f64()
+            );
+            if status != TestStatus::Ok {
+                let _ = out.write_all(text.as_bytes());
+            }
+            let _ = std::fs::remove_file(&output);
+            let _ = std::fs::remove_file(&log);
+            Ok((status, read_not_applicable(&na)))
+        },
+    );
     let _ = std::fs::remove_dir_all(&scratch);
-    let failed = tests.iter().any(|(_, s)| *s == TestStatus::Failed);
-    RunResult {
-        label: size.label.clone(),
-        outcome: if failed { Outcome::Failed(Some(101)) } else { Outcome::Passed },
-        tests,
-        not_applicable,
-        trace,
-    }
+    sizes
+        .iter()
+        .zip(rows)
+        .zip(traces)
+        .map(|((size, row), trace)| {
+            let mut result = RunResult::new(size.label.clone(), Outcome::Passed);
+            result.trace = trace;
+            for ((name, _), entry) in planned.iter().zip(row) {
+                match entry {
+                    Ok((status, na)) => {
+                        if status == TestStatus::Failed && matches!(result.outcome, Outcome::Passed)
+                        {
+                            result.outcome = Outcome::Failed(Some(101));
+                        }
+                        result.tests.push((name.clone(), status));
+                        result.not_applicable.extend(na);
+                    }
+                    Err(message) => {
+                        result.outcome = Outcome::Error(message);
+                        result.tests.push((name.clone(), TestStatus::Failed));
+                    }
+                }
+            }
+            result
+        })
+        .collect()
 }
 
 /// A test name as a file-name part.
@@ -522,13 +597,35 @@ mod tests {
         assert_eq!(for_worker(&[], 0), pairs(&[(WORKER_ENV, "0")]));
     }
 
+    #[test]
+    fn regression_sizes_overlap_and_free_workers_switch_without_a_barrier() {
+        let barrier = std::sync::Barrier::new(2);
+        let starts = Mutex::new(Vec::new());
+        let rows = run_queue(&mut [None, None], 3, 4, |last, row, test, changed| {
+            assert_eq!(changed, *last != Some(row));
+            if last.is_none() {
+                starts.lock().unwrap().push(row);
+                barrier.wait();
+            }
+            *last = Some(row);
+            (row, test)
+        });
+        let mut starts = starts.into_inner().unwrap();
+        starts.sort();
+        assert_eq!(starts, [0, 1]);
+        for (row, results) in rows.iter().enumerate() {
+            assert_eq!(*results, (0..4).map(|i| (row, i)).collect::<Vec<_>>());
+        }
+    }
+
     /// Every name runs exactly once, every worker takes some when there is
     /// enough to go round, and the results come back in the names' order.
     #[test]
     fn the_queue_runs_each_test_once_on_whichever_worker_is_free() {
         let names: Vec<String> = (0..12).map(|i| format!("t{i}")).collect();
         let ran: Mutex<Vec<(usize, String)>> = Mutex::new(Vec::new());
-        let out = run_queue(&names, 3, |w, name| {
+        let out = run_queue(&mut [0, 1, 2], 1, names.len(), |&mut w, _, i, _| {
+            let name = &names[i];
             // A slow first test: the other workers take the rest meanwhile.
             if name == "t0" {
                 std::thread::sleep(Duration::from_millis(150));
@@ -538,6 +635,7 @@ mod tests {
             ran.lock().unwrap().push((w, name.to_string()));
             format!("{name}@{w}")
         });
+        let out = &out[0];
         let ran = ran.into_inner().unwrap();
         let mut seen: Vec<&str> = ran.iter().map(|(_, n)| n.as_str()).collect();
         seen.sort();
@@ -547,7 +645,11 @@ mod tests {
         let workers: std::collections::HashSet<usize> = ran.iter().map(|(w, _)| *w).collect();
         assert_eq!(workers.len(), 3, "every worker took tests: {ran:?}");
         let t0_worker = ran.iter().find(|(_, n)| n == "t0").unwrap().0;
-        assert_eq!(ran.iter().filter(|(w, _)| *w == t0_worker).count(), 1, "the slow test held up only its own worker: {ran:?}");
+        assert_eq!(
+            ran.iter().filter(|(w, _)| *w == t0_worker).count(),
+            1,
+            "the slow test held up only its own worker: {ran:?}"
+        );
         for (i, r) in out.iter().enumerate() {
             assert!(r.starts_with(&format!("t{i}@")), "in order: {out:?}");
         }
@@ -572,17 +674,31 @@ mod tests {
         stage_worker_bundle(
             &from,
             &to,
-            &[(session_env.clone(), worker_env.clone()), (session_relay.clone(), worker_relay.clone())],
+            &[
+                (session_env.clone(), worker_env.clone()),
+                (session_relay.clone(), worker_relay.clone()),
+            ],
         )
         .unwrap();
         let staged = std::fs::read_to_string(to.join("index.html")).unwrap();
-        assert!(staged.contains(&worker_relay) && staged.contains(&worker_env), "{staged}");
-        assert!(!staged.contains("1000") && !staged.contains("app_0"), "{staged}");
+        assert!(
+            staged.contains(&worker_relay) && staged.contains(&worker_env),
+            "{staged}"
+        );
+        assert!(
+            !staged.contains("1000") && !staged.contains("app_0"),
+            "{staged}"
+        );
         assert_eq!(std::fs::read(to.join("pkg/app.wasm")).unwrap(), b"wasm");
-        assert_eq!(std::fs::read_to_string(from.join("index.html")).unwrap(), index, "the session's own is untouched");
+        assert_eq!(
+            std::fs::read_to_string(from.join("index.html")).unwrap(),
+            index,
+            "the session's own is untouched"
+        );
 
         // A tag that is not there: the page would dial worker 0's relay.
-        let e = stage_worker_bundle(&from, &to, &[("<script>nope</script>".into(), "x".into())]).unwrap_err();
+        let e = stage_worker_bundle(&from, &to, &[("<script>nope</script>".into(), "x".into())])
+            .unwrap_err();
         assert!(e.to_string().contains("holds no"), "{e}");
     }
 
@@ -590,13 +706,28 @@ mod tests {
     fn the_template_round_trips_through_its_file() {
         let state = tempfile::tempdir().unwrap();
         let mut cmd = Command::new("cargo");
-        cmd.args(["run", "--bin", "server"]).env("PORT", "3000").env("IDEALYST_DEV_PARENT", "stdin");
-        let t = WorkerTemplate::server(&cmd, Path::new("/x/web"), Some("ws://127.0.0.1:1".into()), "<script></script>".into());
+        cmd.args(["run", "--bin", "server"])
+            .env("PORT", "3000")
+            .env("IDEALYST_DEV_PARENT", "stdin");
+        let t = WorkerTemplate::server(
+            &cmd,
+            Path::new("/x/web"),
+            Some("ws://127.0.0.1:1".into()),
+            "<script></script>".into(),
+        );
         t.write(state.path()).unwrap();
-        assert_eq!(WorkerTemplate::read(state.path(), Duration::from_secs(1)).unwrap(), t);
-        let WorkerTemplate::Server { args, env, .. } = &t else { panic!() };
+        assert_eq!(
+            WorkerTemplate::read(state.path(), Duration::from_secs(1)).unwrap(),
+            t
+        );
+        let WorkerTemplate::Server { args, env, .. } = &t else {
+            panic!()
+        };
         assert_eq!(args, &["run", "--bin", "server"]);
-        assert!(env.contains(&("IDEALYST_DEV_PARENT".into(), "stdin".into())), "{env:?}");
+        assert!(
+            env.contains(&("IDEALYST_DEV_PARENT".into(), "stdin".into())),
+            "{env:?}"
+        );
         let missing = tempfile::tempdir().unwrap();
         assert!(WorkerTemplate::read(missing.path(), Duration::from_millis(10)).is_err());
     }
