@@ -93,3 +93,20 @@ sizes. Set `strict_theme` to make these warnings block generation.
 See the [tile model](fixture/design/tile.screen.json) and its
 [sheets](fixture/src/tiles.rs). Run `cargo test -p design-fixture --test
 primitives` for preview and generation checks.
+
+## Collections
+
+Use `set_file` on `resources` to declare a collection as in
+[members](fixture/design/members.screen.json). Its `query` names String
+state. Its `fetch` slot takes that String and asynchronously returns
+`Result<Vec<String>, String>`. Return unique strings because the row
+value is its key. Set `resource` on a ListStates node, put a list with
+`for` over the resource id and `key: "self"` in `regions.rows`, and
+optionally supply `regions.loading`. The declaration supplies the words
+for blank, failed, retry and no results. ListStates owns its props.
+
+Enable the author crate’s `async-driver` feature. The app fetches on mount and query changes, discards superseded results
+and refetches on retry. Previews use only the declaration's `preview`
+(`"loading"`, `{"failed":"Offline"}`, or `{"rows":["Ada"]}`). To see no
+results use empty rows and force a nonempty query. The fixture tests
+`resources` and `retry` cover previews, SSR and mounted input.

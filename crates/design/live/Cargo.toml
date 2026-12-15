@@ -24,8 +24,9 @@ design-model = { workspace = true }
 idea-ui = { workspace = true }
 serde_json = { workspace = true }
 
-[dev-dependencies]
 idea-ui-layout = { workspace = true }
+
+[dev-dependencies]
 host-mock = { path = "../../dev/host-mock" }
 runtime-shared = { workspace = true }
 runtime-vocabulary = { workspace = true, features = ["robot"] }

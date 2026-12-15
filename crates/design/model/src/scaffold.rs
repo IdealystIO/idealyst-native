@@ -105,6 +105,7 @@ pub fn scaffold(kind: ModelKind, name: &str, layout: Layout) -> Result<Model, St
         output: None,
         state: Vec::new(),
         derived: Vec::new(),
+        resources: Vec::new(),
         handlers: Vec::new(),
         tree,
     })

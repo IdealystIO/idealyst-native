@@ -13,3 +13,5 @@ pub mod project_screen;
 pub mod portfolio;
 pub mod workspace;
 pub mod tile_screen;
+pub mod members_screen;
+pub mod members_screen_slots;

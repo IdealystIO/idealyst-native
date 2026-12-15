@@ -39,8 +39,33 @@ pub struct Model {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub derived: Vec<Derived>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resources: Vec<ResourceDecl>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub handlers: Vec<HandlerDecl>,
     pub tree: Node,
+}
+
+/// A keyed collection of unique strings. The query drives refetch and
+/// distinguishes first use from a search with no matches.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResourceDecl {
+    pub id: String,
+    pub query: String,
+    pub fetch: String,
+    pub preview: ResourcePreview,
+    pub blank: String,
+    pub failed_title: String,
+    pub retry_label: String,
+    pub no_match: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResourcePreview {
+    Loading,
+    Failed(String),
+    Rows(Vec<String>),
 }
 
 fn default_palette() -> Vec<Tier> {
@@ -125,6 +150,8 @@ pub struct Node {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub c: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource: Option<String>,
     /// `if`: the condition, a `{"read": id}` of a `bool` or `Option`.
     #[serde(rename = "if", default, skip_serializing_if = "Option::is_none")]
     pub cond: Option<Value>,
@@ -275,6 +302,10 @@ impl Model {
         let mut s = serde_json::to_string_pretty(self).expect("a model serializes");
         s.push('\n');
         s
+    }
+
+    pub fn resource(&self, id: &str) -> Option<&ResourceDecl> {
+        self.resources.iter().find(|r| r.id == id)
     }
 
     pub fn state(&self, id: &str) -> Option<&StateDecl> {

@@ -8,7 +8,7 @@ description = "The design model's proof: a settings screen designed as a model, 
 publish = false
 
 [dependencies]
-runtime-core = { workspace = true }
+runtime-core = { workspace = true, features = ["async-driver"] }
 # The `ui!` / `#[component]` emission spells absolute
 # `::runtime_vocabulary::glue::…` paths.
 runtime-vocabulary = { workspace = true }

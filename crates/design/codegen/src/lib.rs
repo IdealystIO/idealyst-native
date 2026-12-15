@@ -91,6 +91,20 @@ pub fn generate(model: &Model, vocab: &Vocabulary, speller: &dyn Speller, source
     }
     gen.spelled = spelled;
     let tree = gen.node(&model.tree, 2, &BTreeSet::new())?;
+    for r in &model.resources {
+        let name = &r.fetch;
+        let signature = format!("pub async fn {name}(query: String) -> Result<Vec<String>, String>");
+        if gen.slots.iter().any(|s| &s.name == name && s.signature != signature)
+            || model.derived.iter().any(|d| &d.slot == name)
+            || model.handlers.iter().any(|h| h.slot.as_ref() == Some(name))
+        {
+            return Err(format!("fetch slot {name} conflicts with another slot"));
+        }
+        if !gen.slots.iter().any(|s| &s.name == name) {
+            let stub = format!("{signature} {{\n    let _ = query;\n    Ok(Vec::new())\n}}\n");
+            gen.slots.push(SlotFn { name: name.clone(), item: name.clone(), signature, stub });
+        }
+    }
     gen.check_slot_names()?;
     Ok(gen.finish(source, tree))
 }
@@ -348,7 +362,12 @@ impl<'a> Gen<'a> {
                     "self" => format!("{item}.clone()"),
                     field => format!("{item}.{field}.clone()"),
                 };
-                let mut out = format!("{pad}for {item} in {each}, key = {key} {{\n");
+                let source = if self.model.resource(each).is_some() {
+                    format!("{each}.data().unwrap_or_default()")
+                } else {
+                    each.to_owned()
+                };
+                let mut out = format!("{pad}for {item} in {source}, key = {key} {{\n");
                 for c in &node.children {
                     out += &self.node(c, depth + 1, closure)?;
                     out.push('\n');
@@ -371,6 +390,21 @@ impl<'a> Gen<'a> {
             _ => None,
         });
         let mut props: Vec<String> = Vec::new();
+        if let Some(id) = &node.resource {
+            let r = self.model.resource(id).expect("checked");
+            self.core.extend(["rx", "handle"]);
+            self.imports.extend(["idea_ui_layout::Blank".into(), "idea_ui_layout::ListPhase".into()]);
+            props.extend([
+                format!("phase = rx!(ListPhase::of({id}.loading(), {id}.error()))"),
+                format!("is_empty = rx!({id}.data().is_none_or(|rows| rows.is_empty()))"),
+                format!("narrowed = rx!(!{}.get().is_empty())", r.query),
+                format!("blank = Blank::new({:?})", r.blank),
+                format!("failed_title = {:?}.to_string()", r.failed_title),
+                format!("no_match = {:?}.to_string()", r.no_match),
+                format!("retry_label = {:?}.to_string()", r.retry_label),
+                format!("on_retry = Some(handle(move || {id}.refetch()))"),
+            ]);
+        }
         for field in &spec.fields {
             let writes = writer.as_ref().filter(|(through, _)| *through == field.name).map(|(_, state)| state);
             if let Some(value) = node.props.get(&field.name) {
@@ -571,6 +605,10 @@ impl<'a> Gen<'a> {
             self.core.insert("signal");
             body.push(format!("    let {} = signal({});", s.id, literal(&s.init, &s.ty)));
         }
+        for r in &model.resources {
+            self.core.insert("resource");
+            body.push(format!("    let {} = resource({}, move |q, _cancel| slots::{}(q));", r.id, r.query, r.fetch));
+        }
         let needs_state = self.uses_state || !model.derived.is_empty() || model.handlers.iter().any(|h| h.slot.is_some());
         if needs_state {
             let fields: Vec<&str> = model.state.iter().map(|s| s.id.as_str()).collect();
@@ -673,19 +711,31 @@ impl<'a> Gen<'a> {
 /// `move` closure around it must own a copy of. Signals and memos are
 /// `Copy` and need none.
 fn captures(model: &Model, region: &Node) -> Vec<String> {
-    let mut out = BTreeSet::new();
-    for n in region.walk() {
+    fn visit(model: &Model, n: &Node, local: &mut Vec<String>, out: &mut BTreeSet<String>) {
+        // An entry introduced inside this region isn't in scope at the
+        // closure boundary. Only clone entries from enclosing loops.
+        if let Some(item) = &n.item {
+            local.push(item.clone());
+        }
         for v in n.props.values() {
             let mut hs = Vec::new();
             v.handlers(&mut hs);
             out.extend(hs);
             if let Value::Read(r) = v {
-                if model.value_type(r).is_none() {
+                if model.value_type(r).is_none() && !local.contains(r) {
                     out.insert(r.clone());
                 }
             }
         }
+        for child in n.regions.values().chain(&n.children).chain(&n.otherwise) {
+            visit(model, child, local, out);
+        }
+        if n.item.is_some() {
+            local.pop();
+        }
     }
+    let mut out = BTreeSet::new();
+    visit(model, region, &mut Vec::new(), &mut out);
     out.into_iter().collect()
 }
 

@@ -180,7 +180,10 @@ impl Walker {
                         self.note(format!("`for` over `{each}` ({ty}) previews only a Vec<String>"));
                         Vec::new()
                     }
-                    None => Vec::new(),
+                    None => match self.model().resource(each).map(|r| &r.preview) {
+                        Some(design_model::model::ResourcePreview::Rows(rows)) => rows.clone(),
+                        _ => Vec::new(),
+                    },
                 };
                 let mut out = Vec::new();
                 for entry in entries {
@@ -263,6 +266,34 @@ impl Walker {
     }
 
     fn component(self: &Rc<Self>, node: &Node, path: &str, items: &HashMap<String, (String, State)>) -> Element {
+        // Phase and Blank have no literal controls. Build the kit component
+        // directly, without installing a fetcher in either preview mode.
+        if let Some(r) = node.resource.as_deref().and_then(|id| self.model().resource(id).cloned()) {
+            use design_model::model::ResourcePreview;
+            use idea_ui_layout::{Blank, ListPhase, ListStates, OptionalSlot};
+            let (phase, empty) = match r.preview {
+                ResourcePreview::Loading => (ListPhase::Loading, true),
+                ResourcePreview::Failed(reason) => (ListPhase::Failed(reason), true),
+                ResourcePreview::Rows(rows) => (ListPhase::Ready, rows.is_empty()),
+            };
+            let narrowed = self
+                .state(&r.query, items)
+                .and_then(|(_, s)| s.reader::<String>().map(|read| !read().is_empty()))
+                .unwrap_or_default();
+            let slot = |n: &Node| {
+                let this = self.clone();
+                let items = items.clone();
+                let n = n.clone();
+                move || this.child(&n, &items)
+            };
+            let rows = slot(&node.regions["rows"]);
+            let loading = node.regions.get("loading").map(|n| OptionalSlot::from(slot(n))).unwrap_or_default();
+            return ui! {
+                ListStates(phase=phase,is_empty=empty,narrowed=narrowed,blank=Blank::new(r.blank),
+                    failed_title=r.failed_title,retry_label=r.retry_label,no_match=r.no_match,
+                    on_retry=Some(runtime_core::handle(||{})),rows=rows,loading=loading)
+            };
+        }
         let spec = self.vocab.component(path).unwrap_or_else(|| panic!("node `{}`: no component `{path}`", node.id));
         let preview = runtime_core::previews::preview_fn(&spec.module_path, &spec.name)
             .unwrap_or_else(|| panic!("node `{}`: `{path}` has no preview in this build", node.id))();
@@ -441,6 +472,10 @@ impl Walker {
     fn own_key(&self, id: &str) -> Option<String> {
         let model = self.model();
         let node = model.tree.find(id)?;
+        if let Some(r) = node.resource.as_deref().or(node.each.as_deref()).and_then(|id| model.resource(id)) {
+            let query = self.state(&r.query, &HashMap::new()).and_then(|(_, s)| s.reader::<String>().map(|read| read()));
+            return Some(format!("{r:?}{node:?}{query:?}"));
+        }
         let mut own = node.clone();
         match node.kind() {
             Some(NodeKind::If) => {

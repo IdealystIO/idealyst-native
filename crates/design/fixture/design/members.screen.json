@@ -1,0 +1,18 @@
+{
+  "format":1, "kind":"screen", "name":"MembersScreen",
+  "state":[{"id":"query","type":"String","init":{"text":""}}],
+  "resources":[{"id":"members","query":"query","fetch":"fetch_members",
+    "preview":{"rows":["Ada","Lin"]},"blank":"No members yet","failed_title":"Cannot load members",
+    "retry_label":"Try again","no_match":"No matching members"}],
+  "tree":{"id":"body","c":"idea_ui::Stack","children":[
+    {"id":"search","c":"idea_ui::Field","props":{"value":{"bind":"query"}}},
+    {"id":"states","c":"idea_ui_layout::ListStates","resource":"members","regions":{
+      "loading":{"id":"wait","c":"idea_ui::Typography","props":{"content":{"text":"Loading members"}}},
+      "rows":{"id":"list","c":"idea_ui::List","children":[
+        {"id":"entries","for":"members","as":"member","key":"self","children":[
+          {"id":"row","c":"idea_ui::ListItem","props":{"label":{"read":"member"}}}
+        ]}
+      ]}
+    }}
+  ]}
+}

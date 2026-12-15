@@ -113,7 +113,7 @@ impl Cx<'_> {
             self.out.push(Diagnostic::error("bad-name", None, None, format!("`{}` must be a PascalCase identifier", m.name)));
         }
         let mut seen = BTreeSet::new();
-        for id in m.state.iter().map(|s| &s.id).chain(m.derived.iter().map(|d| &d.id)) {
+        for id in m.state.iter().map(|s| &s.id).chain(m.derived.iter().map(|d| &d.id)).chain(m.resources.iter().map(|r| &r.id)) {
             if !is_ident(id) {
                 self.out.push(Diagnostic::error("bad-id", None, Some(id), format!("state id `{id}` must be a snake_case identifier")));
             }
@@ -126,12 +126,40 @@ impl Cx<'_> {
                 self.out.push(Diagnostic::error("bad-init", None, Some(&s.id), format!("state `{}`: {e}", s.id)));
             }
         }
+        for r in &m.resources {
+            let error = |msg| Diagnostic::error("resource", None, Some(&r.id), msg);
+            if !is_ident(&r.fetch) || m.state(&r.query).is_none_or(|s| normalize_type(&s.ty) != "String") {
+                self.out.push(error("expected a fetch slot and String query state"));
+            }
+            if [&r.blank, &r.failed_title, &r.retry_label, &r.no_match].iter().any(|s| s.trim().is_empty()) {
+                self.out.push(error("supply blank, failed_title, retry_label and no_match text"));
+            }
+            if let crate::model::ResourcePreview::Rows(rows) = &r.preview {
+                if rows.iter().collect::<BTreeSet<_>>().len() != rows.len() {
+                    self.out.push(error("preview rows must have unique keys"));
+                }
+            }
+            let lists: Vec<_> = m.tree.walk().into_iter().filter(|n| n.resource.as_ref() == Some(&r.id)).collect();
+            if lists.is_empty()
+                || m.tree.walk().iter().any(|n| {
+                    n.each.as_ref() == Some(&r.id)
+                        && !lists.iter().any(|l| l.regions.get("rows").is_some_and(|rows| rows.find(&n.id).is_some()))
+                })
+            {
+                self.out.push(Diagnostic::warning(
+                    "list-states",
+                    None,
+                    Some(&r.id),
+                    "show the resource in ListStates.rows so loading, failure and empty states are visible",
+                ));
+            }
+        }
         let mut handlers = BTreeSet::new();
         for h in &m.handlers {
             if !is_ident(&h.id) {
                 self.out.push(Diagnostic::error("bad-id", None, Some(&h.id), format!("handler id `{}` must be a snake_case identifier", h.id)));
             }
-            if !handlers.insert(h.id.clone()) {
+            if seen.contains(&h.id) || !handlers.insert(h.id.clone()) {
                 self.out.push(Diagnostic::error("duplicate-id", None, Some(&h.id), format!("handler `{}` is declared twice", h.id)));
             }
             match (&h.slot, h.actions.is_empty()) {
@@ -225,6 +253,19 @@ impl Cx<'_> {
             ));
             return;
         };
+        if let Some(r) = &node.resource {
+            if node.c.as_deref() != Some("idea_ui_layout::ListStates")
+                || self.model.resource(r).is_none()
+                || !node.props.is_empty()
+                || node.regions.keys().any(|k| k != "rows" && k != "loading")
+                || !node.regions.get("rows").is_some_and(|rows| rows.walk().iter().any(|n| n.each.as_ref() == Some(r)))
+            {
+                self.out.push(Diagnostic::error(
+                    "list-states", Some(id), None,
+                    "bind a declared resource to ListStates with a matching for in regions.rows, optional loading and no manual props",
+                ));
+            }
+        }
         match kind {
             NodeKind::Primitive(path) => self.primitive(node,path),
             NodeKind::Component(path) => self.component(node, path),
@@ -265,6 +306,12 @@ impl Cx<'_> {
                 self.no_props_or_regions(node);
                 let each = node.each.as_deref().unwrap_or_default();
                 let entry = match self.model.state(each).map(|s| normalize_type(&s.ty)) {
+                    None if self.model.resource(each).is_some() => {
+                        if node.key.as_deref() != Some("self") {
+                            self.out.push(Diagnostic::error("bad-for", Some(id), None, "resource rows use key self"));
+                        }
+                        Some("String".into())
+                    }
                     Some(ty) => match ty.strip_prefix("Vec<").and_then(|t| t.strip_suffix('>')) {
                         Some(entry) => Some(entry.to_string()),
                         None => {

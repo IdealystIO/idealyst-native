@@ -270,8 +270,8 @@ fn apply_one(model: &mut Model, op: &Op) -> Result<(), String> {
         }
         Op::SetFile { field, value } => {
             let mut raw = serde_json::to_value(&*model).expect("a model serializes");
-            if !matches!(field.as_str(), "name" | "doc" | "strict_theme" | "palette" | "output") {
-                return Err(format!("`{field}` can't be set this way (name, doc, strict_theme, palette, output)"));
+            if !matches!(field.as_str(), "name" | "doc" | "strict_theme" | "palette" | "resources" | "output") {
+                return Err(format!("`{field}` can't be set this way (name, doc, strict_theme, palette, resources, output)"));
             }
             raw[field.as_str()] = value.clone();
             *model = serde_json::from_value(raw).map_err(|e| format!("`{field}`: {e}"))?;
