@@ -17,3 +17,5 @@ recorded_at_epoch,scenario_id,run_id,framework_commit,model,rubric_points,max_po
 1797363352,design-settings,run-15,b114fb9b3,gpt-6.3-astra,32,39,32.482,72587,4652,100,29,55,0,9,21,15,4,0,0,true,0,,,,,,codex,medium
 1797364329,design-settings,run-16,b114fb9b3,gpt-6.2-sol,33,39,33.462,153083,24283,176,62,117,1,19,23,16,3,0,0,false,7,,,,,,codex,medium
 1797365162,design-settings,run-17,b114fb9b3,gpt-6.2-sol,34,39,34.480,79640,22926,93,20,66,8,15,14,16,3,0,0,false,7,,,,,,codex,low
+1797366111,design-settings,run-18,b114fb9b3,gpt-6.2-sol,39,39,39.483,68709,21119,77,13,57,0,16,11,19,0,0,0,true,0,,,,,,codex,low
+1797367192,design-settings,run-19,b114fb9b3,gpt-6.2-sol,33,39,33.477,92193,101903,59,12,31,1,11,15,16,3,0,0,true,0,,,,,,codex,low
