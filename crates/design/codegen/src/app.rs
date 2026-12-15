@@ -50,6 +50,7 @@ pub fn generate_app(
             r.id, r.label
         );
     }
+    let title = app.sidebar_title.as_ref().map(|s| format!(", sidebar_title = Some({s:?}.to_string())")).unwrap_or_default();
     let root = &app.routes[0];
     format!(
         r#"{mark} from {source}: edit the model, not this file.
@@ -80,7 +81,7 @@ pub fn {name}() -> Element {{
 {tabs}            ]);
             let outlet = navigator_outlet().build();
             ui! {{
-                {name}RouteFrame(tabs = tabs, active = rx!(active.get().to_string()), navigate = navigate, swap = {swap}) {{
+                {name}RouteFrame(tabs = tabs, active = rx!(active.get().to_string()), navigate = navigate, swap = {swap}{title}) {{
                     outlet
                 }}
             }}

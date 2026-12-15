@@ -1,4 +1,4 @@
-use idea_ui::{Stack, Tab, Tabs};
+use idea_ui::{Stack, Tab, Tabs, Typography};
 use idea_ui_layout::{AppFrame, SidebarItem, SidebarState, SidebarToggle};
 use runtime_core::{Reactive, Signal};
 
@@ -8,6 +8,7 @@ fn RouteFrame(
     active: Reactive<String>,
     #[prop(required)] navigate: Rc<dyn Fn(&str)>,
     #[prop(static)] swap: bool,
+    #[prop(static)] sidebar_title: Option<String>,
     children: Vec<Element>,
 ) -> Element {
     let sidebar = SidebarState::default();
@@ -15,7 +16,12 @@ fn RouteFrame(
     let current = active.clone();
     let menu = ui! {
         Stack() {
-            for tab in tabs.get(), key = tab.id.clone() {
+            if let Some(title) = sidebar_title {
+                if !sidebar.is_drawer() {
+                    Typography(content = title.clone())
+                }
+            }
+            for tab in (if !sidebar.is_drawer() || sidebar.drawer.get() { tabs.get() } else { Vec::new() }), key = tab.id.clone() {
                 SidebarItem(
                     sidebar = sidebar,
                     label = tab.label.get(),

@@ -1,0 +1,116 @@
+{
+  "format": 1,
+  "kind": "screen",
+  "name": "CollectionStatesCustomers",
+  "palette": [
+    "kit"
+  ],
+  "state": [
+    {
+      "id": "query",
+      "type": "String",
+      "init": {
+        "text": ""
+      }
+    }
+  ],
+  "resources": [
+    {
+      "id": "customers",
+      "query": "query",
+      "fetch": "load_customers",
+      "preview": {
+        "rows": [
+          "Northwind · Enterprise",
+          "Contoso · Team"
+        ]
+      },
+      "blank": "No customers yet",
+      "failed_title": "Couldn't load customers",
+      "retry_label": "Try again",
+      "no_match": "No matching customers"
+    }
+  ],
+  "tree": {
+    "id": "page",
+    "c": "idea_ui_layout::Page",
+    "props": {
+      "variant": {
+        "choice": "Content"
+      }
+    },
+    "regions": {
+      "body": {
+        "id": "body",
+        "c": "idea_ui::Stack",
+        "props": {
+          "gap": {
+            "choice": "lg"
+          }
+        },
+        "children": [
+          {
+            "id": "add",
+            "c": "idea_ui::Button",
+            "props": {
+              "label": {
+                "text": "Add customer"
+              }
+            }
+          },
+          {
+            "id": "query_field",
+            "c": "idea_ui::Field",
+            "props": {
+              "label": {
+                "text": "Search customers"
+              },
+              "value": {
+                "bind": "query"
+              }
+            }
+          },
+          {
+            "id": "states",
+            "c": "idea_ui_layout::ListStates",
+            "resource": "customers",
+            "regions": {
+              "rows": {
+                "id": "list",
+                "c": "idea_ui::List",
+                "children": [
+                  {
+                    "id": "entries",
+                    "for": "customers",
+                    "as": "customer",
+                    "key": "self",
+                    "children": [
+                      {
+                        "id": "row",
+                        "c": "idea_ui::ListItem",
+                        "props": {
+                          "label": {
+                            "read": "customer"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "header": {
+        "id": "header",
+        "c": "idea_ui_layout::PageHeader",
+        "props": {
+          "title": {
+            "text": "Customers"
+          }
+        }
+      }
+    }
+  }
+}

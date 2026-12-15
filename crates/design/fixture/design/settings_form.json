@@ -1,0 +1,232 @@
+{
+  "format": 1,
+  "kind": "screen",
+  "name": "SettingsForm",
+  "palette": [
+    "kit"
+  ],
+  "state": [
+    {
+      "id": "display_name",
+      "type": "String",
+      "init": {
+        "text": ""
+      }
+    },
+    {
+      "id": "email",
+      "type": "String",
+      "init": {
+        "text": ""
+      }
+    },
+    {
+      "id": "updates",
+      "type": "bool",
+      "init": {
+        "bool": true
+      }
+    },
+    {
+      "id": "confirm",
+      "type": "bool",
+      "init": {
+        "bool": false
+      }
+    }
+  ],
+  "handlers": [
+    {
+      "id": "toggle_confirm",
+      "do": [
+        {
+          "toggle": "confirm"
+        }
+      ]
+    }
+  ],
+  "tree": {
+    "id": "page",
+    "c": "idea_ui_layout::Page",
+    "props": {
+      "variant": {
+        "choice": "Content"
+      }
+    },
+    "regions": {
+      "body": {
+        "id": "body",
+        "c": "idea_ui::Stack",
+        "props": {
+          "gap": {
+            "choice": "lg"
+          }
+        },
+        "children": [
+          {
+            "id": "profile",
+            "c": "idea_ui_layout::Section",
+            "props": {
+              "title": {
+                "text": "Profile"
+              }
+            },
+            "children": [
+              {
+                "id": "fields",
+                "c": "idea_ui_layout::FieldGrid",
+                "props": {
+                  "columns": {
+                    "number": 2.0
+                  }
+                },
+                "children": [
+                  {
+                    "id": "display_name_field",
+                    "c": "idea_ui::Field",
+                    "props": {
+                      "label": {
+                        "text": "Display name"
+                      },
+                      "value": {
+                        "bind": "display_name"
+                      }
+                    }
+                  },
+                  {
+                    "id": "email_field",
+                    "c": "idea_ui::Field",
+                    "props": {
+                      "label": {
+                        "text": "Email"
+                      },
+                      "value": {
+                        "bind": "email"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "save",
+                "c": "idea_ui::Button",
+                "props": {
+                  "label": {
+                    "text": "Save profile"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "id": "notifications",
+            "c": "idea_ui_layout::Section",
+            "props": {
+              "subtitle": {
+                "text": "Changes here apply immediately."
+              },
+              "title": {
+                "text": "Notifications"
+              }
+            },
+            "children": [
+              {
+                "id": "switch",
+                "c": "idea_ui::Switch",
+                "props": {
+                  "label": {
+                    "text": "Product updates"
+                  },
+                  "value": {
+                    "bind": "updates"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "id": "danger",
+            "c": "idea_ui_layout::Section",
+            "props": {
+              "title": {
+                "text": "Danger zone"
+              }
+            },
+            "children": [
+              {
+                "id": "delete",
+                "c": "idea_ui::Button",
+                "props": {
+                  "label": {
+                    "text": "Delete workspace"
+                  },
+                  "on_click": {
+                    "handler": "toggle_confirm"
+                  },
+                  "tone": {
+                    "choice": "danger"
+                  },
+                  "variant": {
+                    "choice": "outlined"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "header": {
+        "id": "header",
+        "c": "idea_ui_layout::PageHeader",
+        "props": {
+          "title": {
+            "text": "Settings"
+          }
+        }
+      }
+    },
+    "children": [
+      {
+        "id": "dialog",
+        "c": "idea_ui_layout::Dialog",
+        "props": {
+          "on_close": {
+            "handler": "toggle_confirm"
+          },
+          "open": {
+            "read": "confirm"
+          },
+          "title": {
+            "text": "Delete this workspace?"
+          }
+        },
+        "regions": {
+          "body": {
+            "id": "warning",
+            "c": "idea_ui::Typography",
+            "props": {
+              "content": {
+                "text": "Every project and member will be removed."
+              }
+            }
+          },
+          "footer": {
+            "id": "confirm_button",
+            "c": "idea_ui::Button",
+            "props": {
+              "label": {
+                "text": "Delete for good"
+              },
+              "on_click": {
+                "handler": "toggle_confirm"
+              },
+              "tone": {
+                "choice": "danger"
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}

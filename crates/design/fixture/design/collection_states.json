@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "kind": "app",
+  "name": "CollectionStates",
+  "navigator": "stack",
+  "routes": [
+    {
+      "id": "customers",
+      "path": "/",
+      "label": "Customers",
+      "screen": "design/collection_states_customers.screen.json"
+    },
+    {
+      "id": "empty",
+      "path": "/empty",
+      "label": "Empty",
+      "screen": "design/collection_states_empty.screen.json"
+    },
+    {
+      "id": "error",
+      "path": "/error",
+      "label": "Error",
+      "screen": "design/collection_states_error.screen.json"
+    }
+  ]
+}

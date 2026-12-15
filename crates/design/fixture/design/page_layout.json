@@ -1,0 +1,100 @@
+{
+  "format": 1,
+  "kind": "screen",
+  "name": "PageLayout",
+  "palette": [
+    "kit"
+  ],
+  "tree": {
+    "id": "page",
+    "c": "idea_ui_layout::Page",
+    "props": {
+      "variant": {
+        "choice": "Content"
+      }
+    },
+    "regions": {
+      "body": {
+        "id": "body",
+        "c": "idea_ui::Stack",
+        "props": {
+          "gap": {
+            "choice": "lg"
+          }
+        },
+        "children": [
+          {
+            "id": "description",
+            "c": "idea_ui::Typography",
+            "props": {
+              "content": {
+                "text": "Plan and invoices for your workspace"
+              }
+            }
+          },
+          {
+            "id": "plan",
+            "c": "idea_ui_layout::Section",
+            "props": {
+              "title": {
+                "text": "Current plan"
+              }
+            },
+            "children": [
+              {
+                "id": "tier",
+                "c": "idea_ui::Typography",
+                "props": {
+                  "content": {
+                    "text": "Team"
+                  }
+                }
+              },
+              {
+                "id": "change",
+                "c": "idea_ui::Button",
+                "props": {
+                  "label": {
+                    "text": "Change plan"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "id": "invoices",
+            "c": "idea_ui_layout::Section",
+            "props": {
+              "title": {
+                "text": "Invoices"
+              }
+            },
+            "children": [
+              {
+                "id": "download",
+                "c": "idea_ui::Button",
+                "props": {
+                  "label": {
+                    "text": "Download the PDF"
+                  },
+                  "variant": {
+                    "choice": "outlined"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "header": {
+        "id": "header",
+        "c": "idea_ui_layout::PageHeader",
+        "props": {
+          "title": {
+            "text": "Billing"
+          }
+        }
+      }
+    }
+  }
+}

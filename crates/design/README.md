@@ -150,3 +150,30 @@ Guidance is embedded and needs no preview host build.
 When changing the kit rules, copy `crates/ui/idea-ui-layout/RULES.md`
 to `crates/design/mcp/RULES.md` for packaging. The fixture's `guide`
 test checks the files match.
+
+## Starting from a recipe or model
+
+Pass `from` and a fresh PascalCase `name` to `design_new`. For example,
+`{"from":"settings_form","name":"TeamSettings"}` creates an editable
+settings screen. A screen or component copied from a project JSON path
+starts with its own default output path. A copied app keeps references
+to the original screens. To start with independent destinations, use
+one of the app recipes. The tool checks all destination paths before
+writing and never replaces existing models.
+
+| Recipe | Starting model |
+| --- | --- |
+| `settings_form` | Profile fields, live notification switch and a confirmation dialog |
+| `sign_in` | Sign-in form with secure password entry |
+| `page_layout` | Billing page with plan and invoice sections |
+| `dashboard` | Responsive StatGrid and account list |
+| `brand_module` | Product demo page. Keep theme installation and tokens in brand.rs. |
+| `app_shell_sidebar` | Three stack destinations with a drawer on phones |
+| `app_shell_tabs` | Three swap destinations and a pinned sidebar title on desktop |
+| `list_detail_adaptive` | SplitView with project and missing-project routes |
+| `collection_states` | Populated, empty and failed routes with a searchable ListStates |
+
+These are design starting points. Wire product actions such as saving,
+authentication and deletion before shipping. In collection_states fill
+each generated fetch slot to match the sample data. Run the fixture's
+`recipes` test for every recipe's declared render cases.

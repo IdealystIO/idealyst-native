@@ -16,6 +16,7 @@ idea-ui = { workspace = true }
 idea-ui-layout = { workspace = true }
 
 [dev-dependencies]
+mcp-design-server = { workspace = true }
 design-mcp = { workspace = true }
 # The proof: check, preview and regenerate the model in-process, then
 # render the compiled screen and lint it.

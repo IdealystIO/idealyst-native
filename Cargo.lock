@@ -3626,6 +3626,7 @@ dependencies = [
  "idea-ui",
  "idea-ui-layout",
  "lint",
+ "mcp-design-server",
  "runtime-core",
  "runtime-shared",
  "runtime-vocabulary",

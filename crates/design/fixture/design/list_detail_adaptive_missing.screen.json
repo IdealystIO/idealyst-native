@@ -1,0 +1,133 @@
+{
+  "format": 1,
+  "kind": "screen",
+  "name": "ListDetailAdaptiveMissing",
+  "palette": [
+    "kit"
+  ],
+  "handlers": [
+    {
+      "id": "atlas",
+      "do": [
+        {
+          "navigate": "atlas"
+        }
+      ]
+    },
+    {
+      "id": "beacon",
+      "do": [
+        {
+          "navigate": "beacon"
+        }
+      ]
+    }
+  ],
+  "tree": {
+    "id": "page",
+    "c": "idea_ui_layout::Page",
+    "props": {
+      "variant": {
+        "choice": "Blank"
+      }
+    },
+    "regions": {
+      "body": {
+        "id": "split",
+        "c": "idea_ui_layout::SplitView",
+        "props": {
+          "grow": {
+            "bool": true
+          },
+          "mode": {
+            "choice": "Nav"
+          },
+          "open": {
+            "bool": true
+          }
+        },
+        "regions": {
+          "first": {
+            "id": "first",
+            "c": "idea_ui::Stack",
+            "props": {
+              "gap": {
+                "choice": "lg"
+              }
+            },
+            "children": [
+              {
+                "id": "new",
+                "c": "idea_ui::Button",
+                "props": {
+                  "label": {
+                    "text": "New project"
+                  }
+                }
+              },
+              {
+                "id": "open_atlas",
+                "c": "idea_ui::Button",
+                "props": {
+                  "label": {
+                    "text": "Atlas"
+                  },
+                  "on_click": {
+                    "handler": "atlas"
+                  },
+                  "variant": {
+                    "choice": "outlined"
+                  }
+                }
+              },
+              {
+                "id": "open_beacon",
+                "c": "idea_ui::Button",
+                "props": {
+                  "label": {
+                    "text": "Beacon"
+                  },
+                  "on_click": {
+                    "handler": "beacon"
+                  },
+                  "variant": {
+                    "choice": "outlined"
+                  }
+                }
+              }
+            ]
+          },
+          "second": {
+            "id": "second",
+            "c": "idea_ui::Stack",
+            "props": {
+              "gap": {
+                "choice": "lg"
+              }
+            },
+            "children": [
+              {
+                "id": "missing",
+                "c": "idea_ui::Typography",
+                "props": {
+                  "content": {
+                    "text": "Project not found"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "header": {
+        "id": "header",
+        "c": "idea_ui_layout::PageHeader",
+        "props": {
+          "title": {
+            "text": "Projects"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "kind": "app",
+  "name": "AppShellTabs",
+  "navigator": "swap",
+  "sidebar_title": "Acme",
+  "routes": [
+    {
+      "id": "home",
+      "path": "/",
+      "label": "Home",
+      "screen": "design/app_shell_tabs_home.screen.json"
+    },
+    {
+      "id": "activity",
+      "path": "/activity",
+      "label": "Activity",
+      "screen": "design/app_shell_tabs_activity.screen.json"
+    },
+    {
+      "id": "profile",
+      "path": "/profile",
+      "label": "Profile",
+      "screen": "design/app_shell_tabs_profile.screen.json"
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "kind": "app",
+  "name": "AppShellSidebar",
+  "navigator": "stack",
+  "routes": [
+    {
+      "id": "overview",
+      "path": "/",
+      "label": "Overview",
+      "screen": "design/app_shell_sidebar_overview.screen.json"
+    },
+    {
+      "id": "projects",
+      "path": "/projects",
+      "label": "Projects",
+      "screen": "design/app_shell_sidebar_projects.screen.json"
+    },
+    {
+      "id": "settings",
+      "path": "/settings",
+      "label": "Settings",
+      "screen": "design/app_shell_sidebar_settings.screen.json"
+    }
+  ]
+}

@@ -1,0 +1,205 @@
+{
+  "format": 1,
+  "kind": "screen",
+  "name": "Dashboard",
+  "palette": [
+    "kit"
+  ],
+  "tree": {
+    "id": "page",
+    "c": "idea_ui_layout::Page",
+    "props": {
+      "variant": {
+        "choice": "Content"
+      }
+    },
+    "regions": {
+      "body": {
+        "id": "body",
+        "c": "idea_ui::Stack",
+        "props": {
+          "gap": {
+            "choice": "lg"
+          }
+        },
+        "children": [
+          {
+            "id": "metrics",
+            "c": "idea_ui_layout::StatGrid",
+            "children": [
+              {
+                "id": "open",
+                "c": "idea_ui::Card",
+                "children": [
+                  {
+                    "id": "open_label",
+                    "c": "idea_ui::Typography",
+                    "props": {
+                      "content": {
+                        "text": "Open invoices"
+                      }
+                    }
+                  },
+                  {
+                    "id": "open_value",
+                    "c": "idea_ui::Typography",
+                    "props": {
+                      "content": {
+                        "text": "$12,480"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "overdue",
+                "c": "idea_ui::Card",
+                "children": [
+                  {
+                    "id": "overdue_label",
+                    "c": "idea_ui::Typography",
+                    "props": {
+                      "content": {
+                        "text": "Overdue"
+                      }
+                    }
+                  },
+                  {
+                    "id": "overdue_value",
+                    "c": "idea_ui::Typography",
+                    "props": {
+                      "content": {
+                        "text": "3"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "projects",
+                "c": "idea_ui::Card",
+                "children": [
+                  {
+                    "id": "projects_label",
+                    "c": "idea_ui::Typography",
+                    "props": {
+                      "content": {
+                        "text": "Active projects"
+                      }
+                    }
+                  },
+                  {
+                    "id": "projects_value",
+                    "c": "idea_ui::Typography",
+                    "props": {
+                      "content": {
+                        "text": "14"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "customers",
+                "c": "idea_ui::Card",
+                "children": [
+                  {
+                    "id": "customers_label",
+                    "c": "idea_ui::Typography",
+                    "props": {
+                      "content": {
+                        "text": "New customers"
+                      }
+                    }
+                  },
+                  {
+                    "id": "customers_value",
+                    "c": "idea_ui::Typography",
+                    "props": {
+                      "content": {
+                        "text": "6"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "attention",
+            "c": "idea_ui_layout::Section",
+            "props": {
+              "title": {
+                "text": "Needs attention"
+              }
+            },
+            "children": [
+              {
+                "id": "accounts",
+                "c": "idea_ui::List",
+                "children": [
+                  {
+                    "id": "contoso",
+                    "c": "idea_ui::ListItem",
+                    "props": {
+                      "label": {
+                        "text": "Contoso"
+                      }
+                    }
+                  },
+                  {
+                    "id": "fabrikam",
+                    "c": "idea_ui::ListItem",
+                    "props": {
+                      "label": {
+                        "text": "Fabrikam"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "activity",
+            "c": "idea_ui_layout::Section",
+            "props": {
+              "title": {
+                "text": "Recent activity"
+              }
+            },
+            "children": [
+              {
+                "id": "payment",
+                "c": "idea_ui::Typography",
+                "props": {
+                  "content": {
+                    "text": "Invoice paid by Northwind"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "id": "export",
+            "c": "idea_ui::Button",
+            "props": {
+              "label": {
+                "text": "Export"
+              }
+            }
+          }
+        ]
+      },
+      "header": {
+        "id": "header",
+        "c": "idea_ui_layout::PageHeader",
+        "props": {
+          "title": {
+            "text": "Overview"
+          }
+        }
+      }
+    }
+  }
+}

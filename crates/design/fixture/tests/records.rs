@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use design_host::render::{RenderRequest, ThemeChoice};
 use design_model::spell::{SpellItem, Spelled};
-use design_model::{Model, Vocabulary, check};
+use design_model::{check, Model, Vocabulary};
 
 fn vocab() -> Vocabulary {
     let mut v = design_host::vocabulary::build("design_fixture");
@@ -122,7 +122,7 @@ fn regression_a_model_sets_a_flows_steps_and_a_radio_groups_options() {
 
 #[test]
 fn bounded_layouts_check_generate_and_preview() {
-    use design_model::{Layout, ModelKind, Node, Value, scaffold};
+    use design_model::{scaffold, Layout, ModelKind, Node, Value};
 
     let v = vocab();
     for (layout, name, file) in [
@@ -201,12 +201,11 @@ fn bounded_layouts_check_generate_and_preview() {
                             }
                         },
                     )
-                    .html
                 })
                 .unwrap()
                 .join()
                 .unwrap();
-            let text = design_host::render::visible_text(&html);
+            let text = design_host::render::rendered_text(&html.html, &html.head_css);
             assert!(
                 text.split_whitespace().eq(page.text.split_whitespace()),
                 "{layout} at {width}: {text} vs {}",

@@ -1,0 +1,126 @@
+{
+  "format": 1,
+  "kind": "screen",
+  "name": "SignIn",
+  "palette": [
+    "kit"
+  ],
+  "state": [
+    {
+      "id": "email",
+      "type": "String",
+      "init": {
+        "text": ""
+      }
+    },
+    {
+      "id": "password",
+      "type": "String",
+      "init": {
+        "text": ""
+      }
+    }
+  ],
+  "tree": {
+    "id": "page",
+    "c": "idea_ui_layout::Page",
+    "props": {
+      "variant": {
+        "choice": "Content"
+      }
+    },
+    "regions": {
+      "body": {
+        "id": "body",
+        "c": "idea_ui::Stack",
+        "props": {
+          "gap": {
+            "choice": "lg"
+          }
+        },
+        "children": [
+          {
+            "id": "credentials",
+            "c": "idea_ui_layout::Section",
+            "props": {
+              "title": {
+                "text": "Sign in to Acme"
+              }
+            },
+            "children": [
+              {
+                "id": "email_field",
+                "c": "idea_ui::Field",
+                "props": {
+                  "label": {
+                    "text": "Email"
+                  },
+                  "value": {
+                    "bind": "email"
+                  }
+                }
+              },
+              {
+                "id": "password_field",
+                "c": "idea_ui::Field",
+                "props": {
+                  "label": {
+                    "text": "Password"
+                  },
+                  "secure": {
+                    "bool": true
+                  },
+                  "value": {
+                    "bind": "password"
+                  }
+                }
+              },
+              {
+                "id": "submit",
+                "c": "idea_ui::Button",
+                "props": {
+                  "label": {
+                    "text": "Sign in"
+                  }
+                }
+              },
+              {
+                "id": "forgot",
+                "c": "idea_ui::Button",
+                "props": {
+                  "label": {
+                    "text": "Forgot password?"
+                  },
+                  "variant": {
+                    "choice": "outlined"
+                  }
+                }
+              },
+              {
+                "id": "create_account",
+                "c": "idea_ui::Button",
+                "props": {
+                  "label": {
+                    "text": "Create an account"
+                  },
+                  "variant": {
+                    "choice": "outlined"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "header": {
+        "id": "header",
+        "c": "idea_ui_layout::PageHeader",
+        "props": {
+          "title": {
+            "text": "Acme"
+          }
+        }
+      }
+    }
+  }
+}

@@ -133,12 +133,11 @@ fn deep_links_match_the_selected_preview() {
                                 _ => runtime_core::ui! {portfolio::Portfolio()},
                             }
                         })
-                        .html
                     })
                     .unwrap()
                     .join()
                     .unwrap();
-                let text = design_host::render::visible_text(&rendered);
+                let text = design_host::render::rendered_text(&rendered.html, &rendered.head_css);
                 assert!(
                     text.contains(expected[i])
                         && text.split_whitespace().eq(preview.text.split_whitespace()),

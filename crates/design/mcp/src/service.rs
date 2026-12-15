@@ -49,6 +49,8 @@ pub struct VocabularyRequest {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct NewRequest {
+    /// Recipe slug or existing model .json path. App copies retain screen references.
+    pub from: Option<String>,
     /// `screen` (default), `component` or `app`.
     pub kind: Option<String>,
     /// PascalCase name (`SettingsScreen`).
@@ -468,13 +470,29 @@ impl DesignService {
     }
 
     #[tool(
-        description = "Start an app with routes or a new model on a kit layout: a Page with a PageHeader and a content, table, blank, split_nav, split_detail, inspector or flow body, written to design/<name>.json."
+        description = "Pass from with a recipe slug or a model .json path to start from it. Start an app with routes or a new model on a kit layout: a Page with a PageHeader and a content, table, blank, split_nav, split_detail, inspector or flow body, written to design/<name>.json."
     )]
     async fn design_new(&self, Parameters(req): Parameters<NewRequest>) -> Result<CallToolResult, McpError> {
         let path = req.path.unwrap_or_else(|| format!("design/{}.json", snake_case(&req.name)));
         let file = self.root().join(&path);
         if file.exists() {
             return fail(format!("{path} already exists"));
+        }
+        if let Some(from) = &req.from {
+            let root = self.root();
+            let files = tri!(design_mcp::starters::create(&root, from, &req.name, &path));
+            for (dest, body) in &files {
+                let output = root.join(dest);
+                tri!(std::fs::create_dir_all(output.parent().unwrap()));
+                use std::io::Write;
+                tri!(tri!(std::fs::File::create_new(output)).write_all(body.as_bytes()));
+            }
+            let note = match from.as_str() {
+                "brand_module" => " Brand tokens stay in brand.rs. See design_guide recipe brand_module.",
+                "collection_states" => " Fill each load_customers slot for the corresponding demo route.",
+                _ => "",
+            };
+            return ok(format!("Wrote {}.{note}\n{}", files.keys().cloned().collect::<Vec<_>>().join(", "), files[&path]));
         }
         if req.kind.as_deref() == Some("app") {
             let app: App = tri!(serde_json::from_value(

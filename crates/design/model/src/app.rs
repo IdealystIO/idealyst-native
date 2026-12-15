@@ -10,6 +10,8 @@ pub struct App {
     pub kind: AppKind,
     pub name: String,
     pub navigator: Navigator,
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    pub sidebar_title: Option<String>,
     pub routes: Vec<Route>,
 }
 
@@ -40,8 +42,8 @@ impl App {
     pub fn edit(&self, ops: Vec<serde_json::Value>) -> Result<Self, String> {
         let mut raw = serde_json::json!(self);
         for (i, op) in ops.into_iter().enumerate() {
-            let Some(field @ ("routes" | "navigator" | "name")) = op["field"].as_str() else {
-                return Err(format!("op {i}: app fields are routes, navigator and name"));
+            let Some(field @ ("routes" | "navigator" | "sidebar_title" | "name")) = op["field"].as_str() else {
+                return Err(format!("op {i}: app fields are routes, navigator, sidebar_title and name"));
             };
             if op["op"] != "set_file" {
                 return Err(format!("op {i}: use set_file for app edits"));

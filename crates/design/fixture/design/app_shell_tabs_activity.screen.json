@@ -1,0 +1,48 @@
+{
+  "format": 1,
+  "kind": "screen",
+  "name": "AppShellTabsActivity",
+  "palette": [
+    "kit"
+  ],
+  "tree": {
+    "id": "page",
+    "c": "idea_ui_layout::Page",
+    "props": {
+      "variant": {
+        "choice": "Content"
+      }
+    },
+    "regions": {
+      "body": {
+        "id": "body",
+        "c": "idea_ui::Stack",
+        "props": {
+          "gap": {
+            "choice": "lg"
+          }
+        },
+        "children": [
+          {
+            "id": "subtitle",
+            "c": "idea_ui::Typography",
+            "props": {
+              "content": {
+                "text": "Nothing new since yesterday."
+              }
+            }
+          }
+        ]
+      },
+      "header": {
+        "id": "header",
+        "c": "idea_ui_layout::PageHeader",
+        "props": {
+          "title": {
+            "text": "Activity"
+          }
+        }
+      }
+    }
+  }
+}

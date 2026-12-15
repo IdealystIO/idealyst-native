@@ -114,7 +114,7 @@ pub fn render_route(
         }
     };
     let (page, notes) = page;
-    let text = visible_text(&page.html);
+    let text = rendered_text(&page.html, &page.head_css);
     let outline = outline(model, &text);
     let document = backend_ssr::render_document(&page, None, None, None);
     Ok(Rendered { html: page.html, head_css: page.head_css, document, text, outline, notes })
@@ -160,7 +160,7 @@ pub(crate) fn ssr(
                         let screen=walker.node(&tree, &HashMap::new());
                         let Some((app,active))=frame else {return screen};
                         let tabs=signal(app.routes.into_iter().map(|r|Tab::new(r.id,r.label)).collect::<Vec<_>>());
-                        ui!{RouteFrame(tabs=tabs, active=active, navigate=Rc::new(|_:&str|{}) as Rc<dyn Fn(&str)>, swap=app.navigator==Navigator::Swap){screen}}
+                        ui!{RouteFrame(tabs=tabs, active=active, navigate=Rc::new(|_:&str|{}) as Rc<dyn Fn(&str)>, swap=app.navigator==Navigator::Swap, sidebar_title=app.sidebar_title){screen}}
                     }
                 }
             });
@@ -201,6 +201,62 @@ pub(crate) fn runtime_value(v: &design_model::ControlValue) -> ControlValue {
     design_live::walk::runtime_value(v)
 }
 
+/// Exclude collapsed panes from outlines. SplitView keeps both regions
+/// mounted, with a transparent, clipped frame on the hidden one.
+pub fn rendered_text(html: &str, css: &str) -> String {
+    let styles = crate::probe::resolve(html, css);
+    let mut styles = styles.iter();
+    let mut hidden = 0usize;
+    let mut out = String::new();
+    for chunk in html.split('<') {
+        let Some((tag, tail)) = chunk.split_once('>') else {
+            out.push_str(chunk);
+            continue;
+        };
+        if tag.starts_with('/') {
+            hidden = hidden.saturating_sub(1);
+        } else if !tag.starts_with('!') {
+            let name = tag.split([' ', '/']).next().unwrap_or_default();
+            let style = styles.next().map(|(_, s)| s);
+            if !tag.ends_with('/')
+                && !matches!(
+                    name,
+                    "input"
+                        | "img"
+                        | "br"
+                        | "hr"
+                        | "source"
+                        | "track"
+                        | "wbr"
+                        | "meta"
+                        | "link"
+                        | "area"
+                        | "base"
+                        | "col"
+                        | "embed"
+                        | "param"
+                )
+            {
+                if hidden > 0
+                    || style.is_some_and(|s| {
+                        s.get("opacity").and_then(|v| v.parse::<f32>().ok()) == Some(0.)
+                            && s.get("overflow").is_some_and(|v| v == "hidden")
+                    })
+                {
+                    hidden += 1;
+                }
+            }
+        }
+        if hidden == 0 {
+            if !out.ends_with(' ') {
+                out.push(' ');
+            }
+            out.push_str(tail);
+        }
+    }
+    decode_entities(out)
+}
+
 /// HTML text with tags stripped and the common entities decoded.
 pub fn visible_text(html: &str) -> String {
     let mut out = String::with_capacity(html.len() / 4);
@@ -218,6 +274,10 @@ pub fn visible_text(html: &str) -> String {
             _ => {}
         }
     }
+    decode_entities(out)
+}
+
+fn decode_entities(out: String) -> String {
     out.replace("&amp;", "&").replace("&#39;", "'").replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">")
 }
 

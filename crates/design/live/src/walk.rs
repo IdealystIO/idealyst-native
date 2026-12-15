@@ -286,7 +286,9 @@ impl Walker {
                 let n = n.clone();
                 move || this.child(&n, &items)
             };
-            let rows = slot(&node.regions["rows"]);
+            // The theme probe renders an isolated node with its regions stripped.
+            let rows = node.regions.get("rows").map(slot);
+            let rows = move || rows.as_ref().map_or_else(|| fragment(Vec::new()), |build| build());
             let loading = node.regions.get("loading").map(|n| OptionalSlot::from(slot(n))).unwrap_or_default();
             return ui! {
                 ListStates(phase=phase,is_empty=empty,narrowed=narrowed,blank=Blank::new(r.blank),

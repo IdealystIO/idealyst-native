@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "kind": "app",
+  "name": "ListDetailAdaptive",
+  "navigator": "stack",
+  "routes": [
+    {
+      "id": "projects",
+      "path": "/",
+      "label": "Projects",
+      "screen": "design/list_detail_adaptive_projects.screen.json"
+    },
+    {
+      "id": "atlas",
+      "path": "/projects/atlas",
+      "label": "Atlas",
+      "screen": "design/list_detail_adaptive_atlas.screen.json"
+    },
+    {
+      "id": "beacon",
+      "path": "/projects/beacon",
+      "label": "Beacon",
+      "screen": "design/list_detail_adaptive_beacon.screen.json"
+    },
+    {
+      "id": "missing",
+      "path": "/projects/nope",
+      "label": "Not found",
+      "screen": "design/list_detail_adaptive_missing.screen.json"
+    }
+  ]
+}
