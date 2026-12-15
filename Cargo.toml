@@ -538,12 +538,12 @@ license = "MIT OR Apache-2.0"
 # `idealyst::entry!(<lib>)` in `src/main.rs`, and builds with plain
 # cargo — there is no CLI-generated web wrapper crate any more.
 idealyst = { path = "crates/idealyst", version = "18.0.0", registry = "idealyst" }
-runtime-core = { path = "crates/runtime/core", version = "15.1.0", registry = "idealyst" }
+runtime-core = { path = "crates/runtime/core", version = "15.0.0", registry = "idealyst" }
 runtime-shared = { path = "crates/runtime/shared", version = "10.1.0", registry = "idealyst" }
 runtime-world = { path = "crates/runtime/world", version = "2.1.0", registry = "idealyst" }
 runtime-tls = { path = "crates/runtime/tls", version = "0.1.1", registry = "idealyst" }
 runtime-scene = { path = "crates/runtime/scene", version = "3.1.0", registry = "idealyst" }
-runtime-vocabulary = { path = "crates/runtime/vocabulary", version = "16.1.0", registry = "idealyst" }
+runtime-vocabulary = { path = "crates/runtime/vocabulary", version = "16.0.0", registry = "idealyst" }
 runtime-template = { path = "crates/runtime/template", version = "1.5.1", registry = "idealyst" }
 # Fast non-cryptographic integer hasher (rustc's own FxHash). Used in the
 # reactive core's hot-path collections keyed by internal Signal/Effect ids,
@@ -689,10 +689,10 @@ runtime-server-shell-native = { path = "crates/dev/runtime-server-shell", versio
 # crate's own defaults.
 idea-theme = { path = "crates/ui/idea-theme", version = "21.0.0", registry = "idealyst" }
 idea-theme-editor = { path = "crates/ui/idea-theme-editor", version = "28.0.0", registry = "idealyst" }
-idea-ui = { path = "crates/ui/idea-ui", version = "31.1.0", registry = "idealyst" }
+idea-ui = { path = "crates/ui/idea-ui", version = "31.0.0", registry = "idealyst" }
 idea-ui-mail = { path = "crates/ui/idea-ui-mail", version = "15.0.0", registry = "idealyst" }
-idea-ui-nav = { path = "crates/ui/idea-ui-nav", version = "28.1.0", registry = "idealyst" }
-idea-ui-layout = { path = "crates/ui/idea-ui-layout", version = "10.1.0", registry = "idealyst" }
+idea-ui-nav = { path = "crates/ui/idea-ui-nav", version = "28.0.0", registry = "idealyst" }
+idea-ui-layout = { path = "crates/ui/idea-ui-layout", version = "10.0.0", registry = "idealyst" }
 icons-lucide = { path = "crates/ui/icons-lucide", version = "15.0.0", registry = "idealyst" }
 pan = { path = "crates/sdk/client/pan", version = "15.0.0", registry = "idealyst" }
 zoom = { path = "crates/sdk/client/zoom", version = "15.0.0", registry = "idealyst" }
