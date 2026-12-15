@@ -132,7 +132,9 @@ python3 -I arena/runner/table.py "$FW"/../design-settings/run-8
 ```
 
 Use a fresh index for every arm. Pass `--mcp design` on both commands
-to add design-mcp. Start waits for the firewall, warms the catalog,
+to add design-mcp. The Codex launcher passes the container's `CARGO_HOME`
+and `RUSTUP_HOME` to design-mcp so it can run Cargo for project discovery.
+Start waits for the firewall, warms the catalog,
 captures native events after an `arena.arm` line, builds and serves.
 Finish applies verdicts, scores inside the runner, records the snapshot
 in both CSVs and removes the container. Historical rows gain empty

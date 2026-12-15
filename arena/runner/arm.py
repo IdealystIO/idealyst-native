@@ -46,7 +46,11 @@ def command(agent, model, servers, task, reasoning=None):
     if reasoning:
         args.extend(["-c", f"model_reasoning_effort={json.dumps(reasoning)}"])
     for name, spec in servers.items():
-        for key, value in dict(spec, startup_timeout_sec=120, required=True).items():
+        config = dict(spec, startup_timeout_sec=120, required=True)
+        if name == "design":
+            # Project discovery runs cargo metadata in the MCP child process.
+            config["env_vars"] = ["CARGO_HOME", "RUSTUP_HOME"]
+        for key, value in config.items():
             args.extend(["-c", f"mcp_servers.{name}.{key}={json.dumps(value)}"])
     return args + [task]
 

@@ -51,3 +51,8 @@ class Arms(unittest.TestCase):
             for name, spec in servers.items():
                 for key, value in spec.items():
                     self.assertIn(f"mcp_servers.{name}.{key}={json.dumps(value)}", codex)
+
+    def test_codex_design_mcp_inherits_container_rust_toolchain(self):
+        servers, task = inputs("/project", "design", "Make it.")
+        codex = command("codex", "gpt-test", servers, task)
+        self.assertIn('mcp_servers.design.env_vars=["CARGO_HOME", "RUSTUP_HOME"]', codex)
