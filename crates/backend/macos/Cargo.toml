@@ -183,6 +183,12 @@ harness = false
 name = "focus_attach"
 harness = false
 
+# Real-AppKit test that a keyed row moved with `insert_at` keeps first
+# responder inside it (#3350). Main-thread only, like `focus_attach`.
+[[test]]
+name = "keyed_move_focus"
+harness = false
+
 # Real-AppKit test of a text area's caret and selection (`TextAreaHandle`
 # selection calls, `on_selection_change`, `caret_rect`). Main-thread only, as
 # `focus_attach`.
