@@ -18,6 +18,13 @@
 //!   `screenshot`): a WebDriver session has one client, and the runner is
 //!   it.
 //!
+//! On a Chromium page the runner also says where the page is:
+//! `runner_control {addr, engine, devtools: {port, context}}`, the run's
+//! one Chromium's DevTools port and the browser context it gave this
+//! relay's worker. The relay then serves the browser verbs over DevTools
+//! inside that context only ([`crate::cdp::Reach`]), whichever browser
+//! profiles sit in its state directory.
+//!
 //! So a call reaches the same answerer whoever makes it — a suite through
 //! robot-test, or an agent through the MCP.
 //!
@@ -43,6 +50,9 @@ pub struct RunnerControl {
     pub addr: SocketAddr,
     /// `chromium`, `firefox`, `webkit` on a web row; `None` on a device row.
     pub engine: Option<String>,
+    /// On a Chromium row: the browser and context the page is in. The relay
+    /// adds the contexts an isolated `open_page` makes to it.
+    pub devtools: Option<crate::cdp::Reach>,
 }
 
 impl RunnerControl {
@@ -53,8 +63,8 @@ impl RunnerControl {
     }
 }
 
-/// Parse `runner_control`'s arguments: `{addr, engine?}`, or `{addr: null}`
-/// to forget the runner.
+/// Parse `runner_control`'s arguments: `{addr, engine?, devtools?: {port,
+/// context}}`, or `{addr: null}` to forget the runner.
 pub fn parse(args: &Value) -> Result<Option<RunnerControl>, String> {
     let addr = match args.get("addr") {
         None => return Err("runner_control needs `addr` (host:port, or null)".into()),
@@ -65,7 +75,22 @@ pub fn parse(args: &Value) -> Result<Option<RunnerControl>, String> {
             .ok_or_else(|| format!("runner_control: `addr` is host:port, got {v}"))?,
     };
     let engine = args.get("engine").and_then(|e| e.as_str()).map(str::to_string);
-    Ok(Some(RunnerControl { addr, engine }))
+    let devtools = match args.get("devtools") {
+        None | Some(Value::Null) => None,
+        Some(d) => {
+            let port = d
+                .get("port")
+                .and_then(|p| p.as_u64())
+                .and_then(|p| u16::try_from(p).ok())
+                .ok_or_else(|| format!("runner_control: `devtools.port` is a port number, got {d}"))?;
+            let context = d
+                .get("context")
+                .and_then(|c| c.as_str())
+                .ok_or_else(|| format!("runner_control: `devtools.context` is a browser context id, got {d}"))?;
+            Some(crate::cdp::Reach::context(port, context))
+        }
+    };
+    Ok(Some(RunnerControl { addr, engine, devtools }))
 }
 
 /// One request to the runner: `{verb: args}` → its `ok` value, or its
@@ -119,6 +144,18 @@ mod tests {
         assert_eq!(parse(&json!({ "addr": null })).unwrap(), None);
         assert!(parse(&json!({})).is_err());
         assert!(parse(&json!({ "addr": "nope" })).is_err());
+    }
+
+    #[test]
+    fn runner_control_carries_the_pages_browser_context() {
+        let rc = parse(&json!({ "addr": "127.0.0.1:4100", "engine": "chromium",
+                                "devtools": { "port": 9222, "context": "CTX1" } }))
+        .unwrap()
+        .unwrap();
+        assert_eq!(rc.devtools, Some(crate::cdp::Reach::context(9222, "CTX1")));
+        assert_eq!(parse(&json!({ "addr": "127.0.0.1:4100" })).unwrap().unwrap().devtools, None);
+        assert!(parse(&json!({ "addr": "127.0.0.1:4100", "devtools": { "port": 9222 } })).is_err());
+        assert!(parse(&json!({ "addr": "127.0.0.1:4100", "devtools": { "port": 70000, "context": "c" } })).is_err());
     }
 
     #[test]

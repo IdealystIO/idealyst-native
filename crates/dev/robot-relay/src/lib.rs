@@ -187,6 +187,9 @@ pub struct RelayConfig {
     /// dev session launched with `--remote-debugging-port` (the CLI passes
     /// `<project>/.idealyst`). `screenshot` with `source` `cdp` / `auto`
     /// searches their browsers for the driven tab. `None` disables it.
+    /// Once the test runner names the page's browser context
+    /// (`runner_control {devtools}`), the relay searches that context
+    /// instead, with or without this directory.
     pub cdp_profiles_dir: Option<PathBuf>,
     /// The session is an `idealyst test` run's, which drives its app alone:
     /// the registrations say so (`"under_test": true`), and discovery that
@@ -278,6 +281,28 @@ struct Inner {
 }
 
 impl Inner {
+    /// Where to look for the driven tab over DevTools ([`cdp::Reach`]): the
+    /// browser context the test runner named, else every browser profiled
+    /// in [`RelayConfig::cdp_profiles_dir`]. `None`: this relay has no
+    /// DevTools access.
+    fn cdp_reach(&self) -> Option<Vec<cdp::Reach>> {
+        if let Some(reach) = self.runner.lock().unwrap().as_ref().and_then(|rc| rc.devtools.clone()) {
+            return Some(vec![reach]);
+        }
+        self.cdp_profiles_dir.as_deref().map(cdp::profile_reach)
+    }
+
+    /// Add a browser context the relay made (an isolated `open_page`) to
+    /// the runner-named reach, so its tab is found. A dev session's reach
+    /// is every page of its browsers already.
+    fn add_cdp_context(&self, context: String) {
+        if let Some(contexts) =
+            self.runner.lock().unwrap().as_mut().and_then(|rc| rc.devtools.as_mut()).and_then(|d| d.contexts.as_mut())
+        {
+            contexts.push(context);
+        }
+    }
+
     /// Change the app list under its lock and tell the observer while
     /// still holding it, so two connections changing at once reach the
     /// observer in the order they happened.
@@ -764,11 +789,11 @@ fn screenshot(inner: &Arc<Inner>, pinned: Option<u64>, args: &Value, wait: Durat
     }
     let session = pinned.unwrap_or_else(|| inner.app_session.load(Ordering::SeqCst));
     let nonce = inner.nonces.lock().unwrap().get(&session).cloned();
-    let shot = match (&nonce, &inner.cdp_profiles_dir) {
+    let shot = match (&nonce, inner.cdp_reach()) {
         // `auto` falls back to the app's own capture, so it tries CDP only
         // briefly; `cdp` asked for it, and waits as long as the request.
-        (Some(nonce), Some(dir)) => {
-            cdp::capture(&cdp::browser_ports(dir), nonce, if source == "cdp" { wait } else { AUTO_CDP_WAIT })
+        (Some(nonce), Some(reach)) => {
+            cdp::capture(&reach, nonce, if source == "cdp" { wait } else { AUTO_CDP_WAIT })
         }
         (None, _) => Err("the driven app is not a web page that paired with the relay".into()),
         (_, None) => Err("this relay was started without CDP access".into()),
@@ -815,7 +840,7 @@ fn window_verb(inner: &Arc<Inner>, pinned: Option<u64>, cmd: &str, args: &Value,
     let rc = inner.runner.lock().unwrap().clone();
     let session = pinned.unwrap_or_else(|| inner.app_session.load(Ordering::SeqCst));
     let nonce = inner.nonces.lock().unwrap().get(&session).cloned();
-    let page = nonce.zip(inner.cdp_profiles_dir.clone());
+    let page = nonce.zip(inner.cdp_reach());
     if rc.is_none() && page.is_none() {
         return Ok(resp);
     }
@@ -843,9 +868,8 @@ fn window_verb(inner: &Arc<Inner>, pinned: Option<u64>, cmd: &str, args: &Value,
             Err(e) => Err(format!("{refusal}; and the test runner could not either: {e}")),
         };
     }
-    let (nonce, dir) = page.expect("checked above");
-    let ports = cdp::browser_ports(&dir);
-    cdp::with_held_page(&inner.held, &ports, &nonce, wait, |page| {
+    let (nonce, reach) = page.expect("checked above");
+    cdp::with_held_page(&inner.held, &reach, &nonce, wait, |page| {
         page.call("Emulation.setDeviceMetricsOverride", cdp::viewport_override(size.0, size.1))
     })
     .map(|_| json!({ "ok": "ok" }))

@@ -19,8 +19,10 @@
 //!   seconds since the Unix epoch; absent, a session cookie.
 //! - `get_cookies` — the cookies the page's URL sends (`Network.getCookies`),
 //!   `HttpOnly` ones included.
-//! - `clear_cookies {name?}` — every cookie in the browser
-//!   (`Network.clearBrowserCookies`), or only `name` on the page's origin.
+//! - `clear_cookies {name?}` — every cookie in the page's browser context
+//!   (`Network.clearBrowserCookies`; under `idealyst test --workers` the
+//!   other workers' contexts keep theirs), or only `name` on the page's
+//!   origin.
 //!
 //! On a Firefox or WebKit page the `idealyst test` runner holds the
 //! browser's one WebDriver session, so once it has said `runner_control`
@@ -106,13 +108,9 @@ pub(crate) fn serve(
         }
         return Ok(json!({ "ok": ok }));
     }
-    let dir = inner
-        .cdp_profiles_dir
-        .as_ref()
-        .ok_or_else(|| format!("{cmd}: this relay was started without CDP access"))?;
-    let ports = cdp::browser_ports(dir);
+    let reach = inner.cdp_reach().ok_or_else(|| format!("{cmd}: this relay was started without CDP access"))?;
     let on_page = |f: &mut dyn FnMut(&mut cdp::Page) -> Result<Value, String>| {
-        cdp::with_page(&ports, &nonce, wait, |p| f(p)).map_err(|e| {
+        cdp::with_page(&reach, &nonce, wait, |p| f(p)).map_err(|e| {
             format!(
                 "{cmd}: {e}. The relay reaches only a tab in a browser the dev session launched \
                  (`idealyst test --web`, or `idealyst dev --headless-client`)"
@@ -188,17 +186,13 @@ pub(crate) fn open_page(inner: &Arc<Inner>, pinned: Option<u64>, args: &Value, w
         }
         return wait_for_secondary(inner, before, url, wait);
     }
-    let dir = inner
-        .cdp_profiles_dir
-        .as_ref()
-        .ok_or("open_page: this relay was started without CDP access")?;
-    let ports = cdp::browser_ports(dir);
+    let reach = inner.cdp_reach().ok_or("open_page: this relay was started without CDP access")?;
     let session = pinned.unwrap_or_else(|| inner.app_session.load(Ordering::SeqCst));
     let nonce = inner.nonces.lock().unwrap().get(&session).cloned();
     let target = match nonce {
         Some(nonce) => {
             let quoted = serde_json::to_string(url).expect("a string serializes");
-            cdp::with_page(&ports, &nonce, wait, |p| p.evaluate(&format!("new URL({quoted}, location.href).href")))
+            cdp::with_page(&reach, &nonce, wait, |p| p.evaluate(&format!("new URL({quoted}, location.href).href")))
                 .map_err(|e| format!("open_page: {e}"))?
                 .as_str()
                 .ok_or_else(|| format!("open_page: {url:?} is not a URL"))?
@@ -209,14 +203,18 @@ pub(crate) fn open_page(inner: &Arc<Inner>, pinned: Option<u64>, args: &Value, w
     };
     let before = inner.apps.lock().unwrap().iter().map(|(a, _)| a.id).max().unwrap_or(0);
     inner.secondary_expected.fetch_add(1, Ordering::SeqCst);
-    if let Err(e) = cdp::open_target(&ports, &target, isolated) {
-        let _ = inner
-            .secondary_expected
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
-        return Err(format!(
-            "open_page: {e}. The relay opens tabs only in a browser the dev session launched \
-             (`idealyst test --web`, or `idealyst dev --headless-client`)"
-        ));
+    match cdp::open_target(&reach, &target, isolated) {
+        Ok((_, Some(made))) => inner.add_cdp_context(made),
+        Ok((_, None)) => {}
+        Err(e) => {
+            let _ = inner
+                .secondary_expected
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+            return Err(format!(
+                "open_page: {e}. The relay opens tabs only in a browser the dev session launched \
+                 (`idealyst test --web`, or `idealyst dev --headless-client`)"
+            ));
+        }
     }
     wait_for_secondary(inner, before, &target, wait)
 }

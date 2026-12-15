@@ -34,12 +34,23 @@
 //!
 //! ## Finding the browser
 //!
-//! Chromium given `--remote-debugging-port=0` picks a port and writes it to
-//! `<user-data-dir>/DevToolsActivePort` (first line: the port). The relay
-//! scans the immediate subdirectories of one directory for that file —
-//! the CLI points it at `<project>/.idealyst`, where every headless
-//! profile lives. A file left by a browser that is gone points at a port
-//! nobody answers, and is skipped.
+//! Where the relay looks is a list of [`Reach`]es: a browser's DevTools
+//! port, and optionally the browser contexts in it that are this relay's.
+//!
+//! - A dev session: Chromium given `--remote-debugging-port=0` picks a port
+//!   and writes it to `<user-data-dir>/DevToolsActivePort` (first line: the
+//!   port). The relay scans the immediate subdirectories of one directory
+//!   for that file ([`profile_reach`]) — the CLI points it at
+//!   `<project>/.idealyst`, where every headless profile lives — and
+//!   searches every page of those browsers. A file left by a browser that
+//!   is gone points at a port nobody answers, and is skipped.
+//! - An `idealyst test` run: one Chromium serves every worker of the run,
+//!   each worker in its own browser context (its own cookies and storage).
+//!   The runner tells each worker's relay its port and context
+//!   (`runner_control {devtools: {port, context}}`, [`crate::runner`]),
+//!   and the relay searches only the pages of that context, plus the
+//!   contexts it made itself for an isolated `open_page`. A relay never
+//!   sees, or opens a tab in, another worker's context.
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -70,6 +81,35 @@ pub struct Shot {
     pub height: u32,
 }
 
+/// Where the relay looks for its tab: the browser on `port`, and the
+/// browser contexts in it that are the relay's (see the module docs).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reach {
+    pub port: u16,
+    /// `None`: every page of the browser (a dev session's own browser).
+    /// `Some`: only pages in these contexts, the first being the one a
+    /// non-isolated `open_page` opens its tab in.
+    pub contexts: Option<Vec<String>>,
+}
+
+impl Reach {
+    /// Every page of the browser on `port`.
+    pub fn browser(port: u16) -> Reach {
+        Reach { port, contexts: None }
+    }
+
+    /// The pages of `context` in the browser on `port`.
+    pub fn context(port: u16, context: impl Into<String>) -> Reach {
+        Reach { port, contexts: Some(vec![context.into()]) }
+    }
+}
+
+/// Every page of the browsers whose profiles sit directly under `dir`
+/// ([`browser_ports`]).
+pub fn profile_reach(dir: &Path) -> Vec<Reach> {
+    browser_ports(dir).into_iter().map(Reach::browser).collect()
+}
+
 /// The DevTools HTTP ports of the browsers whose profiles sit directly
 /// under `dir`, in directory order.
 pub fn browser_ports(dir: &Path) -> Vec<u16> {
@@ -83,30 +123,28 @@ pub fn browser_ports(dir: &Path) -> Vec<u16> {
         .collect()
 }
 
-/// Capture the page target whose [`NONCE_GLOBAL`] is `nonce`, searching the
-/// browsers on `ports`. `Err` says what was searched, for the agent to
-/// read.
-pub fn capture(ports: &[u16], nonce: &str, wait: Duration) -> Result<Shot, String> {
-    with_page(ports, nonce, wait, Page::screenshot)
+/// Capture the page target whose [`NONCE_GLOBAL`] is `nonce`, searching
+/// `reach`. `Err` says what was searched, for the agent to read.
+pub fn capture(reach: &[Reach], nonce: &str, wait: Duration) -> Result<Shot, String> {
+    with_page(reach, nonce, wait, Page::screenshot)
 }
 
 /// Run `f` on the page target whose [`NONCE_GLOBAL`] is `nonce`, searching
-/// the browsers on `ports` — the driven tab, whatever else the browsers
-/// hold. Every command on a page, the nonce check included, waits up to
+/// `reach` — the driven tab, whatever else the browsers hold. Every command on a page, the nonce check included, waits up to
 /// `wait`. `Err` says what each tab searched answered, so a tab that was
 /// too slow to say its nonce reads as that, never as "no tab".
 pub fn with_page<T>(
-    ports: &[u16],
+    reach: &[Reach],
     nonce: &str,
     wait: Duration,
     f: impl FnOnce(&mut Page) -> Result<T, String>,
 ) -> Result<T, String> {
-    if ports.is_empty() {
+    if reach.is_empty() {
         return Err("no browser launched by this dev session answers CDP".into());
     }
     let mut misses = Vec::new();
-    for &port in ports {
-        let Ok(pages) = page_targets(port) else { continue };
+    for r in reach {
+        let Ok(pages) = page_targets(r) else { continue };
         for (_, ws_url) in pages {
             let mut page = match Page::connect(&ws_url) {
                 Ok(p) => p,
@@ -132,32 +170,48 @@ pub fn with_page<T>(
     ))
 }
 
-/// Open a new tab at `url` in the first browser on `ports` that answers,
+/// Open a new tab at `url` in the first browser of `reach` that answers:
 /// in a fresh browser context (its own cookies and storage, so a second
-/// user can sign in beside the first) when `isolated`. Returns the new
-/// target's id.
-pub fn open_target(ports: &[u16], url: &str, isolated: bool) -> Result<String, String> {
+/// user can sign in beside the first) when `isolated`, else in the reach's
+/// own context (the browser's default one for a [`Reach::browser`]).
+/// Returns the new target's id and, when `isolated`, the context made for
+/// it, which the caller adds to its reach so it finds the new tab.
+pub fn open_target(reach: &[Reach], url: &str, isolated: bool) -> Result<(String, Option<String>), String> {
     let mut last = "no browser launched by this dev session answers CDP".to_string();
-    for &port in ports {
+    for r in reach {
         let attempt = (|| {
-            let body = http_get(port, "/json/version")?;
-            let version: Value = serde_json::from_slice(&body).map_err(|e| format!("/json/version: {e}"))?;
-            let ws = version["webSocketDebuggerUrl"].as_str().ok_or("/json/version: no webSocketDebuggerUrl")?;
-            let mut browser = Page::connect(ws)?;
+            let mut browser = Page::connect(&browser_ws_url(r.port)?)?;
             let mut params = json!({ "url": url });
+            let mut made = None;
             if isolated {
                 let ctx = browser.call("Target.createBrowserContext", json!({}))?;
-                params["browserContextId"] = ctx["browserContextId"].clone();
+                let id = ctx["browserContextId"].as_str().ok_or("Target.createBrowserContext: no id")?;
+                params["browserContextId"] = json!(id);
+                made = Some(id.to_string());
+            } else if let Some(own) = r.contexts.as_ref().and_then(|c| c.first()) {
+                params["browserContextId"] = json!(own);
             }
             let target = browser.call("Target.createTarget", params)?;
-            target["targetId"].as_str().map(str::to_string).ok_or_else(|| "Target.createTarget: no targetId".into())
+            let id = target["targetId"].as_str().ok_or("Target.createTarget: no targetId")?;
+            Ok::<_, String>((id.to_string(), made))
         })();
         match attempt {
-            Ok(id) => return Ok(id),
+            Ok(opened) => return Ok(opened),
             Err(e) => last = e,
         }
     }
     Err(last)
+}
+
+/// The browser-wide DevTools socket of the browser on `port`
+/// (`/json/version`'s `webSocketDebuggerUrl`).
+fn browser_ws_url(port: u16) -> Result<String, String> {
+    let body = http_get(port, "/json/version")?;
+    let version: Value = serde_json::from_slice(&body).map_err(|e| format!("/json/version: {e}"))?;
+    version["webSocketDebuggerUrl"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| "/json/version: no webSocketDebuggerUrl".into())
 }
 
 /// DevTools sessions kept open on the tabs the relay emulated a size on,
@@ -185,7 +239,7 @@ impl HeldSessions {
 /// the browser gone) is dropped on the way.
 pub fn with_held_page<T>(
     held: &HeldSessions,
-    ports: &[u16],
+    reach: &[Reach],
     nonce: &str,
     wait: Duration,
     f: impl FnOnce(&mut Page) -> Result<T, String>,
@@ -211,12 +265,12 @@ pub fn with_held_page<T>(
         let page = pages.get_mut(&target).expect("found above");
         return f(page);
     }
-    if ports.is_empty() {
+    if reach.is_empty() {
         return Err("no browser launched by this dev session answers CDP".into());
     }
     let mut misses = Vec::new();
-    for &port in ports {
-        let Ok(targets) = page_targets(port) else { continue };
+    for r in reach {
+        let Ok(targets) = page_targets(r) else { continue };
         for (target, ws_url) in targets {
             if pages.contains_key(&target) {
                 continue; // held, and not this nonce's tab
@@ -265,18 +319,45 @@ pub fn viewport_override(width: u32, height: u32) -> Value {
     })
 }
 
-/// The id and `webSocketDebuggerUrl` of every `page` target on the browser
-/// at `port` (`GET /json/list`).
-fn page_targets(port: u16) -> Result<Vec<(String, String)>, String> {
-    let body = http_get(port, "/json/list")?;
-    let targets: Value = serde_json::from_slice(&body).map_err(|e| format!("/json/list: {e}"))?;
-    Ok(targets
+/// The id and `webSocketDebuggerUrl` of every `page` target in `reach`:
+/// `GET /json/list` for a whole browser; for some of its contexts, the
+/// browser's `Target.getTargets` (which, unlike `/json/list`, names each
+/// target's context), filtered to them.
+fn page_targets(reach: &Reach) -> Result<Vec<(String, String)>, String> {
+    let port = reach.port;
+    let Some(contexts) = &reach.contexts else {
+        let body = http_get(port, "/json/list")?;
+        let targets: Value = serde_json::from_slice(&body).map_err(|e| format!("/json/list: {e}"))?;
+        return Ok(targets
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|t| t["type"] == "page")
+            .filter_map(|t| Some((t["id"].as_str()?.to_string(), t["webSocketDebuggerUrl"].as_str()?.to_string())))
+            .collect());
+    };
+    let mut browser = Page::connect(&browser_ws_url(port)?)?;
+    let list = browser.call("Target.getTargets", json!({}))?;
+    Ok(pages_in_contexts(&list, contexts)
+        .into_iter()
+        .map(|id| {
+            let ws = format!("ws://127.0.0.1:{port}/devtools/page/{id}");
+            (id, ws)
+        })
+        .collect())
+}
+
+/// The ids of the `page` targets in `Target.getTargets`' answer `list`
+/// whose browser context is one of `contexts`.
+fn pages_in_contexts(list: &Value, contexts: &[String]) -> Vec<String> {
+    list["targetInfos"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|t| t["type"] == "page")
-        .filter_map(|t| Some((t["id"].as_str()?.to_string(), t["webSocketDebuggerUrl"].as_str()?.to_string())))
-        .collect())
+        .filter(|t| t["browserContextId"].as_str().is_some_and(|c| contexts.iter().any(|own| own == c)))
+        .filter_map(|t| t["targetId"].as_str().map(str::to_string))
+        .collect()
 }
 
 /// A minimal HTTP/1.1 GET to loopback, read by its `Content-Length`: DevTools
@@ -440,6 +521,24 @@ mod tests {
             json!({ "width": 390, "height": 844, "deviceScaleFactor": 0, "mobile": false,
                     "screenWidth": 390, "screenHeight": 844 })
         );
+    }
+
+    /// A worker's relay, in a browser the run's other workers share, sees
+    /// only the pages of its own contexts: never another worker's tab, nor
+    /// the browser's own blank start page.
+    #[test]
+    fn a_context_reach_sees_only_its_own_contexts_pages() {
+        let list = json!({ "targetInfos": [
+            { "targetId": "start", "type": "page", "browserContextId": "DEFAULT" },
+            { "targetId": "w0", "type": "page", "browserContextId": "CTX0" },
+            { "targetId": "w0-worker", "type": "service_worker", "browserContextId": "CTX0" },
+            { "targetId": "w1", "type": "page", "browserContextId": "CTX1" },
+            { "targetId": "w0-isolated", "type": "page", "browserContextId": "CTX0B" },
+        ]});
+        assert_eq!(pages_in_contexts(&list, &["CTX0".into()]), ["w0"]);
+        assert_eq!(pages_in_contexts(&list, &["CTX0".into(), "CTX0B".into()]), ["w0", "w0-isolated"]);
+        assert_eq!(pages_in_contexts(&list, &["CTX1".into()]), ["w1"]);
+        assert!(pages_in_contexts(&list, &["GONE".into()]).is_empty());
     }
 
     #[test]

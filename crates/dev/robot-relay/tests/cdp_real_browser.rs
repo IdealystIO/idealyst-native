@@ -569,19 +569,19 @@ fn a_viewport_set_from_a_connection_that_closes_does_not_hold() {
     .unwrap();
     let origin = serve_page(window_page(relay.ws_addr.port()));
     let _browser = launch_at(&browser, &profiles, &format!("{origin}/start"), &relay, "/start");
-    let ports = robot_relay::cdp::browser_ports(&profiles);
+    let reach = robot_relay::cdp::profile_reach(&profiles);
     // The page says its nonce in its label (`window_page`).
     let label = relay.apps().into_iter().find(|a| a.active).and_then(|a| a.label).unwrap();
     let nonce = label.split('|').nth(1).unwrap().to_string();
-    let inner = |ports: &[u16]| {
-        robot_relay::cdp::with_page(ports, &nonce, Duration::from_secs(5), |p| p.evaluate("innerWidth"))
+    let inner = |reach: &[robot_relay::cdp::Reach]| {
+        robot_relay::cdp::with_page(reach, &nonce, Duration::from_secs(5), |p| p.evaluate("innerWidth"))
             .unwrap()
             .as_u64()
             .unwrap()
     };
-    let before = inner(&ports);
+    let before = inner(&reach);
     assert_ne!(before, 390);
-    let during = robot_relay::cdp::with_page(&ports, &nonce, Duration::from_secs(5), |p| {
+    let during = robot_relay::cdp::with_page(&reach, &nonce, Duration::from_secs(5), |p| {
         p.call("Emulation.setDeviceMetricsOverride", robot_relay::cdp::viewport_override(390, 844))?;
         p.evaluate("innerWidth")
     })
@@ -589,7 +589,7 @@ fn a_viewport_set_from_a_connection_that_closes_does_not_hold() {
     assert_eq!(during.as_u64(), Some(390), "the override applies while its session is open");
     let mut after = 0;
     for _ in 0..30 {
-        after = inner(&ports);
+        after = inner(&reach);
         if after == before {
             break;
         }
