@@ -266,6 +266,15 @@ pub struct Args {
     /// process, so tests must not share state through the test binary.
     #[arg(long, value_name = "N", default_value_t = 1)]
     pub workers: usize,
+    /// Web: build the app as a plain `idealyst dev` does (hot-patch tier,
+    /// line-table debug info, the `name` section) instead of the lean test
+    /// build (`idealyst dev --lean`). The lean build is the default because
+    /// every test loads the app, and with `--workers` each browser context
+    /// fetches and compiles the wasm again; pass this for readable browser
+    /// stack frames, or on a web-only project to reuse the warm build dir
+    /// of the developer's own unisolated `idealyst dev`.
+    #[arg(long)]
+    pub dev_build: bool,
 }
 
 /// Parse a `WxH` viewport string into `(width, height)`.
@@ -1347,6 +1356,7 @@ fn run_launch(ctx: &LaunchCtx, launch: &Launch, results: &mut Vec<RunResult>) ->
                 target_device: launch.target_device.as_deref(),
                 isolated,
                 env: user_env,
+                lean: !args.dev_build,
             },
         );
         // The session's build + launch output goes to a log file, named when
@@ -1727,6 +1737,7 @@ fn run_parity(args: &Args, dir: &Path, user_env: &[(String, String)]) -> Result<
                 target_device: None,
                 isolated: isolated.as_deref(),
                 env: user_env,
+                lean: !args.dev_build,
             },
         );
         cmd.arg(dir).stdout(Stdio::null()).stderr(Stdio::null());
@@ -1880,6 +1891,8 @@ struct DevOpts<'a> {
     target_device: Option<&'a str>,
     isolated: Option<&'a str>,
     env: &'a [(String, String)],
+    /// Web: `--lean`, the test build (see [`dev_command`]).
+    lean: bool,
 }
 
 /// The `idealyst dev --local` session a test run launches its app with
@@ -1908,10 +1921,19 @@ struct DevOpts<'a> {
 ///   mid-run, and every test until the rebuild landed failed at its first
 ///   call (the app busy past the relay's timeout). Nothing in the run asks
 ///   for a rebuild, so the queued saves are never applied.
+/// - `--lean` (web, unless `--dev-build`): no hot-patch tier, no debug info,
+///   no `name` section. Nothing edits the app during a run, and every test
+///   loads it: CrewForge's hot-patch dev bundle served 263 MB, half of it
+///   the `name` section and most of the rest functions the tier promoted
+///   into the table, so the linker could drop none of them. Native
+///   platforms build no wasm, so it is not passed there.
 fn dev_command(self_exe: &Path, o: &DevOpts) -> Command {
     let mut cmd = Command::new(self_exe);
     cmd.arg("dev").arg("--local").arg(format!("--{}", o.platform)).arg("--no-watch");
     cmd.args(["--port", &o.port.to_string()]);
+    if o.lean && o.platform == "web" {
+        cmd.arg("--lean");
+    }
     if let Some(key) = o.isolated {
         cmd.args(["--isolated", key]);
     }
@@ -2869,7 +2891,33 @@ mod tests {
     }
 
     fn opts<'a>(platform: &'a str, port: u16, device: Option<&'a str>, env: &'a [(String, String)]) -> DevOpts<'a> {
-        DevOpts { platform, port, window: (1280, 800), target_device: device, isolated: None, env }
+        DevOpts { platform, port, window: (1280, 800), target_device: device, isolated: None, env, lean: false }
+    }
+
+    /// The suite's web app is built lean (`idealyst dev --lean`) by
+    /// default and as `idealyst dev` builds it under `--dev-build`; native
+    /// sessions build no wasm and never get the flag.
+    #[test]
+    fn the_web_test_session_builds_lean_unless_dev_build() {
+        let lean = |platform: &'static str| DevOpts { lean: true, ..opts(platform, 8080, None, &[]) };
+        assert_eq!(
+            argv(&dev_command(Path::new("idealyst"), &lean("web"))),
+            ["dev", "--local", "--web", "--no-watch", "--port", "8080", "--lean"]
+        );
+        for platform in ["ios", "android", "macos", "linux", "windows"] {
+            let argv = argv(&dev_command(Path::new("idealyst"), &lean(platform)));
+            assert!(!argv.iter().any(|a| a == "--lean"), "{platform}: {argv:?}");
+        }
+        assert!(!argv(&dev_command(Path::new("idealyst"), &opts("web", 8080, None, &[]))).iter().any(|a| a == "--lean"));
+
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Cli {
+            #[command(flatten)]
+            args: Args,
+        }
+        assert!(!Cli::try_parse_from(["x"]).unwrap().args.dev_build, "lean is the default");
+        assert!(Cli::try_parse_from(["x", "--dev-build"]).unwrap().args.dev_build);
     }
 
     fn envs(cmd: &Command) -> Vec<(String, String)> {

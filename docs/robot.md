@@ -943,6 +943,41 @@ tests that build to the end. A save during the run (yours, or another
 session's in a shared checkout) does not rebuild or reload the app under
 the suite; the next run picks it up.
 
+#### The lean test build
+
+On web the session is `idealyst dev --lean`: nothing edits the app during
+a run, so it is built for loading, not for hot patching. The hot-patch tier
+is off, so the `hot-reload` feature is not compiled and no function is
+promoted into the table (a hot-patch base roots every function there, and
+the linker can drop none of them); the wasm carries no debug info; and
+the served module goes without its `name` section, which on CrewForge's
+263 MB dev bundle was 130 MB. `robot` and the dev overlay stay in, and a
+panic message keeps its `file:line` (a `Location` string in the module's
+data, not debug info). What the run gives up: a browser stack frame reads
+`wasm-function[N]` instead of the function's name. Every test loads the
+app at least once, and a `--workers` page, in a browser context with no
+disk cache, fetches and compiles the wasm on every load, so the bundle's
+size is paid per test.
+
+Measured on this repo (Chrome, loopback, a fresh context per load; warm
+caches):
+
+| | `--dev-build` | lean |
+|---|---|---|
+| `websites/website` served wasm | 37.6 MB | 12.8 MB |
+| `websites/website` load to first render | 186–201 ms | 131–144 ms |
+| `websites/website` build after an app-crate edit | 4.4–6.1 s | 2.4–3.0 s |
+| robot-e2e demo served wasm | 16.5 MB | 3.7 MB |
+| robot-e2e demo suite, `--workers 4`, 3 sizes | 10.1–11.4 s | 9.5–9.7 s |
+
+The lean build lives in a target directory of its own (its configuration
+differs), so the first run after switching compiles the dependencies
+once. An isolated session (`idealyst test` defaults to `--isolated test`)
+had its own directory already; a web-only project, which runs unisolated,
+no longer shares the developer's `idealyst dev` build directory.
+`--dev-build` builds as a plain `idealyst dev` does: for readable stack
+frames, or to reuse that directory.
+
 The session gets its own port (`--port`, else a free one) on every
 platform, so a full-stack app's server — and the `IDEALYST_SERVER_URL` a
 native app dials — is the run's, never the developer's `idealyst dev`.

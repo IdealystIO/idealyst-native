@@ -2437,7 +2437,16 @@ directory, so a full dependency rebuild. `--no-config` turns off what the table
 turns on: only the flags on the command line choose the build. An isolated
 session (`--isolated`) has its own directories, so its flags cost the project's
 build nothing and it does not warn; `idealyst test` runs such a session, which
-reads the table like any other.
+reads the table like any other, except that its web build is `--lean` (no
+hot-patch tier, `debuginfo` none whatever the table says; see "The lean test
+build" in docs/robot.md).
+
+`--lean` builds a web session nobody edits: the hot-patch tier stays off (no
+`hot-reload` feature, no function promoted into the table, so the linker drops
+dead code), the wasm carries no debug info, and the served module goes without
+its `name` section. With `--debuginfo none` alone, a session whose hot-patch
+tier is off (`--split`) drops the `name` section the same way; a hot-patch base
+always keeps it, because base and patch functions are paired by name.
 
 A slot holds one live directory, and a new key retires the previous one. The
 directory matching the table is exempt: a session records that key beside the

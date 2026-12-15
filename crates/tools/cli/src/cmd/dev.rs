@@ -497,6 +497,17 @@ pub struct Args {
     #[arg(long, hide = true)]
     pub no_split: bool,
 
+    /// Web, local mode only: build a lean bundle for a session nobody
+    /// edits, the build `idealyst test` asks for. The hot-patch tier is
+    /// off (no `hot-reload` feature, no function promoted into the table,
+    /// so the linker drops dead code), the wasm carries no debug info
+    /// (`--debuginfo none`) and is served without its `name` section.
+    /// Panic messages keep their `file:line`; browser stack frames show
+    /// `wasm-function[N]` instead of names. A save still rebuilds, in
+    /// full. See "The lean test build" in docs/robot.md.
+    #[arg(long, conflicts_with = "debuginfo")]
+    pub lean: bool,
+
     /// EXPERIMENTAL hot-patch tiers, off by default. Anything a tier
     /// cannot prove safe rebuilds as it does without the flag.
     ///
@@ -2212,8 +2223,12 @@ fn build_runtime_server_host(dir: &Path, app_features: &[String]) -> Result<Path
 /// patch per save and watch it fail, the tier stands down and body edits
 /// rebuild. Splitting is off by default in dev precisely because it is a
 /// deploy-time concern, so this is armed for the ordinary session.
+///
+/// Off under `--lean` too: a session nobody edits has no use for the tier,
+/// and arming it costs the bundle every function it promotes into the
+/// table, which the linker then cannot drop.
 fn hot_patch_armed(args: &Args) -> bool {
-    args.local && !args.split
+    args.local && !args.split && !args.lean
 }
 
 /// Whether the session patches its full-stack server in place
@@ -6419,8 +6434,12 @@ impl Args {
     /// and the rest is `Copy` / small `String`s — a tiny manual
     /// clone keeps it explicit which fields cross the thread
     /// boundary.
-    /// `--debuginfo`, or its default.
+    /// `--debuginfo`, or its default. `--lean` is `none`, whatever the
+    /// project configures (the flags conflict on the command line).
     fn debuginfo_setting(&self) -> Result<build_web::DebugInfo> {
+        if self.lean {
+            return Ok(build_web::DebugInfo::None);
+        }
         self.debuginfo.as_deref().map_or(Ok(build_web::DebugInfo::default()), build_web::DebugInfo::from_cli)
     }
 
@@ -6440,6 +6459,7 @@ impl Args {
             premint_report: self.premint_report,
             no_split: self.no_split,
             split: self.split,
+            lean: self.lean,
             experimental_build: self.experimental_build,
             experimental_server_patch: self.experimental_server_patch,
             experimental_web_additive: self.experimental_web_additive,
@@ -7205,6 +7225,46 @@ mod tests {
             hot_patch_armed(&parse_dev(&["idealyst", "dev", "--web", "--local"])),
             "the ordinary dev session arms it"
         );
+    }
+
+    /// `idealyst test` builds with `--lean`, and the developer's own
+    /// session must not lose what hot patching needs to that: the plain
+    /// local session still arms the tier, compiles the `hot-reload`
+    /// feature (the `#[component]` split and the page's applier) and keeps
+    /// its debug level, so its base keeps the `name` section patches pair
+    /// against (`build_web::strips_name_section`).
+    #[test]
+    fn regression_the_lean_test_build_leaves_the_dev_session_hot_patchable() {
+        let dev = parse_dev(&["idealyst", "dev", "--web", "--local"]);
+        assert!(hot_patch_armed(&dev));
+        assert!(local_web_features(&dev).iter().any(|f| f == "hot-reload"));
+        assert_eq!(dev.debuginfo_setting().unwrap(), build_web::DebugInfo::LineTables);
+        assert!(!build_web::strips_name_section(false, hot_patch_armed(&dev), dev.debuginfo_setting().unwrap()));
+
+        let lean = parse_dev(&["idealyst", "dev", "--web", "--local", "--lean"]);
+        assert!(!hot_patch_armed(&lean), "nothing is edited, so no table promotion");
+        assert!(!local_web_features(&lean).iter().any(|f| f == "hot-reload"));
+        assert!(local_web_features(&lean).iter().any(|f| f == "robot"), "the suite still drives it");
+        assert_eq!(lean.debuginfo_setting().unwrap(), build_web::DebugInfo::None);
+        assert!(build_web::strips_name_section(false, hot_patch_armed(&lean), lean.debuginfo_setting().unwrap()));
+    }
+
+    /// A project's configured `debuginfo` does not reach a lean build, and
+    /// an explicit `--debuginfo` beside `--lean` is refused rather than
+    /// silently ignored.
+    #[test]
+    fn lean_overrides_configured_debuginfo_and_refuses_the_flag() {
+        let mut args = parse_dev(&["x", "dev", "--local", "--lean"]);
+        apply_project_config(&mut args, &config("debuginfo = \"full\"")).unwrap();
+        assert_eq!(args.debuginfo_setting().unwrap(), build_web::DebugInfo::None);
+
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Both {
+            #[command(flatten)]
+            args: Args,
+        }
+        assert!(Both::try_parse_from(["x", "--lean", "--debuginfo", "full"]).is_err());
     }
 
     /// Patching the running server is experimental: a plain session

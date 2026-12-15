@@ -611,6 +611,11 @@ idealyst test --windows  <project>     # a Windows host, or IDEALYST_WINDOWS_REM
 - builds that tree once and tests it to the end (`--no-watch`): a save
   during the run, yours or another session's in a shared checkout, does
   not rebuild or reload the app under the suite;
+- on web, builds the app lean (`idealyst dev --lean`): no hot-patch tier,
+  no debug info, no `name` section, so the wasm every test loads is a
+  fraction of the dev bundle's size. Panic messages keep their
+  `file:line`; browser stack frames show `wasm-function[N]`.
+  `--dev-build` builds as a plain `idealyst dev` does;
 - runs that session as `idealyst dev --isolated test`: its build dirs,
   log, lock and relay files are its own, so it runs beside your
   `idealyst dev` of the same project, and its build cache stays warm

@@ -11,6 +11,21 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **`idealyst test` builds its web app lean** (`idealyst-cli` minor, `build-web` minor; #3354).
+  The run's web session is `idealyst dev --lean`: no hot-patch tier (no `hot-reload` feature,
+  no function promoted into the table, so dead code is dropped), no debug info, and the served
+  module without its `name` section. `robot` and the dev overlay stay in; panic messages keep
+  their `file:line`; browser stack frames read `wasm-function[N]`. Every test loads the app, and
+  a `--workers` page fetches and compiles the wasm on each load. Measured: `websites/website`
+  served wasm 37.6 MB → 12.8 MB, load to first render 186–201 ms → 131–144 ms, build after an
+  app-crate edit 4.4–6.1 s → 2.4–3.0 s; the robot-e2e demo 16.5 MB → 3.7 MB, its suite at
+  `--workers 4` 10.1–11.4 s → 9.5–9.7 s. The lean build has a target directory of its own, so
+  the first run after upgrading compiles the dependencies once. `idealyst test --dev-build`
+  builds as before. `idealyst dev --lean` is new (conflicts with `--debuginfo`).
+  `--debuginfo none` now also drops the `name` section from a dev build whose hot-patch tier is
+  off; a hot-patch base keeps it. build-web: `strips_name_section`.
+  **Migration:** none; pass `--dev-build` for named stack frames. See `docs/robot.md`.
+
 - **`idealyst test --workers` shares one Chromium** (`idealyst-cli` minor, `robot-relay` major;
   #3285). Each worker's page was a whole headless Chromium of its own, about 1 GB, three
   quarters of it the browser's fixed processes (CrewForge). The run now starts one Chromium and
