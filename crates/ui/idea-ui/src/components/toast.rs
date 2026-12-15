@@ -1,7 +1,7 @@
 //! `Toast` — transient, auto-dismissing notifications.
 //!
 //! Set `ToastHost(test_id = Some("alerts"))` to wait for all entering or leaving cards. A
-//! card defaults to `alerts_card`. Name one notification with
+//! card has the local name `card` by default. Name one notification with
 //! `Toast::new("Saved").test_id("saved").push()`.
 //!
 //! Toasts are pushed imperatively from anywhere (event handlers,
@@ -515,9 +515,6 @@ fn remove_toast(id: u64) {
 #[runtime_core::props(styles = ToastStyles)]
 #[derive(IdealystSchema)]
 pub struct ToastCardProps {
-    /// Also hold the host's id while this notification moves.
-    #[prop(static)]
-    pub host_test_id: Option<&'static str>,
     /// Robot id for the surface and its work. Parts use the same id with a suffix.
     #[prop(static)]
     pub test_id: Option<&'static str>,
@@ -531,7 +528,6 @@ impl Default for ToastCardProps {
     fn default() -> Self {
         Self {
             test_id: None,
-            host_test_id: None,
             entry: ToastEntry::default(),
             styles: Default::default(),
         }
@@ -547,9 +543,6 @@ pub fn ToastCard(props: &ToastCardProps) -> Element {
     let entry = props.entry.clone();
     let id = entry.id;
     let test_id = entry.test_id.or(props.test_id);
-    let visible = move || queue().get().iter().any(|e| e.id == id && !e.leaving);
-    crate::testing::transition(test_id, &[], TOAST_ANIM_MS, true, visible);
-    crate::testing::transition(props.host_test_id, &[], TOAST_ANIM_MS, true, visible);
     let render = entry.render.clone();
 
     // The card content on its opaque layer, re-run by `presence`.
@@ -726,7 +719,7 @@ pub fn ToastHost(props: &ToastHostProps) -> Element {
     let stack = ui! {
         view(style = stack_style) {
             for entry in q, key = entry.id {
-                ToastCard(test_id = card_id, host_test_id = test_id, entry = entry, styles = styles.clone())
+                ToastCard(test_id = card_id, entry = entry, styles = styles.clone())
             }
         }
     };

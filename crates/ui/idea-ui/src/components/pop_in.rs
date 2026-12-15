@@ -53,13 +53,13 @@ pub(crate) struct PopIn {
 /// shows it switches it off. Call it while building the surface, with the
 /// same `Ref` the surface view is bound to and [`pop_in_start_rules`] on
 /// its style. The animators are owned by the calling scope.
-pub(crate) fn pop_in(test_id: crate::testing::Id, target: Ref<ViewHandle>) -> PopIn {
+pub(crate) fn pop_in(target: Ref<ViewHandle>) -> PopIn {
     let arrive = Duration::from_millis(POP_IN_MS);
 
     let opacity = AnimatedValue::new(0.0_f32);
     opacity.bind(target, AnimProp::Opacity);
     let animation = TweenTo::new(1.0, arrive).ease_out();
-    opacity.animate(crate::testing::tracked(test_id, "panel", animation));
+    opacity.animate(animation);
 
     // Reduced motion keeps the fade (a state change still needs to read)
     // and drops the movement. Read once: the surface is opening now.
@@ -67,7 +67,7 @@ pub(crate) fn pop_in(test_id: crate::testing::Id, target: Ref<ViewHandle>) -> Po
         let scale = AnimatedValue::new(POP_IN_FROM_SCALE);
         scale.bind(target, AnimProp::Scale);
         let animation = TweenTo::new(1.0, arrive).ease_out();
-        scale.animate(crate::testing::tracked(test_id, "panel", animation));
+        scale.animate(animation);
         scale
     });
 
@@ -77,10 +77,10 @@ pub(crate) fn pop_in(test_id: crate::testing::Id, target: Ref<ViewHandle>) -> Po
         hold_on_exit(POP_OUT_MS as u32, move || {
             let leave = Duration::from_millis(POP_OUT_MS);
             let animation = TweenTo::new(0.0, leave).ease_out();
-            opacity.animate(crate::testing::tracked(test_id, "panel", animation));
+            opacity.animate(animation);
             if let Some(scale) = scale {
                 let animation = TweenTo::new(POP_IN_FROM_SCALE, leave).ease_out();
-                scale.animate(crate::testing::tracked(test_id, "panel", animation));
+                scale.animate(animation);
             }
         });
     }
@@ -118,7 +118,7 @@ mod tests {
         let h = Harness::new();
         let (tree, anim) = h.world.enter(|| {
             let target: Ref<ViewHandle> = Ref::new();
-            let anim = pop_in(None, target);
+            let anim = pop_in(target);
             (runtime_core::view(Vec::new()).bind(target).into_element(), anim)
         });
         let realized = h.mount(tree);

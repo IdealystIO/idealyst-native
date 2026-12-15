@@ -227,7 +227,7 @@ pub fn ListStates(props: &ListStatesProps) -> Element {
     // A memo, so the branch below re-runs only when the STATE changes,
     // not on every write to the rows behind `is_empty`.
     let state = memo(move || shown(&phase.get(), is_empty.get(), narrowed.get()));
-    idea_ui::testing::loading(props.test_id, move || state.get() == Shown::Loading);
+    idea_ui::testing::loading(move || state.get() == Shown::Loading);
     let blank = props.blank.clone();
     let no_match = props.no_match.clone();
     let no_match_action = props.no_match_action.clone();

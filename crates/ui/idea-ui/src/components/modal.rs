@@ -1,8 +1,7 @@
 //! `Modal` — a viewport overlay with a themed surface.
 //!
 //! A robot `test_id` names the placement container. The backdrop and moving panel use
-//! `_backdrop` and `_panel`. Each tween holds the root and its part until completion or
-//! cancellation.
+//! local names `backdrop` and `panel`. The root waits for both finite animators.
 //!
 //! Sugar over [`runtime_core::overlay`]: one fullscreen portal holding a
 //! dimming backdrop and a themed, `Card`-like surface. The modal is ALWAYS
@@ -1269,11 +1268,7 @@ fn build_overlay(
     // Bidirectional animators: bound to the inner views, then driven by an
     // effect reading `open` — animate IN on open, OUT on close. The backdrop
     // fades only (no slide → no hard dark edge sweep); the card fades + slides.
-    let test_id = parts.test_id;
-    let tween = move |part, target, ms| {
-        let animation = TweenTo::new(target, Duration::from_millis(ms)).ease_out();
-        crate::testing::tracked(test_id, part, animation)
-    };
+    let tween = |target, ms| TweenTo::new(target, Duration::from_millis(ms)).ease_out();
     let backdrop_ref: Ref<ViewHandle> = Ref::new();
     let bd_opacity = AnimatedValue::new(0.0_f32);
     bd_opacity.bind(backdrop_ref, AnimProp::Opacity);
@@ -1306,9 +1301,9 @@ fn build_overlay(
     effect!({
         let is_open = open.get();
         if is_open {
-            bd_opacity.animate(tween("backdrop", scrim_to, ENTER_MS));
-            card_opacity.animate(tween("panel", 1.0, ENTER_MS));
-            card_slide.animate(tween("panel", 0.0, ENTER_MS));
+            bd_opacity.animate(tween(scrim_to, ENTER_MS));
+            card_opacity.animate(tween(1.0, ENTER_MS));
+            card_slide.animate(tween(0.0, ENTER_MS));
         } else if is_sheet {
             // A sheet LEAVES BY ITS EDGE. It keeps full opacity the whole
             // way down — fading it as it goes is what made this read as
@@ -1328,12 +1323,12 @@ fn build_overlay(
             let insets = safe_area_insets().get();
             let avail_h = viewport_for_exit.get().height - insets.top - insets.bottom;
             let ms = SHEET_EXIT_MS;
-            bd_opacity.animate(tween("backdrop", 0.0, ms));
-            card_slide.animate(tween("panel", sheet_exit_travel(avail_h), ms));
+            bd_opacity.animate(tween(0.0, ms));
+            card_slide.animate(tween(sheet_exit_travel(avail_h), ms));
         } else {
-            bd_opacity.animate(tween("backdrop", 0.0, EXIT_MS));
-            card_opacity.animate(tween("panel", 0.0, EXIT_MS));
-            card_slide.animate(tween("panel", slide_from, EXIT_MS));
+            bd_opacity.animate(tween(0.0, EXIT_MS));
+            card_opacity.animate(tween(0.0, EXIT_MS));
+            card_slide.animate(tween(slide_from, EXIT_MS));
         }
     });
 

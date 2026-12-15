@@ -82,8 +82,6 @@ impl Default for ToolbarTabsProps {
 #[component]
 pub fn ToolbarTabs(props: &ToolbarTabsProps) -> Element {
     let test_id = props.test_id;
-    let observed = props.active.clone();
-    idea_ui::testing::transition(test_id, &[], 200, false, move || observed.get());
     let tabs = props.tabs;
     let active = props.active.clone();
     let on_change = props.on_change.clone();
@@ -187,10 +185,7 @@ pub fn ToolbarTabs(props: &ToolbarTabsProps) -> Element {
             match ids() {
                 _ids => {
                     TabsFit(
-                        tabs = tabs.peek().into_iter().map(|mut tab| {
-                            tab.test_id = tab.test_id.or_else(|| idea_ui::testing::part(idea_ui::testing::part(test_id, "tab"), &tab.id));
-                            tab
-                        }).collect::<Vec<_>>(),
+                        tabs = tabs.peek(),
                         active = active.clone(),
                         on_change = on_change.clone(),
                         hidden = hidden,
@@ -219,7 +214,7 @@ pub fn ToolbarTabs(props: &ToolbarTabsProps) -> Element {
             }
             match overflow() {
                 actions => {
-                    ActionMenuSurface(test_id = test_id, open = menu_open, target = Some(AnchorTarget::from(anchor)), actions = actions.clone())
+                    ActionMenuSurface(test_id = idea_ui::testing::part(test_id, "menu"), open = menu_open, target = Some(AnchorTarget::from(anchor)), actions = actions.clone())
                 }
             }
         }

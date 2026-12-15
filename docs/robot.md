@@ -293,6 +293,10 @@ and `after_settled` still wait on exact `robot::busy("load")` names, including
 background guards. A named wait can succeed with no mounted element.
 `app.wait_settled_all()` waits for all foreground work.
 
+See the [idea-ui component table](../crates/ui/idea-ui/TESTING.md#robot-ids-and-settling)
+for local names and loading flags. For example, `app.test_id("pages").part("tab_summary")`
+selects the tab keyed `summary` unless the app supplied an explicit tab id.
+
 ## Native input: `tap_native`, `drag_native`, `hover_native`, `press_native`, `context_click`, `key`
 
 `tap_native {element_id}` taps the element's center with real platform

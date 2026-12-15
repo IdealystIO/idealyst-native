@@ -208,7 +208,7 @@ fn menu_panel(
     let panel = if slotted { panel.preserves_focus(true) } else { panel };
     // The panel fades and scales in (`pop_in`). Its style is static, which
     // is what lets the start-transparent rule live on it.
-    crate::components::pop_in::pop_in(test_id, area);
+    crate::components::pop_in::pop_in(area);
     let style = SelectStyles::menu().inline(StyleRules {
         max_width: max_width.map(|w| Tokenized::Literal(Length::Px(w))),
         ..crate::components::pop_in::pop_in_start_rules()

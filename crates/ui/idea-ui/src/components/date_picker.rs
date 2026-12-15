@@ -139,7 +139,7 @@ pub(crate) fn anchored_panel(
         // Built inside the picker's `if`, like the panel: it slides in as
         // it mounts and out when the picker closes.
         let body = std::cell::RefCell::new(Some(vec![view(content).with_style(DateSheetCentre::sheet()).into_element()]));
-        return super::picker_sheet::picker_sheet(test_id, Some(close), move || {
+        return super::picker_sheet::picker_sheet(crate::testing::part(test_id, "sheet"), Some(close), move || {
             body.borrow_mut().take().unwrap_or_default()
         });
     }

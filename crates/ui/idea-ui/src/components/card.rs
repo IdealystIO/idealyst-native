@@ -224,12 +224,6 @@ fn tint(tone: Option<ToneRef>) -> StyleRules {
 /// shadow on iOS/macOS.
 #[component(children)]
 pub fn Card(props: CardProps) -> Element {
-    if props.test_id.is_some() && !(props.variant.is_static() && props.tone.is_static()) {
-        let (variant, tone) = (props.variant.clone(), props.tone.clone());
-        crate::testing::transition(props.test_id, &[], 250, false, move || {
-            (variant.get(), tone.get().map(|t| t.key()))
-        });
-    }
     let style = CardStyles::root().set(props.variant.clone()).set(props.padding.clone());
     // The intent tint resolves after the `variant` axis (whose arms set the
     // surface background), so it rides the INLINE layer — and premints.

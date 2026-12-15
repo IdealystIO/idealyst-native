@@ -396,7 +396,7 @@ fn row_key(id: &RowId) -> u64 {
 pub fn TableCards(props: &TableCardsProps) -> Element {
     let test_id = props.test_id;
     let loading = props.loading.clone();
-    crate::testing::loading(test_id, move || loading.get());
+    crate::testing::loading(move || loading.get());
     let hairline = props.presentation == CardPresentation::Hairline;
     let model = Rc::new(CardsModel {
         test_id,
@@ -464,7 +464,7 @@ pub fn TableCards(props: &TableCardsProps) -> Element {
             }
             list
             Modal(
-                test_id = test_id,
+                test_id = crate::testing::part(test_id, "detail"),
                 open = rx!(detail_row.get().is_some()),
                 presentation = ModalPresentation::Sheet,
                 on_dismiss = Some(Rc::new(move || detail_row.set(None)) as Rc<dyn Fn()>),

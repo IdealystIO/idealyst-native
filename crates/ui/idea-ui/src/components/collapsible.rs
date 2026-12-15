@@ -610,7 +610,7 @@ fn chevron(test_id: crate::testing::Id, value: Signal<bool>, styles: &Collapsibl
                 .unwrap_or_else(|| idea_theme::tokens().color.text_muted().resolve())
         })
         .into_element();
-    with_test_id!(runtime_core::view(vec![glyph]), crate::testing::part(test_id, "chevron")).with_style(style).bind(turn_with(test_id, value, 90.0)).into_element()
+    with_test_id!(runtime_core::view(vec![glyph]), crate::testing::part(test_id, "chevron")).with_style(style).bind(turn_with(value, 90.0)).into_element()
 }
 
 /// The collapsible body. Dispatches on `transition`:
@@ -759,7 +759,7 @@ fn measured_body(
         // raf loop, easing, cancellation.
         if av.get() != target || av.is_animating() {
             let animation = TweenTo::new(target, Duration::from_millis(duration_ms as u64)).ease_out();
-            av.animate(crate::testing::tracked(test_id, "body", animation));
+            av.animate(animation);
         }
     });
     // Scope-adopted: the reactive scope owns this effect and frees it on

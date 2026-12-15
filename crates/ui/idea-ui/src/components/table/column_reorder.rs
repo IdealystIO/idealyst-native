@@ -87,7 +87,7 @@ pub(super) fn movable_runs(cols: &[TableColumn]) -> Vec<Option<usize>> {
 }
 
 impl ColumnReorder {
-    pub(super) fn new(test_id: crate::testing::Id, cols: &[TableColumn], on_reorder: Rc<dyn Fn(ColumnId, usize)>) -> Self {
+    pub(super) fn new(cols: &[TableColumn], on_reorder: Rc<dyn Fn(ColumnId, usize)>) -> Self {
         let activation =
             if runtime_core::platform().is_mobile() { Activation::long_press() } else { Activation::immediate() };
         let ctx: DragContext<usize> = DragContext::new();
@@ -118,7 +118,7 @@ impl ColumnReorder {
                 // The gap: the columns between the held one's slot and the
                 // landing slot spring aside by its width.
                 let e_widths = widths.clone();
-                let slide = slide_spring(test_id, "header", move || match (drag_from.get(), over.get()) {
+                let slide = slide_spring(move || match (drag_from.get(), over.get()) {
                     (Some(f), Some(o)) => slide_offset(k, f, o, &e_widths.borrow()),
                     _ => 0.0,
                 });

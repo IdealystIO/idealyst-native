@@ -451,10 +451,6 @@ pub fn Typography(props: &TypographyProps) -> Element {
         .set(props.kind.clone())
         .set(props.weight.clone().map(|w| w.map(weight_value).unwrap_or(TypographyWeight::Inherit)))
         .set(props.align.clone().map(align_value));
-    if !tone_axis.is_static() {
-        let color = tone_axis.clone();
-        crate::testing::transition(props.test_id, &[], 250, false, move || color.get());
-    }
     let style = match tone_axis {
         Reactive::Static(key) => style.raw("tone", key),
         live => style.raw_with("tone", move || live.get()),

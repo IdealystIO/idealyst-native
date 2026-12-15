@@ -10,16 +10,16 @@ use runtime_vocabulary::robot::{bridge::invoke_command, ElementKind, Query, Robo
 fn busy(id: &str) -> bool {
     match invoke_command(
         "wait_settled",
-        &runtime_shared::__serde_json::json!({"ids": [id]}),
+        &runtime_shared::__serde_json::json!({"selector":{"test_id":id}}),
     ) {
         Ok(_) => false,
-        Err(e) if e.contains("not settled") && e.contains(id) => true,
+        Err(e) if e.contains("not settled") && e.contains("component operations") => true,
         Err(e) => panic!("{e}"),
     }
 }
 
 #[test]
-fn drawer_reversal_holds_root_and_both_surfaces_until_the_last_transition() {
+fn drawer_reversal_uses_local_parts_without_a_synthetic_timer() {
     pump::install_scheduler();
     let robot = Robot::new();
     robot.reset();
@@ -34,27 +34,14 @@ fn drawer_reversal_holds_root_and_both_surfaces_until_the_last_transition() {
     });
     let _mounted = h.mount(tree);
     h.flush();
-    let ids = ["nav", "nav_panel", "nav_scrim"];
-    for id in ids {
-        let element = robot.find(Query::test_id(id)).expect(id);
-        let kind = if id == "nav_scrim" {
-            ElementKind::Pressable
-        } else {
-            ElementKind::View
-        };
+    for (name, kind) in [("panel", ElementKind::View), ("scrim", ElementKind::Pressable)] {
+        let element = robot.find(Query::test_id(name).within(Query::test_id("nav"))).expect(name);
         assert_eq!(element.kind, kind);
-        assert!(!busy(id));
     }
     for value in [true, false] {
         h.world.enter(|| open.set(value));
         h.flush();
-        for id in ids {
-            assert!(busy(id), "{id}");
-        }
-    }
-    pump::pump_timers();
-    for id in ids {
-        assert!(!busy(id), "{id}");
+        assert!(!busy("nav"));
     }
 }
 

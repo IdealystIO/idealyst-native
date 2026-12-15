@@ -4,7 +4,7 @@
 //! a pager footer, and a card form for phones.
 //!
 //! Set `test_id` and pass the request signal as `loading` for both static and virtual
-//! rows. Header and body anchors use `_header` and `_row`. An explicit row id takes
+//! rows. Header and body anchors use `header` and `row`. An explicit row id takes
 //! precedence.
 //!
 //! ```ignore
@@ -1268,7 +1268,7 @@ impl Builtin {
 #[component(children)]
 pub fn Table(mut props: TableProps) -> Element {
     let loading = props.loading.clone();
-    crate::testing::loading(props.test_id, move || loading.get());
+    crate::testing::loading(move || loading.get());
     if let Some(below) = props.cards_below {
         match props.virtualized.take() {
             Some(rows) => return cards::grid_or_cards(props, rows, below),
@@ -1505,7 +1505,7 @@ pub fn Table(mut props: TableProps) -> Element {
     let column_reorder = props
         .on_column_reorder
         .clone()
-        .map(|cb| Rc::new(column_reorder::ColumnReorder::new(props.test_id, &props.columns, cb)));
+        .map(|cb| Rc::new(column_reorder::ColumnReorder::new(&props.columns, cb)));
     // The current cell keys cells by column, so it reads the column model.
     let col_keys: Vec<(ColumnId, Option<ColumnPin>)> = props.columns.iter().map(|c| (c.id.clone(), c.pinned)).collect();
     let model = Rc::new(ColumnModel::new(props.columns, widths, lead_pin_width.clone()));
@@ -1747,7 +1747,7 @@ pub fn Table(mut props: TableProps) -> Element {
                     if drag_from_row {
                         drag_from_cells(reorder, body_i, row);
                     }
-                    reorder.wire_row(props.test_id, body_i, row);
+                    reorder.wire_row(body_i, row);
                     body_i += 1;
                 }
                 row_i += 1;
@@ -1761,7 +1761,7 @@ pub fn Table(mut props: TableProps) -> Element {
         for child in &children {
             table::visit_rows(child, |row| {
                 match (kinds[row_i], group_drag(row_i)) {
-                    (_, Some((g, i))) => greorder.wire_row(props.test_id, g, i, row),
+                    (_, Some((g, i))) => greorder.wire_row(g, i, row),
                     (RowKind::Body, None) => greorder.wire_other_row(row),
                     _ => {}
                 }

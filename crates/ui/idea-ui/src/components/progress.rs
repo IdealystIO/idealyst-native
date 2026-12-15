@@ -328,10 +328,6 @@ pub fn Progress(props: &ProgressProps) -> Element {
         let value = props.value.clone();
         move || -> Element {
             let value = value.clone();
-            let observed = value.clone();
-            crate::testing::transition(test_id, &["fill"], 300, false, move || {
-                runtime_core::num::clamp_f32(observed.get(), 0.0, 1.0)
-            });
             build_valued_fill(Rc::new(move || value.get()))
         }
     };

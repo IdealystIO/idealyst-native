@@ -110,7 +110,7 @@ pub fn ActionMenu(props: &ActionMenuProps) -> Element {
                 )
             }
             ActionMenuSurface(
-                test_id = test_id,
+                test_id = idea_ui::testing::part(test_id, "menu"),
                 open = open,
                 target = Some(AnchorTarget::from(trigger)),
                 heading = heading.clone(),
@@ -390,7 +390,7 @@ fn MenuEntry(props: &MenuEntryProps) -> Element {
     let trailing = marked.then(|| ui! { EntryMark(on = on.clone(), busy = busy.clone()) });
     let (off, spinning) = (action.disabled_now(), action.busy_now());
     let loading = spinning.clone();
-    idea_ui::testing::loading(action.test_id, move || loading.get());
+    idea_ui::testing::loading(move || loading.get());
     ui! {
         MenuItem(
             label = action.label.clone(),

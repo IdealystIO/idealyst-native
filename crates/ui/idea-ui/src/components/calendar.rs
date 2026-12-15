@@ -705,7 +705,6 @@ impl Default for CalendarProps {
 #[component]
 pub fn Calendar(props: CalendarProps) -> Element {
     let value = props.value;
-    crate::testing::transition(props.test_id, &[], 150, false, move || value.get());
     let visible = signal(initial_visible(value.peek()));
 
     // Follow EXTERNAL selection writes (a typed commit in `DateInput`,
@@ -800,7 +799,6 @@ pub fn RangeCalendar(props: RangeCalendarProps) -> Element {
     // range is UI state, not a committed value.
     let pending: Signal<Option<CivilDate>> = signal(None);
 
-    crate::testing::transition(props.test_id, &[], 150, false, move || (value.get(), pending.get()));
     let visible = signal(initial_visible(value.peek().map(|(s, _)| s)));
     effect!({
         if let Some((s, _)) = value.get() {

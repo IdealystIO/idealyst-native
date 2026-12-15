@@ -171,11 +171,6 @@ pub fn Icon(props: &IconProps) -> Element {
     let (size, rotate, scale) = (props.size.clone(), props.rotate.clone(), props.scale.clone());
     let (flip_x, flip_y, transition_ms) = (props.flip_x.clone(), props.flip_y.clone(), props.transition_ms);
     let transform_live = !(rotate.is_static() && scale.is_static() && flip_x.is_static() && flip_y.is_static());
-    if transform_live && transition_ms > 0 && props.test_id.is_some() {
-        let (r, s, x, y) = (rotate.clone(), scale.clone(), flip_x.clone(), flip_y.clone());
-        let transform = move || (r.get(), s.get(), x.get(), y.get());
-        crate::testing::transform_transition(props.test_id, transition_ms, transform);
-    }
     let all_static = size.is_static() && !transform_live;
     let layer = move || {
         let mut rules = square(size.get());

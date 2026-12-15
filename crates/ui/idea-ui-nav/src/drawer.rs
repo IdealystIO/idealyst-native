@@ -1,7 +1,7 @@
 //! `Drawer` — a themed side panel wrapping a swap navigator's outlet.
 //!
-//! A robot `test_id` names the container. Opening and closing hold it along with
-//! `<id>_scrim` and `<id>_panel`.
+//! A robot `test_id` names the container. Use `part("scrim")` and `part("panel")`
+//! to locate its surfaces. A container wait covers their style transitions.
 //!
 //! Under the outlet model the drawer is *author layout*, not a navigator kind:
 //! wrap `{nav.outlet}` in a `Drawer`, put nav links in its `sidebar`, and the
@@ -190,7 +190,6 @@ pub fn Drawer(props: DrawerProps) -> Element {
     let is_open = props.is_open;
     let side = props.side.get();
     let width = props.width.get();
-    idea_ui::testing::transition(test_id, &["scrim", "panel"], SLIDE_MS, false, move || is_open.get());
     let content = props.children;
     let sidebar = props.sidebar;
 

@@ -1,6 +1,6 @@
 //! `Tabs` — clickable tab strip with reactive active highlighting.
 //!
-//! With a strip `test_id`, each tab defaults to `<id>_tab_<key>`. Explicit tab ids win.
+//! Each tab defaults to `tab_<key>`. Explicit tab ids win.
 //! Selection transitions hold the strip and the changing tabs.
 //!
 //! Pure UI: takes an `active: Reactive<String>` and an `on_change`
@@ -576,7 +576,7 @@ pub fn Tabs(props: TabsProps) -> Element {
     let strip = ui! {
         view(style = strip_style) {
             for tab in tabs, key = tab.id.clone() {
-                tab_button(root, tab, active.clone(), on_change.clone(), indicator.clone(), &row_styles)
+                tab_button(tab, active.clone(), on_change.clone(), indicator.clone(), &row_styles)
             }
         }
     };
@@ -623,7 +623,6 @@ pub fn Tabs(props: TabsProps) -> Element {
 /// resolution-cache key stays stable. The dot's color sits on the view node
 /// directly (backgrounds aren't inherited, so no such dance is needed there).
 fn tab_button(
-    root: crate::testing::Id,
     tab: Tab,
     active: Reactive<String>,
     on_change: Rc<dyn Fn(String)>,
@@ -632,15 +631,7 @@ fn tab_button(
 ) -> Element {
     let id = tab.id;
     let label = tab.label;
-    let test_id = tab.test_id.or_else(|| crate::testing::part(crate::testing::part(root, "tab"), &id));
-
-    if root.is_some() || test_id.is_some() {
-        let (key, current, mode) = (id.clone(), active.clone(), indicator.clone());
-        crate::testing::selection(root, test_id, move || {
-            let ms = match mode.get() { TabIndicator::Underline => 200, TabIndicator::Dot => 150 };
-            (current.get() == key, ms)
-        });
-    }
+    let test_id = crate::testing::keyed(tab.test_id, "tab", &id);
 
     // The button style for the chosen indicator and selection. Dot is one
     // slot with an `active` axis; Underline is a slot per state (`tab` /
@@ -796,7 +787,6 @@ mod tests {
             theme();
             let on_change: Rc<dyn Fn(String)> = Rc::new(|_| {});
             let tab = tab_button(
-                None,
                 Tab::new("a", "A"),
                 Reactive::Static("a".to_string()),
                 on_change,
@@ -838,7 +828,6 @@ mod tests {
             .into_iter()
             .map(|indicator| {
                 let tab = tab_button(
-                    None,
                     Tab::new("a", "A"),
                     Reactive::Static("b".to_string()),
                     on_change.clone(),
@@ -893,7 +882,6 @@ mod tests {
             let on_change: Rc<dyn Fn(String)> = Rc::new(|_| {});
             for indicator in [TabIndicator::Underline, TabIndicator::Dot] {
                 let tab = tab_button(
-                    None,
                     Tab::new("a", "A"),
                     Reactive::Static("b".to_string()),
                     on_change.clone(),
@@ -939,8 +927,8 @@ mod tests {
             let active = Reactive::Static("a".to_string());
             let indicator = Reactive::Static(TabIndicator::Underline);
             let active_tab =
-                tab_button(None, Tab::new("a", "A"), active.clone(), on_change.clone(), indicator.clone(), &TabsSlotStyles::default());
-            let inactive_tab = tab_button(None, Tab::new("b", "B"), active, on_change, indicator, &TabsSlotStyles::default());
+                tab_button(Tab::new("a", "A"), active.clone(), on_change.clone(), indicator.clone(), &TabsSlotStyles::default());
+            let inactive_tab = tab_button(Tab::new("b", "B"), active, on_change, indicator, &TabsSlotStyles::default());
 
             let active_color =
                 tab_label_color(active_tab).expect("active tab label carries a color");

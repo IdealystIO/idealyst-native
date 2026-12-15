@@ -245,7 +245,7 @@ fn radio_indicator(
     on_select: Rc<dyn Fn()>,
     disabled: Reactive<bool>,
     a11y_label: Option<String>,
-    test_id: Option<&'static str>,
+    test_id: Option<std::borrow::Cow<'static, str>>,
     values: AxisValues<RadioStyles>,
     styles: RadioSlotStyles,
 ) -> Element {
@@ -309,7 +309,7 @@ fn radio_row(
     a11y_label: Option<String>,
     on_select: Rc<dyn Fn()>,
     disabled: Reactive<bool>,
-    test_id: Option<&'static str>,
+    test_id: Option<std::borrow::Cow<'static, str>>,
     values: AxisValues<RadioStyles>,
     styles: RadioSlotStyles,
 ) -> Element {
@@ -412,7 +412,6 @@ impl Default for RadioProps {
 #[component]
 pub fn Radio(props: &RadioProps) -> Element {
     let selected = props.selected;
-    crate::testing::transition(props.test_id, &[], 150, false, move || selected.get());
     let styles = props.styles.clone();
     let values = with_tone(RadioStyles::values().set(props.variant.clone()).set(props.size.clone()), &props.tone);
     let label_style = RadioStyles::label().values(&values).overridden(styles.label.as_ref());
@@ -425,7 +424,7 @@ pub fn Radio(props: &RadioProps) -> Element {
         a11y_label,
         props.on_select.clone(),
         props.disabled.clone(),
-        props.test_id,
+        props.test_id.map(Into::into),
         values,
         styles,
     )
@@ -573,9 +572,7 @@ pub fn RadioGroup(props: RadioGroupProps) -> Element {
             let on_select: Rc<dyn Fn()> = Rc::new(move || (on_change_for_row)(id_for_select.clone()));
 
             let a11y_label = option.label.get();
-            let test_id = option.test_id.or_else(|| crate::testing::part(crate::testing::part(root, "radio"), &id));
-            let key = id.clone();
-            crate::testing::selection(root, test_id, move || (value.get() == key, 150));
+            let test_id = crate::testing::keyed(option.test_id, "radio", &id);
             let label = runtime_core::text(option.label)
                 .with_style(RadioStyles::label().values(&values).overridden(styles.label.as_ref()))
                 .into_element();

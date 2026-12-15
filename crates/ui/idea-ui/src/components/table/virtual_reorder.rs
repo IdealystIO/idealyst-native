@@ -203,7 +203,6 @@ pub fn within_scrollport(x: f32, y: f32, width: f32, height: f32) -> bool {
 /// cell the grid mounts (a signal made in one cell's scope would die with
 /// the cell).
 pub(super) struct VirtualReorder {
-    test_id: crate::testing::Id,
     on_reorder: Rc<dyn Fn(usize, usize)>,
     row_height: f32,
     /// The row count, read untracked.
@@ -245,7 +244,6 @@ impl VirtualReorder {
     /// Reorder state for rows `row_height` tall, `count` of them, laid out
     /// on the grid `grid` fills at mount. Create it in the table's scope.
     pub(super) fn new(
-        test_id: crate::testing::Id,
         on_reorder: Rc<dyn Fn(usize, usize)>,
         row_height: f32,
         count: Rc<dyn Fn() -> usize>,
@@ -254,7 +252,6 @@ impl VirtualReorder {
         on_start: Option<Rc<dyn Fn(usize)>>,
     ) -> Rc<Self> {
         let me = Rc::new_cyclic(|me| VirtualReorder {
-            test_id,
             on_reorder,
             row_height,
             count,
@@ -409,7 +406,6 @@ impl VirtualReorder {
     /// `cell`): the held row follows the pointer, the rows it passes slide
     /// aside, and after a drop the moved row lands in its slot.
     pub(super) fn bind_cell(&self, row: Memo<usize>, cell: Ref<ViewHandle>) {
-        let test_id = self.test_id;
         let offset = AnimatedValue::new(0.0_f32);
         offset.bind(cell, AnimProp::TranslateY);
         let (from, over, lift, h) = (self.from, self.over, self.lift, self.row_height);
@@ -429,7 +425,7 @@ impl VirtualReorder {
                     if repointed {
                         offset.set(to);
                     } else {
-                        offset.animate(crate::testing::tracked(test_id, "row", spring(to)));
+                        offset.animate(spring(to));
                     }
                 }
                 // The landing row follows the table's landing spring; every
@@ -625,7 +621,7 @@ impl VirtualReorder {
         self.landing_spring.set(offset);
         self.landing.set(Some(to));
         let animation = SpringTo::new(0.0).stiffness(SLIDE_STIFFNESS).damping(SLIDE_DAMPING);
-        self.landing_spring.animate(crate::testing::tracked(self.test_id, "row", animation));
+        self.landing_spring.animate(animation);
         self.over.set(None);
         self.from.set(None);
         if to != s.from {
@@ -650,7 +646,6 @@ mod tests {
             let moved = Rc::new(Cell::new(None));
             let out = moved.clone();
             let reorder = VirtualReorder::new(
-                None,
                 Rc::new(move |from, to| out.set(Some((from, to)))),
                 40.0,
                 Rc::new(|| 10),
@@ -690,7 +685,6 @@ mod tests {
         idea_theme::testing::with_test_world(|| {
             let ctx: dnd::DragContext<usize> = dnd::DragContext::new();
             let reorder = VirtualReorder::new(
-                None,
                 Rc::new(|_, _| {}),
                 40.0,
                 Rc::new(|| 10),
@@ -738,7 +732,6 @@ mod tests {
         idea_theme::testing::with_test_world(|| {
             let ctx: dnd::DragContext<usize> = dnd::DragContext::new();
             let reorder = VirtualReorder::new(
-                None,
                 Rc::new(|_, _| panic!("a cancelled drag reorders nothing")),
                 40.0,
                 Rc::new(|| 10),

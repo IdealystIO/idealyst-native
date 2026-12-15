@@ -234,7 +234,6 @@ fn scrolling_page(
             if scrolled.get() { PageHeaderRuleAt::Scrolled } else { PageHeaderRuleAt::Top }
         }))) {}
     };
-    idea_ui::testing::transition(test_id, &["rule"], 250, false, move || scrolled.get());
     let rule = idea_ui::testing::tag(rule, idea_ui::testing::part(test_id, "rule"));
     let head = header_block(header, toolbar, Some(rule), header_ref);
     let content = ui! {

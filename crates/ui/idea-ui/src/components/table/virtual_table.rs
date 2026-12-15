@@ -846,7 +846,6 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
     let reorder = props.on_reorder.clone().map(|on_reorder| {
         let count: Rc<dyn Fn() -> usize> = Rc::new(move || items.with_untracked(|v| v.len()));
         VirtualReorder::new(
-            props.test_id,
             reorder_keeping_hover(on_reorder, hovered),
             row_height,
             count,
@@ -930,7 +929,7 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
             .collect();
         let widths: Rc<dyn Fn() -> Vec<f32>> = Rc::new(move || runtime_core::untrack(|| col_widths.get()));
         *shared.col_reorder.borrow_mut() =
-            Some(VirtualColumnReorder::new(props.test_id, &cols, shared.frozen, widths, handle.clone(), on_reorder));
+            Some(VirtualColumnReorder::new(&cols, shared.frozen, widths, handle.clone(), on_reorder));
     }
 
     if shared.drag_from_row {

@@ -482,7 +482,7 @@ pub fn SegmentedControl(props: SegmentedControlProps) -> Element {
     crate::testing::tag(ui! {
         view(style = track_style) {
             for option in options {
-                segment(root, option, value.clone(), on_change.clone(), size.clone(), values.clone(), styles.clone())
+                segment(option, value.clone(), on_change.clone(), size.clone(), values.clone(), styles.clone())
             }
         }
     }, root)
@@ -495,7 +495,6 @@ pub fn SegmentedControl(props: SegmentedControlProps) -> Element {
 /// idea-ui owns the styled wrapper), so the segment is built with the
 /// builder fns — the same shape `Tabs::tab_button` uses.
 fn segment(
-    root: crate::testing::Id,
     option: SegmentOption,
     value: Reactive<String>,
     on_change: Rc<dyn Fn(String)>,
@@ -504,7 +503,7 @@ fn segment(
     styles: SegmentedControlSlotStyles,
 ) -> Element {
     let id = option.id;
-    let test_id = option.test_id.or_else(|| crate::testing::part(crate::testing::part(root, "segment"), &id));
+    let test_id = crate::testing::keyed(option.test_id, "segment", &id);
 
     // The press commits this segment's own `id`.
     let id_for_press = id.clone();
@@ -514,7 +513,6 @@ fn segment(
     // label, and its adornments' glyphs — a memo, so a value change that leaves
     // this segment's state alone wakes none of them.
     let selected = memo(move || value.get() == id);
-    crate::testing::selection(root, test_id, move || (selected.get(), 150));
     let picked = derived(move || SegmentedControlSelected::from(selected.get()));
 
     let seg_style = SegmentedControlStyles::segment()

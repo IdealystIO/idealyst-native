@@ -212,33 +212,44 @@ a robot assertion, you haven't verified it — you've assumed it.
 
 ## Robot ids and settling
 
-Pass a stable static name as `test_id = Some("orders")`. The runtime robot
-feature enables lookup and named work, including in dev builds where the UI
-crate's own robot feature is off. With no id the surface adds no guards.
-An interactive control keeps its id on the primitive a test presses or fills.
+Give the component a stable `test_id`. Interactive controls put the id on
+the primitive a test presses or fills. In a robot build, parts have local
+names. They repeat across instances, so start with the containing locator.
 
-| Surface | Parts relative to the id | When a root wait blocks |
+```rust,ignore
+let mut editor = app.test_id("editor");
+editor.wait_settled();
+editor.part("panel").assert_visible();
+editor.find(Selector::test_id("save")).click();
+app.test_id("pages").part("tab_summary").click();
+app.test_id("orders").part("row").nth(2).click();
+```
+
+| Surface | Local parts | When a root wait blocks |
 |---|---|---|
-| Table, virtual Table, TableCards | `_header`, `_row`, plain table `_footer` | Caller sets `loading` or a reorder spring runs |
-| Modal, Sheet, Dialog | `_backdrop`, `_panel` | Enter and exit |
-| Drawer, AppShell, AppFrame | `_scrim`, `_panel` | Opening, closing or resizing the sidebar |
-| Popover, Menu, SubMenu | `_panel` | Fade and scale, or the phone sheet transition |
-| Select, Autocomplete | `_chevron`, `_panel` | Chevron turn, panel motion, Autocomplete loading |
-| ToastHost | `_card` or an explicit Toast id | Enter and exit only, excluding time on screen |
-| Accordion, Collapsible | `_body`, `_chevron`, Accordion `_header` | Measured height and chevron motion |
-| Tabs, SegmentedControl, RadioGroup | `_tab_<key>`, `_segment_<key>`, `_radio_<key>` | Selection changes on affected items |
-| Switch, Progress | `_thumb`, `_fill` respectively | Thumb travel or determinate progress changes |
+| Table, virtual Table, TableCards | `header`, `row`, plain table `footer` | Caller sets `loading` or a reorder spring runs |
+| Modal, Sheet, Dialog | `backdrop`, `panel` | Enter and exit |
+| Drawer, AppShell, AppFrame | `scrim`, `panel` | Opening, closing or resizing the sidebar |
+| Popover, Menu, SubMenu | `panel` | Fade and scale, or the phone sheet transition |
+| Select, Autocomplete | `chevron`, `panel`, phone `sheet` | Chevron turn, panel motion, Autocomplete loading |
+| ToastHost | `card` or an explicit Toast id | Enter and exit only, excluding time on screen |
+| Accordion, Collapsible | `body`, `chevron`, Accordion `header` | Measured height and chevron motion |
+| Tabs, SegmentedControl, RadioGroup | `tab_<key>`, `segment_<key>`, `radio_<key>` | Selection changes on affected items |
+| Switch, Progress | `thumb`, `fill` respectively | Thumb travel or determinate progress changes |
 | Button, ListStates | Existing control or list id | Loading state |
 | Icon | Root | Live transform changes with motion enabled |
 
-Use explicit item ids when a repeated part needs an individual locator.
-An explicit TableRow id replaces the default first-cell anchor. A virtual
-row's anchor is its first column while mounted. Choose stable tab and option
-keys because the robot interns derived ids for the lifetime of the thread.
+For a picker whose id names its trigger, scope sibling overlay parts to
+the enclosing form. A trigger locator covers only its descendants.
 
-Each finite animator owns its guards through cancellation or completion.
-Host style transitions use their declared durations. A new state cancels
-the previous timer. The root covers overlapping work on the component,
-including work on its parts. A child supplied by the app has its own id.
-Wait for both with `app.wait_settled(&["orders", "filters"])`.
-Endless visual indicators never hold a guard themselves.
+Use an explicit item id to replace a generated name. A TableRow id goes
+on its first cell. A virtual row has an anchor while its first column is
+mounted. Tabs and options own their generated strings.
+
+A component wait includes foreground work started in its scope and in
+anonymous children. The runtime tracks finite animators and requests.
+An external `loading` flag holds the owning component until the flag clears
+or the component is disposed. Backends report transitions they actually run.
+A backend that snaps a style leaves the wait free to finish immediately.
+Endless visual indicators do not block a wait. For a surface removed on
+exit, assert that it disappeared. A locator wait requires a mounted root.

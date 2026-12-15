@@ -212,7 +212,7 @@ fn regression_loading_button_test_id_is_on_the_pressable_across_rebuilds() {
     let robot = Robot::new();
     let before = holder("save", ElementKind::Pressable);
     assert!(
-        robot.find_all(Query::Kind(ElementKind::View)).iter().all(|v| v.test_id != Some("save")),
+        robot.find_all(Query::Kind(ElementKind::View)).iter().all(|v| v.test_id.as_deref() != Some("save")),
         "no wrapper view carries the id"
     );
 
@@ -279,16 +279,20 @@ fn regression_robot_presses_a_table_row_by_test_id() {
     robot.reset();
 }
 
-/// The synchronous bridge takes one look, so no wall-clock timeout or
-/// scheduler is needed to check the exact lifetime of a named guard.
+fn part(root: &str, name: &str, kind: ElementKind) {
+    let matches = Robot::new().find_all(Query::test_id(name).within(Query::test_id(root)));
+    assert_eq!(matches.len(), 1, "{root}.{name}");
+    assert_eq!(matches[0].kind, kind);
+}
+
 fn assert_pending(id: &str, expected: bool) {
     let result = runtime_vocabulary::robot::bridge::invoke_command(
         "wait_settled",
-        &runtime_shared::__serde_json::json!({ "ids": [id] }),
+        &runtime_shared::__serde_json::json!({ "selector": {"test_id":id} }),
     );
     match result {
         Ok(_) => assert!(!expected, "{id} settled early"),
-        Err(e) => assert!(expected && e.contains("not settled") && e.contains(id), "{id}: {e}"),
+        Err(e) => assert!(expected && e.contains("component operations"), "{id}: {e}"),
     }
 }
 
@@ -306,39 +310,34 @@ fn modal_parts_wait_for_enter_and_exit() {
         let open = signal(true);
         (ui! { Modal(test_id = Some("editor"), open = open, content = move || ui! { text { "Edit" } }) }, open)
     });
-    let ids = ["editor", "editor_backdrop", "editor_panel"];
-    for id in ids {
-        holder(id, ElementKind::View);
-        assert_pending(id, true);
-    }
-    assert_pending("editor_other", false);
+    part("editor", "panel", ElementKind::View);
+    part("editor", "backdrop", ElementKind::View);
+    assert_pending("editor", true);
     finish_tweens();
-    for id in ids { assert_pending(id, false); }
+    assert_pending("editor", false);
     h.world.enter(|| open.set(false));
     h.flush();
-    for id in ids { assert_pending(id, true); }
+    assert_pending("editor", true);
     finish_tweens();
-    for id in ids { assert_pending(id, false); }
+    assert_pending("editor", false);
 }
 
 #[test]
-fn switch_reversal_replaces_the_thumb_guard() {
+fn switch_reversal_waits_for_the_live_thumb_animator() {
     let (h, _r, on) = mount(|| {
         let on = signal(false);
         (ui! { Switch(test_id = Some("power"), value = on) }, on)
     });
-    holder("power_thumb", ElementKind::View);
+    part("power", "thumb", ElementKind::View);
     assert_pending("power", false);
     for next in [true, false] {
         h.world.enter(|| on.set(next));
         h.flush();
         assert_pending("power", true);
-        assert_pending("power_thumb", true);
         runtime_core::animation::tick_for_test(std::time::Duration::from_millis(16));
     }
     finish_tweens();
     assert_pending("power", false);
-    assert_pending("power_thumb", false);
 }
 
 #[test]
@@ -366,9 +365,12 @@ fn table_and_virtual_grid_follow_the_callers_loading_state() {
         mount_cell(0, 1);
     });
     h.flush();
-    for id in ["people", "people_header", "people_row", "custom", "grid", "grid_header", "grid_row"] {
-        assert!(Robot::new().find(Query::test_id(id)).is_some(), "missing {id}");
+    for root in ["people", "grid"] {
+        for name in ["header", "row"] {
+            assert!(Robot::new().find(Query::test_id(name).within(Query::test_id(root))).is_some(), "{root}.{name}");
+        }
     }
+    assert!(Robot::new().find(Query::test_id("custom")).is_some());
     for active in [true, false, true, false] {
         h.world.enter(|| loading.set(active));
         h.flush();
@@ -377,7 +379,7 @@ fn table_and_virtual_grid_follow_the_callers_loading_state() {
 }
 
 #[test]
-fn tab_selection_waits_only_on_changed_parts_and_respects_explicit_ids() {
+fn tab_selection_uses_local_keys_and_respects_explicit_ids() {
     host_mock::pump::install_scheduler();
     let (h, _r, value) = mount(|| {
         let value = signal("a".to_string());
@@ -385,19 +387,16 @@ fn tab_selection_waits_only_on_changed_parts_and_respects_explicit_ids() {
         (ui! { Tabs(test_id = Some("pages"), tabs = tabs, active = value) }, value)
     });
     holder("pages", ElementKind::View);
-    for id in ["pages_tab_a", "custom-b", "pages_tab_c"] { holder(id, ElementKind::Pressable); }
+    for id in ["tab_a", "custom-b", "tab_c"] { part("pages", id, ElementKind::Pressable); }
     assert_pending("pages", false);
     h.world.enter(|| value.set("b".to_string()));
     h.flush();
-    assert_pending("pages_tab_c", false);
-    let changed = ["pages", "pages_tab_a", "custom-b"];
-    for id in changed { assert_pending(id, true); }
-    host_mock::pump::pump_timers();
-    for id in changed { assert_pending(id, false); }
+    // The mock snaps styles. No duration copied from the stylesheet may hold this wait.
+    assert_pending("pages", false);
 }
 
 #[test]
-fn only_determinate_progress_holds_a_wait() {
+fn progress_does_not_guess_a_transition_duration() {
     use idea_ui::{Progress, ProgressMode, Skeleton, Spinner};
     host_mock::pump::install_scheduler();
     let (h, _r, value) = mount(|| {
@@ -415,12 +414,8 @@ fn only_determinate_progress_holds_a_wait() {
     h.world.enter(|| value.set(0.5));
     h.flush();
     for id in ["loop", "placeholder", "wheel"] { assert_pending(id, false); }
-    holder("upload_fill", ElementKind::View);
-    assert_pending("upload_fill", true);
-    assert_pending("upload", true);
-    host_mock::pump::pump_timers();
+    part("upload", "fill", ElementKind::View);
     assert_pending("upload", false);
-    assert_pending("upload_fill", false);
 }
 
 #[test]
@@ -443,20 +438,19 @@ fn menu_panel_holds_its_id_through_exit() {
         (tree, open)
     });
     holder("edit_menu", ElementKind::View);
-    holder("edit_menu_panel", ElementKind::View);
-    assert_pending("edit_menu_panel", true);
+    part("edit_menu", "panel", ElementKind::View);
+    assert_pending("edit_menu", true);
     finish_tweens();
     assert_pending("edit_menu", false);
     h.world.enter(|| open.set(false));
     h.flush();
     assert_pending("edit_menu", true);
-    assert_pending("edit_menu_panel", true);
     finish_tweens();
     assert_pending("edit_menu", false);
 }
 
 #[test]
-fn toast_and_host_share_the_enter_wait() {
+fn toast_and_host_do_not_create_artificial_timers() {
     use idea_ui::{Toast, ToastHost};
     host_mock::pump::install_scheduler();
     let (h, _r, ()) = mount(|| (ui! { ToastHost(test_id = Some("notices")) }, ()));
@@ -464,14 +458,14 @@ fn toast_and_host_share_the_enter_wait() {
     h.flush();
     for id in ["notices", "saved"] {
         holder(id, ElementKind::View);
-        assert_pending(id, true);
+        assert_pending(id, false);
     }
     host_mock::pump::pump_timers();
     for id in ["notices", "saved"] { assert_pending(id, false); }
 }
 
 #[test]
-fn icon_wait_tracks_real_transform_changes_only() {
+fn icon_has_no_timer_when_the_backend_snaps_transforms() {
     use idea_ui::Icon;
     use runtime_shared::app_state::{self, AppStateChange};
     host_mock::pump::install_scheduler();
@@ -489,7 +483,7 @@ fn icon_wait_tracks_real_transform_changes_only() {
     assert_pending("rotate", false);
     h.world.enter(|| angle.set(90.0));
     h.flush();
-    assert_pending("rotate", true);
+    assert_pending("rotate", false);
     assert_pending("instant", false);
     host_mock::pump::pump_timers();
     assert_pending("rotate", false);
@@ -510,5 +504,28 @@ fn hiding_a_loading_button_releases_its_guard() {
     assert_pending("working", true);
     h.world.enter(|| show.set(false));
     h.flush();
-    assert_pending("working", false);
+    assert!(Robot::new().find(Query::test_id("working")).is_none());
+}
+
+#[test]
+fn repeated_tab_keys_are_local_to_their_strip() {
+    let (_h, _tree, ()) = mount(|| {
+        let active = signal("day".to_string());
+        let tabs = signal(vec![Tab::new("day", "Day"), Tab::new("week", "Week")]);
+        (ui! {
+            view {
+                Tabs(test_id = Some("left"), tabs = tabs, active = active)
+                Tabs(test_id = Some("right"), tabs = tabs, active = active)
+            }
+        }, ())
+    });
+    for root in ["left", "right"] {
+        part(root, "tab_day", ElementKind::Pressable);
+        part(root, "tab_week", ElementKind::Pressable);
+    }
+    let error = runtime_vocabulary::robot::bridge::invoke_command(
+        "find_element",
+        &runtime_shared::__serde_json::json!({"test_id":"tab_day"}),
+    ).unwrap_err();
+    assert!(error.contains("within") && error.contains("nth"));
 }

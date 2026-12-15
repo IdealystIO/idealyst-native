@@ -1,7 +1,6 @@
 //! `Popover` — an element-anchored overlay with no backdrop scrim.
 //!
-//! A robot `test_id` names the wrapper. Enter and exit hold that id and `<id>_panel` for
-//! the moving surface.
+//! A robot `test_id` names the wrapper. Use `part("panel")` for the moving surface.
 //!
 //! Typical use is for menu / dropdown / contextual UI that follows
 //! a trigger element. The host owns:
@@ -381,7 +380,7 @@ pub fn Popover(props: PopoverProps) -> Element {
     // The surface arrives with a quick fade and slight scale (`pop_in`),
     // carried by a static layer around it.
     let pop_layer: Ref<ViewHandle> = Ref::new();
-    crate::components::pop_in::pop_in(props.test_id, pop_layer);
+    crate::components::pop_in::pop_in(pop_layer);
     let layer_style = || StyleApplication::new(pop_in_layer_sheet());
     let surface = if bare {
         ui! {

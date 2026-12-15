@@ -152,12 +152,6 @@ pub fn AppShell(props: AppShellProps) -> Element {
     let width_live = !props.width.is_static();
     let width_prop = props.width;
     let width = width_prop.get();
-    let observed_width = width_prop.clone();
-    idea_ui::testing::transition(test_id, &["panel"], SLIDE_MS, false, move || {
-        let pinned = sidebar_pinned(pin_at);
-        (pinned, !pinned && is_open.get(), observed_width.get())
-    });
-    idea_ui::testing::transition(test_id, &["scrim"], SLIDE_MS, false, move || !sidebar_pinned(pin_at) && is_open.get());
     let content = props.children;
     let sidebar = props.sidebar;
 

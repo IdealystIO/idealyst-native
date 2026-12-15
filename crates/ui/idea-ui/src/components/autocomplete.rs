@@ -723,7 +723,7 @@ fn clear_button(clear: Rc<dyn Fn()>, size: SelectSize, styles: &AutocompleteSlot
 pub fn Autocomplete(props: AutocompleteProps) -> Element {
     let test_id = props.test_id;
     let loading = props.loading.clone();
-    crate::testing::loading(props.test_id, move || loading.get());
+    crate::testing::loading(move || loading.get());
     let value = props.value;
     // Re-anchored: a pick closes the dropdown that fired it (see
     // `anchor_to_component`).
@@ -1344,7 +1344,7 @@ pub fn Autocomplete(props: AutocompleteProps) -> Element {
                 None => search,
             }
         });
-        super::picker_sheet::picker_sheet_framed(test_id, Some(sheet_dismiss.clone()), Some(head), foot, move || vec![rows()])
+        super::picker_sheet::picker_sheet_framed(crate::testing::part(test_id, "sheet"), Some(sheet_dismiss.clone()), Some(head), foot, move || vec![rows()])
     };
 
     ui! {

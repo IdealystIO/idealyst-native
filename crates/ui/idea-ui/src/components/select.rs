@@ -365,7 +365,7 @@ pub(crate) fn rotating_chevron(test_id: crate::testing::Id, glyph: IconData, siz
         .size(size_px)
         .color(|| tokens().color.text_muted().resolve())
         .into_element();
-    with_test_id!(runtime_core::view(vec![glyph]), crate::testing::part(test_id, "chevron")).bind(turn_with(test_id, open, 180.0)).into_element()
+    with_test_id!(runtime_core::view(vec![glyph]), crate::testing::part(test_id, "chevron")).bind(turn_with(open, 180.0)).into_element()
 }
 
 /// A view handle whose rotation follows `open`: `open_degrees` while it
@@ -373,7 +373,7 @@ pub(crate) fn rotating_chevron(test_id: crate::testing::Id, glyph: IconData, siz
 /// starts where `open` is, so an affordance mounted open doesn't spin on
 /// mount. Bind it to the view holding the glyph: `RotateZ` animates a
 /// `ViewHandle`.
-pub(crate) fn turn_with(test_id: crate::testing::Id, open: Signal<bool>, open_degrees: f32) -> Ref<ViewHandle> {
+pub(crate) fn turn_with(open: Signal<bool>, open_degrees: f32) -> Ref<ViewHandle> {
     let handle: Ref<ViewHandle> = Ref::new();
     let rot = AnimatedValue::new(if open.peek() { open_degrees } else { 0.0 });
     rot.bind(handle, AnimProp::RotateZ);
@@ -381,7 +381,7 @@ pub(crate) fn turn_with(test_id: crate::testing::Id, open: Signal<bool>, open_de
         let target = if open.get() { open_degrees } else { 0.0 };
         if rot.get() != target || rot.is_animating() {
             let animation = TweenTo::new(target, Duration::from_millis(CHEVRON_SPIN_MS)).ease_out();
-            rot.animate(crate::testing::tracked(test_id, "chevron", animation));
+            rot.animate(animation);
         }
     });
     handle
@@ -828,7 +828,7 @@ pub fn Select(props: SelectProps) -> Element {
     let (sheet_close, sheet_styles) = (menu_close.clone(), props.styles.clone());
     let build_sheet = move || {
         let (rows_change, rows_close, rows_styles) = (on_change.clone(), sheet_close.clone(), sheet_styles.clone());
-        super::picker_sheet::picker_sheet(test_id, Some(sheet_close.clone()), move || {
+        super::picker_sheet::picker_sheet(crate::testing::part(test_id, "sheet"), Some(sheet_close.clone()), move || {
             vec![option_rows(value, options, rows_change.clone(), rows_close.clone(), &rows_styles)]
         })
     };

@@ -299,7 +299,7 @@ pub fn Switch(props: &SwitchProps) -> Element {
         let target = if value.get() { travel } else { 0.0 };
         if av.get() == target && !av.is_animating() { return; }
         let animation = TweenTo::new(target, Duration::from_millis(SWITCH_ANIM_MS)).ease_out();
-        av.animate(crate::testing::tracked(test_id, "thumb", animation));
+        av.animate(animation);
     });
 
     // Optional glyph centered in the thumb, sized per step by the
