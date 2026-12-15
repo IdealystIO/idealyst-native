@@ -2062,6 +2062,10 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **idea-ui** — `VirtualRows::row_opacity` and `row_opacity_transition`
+  fade existing body cells or narrow cards without wrapping their content.
+  Reused cells track their current row (#3298).
+
 - **design-mcp, design-model, design-codegen, design-host, design-live** (#2785).
   App files link screen models through an AppFrame with swap or stack navigation.
   Preview a route by path or id, and use `navigate` in a screen handler to

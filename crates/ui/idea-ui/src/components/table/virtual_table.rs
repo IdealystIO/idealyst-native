@@ -134,6 +134,8 @@ pub struct VirtualRows {
     pub(super) id: Rc<dyn Fn(usize) -> RowId>,
     pub(super) cell: CellSource,
     pub(super) height: Option<f32>,
+    pub(super) opacity: Option<Rc<dyn Fn(usize) -> f32>>,
+    pub(super) opacity_transition: Option<runtime_core::Transition>,
     pub(super) tone: Option<Rc<dyn Fn(usize) -> RowTone>>,
     pub(super) on_row_click: Option<Rc<dyn Fn(usize)>>,
     pub(super) selectable: Option<Rc<dyn Fn(usize) -> bool>>,
@@ -153,7 +155,29 @@ pub struct VirtualRows {
     pub(super) cell_caption: Option<Rc<dyn Fn(usize, &ColumnId) -> Option<String>>>,
 }
 
+/// Paint only, so a row cannot change the grid's measured cell geometry.
+#[derive(Clone)]
+pub(super) struct RowOpacity {
+    read: Rc<dyn Fn(usize) -> f32>,
+    transition: Option<runtime_core::Transition>,
+}
+
+impl RowOpacity {
+    pub(super) fn apply(&self, i: usize, app: StyleApplication) -> StyleApplication {
+        let alpha = (self.read)(i);
+        app.with_inline_merged(StyleRules {
+            opacity: Some(Tokenized::Literal(if alpha.is_nan() { 1.0 } else { alpha.clamp(0.0, 1.0) })),
+            opacity_transition: self.transition,
+            ..Default::default()
+        })
+    }
+}
+
 impl VirtualRows {
+    pub(super) fn opacity_style(&self) -> Option<RowOpacity> {
+        self.opacity.clone().map(|read| RowOpacity { read, transition: self.opacity_transition })
+    }
+
     /// The rows: how many there are (read reactively — a closure over the
     /// app's rows signal), row `i`'s identity (what a selection holds and
     /// what keeps a row's cells across an insert), and row `i`'s content
@@ -231,6 +255,8 @@ impl VirtualRows {
             id,
             cell,
             height: None,
+            opacity: None,
+            opacity_transition: None,
             tone: None,
             on_row_click: None,
             selectable: None,
@@ -300,6 +326,20 @@ impl VirtualRows {
     /// line height.
     pub fn row_height(mut self, px: f32) -> Self {
         self.height = Some(px);
+        self
+    }
+
+    /// Opacity of body row `i` (zero-based), clamped to 0..=1. Each mounted
+    /// cell reads this reactively, including when reused for a different row.
+    /// This affects paint only. Use [`Self::hidden`] to fold a row away.
+    pub fn row_opacity(mut self, opacity: impl Fn(usize) -> f32 + 'static) -> Self {
+        self.opacity = Some(Rc::new(opacity));
+        self
+    }
+
+    /// Set the normal style transition for [`Self::row_opacity`] changes.
+    pub fn row_opacity_transition(mut self, transition: runtime_core::Transition) -> Self {
+        self.opacity_transition = Some(transition);
         self
     }
 
@@ -1531,6 +1571,7 @@ fn body_cell(shared: &Rc<Shared>, col: usize, row: Memo<usize>) -> Element {
     };
     let inner = cell_inner(shared, col, false);
     let tone = shared.rows.tone.clone();
+    let opacity = shared.rows.opacity_style();
     let clickable = shared.rows.on_row_click.is_some();
     let tinted = clickable || shared.rows.hover_tint;
     let hidden = shared.rows.hidden.clone();
@@ -1560,6 +1601,12 @@ fn body_cell(shared: &Rc<Shared>, col: usize, row: Memo<usize>) -> Element {
                     let app = if clickable { app.set_axis(TableInteractive::On) } else { app };
                     app.set_axis(TableRowHovered::from(lit.get()))
                 }
+            };
+            // Read the position inside the style effect. Rebinding the cell
+            // must unsubscribe from the old row even when content is reused.
+            let app = match &opacity {
+                Some(opacity) => opacity.apply(row.get(), app),
+                None => app,
             };
             // A folded row (`VirtualRows::hidden`): its grid row has no
             // height, so the cell draws nothing — no padding, divider or

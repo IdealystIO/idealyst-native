@@ -266,6 +266,17 @@ Two mechanisms render a list of items; pick by size and volatility:
   cells) and `VirtualRows::reusing(…)` (content that reads its row) keep a
   reused cell's content instead of rebuilding it as the table scrolls.
 
+  To fade a page in, apply opacity directly to the existing body cells.
+  The callback reads signals and the current zero-based row index, including
+  after recycling. The header is unaffected. Under `cards_below`, the card
+  takes the opacity. Use `hidden` to remove a row from layout.
+
+  ```rust
+  let rows = rows
+      .row_opacity(move |i| if arriving.get().contains(&i) { 0.25 } else { 1.0 })
+      .row_opacity_transition(Transition::new(180, Easing::EaseOut));
+  ```
+
 Never assemble rows by pushing into a `Vec<Element>` outside the macro — that
 defeats keyed reconciliation and hides the children from reactive-scope
 inference. See `describe(kind: "primitive", name: "flat_list")` for its props.

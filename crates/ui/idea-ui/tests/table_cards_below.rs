@@ -125,3 +125,29 @@ fn crossing_the_width_switches_form() {
     f.resize(DESKTOP);
     assert_eq!(f.grids(), 2, "and the grid again, from the same props");
 }
+
+#[test]
+fn narrow_card_reads_row_opacity_reactively() {
+    let alpha = std::cell::Cell::new(None);
+    let f = mount_with(PHONE, |rows| {
+        let value = signal(0.25);
+        alpha.set(Some(value));
+        rows.row_opacity(move |i| if i == 1 { value.get() } else { 1.0 })
+    });
+    let applied = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = applied.clone();
+    f.h.set_style_line(move |node, rules| {
+        if let Some(value) = rules.opacity.as_ref() {
+            seen.borrow_mut().push((node, *value.value()));
+        }
+        String::new()
+    });
+    let i = f.h.shared.virtualizers.borrow().iter().position(|v| v.measure_sizes).unwrap();
+    let list = f.h.virtualizer(i);
+    let _ = f.h.world.enter(|| (list.mount_item)(1));
+    f.h.flush();
+    let node = applied.borrow().iter().find(|(_, a)| *a == 0.25).unwrap().0;
+    f.h.world.enter(|| alpha.get().unwrap().set(0.75));
+    f.h.flush();
+    assert!(applied.borrow().contains(&(node, 0.75)));
+}

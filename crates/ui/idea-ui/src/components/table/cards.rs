@@ -329,6 +329,7 @@ fn default_selection_label(count: usize) -> String {
 
 /// Everything one card reads, shared by every card of the list.
 struct CardsModel {
+    opacity: Option<super::virtual_table::RowOpacity>,
     test_id: crate::testing::Id,
     plan: CardPlan,
     row_id: Rc<dyn Fn(usize) -> RowId>,
@@ -350,6 +351,7 @@ struct CardsModel {
 impl Default for CardsModel {
     fn default() -> Self {
         CardsModel {
+            opacity: None,
             test_id: None,
             plan: CardPlan::new(&[], CARD_CELL_CAP, CardPresentation::default()),
             row_id: Rc::new(|i: usize| RowId::from(i)),
@@ -391,14 +393,29 @@ fn row_key(id: &RowId) -> u64 {
     h.finish()
 }
 
+impl CardsModel {
+    fn row_style(&self, i: usize, app: runtime_core::StyleApplication) -> runtime_core::StyleProp {
+        use runtime_core::IntoStyleProp;
+        match self.opacity.clone() {
+            Some(opacity) => (move || opacity.apply(i, app.clone())).into_style_prop(),
+            None => app.into_style_prop(),
+        }
+    }
+}
+
 /// A table's narrow form — see the module docs.
 #[component]
 pub fn TableCards(props: &TableCardsProps) -> Element {
+    table_cards(props, None)
+}
+
+fn table_cards(props: &TableCardsProps, opacity: Option<super::virtual_table::RowOpacity>) -> Element {
     let test_id = props.test_id;
     let loading = props.loading.clone();
     crate::testing::loading(move || loading.get());
     let hairline = props.presentation == CardPresentation::Hairline;
     let model = Rc::new(CardsModel {
+        opacity,
         test_id,
         plan: CardPlan::new(&props.columns, props.max_cells, props.presentation),
         row_id: props.row_id.clone(),
@@ -667,6 +684,7 @@ fn TableCardItem(props: &TableCardItemProps) -> Element {
         .overridden(styles.card.as_ref())
         .into_style_application()
         .set_axis(TableInteractive::from(clickable));
+    let card_style = model.row_style(i, card_style);
     let card = ui! {
         view(style = card_style) {
             view(style = title_line_style) {
@@ -764,6 +782,7 @@ fn TableCardRow(props: &TableCardRowProps) -> Element {
         .overridden(styles.card_row.as_ref())
         .into_style_application()
         .set_axis(TableInteractive::from(press.is_some()));
+    let row_style = model.row_style(i, row_style);
     let row = ui! {
         view(style = row_style) {
             select
@@ -966,7 +985,7 @@ pub(super) fn grid_or_cards(
     };
     let cards = {
         let t = template.clone();
-        move || TableCards(&cards_props(&t, &rows))
+        move || table_cards(&cards_props(&t, &rows), rows.opacity_style())
     };
     let breakpoint = runtime_core::current_breakpoint();
     ui! {

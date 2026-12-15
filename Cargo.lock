@@ -6712,6 +6712,7 @@ dependencies = [
  "idea-theme",
  "mcp-catalog",
  "premint-dump",
+ "render-wgpu",
  "runtime-core",
  "runtime-layout",
  "runtime-scene",

@@ -613,6 +613,11 @@
 //! - Leading `ColumnPin::Left` columns and the added columns (grip,
 //!   selection) freeze at the left edge, trailing `ColumnPin::Right`
 //!   columns at the right.
+//! - [`VirtualRows::row_opacity`] reads the current zero-based row index
+//!   reactively on each body cell, including frozen columns. The narrow
+//!   `cards_below` form applies it to the card. No cell wrapper is needed.
+//!   Pair it with [`VirtualRows::row_opacity_transition`] to fade arriving
+//!   rows. The row remains interactive even at zero opacity.
 //! - Selection (select-all covers every row, mounted or not), row tones,
 //!   clickable rows, sort headers ([`VirtualRows::sort`]), resizable
 //!   columns, density, `variant`, the edge inset, frame slots, `empty`,

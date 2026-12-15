@@ -1643,3 +1643,35 @@ fn regression_the_table_overscans_rows_not_columns() {
     let create = log.lines().find(|l| l.contains("virtual_grid cols=")).expect("the grid was created");
     assert!(create.ends_with("overscan=0.1,0.5"), "{create}");
 }
+
+#[test]
+fn recycled_faded_row_resets_opacity_on_the_same_body_cell() {
+    use runtime_core::{Easing, Transition};
+    let arrival = std::cell::Cell::new(None);
+    let fade = Transition::new(180, Easing::EaseOut);
+    let f = table(100, |rows, _| {
+        let alpha = signal(0.25);
+        arrival.set(Some(alpha));
+        rows.row_opacity(move |i| if i == 3 { alpha.get() } else { 1.25 })
+            .row_opacity_transition(fade)
+    });
+    let styles = Rc::new(RefCell::new(HashMap::new()));
+    let seen = styles.clone();
+    f.h.set_style_line(move |node, rules| {
+        let alpha = rules.opacity.as_ref().map(|v| *v.value());
+        seen.borrow_mut().insert(node, (alpha, rules.opacity_transition));
+        String::new()
+    });
+    let (node, scope) = f.mount_scoped(2, 4);
+    assert_eq!(styles.borrow()[&node], (Some(0.25), Some(fade)));
+    let pinned = f.mount(1, 4);
+    assert_eq!(styles.borrow()[&pinned], (Some(0.25), Some(fade)));
+    let header = f.mount(2, 0);
+    assert_ne!(styles.borrow()[&header].1, Some(fade));
+    f.rebind(scope, 2, 61);
+    assert_eq!(styles.borrow()[&node], (Some(1.0), Some(fade)));
+    f.h.world.enter(|| arrival.get().unwrap().set(-0.5));
+    f.h.flush();
+    assert_eq!(styles.borrow()[&pinned].0, Some(0.0));
+    assert_eq!(styles.borrow()[&node].0, Some(1.0));
+}

@@ -84,6 +84,8 @@ table = { workspace = true, optional = true }
 dnd = { workspace = true, optional = true }
 
 [dev-dependencies]
+# Pixel coverage for the virtual table cell renderer, outside the shipped graph.
+render-wgpu = { path = "../../gpu-backend/engine", features = ["headless"] }
 # Integration tests that MOUNT a component (not just resolve its
 # stylesheets) need a native `Host`. `host-mock` implements `Host` plus
 # every capability trait over a recording op log — it exists for exactly
