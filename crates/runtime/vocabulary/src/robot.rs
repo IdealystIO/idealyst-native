@@ -3668,18 +3668,7 @@ pub mod bridge {
                 Ok("{\"waited_ms\":0}".into())
             }
             "find_element" => {
-                let query = parse_query(args)?;
-                let found = if args["test_id"].is_string() {
-                    let mut matches = robot.find_all(query).into_iter();
-                    let first = matches.next();
-                    if matches.next().is_some() {
-                        return Err("ambiguous test_id, scope with within or nth".into());
-                    }
-                    first
-                } else {
-                    robot.find(query)
-                };
-                match found {
+                match resolve_selector(args)? {
                     Some(el) => Ok(element_json(&el)),
                     None => Ok("null".into()),
                 }
@@ -4253,7 +4242,7 @@ pub mod bridge {
     /// app has settled. A transport that can hold a request open (the TCP
     /// bridge, the web relay client) dispatches through this:
     ///
-    /// - `wait_settled {ids?, timeout_ms?}` answers `{"waited_ms": n}` once
+    /// - `wait_settled {selector?, ids?, timeout_ms?}` answers `{"waited_ms": n}` once
     ///   the named work (or, without `ids`, everything) has settled.
     /// - An action in [`SETTLING_VERBS`] first waits for everything, or for
     ///   `settle: [ids]` when given, and for its element to hold still;
@@ -4381,6 +4370,28 @@ pub mod bridge {
         )
     }
 
+    /// Single-element reads and each look of a subtree wait use the same
+    /// uniqueness policy. An absent match may still mount during the wait.
+    pub(super) fn resolve_selector(args: &serde_json::Value) -> Result<Option<Element>, String> {
+        let query = parse_query(args)?;
+        let robot = Robot::new();
+        if !args["nth"].is_null() {
+            let n = args["nth"].as_u64().and_then(|n| usize::try_from(n).ok())
+                .ok_or("nth must be a nonnegative index")?;
+            return Ok(robot.find_all(query).into_iter().nth(n));
+        }
+        if let Query::TestId(name) = &query {
+            let duplicate = REGISTRY.with(|r| r.borrow().by_test_id.get(name.as_str()).is_some_and(|ids| ids.len() > 1));
+            if duplicate { return Err("ambiguous test_id, scope with within or nth".into()); }
+        } else if args["test_id"].is_string() {
+            let mut matches = robot.find_all(query).into_iter();
+            let first = matches.next();
+            if matches.next().is_some() { return Err("ambiguous test_id, scope with within or nth".into()); }
+            return Ok(first);
+        }
+        Ok(robot.find(query))
+    }
+
     /// The query object `find_element` / `find_all_elements` /
     /// `count_elements` take. Every field given must match (AND):
     ///
@@ -4397,7 +4408,7 @@ pub mod bridge {
     ///
     /// No field matches every element. Kind and test id are checked before
     /// the label, so the label is only read for candidates still in.
-    pub(super) fn parse_query(args: &serde_json::Value) -> Result<Query, String> {
+    fn parse_query(args: &serde_json::Value) -> Result<Query, String> {
         let mut parts = Vec::new();
         if let Some(kind_str) = args["kind"].as_str() {
             match parse_element_kind(kind_str) {

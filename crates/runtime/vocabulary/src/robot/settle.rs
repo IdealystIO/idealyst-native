@@ -202,10 +202,10 @@ fn named(ids: impl Iterator<Item = String>) -> Vec<String> {
         .collect()
 }
 
-/// What is still pending for `what`, worst first (named work, requests,
-/// animations), and the started stamp. Does not flush.
-pub(crate) fn pending(what: &Settle) -> (Vec<String>, u64) {
-    match what {
+/// Commit staged writes before reading the registry or pending work.
+fn look(what: &Settle, target: Option<ElementId>) -> Result<Look, String> {
+    settle();
+    let (pending, started) = match what {
         Settle::All => {
             let busy: Vec<String> = guards(|g| {
                 g.live
@@ -237,10 +237,7 @@ pub(crate) fn pending(what: &Settle) -> (Vec<String>, u64) {
             }
             (out, FOREGROUND_STARTED.load(Ordering::Acquire) + test_net::started())
         }
-        Settle::Subtree(selector) => {
-            let sample = subtree(selector);
-            (sample.pending, sample.started)
-        }
+        Settle::Subtree(selector) => return subtree(selector),
         Settle::Ids(ids) => guards(|g| {
             let live = g
                 .live
@@ -249,7 +246,8 @@ pub(crate) fn pending(what: &Settle) -> (Vec<String>, u64) {
             let started = ids.iter().map(|id| g.started.get(id).copied().unwrap_or(0)).sum();
             (named(live), started)
         }),
-    }
+    };
+    Ok(Look { pending, started, frame: target_frame(target), subtree: vec![] })
 }
 
 fn target_frame(target: Option<ElementId>) -> Option<ViewportRect> {
@@ -259,36 +257,22 @@ fn target_frame(target: Option<ElementId>) -> Option<ViewportRect> {
         .and_then(|f| f())
 }
 
-fn subtree(selector: &serde_json::Value) -> Look {
+fn subtree(selector: &serde_json::Value) -> Result<Look, String> {
     let mut sample = Look {
         pending: vec![],
         started: 0,
         frame: None,
         subtree: vec![],
     };
-    let query = match super::bridge::parse_query(selector) {
-        Ok(q) => q,
-        Err(e) => {
-            sample.pending.push(e);
-            return sample;
-        }
-    };
-    let matches = super::Robot::new().find_all(query);
-    let index = selector["nth"].as_u64();
-    if index.is_none() && matches.len() > 1 && selector["test_id"].is_string() {
-        sample
-            .pending
-            .push("ambiguous test_id, scope with within or nth".into());
-        return sample;
-    }
-    let Some(root) = matches.get(index.unwrap_or(0) as usize) else {
+    let Some(root) = super::bridge::resolve_selector(selector)? else {
         sample.pending.push("no element matches".into());
-        return sample;
+        return Ok(sample);
     };
     let nodes = REGISTRY.with(|r| {
         let reg = r.borrow();
-        // An ancestor that already owns the container is outside the
-        // selected component. Stop there when peeling transparent wrappers.
+        // Presence and scrolling can mount a private shell above a tagged
+        // surface. Always count the surface's own collector, even when it
+        // also owns that shell. Stop before a different enclosing component.
         let outside = reg
             .get(root.id)
             .and_then(|e| e.parent)
@@ -302,8 +286,10 @@ fn subtree(selector: &serde_json::Value) -> Look {
             let (mount, owner) = &reg.mounts[&id];
             nodes.push((id, *mount, entry.actions.style_transition_active.clone()));
             let mut cursor = owner.as_ref();
+            let mut direct = true;
             while let Some(scope) = cursor {
-                if outside.is_some_and(|outer| outer.same(scope)) || !owners.insert(scope.collector) {
+                let boundary = outside.is_some_and(|outer| outer.same(scope));
+                if (boundary && !direct) || !owners.insert(scope.collector) {
                     break;
                 }
                 let (live, starts) = scope.counts();
@@ -311,6 +297,10 @@ fn subtree(selector: &serde_json::Value) -> Look {
                 if live > 0 {
                     sample.pending.push(format!("{live} component operations"));
                 }
+                if boundary {
+                    break;
+                }
+                direct = false;
                 cursor = scope.parent.as_deref();
             }
             stack.extend(entry.children.iter().rev());
@@ -326,21 +316,7 @@ fn subtree(selector: &serde_json::Value) -> Look {
             (mount, target_frame(Some(id)))
         })
         .collect();
-    sample
-}
-
-fn look(what: &Settle, target: Option<ElementId>) -> Look {
-    settle();
-    if let Settle::Subtree(selector) = what {
-        return subtree(selector);
-    }
-    let (pending, started) = pending(what);
-    Look {
-        pending,
-        started,
-        frame: target_frame(target),
-        subtree: vec![],
-    }
+    Ok(sample)
 }
 
 fn frame_str(f: Option<ViewportRect>) -> String {
@@ -387,7 +363,7 @@ fn quiet(prev: &Look, now: &Look) -> bool {
 /// One immediate check, for a caller that can't wait (in-process
 /// `invoke_command`): flush, then `Ok` when nothing is pending now.
 pub(crate) fn check_now(what: &Settle) -> Result<(), String> {
-    let now = look(what, None);
+    let now = look(what, None)?;
     if now.pending.is_empty() {
         Ok(())
     } else {
@@ -418,9 +394,8 @@ pub(crate) fn settle_of(args: &serde_json::Value, key: &str) -> Result<Settle, S
             return Err("choose ids or selector".into());
         }
         let selector = &args["selector"];
-        super::bridge::parse_query(selector)?;
-        if !selector["nth"].is_null() && selector["nth"].as_u64().is_none() {
-            return Err("nth must be a nonnegative integer".into());
+        if !selector.is_object() {
+            return Err("selector must be a query object".into());
         }
         return Ok(Settle::Subtree(selector.clone()));
     }
@@ -459,7 +434,10 @@ impl Wait {
     }
 
     fn step(mut self) {
-        let now = look(&self.what, self.target);
+        let now = match look(&self.what, self.target) {
+            Ok(now) => now,
+            Err(error) => return (self.done)(Err(error)),
+        };
         self.looks += 1;
         if let Some(prev) = &self.prev {
             if quiet(prev, &now) {

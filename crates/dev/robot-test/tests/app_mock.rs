@@ -1336,3 +1336,14 @@ fn locator_wait_resends_the_full_scoped_selector() {
         .map(|(_, args)| args["selector"].clone()).collect();
     assert_eq!(selectors, vec![json!({"test_id":"panel","within":{"test_id":"editor","nth":1}}); 2]);
 }
+
+#[test]
+fn a_component_locator_can_be_reused_to_find_and_read_local_parts() {
+    let (addr, _) = spawn_mock_app_with(Mock::default());
+    let mut app = App::connect(addr).unwrap();
+    let mut dialog = app.test_id("dialog");
+    dialog.find(Selector::role("TextInput")).assert_count(1);
+    dialog.part("dialog-email").assert_text("Email");
+    dialog.part("footer-email").assert_count(0);
+    dialog.wait_settled();
+}

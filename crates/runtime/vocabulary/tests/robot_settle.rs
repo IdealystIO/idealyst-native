@@ -117,7 +117,7 @@ fn regression_a_tap_waits_for_named_work_then_taps_where_the_element_rests() {
 fn regression_a_tap_waits_while_its_element_is_still_moving() {
     let f = fixture();
     let got = send("tap_native", json!({ "element_id": f.go }));
-    // Something nobody counts (a platform transition) keeps moving it.
+    // The target keeps moving between layout passes.
     for y in [30.0, 40.0, 50.0, 60.0] {
         f.h.shared.frames.borrow_mut().insert(1, rect(20.0, y, 100.0, 40.0));
         pump_timers();
@@ -223,7 +223,7 @@ fn duplicate_components_wait_independently_for_anonymous_children_and_requests()
                 guard = Some(runtime_vocabulary::robot::busy_owned());
                 view().build()
             });
-            view().test_id(format!("{}","row")).child(nested).build()
+            view().test_id(String::from("row")).child(nested).build()
         });
         let second = runtime_scene::component_scope(|| {
             request = Some(test_net::begin("GET", "/row"));
@@ -231,6 +231,9 @@ fn duplicate_components_wait_independently_for_anonymous_children_and_requests()
         });
         realize(&h.backend, &h.registry, view().child(first).child(second).build())
     });
+    let ambiguous = send("wait_settled", json!({"selector":{"test_id":"row"}}));
+    let error = ambiguous.borrow_mut().take().expect("ambiguity fails immediately").unwrap_err();
+    assert!(error.contains("within") && error.contains("nth"));
     let wait = |n: usize| invoke_command("wait_settled", &json!({"selector":{"test_id":"row","nth":n}}));
     assert!(wait(0).is_err());
     assert!(wait(1).is_err());
@@ -250,5 +253,46 @@ fn style_transition_holds_global_and_scoped_waits_until_two_quiet_looks() {
     assert!(pump(&answer, 2).is_none());
     f.h.shared.style_transitions.borrow_mut().clear();
     assert!(pump(&answer, 1).is_none());
+    assert!(pump(&answer, 1).unwrap().is_ok());
+}
+
+#[test]
+fn a_prebuilt_child_used_as_the_root_keeps_the_containers_work() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    Robot::new().reset();
+    let h = Harness::new();
+    let mut hold = None;
+    let _tree = h.world.enter(|| {
+        let child = runtime_scene::component_scope(|| view().build());
+        let container = runtime_scene::component_scope(|| {
+            hold = Some(runtime_vocabulary::robot::busy_owned());
+            runtime_vocabulary::robot::with_test_id(child, "table")
+        });
+        realize(&h.backend, &h.registry, container)
+    });
+    let wait = || invoke_command("wait_settled", &json!({"selector":{"test_id":"table"}}));
+    assert!(wait().unwrap_err().contains("component operations"));
+    drop(hold);
+    assert!(wait().is_ok());
+}
+
+#[test]
+fn subtree_wait_rechecks_a_moving_child_and_a_recycled_root() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    install_scheduler();
+    Robot::new().reset();
+    let h = Harness::new();
+    let mount = || h.world.enter(|| {
+        realize(&h.backend, &h.registry, view().test_id("form").child(view().build()).build())
+    });
+    let tree = mount();
+    h.shared.frames.borrow_mut().insert(1, rect(0.0, 0.0, 30.0, 40.0));
+    let answer = send("wait_settled", json!({"selector":{"test_id":"form"}}));
+    h.shared.frames.borrow_mut().insert(1, rect(10.0, 0.0, 30.0, 40.0));
+    assert!(pump(&answer, 1).is_none());
+    drop(tree);
+    let _replacement = mount();
+    h.shared.frames.borrow_mut().insert(3, rect(10.0, 0.0, 30.0, 40.0));
+    assert!(pump(&answer, 1).is_none(), "a replacement needs its own pair of looks");
     assert!(pump(&answer, 1).unwrap().is_ok());
 }

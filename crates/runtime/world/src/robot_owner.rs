@@ -44,6 +44,17 @@ impl Owner {
             parent: current().map(Arc::new),
         })
     }
+    /// Children supplied as props are built before their container. The
+    /// realization stack gives the actual parent even when that container
+    /// mounts the child as its own root (e.g. a table lowered to a grid).
+    pub fn mount(&self) -> Restore {
+        let mut mounted = self.clone();
+        if let Some(parent) = current().filter(|p| !p.same(self)) {
+            mounted.parent = Some(Arc::new(parent));
+        }
+        enter(Some(mounted))
+    }
+
     pub fn same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.activity, &other.activity)
     }

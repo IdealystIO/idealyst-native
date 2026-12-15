@@ -536,7 +536,7 @@ pub fn component_scope(f: impl FnOnce() -> Element) -> Element {
     #[cfg(feature = "robot")]
     if let Some(owner) = owner {
         owned.attachment_mut::<RealizeHooks>().0.insert(0, Rc::new(move || {
-            let restore = runtime_world::robot_owner::enter(Some(owner.clone()));
+            let restore = owner.mount();
             Box::new(move || drop(restore))
         }));
     }

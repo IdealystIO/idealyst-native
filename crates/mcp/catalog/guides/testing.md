@@ -547,8 +547,21 @@ count), and the element holding still for a frame. Then it taps where the
 element rests. Sockets, subscriptions and timers never count. A test
 needs no `sleep` and no "read the frame twice" helper.
 
-Name the work a test waits on. Hold `robot::busy(id)` in the future that
-does it, so a cancelled future releases it:
+For one component, wait on its locator. The wait includes foreground
+requests, finite animations, running style transitions and work held by
+`robot::busy_owned()` inside the component or its children. The subtree
+must be mounted and stable across two looks. Scope repeated test ids with
+`within` or `nth`. A single ambiguous lookup fails.
+
+```rust
+let mut dialog = app.test_id("editor").nth(1);
+dialog.wait_settled();
+dialog.part("panel").assert_visible();
+dialog.find(Selector::test_id("save")).click();
+```
+
+For app-level work a test waits on by name, hold `robot::busy(id)` in
+the future that does it so cancellation releases it.
 
 ```rust
 let period = resource(month, move |m, _| async move {
