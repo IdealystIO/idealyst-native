@@ -72,6 +72,13 @@ The `host::Host` receives platform events between frames and updates
 interaction state. `request_redraw` is what shells listen for to know a
 frame is needed.
 
+## Scroll views
+
+After layout, the engine samples `on_end_reached` for scroll views and
+virtualizers. Releasing a subtree retires its watchers on the next sample,
+even when a callback still holds a scroll handle. A detached screen kept
+for navigation retains its watchers.
+
 ## Animated property writes
 
 `WgpuViewOps` / `WgpuTextOps` **must override** `set_animated_f32` /

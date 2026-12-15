@@ -3449,9 +3449,12 @@ impl LayoutTree {
     }
 
     /// Read the most recently computed frame for `node`. Returns the
-    /// zero frame if [`Self::compute`] hasn't run, or if `node` was
-    /// never registered.
+    /// zero frame before [`Self::compute`] or after [`Self::remove_node`].
     pub fn frame_of(&self, node: LayoutNode) -> Frame {
+        // Taffy's layout() indexes the slot before it can return an error.
+        if self.is_dropped(node) {
+            return Frame::default();
+        }
         if self.contents.contains(&node.0) {
             // No box of its own: report the real ancestor's box at the
             // origin. Its children's frames are relative to that
@@ -5299,6 +5302,16 @@ mod tests {
             t.is_dropped(child),
             "remove_node is what actually retires the orphan"
         );
+    }
+
+    #[test]
+    fn regression_frame_of_removed_node_does_not_index_stale_slot() {
+        let mut tree = LayoutTree::new();
+        let node = tree.new_node();
+        tree.compute(node, 200.0, 100.0);
+        assert_eq!(tree.frame_of(node).height, 100.0);
+        tree.remove_node(node);
+        assert_eq!(tree.frame_of(node), Frame::default());
     }
 
     /// screens — each screen adding another root.

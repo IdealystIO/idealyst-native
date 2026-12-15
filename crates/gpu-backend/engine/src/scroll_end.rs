@@ -39,27 +39,32 @@ pub(crate) fn observe(
 /// Sample every watched scroller against this frame's layout, then call
 /// the arrivals with the backend unborrowed (they are author code).
 pub(crate) fn sample(rc: &Rc<RefCell<WgpuBackend>>) {
-    let fire: Vec<Rc<dyn Fn()>> = {
+    let mut fire = Vec::new();
+    {
         let b = &mut *rc.borrow_mut();
-        b.scroll_end_watchers.retain(|w| w.scroller.strong_count() > 0);
         let layout = &b.layout;
-        b.scroll_end_watchers
-            .iter_mut()
-            .filter_map(|w| {
-                let node = w.scroller.upgrade()?;
-                let n = node.borrow();
-                let NodeKind::ScrollView { offset_x, offset_y, .. } = &n.kind else { return None };
-                let frame = layout.frame_of(n.layout);
-                let extent = layout.scroll_content_extent(n.layout);
-                let (offset, viewport, content) = if w.horizontal {
-                    (*offset_x, frame.width, extent.0)
-                } else {
-                    (*offset_y, frame.height, extent.1)
-                };
-                w.reach.update(offset, viewport, content).then(|| w.on_end.clone())
-            })
-            .collect()
-    };
+        b.scroll_end_watchers.retain_mut(|w| {
+            let Some(node) = w.scroller.upgrade() else { return false };
+            let n = node.borrow();
+            // A callback can retain the scroller after subtree release.
+            // A merely detached screen still owns its layout and can return.
+            if layout.is_dropped(n.layout) {
+                return false;
+            }
+            let NodeKind::ScrollView { offset_x, offset_y, .. } = &n.kind else { return false };
+            let frame = layout.frame_of(n.layout);
+            let extent = layout.scroll_content_extent(n.layout);
+            let (offset, viewport, content) = if w.horizontal {
+                (*offset_x, frame.width, extent.0)
+            } else {
+                (*offset_y, frame.height, extent.1)
+            };
+            if w.reach.update(offset, viewport, content) {
+                fire.push(w.on_end.clone());
+            }
+            true
+        });
+    }
     for f in fire {
         f();
     }

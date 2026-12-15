@@ -3416,6 +3416,24 @@ mod a11y_tests {
         assert!(f2.x >= f1.x + f1.width, "the second follows the first, got {f1:?} and {f2:?}");
     }
 
+    #[test]
+    fn regression_scroll_end_drops_watcher_for_released_but_retained_scroller() {
+        let mut b = make_backend();
+        let scroll = b.create_scroll_view_impl(
+            runtime_shared::ScrollAxis::Vertical, None, &Default::default(),
+        );
+        crate::scroll_end::observe(&mut b, &scroll, false, 0.0, Rc::new(|| {
+            panic!("released scroller fired on_end_reached")
+        }));
+        // A user callback can keep the handle alive beyond subtree release.
+        let retained = move || scroll.clone();
+        b.release_subtree_impl(&retained());
+        let backend = Rc::new(RefCell::new(b));
+        crate::scroll_end::sample(&backend);
+        assert!(backend.borrow().scroll_end_watchers.is_empty());
+        assert!(backend.borrow().layout.is_dropped(retained().borrow().layout));
+    }
+
     /// A scroll view's content keeps its natural size (`flex_shrink: 0`)
     /// when it reaches the scroll view through an anchor, including an
     /// anchor that got its children before it was attached.
