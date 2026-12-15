@@ -39,7 +39,9 @@
 //! I/O timeout, so the app always answers before the client gives up.
 //! [`Locator::after_settled`] waits on named work instead of everything,
 //! [`Locator::no_settle`] acts at once, and [`App::wait_settled`] /
-//! [`App::wait_settled_all`] wait with no action.
+//! [`App::wait_settled_all`] wait with no action. [`Locator::wait_settled`]
+//! waits for one component. [`Locator::find`] and [`Locator::part`] scope
+//! descendant lookups, resolving the full selector on every call.
 
 use crate::client::{CallError, RobotClient};
 
@@ -1277,8 +1279,6 @@ impl Selector {
         self
     }
 
-    /// Only a `test_id`: the one case resolved by the app's last-wins index
-    /// (`find_element`) rather than a scan.
     fn is_plain_test_id(&self) -> bool {
         self.test_id.is_some() && self.kind.is_none() && self.label.is_none() && self.texts.is_empty() && self.within.is_none()
     }
@@ -1445,6 +1445,24 @@ impl<'a> Locator<'a> {
         Locator { app, sel: sel.into(), no_scroll: false, settle: Vec::new(), no_settle: false }
     }
 
+    /// Find descendants of this locator. Both selectors resolve on every use.
+    pub fn find(&mut self, selector: impl Into<Selector>) -> Locator<'_> {
+        Locator { app: self.app, sel: selector.into().within(self.sel.clone()),
+            no_scroll: self.no_scroll, settle: self.settle.clone(), no_settle: self.no_settle }
+    }
+
+    /// Find a locally named part inside this component.
+    pub fn part(&mut self, name: &str) -> Locator<'_> {
+        self.find(Selector::test_id(name))
+    }
+
+    /// Wait for this subtree's foreground work and two stable frame samples.
+    pub fn wait_settled(&mut self) {
+        let mut selector = self.sel.to_query();
+        if let Some(n) = self.sel.nth { selector["nth"] = json!(n); }
+        self.app.settled(&format!("{}.wait_settled()", self.sel.desc), json!({"selector":selector}));
+    }
+
     /// The `index`th (0-based, document order) of the elements the selector
     /// matches — `app.role("TextInput").nth(1)` is the second field.
     pub fn nth(mut self, index: usize) -> Self {
@@ -1497,13 +1515,14 @@ impl<'a> Locator<'a> {
     /// The element as the bridge reports it now, or why there is none.
     fn resolve(&mut self) -> Result<Value, Failure> {
         let index = self.sel.nth.unwrap_or(0);
-        let matches = if self.sel.is_plain_test_id() && self.sel.nth.is_none() {
-            // A single test_id lookup is one indexed hit (last mounted wins).
+        if self.sel.is_plain_test_id() && self.sel.nth.is_none() {
             let v = self.app.query("find_element", self.sel.to_query())?;
-            if v.is_null() { Vec::new() } else { vec![v] }
-        } else {
-            self.app.find_all(&self.sel)?
-        };
+            return if v.is_null() { Err(Failure::NotYet("no element matches".into())) } else { Ok(v) };
+        }
+        let matches = self.app.find_all(&self.sel)?;
+        if self.sel.test_id.is_some() && self.sel.nth.is_none() && matches.len() > 1 {
+            return Err(Failure::Fatal("ambiguous test_id, scope with within or nth".into()));
+        }
         match matches.into_iter().nth(index) {
             Some(v) => Ok(v),
             None if self.sel.nth.is_some() => Err(Failure::NotYet(format!("fewer than {} elements match", index + 1))),

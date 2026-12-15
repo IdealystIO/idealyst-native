@@ -11,6 +11,13 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **Robot test ids must be unique for a single lookup** (#3370, #3368).
+  Scope repeated ids with `within` or `nth`. Robot-test locators now support
+  `find`, `part` and `wait_settled`. Runtime-vocabulary accepts owned ids and
+  tracks component work through runtime-world and runtime-shared. Global
+  and subtree waits include running stylesheet transitions on interactive
+  backends. [Robot guide](docs/robot.md#waiting-on-a-component).
+
 - **`idealyst test` builds its web app lean** (`idealyst-cli` minor, `build-web` minor; #3354).
   The run's web session is `idealyst dev --lean`: no hot-patch tier (no `hot-reload` feature,
   no function promoted into the table, so dead code is dropped), no debug info, and the served

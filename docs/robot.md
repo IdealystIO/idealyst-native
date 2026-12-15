@@ -47,7 +47,9 @@ only turns on `runtime-core/robot`). A component puts the id on the primitive a
 test acts on — the text input, the pressable, a picker's trigger — never on
 a layout wrapper, and a component that rebuilds that primitive (a `Button`
 with a live `loading`) re-registers the id on each rebuild; the registry's
-remove only un-indexes an id it still owns, so one live element holds it.
+removal of one registration leaves other live holders intact. Primitive
+setters and `with_test_id` accept literals, owned strings and `Cow<'static, str>`.
+For example, `view(test_id = format!("tab_{key}"))` needs no interner.
 
 An element built elsewhere (a component's output, which can't take
 `.test_id(…)` after the fact) takes one with
@@ -77,8 +79,10 @@ matches:
   login form — not its "Email" caption, not a field elsewhere.
 
 `count_elements` returns the number of matches; `find_all_elements` a list
-of elements in document order, and `find_element` the first (a lone
-`test_id` resolves through the last-wins index), shaped
+of elements in document order. Mounting a duplicate id warns. A single
+`find_element` query with a test id must be unique. Scope it with `within`
+or select an index using a locator's zero-based `nth`. Other single queries
+return the first matching element. A result looks like this.
 
 ```json
 {"id": 7, "kind": "Toggle", "test_id": "wifi", "label": null,
@@ -231,9 +235,11 @@ element:
   and no animation that finishes running (`AnimatedValue` tweens, springs,
   sequences; a `Repeat::Forever` loop such as a spinner is left out).
   Sockets, SSE, subscriptions and timers are never counted: they never
-  finish. Platform-run transitions (CSS, UIKit, Android animators) are not
-  counted either; the element check below catches one that moves the
-  element.
+  finish. Live stylesheet transitions count on backends that interpolate
+  styles. The web backend queries CSS transitions on each registered node.
+  GPU, Linux and Windows consult their tween state, macOS checks its color
+  tweens and layer transform, iOS reads finite layer animations and Android
+  checks its animators. Renderers that snap styles have no transition to wait for.
 
 The app has settled when two looks a frame apart both find nothing pending
 and nothing new started between them. An action also needs its element's
@@ -243,7 +249,7 @@ flush), so they are never waited on.
 
 | Verb | |
 |---|---|
-| `wait_settled {ids?, timeout_ms?}` | wait for the named work (`ids`), or for everything; answers `{waited_ms}` |
+| `wait_settled {selector?, ids?, timeout_ms?}` | wait for a subtree (`selector`), named work (`ids`), or everything; answers `{waited_ms}` |
 | `click`, `tap_native`, `press_native`, `context_click`, `hover_native`, `drag_native`, `drag`, `key`, `type_text`, `set_toggle`, `set_slider`, `focus` | wait for everything (or `settle: [ids]`) and for the element to hold still, then act; `wait: false` acts at once (a test of the moment mid-load) |
 
 One wait lasts at most `timeout_ms` (3000 by default, capped at 4000: the
@@ -261,29 +267,31 @@ process (`invoke_command`, with no transport to answer later)
 
 ### Waiting on a component
 
-Give the component a stable `test_id` and use the same name for a wait.
-For example, a screen can render
-`Table(test_id = Some("orders"), loading = fetching, virtualized = Some(rows), columns = columns)`.
-Pass the signal that covers the request, including refreshes. Clear it on
-success, failure or cancellation. The table cannot infer a fetch from its row count.
+Use a locator to wait for one component. For repeated rows, select an
+instance in document order or scope it to a container. Parts use local ids.
 
 ```rust,ignore
-app.wait_settled(&["orders"]);
-app.test_id("edit").click();
-app.wait_settled(&["editor_panel"]);
-app.wait_settled(&["editor"]);
+let mut editor = app.test_id("editor").nth(1);
+editor.wait_settled();
+editor.part("panel").assert_visible();
+editor.find(Selector::test_id("save")).click();
 ```
 
-A Modal named `editor` holds `editor_backdrop` for the fade and
-`editor_panel` for panel motion. Both also hold `editor`. A Drawer uses
-`_scrim` and `_panel`. Names match exactly, so a root wait covers the
-component's own work without matching arbitrary names with the same prefix.
-A settled id can be absent. Use a locator assertion to require visibility.
-A button with `loading = true` stays busy until the flag clears. Spinner,
-Skeleton and endless progress indicators leave waits free to finish.
+`find(selector)` scopes a query with `within`. `part(name)` is shorthand for
+`find(Selector::test_id(name))`. Each call resolves the current tree. For
+example, the bridge accepts `{"selector":{"test_id":"editor","nth":1}}`
+on `wait_settled`. The root must exist. Two looks a frame apart must agree on
+the mounted nodes and their rectangles, with no pending foreground work.
+This includes anonymous children, finite animations, requests started by
+the component and live stylesheet transitions. A sibling's work does not
+block this wait. Actions still wait globally by default.
 
-See the [component id table](../crates/ui/idea-ui/TESTING.md#robot-ids-and-settling)
-for part names, explicit item ids and lifecycle details.
+Hold `robot::busy_owned()` for component work without a tracked animation
+or request, such as an external loading flag. A locator wait supersedes
+using a component's name as a busy id. Existing `app.wait_settled(&["load"])`
+and `after_settled` still wait on exact `robot::busy("load")` names, including
+background guards. A named wait can succeed with no mounted element.
+`app.wait_settled_all()` waits for all foreground work.
 
 ## Native input: `tap_native`, `drag_native`, `hover_native`, `press_native`, `context_click`, `key`
 
@@ -763,7 +771,7 @@ fn sign_in(app: &mut App) {
   then narrow with `.with_label(..)`, `.with_text(..)`, `.with_role(..)`,
   `.with_test_id(..)`, `.within(container)` and `.nth(i)` —
   `app.role("TextInput").with_label("Email").within(Selector::test_id("login"))`.
-  All of it goes to the app as ONE `find_all_elements` query per look. A
+  Use `.find(selector)` or `.part("panel")` for descendants. Each look sends one query. A
   `Selector` is the same thing without the app borrowed (to keep in a
   variable, or pass to `within`); `locator.selector()` detaches one, and
   `app.locate(selector)` turns it back into a locator.
@@ -776,7 +784,7 @@ fn sign_in(app: &mut App) {
   any other real-input action acts without scrolling first. Every action
   waits until the app has settled (above); `.after_settled(&["id"])` waits
   for that named work instead of everything, `.no_settle()` acts at once.
-- Settle: `app.wait_settled(&["sheet-period-load"])` waits for named work,
+- Settle: `locator.wait_settled()` waits for one subtree, `app.wait_settled(&["sheet-period-load"])` waits for named work,
   `app.wait_settled_all()` for everything; both ask again until the test's
   timeout, then fail naming what is still pending.
 - Read: `state()` ([`ElementState`]), `is_visible()`, `label()`, `count()`.

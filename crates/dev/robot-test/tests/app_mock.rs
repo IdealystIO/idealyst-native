@@ -1323,3 +1323,16 @@ fn a_surface_and_its_panel_are_independent_exact_waits() {
         .map(|(_, args)| args["ids"].clone()).collect();
     assert_eq!(ids, [json!(["editor"]), json!(["editor"]), json!(["editor_panel"])]);
 }
+
+#[test]
+fn locator_wait_resends_the_full_scoped_selector() {
+    let (addr, state) = spawn_mock_app_with(Mock::default());
+    let mut app = App::connect(addr).unwrap();
+    let mut editor = app.test_id("editor").nth(1);
+    editor.part("panel").wait_settled();
+    editor.part("panel").wait_settled();
+    let selectors: Vec<_> = state.lock().unwrap().requests.iter()
+        .filter(|(cmd, _)| cmd == "wait_settled")
+        .map(|(_, args)| args["selector"].clone()).collect();
+    assert_eq!(selectors, vec![json!({"test_id":"panel","within":{"test_id":"editor","nth":1}}); 2]);
+}
