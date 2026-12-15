@@ -255,8 +255,10 @@ pub struct Args {
     pub after: Vec<String>,
     /// Web only: run the suite on N copies of the app at once, each test on
     /// whichever copy is free, with the results in one report. The app
-    /// builds once; each worker gets its own port, robot relay, browser
-    /// and (full-stack) server. Tests and hooks see the worker's number,
+    /// builds once; each worker gets its own port, robot relay, page and
+    /// (full-stack) server. On Chromium the workers share one headless
+    /// browser, each page in a browser context of its own (its own
+    /// cookies, storage and renderer). Tests and hooks see the worker's number,
     /// from 0, as `IDEALYST_TEST_WORKER`, and `{worker}` in an `--env`
     /// value becomes it (`--env DATABASE_URL=postgres://…/app_{worker}`
     /// gives each worker's server its own database). The `--before` /
@@ -527,7 +529,9 @@ fn runner_env(control: Option<SocketAddr>, web: bool, engine: engines::Engine, p
 }
 
 /// Tell the run's robot relay at `bridge` where the runner's control
-/// socket is, and on a web row which engine the page runs in, so the relay
+/// socket is, on a web row which engine the page runs in, and on a
+/// Chromium row the browser and context its page is in (`devtools`:
+/// the port and context id, [`engines::Browser::devtools`]), so the relay
 /// forwards to it what the app cannot do itself (`robot_relay::runner`):
 /// a suite through robot-test and an agent through the MCP then reach the
 /// same answerer. Sent before each size's suite, since a size in another
@@ -536,11 +540,15 @@ pub(super) fn tell_relay_runner_control(
     bridge: SocketAddr,
     control: SocketAddr,
     engine: Option<engines::Engine>,
+    devtools: Option<(u16, String)>,
 ) -> Result<()> {
     let mut client = RobotClient::connect(bridge).with_context(|| format!("connecting to the relay at {bridge}"))?;
     let mut args = serde_json::json!({ "addr": control.to_string() });
     if let Some(engine) = engine {
         args["engine"] = serde_json::json!(engine.name());
+    }
+    if let Some((port, context)) = devtools {
+        args["devtools"] = serde_json::json!({ "port": port, "context": context });
     }
     client.call("runner_control", args)?;
     Ok(())
@@ -1397,6 +1405,8 @@ fn run_launch(ctx: &LaunchCtx, launch: &Launch, results: &mut Vec<RunResult>) ->
         control = Some(serve_control(Arc::downgrade(screen), screen_verb)?);
     }
     if web && !worker_ports.is_empty() {
+        // The run's one Chromium: every worker's page is a context in it.
+        let chromium = browser::ChromiumShare::new(&session_state_dir(dir, isolated));
         let pool = start_workers(dir, isolated, port, addr, user_env, env_template, worker_ports, browser.clone())?;
         let mut pool = pool;
         let here = app_platform(addr).unwrap_or_else(|| platform.to_string());
@@ -1409,7 +1419,7 @@ fn run_launch(ctx: &LaunchCtx, launch: &Launch, results: &mut Vec<RunResult>) ->
                 results.push(RunResult::new(size.label.clone(), Outcome::Skipped(nothing_to_run(args, &here))));
                 continue;
             }
-            results.push(workers::run_size(&mut pool, size, &planned, test_bin, &suite.dir, &format!("{index}-{n}"), suite_log));
+            results.push(workers::run_size(&mut pool, &chromium, size, &planned, test_bin, &suite.dir, &format!("{index}-{n}"), suite_log));
         }
         // Workers 1… first (their servers and browsers), then this
         // launch's own browser and dev session.
@@ -1436,7 +1446,7 @@ fn run_launch(ctx: &LaunchCtx, launch: &Launch, results: &mut Vec<RunResult>) ->
                              no touch, user agent or pixel ratio"
                         );
                     }
-                    *slot = Some(engines::launch(size.engine, &page_url, &session_state_dir(dir, isolated))?);
+                    *slot = Some(engines::launch(size.engine, &page_url, &session_state_dir(dir, isolated), None)?);
                 }
                 let b = slot.as_mut().expect("launched above");
                 b.show(e).with_context(|| format!("see {}", b.log().display()))?;
@@ -1470,7 +1480,8 @@ fn run_launch(ctx: &LaunchCtx, launch: &Launch, results: &mut Vec<RunResult>) ->
             // `runner_control` as an unknown verb; the run goes on, and only
             // what the app can do itself is reachable.
             if let Some(control) = control {
-                if let Err(e) = tell_relay_runner_control(addr, control, web.then_some(size.engine)) {
+                let devtools = browser.lock().unwrap().as_ref().and_then(|b| b.devtools());
+                if let Err(e) = tell_relay_runner_control(addr, control, web.then_some(size.engine), devtools) {
                     note!("the app's bridge did not take the runner's control socket ({e:#}); set_viewport and set_orientation reach only what the app can do itself");
                 }
             }

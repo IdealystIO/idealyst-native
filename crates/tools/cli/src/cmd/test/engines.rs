@@ -33,7 +33,7 @@ use anyhow::{Context, Result};
 use base64::Engine as _;
 use serde_json::{json, Value};
 
-use super::browser::{Emulation, HeadlessBrowser};
+use super::browser::{ChromiumShare, Emulation, HeadlessBrowser};
 
 /// A web engine a test runs in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,14 +96,29 @@ pub trait Browser: Send {
     fn open_page(&mut self, _url: &str, _isolated: bool) -> Result<()> {
         anyhow::bail!("the robot relay serves open_page for {}", self.engine().name())
     }
+    /// Chromium: the browser's DevTools port and the page's browser
+    /// context, which the page's robot relay is told so it serves the
+    /// browser verbs over DevTools in that context. `None` for an engine
+    /// whose verbs the runner answers.
+    fn devtools(&self) -> Option<(u16, String)> {
+        None
+    }
 }
 
 /// Start `engine` on a blank page (Chromium, Firefox), or attach Safari.
-pub fn launch(engine: Engine, url: &str, profiles_dir: &Path) -> Result<Box<dyn Browser>> {
-    Ok(match engine {
-        Engine::Chromium => Box::new(HeadlessBrowser::launch(url, profiles_dir)?),
-        Engine::Firefox => Box::new(Firefox::launch(url, profiles_dir)?),
-        Engine::Webkit => Box::new(Safari::launch(url)?),
+/// Given a `shared` Chromium (a `--workers` run), a Chromium page is a new
+/// browser context in that one browser; without, a browser of its own.
+pub fn launch(
+    engine: Engine,
+    url: &str,
+    profiles_dir: &Path,
+    shared: Option<&ChromiumShare>,
+) -> Result<Box<dyn Browser>> {
+    Ok(match (engine, shared) {
+        (Engine::Chromium, Some(share)) => Box::new(HeadlessBrowser::open(share.get()?, url)?),
+        (Engine::Chromium, None) => Box::new(HeadlessBrowser::launch(url, profiles_dir)?),
+        (Engine::Firefox, _) => Box::new(Firefox::launch(url, profiles_dir)?),
+        (Engine::Webkit, _) => Box::new(Safari::launch(url)?),
     })
 }
 
@@ -119,6 +134,9 @@ impl Browser for HeadlessBrowser {
     }
     fn log(&self) -> &Path {
         &self.log
+    }
+    fn devtools(&self) -> Option<(u16, String)> {
+        Some(HeadlessBrowser::devtools(self))
     }
 }
 

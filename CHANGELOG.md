@@ -11,6 +11,28 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **`idealyst test --workers` shares one Chromium** (`idealyst-cli` minor, `robot-relay` major;
+  #3285). Each worker's page was a whole headless Chromium of its own, about 1 GB, three
+  quarters of it the browser's fixed processes (CrewForge). The run now starts one Chromium and
+  gives each worker's page a browser context of its own (`Target.createBrowserContext`): its own
+  cookies, storage, renderer process and device emulation. Every test browser launches with
+  background and occlusion throttling off and without Chrome's built-in extensions that run a
+  background page (17 of 44 renderers at 12 workers), and a page that reports itself hidden fails
+  the size. Measured on the robot-e2e demo (33 tests, three device sizes), peak RSS of the
+  browsers: 4 workers 4.6 GB → 2.1 GB, 8 workers 8.3 GB → 3.3 GB, 12 workers 12.3 GB → 4.6 GB.
+  The runner tells each worker's relay its context with
+  `runner_control {addr, engine, devtools: {port, context}}`, and the relay serves `load_url`, the
+  cookie verbs, `open_page` and `screenshot` inside that context only; `clear_cookies` empties
+  that context's jar alone. A run without `--workers` still drives a browser of its own. What a
+  worker gives up: a context's HTTP cache is in memory and keeps no large entry, so a worker's
+  page fetches the app's wasm on every load (tens of ms for an 89 MB debug wasm from a plain
+  file server on loopback; slower from a server that is slow to send a large file).
+  robot-relay: `cdp::capture`, `with_page`, `with_held_page` and `open_target` take
+  `&[cdp::Reach]` (`cdp::profile_reach(dir)` is the old profile scan); `open_target` also
+  returns the context an isolated tab was given; `runner::RunnerControl` gains `devtools`.
+  **Migration:** none for a suite; code calling `robot_relay::cdp` passes
+  `profile_reach(&dir)` where it passed `browser_ports(&dir)`. See `docs/robot.md`.
+
 - **Robot actions wait until the app has settled** (`runtime-vocabulary` minor, `runtime-shared`
   minor, `net` minor, `test-net` minor, `robot-test` minor, every native backend patch; #3291). A
   screen draws first and fills in its data later, so a tap aimed where a control was landed on

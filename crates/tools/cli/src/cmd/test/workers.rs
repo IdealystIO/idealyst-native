@@ -2,8 +2,10 @@
 //! once, each test on whichever copy is free.
 //!
 //! A worker is one copy of the app a test can have to itself: its own port,
-//! its own robot relay, its own browser (its own cookies: they are scoped by
-//! host, not port, so pages of one browser would share a sign-in) and, for
+//! its own robot relay, its own page (in Chromium, a browser context of its
+//! own in the run's one browser, `browser::Chromium`: its own cookies,
+//! which are scoped by host, not port, so pages of one context would share
+//! a sign-in; in Firefox, a browser of its own) and, for
 //! a full-stack project, its own server process — which is what lets each
 //! worker have its own database (`{worker}` in an `--env` value).
 //!
@@ -27,6 +29,7 @@
 //! against a free worker ([`run_queue`]), and the results go into the run's
 //! one report.
 
+use super::browser::ChromiumShare;
 use super::{
     engines, kill_tree, own_group, read_not_applicable, read_test_log, serve_browser_control, suite_env, tell_relay_runner_control,
     wait_for_web_server, wait_until_ready, BrowserSlot, Outcome, RunResult, Size, TestStatus,
@@ -215,9 +218,10 @@ pub(super) struct Worker {
     pub bridge: SocketAddr,
     /// Its environment ([`for_worker`] of the run's).
     pub env: Vec<(String, String)>,
-    /// Where its browser profile lives (its relay looks here).
+    /// Where its own browser's profile lives (Firefox; Chromium pages are
+    /// contexts in the run's shared browser).
     pub profiles: PathBuf,
-    /// Its browser, swapped when a size changes engine.
+    /// Its page, swapped when a size changes engine.
     pub browser: BrowserSlot,
     /// Its browser-control address for the tests (`set_viewport`).
     pub control: Option<SocketAddr>,
@@ -260,9 +264,10 @@ pub(super) fn start_extra(
         // registration, so nothing else ever discovers this app.
         register: false,
         screenshot_dir: Some(state_dir.join("screenshots")),
-        // The relay finds its tab (screenshots, cookies, `load_url`) among
-        // the browsers profiled here: this worker's alone.
-        cdp_profiles_dir: Some(dir.clone()),
+        // No profile scan: the runner tells the relay its page's browser
+        // context (`runner_control {devtools}`), and the relay serves its
+        // browser verbs in that context alone.
+        cdp_profiles_dir: None,
         under_test: true,
         ..Default::default()
     })
@@ -355,7 +360,8 @@ pub(super) fn start_extra(
 /// (a platform-bound one, which needs `--include-ignored`).
 pub(super) type Planned = Vec<(String, bool)>;
 
-/// Run one size on every worker: bring each worker's page to `size`, wait
+/// Run one size on every worker: bring each worker's page to `size` (a
+/// Chromium page is a context in `chromium`'s one browser), wait
 /// for each app, then run `planned` through the queue. One [`RunResult`]
 /// for the size, every test's result in it. Each test's line (and a
 /// failure's output) goes to the terminal, or to `suite_log` when a
@@ -363,6 +369,7 @@ pub(super) type Planned = Vec<(String, bool)>;
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_size(
     workers: &mut [Worker],
+    chromium: &ChromiumShare,
     size: &Size,
     planned: &Planned,
     test_bin: &Path,
@@ -377,7 +384,7 @@ pub(super) fn run_size(
                 let mut slot = w.browser.lock().unwrap();
                 if slot.as_ref().map(|b| b.engine()) != Some(size.engine) {
                     *slot = None;
-                    *slot = Some(engines::launch(size.engine, &url, &w.profiles)?);
+                    *slot = Some(engines::launch(size.engine, &url, &w.profiles, Some(chromium))?);
                 }
                 let b = slot.as_mut().expect("launched above");
                 b.show(e).with_context(|| format!("worker {}: see {}", w.index, b.log().display()))?;
@@ -386,7 +393,8 @@ pub(super) fn run_size(
                 w.control = Some(serve_browser_control(Arc::downgrade(&w.browser))?);
             }
             if let Some(control) = w.control {
-                tell_relay_runner_control(w.bridge, control, Some(size.engine))
+                let devtools = w.browser.lock().unwrap().as_ref().and_then(|b| b.devtools());
+                tell_relay_runner_control(w.bridge, control, Some(size.engine), devtools)
                     .with_context(|| format!("worker {}: telling its relay about the runner", w.index))?;
             }
         }

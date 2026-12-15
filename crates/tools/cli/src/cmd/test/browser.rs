@@ -12,6 +12,42 @@
 //! Every override ends when its DevTools session detaches, so the session is
 //! held open for the whole run ([`HeadlessBrowser`] owns it) and closed with
 //! the browser.
+//!
+//! ## One Chromium per run
+//!
+//! A run without `--workers` drives its browser's own first tab
+//! ([`HeadlessBrowser::launch`]). A `--workers` run starts one Chromium
+//! process ([`Chromium`], through a [`ChromiumShare`]) and gives each
+//! worker's page a browser context of its own (`Target.createBrowserContext`)
+//! with one tab in it ([`HeadlessBrowser::open`]). A context has its own
+//! cookies and storage and its own renderer process (Chromium never shares
+//! a renderer between contexts), so workers stay as isolated as separate
+//! browsers were while sharing the browser, GPU, network and zygote
+//! processes, about three quarters of a lone browser's memory. Device
+//! emulation is per page session, so each worker keeps its own screen.
+//!
+//! What a context gives up: Chromium makes every such context
+//! off the record, with an in-memory HTTP cache of its own whose size
+//! `--disk-cache-size` does not reach (it holds no entry past a few MB).
+//! A worker's page therefore fetches the app's wasm on every load, where
+//! the default tab keeps it on disk ([`crate::headless_client::DISK_CACHE_SIZE_ARG`]).
+//! Over loopback that costs what the app's server takes to send the file:
+//! tens of ms for an 89 MB debug wasm from a plain file server here (V8
+//! compiles wasm lazily, so the compile is as quick).
+//!
+//! Several pages in one browser must all stay foreground pages: Chromium
+//! clamps a background page's timers to once a second and stops its
+//! animation frames, which an app under test reads as hung. Each context's
+//! tab gets a window of its own, the launch turns off background and
+//! occlusion throttling ([`NO_BACKGROUND_THROTTLING`]), and
+//! [`HeadlessBrowser::show`] fails the size if the page still reports
+//! itself hidden.
+//!
+//! The robot relay of each worker learns its page's browser and context
+//! from the runner (`runner_control {devtools}`, see
+//! [`HeadlessBrowser::devtools`]) and serves the DevTools browser verbs
+//! (`load_url`, cookies, `open_page`, `screenshot`) inside that context
+//! only.
 
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
@@ -20,6 +56,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 /// Chromium-family browsers the runner will drive headlessly, in preference
@@ -207,41 +244,50 @@ pub fn emulation_commands(e: &Emulation, default_user_agent: &str) -> Vec<(&'sta
     ]
 }
 
-/// A headless browser with one DevTools session on its page, held for the
-/// browser's lifetime. Dropping it closes the session and kills the browser
-/// (with its helper processes: it leads its own process group).
-pub struct HeadlessBrowser {
+/// Launch flags that keep every page of the shared browser a foreground
+/// page (see the module docs): no timer clamping in a page Chromium thinks
+/// is in the background, no lowered renderer priority, and no
+/// "occluded" state for a window another covers.
+pub const NO_BACKGROUND_THROTTLING: &[&str] = &[
+    "--disable-background-timer-throttling",
+    "--disable-renderer-backgrounding",
+    "--disable-backgrounding-occluded-windows",
+];
+
+/// Keeps Chrome's built-in extensions that run a background page (they
+/// come up in every browser context) out of the test browser: measured
+/// with 12 workers, they were 17 of 44 renderer processes and 1.2 GB. The
+/// PDF viewer has no background page and stays.
+pub const NO_EXTENSION_PROCESSES: &str = "--disable-component-extensions-with-background-pages";
+
+/// A run's one headless Chromium process. Dropping the last handle kills
+/// it (with its helper processes: it leads its own process group) and
+/// removes its profile.
+pub struct Chromium {
     child: Child,
-    cdp: Cdp,
-    url: String,
-    default_user_agent: String,
-    /// What the page was last put into ([`Self::show`], [`Self::resize`]).
-    current: Option<Emulation>,
+    /// Its DevTools HTTP port.
+    port: u16,
     /// Chrome's own stderr — the evidence when the browser is what failed.
     pub log: PathBuf,
     /// The browser's profile, removed with it.
     profile: PathBuf,
 }
 
-impl Drop for HeadlessBrowser {
+impl Drop for Chromium {
     fn drop(&mut self) {
         super::kill_tree(&mut self.child);
         let _ = std::fs::remove_dir_all(&self.profile);
     }
 }
 
-impl HeadlessBrowser {
-    /// Start the browser on a blank page and attach to it. Nothing is loaded
-    /// until [`Self::show`] — so the app's first boot already sees the
-    /// emulated screen.
+impl Chromium {
+    /// Start the browser on a blank page.
     ///
     /// The profile is created under `profiles_dir`, which is the dev
-    /// session's state directory (`<project>/.idealyst[/isolated/<key>]`):
-    /// the session's robot relay finds the browsers whose profiles sit
-    /// there (`robot_relay::cdp`) and drives this tab over DevTools for the
-    /// verbs the app cannot answer itself: `load_url`, the cookie verbs,
-    /// `screenshot`.
-    pub fn launch(url: &str, profiles_dir: &Path) -> Result<HeadlessBrowser> {
+    /// session's state directory (`<project>/.idealyst[/isolated/<key>]`),
+    /// where the session's robot relay also looks for browsers when no
+    /// runner has told it its page's context (`robot_relay::cdp`).
+    pub fn launch(profiles_dir: &Path) -> Result<Arc<Chromium>> {
         let chrome = headless_browser().context(
             "no headless browser found — install Chrome/Chromium or set IDEALYST_CHROME",
         )?;
@@ -278,6 +324,8 @@ impl HeadlessBrowser {
             // loads (see the constant).
             crate::headless_client::DISK_CACHE_SIZE_ARG,
         ])
+        .args(NO_BACKGROUND_THROTTLING)
+        .arg(NO_EXTENSION_PROCESSES)
         // Linux's --no-sandbox / --disable-dev-shm-usage and the user's
         // IDEALYST_CHROME_ARGS, shared with `idealyst dev`'s web client.
         .args(crate::headless_client::browser_host_args()?)
@@ -293,22 +341,162 @@ impl HeadlessBrowser {
 
         let port = wait_for_devtools_port(&profile, launching.child(), Duration::from_secs(20))
             .with_context(|| format!("the headless browser never opened DevTools — see {}", log.display()))?;
-        let mut cdp = Cdp::attach_page(port, Duration::from_secs(20))
-            .with_context(|| format!("attaching to the headless browser's page — see {}", log.display()))?;
-        let default_user_agent = cdp
-            .evaluate("navigator.userAgent")?
+        Ok(Arc::new(Chromium { child: launching.0.take().expect("set above"), port, log, profile }))
+    }
+
+    /// One command on the browser's own DevTools target, over a connection
+    /// of its own: contexts outlive the connection that made them.
+    fn call(&self, method: &str, params: Value) -> Result<Value> {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let ws = loop {
+            let url = http_get(self.port, "/json/version")
+                .and_then(|body| serde_json::from_str::<Value>(&body).ok())
+                .and_then(|v| v["webSocketDebuggerUrl"].as_str().map(str::to_string));
+            if let Some(url) = url {
+                break url;
+            }
+            anyhow::ensure!(Instant::now() < deadline, "the headless browser's DevTools never answered");
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        Cdp::connect(self.port, &ws)?.call(method, params)
+    }
+
+    /// How many renderer processes the browser runs now.
+    #[cfg(test)]
+    fn renderers(&self) -> Result<usize> {
+        let info = self.call("SystemInfo.getProcessInfo", json!({}))?;
+        Ok(info["processInfo"].as_array().into_iter().flatten().filter(|p| p["type"] == "renderer").count())
+    }
+}
+
+/// Where a run's pages get their browser: the one [`Chromium`] that is
+/// running, launched by the first page that needs it. Holds it weakly, so
+/// the browser stops when its last page closes (a size in another engine
+/// closes every Chromium page) and the next Chromium page starts a new one.
+#[derive(Clone)]
+pub struct ChromiumShare {
+    profiles_dir: PathBuf,
+    running: Arc<Mutex<Weak<Chromium>>>,
+}
+
+impl ChromiumShare {
+    /// A share whose browser is profiled under `profiles_dir` (see
+    /// [`Chromium::launch`]).
+    pub fn new(profiles_dir: &Path) -> ChromiumShare {
+        ChromiumShare { profiles_dir: profiles_dir.to_path_buf(), running: Arc::new(Mutex::new(Weak::new())) }
+    }
+
+    /// The running browser, launched if none is.
+    pub fn get(&self) -> Result<Arc<Chromium>> {
+        let mut running = self.running.lock().unwrap();
+        if let Some(chromium) = running.upgrade() {
+            return Ok(chromium);
+        }
+        let chromium = Chromium::launch(&self.profiles_dir)?;
+        *running = Arc::downgrade(&chromium);
+        Ok(chromium)
+    }
+}
+
+/// One page of a [`Chromium`], with a DevTools session on its tab held for
+/// the page's lifetime: the browser's own first tab ([`Self::launch`]), or
+/// a tab in a browser context of its own ([`Self::open`]). Dropping it
+/// closes a context it made (its tabs with it); the browser stops with its
+/// last page.
+pub struct HeadlessBrowser {
+    chromium: Arc<Chromium>,
+    /// The page's browser context.
+    context: String,
+    /// Whether [`Self::open`] made `context`, and so closes it.
+    owns_context: bool,
+    cdp: Cdp,
+    url: String,
+    default_user_agent: String,
+    /// What the page was last put into ([`Self::show`], [`Self::resize`]).
+    current: Option<Emulation>,
+    /// Chrome's own stderr — the evidence when the browser is what failed.
+    pub log: PathBuf,
+}
+
+impl Drop for HeadlessBrowser {
+    fn drop(&mut self) {
+        if self.owns_context {
+            let _ = self.chromium.call("Target.disposeBrowserContext", json!({ "browserContextId": self.context }));
+        }
+    }
+}
+
+impl HeadlessBrowser {
+    /// A browser of its own ([`Chromium::launch`]), driven through its first
+    /// tab: the browser's default context, whose HTTP cache is on disk.
+    /// Nothing is loaded until [`Self::show`] — so the app's first boot
+    /// already sees the emulated screen.
+    pub fn launch(url: &str, profiles_dir: &Path) -> Result<HeadlessBrowser> {
+        let chromium = Chromium::launch(profiles_dir)?;
+        let see = format!("see {}", chromium.log.display());
+        let mut cdp = Cdp::attach_first_page(chromium.port, Duration::from_secs(20))
+            .with_context(|| format!("attaching to the headless browser's page — {see}"))?;
+        let context = cdp.call("Target.getTargetInfo", json!({}))?["targetInfo"]["browserContextId"]
             .as_str()
-            .unwrap_or_default()
+            .context("Target.getTargetInfo named no browser context")?
             .to_string();
+        let default_user_agent = cdp.evaluate("navigator.userAgent")?.as_str().unwrap_or_default().to_string();
         Ok(HeadlessBrowser {
-            child: launching.0.take().expect("set above"),
+            log: chromium.log.clone(),
+            chromium,
+            context,
+            owns_context: false,
             cdp,
             url: url.to_string(),
             default_user_agent,
             current: None,
-            log,
-            profile,
         })
+    }
+
+    /// A new page in `chromium`: a fresh browser context with a blank tab,
+    /// attached to. Nothing is loaded until [`Self::show`] — so the app's
+    /// first boot already sees the emulated screen.
+    pub fn open(chromium: Arc<Chromium>, url: &str) -> Result<HeadlessBrowser> {
+        let log = chromium.log.clone();
+        let see = || format!("see {}", log.display());
+        let context = chromium
+            .call("Target.createBrowserContext", json!({}))
+            .with_context(|| format!("making a browser context — {}", see()))?["browserContextId"]
+            .as_str()
+            .context("Target.createBrowserContext returned no id")?
+            .to_string();
+        // From here the context is the page's, so an early return closes it.
+        let mut page = HeadlessBrowser {
+            chromium: chromium.clone(),
+            context,
+            owns_context: true,
+            cdp: Cdp::detached(),
+            url: url.to_string(),
+            default_user_agent: String::new(),
+            current: None,
+            log: log.clone(),
+        };
+        // `newWindow`: a tab beside another in the same window would be a
+        // background tab, hidden and throttled.
+        let target = chromium
+            .call(
+                "Target.createTarget",
+                json!({ "url": "about:blank", "browserContextId": page.context, "newWindow": true }),
+            )
+            .with_context(|| format!("opening the page's tab — {}", see()))?["targetId"]
+            .as_str()
+            .context("Target.createTarget returned no targetId")?
+            .to_string();
+        page.cdp = Cdp::connect(chromium.port, &format!("ws://127.0.0.1:{}/devtools/page/{target}", chromium.port))
+            .with_context(|| format!("attaching to the headless browser's page — {}", see()))?;
+        page.default_user_agent = page.cdp.evaluate("navigator.userAgent")?.as_str().unwrap_or_default().to_string();
+        Ok(page)
+    }
+
+    /// The browser's DevTools port and this page's browser context: what
+    /// the worker's robot relay is told (`runner_control {devtools}`).
+    pub fn devtools(&self) -> (u16, String) {
+        (self.chromium.port, self.context.clone())
     }
 
     /// Put the page into `e` and (re)load the app under it, returning once
@@ -329,6 +517,14 @@ impl HeadlessBrowser {
         self.cdp.call("Page.disable", json!({}))?;
         loaded.with_context(|| format!("loading {} in the headless browser", self.url))?;
         self.current = Some(e.clone());
+        // A hidden page's timers clamp to 1 s and its animation frames stop:
+        // the app would look hung to every test of the size.
+        let visibility = self.cdp.evaluate("document.visibilityState")?;
+        anyhow::ensure!(
+            visibility == "visible",
+            "the headless page reports itself {visibility}, not visible: Chromium would throttle its \
+             timers and stop its animation frames"
+        );
         Ok(())
     }
 
@@ -422,9 +618,10 @@ fn http_get(port: u16, path: &str) -> Option<String> {
     String::from_utf8(body).ok()
 }
 
-/// One DevTools-protocol session (a websocket to a page target).
+/// One DevTools-protocol session (a websocket to a page target, or to the
+/// browser's own).
 struct Cdp {
-    ws: tungstenite::WebSocket<TcpStream>,
+    ws: Option<tungstenite::WebSocket<TcpStream>>,
     next_id: u64,
     /// Events read while waiting for a command's reply, kept for
     /// [`Self::wait_event`].
@@ -432,7 +629,19 @@ struct Cdp {
 }
 
 impl Cdp {
-    fn attach_page(port: u16, timeout: Duration) -> Result<Cdp> {
+    /// A DevTools session on the target at `ws_url` (a page's, or the
+    /// browser's own), on the browser at `port`.
+    fn connect(port: u16, ws_url: &str) -> Result<Cdp> {
+        let stream = TcpStream::connect(("127.0.0.1", port)).context("connecting to DevTools")?;
+        // Bounded reads, so a wait can time out instead of blocking forever.
+        stream.set_read_timeout(Some(Duration::from_millis(500)))?;
+        let (ws, _) =
+            tungstenite::client(ws_url, stream).map_err(|e| anyhow::anyhow!("DevTools websocket handshake: {e}"))?;
+        Ok(Cdp { ws: Some(ws), next_id: 1, events: VecDeque::new() })
+    }
+
+    /// A session on the browser's first `page` target, once it has one.
+    fn attach_first_page(port: u16, timeout: Duration) -> Result<Cdp> {
         let deadline = Instant::now() + timeout;
         let ws_url = loop {
             // The PAGE target: Chrome lists its own UI surfaces too
@@ -450,17 +659,22 @@ impl Cdp {
             anyhow::ensure!(Instant::now() < deadline, "no page target within {timeout:?}");
             std::thread::sleep(Duration::from_millis(100));
         };
-        let stream = TcpStream::connect(("127.0.0.1", port)).context("connecting to DevTools")?;
-        // Bounded reads, so a wait can time out instead of blocking forever.
-        stream.set_read_timeout(Some(Duration::from_millis(500)))?;
-        let (ws, _) = tungstenite::client(ws_url.as_str(), stream)
-            .map_err(|e| anyhow::anyhow!("DevTools websocket handshake: {e}"))?;
-        Ok(Cdp { ws, next_id: 1, events: VecDeque::new() })
+        Cdp::connect(port, &ws_url)
+    }
+
+    /// No session yet: every call fails. Holds a page's place while it is
+    /// being opened.
+    fn detached() -> Cdp {
+        Cdp { ws: None, next_id: 1, events: VecDeque::new() }
+    }
+
+    fn ws(&mut self) -> Result<&mut tungstenite::WebSocket<TcpStream>> {
+        self.ws.as_mut().context("no DevTools session on the page")
     }
 
     /// Read one message, or `None` when the read timed out.
     fn read(&mut self) -> Result<Option<Value>> {
-        match self.ws.read() {
+        match self.ws()?.read() {
             Ok(tungstenite::Message::Text(text)) => Ok(Some(serde_json::from_str(&text)?)),
             Ok(_) => Ok(None),
             Err(tungstenite::Error::Io(e))
@@ -476,7 +690,7 @@ impl Cdp {
         let id = self.next_id;
         self.next_id += 1;
         let msg = json!({ "id": id, "method": method, "params": params });
-        self.ws
+        self.ws()?
             .send(tungstenite::Message::text(msg.to_string()))
             .map_err(|e| anyhow::anyhow!("DevTools send {method}: {e}"))?;
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -727,6 +941,150 @@ mod tests {
                  Connection: close\r\n\r\n{body}",
                 body.len()
             );
+        }
+    }
+
+    /// `/`: an empty page, so pages of several contexts share one origin.
+    fn serve_blank() -> String {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in server.incoming().flatten() {
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    if stream.read(&mut byte).unwrap_or(0) == 0 {
+                        break;
+                    }
+                    head.push(byte[0]);
+                }
+                let body = "<!doctype html><meta name=viewport content='width=device-width'><body>page</body>";
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        origin
+    }
+
+    /// #3285 (CrewForge): `--workers N` started a whole Chromium per
+    /// worker, ~1 GB each, three quarters of it the browser's fixed
+    /// processes. The run now shares one: every page is a context of the
+    /// same browser, yet keeps its own screen, its own cookies and storage
+    /// on the same origin, and its own renderer process.
+    #[test]
+    fn regression_workers_share_one_browser_each_in_its_own_context() {
+        if headless_browser().is_none() {
+            eprintln!("skipping: no headless browser (set IDEALYST_CHROME)");
+            return;
+        }
+        let origin = serve_blank();
+        let profiles = tempfile::tempdir().unwrap();
+        let share = ChromiumShare::new(profiles.path());
+        let screens = [
+            device_preset("iphone-14").unwrap().emulation(),
+            Emulation::desktop(1280, 800),
+            device_preset("pixel-7").unwrap().emulation(),
+        ];
+        let mut pages: Vec<HeadlessBrowser> =
+            screens.iter().map(|_| HeadlessBrowser::open(share.get().unwrap(), &format!("{origin}/")).unwrap()).collect();
+        assert!(
+            pages.windows(2).all(|w| Arc::ptr_eq(&w[0].chromium, &w[1].chromium)),
+            "one browser for every page"
+        );
+        let contexts: std::collections::HashSet<String> = pages.iter().map(|p| p.devtools().1).collect();
+        assert_eq!(contexts.len(), pages.len(), "a context per page");
+
+        for (page, screen) in pages.iter_mut().zip(&screens) {
+            page.show(screen).unwrap();
+        }
+        let probe = "JSON.stringify([innerWidth, devicePixelRatio, navigator.maxTouchPoints, navigator.userAgent])";
+        for (i, (page, screen)) in pages.iter_mut().zip(&screens).enumerate() {
+            let v: Value = serde_json::from_str(page.evaluate(probe).unwrap().as_str().unwrap()).unwrap();
+            assert_eq!(v[0], screen.width, "page {i} keeps its own screen: {v}");
+            assert_eq!(v[1], screen.device_scale_factor, "page {i}: {v}");
+            assert_eq!(v[2].as_u64().unwrap() > 0, screen.touch, "page {i}: {v}");
+            page.evaluate(&format!("document.cookie = 'who=w{i}'; localStorage.setItem('who', 'w{i}')")).unwrap();
+        }
+        for (i, page) in pages.iter_mut().enumerate() {
+            let v = page.evaluate("JSON.stringify([document.cookie, localStorage.getItem('who')])").unwrap();
+            assert_eq!(v, json!(format!("[\"who=w{i}\",\"w{i}\"]")), "page {i} sees only its own cookie and storage");
+        }
+        let renderers = pages[0].chromium.renderers().unwrap();
+        assert!(renderers >= pages.len(), "a renderer per page: {renderers} for {} pages", pages.len());
+        // And no built-in extension's background page, which would add
+        // renderers to every context ([`NO_EXTENSION_PROCESSES`]).
+        let targets = pages[0].chromium.call("Target.getTargets", json!({})).unwrap();
+        let extensions: Vec<&Value> = targets["targetInfos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|t| t["url"].as_str().is_some_and(|u| u.starts_with("chrome-extension://")))
+            .collect();
+        assert!(extensions.is_empty(), "no extension processes: {extensions:?}");
+
+        // Closing one page closes its context; the others go on.
+        let gone = pages.remove(1);
+        let chromium = gone.chromium.clone();
+        drop(gone);
+        let left = chromium.call("Target.getBrowserContexts", json!({})).unwrap();
+        assert_eq!(left["browserContextIds"].as_array().unwrap().len(), pages.len(), "{left}");
+        drop(chromium);
+        assert_eq!(pages[0].evaluate("innerWidth").unwrap(), 390);
+
+        // The browser stops with its last page; the next page starts one.
+        let weak = Arc::downgrade(&pages[0].chromium);
+        pages.clear();
+        assert!(weak.upgrade().is_none(), "the browser stopped with its last page");
+        let again = HeadlessBrowser::open(share.get().unwrap(), "about:blank").unwrap();
+        assert_eq!(std::fs::read_dir(profiles.path()).unwrap().count(), 1, "one live profile: {:?}", again.chromium.profile);
+    }
+
+    /// #3285: pages that share a browser must all run as foreground pages.
+    /// A background page's timers clamp to 1 s and its animation frames
+    /// stop, so a worker's app would hang while another worker's page has
+    /// the window. Every page, measured at the same time, keeps 60 Hz
+    /// frames and unclamped timers. (On Chrome 159 a context's tab is a
+    /// window of its own and stays visible even without
+    /// [`NO_BACKGROUND_THROTTLING`]; this pins the property whichever of
+    /// the two a later Chrome relies on.)
+    #[test]
+    fn regression_pages_sharing_a_browser_are_never_throttled_as_background() {
+        if headless_browser().is_none() {
+            eprintln!("skipping: no headless browser (set IDEALYST_CHROME)");
+            return;
+        }
+        let origin = serve_blank();
+        let profiles = tempfile::tempdir().unwrap();
+        let share = ChromiumShare::new(profiles.path());
+        let mut pages: Vec<HeadlessBrowser> =
+            (0..4).map(|_| HeadlessBrowser::open(share.get().unwrap(), &format!("{origin}/")).unwrap()).collect();
+        for page in &mut pages {
+            page.show(&Emulation::desktop(800, 600)).unwrap();
+        }
+        // Start every page's count, then read them all: the pages run at
+        // once, as workers do.
+        for page in &mut pages {
+            page.evaluate(
+                "window.frames_ = 0; window.ticks_ = 0; \
+                 (function f() { frames_++; requestAnimationFrame(f); })(); \
+                 (function t() { ticks_++; setTimeout(t, 50); })();",
+            )
+            .unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(1500));
+        for (i, page) in pages.iter_mut().enumerate() {
+            let v: Value = serde_json::from_str(
+                page.evaluate("JSON.stringify([document.visibilityState, frames_, ticks_])").unwrap().as_str().unwrap(),
+            )
+            .unwrap();
+            assert_eq!(v[0], "visible", "page {i}: {v}");
+            // 1.5 s: ~90 frames and ~30 ticks unthrottled; a background
+            // page gets no frames and one or two ticks.
+            assert!(v[1].as_u64().unwrap() >= 20, "page {i}'s animation frames run: {v}");
+            assert!(v[2].as_u64().unwrap() >= 10, "page {i}'s timers are not clamped: {v}");
         }
     }
 

@@ -642,8 +642,12 @@ the rest on a `[test] not on <platform>: …` line.
 
 `idealyst test --web --workers 4 <project>` runs the suite on four copies
 of the app at once, each test on whichever copy is free, with one report.
-The app builds once; each worker has its own port, robot relay, browser
-and, for a full-stack project, its own server. Give each worker's server
+The app builds once; each worker has its own port, robot relay, page
+and, for a full-stack project, its own server. On Chromium the workers
+share one headless browser, each page in a browser context of its own:
+its own cookies, storage, renderer and device emulation, at a fraction
+of a browser's memory each. A context's cache is in memory, so a worker's
+page fetches the wasm again on every load. Give each worker's server
 its own data with `{worker}` in an `--env` value, and create it in a
 `--before` hook, which runs once per worker:
 
