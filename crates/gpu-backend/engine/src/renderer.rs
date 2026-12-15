@@ -1429,9 +1429,10 @@ fn walk<'a>(
     // written an `Opacity` value, it takes over from the static
     // stylesheet `r.opacity` (matches iOS / web semantics: the
     // animation supersedes the resting value). When unwritten,
-    // fall back to the static opacity.
-    let r_opacity_static = data.render.opacity;
-    let local_opacity_eff = local_opacity.unwrap_or(r_opacity_static);
+    // sample the stylesheet fade once for the entire subtree.
+    let local_opacity_eff = local_opacity.unwrap_or_else(|| {
+        backend.animator.sample(TweenKey::new(data.layout, AnimProperty::Opacity), data.render.opacity, now)
+    });
     let node_opacity = acc_opacity * local_opacity_eff;
     // Pre-compute child propagation values so we don't recompute
     // them in every recursion site. Local scale + opacity multiply

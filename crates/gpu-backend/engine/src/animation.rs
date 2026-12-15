@@ -98,6 +98,8 @@ pub enum AnimProperty {
     ShadowColor,
 
     // --- Scalar (f32), continued ---
+    /// Stylesheet opacity, beneath imperative and presence overrides.
+    Opacity,
     /// Progress (`0.0` → `1.0`) from a node's previous static transform
     /// to its current one (`transform_transition`): the renderer blends
     /// the two by it (`FoldedTransform::lerp`, `runtime_shared::transform_transition`), so translate, scale and
@@ -174,7 +176,9 @@ pub struct Animator {
 
 impl Animator {
     pub(crate) fn style_transition_active(&self, node: LayoutNode, now: Instant) -> bool {
-        self.scalars.get(&TweenKey::new(node, AnimProperty::Transform)).is_some_and(|t| !t.done(now))
+        [AnimProperty::Transform, AnimProperty::Opacity]
+            .into_iter()
+            .any(|prop| self.scalars.get(&TweenKey::new(node, prop)).is_some_and(|t| !t.done(now)))
             || self.colors.iter().any(|(key, t)| key.node == node && !t.done(now))
     }
 
@@ -183,6 +187,12 @@ impl Animator {
             scalars: HashMap::new(),
             colors: HashMap::new(),
         }
+    }
+
+    /// A snapping style must also forget a completed tween: sample()
+    /// otherwise keeps returning that tween's final value.
+    pub(crate) fn clear_scalar(&mut self, key: TweenKey) {
+        self.scalars.remove(&key);
     }
 
     /// Start or restart a scalar tween to `target`.

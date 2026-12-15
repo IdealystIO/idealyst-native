@@ -22,7 +22,9 @@ implementations; new platforms slot in next to them.
 - **`Renderer`**: wgpu pipeline + tree walker. Renders one frame into a
   `wgpu::TextureView`.
 - **`animation::Animator`**: tween engine used by both widget animations
-  (toggle thumb) and style-driven transitions (theme crossfade).
+  (toggle thumb) and style-driven transitions (colors, transform and
+  opacity). A stylesheet opacity fade multiplies through descendants and
+  holds Robot settle until completion. An imperative opacity takes priority.
 - **`Painter`**: the pluggable platform look contract. Concrete painters
   ([`ios-sim`](../painter/ios-sim), [`android-sim`](../painter/android-sim))
   live in their own crates; `NativeSkin` (in this crate) is the painter for

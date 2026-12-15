@@ -6281,6 +6281,9 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **render-wgpu** — Stylesheet opacity changes animate with the requested
+  easing and duration. Robot waits for the fade to finish (#3298).
+
 - **backend-android-mobile** — Reordering keyed rows keeps the focused
   editor attached without calling `addView` on an already-parented row (#3357).
 

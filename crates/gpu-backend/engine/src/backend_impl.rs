@@ -2316,6 +2316,16 @@ impl WgpuBackend {
 
         if had_prior_style {
             let now = Instant::now();
+            let opacity = TweenKey::new(layout, AnimProperty::Opacity);
+            match style.opacity_transition.filter(|t| t.duration_ms > 0) {
+                None => self.animator.clear_scalar(opacity),
+                Some(t) if old_render.opacity != new_render.opacity => {
+                    self.animator.animate(
+                        opacity, new_render.opacity, old_render.opacity, t.duration_ms, t.easing, now,
+                    );
+                }
+                Some(_) => {} // An unrelated restyle leaves the fade in flight.
+            }
             // A changed transform tweens over `transform_transition` from
             // where it stands on screen, or jumps without one. An
             // unchanged one leaves a tween in flight to finish.
