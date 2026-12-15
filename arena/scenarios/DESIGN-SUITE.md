@@ -118,3 +118,8 @@ heuristic. Both totals exclude cached reads. Codex input includes those
 reads, so the spine subtracts them once. Tokenizers differ. Claude reports
 a dollar estimate and turns. Codex missing prices and turns appear as
 dashes. Subscription charges cannot be inferred from these estimates.
+
+For a Sol/Astra comparison pin each model's reasoning level explicitly
+with `--reasoning`. The table separates levels and shows raw input,
+cached input and output alongside the spine's cache-excluded total.
+Use the same levels when comparing plain and design runs.

@@ -30,7 +30,7 @@ def inputs(project, mode, prompt):
     return servers, preamble + "\n\n" + prompt.strip()
 
 
-def command(agent, model, servers, task):
+def command(agent, model, servers, task, reasoning=None):
     if agent == "claude":
         return ["claude", "-p", task, "--model", model, "--output-format", "stream-json",
                 "--verbose", "--mcp-config", ".mcp.json", "--strict-mcp-config",
@@ -38,10 +38,30 @@ def command(agent, model, servers, task):
     args = ["codex", "exec", "--ephemeral", "--json", "--skip-git-repo-check",
             "--dangerously-bypass-approvals-and-sandbox", "--model", model,
             "-c", 'web_search="disabled"']
+    if reasoning:
+        args.extend(["-c", f"model_reasoning_effort={json.dumps(reasoning)}"])
     for name, spec in servers.items():
         for key, value in dict(spec, startup_timeout_sec=120, required=True).items():
             args.extend(["-c", f"mcp_servers.{name}.{key}={json.dumps(value)}"])
     return args + [task]
+
+
+def usage(transcript):
+    totals = dict(input_tokens=0, cached_input_tokens=0, output_tokens=0)
+    windows = []
+    turns = 0
+    with transcript.open() as events:
+        for line in events:
+            event = json.loads(line)
+            if event.get("rate_limits"):
+                windows.append(event["rate_limits"])
+            if event.get("type") == "turn.completed":
+                turns += 1
+                for field in totals:
+                    totals[field] += event["usage"][field]
+    if not turns:
+        raise ValueError("Codex did not report a completed turn")
+    return dict(**totals, rate_limits=windows)
 
 
 def output(*args):
@@ -64,11 +84,14 @@ def main():
     parser.add_argument("arm", type=parse_arm)
     parser.add_argument("--mcp", choices=["plain", "design"], default="plain")
     parser.add_argument("--port", type=int, default=8095)
+    parser.add_argument("--reasoning", choices=["minimal", "low", "medium", "high", "xhigh"])
     args = parser.parse_args()
     sid, idx, mode, port = args.scenario, args.index, args.mcp, str(args.port)
     if not re.fullmatch("[a-z0-9-]+", sid) or idx < 0:
         parser.error("invalid scenario or index")
     agent, model = args.arm
+    if args.reasoning and agent != "codex":
+        parser.error("--reasoning applies to Codex")
     fw = Path(os.environ["FW"]).resolve()
     sha = (fw / ".arena-commit").read_text().strip()
     name = f"arena-run-{sid}-{mode}-{idx}"
@@ -77,6 +100,8 @@ def main():
     host = fw.parent / relative
     run = Path("/workspaces/arena-runs") / relative
     metadata = dict(type="arena.arm", agent=agent, model=model, mcp=mode, commit=sha)
+    if args.reasoning:
+        metadata["reasoning"] = args.reasoning
     transcript = host / "impl-transcript.jsonl"
 
     def execute(*cmd, cwd=ROOT):
@@ -133,9 +158,12 @@ def main():
     start = time.monotonic()
     with transcript.open("w") as out, (host / "impl-stderr.log").open("w") as err:
         print(json.dumps(metadata), file=out, flush=True)
-        sp.run(execute("env", "MCP_TIMEOUT=120000", *command(agent, model, servers, task),
+        sp.run(execute("env", "MCP_TIMEOUT=120000", *command(agent, model, servers, task, args.reasoning),
                        cwd=project), stdout=out, stderr=err, check=True)
     (host / "seconds").write_text(str(time.monotonic() - start))
+    if agent == "codex":
+        stats = dict(metadata, **usage(transcript))
+        (host / "usage.json").write_text(json.dumps(stats, indent=2))
     with (host / "build.log").open("w") as log:
         if sp.run(execute("arena", "build", project, "--robot"), stdout=log, stderr=sp.STDOUT).returncode:
             (host / "build-failed").touch()

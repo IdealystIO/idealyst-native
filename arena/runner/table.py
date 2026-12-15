@@ -26,8 +26,12 @@ def metrics(d):
     off = sum(1 for o in sc["outcomes"] if o.get("item_id") in ("no_hex_colours", "no_px_sizes") and not o.get("passed"))
     # Out of the full maximum (Nicho, 2026-12-14): a neutralized browser failure counts against the agent.
     full = sum(o["points"] for o in sc["outcomes"] if not o.get("skipped"))
+    stats = json.loads((d / "usage.json").read_text()) if (d / "usage.json").exists() else {}
     label = f"{sc.get('agent', 'claude')} / {sc['model']} / {mode}"
-    return label, dict(pts=sc["rubric_points"], max=full, lint=q["lint"]["diagnostics"], off=off, cmds=cmds, gens=gens,
+    if stats.get("reasoning"):
+        label += " / " + stats["reasoning"]
+    return label, dict(raw=stats.get("input_tokens"), cached=stats.get("cached_input_tokens"),
+                       output=stats.get("output_tokens"), pts=sc["rubric_points"], max=full, lint=q["lint"]["diagnostics"], off=off, cmds=cmds, gens=gens,
                 mins=float((d / "seconds").read_text())/60 if (d / "seconds").exists() else final["duration_ms"]/60000, turns=final.get("num_turns") if final else None, tok=sc["agent_total_tokens"]/1000, pay=sc["mcp_payload_tokens"]/1000,
                 cost=final.get("total_cost_usd") if final else None, mcp=p["pathologies"]["mcp_calls"], err=p["pathologies"]["mcp_errors"], src=p["doc_bypass_reads"])
 
@@ -43,6 +47,7 @@ def cell(a, k, fmt="{:.0f}"):
     return f"{fmt.format(st.mean(v))} ({'/'.join(fmt.format(x) for x in v)})" if v else "—"
 rows = [("Rubric points, mean (each run)", "pts"), ("`idealyst lint` findings", "lint"), ("Off-theme items failed (hex, px)", "off"),
         ("Compile commands the agent ran", "cmds"), ("`design_generate` calls", "gens"), ("Active time, min", "mins", "{:.1f}"),
+        ("Input including cached", "raw"), ("Cached input", "cached"), ("Output", "output"),
         ("Turns", "turns"), ("Agent tokens, k", "tok"), ("idealyst MCP payload, k", "pay", "{:.1f}"), ("Cost, $", "cost", "{:.2f}"),
         ("MCP calls", "mcp"), ("MCP errors", "err"), ("Framework-source reads", "src")]
 

@@ -138,3 +138,9 @@ Finish applies verdicts, scores inside the runner, records the snapshot
 in both CSVs and removes the container. Historical rows gain empty
 columns on first append. Run tests with `python3 -B -m unittest discover
 -s arena/runner` and `cargo test --manifest-path arena/Cargo.toml -p arena-spine`.
+
+For Codex use e.g. `codex:gpt-6.2-sol --reasoning low` or
+`codex:gpt-6.3-astra --reasoning medium` on both start and finish.
+The host stores the selected effort, raw input (including cached), cached
+input, output and any reported rate-limit snapshots in `usage.json`.
+An empty rate-limit list means the CLI supplied no usage-window data.

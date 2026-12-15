@@ -2,7 +2,9 @@ import json
 import unittest
 from argparse import ArgumentTypeError
 
-from arm import command, inputs, parse_arm
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from arm import command, inputs, parse_arm, usage
 
 
 class Arms(unittest.TestCase):
@@ -13,6 +15,16 @@ class Arms(unittest.TestCase):
         for bad in ("opus", "claude:gpt", "codex:", "codex:--flag", "codex:a:b", "other:a"):
             with self.assertRaises(ArgumentTypeError):
                 parse_arm(bad)
+
+    def test_explicit_effort_and_reported_usage(self):
+        args = command("codex", "gpt-test", {}, "prompt", "medium")
+        self.assertIn('model_reasoning_effort="medium"', args)
+        with TemporaryDirectory() as directory:
+            transcript = Path(directory) / "events"
+            event = dict(type="turn.completed", usage=dict(input_tokens=25, cached_input_tokens=15, output_tokens=4))
+            transcript.write_text((json.dumps(event) + "\n") * 2)
+            self.assertEqual(usage(transcript), dict(input_tokens=50, cached_input_tokens=30,
+                                                     output_tokens=8, rate_limits=[]))
 
     def test_shared_task_and_servers(self):
         for mode in ("plain", "design"):
