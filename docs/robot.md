@@ -1004,9 +1004,15 @@ waited on the previous load's cache write first — before the app could
 mount and join the relay. This holds for a run's own browser tab, not for
 `--workers` pages in Chromium: their contexts' in-memory cache is out of
 the flag's reach, so each load fetches the wasm again from the worker's
-server (tens of ms for an 89 MB debug wasm from a plain file server on
-loopback; V8 compiles wasm lazily, so the compile is as quick). A server
-that is slow to send a large file pays that on every load.
+server. That costs little: Chrome caches no entry larger than an eighth
+of the flag's ceiling (256 MiB) even with it, so a bigger bundle was
+fetched on every load before too, and a context's load is the quicker one. Measured on Chrome
+159 with a debug `tower-http` `ServeDir` on loopback, a load that streams,
+instantiates and calls a 752 MB wasm took 0.64–0.76 s in a context against
+0.89–1.26 s in a browser's own tab; an 89 MB one, tens of ms either way
+(V8 compiles wasm lazily). A server that is slow to send a large file pays
+that on every load. What a large bundle does cost is memory: the renderer
+of a page that loaded the 752 MB wasm held 0.65–0.8 GB, one per worker.
 
 One session runs per key and project, so two runs with the default key
 can't both launch. Before building anything the runner looks up the

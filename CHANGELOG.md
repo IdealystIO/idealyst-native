@@ -25,8 +25,10 @@ releases.
   cookie verbs, `open_page` and `screenshot` inside that context only; `clear_cookies` empties
   that context's jar alone. A run without `--workers` still drives a browser of its own. What a
   worker gives up: a context's HTTP cache is in memory and keeps no large entry, so a worker's
-  page fetches the app's wasm on every load (tens of ms for an 89 MB debug wasm from a plain
-  file server on loopback; slower from a server that is slow to send a large file).
+  page fetches the app's wasm on every load. Chrome caches no entry past 256 MiB in any tab
+  (an eighth of the flag's ceiling), so a larger bundle was fetched on every load before as
+  well: a load of a 752 MB wasm (stream, instantiate, call) from a debug `ServeDir` on loopback
+  took 0.64–0.76 s in a context against 0.89–1.26 s in a browser's own tab.
   robot-relay: `cdp::capture`, `with_page`, `with_held_page` and `open_target` take
   `&[cdp::Reach]` (`cdp::profile_reach(dir)` is the old profile scan); `open_target` also
   returns the context an isolated tab was given; `runner::RunnerControl` gains `devtools`.

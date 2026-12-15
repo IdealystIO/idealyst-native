@@ -30,10 +30,17 @@
 //! off the record, with an in-memory HTTP cache of its own whose size
 //! `--disk-cache-size` does not reach (it holds no entry past a few MB).
 //! A worker's page therefore fetches the app's wasm on every load, where
-//! the default tab keeps it on disk ([`crate::headless_client::DISK_CACHE_SIZE_ARG`]).
-//! Over loopback that costs what the app's server takes to send the file:
-//! tens of ms for an 89 MB debug wasm from a plain file server here (V8
-//! compiles wasm lazily, so the compile is as quick).
+//! the default tab keeps it on disk ([`crate::headless_client::DISK_CACHE_SIZE_ARG`])
+//! — up to that cache's largest entry, an eighth of the flag's ceiling
+//! (256 MiB, 268,435,455 bytes; on Chrome 159 a 268.0 MB response is kept
+//! and a 300 MB one is not). A larger bundle is fetched on every load in
+//! any tab, so a context loses nothing there. Measured on Chrome 159 with
+//! a debug `tower-http` `ServeDir` on loopback, a page load that streams,
+//! instantiates and calls a 752 MB wasm took 0.64–0.76 s in a context
+//! against 0.89–1.26 s in the default tab, which also pays for a cache
+//! write it then drops; an 89 MB one,
+//! tens of ms either way (V8 compiles wasm lazily, so the compile is as
+//! quick).
 //!
 //! Several pages in one browser must all stay foreground pages: Chromium
 //! clamps a background page's timers to once a second and stops its
@@ -871,16 +878,50 @@ mod tests {
             return;
         }
         const BIG: usize = 240 * 1024 * 1024;
+        let profiles = tempfile::tempdir().unwrap();
+        let (first, second) = cache_probe(BIG, |url| HeadlessBrowser::launch(url, profiles.path()).expect("launch"));
+        assert!(first >= BIG as u64, "the first load fetches it");
+        assert_eq!(second, 0, "the second load is served from the cache");
+    }
+
+    /// #3285: the trade-off of a worker's browser context, pinned so a
+    /// Chrome that changes it is noticed. A context's cache keeps no large
+    /// entry, so a worker's page fetches a 240 MB wasm on every load where
+    /// a browser's own tab keeps it. And past the disk cache's largest
+    /// entry (256 MiB, an eighth of `DISK_CACHE_SIZE_ARG`'s ceiling) the
+    /// browser's own tab fetches it every load too — CrewForge's 752 MB
+    /// debug wasm was never cached, so a context costs it nothing.
+    #[test]
+    fn a_worker_context_refetches_a_large_wasm_as_a_tab_does_past_the_cache_limit() {
+        if headless_browser().is_none() {
+            eprintln!("skipping: no headless browser (set IDEALYST_CHROME)");
+            return;
+        }
+        let profiles = tempfile::tempdir().unwrap();
+        let chromium = Chromium::launch(profiles.path()).unwrap();
+        let (_, second) = cache_probe(240 * 1024 * 1024, |url| HeadlessBrowser::open(chromium.clone(), url).unwrap());
+        assert!(second > 0, "a context refetches what the default tab would cache");
+        drop(chromium);
+
+        const PAST_LIMIT: usize = 300 * 1000 * 1000;
+        let profiles = tempfile::tempdir().unwrap();
+        let (_, second) = cache_probe(PAST_LIMIT, |url| HeadlessBrowser::launch(url, profiles.path()).unwrap());
+        assert!(second > 0, "the default tab refetches a response past the cache's largest entry");
+    }
+
+    /// Serve [`serve_cache_probe`] with a `len`-byte `/big`, load it twice
+    /// in the page `open` makes (at another address the second time, as a
+    /// suite booting the app at a path does), and return each load's
+    /// `transferSize` of `/big` (0 from the cache).
+    fn cache_probe(len: usize, open: impl FnOnce(&str) -> HeadlessBrowser) -> (u64, u64) {
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = server.local_addr().unwrap().port();
         std::thread::spawn(move || {
             for stream in server.incoming().flatten() {
-                std::thread::spawn(move || serve_cache_probe(stream, BIG));
+                std::thread::spawn(move || serve_cache_probe(stream, len));
             }
         });
-        let profiles = tempfile::tempdir().unwrap();
-        let mut b = HeadlessBrowser::launch(&format!("http://127.0.0.1:{port}/"), profiles.path()).expect("launch");
-        // `transferSize` of `/big` as the page at `search` measured it.
+        let mut b = open(&format!("http://127.0.0.1:{port}/"));
         let transfer = |b: &mut HeadlessBrowser, search: &str| -> u64 {
             let deadline = Instant::now() + Duration::from_secs(120);
             loop {
@@ -896,11 +937,9 @@ mod tests {
             }
         };
         b.show(&Emulation::desktop(800, 600)).unwrap();
-        assert!(transfer(&mut b, "") >= BIG as u64, "the first load fetches it");
-        // A fresh page at another address, as a suite booting the app at a
-        // path does (the same address again would be a reload).
+        let first = transfer(&mut b, "");
         b.evaluate("location.href = '/?again'").unwrap();
-        assert_eq!(transfer(&mut b, "?again"), 0, "the second load is served from the cache");
+        (first, transfer(&mut b, "?again"))
     }
 
     /// `/`: a page that fetches `/big` and leaves its `transferSize` (0
