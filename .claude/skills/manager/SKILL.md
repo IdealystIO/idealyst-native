@@ -129,12 +129,15 @@ manager:
   with its session id.
 - **Start every worker from a Lumicode profile** (`lumi start --profile
   <name>`, or `profile` on `start_session`; `lumi profiles` lists them).
-  `routine` (Sonnet) is the default: bumps, migrations, test and build
-  fixing, small well-specified fixes, relays, searches. `deep` (Opus) is for
-  design, hard bugs, cross-cutting work, and anything `routine` got wrong.
-  `review` (Opus) is for spec and code reviews. `codex` is only for work
-  Nicho approved for Codex. A start's own model or effort overrides the
-  profile.
+  Pick the kind of work first: `routine` (Sonnet) for bumps, migrations,
+  test and build fixing, small well-specified fixes, relays, searches;
+  `deep` (Opus) for design, hard bugs, cross-cutting work, and anything
+  `routine` got wrong; `review` (Opus) for spec and code reviews; `light`
+  (Haiku) for classification, extraction and basic text processing. Then
+  pick the provider by headroom: run `lumi limits`, and when Claude is short
+  use the Codex profile of the same kind (`codex-routine`, `codex-deep`,
+  `codex-review`, `codex-light`). A start's own model or effort overrides
+  the profile.
 - **House rules in every shared-tree brief:** never `git stash` (§0);
   commit with `git commit -- <paths>`; no AI attribution; name the other
   active workers and the files they own, so two never write one file.
