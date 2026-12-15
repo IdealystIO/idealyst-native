@@ -179,6 +179,21 @@ fn anchor_shapes() -> Element {
 /// so the free `signal()` constructor works; these top-level signals
 /// are world-root-owned and live for the app.
 pub fn app() -> Element {
+    #[cfg(target_os = "ios")]
+    if std::env::var("NEWCORE_SMOKE_SELFTEST").as_deref() == Ok("keyed-focus") {
+        // Two rows so the second field itself moves. Drive the keyed
+        // reconciler from the run loop without tapping outside the editor.
+        let order = signal(vec![1u32, 2]);
+        runtime_shared::scheduling::after_ms_detached(4000, move || order.set(vec![2, 1]));
+        return view()
+            .style(padded_column())
+            .child(keyed(
+                move || order.get(),
+                |id| *id,
+                |id| view().child(runtime_vocabulary::text_input().value(format!("row{id}"))).build(),
+            ))
+            .build();
+    }
     let count = signal(0i32);
     let on = signal(false);
     let rows = signal(vec![1u32, 2, 3]);

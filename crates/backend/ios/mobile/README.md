@@ -5,6 +5,24 @@ iOS backend (phone form factor). Builds UIKit views via
 for tvOS; the shared core (registry, scheduler) lives in
 [`../core`](../core) and is reused across mobile/tv variants.
 
+## Keyed editor focus
+
+A same-parent keyed reorder uses UIKit's `insertSubview:atIndex:`. The
+`newcore-ios-smoke` keyed-focus test moves row two to the front and checks
+the original UITextField objects in native order, first responder identity,
+and keyboard visibility. It also observes end-editing and keyboard-hide
+notifications so a blur followed by a refocus fails.
+
+From the workspace root, with a dedicated booted simulator's UDID in
+`SIM_UDID`, run the following commands and check both lines for
+`responder=true keyboard=true interrupted=false` and reversed order.
+
+```sh
+BUILD_ONLY=1 bash crates/dev/newcore-ios-smoke/host/run-sim.sh
+xcrun simctl install "$SIM_UDID" target/idealyst/newcore-ios-smoke/NewcoreIosSmoke.app
+SIMCTL_CHILD_NEWCORE_SMOKE_SELFTEST=keyed-focus xcrun simctl launch --console-pty "$SIM_UDID" com.idealyst.newcore-ios-smoke
+```
+
 ## Bootstrap: every iOS host must do this
 
 ```rust

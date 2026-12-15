@@ -66,6 +66,7 @@ printf 'APPL????' > "$APP_BUNDLE/PkgInfo"
 
 # ── 3. Simulator: SIM_UDID if set, else reuse a booted device, else
 #      boot the first iPhone ──────────────────────────────────────────
+if [[ "${BUILD_ONLY:-}" == 1 ]]; then exit 0; fi
 UDID="${SIM_UDID:-}"
 if [[ -z "$UDID" ]]; then
     UDID="$(xcrun simctl list devices booted | grep -Eo '[0-9A-F-]{36}' | head -1 || true)"

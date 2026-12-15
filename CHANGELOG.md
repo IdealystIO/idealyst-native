@@ -2062,6 +2062,9 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **backend-ios-mobile** — The keyed-focus simulator test checks that a
+  moved editor keeps first responder and the keyboard stays visible (#3358).
+
 - **Run Robot tests on a headless GPU host** (`idealyst-cli`, `host-winit`,
   `render-wgpu` minor, #3289). [`idealyst test --gpu --workers N`](docs/robot.md#headless-gpu-tests)
   runs web matrix sizes on Linux and macOS with a direct bridge per app.
