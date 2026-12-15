@@ -43,7 +43,7 @@ pub struct NewRequest {
     /// PascalCase name (`SettingsScreen`).
     pub name: String,
     /// `content` (a scrolling page of sections and forms; default), `table`
-    /// (one scrolling table) or `blank` (a body that lays itself out).
+    /// (one scrolling table), `blank`, `split_nav`, `split_detail`, `inspector` or `flow`.
     pub layout: Option<String>,
     /// Where to write it; default `design/<snake name>.json`.
     pub path: Option<String>,
@@ -385,7 +385,7 @@ impl DesignService {
         ok(list.join("\n"))
     }
 
-    #[tool(description = "Start a new model on a kit layout: a Page (content, table or blank) with its PageHeader and an empty Stack body, written to design/<name>.json.")]
+    #[tool(description = "Start a new model on a kit layout: a Page with a PageHeader and a content, table, blank, split_nav, split_detail, inspector or flow body, written to design/<name>.json.")]
     async fn design_new(&self, Parameters(req): Parameters<NewRequest>) -> Result<CallToolResult, McpError> {
         let kind = match req.kind.as_deref().unwrap_or("screen") {
             "screen" => ModelKind::Screen,
@@ -401,7 +401,12 @@ impl DesignService {
         }
         tri!(std::fs::create_dir_all(file.parent().expect("a file in a directory")));
         tri!(std::fs::write(&file, model.save()));
-        ok(format!("Wrote {path}. Node ids: page (Page), header (PageHeader), body (Stack; insert sections here).\n\n{}", model.save()))
+        let regions = match layout {
+            Layout::SplitNav | Layout::SplitDetail | Layout::Inspector => "split (SplitView), first and second (Stacks)",
+            Layout::Flow => "flow (Flow), body and actions (Stacks)",
+            _ => "body (Stack; insert sections here)",
+        };
+        ok(format!("Wrote {path}. Node ids: page (Page), header (PageHeader), {regions}.\n\n{}", model.save()))
     }
 
     #[tool(description = "Read a model, or one node's subtree, with its ids.")]

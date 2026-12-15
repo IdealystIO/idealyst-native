@@ -259,8 +259,9 @@ impl Walker {
             let scope = items.clone();
             fills.push((i, Fill::Region(Rc::new(move || this.child(&child, &scope)))));
         }
-        if !node.children.is_empty() {
-            let i = preview.fields.iter().position(|f| f.children).unwrap_or_else(|| panic!("node `{}`: {} takes no children", node.id, spec.name));
+        // Even an empty children slot needs a fill. Otherwise the docs
+        // preview inserts its sample ("Child content" in Page overlays).
+        if let Some(i) = preview.fields.iter().position(|f| f.children) {
             let this = self.clone();
             let scope = items.clone();
             let id = node.id.clone();
@@ -275,6 +276,8 @@ impl Walker {
                     }
                 })),
             ));
+        } else if !node.children.is_empty() {
+            panic!("node `{}`: {} takes no children", node.id, spec.name);
         }
         if !node.restyle.is_empty() {
             self.note(format!("`{}`'s restyle shows in generated code; the preview draws the theme's look", node.id));
@@ -404,14 +407,13 @@ impl Walker {
             _ => {}
         }
         // Regions by id: a region whose root is replaced rebuilds this
-        // node; one edited inside patches itself. Whether there are
-        // children decides the children fill; which ones is the list's.
+        // node; one edited inside patches itself. The keyed list handles
+        // all changes to children, including the first insert.
         let regions: BTreeMap<String, String> = own.regions.iter().map(|(k, v)| (k.clone(), v.id.clone())).collect();
-        let has_children = !own.children.is_empty();
         own.regions = Default::default();
         own.children = Vec::new();
         own.otherwise = Vec::new();
-        Some(format!("{regions:?}{has_children}{}", serde_json::to_string(&own).unwrap_or_default()))
+        Some(format!("{regions:?}{}", serde_json::to_string(&own).unwrap_or_default()))
     }
 }
 

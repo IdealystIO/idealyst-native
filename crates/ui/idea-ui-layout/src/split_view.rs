@@ -37,7 +37,7 @@ const CARD_SHADOW_BLUR: f32 = 3.0;
 
 /// What a [`SplitView`]'s two regions are, which decides where they sit
 /// at each width.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, IdealystSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, IdealystSchema, runtime_core::PropControl)]
 pub enum SplitMode {
     /// A list of destinations (`first`) and the one that is open
     /// (`second`). Beside from `Md`, the list [`SPLIT_NAV_WIDTH`] wide.

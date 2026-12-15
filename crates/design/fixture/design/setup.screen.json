@@ -1,0 +1,110 @@
+{
+  "format": 1,
+  "kind": "screen",
+  "name": "SetupScreen",
+  "palette": [
+    "kit"
+  ],
+  "state": [
+    {
+      "id": "plan",
+      "type": "String",
+      "init": {
+        "text": "team"
+      }
+    }
+  ],
+  "tree": {
+    "id": "page",
+    "c": "idea_ui_layout::Page",
+    "props": {
+      "variant": {
+        "choice": "Blank"
+      }
+    },
+    "regions": {
+      "body": {
+        "id": "flow",
+        "c": "idea_ui_layout::Flow",
+        "props": {
+          "current": {
+            "number": 1.0
+          },
+          "steps": {
+            "list": [
+              {
+                "record": "idea_ui_layout::FlowStep",
+                "subtitle": {
+                  "text": "Name it"
+                },
+                "title": {
+                  "text": "Workspace"
+                }
+              },
+              {
+                "optional": {
+                  "bool": true
+                },
+                "record": "idea_ui_layout::FlowStep",
+                "title": {
+                  "text": "Plan"
+                }
+              }
+            ]
+          }
+        },
+        "regions": {
+          "actions": {
+            "id": "actions",
+            "c": "idea_ui::Stack",
+            "props": {
+              "gap": {
+                "choice": "lg"
+              }
+            }
+          },
+          "body": {
+            "id": "pick",
+            "c": "idea_ui::RadioGroup",
+            "props": {
+              "options": {
+                "list": [
+                  {
+                    "id": {
+                      "text": "team"
+                    },
+                    "label": {
+                      "text": "Team"
+                    },
+                    "record": "idea_ui::RadioOption"
+                  },
+                  {
+                    "id": {
+                      "text": "pro"
+                    },
+                    "label": {
+                      "text": "Pro"
+                    },
+                    "record": "idea_ui::RadioOption"
+                  }
+                ]
+              },
+              "value": {
+                "bind": "plan"
+              }
+            }
+          }
+        }
+      },
+      "header": {
+        "id": "header",
+        "c": "idea_ui_layout::PageHeader",
+        "props": {
+          "title": {
+            "text": "Setup"
+          }
+        }
+      }
+    }
+  }
+}

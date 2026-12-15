@@ -1,0 +1,82 @@
+{
+  "format": 1,
+  "kind": "screen",
+  "name": "DetailScreen",
+  "palette": [
+    "kit"
+  ],
+  "tree": {
+    "id": "page",
+    "c": "idea_ui_layout::Page",
+    "props": {
+      "variant": {
+        "choice": "Blank"
+      }
+    },
+    "regions": {
+      "body": {
+        "id": "split",
+        "c": "idea_ui_layout::SplitView",
+        "props": {
+          "grow": {
+            "bool": true
+          },
+          "mode": {
+            "choice": "Detail"
+          }
+        },
+        "regions": {
+          "first": {
+            "id": "first",
+            "c": "idea_ui::Stack",
+            "props": {
+              "gap": {
+                "choice": "lg"
+              }
+            },
+            "children": [
+              {
+                "id": "first_label",
+                "c": "idea_ui::Typography",
+                "props": {
+                  "content": {
+                    "text": "Projects"
+                  }
+                }
+              }
+            ]
+          },
+          "second": {
+            "id": "second",
+            "c": "idea_ui::Stack",
+            "props": {
+              "gap": {
+                "choice": "lg"
+              }
+            },
+            "children": [
+              {
+                "id": "second_label",
+                "c": "idea_ui::Typography",
+                "props": {
+                  "content": {
+                    "text": "Overview"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "header": {
+        "id": "header",
+        "c": "idea_ui_layout::PageHeader",
+        "props": {
+          "title": {
+            "text": "Detail"
+          }
+        }
+      }
+    }
+  }
+}

@@ -144,9 +144,10 @@ fn the_protocol_answers_by_id_and_reports_errors_as_data() {
 #[test]
 fn regression_every_scaffold_checks_clean_against_the_kit() {
     let v = vocab();
+    use design_model::Layout;
     for kind in [design_model::ModelKind::Screen, design_model::ModelKind::Component] {
-        for layout in [design_model::Layout::Content, design_model::Layout::Table, design_model::Layout::Blank] {
-            let Ok(model) = design_model::scaffold(kind, "Fresh", layout) else { continue };
+        for layout in [Layout::Content, Layout::Table, Layout::Blank, Layout::SplitNav, Layout::SplitDetail, Layout::Inspector, Layout::Flow] {
+            let model = design_model::scaffold(kind, "Fresh", layout).unwrap();
             let errors: Vec<_> = check(&model, &v).into_iter().filter(|d| d.severity == design_model::Severity::Error).collect();
             assert!(errors.is_empty(), "{kind:?} on {layout:?}: {errors:#?}");
         }

@@ -84,7 +84,7 @@ fn one_scroller(model: &Model, vocab: &Vocabulary, out: &mut Vec<Diagnostic>) {
                     out,
                     "one-scroller",
                     Some(&n.id),
-                    format!("`{name}` scrolls inside a Content page, which already scrolls; use a Table page for a scrolling table"),
+                    format!("`{name}` scrolls inside a Content page, which already scrolls; use Blank for a split or flow and Table for a scrolling table"),
                 );
             }
         }
@@ -93,7 +93,7 @@ fn one_scroller(model: &Model, vocab: &Vocabulary, out: &mut Vec<Diagnostic>) {
 
 /// Components that bring their own vertical scroller.
 fn scrolls(name: &str) -> bool {
-    name.contains("Scroll") || matches!(name, "Table" | "VirtualTable" | "DataTable" | "VirtualList" | "FlatList")
+    name.contains("Scroll") || matches!(name, "Flow" | "SplitView" | "Table" | "VirtualTable" | "DataTable" | "VirtualList" | "FlatList")
 }
 
 /// At most three header verbs, at most one primary.

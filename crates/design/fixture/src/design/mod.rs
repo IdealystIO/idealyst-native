@@ -4,3 +4,7 @@
 
 pub mod settings_screen;
 pub mod settings_screen_slots;
+pub mod detail_screen;
+pub mod inspector_screen;
+pub mod projects_screen;
+pub mod setup_screen;
