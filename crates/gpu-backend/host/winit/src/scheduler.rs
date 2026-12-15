@@ -378,12 +378,11 @@ pub(crate) fn tick_rafs() {
             (entry.f)();
         }
     }
+    // A dead callback can own other handles. Release its captures before
+    // borrowing the queue to merge new registrations.
+    taken.retain(|e| e.alive.get());
     MAIN_QUEUE.with(|q| {
         let mut q = q.borrow_mut();
-        // Drop dead entries before merging; any entries that
-        // (re-)registered during the tick are already in
-        // `q.rafs` and stay there.
-        taken.retain(|e| e.alive.get());
         let mut merged = taken;
         merged.append(&mut q.rafs);
         q.rafs = merged;
@@ -530,9 +529,9 @@ impl ScheduleHandle for TimerHandle {
         // during cleanup". A destroyed queue needs no cleanup — skip.
         // (app.rs's windowWillClose `_exit` comment describes the same
         // trap; this is the root fix so normal `process::exit` works.)
-        let _ = MAIN_QUEUE.try_with(|q| {
-            q.borrow_mut().timers.remove(&self.id);
-        });
+        // Captures can cancel other handles, so drop outside the queue borrow.
+        let removed = MAIN_QUEUE.try_with(|q| q.borrow_mut().timers.remove(&self.id));
+        drop(removed);
     }
 }
 
@@ -544,7 +543,7 @@ impl Drop for TimerHandle {
 
 /// Handle returned from `raf_loop`. `Drop` flips the shared
 /// `alive` flag to `false` so the matching `RafEntry` (which may
-/// currently live in `drain_due`'s local `taken` Vec rather than
+/// currently live in `tick_rafs`'s local `taken` Vec rather than
 /// in `MAIN_QUEUE.rafs`) is skipped on the next tick and dropped
 /// during the merge. Worker pulses are gated on `RAF_COUNT`
 /// reaching zero, not on `MAIN_QUEUE.rafs` being empty — the
@@ -568,15 +567,14 @@ impl ScheduleHandle for RafHandle {
                 let _ = tx.send(WorkerCmd::DisableRaf);
             }
         }
-        // Best-effort eager cleanup. If we're mid-`drain_due`, the
-        // entry is in `taken` not `MAIN_QUEUE.rafs`; the retain is a
-        // no-op then, but the merge step below filters by `alive`
-        // so the entry won't come back. `try_with` for the same
-        // thread-teardown reason as `TimerHandle::cancel` above.
-        let id = self.id;
-        let _ = MAIN_QUEUE.try_with(|q| {
-            q.borrow_mut().rafs.retain(|e| e.id != id);
+        // During tick_rafs the local snapshot owns the entry and checks
+        // alive. Otherwise remove it now and release captures outside the borrow.
+        let removed = MAIN_QUEUE.try_with(|q| {
+            let mut q = q.borrow_mut();
+            let index = q.rafs.iter().position(|e| e.id == self.id)?;
+            Some(q.rafs.remove(index))
         });
+        drop(removed);
     }
 }
 
@@ -757,6 +755,36 @@ mod tests {
         drain_due();
         assert_eq!(take_log(), vec!["first", "micro", "third"]);
         drop((first, third));
+    }
+
+    #[test]
+    fn regression_timer_cancel_during_drain_drops_raf_and_nested_timer() {
+        clear_dispatch_hook();
+        let timer = WinitScheduler.after_ms(0, Box::new(|| panic!("cancelled timer fired")));
+        let raf = WinitScheduler.raf_loop(Box::new(move || {
+            let _keep = &timer;
+            panic!("cancelled raf fired");
+        }));
+        let exit = WinitScheduler.after_ms(0, Box::new(move || drop(raf)));
+        WinitScheduler.schedule_microtask(Box::new(move || drop(exit)));
+        drain_due();
+        tick_rafs();
+        MAIN_QUEUE.with(|q| assert!(q.borrow().rafs.is_empty()));
+    }
+
+    #[test]
+    fn regression_mid_tick_raf_cleanup_can_cancel_a_timer() {
+        clear_dispatch_hook();
+        let timer = WinitScheduler.after_ms(0, Box::new(|| panic!("cancelled timer fired")));
+        let slot = Rc::new(RefCell::new(None));
+        let handle = slot.clone();
+        *slot.borrow_mut() = Some(WinitScheduler.raf_loop(Box::new(move || {
+            let _keep = &timer;
+            handle.borrow_mut().take();
+        })));
+        tick_rafs();
+        drain_due();
+        assert!(slot.borrow().is_none());
     }
 
     /// A timer that sets another 0 ms timer leaves it for the next drain,

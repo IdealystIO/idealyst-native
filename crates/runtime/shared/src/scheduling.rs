@@ -97,6 +97,10 @@ pub fn frames_run() -> bool {
 /// Opaque handle returned by cancellable scheduler methods. Its
 /// `Drop` impl cancels the pending dispatch; `cancel` is the
 /// explicit method (idempotent — second call is a no-op).
+///
+/// A cancelled callback may own other handles. Implementations must allow
+/// nested cancellation during dispatch and when releasing callback captures.
+/// Release shared queue borrows before running or dropping callbacks.
 pub trait ScheduleHandle: 'static {
     fn cancel(&mut self);
 }

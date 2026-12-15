@@ -14,8 +14,9 @@
 //! idle sleep and keep redrawing — that's what lets animations
 //! actually animate.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BinaryHeap;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use runtime_shared::scheduling::{ScheduleHandle, Scheduler};
@@ -30,25 +31,19 @@ thread_local! {
 
 #[derive(Default)]
 struct TickState {
-    next_id: u64,
     microtasks: Vec<Box<dyn FnOnce() + 'static>>,
-    /// `after_ms` callbacks ordered by deadline (min-heap via
-    /// `Reverse(Instant)`). Each entry carries the stable id the
-    /// cancel handle uses to skip already-cancelled work.
+    /// Pending timers ordered by earliest deadline.
     timers: BinaryHeap<TimerEntry>,
     /// `after_animation_frame` callbacks; fired once on the next
     /// `tick(...)` call.
     next_frame: Vec<NextFrameEntry>,
     /// Recurring `raf_loop` subscribers.
     raf: Vec<RafEntry>,
-    /// Ids whose handles have been dropped — the matching entry is
-    /// skipped when popped / iterated.
-    cancelled: std::collections::HashSet<u64>,
 }
 
 struct TimerEntry {
     deadline: Instant,
-    id: u64,
+    cancelled: Rc<Cell<bool>>,
     f: Box<dyn FnOnce() + 'static>,
 }
 
@@ -71,21 +66,13 @@ impl Ord for TimerEntry {
 }
 
 struct NextFrameEntry {
-    id: u64,
+    cancelled: Rc<Cell<bool>>,
     f: Box<dyn FnOnce() + 'static>,
 }
 
 struct RafEntry {
-    id: u64,
+    cancelled: Rc<Cell<bool>>,
     f: Box<dyn FnMut() + 'static>,
-}
-
-fn alloc_id() -> u64 {
-    TICK_STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        s.next_id += 1;
-        s.next_id
-    })
 }
 
 // ---------------------------------------------------------------------------
@@ -100,35 +87,40 @@ impl Scheduler for TerminalScheduler {
         TICK_STATE.with(|s| s.borrow_mut().microtasks.push(f));
     }
 
-    fn after_animation_frame(
-        &self,
-        f: Box<dyn FnOnce() + 'static>,
-    ) -> Box<dyn ScheduleHandle> {
-        let id = alloc_id();
+    fn after_animation_frame(&self, f: Box<dyn FnOnce() + 'static>) -> Box<dyn ScheduleHandle> {
+        let cancelled = Rc::new(Cell::new(false));
         TICK_STATE.with(|s| {
-            s.borrow_mut().next_frame.push(NextFrameEntry { id, f });
+            s.borrow_mut().next_frame.push(NextFrameEntry {
+                cancelled: cancelled.clone(),
+                f,
+            });
         });
-        Box::new(TerminalHandle { id })
+        Box::new(TerminalHandle { cancelled })
     }
 
-    fn after_ms(
-        &self,
-        delay_ms: i32,
-        f: Box<dyn FnOnce() + 'static>,
-    ) -> Box<dyn ScheduleHandle> {
-        let id = alloc_id();
+    fn after_ms(&self, delay_ms: i32, f: Box<dyn FnOnce() + 'static>) -> Box<dyn ScheduleHandle> {
+        let cancelled = Rc::new(Cell::new(false));
         let delay = Duration::from_millis(delay_ms.max(0) as u64);
         let deadline = Instant::now() + delay;
         TICK_STATE.with(|s| {
-            s.borrow_mut().timers.push(TimerEntry { deadline, id, f });
+            s.borrow_mut().timers.push(TimerEntry {
+                deadline,
+                cancelled: cancelled.clone(),
+                f,
+            });
         });
-        Box::new(TerminalHandle { id })
+        Box::new(TerminalHandle { cancelled })
     }
 
     fn raf_loop(&self, f: Box<dyn FnMut() + 'static>) -> Box<dyn ScheduleHandle> {
-        let id = alloc_id();
-        TICK_STATE.with(|s| s.borrow_mut().raf.push(RafEntry { id, f }));
-        Box::new(TerminalHandle { id })
+        let cancelled = Rc::new(Cell::new(false));
+        TICK_STATE.with(|s| {
+            s.borrow_mut().raf.push(RafEntry {
+                cancelled: cancelled.clone(),
+                f,
+            })
+        });
+        Box::new(TerminalHandle { cancelled })
     }
 }
 
@@ -139,35 +131,14 @@ unsafe impl Send for TerminalScheduler {}
 unsafe impl Sync for TerminalScheduler {}
 
 struct TerminalHandle {
-    id: u64,
+    cancelled: Rc<Cell<bool>>,
 }
 
 impl ScheduleHandle for TerminalHandle {
     fn cancel(&mut self) {
-        // Cheap: tag the id as cancelled, skip on drain. We don't
-        // try to remove from the heap — heap removal would be O(n)
-        // and tombstoning is fine since drains happen every frame.
-        //
-        // `try_with` + `try_borrow_mut`, NOT a plain `TICK_STATE.with` /
-        // `borrow_mut`, because `cancel()` runs from `Drop`. These handles
-        // are owned by the reactive runtime's scopes; at process teardown
-        // those scopes drop and cancel their handles — sometimes AFTER this
-        // thread-local has already been destroyed. A plain `with` then
-        // panics inside a destructor ("cannot access a TLS value during or
-        // after destruction"), which std escalates to a hard process abort
-        // ("thread local panicked on drop, aborting"). Local-mount terminal
-        // apps hit this on exit because they own the reactive graph
-        // in-process; the runtime-server client never did (it only renders
-        // streamed wire commands, so it holds no schedule handles) — which
-        // is why `--runtime-server` worked while local crashed. If the TLS
-        // is gone (or transiently borrowed), there's nothing left to cancel,
-        // so drop the request silently. Regression:
-        // `cancel_is_reentrancy_safe_when_tick_state_unavailable`.
-        let _ = TICK_STATE.try_with(|s| {
-            if let Ok(mut state) = s.try_borrow_mut() {
-                state.cancelled.insert(self.id);
-            }
-        });
+        // Captures may drop during another cancellation or thread teardown.
+        // The entry owns the flag until dispatch, even across multiple ticks.
+        self.cancelled.set(true);
     }
 }
 
@@ -205,8 +176,7 @@ pub(crate) fn tick() {
     //    THIS tick, not next — same posture as a JS microtask
     //    queue.
     loop {
-        let drained: Vec<_> =
-            TICK_STATE.with(|s| std::mem::take(&mut s.borrow_mut().microtasks));
+        let drained: Vec<_> = TICK_STATE.with(|s| std::mem::take(&mut s.borrow_mut().microtasks));
         if drained.is_empty() {
             break;
         }
@@ -219,20 +189,14 @@ pub(crate) fn tick() {
     loop {
         let entry = TICK_STATE.with(|s| {
             let mut s = s.borrow_mut();
-            let due = s
-                .timers
-                .peek()
-                .map(|t| t.deadline <= now)
-                .unwrap_or(false);
+            let due = s.timers.peek().map(|t| t.deadline <= now).unwrap_or(false);
             if !due {
                 return None;
             }
             s.timers.pop()
         });
         let Some(entry) = entry else { break };
-        let cancelled =
-            TICK_STATE.with(|s| s.borrow_mut().cancelled.remove(&entry.id));
-        if !cancelled {
+        if !entry.cancelled.get() {
             (entry.f)();
             // Post-dispatch hook: an `after_ms` callback may be author
             // code staging writes (fn docs).
@@ -241,12 +205,9 @@ pub(crate) fn tick() {
     }
 
     // 3) Next-frame one-shots. Drain wholesale.
-    let next_frame: Vec<_> =
-        TICK_STATE.with(|s| std::mem::take(&mut s.borrow_mut().next_frame));
+    let next_frame: Vec<_> = TICK_STATE.with(|s| std::mem::take(&mut s.borrow_mut().next_frame));
     for entry in next_frame {
-        let cancelled =
-            TICK_STATE.with(|s| s.borrow_mut().cancelled.remove(&entry.id));
-        if !cancelled {
+        if !entry.cancelled.get() {
             (entry.f)();
             backend_terminal::dispatch_hook::fire_dispatch_hook();
         }
@@ -256,35 +217,20 @@ pub(crate) fn tick() {
     //    closure, then put it back — so callbacks dropping their
     //    own handle mid-loop don't perturb iteration. Cancelled
     //    handles are filtered after the swap-back.
-    let mut raf: Vec<RafEntry> =
-        TICK_STATE.with(|s| std::mem::take(&mut s.borrow_mut().raf));
+    let mut raf: Vec<RafEntry> = TICK_STATE.with(|s| std::mem::take(&mut s.borrow_mut().raf));
     for entry in raf.iter_mut() {
-        let cancelled =
-            TICK_STATE.with(|s| s.borrow().cancelled.contains(&entry.id));
-        if !cancelled {
+        if !entry.cancelled.get() {
             (entry.f)();
             backend_terminal::dispatch_hook::fire_dispatch_hook();
         }
     }
-    // Drop cancelled entries and merge back any newly-registered
-    // ones from inside callbacks (cancelled set is consulted again
-    // on next tick).
+    // Release captures before borrowing the queue. Their destructors may
+    // cancel other handles or register new work.
+    raf.retain(|entry| !entry.cancelled.get());
     TICK_STATE.with(|s| {
         let mut state = s.borrow_mut();
-        let mut kept: Vec<RafEntry> = Vec::with_capacity(raf.len());
-        for entry in raf {
-            if !state.cancelled.contains(&entry.id) {
-                kept.push(entry);
-            }
-        }
-        // Append any raf subscribers registered during this tick.
-        kept.extend(std::mem::take(&mut state.raf));
-        state.raf = kept;
-        // Garbage-collect cancelled tombstones for ids we've now
-        // forgotten. The set shouldn't grow unboundedly — pruning
-        // every tick keeps it bounded by "things cancelled in the
-        // last frame".
-        state.cancelled.clear();
+        raf.append(&mut state.raf);
+        state.raf = raf;
     });
 
     // 5) Trailing microtask drain: anything the timer/next-frame/raf
@@ -293,8 +239,7 @@ pub(crate) fn tick() {
     //    semantics ("run ASAP after the current turn") put them here
     //    rather than making them wait for the next tick's phase 1.
     loop {
-        let drained: Vec<_> =
-            TICK_STATE.with(|s| std::mem::take(&mut s.borrow_mut().microtasks));
+        let drained: Vec<_> = TICK_STATE.with(|s| std::mem::take(&mut s.borrow_mut().microtasks));
         if drained.is_empty() {
             break;
         }
@@ -327,34 +272,31 @@ pub fn install() {
 mod tests {
     use super::*;
 
-    /// Regression: dropping/cancelling a `TerminalHandle` must NOT panic
-    /// when `TICK_STATE` can't be freely accessed.
-    ///
-    /// The production crash was a local-mount terminal app aborting on exit
-    /// with "thread local panicked on drop": the reactive runtime's scopes
-    /// drop their schedule handles at teardown, and `TerminalHandle::Drop ->
-    /// cancel()` re-entered `TICK_STATE` after that thread-local had already
-    /// been destroyed — a panic inside a destructor, which std escalates to
-    /// a hard abort. The true teardown ordering (TLS destroyed) is only
-    /// reachable at thread exit, not in a unit test, so we exercise the
-    /// closest reachable form of the same hazard: cancelling while
-    /// `TICK_STATE` is already borrowed. The `try_borrow_mut` guard makes
-    /// that a silent no-op; before the fix the unconditional `borrow_mut`
-    /// double-borrow-panicked here exactly as it aborted at teardown.
+    #[test]
+    fn regression_mid_tick_raf_cleanup_cancels_next_ticks_timer() {
+        let slot = Rc::new(RefCell::new(None));
+        let handle = slot.clone();
+        let mut timer = None;
+        *slot.borrow_mut() = Some(TerminalScheduler.raf_loop(Box::new(move || {
+            timer.replace(
+                TerminalScheduler.after_ms(0, Box::new(|| panic!("cancelled timer fired"))),
+            );
+            handle.borrow_mut().take();
+        })));
+        tick();
+        tick();
+        assert!(!has_pending());
+    }
+
     #[test]
     fn cancel_is_reentrancy_safe_when_tick_state_unavailable() {
+        let handle =
+            TerminalScheduler.after_animation_frame(Box::new(|| panic!("cancelled frame fired")));
         TICK_STATE.with(|s| {
-            // Hold a shared borrow, then drop a handle: its `cancel()` wants
-            // `borrow_mut()` and must back off instead of panicking.
             let _guard = s.borrow();
-            let handle = TerminalHandle { id: 42 };
-            drop(handle); // must not panic
+            drop(handle);
         });
-
-        // And the normal (uncontended) path still records the cancellation.
-        let mut handle = TerminalHandle { id: 7 };
-        handle.cancel();
-        let recorded = TICK_STATE.with(|s| s.borrow().cancelled.contains(&7));
-        assert!(recorded, "uncontended cancel should still tag the id");
+        tick();
+        assert!(!has_pending());
     }
 }

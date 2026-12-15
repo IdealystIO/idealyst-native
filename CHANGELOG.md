@@ -6267,6 +6267,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Removing a row during a menu exit safely cancels nested timers and animation
+  frames** (`host-winit`, `host-terminal` patch, #3369). Winit releases the queue
+  before dropping callback captures. Terminal keeps each cancellation flag alive
+  until the scheduler visits the entry, even when a later tick owns the timer.
+
 - **Web: moving a row of a keyed list keeps the focus inside it** (`backend-web` patch,
   `web-glue` minor; #3350). The keyed reconciler moves a mounted row with `insertBefore`, which
   removes the node and inserts it again, and the remove blurred whatever had focus inside the
