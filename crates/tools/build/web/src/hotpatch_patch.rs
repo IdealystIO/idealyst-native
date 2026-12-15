@@ -170,7 +170,7 @@ pub fn strip_debug_sections(wasm: &[u8]) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(wasm.len());
     let mut kept_until = 0usize;
     for payload in wasmparser::Parser::new(0).parse_all(wasm) {
-        let payload = payload.context("scanning the patch's sections")?;
+        let payload = payload.context("scanning the module's sections")?;
         let wasmparser::Payload::CustomSection(c) = payload else {
             continue;
         };

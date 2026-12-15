@@ -108,7 +108,10 @@ pub struct BuildOptions {
     pub premint_report: bool,
     /// How much debug information a DEV build's wasm carries
     /// (`--debuginfo`). Ignored on release, which builds with no debug
-    /// info at all (`debug = 0`). See [`DebugInfo`].
+    /// info at all (`debug = 0`). See [`DebugInfo`]; at
+    /// [`DebugInfo::None`] a dev build without the hot-patch tier also
+    /// serves its module without the `name` section
+    /// ([`strips_name_section`]).
     pub debuginfo: DebugInfo,
     /// Optimization posture for DEV builds (`--dev-opt`). Ignored for
     /// `release`, which has its own fixed profile. See [`DevOpt`] for the
@@ -311,7 +314,31 @@ pub enum DebugInfo {
     Full,
     /// No debug info at all. Panic messages still name their source
     /// location; stack frames do not symbolize. `--debuginfo none`.
+    ///
+    /// A dev build without the hot-patch tier also drops the `name`
+    /// section from the served module ([`strips_name_section`]), so a
+    /// browser stack frame reads `wasm-function[N]`. The hot-patch tier
+    /// keeps it whatever the level: it pairs base and patch by name.
     None,
+}
+
+/// Whether a build serves its modules without the `name` section.
+///
+/// The `name` section is what the browser's stack traces and profiler
+/// show function names from, and on a large dev module it is half the
+/// bytes (CrewForge: 130 MB of 263 MB), all fetched and compiled on
+/// every page load. It is dropped only when the build asked for no debug
+/// info ([`DebugInfo::None`]) and nothing downstream reads it:
+///
+/// * the hot-patch tier pairs base and patch functions by their names in
+///   the served base (`hotpatch_wasm`), so a hot-patch base keeps it;
+/// * release keeps it through cargo for wasm-split's call-graph matching,
+///   and `wasm-opt` drops it at the end on its own.
+///
+/// `idealyst test`'s lean build (`idealyst dev --lean`) is the caller this
+/// exists for: no hot-patch tier, `--debuginfo none`.
+pub fn strips_name_section(release: bool, hot_patch: bool, debuginfo: DebugInfo) -> bool {
+    !release && !hot_patch && debuginfo == DebugInfo::None
 }
 
 impl DebugInfo {
@@ -996,6 +1023,7 @@ fn build_inner(project_dir: &Path, opts: BuildOptions, run_cargo: bool) -> Resul
                 wasm_split: opts.wasm_split,
                 hot_patch: opts.hot_patch,
                 prune_dead_data_min: opts.prune_dead_data_min,
+                strip_names: strips_name_section(opts.release, opts.hot_patch, opts.debuginfo),
             },
         )?;
         // Recorded only after every pass succeeded, so a build that died
@@ -1148,6 +1176,9 @@ struct Passes {
     wasm_split: bool,
     hot_patch: bool,
     prune_dead_data_min: Option<usize>,
+    /// Drop the `name` and DWARF sections from every served module
+    /// ([`strips_name_section`]). Never set with `hot_patch`.
+    strip_names: bool,
 }
 
 /// The packaging passes over cargo's linked module, in the order the
@@ -1356,12 +1387,54 @@ fn package_passes(
             );
         }
     }
+    if p.strip_names {
+        // A hot-patch base read without its names pairs with nothing: every
+        // patch would fail to link. `strips_name_section` never asks for
+        // both; this keeps a future caller from doing it by hand.
+        anyhow::ensure!(!p.hot_patch, "a hot-patch base must keep its `name` section");
+        timings
+            .time("strip-names", || strip_pkg_name_sections(reporter, wrapper_pkg))
+            .with_context(|| "dropping the name section")?;
+    }
     if p.release {
         timings
             .time("wasm-opt", || wasm_opt_pkg(reporter, wrapper_pkg))
             .with_context(|| "wasm-opt post-split")?;
     }
     Ok(())
+}
+
+/// Drop the `name` and DWARF custom sections from every `.wasm` directly
+/// in `pkg_dir` (the main module and any split chunks), in place. Runs
+/// after every pass that reads names (wasm-split matches by them).
+/// Returns the bytes removed.
+fn strip_pkg_name_sections(reporter: &dev_events::Reporter, pkg_dir: &Path) -> Result<u64> {
+    let mut before = 0u64;
+    let mut after = 0u64;
+    for entry in fs::read_dir(pkg_dir).with_context(|| format!("read {}", pkg_dir.display()))? {
+        let path = entry?.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("wasm") {
+            continue;
+        }
+        let bytes = fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+        let stripped = hotpatch_patch::strip_debug_sections(&bytes)
+            .with_context(|| format!("scanning {}", path.display()))?;
+        before += bytes.len() as u64;
+        after += stripped.len() as u64;
+        if stripped.len() != bytes.len() {
+            fs::write(&path, &stripped).with_context(|| format!("write {}", path.display()))?;
+        }
+    }
+    let removed = before - after;
+    reporter.log(
+        "build-web",
+        format!(
+            "--debuginfo none: dropped the name section ({:.1} MB of {:.1} MB)",
+            removed as f64 / 1e6,
+            before as f64 / 1e6,
+        ),
+    );
+    Ok(removed)
 }
 
 /// Package a module cargo linked for `wasm32-unknown-unknown` into
@@ -1388,7 +1461,7 @@ pub fn package_wasm(
         pkg_dir,
         &bin_name,
         lib_name,
-        &Passes { release, wasm_split, hot_patch: false, prune_dead_data_min: None },
+        &Passes { release, wasm_split, hot_patch: false, prune_dead_data_min: None, strip_names: false },
     )?;
     timings.report();
     Ok(())
@@ -6620,6 +6693,79 @@ mod robot_relay_tests {
         // test would also pass against a function that never writes.
         stage_robot_relay_url(&index, Some("ws://127.0.0.1:44885")).unwrap();
         assert!(fs::read_to_string(&index).unwrap().contains("IDEALYST_ROBOT_RELAY_URL"));
+    }
+}
+
+#[cfg(test)]
+mod name_section_tests {
+    use super::*;
+
+    fn custom(name: &str, data: &[u8]) -> Vec<u8> {
+        let mut body = vec![name.len() as u8];
+        body.extend_from_slice(name.as_bytes());
+        body.extend_from_slice(data);
+        let mut out = vec![0u8, body.len() as u8];
+        out.extend(body);
+        out
+    }
+
+    /// A module carrying a `name` section (module-name subsection), a
+    /// DWARF section and a `producers` section that must survive.
+    fn module_with_names() -> Vec<u8> {
+        let mut m = b"\0asm\x01\0\0\0".to_vec();
+        m.extend(custom("producers", b"\x00"));
+        m.extend(custom("name", &[0, 4, 3, b'a', b'p', b'p']));
+        m.extend(custom(".debug_line", &[1, 2, 3, 4]));
+        m
+    }
+
+    fn customs(wasm: &[u8]) -> Vec<String> {
+        wasmparser::Parser::new(0)
+            .parse_all(wasm)
+            .filter_map(|p| match p.unwrap() {
+                wasmparser::Payload::CustomSection(c) => Some(c.name().to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The `idealyst dev` default session (hot-patch tier armed) keeps its
+    /// names at EVERY debug level: the tier pairs base and patch functions
+    /// by name, and a base without them links no patch at all.
+    #[test]
+    fn regression_a_hot_patch_base_always_keeps_its_name_section() {
+        for level in [DebugInfo::LineTables, DebugInfo::Full, DebugInfo::None] {
+            assert!(!strips_name_section(false, true, level), "{level:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_dev_build_without_debug_info_or_hot_patch_drops_names() {
+        assert!(strips_name_section(false, false, DebugInfo::None));
+        assert!(!strips_name_section(false, false, DebugInfo::LineTables));
+        assert!(!strips_name_section(false, false, DebugInfo::Full));
+        // Release keeps it for wasm-split; wasm-opt drops it afterwards.
+        assert!(!strips_name_section(true, false, DebugInfo::None));
+    }
+
+    #[test]
+    fn the_pkg_pass_drops_names_and_dwarf_from_every_module_and_keeps_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let pkg = dir.path();
+        let wasm = module_with_names();
+        fs::write(pkg.join("app_bg.wasm"), &wasm).unwrap();
+        fs::write(pkg.join("chunk_0_split.wasm"), &wasm).unwrap();
+        fs::write(pkg.join("app.js"), "// not a module").unwrap();
+
+        let removed = strip_pkg_name_sections(&dev_events::Reporter::default(), pkg).unwrap();
+
+        for file in ["app_bg.wasm", "chunk_0_split.wasm"] {
+            let out = fs::read(pkg.join(file)).unwrap();
+            assert_eq!(customs(&out), vec!["producers".to_string()], "{file}");
+            wasmparser::Validator::new().validate_all(&out).unwrap();
+        }
+        assert_eq!(removed, 2 * (wasm.len() as u64 - (8 + custom("producers", b"\x00").len()) as u64));
+        assert_eq!(fs::read_to_string(pkg.join("app.js")).unwrap(), "// not a module");
     }
 }
 
