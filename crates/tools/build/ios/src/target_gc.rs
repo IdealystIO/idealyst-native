@@ -35,13 +35,11 @@
 //!
 //! # Why records beat "keep the newest N"
 //!
-//! A target dir legitimately holds several live builds at once: a
-//! wrapper's `idealyst dev` build (`--features dev`) beside its
-//! `idealyst build` / `run` one; several apps sharing a workspace's
-//! `idealyst-web-<key>` or `idealyst-dev-server`; three catalog extractor
-//! flavours in `idealyst-mcp`. Recency can't tell those apart from
-//! superseded generations — ten dev rebuilds would push out the one
-//! current non-dev build. A record names exactly what each variant uses.
+//! Several apps can share a workspace's `idealyst-web-<key>` or
+//! `idealyst-dev-server`. Recency alone would let one app's repeated
+//! builds evict another's units. Each record names its live units.
+//! For private platform wrappers, [`crate::retention`] retires superseded
+//! records before this prune runs.
 //!
 //! # Where the live set comes from
 //!
@@ -99,9 +97,8 @@
 //! outlive its tenant — an app deleted, a project set never catalogued
 //! again — and would pin its units forever. Such builds pass a
 //! [`BuildSpec::record_ttl`](crate::target_gc::BuildSpec::record_ttl); the record carries it, and a prune ignores
-//! (and removes) a record not refreshed within it. A wrapper's records
-//! have none: its variants are fixed, and a rarely-run one (a release
-//! device build) must not lose its units for being rare.
+//! (and removes) a record not refreshed within it. Private wrapper
+//! records are retired on a successful replacement build.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -170,7 +167,8 @@ fn is_profile_dir(p: &Path) -> bool {
 /// this value lives.
 ///
 /// Cargo holds `.cargo-lock` and `.cargo-build-lock` exclusively for a
-/// whole build (measured with cargo 1.97), so holding both means no build
+/// whole build (measured with cargo 1.97). Taking these and the artifact
+/// lock when present means no build
 /// is writing into the profile dir and none can start until we drop them.
 pub struct CargoBuildLocks(#[allow(dead_code)] Vec<fs::File>);
 
@@ -179,10 +177,11 @@ impl CargoBuildLocks {
     /// A lock file that doesn't exist is not held by anyone.
     pub fn try_acquire(profile: &Path) -> Option<Self> {
         let mut held = Vec::new();
-        for name in [".cargo-lock", ".cargo-build-lock"] {
-            let Ok(file) = fs::OpenOptions::new().read(true).write(true).open(profile.join(name))
-            else {
-                continue;
+        for name in [".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"] {
+            let file = match fs::OpenOptions::new().read(true).write(true).open(profile.join(name)) {
+                Ok(file) => file,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => return None,
             };
             match file.try_lock() {
                 Ok(()) => held.push(file),

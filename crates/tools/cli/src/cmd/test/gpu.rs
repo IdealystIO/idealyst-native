@@ -91,6 +91,8 @@ fn build(dir: &Path) -> Result<PathBuf> {
     let root = crate::framework_source::cli_target_root(&source, dir, None);
     let wrapper = root.join("idealyst").join(&app.name).join("gpu-test");
     let target = root.join("idealyst-gpu-test");
+    build_ios::retention::protect(&wrapper, true)?;
+    build_ios::retention::protect(&target, true)?;
     fs::create_dir_all(wrapper.join("src"))?;
     fs::create_dir_all(wrapper.join(".cargo"))?;
     let host = source.dep("crates/gpu-backend/host/winit", &["headless-robot"]);

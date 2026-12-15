@@ -161,6 +161,7 @@ pub fn build(project_dir: &Path, opts: BuildOptions) -> Result<BuildArtifact> {
 
     let wrapper_root = opts.source.wrapper_root(&project_dir);
     let wrapper_dir = wrapper_root.join(&manifest.name).join("windows");
+    build_ios::retention::prepare(&wrapper_dir)?;
     let cargo_target_dir = windows_target_dir(&wrapper_dir);
 
     generate_wrapper(&wrapper_dir, &cargo_target_dir, &project_dir, &manifest, &opts)?;

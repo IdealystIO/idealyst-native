@@ -815,8 +815,13 @@ prunes every recorded target dir — web, dev server, catalog, the wrappers'
 private targets — by its records; a dir built before the records existed
 falls back to keeping the newest unit and incremental caches per crate.
 
-All of that is the inside of a dir a build still uses. A dir no build returns
-to (an isolated session's copy under `target/isolated/<key>/`, a checkout you
+Each successful web build also limits the target root to the current
+`idealyst-web-<key>` and the most recently used other key. Older keys
+held by a running CLI session or Cargo build survive until an idle sweep
+on a later build. This limit also applies to keys with slot and configured
+records. Returning to an evicted key rebuilds its dependencies.
+
+A dir no build returns to (an isolated session's copy under `target/isolated/<key>/`, a checkout you
 stopped working in) is found another way: every recorded build lists its
 target dir in `~/.idealyst/build-dirs/` with when it was last used and its
 size (`build_ios::build_dirs`), and a dir unused for 30 days is removed the
@@ -2451,7 +2456,7 @@ always keeps it, because base and patch functions are paired by name.
 A slot holds one live directory, and a new key retires the previous one. The
 directory matching the table is exempt: a session records that key beside the
 slot records (`idealyst-web-keys/<slot>.configured`), so a one-off `--debuginfo
-full` leaves it for the next plain session, which compiles no dependencies, and
+full` leaves it for the next plain session within the two-key limit, and
 `idealyst clean --stale` keeps it too. The one-off's own directory is retired
 when the slot moves back. Changing or removing the table moves or drops that
 record, and the old directory retires like any other.
@@ -2535,7 +2540,8 @@ characters). Everything the session writes moves under `isolated/<key>/`:
 Its builds therefore cannot race the other session's, and the developer's
 MCP keeps finding the developer's app. The cost is its own build cache:
 the first session of a key builds cold, later sessions of the same key
-reuse it, so give a test runner a stable key (`--isolated test`; `idealyst
+reuse retained caches (use `idealyst test --keep-build` for native wrappers).
+Give a test runner a stable key (`--isolated test`; `idealyst
 test` uses `test`, or with `--isolated auto` the first free `test-N`). It
 conflicts only with another session of the same key and directory; its
 registry entry carries the key, and the MCP's "session of this

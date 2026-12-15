@@ -18,6 +18,7 @@
 use std::path::PathBuf;
 
 fn main() -> anyhow::Result<()> {
+    let _builds = build_ios::retention::Session::start(std::env::args().any(|arg| arg == "--keep-build"));
     let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     // crates/dev/newcore-android-smoke → workspace root.
     let root = project

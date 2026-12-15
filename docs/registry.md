@@ -80,10 +80,17 @@ same way; only Roku still re-resolves per run:
   `dev.json` for `idealyst dev`'s `--features dev` and `default.json` for
   `build` / `run`, and then deletes every unit, root binary/staticlib/cdylib
   and incremental cache no recorded variant uses (`build_ios::target_gc`).
-  Disk use stays at one current build per variant (measured: ~2.8 GB for a
-  small app's dev + non-dev iOS simulator builds, flat across releases;
-  1.93 GB for `examples/inspector`'s macOS build, unchanged by a no-op
-  rebuild), instead of one more generation per framework release.
+  Each successful native build keeps the latest mode, profile, target
+  triple and feature set for that app and platform. Switching from Android
+  to Android GPU retires the idle Android wrapper and leaves iOS alone.
+  SDK products keep separate records. Active wrapper directories are
+  protected through packaging and launch.
+- **Short-lived wrappers** are removed on exit, including build failures.
+  This covers `idealyst test` and packages with a `smoke`, `probe` or `test`
+  segment separated by hyphens or underscores. Use `--keep-build` for
+  inspection or repeated runs. The newcore Android launcher accepts
+  `-- --keep-build` after the Cargo arguments. The iOS smoke script
+  accepts `--keep-build` to retain its simulator bundle.
 - **It builds with the app workspace's debug-info settings.** Cargo reads
   `[profile.*]` only from the workspace it is building, and the wrapper is its
   own, so the app's profiles would not apply. The generated manifest carries

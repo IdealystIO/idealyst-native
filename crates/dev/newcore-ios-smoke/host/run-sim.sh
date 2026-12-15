@@ -37,6 +37,9 @@ LIB_DIR="$WORKSPACE_ROOT/target/$RUST_TARGET/debug"
 #      frameworks.rs — plus GameController, which backend-ios-mobile
 #      declares in its `package.metadata.idealyst.ios.frameworks`) ────
 rm -rf "$APP_BUNDLE"
+if [[ "${1:-}" != --keep-build ]]; then
+    trap 'rm -rf "$APP_BUNDLE"' EXIT
+fi
 mkdir -p "$APP_BUNDLE"
 SDK_PATH="$(xcrun --sdk iphonesimulator --show-sdk-path)"
 echo "[run-sim] swiftc -target $SWIFT_TARGET"

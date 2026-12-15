@@ -22,7 +22,7 @@
 //! repo if you want to take ownership) — but written only when its
 //! content changes, with its `Cargo.lock` seeded from the app's
 //! ([`wrapper_lock`]), and built into a private target dir that is
-//! pruned to the current dev + non-dev builds afterwards
+//! pruned to the latest successful wrapper build afterwards
 //! ([`target_gc`]). `docs/registry.md` "Generated wrappers".
 //!
 //! ## Why the manifest + source helpers are public
@@ -52,6 +52,7 @@ pub mod facade_boot;
 /// The machine-wide list of target dirs the CLI builds into, and the
 /// age and size-budget eviction over it.
 pub mod build_dirs;
+pub mod retention;
 pub mod app_assets;
 pub mod capabilities;
 pub mod links;
@@ -512,6 +513,7 @@ pub fn build(project_dir: &Path, opts: BuildOptions) -> Result<BuildArtifact> {
         .wrapper_root(&project_dir)
         .join(&manifest.name)
         .join(if opts.gpu { "ios-gpu/wrapper" } else { "ios/wrapper" });
+    retention::prepare(&wrapper_dir)?;
     generate_wrapper(&wrapper_dir, &project_dir, &opts.source, &manifest, opts.gpu)?;
 
     let target = pick_target(opts.device);
@@ -1197,7 +1199,12 @@ pub fn build_wrapper(
     cmd.current_dir(wrapper_dir)
         // Pin the private target dir — see `wrapper_target_dir`.
         .env("CARGO_TARGET_DIR", spec.target_dir);
-    let built = target_gc::build_and_prune(cmd, spec);
+    let before = target_gc::IncrementalSnapshot::take(spec.target_dir);
+    let built = target_gc::run_cargo_tracked(cmd).map(|units| {
+        retention::built(wrapper_dir, spec);
+        let report = target_gc::record_and_prune_or_log(spec, &units, &before);
+        (units, report)
+    });
     // Whatever the outcome: cargo resolved (and wrote) the lock first.
     record_resolved_lock(wrapper_dir)?;
     let (units, report) =
@@ -1268,7 +1275,7 @@ pub fn refresh_wrapper_lockfile(wrapper_dir: &Path) -> Result<()> {
 // ---------------------------------------------------------------------------
 
 /// Build the wrapper, then prune its target dir down to the units the
-/// recorded variants (dev / non-dev, per triple and profile) still use.
+/// latest build and its SDK products still use.
 fn cargo_build(wrapper_dir: &Path, spec: &target_gc::BuildSpec<'_>, features: &[String]) -> Result<()> {
     let triple = spec.triple.expect("an iOS build always passes --target");
     let mut cmd = Command::new("cargo");

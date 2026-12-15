@@ -62,6 +62,7 @@ pub fn build(project_dir: &Path, opts: BuildOptions) -> Result<BuildArtifact> {
         "terminal"
     };
     let wrapper_dir = wrapper_root.join(&manifest.name).join(subdir);
+    build_ios::retention::prepare(&wrapper_dir)?;
     // PRIVATE to the wrapper — see `build_ios::wrapper_target_dir`.
     let cargo_target_dir = build_ios::wrapper_target_dir(&wrapper_dir);
 

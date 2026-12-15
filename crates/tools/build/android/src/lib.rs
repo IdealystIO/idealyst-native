@@ -174,6 +174,7 @@ pub fn build(project_dir: &Path, opts: BuildOptions) -> Result<BuildArtifact> {
         .wrapper_root(&project_dir)
         .join(&manifest.name)
         .join(wrapper_subdir);
+    build_ios::retention::prepare(&wrapper_dir)?;
     generate_wrapper(
         &wrapper_dir,
         &project_dir,
@@ -874,7 +875,7 @@ pub fn wrapper_target_dir(wrapper_dir: &Path) -> PathBuf {
 // ---------------------------------------------------------------------------
 
 /// Build the wrapper, then prune its private target dir down to the units
-/// the recorded variants (dev / non-dev, per profile) still use — see
+/// the latest wrapper build still uses — see
 /// `build_ios::target_gc`.
 fn cargo_build(wrapper_dir: &Path, spec: &target_gc::BuildSpec<'_>, features: &[String]) -> Result<()> {
     let triple = spec.triple.expect("an Android build always passes --target");

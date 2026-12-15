@@ -718,10 +718,40 @@ pub fn record_web_key(root: &Path, slot: &str, key: &str) -> Option<PathBuf> {
     if !dir.is_dir() {
         return None;
     }
+    let _lease = build_ios::retention::exclusive(&dir)?;
     let locks = build_ios::target_gc::CargoBuildLocks::try_acquire_all(&dir)?;
     let removed = fs::remove_dir_all(&dir).is_ok();
     drop(locks);
     removed.then_some(dir)
+}
+
+/// Bound even keys that still have slot records (including departed apps).
+/// The current build is most recent even when cargo found every unit fresh.
+/// A running dev session holds its lease between cargo invocations.
+fn trim_web_builds(root: &Path, current: &Path) {
+    let _ = fs::write(current.join(".idealyst-last-use"), b"");
+    let mut dirs = Vec::new();
+    for entry in fs::read_dir(root).into_iter().flatten().flatten() {
+        let dir = entry.path();
+        if dir == current || !entry.file_type().is_ok_and(|t| t.is_dir())
+            || !entry.file_name().to_string_lossy().strip_prefix("idealyst-web-").is_some_and(is_web_key)
+            || !build_ios::build_dirs::is_target_dir(&dir)
+        {
+            continue;
+        }
+        let last = dir.join(".idealyst-last-use").metadata().or_else(|_| entry.metadata());
+        if let Ok(time) = last.and_then(|m| m.modified()) {
+            dirs.push((time, dir));
+        }
+    }
+    dirs.sort_unstable();
+    // Keep the current key plus the most recently used other key.
+    dirs.pop();
+    for (_, dir) in dirs {
+        let Some(_lease) = build_ios::retention::exclusive(&dir) else { continue };
+        let Some(_locks) = build_ios::target_gc::CargoBuildLocks::try_acquire_all(&dir) else { continue };
+        let _ = fs::remove_dir_all(dir);
+    }
 }
 
 /// Incremental caches kept per crate name, per incremental dir, in a web
@@ -803,11 +833,13 @@ pub fn compile_only(project_dir: &Path, opts: BuildOptions) -> Result<()> {
     let manifest = parse_manifest(&project_dir)?;
     let bin_name = manifest.name.clone();
     ensure_entry_point(&project_dir, &bin_name)?;
+    let target_dir = web_target_dir(&project_dir, &opts);
+    build_ios::retention::protect(&target_dir, false)?;
     cargo_build_wasm(
         &opts.reporter,
         &project_dir,
         &bin_name,
-        &web_target_dir(&project_dir, &opts),
+        &target_dir,
         opts.release,
         opts.wasm_split,
         opts.hot_patch,
@@ -902,6 +934,7 @@ fn build_inner(project_dir: &Path, opts: BuildOptions, run_cargo: bool) -> Resul
     // problem — see [`config_key`].
     let key = config_key(&opts, &project_dir);
     let target_dir = web_target_dir(&project_dir, &opts);
+    build_ios::retention::protect(&target_dir, false)?;
     let reporter = opts.reporter.clone();
     reporter.log(
         "build-web",
@@ -1148,6 +1181,7 @@ fn build_inner(project_dir: &Path, opts: BuildOptions, run_cargo: bool) -> Resul
                     if opts.release { "release" } else { "dev" }, target_dir.display()),
             );
         }
+        trim_web_builds(parent, &target_dir);
     }
 
     let served_wasm = served_wasm_path(&wrapper_pkg, &manifest.lib_name);
@@ -4797,6 +4831,32 @@ mod regression_tests {
             config_key(&o, Path::new("/apps/lab")),
             config_key(&o, Path::new("/apps/lab")),
         );
+    }
+
+    #[test]
+    fn web_cache_does_not_grow_with_the_number_of_apps() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let make = |key: &str, age| {
+            let dir = root.join(format!("idealyst-web-{key}"));
+            fs::create_dir_all(dir.join("debug/deps")).unwrap();
+            fs::File::create(dir.join(".idealyst-last-use")).unwrap()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(age)).unwrap();
+            dir
+        };
+        let current = make("aaaaaaaa", 1);
+        let old = make("bbbbbbbb", 2);
+        record_web_key(root, "app.dev", "bbbbbbbb");
+        let newest = make("cccccccc", 9);
+        let busy = make("dddddddd", 3);
+        let lease = build_ios::retention::exclusive(&busy).unwrap();
+        let malformed = make("bad", 2);
+        trim_web_builds(root, &current);
+        assert!(!old.exists());
+        assert!(busy.exists() && current.exists() && newest.exists() && malformed.exists());
+        lease.unlock().unwrap();
+        trim_web_builds(root, &current);
+        assert!(!busy.exists());
     }
 
     /// Regression: a config change started a new `idealyst-web-<key>` dir

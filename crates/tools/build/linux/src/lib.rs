@@ -57,6 +57,7 @@ pub fn build(project_dir: &Path, opts: BuildOptions) -> Result<BuildArtifact> {
 
     let wrapper_root = opts.source.wrapper_root(&project_dir);
     let wrapper_dir = wrapper_root.join(&manifest.name).join("linux");
+    build_ios::retention::prepare(&wrapper_dir)?;
     // The wrapper builds into its OWN target directory, not the project's.
     //
     // Sharing the project's `target/` to avoid recompiling common

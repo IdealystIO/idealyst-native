@@ -340,6 +340,36 @@ fn kill_tree(c: &mut Child) {
     let _ = c.wait();
 }
 
+/// Outlives Kill so every child releases its lease before we check its
+/// marker. Reuse one wrapper across a job's viewport launches.
+#[derive(Default)]
+struct TestBuilds(Vec<(PathBuf, u32)>);
+
+impl TestBuilds {
+    fn launch(&mut self, cmd: &mut Command, dir: &Path, key: Option<&str>) -> Result<Child> {
+        let keep = build_ios::retention::Session::keep_build();
+        if keep {
+            cmd.arg("--keep-build");
+        }
+        let child = own_group(cmd).spawn().context("spawning `idealyst dev`")?;
+        if !keep {
+            if let (Ok(source), Ok(app)) = (crate::framework_source::resolve(dir), build_ios::parse_manifest(dir)) {
+                let root = build_ios::isolated_target(source.cargo_target_dir(dir), key);
+                self.0.push((root.join("idealyst").join(app.name), child.id()));
+            }
+        }
+        Ok(child)
+    }
+}
+
+impl Drop for TestBuilds {
+    fn drop(&mut self) {
+        for (app, pid) in &self.0 {
+            build_ios::retention::reap_test(app, &[*pid]);
+        }
+    }
+}
+
 /// Kills its child processes (dev sessions) on drop, see [`kill_tree`].
 struct Kill(Vec<Child>);
 impl Drop for Kill {
@@ -1054,6 +1084,7 @@ pub fn run(args: Args) -> Result<()> {
     if code == 0 {
         Ok(())
     } else {
+        build_ios::retention::Session::finish();
         std::process::exit(code);
     }
 }
@@ -1137,6 +1168,7 @@ fn run_job(cx: &JobCtx, job: &Job, port: u16, index: usize, suite_log: Option<&P
     };
     // Stopped afterwards only if this run is what boots it.
     let was_running = device.as_ref().is_some_and(provision::Device::running);
+    let mut builds = TestBuilds::default();
     for (n, launch) in launches.iter().enumerate() {
         let ctx = LaunchCtx {
             args: cx.args,
@@ -1154,7 +1186,7 @@ fn run_job(cx: &JobCtx, job: &Job, port: u16, index: usize, suite_log: Option<&P
             suite_log,
         };
         let before = results.len();
-        if let Err(e) = run_launch(&ctx, launch, &mut results) {
+        if let Err(e) = run_launch(&ctx, launch, &mut results, &mut builds) {
             note!("{e:#}");
             // Every size this launch didn't reach is reported, not dropped.
             for size in &launch.sizes[results.len() - before..] {
@@ -1335,7 +1367,12 @@ struct LaunchCtx<'a> {
 
 /// Launch the app (unless attaching), then run the suite at each of the
 /// launch's sizes, appending one result per size to `results`.
-fn run_launch(ctx: &LaunchCtx, launch: &Launch, results: &mut Vec<RunResult>) -> Result<()> {
+fn run_launch(
+    ctx: &LaunchCtx,
+    launch: &Launch,
+    results: &mut Vec<RunResult>,
+    builds: &mut TestBuilds,
+) -> Result<()> {
     let LaunchCtx {
         args,
         dir,
@@ -1395,7 +1432,7 @@ fn run_launch(ctx: &LaunchCtx, launch: &Launch, results: &mut Vec<RunResult>) ->
         }
         cmd.arg(dir).stdout(file.try_clone()?).stderr(file);
         note!("dev session log: {}", log.display());
-        kill.0.push(own_group(&mut cmd).spawn().context("spawning `idealyst dev`")?);
+        kill.0.push(builds.launch(&mut cmd, dir, isolated)?);
     }
 
     // Wait for the relay registration for this project (a cold build can take a
@@ -1737,6 +1774,7 @@ fn run_parity(args: &Args, dir: &Path, user_env: &[(String, String)]) -> Result<
             session_key(wanted.as_deref(), Some(&platform), dir, &registered, &session_is_live)
         })
         .collect::<Result<Vec<_>>>()?;
+    let mut builds = TestBuilds::default();
     let mut kill = Kill(Vec::new());
     let mut browsers: Vec<HeadlessBrowser> = Vec::new();
     // Apps already registered for this project before we launch anything — so a
@@ -1769,7 +1807,7 @@ fn run_parity(args: &Args, dir: &Path, user_env: &[(String, String)]) -> Result<
             },
         );
         cmd.arg(dir).stdout(Stdio::null()).stderr(Stdio::null());
-        kill.0.push(own_group(&mut cmd).spawn().context("spawning `idealyst dev`")?);
+        kill.0.push(builds.launch(&mut cmd, dir, isolated.as_deref())?);
 
         // Wait for THIS launch's registration: new since the launch, and
         // written by this launch's `idealyst dev` (see `fresh_registration`).
@@ -1849,6 +1887,7 @@ fn run_parity(args: &Args, dir: &Path, user_env: &[(String, String)]) -> Result<
         .with_context(|| format!("running {}", test_bin.display()))?;
     drop(browsers);
     drop(kill); // tear down every dev session
+    drop(builds);
     if status.success() {
         Ok(())
     } else {

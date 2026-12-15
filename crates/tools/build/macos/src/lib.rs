@@ -105,6 +105,7 @@ pub fn build(project_dir: &Path, opts: BuildOptions) -> Result<BuildArtifact> {
         BuildMode::Gpu => "macos-gpu",
     };
     let wrapper_dir = wrapper_root.join(&manifest.name).join(subdir);
+    build_ios::retention::prepare(&wrapper_dir)?;
     // PRIVATE to the wrapper — see `build_ios::wrapper_target_dir`. It used
     // to be the project's shared `target/`; what that sharing was worth
     // (nearly nothing) is measured in `docs/registry.md` "Generated

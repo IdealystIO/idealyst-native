@@ -6416,6 +6416,7 @@ fn install_ctrlc_handler(children: Arc<Mutex<Vec<Child>>>) -> Result<()> {
             }
         }
         remove_exit_files();
+        build_ios::retention::Session::finish();
         std::process::exit(0);
     })
     .context("install Ctrl-C handler")?;

@@ -103,6 +103,7 @@ pub fn build(project_dir: &Path, opts: BuildOptions) -> Result<BuildArtifact> {
         .wrapper_root(&project_dir)
         .join(&manifest.name)
         .join("ssr/wrapper");
+    build_ios::retention::prepare(&wrapper_dir)?;
     generate_wrapper(&wrapper_dir, &project_dir, &opts.source, &manifest, opts.premint)?;
 
     cargo_build(&wrapper_dir, &opts)?;

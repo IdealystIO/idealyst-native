@@ -39,6 +39,9 @@ pub use platform::Platform;
     arg_required_else_help = true
 )]
 struct Cli {
+    /// Retain generated smoke, probe and test wrappers after the command exits.
+    #[arg(long, global = true)]
+    keep_build: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -207,6 +210,7 @@ fn main() -> anyhow::Result<()> {
     let _ = dotenvy::dotenv();
 
     let cli = Cli::parse();
+    let _builds = build_ios::retention::Session::start(cli.keep_build);
     match cli.command {
         Command::New(args) => cmd::new::run(args),
         Command::Init(args) => cmd::init::run(args),
@@ -239,5 +243,19 @@ fn main() -> anyhow::Result<()> {
         Command::Design(args) => cmd::design::run(args),
         Command::RustcCapture(args) => cmd::rustc_capture::run(args),
         Command::RunLinked(args) => cmd::run_linked::run(args),
+    }
+}
+
+#[test]
+fn temporary_builds_are_opt_in_to_retain() {
+    for args in [
+        vec!["idealyst", "test", "--gpu"],
+        vec!["idealyst", "dev", "--android", "demo-smoke"],
+        vec!["idealyst", "run", "ios", "demo-probe"],
+    ] {
+        assert!(!Cli::try_parse_from(&args).unwrap().keep_build);
+        let mut kept = args;
+        kept.push("--keep-build");
+        assert!(Cli::try_parse_from(kept).unwrap().keep_build);
     }
 }

@@ -1071,6 +1071,12 @@ printed. `--web`
 on a project without a server can't be isolated (it stages into the
 project's own `pkg/`) and runs unisolated.
 
+By default the runner removes its generated native wrappers after use,
+including when a test fails. The GPU tier also removes its
+`idealyst-gpu-test` build cache. Use `idealyst test --keep-build` to
+reuse these builds. Attached sessions retain their own builds. Web
+builds share the [web cache](hot-reload.md).
+
 `--workers N` (web) runs the suite on N copies of the app at once, each
 test on whichever copy is free, the results in one report. The app builds
 once: the dev session is worker 0, and it writes
