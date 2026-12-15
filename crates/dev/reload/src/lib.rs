@@ -1666,6 +1666,20 @@ fn local_package_dirs(meta: &serde_json::Value) -> Vec<PathBuf> {
                 .flatten()
             {
                 let Some(id) = node["id"].as_str() else { continue };
+                // Workspace metadata includes each member's test dependencies.
+                // Below the selected package these cannot affect its build.
+                // Keep build edges, aliases with any non-dev use, and edges
+                // for which Cargo did not report a kind.
+                let mut dev_only = BTreeMap::new();
+                if id != root {
+                    for dep in node["deps"].as_array().into_iter().flatten() {
+                        let Some(pkg) = dep["pkg"].as_str() else { continue };
+                        let only = dep["dep_kinds"].as_array().is_some_and(|kinds| {
+                            !kinds.is_empty() && kinds.iter().all(|k| k["kind"] == "dev")
+                        });
+                        *dev_only.entry(pkg).or_insert(true) &= only;
+                    }
+                }
                 edges.insert(
                     id,
                     node["dependencies"]
@@ -1673,6 +1687,7 @@ fn local_package_dirs(meta: &serde_json::Value) -> Vec<PathBuf> {
                         .into_iter()
                         .flatten()
                         .filter_map(|d| d.as_str())
+                        .filter(|pkg| dev_only.get(*pkg) != Some(&true))
                         .collect(),
                 );
             }
@@ -6487,6 +6502,29 @@ mod tests {
         assert!(dirs.contains(&PathBuf::from("/w/crates/ui-shared")));
         assert!(dirs.contains(&PathBuf::from("/w/crates/api")));
         assert!(dirs.contains(&PathBuf::from("/w/crates/app-main")));
+    }
+
+    #[test]
+    fn test_only_renderers_of_workspace_dependencies_do_not_wake_the_app() {
+        let mut meta = workspace_metadata();
+        let api = PathBuf::from("/w/crates/api");
+        for (kinds, watched) in [
+            (serde_json::json!([{"kind":"dev"}]), false),
+            (serde_json::json!([{"kind":"dev"},{"kind":null}]), true),
+            (serde_json::json!([{"kind":"build"}]), true),
+            (serde_json::json!([]), true),
+        ] {
+            meta["resolve"]["nodes"][1]["deps"] = serde_json::json!([
+                {"pkg":"api", "dep_kinds":kinds}
+            ]);
+            assert_eq!(local_package_dirs(&meta).contains(&api), watched, "{kinds}");
+        }
+        // A second name can make the very same package a build input.
+        meta["resolve"]["nodes"][1]["deps"] = serde_json::json!([
+            {"pkg":"api", "dep_kinds":[{"kind":null}]},
+            {"pkg":"api", "dep_kinds":[{"kind":"dev"}]}
+        ]);
+        assert!(local_package_dirs(&meta).contains(&api));
     }
 
     /// Registry and git deps can't change under a running session, and

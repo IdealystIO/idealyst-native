@@ -1346,7 +1346,11 @@ neither hot-patches nor rebuilds the bundle. The server's own watcher
 rebuilds the server. A manifest edit that adds a dependency is a save in
 a watched `Cargo.toml`, so it rebuilds, and that build's crate set
 replaces the old one. While no build has succeeded yet (the first one failed),
-the loop falls back to the `cargo metadata` closure.
+the loop falls back to the `cargo metadata` closure. This fallback and
+the native watcher skip dev-only dependencies of non-root packages.
+For example, a renderer used only by a UI library's tests cannot trigger
+an app rebuild. A normal or build dependency on that same renderer
+keeps it in the watch list.
 
 **A library patch re-emits the library's dependents too.** The jump
 table only redirects calls that go through a table slot — a
