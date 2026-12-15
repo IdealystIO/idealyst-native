@@ -23,7 +23,9 @@ idea-ui-layout = { workspace = true }
 host-mock = { path = "../../dev/host-mock" }
 runtime-shared = { workspace = true }
 runtime-vocabulary = { workspace = true, features = ["robot"] }
-design-host = { workspace = true }
+# Path-only: design-host depends on design-live, so a versioned dev-dep
+# would make a publish-order cycle; cargo strips path-only dev-deps.
+design-host = { path = "../host" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 render-wgpu = { workspace = true, features = ["headless", "robot"] }
