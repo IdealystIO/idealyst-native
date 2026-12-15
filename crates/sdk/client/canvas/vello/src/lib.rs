@@ -79,9 +79,9 @@ mod anim;
 mod render;
 #[cfg(not(target_arch = "wasm32"))]
 pub use render::register;
-// The GPU backend's handler (`gpu` feature): a per-frame drawer in place of
+// The GPU backend's handler: a per-frame drawer in place of
 // the window surface that backend doesn't hand out.
-#[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
 mod gpu_host;
 // Headless offscreen export — render a `canvas::Scene` to RGBA8 with no surface
 // (server-side thumbnails / image export). GPU with software fallback.

@@ -33,12 +33,9 @@ glyphs = []
 # wasm with SIMD) for GPUs vello's compute pipeline can't run on. Pulled in by
 # `canvas3d-wgpu` for its overlay on WebGL2 / simulators; ~130 KB brotli on web.
 cpu = ["dep:vello_cpu"]
-# `gpu`: the handler for the GPU backend (render-wgpu, which host-winit
-# drives). That host draws a `graphics` node into its own frame and never
-# hands out the window surface `register`'s ordinary path waits for, so
-# without this a canvas there stays blank. Opt in from an app that runs on
-# the GPU host: `canvas-vello = { features = ["gpu"] }`.
-gpu = ["dep:render-wgpu"]
+# Compatibility for apps that explicitly select the GPU host handler.
+# Native registration always supports render-wgpu, even without glyphs.
+gpu = []
 
 [dependencies]
 # The scene registry the renderer installs into, the graphics + style caps
@@ -76,8 +73,9 @@ log = "0.4"
 vello = "0.9"
 wgpu = "29"
 pollster = "0.4"
-# The GPU backend, behind the `gpu` feature (`src/gpu_host.rs`).
-render-wgpu = { workspace = true, optional = true }
+# Registration downcasts the registry to this backend before probing
+# window surfaces. The renderer itself has no window or event loop.
+render-wgpu = { workspace = true }
 
 # Linux (GTK4): the GL-context adoption and present live in `gpu-surface`. This
 # crate's own Linux deps are for the zero-copy capture path below. wgpu 29's
@@ -146,12 +144,10 @@ serde_json = { workspace = true }
 # loads a real PDF page into a canvas Scene. `pdf` depends only on `canvas-core`
 # (no cycle back to `canvas-vello`).
 pdf = { path = "../../pdf" }
-# `tests/gpu_host.rs`: a canvas on the GPU backend, drawn headlessly.
+# `tests/gpu_host.rs`: a canvas and chart on the GPU backend, drawn headlessly.
+charts = { workspace = true }
+runtime-core = { workspace = true }
 render-wgpu = { workspace = true, features = ["headless"] }
-
-[[test]]
-name = "gpu_host"
-required-features = ["gpu"]
 
 # Linux dma-buf export spike (`dmabuf_export_spike`, #[ignore], interactive): a
 # live `GtkGLArea` is the only way to get the EGL display+context the GL path uses,

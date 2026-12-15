@@ -69,7 +69,8 @@
 //!
 //! Pick a canvas renderer at app bootstrap exactly as any other canvas
 //! consumer does — `canvas_native::register` or `canvas_vello::register`.
-//! A chart is a canvas author; it installs nothing of its own.
+//! On render-wgpu, call `canvas_vello::register` last so the host draws the
+//! marks into its frame. The chart installs no renderer of its own.
 #![deny(missing_debug_implementations)]
 
 pub(crate) mod adapt;

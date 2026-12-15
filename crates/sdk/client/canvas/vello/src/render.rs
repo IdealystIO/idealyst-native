@@ -66,10 +66,8 @@ pub use gpu_surface::RenderedImage;
 ///   probing. The device, not the sidecar, has the GPU; canvas-native's
 ///   handler (registered first) carries the canvas to it.
 /// - The GPU backend (render-wgpu, under host-winit) draws the canvas
-///   through its per-frame drawer, with the `gpu` feature on. That backend
-///   has no window surface to give the ordinary path, so without the
-///   feature a canvas there stays blank (canvas-native has no handler for
-///   it either).
+///   through its per-frame drawer. Registration selects this path before
+///   probing for a window surface because the host owns the device.
 pub fn register<H>(registry: &mut Registry<H>)
 where
     H: GraphicsOps + StyleServices + 'static,
@@ -98,7 +96,6 @@ fn register_for<H>(
     }
     // The GPU backend gives no window surface to the path below; it takes
     // a per-frame drawer instead (`gpu_host`).
-    #[cfg(feature = "gpu")]
     {
         let any: &mut dyn std::any::Any = registry;
         if let Some(reg) = any.downcast_mut::<Registry<render_wgpu::WgpuBackend>>() {

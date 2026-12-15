@@ -6267,6 +6267,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Charts and canvases draw on the GPU host without a feature flag**
+  (`canvas-vello` patch, #3377). Native builds include `render-wgpu` and
+  `canvas_vello::register` selects its frame drawer automatically. The
+  window renderer waited for a surface that this host never supplies.
+  Existing `gpu` feature selections remain valid.
+
 - **Removing a row during a menu exit safely cancels nested timers and animation
   frames** (`host-winit`, `host-terminal` patch, #3369). Winit releases the queue
   before dropping callback captures. Terminal keeps each cancellation flag alive

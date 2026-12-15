@@ -1,5 +1,5 @@
 //! The canvas handler for the GPU backend (`render-wgpu`, which host-winit
-//! drives), behind the `gpu` feature.
+//! drives).
 //!
 //! # Why not the window path
 //!
@@ -7,8 +7,7 @@
 //! `gpu_surface::mount`, which builds its renderer when the `graphics`
 //! node's `on_ready` hands it a window surface. The GPU backend draws every
 //! node into its own frame and has no child window to give, so it never
-//! fires `on_ready`: the canvas stayed blank and never reported its size
-//! (#3344). It offers a per-frame drawer instead
+//! fires `on_ready`. It offers a per-frame drawer instead
 //! (`render_wgpu::register_graphics_drawer`), handed the backend's own
 //! device and the node's offscreen texture.
 //!

@@ -180,12 +180,14 @@ steps aside for `canvas-native` when the GPU can't run vello's compute pipeline
 (see below), so you always get the best renderer the device supports with no
 app-side branching.
 
-**On the GPU host** (render-wgpu, under host-winit, host-ios-gpu and the
-other GPU shells), turn on `canvas-vello`'s `gpu` feature
-(`canvas-vello = { features = ["gpu"] }`). That host draws a canvas into its
-own frame through a per-frame drawer rather than a window surface, and
-`canvas-native` has no handler for it, so without the feature a canvas there
-stays blank. Texture layers and self-capture are not drawn on that path.
+**On the GPU host** (render-wgpu under host-winit or a mobile GPU shell),
+call `canvas_vello::register` last. Registration automatically selects the
+host's per-frame drawer. The host supplies the device and target texture
+and never creates a child window surface. Use the same version of
+`render-wgpu` as `canvas-vello` so registration recognizes the backend type.
+The `gpu` feature is accepted for compatibility. `canvas-native` alone
+provides only a placeholder here. Texture layers and self-capture are
+unavailable on this path.
 
 ## Self-capture (recording the canvas's own output)
 

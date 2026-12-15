@@ -34,7 +34,13 @@ in a purely auto-height column has no height to take, and renders blank.
 You must also install a canvas renderer at boot, exactly as any other canvas
 consumer does — `canvas_native::register` (Canvas2D / CoreGraphics /
 android.graphics) or `canvas_vello::register` (wgpu). A chart is a canvas
-*author*; it installs nothing of its own.
+*author* and installs nothing of its own.
+
+On render-wgpu, call `canvas_vello::register` after any
+`canvas_native::register` call. It selects the GPU host's drawer automatically.
+Native registration alone leaves a placeholder, so labels can appear around
+an empty plot. For `charts-demo`, enable the demo's `vello` feature to include
+that registration.
 
 ---
 
