@@ -37,13 +37,13 @@ where
 {
 }
 
-/// Whether an external test driver owns this app. Never, in a build
-/// without the robot: nothing can drive it.
 /// `element` unchanged: without the `robot` feature nothing reads test ids.
-pub fn with_test_id(element: runtime_scene::Element, _id: &'static str) -> runtime_scene::Element {
+pub fn with_test_id(element: runtime_scene::Element, _id: impl Into<std::borrow::Cow<'static, str>>) -> runtime_scene::Element {
     element
 }
 
+/// Whether an external test driver owns this app. Never, in a build
+/// without the robot: nothing can drive it.
 pub fn is_test_driven() -> bool {
     false
 }
@@ -56,6 +56,13 @@ pub fn set_test_driven(_on: bool) {}
 /// robot.
 #[must_use = "the work counts as unsettled only while the guard is held"]
 pub struct Busy;
+
+/// The inert guard carries no ownership or tracking data.
+#[inline(always)]
+pub fn busy_owned() -> Busy { Busy }
+
+const _: () = assert!(std::mem::size_of::<Busy>() == 0);
+const _: () = assert!(std::mem::size_of::<crate::TestId>() == std::mem::size_of::<&str>() || cfg!(feature = "remote"));
 
 /// Mark work as unsettled under `id` for the robot's waits. Does nothing
 /// in a build without the robot.

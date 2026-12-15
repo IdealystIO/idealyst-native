@@ -1254,12 +1254,9 @@ mod robot_registry {
         robot.reset();
     }
 
-    /// Duplicate-id policy through the REAL mount path: `find` is
-    /// last-wins, `find_all` returns every holder —
-    /// sibling rows sharing one affordance test_id is a core E2E
-    /// pattern (`getByTestId(...).toHaveCount(n)`).
+    /// A list may repeat an id, but single lookups require a scope.
     #[test]
-    fn duplicate_test_id_find_last_wins_find_all_scans() {
+    fn duplicate_test_id_requires_a_scope() {
         let robot = Robot::new();
         robot.reset();
         let h = harness();
@@ -1274,8 +1271,7 @@ mod robot_registry {
             )
         });
         assert_eq!(robot.find_all(Query::test_id("row-del")).len(), 2);
-        let last = robot.find(Query::test_id("row-del")).expect("find resolves");
-        assert_eq!(last.label.as_deref(), Some("two"), "find is last-wins");
+        assert!(robot.find(Query::test_id("row-del")).is_none());
         robot.reset();
     }
 

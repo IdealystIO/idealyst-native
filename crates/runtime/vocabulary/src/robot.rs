@@ -67,11 +67,8 @@
 //!
 //! # Duplicate `test_id` policy
 //!
-//! The `by_test_id` index is LAST-WINS: `find(Query::TestId)` resolves
-//! the most recently registered holder. `find_all(Query::TestId)` scans
-//! every entry, returning ALL holders — sibling list rows legitimately
-//! share one affordance test_id (Playwright's
-//! `getByTestId(...).toHaveCount(n)`).
+//! Single test-id queries require a unique holder. Multi-element queries
+//! return all matches in document order, including repeated local parts.
 //!
 //! # Feature gate
 //!
@@ -96,7 +93,7 @@ use crate::caps::{
 mod key;
 pub use key::KeyMechanism;
 mod settle;
-pub use settle::{busy, Busy, Settle, DEFAULT_TIMEOUT_MS as SETTLE_DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS as SETTLE_MAX_TIMEOUT_MS, NOT_SETTLED};
+pub use settle::{busy, busy_owned, Busy, Settle, DEFAULT_TIMEOUT_MS as SETTLE_DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS as SETTLE_MAX_TIMEOUT_MS, NOT_SETTLED};
 pub(crate) use key::KeyTarget;
 
 // The component `#[method]` registry + element link, and the signal
@@ -195,7 +192,7 @@ pub struct ElementState {
 
 runtime_tls::thread_local! {
     /// The id [`with_test_id`] hands to the next node registered.
-    static PENDING_TEST_ID: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+    static PENDING_TEST_ID: std::cell::Cell<Option<crate::TestId>> = const { std::cell::Cell::new(None) };
 }
 
 /// `element` with `id` as the `test_id` of its first node: the node the
@@ -206,11 +203,12 @@ runtime_tls::thread_local! {
 /// region after the subtree clears it, so a subtree that registers nothing
 /// never hands it on to a sibling. Mount is pre-order, so the first node
 /// is the subtree's root.
-pub fn with_test_id(element: runtime_scene::Element, id: &'static str) -> runtime_scene::Element {
+pub fn with_test_id(element: runtime_scene::Element, id: impl Into<crate::TestId>) -> runtime_scene::Element {
+    let id = id.into();
     let element = RefCell::new(Some(element));
     runtime_scene::fragment(vec![
         runtime_scene::dyn_element(move || {
-            PENDING_TEST_ID.with(|p| p.set(Some(id)));
+            PENDING_TEST_ID.with(|p| p.set(Some(id.clone())));
             // Reads nothing reactive, so it runs once; a re-run would have
             // nothing left to give.
             element.borrow_mut().take().unwrap_or_else(|| runtime_scene::fragment(Vec::new()))
@@ -403,6 +401,7 @@ pub(crate) struct ElementActions {
     /// a horizontal strip for a vertical one would shift it off its rail).
     pub scroll_axis: Option<runtime_shared::primitives::scroll_view::ScrollAxis>,
     pub frame: Option<Rc<dyn Fn() -> Option<ViewportRect>>>,
+    pub style_transition_active: Option<Rc<dyn Fn() -> bool>>,
     pub absolute_frame: Option<Rc<dyn Fn() -> Option<ViewportRect>>>,
     pub device_frame: Option<Rc<dyn Fn() -> Option<ViewportRect>>>,
     pub introspect: Option<Rc<dyn Fn() -> Option<runtime_shared::introspect::NativeNode>>>,
@@ -505,7 +504,7 @@ pub(crate) struct MountActions {
 pub(crate) struct RegistryEntry {
     pub kind: ElementKind,
     /// Author-assigned stable identifier (via `test_id = …`).
-    pub test_id: Option<&'static str>,
+    pub test_id: Option<crate::TestId>,
     /// Mount-time label snapshot (button/text content). Authoritative
     /// for static sources; a fallback for reactive ones.
     pub label: Option<String>,
@@ -567,9 +566,8 @@ impl RegistryEntry {
 pub(crate) struct Registry {
     entries: Vec<Option<RegistryEntry>>,
     free: Vec<u32>,
-    /// test_id → element id. LAST-WINS on duplicates (module docs);
-    /// `find_all` scans entries instead of reading this 1:1 index.
-    by_test_id: HashMap<&'static str, ElementId>,
+    by_test_id: HashMap<crate::TestId, Vec<ElementId>>,
+    mounts: HashMap<ElementId, (u64, Option<runtime_world::robot_owner::Owner>)>,
 }
 
 impl Registry {
@@ -578,6 +576,7 @@ impl Registry {
             entries: Vec::new(),
             free: Vec::new(),
             by_test_id: HashMap::new(),
+            mounts: HashMap::new(),
         }
     }
 
@@ -595,22 +594,24 @@ impl Registry {
             self.entries.push(Some(entry));
             ElementId(idx)
         };
-        if let Some(Some(entry)) = self.entries.get(id.0 as usize) {
-            if let Some(test_id) = entry.test_id {
-                self.by_test_id.insert(test_id, id);
+        self.mounts.insert(id, (next_seq(), runtime_world::robot_owner::current()));
+        if let Some(test_id) = self.get(id).and_then(|e| e.test_id.clone()) {
+            let ids = self.by_test_id.entry(test_id.clone()).or_default();
+            if !ids.is_empty() {
+                eprintln!("duplicate test_id {test_id:?}, scope with within or nth");
             }
+            ids.push(id);
         }
         id
     }
 
     fn remove(&mut self, id: ElementId) {
         if let Some(entry) = self.entries.get_mut(id.0 as usize).and_then(|s| s.take()) {
-            // Only drop the index mapping if it still points at US — a
-            // later duplicate registration (last-wins) may own it now,
-            // and removing the older entry must not orphan the live one.
-            if let Some(test_id) = entry.test_id {
-                if self.by_test_id.get(test_id) == Some(&id) {
-                    self.by_test_id.remove(test_id);
+            self.mounts.remove(&id);
+            if let Some(name) = entry.test_id {
+                if let Some(ids) = self.by_test_id.get_mut(&name) {
+                    ids.retain(|i| *i != id);
+                    if ids.is_empty() { self.by_test_id.remove(&name); }
                 }
             }
             // Unlink from a still-live parent so a recycled slot can't
@@ -929,7 +930,7 @@ pub(crate) fn register_mount<H: IntrospectionOps>(
     backend: &Rc<RefCell<H>>,
     node: &H::Node,
     kind: ElementKind,
-    test_id: Option<&'static str>,
+    test_id: Option<crate::TestId>,
     label: Option<String>,
     label_fn: Option<Rc<dyn Fn() -> Option<String>>>,
     actions: MountActions,
@@ -958,6 +959,11 @@ pub(crate) fn register_mount<H: IntrospectionOps>(
         let b = backend.clone();
         let n = node.clone();
         Rc::new(move || b.borrow().frame(&n)) as Rc<dyn Fn() -> Option<ViewportRect>>
+    };
+    let style_transition_active = {
+        let b = backend.clone();
+        let n = node.clone();
+        Rc::new(move || b.borrow().style_transition_active(&n))
     };
     let absolute_frame = {
         let b = backend.clone();
@@ -1067,6 +1073,7 @@ pub(crate) fn register_mount<H: IntrospectionOps>(
                 set_scroll,
                 scroll_axis,
                 frame: Some(frame),
+                style_transition_active: Some(style_transition_active),
                 absolute_frame: Some(absolute_frame),
                 device_frame: Some(device_frame),
                 introspect,
@@ -1446,7 +1453,7 @@ pub fn navigator_snapshot(id: NavId) -> Option<NavSnapshot> {
 pub struct Element {
     pub id: ElementId,
     pub kind: ElementKind,
-    pub test_id: Option<&'static str>,
+    pub test_id: Option<crate::TestId>,
     pub label: Option<String>,
     /// What it is to a reader beyond its kind (a heading, a table cell),
     /// when the mount that registered it said ([`RegistryEntry::role`]).
@@ -1458,7 +1465,7 @@ impl Element {
         Self {
             id,
             kind: entry.kind,
-            test_id: entry.test_id,
+            test_id: entry.test_id.clone(),
             label: entry.current_label(),
             role: entry.role,
         }
@@ -1829,7 +1836,7 @@ fn topmost_at(x: f32, y: f32) -> Option<String> {
     REGISTRY.with(|r| {
         let reg = r.borrow();
         let e = reg.get(id)?;
-        Some(match (e.test_id, e.current_label()) {
+        Some(match (e.test_id.as_deref(), e.current_label()) {
             (Some(t), _) => format!("{:?} test_id={t:?}", e.kind),
             (None, Some(l)) => format!("{:?} {l:?}", e.kind),
             (None, None) => format!("{:?} #{}", e.kind, id.0),
@@ -2003,7 +2010,7 @@ pub fn set_test_driven(on: bool) {
 pub struct TreeNode {
     pub id: ElementId,
     pub kind: ElementKind,
-    pub test_id: Option<&'static str>,
+    pub test_id: Option<crate::TestId>,
     pub label: Option<String>,
     /// See [`Element::role`].
     pub role: Option<Role>,
@@ -2038,7 +2045,7 @@ impl<'q> Matcher<'q> {
     fn matches(&self, reg: &Registry, id: ElementId, entry: &RegistryEntry) -> bool {
         match self {
             Matcher::Leaf(query) => match query {
-                Query::TestId(t) => entry.test_id == Some(t.as_str()),
+                Query::TestId(t) => entry.test_id.as_deref() == Some(t.as_str()),
                 Query::Label(text) => entry.current_label().as_deref() == Some(text.as_str()),
                 Query::LabelContains(text) => entry
                     .current_label()
@@ -2097,7 +2104,7 @@ impl Robot {
     }
 
     /// Find the first element matching `query`. For `TestId`, resolves
-    /// via the last-wins index (duplicate policy — see module docs).
+    /// only when the id is unique.
     /// Runs entered (label queries resolve `label_fn` — driver env).
     pub fn find(&self, query: Query) -> Option<Element> {
         entered(|| self.find_inner(query))
@@ -2108,7 +2115,7 @@ impl Robot {
             let reg = r.borrow();
             match query {
                 Query::TestId(ref id) => {
-                    let eid = reg.by_test_id.get(id.as_str()).copied()?;
+                    let &[eid] = reg.by_test_id.get(id.as_str())?.as_slice() else { return None };
                     reg.get(eid).map(|e| Element::from_registry(eid, e))
                 }
                 ref query => {
@@ -2123,7 +2130,7 @@ impl Robot {
     }
 
     /// Find all elements matching `query`. For `TestId`, scans ALL
-    /// entries (not the 1:1 index) so duplicates are all returned.
+    /// entries (in tree order) so duplicates are all returned.
     /// Runs entered (label queries resolve `label_fn` — driver env).
     pub fn find_all(&self, query: Query) -> Vec<Element> {
         entered(|| self.find_all_inner(query))
@@ -3098,7 +3105,7 @@ impl Robot {
         Some(TreeNode {
             id,
             kind: entry.kind,
-            test_id: entry.test_id,
+            test_id: entry.test_id.clone(),
             label: entry.current_label(),
             role: entry.role,
             children,
@@ -3662,7 +3669,17 @@ pub mod bridge {
             }
             "find_element" => {
                 let query = parse_query(args)?;
-                match robot.find(query) {
+                let found = if args["test_id"].is_string() {
+                    let mut matches = robot.find_all(query).into_iter();
+                    let first = matches.next();
+                    if matches.next().is_some() {
+                        return Err("ambiguous test_id, scope with within or nth".into());
+                    }
+                    first
+                } else {
+                    robot.find(query)
+                };
+                match found {
                     Some(el) => Ok(element_json(&el)),
                     None => Ok("null".into()),
                 }
@@ -4380,7 +4397,7 @@ pub mod bridge {
     ///
     /// No field matches every element. Kind and test id are checked before
     /// the label, so the label is only read for candidates still in.
-    fn parse_query(args: &serde_json::Value) -> Result<Query, String> {
+    pub(super) fn parse_query(args: &serde_json::Value) -> Result<Query, String> {
         let mut parts = Vec::new();
         if let Some(kind_str) = args["kind"].as_str() {
             match parse_element_kind(kind_str) {
@@ -4539,6 +4556,7 @@ pub mod bridge {
             el.id.0,
             el.kind,
             el.test_id
+                .as_deref()
                 .map(|t| serde_json::to_string(t).unwrap_or_else(|_| "null".into()))
                 .unwrap_or_else(|| "null".into()),
             el.label
@@ -4581,6 +4599,7 @@ pub mod bridge {
             node.id.0,
             node.kind,
             node.test_id
+                .as_deref()
                 .map(|t| serde_json::to_string(t).unwrap_or_else(|_| "null".into()))
                 .unwrap_or_else(|| "null".into()),
             node.label
@@ -4603,7 +4622,7 @@ mod tests {
     fn entry(test_id: &'static str) -> RegistryEntry {
         RegistryEntry {
             kind: ElementKind::Text,
-            test_id: Some(test_id),
+            test_id: Some(test_id.into()),
             label: None,
             label_fn: None,
             role: None,
@@ -4615,15 +4634,15 @@ mod tests {
         }
     }
 
-    /// Duplicate policy pin: `find` is last-wins via
-    /// the index; `find_all` returns every holder.
     #[test]
-    fn duplicate_test_id_last_wins_for_find_all_for_find_all() {
+    fn duplicate_test_id_requires_scope_until_one_unmounts() {
         let robot = Robot::new();
         robot.reset();
         let first = REGISTRY.with(|r| r.borrow_mut().insert(entry("dup")));
         let second = REGISTRY.with(|r| r.borrow_mut().insert(entry("dup")));
-        assert_eq!(robot.find(Query::test_id("dup")).unwrap().id, second);
+        assert!(robot.find(Query::test_id("dup")).is_none());
+        let error = bridge::invoke_command("find_element", &serde_json::json!({"test_id":"dup"})).unwrap_err();
+        assert!(error.contains("within") && error.contains("nth"));
         assert_eq!(robot.find_all(Query::test_id("dup")).len(), 2);
         // Removing the OLDER duplicate must not orphan the index entry
         // the newer one owns.
@@ -4650,7 +4669,7 @@ mod tests {
         });
         let tree = robot.snapshot();
         assert!(
-            tree.iter().any(|n| n.id == child && n.test_id == Some("orphan-child")),
+            tree.iter().any(|n| n.id == child && n.test_id.as_deref() == Some("orphan-child")),
             "orphan must surface as a root: {tree:?}"
         );
         robot.reset();
@@ -4672,7 +4691,7 @@ mod tests {
         let id = REGISTRY.with(|r| {
             r.borrow_mut().insert(RegistryEntry {
                 kind: ElementKind::Button,
-                test_id: Some("inc"),
+                test_id: Some("inc".into()),
                 label: Some("Increment".into()),
                 actions: ElementActions {
                     click: Some(Rc::new(move || clicks_in.set(clicks_in.get() + 1))),
@@ -4921,7 +4940,7 @@ mod tests {
         let id = REGISTRY.with(|r| {
             r.borrow_mut().insert(RegistryEntry {
                 kind: ElementKind::Button,
-                test_id: Some("env-btn"),
+                test_id: Some("env-btn".into()),
                 actions: ElementActions {
                     click: Some(Rc::new(|| {})),
                     ..ElementActions::default()

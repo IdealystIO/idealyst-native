@@ -129,6 +129,11 @@ pub(crate) fn apply_color(
     }
 }
 
+#[cfg(feature = "robot")]
+pub(crate) fn active(view: &NSView) -> bool {
+    ACTIVE.with(|a| a.borrow().keys().any(|(ptr, _)| *ptr == view as *const NSView as usize))
+}
+
 /// Whether a colour has been applied to `view`'s `prop`.
 pub(crate) fn has_color(view: &NSView, prop: ColorProp) -> bool {
     LAST.with(|l| l.borrow().contains_key(&(view as *const NSView as usize, prop)))

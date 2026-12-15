@@ -15,7 +15,16 @@ use web_glue::JsValue;
 
 use crate::introspect::{first_font_family, parse_color, parse_f32, parse_font_weight, parse_px};
 
+pub(crate) fn style_transition_active(node: &web_glue::dom::Node) -> bool {
+    // getAnimations flushes pending style changes. Restrict to this node:
+    // the registry walks descendants, including those mounted via portals.
+    unsafe { js_transition_active(AsRef::<JsValue>::as_ref(node).raw()) != 0 }
+}
+
 web_glue::import! {
+    fn js_transition_active(n: u32) -> u32 =
+        "(n) => { const e = G.get(n); return e?.getAnimations?.().some(a => 'transitionProperty' in a && (a.pending || a.playState === 'running')) ? 1 : 0; }";
+
     /// The scroller `scroll_port` means, as a fresh handle (0 = none).
     ///
     /// `host == 0`: `n` itself, when its computed `overflow` scrolls on
@@ -281,6 +290,18 @@ mod browser_tests {
 
     /// The keyboard kind reads back from what the backend wrote, and the
     /// computed style reports a struck-through, bold text.
+    #[wasm_bindgen_test]
+    fn css_transition_holds_until_cancelled() {
+        let doc = web_glue::dom::window().unwrap().document().unwrap();
+        let e = div(&doc.body().unwrap(), "transition:opacity 30s;opacity:1");
+        assert!(!style_transition_active(node(&e)));
+        e.set_attribute("style", "transition:opacity 30s;opacity:0").unwrap();
+        assert!(style_transition_active(node(&e)));
+        e.set_attribute("style", "transition:none;opacity:0").unwrap();
+        assert!(!style_transition_active(node(&e)));
+        e.remove();
+    }
+
     #[wasm_bindgen_test]
     fn keyboard_and_computed_style_read_back() {
         let doc = web_glue::dom::window().unwrap().document().unwrap();

@@ -47,7 +47,7 @@ debug-stats = []
 
 # Programmatic introspection + control of the running UI: the robot
 # registry, watch/components/logs registries, and the bridge transport.
-robot = ["dep:base64", "dep:libc", "dep:tungstenite"]
+robot = ["runtime-world/robot", "dep:base64", "dep:libc", "dep:tungstenite"]
 
 # Serve the in-process MCP catalog over the robot bridge
 # (`get_catalog`). The catalog *anchor* (`glue::__mcp`) lives in

@@ -1732,6 +1732,10 @@ impl caps::AnimationOps for WgpuBackend {
 }
 
 impl caps::IntrospectionOps for WgpuBackend {
+    fn style_transition_active(&self, node: &Self::Node) -> bool {
+        self.animator.style_transition_active(node.borrow().layout, crate::time::Instant::now())
+    }
+
     fn frame(&self, node: &Self::Node) -> Option<ViewportRect> {
         WgpuBackend::frame_impl(self, node)
     }

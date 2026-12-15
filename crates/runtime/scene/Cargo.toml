@@ -16,6 +16,7 @@ edition.workspace = true
 license.workspace = true
 
 [features]
+robot = ["runtime-world/robot"]
 # `ui-overlay`: carry a per-node ORIGIN TAG on `Element::Item`, so a
 # dev-time overlay can find the node a `ui!` site's descriptor node
 # produced and patch it in place.

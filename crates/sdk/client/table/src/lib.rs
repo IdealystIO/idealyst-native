@@ -618,7 +618,7 @@ pub struct TableCellPrim {
     /// the anchor animated drag offsets attach to.
     pub ref_fill: Option<Box<dyn FnOnce(runtime_shared::ViewHandle)>>,
     /// Robot/automation anchor ([`set_cell_test_id`]).
-    pub test_id: Option<&'static str>,
+    pub test_id: Option<runtime_vocabulary::TestId>,
     /// The cell's column sizing ([`TableCellProps::column`]), read by
     /// [`table`] before mount.
     pub column: Option<ColumnSpec>,
@@ -3207,12 +3207,13 @@ pub fn map_cell_touch(cell: &Element, f: impl FnOnce(Option<TouchHandler>) -> Op
 /// Give a built cell's own node (native grid item / web `<td>`-`<th>`) a
 /// robot/automation anchor. A cell is the row's one node every lowering has:
 /// a native row dissolves into the grid, and the row's tap lands on its cells.
-pub fn set_cell_test_id(cell: &Element, id: &'static str) {
+pub fn set_cell_test_id(cell: &Element, id: impl Into<std::borrow::Cow<'static, str>>) {
+    let id = runtime_vocabulary::automation_id(id);
     visit_cell(cell, &mut |view, table_cell| {
         if let Some(p) = view {
-            p.test_id = Some(id);
+            p.test_id = id.clone();
         } else if let Some(p) = table_cell {
-            p.test_id = Some(id);
+            p.test_id = id.clone();
         }
     });
 }
@@ -3665,7 +3666,11 @@ where
     let backend = cx.backend().clone();
     let tag = if data.header { "th" } else { "td" };
     let mut node = backend.borrow_mut().create_element(tag);
-    let robot = register_extension_node(&backend, &node, data.test_id);
+    let mut element = runtime_vocabulary::robot_ext::ExtensionElement::view();
+    if let Some(id) = data.test_id.clone() {
+        element = element.test_id(id);
+    }
+    let robot = element.register(&backend, &node);
     // `table` resolved any `Rest` span to a count before mount.
     let span = data.span.resolve(1);
     if span > 1 {

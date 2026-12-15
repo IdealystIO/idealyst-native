@@ -694,7 +694,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
             let present = cb(conn, present);
             runtime_scene::item(
                 PrimCell::new(PresencePrim {
-                    test_id: test_id.as_deref().map(intern),
+                    test_id: test_id.map(Into::into),
                     child: Box::new(move || child.call(&[]).map_or_else(nothing, |bytes| subtree(&c, &bytes))),
                     present: Rc::new(move || present.get::<bool>(&[]).unwrap_or(false)),
                     enter,
@@ -1107,9 +1107,9 @@ fn action(conn: &Rc<Conn>, a: WireAction) -> Action {
     }
 }
 
-fn common(conn: &Rc<Conn>, c: Common) -> (Option<&'static str>, Option<StyleProp>, AccessibilityProps, Option<Cb>) {
+fn common(conn: &Rc<Conn>, c: Common) -> (Option<crate::TestId>, Option<StyleProp>, AccessibilityProps, Option<Cb>) {
     (
-        c.test_id.as_deref().map(intern),
+        c.test_id.map(Into::into),
         c.style.map(|s| style(conn, *s)),
         c.a11y.map_or_else(Default::default, |a| a11y(conn, *a)),
         c.fill,
@@ -1214,8 +1214,6 @@ pub(crate) fn intern_name(s: &str) -> &'static str {
     intern(s)
 }
 
-/// `test_id` and an action's `method` are `&'static str` on the prims:
-/// interned, one leak per distinct string for the process's life.
 // ---------------------------------------------------------------------------
 // App components exported to bundles
 // ---------------------------------------------------------------------------

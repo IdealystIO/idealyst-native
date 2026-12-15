@@ -6295,6 +6295,11 @@ impl MacosBackend {
         handles::make_scroll_view_handle(node)
     }
 
+    #[cfg(feature = "robot")]
+    pub(crate) fn style_transition_active_impl(&self, node: &MacosNode) -> bool {
+        transitions::active(node.as_view()) || animated::transform_active(node.as_view())
+    }
+
     /// Node's rect in its parent's coordinate system. The framework's
     /// views are layer-backed + flipped (top-left origin, matching Taffy),
     /// so `-[NSView frame]` reads in the same top-left space the layout

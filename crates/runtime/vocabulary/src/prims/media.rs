@@ -26,7 +26,7 @@ pub struct ImagePrim {
     /// Robot/automation anchor (`test_id = …`). Always present so the
     /// builder setter compiles in every build; read only by the
     /// `robot`-feature registration in the mount handler.
-    pub test_id: Option<&'static str>,
+    pub test_id: Option<crate::TestId>,
     pub src: Value<String>,
     pub alt: Value<Option<String>>,
     pub on_load: Option<ImageLoadHandler>,
@@ -46,7 +46,7 @@ pub struct IconPrim {
     /// Robot/automation anchor (`test_id = …`). Always present so the
     /// builder setter compiles in every build; read only by the
     /// `robot`-feature registration in the mount handler.
-    pub test_id: Option<&'static str>,
+    pub test_id: Option<crate::TestId>,
     pub data: Value<IconData>,
     pub color: Option<Value<Color>>,
     pub stroke: Option<Value<f32>>,
@@ -83,7 +83,7 @@ pub struct LinkPrim {
     /// navigation unaddressable — a route-based app's only navigation
     /// affordance could not be found by `find_element`, so nothing could
     /// drive it to a screen.
-    pub test_id: Option<&'static str>,
+    pub test_id: Option<crate::TestId>,
     pub url: Value<String>,
     pub external: bool,
     pub on_activate: Option<Rc<dyn Fn()>>,

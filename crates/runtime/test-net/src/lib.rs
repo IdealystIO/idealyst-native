@@ -271,11 +271,15 @@ pub fn track_in_flight() {
 
 /// One request on the network, recorded until this drops.
 #[must_use = "the request counts as in flight only while this is held"]
-pub struct InFlight(Option<u64>);
+pub struct InFlight {
+    id: Option<u64>,
+    #[cfg(feature = "robot")]
+    _hold: Option<runtime_world::robot_owner::Hold>,
+}
 
 impl Drop for InFlight {
     fn drop(&mut self) {
-        if let Some(id) = self.0 {
+        if let Some(id) = self.id {
             lock(&FLIGHT).retain(|(i, _, _)| *i != id);
         }
     }
@@ -287,11 +291,15 @@ impl Drop for InFlight {
 #[inline]
 pub fn begin(method: &str, url: &str) -> InFlight {
     if !TRACKING.load(Ordering::Relaxed) {
-        return InFlight(None);
+        return InFlight { id: None, #[cfg(feature = "robot")] _hold: None };
     }
     let id = STARTED.fetch_add(1, Ordering::AcqRel) + 1;
     lock(&FLIGHT).push((id, method.to_ascii_uppercase(), url.to_string()));
-    InFlight(Some(id))
+    InFlight {
+        id: Some(id),
+        #[cfg(feature = "robot")]
+        _hold: runtime_world::robot_owner::current().map(|o| o.hold()),
+    }
 }
 
 /// The requests on the network now, oldest first, as `"METHOD url"`.

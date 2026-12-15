@@ -2012,6 +2012,11 @@ mod native {
     }
 
     impl caps::IntrospectionOps for AndroidBackend {
+        #[cfg(feature = "robot")]
+        fn style_transition_active(&self, node: &Self::Node) -> bool {
+            self.style_transition_active_impl(node)
+        }
+
         fn frame(&self, node: &Self::Node) -> Option<ViewportRect> {
             AndroidBackend::frame_impl(self, node)
         }

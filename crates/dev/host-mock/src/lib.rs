@@ -265,6 +265,8 @@ pub struct Shared {
     /// `AppEnvOps::platform`.
     pub platform: RefCell<Platform>,
 
+    /// Deterministic equivalent of a toolkit's live transition table.
+    pub style_transitions: RefCell<HashSet<Node>>,
     // --- configurable behaviors ---
     /// Full-line formatter for `apply_style` (see
     /// [`Harness::set_style_line`]). Default digests `width` only.
@@ -395,6 +397,7 @@ impl Default for Shared {
             a11y: RefCell::new(BTreeMap::new()),
             a11y_updates: Cell::new(0),
             frames: RefCell::new(BTreeMap::new()),
+            style_transitions: RefCell::default(),
             native_readback: Cell::new(false),
             native_trees: RefCell::new(BTreeMap::new()),
             hidden: RefCell::new(std::collections::BTreeSet::new()),
@@ -2154,6 +2157,10 @@ impl caps::AnimationOps for HostMock {
 }
 
 impl caps::IntrospectionOps for HostMock {
+    fn style_transition_active(&self, node: &Self::Node) -> bool {
+        self.s.style_transitions.borrow().contains(node)
+    }
+
     fn supports_native_introspection(&self) -> bool {
         self.s.native_readback.get()
     }

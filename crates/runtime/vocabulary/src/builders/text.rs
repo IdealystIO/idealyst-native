@@ -102,8 +102,8 @@ impl TextBuilder {
     /// Robot/automation anchor (`test_id = …`): the mount handler
     /// registers this node under `id` in the vocabulary robot registry
     /// (`robot` feature; the slot is inert otherwise).
-    pub fn test_id(mut self, id: &'static str) -> Self {
-        self.prim.test_id = Some(id);
+    pub fn test_id(mut self, id: impl Into<std::borrow::Cow<'static, str>>) -> Self {
+        self.prim.test_id = crate::automation_id(id);
         self
     }
 
@@ -196,8 +196,8 @@ impl ButtonBuilder {
     /// Robot/automation anchor (`test_id = …`): the mount handler
     /// registers this node under `id` in the vocabulary robot registry
     /// (`robot` feature; the slot is inert otherwise).
-    pub fn test_id(mut self, id: &'static str) -> Self {
-        self.prim.test_id = Some(id);
+    pub fn test_id(mut self, id: impl Into<std::borrow::Cow<'static, str>>) -> Self {
+        self.prim.test_id = crate::automation_id(id);
         self
     }
 

@@ -110,6 +110,10 @@ impl<T: Animatable> Clone for AnimatedValue<T> {
 struct Inner<T: Animatable> {
     value: T,
     velocity: T,
+    #[cfg(feature = "robot")]
+    origin: Option<runtime_world::robot_owner::Owner>,
+    #[cfg(feature = "robot")]
+    hold: Option<runtime_world::robot_owner::Hold>,
     animator: Option<Box<dyn Animator<T>>>,
     /// Held while an animator is live; dropping it unregisters the
     /// tick from the clock and removes per-frame work for this
@@ -141,6 +145,10 @@ impl<T: Animatable> AnimatedValue<T> {
             inner: Rc::new(RefCell::new(Inner {
                 value: initial,
                 velocity: T::zero(),
+                #[cfg(feature = "robot")]
+                origin: runtime_world::robot_owner::current(),
+                #[cfg(feature = "robot")]
+                hold: None,
                 animator: None,
                 tick: None,
                 listeners: Vec::new(),
@@ -172,6 +180,8 @@ impl<T: Animatable> AnimatedValue<T> {
             inner.value = value;
             inner.velocity = T::zero();
             inner.animator = None;
+            #[cfg(feature = "robot")]
+            { inner.hold = None; }
             inner.tick = None;
         }
         self.notify();
@@ -208,6 +218,14 @@ impl<T: Animatable> AnimatedValue<T> {
         // frees.
         let needs_tick = {
             let mut inner = self.inner.borrow_mut();
+            #[cfg(feature = "robot")]
+            {
+                inner.hold = if animator.endless() {
+                    None
+                } else {
+                    runtime_world::robot_owner::current().or_else(|| inner.origin.clone()).map(|o| o.hold())
+                };
+            }
             inner.animator = Some(animator);
             inner.tick.is_none()
         };
@@ -252,6 +270,8 @@ impl<T: Animatable> AnimatedValue<T> {
     pub fn cancel(&self) {
         let mut inner = self.inner.borrow_mut();
         inner.animator = None;
+        #[cfg(feature = "robot")]
+        { inner.hold = None; }
         inner.tick = None;
     }
 
@@ -357,6 +377,8 @@ fn drive<T: Animatable>(inner: Rc<RefCell<Inner<T>>>, dt: std::time::Duration) -
         i.velocity = sample.velocity.clone();
         if sample.finished {
             i.animator = None;
+            #[cfg(feature = "robot")]
+            { i.hold = None; }
             // Clear our tick handle in the same step. The clock
             // is *not* borrowed while a tick closure runs (the
             // dispatch loop pulls the closure out of the map

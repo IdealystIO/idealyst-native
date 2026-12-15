@@ -1622,6 +1622,11 @@ const TRANSPARENT_ALPHA: f64 = 0.003;
 
 impl caps::IntrospectionOps for LinuxBackend {
     #[cfg(feature = "robot")]
+    fn style_transition_active(&self, node: &Self::Node) -> bool {
+        self.transform_tweens.borrow().contains(&node.id())
+    }
+
+    #[cfg(feature = "robot")]
     fn frame(&self, node: &Self::Node) -> Option<ViewportRect> {
         self.node_frame(node.id())
             .map(|(x, y, width, height)| ViewportRect { x, y, width, height })

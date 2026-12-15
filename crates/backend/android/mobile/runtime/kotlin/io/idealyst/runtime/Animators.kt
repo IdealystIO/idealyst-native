@@ -22,6 +22,26 @@ import android.view.animation.Interpolator
  * keeping all the setup on the UI thread is required.
  */
 object Animators {
+    // ViewPropertyAnimator has no isRunning. The robot attaches this listener
+    // before start so cancellation and overlapping property runs balance.
+    private val transforms by lazy { java.util.WeakHashMap<View, Int>() }
+
+    @JvmStatic
+    fun watchTransform(view: View) {
+        view.animate().setListener(object : android.animation.AnimatorListenerAdapter() {
+            override fun onAnimationStart(animation: android.animation.Animator) {
+                transforms[view] = (transforms[view] ?: 0) + 1
+            }
+            override fun onAnimationEnd(animation: android.animation.Animator) {
+                val left = (transforms[view] ?: 1) - 1
+                if (left == 0) transforms.remove(view) else transforms[view] = left
+            }
+        })
+    }
+
+    @JvmStatic
+    fun transformActive(view: View): Boolean = transforms.containsKey(view)
+
     /**
      * Animate one side of a View's padding from `from` (px) to `to`
      * (px), preserving the other three sides. `side` encodes which

@@ -64,6 +64,8 @@ runtime_tls::thread_local! {
 struct Anchor(Rc<AnchorInner>);
 
 struct AnchorInner {
+    #[cfg(feature = "robot")]
+    component: Option<runtime_world::robot_owner::Owner>,
     dead: Cell<bool>,
     /// Owned `ScheduledTask` / `RafLoop` handles — dropping them is the
     /// cancellation. Holding them here creates an intentional
@@ -74,6 +76,8 @@ struct AnchorInner {
 impl Anchor {
     fn new() -> Anchor {
         Anchor(Rc::new(AnchorInner {
+            #[cfg(feature = "robot")]
+            component: runtime_world::robot_owner::current(),
             dead: Cell::new(false),
             owned: RefCell::new(Vec::new()),
         }))
@@ -165,6 +169,8 @@ fn own_kill_guard_in_collector(anchor: &Anchor) {
 /// nested `*_scoped` registrations inside the body attach to the same
 /// lifetime. Pop is panic-safe.
 fn with_deferred_anchor(anchor: &Anchor, f: impl FnOnce()) {
+    #[cfg(feature = "robot")]
+    let _restore = runtime_world::robot_owner::enter(anchor.0.component.clone());
     DEFERRED.with(|d| d.borrow_mut().push(anchor.clone()));
     struct PopGuard;
     impl Drop for PopGuard {

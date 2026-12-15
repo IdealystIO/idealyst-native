@@ -36,7 +36,7 @@ fn a_built_element_is_found_by_the_id_it_is_wrapped_with() {
     let find = |id: &str| robot.find(Query::test_id(id));
     let card = find("card").expect("the wrapped view takes the id");
     assert_eq!(card.kind, ElementKind::View, "the subtree's root, not its text");
-    assert_eq!(robot.parent_of(&card).and_then(|p| p.test_id), Some("root"), "no node of its own between");
+    assert_eq!(robot.parent_of(&card).and_then(|p| p.test_id).as_deref(), Some("root"), "no node of its own between");
     assert!(find("action").is_some());
     assert!(find("own").is_none(), "the wrapper's id wins");
     let outer = find("outer").expect("outer");

@@ -927,6 +927,9 @@ fn animate_via_view_property_animator(
             &[JValue::Object(&interp)],
         );
     }
+    #[cfg(feature = "robot")]
+    let _ = env.call_static_method("io/idealyst/runtime/Animators", "watchTransform",
+        "(Landroid/view/View;)V", &[JValue::Object(view)]);
     // `start()` is implicit on the next frame, but calling it makes
     // the intent explicit and cancels a prior pending run.
     let _ = env.call_method(&animator, "start", "()V", &[]);

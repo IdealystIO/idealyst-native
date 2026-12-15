@@ -56,7 +56,7 @@ pub struct VirtualizerPrim {
     pub a11y: AccessibilityProps,
     /// Robot/automation anchor (`test_id = …`): the list's element in the
     /// robot registry, which its rows register under.
-    pub test_id: Option<&'static str>,
+    pub test_id: Option<crate::TestId>,
     pub ref_fill: Option<Box<dyn FnOnce(VirtualizerHandle)>>,
     /// Scroll observer for the virtualizer's own scroller. Forwarded
     /// verbatim into `VirtualizerCallbacks::on_scroll`; see there for

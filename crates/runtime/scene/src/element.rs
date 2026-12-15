@@ -521,9 +521,26 @@ pub fn component_scope(f: impl FnOnce() -> Element) -> Element {
     // The component's body builds in its own `use_id` frame, seated in
     // the frame it was written in (see `id_frame`).
     let seat = crate::id_frame::take_seat();
-    let (element, owned) =
-        crate::id_frame::with_frame(seat, || runtime_world::component_scope(f));
-    if owned.is_empty() {
+    #[cfg(feature = "robot")]
+    let mut owner = None;
+    let (element, owned) = crate::id_frame::with_frame(seat, || runtime_world::component_scope(|| {
+        #[cfg(feature = "robot")]
+        let _restore = {
+            owner = runtime_world::robot_owner::Owner::component();
+            runtime_world::robot_owner::enter(owner.clone())
+        };
+        f()
+    }));
+    #[cfg(feature = "robot")]
+    let mut owned = owned;
+    #[cfg(feature = "robot")]
+    if let Some(owner) = owner {
+        owned.attachment_mut::<RealizeHooks>().0.insert(0, Rc::new(move || {
+            let restore = runtime_world::robot_owner::enter(Some(owner.clone()));
+            Box::new(move || drop(restore))
+        }));
+    }
+    if !cfg!(feature = "robot") && owned.is_empty() {
         element
     } else {
         Element::Owned { element: Box::new(element), owned }

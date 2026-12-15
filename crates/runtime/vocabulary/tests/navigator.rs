@@ -1597,7 +1597,7 @@ fn screens_register_under_the_layout_scroller(stack: bool) {
         let under_page = |id: &'static str| -> bool {
             let mut up = robot.find(Query::test_id(id)).and_then(|e| robot.parent_of(&e));
             while let Some(p) = up {
-                if p.test_id == Some("page") {
+                if p.test_id.as_deref() == Some("page") {
                     return true;
                 }
                 up = robot.parent_of(&p);

@@ -196,7 +196,7 @@ fn regression_virtualized_rows_register_under_their_list() {
 
     let list = find(&robot, "list");
     assert_eq!(list.kind, ElementKind::Virtualizer);
-    assert_eq!(robot.parent_of(&list).and_then(|p| p.test_id), Some("screen"));
+    assert_eq!(robot.parent_of(&list).and_then(|p| p.test_id).as_deref(), Some("screen"));
 
     let card = find(&robot, "card");
     assert_eq!(robot.parent_of(&card).map(|p| p.id), Some(list.id), "the row's parent is the list");
@@ -421,6 +421,6 @@ fn regression_portal_content_is_not_clipped_by_the_element_that_opened_it() {
     assert_eq!(robot.visibility(&el).unwrap(), Visibility { visible: true, in_viewport: Some(true) });
     assert_eq!(robot.visible_frame(&el).unwrap(), Some(rect(1056.0, 123.0, 57.0, 16.0)), "measured where it is drawn");
     // Still the row's descendant in the tree.
-    assert_eq!(robot.parent_of(&el).map(|p| p.test_id), Some(Some("row")));
+    assert_eq!(robot.parent_of(&el).map(|p| p.test_id), Some(Some("row".into())));
     robot.reset();
 }

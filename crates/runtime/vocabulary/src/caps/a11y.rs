@@ -64,6 +64,10 @@ pub trait AnimationOps: Host {
 /// `absolute_frame`, `device_frame`, `introspect_native`,
 /// `capture_screenshot`) and overlay anchoring.
 pub trait IntrospectionOps: Host {
+    /// True during a live stylesheet interpolation on this node. Backends
+    /// that snap styles (including static renderers) have nothing to wait for.
+    fn style_transition_active(&self, _node: &Self::Node) -> bool { false }
+
     /// Node's rect in its parent's coordinate system.
     #[allow(unused_variables)]
     fn frame(&self, node: &Self::Node) -> Option<ViewportRect> {

@@ -1734,6 +1734,11 @@ impl caps::AnimationOps for MacosBackend {
 }
 
 impl caps::IntrospectionOps for MacosBackend {
+    #[cfg(feature = "robot")]
+    fn style_transition_active(&self, node: &Self::Node) -> bool {
+        self.style_transition_active_impl(node)
+    }
+
     fn frame(&self, node: &Self::Node) -> Option<ViewportRect> {
         MacosBackend::frame_impl(self, node)
     }

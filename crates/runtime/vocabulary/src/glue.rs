@@ -1301,7 +1301,7 @@ pub use runtime_shared::__wasm_split;
 /// The names the macro spells as `::runtime_core::robot::…`, resolved
 /// against the vocabulary method registry.
 pub mod robot {
-    pub use crate::robot::{busy, with_test_id, Busy};
+    pub use crate::robot::{busy, busy_owned, with_test_id, Busy};
     /// Whether the runtime collects robot ids and named work.
     pub const ENABLED: bool = cfg!(feature = "robot");
     pub use crate::robot_methods::{
@@ -1640,7 +1640,7 @@ macro_rules! glue_wrapper_common {
             /// Robot/automation anchor (`test_id = …`) — stored on the
             /// prim's identity slot; the mount handler registers it in
             /// the robot registry (`robot` feature; inert otherwise).
-            pub fn test_id(mut self, id: &'static str) -> Self {
+            pub fn test_id(mut self, id: impl Into<std::borrow::Cow<'static, str>>) -> Self {
                 self.b = self.b.test_id(id);
                 self
             }
@@ -1651,7 +1651,7 @@ macro_rules! glue_wrapper_common {
         impl $wrapper {
             /// Accepted and dropped: this primitive has no identity
             /// slot. See the macro docs above.
-            pub fn test_id(self, _id: &'static str) -> Self {
+            pub fn test_id(self, _id: impl Into<std::borrow::Cow<'static, str>>) -> Self {
                 self
             }
         }
@@ -2741,7 +2741,7 @@ pub mod primitives {
             /// Robot/automation anchor (`test_id = …`) — forwarded to
             /// the presence prim's identity slot (registered on the
             /// placeholder by the mount handler under `robot`).
-            pub fn test_id(mut self, id: &'static str) -> Self {
+            pub fn test_id(mut self, id: impl Into<std::borrow::Cow<'static, str>>) -> Self {
                 self.b = self.b.test_id(id);
                 self
             }

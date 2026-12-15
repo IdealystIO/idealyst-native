@@ -19,4 +19,8 @@ edition.workspace = true
 license.workspace = true
 description = "Settable request interception (hold, fail) and in-flight counting, shared by the net SDK and the robot."
 
+[features]
+robot = ["dep:runtime-world"]
+
 [dependencies]
+runtime-world = { workspace = true, optional = true, features = ["robot"] }

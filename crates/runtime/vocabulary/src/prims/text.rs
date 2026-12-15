@@ -76,7 +76,7 @@ pub struct TextPrim {
     /// Robot/automation anchor (`test_id = …`). Always present so the
     /// builder setter compiles in every build; read only by the
     /// `robot`-feature registration in the mount handler.
-    pub test_id: Option<&'static str>,
+    pub test_id: Option<crate::TestId>,
     pub content: TextSourceProp,
     pub style: Option<StyleProp>,
     pub a11y: AccessibilityProps,
@@ -102,7 +102,7 @@ pub struct ButtonPrim {
     /// Robot/automation anchor (`test_id = …`). Always present so the
     /// builder setter compiles in every build; read only by the
     /// `robot`-feature registration in the mount handler.
-    pub test_id: Option<&'static str>,
+    pub test_id: Option<crate::TestId>,
     pub label: Value<String>,
     pub on_press: Action,
     pub leading_icon: Option<IconData>,

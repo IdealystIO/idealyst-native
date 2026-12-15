@@ -802,3 +802,18 @@ macro_rules! timeline {
         )*
     }};
 }
+
+/// Automation identifiers are retained only for registration or transport.
+#[cfg(any(feature = "robot", feature = "remote"))]
+pub type TestId = std::borrow::Cow<'static, str>;
+#[cfg(not(any(feature = "robot", feature = "remote")))]
+pub type TestId = &'static str;
+
+#[inline]
+#[doc(hidden)]
+pub fn automation_id(id: impl Into<std::borrow::Cow<'static, str>>) -> Option<TestId> {
+    #[cfg(any(feature = "robot", feature = "remote"))]
+    { Some(id.into()) }
+    #[cfg(not(any(feature = "robot", feature = "remote")))]
+    { let _ = id; None }
+}

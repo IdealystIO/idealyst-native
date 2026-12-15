@@ -2186,6 +2186,11 @@ impl caps::AnimationOps for WebBackend {
 // and `None` — which is the truthful answer for such a build.
 impl caps::IntrospectionOps for WebBackend {
     #[cfg(feature = "robot")]
+    fn style_transition_active(&self, node: &Self::Node) -> bool {
+        crate::introspect_reads::style_transition_active(node)
+    }
+
+    #[cfg(feature = "robot")]
     fn supports_native_introspection(&self) -> bool {
         WebBackend::supports_native_introspection_impl(self)
     }

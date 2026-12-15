@@ -251,7 +251,10 @@ impl Drop for OwedReply {
 
 /// Pops the ACTIVE entry on drop, so an early return or a panic inside a
 /// guarded callback cannot leave a stale token on the stack.
-struct ActiveGuard;
+struct ActiveGuard {
+    #[cfg(feature = "robot")]
+    _restore: runtime_world::robot_owner::Restore,
+}
 
 impl Drop for ActiveGuard {
     fn drop(&mut self) {
@@ -261,10 +264,14 @@ impl Drop for ActiveGuard {
     }
 }
 
-fn push_active(anchor: &Anchor) -> ActiveGuard {
+fn push_active(scope: &ScopeAlive) -> ActiveGuard {
+    let anchor = &scope.0;
     let depth = effect_depth();
     ACTIVE.with(|s| s.borrow_mut().push((anchor.clone(), depth)));
-    ActiveGuard
+    ActiveGuard {
+        #[cfg(feature = "robot")]
+        _restore: runtime_world::robot_owner::enter(scope.1.clone()),
+    }
 }
 
 /// Liveness token for an ownership scope: `true` until that scope's
@@ -273,7 +280,13 @@ fn push_active(anchor: &Anchor) -> ActiveGuard {
 /// Cloning shares the anchor — one token per node, wrapped around all of
 /// that node's callbacks.
 #[derive(Clone)]
-pub struct ScopeAlive(Anchor);
+pub struct ScopeAlive(Anchor, #[cfg(feature = "robot")] Option<runtime_world::robot_owner::Owner>);
+
+impl ScopeAlive {
+    fn capture(anchor: Anchor) -> Self {
+        Self(anchor, #[cfg(feature = "robot")] runtime_world::robot_owner::current())
+    }
+}
 
 impl ScopeAlive {
     /// A token for the innermost ownership scope — the mount handler, the
@@ -359,7 +372,7 @@ impl ScopeAlive {
         let depth_at_push = active.as_ref().map(|(_, d)| *d).unwrap_or(0);
         if effect_depth() > depth_at_push {
             if let Some(eff) = current_effect() {
-                return Self(Anchor::Effect(eff));
+                return Self::capture(Anchor::Effect(eff));
             }
         }
         // No build and no inner effect, but we are running INSIDE a guarded
@@ -372,7 +385,7 @@ impl ScopeAlive {
         //
         // Regression: `handler_spawned_task_dies_with_its_node`.
         if let Some((anchor, _)) = active {
-            return Self(anchor);
+            return Self::capture(anchor);
         }
         Self::anchored()
     }
@@ -383,7 +396,7 @@ impl ScopeAlive {
         let flag = FlagAnchor::new();
         let for_drop = flag.clone();
         on_owned_drop(move || for_drop.end());
-        Self(Anchor::Flag(flag))
+        Self::capture(Anchor::Flag(flag))
     }
 
     #[cfg(feature = "async-driver")]
@@ -401,13 +414,13 @@ impl ScopeAlive {
     /// [`current`](Self::current) inherits it. The seam `spawn_then` uses
     /// to keep a chained task tied to the same node as its parent.
     pub fn run_within<R>(&self, f: impl FnOnce() -> R) -> R {
-        let _g = push_active(&self.0);
+        let _g = push_active(self);
         f()
     }
 
     /// A token that never flips — for callbacks with no scope to tie to.
     pub fn immortal() -> Self {
-        Self(Anchor::Flag(FlagAnchor::new()))
+        Self::capture(Anchor::Flag(FlagAnchor::new()))
     }
 
     /// Flip a flag-anchored token dead by hand — test-only, standing in
@@ -427,9 +440,9 @@ impl ScopeAlive {
 
     /// Wrap a nullary callback.
     pub fn wrap0(&self, f: Rc<dyn Fn()>) -> Rc<dyn Fn()> {
-        let anchor = self.0.clone();
+        let anchor = self.clone();
         Rc::new(move || {
-            if anchor.alive() {
+            if anchor.get() {
                 let _g = push_active(&anchor);
                 f();
             }
@@ -438,9 +451,9 @@ impl ScopeAlive {
 
     /// Wrap a one-argument callback.
     pub fn wrap1<A: 'static>(&self, f: Rc<dyn Fn(A)>) -> Rc<dyn Fn(A)> {
-        let anchor = self.0.clone();
+        let anchor = self.clone();
         Rc::new(move |a| {
-            if anchor.alive() {
+            if anchor.get() {
                 let _g = push_active(&anchor);
                 f(a);
             }
@@ -449,9 +462,9 @@ impl ScopeAlive {
 
     /// Wrap a two-argument callback (`on_scroll`).
     pub fn wrap2<A: 'static, B: 'static>(&self, f: Rc<dyn Fn(A, B)>) -> Rc<dyn Fn(A, B)> {
-        let anchor = self.0.clone();
+        let anchor = self.clone();
         Rc::new(move |a, b| {
-            if anchor.alive() {
+            if anchor.get() {
                 let _g = push_active(&anchor);
                 f(a, b);
             }
@@ -468,8 +481,8 @@ impl ScopeAlive {
         A: 'static,
         R: Default + 'static,
     {
-        let anchor = self.0.clone();
-        Rc::new(move |a| if anchor.alive() { let _g = push_active(&anchor); f(a) } else { R::default() })
+        let anchor = self.clone();
+        Rc::new(move |a| if anchor.get() { let _g = push_active(&anchor); f(a) } else { R::default() })
     }
 
     /// Wrap an `Option`al callback, leaving `None` as `None` — a backend
@@ -504,8 +517,8 @@ impl ScopeAlive {
         f: runtime_shared::primitives::key::KeyDownHandler,
     ) -> runtime_shared::primitives::key::KeyDownHandler {
         use runtime_shared::primitives::key::KeyOutcome;
-        let anchor = self.0.clone();
-        Rc::new(move |ev| if anchor.alive() { let _g = push_active(&anchor); f(ev) } else { KeyOutcome::Default })
+        let anchor = self.clone();
+        Rc::new(move |ev| if anchor.get() { let _g = push_active(&anchor); f(ev) } else { KeyOutcome::Default })
     }
 
     /// `on_blur`. Dead scope → [`BlurOutcome::Allow`](runtime_shared::primitives::text_input::BlurOutcome::Allow): never veto a blur on
@@ -515,17 +528,17 @@ impl ScopeAlive {
         f: runtime_shared::primitives::text_input::BlurHandler,
     ) -> runtime_shared::primitives::text_input::BlurHandler {
         use runtime_shared::primitives::text_input::BlurOutcome;
-        let anchor = self.0.clone();
-        Rc::new(move || if anchor.alive() { let _g = push_active(&anchor); f() } else { BlurOutcome::Allow })
+        let anchor = self.clone();
+        Rc::new(move || if anchor.get() { let _g = push_active(&anchor); f() } else { BlurOutcome::Allow })
     }
 
     /// `on_touch`. Dead scope → `TouchResponse::default()` (neither
     /// consumed nor claimed), so the event bubbles to a live ancestor
     /// instead of being swallowed by a node that is gone.
     pub fn wrap_touch(&self, f: runtime_shared::TouchHandler) -> runtime_shared::TouchHandler {
-        let anchor = self.0.clone();
+        let anchor = self.clone();
         Rc::new(move |ev| {
-            if anchor.alive() {
+            if anchor.get() {
                 let _g = push_active(&anchor);
                 f(ev)
             } else {
@@ -537,9 +550,9 @@ impl ScopeAlive {
     /// `on_paste`. Dead scope → nothing runs, so the paste's text inserts
     /// as it would with no handler.
     pub fn wrap_paste(&self, f: runtime_shared::PasteHandler) -> runtime_shared::PasteHandler {
-        let anchor = self.0.clone();
+        let anchor = self.clone();
         Rc::new(move |ev| {
-            if anchor.alive() {
+            if anchor.get() {
                 let _g = push_active(&anchor);
                 f(ev)
             }
@@ -551,9 +564,9 @@ impl ScopeAlive {
         &self,
         f: runtime_shared::FileDropHandler,
     ) -> runtime_shared::FileDropHandler {
-        let anchor = self.0.clone();
+        let anchor = self.clone();
         Rc::new(move |ev| {
-            if anchor.alive() {
+            if anchor.get() {
                 let _g = push_active(&anchor);
                 f(ev)
             } else {
@@ -570,9 +583,9 @@ impl ScopeAlive {
     /// A handler taking its argument by reference (`on_text`'s
     /// `&TextEvent`). Dead scope → nothing runs.
     pub fn wrap1_ref<A: ?Sized + 'static>(&self, f: Rc<dyn Fn(&A)>) -> Rc<dyn Fn(&A)> {
-        let anchor = self.0.clone();
+        let anchor = self.clone();
         Rc::new(move |a: &A| {
-            if anchor.alive() {
+            if anchor.get() {
                 let _g = push_active(&anchor);
                 f(a)
             }
@@ -589,9 +602,9 @@ impl ScopeAlive {
 
     /// Wheel / scroll-wheel handler.
     pub fn wrap_wheel(&self, f: runtime_shared::WheelHandler) -> runtime_shared::WheelHandler {
-        let anchor = self.0.clone();
+        let anchor = self.clone();
         Rc::new(move |ev| {
-            if anchor.alive() {
+            if anchor.get() {
                 let _g = push_active(&anchor);
                 f(ev)
             } else {

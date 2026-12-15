@@ -8,13 +8,16 @@
 //! - **Named work.** App code holds a [`busy`] guard across work a test may
 //!   wait on by name (`busy("sheet-period-load")`); `wait_settled` with
 //!   `ids` waits for exactly those.
+//! - **Subtree** waits re-resolve the selector on each look and compare
+//!   mount identities and frames. Components contribute their collector's
+//!   activity once, even when they own many primitives.
 //! - **Everything** (`wait_settled` with no ids, and each action's default
 //!   wait): no foreground [`busy`] guard, no `net` request on the network
 //!   (`test_net::in_flight`: every `#[server]` call and resource fetch; not
 //!   a request a test holds, nor a `.background()` one), and no animation
 //!   that finishes running ([`runtime_shared::animation::settling_count`];
 //!   a `Repeat::Forever` loop is left out). Sockets, SSE, subscriptions and
-//!   timers are never counted: they never finish.
+//!   timers are never counted. Running stylesheet transitions count.
 //!
 //! Settled means nothing is pending on two looks a frame apart and nothing
 //! new started between them; an action's wait also needs its target's
@@ -61,7 +64,7 @@ const LOOK_GAP_MS: i32 = 16;
 struct Guards {
     next: u64,
     /// `(guard, id, background)` of every live guard.
-    live: Vec<(u64, String, bool)>,
+    live: Vec<(u64, Option<String>, bool)>,
     /// How many guards each id has started, ever.
     started: HashMap<String, u64>,
 }
@@ -82,6 +85,7 @@ fn guards<R>(f: impl FnOnce(&mut Guards) -> R) -> R {
 #[must_use = "the work counts as unsettled only while the guard is held"]
 pub struct Busy {
     guard: u64,
+    hold: Option<runtime_world::robot_owner::Hold>,
 }
 
 /// Mark work as unsettled under `id` until the returned guard drops.
@@ -103,22 +107,36 @@ pub struct Busy {
 /// stable, saying what a person would call the work. Does nothing in a
 /// build without the robot.
 pub fn busy(id: impl Into<String>) -> Busy {
-    let id = id.into();
+    guard(Some(id.into()))
+}
+
+fn guard(id: Option<String>) -> Busy {
     let guard = guards(|g| {
         g.next += 1;
-        *g.started.entry(id.clone()).or_default() += 1;
+        if let Some(name) = &id {
+            *g.started.entry(name.clone()).or_default() += 1;
+        }
         g.live.push((g.next, id, false));
         g.next
     });
     FOREGROUND_STARTED.fetch_add(1, Ordering::AcqRel);
-    Busy { guard }
+    Busy {
+        guard,
+        hold: runtime_world::robot_owner::current().map(|o| o.hold()),
+    }
+}
+
+/// Hold foreground work for the current component without assigning a public id.
+pub fn busy_owned() -> Busy {
+    guard(None)
 }
 
 impl Busy {
     /// Leave this work out of "everything": a wait names it to wait for it.
     /// For work that recurs or stays open (one round of a poll, a socket's
     /// first sync), which would otherwise keep every action waiting.
-    pub fn background(self) -> Self {
+    pub fn background(mut self) -> Self {
+        self.hold = None;
         let was_foreground = guards(|g| match g.live.iter_mut().find(|(id, _, _)| *id == self.guard) {
             Some((_, _, bg)) => !std::mem::replace(bg, true),
             None => false,
@@ -149,6 +167,8 @@ pub enum Settle {
     All,
     /// Only the [`busy`] guards with these ids, foreground or background.
     Ids(Vec<String>),
+    /// Re-resolve this locator on every look, including after a remount.
+    Subtree(serde_json::Value),
 }
 
 /// The app at one moment, as a wait compares two of them.
@@ -158,6 +178,7 @@ struct Look {
     /// Grows whenever matching work starts.
     started: u64,
     frame: Option<ViewportRect>,
+    subtree: Vec<(u64, Option<ViewportRect>)>,
 }
 
 /// Name each id once, with a count when several guards hold it.
@@ -171,7 +192,13 @@ fn named(ids: impl Iterator<Item = String>) -> Vec<String> {
     }
     counts
         .into_iter()
-        .map(|(id, n)| if n > 1 { format!("`{id}` ×{n}") } else { format!("`{id}`") })
+        .map(|(id, n)| {
+            if n > 1 {
+                format!("`{id}` ×{n}")
+            } else {
+                format!("`{id}`")
+            }
+        })
         .collect()
 }
 
@@ -180,18 +207,45 @@ fn named(ids: impl Iterator<Item = String>) -> Vec<String> {
 pub(crate) fn pending(what: &Settle) -> (Vec<String>, u64) {
     match what {
         Settle::All => {
-            let busy: Vec<String> =
-                guards(|g| g.live.iter().filter(|(_, _, bg)| !bg).map(|(_, id, _)| id.clone()).collect());
+            let busy: Vec<String> = guards(|g| {
+                g.live
+                    .iter()
+                    .filter(|(_, _, bg)| !bg)
+                    .map(|(_, id, _)| id.clone().unwrap_or_else(|| "component work".into()))
+                    .collect()
+            });
             let mut out = named(busy.into_iter());
             out.extend(test_net::in_flight());
+            let checks: Vec<_> = REGISTRY.with(|r| {
+                r.borrow()
+                    .entries
+                    .iter()
+                    .flatten()
+                    .filter_map(|e| e.actions.style_transition_active.clone())
+                    .collect()
+            });
+            if checks.into_iter().any(|check| check()) {
+                out.push("style transition".into());
+            }
             let anims = runtime_shared::animation::settling_count();
             if anims > 0 {
-                out.push(if anims == 1 { "1 animation".into() } else { format!("{anims} animations") });
+                out.push(if anims == 1 {
+                    "1 animation".into()
+                } else {
+                    format!("{anims} animations")
+                });
             }
             (out, FOREGROUND_STARTED.load(Ordering::Acquire) + test_net::started())
         }
+        Settle::Subtree(selector) => {
+            let sample = subtree(selector);
+            (sample.pending, sample.started)
+        }
         Settle::Ids(ids) => guards(|g| {
-            let live = g.live.iter().filter(|(_, id, _)| ids.contains(id)).map(|(_, id, _)| id.clone());
+            let live = g
+                .live
+                .iter()
+                .filter_map(|(_, id, _)| id.as_ref().filter(|name| ids.contains(name)).cloned());
             let started = ids.iter().map(|id| g.started.get(id).copied().unwrap_or(0)).sum();
             (named(live), started)
         }),
@@ -200,13 +254,93 @@ pub(crate) fn pending(what: &Settle) -> (Vec<String>, u64) {
 
 fn target_frame(target: Option<ElementId>) -> Option<ViewportRect> {
     let id = target?;
-    REGISTRY.with(|r| r.borrow().get(id).and_then(|e| e.actions.absolute_frame.clone())).and_then(|f| f())
+    REGISTRY
+        .with(|r| r.borrow().get(id).and_then(|e| e.actions.absolute_frame.clone()))
+        .and_then(|f| f())
+}
+
+fn subtree(selector: &serde_json::Value) -> Look {
+    let mut sample = Look {
+        pending: vec![],
+        started: 0,
+        frame: None,
+        subtree: vec![],
+    };
+    let query = match super::bridge::parse_query(selector) {
+        Ok(q) => q,
+        Err(e) => {
+            sample.pending.push(e);
+            return sample;
+        }
+    };
+    let matches = super::Robot::new().find_all(query);
+    let index = selector["nth"].as_u64();
+    if index.is_none() && matches.len() > 1 && selector["test_id"].is_string() {
+        sample
+            .pending
+            .push("ambiguous test_id, scope with within or nth".into());
+        return sample;
+    }
+    let Some(root) = matches.get(index.unwrap_or(0) as usize) else {
+        sample.pending.push("no element matches".into());
+        return sample;
+    };
+    let nodes = REGISTRY.with(|r| {
+        let reg = r.borrow();
+        // An ancestor that already owns the container is outside the
+        // selected component. Stop there when peeling transparent wrappers.
+        let outside = reg
+            .get(root.id)
+            .and_then(|e| e.parent)
+            .and_then(|p| reg.mounts.get(&p))
+            .and_then(|(_, owner)| owner.as_ref());
+        let mut stack = vec![root.id];
+        let mut nodes = Vec::new();
+        let mut owners = std::collections::HashSet::new();
+        while let Some(id) = stack.pop() {
+            let Some(entry) = reg.get(id) else { continue };
+            let (mount, owner) = &reg.mounts[&id];
+            nodes.push((id, *mount, entry.actions.style_transition_active.clone()));
+            let mut cursor = owner.as_ref();
+            while let Some(scope) = cursor {
+                if outside.is_some_and(|outer| outer.same(scope)) || !owners.insert(scope.collector) {
+                    break;
+                }
+                let (live, starts) = scope.counts();
+                sample.started += starts as u64;
+                if live > 0 {
+                    sample.pending.push(format!("{live} component operations"));
+                }
+                cursor = scope.parent.as_deref();
+            }
+            stack.extend(entry.children.iter().rev());
+        }
+        nodes
+    });
+    sample.subtree = nodes
+        .into_iter()
+        .map(|(id, mount, check)| {
+            if check.is_some_and(|check| check()) {
+                sample.pending.push("style transition".into());
+            }
+            (mount, target_frame(Some(id)))
+        })
+        .collect();
+    sample
 }
 
 fn look(what: &Settle, target: Option<ElementId>) -> Look {
     settle();
+    if let Settle::Subtree(selector) = what {
+        return subtree(selector);
+    }
     let (pending, started) = pending(what);
-    Look { pending, started, frame: target_frame(target) }
+    Look {
+        pending,
+        started,
+        frame: target_frame(target),
+        subtree: vec![],
+    }
 }
 
 fn frame_str(f: Option<ViewportRect>) -> String {
@@ -229,6 +363,8 @@ fn not_settled(after_ms: u64, prev: Option<&Look>, last: &Look) -> String {
                 frame_str(prev.frame),
                 frame_str(last.frame)
             ));
+        } else if prev.subtree != last.subtree {
+            why.push("the subtree changed or moved".into());
         } else if prev.started != last.started && last.pending.is_empty() {
             why.push("new work keeps starting".into());
         }
@@ -241,7 +377,11 @@ fn not_settled(after_ms: u64, prev: Option<&Look>, last: &Look) -> String {
 
 /// Two looks a frame apart agree that the app has settled.
 fn quiet(prev: &Look, now: &Look) -> bool {
-    prev.pending.is_empty() && now.pending.is_empty() && prev.started == now.started && prev.frame == now.frame
+    prev.pending.is_empty()
+        && now.pending.is_empty()
+        && prev.started == now.started
+        && prev.frame == now.frame
+        && prev.subtree == now.subtree
 }
 
 /// One immediate check, for a caller that can't wait (in-process
@@ -273,12 +413,27 @@ pub(crate) fn timeout_of(args: &serde_json::Value) -> Result<u64, String> {
 /// What a call waits for: `ids` (`wait_settled`) or `settle` (an action),
 /// an array of strings; everything when absent or empty.
 pub(crate) fn settle_of(args: &serde_json::Value, key: &str) -> Result<Settle, String> {
+    if key == "ids" && !args["selector"].is_null() {
+        if !args["ids"].is_null() {
+            return Err("choose ids or selector".into());
+        }
+        let selector = &args["selector"];
+        super::bridge::parse_query(selector)?;
+        if !selector["nth"].is_null() && selector["nth"].as_u64().is_none() {
+            return Err("nth must be a nonnegative integer".into());
+        }
+        return Ok(Settle::Subtree(selector.clone()));
+    }
     match &args[key] {
         serde_json::Value::Null => Ok(Settle::All),
         serde_json::Value::Array(ids) => {
             let ids: Vec<String> = ids
                 .iter()
-                .map(|v| v.as_str().map(str::to_string).ok_or_else(|| format!("'{key}' must list ids as strings, got {v}")))
+                .map(|v| {
+                    v.as_str()
+                        .map(str::to_string)
+                        .ok_or_else(|| format!("'{key}' must list ids as strings, got {v}"))
+                })
                 .collect::<Result<_, _>>()?;
             Ok(if ids.is_empty() { Settle::All } else { Settle::Ids(ids) })
         }

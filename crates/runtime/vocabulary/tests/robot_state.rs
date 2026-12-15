@@ -646,5 +646,5 @@ fn find_within_a_container_by_id_or_query() {
         .within(Query::test_id("dialog"));
     let found = robot.find_all(q);
     assert_eq!(found.len(), 1);
-    assert_eq!(found[0].test_id, Some("dialog-email"));
+    assert_eq!(found[0].test_id.as_deref(), Some("dialog-email"));
 }

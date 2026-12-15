@@ -27,7 +27,7 @@ pub struct TogglePrim {
     /// Robot/automation anchor (`test_id = …`). Always present so the
     /// builder setter compiles in every build; read only by the
     /// `robot`-feature registration in the mount handler.
-    pub test_id: Option<&'static str>,
+    pub test_id: Option<crate::TestId>,
     pub value: Value<bool>,
     pub on_change: Rc<dyn Fn(bool)>,
     /// Make the switch inert: `None` (the default) attaches nothing.
@@ -52,7 +52,7 @@ pub struct SliderPrim {
     /// Robot/automation anchor (`test_id = …`). Always present so the
     /// builder setter compiles in every build; read only by the
     /// `robot`-feature registration in the mount handler.
-    pub test_id: Option<&'static str>,
+    pub test_id: Option<crate::TestId>,
     pub value: Value<f32>,
     pub on_change: Rc<dyn Fn(f32)>,
     pub min: f32,
@@ -75,7 +75,7 @@ pub struct ActivityIndicatorPrim {
     /// Robot/automation anchor (`test_id = …`). Always present so the
     /// builder setter compiles in every build; read only by the
     /// `robot`-feature registration in the mount handler.
-    pub test_id: Option<&'static str>,
+    pub test_id: Option<crate::TestId>,
     pub size: Value<ActivityIndicatorSize>,
     pub color: Option<Color>,
     pub style: Option<StyleProp>,
@@ -91,7 +91,7 @@ pub struct TextInputPrim {
     /// Robot/automation anchor (`test_id = …`). Always present so the
     /// builder setter compiles in every build; read only by the
     /// `robot`-feature registration in the mount handler.
-    pub test_id: Option<&'static str>,
+    pub test_id: Option<crate::TestId>,
     /// The controlled text. A value the app writes (the first one, or a
     /// later one) leaves the caret at the END of it on every backend, as
     /// the web's `value` setter does; the person's own edits keep theirs.
@@ -159,7 +159,7 @@ pub struct TextAreaPrim {
     /// Robot/automation anchor (`test_id = …`). Always present so the
     /// builder setter compiles in every build; read only by the
     /// `robot`-feature registration in the mount handler.
-    pub test_id: Option<&'static str>,
+    pub test_id: Option<crate::TestId>,
     /// The controlled text. A value the app writes (the first one, or a
     /// later one) leaves the caret at the END of it on every backend, as
     /// the web's `value` setter does; the person's own edits keep theirs.

@@ -103,8 +103,8 @@ impl VirtualizerBuilder {
     /// Robot/automation anchor (`test_id = …`): the mount handler
     /// registers the list under `id` in the vocabulary robot registry, and
     /// its rows under the list (`robot` feature; inert otherwise).
-    pub fn test_id(mut self, id: &'static str) -> Self {
-        self.prim.test_id = Some(id);
+    pub fn test_id(mut self, id: impl Into<std::borrow::Cow<'static, str>>) -> Self {
+        self.prim.test_id = crate::automation_id(id);
         self
     }
 

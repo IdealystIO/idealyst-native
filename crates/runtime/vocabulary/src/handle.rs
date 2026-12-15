@@ -95,6 +95,8 @@ pub fn handle<Args, F: IntoHandler<Args>>(f: F) -> F::Handler {
 #[derive(Clone)]
 #[doc(hidden)]
 pub struct HandlerOwner {
+    #[cfg(feature = "robot")]
+    component: Option<runtime_world::robot_owner::Owner>,
     world: WorldRef,
     /// Weak: the component holds the list, so a handler kept past its
     /// component never keeps what it made alive.
@@ -118,7 +120,7 @@ impl HandlerOwner {
                 (*w == world && *c == id && list.strong_count() > 0).then(|| list.clone())
             });
             if let Some(owned) = shared {
-                return Some(HandlerOwner { world, owned });
+                return Some(HandlerOwner { #[cfg(feature = "robot")] component: runtime_world::robot_owner::current(), world, owned });
             }
         }
         let list: Rc<RefCell<Vec<Owned>>> = Rc::default();
@@ -131,10 +133,12 @@ impl HandlerOwner {
         if let Some(id) = collection {
             LAST_LIST.with(|last| *last.borrow_mut() = Some((world, id, owned.clone())));
         }
-        Some(HandlerOwner { world, owned })
+        Some(HandlerOwner { #[cfg(feature = "robot")] component: runtime_world::robot_owner::current(), world, owned })
     }
 
     fn run<R>(&self, f: impl FnOnce() -> R) -> R {
+        #[cfg(feature = "robot")]
+        let _restore = runtime_world::robot_owner::enter(self.component.clone());
         self.world.enter(|| {
             let (result, created) = collect_owned(f);
             // A handler run after its component is gone has no one to

@@ -1123,8 +1123,20 @@ fn signal_in<T: PartialEq + 'static>(world: Option<WorldId>, value: T, site: Sit
     Signal { world, slot, gen, _marker: PhantomData }
 }
 
+#[cfg(feature = "robot")]
+pub mod robot_owner;
+
 /// Create an effect in `world` (`None` = ambient) and run it once.
 fn effect_in(world: Option<WorldId>, class: EffectClass, body: Box<dyn FnMut()>) -> Effect {
+    #[cfg(feature = "robot")]
+    let body = {
+        let owner = robot_owner::current();
+        let mut body = body;
+        Box::new(move || {
+            let _restore = robot_owner::enter(owner.clone());
+            body()
+        })
+    };
     let (world, slot, gen) = Active::effect_create(world, class, body);
     Effect { world, slot, gen, _marker: PhantomData }
 }

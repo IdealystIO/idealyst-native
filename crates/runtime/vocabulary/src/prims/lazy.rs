@@ -45,7 +45,7 @@ pub struct LazyPrim {
     /// Robot/automation anchor (`test_id = …`) — accepted so every
     /// builder has the setter; the handler does not register the lazy
     /// boundary in the robot registry.
-    pub test_id: Option<&'static str>,
+    pub test_id: Option<crate::TestId>,
     /// Begins the chunk load; see [`LazyLoader`].
     pub loader: LazyLoader,
     /// Lifecycle observer (`Loading` → `Rendered` / `Error`; `Loaded` is

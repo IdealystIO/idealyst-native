@@ -1400,6 +1400,11 @@ impl caps::AnimationOps for WindowsBackend {
 // is a production author API.
 impl caps::IntrospectionOps for WindowsBackend {
     #[cfg(feature = "robot")]
+    fn style_transition_active(&self, node: &Self::Node) -> bool {
+        self.transform_tweens.contains(&node.id)
+    }
+
+    #[cfg(feature = "robot")]
     fn is_shown(&self, node: &Self::Node) -> Option<bool> {
         Some(self.node_is_shown(node.id))
     }

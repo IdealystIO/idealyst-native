@@ -4508,6 +4508,26 @@ impl IosBackend {
         self.impl_apply_presence(node, state, transition);
     }
 
+    #[cfg(feature = "robot")]
+    pub(crate) fn style_transition_active_impl(&self, node: &IosNode) -> bool {
+        // UIKit installs implicit property animations on the view layer.
+        // Ignore indefinite animations (e.g. activity indicator rotation).
+        unsafe {
+            let layer: *mut NSObject = msg_send![node.as_view(), layer];
+            let keys: *mut NSObject = msg_send![layer, animationKeys];
+            if keys.is_null() { return false; }
+            let count: usize = msg_send![keys, count];
+            (0..count).any(|i| {
+                let key: *mut NSObject = msg_send![keys, objectAtIndex: i];
+                let anim: *mut NSObject = msg_send![layer, animationForKey: key];
+                if anim.is_null() { return false; }
+                let repeats: f32 = msg_send![anim, repeatCount];
+                let removed: objc2::runtime::Bool = msg_send![anim, isRemovedOnCompletion];
+                repeats < f32::MAX && removed.as_bool()
+            })
+        }
+    }
+
     pub(crate) fn frame_impl(&self, node: &IosNode) -> Option<runtime_shared::primitives::portal::ViewportRect> {
         // UIView.frame is already in superview coordinates — that's
         // the relative-to-parent rect.

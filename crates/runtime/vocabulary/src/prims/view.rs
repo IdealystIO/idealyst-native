@@ -22,7 +22,7 @@ pub struct ViewPrim {
     /// Robot/automation anchor (`test_id = …`). Always present so the
     /// builder setter compiles in every build; read only by the
     /// `robot`-feature registration in the mount handler.
-    pub test_id: Option<&'static str>,
+    pub test_id: Option<crate::TestId>,
     pub style: Option<StyleProp>,
     pub safe_area: SafeAreaSides,
     pub on_touch: Option<TouchHandler>,
@@ -62,7 +62,7 @@ pub struct PressablePrim {
     /// Robot/automation anchor (`test_id = …`). Always present so the
     /// builder setter compiles in every build; read only by the
     /// `robot`-feature registration in the mount handler.
-    pub test_id: Option<&'static str>,
+    pub test_id: Option<crate::TestId>,
     pub on_press: Rc<dyn Fn()>,
     /// Which moment of a pointer press fires `on_press`: the release
     /// (default) or the down. Picks `PressableOps::create_pressable` or
@@ -94,7 +94,7 @@ pub struct ScrollViewPrim {
     /// Robot/automation anchor (`test_id = …`). Always present so the
     /// builder setter compiles in every build; read only by the
     /// `robot`-feature registration in the mount handler.
-    pub test_id: Option<&'static str>,
+    pub test_id: Option<crate::TestId>,
     /// Which axes scroll. `on_scroll` reports both offsets on every
     /// axis; a fixed axis's offset stays 0.
     pub axis: ScrollAxis,

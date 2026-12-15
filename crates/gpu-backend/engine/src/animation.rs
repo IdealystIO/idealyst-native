@@ -173,6 +173,11 @@ pub struct Animator {
 }
 
 impl Animator {
+    pub(crate) fn style_transition_active(&self, node: LayoutNode, now: Instant) -> bool {
+        self.scalars.get(&TweenKey::new(node, AnimProperty::Transform)).is_some_and(|t| !t.done(now))
+            || self.colors.iter().any(|(key, t)| key.node == node && !t.done(now))
+    }
+
     pub fn new() -> Self {
         Self {
             scalars: HashMap::new(),

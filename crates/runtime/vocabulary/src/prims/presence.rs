@@ -14,7 +14,7 @@ pub struct PresencePrim {
     /// Robot/automation anchor (`test_id = …`). Always present so the
     /// builder setter compiles in every build; read only by the
     /// `robot`-feature registration in the mount handler.
-    pub test_id: Option<&'static str>,
+    pub test_id: Option<crate::TestId>,
     /// Deferred child constructor — built fresh (untracked) on every
     /// mount, inside the subtree's own scope (the guarded Dyn build).
     pub child: Box<dyn Fn() -> Element>,

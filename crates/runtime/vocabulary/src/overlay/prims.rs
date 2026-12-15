@@ -22,11 +22,8 @@
 //!
 //! Three kinds of prop are deliberately absent:
 //!
-//! - **`test_id`** is `Option<&'static str>`. A patched value arrives at
-//!   runtime and there is no `'static` to give it. Leaking a `String`
-//!   to fake one would trade a dev-time convenience for an unbounded
-//!   leak in a build that may be a release build (the feature is a
-//!   cargo feature precisely so it CAN be).
+//! - **`test_id`** is mount identity. Patching a live primitive field
+//!   would leave the robot registry indexed under a different name.
 //! - **`style`** is a `StyleProp` built from a `stylesheet!` call or a
 //!   style-token accessor. The descriptor records those as
 //!   [`LiteralValue::Path`] — source TEXT, because a value of an

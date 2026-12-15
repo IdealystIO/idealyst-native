@@ -1856,6 +1856,11 @@ mod ios_impl {
     }
 
     impl caps::IntrospectionOps for IosBackend {
+        #[cfg(feature = "robot")]
+        fn style_transition_active(&self, node: &Self::Node) -> bool {
+            self.style_transition_active_impl(node)
+        }
+
         fn frame(&self, node: &Self::Node) -> Option<ViewportRect> {
             IosBackend::frame_impl(self, node)
         }

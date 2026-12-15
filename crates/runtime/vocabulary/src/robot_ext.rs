@@ -81,7 +81,7 @@ pub struct ExtensionElement {
     kind: ExtensionKind,
     label: Option<String>,
     role: Option<Role>,
-    test_id: Option<&'static str>,
+    test_id: Option<crate::TestId>,
     on_click: Option<Rc<dyn Fn()>>,
 }
 
@@ -124,8 +124,8 @@ impl ExtensionElement {
     }
 
     /// A stable id for `find_element`'s `test_id`.
-    pub fn test_id(mut self, id: &'static str) -> Self {
-        self.test_id = Some(id);
+    pub fn test_id(mut self, id: impl Into<std::borrow::Cow<'static, str>>) -> Self {
+        self.test_id = crate::automation_id(id);
         self
     }
 

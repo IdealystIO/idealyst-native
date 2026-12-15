@@ -631,7 +631,7 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
         let fill = super::handles::fill(p.ref_fill, |n| runtime_shared::primitives::presence::PresenceHandle::new(n, &super::handles::REMOTE_OPS));
         let child: Rc<dyn Fn() -> Element> = Rc::from(p.child);
         return Node::Presence {
-            test_id: p.test_id.map(str::to_owned),
+            test_id: p.test_id.map(std::borrow::Cow::into_owned),
             a11y: wire_a11y(p.a11y).map(Box::new),
             fill,
             child: register(Entry::Build(child)),
@@ -824,9 +824,9 @@ fn autofocus_fill<H: 'static>(
     }))
 }
 
-fn common(test_id: Option<&'static str>, style: Option<StyleProp>, a11y: AccessibilityProps) -> Common {
+fn common(test_id: Option<crate::TestId>, style: Option<StyleProp>, a11y: AccessibilityProps) -> Common {
     Common {
-        test_id: test_id.map(str::to_owned),
+        test_id: test_id.map(std::borrow::Cow::into_owned),
         style: style.map(|s| Box::new(style_prop(s))),
         a11y: wire_a11y(a11y).map(Box::new),
         fill: None,

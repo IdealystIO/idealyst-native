@@ -93,8 +93,8 @@ impl ImageBuilder {
     /// Robot/automation anchor (`test_id = …`): the mount handler
     /// registers this node under `id` in the vocabulary robot registry
     /// (`robot` feature; the slot is inert otherwise).
-    pub fn test_id(mut self, id: &'static str) -> Self {
-        self.prim.test_id = Some(id);
+    pub fn test_id(mut self, id: impl Into<std::borrow::Cow<'static, str>>) -> Self {
+        self.prim.test_id = crate::automation_id(id);
         self
     }
 
@@ -132,7 +132,7 @@ pub struct IconBuilder {
     stroke: Option<Value<f32>>,
     draw_in: Option<StrokeAnimation>,
     style: Option<crate::style_attach::StyleProp>,
-    test_id: Option<&'static str>,
+    test_id: Option<crate::TestId>,
     a11y: AccessibilityProps,
     ref_fill: Option<Box<dyn FnOnce(IconHandle)>>,
 }
@@ -194,8 +194,8 @@ impl IconBuilder {
     /// Robot/automation anchor (`test_id = …`): the mount handler
     /// registers this node under `id` in the vocabulary robot registry
     /// (`robot` feature; the slot is inert otherwise).
-    pub fn test_id(mut self, id: &'static str) -> Self {
-        self.test_id = Some(id);
+    pub fn test_id(mut self, id: impl Into<std::borrow::Cow<'static, str>>) -> Self {
+        self.test_id = crate::automation_id(id);
         self
     }
 
@@ -253,8 +253,8 @@ impl LinkBuilder {
     ///
     /// A link is usually an app's only way to reach another screen, so this
     /// slot is what makes route navigation drivable from automation at all.
-    pub fn test_id(mut self, id: &'static str) -> Self {
-        self.prim.test_id = Some(id);
+    pub fn test_id(mut self, id: impl Into<std::borrow::Cow<'static, str>>) -> Self {
+        self.prim.test_id = crate::automation_id(id);
         self
     }
 

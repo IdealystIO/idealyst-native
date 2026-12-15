@@ -30,8 +30,7 @@
 //!
 //! The teardown probe removes the entry only if it still carries the
 //! registering handle's FULL `raw_id` (generation included): a later
-//! registration that reused the slot id (last-wins, mirroring the
-//! element registry's `by_test_id` policy) must not be orphaned by the
+//! registration that reused the slot id must not be orphaned by the
 //! older entry's teardown.
 //!
 //! # Wire ids

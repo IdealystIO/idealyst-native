@@ -24,7 +24,7 @@ pub struct GraphicsPrim {
     /// Robot/automation anchor (`test_id = …`). Always present so the
     /// builder setter compiles in every build; read only by the
     /// `robot`-feature registration in the mount handler.
-    pub test_id: Option<&'static str>,
+    pub test_id: Option<crate::TestId>,
     pub on_ready: OnReady,
     pub on_resize: OnResize,
     pub on_lost: OnLost,

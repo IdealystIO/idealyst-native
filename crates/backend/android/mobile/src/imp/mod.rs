@@ -4712,6 +4712,21 @@ impl AndroidBackend {
         });
     }
 
+    #[cfg(feature = "robot")]
+    pub(crate) fn style_transition_active_impl(&self, node: &GlobalRef) -> bool {
+        let Some(state) = self.anim_state.get(&Self::node_key(node)) else { return false };
+        with_env(|env| {
+            let mut animators = [&state.anim_bg, &state.anim_text_color, &state.anim_alpha,
+                &state.anim_stroke_w, &state.anim_border].into_iter()
+                .chain(state.anim_padding.iter()).chain(state.anim_radii.iter()).flatten();
+            animators.any(|a| env.call_method(a.as_obj(), "isStarted", "()Z", &[])
+                .and_then(|v| v.z()).unwrap_or(false))
+                || env.call_static_method("io/idealyst/runtime/Animators", "transformActive",
+                    "(Landroid/view/View;)Z", &[JValue::Object(node.as_obj())])
+                    .and_then(|v| v.z()).unwrap_or(false)
+        })
+    }
+
     pub(crate) fn frame_impl(&self, node: &GlobalRef) -> Option<runtime_shared::primitives::portal::ViewportRect> {
         // Parent-relative rect in dp — matches iOS's `frame_impl`. Framework portal / anchoring code consults this; the
         // ViewHandle-side analog used by author code lives on

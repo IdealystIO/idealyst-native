@@ -90,6 +90,15 @@ pub fn spawn_detached<F>(future: F)
 where
     F: Future<Output = ()> + 'static,
 {
+    #[cfg(feature = "robot")]
+    let future = {
+        let owner = runtime_world::robot_owner::current();
+        let mut future = Box::pin(future);
+        std::future::poll_fn(move |cx| {
+            let _restore = runtime_world::robot_owner::enter(owner.clone());
+            future.as_mut().poll(cx)
+        })
+    };
     if let Some(exec) = ASYNC_EXECUTOR.get() {
         exec.spawn(Box::pin(future));
         return;

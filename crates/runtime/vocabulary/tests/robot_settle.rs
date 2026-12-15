@@ -207,3 +207,48 @@ fn wait_false_acts_at_once_and_in_process_wait_settled_looks_once() {
     assert_eq!(invoke_command("wait_settled", &json!({ "ids": ["load"] })).as_deref(), Ok("{\"waited_ms\":0}"));
     assert!(invoke_command("wait_settled", &json!({ "ids": "load" })).unwrap_err().contains("array"));
 }
+
+#[test]
+fn duplicate_components_wait_independently_for_anonymous_children_and_requests() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    install_scheduler();
+    test_net::track_in_flight();
+    Robot::new().reset();
+    let h = Harness::new();
+    let mut guard = None;
+    let mut request = None;
+    let _tree = h.world.enter(|| {
+        let first = runtime_scene::component_scope(|| {
+            let nested = runtime_scene::component_scope(|| {
+                guard = Some(runtime_vocabulary::robot::busy_owned());
+                view().build()
+            });
+            view().test_id(format!("{}","row")).child(nested).build()
+        });
+        let second = runtime_scene::component_scope(|| {
+            request = Some(test_net::begin("GET", "/row"));
+            view().test_id("row").build()
+        });
+        realize(&h.backend, &h.registry, view().child(first).child(second).build())
+    });
+    let wait = |n: usize| invoke_command("wait_settled", &json!({"selector":{"test_id":"row","nth":n}}));
+    assert!(wait(0).is_err());
+    assert!(wait(1).is_err());
+    drop(guard);
+    assert!(wait(0).is_ok());
+    assert!(wait(1).is_err());
+    drop(request);
+    assert!(wait(1).is_ok());
+}
+
+#[test]
+fn style_transition_holds_global_and_scoped_waits_until_two_quiet_looks() {
+    let f = fixture();
+    f.h.shared.style_transitions.borrow_mut().insert(1);
+    assert!(invoke_command("wait_settled", &json!({})).unwrap_err().contains("style transition"));
+    let answer = send("wait_settled", json!({"selector":{"test_id":"go"}}));
+    assert!(pump(&answer, 2).is_none());
+    f.h.shared.style_transitions.borrow_mut().clear();
+    assert!(pump(&answer, 1).is_none());
+    assert!(pump(&answer, 1).unwrap().is_ok());
+}

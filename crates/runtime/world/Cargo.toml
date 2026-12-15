@@ -18,6 +18,7 @@ edition.workspace = true
 license.workspace = true
 
 [features]
+robot = []
 # Dev-time hot reload: carry signal VALUES across an in-process re-run
 # (`src/hot_state.rs`). Off by default and compiled out completely —
 # with it off, `create_signal` has no seed lookup, no recording, and

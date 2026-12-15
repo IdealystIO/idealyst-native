@@ -326,6 +326,15 @@ fn move_frame_offset(view: &NSView, state: &RefCell<AnimatedState>, w: f64, h: f
     rebase_transition(view, moved);
 }
 
+#[cfg(feature = "robot")]
+pub(super) fn transform_active(view: &NSView) -> bool {
+    let layer: Option<Retained<NSObject>> = unsafe { msg_send_id![view, layer] };
+    let Some(layer) = layer else { return false };
+    let key = objc2_foundation::NSString::from_str(TRANSITION_KEY);
+    let anim: Option<Retained<NSObject>> = unsafe { msg_send_id![&layer, animationForKey: &*key] };
+    anim.is_some()
+}
+
 /// Keep a transform transition in flight on screen while `view`'s frame moves
 /// by `moved` under it: both its ends shift back by that much. Its end is the
 /// layer's model matrix, rebuilt by the caller; its start is shifted here. A
