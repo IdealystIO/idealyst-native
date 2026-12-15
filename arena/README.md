@@ -153,3 +153,8 @@ the CLI default in force. Claude Code uses `--effort` and Codex uses
 The ledger keeps the requested level in both CSVs. Use `--defer-record`
 on finish to separate teardown from a later host `arena record` invocation
 with the same `--commit`.
+
+For the lint-gate prompt comparison, pass `--lint-gate` on both commands
+with plain MCP. This appends a single instruction to run `lint_project`
+and fix its diagnostics. Run artifacts and the comparison table identify
+the prompt variant.

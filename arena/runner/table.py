@@ -63,6 +63,8 @@ def metrics(directory):
     points, tokens = score["rubric_points"], score["agent_total_tokens"]
     level = score.get("reasoning") or stats.get("reasoning") or "default"
     label = f"{score.get('agent', 'claude')} / {score['model']} / {level} / {mode}"
+    if score.get("lint_gate"):
+        label += " / lint gate"
     outcomes = score["outcomes"]
     return label, dict(
         raw=stats.get("input_tokens"), cached=stats.get("cached_input_tokens"),

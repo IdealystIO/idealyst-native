@@ -56,3 +56,17 @@ class Arms(unittest.TestCase):
         servers, task = inputs("/project", "design", "Make it.")
         codex = command("codex", "gpt-test", servers, task)
         self.assertIn('mcp_servers.design.env_vars=["CARGO_HOME", "RUSTUP_HOME"]', codex)
+
+    def test_lint_gate_changes_only_one_prompt_line(self):
+        servers, task = inputs("/project", "plain", "Make it.\n")
+        lint_servers, lint_task = inputs("/project", "plain", "Make it.\n", lint_gate=True)
+        self.assertEqual(servers, lint_servers)
+        self.assertEqual(
+            lint_task.splitlines(), task.splitlines() + [
+                "Before finishing, run the idealyst lint_project tool and fix every diagnostic until it reports clean.",
+            ],
+        )
+        self.assertEqual(
+            command("codex", "gpt-6.2-sol", servers, task, "low")[:-1],
+            command("codex", "gpt-6.2-sol", lint_servers, lint_task, "low")[:-1],
+        )

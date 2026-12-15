@@ -26,13 +26,16 @@ def parse_arm(value):
     raise argparse.ArgumentTypeError("expected claude:MODEL[:EFFORT] or codex:MODEL[:EFFORT]")
 
 
-def inputs(project, mode, prompt):
+def inputs(project, mode, prompt, lint_gate=False):
     servers = {"idealyst": {"command": "idealyst", "args": ["mcp"]}}
     preamble = "idealyst MCP available, use it."
     if mode == "design":
         servers["design"] = {"command": "design-mcp", "args": ["--project", str(project)]}
         preamble = "idealyst and design MCPs available, use them."
-    return servers, preamble + "\n\n" + prompt.strip()
+    task = preamble + "\n\n" + prompt.strip()
+    if lint_gate:
+        task += "\nBefore finishing, run the idealyst lint_project tool and fix every diagnostic until it reports clean."
+    return servers, task
 
 
 def command(agent, model, servers, task, reasoning=None):
@@ -92,10 +95,14 @@ def main():
     parser.add_argument("index", type=int)
     parser.add_argument("arm", type=parse_arm)
     parser.add_argument("--mcp", choices=["plain", "design"], default="plain")
+    parser.add_argument("--lint-gate", action="store_true",
+                        help="ask the implementer to run lint_project and fix all diagnostics")
     parser.add_argument("--port", type=int, default=8095)
     parser.add_argument("--defer-record", action="store_true",
                         help="score and tear down, then run arena record separately")
     args = parser.parse_args()
+    if args.lint_gate and args.mcp != "plain":
+        parser.error("--lint-gate requires plain MCP")
     sid, idx, mode, port = args.scenario, args.index, args.mcp, str(args.port)
     if not re.fullmatch("[a-z0-9-]+", sid) or idx < 0:
         parser.error("invalid scenario or index")
@@ -110,6 +117,8 @@ def main():
     metadata = dict(type="arena.arm", agent=agent, model=model, mcp=mode, commit=sha)
     if reasoning:
         metadata["reasoning"] = reasoning
+    if args.lint_gate:
+        metadata["lint_gate"] = True
     transcript = host / "impl-transcript.jsonl"
 
     def execute(*cmd, cwd=ROOT):
@@ -131,14 +140,20 @@ def main():
         sp.run(execute("arena", "score", scenario, project, "--run-dir", run,
                        "--impl-transcript", run / transcript.name, "--locate-dir", run / "locate"), check=True)
         sp.run(execute("arena", "quality", project, "--run-dir", run), check=True)
-        if reasoning:
+        if reasoning or args.lint_gate:
             for artifact in ("scored.json", "process.json"):
                 path = host / artifact
                 data = json.loads(path.read_text())
-                data["reasoning"] = reasoning
+                if reasoning:
+                    data["reasoning"] = reasoning
+                if args.lint_gate:
+                    data["lint_gate"] = True
                 path.write_text(json.dumps(data, indent=2))
             with (host / "report.md").open("a") as report:
-                print(f"\n**Reasoning** `{reasoning}`", file=report)
+                if reasoning:
+                    print(f"\n**Reasoning** `{reasoning}`", file=report)
+                if args.lint_gate:
+                    print("\n**Prompt variant** lint gate", file=report)
         if not args.defer_record:
             sp.run(["arena/target/debug/arena", "record", scenario, host, "--commit", sha], check=True)
         sp.run(["docker", "rm", "-f", name], check=True)
@@ -166,7 +181,7 @@ def main():
                               "--index", str(idx))).splitlines()[-1]
     (host / "proj.txt").write_text(project)
     prompt = tomllib.loads((fw / scenario / "scenario.toml").read_text())["prompt"]
-    servers, task = inputs(project, mode, prompt)
+    servers, task = inputs(project, mode, prompt, args.lint_gate)
     (host / Path(project).relative_to(run) / ".mcp.json").write_text(json.dumps({"mcpServers": servers}))
     (host / "task-prompt.txt").write_text(task)
     print("Warming catalog", flush=True)
