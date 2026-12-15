@@ -977,6 +977,42 @@ tests that build to the end. A save during the run (yours, or another
 session's in a shared checkout) does not rebuild or reload the app under
 the suite; the next run picks it up.
 
+#### Headless GPU tests
+
+Run the same Robot target against a native GPU app on Linux or macOS.
+For example, use this as a merge check and keep the browser suite for
+scheduled and pre-deploy runs.
+
+```sh
+idealyst test --gpu --workers 4 --plan
+idealyst test --gpu --workers 4 --junit gpu.xml
+idealyst test --gpu --mobile --viewport 390x844 --filter checkout
+```
+
+The runner reads the matrix's `web` sizes, including presets, without
+checking for a browser. `--devices phone,tablet` selects classes.
+Phone, tablet, touch presets and `--mobile` use the Android skin's
+finger input and report `android` to platform filters. Desktop rows
+report the host OS and use a mouse. Dimensions are logical pixels.
+A one-off `--viewport` or `--device` replaces the matrix.
+
+The CLI builds one native wrapper around the project's `app` and
+`register_scene_extensions`. Each active worker runs its own app
+process, reused until the size changes. Test binaries connect directly
+to that process's loopback Robot bridge. The runner passes worker
+environment variables and runs the same setup and teardown hooks as
+on web. Supply any required API server separately. There is no web
+server, browser, relay or display connection.
+
+Input, layout, timers and app tasks run without drawing. Only
+`screenshot` opens a graphics device. On a CPU-only Debian Linux host
+install `libvulkan1` and `mesa-vulkan-drivers` for Mesa lavapipe. The
+direct bridge returns PNG data in memory. The clock, file picker fixtures
+and network interception use the app's Robot controls. Use
+`--env IDEALYST_GPU_LINK=/projects/7` to seed a cold launch.
+`load_url` sends a deep link to the running app and preserves its state.
+Use the web tier for browser navigation with a fresh page, cookies and tabs.
+
 #### The lean test build
 
 On web the session is `idealyst dev --lean`: nothing edits the app during
