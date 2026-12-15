@@ -56,6 +56,9 @@ impl VariantEnum for SpinnerSize {
 #[derive(Default)]
 #[derive(IdealystSchema)]
 pub struct SpinnerProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// Spinner scale (`Small`/`Large`). Default `Small`.
     pub size: SpinnerSize,
 }
@@ -79,5 +82,5 @@ pub fn Spinner(props: &SpinnerProps) -> Element {
         let size = props.size.clone();
         activity_indicator().size_reactive(move || to_native(size.get()))
     };
-    spinner.with_style(SpinnerStyles::root().overridden(props.styles.root.as_ref())).into_element()
+    crate::testing::tag(spinner.with_style(SpinnerStyles::root().overridden(props.styles.root.as_ref())).into_element(), props.test_id)
 }

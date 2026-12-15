@@ -86,6 +86,7 @@ pub(super) struct RowInteraction {
 /// What a row tells its table — see the module docs.
 #[derive(Clone)]
 pub(super) struct RowMeta {
+    pub explicit_test_id: bool,
     pub id: Option<RowId>,
     pub selectable: bool,
     pub draggable: bool,

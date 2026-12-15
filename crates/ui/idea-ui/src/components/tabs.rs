@@ -1,6 +1,9 @@
 //! `Tabs` — clickable tab strip with reactive active highlighting.
 //!
-//! Pure UI: takes an `active: Signal<usize>` and an `on_change`
+//! With a strip `test_id`, each tab defaults to `<id>_tab_<key>`. Explicit tab ids win.
+//! Selection transitions hold the strip and the changing tabs.
+//!
+//! Pure UI: takes an `active: Reactive<String>` and an `on_change`
 //! callback, renders the tab buttons, and leaves content swap
 //! entirely to the caller. Two reasons that's the right shape:
 //!
@@ -15,15 +18,15 @@
 //!    to lay out — including future navigator integrations.
 //!
 //! ```ignore
-//! let active = signal(0_usize);
+//! let active = signal("one".to_string());
 //! ui! {
 //!     Tabs(
-//!         tabs = vec![
+//!         tabs = signal(vec![
 //!             Tab::new("one", "One"),
 //!             Tab::new("two", "Two").test_id("tab-two"),
-//!         ],
+//!         ]),
 //!         active = active,
-//!         on_change = move |idx| active.set(idx),
+//!         on_change = move |key| active.set(key),
 //!     )
 //!     // ... caller renders content driven by `active.get()` ...
 //! }
@@ -460,6 +463,9 @@ impl PartialEq for Tab {
 #[runtime_core::props(styles = TabsStyles)]
 #[derive(IdealystSchema)]
 pub struct TabsProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// The tabs, left-to-right. `Signal<Vec<Tab>>` — a **reactive list**: tabs
     /// added / removed / reordered reconcile by `Tab::id`, so a surviving tab
     /// keeps its component-local state (the strip updates without a full
@@ -501,6 +507,7 @@ impl Default for TabsProps {
     // `Default`. Mirrors the same pattern as `SwitchProps`.
     fn default() -> Self {
         Self {
+            test_id: None,
             tabs: runtime_core::signal(Vec::new()),
             active: Reactive::Static(String::new()),
             on_change: Rc::new(|_| {}),
@@ -551,6 +558,7 @@ fn button_style(indicator: TabIndicator, on: bool, styles: &TabsSlotStyles) -> S
 /// corresponding content itself.
 #[component]
 pub fn Tabs(props: TabsProps) -> Element {
+    let root = props.test_id;
     let tabs = props.tabs;
     let active = props.active;
     let on_change = props.on_change;
@@ -568,7 +576,7 @@ pub fn Tabs(props: TabsProps) -> Element {
     let strip = ui! {
         view(style = strip_style) {
             for tab in tabs, key = tab.id.clone() {
-                tab_button(tab, active.clone(), on_change.clone(), indicator.clone(), &row_styles)
+                tab_button(root, tab, active.clone(), on_change.clone(), indicator.clone(), &row_styles)
             }
         }
     };
@@ -596,12 +604,12 @@ pub fn Tabs(props: TabsProps) -> Element {
         .with_style(TabsStyles::scroller().overridden(styles.scroller.as_ref()))
         .into_element();
     let rule_style = TabsStyles::rule().overridden(styles.rule.as_ref());
-    ui! {
+    crate::testing::tag(ui! {
         view(style = host_style(fill, &styles)) {
             view(style = rule_style)
             scroller
         }
-    }
+    }, root)
 }
 
 /// Build one tab pressable: the `id`-matched active style, the label, and (in
@@ -615,6 +623,7 @@ pub fn Tabs(props: TabsProps) -> Element {
 /// resolution-cache key stays stable. The dot's color sits on the view node
 /// directly (backgrounds aren't inherited, so no such dance is needed there).
 fn tab_button(
+    root: crate::testing::Id,
     tab: Tab,
     active: Reactive<String>,
     on_change: Rc<dyn Fn(String)>,
@@ -623,7 +632,15 @@ fn tab_button(
 ) -> Element {
     let id = tab.id;
     let label = tab.label;
-    let test_id = tab.test_id;
+    let test_id = tab.test_id.or_else(|| crate::testing::part(crate::testing::part(root, "tab"), &id));
+
+    if root.is_some() || test_id.is_some() {
+        let (key, current, mode) = (id.clone(), active.clone(), indicator.clone());
+        crate::testing::selection(root, test_id, move || {
+            let ms = match mode.get() { TabIndicator::Underline => 200, TabIndicator::Dot => 150 };
+            (current.get() == key, ms)
+        });
+    }
 
     // The button style for the chosen indicator and selection. Dot is one
     // slot with an `active` axis; Underline is a slot per state (`tab` /
@@ -779,6 +796,7 @@ mod tests {
             theme();
             let on_change: Rc<dyn Fn(String)> = Rc::new(|_| {});
             let tab = tab_button(
+                None,
                 Tab::new("a", "A"),
                 Reactive::Static("a".to_string()),
                 on_change,
@@ -820,6 +838,7 @@ mod tests {
             .into_iter()
             .map(|indicator| {
                 let tab = tab_button(
+                    None,
                     Tab::new("a", "A"),
                     Reactive::Static("b".to_string()),
                     on_change.clone(),
@@ -874,6 +893,7 @@ mod tests {
             let on_change: Rc<dyn Fn(String)> = Rc::new(|_| {});
             for indicator in [TabIndicator::Underline, TabIndicator::Dot] {
                 let tab = tab_button(
+                    None,
                     Tab::new("a", "A"),
                     Reactive::Static("b".to_string()),
                     on_change.clone(),
@@ -919,8 +939,8 @@ mod tests {
             let active = Reactive::Static("a".to_string());
             let indicator = Reactive::Static(TabIndicator::Underline);
             let active_tab =
-                tab_button(Tab::new("a", "A"), active.clone(), on_change.clone(), indicator.clone(), &TabsSlotStyles::default());
-            let inactive_tab = tab_button(Tab::new("b", "B"), active, on_change, indicator, &TabsSlotStyles::default());
+                tab_button(None, Tab::new("a", "A"), active.clone(), on_change.clone(), indicator.clone(), &TabsSlotStyles::default());
+            let inactive_tab = tab_button(None, Tab::new("b", "B"), active, on_change, indicator, &TabsSlotStyles::default());
 
             let active_color =
                 tab_label_color(active_tab).expect("active tab label carries a color");

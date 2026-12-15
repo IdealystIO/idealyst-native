@@ -95,6 +95,9 @@ pub fn dialog_block() -> Reactive<bool> {
 #[runtime_core::props]
 #[derive(IdealystSchema)]
 pub struct SheetProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// Whether the sheet is up. Pass the live open state, never
     /// `rx!(true)` inside an `if`: the sheet stays mounted and plays its
     /// exit when this turns false, and unmounting it instead cuts the
@@ -111,6 +114,7 @@ pub struct SheetProps {
 impl Default for SheetProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             open: Reactive::Static(false),
             on_dismiss: Rc::new(|| {}),
             content: Slot::default(),
@@ -136,11 +140,13 @@ impl Default for SheetProps {
 /// ```
 #[component]
 pub fn Sheet(props: &SheetProps) -> Element {
+    let test_id = props.test_id;
     let open = props.open.clone();
     let on_dismiss = props.on_dismiss.clone();
     let content = props.content.clone();
     ui! {
         Modal(
+            test_id = test_id,
             open = open,
             presentation = ModalPresentation::Sheet,
             on_dismiss = Some(on_dismiss.clone()),

@@ -658,6 +658,9 @@ pub(crate) fn initial_visible(selected: Option<CivilDate>) -> (i32, u8) {
 #[runtime_core::props(styles = CalendarStyles)]
 #[derive(IdealystSchema)]
 pub struct CalendarProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// Controlled selection. The host owns the signal; picking a day
     /// fires `on_change` (the host writes the signal, like `Select`).
     pub value: Signal<Option<CivilDate>>,
@@ -684,6 +687,7 @@ pub struct CalendarProps {
 impl Default for CalendarProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             value: runtime_core::signal(None),
             on_change: Rc::new(|_| {}),
             min: runtime_core::Reactive::Static(None),
@@ -701,6 +705,7 @@ impl Default for CalendarProps {
 #[component]
 pub fn Calendar(props: CalendarProps) -> Element {
     let value = props.value;
+    crate::testing::transition(props.test_id, &[], 150, false, move || value.get());
     let visible = signal(initial_visible(value.peek()));
 
     // Follow EXTERNAL selection writes (a typed commit in `DateInput`,
@@ -732,7 +737,7 @@ pub fn Calendar(props: CalendarProps) -> Element {
         framed: props.framed.get(),
         styles: props.styles.clone(),
     };
-    calendar_view(Rc::new(core))
+    crate::testing::tag(calendar_view(Rc::new(core)), props.test_id)
 }
 
 // ---------------------------------------------------------------------------
@@ -743,6 +748,9 @@ pub fn Calendar(props: CalendarProps) -> Element {
 #[runtime_core::props(styles = CalendarStyles)]
 #[derive(IdealystSchema)]
 pub struct RangeCalendarProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// Controlled committed range (chronologically ordered). The host
     /// owns the signal; a completed pick fires `on_change`.
     pub value: Signal<Option<(CivilDate, CivilDate)>>,
@@ -768,6 +776,7 @@ pub struct RangeCalendarProps {
 impl Default for RangeCalendarProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             value: runtime_core::signal(None),
             on_change: Rc::new(|_, _| {}),
             min: runtime_core::Reactive::Static(None),
@@ -791,6 +800,7 @@ pub fn RangeCalendar(props: RangeCalendarProps) -> Element {
     // range is UI state, not a committed value.
     let pending: Signal<Option<CivilDate>> = signal(None);
 
+    crate::testing::transition(props.test_id, &[], 150, false, move || (value.get(), pending.get()));
     let visible = signal(initial_visible(value.peek().map(|(s, _)| s)));
     effect!({
         if let Some((s, _)) = value.get() {
@@ -830,7 +840,7 @@ pub fn RangeCalendar(props: RangeCalendarProps) -> Element {
         framed: props.framed.get(),
         styles: props.styles.clone(),
     };
-    calendar_view(Rc::new(core))
+    crate::testing::tag(calendar_view(Rc::new(core)), props.test_id)
 }
 
 #[cfg(test)]

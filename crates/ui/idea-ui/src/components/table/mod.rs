@@ -3,6 +3,10 @@
 //! selection column, drag-to-reorder, sortable headers, an empty state,
 //! a pager footer, and a card form for phones.
 //!
+//! Set `test_id` and pass the request signal as `loading` for both static and virtual
+//! rows. Header and body anchors use `_header` and `_row`. An explicit row id takes
+//! precedence.
+//!
 //! ```ignore
 //! let widths = signal(saved_widths);           // in the SCREEN, not the table's rebuild
 //! let selected = signal(BTreeSet::<RowId>::new());
@@ -1007,6 +1011,11 @@ impl From<Element> for TableEmpty {
 #[runtime_core::props(styles = TableStyles)]
 #[derive(Default, IdealystSchema)]
 pub struct TableProps {
+    /// True while the caller fetches rows, including virtual rows.
+    pub loading: bool,
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// Table rows. Pass `TableRow`s (a header row plus body rows), and
     /// optionally a `TableFooter`.
     #[prop(example = ui! {
@@ -1258,6 +1267,8 @@ impl Builtin {
 /// the same way on every platform. Pass `TableRow`s as children.
 #[component(children)]
 pub fn Table(mut props: TableProps) -> Element {
+    let loading = props.loading.clone();
+    crate::testing::loading(props.test_id, move || loading.get());
     if let Some(below) = props.cards_below {
         match props.virtualized.take() {
             Some(rows) => return cards::grid_or_cards(props, rows, below),
@@ -1337,8 +1348,20 @@ pub fn Table(mut props: TableProps) -> Element {
                     head_open = false;
                     RowKind::Body
                 };
+                let meta = row_meta(row);
+                if runtime_core::robot::ENABLED && props.test_id.is_some() && !meta.as_ref().is_some_and(|m| m.explicit_test_id) {
+                    let part = match kind {
+                        RowKind::Head => "header",
+                        RowKind::Foot => "footer",
+                        _ => "row",
+                    };
+                    let mut id = crate::testing::part(props.test_id, part);
+                    table::visit_row_cells(row, |cell| {
+                        if let Some(id) = id.take() { table::set_cell_test_id(cell, id); }
+                    });
+                }
                 kinds.push(kind);
-                metas.push(row_meta(row));
+                metas.push(meta);
                 groups.push(group.map(|g| (g, in_group)));
                 in_group += 1;
             });
@@ -1482,7 +1505,7 @@ pub fn Table(mut props: TableProps) -> Element {
     let column_reorder = props
         .on_column_reorder
         .clone()
-        .map(|cb| Rc::new(column_reorder::ColumnReorder::new(&props.columns, cb)));
+        .map(|cb| Rc::new(column_reorder::ColumnReorder::new(props.test_id, &props.columns, cb)));
     // The current cell keys cells by column, so it reads the column model.
     let col_keys: Vec<(ColumnId, Option<ColumnPin>)> = props.columns.iter().map(|c| (c.id.clone(), c.pinned)).collect();
     let model = Rc::new(ColumnModel::new(props.columns, widths, lead_pin_width.clone()));
@@ -1724,7 +1747,7 @@ pub fn Table(mut props: TableProps) -> Element {
                     if drag_from_row {
                         drag_from_cells(reorder, body_i, row);
                     }
-                    reorder.wire_row(body_i, row);
+                    reorder.wire_row(props.test_id, body_i, row);
                     body_i += 1;
                 }
                 row_i += 1;
@@ -1738,7 +1761,7 @@ pub fn Table(mut props: TableProps) -> Element {
         for child in &children {
             table::visit_rows(child, |row| {
                 match (kinds[row_i], group_drag(row_i)) {
-                    (_, Some((g, i))) => greorder.wire_row(g, i, row),
+                    (_, Some((g, i))) => greorder.wire_row(props.test_id, g, i, row),
                     (RowKind::Body, None) => greorder.wire_other_row(row),
                     _ => {}
                 }
@@ -2071,10 +2094,11 @@ pub fn Table(mut props: TableProps) -> Element {
         }
         None => table,
     };
-    match edges {
+    let surface = match edges {
         Some(edges) => table.on_scroll_edges(move |e| edges.set(e)).into_element(),
         None => table.into_element(),
-    }
+    };
+    crate::testing::tag(surface, props.test_id)
 }
 
 /// Where a built table's current-cell candidates are, for scrolling one into
@@ -2859,6 +2883,7 @@ pub fn TableRow(props: TableRowProps) -> Element {
     table::set_row_data(
         &row,
         Rc::new(RowMeta {
+            explicit_test_id: props.test_id.is_some(),
             id: props.id,
             selectable: props.selectable,
             draggable: props.draggable,

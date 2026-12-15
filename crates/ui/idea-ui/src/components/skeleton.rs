@@ -58,6 +58,9 @@ pub enum SkeletonWidth {
 #[runtime_core::props(styles = SkeletonStyles)]
 #[derive(IdealystSchema)]
 pub struct SkeletonProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// Width preset (Full/Half/ThreeQuarter) or exact pixels. Default Full.
     pub width: SkeletonWidth,
     /// Block height in px. Default 16.
@@ -72,6 +75,7 @@ pub struct SkeletonProps {
 impl Default for SkeletonProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             width: Reactive::Static(SkeletonWidth::Full),
             height: Reactive::Static(16.0),
             radius: Reactive::Static(4.0),
@@ -112,5 +116,5 @@ pub fn Skeleton(props: &SkeletonProps) -> Element {
         (w, h, r) => style.inline_with(move || dims(w.get(), h.get(), r.get())),
     };
     let style = style.overridden(props.styles.root.as_ref());
-    ui! { view(style = style) {} }
+    crate::testing::tag(ui! { view(style = style) {} }, props.test_id)
 }

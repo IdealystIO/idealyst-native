@@ -118,6 +118,9 @@ fn shown(phase: &ListPhase, is_empty: bool, narrowed: bool) -> Shown {
 #[runtime_core::props]
 #[derive(IdealystSchema)]
 pub struct ListStatesProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// Where the load stands.
     pub phase: Reactive<ListPhase>,
     /// The loaded list has no rows.
@@ -165,6 +168,7 @@ pub struct ListStatesProps {
 impl Default for ListStatesProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             phase: Reactive::Static(ListPhase::Loading),
             is_empty: Reactive::Static(true),
             narrowed: Reactive::Static(false),
@@ -223,6 +227,7 @@ pub fn ListStates(props: &ListStatesProps) -> Element {
     // A memo, so the branch below re-runs only when the STATE changes,
     // not on every write to the rows behind `is_empty`.
     let state = memo(move || shown(&phase.get(), is_empty.get(), narrowed.get()));
+    idea_ui::testing::loading(props.test_id, move || state.get() == Shown::Loading);
     let blank = props.blank.clone();
     let no_match = props.no_match.clone();
     let no_match_action = props.no_match_action.clone();
@@ -231,14 +236,15 @@ pub fn ListStates(props: &ListStatesProps) -> Element {
     let retry_label = props.retry_label.clone();
     let loading = props.loading.clone();
     let rows = props.rows.clone();
+    let test_id = props.test_id;
     ui! {
         match state.get() {
-            Shown::Rows => { rows.build() }
+            Shown::Rows => { idea_ui::testing::tag(rows.build(), test_id) }
             Shown::Loading => {
                 {
                     match loading.build() {
-                        Some(placeholder) => placeholder,
-                        None => ui! { view(style = ListLoadingSeat(), test_id = "list-loading") { Spinner() } },
+                        Some(placeholder) => idea_ui::testing::tag(placeholder, test_id),
+                        None => ui! { view(style = ListLoadingSeat(), test_id = test_id.unwrap_or("list-loading")) { Spinner() } },
                     }
                 }
             }
@@ -254,7 +260,7 @@ pub fn ListStates(props: &ListStatesProps) -> Element {
                             title = failed_title.clone(),
                             body = body,
                             action = retry,
-                            test_id = "list-failed",
+                            test_id = test_id.unwrap_or("list-failed"),
                         )
                     }
                 }
@@ -268,7 +274,7 @@ pub fn ListStates(props: &ListStatesProps) -> Element {
                             title = blank.title.clone(),
                             body = blank.body.clone(),
                             action = action,
-                            test_id = "list-blank",
+                            test_id = test_id.unwrap_or("list-blank"),
                         )
                     }
                 }
@@ -278,7 +284,7 @@ pub fn ListStates(props: &ListStatesProps) -> Element {
                     icon = Some(SEARCH_X),
                     title = no_match.clone(),
                     action = no_match_action.clone().map(verb_button),
-                    test_id = "list-no-match",
+                    test_id = test_id.unwrap_or("list-no-match"),
                 )
             }
         }

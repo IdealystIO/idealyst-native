@@ -489,7 +489,7 @@ pub fn HoverCard(props: HoverCardProps) -> Element {
 
     let content = props.content;
     let styles = props.styles;
-    let card_test_id = props.card_test_id;
+    let card_test_id = props.card_test_id.or_else(|| crate::testing::part(props.test_id, "panel"));
     let (side, align, offset) = (props.side, props.align, props.offset);
     let on_card_hover = {
         let intent = intent.clone();

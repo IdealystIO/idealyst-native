@@ -55,6 +55,9 @@ impl PageVariant {
 #[runtime_core::props]
 #[derive(IdealystSchema)]
 pub struct PageProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// What sits under the header. Static: the variants are different
     /// seats, and a screen does not change layout.
     #[prop(static)]
@@ -91,6 +94,7 @@ pub struct PageProps {
 impl Default for PageProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             variant: PageVariant::Content,
             header: ui! { view {} },
             toolbar: None,
@@ -131,7 +135,7 @@ impl Default for PageProps {
 /// ```
 #[component(children)]
 pub fn Page(props: PageProps) -> Element {
-    let PageProps { variant, header, toolbar, body, bleed, frame, on_scroll, children } = props;
+    let PageProps { test_id, variant, header, toolbar, body, bleed, frame, on_scroll, children } = props;
     // The `#[component(children)]` slot's flatten, not a staged list.
     let mut overlays = Vec::with_capacity(children.len());
     for c in children {
@@ -140,9 +144,10 @@ pub fn Page(props: PageProps) -> Element {
     let frame = frame.unwrap_or_default();
     let edge = if bleed { PageGutterEdge::Bleed } else { PageGutterEdge::Inset };
     let framed = match variant.scrolls() {
-        true => scrolling_page(header, toolbar, body, edge, frame, on_scroll),
+        true => scrolling_page(test_id, header, toolbar, body, edge, frame, on_scroll),
         false => bounded_page(header, toolbar, body, variant, edge, frame),
     };
+    let framed = idea_ui::testing::tag(framed, test_id);
     if overlays.is_empty() {
         return framed;
     }
@@ -207,6 +212,7 @@ fn bounded_page(
 
 /// `Content`: the page scrolls under its header.
 fn scrolling_page(
+    test_id: idea_ui::testing::Id,
     header: Element,
     toolbar: Option<Element>,
     body: Element,
@@ -228,6 +234,8 @@ fn scrolling_page(
             if scrolled.get() { PageHeaderRuleAt::Scrolled } else { PageHeaderRuleAt::Top }
         }))) {}
     };
+    idea_ui::testing::transition(test_id, &["rule"], 250, false, move || scrolled.get());
+    let rule = idea_ui::testing::tag(rule, idea_ui::testing::part(test_id, "rule"));
     let head = header_block(header, toolbar, Some(rule), header_ref);
     let content = ui! {
         view(style = PageScrollBody(), safe_area = SafeAreaSides::BOTTOM | SafeAreaSides::HORIZONTAL) {

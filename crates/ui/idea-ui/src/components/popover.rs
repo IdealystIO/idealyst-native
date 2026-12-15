@@ -1,5 +1,8 @@
 //! `Popover` — an element-anchored overlay with no backdrop scrim.
 //!
+//! A robot `test_id` names the wrapper. Enter and exit hold that id and `<id>_panel` for
+//! the moving surface.
+//!
 //! Typical use is for menu / dropdown / contextual UI that follows
 //! a trigger element. The host owns:
 //!
@@ -242,6 +245,9 @@ pub(crate) fn dismiss_catcher(on_dismiss: Option<Rc<dyn Fn()>>) -> Element {
 #[runtime_core::props(styles = PopoverStyles)]
 #[derive(IdealystSchema)]
 pub struct PopoverProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// The element to anchor against. Construct via
     /// `AnchorTarget::from(some_ref)` where `some_ref` is a `Ref<H>`
     /// to any primitive whose handle implements `AnchorableHandle`.
@@ -286,6 +292,7 @@ pub struct PopoverProps {
 impl Default for PopoverProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             target: None,
             side: Reactive::Static(ElementSide::Below),
             align: Reactive::Static(ElementAlign::Start),
@@ -312,6 +319,7 @@ impl Default for PopoverProps {
 /// supplies a real `AnchorTarget` once the trigger is bound.
 #[component(children)]
 pub fn Popover(props: PopoverProps) -> Element {
+    let test_id = props.test_id;
     // A press inside often closes the popover; work it starts keeps its
     // reply while whatever opened the popover stays (see `mark_overlay`).
     runtime_core::mark_overlay();
@@ -366,14 +374,14 @@ pub fn Popover(props: PopoverProps) -> Element {
     // closed would trap it.
     if super::picker_sheet::SheetChoice::new(props.sheet_on_phone).now() {
         let body = std::cell::RefCell::new(Some(content));
-        return super::picker_sheet::picker_sheet(props.on_dismiss.clone(), move || {
+        return super::picker_sheet::picker_sheet(test_id, props.on_dismiss.clone(), move || {
             body.borrow_mut().take().unwrap_or_default()
         });
     }
     // The surface arrives with a quick fade and slight scale (`pop_in`),
     // carried by a static layer around it.
     let pop_layer: Ref<ViewHandle> = Ref::new();
-    crate::components::pop_in::pop_in(pop_layer);
+    crate::components::pop_in::pop_in(props.test_id, pop_layer);
     let layer_style = || StyleApplication::new(pop_in_layer_sheet());
     let surface = if bare {
         ui! {
@@ -399,8 +407,9 @@ pub fn Popover(props: PopoverProps) -> Element {
     // outside click and fires `on_dismiss`. A tap *on* the surface lands on
     // the surface (rendered after the catcher, so above it) and never
     // reaches the catcher, so it doesn't dismiss. (Same fix as `Select`.)
+    let surface = crate::testing::tag(surface, crate::testing::part(test_id, "panel"));
     let dismiss = props.on_dismiss;
-    let catcher = dismiss_catcher(dismiss.clone());
+    let catcher = crate::testing::tag(dismiss_catcher(dismiss.clone()), crate::testing::part(test_id, "backdrop"));
 
     // The anchored surface sits ABOVE the catcher (same layer, rendered
     // after). Its own backdrop is None — the catcher owns outside-click
@@ -427,7 +436,7 @@ pub fn Popover(props: PopoverProps) -> Element {
     // Out-of-flow wrapper: both children are viewport portals, so the
     // wrapper must not occupy a flex slot or it shifts the trigger's
     // siblings on open/close (see `out_of_flow_wrapper_sheet`).
-    runtime_core::view(vec![catcher, anchored])
+    with_test_id!(runtime_core::view(vec![catcher, anchored]), test_id)
         .with_style(out_of_flow_wrapper_sheet())
         .into_element()
 }

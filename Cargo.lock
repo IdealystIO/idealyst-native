@@ -6700,7 +6700,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui"
-version = "31.0.0"
+version = "31.1.0"
 dependencies = [
  "backend-ssr",
  "dnd",
@@ -6783,7 +6783,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-layout"
-version = "10.0.0"
+version = "10.1.0"
 dependencies = [
  "host-mock",
  "icons-lucide",
@@ -6808,7 +6808,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-nav"
-version = "28.0.0"
+version = "28.1.0"
 dependencies = [
  "host-mock",
  "idea-theme",
@@ -11357,7 +11357,7 @@ dependencies = [
 
 [[package]]
 name = "runtime-core"
-version = "15.0.0"
+version = "15.1.0"
 dependencies = [
  "runtime-macros",
  "runtime-shared",
@@ -11463,7 +11463,7 @@ version = "0.1.1"
 
 [[package]]
 name = "runtime-vocabulary"
-version = "16.0.0"
+version = "16.1.0"
 dependencies = [
  "dev-hot",
  "host-mock",

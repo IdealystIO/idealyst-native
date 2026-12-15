@@ -103,6 +103,9 @@ pub fn sidebar_pinned(pin_at: Breakpoint) -> bool {
 #[runtime_core::props]
 #[derive(IdealystSchema)]
 pub struct AppShellProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// The sidebar content — nav links, header, footer. Built ONCE; the same
     /// nodes serve both the pinned column and the off-canvas drawer.
     pub sidebar: Vec<Element>,
@@ -125,6 +128,7 @@ pub struct AppShellProps {
 impl Default for AppShellProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             sidebar: Vec::new(),
             is_open: runtime_core::signal(false),
             pin_at: Reactive::Static(Breakpoint::Lg),
@@ -141,12 +145,19 @@ impl Default for AppShellProps {
 /// `width` when the author passes a signal (see the module docs).
 #[component(children)]
 pub fn AppShell(props: AppShellProps) -> Element {
+    let test_id = props.test_id;
     let is_open = props.is_open;
     let pin_at = props.pin_at.get();
     // The sheets bake THIS value; a live width overrides it inline below.
     let width_live = !props.width.is_static();
     let width_prop = props.width;
     let width = width_prop.get();
+    let observed_width = width_prop.clone();
+    idea_ui::testing::transition(test_id, &["panel"], SLIDE_MS, false, move || {
+        let pinned = sidebar_pinned(pin_at);
+        (pinned, !pinned && is_open.get(), observed_width.get())
+    });
+    idea_ui::testing::transition(test_id, &["scrim"], SLIDE_MS, false, move || !sidebar_pinned(pin_at) && is_open.get());
     let content = props.children;
     let sidebar = props.sidebar;
 
@@ -411,7 +422,11 @@ pub fn AppShell(props: AppShellProps) -> Element {
     };
 
     let close = move || is_open.set(false);
-    let scrim: Element = pressable(Vec::new(), close).with_style(scrim_style).into();
+    let scrim = pressable(Vec::new(), close).with_style(scrim_style);
+    let scrim: Element = match idea_ui::testing::part(test_id, "scrim") {
+        Some(id) => scrim.test_id(id),
+        None => scrim,
+    }.into();
 
     // The panel's content seat: the column the sidebar's children lay out
     // in, padded clear of the system chrome on the three screen edges the
@@ -468,16 +483,14 @@ pub fn AppShell(props: AppShellProps) -> Element {
     // Container children: content, then scrim, then panel. Stacking comes
     // from each part's `z_index`, not from this order. Same assembled-parts
     // shape as `Drawer`.
-    let mut children: Vec<Element> = Vec::with_capacity(3);
-    children.push(content_wrapper);
-    children.push(scrim);
-    children.push(panel);
-
-    ui! {
+    let panel = idea_ui::testing::tag(panel, idea_ui::testing::part(test_id, "panel"));
+    idea_ui::testing::tag(ui! {
         view(style = container_style) {
-            children
+            content_wrapper
+            scrim
+            panel
         }
-    }
+    }, test_id)
 }
 
 #[cfg(test)]
@@ -523,6 +536,7 @@ mod tests {
 
     fn shell(is_open: Signal<bool>) -> Element {
         AppShell(AppShellProps {
+            test_id: None,
             sidebar: vec![text("SIDEBAR").into()],
             is_open,
             pin_at: Reactive::Static(Breakpoint::Lg),
@@ -645,6 +659,7 @@ mod tests {
             let is_open = runtime_core::signal(false);
             let w = runtime_core::signal(280.0_f32);
             let shell = AppShell(AppShellProps {
+                test_id: None,
                 sidebar: vec![text("SIDEBAR").into()],
                 is_open,
                 pin_at: Reactive::Static(Breakpoint::Lg),
@@ -755,6 +770,7 @@ mod tests {
         with_test_world(|| {
             let is_open = runtime_core::signal(true);
             let (content, scrim, panel) = parts(AppShell(AppShellProps {
+                test_id: None,
                 sidebar: vec![text("SIDEBAR").into()],
                 is_open,
                 pin_at: Reactive::Static(Breakpoint::Xs),

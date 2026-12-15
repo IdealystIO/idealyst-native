@@ -93,6 +93,7 @@ impl Default for ToolbarSearchProps {
 pub fn ToolbarSearch(props: &ToolbarSearchProps) -> Element {
     let value = props.value;
     let placeholder = props.placeholder.clone();
+    let surface_id = props.test_id;
     let test_id = props.test_id.unwrap_or("toolbar-search");
     let after = props.on_change.clone();
     let write: Rc<dyn Fn(String)> = Rc::new(move |text: String| {
@@ -196,6 +197,7 @@ pub fn ToolbarSearch(props: &ToolbarSearchProps) -> Element {
             BadgeDot(on = rx!(!value.get().is_empty()))
             if open.get() {
                 Popover(
+                    test_id = surface_id,
                     target = Some(AnchorTarget::from(anchor)),
                     // Under the glyph, its right edge on the glyph's:
                     // the glyph sits at the toolbar's right end.

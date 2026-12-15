@@ -191,6 +191,9 @@ pub enum ProgressMode {
 #[runtime_core::props(styles = ProgressStyles)]
 #[derive(IdealystSchema)]
 pub struct ProgressProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// Completion in `0.0..=1.0`. Read in [`ProgressMode::Value`];
     /// ignored by the other modes. `Reactive<f32>` — a literal or a
     /// live `Signal<f32>` / `rx!`.
@@ -213,6 +216,7 @@ pub struct ProgressProps {
 impl Default for ProgressProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             value: Reactive::Static(0.0),
             mode: Reactive::Static(ProgressMode::Value),
             tone: Reactive::Static(ToneRef::default()),
@@ -284,6 +288,8 @@ fn schedule_sim_step(progress: Signal<f32>, rng: Rc<Cell<u32>>) {
 /// indeterminate sweep, or a simulated loading creep.
 #[component]
 pub fn Progress(props: &ProgressProps) -> Element {
+    let test_id = props.test_id;
+    let fill_id = crate::testing::part(test_id, "fill");
     let styles = props.styles.clone();
     // Tone, variant and caps are shared by the track and every fill flavor
     // (read live, so a reactive one re-styles in place).
@@ -307,7 +313,7 @@ pub fn Progress(props: &ProgressProps) -> Element {
                     StyleRules { width: Some(Tokenized::Literal(Length::pct(pct))), ..Default::default() }
                 })
                 .overridden(styles.fill.as_ref());
-            runtime_core::view(Vec::new()).with_style(style).into_element()
+            with_test_id!(runtime_core::view(Vec::new()), fill_id).with_style(style).into_element()
         }
     };
 
@@ -322,6 +328,10 @@ pub fn Progress(props: &ProgressProps) -> Element {
         let value = props.value.clone();
         move || -> Element {
             let value = value.clone();
+            let observed = value.clone();
+            crate::testing::transition(test_id, &["fill"], 300, false, move || {
+                runtime_core::num::clamp_f32(observed.get(), 0.0, 1.0)
+            });
             build_valued_fill(Rc::new(move || value.get()))
         }
     };
@@ -436,7 +446,7 @@ pub fn Progress(props: &ProgressProps) -> Element {
                 .values(&values)
                 .set(ProgressMotion::Indeterminate)
                 .overridden(styles.fill.as_ref());
-            runtime_core::view(Vec::new()).with_style(style).bind(fill_ref).into_element()
+            with_test_id!(runtime_core::view(Vec::new()), fill_id).with_style(style).bind(fill_ref).into_element()
         }
     };
 
@@ -466,7 +476,7 @@ pub fn Progress(props: &ProgressProps) -> Element {
     // a wrapper without a width shrinks to its content in a centering parent
     // (`Center`, an `align = Center` stack), and the bar with it, to zero.
     let track_style = ProgressStyles::track().values(&values).set(props.size.clone()).overridden(styles.track.as_ref());
-    ui! { view(style = track_style) { fill } }
+    crate::testing::tag(ui! { view(style = track_style) { fill } }, props.test_id)
 }
 
 #[cfg(test)]

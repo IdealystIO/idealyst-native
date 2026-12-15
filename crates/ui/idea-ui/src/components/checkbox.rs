@@ -283,6 +283,7 @@ impl Default for CheckboxProps {
 #[component]
 pub fn Checkbox(props: &CheckboxProps) -> Element {
     let value = props.value;
+    crate::testing::transition(props.test_id, &[], 150, false, move || value.get());
     let on_change = props.on_change.clone();
     let icon_data = props.icon.clone();
     let styles = props.styles.clone();

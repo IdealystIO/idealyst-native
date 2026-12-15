@@ -469,6 +469,7 @@ impl Default for CollapsibleProps {
 /// animated chevron above a body that expands/collapses per `transition`.
 #[component(children)]
 pub fn Collapsible(props: CollapsibleProps) -> Element {
+    let test_id = props.test_id;
     let styles = props.styles;
     let look = CollapsibleLook::from(props.appearance);
     let container = CollapsibleStyles::container().set(look).overridden(styles.container.as_ref());
@@ -479,7 +480,8 @@ pub fn Collapsible(props: CollapsibleProps) -> Element {
         props.trailing,
         props.value,
         props.on_change,
-        props.test_id,
+        test_id,
+        test_id,
         &styles,
     );
     // TODO(reactive-sweep): route `transition`/`duration_ms` into the body. Both
@@ -490,6 +492,7 @@ pub fn Collapsible(props: CollapsibleProps) -> Element {
     // and the tween effect re-reading `duration_ms.get()` inside its closure.
     // For now both are snapshotted at build.
     let body = collapsible_body(
+        test_id,
         props.value,
         props.transition.get(),
         props.duration_ms.get(),
@@ -537,10 +540,11 @@ fn collapsible_header(
     trailing: Option<Element>,
     value: Signal<bool>,
     on_change: Rc<dyn Fn(bool)>,
-    test_id: Option<&'static str>,
+    test_id: crate::testing::Id,
+    toggle_id: crate::testing::Id,
     styles: &CollapsibleSlotStyles,
 ) -> Element {
-    let chevron = chevron(value, styles);
+    let chevron = chevron(test_id, value, styles);
 
     // A text title wears the `title` slot; a custom header gets a growing
     // box so a chevron at the end stays at the end.
@@ -574,7 +578,7 @@ fn collapsible_header(
         (on_change)(next);
     };
 
-    let toggle = with_test_id!(pressable(row, press_handler), test_id).with_style(header_style).into_element();
+    let toggle = with_test_id!(pressable(row, press_handler), toggle_id).with_style(header_style).into_element();
 
     match trailing {
         None => toggle,
@@ -592,7 +596,7 @@ fn collapsible_header(
 
 /// The disclosure chevron: lucide's chevron-right in the `chevron` slot's
 /// box and color, turned 90° to point down while `value` is open.
-fn chevron(value: Signal<bool>, styles: &CollapsibleSlotStyles) -> Element {
+fn chevron(test_id: crate::testing::Id, value: Signal<bool>, styles: &CollapsibleSlotStyles) -> Element {
     let style = CollapsibleStyles::chevron().overridden(styles.chevron.as_ref());
     let over = styles.chevron.clone();
     let glyph = runtime_core::icon(CHEVRON_RIGHT)
@@ -606,7 +610,7 @@ fn chevron(value: Signal<bool>, styles: &CollapsibleSlotStyles) -> Element {
                 .unwrap_or_else(|| idea_theme::tokens().color.text_muted().resolve())
         })
         .into_element();
-    runtime_core::view(vec![glyph]).with_style(style).bind(turn_with(value, 90.0)).into_element()
+    with_test_id!(runtime_core::view(vec![glyph]), crate::testing::part(test_id, "chevron")).with_style(style).bind(turn_with(test_id, value, 90.0)).into_element()
 }
 
 /// The collapsible body. Dispatches on `transition`:
@@ -621,6 +625,7 @@ fn chevron(value: Signal<bool>, styles: &CollapsibleSlotStyles) -> Element {
 /// animation flows through inline-style writes (Measured) or
 /// variant axis swap (Snap) on a stable subtree.
 fn collapsible_body(
+    test_id: crate::testing::Id,
     value: Signal<bool>,
     transition: CollapsibleTransition,
     duration_ms: u32,
@@ -639,9 +644,9 @@ fn collapsible_body(
                 .set(open_axis(value))
                 .set(look)
                 .overridden(styles.body.as_ref());
-            ui! { view(style = style) { kids } }
+            crate::testing::tag(ui! { view(style = style) { kids } }, crate::testing::part(test_id, "body"))
         }
-        CollapsibleTransition::Measured => measured_body(value, duration_ms, look, kids, styles),
+        CollapsibleTransition::Measured => measured_body(test_id, value, duration_ms, look, kids, styles),
     }
 }
 
@@ -674,6 +679,7 @@ fn open_axis(value: Signal<bool>) -> Reactive<CollapsibleOpen> {
 /// 4. An `Effect` watches `value` and `natural_height` and tweens `av`
 ///    to `natural_height` when open, `0.0` when closed.
 fn measured_body(
+    test_id: crate::testing::Id,
     value: Signal<bool>,
     duration_ms: u32,
     look: CollapsibleLook,
@@ -751,7 +757,10 @@ fn measured_body(
         let target = if open { natural_height.get() } else { 0.0 };
         // `TweenTo` from the framework animation system — handles
         // raf loop, easing, cancellation.
-        av.animate(TweenTo::new(target, Duration::from_millis(duration_ms as u64)).ease_out());
+        if av.get() != target || av.is_animating() {
+            let animation = TweenTo::new(target, Duration::from_millis(duration_ms as u64)).ease_out();
+            av.animate(crate::testing::tracked(test_id, "body", animation));
+        }
     });
     // Scope-adopted: the reactive scope owns this effect and frees it on
     // teardown (the `_toggle` handle's drop is a no-op). No `mem::forget`.
@@ -768,7 +777,7 @@ fn measured_body(
         .with_style(CollapsibleColumnSheet::sheet())
         .bind(content_ref)
         .into_element();
-    runtime_core::view(vec![measured])
+    with_test_id!(runtime_core::view(vec![measured]), crate::testing::part(test_id, "body"))
         .with_style(CollapsibleClipSheet::sheet())
         .bind(body_ref)
         .into_element()
@@ -873,6 +882,9 @@ pub struct AccordionItem {
 #[runtime_core::props(styles = AccordionStyles)]
 #[derive(IdealystSchema)]
 pub struct AccordionProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// Items rendered in order.
     #[prop(example = vec![
         AccordionItem {
@@ -926,6 +938,7 @@ pub struct AccordionProps {
 impl Default for AccordionProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             items: Vec::new(),
             open: runtime_core::signal(Vec::new()),
             expand: Reactive::Static(AccordionExpand::default()),
@@ -943,6 +956,7 @@ impl Default for AccordionProps {
 /// multi-open) and reporting clicks via `on_change`.
 #[component]
 pub fn Accordion(props: AccordionProps) -> Element {
+    let test_id = props.test_id;
     let look = CollapsibleLook::from(props.appearance);
     let container_style = AccordionStyles::container()
         .set(match props.appearance {
@@ -973,8 +987,7 @@ pub fn Accordion(props: AccordionProps) -> Element {
         open_state.modify(|v| v.resize(n, false));
     }
 
-    let mut item_views: Vec<Element> = Vec::with_capacity(props.items.len());
-    for (idx, item) in props.items.into_iter().enumerate() {
+    let render_item = |(idx, item): (usize, AccordionItem)| {
         // Per-item open signal — derived from the host's open-vec
         // signal so the Collapsible body sees a simple `Signal<bool>`.
         // We use a fresh `Signal<bool>` initialized from the current
@@ -1026,26 +1039,29 @@ pub fn Accordion(props: AccordionProps) -> Element {
             None,
             item_open,
             item_on_change,
-            None,
+            test_id,
+            crate::testing::part(test_id, "header"),
             &item_styles,
         );
         let body =
-            collapsible_body(item_open, transition, duration_ms, look, vec![item.body], &item_styles);
+            collapsible_body(test_id, item_open, transition, duration_ms, look, vec![item.body], &item_styles);
 
-        let item_block = if idx == 0 {
+        if idx == 0 {
             // First item: no top divider; the container's own border
             // takes care of the top edge.
             ui! { view { header body } }
         } else {
             let sep = AccordionStyles::separator().overridden(props.styles.separator.as_ref());
             ui! { view(style = sep) { header body } }
-        };
-        item_views.push(item_block);
-    }
+        }
+    };
 
-    ui! {
-        view(style = container_style) { item_views }
-    }
+    let items = props.items.into_iter().enumerate();
+    crate::testing::tag(ui! {
+        view(style = container_style) {
+            for item in items { render_item(item) }
+        }
+    }, test_id)
 }
 
 #[cfg(test)]

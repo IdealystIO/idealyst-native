@@ -2055,6 +2055,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Wait on a component by its test id** (#3299). In `idea-ui` 31.1,
+  `idea-ui-layout` 10.1 and `idea-ui-nav` 28.1, loading and finite motion
+  hold the surface id. Parts such as `editor_panel` can be waited on
+  separately. Table and TableCards accept reactive `loading`, including
+  virtual rows. Existing `ui!` calls keep their defaults. Exhaustive Rust
+  props literals need the new fields or `..Default::default()`.
+  `runtime-core` 15.1 and `runtime-vocabulary` 16.1 expose the guard and
+  tagging helpers through the author API. See [robot waits](docs/robot.md#waiting-on-a-component).
+
 - **Run web device sizes concurrently** (`idealyst-cli` minor, #3286).
   [`idealyst test --workers N`](docs/robot.md) shares one build and N workers
   across the matrix and reports each size separately.

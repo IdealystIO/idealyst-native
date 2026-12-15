@@ -91,6 +91,7 @@
 
 pub mod breakpoint;
 pub mod components;
+pub mod testing;
 /// Civil date/time values + token formatting for the date components
 /// (`Calendar`, `DatePicker`, `DateInput`, …) — chrono-free by design.
 pub mod date;

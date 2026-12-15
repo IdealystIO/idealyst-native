@@ -129,6 +129,7 @@ pub(crate) fn picker_trigger(
 /// `sheet_on_phone`, a bottom sheet holding the same `content`. Built
 /// fresh per open, so the width at the open decides.
 pub(crate) fn anchored_panel(
+    test_id: crate::testing::Id,
     anchor: AnchorTarget,
     content: Vec<Element>,
     close: Rc<dyn Fn()>,
@@ -138,7 +139,7 @@ pub(crate) fn anchored_panel(
         // Built inside the picker's `if`, like the panel: it slides in as
         // it mounts and out when the picker closes.
         let body = std::cell::RefCell::new(Some(vec![view(content).with_style(DateSheetCentre::sheet()).into_element()]));
-        return super::picker_sheet::picker_sheet(Some(close), move || {
+        return super::picker_sheet::picker_sheet(test_id, Some(close), move || {
             body.borrow_mut().take().unwrap_or_default()
         });
     }
@@ -154,7 +155,7 @@ pub(crate) fn anchored_panel(
         .on_dismiss(move || (catcher_close)())
         .into_element();
 
-    let panel = view(content)
+    let panel = with_test_id!(view(content), crate::testing::part(test_id, "panel"))
         .with_style(SelectStyles::menu())
         .into_element();
 
@@ -252,6 +253,7 @@ impl Default for DatePickerProps {
 /// Popup single-date picker. See the module docs.
 #[component]
 pub fn DatePicker(props: DatePickerProps) -> Element {
+    let test_id = props.test_id;
     let sheet_on_phone = props.sheet_on_phone;
     let value = props.value;
     // Re-anchored: a pick closes the popup that fired it (see
@@ -311,7 +313,7 @@ pub fn DatePicker(props: DatePickerProps) -> Element {
                 (clear_close)();
             }));
         }
-        anchored_panel(AnchorTarget::from(trigger_ref), content, close, sheet_on_phone)
+        anchored_panel(test_id, AnchorTarget::from(trigger_ref), content, close, sheet_on_phone)
     };
 
 
@@ -401,6 +403,7 @@ impl Default for DateTimePickerProps {
 /// outside click / Escape closes. See the module docs.
 #[component]
 pub fn DateTimePicker(props: DateTimePickerProps) -> Element {
+    let test_id = props.test_id;
     let sheet_on_phone = props.sheet_on_phone;
     let value = props.value;
     // Re-anchored: a pick closes the popup that fired it (see
@@ -502,7 +505,7 @@ pub fn DateTimePicker(props: DateTimePickerProps) -> Element {
                 (clear_close)();
             }));
         }
-        anchored_panel(AnchorTarget::from(trigger_ref), content, close, sheet_on_phone)
+        anchored_panel(test_id, AnchorTarget::from(trigger_ref), content, close, sheet_on_phone)
     };
 
 
@@ -585,6 +588,7 @@ impl Default for DateRangePickerProps {
 /// commits `(start, end)` and closes. See the module docs.
 #[component]
 pub fn DateRangePicker(props: DateRangePickerProps) -> Element {
+    let test_id = props.test_id;
     let sheet_on_phone = props.sheet_on_phone;
     let value = props.value;
     // Re-anchored: a pick closes the popup that fired it (see
@@ -646,7 +650,7 @@ pub fn DateRangePicker(props: DateRangePickerProps) -> Element {
                 (clear_close)();
             }));
         }
-        anchored_panel(AnchorTarget::from(trigger_ref), content, close, sheet_on_phone)
+        anchored_panel(test_id, AnchorTarget::from(trigger_ref), content, close, sheet_on_phone)
     };
 
 
@@ -679,6 +683,7 @@ mod tests {
             install_idea_theme(light_theme());
             let anchor: runtime_core::Ref<runtime_core::ViewHandle> = runtime_core::Ref::new();
             let el = anchored_panel(
+                None,
                 AnchorTarget::from(anchor),
                 vec![runtime_core::text("panel").into_element()],
                 Rc::new(|| {}),

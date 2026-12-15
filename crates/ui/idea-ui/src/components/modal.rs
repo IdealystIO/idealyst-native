@@ -1,5 +1,9 @@
 //! `Modal` — a viewport overlay with a themed surface.
 //!
+//! A robot `test_id` names the placement container. The backdrop and moving panel use
+//! `_backdrop` and `_panel`. Each tween holds the root and its part until completion or
+//! cancellation.
+//!
 //! Sugar over [`runtime_core::overlay`]: one fullscreen portal holding a
 //! dimming backdrop and a themed, `Card`-like surface. The modal is ALWAYS
 //! mounted and driven by its `open` prop; a typical call site is:
@@ -371,6 +375,9 @@ pub enum ModalPresentation {
 #[runtime_core::props(styles = ModalStyles)]
 #[derive(IdealystSchema)]
 pub struct ModalProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// Open state. `Reactive<bool>` — pass your open-state `Signal<bool>`
     /// directly (it coerces). The modal is **always mounted**; flipping this
     /// false plays the exit animation and then unmounts via `presence`. Do
@@ -604,6 +611,7 @@ impl ModalSection {
 impl Default for ModalProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             open: Reactive::Static(false),
             content: ModalContent::default(),
             header: ModalSection::default(),
@@ -1150,6 +1158,7 @@ pub fn Modal(props: ModalProps) -> Element {
     // modal an `if` removes whole; again in `build_overlay` for one whose
     // `open` turns false, where only the content leaves.
     runtime_core::mark_overlay();
+    let test_id = props.test_id;
     let open = props.open;
     let content = props.content;
     let header = props.header;
@@ -1205,6 +1214,7 @@ pub fn Modal(props: ModalProps) -> Element {
         // values current at this open without subscribing anything.
         move || build_overlay(
             ModalParts {
+                test_id,
                 header: header.build(),
                 content: (content.0)(),
                 footer: footer.build(),
@@ -1259,6 +1269,11 @@ fn build_overlay(
     // Bidirectional animators: bound to the inner views, then driven by an
     // effect reading `open` — animate IN on open, OUT on close. The backdrop
     // fades only (no slide → no hard dark edge sweep); the card fades + slides.
+    let test_id = parts.test_id;
+    let tween = move |part, target, ms| {
+        let animation = TweenTo::new(target, Duration::from_millis(ms)).ease_out();
+        crate::testing::tracked(test_id, part, animation)
+    };
     let backdrop_ref: Ref<ViewHandle> = Ref::new();
     let bd_opacity = AnimatedValue::new(0.0_f32);
     bd_opacity.bind(backdrop_ref, AnimProp::Opacity);
@@ -1291,9 +1306,9 @@ fn build_overlay(
     effect!({
         let is_open = open.get();
         if is_open {
-            bd_opacity.animate(TweenTo::new(scrim_to, Duration::from_millis(ENTER_MS)).ease_out());
-            card_opacity.animate(TweenTo::new(1.0, Duration::from_millis(ENTER_MS)).ease_out());
-            card_slide.animate(TweenTo::new(0.0, Duration::from_millis(ENTER_MS)).ease_out());
+            bd_opacity.animate(tween("backdrop", scrim_to, ENTER_MS));
+            card_opacity.animate(tween("panel", 1.0, ENTER_MS));
+            card_slide.animate(tween("panel", 0.0, ENTER_MS));
         } else if is_sheet {
             // A sheet LEAVES BY ITS EDGE. It keeps full opacity the whole
             // way down — fading it as it goes is what made this read as
@@ -1313,16 +1328,12 @@ fn build_overlay(
             let insets = safe_area_insets().get();
             let avail_h = viewport_for_exit.get().height - insets.top - insets.bottom;
             let ms = SHEET_EXIT_MS;
-            bd_opacity.animate(TweenTo::new(0.0, Duration::from_millis(ms)).ease_out());
-            card_slide.animate(
-                TweenTo::new(sheet_exit_travel(avail_h), Duration::from_millis(ms)).ease_out(),
-            );
+            bd_opacity.animate(tween("backdrop", 0.0, ms));
+            card_slide.animate(tween("panel", sheet_exit_travel(avail_h), ms));
         } else {
-            bd_opacity.animate(TweenTo::new(0.0, Duration::from_millis(EXIT_MS)).ease_out());
-            card_opacity.animate(TweenTo::new(0.0, Duration::from_millis(EXIT_MS)).ease_out());
-            card_slide.animate(
-                TweenTo::new(slide_from, Duration::from_millis(EXIT_MS)).ease_out(),
-            );
+            bd_opacity.animate(tween("backdrop", 0.0, EXIT_MS));
+            card_opacity.animate(tween("panel", 0.0, EXIT_MS));
+            card_slide.animate(tween("panel", slide_from, EXIT_MS));
         }
     });
 
@@ -1374,6 +1385,7 @@ impl DismissRouting {
 /// The author's sections for one open cycle: the scrolling `content` and
 /// the optional fixed `header` / `footer` around it.
 struct ModalParts {
+    test_id: crate::testing::Id,
     header: Option<Element>,
     content: Element,
     footer: Option<Element>,
@@ -1393,6 +1405,7 @@ impl ModalParts {
     #[cfg(test)]
     fn body(content: Element) -> Self {
         Self {
+            test_id: None,
             header: None,
             content,
             footer: None,
@@ -1471,7 +1484,7 @@ fn assemble_overlay(
     // blocks are view-wrapped by the macro). Wrap it in the padded, column body
     // view. Inter-item spacing is the content's own concern (wrap it in a
     // `Stack` for a gap); the body supplies padding + scroll behavior.
-    let ModalParts { header, content, footer, scrolls, fill, max_height, label } = parts;
+    let ModalParts { test_id, header, content, footer, scrolls, fill, max_height, label } = parts;
     let body_look = ModalStyles::body().overridden(styles.body.as_ref());
     let body = if scrolls {
         runtime_core::view(vec![content]).with_style(body_look).into_element()
@@ -1711,6 +1724,8 @@ fn assemble_overlay(
     // routes to `on_dismiss` (`None` for a non-dismissable modal, see
     // `DismissRouting`).
     let viewport_for_container = viewport_size();
+    let backdrop = crate::testing::tag(backdrop, crate::testing::part(test_id, "backdrop"));
+    let card = crate::testing::tag(card, crate::testing::part(test_id, "panel"));
     let mut overlay = runtime_core::overlay(vec![backdrop, card])
         .placement(ViewportPlacement::FullScreen)
         .backdrop(BackdropMode::None)
@@ -1745,7 +1760,7 @@ fn assemble_overlay(
     if let Some(d) = on_dismiss {
         overlay = overlay.on_dismiss(move || (d)());
     }
-    runtime_core::IntoElement::into_element(overlay)
+    crate::testing::tag(runtime_core::IntoElement::into_element(overlay), test_id)
 }
 
 #[cfg(test)]
@@ -2391,6 +2406,7 @@ mod tests {
     fn sectioned_portal(presentation: ModalPresentation, styles: &ModalSlotStyles) -> Element {
         assemble_overlay(
             ModalParts {
+                test_id: None,
                 header: Some(runtime_core::text("title").into_element()),
                 content: runtime_core::text("form").into_element(),
                 footer: Some(runtime_core::text("save").into_element()),
@@ -2483,6 +2499,7 @@ mod tests {
             for presentation in [ModalPresentation::Top, ModalPresentation::Sheet, ModalPresentation::FullScreen] {
                 let portal = assemble_overlay(
                     ModalParts {
+                        test_id: None,
                         header: None,
                         content: runtime_core::text("walk").into_element(),
                         footer: None,
@@ -2545,6 +2562,7 @@ mod tests {
             let build = |header: bool, footer: bool| {
                 let portal = assemble_overlay(
                     ModalParts {
+                        test_id: None,
                         header: header.then(|| runtime_core::text("title").into_element()),
                         content: runtime_core::text("form").into_element(),
                         footer: footer.then(|| runtime_core::text("save").into_element()),

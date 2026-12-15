@@ -47,6 +47,9 @@ component_styles! {
 #[runtime_core::props(styles = DividerStyles)]
 #[derive(Default, IdealystSchema)]
 pub struct DividerProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// Orientation of the separator line. Horizontal spans the parent's
     /// width (1px tall); Vertical spans its height (1px wide).
     pub axis: DividerAxis,
@@ -59,5 +62,5 @@ pub fn Divider(props: &DividerProps) -> Element {
     // A static `axis` takes the build-time fast path; a live one re-resolves
     // the axis in place.
     let style = DividerStyles::root().set(props.axis.clone()).overridden(props.styles.root.as_ref());
-    ui! { view(style = style) {} }
+    crate::testing::tag(ui! { view(style = style) {} }, props.test_id)
 }

@@ -205,3 +205,11 @@ misnamed component, the `strict-naming` Cargo feature turns
 
 See [[components]] for the component model and [[reactivity]] for the
 state and effect APIs the rules above lean on.
+
+## Robot coverage
+
+Check that a component's optional `test_id` reaches its root or action
+target. Exercise the loading or animation state under host-mock and check
+that exact waits for the component and moving parts clear on completion
+and cancellation. Keep endless indicators out of these waits. Follow
+`idea_ui::testing::part` for derived ids and preserve explicit item ids.

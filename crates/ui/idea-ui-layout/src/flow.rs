@@ -180,6 +180,9 @@ impl Default for FlowLabels {
 #[runtime_core::props]
 #[derive(IdealystSchema)]
 pub struct FlowProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// A screen of its own (the default) or inside a bare `Dialog`, which
     /// draws the dialog's head row in place of `header`.
     #[prop(static)]
@@ -225,6 +228,7 @@ pub struct FlowProps {
 impl Default for FlowProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             host: FlowHost::Screen,
             header: ui! { view {} },
             steps: Reactive::Static(Vec::new()),
@@ -282,6 +286,7 @@ impl Default for FlowProps {
 #[component(children)]
 pub fn Flow(props: FlowProps) -> Element {
     let FlowProps {
+        test_id,
         host,
         header,
         steps,
@@ -359,7 +364,7 @@ pub fn Flow(props: FlowProps) -> Element {
         let current = current.clone();
         move || (steps.get(), current.get())
     };
-    let sheet = step_sheet(sheet_open, close_sheet, list_key.clone(), on_step.clone(), labels.clone());
+    let sheet = step_sheet(test_id, sheet_open, close_sheet, list_key.clone(), on_step.clone(), labels.clone());
 
     if let FlowHost::Dialog { title: walk, on_close } = host {
         debug_assert!(companion.is_none(), "a Flow in a dialog has no room for a companion; it is not drawn");
@@ -393,6 +398,7 @@ pub fn Flow(props: FlowProps) -> Element {
                 actions
             }
         };
+        let frame = idea_ui::testing::tag(frame, test_id);
         return ui! {
             frame
             overlays
@@ -533,6 +539,7 @@ pub fn Flow(props: FlowProps) -> Element {
         }
     };
 
+    let frame = idea_ui::testing::tag(frame, test_id);
     ui! {
         Page(variant = PageVariant::Blank, header = header, body = frame)
         overlays
@@ -597,6 +604,7 @@ fn FlowLine(props: &FlowLineProps) -> Element {
 /// The step list as a sheet, for the step line's press. A done row jumps
 /// back and closes the sheet.
 fn step_sheet(
+    test_id: idea_ui::testing::Id,
     open: runtime_core::Signal<bool>,
     close: Rc<dyn Fn()>,
     key: impl Fn() -> (Vec<FlowStep>, usize) + Clone + 'static,
@@ -605,6 +613,7 @@ fn step_sheet(
 ) -> Element {
     ui! {
         Modal(
+            test_id = test_id,
             open = open,
             presentation = dialog_presentation(),
             on_dismiss = Some(close.clone()),

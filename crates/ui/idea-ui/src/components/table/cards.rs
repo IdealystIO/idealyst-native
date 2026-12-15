@@ -212,6 +212,11 @@ impl CardPlan {
 #[runtime_core::props(styles = TableStyles)]
 #[derive(IdealystSchema)]
 pub struct TableCardsProps {
+    /// True while the caller fetches records.
+    pub loading: bool,
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// The table's column specs — the same list the wide `Table` takes.
     /// Each column's `card` slot and `label` place it on the card.
     #[prop(static)]
@@ -292,6 +297,8 @@ pub struct TableCardsProps {
 impl Default for TableCardsProps {
     fn default() -> Self {
         Self {
+            loading: Reactive::Static(false),
+            test_id: None,
             columns: Vec::new(),
             row_count: Reactive::Static(0),
             row_id: Rc::new(|i: usize| RowId::from(i)),
@@ -322,6 +329,7 @@ fn default_selection_label(count: usize) -> String {
 
 /// Everything one card reads, shared by every card of the list.
 struct CardsModel {
+    test_id: crate::testing::Id,
     plan: CardPlan,
     row_id: Rc<dyn Fn(usize) -> RowId>,
     cell: Rc<dyn Fn(usize, &ColumnId) -> Element>,
@@ -342,6 +350,7 @@ struct CardsModel {
 impl Default for CardsModel {
     fn default() -> Self {
         CardsModel {
+            test_id: None,
             plan: CardPlan::new(&[], CARD_CELL_CAP, CardPresentation::default()),
             row_id: Rc::new(|i: usize| RowId::from(i)),
             cell: Rc::new(|_, _| runtime_core::view(Vec::new()).into_element()),
@@ -385,8 +394,12 @@ fn row_key(id: &RowId) -> u64 {
 /// A table's narrow form — see the module docs.
 #[component]
 pub fn TableCards(props: &TableCardsProps) -> Element {
+    let test_id = props.test_id;
+    let loading = props.loading.clone();
+    crate::testing::loading(test_id, move || loading.get());
     let hairline = props.presentation == CardPresentation::Hairline;
     let model = Rc::new(CardsModel {
+        test_id,
         plan: CardPlan::new(&props.columns, props.max_cells, props.presentation),
         row_id: props.row_id.clone(),
         cell: props.cell.clone(),
@@ -423,7 +436,7 @@ pub fn TableCards(props: &TableCardsProps) -> Element {
             let count = selection.with(|s| s.len());
             Some(name.as_ref().map_or_else(|| default_selection_label(count), |f| f(count)))
         });
-        select_all_line(selection, visible, label)
+        crate::testing::tag(select_all_line(selection, visible, label), crate::testing::part(test_id, "header"))
     });
     let header_style = TableStyles::cards_header().overridden(props.styles.cards_header.as_ref());
     let list = if props.content_sized {
@@ -439,7 +452,7 @@ pub fn TableCards(props: &TableCardsProps) -> Element {
     let list_style = TableStyles::cards_list().overridden(props.styles.cards_list.as_ref());
     let empty_override = props.styles.cards_empty.clone();
     let empty_style = move || TableStyles::cards_empty().overridden(empty_override.as_ref());
-    ui! {
+    crate::testing::tag(ui! {
         view(style = list_style) {
             if let Some(header) = header {
                 view(style = header_style) { header }
@@ -451,13 +464,14 @@ pub fn TableCards(props: &TableCardsProps) -> Element {
             }
             list
             Modal(
+                test_id = test_id,
                 open = rx!(detail_row.get().is_some()),
                 presentation = ModalPresentation::Sheet,
                 on_dismiss = Some(Rc::new(move || detail_row.set(None)) as Rc<dyn Fn()>),
                 content = move || detail_sheet(&detail_model),
             )
         }
-    }
+    }, test_id)
 }
 
 /// The default list: windowed over its own scroller (see the module docs).
@@ -499,11 +513,12 @@ fn windowed_cards(props: &TableCardsProps, model: Rc<CardsModel>, items: Signal<
 
 /// Row `i` as a hairline row or a framed card.
 fn record(model: &Rc<CardsModel>, i: usize, hairline: bool) -> Element {
-    if hairline {
+    let row = if hairline {
         ui! { TableCardRow(model = model.clone(), index = i) }
     } else {
         ui! { TableCardItem(model = model.clone(), index = i) }
-    }
+    };
+    crate::testing::tag(row, crate::testing::part(model.test_id, "row"))
 }
 
 /// A content-sized card's key: its row's id and the data generation, so a
@@ -967,6 +982,7 @@ pub(super) fn grid_or_cards(
 fn cards_props(t: &super::TableProps, rows: &super::VirtualRows) -> TableCardsProps {
     let count = rows.count.clone();
     TableCardsProps {
+        test_id: t.test_id,
         columns: t.columns.clone(),
         row_count: Reactive::derive(move || count()),
         row_id: rows.id.clone(),
@@ -994,6 +1010,8 @@ fn cards_props(t: &super::TableProps, rows: &super::VirtualRows) -> TableCardsPr
 /// rows of its own (they come from `VirtualRows`) and no element props.
 fn grid_props(t: &super::TableProps) -> super::TableProps {
     super::TableProps {
+        test_id: t.test_id,
+        loading: t.loading.clone(),
         children: Vec::new(),
         scroll_x: t.scroll_x.clone(),
         scroller: t.scroller.clone(),

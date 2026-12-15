@@ -179,6 +179,7 @@ impl Default for DateInputProps {
 /// Typed date input with a calendar popup. See the module docs.
 #[component]
 pub fn DateInput(props: DateInputProps) -> Element {
+    let test_id = props.test_id;
     let sheet_on_phone = props.sheet_on_phone;
     let value = props.value;
     // Re-anchored: a pick closes the popup that fired it (see
@@ -275,7 +276,7 @@ pub fn DateInput(props: DateInputProps) -> Element {
                 framed = false,
             )
         };
-        anchored_panel(AnchorTarget::from(anchor_ref), vec![calendar], close, sheet_on_phone)
+        anchored_panel(test_id, AnchorTarget::from(anchor_ref), vec![calendar], close, sheet_on_phone)
     };
     let popup = ui! {
         if open.get() {
@@ -381,6 +382,7 @@ impl Default for DateTimeInputProps {
 /// docs.
 #[component]
 pub fn DateTimeInput(props: DateTimeInputProps) -> Element {
+    let test_id = props.test_id;
     let sheet_on_phone = props.sheet_on_phone;
     let value = props.value;
     // Re-anchored: a pick closes the popup that fired it (see
@@ -512,7 +514,7 @@ pub fn DateTimeInput(props: DateTimeInputProps) -> Element {
             )
         };
 
-        anchored_panel(AnchorTarget::from(anchor_ref), vec![calendar, time_row], close, sheet_on_phone)
+        anchored_panel(test_id, AnchorTarget::from(anchor_ref), vec![calendar, time_row], close, sheet_on_phone)
     };
     let popup = ui! {
         if open.get() {

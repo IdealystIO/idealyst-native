@@ -154,6 +154,9 @@ const WINDOW_FULL: usize = 7;
 #[runtime_core::props(styles = PaginationStyles)]
 #[derive(IdealystSchema)]
 pub struct PaginationProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// Current page, 1-based. The host owns the signal.
     pub page: Signal<usize>,
     /// Total number of pages (>= 1).
@@ -181,6 +184,7 @@ pub const NEXT_PAGE_LABEL: &str = crate::labels::EN_NEXT_PAGE;
 impl Default for PaginationProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             page: runtime_core::signal(1),
             total: Reactive::Static(1),
             on_change: Rc::new(|_| {}),
@@ -278,6 +282,7 @@ fn page_cell(cell: Option<usize>, current: usize, on_change: Rc<dyn Fn(usize)>, 
 /// all stay correct.
 #[component]
 pub fn Pagination(props: PaginationProps) -> Element {
+    let test_id = props.test_id;
     let page = props.page;
     let total = props.total.clone();
     let parts = RowParts {
@@ -293,7 +298,7 @@ pub fn Pagination(props: PaginationProps) -> Element {
     // idealyst-lint-disable-next-line prefer-ui-control-flow -- keyed rebuild of one shape
     runtime_core::switch(
         move || (page.get(), total.get().max(1)),
-        move |&(current, total)| build_row(current, total, parts.clone()),
+        move |&(current, total)| crate::testing::tag(build_row(current, total, parts.clone()), test_id),
     )
 }
 

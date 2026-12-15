@@ -23,6 +23,9 @@ pub struct DrillCx {
 #[runtime_core::props]
 #[derive(IdealystSchema)]
 pub struct DrillSheetProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// Whether the sheet is up: see [`SheetProps::open`](super::SheetProps).
     pub open: bool,
     /// Close the sheet.
@@ -49,6 +52,7 @@ pub struct DrillSheetProps {
 impl Default for DrillSheetProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             open: Reactive::Static(false),
             on_dismiss: Rc::new(|| {}),
             level: signal(None),
@@ -84,6 +88,7 @@ fn drill_cx(level: Signal<Option<usize>>, dismiss: Rc<dyn Fn()>) -> DrillCx {
 /// ```
 #[component]
 pub fn DrillSheet(props: &DrillSheetProps) -> Element {
+    let test_id = props.test_id;
     let open = props.open.clone();
     let on_dismiss = props.on_dismiss.clone();
     let level = props.level;
@@ -127,6 +132,6 @@ pub fn DrillSheet(props: &DrillSheetProps) -> Element {
         }
     });
     ui! {
-        Sheet(open = open, on_dismiss = on_dismiss.clone(), content = { let content = content.clone(); move || content() })
+        Sheet(test_id = test_id, open = open, on_dismiss = on_dismiss.clone(), content = { let content = content.clone(); move || content() })
     }
 }

@@ -72,6 +72,9 @@ pub const ICON_TRANSITION_MS: u32 = 150;
 #[runtime_core::props(styles = IconStyles)]
 #[derive(IdealystSchema)]
 pub struct IconProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// The vector icon to render. Pass an `IconData` constant from an
     /// icon pack (e.g. `icons_lucide::SEARCH`). Only the constants you
     /// reference end up in the binary.
@@ -108,6 +111,7 @@ pub struct IconProps {
 impl Default for IconProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             data: Reactive::Static(EMPTY_ICON),
             size: Reactive::Static(ICON_DEFAULT_PX),
             tone: Reactive::Static(None),
@@ -167,6 +171,11 @@ pub fn Icon(props: &IconProps) -> Element {
     let (size, rotate, scale) = (props.size.clone(), props.rotate.clone(), props.scale.clone());
     let (flip_x, flip_y, transition_ms) = (props.flip_x.clone(), props.flip_y.clone(), props.transition_ms);
     let transform_live = !(rotate.is_static() && scale.is_static() && flip_x.is_static() && flip_y.is_static());
+    if transform_live && transition_ms > 0 && props.test_id.is_some() {
+        let (r, s, x, y) = (rotate.clone(), scale.clone(), flip_x.clone(), flip_y.clone());
+        let transform = move || (r.get(), s.get(), x.get(), y.get());
+        crate::testing::transform_transition(props.test_id, transition_ms, transform);
+    }
     let all_static = size.is_static() && !transform_live;
     let layer = move || {
         let mut rules = square(size.get());
@@ -218,7 +227,7 @@ pub fn Icon(props: &IconProps) -> Element {
         node = node.color(|| tokens().color.text().resolve());
     }
 
-    node.into_element()
+    crate::testing::tag(node.into_element(), props.test_id)
 }
 
 #[cfg(test)]

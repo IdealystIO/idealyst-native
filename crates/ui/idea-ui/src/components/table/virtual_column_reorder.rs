@@ -125,6 +125,7 @@ impl Session {
 /// A virtualized table's column-drag state — one per table, shared by
 /// every cell the grid mounts.
 pub(super) struct VirtualColumnReorder {
+    test_id: crate::testing::Id,
     on_reorder: Rc<dyn Fn(ColumnId, usize)>,
     /// Per grid column: the author column's id, `None` for an added one.
     ids: Vec<Option<ColumnId>>,
@@ -155,6 +156,7 @@ impl VirtualColumnReorder {
     /// the added ones), laid out on the grid `grid` fills at mount. Create
     /// it in the table's scope.
     pub(super) fn new(
+        test_id: crate::testing::Id,
         cols: &[Option<&TableColumn>],
         frozen: (usize, usize),
         widths: Rc<dyn Fn() -> Vec<f32>>,
@@ -164,6 +166,7 @@ impl VirtualColumnReorder {
         let activation =
             if runtime_core::platform().is_mobile() { Activation::long_press() } else { Activation::immediate() };
         let me = Rc::new_cyclic(|me| VirtualColumnReorder {
+            test_id,
             on_reorder,
             ids: cols.iter().map(|c| c.map(|c| c.id.clone())).collect(),
             lead: cols.iter().position(Option::is_some).unwrap_or(cols.len()),
@@ -211,6 +214,7 @@ impl VirtualColumnReorder {
     /// it passes slide aside. Only the held column's cells read the lift,
     /// so a pointer move re-runs those and no others.
     pub(super) fn bind_cell(&self, col: usize, cell: Ref<ViewHandle>) {
+        let test_id = self.test_id;
         if !self.movable(col) {
             return;
         }
@@ -240,7 +244,8 @@ impl VirtualColumnReorder {
             if first.replace(false) {
                 offset.set(to);
             } else if aimed.replace(to) != to {
-                offset.animate(SpringTo::new(to).stiffness(SLIDE_STIFFNESS).damping(SLIDE_DAMPING));
+                let animation = SpringTo::new(to).stiffness(SLIDE_STIFFNESS).damping(SLIDE_DAMPING);
+                offset.animate(crate::testing::tracked(test_id, "header", animation));
             }
         });
     }
@@ -443,6 +448,7 @@ mod tests {
             let moved = Rc::new(RefCell::new(Vec::new()));
             let out = moved.clone();
             let r = VirtualColumnReorder::new(
+                None,
                 &grid,
                 (1, 0),
                 Rc::new(|| vec![40.0, 100.0, 100.0, 100.0]),

@@ -846,6 +846,7 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
     let reorder = props.on_reorder.clone().map(|on_reorder| {
         let count: Rc<dyn Fn() -> usize> = Rc::new(move || items.with_untracked(|v| v.len()));
         VirtualReorder::new(
+            props.test_id,
             reorder_keeping_hover(on_reorder, hovered),
             row_height,
             count,
@@ -929,7 +930,7 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
             .collect();
         let widths: Rc<dyn Fn() -> Vec<f32>> = Rc::new(move || runtime_core::untrack(|| col_widths.get()));
         *shared.col_reorder.borrow_mut() =
-            Some(VirtualColumnReorder::new(&cols, shared.frozen, widths, handle.clone(), on_reorder));
+            Some(VirtualColumnReorder::new(props.test_id, &cols, shared.frozen, widths, handle.clone(), on_reorder));
     }
 
     if shared.drag_from_row {
@@ -1123,15 +1124,24 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
     // that read the row follow; nothing is rebuilt. A header cell has a class
     // of its own, so it is never pointed at a body row.
     let reuse_class = |c: usize, r: usize| if r == 0 { u64::MAX - c as u64 } else { c as u64 };
+    let test_id = props.test_id;
     let render = {
         let shared = shared.clone();
         move |at: runtime_core::ReadSignal<(usize, usize)>| {
             let (c, r) = runtime_core::untrack(|| at.get());
-            if r == 0 {
+            let cell = if r == 0 {
                 head_cell(&shared, c)
             } else {
                 body_cell(&shared, c, memo(move || at.get().1 - 1))
+            };
+            // A grid measures and recycles the cell's one root. Tag the
+            // view directly so a fragment cannot add a measurement box.
+            if c == 0 {
+                if let Some(id) = crate::testing::part(test_id, if r == 0 { "header" } else { "row" }) {
+                    table::set_cell_test_id(&cell, id);
+                }
             }
+            cell
         }
     };
     let key = {
@@ -1266,7 +1276,7 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
     let header_slot = props.header_slot;
     let footer_slot = props.footer_slot;
     let frame_ref = shared.cursor.as_ref().map_or_else(Ref::new, |c| c.frame);
-    ui! {
+    crate::testing::tag(ui! {
         view(style = frame, bind = frame_ref) {
             header_slot
             grid
@@ -1275,7 +1285,7 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
             }
             footer_slot
         }
-    }
+    }, test_id)
 }
 
 /// The style a grid cell starts from: its sheet with the table's override,

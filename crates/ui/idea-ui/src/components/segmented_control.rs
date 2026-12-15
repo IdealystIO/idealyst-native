@@ -412,6 +412,9 @@ impl SegmentOption {
 #[runtime_core::props(styles = SegmentedControlStyles)]
 #[derive(IdealystSchema)]
 pub struct SegmentedControlProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// Controlled selected value — the `id` of the chosen [`SegmentOption`].
     /// `Reactive<String>` — a `Signal<String>` the host owns, or a model-derived
     /// `rx!(...)` that maps a typed enum/bool to the matching option `id` (so the
@@ -447,6 +450,7 @@ impl Default for SegmentedControlProps {
     // Manual impl: `Rc<dyn Fn(String)>` doesn't derive `Default`.
     fn default() -> Self {
         Self {
+            test_id: None,
             value: Reactive::Static(String::new()),
             on_change: Rc::new(|_| {}),
             options: Vec::new(),
@@ -464,6 +468,7 @@ impl Default for SegmentedControlProps {
 #[component]
 pub fn SegmentedControl(props: SegmentedControlProps) -> Element {
     let styles = props.styles;
+    let root = props.test_id;
     let options = props.options;
     let value = props.value;
     let on_change = props.on_change;
@@ -474,13 +479,13 @@ pub fn SegmentedControl(props: SegmentedControlProps) -> Element {
     let values = SegmentedControlStyles::values().set(size.clone()).set(block);
     let track_style = SegmentedControlStyles::track().values(&values).overridden(styles.track.as_ref());
 
-    ui! {
+    crate::testing::tag(ui! {
         view(style = track_style) {
             for option in options {
-                segment(option, value.clone(), on_change.clone(), size.clone(), values.clone(), styles.clone())
+                segment(root, option, value.clone(), on_change.clone(), size.clone(), values.clone(), styles.clone())
             }
         }
-    }
+    }, root)
 }
 
 /// Build one segment pressable: the `value`-matched selected style and its
@@ -490,6 +495,7 @@ pub fn SegmentedControl(props: SegmentedControlProps) -> Element {
 /// idea-ui owns the styled wrapper), so the segment is built with the
 /// builder fns — the same shape `Tabs::tab_button` uses.
 fn segment(
+    root: crate::testing::Id,
     option: SegmentOption,
     value: Reactive<String>,
     on_change: Rc<dyn Fn(String)>,
@@ -498,7 +504,7 @@ fn segment(
     styles: SegmentedControlSlotStyles,
 ) -> Element {
     let id = option.id;
-    let test_id = option.test_id;
+    let test_id = option.test_id.or_else(|| crate::testing::part(crate::testing::part(root, "segment"), &id));
 
     // The press commits this segment's own `id`.
     let id_for_press = id.clone();
@@ -508,6 +514,7 @@ fn segment(
     // label, and its adornments' glyphs — a memo, so a value change that leaves
     // this segment's state alone wakes none of them.
     let selected = memo(move || value.get() == id);
+    crate::testing::selection(root, test_id, move || (selected.get(), 150));
     let picked = derived(move || SegmentedControlSelected::from(selected.get()));
 
     let seg_style = SegmentedControlStyles::segment()

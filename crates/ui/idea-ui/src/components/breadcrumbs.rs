@@ -176,6 +176,9 @@ impl runtime_core::previews::PropControl for Crumb {
 #[runtime_core::props(styles = BreadcrumbsStyles)]
 #[derive(IdealystSchema)]
 pub struct BreadcrumbsProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// The trail, root-first. The last item renders as the current page
     /// (emphasized, not clickable).
     #[prop(example = vec![
@@ -201,6 +204,7 @@ pub struct BreadcrumbsProps {
 impl Default for BreadcrumbsProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             items: Vec::new(),
             separator: Reactive::Static("/".to_string()),
             separator_icon: Reactive::Static(None),
@@ -293,7 +297,7 @@ pub fn Breadcrumbs(props: BreadcrumbsProps) -> Element {
     }
 
     let row_style = BreadcrumbsStyles::row().overridden(props.styles.row.as_ref());
-    ui! { view(style = row_style) { kids } }
+    crate::testing::tag(ui! { view(style = row_style) { kids } }, props.test_id)
 }
 
 #[cfg(test)]

@@ -287,6 +287,7 @@ pub fn Switch(props: &SwitchProps) -> Element {
     let values = with_tone(SwitchStyles::values().set(props.variant.clone()).set(props.size.clone()), &props.tone);
 
     // --- thumb: a white puck whose TranslateX animates the slide ---
+    let test_id = props.test_id;
     let thumb_ref: Ref<ViewHandle> = Ref::new();
     let travel = travel_for(size);
     let av: AnimatedValue<f32> = AnimatedValue::new(if value.get() { travel } else { 0.0 });
@@ -296,7 +297,9 @@ pub fn Switch(props: &SwitchProps) -> Element {
     // `mem::forget` (a leak outside framework core).
     effect!({
         let target = if value.get() { travel } else { 0.0 };
-        av.animate(TweenTo::new(target, Duration::from_millis(SWITCH_ANIM_MS)).ease_out());
+        if av.get() == target && !av.is_animating() { return; }
+        let animation = TweenTo::new(target, Duration::from_millis(SWITCH_ANIM_MS)).ease_out();
+        av.animate(crate::testing::tracked(test_id, "thumb", animation));
     });
 
     // Optional glyph centered in the thumb, sized per step by the
@@ -312,7 +315,7 @@ pub fn Switch(props: &SwitchProps) -> Element {
             .into_element()],
         None => Vec::new(),
     };
-    let thumb = runtime_core::view(thumb_kids)
+    let thumb = with_test_id!(runtime_core::view(thumb_kids), crate::testing::part(test_id, "thumb"))
         .with_style(SwitchStyles::thumb().values(&values).overridden(styles.thumb.as_ref()))
         .bind(thumb_ref)
         .into_element();

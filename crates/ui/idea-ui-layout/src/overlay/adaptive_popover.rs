@@ -12,6 +12,9 @@ use crate::Slot;
 #[runtime_core::props]
 #[derive(IdealystSchema)]
 pub struct AdaptivePopoverProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// The open state. The surface closes itself through it on an
     /// outside press, Escape or back.
     pub open: Signal<bool>,
@@ -39,6 +42,7 @@ pub struct AdaptivePopoverProps {
 impl Default for AdaptivePopoverProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             open: signal(false),
             target: None,
             title: None,
@@ -67,6 +71,7 @@ impl Default for AdaptivePopoverProps {
 /// ```
 #[component]
 pub fn AdaptivePopover(props: &AdaptivePopoverProps) -> Element {
+    let test_id = props.test_id;
     let open = props.open;
     let target = props.target.clone();
     let title = props.title.clone();
@@ -99,7 +104,7 @@ pub fn AdaptivePopover(props: &AdaptivePopoverProps) -> Element {
                         }
                     });
                     ui! {
-                        Sheet(open = rx!(open.get()), on_dismiss = on_dismiss.clone(), content = { let sheet = sheet.clone(); move || sheet() })
+                        Sheet(test_id = test_id, open = rx!(open.get()), on_dismiss = on_dismiss.clone(), content = { let sheet = sheet.clone(); move || sheet() })
                     }
                 }
             }
@@ -112,6 +117,7 @@ pub fn AdaptivePopover(props: &AdaptivePopoverProps) -> Element {
                     ui! {
                         if open.get() {
                             Popover(
+                                test_id = test_id,
                                 target = target.clone(),
                                 side = side,
                                 align = align,

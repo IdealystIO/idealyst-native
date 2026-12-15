@@ -1,5 +1,9 @@
 //! `Toast` — transient, auto-dismissing notifications.
 //!
+//! Set `ToastHost(test_id = Some("alerts"))` to wait for all entering or leaving cards. A
+//! card defaults to `alerts_card`. Name one notification with
+//! `Toast::new("Saved").test_id("saved").push()`.
+//!
 //! Toasts are pushed imperatively from anywhere (event handlers,
 //! async completions) and rendered by a single [`ToastHost`] mounted
 //! once near the app root:
@@ -154,6 +158,8 @@ pub const TOAST_EDGE_GAP: f32 = 16.0;
 /// [`Toast`] builder; consumed by [`ToastHost`]'s reactive list.
 #[derive(Clone, runtime_core::Remote)]
 pub struct ToastEntry {
+    /// Optional per-notification robot id.
+    pub test_id: Option<&'static str>,
     /// Process-unique id. Pass to [`dismiss_toast`] to close early.
     pub id: u64,
     /// Content builder, re-run by the card's `presence`. Built by the
@@ -179,7 +185,7 @@ pub struct ToastEntry {
 /// state, so a `leaving` flip or membership change always notifies.
 impl PartialEq for ToastEntry {
     fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
+        self.test_id == other.test_id && self.id == other.id
             && self.leaving == other.leaving
             && Rc::ptr_eq(&self.render, &other.render)
     }
@@ -188,6 +194,7 @@ impl PartialEq for ToastEntry {
 impl Default for ToastEntry {
     fn default() -> Self {
         Self {
+            test_id: None,
             id: 0,
             render: Rc::new(|| runtime_core::view(Vec::new()).into_element()),
             leaving: false,
@@ -292,6 +299,7 @@ enum ToastClose {
 /// built element: the card may rebuild its surface and `Element` isn't
 /// `Clone`, so the slot has to be re-buildable.
 pub struct Toast {
+    test_id: crate::testing::Id,
     message: String,
     body: Option<String>,
     tone: ToneRef,
@@ -305,6 +313,7 @@ impl Toast {
     /// the default variant, no body, no action, close ✕ on.
     pub fn new(message: impl Into<String>) -> Self {
         Self {
+            test_id: None,
             message: message.into(),
             body: None,
             tone: idea_theme::extensible::tone::Neutral.into(),
@@ -312,6 +321,12 @@ impl Toast {
             action: None,
             close: ToastClose::Auto,
         }
+    }
+
+    /// Name this notification for robot lookup and enter/exit waits.
+    pub fn test_id(mut self, id: &'static str) -> Self {
+        self.test_id = Some(id);
+        self
     }
 
     /// Semantic palette (Success/Danger/…).
@@ -357,13 +372,13 @@ impl Toast {
     /// Enqueue the toast. Returns its id (pass to [`dismiss_toast`] to
     /// close it early).
     pub fn push(self) -> u64 {
-        enqueue(move |id| ToastEntry { id, render: self.into_render(id), leaving: false })
+        enqueue(move |id| ToastEntry { test_id: self.test_id, id, render: self.into_render(id), leaving: false })
     }
 
     /// Build the re-runnable content closure for this toast, given the id
     /// the queue assigned it. Shared by [`push`](Self::push) and tests.
     fn into_render(self, id: u64) -> Rc<dyn Fn() -> Element> {
-        let Toast { message, body, tone, variant, action, close } = self;
+        let Toast { message, body, tone, variant, action, close, .. } = self;
         Rc::new(move || {
             let action_node = action.as_ref().map(|build| build());
             let close = match &close {
@@ -431,6 +446,7 @@ pub fn push_standard_toast(message: String, tone: ToneRef, variant: AlertVariant
 pub fn push_toast_node(render: impl Fn(u64) -> Element + 'static) -> u64 {
     let render = Rc::new(render);
     enqueue(move |id| ToastEntry {
+        test_id: None,
         id,
         render: Rc::new(move || render(id)),
         leaving: false,
@@ -499,6 +515,12 @@ fn remove_toast(id: u64) {
 #[runtime_core::props(styles = ToastStyles)]
 #[derive(IdealystSchema)]
 pub struct ToastCardProps {
+    /// Also hold the host's id while this notification moves.
+    #[prop(static)]
+    pub host_test_id: Option<&'static str>,
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// The queued toast this card renders. Supplied by [`ToastHost`]'s
     /// reactive list, not authored directly.
     #[prop(static)]
@@ -507,7 +529,12 @@ pub struct ToastCardProps {
 
 impl Default for ToastCardProps {
     fn default() -> Self {
-        Self { entry: ToastEntry::default(), styles: Default::default() }
+        Self {
+            test_id: None,
+            host_test_id: None,
+            entry: ToastEntry::default(),
+            styles: Default::default(),
+        }
     }
 }
 
@@ -519,6 +546,10 @@ impl Default for ToastCardProps {
 pub fn ToastCard(props: &ToastCardProps) -> Element {
     let entry = props.entry.clone();
     let id = entry.id;
+    let test_id = entry.test_id.or(props.test_id);
+    let visible = move || queue().get().iter().any(|e| e.id == id && !e.leaving);
+    crate::testing::transition(test_id, &[], TOAST_ANIM_MS, true, visible);
+    crate::testing::transition(props.host_test_id, &[], TOAST_ANIM_MS, true, visible);
     let render = entry.render.clone();
 
     // The card content on its opaque layer, re-run by `presence`.
@@ -559,7 +590,7 @@ pub fn ToastCard(props: &ToastCardProps) -> Element {
     // Every slot is composed for the premint dump whether or not a toast
     // showed during its crawl, so the card's class has CSS even though a
     // card first builds at push time.
-    runtime_core::view(vec![card.into_element()])
+    with_test_id!(runtime_core::view(vec![card.into_element()]), test_id)
         .with_style(ToastStyles::card().overridden(props.styles.card.as_ref()))
         .into_element()
 }
@@ -648,6 +679,9 @@ fn edge_gap_rules(gap: f32) -> StyleRules {
 #[runtime_core::props(styles = ToastStyles)]
 #[derive(IdealystSchema)]
 pub struct ToastHostProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// Which of the nine viewport regions the toast stack anchors to.
     /// Default [`BottomLeft`](ToastPlacement::BottomLeft).
     pub placement: ToastPlacement,
@@ -659,6 +693,7 @@ pub struct ToastHostProps {
 impl Default for ToastHostProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             placement: Reactive::Static(ToastPlacement::default()),
             edge_gap: Reactive::Static(TOAST_EDGE_GAP),
             styles: Default::default(),
@@ -686,10 +721,12 @@ pub fn ToastHost(props: &ToastHostProps) -> Element {
     let styles = props.styles.clone();
     // The fixed-width stack of cards.
     let stack_style = ToastStyles::stack().overridden(styles.stack.as_ref());
+    let test_id = props.test_id;
+    let card_id = crate::testing::part(test_id, "card");
     let stack = ui! {
         view(style = stack_style) {
             for entry in q, key = entry.id {
-                ToastCard(entry = entry, styles = styles.clone())
+                ToastCard(test_id = card_id, host_test_id = test_id, entry = entry, styles = styles.clone())
             }
         }
     };
@@ -701,7 +738,7 @@ pub fn ToastHost(props: &ToastHostProps) -> Element {
         .set(placement.position())
         .inline(edge_gap_rules(gap))
         .overridden(props.styles.positioner.as_ref());
-    let positioner = runtime_core::view(vec![stack]).with_style(positioner_style).into_element();
+    let positioner = with_test_id!(runtime_core::view(vec![stack]), test_id).with_style(positioner_style).into_element();
 
     runtime_core::overlay(vec![positioner])
         .placement(placement.viewport())

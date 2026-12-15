@@ -52,10 +52,11 @@ impl SheetChoice {
 /// While it slides out its content takes no presses, so a second tap cannot
 /// pick again.
 pub(crate) fn picker_sheet(
+    test_id: crate::testing::Id,
     on_dismiss: Option<Rc<dyn Fn()>>,
     content: impl Fn() -> Vec<Element> + 'static,
 ) -> Element {
-    picker_sheet_with_head(on_dismiss, None, content)
+    picker_sheet_with_head(test_id, on_dismiss, None, content)
 }
 
 /// Builds a sheet's pinned head, handed the sheet's own close.
@@ -64,16 +65,18 @@ pub(crate) type SheetHead = Rc<dyn Fn(Rc<dyn Fn()>) -> Element>;
 /// [`picker_sheet`] with a `head` pinned above the content: it stays put
 /// while the content scrolls under it.
 pub(crate) fn picker_sheet_with_head(
+    test_id: crate::testing::Id,
     on_dismiss: Option<Rc<dyn Fn()>>,
     head: Option<SheetHead>,
     content: impl Fn() -> Vec<Element> + 'static,
 ) -> Element {
-    picker_sheet_framed(on_dismiss, head, None, content)
+    picker_sheet_framed(test_id, on_dismiss, head, None, content)
 }
 
 /// [`picker_sheet_with_head`] with a `foot` pinned below the content too: a
 /// `Menu`'s footer, which stays reachable however long its rows run.
 pub(crate) fn picker_sheet_framed(
+    test_id: crate::testing::Id,
     on_dismiss: Option<Rc<dyn Fn()>>,
     head: Option<SheetHead>,
     foot: Option<Rc<dyn Fn() -> Element>>,
@@ -107,6 +110,7 @@ pub(crate) fn picker_sheet_framed(
     let footer = ModalSection(foot);
     ui! {
         Modal(
+            test_id = test_id,
             open = shown,
             presentation = ModalPresentation::Sheet,
             on_dismiss = Some(dismiss),

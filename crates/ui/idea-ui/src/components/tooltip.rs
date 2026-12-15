@@ -128,6 +128,9 @@ pub const TOOLTIP_SKIP_DELAY_MS: u32 = 300;
 #[runtime_core::props(styles = TooltipStyles)]
 #[derive(IdealystSchema)]
 pub struct TooltipProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// Bubble text. `Reactive<String>` — static or live.
     #[schema(constraint = "reactive: static String or Signal/rx!")]
     #[prop(example = "Saves your changes")]
@@ -163,6 +166,7 @@ pub struct TooltipProps {
 impl Default for TooltipProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             text: Reactive::Static(String::new()),
             side: Reactive::Static(ElementSide::Above),
             align: Reactive::Static(ElementAlign::Center),
@@ -466,7 +470,8 @@ pub fn Tooltip(props: TooltipProps) -> Element {
     for c in props.children {
         ChildList::append_to(c, &mut kids);
     }
-    let anchor = runtime_core::view(kids)
+    let panel = crate::testing::part(props.test_id, "panel");
+    let anchor = with_test_id!(runtime_core::view(kids), props.test_id)
         .bind(anchor_ref)
         // Desktop/web: pointer enter → show (after the delay unless warm),
         // leave → hide. No-op on touch.
@@ -485,7 +490,7 @@ pub fn Tooltip(props: TooltipProps) -> Element {
             {
                 runtime_core::anchored_overlay(
                     AnchorTarget::from(anchor_ref),
-                    vec![bubble_box(text.clone(), &styles)],
+                    vec![crate::testing::tag(bubble_box(text.clone(), &styles), panel)],
                 )
                 .side(side)
                 .align(align)

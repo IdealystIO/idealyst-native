@@ -150,6 +150,9 @@ marker_into_axis!(CardVariant {
 #[runtime_core::props(styles = CardStyles)]
 #[derive(IdealystSchema)]
 pub struct CardProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// Surface skeleton: `Regular` (page surface + border), `Outline`
     /// (border only), `Flat` (secondary fill, no border), `Elevated`
     /// (raised surface + shadow), or an app-defined [`CardVariant`].
@@ -176,6 +179,7 @@ pub struct CardProps {
 impl Default for CardProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             variant: Reactive::Static(CardVariant::default()),
             padding: Reactive::Static(CardPadding::default()),
             tone: Reactive::Static(None),
@@ -220,6 +224,12 @@ fn tint(tone: Option<ToneRef>) -> StyleRules {
 /// shadow on iOS/macOS.
 #[component(children)]
 pub fn Card(props: CardProps) -> Element {
+    if props.test_id.is_some() && !(props.variant.is_static() && props.tone.is_static()) {
+        let (variant, tone) = (props.variant.clone(), props.tone.clone());
+        crate::testing::transition(props.test_id, &[], 250, false, move || {
+            (variant.get(), tone.get().map(|t| t.key()))
+        });
+    }
     let style = CardStyles::root().set(props.variant.clone()).set(props.padding.clone());
     // The intent tint resolves after the `variant` axis (whose arms set the
     // surface background), so it rides the INLINE layer — and premints.
@@ -236,7 +246,7 @@ pub fn Card(props: CardProps) -> Element {
     for c in props.children {
         ChildList::append_to(c, &mut children);
     }
-    ui! { view(style = style) { children } }
+    crate::testing::tag(ui! { view(style = style) { children } }, props.test_id)
 }
 
 #[cfg(test)]

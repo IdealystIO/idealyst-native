@@ -110,6 +110,7 @@ pub fn ActionMenu(props: &ActionMenuProps) -> Element {
                 )
             }
             ActionMenuSurface(
+                test_id = test_id,
                 open = open,
                 target = Some(AnchorTarget::from(trigger)),
                 heading = heading.clone(),
@@ -122,6 +123,9 @@ pub fn ActionMenu(props: &ActionMenuProps) -> Element {
 #[runtime_core::props]
 #[derive(IdealystSchema)]
 pub struct ActionMenuSurfaceProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// The open state. The surface closes itself through it: on a
     /// dismissal, and before an entry's handler runs.
     pub open: Signal<bool>,
@@ -140,6 +144,7 @@ pub struct ActionMenuSurfaceProps {
 impl Default for ActionMenuSurfaceProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             open: signal(false),
             target: None,
             heading: Reactive::Static(None),
@@ -161,6 +166,7 @@ impl Default for ActionMenuSurfaceProps {
 /// ```
 #[component]
 pub fn ActionMenuSurface(props: &ActionMenuSurfaceProps) -> Element {
+    let test_id = props.test_id;
     let open = props.open;
     let target = props.target.clone();
     let heading = props.heading.clone();
@@ -190,7 +196,7 @@ pub fn ActionMenuSurface(props: &ActionMenuSurfaceProps) -> Element {
     let on_dismiss: Rc<dyn Fn()> = Rc::new(move || open.set(false));
     ui! {
         if open.get() {
-            Menu(target = target.clone(), on_dismiss = Some(on_dismiss.clone()), sheet_on_phone = true) {
+            Menu(test_id = test_id, target = target.clone(), on_dismiss = Some(on_dismiss.clone()), sheet_on_phone = true) {
                 MenuHeading(source = heading.clone())
                 // A static list: keyed by position for identity only (two
                 // rules have no label to tell them apart).
@@ -383,6 +389,8 @@ fn MenuEntry(props: &MenuEntryProps) -> Element {
     let (on, busy) = (action.selected_now(), action.busy_now());
     let trailing = marked.then(|| ui! { EntryMark(on = on.clone(), busy = busy.clone()) });
     let (off, spinning) = (action.disabled_now(), action.busy_now());
+    let loading = spinning.clone();
+    idea_ui::testing::loading(action.test_id, move || loading.get());
     ui! {
         MenuItem(
             label = action.label.clone(),

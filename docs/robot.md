@@ -259,6 +259,32 @@ fix it by waiting on a named id, or mark the work `background`. In
 process (`invoke_command`, with no transport to answer later)
 `wait_settled` is one look and the actions do not wait.
 
+### Waiting on a component
+
+Give the component a stable `test_id` and use the same name for a wait.
+For example, a screen can render
+`Table(test_id = Some("orders"), loading = fetching, virtualized = Some(rows), columns = columns)`.
+Pass the signal that covers the request, including refreshes. Clear it on
+success, failure or cancellation. The table cannot infer a fetch from its row count.
+
+```rust,ignore
+app.wait_settled(&["orders"]);
+app.test_id("edit").click();
+app.wait_settled(&["editor_panel"]);
+app.wait_settled(&["editor"]);
+```
+
+A Modal named `editor` holds `editor_backdrop` for the fade and
+`editor_panel` for panel motion. Both also hold `editor`. A Drawer uses
+`_scrim` and `_panel`. Names match exactly, so a root wait covers the
+component's own work without matching arbitrary names with the same prefix.
+A settled id can be absent. Use a locator assertion to require visibility.
+A button with `loading = true` stays busy until the flag clears. Spinner,
+Skeleton and endless progress indicators leave waits free to finish.
+
+See the [component id table](../crates/ui/idea-ui/TESTING.md#robot-ids-and-settling)
+for part names, explicit item ids and lifecycle details.
+
 ## Native input: `tap_native`, `drag_native`, `hover_native`, `press_native`, `context_click`, `key`
 
 `tap_native {element_id}` taps the element's center with real platform

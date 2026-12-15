@@ -1311,3 +1311,15 @@ fn regression_a_wait_in_the_app_is_bounded_by_the_test_timeout_and_the_reply_win
     let tap = &m.requests.iter().rev().find(|(c, _)| c == "tap_native").unwrap().1;
     assert!(tap.get("timeout_ms").is_none(), "{tap}");
 }
+
+#[test]
+fn a_surface_and_its_panel_are_independent_exact_waits() {
+    let (addr, state) = spawn_mock_app_with(Mock { unsettled: 1, ..Mock::default() });
+    let mut app = App::connect(addr).unwrap();
+    app.wait_settled(&["editor"]);
+    app.wait_settled(&["editor_panel"]);
+    let ids: Vec<_> = state.lock().unwrap().requests.iter()
+        .filter(|(cmd, _)| cmd == "wait_settled")
+        .map(|(_, args)| args["ids"].clone()).collect();
+    assert_eq!(ids, [json!(["editor"]), json!(["editor"]), json!(["editor_panel"])]);
+}

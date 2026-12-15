@@ -412,6 +412,7 @@ impl Default for RadioProps {
 #[component]
 pub fn Radio(props: &RadioProps) -> Element {
     let selected = props.selected;
+    crate::testing::transition(props.test_id, &[], 150, false, move || selected.get());
     let styles = props.styles.clone();
     let values = with_tone(RadioStyles::values().set(props.variant.clone()).set(props.size.clone()), &props.tone);
     let label_style = RadioStyles::label().values(&values).overridden(styles.label.as_ref());
@@ -497,6 +498,9 @@ impl runtime_core::previews::PropControl for RadioOption {
 #[runtime_core::props(styles = RadioStyles)]
 #[derive(IdealystSchema)]
 pub struct RadioGroupProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// The selected option's id. The host owns the signal.
     #[prop(example = runtime_core::signal(String::from("yearly")))]
     pub value: Signal<String>,
@@ -530,6 +534,7 @@ pub struct RadioGroupProps {
 impl Default for RadioGroupProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             value: runtime_core::signal(String::new()),
             on_change: Rc::new(|_| {}),
             options: Vec::new(),
@@ -549,6 +554,7 @@ impl Default for RadioGroupProps {
 /// Options are stacked in a column or row per `axis`.
 #[component]
 pub fn RadioGroup(props: RadioGroupProps) -> Element {
+    let root = props.test_id;
     let value = props.value;
     let on_change = props.on_change.clone();
     let styles = props.styles.clone();
@@ -567,7 +573,9 @@ pub fn RadioGroup(props: RadioGroupProps) -> Element {
             let on_select: Rc<dyn Fn()> = Rc::new(move || (on_change_for_row)(id_for_select.clone()));
 
             let a11y_label = option.label.get();
-            let test_id = option.test_id;
+            let test_id = option.test_id.or_else(|| crate::testing::part(crate::testing::part(root, "radio"), &id));
+            let key = id.clone();
+            crate::testing::selection(root, test_id, move || (value.get() == key, 150));
             let label = runtime_core::text(option.label)
                 .with_style(RadioStyles::label().values(&values).overridden(styles.label.as_ref()))
                 .into_element();
@@ -587,13 +595,13 @@ pub fn RadioGroup(props: RadioGroupProps) -> Element {
 
     let group_style = RadioStyles::group().values(&values).set(props.axis.clone()).overridden(styles.group.as_ref());
     let options = props.options;
-    runtime_core::ui! {
+    crate::testing::tag(runtime_core::ui! {
         view(style = group_style) {
             for option in options {
                 option_row(option)
             }
         }
-    }
+    }, root)
 }
 
 #[cfg(test)]

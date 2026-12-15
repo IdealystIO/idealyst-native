@@ -1,5 +1,8 @@
 //! `Drawer` — a themed side panel wrapping a swap navigator's outlet.
 //!
+//! A robot `test_id` names the container. Opening and closing hold it along with
+//! `<id>_scrim` and `<id>_panel`.
+//!
 //! Under the outlet model the drawer is *author layout*, not a navigator kind:
 //! wrap `{nav.outlet}` in a `Drawer`, put nav links in its `sidebar`, and the
 //! drawer owns its own open/close state. There is no `Custom(DrawerCmd)` on the
@@ -147,6 +150,9 @@ fn panel_sheet(width: f32, side: DrawerSide) -> Rc<StyleSheet> {
 #[runtime_core::props]
 #[derive(IdealystSchema)]
 pub struct DrawerProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// The panel content — nav links, header, etc. Wired by the author; a link
     /// typically calls `on_select` then `is_open.set(false)`.
     pub sidebar: Vec<Element>,
@@ -165,6 +171,7 @@ pub struct DrawerProps {
 impl Default for DrawerProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             sidebar: Vec::new(),
             is_open: runtime_core::signal(false),
             side: Reactive::Static(DrawerSide::Start),
@@ -179,9 +186,11 @@ impl Default for DrawerProps {
 /// `is_open`.
 #[component(children)]
 pub fn Drawer(props: DrawerProps) -> Element {
+    let test_id = props.test_id;
     let is_open = props.is_open;
     let side = props.side.get();
     let width = props.width.get();
+    idea_ui::testing::transition(test_id, &["scrim", "panel"], SLIDE_MS, false, move || is_open.get());
     let content = props.children;
     let sidebar = props.sidebar;
 
@@ -208,7 +217,11 @@ pub fn Drawer(props: DrawerProps) -> Element {
     // Scrim: a full-bleed pressable that closes on tap; `pointer_events: None`
     // when closed lets taps fall through to the content. Built via the fn form
     // (`pressable` isn't an attribute primitive).
-    let scrim: Element = pressable(Vec::new(), close).with_style(scrim_style).into();
+    let scrim = pressable(Vec::new(), close).with_style(scrim_style);
+    let scrim: Element = match idea_ui::testing::part(test_id, "scrim") {
+        Some(id) => scrim.test_id(id),
+        None => scrim,
+    }.into();
 
     // Panel: the sliding side panel, its themed background from `Surface`. The
     // sidebar is a received-children Vec, so flatten it into `children` and
@@ -233,14 +246,14 @@ pub fn Drawer(props: DrawerProps) -> Element {
     for c in content {
         ChildList::append_to(c, &mut children);
     }
-    children.push(scrim);
-    children.push(panel);
-
-    ui! {
+    let panel = idea_ui::testing::tag(panel, idea_ui::testing::part(test_id, "panel"));
+    idea_ui::testing::tag(ui! {
         view(style = container_style) {
             children
+            scrim
+            panel
         }
-    }
+    }, test_id)
 }
 
 #[cfg(test)]
@@ -290,6 +303,7 @@ mod tests {
         with_test_world(|| {
             let is_open = runtime_core::signal(false);
             let drawer = Drawer(DrawerProps {
+                test_id: None,
                 sidebar: vec![text("SIDEBAR").into()],
                 is_open,
                 side: Reactive::Static(DrawerSide::Start),
@@ -317,6 +331,7 @@ mod tests {
     fn drawer_panel_is_a_flex_column() {
         with_test_world(|| {
             let drawer = Drawer(DrawerProps {
+                test_id: None,
                 sidebar: vec![text("SIDEBAR").into()],
                 is_open: runtime_core::signal(true),
                 side: Reactive::Static(DrawerSide::Start),
@@ -346,6 +361,7 @@ mod tests {
         with_test_world(|| {
             let is_open = runtime_core::signal(false);
             let drawer = Drawer(DrawerProps {
+                test_id: None,
                 sidebar: vec![text("SIDEBAR").into()],
                 is_open,
                 side: Reactive::Static(DrawerSide::Start),
@@ -381,6 +397,7 @@ mod tests {
         with_test_world(|| {
             let is_open = runtime_core::signal(false);
             let drawer = Drawer(DrawerProps {
+                test_id: None,
                 sidebar: vec![text("SIDEBAR").into()],
                 is_open,
                 side: Reactive::Static(DrawerSide::End),

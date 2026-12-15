@@ -156,6 +156,9 @@ pub enum FrameSurface {
 #[runtime_core::props]
 #[derive(IdealystSchema)]
 pub struct AppFrameProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// The sidebar's content: the app's destinations. Built once; the
     /// same nodes serve the pinned column and the drawer.
     pub sidebar: Vec<Element>,
@@ -177,6 +180,7 @@ pub struct AppFrameProps {
 impl Default for AppFrameProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             sidebar: Vec::new(),
             state: SidebarState::default(),
             surface: Reactive::Static(FrameSurface::Flat),
@@ -219,7 +223,7 @@ impl Default for AppFrameProps {
 /// ```
 #[component(children)]
 pub fn AppFrame(props: AppFrameProps) -> Element {
-    let AppFrameProps { sidebar, state, surface, sidebar_width, children } = props;
+    let AppFrameProps { test_id, sidebar, state, surface, sidebar_width, children } = props;
     // The `#[component(children)]` slot's flatten, not a staged list.
     let mut screen = Vec::with_capacity(children.len());
     for c in children {
@@ -263,6 +267,7 @@ pub fn AppFrame(props: AppFrameProps) -> Element {
     ui! {
         view(style = FrameGround().surface(ground)) {
             AppShell(
+                test_id = test_id,
                 sidebar = vec![ui! { view(style = FrameSidebar().surface(side)) { destinations } }],
                 is_open = state.drawer,
                 pin_at = PIN_AT,

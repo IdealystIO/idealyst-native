@@ -1301,6 +1301,9 @@ pub use runtime_shared::__wasm_split;
 /// The names the macro spells as `::runtime_core::robot::…`, resolved
 /// against the vocabulary method registry.
 pub mod robot {
+    pub use crate::robot::{busy, with_test_id, Busy};
+    /// Whether the runtime collects robot ids and named work.
+    pub const ENABLED: bool = cfg!(feature = "robot");
     pub use crate::robot_methods::{
         __attach_component_methods, register_component, ComponentInstanceId,
         ComponentRegistration, Method,

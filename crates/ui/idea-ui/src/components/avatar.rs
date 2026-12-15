@@ -130,6 +130,9 @@ marker_into_axis!(AvatarVariant {
 #[runtime_core::props(styles = AvatarStyles)]
 #[derive(IdealystSchema)]
 pub struct AvatarProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// Optional image source — a URL **or** a bundled
     /// [`Asset`](runtime_core::assets::Asset), via
     /// [`ImageSource`]. When `Some`, an image renders and the initials are
@@ -156,6 +159,7 @@ pub struct AvatarProps {
 impl Default for AvatarProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             src: Reactive::Static(None),
             initials: Reactive::Static(String::new()),
             tone: tone::Neutral.into(),
@@ -198,6 +202,7 @@ pub fn Avatar(props: &AvatarProps) -> Element {
     // (the active branch is rebuilt, the hidden one's effects dropped). When
     // `src` is `Static` we keep the build-time branch (no per-node `When`
     // anchor) — mirrors how the style sinks above collapse for static props.
+    let test_id = props.test_id;
     let build_image = {
         let src = props.src.clone();
         let container_style = container_style.clone();
@@ -217,11 +222,11 @@ pub fn Avatar(props: &AvatarProps) -> Element {
             // (including its loud arm for a variant added upstream).
             // idealyst-lint-disable-next-line prefer-ui-macro -- `ui!` `image` has no `ImageSource` prop; `image_from` owns the variant dispatch
             let img = image_from(source).with_style(image_style()).into_element();
-            ui! {
+            crate::testing::tag(ui! {
                 view(style = container_style()) {
                     img
                 }
-            }
+            }, test_id)
         }
     };
     let build_initials = {
@@ -230,11 +235,11 @@ pub fn Avatar(props: &AvatarProps) -> Element {
         let initials = initials.clone();
         move || {
             let initials = initials.clone();
-            ui! {
+            crate::testing::tag(ui! {
                 view(style = container_style()) {
                     text(style = text_style()) { initials }
                 }
-            }
+            }, test_id)
         }
     };
 

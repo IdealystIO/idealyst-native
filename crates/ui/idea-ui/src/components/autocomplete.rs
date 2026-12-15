@@ -721,6 +721,9 @@ fn clear_button(clear: Rc<dyn Fn()>, size: SelectSize, styles: &AutocompleteSlot
 /// constrained (id-only) selection.
 #[component]
 pub fn Autocomplete(props: AutocompleteProps) -> Element {
+    let test_id = props.test_id;
+    let loading = props.loading.clone();
+    crate::testing::loading(props.test_id, move || loading.get());
     let value = props.value;
     // Re-anchored: a pick closes the dropdown that fired it (see
     // `anchor_to_component`).
@@ -1119,6 +1122,7 @@ pub fn Autocomplete(props: AutocompleteProps) -> Element {
     // Lucide `chevron-down`, flipping 180° while the menu is open — the same
     // glyph + tween as Select's trigger, sized like the ✕ beside it.
     let chevron_glyph = rotating_chevron(
+        test_id,
         CHEVRON_DOWN,
         adornment_icon_px_for(size.get().as_variant_str()),
         open,
@@ -1264,6 +1268,7 @@ pub fn Autocomplete(props: AutocompleteProps) -> Element {
             footer,
             max_width,
         );
+        let menu = crate::testing::tag(menu, crate::testing::part(test_id, "panel"));
         let dismiss_revert = menu_revert.clone();
         runtime_core::anchored_overlay(AnchorTarget::from(wrapper_ref), vec![menu])
             .side(ElementSide::Below)
@@ -1339,7 +1344,7 @@ pub fn Autocomplete(props: AutocompleteProps) -> Element {
                 None => search,
             }
         });
-        super::picker_sheet::picker_sheet_framed(Some(sheet_dismiss.clone()), Some(head), foot, move || vec![rows()])
+        super::picker_sheet::picker_sheet_framed(test_id, Some(sheet_dismiss.clone()), Some(head), foot, move || vec![rows()])
     };
 
     ui! {

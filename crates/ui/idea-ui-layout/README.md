@@ -59,3 +59,12 @@ their values; the field grid is one column; and `EditWorkerDialog`,
 built on `Dialog`, rises as a bottom sheet (or takes the whole screen,
 with `phone = DialogPhone::FullScreen`). None of it is written in the
 screen.
+
+## Robot waits
+
+Give a Sheet, Dialog, AdaptivePopover or DrillSheet a `test_id` to wait
+on its open and close animations. A sheet named `picker` exposes
+`picker_backdrop` and `picker_panel`. AppFrame forwards its id to the
+navigation shell, which exposes `_scrim` and `_panel`. ListStates holds
+its id during `ListPhase::Loading` and releases it on success or failure.
+See [component ids](../idea-ui/TESTING.md#robot-ids-and-settling).

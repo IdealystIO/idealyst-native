@@ -379,6 +379,8 @@ impl Default for ButtonProps {
 /// the tone × variant × size × shape axes of [`ButtonStyles`].
 #[component]
 pub fn Button(props: &ButtonProps) -> Element {
+    let loading = props.loading.clone();
+    crate::testing::loading(props.test_id, move || loading.get());
     let label = props.label.clone();
     // The handler is re-anchored to the BUTTON's own scope, not the
     // pressable node's. The structural `switch` below rebuilds the

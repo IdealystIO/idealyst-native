@@ -278,3 +278,237 @@ fn regression_robot_presses_a_table_row_by_test_id() {
     assert_eq!(pressed.get(), 2);
     robot.reset();
 }
+
+/// The synchronous bridge takes one look, so no wall-clock timeout or
+/// scheduler is needed to check the exact lifetime of a named guard.
+fn assert_pending(id: &str, expected: bool) {
+    let result = runtime_vocabulary::robot::bridge::invoke_command(
+        "wait_settled",
+        &runtime_shared::__serde_json::json!({ "ids": [id] }),
+    );
+    match result {
+        Ok(_) => assert!(!expected, "{id} settled early"),
+        Err(e) => assert!(expected && e.contains("not settled") && e.contains(id), "{id}: {e}"),
+    }
+}
+
+fn finish_tweens() {
+    for _ in 0..30 {
+        runtime_core::animation::tick_for_test(std::time::Duration::from_millis(16));
+    }
+}
+
+#[test]
+fn modal_parts_wait_for_enter_and_exit() {
+    host_mock::pump::install_scheduler();
+    use idea_ui::Modal;
+    let (h, _r, open) = mount(|| {
+        let open = signal(true);
+        (ui! { Modal(test_id = Some("editor"), open = open, content = move || ui! { text { "Edit" } }) }, open)
+    });
+    let ids = ["editor", "editor_backdrop", "editor_panel"];
+    for id in ids {
+        holder(id, ElementKind::View);
+        assert_pending(id, true);
+    }
+    assert_pending("editor_other", false);
+    finish_tweens();
+    for id in ids { assert_pending(id, false); }
+    h.world.enter(|| open.set(false));
+    h.flush();
+    for id in ids { assert_pending(id, true); }
+    finish_tweens();
+    for id in ids { assert_pending(id, false); }
+}
+
+#[test]
+fn switch_reversal_replaces_the_thumb_guard() {
+    let (h, _r, on) = mount(|| {
+        let on = signal(false);
+        (ui! { Switch(test_id = Some("power"), value = on) }, on)
+    });
+    holder("power_thumb", ElementKind::View);
+    assert_pending("power", false);
+    for next in [true, false] {
+        h.world.enter(|| on.set(next));
+        h.flush();
+        assert_pending("power", true);
+        assert_pending("power_thumb", true);
+        runtime_core::animation::tick_for_test(std::time::Duration::from_millis(16));
+    }
+    finish_tweens();
+    assert_pending("power", false);
+    assert_pending("power_thumb", false);
+}
+
+#[test]
+fn table_and_virtual_grid_follow_the_callers_loading_state() {
+    use idea_ui::{Table, TableCell, TableColumn, TableRow, VirtualRows};
+    let (h, _r, loading) = mount(|| {
+        let loading = signal(true);
+        let rows = VirtualRows::new(|| 1, |i| i.into(), |_, _| ui! { text { "A" } });
+        let tree = ui! {
+            view {
+                Table(test_id = Some("people"), loading = loading) {
+                    TableRow { TableCell(header = true, text = Some("Name".to_string())) }
+                    TableRow { TableCell(text = Some("A".to_string())) }
+                    TableRow(test_id = Some("custom")) { TableCell(text = Some("B".to_string())) }
+                }
+                Table(test_id = Some("grid"), loading = loading, columns = vec![TableColumn::new("name")], virtualized = Some(rows))
+            }
+        };
+        (tree, loading)
+    });
+    // The grid builds only cells requested by the backend.
+    let mount_cell = h.virtual_grid(0).mount_cell;
+    h.world.enter(|| {
+        mount_cell(0, 0);
+        mount_cell(0, 1);
+    });
+    h.flush();
+    for id in ["people", "people_header", "people_row", "custom", "grid", "grid_header", "grid_row"] {
+        assert!(Robot::new().find(Query::test_id(id)).is_some(), "missing {id}");
+    }
+    for active in [true, false, true, false] {
+        h.world.enter(|| loading.set(active));
+        h.flush();
+        for id in ["people", "grid"] { assert_pending(id, active); }
+    }
+}
+
+#[test]
+fn tab_selection_waits_only_on_changed_parts_and_respects_explicit_ids() {
+    host_mock::pump::install_scheduler();
+    let (h, _r, value) = mount(|| {
+        let value = signal("a".to_string());
+        let tabs = signal(vec![Tab::new("a", "A"), Tab::new("b", "B").test_id("custom-b"), Tab::new("c", "C")]);
+        (ui! { Tabs(test_id = Some("pages"), tabs = tabs, active = value) }, value)
+    });
+    holder("pages", ElementKind::View);
+    for id in ["pages_tab_a", "custom-b", "pages_tab_c"] { holder(id, ElementKind::Pressable); }
+    assert_pending("pages", false);
+    h.world.enter(|| value.set("b".to_string()));
+    h.flush();
+    assert_pending("pages_tab_c", false);
+    let changed = ["pages", "pages_tab_a", "custom-b"];
+    for id in changed { assert_pending(id, true); }
+    host_mock::pump::pump_timers();
+    for id in changed { assert_pending(id, false); }
+}
+
+#[test]
+fn only_determinate_progress_holds_a_wait() {
+    use idea_ui::{Progress, ProgressMode, Skeleton, Spinner};
+    host_mock::pump::install_scheduler();
+    let (h, _r, value) = mount(|| {
+        let value = signal(0.0_f32);
+        let tree = ui! {
+            view {
+                Progress(test_id = Some("upload"), value = value)
+                Progress(test_id = Some("loop"), mode = ProgressMode::Indeterminate)
+                Skeleton(test_id = Some("placeholder"))
+                Spinner(test_id = Some("wheel"))
+            }
+        };
+        (tree, value)
+    });
+    h.world.enter(|| value.set(0.5));
+    h.flush();
+    for id in ["loop", "placeholder", "wheel"] { assert_pending(id, false); }
+    holder("upload_fill", ElementKind::View);
+    assert_pending("upload_fill", true);
+    assert_pending("upload", true);
+    host_mock::pump::pump_timers();
+    assert_pending("upload", false);
+    assert_pending("upload_fill", false);
+}
+
+#[test]
+fn menu_panel_holds_its_id_through_exit() {
+    use idea_ui::{Menu, MenuItem};
+    use runtime_core::{AnchorTarget, PressableHandle, Ref};
+    host_mock::pump::install_scheduler();
+    let (h, _r, open) = mount(|| {
+        let open = signal(true);
+        let trigger: Ref<PressableHandle> = Ref::new();
+        let tree = ui! {
+            view {
+                if open.get() {
+                    Menu(test_id = Some("edit_menu"), target = Some(AnchorTarget::from(trigger))) {
+                        MenuItem(label = "Rename", on_select = noop())
+                    }
+                }
+            }
+        };
+        (tree, open)
+    });
+    holder("edit_menu", ElementKind::View);
+    holder("edit_menu_panel", ElementKind::View);
+    assert_pending("edit_menu_panel", true);
+    finish_tweens();
+    assert_pending("edit_menu", false);
+    h.world.enter(|| open.set(false));
+    h.flush();
+    assert_pending("edit_menu", true);
+    assert_pending("edit_menu_panel", true);
+    finish_tweens();
+    assert_pending("edit_menu", false);
+}
+
+#[test]
+fn toast_and_host_share_the_enter_wait() {
+    use idea_ui::{Toast, ToastHost};
+    host_mock::pump::install_scheduler();
+    let (h, _r, ()) = mount(|| (ui! { ToastHost(test_id = Some("notices")) }, ()));
+    h.world.enter(|| Toast::new("Saved").test_id("saved").push());
+    h.flush();
+    for id in ["notices", "saved"] {
+        holder(id, ElementKind::View);
+        assert_pending(id, true);
+    }
+    host_mock::pump::pump_timers();
+    for id in ["notices", "saved"] { assert_pending(id, false); }
+}
+
+#[test]
+fn icon_wait_tracks_real_transform_changes_only() {
+    use idea_ui::Icon;
+    use runtime_shared::app_state::{self, AppStateChange};
+    host_mock::pump::install_scheduler();
+    app_state::reset_for_tests();
+    let (h, _r, angle) = mount(|| {
+        let angle = signal(0.0_f32);
+        let tree = ui! {
+            view {
+                Icon(test_id = Some("rotate"), data = GLYPH, rotate = angle)
+                Icon(test_id = Some("instant"), data = GLYPH, rotate = angle, transition_ms = 0_u32)
+            }
+        };
+        (tree, angle)
+    });
+    assert_pending("rotate", false);
+    h.world.enter(|| angle.set(90.0));
+    h.flush();
+    assert_pending("rotate", true);
+    assert_pending("instant", false);
+    host_mock::pump::pump_timers();
+    assert_pending("rotate", false);
+    h.world.enter(|| app_state::report(AppStateChange::ReduceMotion(true)));
+    h.flush();
+    h.world.enter(|| angle.set(180.0));
+    h.flush();
+    assert_pending("rotate", false);
+    app_state::reset_for_tests();
+}
+
+#[test]
+fn hiding_a_loading_button_releases_its_guard() {
+    let (h, _r, show) = mount(|| {
+        let show = signal(true);
+        (ui! { view { if show.get() { Button(test_id = Some("working"), loading = true) } } }, show)
+    });
+    assert_pending("working", true);
+    h.world.enter(|| show.set(false));
+    h.flush();
+    assert_pending("working", false);
+}

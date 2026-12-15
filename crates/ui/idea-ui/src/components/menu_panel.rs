@@ -109,8 +109,8 @@ stylesheet! {
 /// height cap is applied reactively from `viewport_size()` so it tracks
 /// orientation / split-view / window resizes and never exceeds the visible area.
 /// `max_width` caps the panel as in [`slotted_menu_panel`].
-pub(crate) fn scrolling_menu_panel(rows: Vec<Element>, max_width: Option<f32>) -> Element {
-    slotted_menu_panel(rows, None, None, max_width)
+pub(crate) fn scrolling_menu_panel(test_id: crate::testing::Id, rows: Vec<Element>, max_width: Option<f32>) -> Element {
+    slotted_menu_panel(test_id, rows, None, None, max_width)
 }
 
 /// The children every slot-capable panel shares: the pinned `header`, the
@@ -155,28 +155,31 @@ fn slotted_panel_children(
 /// text style: `MenuItemLabel` is single-line and ellipsizes, a Select
 /// row's label and description wrap.
 pub(crate) fn slotted_menu_panel(
+    test_id: crate::testing::Id,
     rows: Vec<Element>,
     header: Option<Element>,
     footer: Option<Element>,
     max_width: Option<f32>,
 ) -> Element {
-    menu_panel(rows, header, footer, max_width, None)
+    menu_panel(test_id, rows, header, footer, max_width, None)
 }
 
 /// [`slotted_menu_panel`] for a `SubMenu` flyout: from the keyboard,
 /// ArrowLeft runs `back`, which closes the flyout and returns the highlight
 /// to the row that opened it (`menu_keys::key_flyout_panel`).
 pub(crate) fn flyout_menu_panel(
+    test_id: crate::testing::Id,
     rows: Vec<Element>,
     header: Option<Element>,
     footer: Option<Element>,
     max_width: Option<f32>,
     back: Rc<dyn Fn()>,
 ) -> Element {
-    menu_panel(rows, header, footer, max_width, Some(back))
+    menu_panel(test_id, rows, header, footer, max_width, Some(back))
 }
 
 fn menu_panel(
+    test_id: crate::testing::Id,
     rows: Vec<Element>,
     header: Option<Element>,
     footer: Option<Element>,
@@ -205,12 +208,12 @@ fn menu_panel(
     let panel = if slotted { panel.preserves_focus(true) } else { panel };
     // The panel fades and scales in (`pop_in`). Its style is static, which
     // is what lets the start-transparent rule live on it.
-    crate::components::pop_in::pop_in(area);
+    crate::components::pop_in::pop_in(test_id, area);
     let style = SelectStyles::menu().inline(StyleRules {
         max_width: max_width.map(|w| Tokenized::Literal(Length::Px(w))),
         ..crate::components::pop_in::pop_in_start_rules()
     });
-    panel.with_style(style).into_element()
+    with_test_id!(panel, crate::testing::part(test_id, "panel")).with_style(style).into_element()
 }
 
 /// [`scrolling_menu_panel`] shaped for a combobox (`Autocomplete`): the same
@@ -436,9 +439,9 @@ mod tests {
             let row = || vec![runtime_core::text("A".to_string()).into_element()];
             let px = |l: Option<Tokenized<Length>>| l.map(|l| l.resolve());
 
-            let select = panel_rules(scrolling_menu_panel(row(), Some(320.0)));
+            let select = panel_rules(scrolling_menu_panel(None, row(), Some(320.0)));
             assert_eq!(px(select.max_width.clone()), Some(Length::Px(320.0)));
-            let uncapped = panel_rules(scrolling_menu_panel(row(), None));
+            let uncapped = panel_rules(scrolling_menu_panel(None, row(), None));
             assert_eq!(px(uncapped.max_width.clone()), None, "no cap unless asked");
 
             let anchor_ref: runtime_core::Ref<FixedAnchor> = runtime_core::Ref::new();
@@ -511,6 +514,7 @@ mod tests {
             idea_theme::theme::install_idea_theme(idea_theme::theme::light_theme());
 
             let panel = slotted_menu_panel(
+                None,
                 vec![runtime_core::text("Row".to_string()).into_element()],
                 Some(runtime_core::text("Header".to_string()).into_element()),
                 Some(runtime_core::text("Footer".to_string()).into_element()),
@@ -547,6 +551,7 @@ mod tests {
             idea_theme::theme::install_idea_theme(idea_theme::theme::light_theme());
 
             let panel = slotted_menu_panel(
+                None,
                 vec![runtime_core::text("Row".to_string()).into_element()],
                 None,
                 None,
@@ -570,6 +575,7 @@ mod tests {
     fn menu_panel_wraps_rows_in_a_scroll_view() {
         with_test_world(|| {
             let panel = scrolling_menu_panel(
+                None,
                 vec![
                     runtime_core::text("A".to_string()).into_element(),
                     runtime_core::text("B".to_string()).into_element(),

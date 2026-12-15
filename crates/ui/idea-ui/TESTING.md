@@ -209,3 +209,36 @@ For any component you touch, walk this list across web + at least one native bac
 
 When in doubt: if you can't demonstrate parity with a screenshot, an introspection diff, or
 a robot assertion, you haven't verified it — you've assumed it.
+
+## Robot ids and settling
+
+Pass a stable static name as `test_id = Some("orders")`. The runtime robot
+feature enables lookup and named work, including in dev builds where the UI
+crate's own robot feature is off. With no id the surface adds no guards.
+An interactive control keeps its id on the primitive a test presses or fills.
+
+| Surface | Parts relative to the id | When a root wait blocks |
+|---|---|---|
+| Table, virtual Table, TableCards | `_header`, `_row`, plain table `_footer` | Caller sets `loading` or a reorder spring runs |
+| Modal, Sheet, Dialog | `_backdrop`, `_panel` | Enter and exit |
+| Drawer, AppShell, AppFrame | `_scrim`, `_panel` | Opening, closing or resizing the sidebar |
+| Popover, Menu, SubMenu | `_panel` | Fade and scale, or the phone sheet transition |
+| Select, Autocomplete | `_chevron`, `_panel` | Chevron turn, panel motion, Autocomplete loading |
+| ToastHost | `_card` or an explicit Toast id | Enter and exit only, excluding time on screen |
+| Accordion, Collapsible | `_body`, `_chevron`, Accordion `_header` | Measured height and chevron motion |
+| Tabs, SegmentedControl, RadioGroup | `_tab_<key>`, `_segment_<key>`, `_radio_<key>` | Selection changes on affected items |
+| Switch, Progress | `_thumb`, `_fill` respectively | Thumb travel or determinate progress changes |
+| Button, ListStates | Existing control or list id | Loading state |
+| Icon | Root | Live transform changes with motion enabled |
+
+Use explicit item ids when a repeated part needs an individual locator.
+An explicit TableRow id replaces the default first-cell anchor. A virtual
+row's anchor is its first column while mounted. Choose stable tab and option
+keys because the robot interns derived ids for the lifetime of the thread.
+
+Each finite animator owns its guards through cancellation or completion.
+Host style transitions use their declared durations. A new state cancels
+the previous timer. The root covers overlapping work on the component,
+including work on its parts. A child supplied by the app has its own id.
+Wait for both with `app.wait_settled(&["orders", "filters"])`.
+Endless visual indicators never hold a guard themselves.

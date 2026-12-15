@@ -334,6 +334,9 @@ fn spans_to_runs(spans: &[TextSpan]) -> Vec<TextRun> {
 #[runtime_core::props(styles = TypographyStyles)]
 #[derive(IdealystSchema)]
 pub struct TypographyProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// Text content. `Reactive<String>` so it can carry live text: a
     /// string literal / `String` is static, a `Signal<String>` or
     /// `rx!(…)` re-renders the text in place when its signals change —
@@ -396,6 +399,7 @@ pub struct TypographyProps {
 impl Default for TypographyProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             content: Reactive::Static(String::new()),
             spans: Reactive::Static(Vec::new()),
             kind: Reactive::Static(TypographyKind::default()),
@@ -447,6 +451,10 @@ pub fn Typography(props: &TypographyProps) -> Element {
         .set(props.kind.clone())
         .set(props.weight.clone().map(|w| w.map(weight_value).unwrap_or(TypographyWeight::Inherit)))
         .set(props.align.clone().map(align_value));
+    if !tone_axis.is_static() {
+        let color = tone_axis.clone();
+        crate::testing::transition(props.test_id, &[], 250, false, move || color.get());
+    }
     let style = match tone_axis {
         Reactive::Static(key) => style.raw("tone", key),
         live => style.raw_with("tone", move || live.get()),
@@ -486,7 +494,7 @@ pub fn Typography(props: &TypographyProps) -> Element {
         Reactive::Static(spans) => styled_text(spans_to_runs(&spans)),
         Reactive::Dynamic(spans) => styled_text(move || spans_to_runs(&spans())),
     };
-    let styled = node.with_style(style);
+    let styled = with_test_id!(node.with_style(style), props.test_id);
     match role {
         Some(r) => styled.a11y_role(r).into_element(),
         None => styled.into_element(),

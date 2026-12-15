@@ -32,6 +32,9 @@ const SIZE_EPSILON: f32 = 0.5;
 #[runtime_core::props]
 #[derive(IdealystSchema)]
 pub struct ToolbarTabsProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// The tabs, in order. Live: a tab arriving or leaving rebuilds the
     /// row.
     pub tabs: Signal<Vec<Tab>>,
@@ -49,6 +52,7 @@ pub struct ToolbarTabsProps {
 impl Default for ToolbarTabsProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             tabs: signal(Vec::new()),
             active: Reactive::Static(String::new()),
             on_change: Rc::new(|_| {}),
@@ -77,6 +81,9 @@ impl Default for ToolbarTabsProps {
 /// ```
 #[component]
 pub fn ToolbarTabs(props: &ToolbarTabsProps) -> Element {
+    let test_id = props.test_id;
+    let observed = props.active.clone();
+    idea_ui::testing::transition(test_id, &[], 200, false, move || observed.get());
     let tabs = props.tabs;
     let active = props.active.clone();
     let on_change = props.on_change.clone();
@@ -176,11 +183,14 @@ pub fn ToolbarTabs(props: &ToolbarTabsProps) -> Element {
             .collect()
     };
     ui! {
-        view(style = TabsRow(), bind = row, test_id = "toolbar-tabs") {
+        view(style = TabsRow(), bind = row, test_id = test_id.unwrap_or("toolbar-tabs")) {
             match ids() {
                 _ids => {
                     TabsFit(
-                        tabs = tabs.peek(),
+                        tabs = tabs.peek().into_iter().map(|mut tab| {
+                            tab.test_id = tab.test_id.or_else(|| idea_ui::testing::part(idea_ui::testing::part(test_id, "tab"), &tab.id));
+                            tab
+                        }).collect::<Vec<_>>(),
                         active = active.clone(),
                         on_change = on_change.clone(),
                         hidden = hidden,
@@ -203,13 +213,13 @@ pub fn ToolbarTabs(props: &ToolbarTabsProps) -> Element {
                         // stands on the pills' line.
                         size = ButtonSize::Sm,
                         on_click = open_menu.clone(),
-                        test_id = Some("toolbar-tabs-more"),
+                        test_id = idea_ui::testing::part(test_id, "more").or(Some("toolbar-tabs-more")),
                     )
                 }
             }
             match overflow() {
                 actions => {
-                    ActionMenuSurface(open = menu_open, target = Some(AnchorTarget::from(anchor)), actions = actions.clone())
+                    ActionMenuSurface(test_id = test_id, open = menu_open, target = Some(AnchorTarget::from(anchor)), actions = actions.clone())
                 }
             }
         }

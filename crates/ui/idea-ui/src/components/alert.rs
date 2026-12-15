@@ -315,6 +315,9 @@ impl runtime_core::previews::PropControl for AlertClose {
 #[runtime_core::props(styles = AlertStyles)]
 #[derive(IdealystSchema)]
 pub struct AlertProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// Alert title. `Reactive<String>` — static or live (signal/`rx!`).
     #[schema(constraint = "reactive: static String or Signal/rx!")]
     #[prop(example = "Changes saved")]
@@ -347,6 +350,7 @@ pub struct AlertProps {
 impl Default for AlertProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             title: Reactive::Static(String::new()),
             body: Reactive::Static(None),
             // Info/Soft = the common informational alert. Use Danger/Filled
@@ -432,7 +436,7 @@ pub fn Alert(props: AlertProps) -> Element {
     let main_style = AlertStyles::main().values(&values).overridden(styles.main.as_ref());
     let content_style = AlertStyles::content().values(&values).overridden(styles.content.as_ref());
     let root_style = AlertStyles::root().values(&values).overridden(styles.root.as_ref());
-    ui! {
+    crate::testing::tag(ui! {
         view(style = root_style) {
             view(style = main_style) {
                 icon_node
@@ -444,7 +448,7 @@ pub fn Alert(props: AlertProps) -> Element {
             action_node
             close_node
         }
-    }
+    }, props.test_id)
 }
 
 #[cfg(test)]

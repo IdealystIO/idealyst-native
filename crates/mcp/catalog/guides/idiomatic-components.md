@@ -351,3 +351,12 @@ can't drift from the harness.
 See [[component-hygiene]] for the DO/DON'T rules, [[reactivity]] for signals
 and effects, and [[styling]] / [[theming]] for the stylesheet surface these
 components lean on.
+
+## Naming finite component work
+
+In idea-ui, declare `#[prop(static)] pub test_id: Option<&'static str>`.
+Keep the id on the interactive primitive, or use `idea_ui::testing::tag`
+for a built surface. Derive nested ids with `idea_ui::testing::part`.
+Observe an existing loading signal through `idea_ui::testing::loading`.
+Finite animations hold the component id and the moving part id together.
+The Switch and Modal components show how an animator owns both guards.

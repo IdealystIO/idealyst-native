@@ -91,6 +91,9 @@ pub(crate) fn dialog_presentation_for(phone: Reactive<DialogPhone>, height: Dial
 #[runtime_core::props]
 #[derive(IdealystSchema)]
 pub struct DialogProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// Whether the dialog is up. Pass the open-state signal itself; the
     /// dialog stays mounted and plays its exit on `false`.
     pub open: bool,
@@ -139,6 +142,7 @@ pub struct DialogProps {
 impl Default for DialogProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             open: Reactive::Static(false),
             title: Reactive::Static(String::new()),
             on_back: None,
@@ -199,6 +203,7 @@ impl Default for DialogProps {
 /// ```
 #[component]
 pub fn Dialog(props: &DialogProps) -> Element {
+    let test_id = props.test_id;
     let open = props.open.clone();
     let title = props.title.clone();
     let on_close = props.on_close.clone();
@@ -217,6 +222,7 @@ pub fn Dialog(props: &DialogProps) -> Element {
     if props.frame == DialogFrame::Bare {
         return ui! {
             Modal(
+                test_id = test_id,
                 open = open,
                 presentation = presentation,
                 on_dismiss = Some(dismiss.clone()),
@@ -251,6 +257,7 @@ pub fn Dialog(props: &DialogProps) -> Element {
     };
     ui! {
         Modal(
+            test_id = test_id,
             open = open,
             presentation = presentation,
             on_dismiss = Some(dismiss.clone()),

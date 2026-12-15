@@ -331,12 +331,13 @@ fn grow() -> Element {
 /// scrolling panel, so a slotless menu or flyout is unchanged. `max_width`
 /// caps the panel (`None` lets it grow to its longest row).
 fn slotted_panel(
+    test_id: crate::testing::Id,
     children: Vec<Element>,
     header: Option<Element>,
     footer: Option<Element>,
     max_width: Option<f32>,
 ) -> Element {
-    crate::components::menu_panel::slotted_menu_panel(children, header, footer, max_width)
+    crate::components::menu_panel::slotted_menu_panel(test_id, children, header, footer, max_width)
 }
 
 use crate::components::press_drag::{follow_pointer_over, follow_press};
@@ -353,6 +354,9 @@ use crate::components::press_drag::{follow_pointer_over, follow_press};
 #[runtime_core::props]
 #[derive(IdealystSchema)]
 pub struct MenuProps {
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    pub test_id: Option<&'static str>,
     /// Element to anchor against — `AnchorTarget::from(some_ref)`.
     /// Required for the anchored panel, which panics if `None`; the phone
     /// sheet has nothing to anchor and ignores it. A preview opens the menu
@@ -417,6 +421,7 @@ pub struct MenuProps {
 impl Default for MenuProps {
     fn default() -> Self {
         Self {
+            test_id: None,
             target: None,
             on_dismiss: None,
             side: ElementSide::Below,
@@ -444,6 +449,7 @@ impl Default for MenuProps {
 /// `on_dismiss`, because a sheet covers the screen.
 #[component(children)]
 pub fn Menu(props: MenuProps) -> Element {
+    let test_id = props.test_id;
     // A pick usually closes the menu; work it starts keeps its reply while
     // whatever opened the menu stays (see `mark_overlay`).
     runtime_core::mark_overlay();
@@ -457,7 +463,7 @@ pub fn Menu(props: MenuProps) -> Element {
 
     // Mounting a menu is opening it, so the width now decides.
     if super::picker_sheet::SheetChoice::new(props.sheet_on_phone).now() {
-        return menu_sheet(content, props.header, props.footer, on_dismiss);
+        return menu_sheet(test_id, content, props.header, props.footer, on_dismiss);
     }
     let target = props
         .target
@@ -466,7 +472,7 @@ pub fn Menu(props: MenuProps) -> Element {
     // The anchored panel itself carries NO backdrop — the catcher (below) owns
     // outside-click dismissal; this `on_dismiss` is the Escape-key path.
     let mut bound =
-        runtime_core::anchored_overlay(target, vec![slotted_panel(content, props.header, props.footer, props.max_width)])
+        runtime_core::anchored_overlay(target, vec![slotted_panel(test_id, content, props.header, props.footer, props.max_width)])
         .side(props.side)
         .align(props.align)
         .offset(props.offset)
@@ -482,10 +488,11 @@ pub fn Menu(props: MenuProps) -> Element {
     // after the catcher, so above it) and doesn't dismiss. Same proven pattern
     // as `Popover`; without it the menu only closed on Escape / item-select.
     let catcher = crate::components::popover::dismiss_catcher(on_dismiss);
+    let catcher = crate::testing::tag(catcher, crate::testing::part(test_id, "backdrop"));
 
     // Out-of-flow wrapper so the two portals don't occupy a flex slot and shift
     // the trigger's siblings on open/close (see `out_of_flow_wrapper_sheet`).
-    runtime_core::view(vec![catcher, anchored])
+    with_test_id!(runtime_core::view(vec![catcher, anchored]), test_id)
         .with_style(crate::components::popover::out_of_flow_wrapper_sheet())
         .into_element()
 }
@@ -517,6 +524,7 @@ fn menu_sheet_open() -> bool {
 /// A `Menu`'s phone form: its rows in a column in a bottom sheet, `header`
 /// pinned above them and `footer` below.
 fn menu_sheet(
+    test_id: crate::testing::Id,
     content: Vec<Element>,
     header: Option<Element>,
     footer: Option<Element>,
@@ -544,7 +552,7 @@ fn menu_sheet(
         foot
     });
     let rows = RefCell::new(Some(content));
-    super::picker_sheet::picker_sheet_framed(on_dismiss, head, foot, move || {
+    super::picker_sheet::picker_sheet_framed(test_id, on_dismiss, head, foot, move || {
         let rows = rows.borrow_mut().take().unwrap_or_default();
         vec![runtime_core::view(rows).with_style(MenuSheetRowsSheet::sheet()).into_element()]
     })
@@ -1163,6 +1171,7 @@ fn flyout_rows(
 /// Split out of the `when` builder because a reactive hole is opaque to the
 /// element mirror — this is the seam the slot-pinning tests can reach.
 fn flyout_panel(
+    test_id: crate::testing::Id,
     items: &Reactive<Vec<MenuEntry>>,
     header: Option<&SubMenuSlot>,
     footer: Option<&SubMenuSlot>,
@@ -1175,7 +1184,7 @@ fn flyout_panel(
     let cx = SubMenuSlotCx { dismiss: close.clone() };
     let header = header.map(|s| s.build(cx.clone()));
     let footer = footer.map(|s| s.build(cx));
-    crate::components::menu_panel::flyout_menu_panel(flyout_rows(items, close, styles, keys), header, footer, max_width, back)
+    crate::components::menu_panel::flyout_menu_panel(test_id, flyout_rows(items, close, styles, keys), header, footer, max_width, back)
 }
 
 /// A flyout opened from the keyboard lights its first row, so the keys carry
@@ -1204,6 +1213,7 @@ impl KeyOpen {
 /// taken down for the pane and put back; and a reactive hide would leave
 /// them in front of a screen reader.
 fn submenu_sheet(
+    test_id: crate::testing::Id,
     label: Reactive<String>,
     items: &Reactive<Vec<MenuEntry>>,
     header: Option<&SubMenuSlot>,
@@ -1235,7 +1245,7 @@ fn submenu_sheet(
     let styles = styles.clone();
     let rows_close = close.clone();
     let keys = keys.clone();
-    super::picker_sheet::picker_sheet_framed(Some(close), Some(head), foot, move || {
+    super::picker_sheet::picker_sheet_framed(test_id, Some(close), Some(head), foot, move || {
         vec![runtime_core::view(flyout_rows(&items, rows_close.clone(), &styles, &keys))
             .with_style(MenuSheetRowsSheet::sheet())
             .into_element()]
@@ -1288,6 +1298,7 @@ fn back_row(label: Reactive<String>, back: Rc<dyn Fn()>, styles: &MenuSlotStyles
 /// checkable one stays.
 #[component]
 pub fn SubMenu(props: SubMenuProps) -> Element {
+    let test_id = props.test_id;
     let open: Signal<bool> = signal(false);
     let trigger_ref: Ref<ViewHandle> = Ref::new();
     let items = props.items;
@@ -1527,9 +1538,10 @@ pub fn SubMenu(props: SubMenuProps) -> Element {
         };
         move || {
             if as_sheet.get() {
-                return submenu_sheet(label.clone(), &items, header.as_ref(), footer.as_ref(), close.clone(), &styles, &keys);
+                return submenu_sheet(test_id, label.clone(), &items, header.as_ref(), footer.as_ref(), close.clone(), &styles, &keys);
             }
             let panel = flyout_panel(
+                test_id,
                 &items,
                 header.as_ref(),
                 footer.as_ref(),
@@ -1762,6 +1774,7 @@ mod tests {
             let noop: Rc<dyn Fn()> = Rc::new(|| {});
             let items = Reactive::Static(vec![MenuEntry::new("Inbox", noop.clone())]);
             let panel = flyout_panel(
+                None,
                 &items,
                 Some(&SubMenuSlot::new(|_cx| {
                     runtime_core::text("Search".to_string()).into_element()
@@ -1811,7 +1824,7 @@ mod tests {
             let noop: Rc<dyn Fn()> = Rc::new(|| {});
             let items = Reactive::Static(vec![MenuEntry::new("Inbox", noop.clone())]);
             let panel =
-                flyout_panel(&items, None, None, None, noop, &MenuSlotStyles::default(), &Rc::default(), Rc::new(|| {}));
+                flyout_panel(None, &items, None, None, None, noop, &MenuSlotStyles::default(), &Rc::default(), Rc::new(|| {}));
 
             let P::View { preserves_focus, children, .. } = classify(panel) else {
                 panic!("the flyout panel is a View (the SelectMenu surface)");
@@ -1835,6 +1848,7 @@ mod tests {
             let close: Rc<dyn Fn()> = Rc::new(move || flag.set(true));
             let items: Reactive<Vec<MenuEntry>> = Reactive::Static(Vec::new());
             let panel = flyout_panel(
+                None,
                 &items,
                 None,
                 Some(&SubMenuSlot::new(|cx| {
@@ -2131,6 +2145,7 @@ mod tests {
             let panel_max = |max_width| {
                 let P::View { style, .. } =
                     classify(flyout_panel(
+                        None,
                         &items,
                         None,
                         None,

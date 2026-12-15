@@ -96,14 +96,15 @@ pub fn slide_offset(i: usize, from: usize, over: usize, heights: &[f32]) -> f32 
 /// pointer-follow offset on the same translate — so each row the held one
 /// crossed (re-running this with the same 0 for it) snapped it back to its
 /// slot until the pointer next moved.
-pub(super) fn slide_spring(target: impl Fn() -> f32 + 'static) -> AnimatedValue<f32> {
+pub(super) fn slide_spring(test_id: crate::testing::Id, part: &'static str, target: impl Fn() -> f32 + 'static) -> AnimatedValue<f32> {
     let slide = AnimatedValue::new(0.0);
     let e_slide = slide.clone();
     let aimed = Cell::new(0.0_f32);
     let _ = effect(move || {
         let t = target();
         if aimed.replace(t) != t {
-            e_slide.animate(SpringTo::new(t).stiffness(SLIDE_STIFFNESS).damping(SLIDE_DAMPING));
+            let animation = SpringTo::new(t).stiffness(SLIDE_STIFFNESS).damping(SLIDE_DAMPING);
+            e_slide.animate(crate::testing::tracked(test_id, part, animation));
         }
     });
     slide
@@ -241,7 +242,7 @@ impl Reorder {
     /// Wire body row `body_index` — every cell in place, grip included:
     /// the drop target on its proxy surface, the in-flight cell styles
     /// (lifted / behind), and the finger-follow and slide offsets.
-    pub(super) fn wire_row(&self, body_index: usize, row: &Element) {
+    pub(super) fn wire_row(&self, test_id: crate::testing::Id, body_index: usize, row: &Element) {
         let ordinal = self.ordinals.get(body_index).copied().flatten();
         let drag_from = self.drag_from;
         let over_slot = self.over_slot;
@@ -261,7 +262,7 @@ impl Reorder {
             // height (see `slide_spring` for why it never fights the held
             // row's finger-follow offset).
             let heights = self.heights.clone();
-            let slide = slide_spring(move || match (drag_from.get(), over_slot.get()) {
+            let slide = slide_spring(test_id, "row", move || match (drag_from.get(), over_slot.get()) {
                 (Some(f), Some(o)) => slide_offset(k, f, o, &heights.borrow()),
                 _ => 0.0,
             });
@@ -358,7 +359,7 @@ impl GroupReorder {
     /// Wire row `i` (the band is 0) of group `g`, every cell in place: its
     /// geometry for the group's height, the band as the group's drop
     /// target, and the lift / slide on its cells.
-    pub(super) fn wire_row(&self, g: usize, i: usize, row: &Element) {
+    pub(super) fn wire_row(&self, test_id: crate::testing::Id, g: usize, i: usize, row: &Element) {
         let row_ref = self.groups[g].row_refs[i];
         table::bind_row(row, move |h| row_ref.fill(h));
         let (drag_from, over_slot) = (self.drag_from, self.over_slot);
@@ -371,7 +372,7 @@ impl GroupReorder {
             drop.bind(row_ref);
         }
         let heights = self.heights.clone();
-        let slide = slide_spring(move || match (drag_from.get(), over_slot.get()) {
+        let slide = slide_spring(test_id, "row", move || match (drag_from.get(), over_slot.get()) {
             (Some(f), Some(o)) => slide_offset(g, f, o, &heights.borrow()),
             _ => 0.0,
         });
@@ -451,8 +452,8 @@ mod tests {
         with_test_world(|| {
             let reorder = Reorder::new(&[(true, None), (true, None)], Rc::new(|_, _| {}), false, None);
             let (held, other) = (row(true), row(true));
-            reorder.wire_row(0, &held);
-            reorder.wire_row(1, &other);
+            reorder.wire_row(None, 0, &held);
+            reorder.wire_row(None, 1, &other);
             let rest = cell_rules(&held);
             assert_eq!(rest[0].position, Some(runtime_core::Position::Sticky));
             assert_eq!(rest[1].position, None, "nothing moves until a drag starts");
@@ -483,9 +484,9 @@ mod tests {
         with_test_world(|| {
             let reorder = GroupReorder::new(&[2, 1], Rc::new(|_, _| {}));
             let (band_a, row_a, band_b, loose) = (row(false), row(false), row(false), row(false));
-            reorder.wire_row(0, 0, &band_a);
-            reorder.wire_row(0, 1, &row_a);
-            reorder.wire_row(1, 0, &band_b);
+            reorder.wire_row(None, 0, 0, &band_a);
+            reorder.wire_row(None, 0, 1, &row_a);
+            reorder.wire_row(None, 1, 0, &band_b);
             reorder.wire_other_row(&loose);
             assert_eq!(cell_rules(&row_a)[1].position, None, "nothing moves until a drag starts");
 
