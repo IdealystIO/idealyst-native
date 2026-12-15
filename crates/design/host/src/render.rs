@@ -230,6 +230,7 @@ fn outline(model: &Model, text: &str) -> Vec<OutlineEntry> {
 
 fn walk_outline(node: &Node, depth: usize, text: &str, out: &mut Vec<OutlineEntry>) {
     let what = match node.kind() {
+        Some(NodeKind::Primitive(path)) => path.to_string(),
         Some(NodeKind::Component(path)) => path.rsplit("::").next().unwrap_or(path).to_string(),
         Some(NodeKind::If) => "if".into(),
         Some(NodeKind::For) => "for".into(),

@@ -60,3 +60,36 @@ for navigator builders alongside the kit and framework author surface.
 
 Run `cargo test -p design-fixture --test apps --test input` to exercise
 deep links, preview parity, invalid references and Back.
+
+## Themed primitives
+
+Opt in with `"palette":["kit","primitives"]`. Use `vocabulary` with
+`kind: "sheet"` for project paths and their token vocabularies. Declare
+a public or crate-visible `stylesheet!` in a module accessible from
+`src/design`, over a registered vocabulary such as `IdeaThemeRef`.
+The generated module calls the sheet's default builder.
+
+```json
+{
+  "id": "title", "c": "text",
+  "props": {
+    "content": {"text": "Roadmap"},
+    "style": {"sheet": "crate::tiles::ProjectTitle"}
+  }
+}
+```
+
+`view` and `scroll_view` accept children. `text` takes text in `content`,
+`image` takes a URL such as `/logo.png` in `src` and text in `alt`, and `icon` takes a catalog icon in
+`data` (for example `{"icon":"icons-lucide::house"}`). Include the icon
+pack in the app's dependencies. Style is optional and accepts only a
+sheet reference. Primitive nodes cannot use kit restyles or raw styles.
+The host renders the real sheets and supports Lucide icons. A minimal
+live build without `previews` omits the sheet registry and reports a
+note when a sheet cannot be applied.
+
+`design_check` lints referenced sheet files for hard-coded colors and
+sizes. Set `strict_theme` to make these warnings block generation.
+See the [tile model](fixture/design/tile.screen.json) and its
+[sheets](fixture/src/tiles.rs). Run `cargo test -p design-fixture --test
+primitives` for preview and generation checks.

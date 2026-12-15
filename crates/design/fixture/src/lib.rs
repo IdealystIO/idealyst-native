@@ -6,4 +6,6 @@
 
 pub mod brand;
 pub mod charts;
+pub mod tiles;
 pub mod design;
+pub mod fixed_tile;

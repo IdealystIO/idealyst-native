@@ -27,7 +27,7 @@ pub struct DesignService {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct VocabularyRequest {
-    /// `component` (the default), `layout` (idea-ui-layout), `token` or `icon`.
+    /// `component` (default), `layout`, `primitive`, `sheet`, `token` or `icon`.
     pub kind: Option<String>,
     /// One entry in full (`idea_ui::Button`, `spacing.md`).
     pub name: Option<String>,
@@ -189,7 +189,7 @@ impl DesignService {
     fn report(&self, model: &Model, vocab: &Vocabulary) -> (String, bool) {
         let mut found = check(model, vocab);
         found.extend(design_rules::rules(model, vocab));
-        found.extend(self.theme_only(model, vocab));
+        found.extend(Self::theme_only(self.root(),model, vocab));
         if let Some(gap) = crate::project::theme_install_gap(&self.root()) {
             found.push(Diagnostic::warning("theme-install", None, None, gap));
         }
@@ -209,23 +209,41 @@ impl DesignService {
     }
 
     /// `theme-only` over the code a model's escape nodes reach: its project
-    /// components' files and its slot module. Errors under `strict_theme`.
-    fn theme_only(&self, model: &Model, vocab: &Vocabulary) -> Vec<Diagnostic> {
-        let root = self.root();
+    /// component files, sheet files and slot module. Errors under `strict_theme`.
+    fn theme_only(root: PathBuf, model: &Model, vocab: &Vocabulary) -> Vec<Diagnostic> {
         let mut files: Vec<PathBuf> = outside_kit(model, vocab)
             .into_iter()
             .filter_map(|(id, _)| model.tree.find(&id).and_then(|n| n.c.clone()))
             .filter_map(|c| vocab.component(&c).map(|s| PathBuf::from(&s.file)))
-            .map(|f| if f.is_absolute() { f } else { root.ancestors().map(|a| a.join(&f)).find(|p| p.is_file()).unwrap_or(f) })
+            .chain(model.tree.walk().into_iter().filter_map(|n| {
+                let design_model::Value::Sheet(path) = n.props.get("style")? else {
+                    return None;
+                };
+                vocab.sheets.get(path).map(|s| PathBuf::from(&s.file))
+            }))
+            .map(|f| {
+                if f.is_absolute() {
+                    f
+                } else {
+                    root.ancestors().map(|a| a.join(&f)).find(|p| p.is_file()).unwrap_or(f)
+                }
+            })
             .collect();
         files.push(root.join(model.slots_path()));
         files.sort();
         files.dedup();
         let mut out = Vec::new();
         for file in files.into_iter().filter(|f| f.is_file()) {
-            let Ok(Ok(found)) = lint::lint_file(&file, &lint::Config::default()) else { continue };
+            let Ok(Ok(found)) = lint::lint_file(&file, &lint::Config::default()) else {
+                continue;
+            };
             for d in found.into_iter().filter(|d| d.rule == "theme-only") {
-                let message = format!("{}:{}: {}", file.strip_prefix(&root).unwrap_or(&file).display(), d.line_start, d.message);
+                let message = format!(
+                    "{}:{}: {}",
+                    file.strip_prefix(&root).unwrap_or(&file).display(),
+                    d.line_start,
+                    d.message
+                );
                 out.push(if model.strict_theme {
                     Diagnostic::error("theme-only", None, None, message)
                 } else {
@@ -315,6 +333,16 @@ impl DesignService {
         let filter = req.filter.unwrap_or_default().to_lowercase();
         let kind = req.kind.as_deref().unwrap_or("component");
         match kind {
+            "primitive" => return ok(design_model::PRIMITIVES.join(", ") + " (opt in with primitives. view and scroll_view take children, text takes content, image takes src and alt, icon takes data. style accepts {\"sheet\": path})"),
+            "sheet" => {
+                return ok(vocab
+                    .sheets
+                    .iter()
+                    .filter(|(path, _)| path.to_lowercase().contains(&filter))
+                    .map(|(path, s)| format!("{path} ({})", s.vocabulary))
+                    .collect::<Vec<_>>()
+                    .join("\n"))
+            }
             "token" => {
                 let list: Vec<String> = vocab
                     .tokens
@@ -330,7 +358,7 @@ impl DesignService {
                 return ok(if list.is_empty() { "No icon sets in this project's catalog.".to_string() } else { list.join("\n") });
             }
             "component" | "layout" => {}
-            other => return fail(format!("unknown kind `{other}`: component, layout, token or icon")),
+            other => return fail(format!("unknown kind `{other}`: component, layout, primitive, sheet, token or icon")),
         }
         if let Some(name) = &req.name {
             let Some(c) = vocab.component(name) else {
@@ -776,12 +804,36 @@ design_edit (ops) → design_check → design_preview (phone and desktop, real t
 validation, a save) is a slot: a named hand-written function taking the screen's `&State`. A code \
 node's slot is a `#[component]` instead (slot `note_list` → `#[component] pub fn NoteList(#[prop(required)] \
 state: State) -> Element`, built with `ui!`), which the generated module imports and calls in its `ui!` as `NoteList(state = \
-state)`; keep that shape, since a plain `fn(&State) -> Element` trips `idealyst lint`. Project components \
+state)`; keep that shape, since a plain `fn(&State) -> Element` trips `idealyst lint`. Opt into primitives for lowercase nodes styled with {\"sheet\": path}. Project components \
 and code nodes are off until the model's palette lists \"project\" / \"code\".";
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strict_theme_blocks_a_referenced_fixed_sheet() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fixture");
+        let mut model = Model::load(&std::fs::read_to_string(root.join("design/tile.screen.json")).unwrap()).unwrap();
+        let mut vocab = Vocabulary::default();
+        let key = "crate::fixed_tile::FixedTile";
+        vocab.sheets.insert(
+            key.into(),
+            design_model::vocab::SheetSpec {
+                module_path: "design_fixture::fixed_tile".into(),
+                name: "FixedTile".into(),
+                vocabulary: "IdeaThemeRef".into(),
+                file: "src/fixed_tile.rs".into(),
+            },
+        );
+        assert!(DesignService::theme_only(root.clone(), &model, &vocab).is_empty());
+        model.tree.props.insert("style".into(), design_model::Value::Sheet(key.into()));
+        let found = DesignService::theme_only(root.clone(), &model, &vocab);
+        assert_eq!(found[0].severity, Severity::Warning);
+        assert!(found[0].message.contains("fixed_tile.rs"));
+        model.strict_theme = true;
+        assert!(design_model::has_errors(&DesignService::theme_only(root, &model, &vocab)));
+    }
 
     /// `vocabulary` answered "no component" for `idea_ui_layout::Action`,
     /// so an agent had no way to learn the record's parts in model terms.

@@ -38,6 +38,8 @@ pub enum Value {
     Token(String),
     /// An icon, `<set>::<name>` (`lucide::pencil`).
     Icon(String),
+    /// A catalogued project stylesheet builder.
+    Sheet(String),
     /// Read-only binding to state or derived, or to a `for` item.
     Read(String),
     /// Two-way binding to state.
@@ -62,6 +64,7 @@ impl Value {
             Value::List(_) => "list",
             Value::Record { .. } => "record",
             Value::Token(_) => "token",
+            Value::Sheet(_) => "sheet",
             Value::Icon(_) => "icon",
             Value::Read(_) => "read",
             Value::Bind(_) => "bind",
@@ -95,6 +98,7 @@ impl Value {
                 Json::Object(m)
             }
             Value::Token(s) => one("token", Json::String(s.clone())),
+            Value::Sheet(s) => one("sheet", Json::String(s.clone())),
             Value::Icon(s) => one("icon", Json::String(s.clone())),
             Value::Read(s) => one("read", Json::String(s.clone())),
             Value::Bind(s) => one("bind", Json::String(s.clone())),
@@ -140,6 +144,7 @@ impl Value {
             "group" => Value::Group(list()?),
             "list" => Value::List(list()?),
             "token" => Value::Token(string()?),
+            "sheet" => Value::Sheet(string()?),
             "icon" => Value::Icon(string()?),
             "read" => Value::Read(string()?),
             "bind" => Value::Bind(string()?),
@@ -148,7 +153,7 @@ impl Value {
             other => {
                 return Err(format!(
                     "unknown value kind `{other}`: one of text, bool, number, choice, some, none, group, list, \
-                     record, token, icon, read, bind, handler, slot (there are no raw colours, lengths or styles)"
+                     record, token, icon, sheet, read, bind, handler, slot (there are no raw colours, lengths or styles)"
                 ))
             }
         })

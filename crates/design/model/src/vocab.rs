@@ -90,7 +90,7 @@ pub enum Tier {
     Kit,
     /// The app's own `#[component]`s.
     Project,
-    /// Raw primitives (phase 2).
+    /// Lowercase primitives styled with project sheets.
     Primitives,
     /// Hand-written element slots.
     Code,
@@ -133,6 +133,8 @@ pub struct Vocabulary {
     #[serde(default)]
     pub tokens: Vec<TokenSpec>,
     #[serde(default)]
+    pub sheets: BTreeMap<String, SheetSpec>,
+    #[serde(default)]
     pub icons: Vec<IconSpec>,
     /// Each `StyleRules` property and the kind of value it takes
     /// (`Color`, `Length`, `Number`, …).
@@ -144,6 +146,15 @@ pub struct Vocabulary {
     /// crates' sources; a path missing here is imported as defined.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub exports: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+/// A project sheet with a native preview factory.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SheetSpec {
+    pub module_path: String,
+    pub name: String,
+    pub vocabulary: String,
+    pub file: String,
 }
 
 /// The vocabulary format this crate reads and the host writes.

@@ -5,7 +5,13 @@ edition.workspace = true
 license.workspace = true
 description = "Renders a design model live in an app, on any backend: real state, the model's closed actions, each node tagged with its model id and patched by id when a new revision arrives. Also the walker design-host renders previews with."
 
+[features]
+# Native design hosts link the preview factories. A live-only build
+# keeps its small component registry without the catalog.
+previews = ["runtime-core/previews","dep:icons-lucide"]
+
 [dependencies]
+icons-lucide = { workspace = true, optional = true, features = ["registry","catalog"] }
 # Each node builds through its component's preview builder
 # (`Preview::render_filled`): the slim `design-live` half of `previews`,
 # with no catalog or docs.

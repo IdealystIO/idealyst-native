@@ -12,3 +12,4 @@ pub mod index_screen;
 pub mod project_screen;
 pub mod portfolio;
 pub mod workspace;
+pub mod tile_screen;

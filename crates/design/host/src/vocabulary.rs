@@ -69,6 +69,27 @@ pub fn build(project: &str) -> Vocabulary {
             })
         })
         .collect();
+    let factories: std::collections::BTreeSet<_> = runtime_core::__mcp::inventory::iter::<runtime_core::previews::PreviewSheet>
+        .into_iter()
+        .map(|s| (s.module_path, s.name))
+        .collect();
+    let sheets = cat
+        .stylesheets()
+        .iter()
+        .filter(|s| origin_crate(s.module_path) == project && factories.contains(&(s.module_path, s.name)))
+        .map(|s| {
+            let module = s.module_path.strip_prefix(project).unwrap();
+            (
+                format!("crate{module}::{}", s.name),
+                design_model::vocab::SheetSpec {
+                    module_path: s.module_path.into(),
+                    name: s.name.into(),
+                    vocabulary: s.vocabulary.into(),
+                    file: s.file.into(),
+                },
+            )
+        })
+        .collect();
     let style_properties = cat.style_properties().iter().map(|p| (p.name.to_string(), p.value_type.to_string())).collect();
     Vocabulary {
         format: VOCABULARY_FORMAT,
@@ -77,6 +98,7 @@ pub fn build(project: &str) -> Vocabulary {
         crates: BTreeMap::new(),
         components,
         tokens,
+        sheets,
         icons,
         style_properties,
         exports: BTreeMap::new(),

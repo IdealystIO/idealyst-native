@@ -2062,6 +2062,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **design-mcp, design-model, design-codegen, design-host, design-live,
+  runtime-macros-expand, runtime-vocabulary** (#2785). The opt-in
+  [primitives palette](crates/design/README.md#themed-primitives) accepts
+  named project sheets over registered token vocabularies. Native preview
+  builds register sheet factories through `PreviewSheet`. The theme check
+  includes the sheet files referenced by a model.
+
 - **idea-ui** — `VirtualRows::row_opacity` and `row_opacity_transition`
   fade existing body cells or narrow cards without wrapping their content.
   Reused cells track their current row (#3298).

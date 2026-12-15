@@ -86,6 +86,7 @@ pub fn outside_kit(model: &Model, vocab: &Vocabulary) -> Vec<(String, Tier)> {
                 let tier = vocab.component(path)?.tier;
                 (tier != Tier::Kit).then(|| (n.id.clone(), tier))
             }
+            NodeKind::Primitive(_) => Some((n.id.clone(), Tier::Primitives)),
             NodeKind::Code(_) => Some((n.id.clone(), Tier::Code)),
             NodeKind::If | NodeKind::For => None,
         })
@@ -225,6 +226,7 @@ impl Cx<'_> {
             return;
         };
         match kind {
+            NodeKind::Primitive(path) => self.primitive(node,path),
             NodeKind::Component(path) => self.component(node, path),
             NodeKind::Code(slot) => {
                 if !self.model.allows(Tier::Code) {
@@ -299,6 +301,59 @@ impl Cx<'_> {
                     None => self.items.remove(&item),
                 };
             }
+        }
+    }
+
+    fn primitive(&mut self, node: &Node, path: &str) {
+        let mut error = |code, at, message: String| self.out.push(Diagnostic::error(code, Some(&node.id), at, message));
+        if !self.model.allows(Tier::Primitives) {
+            error("palette", None, "add primitives to the palette".into());
+        }
+        if !node.regions.is_empty()
+            || !node.restyle.is_empty()
+            || !node.otherwise.is_empty()
+            || (!node.children.is_empty() && !matches!(path, "view" | "scroll_view"))
+        {
+            error(
+                "primitive",
+                None,
+                format!("{path} takes no regions, restyle or else. Only view and scroll_view take children"),
+            );
+        }
+        let required: &[&str] = match path {
+            "text" => &["content"],
+            "image" => &["src", "alt"],
+            "icon" => &["data"],
+            _ => &[],
+        };
+        for name in required {
+            match (path, node.props.get(*name)) {
+                ("icon", Some(Value::Icon(id))) if self.vocab.icons.iter().any(|i| &i.path == id) => {}
+                ("icon", _) => error("primitive", Some(name), "expected a catalog icon".into()),
+                (_, Some(Value::Text(_))) => {}
+                _ => error("primitive", Some(name), format!("{path} needs {name} as text")),
+            }
+        }
+        for (key, value) in &node.props {
+            if key == "style" {
+                match value {
+                    Value::Sheet(id) => match self.vocab.sheets.get(id) {
+                        None => error("unknown-sheet", Some(key), format!("unknown project sheet {id}")),
+                        Some(s) if !self.vocab.tokens.iter().any(|t| t.vocabulary == s.vocabulary) => error(
+                            "sheet-vocabulary",
+                            Some(key),
+                            format!("{id} uses unregistered vocabulary {}", s.vocabulary),
+                        ),
+                        _ => {}
+                    },
+                    _ => error("sheet", Some(key), "style accepts only a sheet reference".into()),
+                }
+            } else if !required.contains(&key.as_str()) {
+                error("unknown-prop", Some(key), format!("{path} has no {key}"));
+            }
+        }
+        for child in &node.children {
+            self.node(child)
         }
     }
 

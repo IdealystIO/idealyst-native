@@ -118,8 +118,11 @@ pub fn compare(model: &Model, vocab: &Vocabulary, install_theme: fn(), width: f3
         .map(|(id, _)| (id.clone(), Value::Bool(true)))
         .collect();
     for node in model.tree.walk() {
-        let Some(NodeKind::Component(path)) = node.kind() else { continue };
-        let Some(spec) = vocab.component(path) else { continue };
+        let kit = match node.kind() {
+            Some(NodeKind::Primitive(_)) => false,
+            Some(NodeKind::Component(path)) => vocab.component(path).is_some_and(|s| s.tier == Tier::Kit),
+            _ => continue,
+        };
         let render = |theme| {
             let request = RenderRequest {
                 width,
@@ -134,7 +137,7 @@ pub fn compare(model: &Model, vocab: &Vocabulary, install_theme: fn(), width: f3
         let app = render(ThemeChoice::App)?;
         let probe = render(ThemeChoice::Probe)?;
         report.compared += 1;
-        if spec.tier == Tier::Kit {
+        if kit {
             if app == probe {
                 report.kit_unchanged.push(node.id.clone());
             }

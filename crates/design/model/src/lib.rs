@@ -16,6 +16,9 @@
 //!
 //! Data only (serde): the crate builds for wasm32.
 
+/// Lowercase tags with checked props in the primitives palette.
+pub const PRIMITIVES: &[&str] = &["view", "scroll_view", "text", "image", "icon"];
+
 pub mod app;
 pub mod check;
 pub mod lower;

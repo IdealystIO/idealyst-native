@@ -3657,6 +3657,7 @@ dependencies = [
  "design-host",
  "design-model",
  "host-mock",
+ "icons-lucide",
  "idea-ui",
  "idea-ui-layout",
  "render-wgpu",

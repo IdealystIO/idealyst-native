@@ -109,6 +109,7 @@ pub enum Action {
 pub enum NodeKind<'a> {
     /// A catalog component, by path.
     Component(&'a str),
+    Primitive(&'a str),
     /// Shown while a state or derived value is true (or `Some`).
     If,
     /// One copy of its children per entry of a list state.
@@ -184,6 +185,7 @@ impl Node {
             return None;
         }
         Some(match (&self.c, &self.code) {
+            (Some(c), _) if crate::PRIMITIVES.contains(&c.as_str()) => NodeKind::Primitive(c),
             (Some(c), _) => NodeKind::Component(c),
             (_, Some(code)) => NodeKind::Code(code),
             _ if self.cond.is_some() => NodeKind::If,

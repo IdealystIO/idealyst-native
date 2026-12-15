@@ -745,7 +745,29 @@ fn emit_catalog(decl: &StyleSheetDecl) -> TokenStream2 {
     });
     let states = decl.states.iter().map(|s| s.name.to_string());
     let properties = sheet_properties(decl);
+    #[cfg(feature = "previews")]
+    let preview = {
+        let ident = &decl.name;
+        // Generated modules call the builder by its module path.
+        if matches!(decl.vis, syn::Visibility::Inherited) {
+            TokenStream2::new()
+        } else {
+            quote! {
+                #[cfg(not(target_arch = "wasm32"))]
+                ::runtime_core::__mcp::inventory::submit! {
+                    ::runtime_core::previews::PreviewSheet {
+                        module_path: module_path!(),
+                        name: #name,
+                        build: || ::runtime_core::IntoStyleProp::into_style_prop(#ident::new()),
+                    }
+                }
+            }
+        }
+    };
+    #[cfg(not(feature = "previews"))]
+    let preview = TokenStream2::new();
     quote! {
+            #preview
             ::runtime_core::__mcp::inventory::submit! {
                 ::runtime_core::__mcp::StylesheetEntry {
                     name: #name,

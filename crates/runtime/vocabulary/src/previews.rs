@@ -1171,6 +1171,18 @@ pub struct PreviewFn {
 
 ::inventory::collect!(PreviewFn);
 
+/// A native host builds a sheet in the preview's world so theme reads
+/// resolve against the selected theme. Catalog metadata alone has no factory.
+#[cfg(feature = "previews")]
+pub struct PreviewSheet {
+    pub module_path: &'static str,
+    pub name: &'static str,
+    pub build: fn() -> crate::style_attach::StyleProp,
+}
+
+#[cfg(feature = "previews")]
+::inventory::collect!(PreviewSheet);
+
 /// The registry `#[component]` submits its [`PreviewFn`] to.
 #[doc(hidden)]
 pub use ::inventory as __inventory;

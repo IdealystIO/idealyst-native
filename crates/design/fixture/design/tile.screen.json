@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "kind": "screen",
+  "name": "TileScreen",
+  "palette": ["kit", "primitives"],
+  "tree": {
+    "id": "tile", "c": "view",
+    "props": {"style": {"sheet": "crate::tiles::ProjectTile"}},
+    "children": [
+      {"id": "title", "c": "text", "props": {
+        "content": {"text": "Roadmap"},
+        "style": {"sheet": "crate::tiles::ProjectTitle"}
+      }}
+    ]
+  }
+}

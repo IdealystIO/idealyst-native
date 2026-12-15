@@ -294,6 +294,28 @@ impl<'a> Gen<'a> {
         let pad = "    ".repeat(depth);
         match node.kind().expect("checked") {
             NodeKind::Component(path) => self.component(node, path, depth, closure),
+            NodeKind::Primitive(tag) => {
+                let mut args = Vec::new();
+                for (name, v) in &node.props {
+                    let expr = match v {
+                        Value::Sheet(path) => format!("{path}()"),
+                        Value::Text(s) => format!("{s:?}"),
+                        Value::Icon(path) => self.vocab.icons.iter().find(|i| &i.path == path).expect("checked").ident.clone(),
+                        _ => unreachable!("checked primitive"),
+                    };
+                    args.push(format!("{name} = {expr}"));
+                }
+                let mut out = format!("{pad}{tag}({})", args.join(", "));
+                if !node.children.is_empty() {
+                    out += " {\n";
+                    for child in &node.children {
+                        out += &self.node(child, depth + 1, closure)?;
+                        out.push('\n');
+                    }
+                    out += &format!("{pad}}}");
+                }
+                Ok(out)
+            }
             NodeKind::Code(slot) => {
                 let item = self.element_slot(slot, &format!("The `{}` node: content the kit can't draw.", node.id));
                 Ok(format!("{pad}{item}(state = state)"))

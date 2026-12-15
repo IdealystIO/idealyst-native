@@ -161,6 +161,7 @@ impl Walker {
     /// the `for` entries in scope.
     pub fn node(self: &Rc<Self>, node: &Node, items: &HashMap<String, (String, State)>) -> Element {
         match node.kind() {
+            Some(NodeKind::Primitive(tag)) => self.primitive(node,tag,items),
             Some(NodeKind::Component(path)) => self.component(node, path, items),
             Some(NodeKind::If) => {
                 let shown = match &node.cond {
@@ -207,6 +208,57 @@ impl Walker {
             self.live_node(&node.id)
         } else {
             self.node(node, items)
+        }
+    }
+
+    fn primitive(self: &Rc<Self>, node: &Node, tag: &str, items: &HashMap<String, (String, State)>) -> Element {
+        let style = match node.props.get("style") {
+            Some(Value::Sheet(path)) => {
+                #[cfg(feature = "previews")]
+                {
+                    let sheet = self
+                        .vocab
+                        .sheets
+                        .get(path)
+                        .unwrap_or_else(|| panic!("node `{}`: unknown sheet {path}", node.id));
+                    let factory = runtime_core::previews::__inventory::iter::<runtime_core::previews::PreviewSheet>
+                        .into_iter()
+                        .find(|f| f.module_path == sheet.module_path && f.name == sheet.name)
+                        .unwrap_or_else(|| panic!("node `{}`: missing preview factory for {path}", node.id));
+                    (factory.build)()
+                }
+                #[cfg(not(feature = "previews"))]
+                {
+                    self.note(format!("sheet {path} needs a native previews build"));
+                    runtime_core::StyleProp::Static(Rc::default())
+                }
+            }
+            _ => runtime_core::StyleProp::Static(Rc::default()),
+        };
+        let text = |key: &str| match node.props.get(key) {
+            Some(Value::Text(s)) => s.clone(),
+            _ => panic!("node `{}`: expected text for {key}", node.id),
+        };
+        match tag {
+            "view" => ui! { view(style = style) { for child in node.children.iter() { { self.child(child, items) } } } },
+            "scroll_view" => ui! { scroll_view(style = style) { for child in node.children.iter() { { self.child(child, items) } } } },
+            "text" => ui! { text(style = style, content = text("content")) },
+            "image" => ui! { image(style = style, src = text("src"), alt = text("alt")) },
+            "icon" => {
+                use runtime_core::previews::PropControl;
+                let Some(Value::Icon(id)) = node.props.get("data") else {
+                    panic!("node `{}`: expected icon", node.id)
+                };
+                let data = runtime_core::IconData::from_value(&ControlValue::Choice(id.clone()));
+                #[cfg(feature = "previews")]
+                let data = data.or_else(|| {
+                    let name = id.strip_prefix("icons-lucide::")?;
+                    icons_lucide::ALL.iter().find(|i| i.name == name).map(|i| i.data)
+                });
+                let data = data.unwrap_or_else(|| panic!("node `{}`: no preview icon {id}", node.id));
+                ui! { icon(style = style, data = data) }
+            }
+            _ => unreachable!("known primitive"),
         }
     }
 

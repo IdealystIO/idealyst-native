@@ -17,7 +17,7 @@ runtime-vocabulary = { workspace = true }
 backend-ssr = { workspace = true }
 design-model = { workspace = true }
 # The walker that builds a model's nodes, shared with live designs in apps.
-design-live = { workspace = true }
+design-live = { workspace = true, features = ["previews"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 # The docs app's public-name resolver (`exports`) parses crate sources.
