@@ -26,7 +26,6 @@ use std::task::{Context, Wake, Waker};
 use std::thread::{self, ThreadId};
 
 use runtime_shared::driver::AsyncExecutor;
-use winit::event_loop::EventLoopProxy;
 
 use crate::app::AppEvent;
 
@@ -46,12 +45,12 @@ thread_local! {
 /// Register the executor (first install wins). Called from
 /// [`crate::scheduler::install`] on the main thread, before the event loop
 /// runs and the app mounts.
-pub(crate) fn install(proxy: EventLoopProxy<AppEvent>) {
+pub(crate) fn install(proxy: impl Fn(AppEvent) + Send + 'static) {
     let proxy = Mutex::new(proxy);
     let post: Post = Arc::new(move |id| {
         // A send fails only once the event loop has exited; the task
         // then has nowhere left to run.
-        let _ = proxy.lock().unwrap().send_event(AppEvent::Poll(id));
+        proxy.lock().unwrap()(AppEvent::Poll(id));
     });
     runtime_shared::driver::install_async_executor(Box::new(WinitAsyncExecutor::new(post)));
 }

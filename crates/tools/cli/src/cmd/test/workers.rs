@@ -195,16 +195,17 @@ fn link_tree(from: &Path, to: &Path) -> Result<()> {
 /// Only assignment is serialized. Results retain matrix and test order.
 pub(super) fn run_queue<W: Send, T: Send>(
     workers: &mut [W],
-    sizes: usize,
-    tests: usize,
+    counts: &[usize],
     run: impl Fn(&mut W, usize, usize, bool) -> T + Sync,
 ) -> Vec<Vec<T>> {
+    let sizes = counts.len();
     if sizes == 0 {
         return Vec::new();
     }
     let next = Mutex::new(vec![0; sizes]);
-    let mut results: Vec<Vec<Option<T>>> = (0..sizes)
-        .map(|_| (0..tests).map(|_| None).collect())
+    let mut results: Vec<Vec<Option<T>>> = counts
+        .iter()
+        .map(|&tests| (0..tests).map(|_| None).collect())
         .collect();
     std::thread::scope(|scope| {
         let mut handles = Vec::new();
@@ -217,9 +218,9 @@ pub(super) fn run_queue<W: Send, T: Send>(
                 loop {
                     let test = {
                         let mut next = next.lock().unwrap();
-                        if next[row] == tests {
-                            row = (0..sizes).min_by_key(|&i| next[i]).unwrap();
-                            if next[row] == tests {
+                        if next[row] == counts[row] {
+                            row = (0..sizes).max_by_key(|&i| counts[i] - next[i]).unwrap();
+                            if next[row] == counts[row] {
                                 break;
                             }
                             changed = true;
@@ -398,7 +399,7 @@ pub(super) type Planned = Vec<(String, bool)>;
 
 /// Re-emulate only between tests. A page and its relay always belong to
 /// one worker, including while another worker is running the same test.
-fn prepare(w: &mut Worker, chromium: &ChromiumShare, size: &Size) -> Result<()> {
+pub(super) fn prepare(w: &mut Worker, chromium: &ChromiumShare, size: &Size) -> Result<Endpoint> {
     let url = format!("http://127.0.0.1:{}/", w.port);
     if let Some(e) = &size.emulation {
         let mut slot = w.browser.lock().unwrap();
@@ -431,23 +432,36 @@ fn prepare(w: &mut Worker, chromium: &ChromiumShare, size: &Size) -> Result<()> 
 
     wait_until_ready(w.bridge, Duration::from_secs(240))
         .with_context(|| format!("worker {}'s app did not become ready", w.index))?;
-    Ok(())
+    Ok(Endpoint {
+        index: w.index, port: w.port, env: w.env.clone(), bridge: w.bridge,
+        runner: super::runner_env(w.control, true, size.engine, "web"),
+    })
+}
+
+/// The test binary talks to the same protocol on a relay or a native bridge.
+pub(super) struct Endpoint {
+    pub index: usize,
+    pub port: u16,
+    pub env: Vec<(String, String)>,
+    pub bridge: SocketAddr,
+    pub runner: Vec<(String, String)>,
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn run_matrix(
-    workers: &mut [Worker],
-    chromium: &ChromiumShare,
+pub(super) fn run_matrix<W: Send>(
+    workers: &mut [W],
     sizes: &[Size],
-    planned: &Planned,
+    plans: &[&Planned],
     test_bin: &Path,
     dir: &Path,
     tag: &str,
     suite_log: Option<&Path>,
+    prepare: impl Fn(&mut W, &Size) -> Result<Endpoint> + Sync,
 ) -> Vec<RunResult> {
+    let counts: Vec<_> = plans.iter().map(|p| p.len()).collect();
     note!(
         "running {} tests at {} sizes on {} workers…",
-        planned.len(),
+        counts.iter().sum::<usize>(),
         sizes.len(),
         workers.len()
     );
@@ -461,17 +475,14 @@ pub(super) fn run_matrix(
     let mut pool: Vec<_> = workers.iter_mut().map(|w| (w, None)).collect();
     let rows = run_queue(
         &mut pool,
-        sizes.len(),
-        planned.len(),
-        |(w, error), row, test, changed| {
+        &counts,
+        |(worker, endpoint), row, test, changed| {
             let size = &sizes[row];
             if changed {
-                *error = prepare(w, chromium, size).err().map(|e| format!("{e:#}"));
+                *endpoint = Some(prepare(worker, size).map_err(|e| format!("{e:#}")));
             }
-            if let Some(message) = error {
-                return Err(message.clone());
-            }
-            let (name, ignored) = &planned[test];
+            let w = endpoint.as_ref().expect("worker prepared").as_ref().map_err(Clone::clone)?;
+            let (name, ignored) = &plans[row][test];
             let index = w.index;
             let na = scratch.join(format!("na-{row}-{test}.jsonl"));
             let _ = std::fs::remove_file(&na);
@@ -487,8 +498,7 @@ pub(super) fn run_matrix(
                     .envs(suite_env(size, w.port, &w.env))
                     .env("IDEALYST_ROBOT_BRIDGE", w.bridge.to_string())
                     .env(robot_test::RESULTS_ENV, &na);
-                // Workers are web-only.
-                cmd.envs(super::runner_env(w.control, true, size.engine, "web"));
+                cmd.envs(w.runner.iter().cloned());
                 if let Some(trace) = &traces[row] {
                     cmd.env(robot_test::trace::TRACE_ENV, trace);
                 }
@@ -546,7 +556,8 @@ pub(super) fn run_matrix(
         .iter()
         .zip(rows)
         .zip(traces)
-        .map(|((size, row), trace)| {
+        .zip(plans)
+        .map(|(((size, row), trace), planned)| {
             let mut result = RunResult::new(size.label.clone(), Outcome::Passed);
             result.trace = trace;
             for ((name, _), entry) in planned.iter().zip(row) {
@@ -598,10 +609,16 @@ mod tests {
     }
 
     #[test]
+    fn gpu_platform_filters_can_leave_unequal_or_empty_rows() {
+        let rows = run_queue(&mut [(), ()], &[0, 2, 1], |_, row, test, _| (row, test));
+        assert_eq!(rows, [vec![], vec![(1, 0), (1, 1)], vec![(2, 0)]]);
+    }
+
+    #[test]
     fn regression_sizes_overlap_and_free_workers_switch_without_a_barrier() {
         let barrier = std::sync::Barrier::new(2);
         let starts = Mutex::new(Vec::new());
-        let rows = run_queue(&mut [None, None], 3, 4, |last, row, test, changed| {
+        let rows = run_queue(&mut [None, None], &[4; 3], |last, row, test, changed| {
             assert_eq!(changed, *last != Some(row));
             if last.is_none() {
                 starts.lock().unwrap().push(row);
@@ -624,7 +641,7 @@ mod tests {
     fn the_queue_runs_each_test_once_on_whichever_worker_is_free() {
         let names: Vec<String> = (0..12).map(|i| format!("t{i}")).collect();
         let ran: Mutex<Vec<(usize, String)>> = Mutex::new(Vec::new());
-        let out = run_queue(&mut [0, 1, 2], 1, names.len(), |&mut w, _, i, _| {
+        let out = run_queue(&mut [0, 1, 2], &[names.len()], |&mut w, _, i, _| {
             let name = &names[i];
             // A slow first test: the other workers take the rest meanwhile.
             if name == "t0" {

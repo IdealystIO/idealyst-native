@@ -154,6 +154,11 @@ static RAF_COUNT: AtomicUsize = AtomicUsize::new(0);
 /// uses a `OnceLock`); this function also short-circuits if the
 /// worker is already running.
 pub(crate) fn install(proxy: EventLoopProxy<AppEvent>) {
+    install_with(move |event| { let _ = proxy.send_event(event); });
+}
+
+/// A channel drives the same timer and task queues without a window.
+pub(crate) fn install_with(proxy: impl Fn(AppEvent) + Clone + Send + 'static) {
     {
         let mut slot = CMD_TX.lock().unwrap();
         if slot.is_some() {
@@ -184,7 +189,7 @@ pub(crate) fn install(proxy: EventLoopProxy<AppEvent>) {
 /// The worker doesn't hold the closures — those live on the main
 /// thread. On a missed deadline (e.g. the closure was cancelled
 /// before fire), the main thread's drain step is a no-op.
-fn worker_main(rx: mpsc::Receiver<WorkerCmd>, proxy: EventLoopProxy<AppEvent>) {
+fn worker_main(rx: mpsc::Receiver<WorkerCmd>, proxy: impl Fn(AppEvent)) {
     let mut raf = RafPulse { active: false, next: Instant::now(), period: crate::pacing::FOCUSED_RAF };
     let mut timers: Vec<(Instant, u64)> = Vec::new();
 
@@ -213,12 +218,12 @@ fn worker_main(rx: mpsc::Receiver<WorkerCmd>, proxy: EventLoopProxy<AppEvent>) {
             // Tell the main thread to drain due timers from
             // MAIN_QUEUE — we have no closure to send, just a
             // wake signal.
-            let _ = proxy.send_event(AppEvent::SchedTick);
+            proxy(AppEvent::SchedTick);
         }
 
         // Raf pulse: send one wake per period while active.
         if raf.active && now >= raf.next {
-            let _ = proxy.send_event(AppEvent::RafPulse);
+            proxy(AppEvent::RafPulse);
             raf.next = now + raf.period;
         }
 

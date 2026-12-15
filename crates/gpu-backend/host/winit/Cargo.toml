@@ -13,6 +13,7 @@ license.workspace = true
 # crates (`variant-phone`, `variant-tablet`, `variant-tv`) consume.
 
 [features]
+headless-robot = ["robot", "render-wgpu/headless"]
 default = []
 # Optional runtime-server-client variant: instead of mounting the
 # user's local `app()` into the wgpu window, spawn a

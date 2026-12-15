@@ -202,13 +202,8 @@ impl Painter for HeadlessSkin {
 /// Owns a headless wgpu device + a [`Host`] + a [`Renderer`], and
 /// produces RGBA / PNG screenshots of whatever is mounted on the host.
 pub struct Screenshotter {
-    // `instance` / `adapter` held so the device stays valid.
-    _instance: wgpu::Instance,
-    _adapter: wgpu::Adapter,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
+    surface: Offscreen,
     host: Host,
-    renderer: Renderer,
     width: u32,
     height: u32,
     /// Physical pixels per logical pixel. The tree lays out at
@@ -219,6 +214,84 @@ pub struct Screenshotter {
     /// than real hardware. Output is identical; this is informational
     /// (e.g. to log slower capture on CI).
     pub software: bool,
+}
+
+/// Offscreen render resources independent of the live host. A Robot worker
+/// can run input and layout without acquiring a device until the first shot.
+pub struct Offscreen {
+    // `instance` / `adapter` held so the device stays valid.
+    _instance: wgpu::Instance,
+    _adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    renderer: Renderer,
+    pub software: bool,
+}
+
+impl Offscreen {
+    pub fn new() -> Result<Self, String> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::PRIMARY,
+            flags: wgpu::InstanceFlags::default(),
+            memory_budget_thresholds: Default::default(),
+            backend_options: wgpu::BackendOptions::default(),
+            display: None,
+        });
+
+        // No surface to be compatible with — this is the whole point of
+        // headless. Try hardware first, then a software fallback.
+        let (adapter, software) =
+            match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::default(),
+                force_fallback_adapter: false,
+                compatible_surface: None,
+            })) {
+                Ok(a) => (a, false),
+                Err(_) => {
+                    let a = pollster::block_on(instance.request_adapter(
+                        &wgpu::RequestAdapterOptions {
+                            power_preference: wgpu::PowerPreference::default(),
+                            force_fallback_adapter: true,
+                            compatible_surface: None,
+                        },
+                    ))
+                    .map_err(|e| {
+                        format!(
+                            "no GPU and no software fallback adapter for headless render: {e}. \
+                         On a Linux server install Mesa lavapipe (`libgl1-mesa-dri` / \
+                         `mesa-vulkan-drivers`)."
+                        )
+                    })?;
+                    (a, true)
+                }
+            };
+
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("idealyst-headless-device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: crate::device_limits(&adapter.limits()),
+            memory_hints: wgpu::MemoryHints::default(),
+            experimental_features: wgpu::ExperimentalFeatures::default(),
+            trace: wgpu::Trace::Off,
+        }))
+        .map_err(|e| format!("request_device failed for headless render: {e}"))?;
+
+        let software = software || adapter.get_info().device_type == wgpu::DeviceType::Cpu;
+        let renderer = Renderer::new(&device, &queue, TARGET_FORMAT);
+        Ok(Self { _instance: instance, _adapter: adapter, device, queue, renderer, software })
+    }
+
+    fn rgba(&mut self, host: &Host, logical: (f32, f32), size: (u32, u32)) -> Vec<u8> {
+        crate::capture::render_rgba(
+            &mut self.renderer, host, &self.device, &self.queue, TARGET_FORMAT, logical, size,
+        )
+    }
+
+    /// Capture a live host at one physical pixel per logical pixel.
+    pub fn png(&mut self, host: &Host, width: u32, height: u32) -> Result<Vec<u8>, String> {
+        let rgba = self.rgba(host, (width as f32, height as f32), (width, height));
+        crate::capture::encode_png(rgba, width, height)
+    }
 }
 
 impl Screenshotter {
@@ -266,64 +339,14 @@ impl Screenshotter {
         let width = width.max(1);
         let height = height.max(1);
 
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::PRIMARY,
-            flags: wgpu::InstanceFlags::default(),
-            memory_budget_thresholds: Default::default(),
-            backend_options: wgpu::BackendOptions::default(),
-            display: None,
-        });
-
-        // No surface to be compatible with — this is the whole point of
-        // headless. Try hardware first, then a software fallback.
-        let (adapter, software) =
-            match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::default(),
-                force_fallback_adapter: false,
-                compatible_surface: None,
-            })) {
-                Ok(a) => (a, false),
-                Err(_) => {
-                    let a = pollster::block_on(instance.request_adapter(
-                        &wgpu::RequestAdapterOptions {
-                            power_preference: wgpu::PowerPreference::default(),
-                            force_fallback_adapter: true,
-                            compatible_surface: None,
-                        },
-                    ))
-                    .map_err(|e| {
-                        format!(
-                            "no GPU and no software fallback adapter for headless render: {e}. \
-                         On a Linux server install Mesa lavapipe (`libgl1-mesa-dri` / \
-                         `mesa-vulkan-drivers`)."
-                        )
-                    })?;
-                    (a, true)
-                }
-            };
-
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("idealyst-headless-device"),
-            required_features: wgpu::Features::empty(),
-            required_limits: crate::device_limits(&adapter.limits()),
-            memory_hints: wgpu::MemoryHints::default(),
-            experimental_features: wgpu::ExperimentalFeatures::default(),
-            trace: wgpu::Trace::Off,
-        }))
-        .map_err(|e| format!("request_device failed for headless render: {e}"))?;
-
+        let surface = Offscreen::new()?;
+        let software = surface.software;
         let mut host = Host::new(skin, color_scheme);
         host.set_viewport(width as f32, height as f32);
 
-        let renderer = Renderer::new(&device, &queue, TARGET_FORMAT);
-
         Ok(Self {
-            _instance: instance,
-            _adapter: adapter,
-            device,
-            queue,
+            surface,
             host,
-            renderer,
             width,
             height,
             scale: 1.0,
@@ -361,7 +384,7 @@ impl Screenshotter {
     /// Queue submits the last captured frame made: one for the frame,
     /// plus one before it when a `Graphics` node drew offscreen.
     pub fn last_frame_submits(&self) -> u32 {
-        self.renderer.last_frame_submits
+        self.surface.renderer.last_frame_submits
     }
 
     /// Current target size in physical pixels.
@@ -382,15 +405,7 @@ impl Screenshotter {
         // physical capture rect.
         let logical = self.logical_size();
         self.host.set_viewport(logical.0, logical.1);
-        crate::capture::render_rgba(
-            &mut self.renderer,
-            &self.host,
-            &self.device,
-            &self.queue,
-            TARGET_FORMAT,
-            logical,
-            (self.width, self.height),
-        )
+        self.surface.rgba(&self.host, logical, (self.width, self.height))
     }
 
     /// Run one frame's per-frame work (`Host::tick`) without drawing:

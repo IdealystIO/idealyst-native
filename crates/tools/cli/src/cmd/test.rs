@@ -2,7 +2,7 @@
 //! and run them on any platform.
 //!
 //! The tests are ordinary `#[idea_test]` functions (in `tests/robot.rs` by
-//! default) that drive the app over the Robot relay. `cargo test` can run them
+//! default) that drive the app over the Robot bridge. `cargo test` can run them
 //! directly, but only `idealyst test` sets up what they need: it builds the
 //! test target, runs the `--before` hooks, launches the app on the chosen
 //! platform (`--web`/`--macos`/`--ios`/`--android`/`--linux`/`--windows`) from
@@ -19,6 +19,9 @@
 //! test target, prints its suites and their tests, and exits.
 //!
 //! # Workers
+//!
+//! `--gpu` builds a native wrapper and connects to its bridge directly.
+//! It shares the worker queue and reporting with the web runner.
 //!
 //! `--workers N` (web) runs the suite on N copies of the app at once: the
 //! app builds once, each worker has its own port, relay, page and (for a
@@ -55,6 +58,7 @@ macro_rules! note {
 
 mod browser;
 mod engines;
+mod gpu;
 mod matrix;
 mod provision;
 mod rotation;
@@ -105,6 +109,11 @@ pub struct Args {
     /// Test against web (the default).
     #[arg(long)]
     pub web: bool,
+    /// Run the app headlessly on the GPU host (Linux or macOS). Uses web
+    /// matrix dimensions without a browser. Phone and tablet use touch.
+    /// Only screenshots need an adapter (Mesa lavapipe works on Linux).
+    #[arg(long, conflicts_with_all = ["web", "ios", "android", "macos", "linux", "windows", "attach", "parity", "platforms", "simulator", "emulator"])]
+    pub gpu: bool,
     /// Test against the macOS app.
     #[arg(long)]
     pub macos: bool,
@@ -253,10 +262,11 @@ pub struct Args {
     /// fails the run. Repeatable; run in order.
     #[arg(long, value_name = "CMD")]
     pub after: Vec<String>,
-    /// Web only: run the suite on N copies of the app at once, each test on
+    /// Web or --gpu: run the suite on N copies of the app at once, each test on
     /// whichever copy is free. Matrix sizes run concurrently in the same
     /// pool, with results grouped by size in one report. The app
-    /// builds once; each worker gets its own port, robot relay, page and
+    /// builds once. A GPU worker owns a headless app with a direct Robot
+    /// bridge. A web worker gets its own port, robot relay, page and
     /// (full-stack) server. On Chromium the workers share one headless
     /// browser, each page in a browser context of its own (its own
     /// cookies, storage and renderer). Tests and hooks see the worker's number,
@@ -868,6 +878,18 @@ pub fn run(args: Args) -> Result<()> {
     .filter_map(|(on, p)| on.then_some(p))
     .collect();
     let jobs = match (&project.matrix, one_off) {
+        _ if args.gpu => {
+            let sizes = gpu::sizes(&args, project.matrix.as_ref(), one_off)?;
+            for size in &sizes {
+                note!("{}", size.label);
+            }
+            if args.plan { return Ok(()); }
+            vec![Job::Run {
+                platform: "gpu".into(),
+                launches: vec![Launch { target_device: None, window: sizes[0].viewport.unwrap(), sizes }],
+                create: None, device: None,
+            }]
+        }
         (Some(m), false) => {
             let mut platforms: Vec<String> =
                 args.platforms.iter().map(|p| normalize_platform(p)).collect::<Result<_>>()?;
@@ -903,7 +925,7 @@ pub fn run(args: Args) -> Result<()> {
             }]
         }
     };
-    if args.workers > 1 {
+    if args.workers > 1 && !args.gpu {
         check_workers(&args, &jobs)?;
     }
 
@@ -916,7 +938,7 @@ pub fn run(args: Args) -> Result<()> {
     let mut isolated: std::collections::BTreeMap<String, Option<String>> = Default::default();
     for job in &jobs {
         let Job::Run { platform, .. } = job else { continue };
-        if isolated.contains_key(platform) {
+        if args.gpu || isolated.contains_key(platform) {
             continue;
         }
         let key = if args.attach {
@@ -957,7 +979,7 @@ pub fn run(args: Args) -> Result<()> {
         let test_bin = build_test_binary(&suite)?;
         // The suite's test names, which carry the platforms a
         // `#[idea_test(platforms = …)]` test declared.
-        let tests = if args.suites.is_empty() {
+        let tests = if args.suites.is_empty() && !args.gpu {
             list_tests(&test_bin, &suite.dir).unwrap_or_else(|e| {
                 note!("could not list the suite's tests ({e:#}); platform-bound tests stay ignored");
                 TestList::default()
@@ -991,6 +1013,10 @@ pub fn run(args: Args) -> Result<()> {
             test_bin: &test_bin,
             tests: &tests,
         };
+        if args.gpu {
+            let Job::Run { launches, .. } = &jobs[0] else { unreachable!() };
+            return gpu::run(&shared, &launches[0].sizes, port);
+        }
         let results = if parallel {
             run_parallel(&shared, &jobs, port)?
         } else {
@@ -1429,7 +1455,8 @@ fn run_launch(ctx: &LaunchCtx, launch: &Launch, results: &mut Vec<RunResult>) ->
             }
         } else {
             results.extend(workers::run_matrix(
-                &mut pool, &chromium, &launch.sizes, &planned, test_bin, &suite.dir, &index.to_string(), suite_log,
+                &mut pool, &launch.sizes, &vec![&planned; launch.sizes.len()], test_bin, &suite.dir,
+                &index.to_string(), suite_log, |w, size| workers::prepare(w, &chromium, size),
             ));
         }
         // Workers 1… first (their servers and browsers), then this

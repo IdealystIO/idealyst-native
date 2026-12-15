@@ -2062,6 +2062,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Run Robot tests on a headless GPU host** (`idealyst-cli`, `host-winit`,
+  `render-wgpu` minor, #3289). [`idealyst test --gpu --workers N`](docs/robot.md#headless-gpu-tests)
+  runs web matrix sizes on Linux and macOS with a direct bridge per app.
+  Only screenshots need a graphics adapter.
+
 - **Wait on a component by its test id** (#3299). In `idea-ui` 31.1,
   `idea-ui-layout` 10.1 and `idea-ui-nav` 28.1, loading and finite motion
   hold the surface id. Parts such as `editor_panel` can be waited on

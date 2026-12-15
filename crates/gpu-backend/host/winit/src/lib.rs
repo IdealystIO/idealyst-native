@@ -36,6 +36,8 @@ mod app;
 mod async_executor;
 mod check_run;
 mod gpu;
+#[cfg(feature = "headless-robot")]
+pub mod headless;
 mod pacing;
 mod scheduler;
 
