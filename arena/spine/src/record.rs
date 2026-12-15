@@ -23,10 +23,10 @@ rubric_points,max_points,final_score,agent_total_tokens,mcp_payload_tokens,\
 total_calls,duplicate_calls,mcp_calls,mcp_errors,mcp_tools_used,doc_bypass_reads,\
 items_passed,items_failed,items_skipped,items_neutralized,\
 lint_clean,lint_diagnostics,judge_visual_polish,judge_layout_sanity,judge_accessibility,\
-judge_error_handling,judge_code_organization,agent";
+judge_error_handling,judge_code_organization,agent,reasoning";
 
 pub const ITEMS_HEADER: &str =
-    "recorded_at_epoch,scenario_id,run_id,item_id,passed,skipped,neutralized,awarded,points,agent,model";
+    "recorded_at_epoch,scenario_id,run_id,item_id,passed,skipped,neutralized,awarded,points,agent,model,reasoning";
 
 /// Everything a record needs, pre-loaded by the CLI from the run dir.
 pub struct RunRecord<'a> {
@@ -116,6 +116,7 @@ pub fn summary_row(r: &RunRecord) -> String {
         judge("error-handling"),
         judge("code-organization"),
         csv_quote(s.agent.as_deref().unwrap_or("")),
+        csv_quote(s.reasoning.as_deref().unwrap_or("")),
     ]
     .join(",")
 }
@@ -137,6 +138,7 @@ pub fn item_rows(r: &RunRecord) -> Vec<String> {
                 o.points.to_string(),
                 csv_quote(r.scored.agent.as_deref().unwrap_or("")),
                 csv_quote(r.scored.model.as_deref().unwrap_or("")),
+                csv_quote(r.scored.reasoning.as_deref().unwrap_or("")),
             ]
             .join(",")
         })
@@ -183,6 +185,11 @@ pub fn append(
         if first == header {
             return Ok(data);
         }
+        let suffix = if header.strip_suffix(",reasoning") == Some(first) {
+            ",reasoning"
+        } else {
+            suffix
+        };
         anyhow::ensure!(
             Some(first) == header.strip_suffix(suffix),
             "unknown CSV header in {}",
@@ -195,8 +202,8 @@ pub fn append(
         }
         Ok(out)
     }
-    let mut summary_out = ledger(&summary_path, SUMMARY_HEADER, ",agent")?;
-    let mut items_out = ledger(&items_path, ITEMS_HEADER, ",agent,model")?;
+    let mut summary_out = ledger(&summary_path, SUMMARY_HEADER, ",agent,reasoning")?;
+    let mut items_out = ledger(&items_path, ITEMS_HEADER, ",agent,model,reasoning")?;
     summary_out.push_str(summary);
     summary_out.push('\n');
     std::fs::write(&summary_path, summary_out)?;
@@ -243,6 +250,7 @@ mod tests {
             final_score: 12.5,
             framework_findings: vec![],
             agent: Some("claude".into()),
+            reasoning: None,
             model: Some("claude-opus-4-8".into()),
         }
     }
@@ -280,17 +288,24 @@ mod tests {
         let mut s = scored();
         s.agent = Some("codex".into());
         s.model = Some("gpt-test".into());
+        s.reasoning = Some("medium".into());
         let r = record(&s);
         let summary = dir.join("test.csv");
         let items = dir.join("test-items.csv");
         std::fs::write(
             &summary,
-            format!("{}\nold\n", SUMMARY_HEADER.trim_end_matches(",agent")),
+            format!(
+                "{}\nold\n",
+                SUMMARY_HEADER.trim_end_matches(",agent,reasoning")
+            ),
         )
         .unwrap();
         std::fs::write(
             &items,
-            format!("{}\nold\n", ITEMS_HEADER.trim_end_matches(",agent,model")),
+            format!(
+                "{}\nold\n",
+                ITEMS_HEADER.trim_end_matches(",agent,model,reasoning")
+            ),
         )
         .unwrap();
         append(
@@ -303,12 +318,12 @@ mod tests {
         )
         .unwrap();
         let data = std::fs::read_to_string(summary).unwrap();
-        assert!(data.contains("\nold,\n"));
-        assert!(data.contains(",gpt-test,"));
-        assert!(data.ends_with(",codex\n"));
-        let data = std::fs::read_to_string(items).unwrap();
         assert!(data.contains("\nold,,\n"));
-        assert!(data.ends_with(",codex,gpt-test\n"));
+        assert!(data.contains(",gpt-test,"));
+        assert!(data.ends_with(",codex,medium\n"));
+        let data = std::fs::read_to_string(items).unwrap();
+        assert!(data.contains("\nold,,,\n"));
+        assert!(data.ends_with(",codex,gpt-test,medium\n"));
         assert_eq!(
             data.lines().last().unwrap().split(',').count(),
             ITEMS_HEADER.split(',').count()

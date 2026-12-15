@@ -139,8 +139,15 @@ in both CSVs and removes the container. Historical rows gain empty
 columns on first append. Run tests with `python3 -B -m unittest discover
 -s arena/runner` and `cargo test --manifest-path arena/Cargo.toml -p arena-spine`.
 
-For Codex use e.g. `codex:gpt-6.2-sol --reasoning low` or
-`codex:gpt-6.3-astra --reasoning medium` on both start and finish.
+For Codex use e.g. `codex:gpt-6.2-sol:low` or
+`codex:gpt-6.3-astra:medium` on both start and finish.
 The host stores the selected effort, raw input (including cached), cached
 input, output and any reported rate-limit snapshots in `usage.json`.
 An empty rate-limit list means the CLI supplied no usage-window data.
+
+Arm syntax is `agent:model[:reasoning]`. Omitting the third field leaves
+the CLI default in force. Claude Code uses `--effort` and Codex uses
+`model_reasoning_effort`. Choose an effort the selected model supports.
+The ledger keeps the requested level in both CSVs. Use `--defer-record`
+on finish to separate teardown from a later host `arena record` invocation
+with the same `--commit`.

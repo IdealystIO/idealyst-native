@@ -44,6 +44,8 @@ pub struct ScoredRun {
     pub framework_findings: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub agent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub reasoning: Option<String>,
     /// Model id of the implementation agent (from its transcript). Scores are
     /// only comparable within one model. None when scored without a transcript.
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -140,6 +142,7 @@ pub fn score_from_results(
         final_score,
         framework_findings: findings,
         agent: None,
+        reasoning: None,
         model: None,
     }
 }

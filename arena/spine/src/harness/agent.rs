@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone)]
 pub struct AgentRun {
     pub agent: Option<String>,
+    pub reasoning: Option<String>,
     pub transcript: Transcript,
     /// NEW input-side tokens (uncached input + cache creation), summed across
     /// the agent's assistant turns. Cache READS are deliberately excluded: they
@@ -80,6 +81,7 @@ pub fn parse_session_jsonl(bytes: &[u8]) -> AgentRun {
     let mut mcp_payload_chars = 0usize;
     let mut final_text = String::new();
     let mut agent = None;
+    let mut reasoning = None;
     let mut model: Option<String> = None;
 
     for line in text.lines() {
@@ -94,6 +96,7 @@ pub fn parse_session_jsonl(bytes: &[u8]) -> AgentRun {
             // The host prefixes native CLI events with the requested arm.
             // Claude reports its resolved model, Codex exec may only emit usage.
             Some("arena.arm") => {
+                reasoning = ev["reasoning"].as_str().map(String::from);
                 agent = ev["agent"].as_str().map(String::from);
                 if agent.as_deref() == Some("codex") {
                     model = ev["model"].as_str().map(String::from);
@@ -234,6 +237,7 @@ pub fn parse_session_jsonl(bytes: &[u8]) -> AgentRun {
 
     AgentRun {
         agent,
+        reasoning,
         transcript: Transcript { calls },
         input_tokens,
         output_tokens,
@@ -285,7 +289,7 @@ mod tests {
     #[test]
     fn codex_counts_completed_calls_once_and_excludes_cache_reads() {
         let run = parse_session_jsonl(br#"
-{"type":"arena.arm","agent":"codex","model":"gpt-test"}
+{"type":"arena.arm","agent":"codex","model":"gpt-test","reasoning":"medium"}
 {"type":"item.started","item":{"type":"mcp_tool_call"}}
 {"type":"item.completed","item":{"type":"mcp_tool_call","server":"idealyst","tool":"list","arguments":{},"result":{"content":[{"text":"abcdefgh"}]}}}
 {"type":"item.completed","item":{"type":"mcp_tool_call","server":"design","tool":"design_get","status":"failed"}}
@@ -294,6 +298,7 @@ mod tests {
 "#);
         assert_eq!(run.agent.as_deref(), Some("codex"));
         assert_eq!(run.model.as_deref(), Some("gpt-test"));
+        assert_eq!(run.reasoning.as_deref(), Some("medium"));
         assert_eq!(run.total_tokens(), 16);
         assert_eq!(run.cache_read_tokens, 30);
         assert_eq!(run.mcp_payload_tokens, 2);

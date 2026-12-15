@@ -135,6 +135,7 @@ fn run() -> anyhow::Result<()> {
                 locate_dir,
             };
             let mut scored = score_run(&rubric, &ctx, total_tokens, mcp_payload, scenario.token_budget);
+            scored.reasoning = agent_run.as_ref().and_then(|a| a.reasoning.clone());
             scored.agent = agent_run.as_ref().and_then(|a| a.agent.clone());
             scored.model = agent_run.as_ref().and_then(|a| a.model.clone());
 
@@ -170,6 +171,7 @@ fn run() -> anyhow::Result<()> {
                 "pathologies": pathologies,
                 "doc_bypass_reads": doc_bypass,
                 "cache_read_tokens": cache_read_tokens,
+                "reasoning": scored.reasoning,
                 "agent": scored.agent,
                 "model": scored.model,
                 "transcript_path": transcript_path_str,

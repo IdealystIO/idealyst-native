@@ -120,6 +120,20 @@ a dollar estimate and turns. Codex missing prices and turns appear as
 dashes. Subscription charges cannot be inferred from these estimates.
 
 For a Sol/Astra comparison pin each model's reasoning level explicitly
-with `--reasoning`. The table separates levels and shows raw input,
+as `agent:model:reasoning`. The table separates levels and shows raw input,
 cached input and output alongside the spine's cache-excluded total.
 Use the same levels when comparing plain and design runs.
+
+The two efficiency measures use rubric points per active implementer
+minute and per 1,000 Sol-equivalent tokens. Divide points by elapsed
+CLI time (including startup and tool waits), or by the spine token total
+in thousands times the assumed model weight. Sol 6.2 weighs 1 and Astra
+6.3 weighs 2. This is a relative estimate that excludes cache hits and
+treats input and output equally. The unweighted points per 1,000 tokens
+column supports comparisons without a price assumption. Rates are
+calculated per run before taking the mean.
+
+For a controlled study keep the screens, snapshot, repetitions and MCP
+mode fixed while changing a single arm field. Compare models at the
+same reasoning level. Test the design server separately on the baseline
+arm. A comparison of Sol low and Astra medium combines two changes.

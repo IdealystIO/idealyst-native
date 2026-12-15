@@ -13,12 +13,17 @@ IMAGE = "idealyst-arena-runner"
 
 
 def parse_arm(value):
-    agent, _, model = value.partition(":")
-    if agent == "claude" and model in ("opus", "sonnet", "haiku"):
-        return agent, model
-    if agent == "codex" and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", model):
-        return agent, model
-    raise argparse.ArgumentTypeError("expected claude:opus|sonnet|haiku or codex:MODEL")
+    parts = value.split(":")
+    if len(parts) in (2, 3):
+        agent, model = parts[:2]
+        effort = parts[2] if len(parts) == 3 else None
+        if agent == "claude" and model in ("opus", "sonnet", "haiku"):
+            if effort in (None, "low", "medium", "high", "max"):
+                return agent, model, effort
+        if agent == "codex" and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", model):
+            if effort in (None, "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"):
+                return agent, model, effort
+    raise argparse.ArgumentTypeError("expected claude:MODEL[:EFFORT] or codex:MODEL[:EFFORT]")
 
 
 def inputs(project, mode, prompt):
@@ -34,7 +39,7 @@ def command(agent, model, servers, task, reasoning=None):
     if agent == "claude":
         return ["claude", "-p", task, "--model", model, "--output-format", "stream-json",
                 "--verbose", "--mcp-config", ".mcp.json", "--strict-mcp-config",
-                "--dangerously-skip-permissions"]
+                "--dangerously-skip-permissions"] + (["--effort", reasoning] if reasoning else [])
     args = ["codex", "exec", "--ephemeral", "--json", "--skip-git-repo-check",
             "--dangerously-bypass-approvals-and-sandbox", "--model", model,
             "-c", 'web_search="disabled"']
@@ -84,14 +89,13 @@ def main():
     parser.add_argument("arm", type=parse_arm)
     parser.add_argument("--mcp", choices=["plain", "design"], default="plain")
     parser.add_argument("--port", type=int, default=8095)
-    parser.add_argument("--reasoning", choices=["minimal", "low", "medium", "high", "xhigh"])
+    parser.add_argument("--defer-record", action="store_true",
+                        help="score and tear down, then run arena record separately")
     args = parser.parse_args()
     sid, idx, mode, port = args.scenario, args.index, args.mcp, str(args.port)
     if not re.fullmatch("[a-z0-9-]+", sid) or idx < 0:
         parser.error("invalid scenario or index")
-    agent, model = args.arm
-    if args.reasoning and agent != "codex":
-        parser.error("--reasoning applies to Codex")
+    agent, model, reasoning = args.arm
     fw = Path(os.environ["FW"]).resolve()
     sha = (fw / ".arena-commit").read_text().strip()
     name = f"arena-run-{sid}-{mode}-{idx}"
@@ -100,8 +104,8 @@ def main():
     host = fw.parent / relative
     run = Path("/workspaces/arena-runs") / relative
     metadata = dict(type="arena.arm", agent=agent, model=model, mcp=mode, commit=sha)
-    if args.reasoning:
-        metadata["reasoning"] = args.reasoning
+    if reasoning:
+        metadata["reasoning"] = reasoning
     transcript = host / "impl-transcript.jsonl"
 
     def execute(*cmd, cwd=ROOT):
@@ -123,7 +127,16 @@ def main():
         sp.run(execute("arena", "score", scenario, project, "--run-dir", run,
                        "--impl-transcript", run / transcript.name, "--locate-dir", run / "locate"), check=True)
         sp.run(execute("arena", "quality", project, "--run-dir", run), check=True)
-        sp.run(["arena/target/debug/arena", "record", scenario, host, "--commit", sha], check=True)
+        if reasoning:
+            for artifact in ("scored.json", "process.json"):
+                path = host / artifact
+                data = json.loads(path.read_text())
+                data["reasoning"] = reasoning
+                path.write_text(json.dumps(data, indent=2))
+            with (host / "report.md").open("a") as report:
+                print(f"\n**Reasoning** `{reasoning}`", file=report)
+        if not args.defer_record:
+            sp.run(["arena/target/debug/arena", "record", scenario, host, "--commit", sha], check=True)
         sp.run(["docker", "rm", "-f", name], check=True)
         return
 
@@ -158,7 +171,7 @@ def main():
     start = time.monotonic()
     with transcript.open("w") as out, (host / "impl-stderr.log").open("w") as err:
         print(json.dumps(metadata), file=out, flush=True)
-        sp.run(execute("env", "MCP_TIMEOUT=120000", *command(agent, model, servers, task, args.reasoning),
+        sp.run(execute("env", "MCP_TIMEOUT=120000", *command(agent, model, servers, task, reasoning),
                        cwd=project), stdout=out, stderr=err, check=True)
     (host / "seconds").write_text(str(time.monotonic() - start))
     if agent == "codex":
