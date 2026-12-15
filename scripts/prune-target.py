@@ -9,16 +9,19 @@ import json
 from pathlib import Path
 import re
 import shutil
+import time
 
-# Cargo fingerprints identify the target, source, profile and direct features.
-# The output hash also changes when a dependency changes. Keep one such graph
-# per configuration. Cargo can rebuild a different graph on demand.
 UNIT = re.compile(r"(.+)-([0-9a-f]{16})")
 ARTIFACT = re.compile(r"([\w-]+)-([0-9a-f]{16})(?:\.(?:d|rlib|rmeta|dylib|so|a|exe|[a-z0-9.]+\.rcgu\.o))?")
 KIND = re.compile(r"(?:test-integration-test|test-lib|test-bin|lib|bin)-([\w-]+)\.json")
+RECENT_SECONDS = 3 * 3600  # Match disk-guard's incremental retention window.
 
 
-def units(debug):
+def recent(stat, cutoff):
+    return max(stat.st_mtime, stat.st_atime) >= cutoff
+
+
+def units(debug, cutoff):
     groups = collections.defaultdict(list)
     for folder in (debug / ".fingerprint").iterdir():
         match = UNIT.fullmatch(folder.name)
@@ -32,11 +35,16 @@ def units(debug):
         if stamp.is_symlink() or not stamp.is_file() or not stamp.stat().st_size:
             continue  # an interrupted compile can leave its previous JSON
         try:
+            # Snapshot access time before reading the fingerprint ourselves.
+            fingerprint_recent = recent(file.stat(), cutoff)
             data = json.loads(file.read_bytes())
+            # Each dependency entry includes its transitive fingerprint.
+            # Matching only package IDs would merge distinct feature graphs.
+            deps = tuple(sorted(tuple(dep) for dep in data["deps"]))
             key = (match[1], file.name, data["target"], data["path"], data["profile"],
                    data["rustc"], tuple(sorted(json.loads(data["features"]))),
-                   tuple(data["rustflags"]), data["compile_kind"])
-            groups[key].append((stamp.stat().st_mtime_ns, folder, match[2]))
+                   tuple(data["rustflags"]), data["compile_kind"], deps)
+            groups[key].append((stamp.stat().st_mtime_ns, folder, match[2], fingerprint_recent))
         except (ValueError, KeyError, TypeError):
             continue
     return groups
@@ -47,6 +55,7 @@ def inode(stat):
 
 
 def plan(debug):
+    cutoff = time.time() - RECENT_SECONDS
     outputs = collections.defaultdict(list)
     links = collections.defaultdict(set)
     for file in (debug / "deps").iterdir():
@@ -59,7 +68,7 @@ def plan(debug):
 
     stale = set()
     paths = []
-    for key, group in units(debug).items():
+    for key, group in units(debug, cutoff).items():
         crate = KIND.fullmatch(key[1])[1].replace("-", "_")
         # Do not let an orphan fingerprint supersede a complete build.
         valid = []
@@ -69,7 +78,14 @@ def plan(debug):
                 continue
             if any(f.suffix not in (".o", ".d") for f in files):
                 valid.append(entry)
-        for _, folder, h in sorted(valid, reverse=True)[1:]:
+        for _, folder, h, fingerprint_recent in sorted(valid, reverse=True)[1:]:
+            # Cargo releases its profile locks before launching doctests.
+            if fingerprint_recent or any(recent(f.lstat(), cutoff) for f in outputs[h]):
+                continue
+            fingerprint = folder / key[1]
+            if any(recent(f.lstat(), cutoff) for f in folder.rglob("*")
+                   if f != fingerprint and not f.is_dir()):
+                continue
             stale.add(h)
             paths.extend(outputs[h])
             paths.append(folder)
@@ -95,7 +111,9 @@ def plan(debug):
                     break
                 owners.update(hashes)
             else:
-                if owners and owners <= stale:
+                if (owners and owners <= stale and cache.stat().st_mtime < cutoff
+                        and not any(recent(f.lstat(), cutoff) for f in cache.rglob("*")
+                                    if not f.is_dir())):
                     paths.append(cache)
                     caches += 1
     return paths, len(stale), caches

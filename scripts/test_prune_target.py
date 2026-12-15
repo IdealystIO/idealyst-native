@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import runpy
 import tempfile
+import time
 import unittest
 
 tool = runpy.run_path(str(Path(__file__).with_name("prune-target.py")))
@@ -22,16 +23,16 @@ class PruneTest(unittest.TestCase):
         self.old = self.unit(1)
         self.new = self.unit(2)
 
-    def unit(self, n, features=(), profile=1):
+    def unit(self, n, features=(), profile=1, dep_fingerprint=10):
         h = f"{n:016x}"
         folder = self.debug / ".fingerprint" / f"test-ui-{h}"
         folder.mkdir(parents=True)
         stamp = folder / "lib-test_ui"
         stamp.write_text(h)
-        os.utime(stamp, (n, n))
         stamp.with_suffix(".json").write_text(json.dumps(dict(
             target=123, path=456, profile=profile, features=json.dumps(features),
-            rustc=7, rustflags=[], compile_kind=0, deps=[n])))
+            rustc=7, rustflags=[], compile_kind=0,
+            deps=[[42, "shared", False, dep_fingerprint]])))
         lib = self.debug / "deps" / f"libtest_ui-{h}.rlib"
         lib.write_bytes(b"archive")
         obj = self.debug / "deps" / f"test_ui-{h}.abc.def.rcgu.o"
@@ -40,7 +41,33 @@ class PruneTest(unittest.TestCase):
         session = cache / "s-1-2-3"
         session.mkdir(parents=True)
         os.link(obj, session / "abc.o")
+        for path in (folder, *folder.iterdir(), lib, obj, cache, session):
+            os.utime(path, (n, n))
         return folder, lib, obj, cache
+
+    def test_dependency_feature_variants_survive(self):
+        variant = self.unit(3, dep_fingerprint=11)
+        paths, hashes, caches = tool["plan"](self.debug)
+        self.assertEqual((hashes, caches), (1, 1))
+        self.assertTrue(set(self.old) <= set(paths))
+        self.assertTrue(set(self.new + variant).isdisjoint(paths))
+
+    def test_recent_output_access_or_fingerprint_write_keeps_entire_unit(self):
+        now = time.time()
+        fingerprint = next(self.old[0].glob("*.json"))
+        for file, times in ((self.old[1], (now - 2 * 3600, 1)),
+                            (fingerprint, (1, now - 2 * 3600))):
+            with self.subTest(file=file.name):
+                os.utime(file, times)
+                self.assertEqual(prune(self.target), (0, 0))
+                os.utime(file, (1, 1))
+                os.utime(fingerprint, (1, 1))
+        self.assertEqual(prune(self.target), (1, 1))
+
+    def test_recent_incremental_cache_survives(self):
+        work_product = self.old[3] / "s-1-2-3" / "work-products.bin"
+        work_product.write_bytes(b"recent cache data")
+        self.assertEqual(prune(self.target), (1, 0))
 
     def test_only_same_feature_and_profile_are_replaced(self):
         extra = self.unit(3, ["robot"])
@@ -49,6 +76,8 @@ class PruneTest(unittest.TestCase):
         broken[1].unlink()
         self.assertEqual(prune(self.target), (1, 1))
         self.assertTrue(all(f.exists() for f in self.old))
+        # Reading the JSON in a dry run can advance atime on some mounts.
+        os.utime(next(self.old[0].glob("*.json")), (1, 1))
         self.assertEqual(prune(self.target, True), (1, 1))
         self.assertFalse(any(f.exists() for f in self.old))
         self.assertTrue(all(f.exists() for f in self.new + extra + other))
