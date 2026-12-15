@@ -1009,8 +1009,10 @@ of the flag's ceiling (256 MiB) even with it, so a bigger bundle was
 fetched on every load before too, and a context's load is the quicker one. Measured on Chrome
 159 with a debug `tower-http` `ServeDir` on loopback, a load that streams,
 instantiates and calls a 752 MB wasm took 0.64–0.76 s in a context against
-0.89–1.26 s in a browser's own tab; an 89 MB one, tens of ms either way
-(V8 compiles wasm lazily). A server that is slow to send a large file pays
+0.89–1.26 s in a browser's own tab. Under the cap a context pays a little:
+a 263 MB wasm loaded in 0.19–0.22 s from a context against 0.14–0.17 s
+from a tab's cache, and an 89 MB one in tens of ms either way (V8
+compiles wasm lazily). A server that is slow to send a large file pays
 that on every load. What a large bundle does cost is memory: the renderer
 of a page that loaded the 752 MB wasm held 0.65–0.8 GB, one per worker.
 

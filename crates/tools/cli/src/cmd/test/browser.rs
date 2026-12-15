@@ -38,9 +38,10 @@
 //! a debug `tower-http` `ServeDir` on loopback, a page load that streams,
 //! instantiates and calls a 752 MB wasm took 0.64–0.76 s in a context
 //! against 0.89–1.26 s in the default tab, which also pays for a cache
-//! write it then drops; an 89 MB one,
-//! tens of ms either way (V8 compiles wasm lazily, so the compile is as
-//! quick).
+//! write it then drops. Under the cap a context does pay: a 263 MB wasm
+//! loaded in 0.19–0.22 s from a context against 0.14–0.17 s from the
+//! default tab's cache, and an 89 MB one in tens of ms either way (V8
+//! compiles wasm lazily, so the compile is as quick).
 //!
 //! Several pages in one browser must all stay foreground pages: Chromium
 //! clamps a background page's timers to once a second and stops its
