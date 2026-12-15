@@ -333,12 +333,15 @@ IDEALYST_REGISTRY_DISTRIBUTION=EWTO387ZA9GEV \
 cargo run -q -p registry -- publish --execute
 ```
 
-Without `--execute` it stages and stops, having touched nothing remote.
+Without `--execute` the tool writes a local staging tree. Cargo still resolves
+dependencies from the configured sources, so a rehearsal needs the planned
+dependency floors available there.
 
-Publishing is **incremental** — each crate's tarball and index entry upload
-before the next is packaged, because `cargo package` resolves deps as if they
-were already published. That is why a partial failure is awkward: see
-"If a publish fails partway" below.
+Publishing is **incremental**. The tool runs the layer's prepackage hooks, then
+packages that dependency layer in one Cargo invocation. Its tarballs and index
+entries upload before Cargo resolves dependencies for the next layer. A retry
+skips already uploaded versions with matching tarball checksums.
+`--verify` opts into compiling the packaged crates.
 
 ## 6. Verify from outside the workspace
 

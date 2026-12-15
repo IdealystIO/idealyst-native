@@ -1,7 +1,7 @@
 //! Versions the index serves that `releases.json` never recorded.
 //!
-//! A publish uploads each crate (tarball, then index line) before packaging
-//! the next, and writes `releases.json` only once every crate is up. A run
+//! A publish uploads each layer before packaging the next, and writes
+//! `releases.json` only once every crate is up. A run
 //! that stops partway leaves its uploads live and unrecorded. The planner,
 //! reading `releases.json`, then picks the same version numbers again, and the
 //! publish refuses them because the content differs.

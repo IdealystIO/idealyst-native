@@ -219,14 +219,16 @@ changed for every crate the last release touched. A commit is ignored only
 when its entire footprint in a crate is the `version` key of that crate's own
 manifest; a version bump alongside any other edit is still a real change.
 
-Publishing is **incremental**, one crate at a time in dependency order, with
-each crate's tarball and index entry uploaded before the next is packaged.
-That is not an optimisation: `cargo package` resolves a crate's dependencies
-as if it were already published, so a crate with internal deps cannot be
-packaged until those deps are actually retrievable from the registry. Staging
-all of them first and uploading at the end fails on the third crate.
+Publishing is **incremental**. The tool runs one `cargo package` per dependency
+layer, after running the prepackage hooks for that layer. With `--execute`, it
+uploads each crate's tarball and index entry before packaging the next layer.
+Cargo resolves those earlier layers from the registry. A staged publish only
+writes local files and still needs its dependency floors to resolve from the
+configured Cargo sources. Use `--verify` to opt into building the packaged crates.
 
-"Dependency order" means everything `cargo package` resolves from the
+A layer contains planned crates whose latest planned dependency is in the
+preceding layer. Crates without planned dependencies start in the first layer.
+The order accounts for everything `cargo package` resolves from the
 registry, which is more than `[dependencies]`: normal and build dependencies,
 plus every internal **dev-dependency that carries a version** (usually
 inherited through `x = { workspace = true }`, including ones under
@@ -273,9 +275,9 @@ prepackage = ["cargo", "build", "-p", "idealyst-cli", "--config", "env.IDEALYST_
 
 - `also-watch` paths count as the crate's own when the plan asks "what changed
   since the last release?", so a scaffold edit releases a new CLI.
-- `prepackage` runs from the workspace root just before `cargo package` for
-  that crate, and a failure stops the release. The CLI's command makes its
-  build script copy both into `crates/tools/cli/package-assets/` — gitignored,
+- `prepackage` runs from the workspace root before `cargo package` starts
+  for the crate's layer, and a failure stops the release. The CLI's command
+  makes its build script copy both into `crates/tools/cli/package-assets/` — gitignored,
   listed in the crate's `include` — and the published build script reads them
   from there when no workspace surrounds it. In the workspace it always reads
   the workspace, so a stale `package-assets/` never leaks into a dev build.

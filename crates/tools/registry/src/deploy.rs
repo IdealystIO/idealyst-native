@@ -133,12 +133,8 @@ pub fn fetch_crate(target: &Target, name: &str, version: &str, dest: &Path) -> R
 
 /// Upload one crate's tarball and index entry, in that order.
 ///
-/// This runs INSIDE the publish loop rather than after it. `cargo package`
-/// resolves a crate's dependencies as if it were already published, so a crate
-/// with internal deps cannot be packaged until those deps are actually
-/// retrievable from the registry. Staging all 165 first and uploading at the
-/// end therefore fails on the third crate — the first one that depends on a
-/// sibling.
+/// Each dependency layer is uploaded before packaging the next one.
+/// Cargo resolves dependencies from the registry while packaging.
 ///
 /// Tarball before index, for the same reason the bulk sync does it in that
 /// order: the index is what announces a version exists.

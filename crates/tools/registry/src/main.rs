@@ -1250,6 +1250,7 @@ fn build(
     if !version::is_clean(&ws.root)? && !b.allow_dirty {
         bail!("working tree is dirty — a release must record the commit it was cut from (--allow-dirty to rehearse)");
     }
+    let layers = ws.publish_layers(&|n| plan.contains_key(n))?;
     let head = version::head_commit(&ws.root)?;
     apply_plan(ws, plan, ahead, r)?;
 
@@ -1259,134 +1260,129 @@ fn build(
     // The landing page advertises the registry's total, not this run's slice.
     let total = published_count(r)?.max(plan.len());
     write_landing_page(out, &r.url, &r.registry_name, total)?;
-    // config.json has to be live BEFORE the first crate is packaged, not with
-    // the metadata at the end. It is the first thing cargo fetches when it
-    // touches the registry, and the registry gets touched as soon as a crate
-    // with internal deps is packaged — which is the third crate. Uploading it
-    // last means a 403 on `<index>/config.json` mid-run.
+    // Cargo needs config.json on its first registry lookup, which can
+    // happen during packaging. Publish it before the first layer.
     if execute {
         deploy::put_metadata(out, &target(r)?, deploy::Metadata::Config)?;
     }
 
     let mut released = Vec::new();
     let mut state = ReleaseState::default();
-    for p in ws.publish_order(&|n| plan.contains_key(n))? {
-        let Some(rel) = plan.get(&p.name) else { continue };
-
-        if let Some(argv) = &p.prepackage {
-            run_prepackage(&ws.root, &p.name, argv)?;
-        }
-
+    for layer in layers {
         let mut cmd = Command::new("cargo");
-        cmd.args(["package", "-p", &p.name, "--allow-dirty"]);
+        cmd.args(["package", "--allow-dirty"]);
         if !verify {
-            // Compiling all 165 crates to validate their own tarballs is
-            // hours of work, and `cargo check --workspace` is not green in
-            // this repo anyway — so verification is opt-in and belongs in a
-            // scheduled job, not in every release.
             cmd.arg("--no-verify");
+        }
+        for p in &layer {
+            if let Some(argv) = &p.prepackage {
+                run_prepackage(&ws.root, &p.name, argv)?;
+            }
+            cmd.args(["-p", &p.name]);
         }
         let st = cmd.current_dir(&ws.root).status().context("running cargo package")?;
         if !st.success() {
-            bail!("`cargo package -p {}` failed", p.name);
+            let names: Vec<&str> = layer.iter().map(|p| p.name.as_str()).collect();
+            bail!("cargo package failed for layer: {}", names.join(", "));
         }
 
-        let crate_file = ws
-            .root
-            .join("target/package")
-            .join(format!("{}-{}.crate", p.name, rel.to));
-        if !crate_file.exists() {
-            bail!(
-                "expected {} — did the manifest version get bumped before packaging?",
-                crate_file.display()
-            );
-        }
-
-        let packaged = index::packaged_manifest(&crate_file)?;
-        let (features, features2) = index::split_features(&packaged);
-        let entry = index::IndexEntry {
-            name: p.name.clone(),
-            vers: rel.to.to_string(),
-            deps: index::deps_from_manifest(&packaged, &|n| ws.is_publishable(n)),
-            cksum: index::checksum(&crate_file)?,
-            features,
-            yanked: false,
-            links: None,
-            v: 2,
-            features2,
-        };
-
-        // Append to whatever the registry already has for this crate, so old
-        // versions stay resolvable. A consumer that has not upgraded must keep
-        // building.
-        let ipath = index::index_path(&p.name);
-        let mut lines = if r.from_scratch {
-            String::new()
-        } else {
-            deploy::fetch_index_file(&target(r)?, &ipath)?.unwrap_or_default()
-        };
-        // A 133-crate publish that dies halfway must be restartable, so an
-        // already-present version is a skip rather than a failure — PROVIDED
-        // the bytes match. `cargo package` output is byte-reproducible (it
-        // normalizes mtimes), so a checksum comparison is exact. A MISMATCH
-        // is the real fault: the source moved without the version moving, and
-        // silently leaving the old tarball up would ship a registry that
-        // disagrees with this commit.
-        if let Some(published) = published_checksum(&lines, &rel.to.to_string())? {
-            if published == entry.cksum {
-                println!("  skipped {} {} (already published, identical)", p.name, rel.to);
-                state.crates.insert(
-                    p.name.clone(),
-                    Released { version: rel.to.to_string(), commit: head.clone() },
+        for p in layer {
+            let rel = &plan[&p.name];
+            let crate_file = ws
+                .root
+                .join("target/package")
+                .join(format!("{}-{}.crate", p.name, rel.to));
+            if !crate_file.exists() {
+                bail!(
+                    "expected {} — did the manifest version get bumped before packaging?",
+                    crate_file.display()
                 );
-                continue;
             }
-            bail!(
-                "{} {} is already published with different content\n                   published: {}\n  local:     {}\nA published version is immutable — bump instead.",
-                p.name,
-                rel.to,
-                published,
-                entry.cksum
-            );
-        }
-        if !lines.is_empty() && !lines.ends_with('\n') {
+
+            let packaged = index::packaged_manifest(&crate_file)?;
+            let (features, features2) = index::split_features(&packaged);
+            let entry = index::IndexEntry {
+                name: p.name.clone(),
+                vers: rel.to.to_string(),
+                deps: index::deps_from_manifest(&packaged, &|n| ws.is_publishable(n)),
+                cksum: index::checksum(&crate_file)?,
+                features,
+                yanked: false,
+                links: None,
+                v: 2,
+                features2,
+            };
+
+            // Append to whatever the registry already has for this crate, so old
+            // versions stay resolvable. A consumer that has not upgraded must keep
+            // building.
+            let ipath = index::index_path(&p.name);
+            let mut lines = if r.from_scratch {
+                String::new()
+            } else {
+                deploy::fetch_index_file(&target(r)?, &ipath)?.unwrap_or_default()
+            };
+            // A 133-crate publish that dies halfway must be restartable, so an
+            // already-present version is a skip rather than a failure — PROVIDED
+            // the bytes match. `cargo package` output is byte-reproducible (it
+            // normalizes mtimes), so a checksum comparison is exact. A MISMATCH
+            // is the real fault: the source moved without the version moving, and
+            // silently leaving the old tarball up would ship a registry that
+            // disagrees with this commit.
+            if let Some(published) = published_checksum(&lines, &rel.to.to_string())? {
+                if published == entry.cksum {
+                    println!("  skipped {} {} (already published, identical)", p.name, rel.to);
+                    state.crates.insert(
+                        p.name.clone(),
+                        Released { version: rel.to.to_string(), commit: head.clone() },
+                    );
+                    continue;
+                }
+                bail!(
+                    "{} {} is already published with different content\n                   published: {}\n  local:     {}\nA published version is immutable — bump instead.",
+                    p.name,
+                    rel.to,
+                    published,
+                    entry.cksum
+                );
+            }
+            if !lines.is_empty() && !lines.ends_with('\n') {
+                lines.push('\n');
+            }
+            lines.push_str(&serde_json::to_string(&entry)?);
             lines.push('\n');
+
+            let dest = out.join("index").join(&ipath);
+            std::fs::create_dir_all(dest.parent().unwrap())?;
+            std::fs::write(&dest, &lines)?;
+
+            let tarball = out
+                .join("crates")
+                .join(&p.name)
+                .join(rel.to.to_string());
+            std::fs::create_dir_all(&tarball)?;
+            std::fs::copy(&crate_file, tarball.join("download"))?;
+
+            // Publish each crate before packaging the next layer, whose
+            // dependencies resolve against the registry.
+            if execute {
+                deploy::put_release(
+                    &target(r)?,
+                    &p.name,
+                    &rel.to.to_string(),
+                    &crate_file,
+                    &ipath,
+                    &lines,
+                )?;
+            }
+
+            state.crates.insert(
+                p.name.clone(),
+                Released { version: rel.to.to_string(), commit: head.clone() },
+            );
+            released.push(p.name.clone());
+            println!("  packaged {} {}", p.name, rel.to);
         }
-        lines.push_str(&serde_json::to_string(&entry)?);
-        lines.push('\n');
-
-        let dest = out.join("index").join(&ipath);
-        std::fs::create_dir_all(dest.parent().unwrap())?;
-        std::fs::write(&dest, &lines)?;
-
-        let tarball = out
-            .join("crates")
-            .join(&p.name)
-            .join(rel.to.to_string());
-        std::fs::create_dir_all(&tarball)?;
-        std::fs::copy(&crate_file, tarball.join("download"))?;
-
-        // Upload before moving on. The next crate in topological order may
-        // depend on this one, and `cargo package` resolves against the real
-        // registry — so it has to be there already, not queued for a bulk
-        // sync at the end.
-        if execute {
-            deploy::put_release(
-                &target(r)?,
-                &p.name,
-                &rel.to.to_string(),
-                &crate_file,
-                &ipath,
-                &lines,
-            )?;
-        }
-
-        state.crates.insert(
-            p.name.clone(),
-            Released { version: rel.to.to_string(), commit: head.clone() },
-        );
-        released.push(p.name.clone());
-        println!("  packaged {} {}", p.name, rel.to);
     }
 
     // Carry forward everything that did not move this round, so the state file

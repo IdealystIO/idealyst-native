@@ -298,7 +298,7 @@ impl Workspace {
     /// before anything is packaged or uploaded, naming the dev edge to make
     /// path-only. A cycle through a crate this release leaves alone is not a
     /// cycle for the purposes of this release and is ignored.
-    pub fn publish_order(&self, releasing: &dyn Fn(&str) -> bool) -> Result<Vec<&Package>> {
+    fn publish_order(&self, releasing: &dyn Fn(&str) -> bool) -> Result<Vec<&Package>> {
         let mut indeg: HashMap<&str, usize> = HashMap::new();
         let mut dependents: HashMap<&str, Vec<&str>> = HashMap::new();
         for p in self.publishable() {
@@ -368,6 +368,28 @@ impl Workspace {
             );
         }
         Ok(order)
+    }
+
+    /// Group planned crates by their longest chain of planned dependencies.
+    /// Dependencies outside the plan already resolve from the registry.
+    pub fn publish_layers(&self, releasing: &dyn Fn(&str) -> bool) -> Result<Vec<Vec<&Package>>> {
+        let mut depths = HashMap::new();
+        let mut layers = Vec::new();
+        for p in self.publish_order(releasing)?.into_iter().filter(|p| releasing(&p.name)) {
+            let depth = p
+                .deps
+                .iter()
+                .chain(&p.dev_deps)
+                .filter_map(|dep| depths.get(dep.as_str()))
+                .max()
+                .map_or(0, |d| d + 1);
+            depths.insert(p.name.as_str(), depth);
+            if depth == layers.len() {
+                layers.push(Vec::new());
+            }
+            layers[depth].push(p);
+        }
+        Ok(layers)
     }
 
     pub fn is_publishable(&self, name: &str) -> bool {
@@ -527,6 +549,68 @@ runtime-template = { workspace = true }
         assert!(position(&order, "runtime-template") < position(&order, "wire"));
         assert!(position(&order, "wire") < position(&order, "dev-overlay"));
         assert!(position(&order, "wire") < position(&order, "dev-client"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn planned_dependencies_determine_publish_layers() {
+        let root = r#"
+[workspace]
+resolver = "2"
+members = ["base", "peer", "build-user", "top", "outside"]
+"#;
+        let (d, ws) = fixture(
+            "publish-layers",
+            root,
+            &[
+                (
+                    "base",
+                    &member("base", r#"
+[dev-dependencies]
+outside = { path = "../outside", version = "1" }
+"#),
+                ),
+                (
+                    "peer",
+                    &member("peer", r#"
+[dev-dependencies]
+build-user = { path = "../build-user" }
+"#),
+                ),
+                (
+                    "build-user",
+                    &member("build-user", r#"
+[build-dependencies]
+base = { path = "../base", version = "1" }
+"#),
+                ),
+                (
+                    "top",
+                    &member("top", r#"
+[dependencies]
+peer = { path = "../peer", version = "1" }
+
+[target.'cfg(unix)'.dev-dependencies]
+build-user = { path = "../build-user", version = "1" }
+"#),
+                ),
+                ("outside", &member("outside", "")),
+            ],
+        );
+        let layers = ws.publish_layers(&|n| n != "outside").unwrap();
+        let names: Vec<BTreeSet<&str>> = layers
+            .into_iter()
+            .map(|layer| layer.into_iter().map(|p| p.name.as_str()).collect())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                BTreeSet::from(["base", "peer"]),
+                BTreeSet::from(["build-user"]),
+                BTreeSet::from(["top"]),
+            ]
+        );
+        assert!(ws.publish_layers(&|_| false).unwrap().is_empty());
         std::fs::remove_dir_all(&d).unwrap();
     }
 
