@@ -6267,6 +6267,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Menus stay in place when their trigger disappears during exit**
+  (`runtime-vocabulary` patch, #3373). Each mounted anchored overlay reuses
+  its last nonempty anchor rectangle until the trigger can be measured again
+  or the overlay unmounts.
+
 - **Charts and canvases draw on the GPU host without a feature flag**
   (`canvas-vello` patch, #3377). Native builds include `render-wgpu` and
   `canvas_vello::register` selects its frame drawer automatically. The

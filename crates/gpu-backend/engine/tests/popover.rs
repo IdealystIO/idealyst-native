@@ -338,3 +338,39 @@ fn regression_gpu_autocomplete_popover_ignored_a_press_outside() {
     f.typ("c");
     assert_eq!(*f.state.value.borrow(), "abc", "and still takes typing");
 }
+
+/// A menu stays mounted while it fades. Its trigger can move before closing,
+/// then return an empty box during layout and disappear entirely on unmount.
+#[test]
+fn regression_exiting_menu_keeps_last_rect_when_trigger_disappears() {
+    use runtime_shared::primitives::portal::ViewportRect;
+    use std::cell::Cell;
+
+    let Some(mut shot) = try_screenshotter() else { return };
+    let trigger = ViewportRect { x: 40.0, y: 30.0, width: 40.0, height: 20.0 };
+    let rect = Rc::new(Cell::new(Some(trigger)));
+    let measure = rect.clone();
+    let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, move || {
+        let target = AnchorTarget::from_fn(move || measure.get());
+        page(
+            view(vec![]).into_element(),
+            popover(
+                target,
+                ElementSide::Below,
+                view(vec![]).with_style(sized_box(SUB.0, SUB.1, "#ff0000")).into_element(),
+            ),
+        )
+    });
+    assert!(is_red(pixel(&shot.capture_rgba(), 55, 65)));
+    rect.set(Some(ViewportRect { x: 150.0, ..trigger }));
+    let moved = shot.capture_rgba();
+    assert!(is_red(pixel(&moved, 165, 65)));
+    for missing in [Some(ViewportRect::default()), None] {
+        rect.set(missing);
+        let frame = shot.capture_rgba();
+        assert!(is_red(pixel(&frame, 165, 65)), "menu jumped on {missing:?}");
+        assert!(!is_red(pixel(&frame, 15, 15)));
+    }
+    rect.set(Some(trigger));
+    assert!(is_red(pixel(&shot.capture_rgba(), 55, 65)));
+}

@@ -42,8 +42,11 @@
 //!   subscribes to scroll / layout / orientation events AND to the
 //!   portal content's own size changes, re-queries `target.rect()` on
 //!   each, and re-places the portal through one long-lived
-//!   [`AnchoredPlacer`] (flip + clamp + sticky side). Use for popovers,
-//!   tooltips, dropdowns.
+//!   [`AnchoredPlacer`] (flip + clamp + sticky side). The shared portal
+//!   handler retains the last measured rect for this mount when the
+//!   trigger disappears or measures zero in both dimensions. This keeps
+//!   a closing popover attached through its exit. A fresh measurement
+//!   resumes tracking immediately. Use for popovers, tooltips, dropdowns.
 //! - [`PortalTarget::Named`] — mount into a named container
 //!   previously registered with the backend. Reserved for future
 //!   "slot" routing.

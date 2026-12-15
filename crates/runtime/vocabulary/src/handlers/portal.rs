@@ -8,11 +8,26 @@
 //! `release_portal` teardown guard.
 
 use runtime_scene::{Element, MountCx, Registry};
+use runtime_shared::primitives::portal::{AnchorTarget, PortalTarget};
 use runtime_world::{effect, inject};
 
 use crate::caps::PortalOps;
 use crate::prims::{PortalPrim, PrimCell, ScreenNav};
 use crate::style_attach::{attach_style, on_teardown, StyleServices};
+
+/// The trigger may disappear before the portal finishes fading. Keep the
+/// measurement on this mount so a reused target starts fresh on reopen.
+fn mounted_anchor(source: AnchorTarget) -> AnchorTarget {
+    let last = std::cell::Cell::new(None);
+    AnchorTarget::from_fn(move || {
+        let current = source.rect();
+        // A caret can have zero width and still supply a usable height.
+        if current.is_some_and(|r| r.width > 0.0 || r.height > 0.0) {
+            last.set(current);
+        }
+        last.get().or(current)
+    })
+}
 
 /// Mount a `portal`.
 pub fn mount_portal<H>(cx: &mut MountCx<'_, H>, prim: PortalPrim, children: Vec<Element>) -> H::Node
@@ -82,8 +97,12 @@ where
             }
         }) as std::rc::Rc<dyn Fn()>
     });
+    let mut target = prim.target;
+    if let PortalTarget::Anchor { target, .. } = &mut target {
+        *target = mounted_anchor(target.clone());
+    }
     let mut node = backend.borrow_mut().create_portal(
-        prim.target,
+        target,
         dismiss_for_backend,
         prim.trap_focus,
         &prim.a11y,
@@ -200,4 +219,24 @@ where
     registry.register::<PrimCell<PortalPrim>, _>(|cx, p, children| {
         mount_portal(cx, p.take(), children)
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use runtime_shared::primitives::portal::ViewportRect;
+
+    #[test]
+    fn regression_missing_anchor_keeps_caret_only_for_its_own_mount() {
+        let caret = ViewportRect { x: 30.0, y: 50.0, width: 0.0, height: 16.0 };
+        let rect = std::rc::Rc::new(std::cell::Cell::new(Some(caret)));
+        let measure = rect.clone();
+        let source = AnchorTarget::from_fn(move || measure.get());
+        let exiting = mounted_anchor(source.clone());
+        assert_eq!(exiting.rect(), Some(caret));
+        rect.set(None);
+        assert_eq!(exiting.rect(), Some(caret));
+        assert_eq!(source.rect(), None);
+        assert_eq!(mounted_anchor(source).rect(), None);
+    }
 }
