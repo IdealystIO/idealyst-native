@@ -1362,6 +1362,8 @@ impl WgpuBackend {
             unimplemented!("PortalTarget::Named is not supported by the wgpu backend");
         }
         let layout = self.layout.new_node();
+        // The renderer computes every portal as a separate viewport root.
+        self.layout.mark_hoisted_portal(layout);
         use runtime_shared::primitives::portal::{anchored_container_rules, AnchoredPlacer, PortalTarget, ANCHOR_EDGE_GAP};
         let placer = match &target {
             PortalTarget::Anchor { side, align, offset, collision_insets, .. } => {

@@ -1228,7 +1228,8 @@ framework gets out of the way and hands you the drawable.
 
 Popovers, dropdowns, tooltips. It opens on `side` with `align` and `offset`,
 flips to the opposite side when the content doesn't fit, and clamps inside the
-viewport.
+viewport. The panel belongs to the viewport overlay layer. Opening it leaves
+the anchor's enclosing scroll range and scrollbar thumb unchanged.
 
 The viewport isn't always the room an app has. `collision_insets` makes the
 flip and the clamp treat it as smaller on each side:

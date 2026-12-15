@@ -4730,7 +4730,7 @@ fn walk_for_origin(
 /// offsets and for sizing the scrollbar thumbs. Delegates to the
 /// shared [`LayoutTree::scroll_content_extent`](runtime_layout::LayoutTree::scroll_content_extent),
 /// which reads the `overflow: scroll` axes `create_scroll_view_impl`
-/// set: every descendant counts (not just direct children — a wide
+/// set. Descendants outside hoisted portals count (a wide
 /// row inside a stretched content column still extends a horizontal
 /// or two-axis scroller), unclipped on each scrolling axis and clipped
 /// to the frame on a non-scrolling one.
@@ -7319,6 +7319,61 @@ mod tests {
 
     fn wheel(host: &mut Host, delta: (f32, f32)) {
         host.scroll(ScrollEvent { position: (50.0, 50.0), delta, phase: ScrollPhase::Unknown });
+    }
+
+    #[test]
+    fn regression_tooltip_at_scroll_end_keeps_wheel_limit_and_thumb_stable() {
+        use runtime_shared::primitives::portal::{AnchorTarget, PortalTarget, ViewportRect};
+        use runtime_shared::ScrollAxis;
+        let (mut host, sv, _) = host_with_scroller(ScrollAxis::Vertical);
+        let backend = host.backend().clone();
+        let mut row = {
+            let mut b = backend.borrow_mut();
+            let row = b.create_view_impl(&Default::default());
+            // The last row is the containing block for the absolute portal.
+            let mut style = px_rules(100.0, 20.0);
+            style.position = Some(runtime_shared::Position::Relative);
+            b.layout.set_style(row.borrow().layout, &style);
+            let mut content = sv.borrow().children[0].clone();
+            b.insert_impl(&mut content, row.clone());
+            row
+        };
+        let at_end = |host: &mut Host, phase: &str| {
+            crate::renderer::lay_out(&backend, [100.0, 100.0]);
+            assert_eq!(scroll_max(&backend.borrow(), &sv), (0.0, 220.0), "{phase}");
+            wheel(host, (0.0, 30.0));
+            assert_eq!(offsets(&sv), (0.0, 220.0), "{phase}");
+            crate::renderer::scrollbar_thumbs(
+                ScrollAxis::Vertical, (0.0, 0.0, 100.0, 100.0),
+                scrollview_content_extent(&backend.borrow(), &sv), offsets(&sv),
+            )
+        };
+        crate::renderer::lay_out(&backend, [100.0, 100.0]);
+        wheel(&mut host, (0.0, 1000.0));
+        let before = at_end(&mut host, "before opening");
+        assert_eq!(before.len(), 1);
+        let tooltip = {
+            let mut b = backend.borrow_mut();
+            let target = PortalTarget::Anchor {
+                target: AnchorTarget::from_fn(|| Some(ViewportRect {
+                    x: 0.0, y: 80.0, width: 100.0, height: 20.0,
+                })),
+                side: Default::default(),
+                align: Default::default(),
+                offset: 0.0,
+                collision_insets: runtime_shared::safe_area::EdgeInsets::ZERO,
+            };
+            let mut tooltip = b.create_portal_impl(target, None, false, &Default::default());
+            let hint = b.create_view_impl(&Default::default());
+            b.layout.set_style(hint.borrow().layout, &px_rules(40.0, 20.0));
+            b.insert_impl(&mut tooltip, hint);
+            b.insert_impl(&mut row, tooltip.clone());
+            tooltip
+        };
+        assert_eq!(at_end(&mut host, "open"), before);
+        backend.borrow_mut().remove_child_impl(&row, &tooltip);
+        backend.borrow_mut().release_subtree_impl(&tooltip);
+        assert_eq!(at_end(&mut host, "closed"), before);
     }
 
     /// The scroller's Taffy frame is bounded by its parent on every

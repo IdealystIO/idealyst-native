@@ -330,13 +330,11 @@ pub struct LayoutTree {
     #[cfg(test)]
     table_pins: u32,
     /// Set of `NodeId`s that have been freed via [`Self::remove_node`].
-    /// Used purely as an assertion source: if anything calls
-    /// [`Self::set_style`] / [`Self::set_safe_area_extra`] on a freed
-    /// id, we panic with a clear message pointing at the bad caller
-    /// instead of letting Taffy's SlotMap panic obscure the source.
-    /// Temporary — remove once the wgpu backend lifecycle ordering is
-    /// proven correct.
+    /// Guards frame reads, lifecycle assertions and backend watchers even
+    /// when the Taffy slot is temporarily held.
     dropped: HashSet<NodeId>,
+    /// Portal roots laid out in a separate coordinate space by the backend.
+    hoisted_portals: HashSet<NodeId>,
     /// Removed nodes whose Taffy slot is kept because a containing block
     /// still lists them as hoisted out-of-flow children. Taffy rebuilds a
     /// block's hoisted list only when the block lays out as a container:
@@ -638,6 +636,7 @@ impl LayoutTree {
         Self {
             tree: TaffyTree::new(),
             dropped: HashSet::new(),
+            hoisted_portals: HashSet::new(),
             held: HashSet::new(),
             stale_hoists: HashSet::new(),
             measures: Measures::default(),
@@ -1212,6 +1211,7 @@ impl LayoutTree {
         self.stretched_cells.remove(&node.0);
         self.declared_width.remove(&node.0);
         self.declared.remove(&node.0);
+        self.hoisted_portals.remove(&node.0);
         self.dropped.insert(node.0);
     }
 
@@ -3642,10 +3642,18 @@ impl LayoutTree {
             .unwrap_or_default()
     }
 
+    /// Mark a portal that stays in the child list for ordering but whose
+    /// backend lays it out against the viewport. Its entire subtree is
+    /// outside the content space of ancestor scrollers until removal.
+    pub fn mark_hoisted_portal(&mut self, node: LayoutNode) {
+        self.hoisted_portals.insert(node.0);
+    }
+
     /// Compute the scrollable content extent of a scroll node — the
     /// `(width, height)` a backend should set as its scroll view's
     /// `contentSize` — by walking the node's descendants in its content
-    /// coordinate space, **respecting clipping**.
+    /// coordinate space, **respecting clipping**. Absolute children count
+    /// unless the backend marks them with [`Self::mark_hoisted_portal`].
     ///
     /// A naive "bounding box of every descendant frame on both axes" walk
     /// over-reports: it counts content that is clipped (never visible /
@@ -3692,6 +3700,9 @@ impl LayoutTree {
             .map(|c| (c, 0.0, 0.0, clip_right, clip_bottom))
             .collect();
         while let Some((node, ox, oy, cr, cb)) = stack.pop() {
+            if self.hoisted_portals.contains(&node.0) {
+                continue;
+            }
             let f = self.frame_of(node);
             let nx = ox + f.x;
             let ny = oy + f.y;
@@ -6408,6 +6419,32 @@ mod tests {
                 "viewport={viewport_w}: surface must grow with the text area: {r:?}",
             );
         }
+    }
+
+    #[test]
+    fn regression_hoisted_portal_inflates_scroll_extent_but_absolute_content_counts() {
+        let mut t = LayoutTree::new();
+        let scroll = t.new_node();
+        t.set_overflow_scroll(scroll, false);
+        let absolute = |height| StyleRules {
+            position: Some(FwPosition::Absolute),
+            top: Some(px(0.0)),
+            height: Some(px(height)),
+            ..Default::default()
+        };
+        let content = t.new_node();
+        t.set_style(content, &absolute(180.0));
+        t.add_child(scroll, content);
+        let portal = t.new_node();
+        t.set_style(portal, &absolute(240.0));
+        t.add_child(scroll, portal);
+        let panel = t.new_node();
+        t.set_style(panel, &absolute(320.0));
+        t.add_child(portal, panel);
+        t.compute(scroll, 100.0, 100.0);
+        assert_eq!(t.scroll_content_extent(scroll).1, 320.0);
+        t.mark_hoisted_portal(portal);
+        assert_eq!(t.scroll_content_extent(scroll).1, 180.0);
     }
 
     /// Regression: a VERTICAL scroll view's content extent must clip its

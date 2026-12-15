@@ -218,7 +218,7 @@ Only `AvailableSpace` and `Size` leak through the API. The seam is about
 | Children | `add_child`, `add_child_at_index` (moves, like `insertBefore`), `remove_child` |
 | Queries | `children_of`, `logical_children_of`, `parent_of`, `is_root`, `is_absolute` |
 | Style | `set_style` (merge), `set_author_style` (complete; dropped fields revert), `set_flex_shrink`, `set_intrinsic_size`, `set_animated_max_height`, `set_safe_area_extra`, `set_keyboard_padding`, `set_root_axes_wrap` |
-| Scroll | `set_overflow_scroll`, `set_overflow_scroll_axis`, `scroll_content_extent` |
+| Scroll | `set_overflow_scroll`, `set_overflow_scroll_axis`, `mark_hoisted_portal`, `scroll_content_extent` |
 | Measure and compute | `set_measure_fn`, `mark_dirty`, `is_dirty`, `compute(root, w, h)`, `measure_main`, `frame_of` |
 
 `MeasureFn` is
