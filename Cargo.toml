@@ -193,7 +193,7 @@ members = [
     "crates/mcp/catalog",
     "crates/mcp/catalog-scan",
     "crates/mcp/server",
-    # idea-ui design guidance MCP (`idealyst mcp design`) + the crate that
+    # idea-ui design guidance library + the crate that
     # compiles and server-renders every recipe it serves.
     "crates/mcp/design-server",
     "crates/mcp/design-server/recipes-check",

@@ -1,5 +1,9 @@
 # Designing screens
 
+Install `design-mcp` on PATH and register it with `idealyst mcp install --design`
+in the project. Use `design-mcp --project DIR` to select another app.
+For one release `idealyst mcp design` forwards to the same binary.
+
 Use `design_new` with `kind: "screen"`, a PascalCase name and a layout.
 Each screen starts with a Page and a PageHeader. Use the stable node ids
 below as targets for `design_edit`.

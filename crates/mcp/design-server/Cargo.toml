@@ -3,7 +3,7 @@ name = "mcp-design-server"
 version = "5.0.0"
 edition.workspace = true
 license.workspace = true
-description = "Stdio MCP server (`idealyst mcp design`) with idea-ui design guidance: opinionated design skills, whole-screen recipes compiled against idea-ui, and prompts for designing screens, brand themes, navigation and reviews."
+description = "Content library and standalone stdio service with idea-ui design guidance: opinionated design skills, whole-screen recipes compiled against idea-ui, and prompts for designing screens, brand themes, navigation and reviews."
 
 [dependencies]
 # Same MCP SDK and feature set as `mcp-server` (one rmcp in the CLI).

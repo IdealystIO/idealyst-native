@@ -138,12 +138,12 @@ pub enum Command {
     /// the framework's MCP server. Idempotent — overwrites any
     /// existing `.mcp.json` with the canonical default contents.
     Install(InstallArgs),
-    /// Serve the idea-ui design MCP on stdio: opinionated design skills,
-    /// whole-screen recipes compiled against idea-ui, and prompts for
-    /// designing screens, brand themes, navigation and reviews. Needs no
-    /// project — the content ships inside the CLI. Register it next to
-    /// `idealyst mcp` with `idealyst mcp install --design`.
-    Design,
+    /// Forward to design-mcp on PATH. Pass --project DIR or run in the app crate.
+    #[command(disable_help_flag = true)]
+    Design {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<std::ffi::OsString>,
+    },
 }
 
 #[derive(ClapArgs, Debug)]
@@ -170,7 +170,7 @@ pub struct InstallArgs {
     #[arg(long)]
     pub force: bool,
 
-    /// Also register the idea-ui design MCP (`idealyst mcp design`) as
+    /// Also register `design-mcp` as
     /// `idealyst-design`. For projects built on idea-ui.
     #[arg(long)]
     pub design: bool,
@@ -180,7 +180,7 @@ pub fn run(args: Args) -> Result<()> {
     if let Some(cmd) = args.command {
         return match cmd {
             Command::Install(install_args) => run_install(install_args),
-            Command::Design => run_design(),
+            Command::Design { args } => run_design(args),
         };
     }
     if args.check {
@@ -567,21 +567,31 @@ fn install_body(args: &InstallArgs) -> serde_json::Value {
     if args.design {
         servers.insert(
             DESIGN_SERVER_NAME.to_string(),
-            serde_json::json!({ "command": args.command, "args": ["mcp", "design"] }),
+            serde_json::json!({ "command": "design-mcp", "args": [] }),
         );
     }
     serde_json::json!({ "mcpServers": servers })
 }
 
-/// `idealyst mcp design` — the design MCP has no project state, so none of
-/// the catalog/robot flags apply.
-fn run_design() -> Result<()> {
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime");
-    rt.block_on(mcp_design_server::run_stdio())
-        .map_err(|e| anyhow::anyhow!("design mcp server exited: {e:?}"))
+/// Preserve the client's stdio pipes and the app's working directory.
+fn run_design(args: Vec<std::ffi::OsString>) -> Result<()> {
+    eprintln!("[idealyst] idealyst mcp design has moved to design-mcp. Update your MCP command to design-mcp.");
+    let mut child = std::process::Command::new("design-mcp");
+    child.args(args);
+    const HELP: &str = "launch design-mcp. Install design-mcp on PATH and run it in your app crate";
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        Err(child.exec()).context(HELP)
+    }
+    #[cfg(not(unix))]
+    {
+        let status = child.status().context(HELP)?;
+        if !status.success() {
+            std::process::exit(status.code().unwrap_or(1));
+        }
+        Ok(())
+    }
 }
 
 fn run_install(args: InstallArgs) -> Result<()> {
@@ -604,7 +614,7 @@ fn run_install(args: InstallArgs) -> Result<()> {
         args.name, args.command
     );
     if args.design {
-        eprintln!("[idealyst mcp install] Also registered `{DESIGN_SERVER_NAME}` (idealyst mcp design).");
+        eprintln!("[idealyst mcp install] Also registered `{DESIGN_SERVER_NAME}` (design-mcp).");
     }
     eprintln!(
         "[idealyst mcp install] Run `idealyst dev` to launch the app; the bridge \
@@ -764,8 +774,8 @@ mod tests {
 
         let with = install_body(&install_args(true));
         assert_eq!(with["mcpServers"]["idealyst"]["args"], serde_json::json!(["mcp"]));
-        assert_eq!(with["mcpServers"][DESIGN_SERVER_NAME]["args"], serde_json::json!(["mcp", "design"]));
-        assert_eq!(with["mcpServers"][DESIGN_SERVER_NAME]["command"], "idealyst");
+        assert_eq!(with["mcpServers"][DESIGN_SERVER_NAME]["args"], serde_json::json!([]));
+        assert_eq!(with["mcpServers"][DESIGN_SERVER_NAME]["command"], "design-mcp");
     }
 
     /// Regression: `idealyst mcp` with NO flags must default to the

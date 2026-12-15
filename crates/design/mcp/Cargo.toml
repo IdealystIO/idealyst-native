@@ -34,3 +34,6 @@ design-codegen = { workspace = true }
 # `theme-only` over the code a model's escape nodes reach.
 lint = { workspace = true }
 mcp-design-server = { workspace = true }
+
+[dev-dependencies]
+rmcp = { version = "1", features = ["client", "transport-child-process"] }

@@ -1,4 +1,4 @@
-//! `idealyst mcp design` — the idea-ui design MCP.
+//! Embedded idea-ui guidance for design-mcp and the standalone advice service.
 //!
 //! The base `idealyst mcp` server is project-aware and deliberately neutral:
 //! it describes what the framework and the project's catalog *are*. This

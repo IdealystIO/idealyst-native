@@ -1,70 +1,46 @@
-//! End-to-end: `idealyst mcp design` serves the idea-ui design MCP.
-//!
-//! Spawns the real CLI binary and talks to it as an MCP client over stdio:
-//! the handshake carries the design instructions, the tools/prompts/
-//! resources are all listed, and a recipe, a skill section and a prompt
-//! come back with their content. Fast (no project, no cargo build), so it
-//! is not `#[ignore]`d — it guards the CLI wiring of the subcommand, which
-//! the design crate's own tests can't see.
+//! Exercise the CLI entry point independently of a globally installed server.
+use std::process::Command;
 
-use anyhow::{Context, Result};
-use rmcp::model::{CallToolRequestParams, CallToolResult, GetPromptRequestParams, ReadResourceRequestParams};
-use rmcp::transport::TokioChildProcess;
-use rmcp::ServiceExt;
-
-fn text(r: &CallToolResult) -> String {
-    r.content.iter().filter_map(|c| c.as_text().map(|t| t.text.clone())).collect()
+#[test]
+fn design_install_registers_the_direct_command() {
+    let project = tempfile::tempdir().unwrap();
+    let status = Command::new(env!("CARGO_BIN_EXE_idealyst"))
+        .args(["mcp", "install", "--design"])
+        .current_dir(project.path())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let config: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(project.path().join(".mcp.json")).unwrap()).unwrap();
+    assert_eq!(
+        config["mcpServers"]["idealyst-design"],
+        serde_json::json!({"command":"design-mcp","args":[]})
+    );
+    assert_eq!(
+        config["mcpServers"]["idealyst"]["args"],
+        serde_json::json!(["mcp"])
+    );
 }
 
-fn args(v: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
-    v.as_object().unwrap().clone()
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn mcp_design_serves_skills_recipes_and_prompts() -> Result<()> {
-    let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_idealyst"));
-    cmd.args(["mcp", "design"]);
-    let client = ()
-        .serve(TokioChildProcess::new(cmd).context("spawn idealyst mcp design")?)
-        .await
-        .context("MCP handshake with idealyst mcp design")?;
-
-    let info = client.peer_info().context("server info")?;
-    let instructions = info.instructions.clone().unwrap_or_default();
-    assert!(instructions.contains("list_design_skills"), "instructions: {instructions}");
-
-    let tools: Vec<String> = client.list_all_tools().await?.into_iter().map(|t| t.name.to_string()).collect();
-    for t in ["list_design_skills", "read_design_skill", "list_design_recipes", "get_design_recipe", "search_design"] {
-        assert!(tools.iter().any(|n| n == t), "missing tool {t}: {tools:?}");
-    }
-
-    let recipe = client
-        .call_tool(CallToolRequestParams::new("get_design_recipe").with_arguments(args(serde_json::json!({"name": "list_detail_adaptive"}))))
-        .await?;
-    assert!(text(&recipe).contains("pub fn app() -> Element"), "{}", text(&recipe));
-
-    let section = client
-        .call_tool(
-            CallToolRequestParams::new("read_design_skill")
-                .with_arguments(args(serde_json::json!({"name": "adaptive", "section": "patterns that change"}))),
-        )
-        .await?;
-    assert!(text(&section).starts_with("## Patterns that change kind"), "{}", text(&section));
-
-    let prompts: Vec<String> = client.list_all_prompts().await?.into_iter().map(|p| p.name).collect();
-    assert_eq!(prompts.len(), 4, "{prompts:?}");
-    let prompt = client
-        .get_prompt(GetPromptRequestParams::new("design_screen").with_arguments(args(serde_json::json!({"screen": "team billing"}))))
-        .await?;
-    assert!(format!("{:?}", prompt.messages).contains("team billing"));
-
-    let resources = client.list_all_resources().await?;
-    assert!(resources.iter().any(|r| r.uri == "idea-ui-design://recipe/brand_module"));
-    let read = client
-        .read_resource(ReadResourceRequestParams::new("idea-ui-design://skill/principles"))
-        .await?;
-    assert!(format!("{:?}", read.contents).contains("House rules"));
-
-    client.cancel().await?;
-    Ok(())
+#[cfg(unix)]
+#[test]
+fn design_forwards_arguments_stdio_and_exit_status() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("design-mcp");
+    std::fs::write(&bin, "#!/bin/sh\nprintf '%s\\n' \"$@\"\nexit 17\n").unwrap();
+    std::fs::set_permissions(bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_idealyst"))
+        .env("PATH", dir.path())
+        .args(["mcp", "design", "--project", "team app", "--help"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(17),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"--project\nteam app\n--help\n");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("moved to design-mcp"));
 }
