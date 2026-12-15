@@ -11,7 +11,7 @@
 # `Element`").
 [package]
 name = "idealyst"
-version = "18.0.0"
+version = "19.0.0"
 edition.workspace = true
 license.workspace = true
 description = "Build and run idealyst apps with plain `cargo build` — no generated wrapper crate"
@@ -152,11 +152,11 @@ runtime-macros = { workspace = true }
 # `install_render_loop()` / `install_async_executor()` exist at all.
 # Without it the app renders and then panics at the first `spawn_async`
 # — i.e. the first server-fn call or resource fetch.
-backend-web = { path = "../backend/web", features = ["async-driver"], version = "18.0.0", registry = "idealyst" }
+backend-web = { path = "../backend/web", features = ["async-driver"], version = "19.0.0", registry = "idealyst" }
 # The framework-owned JS boundary: boot's window check. The panic hook
 # is backend-web's (`install_panic_hook`), replacing
 # `console_error_panic_hook`.
-web-glue = { path = "../runtime/web-glue", version = "2.10.0", registry = "idealyst" }
+web-glue = { path = "../runtime/web-glue", version = "2.11.0", registry = "idealyst" }
 # Backs `alloc::Small`, the opt-in small-bundle allocator. NOT optional
 # and NOT the default: the type is only instantiated by the
 # `#[global_allocator]` `entry!` emits for `allocator = "small"`, so an
@@ -166,18 +166,18 @@ web-glue = { path = "../runtime/web-glue", version = "2.10.0", registry = "ideal
 # the dep deleted outright — byte-identical. Selecting it drops that to
 # 1,575,878 (dlmalloc out, free list in).
 lol_alloc = "0.4"
-dev-client = { path = "../dev/client", optional = true, version = "17.0.0", registry = "idealyst" }
+dev-client = { path = "../dev/client", optional = true, version = "18.0.0", registry = "idealyst" }
 
 # --- Native -----------------------------------------------------------
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-host-terminal = { path = "../gpu-backend/host/terminal", optional = true, version = "17.0.0", registry = "idealyst" }
+host-terminal = { path = "../gpu-backend/host/terminal", optional = true, version = "18.0.0", registry = "idealyst" }
 
 # Each desktop shell's host, only on the OS it runs on: a shell feature
 # selected for another OS pulls nothing in (see `boot`'s "no shell" arm).
 [target.'cfg(target_os = "macos")'.dependencies]
-host-appkit = { path = "../gpu-backend/host/appkit", optional = true, version = "18.0.0", registry = "idealyst" }
-host-winit = { path = "../gpu-backend/host/winit", optional = true, version = "20.0.0", registry = "idealyst" }
-render-wgpu = { path = "../gpu-backend/engine", optional = true, version = "20.0.0", registry = "idealyst" }
+host-appkit = { path = "../gpu-backend/host/appkit", optional = true, version = "19.0.0", registry = "idealyst" }
+host-winit = { path = "../gpu-backend/host/winit", optional = true, version = "21.0.0", registry = "idealyst" }
+render-wgpu = { path = "../gpu-backend/engine", optional = true, version = "21.0.0", registry = "idealyst" }
 
 # iOS has no shell feature: the triple settles it. `boot::ios` mounts in
 # the view a Swift host hands over, with UIKit widgets, or with the GPU
@@ -187,24 +187,24 @@ render-wgpu = { path = "../gpu-backend/engine", optional = true, version = "20.0
 # (a feature cannot remove a dependency); nothing reaches it there, so the
 # link drops it.
 [target.'cfg(target_os = "ios")'.dependencies]
-backend-ios-mobile = { path = "../backend/ios/mobile", features = ["async-driver"], version = "18.0.0", registry = "idealyst" }
-host-ios-gpu = { path = "../gpu-backend/host/ios-gpu", optional = true, version = "19.0.0", registry = "idealyst" }
-render-wgpu = { path = "../gpu-backend/engine", optional = true, version = "20.0.0", registry = "idealyst" }
+backend-ios-mobile = { path = "../backend/ios/mobile", features = ["async-driver"], version = "19.0.0", registry = "idealyst" }
+host-ios-gpu = { path = "../gpu-backend/host/ios-gpu", optional = true, version = "20.0.0", registry = "idealyst" }
+render-wgpu = { path = "../gpu-backend/engine", optional = true, version = "21.0.0", registry = "idealyst" }
 
 # Android, likewise settled by the triple: `boot::android` mounts in the
 # `ViewGroup` the Activity hands over, with Android views, or with the GPU
 # renderer under `gpu` (whose host is built on this backend too).
 [target.'cfg(target_os = "android")'.dependencies]
-backend-android-mobile = { path = "../backend/android/mobile", features = ["async-driver"], version = "17.0.0", registry = "idealyst" }
-host-android-gpu = { path = "../gpu-backend/host/android-gpu", optional = true, version = "19.0.0", registry = "idealyst" }
-render-wgpu = { path = "../gpu-backend/engine", optional = true, version = "20.0.0", registry = "idealyst" }
+backend-android-mobile = { path = "../backend/android/mobile", features = ["async-driver"], version = "18.0.0", registry = "idealyst" }
+host-android-gpu = { path = "../gpu-backend/host/android-gpu", optional = true, version = "20.0.0", registry = "idealyst" }
+render-wgpu = { path = "../gpu-backend/engine", optional = true, version = "21.0.0", registry = "idealyst" }
 # `android_entry!`'s exports name JNI types; `boot::android` logs a
 # panic it caught at the JNI boundary to logcat.
 jni = "0.21"
 log = "0.4"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-host-gtk = { path = "../host/gtk", optional = true, version = "15.0.0", registry = "idealyst" }
+host-gtk = { path = "../host/gtk", optional = true, version = "16.0.0", registry = "idealyst" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-host-win32 = { path = "../host/win32", optional = true, version = "17.0.0", registry = "idealyst" }
+host-win32 = { path = "../host/win32", optional = true, version = "18.0.0", registry = "idealyst" }
