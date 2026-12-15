@@ -1,7 +1,7 @@
 //! The tools (`docs/proposals/design-mcp.md` §3).
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use base64::Engine as _;
 use design_model::app::App;
@@ -16,12 +16,13 @@ use rmcp::{schemars, tool, tool_handler, tool_router, ErrorData as McpError, Ser
 use serde::Deserialize;
 use serde_json::{json, Value as Json};
 
-use crate::host::Host;
+use design_mcp::{host::Host, project};
 
 #[derive(Clone)]
 pub struct DesignService {
     tool_router: ToolRouter<DesignService>,
-    host: Arc<Mutex<Host>>,
+    dir: PathBuf,
+    host: Arc<OnceLock<anyhow::Result<Mutex<Host>>>>,
     vocab: Arc<Mutex<Option<Vocabulary>>>,
 }
 
@@ -140,20 +141,29 @@ macro_rules! tri {
 }
 
 impl DesignService {
-    pub fn new(host: Host) -> Self {
+    pub fn new(dir: PathBuf) -> Self {
         let mut tool_router = Self::tool_router();
         for route in tool_router.map.values_mut() {
             mcp_server::schema_minify::minify(Arc::make_mut(&mut route.attr.input_schema));
         }
-        DesignService { tool_router, host: Arc::new(Mutex::new(host)), vocab: Arc::new(Mutex::new(None)) }
+        DesignService { tool_router, dir, host: Arc::new(OnceLock::new()), vocab: Arc::new(Mutex::new(None)) }
     }
 
-    fn root(&self) -> PathBuf {
-        self.host.lock().unwrap().project().dir.clone()
+    fn host(&self) -> anyhow::Result<&Mutex<Host>> {
+        // A project tool triggers discovery so the handshake and bundled advice
+        // are available even when Cargo is unavailable or slow.
+        self.host
+            .get_or_init(|| project::Project::discover(&self.dir).map(Host::new).map(Mutex::new))
+            .as_ref()
+            .map_err(|error| anyhow::anyhow!("Project discovery failed: {error:#}"))
+    }
+
+    fn root(&self) -> anyhow::Result<PathBuf> {
+        Ok(self.host()?.lock().unwrap().project().dir.clone())
     }
 
     fn host_request(&self, request: Json) -> anyhow::Result<(Json, Option<String>)> {
-        self.host.lock().unwrap().request(request)
+        self.host()?.lock().unwrap().request(request)
     }
 
     /// The project's vocabulary, from the host (cached until the host is
@@ -163,20 +173,20 @@ impl DesignService {
         let mut cache = self.vocab.lock().unwrap();
         if note.is_some() || cache.is_none() {
             let mut vocab: Vocabulary = serde_json::from_value(json)?;
-            vocab.surface = self.host.lock().unwrap().project().surface.clone();
+            vocab.surface = self.host()?.lock().unwrap().project().surface.clone();
             *cache = Some(vocab);
         }
         Ok(cache.clone().expect("set"))
     }
 
     fn load(&self, path: &str) -> anyhow::Result<(PathBuf, Model)> {
-        let file = self.root().join(path);
+        let file = self.root()?.join(path);
         let text = std::fs::read_to_string(&file).map_err(|e| anyhow::anyhow!("read {}: {e}", file.display()))?;
         Ok((file, Model::load(&text).map_err(|e| anyhow::anyhow!("{path}: {e}"))?))
     }
 
     fn app(&self, path: &str) -> anyhow::Result<Option<App>> {
-        let raw: Json = serde_json::from_str(&std::fs::read_to_string(self.root().join(path))?)?;
+        let raw: Json = serde_json::from_str(&std::fs::read_to_string(self.root()?.join(path))?)?;
         if raw["kind"] == "app" {
             Ok(Some(serde_json::from_value(raw)?))
         } else {
@@ -188,21 +198,21 @@ impl DesignService {
         app.resolve(|path| self.load(path).map(|(_, m)| m).map_err(|e| e.to_string()))
     }
 
-    fn app_report(&self, app: &App, screens: &[Model], vocab: &Vocabulary) -> String {
+    fn app_report(root: &Path, app: &App, screens: &[Model], vocab: &Vocabulary) -> String {
         app.routes
             .iter()
             .zip(screens)
-            .map(|(r, m)| format!("{}: {}", r.screen, self.report(m, vocab).0))
+            .map(|(r, m)| format!("{}: {}", r.screen, Self::report(root, m, vocab).0))
             .collect::<Vec<_>>()
             .join("\n")
     }
 
     /// Layers 1–5 and the escape list, as text an agent reads.
-    fn report(&self, model: &Model, vocab: &Vocabulary) -> (String, bool) {
+    fn report(root: &Path, model: &Model, vocab: &Vocabulary) -> (String, bool) {
         let mut found = check(model, vocab);
         found.extend(design_rules::rules(model, vocab));
-        found.extend(Self::theme_only(self.root(),model, vocab));
-        if let Some(gap) = crate::project::theme_install_gap(&self.root()) {
+        found.extend(Self::theme_only(root, model, vocab));
+        if let Some(gap) = project::theme_install_gap(root) {
             found.push(Diagnostic::warning("theme-install", None, None, gap));
         }
         let escapes = outside_kit(model, vocab);
@@ -222,7 +232,7 @@ impl DesignService {
 
     /// `theme-only` over the code a model's escape nodes reach: its project
     /// component files, sheet files and slot module. Errors under `strict_theme`.
-    fn theme_only(root: PathBuf, model: &Model, vocab: &Vocabulary) -> Vec<Diagnostic> {
+    fn theme_only(root: &Path, model: &Model, vocab: &Vocabulary) -> Vec<Diagnostic> {
         let mut files: Vec<PathBuf> = outside_kit(model, vocab)
             .into_iter()
             .filter_map(|(id, _)| model.tree.find(&id).and_then(|n| n.c.clone()))
@@ -252,7 +262,7 @@ impl DesignService {
             for d in found.into_iter().filter(|d| d.rule == "theme-only") {
                 let message = format!(
                     "{}:{}: {}",
-                    file.strip_prefix(&root).unwrap_or(&file).display(),
+                    file.strip_prefix(root).unwrap_or(&file).display(),
                     d.line_start,
                     d.message
                 );
@@ -349,6 +359,9 @@ impl DesignService {
         if let Some(kind @ ("recipe" | "skill" | "rule")) = req.kind.as_deref() {
             return ok(tri!(design_mcp::guide::read(kind, req.name.as_deref(), req.filter.as_deref())));
         }
+        if req.kind.as_deref() == Some("primitive") {
+            return ok(design_model::PRIMITIVES.join(", ") + " (opt in with primitives. view and scroll_view take children, text takes content, image takes src and alt, icon takes data. style accepts {\"sheet\": path})");
+        }
         let vocab = tri!(self.vocab());
         let filter = req.filter.unwrap_or_default().to_lowercase();
         let kind = req.kind.as_deref().unwrap_or("component");
@@ -360,7 +373,6 @@ impl DesignService {
                 if entries.is_empty() && req.name.is_some() {return fail("unknown server function");}
                 return ok(json!(entries).to_string());
             }
-            "primitive" => return ok(design_model::PRIMITIVES.join(", ") + " (opt in with primitives. view and scroll_view take children, text takes content, image takes src and alt, icon takes data. style accepts {\"sheet\": path})"),
             "sheet" => {
                 return ok(vocab
                     .sheets
@@ -474,12 +486,12 @@ impl DesignService {
     )]
     async fn design_new(&self, Parameters(req): Parameters<NewRequest>) -> Result<CallToolResult, McpError> {
         let path = req.path.unwrap_or_else(|| format!("design/{}.json", snake_case(&req.name)));
-        let file = self.root().join(&path);
+        let root = tri!(self.root());
+        let file = root.join(&path);
         if file.exists() {
             return fail(format!("{path} already exists"));
         }
         if let Some(from) = &req.from {
-            let root = self.root();
             let files = tri!(design_mcp::starters::create(&root, from, &req.name, &path));
             for (dest, body) in &files {
                 let output = root.join(dest);
@@ -542,12 +554,13 @@ impl DesignService {
         description = "For apps use set_file on routes, navigator or name. Set resources via set_file with [{id,query,fetch,preview,blank,failed_title,retry_label,no_match}]. Bind ListStates with node.resource and iterate its id in regions.rows using key self. Use vocabulary server_fn paths for fetch or a handler action {call, args: {name: value}, busy: bool_state, error: string_state, refresh?: resource}. Screen handlers may navigate by route id or back. Edit a model with ops (all or none) and save it; returns the check result. Values: {\"text\"}, {\"bool\"}, {\"number\"}, {\"choice\": key}, {\"some\"}, {\"none\": true}, {\"list\": […]}, {\"record\": type, part: value…}, {\"token\": path}, {\"icon\": set::name}, {\"read\": state}, {\"bind\": state}, {\"handler\": id}, {\"slot\": fn}. Nodes: {\"id\", \"c\": component path, \"props\", \"regions\": {name: node}, \"children\": […]}, or {\"id\", \"if\": {\"read\": s}, \"children\", \"else\"}, {\"id\", \"for\": list_state, \"as\", \"key\", \"children\"}, {\"id\", \"code\": slot}. Handlers: {\"id\", \"do\": [{\"set\": state, \"to\": value}, {\"toggle\": state}, {\"toast\": message}]} or {\"id\", \"slot\": fn}."
     )]
     async fn design_edit(&self, Parameters(req): Parameters<EditRequest>) -> Result<CallToolResult, McpError> {
+        let root = tri!(self.root());
         if let Some(app) = tri!(self.app(&req.path)) {
             let next = tri!(app.edit(req.ops));
             let screens = tri!(self.screens(&next));
             let vocab = tri!(self.vocab());
-            tri!(std::fs::write(self.root().join(req.path), next.save()));
-            return ok(self.app_report(&next, &screens, &vocab));
+            tri!(std::fs::write(root.join(req.path), next.save()));
+            return ok(Self::app_report(&root, &next, &screens, &vocab));
         }
         let (file, model) = tri!(self.load(&req.path));
         let mut ops = Vec::new();
@@ -563,18 +576,19 @@ impl DesignService {
         };
         tri!(std::fs::write(&file, next.save()));
         let vocab = tri!(self.vocab());
-        let (report, _) = self.report(&next, &vocab);
+        let (report, _) = Self::report(&root, &next, &vocab);
         ok(format!("Applied {} op(s).\n{report}", ops.len()))
     }
 
     #[tool(description = "Check a model: errors (won't generate: unknown props, wrong values, bad bindings, off-theme restyles), warnings (the kit's RULES.md rules and house rules, by name), theme-only findings in escape code, and the nodes outside the kit.")]
     async fn design_check(&self, Parameters(req): Parameters<PathRequest>) -> Result<CallToolResult, McpError> {
+        let root = tri!(self.root());
         if let Some(app) = tri!(self.app(&req.path)) {
-            return ok(self.app_report(&app, &tri!(self.screens(&app)), &tri!(self.vocab())));
+            return ok(Self::app_report(&root, &app, &tri!(self.screens(&app)), &tri!(self.vocab())));
         }
         let (_, model) = tri!(self.load(&req.path));
         let vocab = tri!(self.vocab());
-        let (report, _) = self.report(&model, &vocab);
+        let (report, _) = Self::report(&root, &model, &vocab);
         ok(report)
     }
 
@@ -600,10 +614,10 @@ impl DesignService {
             }
             return ok(text);
         }
-        if let Some(gap) = crate::project::theme_install_gap(&self.root()) {
+        if let Some(gap) = project::theme_install_gap(&tri!(self.root())) {
             text += &format!("warning [theme-install]: {gap}\n");
         }
-        let preview_dir = self.host.lock().unwrap().project().preview_dir();
+        let preview_dir = tri!(self.host()).lock().unwrap().project().preview_dir();
         let _ = std::fs::create_dir_all(&preview_dir);
         for w in widths {
             let request = json!({"width": w, "height": 900.0, "theme": "app", "state": req.state.clone().unwrap_or(json!({}))});
@@ -636,6 +650,7 @@ impl DesignService {
 
     #[tool(description = "Generate the model's #[component] + ui! module (and, the first time, its slot stub: the hand-written functions it calls). write=true writes them into the crate; check=true then runs cargo check and returns its errors.")]
     async fn design_generate(&self, Parameters(req): Parameters<GenerateRequest>) -> Result<CallToolResult, McpError> {
+        let root = tri!(self.root());
         let vocab = tri!(self.vocab());
         let app = tri!(self.app(&req.path));
         let screens = match &app {
@@ -645,7 +660,7 @@ impl DesignService {
         let mut outputs = Vec::new();
         for (i, model) in screens.iter().enumerate() {
             let path = app.as_ref().map_or(&req.path, |a| &a.routes[i].screen);
-            let (report, errors) = self.report(model, &vocab);
+            let (report, errors) = Self::report(&root, model, &vocab);
             if errors {
                 return fail(format!("{path}: {report}"));
             }
@@ -660,7 +675,6 @@ impl DesignService {
                 slot_fns: vec![],
             });
         }
-        let root = self.root();
         let mut text = String::new();
         for out in outputs {
             if !req.write.unwrap_or(false) {
@@ -703,12 +717,12 @@ impl DesignService {
         if !req.write.unwrap_or(false) {
             return ok(text);
         }
-        if let Some(gap) = crate::project::theme_install_gap(&root) {
+        if let Some(gap) = project::theme_install_gap(&root) {
             text += &format!("{gap}\n");
         }
         if req.check.unwrap_or(false) {
-            let package = self.host.lock().unwrap().project().package.clone();
-            let out = tri!(crate::project::cargo_in(&root).args(["check", "--message-format", "short", "-p", &package]).output());
+            let package = tri!(self.host()).lock().unwrap().project().package.clone();
+            let out = tri!(project::cargo_in(&root).args(["check", "--message-format", "short", "-p", &package]).output());
             let stderr = String::from_utf8_lossy(&out.stderr);
             let errors: Vec<&str> = stderr.lines().filter(|l| l.contains("error")).take(40).collect();
             text += &if out.status.success() { "cargo check: ok.\n".to_string() } else { format!("cargo check failed:\n{}\n", errors.join("\n")) };
@@ -869,13 +883,13 @@ mod tests {
                 file: "src/fixed_tile.rs".into(),
             },
         );
-        assert!(DesignService::theme_only(root.clone(), &model, &vocab).is_empty());
+        assert!(DesignService::theme_only(&root, &model, &vocab).is_empty());
         model.tree.props.insert("style".into(), design_model::Value::Sheet(key.into()));
-        let found = DesignService::theme_only(root.clone(), &model, &vocab);
+        let found = DesignService::theme_only(&root, &model, &vocab);
         assert_eq!(found[0].severity, Severity::Warning);
         assert!(found[0].message.contains("fixed_tile.rs"));
         model.strict_theme = true;
-        assert!(design_model::has_errors(&DesignService::theme_only(root, &model, &vocab)));
+        assert!(design_model::has_errors(&DesignService::theme_only(&root, &model, &vocab)));
     }
 
     /// `vocabulary` answered "no component" for `idea_ui_layout::Action`,

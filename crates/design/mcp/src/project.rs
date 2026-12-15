@@ -64,13 +64,15 @@ impl Project {
             .find(|d| std::fs::read_to_string(d.join("Cargo.toml")).is_ok_and(|t| t.contains("[package]")))
             .with_context(|| format!("no crate at or above {}", start.display()))?
             .to_path_buf();
+        const MCP_ENV_HINT: &str =
+            "Set CARGO_HOME and RUSTUP_HOME to your toolchain directories in the client's MCP server environment, and make sure PATH includes cargo.";
         let out = cargo_in(&dir)
             .args(["metadata", "--format-version", "1", "--manifest-path"])
             .arg(dir.join("Cargo.toml"))
             .output()
-            .context("run cargo metadata")?;
+            .with_context(|| format!("could not run cargo metadata. {MCP_ENV_HINT}"))?;
         if !out.status.success() {
-            bail!("cargo metadata failed: {}", String::from_utf8_lossy(&out.stderr));
+            bail!("cargo metadata failed ({}):\n{}\n{MCP_ENV_HINT}", out.status, String::from_utf8_lossy(&out.stderr).trim_end());
         }
         let meta: serde_json::Value = serde_json::from_slice(&out.stdout)?;
         Self::from_metadata(&dir, &meta)

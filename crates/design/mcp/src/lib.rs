@@ -17,6 +17,9 @@ use design_model::Vocabulary;
 /// built (or reused) and asked, exactly as the `vocabulary` tool does, with
 /// the project's author surface filled in. Every component the project
 /// links is in it; an app's `ComponentSet` narrows it to its palette.
+///
+/// This call requires a project. The stdio server defers discovery until
+/// a tool needs one.
 pub fn vocabulary(dir: &Path) -> Result<Vocabulary> {
     let project = project::Project::discover(dir)?;
     let surface = project.surface.clone();

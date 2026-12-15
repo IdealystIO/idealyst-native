@@ -4,6 +4,14 @@ Install `design-mcp` on PATH and register it with `idealyst mcp install --design
 in the project. Use `design-mcp --project DIR` to select another app.
 For one release `idealyst mcp design` forwards to the same binary.
 
+The MCP handshake and bundled skills, recipes, rules and search work
+without a project. The first project tool call runs `cargo metadata`.
+If discovery fails, project tools report the cause and include Cargo's
+stderr when available. If the client launches with a reduced environment,
+set `CARGO_HOME` and `RUSTUP_HOME` to your toolchain directories in the
+client's MCP server `env` and ensure its `PATH` includes Cargo. Restart the
+server after correcting the project path or environment.
+
 Use `design_new` with `kind: "screen"`, a PascalCase name and a layout.
 Each screen starts with a Page and a PageHeader. Use the stable node ids
 below as targets for `design_edit`.

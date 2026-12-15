@@ -11,7 +11,7 @@
 
 mod service;
 
-use design_mcp::{host, project};
+use std::path::PathBuf;
 
 use anyhow::Result;
 use rmcp::ServiceExt;
@@ -24,7 +24,7 @@ async fn main() -> Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()))
         .try_init();
     let mut args = std::env::args().skip(1);
-    let mut dir = std::env::current_dir()?;
+    let mut dir = PathBuf::from(".");
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--project" => dir = args.next().map(Into::into).ok_or_else(|| anyhow::anyhow!("--project needs a directory"))?,
@@ -35,8 +35,7 @@ async fn main() -> Result<()> {
             other => anyhow::bail!("unknown argument `{other}`"),
         }
     }
-    let project = project::Project::discover(&dir)?;
-    let service = service::DesignService::new(host::Host::new(project))
+    let service = service::DesignService::new(dir)
         .serve(rmcp::transport::stdio())
         .await
         .inspect_err(|e| tracing::error!("serving error: {e:?}"))?;

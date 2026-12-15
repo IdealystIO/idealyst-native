@@ -762,8 +762,11 @@ prefixes, per the repo's naming rule. The binary is published to the
 ### 6.2 Finding a project and its catalog
 
 - The server takes `--project <dir>` or uses its working directory, and
-  walks up to the Cargo workspace whose members depend on `idea-ui` or
-  `runtime-core`.
+  discovers the nearest project crate and its `runtime-core` dependency
+  on the first project tool call. The handshake and bundled advice are
+  available independently. Project tools report discovery failures,
+  including Cargo's stderr when available and an MCP environment hint
+  when Cargo fails.
 - It generates the host crate under that workspace's
   `target/idealyst/<project>/design/host`, with the project's own
   `[patch]` block carried over (the same problem `idealyst docs` already
