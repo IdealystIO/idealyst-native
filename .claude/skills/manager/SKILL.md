@@ -138,6 +138,7 @@ manager:
   use the Codex profile of the same kind (`codex-routine`, `codex-deep`,
   `codex-review`, `codex-light`). A start's own model or effort overrides
   the profile.
+- **Build output in every brief:** smoke and probe apps clean their wrapper builds under `target/idealyst/<app>/` on exit, failures included, unless kept with `--keep-build`; run related tests in one `cargo test -p a -p b` so core crates build once (#3411).
 - **House rules in every shared-tree brief:** never `git stash` (§0);
   commit with `git commit -- <paths>`; no AI attribution; name the other
   active workers and the files they own, so two never write one file.
