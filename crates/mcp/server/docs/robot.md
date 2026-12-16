@@ -226,7 +226,7 @@ Returns `{ mechanism }`:
 
 Captures a PNG of the running app, saves it to disk, and returns `{ path, width, height }`. `path` is absolute (`~/.idealyst/screenshots/<app>-<timestamp>.png` by default). The image bytes are deliberately NOT returned; read the file at `path` to see it.
 
-`source` picks the capture, and the result's `source` says which one produced it.
+`capture` picks the capture, and the result's `source` says which one produced it. The argument's old name, `source`, is still accepted; it was renamed because some OpenAI-compatible gateways reject any tool parameter called `source`.
 
 A web app has three captures, which trade exactness against needing the user:
 
@@ -237,7 +237,7 @@ A web app has three captures, which trade exactness against needing the user:
 
 The relay serves `cdp` and the robot drives one tab at a time (the one that connected last), so `cdp` and `tab` both picture the tab the other Robot tools act on.
 
-Native apps capture their real rendered surface whatever the `source`. A runtime-server session has its own two:
+Native apps capture their real rendered surface whatever the `capture`. A runtime-server session has its own two:
 
 - `client`: the connected client's real surface, captured over the wire.
 - `replay`: rasterizes the current scene with the framework's wgpu renderer server-side. Always available, even with no client attached, but it is the framework's renderer, not the platform's.

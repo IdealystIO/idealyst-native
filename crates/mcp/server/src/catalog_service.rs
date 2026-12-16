@@ -604,8 +604,24 @@ pub struct RobotScreenshotArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<u32>,
     /// `auto`; web `dom`/`tab`/`cdp`; runtime-server `client`/`replay`. Which to use: get_docs("robot").
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source: Option<String>,
+    // Advertised as `capture`: some OpenAI-compatible gateways read any
+    // tool parameter named `source` as an image source block and reject
+    // the whole request. `source` still deserializes for existing callers;
+    // `screenshot_body` puts it back under `source` for the Robot verb.
+    #[serde(default, alias = "source", skip_serializing_if = "Option::is_none")]
+    pub capture: Option<String>,
+}
+
+/// The Robot `screenshot` verb's arguments: the tool's, minus `app`, with
+/// `capture` under the verb's own `source` key.
+fn screenshot_body(args: RobotScreenshotArgs) -> serde_json::Value {
+    let mut body = strip_app(serde_json::to_value(args).unwrap_or_default());
+    if let Some(obj) = body.as_object_mut() {
+        if let Some(capture) = obj.remove("capture") {
+            obj.insert("source".into(), capture);
+        }
+    }
+    body
 }
 
 fn local_by_default() -> bool {
@@ -2294,14 +2310,14 @@ impl CatalogService {
         self.robot_call("invoke_method", app.as_deref(), body).await
     }
 
-    #[tool(description = "Save a PNG screenshot of the running app; returns its path. Web: `source` dom, tab (user shares) or cdp (headless).")]
+    #[tool(description = "Save a PNG screenshot of the running app; returns its path. Web: `capture` dom, tab (user shares) or cdp (headless).")]
     async fn screenshot(
         &self,
         Parameters(args): Parameters<RobotScreenshotArgs>,
     ) -> Result<CallToolResult, McpError> {
         let app = args.app.clone();
         let label = app.clone().unwrap_or_else(|| "app".to_string());
-        let body = strip_app(serde_json::to_value(args).unwrap_or_default());
+        let body = screenshot_body(args);
         let bridge = self.resolve_bridge(app.as_deref()).await?;
         match bridge.call("screenshot", body).await {
             Ok(mut value) => {
@@ -7882,6 +7898,35 @@ mod tool_surface_tests {
 
     fn service() -> CatalogService {
         CatalogService::with_robot_mode(false, None)
+    }
+
+    /// A gateway that reads every tool parameter named `source` as an image
+    /// source rejected each request carrying the `screenshot` tool (HTTP 400,
+    /// "images must be sent inline…"). No advertised tool may name one; the
+    /// old `screenshot` spelling keeps working and reaches the verb as `source`.
+    #[test]
+    fn regression_screenshot_schema_has_no_source_param() {
+        let tools = service().tool_router.list_all();
+        for t in &tools {
+            let props = t.input_schema.get("properties").and_then(Value::as_object);
+            assert!(
+                !props.is_some_and(|p| p.contains_key("source")),
+                "`{}` advertises a parameter named `source`",
+                t.name
+            );
+        }
+        let screenshot = tools.iter().find(|t| t.name == "screenshot").expect("screenshot tool");
+        assert!(screenshot.input_schema["properties"].get("capture").is_some());
+
+        for spelling in ["capture", "source"] {
+            let mut call = json!({ "app": "a", "width": 10 });
+            call[spelling] = json!("dom");
+            let args: RobotScreenshotArgs = serde_json::from_value(call).unwrap();
+            assert_eq!(args.capture.as_deref(), Some("dom"), "`{spelling}` should set the capture");
+            assert_eq!(screenshot_body(args), json!({ "source": "dom", "width": 10 }));
+        }
+        let none: RobotScreenshotArgs = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(screenshot_body(none), json!({}));
     }
 
     /// Tool definitions as the `ServerHandler` serves them. `get_tool` is

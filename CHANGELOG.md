@@ -6359,6 +6359,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **mcp-server** — The `screenshot` tool's capture argument is now
+  `capture`. Some OpenAI-compatible gateways read any tool parameter
+  named `source` as an image source and rejected every request that
+  listed the tool (HTTP 400, "images must be sent inline…"). `source` is
+  still accepted, and the Robot `screenshot` verb keeps its `source`
+  key. Patch.
+
 - **runtime-macros-expand** — With `previews` on, `recipe!` for a
   function that returns `()` (`recipe!(compute_thing, fn example() { … })`)
   no longer exports a render symbol that failed to compile (`()` is no
