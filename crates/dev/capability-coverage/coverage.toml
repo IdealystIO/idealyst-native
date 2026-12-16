@@ -259,6 +259,12 @@ status = "na"
 reason = "trait docs: the app can't size its own window on a browser tab or a phone screen; set_viewport reports unsupported"
 
 [[allow]]
+method = "IntrospectionOps::is_released"
+backends = ["web", "macos", "ios", "android", "linux", "windows"]
+status = "gap"
+reason = "unchecked: #3512 made the GPU engine answer ElementGone for a node released before its robot registration is torn down; whether these backends can reach that state, or need only the default, is not verified"
+
+[[allow]]
 method = "IntrospectionOps::keyboard_kind"
 backends = ["macos", "linux", "windows"]
 status = "na"
@@ -617,12 +623,6 @@ method = "IntrospectionOps::keyboard_kind"
 backends = ["gpu"]
 status = "gap"
 reason = "the phone hosts have a soft keyboard the robot can't see, and update_text_input_keyboard is missing too"
-
-[[allow]]
-method = "IntrospectionOps::resize_window"
-backends = ["gpu"]
-status = "gap"
-reason = "the robot can't resize the desktop hosts' window"
 
 [[allow]]
 method = "IntrospectionOps::scroll_port"
