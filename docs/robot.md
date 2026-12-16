@@ -609,7 +609,12 @@ and the newest matching rule decides:
 Every request the `net` SDK sends is matched before it reaches the
 platform, server functions included (`/_srv/<name>`). WebSockets and SSE
 are not. The rules live in the `test-net` crate below `net`, which stays
-free of the framework. In `robot-test`:
+free of the framework. With `runtime-vocabulary` 17.0.0, resolve `net` 2.3.0
+or later on the 2.x line. `cargo tree -i test-net` should show one copy of
+`test-net` 0.3.x, shared by both crates. With two copies, the SDK reads a
+different rule registry and `wait_held` times out (#3458).
+
+In `robot-test`:
 
 ```rust
 let search = app.net().hold("/_srv/*search");

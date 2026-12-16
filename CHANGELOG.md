@@ -6292,6 +6292,10 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **net 2.3.0** — Uses test-net 0.3.0, so runtime-vocabulary 17.0.0's robot
+  request holds and in-flight tracking share the SDK's request registry
+  (#3458). [Robot guide](docs/robot.md#the-network-net).
+
 - **render-wgpu** — Stylesheet opacity changes animate with the requested
   easing and duration. Robot waits for the fade to finish (#3298).
 

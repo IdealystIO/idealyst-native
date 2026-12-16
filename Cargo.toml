@@ -726,7 +726,7 @@ table = { path = "crates/sdk/client/table", version = "20.0.0", registry = "idea
 virtualized = { path = "crates/sdk/client/virtualized", version = "16.0.0", registry = "idealyst" }
 offload = { path = "crates/sdk/client/offload", version = "2.0.2", registry = "idealyst" }
 menu = { path = "crates/sdk/client/menu", version = "20.0.0", registry = "idealyst" }
-net = { path = "crates/sdk/client/net", version = "2.2.0", registry = "idealyst" }
+net = { path = "crates/sdk/client/net", version = "2.3.0", registry = "idealyst" }
 storage = { path = "crates/sdk/client/storage", version = "16.0.0", registry = "idealyst" }
 sync = { path = "crates/sdk/client/sync", version = "17.0.0", registry = "idealyst" }
 graphql = { path = "crates/sdk/client/graphql", version = "16.0.0", registry = "idealyst" }

@@ -112,7 +112,7 @@ image = { version = "0.25", default-features = false }
 # `workspace = true`, to turn off its default `ws` feature: the engine
 # makes no WebSocket, and the workspace entry keeps net's defaults for
 # everyone else.
-net = { path = "../../sdk/client/net", version = "2.2.0", registry = "idealyst", default-features = false }
+net = { path = "../../sdk/client/net", version = "2.3.0", registry = "idealyst", default-features = false }
 
 # Block on async wgpu device-request + buffer-map during headless
 # screenshot capture. Only pulled in by the `headless` feature — the

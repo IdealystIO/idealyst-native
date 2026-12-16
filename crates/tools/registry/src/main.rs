@@ -198,7 +198,6 @@ fn main() -> Result<()> {
         }
         Cmd::Build { remote, build: b } => {
             let (plan, ahead) = plan(&ws, &remote, &b.only)?;
-            let plan = scoped(plan, &b.only);
             report(&ws, &plan);
             build(&ws, &plan, &ahead, &remote, &b, false)?;
             println!("\nstaged in {}", b.out.display());
@@ -206,7 +205,6 @@ fn main() -> Result<()> {
         }
         Cmd::Publish { remote, build: b, execute } => {
             let (plan, ahead) = plan(&ws, &remote, &b.only)?;
-            let plan = scoped(plan, &b.only);
             report(&ws, &plan);
             let state = build(&ws, &plan, &ahead, &remote, &b, execute)?;
             if !execute {
@@ -247,17 +245,6 @@ fn yank(name: &str, version: &str, yanked: bool, r: &RemoteArgs, execute: bool) 
     deploy::invalidate(&target)?;
     println!("{verb}ed {name} {version}");
     Ok(())
-}
-
-/// Narrow a plan to an explicit crate list, for a rehearsal or a re-cut.
-fn scoped(
-    plan: BTreeMap<String, Release>,
-    only: &[String],
-) -> BTreeMap<String, Release> {
-    if only.is_empty() {
-        return plan;
-    }
-    plan.into_iter().filter(|(n, _)| only.contains(n)).collect()
 }
 
 fn target(r: &RemoteArgs) -> Result<deploy::Target> {
@@ -676,8 +663,8 @@ enum Forced {
 }
 
 /// `only` (from `--only`), when non-empty, skips change detection for every
-/// other crate. The result is narrowed to `only` by [`scoped`] anyway, and
-/// reading a skipped crate's history can fail outright: its recorded release
+/// other crate and limits the final plan to those names. Reading an omitted
+/// crate's history can fail outright: its recorded release
 /// commit may be one this checkout never received (published from another
 /// clone, never pushed).
 /// Also returns the crates whose manifest names a version below the one the
@@ -882,7 +869,41 @@ fn plan_from_state(
 
     drag_in_dependents_of_majors(ws, &state, &mut plan)?;
     refuse_skipped(&plan, &r.skip)?;
+    if !only.is_empty() {
+        plan.retain(|name, _| only.contains(name));
+    }
+    check_incompatible_dependency_bumps(ws, &plan)?;
     Ok(plan)
+}
+
+/// Validate the final release set. A caret requirement on the old line
+/// cannot select the new one after a major or a 0.x minor bump. Packaging
+/// the dependent again moves its floor. In #3458, leaving net on test-net
+/// 0.2 gave it a different rule registry from the robot on 0.3.
+fn check_incompatible_dependency_bumps(
+    ws: &Workspace,
+    plan: &BTreeMap<String, Release>,
+) -> Result<()> {
+    let mut missing = Vec::new();
+    for dependent in ws.publishable().filter(|p| !plan.contains_key(&p.name)) {
+        for dependency in &dependent.deps {
+            let Some(release) = plan.get(dependency) else { continue };
+            let Some(from) = &release.from else { continue };
+            let to = &release.to;
+            if from.major != to.major || (from.major == 0 && from.minor != to.minor) {
+                missing.push(format!("{} depends on {dependency} ({from} → {to})", dependent.name));
+            }
+        }
+    }
+    if !missing.is_empty() {
+        bail!(
+            "incompatible dependency bumps leave dependents out of the release:\n  {}\n\
+             Include these dependents in the release (use --force for unchanged crates), \
+             or defer the incompatible dependency bumps.",
+            missing.join("\n  "),
+        );
+    }
+    Ok(())
 }
 
 /// Fail when the plan has to publish a crate the release was told to skip:
@@ -905,8 +926,8 @@ fn refuse_skipped(plan: &BTreeMap<String, Release>, skip: &[String]) -> Result<(
 /// Bring the dependents of every major-bumped crate into the plan.
 ///
 /// A major bump changes the requirement dependents carry, so they must be
-/// republished. Minor and patch bumps do not: the caret requirement already
-/// admits them, which is precisely the reuse this migration buys.
+/// republished. The final-plan guard checks incompatible 0.x minor bumps too,
+/// leaving their dependents' release levels to the release author.
 ///
 /// **A library dependent goes major too**, and so (transitively) do the
 /// libraries that depend on it. Its new release requires the new major of
@@ -2021,6 +2042,56 @@ mod tests {
             panic!("--skip and --only on one crate must be refused");
         };
         assert!(err.to_string().contains("contradict"), "{err}");
+    }
+
+    #[test]
+    fn regression_3458_robot_net_holds_split_test_net() {
+        let mut ws = bare_ws(&[("test-net", "0.2.0"), ("net", "2.2.0")]);
+        ws.root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        ws.packages.get_mut("net").unwrap().deps.insert("test-net".into());
+        let head = std::process::Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(&ws.root)
+            .output()
+            .unwrap();
+        assert!(head.status.success());
+        let head = String::from_utf8(head.stdout).unwrap();
+        let mut state = released(&[("test-net", "0.2.0"), ("net", "2.2.0")]);
+        for release in state.crates.values_mut() {
+            release.commit = head.trim().into();
+        }
+        let mut args = RemoteArgs {
+            bucket: None,
+            distribution_id: None,
+            url: "https://crates.idealyst.io".into(),
+            from_scratch: false,
+            force: vec!["test-net".into()],
+            bump: vec!["test-net=minor".into()],
+            level: vec![],
+            skip_api_check: vec![],
+            skip: vec![],
+            registry_name: "idealyst".into(),
+        };
+
+        let Err(err) = plan_from_state(&ws, &args, &state, &[]) else {
+            panic!("a test-net 0.3 release must also release net");
+        };
+        assert!(err.to_string().contains("net depends on test-net (0.2.0 → 0.3.0)"), "{err}");
+
+        args.force.push("net".into());
+        let plan = plan_from_state(&ws, &args, &state, &[]).unwrap();
+        assert!(plan.contains_key("net"));
+
+        args.bump = vec!["test-net=major".into()];
+        let Err(err) = plan_from_state(&ws, &args, &state, &["test-net".into()]) else {
+            panic!("--only must not omit net when test-net goes major");
+        };
+        assert!(err.to_string().contains("net depends on test-net (0.2.0 → 1.0.0)"), "{err}");
+
+        args.force.pop();
+        args.bump.clear();
+        let plan = plan_from_state(&ws, &args, &state, &[]).unwrap();
+        assert!(!plan.contains_key("net"));
     }
 
     /// A skipped crate that a major would drag in cannot be left out

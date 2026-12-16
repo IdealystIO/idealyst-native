@@ -1,6 +1,6 @@
 [package]
 name = "net"
-version = "2.2.0"
+version = "2.3.0"
 edition.workspace = true
 license.workspace = true
 
@@ -43,8 +43,10 @@ serde_json = { workspace = true, optional = true }
 serde_urlencoded = { version = "0.7", optional = true }
 thiserror = { workspace = true }
 # A test's hold/fail rules for requests (the robot's `net.*` functions):
-# `Request::send` consults them before the transport. Dependency-free;
-# with no rule set it is one atomic load per request.
+# `Request::send` consults them before the transport. The SDK and the
+# robot in runtime-vocabulary must resolve the same test-net instance
+# because each compiled copy has its own rule registry (#3458).
+# With no rule set, interception is one atomic load per request.
 test-net = { workspace = true }
 # Per-origin headers the app set (`origin_headers::set`): every request to
 # that origin carries them unless it sets the same header itself.

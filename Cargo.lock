@@ -8633,7 +8633,7 @@ dependencies = [
 
 [[package]]
 name = "net"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "block2 0.5.1",
  "futures-channel",

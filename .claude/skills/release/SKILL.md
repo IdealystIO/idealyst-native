@@ -254,7 +254,7 @@ subject?
   lands an API in one crate and only a test in another bumps both alike. That's
   accepted (publishing is the safer half of the trade), but say so in the
   release message.
-- Only a **major** bump republishes dependents, and a dependent with a
+- A **major** bump automatically adds dependents, and a dependent with a
   library target goes **major** with it (transitively; a library that earned
   a smaller bump of its own is raised). Its new release requires the new
   major, whose types are in its API, so a patch would let `cargo update` on
@@ -263,9 +263,18 @@ subject?
   app on idea-ui 4 got idea-ui 5 alongside. Bin-only dependents (the CLI,
   dev-tui) still go at a patch. See `drag_in_dependents_of_majors`.
   The drag **stops at a proc-macro crate**: the proc-macro goes major, its
-  dependents don't (nothing of a proc-macro is in their types). To move a
-  dependent onto the new proc-macro, `--force` it (runtime-core 4.0.1 onto
-  runtime-macros 2.0).
+  dependents keep their own release levels because a proc-macro exposes no
+  types to them. Include each direct dependent explicitly if it is missing
+  from the plan (runtime-core 4.0.1 moved onto runtime-macros 2.0 with
+  `--force`).
+- **Incompatible dependency bumps require every direct publishable dependent
+  to be in the final plan.** The planner checks normal and build edges after
+  applying `--only`. A major or a minor on a 0.x line can strand an omitted
+  dependent on an old caret requirement. In #3458, a release moved
+  `test-net` from 0.2 to 0.3 and omitted `net`, so robot calls and SDK
+  requests used separate registries. If the check names a missing dependent,
+  include it in the release and use `--force` if it has no source changes.
+  Choose its bump level based on its public API and check the packaged graph.
 - **A macro crate whose OUTPUT names something only a newer sibling
   defines is a major**, whatever the commit subject says — the API check
   can't see emitted code. `perf(macros):` shipped runtime-macros-expand

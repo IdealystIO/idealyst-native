@@ -248,9 +248,13 @@ of the same release — an untouched crate is already in the registry at the
 version the floor names. Dev edges never decide *what* is released: a
 sibling's major bump drags in its normal/build dependents only.
 
-A **major** bump republishes dependents too, because their requirement has to
-be rewritten. Minor and patch bumps deliberately do not, and that is exactly
-the reuse the migration buys.
+A **major** bump automatically adds dependents to the plan. After
+`--only` narrows the plan, a major or a 0.x minor requires every direct
+publishable normal/build dependent to be included. Its old caret requirement
+cannot resolve the new line. In #3458, leaving `net` out of a `test-net`
+0.2 → 0.3 release split the robot rule registry from the SDK interceptor.
+Use `--force` to include an unchanged dependent and select the bump level
+for its public API.
 
 Separately from *who* gets republished, every bump — patch included — moves
 that crate's floor in `[workspace.dependencies]`, before anything is packaged.
@@ -376,8 +380,8 @@ dependency in an app. idea-ui 5.0.0 did exactly that through idea-ui-nav 1.5.9.
 A bin-only dependent (the CLI, dev-tui) goes at a patch. The drag stops at
 a proc-macro crate: it goes major itself, but its dependents expose none of
 its types and two versions of it never meet in one graph, so they are not
-dragged — a dependent that should move onto the new proc-macro is released
-with `--force`, which moves its floor.
+dragged. Include each direct dependent in the plan at the level its own
+changes earn. Use `--force` for unchanged dependents to move their floors.
 
 `yank <CRATE> <VERSION>` marks a published version yanked in its index file
 (`--undo` clears it; without `--execute` it only says what it would do). Cargo
