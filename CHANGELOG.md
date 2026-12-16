@@ -11,6 +11,30 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **Unknown keys in `dev.toml` stop `idealyst dev`** (`idealyst-cli`
+  minor; #3594, #3598). The top level and the `[cache]`, `[pubsub]` and
+  `[jobs]` tables reject fields they don't know, and the error names the
+  file and lists the accepted fields. A misspelt key used to be ignored.
+  **Migration:** fix or remove the keys the error names. Use snake_case.
+  [Hot reload](docs/hot-reload.md#configuring-dev-listeners).
+
+- **`idealyst mcp design` moved to `design-mcp`** (`idealyst-cli` minor,
+  `design-mcp` major). Install `design-mcp` on `PATH` and register it with
+  `idealyst mcp install --design`. For one release `idealyst mcp design`
+  forwards its arguments and stdio to `design-mcp` and prints a
+  migration notice. [MCP README](crates/mcp/README.md).
+
+- **`idealyst test` removes its native wrappers after the run**
+  (`idealyst-cli` minor, `build-ios` minor, `build-web` minor, the other
+  `build-*` patches). Generated wrappers for `idealyst test`, and for
+  packages with a `smoke`, `probe` or `test` name segment, are deleted on
+  exit, including failures, and the GPU tier removes its
+  `idealyst-gpu-test` cache. Each native build keeps only its latest
+  variant per app and platform, and a web build keeps the current
+  `idealyst-web-<key>` plus the most recently used other key.
+  **Migration:** pass `idealyst test --keep-build` to reuse native builds
+  between runs. [Registry: generated wrappers](docs/registry.md#generated-wrappers).
+
 - **Robot test ids must be unique for a single lookup** (#3370, #3368).
   Scope repeated ids with `within` or `nth`. Robot-test locators now support
   `find`, `part` and `wait_settled`. Runtime-vocabulary accepts owned ids and
@@ -2061,6 +2085,29 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `scroll_y` from `Default`.
 
 ### Added
+
+- **Dev listener settings** (`idealyst-cli` minor, `server` minor,
+  `dev-http` minor; #3594, #3598). `dev.toml` takes `port`, `ssr_port`,
+  `static_port` and `host`. The flags `--port`, `--ssr-port`,
+  `--static-port`, `--host`, `--control-port` and `--events-port`
+  override them for one run. The CLI passes `HOST` and `PORT` to a
+  full-stack server, and the new `server::bind_host()` reads `HOST`
+  (default `127.0.0.1` on the host, `0.0.0.0` in a container).
+  dev-http: `serve_bound_events`. [Hot reload](docs/hot-reload.md),
+  [server functions](docs/server-functions.md).
+
+- **Design models** (design-model, design-codegen, design-host,
+  design-live, design-mcp majors; #2785). Resource collections bind to
+  `ListStates` with preview data, loading and retry. `#[server]`
+  functions are discovered as `vocabulary(kind: "server_fn")` and used as
+  resource fetches and scoped mutation handlers. `design_guide` serves
+  the design skills, recipe sources and layout rules, with search.
+  `design_new` starts from an existing model or one of nine checked
+  recipe twins (`from`). A stock wasm previewer renders an uploaded
+  design JSON at phone or desktop width. Models gain `kit`, `theme`,
+  `resources`, `project_components`, `sidebar_title` and
+  `Action::Call`, so design-model 4 is a major and its dependents
+  follow. [Design README](crates/design/README.md).
 
 - **`idealyst test --optimized`** (`idealyst-cli` minor, `build-web` minor; #3381).
   Builds the web wasm and a full-stack server with dependencies at `opt-level = 3`
@@ -6311,6 +6358,36 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   nested expressions stay rust-analyzer's.
 
 ### Fixed
+
+- **render-wgpu, runtime-layout, runtime-vocabulary** — A released GPU
+  node answers the Robot with `ElementGone`. Frame queries and
+  `scroll_into_view` return it even while teardown still holds the node's
+  registration, and no ancestor scrolls. The node's scroll-end watchers
+  are retired with it (#3512). New: the provided
+  `IntrospectionOps::is_released` (default `false`).
+
+- **render-wgpu, runtime-layout** — Opening a hoisted portal (a menu or
+  popover panel drawn in the viewport overlay) no longer stretches its
+  anchor's scroll range or scrollbar thumb. New:
+  `LayoutTree::mark_hoisted_portal` (#3507).
+
+- **dev-reload** — A dev-only dependency of a non-root package no longer
+  triggers app rebuilds. A renderer used only by a UI library's tests is
+  skipped. A normal or build dependency on the same crate is still
+  watched. [Hot reload](docs/hot-reload.md).
+
+- **design-mcp, design-codegen, lint** — Optional tones generate code
+  that compiles. `design_check` applies `theme-only` to referenced
+  project components, sheets and the screen's slot module, including
+  inline `StyleRules` inside `ui!`. The MCP handshake and the bundled
+  guidance work without a project, and project discovery runs on the
+  first project tool call. A discovery failure reports Cargo's stderr.
+
+- **idealyst-cli** — Dev listeners: a web-only server on the wildcard
+  bind opens the browser at `localhost` again. `127.0.0.1` is a separate
+  origin with its own storage, so the app had lost its saved state. A pinned events port that a loopback
+  listener already holds falls back to an ephemeral loopback port on
+  macOS too (#3594, #3598).
 
 - **render-wgpu** — Robot geometry on the GPU engine follows the tree, not
   the last drawn frame. A windowed host lays out only when it draws, and a

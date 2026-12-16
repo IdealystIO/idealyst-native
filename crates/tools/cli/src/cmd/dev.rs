@@ -6782,6 +6782,20 @@ mod tests {
         ).unwrap();
     }
 
+    /// A web-only dev server binds the wildcard by default, and the page it
+    /// opens must keep the `localhost` origin it always had: storage,
+    /// cookies and service workers are per origin, so opening
+    /// `127.0.0.1` instead loses the app's saved state (e7f872f5e). The
+    /// full-stack path passes `connect_host` itself and keeps `127.0.0.1`.
+    #[test]
+    fn regression_wildcard_web_bind_opens_the_localhost_origin() {
+        assert_eq!(browser_url("0.0.0.0", 8080), "http://localhost:8080");
+        assert_eq!(browser_url("::", 8080), "http://localhost:8080");
+        assert_eq!(browser_url("[::]", 8080), "http://localhost:8080");
+        assert_eq!(browser_url("192.168.1.5", 8080), "http://192.168.1.5:8080");
+        assert_eq!(browser_url(connect_host("0.0.0.0"), 3000), "http://127.0.0.1:3000");
+    }
+
     #[test]
     fn regression_gpu_dev_watches_the_shell_crate_from_a_checkout() {
         let tmp = tempfile::tempdir().unwrap();
