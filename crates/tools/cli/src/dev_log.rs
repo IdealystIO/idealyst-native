@@ -203,7 +203,15 @@ fn start_events(
         "127.0.0.1"
     };
     let requested = pinned.unwrap_or(0);
-    let server = match tiny_http::Server::http((host, requested)) {
+    let bind = || -> Result<tiny_http::Server, Box<dyn std::error::Error + Send + Sync>> {
+        if host == "0.0.0.0" {
+            // On macOS an existing loopback listener can shadow a wildcard
+            // bind. Check the advertised address before taking the pin.
+            drop(std::net::TcpListener::bind(("127.0.0.1", requested))?);
+        }
+        tiny_http::Server::http((host, requested))
+    };
+    let server = match bind() {
         Ok(server) => server,
         Err(e) if requested != 0 => {
             let server = match tiny_http::Server::http(("127.0.0.1", 0)) {
