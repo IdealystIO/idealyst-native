@@ -61,7 +61,7 @@
 //! liveness is a TCP connect to the port, and the file is never deleted here
 //! (the bridge inside Wine prunes its own directory by Wine pid).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -155,8 +155,9 @@ const SCAN_INTERVAL: Duration = Duration::from_secs(1);
 fn run_scanner(table: DiscoveryTable) {
     // Fixed at start, like the process's own working directory.
     let cwd = std::env::current_dir().ok();
+    let mut last_good = HashMap::new();
     loop {
-        let mut found = apps_dir().map(|dir| scan_apps_dir(&dir)).unwrap_or_default();
+        let mut found = apps_dir().map(|dir| scan_apps_dir(&dir, &mut last_good)).unwrap_or_default();
         if let Some(dir) = apps_dir().map(|d| d.with_file_name(WINE_APPS_DIR_NAME)) {
             add_wine_registrations(&dir, &mut found, relay_is_live);
         }
@@ -316,17 +317,29 @@ fn relay_is_live(addr: &str) -> bool {
     })
 }
 
-fn scan_apps_dir(dir: &Path) -> HashMap<String, DiscoveredApp> {
+/// The live registrations in `dir`, keyed `name#pid`.
+///
+/// `last_good` is each file's entry from the scan that last parsed it. A
+/// file that is there but does not parse is mid-write — a relay before
+/// robot-relay's atomic writes truncated the file and then wrote it, and
+/// rewrites it on every app `hello` — and keeps that entry: read in that
+/// gap, the app dropped out of the table for a scan, and a Robot call then
+/// found "no live apps" while the app ran (#3597).
+fn scan_apps_dir(dir: &Path, last_good: &mut HashMap<PathBuf, DiscoveredApp>) -> HashMap<String, DiscoveredApp> {
     let mut found: HashMap<String, DiscoveredApp> = HashMap::new();
     let Ok(entries) = std::fs::read_dir(dir) else {
+        last_good.clear();
         return found;
     };
+    let mut seen = HashSet::new();
     for entry in entries.flatten() {
         let path = entry.path();
         if path.extension().and_then(|s| s.to_str()) != Some("json") {
             continue;
         }
-        let Some(app) = parse_registration_file(&path) else {
+        seen.insert(path.clone());
+        let parsed = parse_registration_file(&path);
+        let Some(app) = parsed.clone().or_else(|| last_good.get(&path).cloned()) else {
             continue;
         };
         // Liveness check — drop stale files left by crashed processes
@@ -335,13 +348,18 @@ fn scan_apps_dir(dir: &Path) -> HashMap<String, DiscoveredApp> {
         // alive (just not ours to signal).
         if !pid_is_live(app.pid) {
             let _ = std::fs::remove_file(&path);
+            last_good.remove(&path);
             continue;
+        }
+        if parsed.is_some() {
+            last_good.insert(path, app.clone());
         }
         // Key by name+pid (not name alone) so two platforms of the SAME app —
         // identical name, different process — both survive instead of one
         // clobbering the other. Parity work needs to see both.
         found.insert(format!("{}#{}", app.name, app.pid), app);
     }
+    last_good.retain(|path, _| seen.contains(path));
     found
 }
 
@@ -465,6 +483,41 @@ fn writable(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// REGRESSION #3597: `list_apps` found a relay app, then a later Robot
+    /// call said "no live apps" while the app still ran. The relay rewrote
+    /// its registration on each app `hello` by truncating the file and
+    /// writing it again, and a scan that read it in between dropped the app
+    /// from the table. A registration that is there but doesn't parse keeps
+    /// the entry it last had; one that is gone, or whose process is gone,
+    /// drops it.
+    #[test]
+    fn regression_3597_a_registration_read_mid_write_keeps_its_app() {
+        let dir = std::env::temp_dir().join(format!("apps_mid_write_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("lumiboard-1.json");
+        let body = serde_json::json!({ "name": "lumiboard", "pid": std::process::id(), "port": 4910, "proto": 1 });
+        std::fs::write(&path, body.to_string()).unwrap();
+        let mut last_good = HashMap::new();
+        let first = scan_apps_dir(&dir, &mut last_good);
+        assert_eq!(first.len(), 1);
+
+        // The relay has truncated the file and not yet written it.
+        std::fs::write(&path, "").unwrap();
+        let mid = scan_apps_dir(&dir, &mut last_good);
+        assert_eq!(mid.values().map(|a| a.bridge_addr.as_str()).collect::<Vec<_>>(), ["127.0.0.1:4910"]);
+        // Half written.
+        std::fs::write(&path, &body.to_string()[..10]).unwrap();
+        assert_eq!(scan_apps_dir(&dir, &mut last_good).len(), 1);
+
+        // Gone: forgotten, and not brought back by a later bad file.
+        std::fs::remove_file(&path).unwrap();
+        assert!(scan_apps_dir(&dir, &mut last_good).is_empty());
+        std::fs::write(&path, "").unwrap();
+        assert!(scan_apps_dir(&dir, &mut last_good).is_empty(), "no entry to keep for a file never read whole");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// A catalog relay is added when live, takes the identity of its
     /// dir's `robot.json` when that names the same port, falls back to the

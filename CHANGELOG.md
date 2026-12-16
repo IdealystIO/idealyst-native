@@ -6292,6 +6292,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **robot-relay, mcp-server** — A running app no longer drops out of MCP
+  discovery ("no live apps") between scans. The relay rewrote its
+  `~/.idealyst/apps` and `robot.json` registrations in place (truncate,
+  then write) on every app `hello`, and a scan in between read an empty
+  file. The relay now writes them to a temporary file and renames it over
+  the old one. The MCP scanner keeps the app it last read from a file
+  that doesn't parse, which covers relays published before this (#3597).
+
 - **runtime-vocabulary** — An async robot function's call id is numbered
   from the app instance's start time, not from 1. A `poll_function` that
   reaches a newer instance (a web page that reloaded mid-call) now fails

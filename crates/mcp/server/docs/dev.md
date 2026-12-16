@@ -26,7 +26,7 @@ Before finishing, run the idealyst `lint_project` tool and fix every diagnostic 
 
 Every running idealyst app, as `{ name, selector, bundle_id, project_root, bridge_addr, pid, … }`. Pass `selector` as the `app` argument of Robot tools (see `get_docs("app")`).
 
-Apps are discovered from the per-process registration files `~/.idealyst/apps/<name>-<pid>.json` that an app's Robot bridge writes on bind. An entry disappears when the app exits: it is removed on graceful shutdown, and a stale one is pruned at scan time once `kill(pid, 0)` reports the process gone.
+Apps are discovered from the per-process registration files `~/.idealyst/apps/<name>-<pid>.json` that an app's Robot bridge writes on bind. An entry disappears when the app exits: it is removed on graceful shutdown, and a stale one is pruned at scan time once `kill(pid, 0)` reports the process gone. The relay rewrites its file in one step (a temporary file renamed over it), and a scan that finds a file it can't parse keeps the app it last read there, so a running app never drops out of `list_apps` or the Robot tools between scans.
 
 It also lists a dev session's pinned Robot relay (a devcontainer's app, seen from the host through its forwarded port) while that port answers. Two sources name these relays:
 

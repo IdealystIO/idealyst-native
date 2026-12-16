@@ -1072,9 +1072,23 @@ fn write_registration(dir: &Path, tcp_port: u16, id: &Identity, under_test: bool
     let label = id.name.replace(['.', ' '], "-");
     let path = dir.join(format!("{label}-{pid}.json"));
     let body = registration_body(tcp_port, pid, id, under_test);
-    std::fs::write(&path, body.to_string())
+    write_atomically(&path, &body.to_string())
         .with_context(|| format!("cannot write the app registration {}", path.display()))?;
     Ok(path)
+}
+
+/// Replace `path` with `contents` in one step: written beside it under a
+/// name discovery skips (not `.json`), then renamed over it. MCP servers
+/// read the registrations every second, and the platform patch rewrites
+/// one on each app `hello`; written in place (truncate, then write), a
+/// read in between found an empty file and dropped a running app (#3597).
+fn write_atomically(path: &Path, contents: &str) -> std::io::Result<()> {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    std::fs::write(&tmp, contents)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
 }
 
 /// Write the project-local registration: the same body as
@@ -1088,7 +1102,7 @@ fn write_project_registration(path: &Path, tcp_port: u16, id: &Identity, under_t
             .with_context(|| format!("cannot create the project registration dir {}", dir.display()))?;
     }
     let body = registration_body(tcp_port, std::process::id(), id, under_test);
-    std::fs::write(path, body.to_string())
+    write_atomically(path, &body.to_string())
         .with_context(|| format!("cannot write the project registration {}", path.display()))?;
     Ok(path.to_path_buf())
 }
@@ -1127,7 +1141,7 @@ fn patch_registration_platform(inner: &Arc<Inner>, platform: &str) {
     };
     if let Some(obj) = v.as_object_mut() {
         obj.insert("platform".to_string(), Value::String(platform.to_string()));
-        let _ = std::fs::write(&path, v.to_string());
+        let _ = write_atomically(&path, &v.to_string());
     }
 }
 
@@ -1152,6 +1166,28 @@ mod tests {
         let err = format!("{:#}", write_registration(&dir, 1, &id, false).unwrap_err());
         assert!(err.contains(&dir.display().to_string()), "{err}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// REGRESSION #3597: a registration is replaced whole, never truncated
+    /// and then written, so discovery never reads it empty; and the
+    /// rewrite leaves nothing beside it.
+    #[test]
+    fn regression_3597_a_registration_is_replaced_in_one_step() {
+        let dir = std::env::temp_dir().join(format!("relay_atomic_reg_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let id = Identity { name: "lumiboard".into(), bundle_id: None, project_root: None };
+        let path = write_registration(&dir, 4910, &id, false).unwrap();
+        // A reader holding the old file keeps reading it whole: the rewrite
+        // is a new file renamed over it, not the old one cut short.
+        let mut held = std::fs::File::open(&path).unwrap();
+        write_atomically(&path, r#"{"port":4910,"platform":"web"}"#).unwrap();
+        let mut old = String::new();
+        std::io::Read::read_to_string(&mut held, &mut old).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&old).unwrap()["name"], "lumiboard", "{old}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"port":4910,"platform":"web"}"#);
+        let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, [path.file_name().unwrap()], "no temporary file left");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A bare `cargo test` of a suite drove the app an `idealyst test` run
