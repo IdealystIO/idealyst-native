@@ -4366,13 +4366,15 @@ impl ServerLaunch<'_> {
         // server's place: the row went to "running" on a stale server's
         // word, then flipped to a bare "exited" when ours lost the bind.
         if !wait_port_free(connect_host(self.host), self.port, PORT_FREE_GRACE) {
+            let holder = port_holder(self.port);
             dev_events::global().emit(dev_events::DevEvent::ServerDown {
                 target: dev_events::SERVER_TARGET.into(),
-                down: dev_events::ServerDown::PortInUse { port: self.port, holder: port_holder(self.port) },
+                down: dev_events::ServerDown::PortInUse { port: self.port, holder: holder.clone() },
                 log_file: Some(self.log.display().to_string()),
             });
             shared.down.store(true, std::sync::atomic::Ordering::SeqCst);
             shared.restart_hold.lock().unwrap().take();
+            port_in_use_under_test(self.port, holder.as_deref(), launched_by_test())?;
             return Ok(None);
         }
         let mut server = match spawn_backend(
@@ -4477,6 +4479,23 @@ fn wait_port_free(host: &str, port: u16, grace: std::time::Duration) -> bool {
             return false;
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// A server port another process holds ends a session `idealyst test`
+/// launched (`under_test`), with that holder in its `Error:` line, which
+/// the runner reports. The run gave the session that port and drives the
+/// page on it, so the session can't move to another, and a session left
+/// running without its server served no page while the run waited out
+/// its timeout (#3410). Any other session keeps running for the next
+/// good build to start the server.
+fn port_in_use_under_test(port: u16, holder: Option<&str>, under_test: bool) -> Result<()> {
+    if !under_test {
+        return Ok(());
+    }
+    match holder {
+        Some(holder) => anyhow::bail!("the server's port {port} is already in use by {holder}"),
+        None => anyhow::bail!("the server's port {port} is already in use"),
     }
 }
 
@@ -8087,6 +8106,19 @@ mod tests {
         assert_eq!(lsof_holder("p4821\n").as_deref(), Some("pid 4821"));
         assert_eq!(lsof_holder("p1\ncfirst\np2\ncsecond\n").as_deref(), Some("pid 1 (first)"));
         assert_eq!(lsof_holder(""), None);
+    }
+
+    /// REGRESSION #3410: a test session whose server port another idealyst
+    /// process held logged `[server] not started` and kept running with no
+    /// server, and the run never started its tests. Under `idealyst test`
+    /// the held port ends the session with the holder named; a developer's
+    /// session keeps running for the next good build.
+    #[test]
+    fn regression_3410_a_held_server_port_ends_a_test_session() {
+        let err = port_in_use_under_test(44953, Some("pid 439286 (idealyst)"), true).unwrap_err();
+        assert_eq!(err.to_string(), "the server's port 44953 is already in use by pid 439286 (idealyst)");
+        assert!(port_in_use_under_test(44953, None, true).is_err());
+        assert!(port_in_use_under_test(44953, Some("pid 1 (x)"), false).is_ok());
     }
 
     /// Regression: a stale process on the server's port answered the

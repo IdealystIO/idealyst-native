@@ -6292,6 +6292,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **idealyst-cli** — `idealyst test` picks its sessions' and workers' ports
+  below the OS's ephemeral range, never twice in one run, so a listener on
+  port 0 (the runner's control socket, the session's relay) can no longer
+  take the server's port before the session binds it. A test session whose
+  server port another process holds exits naming the holder, and the run
+  fails with that at once instead of waiting 600 s for a page (#3410).
+
 - **idealyst-cli** — On a host with no display, `idealyst test` no longer
   lets `idealyst dev`'s own headless browser join worker 0's relay beside
   the runner's page, which ran the first tests against an 800×600,

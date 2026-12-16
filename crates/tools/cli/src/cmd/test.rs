@@ -60,6 +60,7 @@ mod browser;
 mod engines;
 mod gpu;
 mod matrix;
+mod ports;
 mod provision;
 mod rotation;
 pub(crate) mod workers;
@@ -67,6 +68,7 @@ pub(crate) mod workers;
 use anyhow::{Context, Result};
 use browser::{device_preset, Emulation, HeadlessBrowser};
 use matrix::ProjectTest;
+use ports::free_port;
 use clap::Parser;
 use dev_events::sessions::{self, SessionEntry};
 use robot_test::{default_apps_dirs, discover_all, RobotClient};
@@ -137,7 +139,9 @@ pub struct Args {
     /// Port the test session's web server binds — on a full-stack project,
     /// the project's own server, which every platform's app talks to (it is
     /// the `IDEALYST_SERVER_URL` native apps get). Passed to `idealyst dev
-    /// --port` on every platform. Default: a free port picked per run, never
+    /// --port` on every platform. Default: a free port picked per run below
+    /// the OS's ephemeral range, so no listener bound to port 0 can take it
+    /// before the session binds it; never
     /// `[package.metadata.idealyst.app].server_port` — that one belongs to
     /// the developer's own `idealyst dev`, and a suite pointed at it would
     /// read and reset the developer's data. Tests and hooks see it as
@@ -314,15 +318,6 @@ fn parse_env(pairs: &[String]) -> Result<Vec<(String, String)>> {
             Ok((k.trim().to_string(), v.to_string()))
         })
         .collect()
-}
-
-/// A port nothing is listening on, for the test session's server. The OS
-/// hands out an ephemeral port and it is released for `idealyst dev` to bind;
-/// ephemeral ports are allocated round-robin, so another process taking it in
-/// that gap is unlikely, and if one does the dev session fails to bind loudly.
-fn free_port() -> Result<u16> {
-    let l = std::net::TcpListener::bind(("127.0.0.1", 0)).context("finding a free port")?;
-    Ok(l.local_addr()?.port())
 }
 
 /// Kill `c` and, on unix, its whole process group — so what `idealyst dev`
@@ -1450,12 +1445,9 @@ fn run_launch(
     let page_url = format!("http://127.0.0.1:{port}/");
     let web = platform == "web" && !args.attach;
     if web {
-        if !wait_for_web_server(port, Duration::from_secs(600)) {
-            anyhow::bail!(
-                "the web dev server never served http://127.0.0.1:{port} — the wasm \
-                 build probably failed; run `idealyst dev --web` to see it"
-            );
-        }
+        let launched = Launched { platform, child: kill.0.last_mut(), log: dev_log.as_deref() };
+        wait_for_session_web_server(port, Duration::from_secs(600), launched)
+            .with_context(|| see_log("the app's page was never served"))?;
         control = Some(serve_browser_control(Arc::downgrade(&browser))?);
     }
     // A phone or tablet row's screen, which the runner turns where the app
@@ -1824,12 +1816,8 @@ fn run_parity(args: &Args, dir: &Path, user_env: &[(String, String)]) -> Result<
         seen.push(addr);
 
         if platform == "web" {
-            if !wait_for_web_server(port, Duration::from_secs(600)) {
-                anyhow::bail!(
-                    "the web dev server never served http://127.0.0.1:{port} — the wasm \
-                     build probably failed; run `idealyst dev --web` to see it"
-                );
-            }
+            let launched = Launched { platform: &platform, child: kill.0.last_mut(), log: None };
+            wait_for_session_web_server(port, Duration::from_secs(600), launched)?;
             let mut b = HeadlessBrowser::launch(
                 &format!("http://127.0.0.1:{port}/"),
                 &session_state_dir(dir, isolated.as_deref()),
@@ -2472,7 +2460,7 @@ fn wait_for_initial_build(events: &Path, mut launched: Launched) -> Result<()> {
         if let Some(child) = launched.child.as_mut() {
             if let Some(status) = child.try_wait().context("waiting on `idealyst dev`")? {
                 let log = launched.log.and_then(|p| std::fs::read_to_string(p).ok());
-                anyhow::bail!(dev_exit_message(&status.to_string(), log.as_deref()));
+                anyhow::bail!(dev_exit_message(&status.to_string(), log.as_deref(), "its build finished"));
             }
         }
         std::thread::sleep(Duration::from_millis(500));
@@ -2680,7 +2668,7 @@ fn wait_for_registration(
         if let Some(child) = launched.child.as_mut() {
             if let Some(status) = child.try_wait().context("waiting on `idealyst dev`")? {
                 let log = launched.log.and_then(|p| std::fs::read_to_string(p).ok());
-                anyhow::bail!(dev_exit_message(&status.to_string(), log.as_deref()));
+                anyhow::bail!(dev_exit_message(&status.to_string(), log.as_deref(), "its app registered"));
             }
         }
         let foreign = match accept {
@@ -2699,14 +2687,42 @@ fn wait_for_registration(
     }
 }
 
-/// Why a launched `idealyst dev` ended before its app registered: the
-/// `Error:` line it printed last (its refusal names the session holding
-/// the key), or just its exit status.
-fn dev_exit_message(status: &str, log: Option<&str>) -> String {
+/// Why a launched `idealyst dev` ended `before` the run had what it waited
+/// for: the `Error:` line it printed last (its refusal names the session
+/// holding the key; a server port another process holds names that
+/// process), or just its exit status.
+fn dev_exit_message(status: &str, log: Option<&str>, before: &str) -> String {
     let reason = log.and_then(|l| l.lines().rev().find_map(|line| line.strip_prefix("Error: ")));
     match reason {
-        Some(reason) => format!("`idealyst dev` exited ({status}) before its app registered: {reason}"),
-        None => format!("`idealyst dev` exited ({status}) before its app registered"),
+        Some(reason) => format!("`idealyst dev` exited ({status}) before {before}: {reason}"),
+        None => format!("`idealyst dev` exited ({status}) before {before}"),
+    }
+}
+
+/// [`wait_for_web_server`] for a session this run launched: the wait ends
+/// as soon as the session exits, with the reason it gave. A session whose
+/// server could not bind its port exits (`idealyst dev` under `idealyst
+/// test` treats a held port as fatal); the run used to wait out the whole
+/// timeout for a page that was never coming, then blame the wasm build
+/// (#3410).
+fn wait_for_session_web_server(port: u16, timeout: Duration, mut launched: Launched) -> Result<()> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(child) = launched.child.as_mut() {
+            if let Some(status) = child.try_wait().context("waiting on `idealyst dev`")? {
+                let log = launched.log.and_then(|p| std::fs::read_to_string(p).ok());
+                let before = format!("it served http://127.0.0.1:{port}");
+                anyhow::bail!(dev_exit_message(&status.to_string(), log.as_deref(), &before));
+            }
+        }
+        if wait_for_web_server(port, Duration::from_millis(1)) {
+            return Ok(());
+        }
+        anyhow::ensure!(
+            Instant::now() < deadline,
+            "the web dev server never served http://127.0.0.1:{port} — the wasm \
+             build probably failed; run `idealyst dev --web` to see it"
+        );
     }
 }
 
@@ -3083,10 +3099,9 @@ mod tests {
     #[test]
     fn regression_the_default_test_port_is_free_not_the_configured_dev_port() {
         assert_eq!(args(&["--ios"]).port, None, "no clap default that could be a dev port");
-        // An OS-assigned ephemeral port. (Not re-bound here: tests binding
-        // `:0` in parallel may be handed the same released port.)
+        // Below the ephemeral range (see `ports`).
         let p = free_port().unwrap();
-        assert!(p >= 1024, "{p}");
+        assert!(p >= 1024 && !ports::ephemeral_ports().contains(&p), "{p}");
     }
 
     #[test]
@@ -3861,11 +3876,45 @@ mod tests {
         let _ = std::fs::remove_dir_all(&apps);
     }
 
+    /// REGRESSION #3410: the session's server found its port held and
+    /// served no page, and the run waited 600 s for one before blaming the
+    /// wasm build. A session that exits while the run waits for its page
+    /// ends the wait at once, with the holder it named.
+    #[cfg(unix)]
+    #[test]
+    fn regression_3410_the_run_stops_waiting_for_a_page_when_its_session_exits() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("dev.log");
+        let file = std::fs::File::create(&log).unwrap();
+        let mut child = Command::new("sh")
+            .args([
+                "-c",
+                "echo '[server] not started'; \
+                 echo \"Error: the server's port $0 is already in use by pid 9 (idealyst)\" >&2; exit 1",
+            ])
+            .arg("44953")
+            .stdout(file.try_clone().unwrap())
+            .stderr(file)
+            .spawn()
+            .unwrap();
+        // Nothing serves this port.
+        let port = free_port().unwrap();
+        let started = Instant::now();
+        let launched = Launched { platform: "web", child: Some(&mut child), log: Some(&log) };
+        let err = wait_for_session_web_server(port, Duration::from_secs(600), launched).unwrap_err().to_string();
+        assert!(started.elapsed() < Duration::from_secs(30), "waited {:?}", started.elapsed());
+        assert!(err.contains("exited (exit status: 1) before it served"), "{err}");
+        assert!(err.ends_with("the server's port 44953 is already in use by pid 9 (idealyst)"), "{err}");
+    }
+
     #[test]
     fn a_dev_exit_names_its_last_error_and_the_holder_its_age() {
-        assert_eq!(dev_exit_message("exit status: 1", None), "`idealyst dev` exited (exit status: 1) before its app registered");
+        assert_eq!(
+            dev_exit_message("exit status: 1", None, "its app registered"),
+            "`idealyst dev` exited (exit status: 1) before its app registered"
+        );
         let log = "Error: first\nnoise\nError: last\ntrailing";
-        assert!(dev_exit_message("exit status: 1", Some(log)).ends_with(": last"));
+        assert!(dev_exit_message("exit status: 1", Some(log), "x").ends_with(": last"));
         assert_eq!(started_ago(1_000, 1_030), "30 s ago");
         assert_eq!(started_ago(1_000, 1_000 + 12 * 60 + 5), "12 min ago");
         assert_eq!(started_ago(1_000, 1_000 + 2 * 3600 + 60), "2 h 1 min ago");

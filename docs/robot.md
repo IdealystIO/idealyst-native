@@ -1309,6 +1309,17 @@ tests and the hooks; `--before` /
 `--after` shell hooks run around the whole run (a failing `--before` stops
 it; `--after` always runs). See the testing guide.
 
+Without `--port`, the run picks each session's and worker's port below
+the OS's ephemeral range (Linux `ip_local_port_range`, macOS
+`net.inet.ip.portrange`; 49152 and up elsewhere), from a random place in
+it, checked free, and never the same one twice in a run. The ports are
+picked before the build and bound after it, and the run, its session and
+its workers bind many listeners on port 0 in between: an ephemeral pick
+could be handed to one of them (#3410). If another process still holds
+the session's server port, the session exits naming it (`the server's port
+… is already in use by pid … (…)`) and the run fails with that, instead of
+waiting for a page that never comes.
+
 The same suite passes unchanged on web, macOS, iOS (simulator), Android
 (emulator) and Windows — `crates/dev/robot-e2e/examples/robot-e2e-demo`.
 
