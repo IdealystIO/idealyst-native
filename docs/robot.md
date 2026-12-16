@@ -563,6 +563,15 @@ bridge: every transport answers each request within its own timeout, and a
 function may take longer. Functions run on the UI thread outside any
 `World`, like an event handler, and the robot settles after each call.
 
+A pending call lives in the app instance that started it. Each instance
+numbers its calls from its start time, apart from every instance before
+it, so a poll that reaches a newer instance (on web, the page reloaded
+between `call_function` and `poll_function`) fails with `call N did not
+start in this app instance: the app restarted after the call began …`:
+the call's result is lost, and the test calls it again if it needs it.
+A second poll of a collected call fails with `call N was already
+collected`. Read call ids as opaque: they are not small counters.
+
 ### The clock: `clock.*`
 
 Every robot build has these; nothing to register. A test sets the app's

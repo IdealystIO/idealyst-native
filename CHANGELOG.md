@@ -6292,6 +6292,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **runtime-vocabulary** — An async robot function's call id is numbered
+  from the app instance's start time, not from 1. A `poll_function` that
+  reaches a newer instance (a web page that reloaded mid-call) now fails
+  with "call N did not start in this app instance: the app restarted
+  after the call began …" instead of "no pending call N (already
+  collected, or never started)", and can no longer collect the new
+  instance's own call N. A collected call says "call N was already
+  collected" (#3394). [Robot guide](docs/robot.md).
+
 - **idealyst-cli** — `idealyst test` picks its sessions' and workers' ports
   below the OS's ephemeral range, never twice in one run, so a listener on
   port 0 (the runner's control socket, the session's relay) can no longer

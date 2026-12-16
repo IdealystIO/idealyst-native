@@ -191,7 +191,7 @@ Functions the app registered with the robot (`#[robot_fn]`, plus SDK test contro
 
 ## call_function
 
-Calls a registered function with `args` keyed by parameter name and returns its result as JSON. An async function is waited for up to `timeout_ms` (default 10000). A failure returns the function's own error message.
+Calls a registered function with `args` keyed by parameter name and returns its result as JSON. An async function is waited for up to `timeout_ms` (default 10000). A failure returns the function's own error message. If the app restarts while it waits (a web page reloads), the call fails saying so: its result went with the old page, so call it again.
 
 ## list_component_instances
 

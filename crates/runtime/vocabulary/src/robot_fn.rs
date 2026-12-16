@@ -226,7 +226,44 @@ mod real {
         /// Async calls not yet collected by `poll_function`: their result
         /// slot, filled when the future completes.
         static PENDING: RefCell<HashMap<u64, Outcome>> = RefCell::new(HashMap::new());
-        static NEXT_CALL: Cell<u64> = const { Cell::new(1) };
+        /// This instance's first call id ([`call_base`]); 0 until its
+        /// first async call.
+        static FIRST_CALL: Cell<u64> = const { Cell::new(0) };
+        /// The id the next async call gets.
+        static NEXT_CALL: Cell<u64> = const { Cell::new(0) };
+    }
+
+    /// The first call id of an app instance started at `epoch_ms`: the
+    /// wall-clock millisecond in the high bits, so every instance numbers
+    /// its calls apart from the ones before it.
+    ///
+    /// The pending calls live in the app instance, and a test reaches the
+    /// newest one: when a web page reloads between `call_function` and
+    /// `poll_function`, the poll lands in a new instance. Numbered from 1
+    /// in every instance, the new page answered "no pending call 2
+    /// (already collected, or never started)" for a call the old page had
+    /// accepted (#3394), or handed back its own call 2's result. Numbered
+    /// from here, a later instance's ids start past every id an earlier
+    /// one gave out (unless it made 65,536 async calls a millisecond), so
+    /// [`poll_json`] can tell a call from an earlier instance from one
+    /// already collected. The millisecond is taken modulo 2³², so ids stay
+    /// below 2⁴⁸, exact as a JSON number anywhere; it wraps every 49 days.
+    /// With no wall clock installed the ids start at 1.
+    fn call_base(epoch_ms: i64) -> u64 {
+        ((epoch_ms as u64 & 0xFFFF_FFFF) << 16) | 1
+    }
+
+    fn next_call_id() -> u64 {
+        if FIRST_CALL.with(Cell::get) == 0 {
+            let first = call_base(runtime_shared::time::real_epoch_millis());
+            FIRST_CALL.with(|f| f.set(first));
+            NEXT_CALL.with(|n| n.set(first));
+        }
+        NEXT_CALL.with(|n| {
+            let id = n.get();
+            n.set(id + 1);
+            id
+        })
     }
 
     pub(super) fn register(function: RobotFunction) {
@@ -312,11 +349,7 @@ mod real {
                 if let Some(out) = slot.borrow_mut().take() {
                     return out.map(done);
                 }
-                let id = NEXT_CALL.with(|n| {
-                    let id = n.get();
-                    n.set(id + 1);
-                    id
-                });
+                let id = next_call_id();
                 PENDING.with(|p| p.borrow_mut().insert(id, slot));
                 Ok(serde_json::json!({"done": false, "call": id}).to_string())
             }
@@ -324,11 +357,21 @@ mod real {
     }
 
     /// `poll_function {call}`: `{"done": false}` while the call runs; its
-    /// result (or failure) once, after which the call is forgotten.
+    /// result (or failure) once, after which the call is forgotten. A call
+    /// this instance never started ([`call_base`]) began in an earlier one:
+    /// the app restarted, a web page by reloading, and the result is lost.
     pub(crate) fn poll_json(call: u64) -> Result<String, String> {
-        let slot = PENDING
-            .with(|p| p.borrow().get(&call).cloned())
-            .ok_or_else(|| format!("no pending call {call} (already collected, or never started)"))?;
+        let slot = PENDING.with(|p| p.borrow().get(&call).cloned()).ok_or_else(|| {
+            let (first, next) = (FIRST_CALL.with(Cell::get), NEXT_CALL.with(Cell::get));
+            if first != 0 && (first..next).contains(&call) {
+                format!("call {call} was already collected")
+            } else {
+                format!(
+                    "call {call} did not start in this app instance: the app restarted after the call began \
+                     (on web, the page reloaded), and its result went with it"
+                )
+            }
+        })?;
         let out = slot.borrow_mut().take();
         match out {
             None => Ok(r#"{"done":false}"#.into()),

@@ -179,7 +179,40 @@ fn an_async_function_answers_pending_then_its_result() {
     pump();
     assert_eq!(poll(id).unwrap(), json!({ "done": true, "value": 42 }));
     // Collected once.
-    assert!(poll(id).unwrap_err().contains("no pending call"));
+    assert_eq!(poll(id).unwrap_err(), format!("call {id} was already collected"));
+}
+
+/// REGRESSION #3394: `sign_in`, an async app function, was accepted by one
+/// page, which then reloaded; the poll reached the new page, whose calls
+/// were numbered from 1 again, and failed "no pending call 2 (already
+/// collected, or never started)" — or could have collected the new page's
+/// own call 2. Each test thread here is an app instance of its own (the
+/// call table is thread-local), so the reload is a second thread started
+/// later: its calls are numbered apart, and the old call's poll says the
+/// app restarted.
+#[test]
+fn regression_3394_a_poll_after_the_app_restarted_says_so() {
+    // Call ids are based on the wall clock (`robot_fn::call_base`).
+    runtime_shared::time::install_wall_clock_source(Box::new(runtime_shared::time::SystemWallClockSource));
+    setup();
+    GATE_OPEN.with(|g| g.set(false));
+    let old = call("demo.wait", json!({ "answer": 42 })).unwrap()["call"].as_u64().unwrap();
+    // A reload takes far longer than this.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    std::thread::spawn(move || {
+        setup();
+        GATE_OPEN.with(|g| g.set(true));
+        let mine = call("demo.wait", json!({ "answer": 7 })).unwrap()["call"].as_u64().unwrap();
+        assert!(mine > old, "the new instance numbers its calls past the old one's: {mine} vs {old}");
+        let err = poll(old).unwrap_err();
+        assert!(err.starts_with(&format!("call {old} did not start in this app instance")), "{err}");
+        assert!(err.contains("the page reloaded"), "{err}");
+        // Its own call is untouched.
+        pump();
+        assert_eq!(poll(mine).unwrap(), json!({ "done": true, "value": 7 }));
+    })
+    .join()
+    .unwrap();
 }
 
 #[test]
