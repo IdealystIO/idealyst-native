@@ -1096,7 +1096,10 @@ the session's own server command again on the worker's port, serving a
 copy of the staged bundle (hard links, with an `index.html` naming the
 worker's relay and environment); for static web, `dev_http` serving the
 project. Each worker has its own robot relay — a page it reloads joins
-its own relay, as in a one-worker run — and its own cookie jar (cookies
+its own relay, as in a one-worker run, and the runner's page is its only
+client: the session runs with `--no-headless-client`, so on a host with
+no display `idealyst dev` starts no headless browser of its own beside
+the runner's (#3461) — and its own cookie jar (cookies
 are scoped by host, not port, so pages of one jar would share a sign-in
 across workers). On Chromium the workers share one headless browser, and
 each worker's page is a browser context of its own

@@ -1988,6 +1988,11 @@ struct DevOpts<'a> {
 ///   mid-run, and every test until the rebuild landed failed at its first
 ///   call (the app busy past the relay's timeout). Nothing in the run asks
 ///   for a rebuild, so the queued saves are never applied.
+/// - `--no-headless-client`, on every platform: the run's own pages are the
+///   session's only clients. On a host with no display, `idealyst dev`
+///   otherwise starts a headless browser of its own on the served page,
+///   and it joined worker 0's relay beside the runner's page: the first
+///   tests read its 800×600 window and its signed-out session (#3461).
 /// - `--lean` (web, unless `--dev-build`): no hot-patch tier, no debug info,
 ///   no `name` section. Nothing edits the app during a run, and every test
 ///   loads it: CrewForge's hot-patch dev bundle served 263 MB, half of it
@@ -1997,6 +2002,7 @@ struct DevOpts<'a> {
 fn dev_command(self_exe: &Path, o: &DevOpts) -> Command {
     let mut cmd = Command::new(self_exe);
     cmd.arg("dev").arg("--local").arg(format!("--{}", o.platform)).arg("--no-watch");
+    cmd.arg("--no-headless-client");
     cmd.args(["--port", &o.port.to_string()]);
     if o.lean && o.platform == "web" {
         cmd.arg("--lean");
@@ -2969,7 +2975,7 @@ mod tests {
         let lean = |platform: &'static str| DevOpts { lean: true, ..opts(platform, 8080, None, &[]) };
         assert_eq!(
             argv(&dev_command(Path::new("idealyst"), &lean("web"))),
-            ["dev", "--local", "--web", "--no-watch", "--port", "8080", "--lean"]
+            ["dev", "--local", "--web", "--no-watch", "--no-headless-client", "--port", "8080", "--lean"]
         );
         for platform in ["ios", "android", "macos", "linux", "windows"] {
             let argv = argv(&dev_command(Path::new("idealyst"), &lean(platform)));
@@ -3002,7 +3008,34 @@ mod tests {
         let envs = envs(&cmd);
         assert!(envs.contains(&("IDEALYST_DEV_NO_RESUME".into(), "1".into())), "{envs:?}");
         assert!(envs.contains(&("IDEALYST_TEST_DRIVER".into(), "1".into())), "{envs:?}");
-        assert_eq!(argv(&cmd), ["dev", "--local", "--web", "--no-watch", "--port", "8080"]);
+        assert_eq!(argv(&cmd), ["dev", "--local", "--web", "--no-watch", "--no-headless-client", "--port", "8080"]);
+    }
+
+    /// REGRESSION #3461: on a headless Linux host (no `DISPLAY`), the test
+    /// session started `idealyst dev`'s own headless browser on the served
+    /// page, and it joined worker 0's relay beside the runner's page — the
+    /// first tests on worker 0 read an 800×600 window and a signed-out
+    /// session. The runner tells the session never to start one, on every
+    /// platform, and `idealyst dev` takes that over its display check.
+    #[test]
+    fn regression_3461_the_test_session_never_starts_its_own_headless_client() {
+        // The session's argv as `idealyst dev` parses it (the caller
+        // appends the project directory).
+        #[derive(Parser)]
+        struct DevCli {
+            #[command(flatten)]
+            args: crate::cmd::dev::Args,
+        }
+        for platform in ["web", "ios", "android", "macos", "linux", "windows"] {
+            let argv = argv(&dev_command(Path::new("idealyst"), &opts(platform, 8080, None, &[])));
+            assert!(argv.iter().any(|a| a == "--no-headless-client"), "{platform}: {argv:?}");
+            let dev = DevCli::try_parse_from(argv.iter().map(String::as_str).chain(["/p"]))
+                .map(|c| c.args)
+                .unwrap_or_else(|e| panic!("{platform}: {e}"));
+            assert!(dev.no_headless_client, "{platform}");
+            // What the session decides with a relay and no display.
+            assert!(!crate::headless_client::should_launch(dev.headless_client, dev.no_headless_client, true, false));
+        }
     }
 
     /// CrewForge, shared checkout: another session's saves rebuilt and
@@ -3065,13 +3098,17 @@ mod tests {
         assert_eq!(
             argv(&cmd),
             [
-                "dev", "--local", "--ios", "--no-watch", "--port", "9000", "--simulator", "iPhone 15",
+                "dev", "--local", "--ios", "--no-watch", "--no-headless-client", "--port", "9000", "--simulator",
+                "iPhone 15",
                 "--app-env", "DATABASE_URL=postgres://x/test?a=b", "--app-env", "EMPTY=",
             ]
         );
         assert!(envs(&cmd).contains(&("DATABASE_URL".into(), "postgres://x/test?a=b".into())), "the server inherits it");
         let cmd = dev_command(Path::new("idealyst"), &opts("android", 9000, Some("Pixel_8_API_35"), &[]));
-        assert_eq!(argv(&cmd), ["dev", "--local", "--android", "--no-watch", "--port", "9000", "--emulator", "Pixel_8_API_35"]);
+        assert_eq!(
+            argv(&cmd),
+            ["dev", "--local", "--android", "--no-watch", "--no-headless-client", "--port", "9000", "--emulator", "Pixel_8_API_35"]
+        );
         assert!(parse_env(&["NOEQUALS".into()]).is_err());
         assert!(parse_env(&["=v".into()]).is_err());
     }

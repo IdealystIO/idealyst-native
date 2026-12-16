@@ -6292,6 +6292,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **idealyst-cli** — On a host with no display, `idealyst test` no longer
+  lets `idealyst dev`'s own headless browser join worker 0's relay beside
+  the runner's page, which ran the first tests against an 800×600,
+  signed-out page. The test session runs with `--no-headless-client` on
+  every platform (#3461).
+
 - **idealyst-cli** — `idealyst test` no longer fails to attach to a busy
   Chromium with "DevTools websocket handshake: Interrupted handshake
   (WouldBlock)". The DevTools handshake waits up to 30 s, as a command does;

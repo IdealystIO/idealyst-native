@@ -44,7 +44,7 @@ Arguments:
 - `platforms`: any of `web`, `ios`, `android`, `macos`, `terminal`, `linux`, `windows` (the last two are native desktop targets and build only on that host). Omit, with `all` false, to use the project manifest's `targets`.
 - `all`: every platform the host can build (web + android everywhere, plus ios + macos on macOS hosts).
 - `local`: each platform builds and runs the app itself, with a file-watch loop. Default true, passed to the CLI as `--local` so an older CLI gets local mode too. `local: false` passes `--runtime-server`: one sidecar holds the app and every platform connects to it over the wire (needs a CLI that has the flag). For WEB targets, Robot introspection requires local mode; the robot feature and relay dial-out are only wired there.
-- `headless_client`: force a headless Chromium at the served web URL. Usually unnecessary: when the relay is active and there is no display (container/CI), dev launches one automatically so the web app loads and registers.
+- `headless_client`: force a headless Chromium at the served web URL. Usually unnecessary: when the relay is active and there is no display (container/CI), dev launches one automatically so the web app loads and registers. A session `idealyst test` launches never starts one: the test runner's own pages are its clients.
 - `no_robot`: disable the Robot bridge/relay. Default false, so the Robot tools can drive the app.
 - `bridge_port`: pin the Robot bridge to a fixed port instead of an ephemeral one.
 - `screenshot_dir`: where the relay saves screenshot PNGs.
