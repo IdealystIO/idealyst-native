@@ -163,6 +163,38 @@ fn regression_3510_text_set_after_the_last_frame_has_its_laid_out_size() {
     assert!(snapshot.to_string().contains("Could not open"), "{snapshot}");
 }
 
+/// #3509: the Robot could not resize a GPU app's window: the engine had no
+/// `resize_window`, so `set_viewport` was unsupported on every GPU host.
+/// It now runs the shell's window resize hook with the logical size, and
+/// the hook's refusal is the verb's error; a shell with no hook (headless)
+/// still answers unsupported.
+#[test]
+fn robot_set_viewport_resizes_through_the_shells_window_hook() {
+    use runtime_vocabulary::robot::bridge::invoke_command;
+    let host = host();
+    let _app = render_wgpu::newcore::start(host.backend().clone(), |_| {}, || {
+        runtime_vocabulary::view().test_id("root").build()
+    });
+    let size = |w: f64, h: f64| json!({"width": w, "height": h});
+    let err = invoke_command("set_viewport", &size(300.0, 200.0)).unwrap_err();
+    assert!(err.contains("unsupported"), "{err}");
+
+    let asked = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = asked.clone();
+    host.set_window_resize_hook(move |w, h| {
+        seen.borrow_mut().push((w, h));
+        if w > 1000.0 {
+            Err("the window is maximized".into())
+        } else {
+            Ok(())
+        }
+    });
+    assert_eq!(invoke_command("set_viewport", &size(300.0, 200.0)).as_deref(), Ok("\"ok\""));
+    assert_eq!(*asked.borrow(), [(300.0, 200.0)]);
+    let err = invoke_command("set_viewport", &size(2000.0, 200.0)).unwrap_err();
+    assert!(err.ends_with("the window is maximized"), "{err}");
+}
+
 /// Bug (#940): `find_element` reported `focused: false` for a GPU text
 /// input, even right after the Robot's own `focus`. The backend had no
 /// text-input handle (so `focus` did nothing) and no `is_focused` answer.

@@ -106,7 +106,7 @@ pub use app_pointer::{PointerControl, PointerControlHook};
 pub use animation::{lerp_color, AnimProperty, Animator, TweenKey};
 pub use backend_impl::{
     install_global_self, register_graphics_drawer, set_animated_color, set_animated_f32,
-    WgpuBackend,
+    WgpuBackend, WindowResizeHook,
 };
 pub use host::Host;
 pub use touch_select::{EditCommand, EditMenu, SelectionEnd};

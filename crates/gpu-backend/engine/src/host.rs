@@ -3552,6 +3552,20 @@ impl Host {
         self.backend.borrow_mut().fullscreen = Some(Rc::new(hook));
     }
 
+    /// Install the platform shell's window resize: what the Robot's
+    /// `set_viewport {width, height}` runs on this backend. The hook sizes
+    /// the window's content area to `width` × `height` logical px, or
+    /// answers why it can't (full screen, maximized, a fixed device
+    /// screen) — that error is the verb's. It runs on the UI thread with
+    /// the backend unborrowed, after the verb has released it, and the new
+    /// size reaches the app through the shell's ordinary resize path
+    /// (`set_viewport`), now or on a later event; the Robot's caller waits
+    /// for it. Without one, `set_viewport` is unsupported (the headless
+    /// screenshotter, a shell with no window of its own).
+    pub fn set_window_resize_hook(&self, hook: impl Fn(f32, f32) -> Result<(), String> + 'static) {
+        self.backend.borrow_mut().window_resize = Some(Rc::new(hook));
+    }
+
     /// Install the platform's URL opener: what `open_url` (and, on a
     /// backend with no in-place opener, `open_url_in_place`) runs on this
     /// backend. A shell that reaches the OS passes the `url-opener` SDK's

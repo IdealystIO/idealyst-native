@@ -528,6 +528,32 @@ where
         .map_err(|e| RunError::EventLoop(e.to_string()))
 }
 
+/// Why the Robot's `set_viewport` can't size this window, or `None` when it
+/// can. A fixed device screen (a phone or tablet profile) keeps its
+/// device's viewport and only scales with the window, and a full-screen or
+/// maximized window keeps the screen's size: either would leave the caller
+/// waiting for a size that never comes. The messages are the desktop
+/// backends' (macOS, Windows, Linux).
+fn window_resize_refusal(reflow: bool, full_screen: bool, maximized: bool, width: f32, height: f32) -> Option<String> {
+    if !(width.is_finite() && height.is_finite() && width >= 1.0 && height >= 1.0) {
+        return Some(format!("set_viewport needs a width and height of at least 1, got {width} × {height}"));
+    }
+    if !reflow {
+        return Some(
+            "the window shows a fixed device screen, whose viewport is the device's: \
+             run without a device profile to resize it"
+                .into(),
+        );
+    }
+    if full_screen {
+        return Some("the window is full screen".into());
+    }
+    if maximized {
+        return Some("the window is maximized".into());
+    }
+    None
+}
+
 /// The logical viewport for a window: a reflowing one's live surface
 /// (`(physical size, scale factor)`, once it exists) in logical px, else
 /// the profile's fixed size.
@@ -1658,6 +1684,21 @@ impl ApplicationHandler<AppEvent> for App {
                 let _ = proxy.send_event(AppEvent::Fullscreen(on));
             });
         }
+        // The Robot's `set_viewport`: size the content area, here and now.
+        // It runs on this thread with the backend released, so it can
+        // answer a refusal itself; the new size comes back as `Resized`,
+        // which reflows the app.
+        let resize = window.clone();
+        let reflow = self.reflow;
+        self.host.set_window_resize_hook(move |width, height| {
+            if let Some(why) =
+                window_resize_refusal(reflow, resize.fullscreen().is_some(), resize.is_maximized(), width, height)
+            {
+                return Err(why);
+            }
+            let _ = resize.request_inner_size(LogicalSize::new(f64::from(width), f64::from(height)));
+            Ok(())
+        });
         // Text fields copy to and paste from the system clipboard.
         self.host.set_clipboard(std::rc::Rc::new(render_wgpu::SystemClipboard));
         // `open_url` reaches the system browser or the scheme's handler.
@@ -2409,5 +2450,23 @@ mod frame_request_tests {
         crate::scheduler::drain_due();
         assert_eq!(seen.borrow().last().map(|s| s.0), Some(320.0), "laid out at the profile's width");
         drop(built);
+    }
+}
+
+#[cfg(test)]
+mod window_resize_tests {
+    use super::window_resize_refusal;
+
+    /// #3509: the Robot's `set_viewport` sizes a reflowing window and
+    /// refuses, with the desktop backends' words, a size the window can't
+    /// take: a fixed device screen, full screen, maximized, or no size.
+    #[test]
+    fn set_viewport_sizes_a_reflowing_window_and_refuses_what_it_cannot_take() {
+        assert_eq!(window_resize_refusal(true, false, false, 800.0, 600.0), None);
+        assert_eq!(window_resize_refusal(true, true, false, 800.0, 600.0).as_deref(), Some("the window is full screen"));
+        assert_eq!(window_resize_refusal(true, false, true, 800.0, 600.0).as_deref(), Some("the window is maximized"));
+        assert!(window_resize_refusal(false, false, false, 800.0, 600.0).unwrap().contains("fixed device screen"));
+        assert!(window_resize_refusal(true, false, false, 0.0, 600.0).unwrap().contains("at least 1"));
+        assert!(window_resize_refusal(true, false, false, f32::NAN, 600.0).is_some());
     }
 }

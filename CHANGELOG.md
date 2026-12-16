@@ -2062,6 +2062,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Robot resizes a GPU app's window** (`render-wgpu` minor, `host-winit` minor; #3509).
+  `set_viewport {width, height}` (robot-test `set_viewport`, the MCP `viewport` tool)
+  now sizes the window of an app on the GPU engine's windowed host (`idealyst dev
+  --gpu`, macOS and the other winit desktops) in logical px, and the app reflows
+  through its ordinary resize. A fixed device screen, a full-screen or a maximized
+  window refuses. New: `Host::set_window_resize_hook`, `render_wgpu::WindowResizeHook`;
+  a shell without the hook (the headless screenshotter) answers unsupported as before.
+  [Robot guide](docs/robot.md).
+
 - **design-mcp, design-model, design-codegen, design-host, design-live,
   runtime-macros-expand, runtime-vocabulary** (#2785). The opt-in
   [primitives palette](crates/design/README.md#themed-primitives) accepts

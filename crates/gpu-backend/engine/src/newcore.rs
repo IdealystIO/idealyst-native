@@ -1764,6 +1764,13 @@ impl caps::IntrospectionOps for WgpuBackend {
         WgpuBackend::native_key_impl(self, press)
     }
 
+    /// The Robot's `set_viewport`, through the shell's window resize
+    /// (`Host::set_window_resize_hook`); unsupported without one.
+    fn resize_window(&self, _node: &Self::Node, width: f32, height: f32) -> Option<caps::NativeInjection> {
+        let resize = self.window_resize.clone()?;
+        Some(Box::new(move || resize(width, height)))
+    }
+
     /// The shortcut modifier the engine's text fields read: the active
     /// skin's platform, not the machine's (a phone skin on a Mac uses
     /// iOS's Command or Android's Control).

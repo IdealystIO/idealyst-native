@@ -43,6 +43,11 @@ fn mask_value(value: &str) -> String {
     "\u{2022}".repeat(value.chars().count())
 }
 
+/// Resize the shell's window so its content area is `width` × `height`
+/// logical px, or say why it can't (`Err`: full screen, maximized, a fixed
+/// device screen).
+pub type WindowResizeHook = Rc<dyn Fn(f32, f32) -> Result<(), String>>;
+
 pub struct WgpuBackend {
     pub(crate) layout: LayoutTree,
     /// Root node of the rendered tree. The mount path calls
@@ -213,6 +218,11 @@ pub struct WgpuBackend {
     /// `AppEnvOps::fullscreen_setter`. `None` = this shell has no window
     /// to make full-screen; `set_fullscreen` does nothing.
     pub(crate) fullscreen: Option<Rc<dyn Fn(bool)>>,
+    /// The platform shell's window resize (`Host::set_window_resize_hook`),
+    /// run by the Robot's `set_viewport` (`IntrospectionOps::resize_window`).
+    /// `None` = this shell has no window it can resize; the verb is then
+    /// unsupported.
+    pub(crate) window_resize: Option<WindowResizeHook>,
     /// The logical viewport the tree is laid out against: the last
     /// layout pass's, or the shell's (`Host::set_viewport`) before any.
     /// `None` until either — there is no size to lay out at yet.
@@ -329,6 +339,7 @@ impl WgpuBackend {
             pointer_sink: None,
             pointer_control: None,
             fullscreen: None,
+            window_resize: None,
             layout_viewport: None,
             url_opener: None,
             pointer_lock_requested: false,
