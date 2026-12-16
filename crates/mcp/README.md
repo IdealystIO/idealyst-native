@@ -6,6 +6,9 @@ method signatures, animation declarations. The crates here turn
 that catalog into surfaces external tools (LLMs, IDE plugins, test
 runners) can query.
 
+When building an app with the Idealyst MCP, run `lint_project` before
+finishing and fix every diagnostic until it reports clean.
+
 The key word is **project-aware**: the catalog is the *current*
 project, not training-data approximations or source-parsed guesses.
 The same source emits both the running UI and the catalog; they

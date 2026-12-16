@@ -473,6 +473,8 @@ registry, three consumers:
   directly: fill out forms, navigate, assert state. It reaches the app's
   Robot bridge by discovery (`~/.idealyst/apps/`) or an explicit
   `--robot-port`.
+  When building an app with the Idealyst MCP, run `lint_project` before
+  finishing and fix every diagnostic until it reports clean.
 - **`#[component]` methods.** Nested `#[method]` fns inside a component
   is auto-registered as JSON-callable. External automation can invoke
   component methods by name without per-app glue.

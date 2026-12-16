@@ -9,6 +9,8 @@ This server answers questions about an idealyst project and drives its running a
 
 `app` explains the `app` argument, which means a running app on Robot tools and a crate on catalog tools.
 
+Before finishing, run the idealyst `lint_project` tool and fix every diagnostic until it reports clean.
+
 The `idealyst://catalog` resource returns the whole catalog as one JSON document (every slice). Prefer `list` / `describe`, which return only what you ask for.
 
 ## get_docs

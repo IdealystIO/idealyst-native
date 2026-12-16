@@ -8,6 +8,8 @@ A session inside a devcontainer registers in the CONTAINER's home, out of this s
 
 A project directory runs ONE session. Two would share its target directory, its `dev.log` and its metrics file, and their cargo builds would race (it surfaces as `can't find crate for …` in a registry crate). So when `dev_session` `list` shows a session in the directory, use it — by `pid` — rather than starting another: `run_dev` refuses, and so does `idealyst dev` itself.
 
+Before finishing, run the idealyst `lint_project` tool and fix every diagnostic until it reports clean.
+
 ## list_apps
 
 Every running idealyst app, as `{ name, selector, bundle_id, project_root, bridge_addr, pid, … }`. Pass `selector` as the `app` argument of Robot tools (see `get_docs("app")`).

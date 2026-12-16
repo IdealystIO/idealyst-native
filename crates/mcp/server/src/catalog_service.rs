@@ -4168,7 +4168,7 @@ impl CatalogService {
             .await)
     }
 
-    #[tool(description = "Run the idealyst source linter over a project and return its findings.")]
+    #[tool(description = "Lint the project. Before finishing, run lint_project and fix every diagnostic until it reports clean.")]
     async fn lint_project(
         &self,
         Parameters(req): Parameters<LintRequest>,
@@ -5191,6 +5191,7 @@ impl ServerHandler for CatalogService {
             format!(
                 "Idealyst framework MCP: query the project's catalog (list / describe / search), \
                  drive running apps (Robot tools), run `idealyst dev`, and lint/configure projects. \
+                 Before finishing, run the idealyst `lint_project` tool and fix every diagnostic until it reports clean. \
                  Tool descriptions are summaries: call get_docs(name) for a tool's full parameters, \
                  return shape and caveats, or get_docs() for the topic index. \
                  On catalog tools `app` restricts results to one crate.{robot_status}"
@@ -7988,11 +7989,14 @@ mod tool_surface_tests {
     }
 
     #[test]
-    fn instructions_are_short_and_point_at_get_docs() {
+    fn instructions_are_short_and_include_docs_and_lint_guidance() {
         let info = service().get_info();
         let instructions = info.instructions.unwrap_or_default();
         assert!(instructions.len() <= INSTRUCTIONS_MAX_CHARS, "instructions are {} chars", instructions.len());
         assert!(instructions.contains("get_docs"));
+        assert!(instructions.contains(
+            "Before finishing, run the idealyst `lint_project` tool and fix every diagnostic until it reports clean."
+        ));
     }
 
     #[test]

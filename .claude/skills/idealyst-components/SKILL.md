@@ -84,6 +84,8 @@ named after the bug. Run `cargo test -p idea-ui`.
 Walk the checklist at the bottom of the reference guide. The machine-checkable
 subset is caught by `idealyst lint` (`prefer-signal-fn`, `prefer-ui-macro`,
 `component-pascal-case`, …) — run it before claiming conformance.
+When building with the Idealyst MCP, run `lint_project` before finishing and
+fix every diagnostic until it reports clean.
 
 ## When you edit a component, keep docs aligned (CLAUDE.md §2)
 

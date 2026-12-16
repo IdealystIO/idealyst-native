@@ -4,6 +4,9 @@ These tools run the same engines as the `idealyst lint` and `idealyst configure`
 
 ## lint_project
 
+Before finishing, run the idealyst `lint_project` tool and fix every diagnostic until it reports clean.
+Check that `total_diagnostics` is zero and `parse_errors` is empty. Warnings count as diagnostics even with `deny_warnings` off.
+
 Runs the idealyst source linter and returns its findings as JSON. Same engine and rules as `idealyst lint`. It flags idiom drift in un-expanded Rust source:
 
 - Drift from the canonical reactive surface: `Signal::new` and the removed `signal!` macro → the `signal(…)` function; the removed `memo!` macro → `memo(move || …)`; `Effect::new` → `effect!`.
