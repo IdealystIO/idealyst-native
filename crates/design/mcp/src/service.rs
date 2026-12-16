@@ -251,21 +251,30 @@ impl DesignService {
                 }
             })
             .collect();
-        files.push(root.join(model.slots_path()));
+        let slots = root.join(model.slots_path());
+        files.push(slots.clone());
         files.sort();
         files.dedup();
         let mut out = Vec::new();
-        for file in files.into_iter().filter(|f| f.is_file()) {
-            let Ok(Ok(found)) = lint::lint_file(&file, &lint::Config::default()) else {
+        for file in files {
+            let path = file.strip_prefix(root).unwrap_or(&file).display();
+            if file != slots && !file.is_file() {
                 continue;
+            }
+            let result = lint::lint_file(&file, &lint::Config::default())
+                .map(|parsed| parsed.map_err(|e| format!("cannot parse slot file: {e}")))
+                .unwrap_or_else(|e| Err(format!("cannot read slot file: {e}")));
+            let found = match result {
+                Ok(found) => found,
+                Err(reason) => {
+                    if file == slots {
+                        out.push(Diagnostic::warning("theme-check-skipped", None, None, format!("{path}: {reason}")));
+                    }
+                    continue;
+                }
             };
             for d in found.into_iter().filter(|d| d.rule == "theme-only") {
-                let message = format!(
-                    "{}:{}: {}",
-                    file.strip_prefix(root).unwrap_or(&file).display(),
-                    d.line_start,
-                    d.message
-                );
+                let message = format!("{path}:{}: {}", d.line_start, d.message);
                 out.push(if model.strict_theme {
                     Diagnostic::error("theme-only", None, None, message)
                 } else {
@@ -580,7 +589,7 @@ impl DesignService {
         ok(format!("Applied {} op(s).\n{report}", ops.len()))
     }
 
-    #[tool(description = "Check a model: errors (won't generate: unknown props, wrong values, bad bindings, off-theme restyles), warnings (the kit's RULES.md rules and house rules, by name), theme-only findings in escape code, and the nodes outside the kit.")]
+    #[tool(description = "Check a model: errors (won't generate: unknown props, wrong values, bad bindings, off-theme restyles), warnings (the kit's RULES.md rules and house rules, by name), theme-only findings in escape code, skipped slot checks, and the nodes outside the kit.")]
     async fn design_check(&self, Parameters(req): Parameters<PathRequest>) -> Result<CallToolResult, McpError> {
         let root = tri!(self.root());
         if let Some(app) = tri!(self.app(&req.path)) {
@@ -873,6 +882,7 @@ mod tests {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fixture");
         let mut model = Model::load(&std::fs::read_to_string(root.join("design/tile.screen.json")).unwrap()).unwrap();
         let mut vocab = Vocabulary::default();
+        model.output = Some("src/design/settings_screen.rs".into());
         let key = "crate::fixed_tile::FixedTile";
         vocab.sheets.insert(
             key.into(),
@@ -890,6 +900,50 @@ mod tests {
         assert!(found[0].message.contains("fixed_tile.rs"));
         model.strict_theme = true;
         assert!(design_model::has_errors(&DesignService::theme_only(&root, &model, &vocab)));
+    }
+
+    #[test]
+    fn regression_design_check_flags_hex_and_px_in_filled_slots() {
+        let root = std::env::temp_dir().join(format!("design-mcp-slot-lint-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let mut model = Model::load(r#"{
+            "format":1, "kind":"screen", "name":"SlotScreen", "palette":["kit","code"],
+            "output":"slot_screen.rs", "tree":{"id":"chart","code":"chart"}
+        }"#).unwrap();
+        let vocab = Vocabulary::default();
+        let slots = root.join(model.slots_path());
+        let missing = DesignService::report(&root, &model, &vocab);
+        std::fs::write(&slots, r##"
+#[component]
+pub fn Chart() -> Element {
+    ui! {
+        view(style = StyleRules {
+            background: Some(Color::from("#ff6a00").into()),
+            padding: Some(Length::Px(12.0).into()),
+            min_width: Some(Length::Px(breakpoints().md_min).into()),
+            margin: Some(Length::Px(breakpoints().md_min).into()),
+            ..Default::default()
+        })
+    }
+}
+"##).unwrap();
+        let warnings = DesignService::report(&root, &model, &vocab);
+        model.strict_theme = true;
+        let errors = DesignService::report(&root, &model, &vocab);
+        std::fs::write(&slots, "fn {").unwrap();
+        let unparseable = DesignService::report(&root, &model, &vocab);
+        std::fs::remove_dir_all(root).unwrap();
+
+        assert_eq!(warnings.0.matches("warning [theme-only]").count(), 2, "{}", warnings.0);
+        assert!(warnings.0.contains("hard-coded colour") && warnings.0.contains("hard-coded size on `padding`"), "{}", warnings.0);
+        assert!(warnings.0.contains("slot_screen_slots.rs:"));
+        assert!(!warnings.1, "{}", warnings.0);
+        assert_eq!(errors.0.matches("error [theme-only]").count(), 2, "{}", errors.0);
+        assert!(errors.1, "{}", errors.0);
+        for skipped in [missing, unparseable] {
+            assert!(skipped.0.contains("warning [theme-check-skipped]") && skipped.0.contains("slot_screen_slots.rs"), "{}", skipped.0);
+            assert!(!skipped.1, "{}", skipped.0);
+        }
     }
 
     /// `vocabulary` answered "no component" for `idea_ui_layout::Action`,

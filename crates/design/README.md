@@ -100,8 +100,14 @@ The host renders the real sheets and supports Lucide icons. A minimal
 live build without `previews` omits the sheet registry and reports a
 note when a sheet cannot be applied.
 
-`design_check` lints referenced sheet files for hard-coded colors and
-sizes. Set `strict_theme` to make these warnings block generation.
+`design_check` applies `theme-only` to referenced project components,
+sheets and the screen’s slot module. It reports hard-coded colors and
+scale sizes such as pixel padding, including in inline `StyleRules`
+inside `ui!`. Theme-derived lengths such as
+`Length::Px(breakpoints().md_min)` pass. Set `strict_theme` to turn these
+findings into errors that block generation. A missing, unreadable or
+unparseable slot file produces a `theme-check-skipped` warning.
+
 See the [tile model](fixture/design/tile.screen.json) and its
 [sheets](fixture/src/tiles.rs). Run `cargo test -p design-fixture --test
 primitives` for preview and generation checks.

@@ -4,8 +4,8 @@
 //! (`padding: Length::Px(12.0)`, `font_size: 15.0`).
 //!
 //! Looked for in `stylesheet!` and `component_styles!` bodies, in
-//! `StyleRules { … }` literals, and in `Color` constructors anywhere. A
-//! token (`t.spacing.md()`, `Tokenized::token(…)`) is the fix: it follows
+//! `StyleRules { … }` literals and `Color` constructors, including inside
+//! `ui!` and `jsx!`. A token (`t.spacing.md()`, `Tokenized::token(…)`) follows
 //! the theme, and a hard-coded value never does. `brand.rs` is exempt,
 //! since that is where an app's theme is made (the engine drops this
 //! rule's findings there). Widths, heights and border widths are layout,
@@ -57,10 +57,40 @@ fn string_literal(t: &TokenTree) -> Option<String> {
 /// value` inside, at any depth.
 pub(crate) fn check_macro(node: &syn::Macro, out: &mut Vec<RawDiag>) {
     let Some(name) = node.path.segments.last().map(|s| s.ident.to_string()) else { return };
-    if name != "stylesheet" && name != "component_styles" {
-        return;
+    match name.as_str() {
+        "stylesheet" | "component_styles" => scan_block(node.tokens.clone(), out),
+        "ui" | "jsx" => scan_ui(node.tokens.clone(), out),
+        _ => {}
     }
-    scan_block(node.tokens.clone(), out);
+}
+
+/// Rust expressions in a UI macro are opaque to the file's AST walk.
+fn scan_ui(tokens: TokenStream, out: &mut Vec<RawDiag>) {
+    let tokens: Vec<_> = tokens.into_iter().collect();
+    for (index, token) in tokens.iter().enumerate() {
+        let TokenTree::Ident(name) = token else { continue };
+        let tail = &tokens[index..];
+        if name == "StyleRules" && matches!(tail.get(1), Some(TokenTree::Group(body)) if body.delimiter() == Delimiter::Brace) {
+            if let Ok(style) = syn::parse2(tail[..2].iter().cloned().collect()) {
+                check_struct(&style, out);
+            }
+        } else if name == "Color" {
+            let call = match tail {
+                [_, TokenTree::Group(args), ..] if args.delimiter() == Delimiter::Parenthesis => &tail[..2],
+                [_, TokenTree::Punct(a), TokenTree::Punct(b), TokenTree::Ident(_), TokenTree::Group(args), ..]
+                    if a.as_char() == ':' && b.as_char() == ':' && args.delimiter() == Delimiter::Parenthesis => &tail[..5],
+                _ => continue,
+            };
+            if let Ok(call) = syn::parse2(call.iter().cloned().collect()) {
+                check_call(&call, out);
+            }
+        }
+    }
+    for token in tokens {
+        if let TokenTree::Group(group) = token {
+            scan_ui(group.stream(), out);
+        }
+    }
 }
 
 /// `StyleRules { field: value, … }`.
@@ -87,13 +117,16 @@ pub(crate) fn check_call(node: &syn::ExprCall, out: &mut Vec<RawDiag>) {
         return;
     }
     let numeric = segs.last().is_some_and(|f| matches!(f.as_str(), "rgb" | "rgba" | "hsl"));
-    let literal = node.args.iter().any(|a| match a {
-        syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) => colour_literal(&s.value()),
-        syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Int(_) | syn::Lit::Float(_), .. }) => numeric,
-        _ => false,
+    let span = node.args.iter().find_map(|a| match a {
+        syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) if colour_literal(&s.value()) => Some(s.span()),
+        syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Int(_) | syn::Lit::Float(_), .. }) if numeric => {
+            let color = func.path.segments.iter().rev().nth(1)?;
+            Some(color.ident.span())
+        }
+        _ => None,
     });
-    if literal {
-        out.push(colour_diag(syn::spanned::Spanned::span(node)));
+    if let Some(span) = span {
+        out.push(colour_diag(span));
     }
 }
 
