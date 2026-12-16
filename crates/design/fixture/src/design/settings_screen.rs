@@ -90,7 +90,7 @@ pub fn SettingsScreen() -> Element {
                 title = "Delete this workspace?",
                 on_close = close_delete.clone(),
                 body = move || ui! {
-                    Typography(content = "Every project and member is removed.")
+                    Typography(content = "Every project and member is removed.", tone = tone::Danger)
                 },
                 footer = {
                     let delete = delete.clone();

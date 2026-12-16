@@ -9,7 +9,8 @@
 //!    `theme-only` lint;
 //! 4. the committed module is exactly what the model generates, it and
 //!    the filled-in slots pass `idealyst lint`, and the compiled screen
-//!    renders the text the preview showed.
+//!    renders the text the preview showed. The dialog body exercises
+//!    a built-in tone on Typography’s optional tone prop.
 //!
 //! `DESIGN_FIXTURE_WRITE=1 cargo test -p design-fixture --test proof`
 //! rewrites the generated module (and writes the slot stub if missing).
@@ -143,6 +144,15 @@ fn four_the_committed_module_is_what_the_model_generates_and_renders_the_same_te
         let previewed = preview.text.replace("⟨name_note⟩", "Teammates see you as Ada.");
         assert_eq!(words(&app), words(&previewed), "at {width}: the app shows what the preview showed");
     }
+}
+
+// The fixture library compiles SettingsScreen with Typography's optional tone.
+// Require the generator to emit that same compiled module.
+#[test]
+fn regression_optional_tone_generates_compilable_code() {
+    let v = vocab();
+    let out = design_codegen::generate(&model(), &v, &Host(v.clone()), MODEL).unwrap();
+    assert_eq!(out.module, include_str!("../src/design/settings_screen.rs"));
 }
 
 /// LumiTask #3271: a `code` node's slot was stubbed as `pub fn

@@ -311,6 +311,11 @@
             "props": {
               "content": {
                 "text": "Every project and member is removed."
+              },
+              "tone": {
+                "some": {
+                  "choice": "danger"
+                }
               }
             }
           },

@@ -470,7 +470,7 @@ impl<'a> Gen<'a> {
 
     /// A prop's code, or `None` when it is left out (at its default).
     fn prop(&mut self, node: &Node, field: &FieldSpec, value: &Value) -> Result<Option<String>, String> {
-        let (binding, _) = field.binding();
+        let (binding, value_type) = field.binding();
         Ok(Some(match value {
             Value::Bind(r) => r.clone(),
             Value::Read(r) => {
@@ -499,6 +499,13 @@ impl<'a> Gen<'a> {
                     return Ok(None);
                 }
                 let (mut code, imports) = self.spelled(&node.id, &field.name)?;
+                // The built-in tone marker converts directly to Option<ToneRef>
+                // (including a reactive prop). Some(marker) prevents that conversion.
+                if value_type == "Option<ToneRef>" {
+                    if let Some(tone) = code.strip_prefix("Some(tone::").and_then(|s| s.strip_suffix(')')) {
+                        code = format!("tone::{tone}");
+                    }
+                }
                 // A record's callback is spelled as a no-op; put the
                 // model's handler in its place.
                 let mut handlers = Vec::new();
