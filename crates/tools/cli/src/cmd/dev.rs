@@ -3905,7 +3905,7 @@ fn launch_web_with_backend(
 
     // The server serves the UI same-origin, so its port is the only URL
     // the user needs. Open the browser once it's accepting connections.
-    spawn_browser_opener(launch.host, port, args.no_open);
+    spawn_browser_opener(connect_host(launch.host), port, args.no_open);
     // Headless web client, same policy as the static path: a web app's
     // robot support is dial-out, so with no display nothing ever loads
     // the page and the relay stays empty however well the bundle is
@@ -3917,7 +3917,7 @@ fn launch_web_with_backend(
         relay_url.is_some(),
         crate::headless_client::has_display(),
     ) {
-        spawn_headless_client(launch.host, port, dir, Arc::clone(&children));
+        spawn_headless_client(connect_host(launch.host), port, dir, Arc::clone(&children));
     }
 
     if child.is_none() {
@@ -5728,6 +5728,14 @@ fn http_url(host: &str, port: u16) -> String {
     format!("http://{}", http_authority(host, port))
 }
 
+fn browser_url(host: &str, port: u16) -> String {
+    let host = match host {
+        "0.0.0.0" | "::" | "[::]" => "localhost",
+        host => host,
+    };
+    http_url(host, port)
+}
+
 fn connect_http(host: &str, port: u16, timeout: std::time::Duration) -> Option<std::net::TcpStream> {
     use std::net::ToSocketAddrs;
     (host.trim_start_matches('[').trim_end_matches(']'), port)
@@ -5736,8 +5744,8 @@ fn connect_http(host: &str, port: u16, timeout: std::time::Duration) -> Option<s
 }
 
 fn spawn_headless_client(host: &str, port: u16, dir: &Path, children: Arc<Mutex<Vec<Child>>>) {
+    let url = browser_url(host, port);
     let host = connect_host(host).to_string();
-    let url = http_url(&host, port);
     // Per-port profile: chromium's ProcessSingleton means a second launch on
     // the SAME user-data-dir doesn't start a browser — it hands the URL to
     // whatever instance holds the lock (possibly a stale one from a dead
@@ -5777,8 +5785,8 @@ fn spawn_browser_opener(host: &str, port: u16, no_open: bool) {
         crate::dlog!("dev web", "not opening a browser");
         return;
     }
+    let url = browser_url(host, port);
     let host = connect_host(host).to_string();
-    let url = http_url(&host, port);
     std::thread::spawn(move || {
         // Poll until the listener is up. Short cap — the bind is
         // synchronous from the spawning thread's perspective so this
