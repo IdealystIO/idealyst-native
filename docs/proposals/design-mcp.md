@@ -1068,24 +1068,18 @@ richer low-code action system and GPU rendering remain separate designs.
 8. Enable escape tiers per file. Hard-coded colours and sizes in escape
    code warn and block generation under `strict_theme`.
 
-**Proposed changes for review (#3581).** Make the versioned stock web
-app the default for both people and agents. Build it with `previews`
-once per release. Carry brand tokens and sample behaviour in JSON.
-Label app code and deferred checks. Keep the project host for explicit
-project previews and full project validation at export. Make upload
-and playback the first deliverable of the builder.
+**Stock preview decisions from Nicho (#2785, #3581).**
 
-### Open questions for Nicho
-
-1. **How should people open a preview?** I recommend a hosted,
-   versioned web app that reads the file locally. Should the first
-   release also include an offline bundle?
-2. **Does the MCP need browser-free outlines and probes from day one?**
-   I recommend starting with the same wasm app in headless Chromium
-   and measuring it before adding a native stock host.
-3. **Where should the brand live?** I recommend inline tokens for a
-   standalone design and one shared theme on an app. Do teams also
-   need a sibling theme file shared across independent designs?
-4. **How strict should kit matching be?** I recommend an exact release
-   for targeted designs and a warning before trying older files. Should
-   compatible patch releases open automatically?
+1. Host a versioned web app that reads the selected JSON locally. Skip
+   the offline bundle.
+2. Use the same wasm app in headless Chromium for default MCP previews,
+   including outlines and probes. Keep the project host for explicit
+   project previews and export.
+3. Store brand tokens inline in the JSON. An app supplies one theme
+   across its screens. There is no separate shared theme file.
+4. Open files targeting an earlier patch of the same release silently.
+   Keep the warning for untargeted legacy files.
+5. Track optional tone generation (#3586) and missing slot code checks
+   (#3587) separately. Include quoted edit diagnostics in 3a.
+6. Phase 3a is approved once #3583 releases the arena box. That
+   prerequisite is satisfied.
