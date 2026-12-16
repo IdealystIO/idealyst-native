@@ -70,7 +70,7 @@ lifted to `.bind(r)`).
 
 The choice between `ui!` and `jsx!` is purely ergonomic; the framework sees
 the same primitive tree either way. (Project convention: pick one per file
-or example and stay in it — CLAUDE.md §9.2.)
+or example and stay in it — [idealyst-components](../../../.claude/skills/idealyst-components/SKILL.md) §9.2.)
 
 ### `stylesheet!`
 

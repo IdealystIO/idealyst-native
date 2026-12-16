@@ -686,7 +686,7 @@ and they do not currently have equal coverage on this core:
   with `debug::take_phase_counters()`. These are live: the backends'
   apply paths and the new flush driver record into them (e.g.
   `"nc_flush_total"` in `crates/backend/web/src/newcore.rs`). Per-phase
-  conventions are in project CLAUDE.md §6.
+  conventions are in the [profiling skill](../.claude/skills/profiling/SKILL.md).
 - **The reactive transaction stream** — `debug::take_events()`,
   `txn_report()`, `slow_signals()`, `format_reactive_profile()`. The
   events these fold (`record_txn_enter`, `record_effect_run`,

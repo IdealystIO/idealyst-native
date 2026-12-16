@@ -82,7 +82,7 @@ of `shapes` batches (Normal blend) is drawn in **one GPU-instanced, analytic-SDF
 pass** — thousands of shapes cost one draw call, not one tessellated fill each.
 Any other scene (shapes mixed with paths/images, or a non-Normal blend) falls
 back to expanding each shape to the equivalent per-shape fill, in order: the
-pixels are identical (CLAUDE.md §7), so the batch only ever changes *how fast* it
+pixels are identical ([AGENTS.md](../../../../AGENTS.md) §7), so the batch only ever changes *how fast* it
 draws, never *what*. The batch carries a solid color per shape; for gradient or
 stroked shapes, use individual `fill`/`stroke` calls.
 
@@ -255,7 +255,7 @@ anyway — so `canvas-native` keeps the canvas there.
 Manual verification per backend — an unchecked **native** box means the code
 compiles for that target but isn't confirmed on real hardware yet. Tick each
 item as you exercise it. The same scene must render identically under both
-renderers (CLAUDE.md §7), so verify the **GPU (`canvas-vello`)** and **CPU
+renderers ([AGENTS.md](../../../../AGENTS.md) §7), so verify the **GPU (`canvas-vello`)** and **CPU
 (`canvas-native`)** paths produce the same pixels — only speed should differ.
 
 **Automated**

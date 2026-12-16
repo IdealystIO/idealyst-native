@@ -104,7 +104,7 @@ backend's structure but skip the workarounds:
 If you're patching a primitive on this backend and you find yourself
 adding a per-platform hack to the *call site* (in the vocabulary's
 handlers or in author code), stop. The fix belongs in this backend. See
-`feedback_backend_owns_rendering` in memory and the project CLAUDE.md §7.
+[AGENTS.md](../../../../AGENTS.md) §7.
 
 ## Primitive coverage status
 

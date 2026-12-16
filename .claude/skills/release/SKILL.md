@@ -82,7 +82,7 @@ describe what the bumps actually carry in the release commit instead.
 the last point at which a mistake is cheap. Read the actual diffs, not just the
 commit messages.
 
-The two rules that most often go unmet, both from `CLAUDE.md`:
+The two rules that most often go unmet, both from [AGENTS.md](../../../AGENTS.md):
 
 - **§8 — every bug fix lands with a regression test.** Check the test *bites*:
   break the fix and confirm the test fails. A test that passes against the buggy
@@ -112,7 +112,7 @@ The two rules that most often go unmet, both from `CLAUDE.md`:
 
 Fix what you find in a separate commit **before** publishing, so the release
 records source that is actually correct. Stage it by path (`git add <file>…`),
-never `-A` — see §0.
+never `-A`.
 
 ## 3. Plan (read-only, touches nothing remote)
 
@@ -318,7 +318,7 @@ cargo check -q -p backend-ios-mobile --target aarch64-apple-ios
 
 There are no known non-signals: every command above is expected to pass. If
 one fails, establish whether it is pre-existing **without
-`git stash`** (`CLAUDE.md` §0) — read the diff of the relevant files, or check
+`git stash`** ([AGENTS.md](../../../AGENTS.md) §0) — read the diff of the relevant files, or check
 whether any unreleased commit touches them:
 
 ```sh
@@ -425,7 +425,7 @@ changes / added / changed / fixed) above `## 1.0.1` and names the crates it
 touches. Add entries for what this release carries if the commits didn't.
 
 Do **not** add `Co-Authored-By: Claude` or any AI attribution trailer
-(`CLAUDE.md` §0a).
+(see `~/Development/CLAUDE.md`, “Agents commit their own work”).
 
 ---
 

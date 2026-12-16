@@ -460,7 +460,7 @@ The current function, `idealyst-websiter-spa-router`, also serves nicho.me,
 so it is left as it is and idealyst.io is moved off it.
 
 Code that goes away with the old pages: the sidebar shell, the seven
-comparison pages, `further_reading.rs` (the CLAUDE.md §9.4 cleanup item on #2846 is
+comparison pages, `further_reading.rs` (the [idealyst-components](../../.claude/skills/idealyst-components/SKILL.md) §9.4 cleanup item on #2846 is
 resolved by removing the page; if Q10 keeps a reading list, it is written
 with `for` inside `ui!`), and the `websites/docs` crate (§5.2).
 

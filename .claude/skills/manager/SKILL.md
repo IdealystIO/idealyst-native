@@ -117,7 +117,7 @@ manager:
 - **The brief is all the worker knows:** the task in Nicho's words, the
   item to claim, the files to read first, the skills (`idealyst-components`,
   `idealyst-reactivity`, `release`), and what "done" means: tests that
-  exercise the change (CLAUDE.md §1), docs updated in the same change
+  exercise the change ([AGENTS.md](../../../AGENTS.md) §1), docs updated in the same change
   (§2), a path-scoped commit, the item set done.
 - **Start every ade worker with auto-archive** (`lumi start --auto-archive`,
   or `auto_archive: true` on `start_session`; Nicho's go, 2026-12-11). ade

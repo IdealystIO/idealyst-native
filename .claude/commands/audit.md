@@ -8,6 +8,8 @@ allowed-tools: Bash(ls:*), Read, Agent
 
 The user invoked the audit runner with: **$ARGUMENTS**
 
+When documentation may have drifted, run `/audit docs-accuracy` or another relevant `/audit <name>`. Use `/audit all` for a full sweep.
+
 ## How this command works
 
 Audits live in `.claude/audits/<name>.md`. Each audit file has YAML

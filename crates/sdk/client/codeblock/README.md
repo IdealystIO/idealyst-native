@@ -224,7 +224,7 @@ render while the single-node primitive replaces one node.
 
 But the primitive doesn't fit runtime-core's intent: it isn't a
 platform-native widget and is expressible from existing primitives if
-perf weren't a concern. CLAUDE.md rule 3 says exactly this case belongs
+perf weren't a concern. [AGENTS.md](../../../../AGENTS.md) rule 3 says exactly this case belongs
 in a third-party extension. So the fast
 single-node renderer stayed, but the type moved out of core.
 

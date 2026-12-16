@@ -75,7 +75,7 @@ at the doc location, not the framework location.
       against the `#[component]` definitions in `crates/ui/idea-ui` and
       the primitive builders in `crates/runtime/vocabulary/src/glue.rs`.
       Primitives are snake_case only; a PascalCase tag is always a
-      component (CLAUDE.md §9.2).
+      component ([idealyst-components](../skills/idealyst-components/SKILL.md) §9.2).
 - [ ] **Crate names in import lines and prose** — every `use foo::...`
       or "the `foo` crate" reference must match a real workspace member.
       **Flag any `idealyst-` prefix** as a high-severity finding (see

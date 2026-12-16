@@ -1261,7 +1261,7 @@ premint like any other, and a text and box node with equal rules share
 one class.
 
 Each backend converges on the output through its own mechanism
-(CLAUDE.md §7):
+([AGENTS.md](../AGENTS.md) §7):
 
 | Backend | `shadow` (box) | `text_shadow` (glyphs) |
 | --- | --- | --- |

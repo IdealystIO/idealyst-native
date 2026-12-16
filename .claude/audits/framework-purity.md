@@ -81,7 +81,7 @@ For each targeted crate:
         kind to compute a frame, decide an animation curve, or pick a
         layout strategy, that's a capability method waiting to happen.
       - Per-variant branches that compensate for one backend's
-        quirk (see rule 7 in `CLAUDE.md`): the fix lives in the
+        quirk (see [AGENTS.md](../../AGENTS.md) §7): the fix lives in the
         backend, not behind a variant check in the framework.
       
       Allowed: typed `PrimitiveKind` enums used for *introspection*

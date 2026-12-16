@@ -41,9 +41,7 @@ This bit us with a real call site of the shape:
 page.rows.iter().map(|c| gallery_card(c.clone(), …)).collect()
 ```
 
-`CLAUDE.md` §9.3 / §9.4 already forbid this stylistically ("Do not assemble
-a `Vec<Element>` outside the macro and splat it in just to populate a
-parent" / conditional-and-iterative rendering belongs inside the macro).
+[idealyst-components](../skills/idealyst-components/SKILL.md) §§9.3–9.4 require building children, branches and loops inside the macro.
 This audit gives that rule teeth: it finds the out-of-macro list
 construction so it can be rewritten as `for item in …, key = item.id { … }`
 inside the macro, where the keyed path is enforced.
@@ -52,7 +50,7 @@ inside the macro, where the keyed path is enforced.
 
 There is exactly **one** legitimate `Vec<Element>` shape, and the audit must
 not flag it: a container component that **receives** `children: Vec<Element>`
-as a prop and flattens incoming fragments via `ChildList::append_to` before
+as a prop and appends incoming elements via `ChildList::append_to` before
 splatting the bare `children` identifier. Canonical examples:
 `crates/ui/idea-ui/src/components/center.rs` and `card.rs`:
 

@@ -33,7 +33,7 @@ The wasm is built with `opt-level = "z"` + `lto = true` + `wasm-opt
 `debug-stats` is **off by default**: the `performance.now()` reads
 around every backend op skew the numbers a few percent at hierarchy
 scale, so headline figures are always measured without it. Turn it on
-for a profiling build (CLAUDE.md §6):
+for a profiling build ([profiling skill](../../.claude/skills/profiling/SKILL.md)):
 
 ```bash
 cargo run -q --release -p bench-pack-web -- benchmark/idealyst-native/wasm \
@@ -162,7 +162,7 @@ on both cores):
   synchronous window (the old core's `install_drop_deferral` parity).
 
 Residual attribution at the time (PhaseTimer, debug-stats builds,
-CLAUDE.md §6):
+[profiling skill](../../.claude/skills/profiling/SKILL.md)):
 
 1. **create residual — CLOSED (was +23 %, ≈0.33 µs/row)**: the
    third-wave re-profile (symmetric `oc_repeat_row_build` /

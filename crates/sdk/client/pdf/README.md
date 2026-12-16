@@ -44,7 +44,7 @@ outlining each glyph into a `Fill` — identical output, no glyph atlas.
 The glyph-space invariant: an outline is normalized to **upem = 1000**, and every
 renderer drives its glyph machinery at that nominal em (vello `font_size = 1000`,
 skrifa `Size::new(1000.0)`), so the GPU and CPU paths converge to the same pixels
-(CLAUDE.md §7).
+([AGENTS.md](../../../../AGENTS.md) §7).
 
 ## Fidelity
 

@@ -90,17 +90,13 @@ skips the portal and its descendants.
 
 `WgpuViewOps` / `WgpuTextOps` **must override** `set_animated_f32` /
 `set_animated_color`. The trait defaults are silent no-ops; without the
-overrides, every `AnimatedValue::bind` write is dropped. See
-`project_wgpu_viewops_animated` in memory.
+overrides, every `AnimatedValue::bind` write is dropped.
 
 ## Debug-stats
 
-The crate participates in the framework's `debug-stats` feature
-(`runtime-core/debug-stats`). With it enabled, `PhaseTimer` calls report
-microsecond durations into a thread-local map; `runtime_core::debug::take_phase_counters()`
-drains them. See project CLAUDE.md §6 for the full timing-instrumentation
-guide, including the **`install_time_source()` requirement** without which
-durations come back as 0.
+Enable `render-wgpu/debug-stats` to forward to `runtime-shared/debug-stats`.
+`PhaseTimer` records microseconds in a thread-local map. Drain it with
+`runtime_core::debug::take_phase_counters()`. See the [profiling skill](../../../.claude/skills/profiling/SKILL.md).
 
 ## Status
 

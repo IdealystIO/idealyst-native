@@ -185,7 +185,7 @@ such as a date picker's "today". It doesn't fit this job, for three reasons:
   compile-target switches out (it picks platform defaults by the runtime
   `Platform`, not by `#[cfg]`). An SDK may hold per-target arms, as
   `haptics`, `connectivity` and the other device SDKs do.
-- **chrono interop is a convenience.** CLAUDE.md §3 keeps conveniences out
+- **chrono interop is a convenience.** [AGENTS.md](../../../../AGENTS.md) §3 keeps conveniences out
   of the core vocabulary.
 
 The two don't conflict: the core seam is what the framework's own UI reads

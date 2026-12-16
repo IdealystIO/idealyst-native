@@ -6,8 +6,8 @@
 > explains the machinery; this shows the idioms).
 
 Every pattern below follows the house rules: components wear `#[component]`
-(CLAUDE.md §9.1), bodies compose with `ui!` (§9.2), children/conditions/loops
-live inside the macro (§9.3–9.4), and signal props declare the narrowest
+([idealyst-components](../.claude/skills/idealyst-components/SKILL.md) §9.1), bodies compose with `ui!` (§9.2), children/conditions/loops
+live inside the macro (§§9.3–9.4), and signal props declare the narrowest
 capability (§9.6a).
 
 ---
@@ -58,7 +58,7 @@ many places read it?*
 let items: Signal<Vec<Item>> = signal(Vec::new());
 
 // (a) memo — cached, change-gated, read in several places. Returns
-// ReadSignal<usize>: nobody can .set() a derivation.
+// Memo<usize>: nobody can .set() a derivation.
 let total = memo(move || items.get().iter().map(|i| i.price).sum::<usize>());
 
 // (b) rx! — an inline live prop value; no caching, terse.
@@ -107,7 +107,7 @@ the binding says it's live, and the `if` dispatches reactively because of
 that type:
 
 ```rust
-    // ✓ ReadSignal<bool> — recomputes when `name` changes.
+    // ✓ Memo<bool> — recomputes when `name` changes.
     let too_short = memo(move || name.get().len() < 3);
     // …or inline the read into the condition. Under the 0.4.0 inverted gate,
     // any condition that might read a signal (a `.get()` or any call) is
@@ -307,8 +307,8 @@ narrowest half that's honest (§9.6a):
 #[component]
 pub fn ItemList(
     /// Observe-only: the signature PROVES this component never mutates
-    /// the caller's list. Callers pass `items = list` (coerces) or
-    /// `items = list.read_only()`. Every memo output already is one.
+    /// the caller's list. Pass `items = list.read_only()`
+    /// for a signal or memo.
     items: ReadSignal<Vec<Item>>,
 
     /// Report-up only: this child can push a selection out but cannot
@@ -578,7 +578,7 @@ pub fn ContactPicker(
         contacts.get().into_iter()
             .filter(|c| c.name.to_lowercase().contains(&q))
             .collect()
-    });
+    }).read_only();
     let none_match = memo(move || visible.get().is_empty());
 
     ui! {

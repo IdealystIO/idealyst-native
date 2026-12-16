@@ -253,7 +253,7 @@ pub fn is_supported(capability: Capability) -> bool;
   permission (asking is that SDK's job, not this one's).
 - **Words.** Windows needs an accessible description for the overlay
   ("3 unread"): it comes from `app_icon_labels()`, English until the app
-  installs its own, and the count text is a `Fn(u32) -> String` (§9.6b).
+  installs its own, and the count text is a `Fn(u32) -> String` ([idealyst-components](../../.claude/skills/idealyst-components/SKILL.md) §9.6b).
   Nothing else in the crate shows words.
 - **Not here:** badge text, progress states, dock menus, a dock tile drawn
   by the app (that is a `graphics` surface in the tile, and nobody has
@@ -360,7 +360,7 @@ Designing more now would be guessing at the multi-window API.
 
 ## Testing
 
-Per CLAUDE.md §1 and §8, every capability lands with tests:
+Per [AGENTS.md](../../AGENTS.md) §1 and §8, every capability lands with tests:
 
 - **Policy tests on host-mock (every capability).** Each crate's
   `policy.rs` decides what the platform is told: `use_badge` sets and

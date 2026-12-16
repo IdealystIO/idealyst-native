@@ -5,9 +5,8 @@ description: The deeper reactivity surface in THIS repo — memo/rx!, untrack, s
 
 # Reactivity in depth
 
-The everyday surface — the `signal()` function, `effect!`, `watch` — is covered by the
-[idealyst-components](../idealyst-components/SKILL.md) skill and the
-[[reactivity]] MCP guide. **This** skill is the layer beneath: derived state,
+See the [reactivity guide](../../../crates/mcp/catalog/guides/reactivity.md) for everyday usage and
+[idealyst-components](../idealyst-components/SKILL.md) for prop and rendering conventions. **This** skill is the layer beneath: derived state,
 tracking control, reactive control flow, and the edges you hit only sometimes.
 
 Authoritative long-form reference (kept in sync, also served by the MCP):
@@ -17,7 +16,7 @@ Ground truth is the source below — read it before guessing at semantics.
 ## Ground-truth source files
 
 Everything is re-exported under `runtime_core::…`, but `runtime-core` is now a
-77-line root over `runtime_vocabulary::glue` — the implementations live here:
+thin root over `runtime_vocabulary::glue` — the implementations live here:
 
 | Surface | File |
 | --- | --- |
@@ -33,8 +32,8 @@ Everything is re-exported under `runtime_core::…`, but `runtime-core` is now a
 
 | You need… | Use | Notes |
 | --- | --- | --- |
-| Derived value read in many places / expensive | `memo(move \|\| expr)` → `ReadSignal<T>` | change-gated (`PartialEq`); `memo_with(eq,f)` for no-`PartialEq`. Body must be pure — **no `.set()` inside** (panics); output is read-only by type. |
-| Prove a prop/handle only reads (or only writes) | `.read_only()` / `.write_only()` / `.split()` | zero-cost newtypes over the same slot; `ReadSignal` props for observe-only, `WriteSignal` for report-up. Unified `Signal` stays right for two-way (`TextInput.value`). |
+| Derived value read in many places / expensive | `memo(move \|\| expr)` → `Memo<T>` (use `.read_only()` for `ReadSignal<T>`) | change-gated (`PartialEq`); `memo_with(eq,f)` for no-`PartialEq`. Body must be pure — **no `.set()` inside** (panics); output is read-only by type. |
+| Prove a prop/handle only reads (or only writes) | `.read_only()` / `.write_only()` / `.split()` | zero-cost newtypes over the same slot; `ReadSignal` props for observe-only, `WriteSignal` for report-up. Unified `Signal` stays right for two-way (`CheckboxProps.value`). |
 | Inline live prop value from a computed expr | `rx!(expr)` | = `Reactive::derive(move \|\| expr)`. Bare `Signal` prop is already live. |
 | Read a signal without subscribing | `untrack(\|\| s.get())` | |
 | Coalesce several writes into one fan-out | nothing — it's automatic | Writes **stage** and commit in one `World::flush` at the end of the turn. There is no `batch(…)` on the author surface. |
@@ -49,10 +48,11 @@ Everything is re-exported under `runtime_core::…`, but `runtime-core` is now a
 
 ## Model: dispose-on-hide
 
-`when` / `switch` / a reactive `for` rebuild the active branch from scratch and
+`when` and `switch` rebuild the active branch when it changes and
 **drop** the hidden branch's effects and subscriptions. State in a branch that
 goes away is **lost** — hoist state that must survive a toggle into the parent
-scope.
+scope. Keyed lists retain rows across reordering on hosts with splice support.
+The anchored fallback rebuilds rows and loses their state.
 
 ## Sharp edges (recognize these in the wild)
 
@@ -114,11 +114,11 @@ scope.
   component-hygiene guide used to say `.get_untracked()` unqualified,
   which does not compile against a `Signal`.
 
-## Keep docs aligned (CLAUDE.md §2)
+## Keep docs aligned ([AGENTS.md](../../../AGENTS.md) §2)
 
 If you change reactive semantics, update
 `crates/mcp/catalog/guides/reactivity-in-depth.md` (and `reactivity.md` for the
 surface) in the same change, and add/extend tests in
 `crates/runtime/world/src/tests.rs` (kernel semantics) or
 `crates/runtime/vocabulary/tests/glue_reactive_surface.rs` /
-`async_reactive.rs` (author surface) (CLAUDE.md §1, §8).
+`async_reactive.rs` (author surface) ([AGENTS.md](../../../AGENTS.md) §1, §8).

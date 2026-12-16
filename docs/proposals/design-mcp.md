@@ -25,6 +25,8 @@ when adapting it to a screen. A typed model gives the checker and the
 generator a share of that work. The agent can review the design before
 it exports any Rust.
 
+The §9 references below point to [idealyst-components](../../.claude/skills/idealyst-components/SKILL.md).
+
 | Mistake | Why it happens | What the model does |
 |---|---|---|
 | `title = "…"` where the prop wants `"…".to_string()`; `label = "…"` where `Field` wants `Some("…".to_string())`; `columns = 2` where `FieldGrid` wants `2_usize` | prop spelling depends on each prop's exact type and the `#[props]` wrapping rules | the value is data (`{"text": "…"}`); codegen spells it from the prop's real type |
@@ -34,7 +36,7 @@ it exports any Rust.
 | `ButtonVariant::Outlined` vs `variant::Outlined`, `tone::Danger` vs `Tone::Danger` | open-set markers and enums are spelled differently per component | the value is a choice key from the catalog; codegen writes the path and its `use` |
 | `Rc::new(closure)` in a prop position that won't coerce (the `settings_form` recipe carries a comment explaining the workaround) | handler types are trait objects | handlers are named entries; codegen binds them with `handle(…)` |
 | `View(...)`, `Image(...)` PascalCase primitives, routed to component dispatch | §9.2 casing rule | node kinds come from the catalog; the generator writes the canonical name |
-| `.into_element()` after `ui!` (811 of them in one app) | copied from an old example | the generator never writes it |
+| `.into_element()` after `ui!` | copied from an old example | the generator never writes it |
 | children pushed into a `Vec<Element>` outside `ui!`, unkeyed reactive `for` | §9.3, §9.4 | children are tree nodes; a `for` over state needs a `key` to validate |
 | an `Option` handler wired to a no-op closure | §9.6 | an unset handler prop is absent from the generated call |
 | `Signal<T>` prop where `ReadSignal<T>` is enough; a two-way prop given a plain value | §9.6a | bindings are checked against the prop's capability |
@@ -451,7 +453,7 @@ show the boundary.
   output first. With `write` and `check` on, run `cargo check` after
   writing. Compiler errors belong to export and leave the JSON usable.
 
-Keep the generator accountable to CLAUDE.md §9. Leave default props
+Keep the generator accountable to [idealyst-components](../../.claude/skills/idealyst-components/SKILL.md) §9. Leave default props
 and absent optional handlers out, use the narrowest signal capability
 and key reactive loops. The
 [fixture proof](../../crates/design/fixture/tests/proof.rs) compares the

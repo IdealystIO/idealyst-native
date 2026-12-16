@@ -55,7 +55,7 @@ windows that arm the flag) × (full-tree cost per pass).
 
 1. Enable `debug-stats` on the app (forward to
    `runtime-vocabulary/debug-stats` and the backend's `debug-stats`; see
-   CLAUDE.md §6 — there is no `runtime-core/debug-stats`).
+   [profiling skill](../.claude/skills/profiling/SKILL.md) — there is no `runtime-core/debug-stats`).
 2. Run with `IDEALYST_LAYOUT_TRACE=1`; each `[layout-trace] pass …` line is
    one full-tree pass.
 3. Drive navigation over the Robot bridge (`find_element` → the `link` →

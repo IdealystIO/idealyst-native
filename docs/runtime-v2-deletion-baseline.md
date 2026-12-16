@@ -1029,7 +1029,7 @@ Verified present and compiling, not merely reported:
   `runtime-vocabulary`, which is another owner's crate. **It should be
   restored, not accepted** — what is lost is the interactive swipe-back
   gesture and system-Back integration on iOS/Android, which is
-  platform-idiomatic *input*, not a cosmetic divergence, so CLAUDE.md §7
+  platform-idiomatic *input*, not a cosmetic divergence, so [AGENTS.md](../AGENTS.md) §7
   argues for restoring it rather than against.
 - **The two runtime-server native client shells — CLOSED, and the stage-2
   diagnosis was wrong.** They are **not** the same seam as the dev-chain

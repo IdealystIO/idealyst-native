@@ -102,7 +102,10 @@ expression, so the existing closing paren still closes the call, and
 `Signal::new(v)` still compiles (it's what `signal(v)` delegates to) but is
 flagged by the linter as the redundant spelling.
 
-## `memo` returns `ReadSignal<T>`
+## `memo` returns `ReadSignal<T>` in 0.3
+
+For the current runtime, `memo` returns `Memo<T>`. Use `.read_only()` for a
+`ReadSignal<T>` prop. The examples below describe the 0.3 migration.
 
 A memo is a pure derivation; 0.2's writable `Signal<T>` return let you
 `.set()` a memo's output — the write "worked" until the next dependency
@@ -146,7 +149,7 @@ identical generational stale-write no-op. Only the *type* narrows, and there
 is deliberately no `Deref` between the halves (deref would hand the other
 capability back).
 
-Prop guidance (CLAUDE.md §9.6a): declare the **narrowest half the component
+Prop guidance ([idealyst-components](../.claude/skills/idealyst-components/SKILL.md) §9.6a): declare the **narrowest half the component
 needs**. `ReadSignal<T>` when it only observes — the signature then proves it
 can't mutate the caller's state; `WriteSignal<T>` when a child only reports
 upward — it can't accidentally subscribe itself; unified `Signal<T>` only for

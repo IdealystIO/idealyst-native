@@ -11,7 +11,7 @@ it claims to support. Most of the bugs this project has shipped and then had to 
 "works on web, silently broken on a native backend" — those are the ones this file exists
 to catch.
 
-> **Golden rule (CLAUDE.md §7):** the backend decides *how* something renders; it must not
+> **Golden rule ([AGENTS.md](../../../AGENTS.md) §7):** the backend decides *how* something renders; it must not
 > change *what* the user observes. If you find yourself reaching for `if platform == X` in
 > framework/backend code to make a component look right, the backend is wrong at its root —
 > fix it there, don't patch the call site. A per-platform fudge factor ("subtract 2px on iOS
@@ -32,7 +32,7 @@ to catch.
 3. **First paint counts.** Several bugs here were "renders correctly after a resize / a
    tap / a navigation, but the *first* frame is wrong." Don't resize the window to make it
    look right and then call it fixed — watch the very first paint.
-4. **Every bug fix lands with a regression test (CLAUDE.md §8).** If you fixed something
+4. **Every bug fix lands with a regression test ([AGENTS.md](../../../AGENTS.md) §8).** If you fixed something
    here, add the test that fails before and passes after, named after the bug.
 
 ---
@@ -70,7 +70,7 @@ to catch.
   (ToastHost, transient banners) that doesn't set `NOT_FOCUSABLE | NOT_TOUCHABLE` blocks
   **all** app touches behind it. This is the recurring "Android hamburger / whole screen is
   dead" bug. Test: show a toast, then try to tap anything underneath it on Android.
-- **Optional callbacks: bind only when present (§9.6).** A component with an
+- **Optional callbacks: bind only when present ([idealyst-components](../../../.claude/skills/idealyst-components/SKILL.md) §9.6).** A component with an
   `Option<Rc<dyn Fn()>>` prop must conditionally attach the handler, never wire an
   unconditional no-op closure. A silent no-op handler blocks hit-test fall-through on some
   backends. Test: a component with `on_press = None` must let taps fall through to whatever

@@ -4,7 +4,7 @@
 > animation system ([`animation.md`](animation.md)). Its trait sketch below
 > is written as additions to a single backend trait; in the current
 > architecture the same surface would be a new `runtime_vocabulary::caps`
-> capability trait (or, per CLAUDE.md rule 3, a scene-`Registry`
+> capability trait (or, per [AGENTS.md](../AGENTS.md) rule 3, a scene-`Registry`
 > extension), with the same methods.
 
 The "Layer 2" of the touch system per [native-touch-plan.md](native-touch-plan.md).

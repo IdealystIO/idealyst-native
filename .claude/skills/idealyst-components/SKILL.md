@@ -1,94 +1,85 @@
 ---
 name: idealyst-components
-description: How to implement an idea-ui component idiomatically in THIS repo — the #[props] + #[component] + ui! shape, signature choice, children flattening, reactive routing, and tests. Use when writing a new component, modifying one in crates/ui/idea-ui/src/components/, or reviewing whether a component conforms to the canonical shape.
+description: Author or review Idealyst components in this repo, including idea-ui. Covers component macros, props, children, reactive rendering, callbacks, labels and tests.
 ---
 
-# Implementing an idea-ui component
+# §9 Component implementation standards
 
-Every component in `crates/ui/idea-ui/src/components/` follows **one** canonical
-shape. This skill is the practical checklist for writing or reviewing one. The
-binding rules live in `CLAUDE.md` §9 (Component implementation standards) — this
-skill is how to satisfy them, not a replacement for them.
+Use the [worked guide](../../../crates/mcp/catalog/guides/idiomatic-components.md) and [reactivity skill](../idealyst-reactivity/SKILL.md) alongside these rules. Example filenames below are in [idea-ui components](../../../crates/ui/idea-ui/src/components/).
 
-Authoritative long-form reference (kept in sync, also served by the MCP):
-[`crates/mcp/catalog/guides/idiomatic-components.md`](../../../crates/mcp/catalog/guides/idiomatic-components.md).
-Read it for the full worked template; use the files below as ground truth.
+## §9.1 Declare components with `#[component]`
 
-## Canonical reference files (read these, don't guess)
-
-| Pattern | File |
-| --- | --- |
-| Leaf, single reactive prop routed to a style sink | `crates/ui/idea-ui/src/components/divider.rs` |
-| Container: owned props + `ChildList::append_to` flatten | `crates/ui/idea-ui/src/components/card.rs`, `stack.rs`, `center.rs` |
-| Structural branch as `if` / `match` inside `ui!` + controlled `Signal` | `crates/ui/idea-ui/src/components/checkbox.rs`, `select.rs`, `calendar.rs` |
-| When a direct `when` / `switch` is legitimate (and how to mark it) | `crates/ui/idea-ui/src/components/mod.rs` (module docs) |
-| Full reactive fast-path split (static vs live, slot overrides) | `crates/ui/idea-ui/src/components/button.rs` |
-| `#[props]` macro behavior (what wraps / what's skipped) | `crates/runtime/macros-expand/src/props_attr.rs` |
-| `#[component]` args + signature rules | `crates/runtime/macros-expand/src/component_attr.rs`, `invocation_macro.rs` |
-
-## The shape, in order
-
-**1. Props struct — `#[props]` ABOVE the derives.**
+Use a PascalCase function matching the tag. Prefer inline props.
 
 ```rust
-#[runtime_core::props]           // rewrites data fields T → Reactive<T>
-#[derive(Default, IdealystSchema)]
-pub struct FooProps {
-    /// Doc comment on EVERY field (IdealystSchema records it for the catalog).
-    pub label: String,           // → Reactive<String>
-    pub tone: ToneRef,           // → Reactive<ToneRef>
-    pub on_change: Rc<dyn Fn(bool)>,   // handler — left alone
-    pub children: Vec<Element>,        // children — left alone
-    #[prop(static)]
-    pub style: Option<Rc<StyleSheet>>, // forced bare (non-reactive override)
+#[component]
+pub fn Badge(label: String, #[prop(default = 3)] count: i32) -> Element {
+    ui! { text { move || format!("{} ({})", label.get(), count.get()) } }
 }
 ```
 
-`#[props]` skips handlers (`Rc`/`Arc`/`Box<dyn Fn>`), children (`Element`/`Vec`/
-`ChildList`), imperative handles (`Ref`/`Bound`/`Bindable`/`RefFill`/`Action`),
-and already-reactive sources (`Signal`/`Reactive`/`Rx`). `Option<Inner>` is
-looked through. Overrides: `#[prop(static)]` forces bare `T`; `#[prop(reactive)]`
-forces the wrap. Hand-write `impl Default` when a field can't derive it.
+[Inline expansion](../../../crates/runtime/macros-expand/src/inline_props.rs) generates props, Default, BuildElement and the type alias that lets a tag and function share a name. The macro allows `non_snake_case`. Extend the macro for missing functionality. Avoid manual dispatch, custom builder glue, name conversion and central registries.
 
-**2. The fn — exactly one param, signature picks leaf vs container.**
+- Ordinary data becomes `Reactive<T>`. [Wrapping rules](../../../crates/runtime/macros-expand/src/props_attr.rs) skip handlers, elements, vectors, handles and signals, looking through `Option`. Force a choice with `#[prop(static)]` or `#[prop(reactive)]`.
+- Set inline defaults with `#[prop(default = expr)]`. For a model, element or memo without a default, use `#[prop(required)]`. It passes the declared type through and excludes a default. Both tag macros check required fields at compile time. A `children: Vec<Element>` parameter receives the block.
+- Use explicit props for schema derives, preview controls or custom defaults. Put `#[props]` above derives, document each field and derive or implement `Default`. The [dispatch glue](../../../crates/runtime/macros-expand/src/invocation_macro.rs) implements `BuildElement` and aliases the tag to the props type. `#[component(default(field = expr))]` customizes tag defaults. See `Divider(props: &DividerProps)` for a borrowed leaf and `#[component(children)]` with owned props in `Card`. The owned signature lets the body move children. The `children` attribute documents the intent. Use `#[component(external)]` for Web Component export. Direct function calls follow the actual Rust signature.
 
-- Leaf/passive → `#[component] pub fn Foo(props: &FooProps) -> Element`.
-- Container → `#[component(children)] pub fn Foo(props: FooProps) -> Element`,
-  then flatten:
-  ```rust
-  let mut children: Vec<Element> = Vec::with_capacity(props.children.len());
-  for c in props.children { ChildList::append_to(c, &mut children); }
-  ui! { view(style = s) { children } }
-  ```
-- Other args: `#[component(default(field = expr))]`, `#[component(external)]`.
+## §9.2 Render with `ui!`
 
-**3. Body — `ui!`. Primitives lowercase, components PascalCase, strictly.**
-Build children inside the macro (`for … , key = expr { }`, `if`/`match`, splats).
-Route a reactive prop via `match props.x.clone() { Reactive::Static(v) => sink.x(v),
-dynamic => sink.x(derived(move || dynamic.get())) }` — always read `.get()`
-INSIDE the closure so the effect subscribes. A structural branch (a node that
-exists only in some states) is `if` / `match` inside `ui!`, never a hand-called
-`runtime_core::when` / `switch` (lint: `prefer-ui-control-flow`). The only two
-exceptions — static-prop fast path, keyed rebuild of one shape — are listed in
-`components/mod.rs` and carry `// idealyst-lint-disable-next-line
-prefer-ui-control-flow -- <reason>`. Optional callbacks: bind only when `Some` (never an unconditional
-no-op closure).
+Use one syntax throughout a component. Keep consistent `jsx!` files in that style. Explain departures in teaching examples or document the technical limitation and link its issue. Both macros produce an `Element`. Omit redundant `.into_element()` even in examples. A standalone builder can still need conversion.
 
-**4. Tests — non-negotiable (CLAUDE.md §1, §8).**
-`install_idea_theme(light_theme())`, build the component, `match` the returned
-`Element` and assert on `resolve_style(...)`. Bug fixes ship a regression test
-named after the bug. Run `cargo test -p idea-ui`.
+Use lowercase primitive tags such as `view`, `text_input` and `keyboard_avoiding_view`. See the [canonical list](../../../crates/runtime/macros-parse/src/primitives.rs). PascalCase tags such as `Image` and `Link` dispatch to components via `BuildElement`. Convert stray primitive spellings as you edit.
 
-## Reviewing a component
+Pass reactive props directly to compatible sinks (see `divider.rs`). When splitting a static fast path from a live one, match `Reactive::Static(v)` and read the dynamic source with `.get()` inside the tracked closure. See `button.rs` for slot overrides.
 
-Walk the checklist at the bottom of the reference guide. The machine-checkable
-subset is caught by `idealyst lint` (`prefer-signal-fn`, `prefer-ui-macro`,
-`component-pascal-case`, …) — run it before claiming conformance.
-When building with the Idealyst MCP, run `lint_project` before finishing and
-fix every diagnostic until it reports clean.
+## §9.3 Build children inline
 
-## When you edit a component, keep docs aligned (CLAUDE.md §2)
+```rust
+ui! {
+    view() {
+        Header()
+        for row in rows, key = row.id { Row(item = row) }
+        children
+    }
+}
+```
 
-If you change a component's behavior or its canonical shape, update
-`crates/mcp/catalog/guides/idiomatic-components.md` and `component-hygiene.md` in
-the same change — they're the served docs and drift silently otherwise.
+Write new siblings where they render. A push loop or collected vector hides the iteration from macro scope and key handling. Splat received children by bare identifier. For owned containers, `card.rs` and `center.rs` use this pattern.
+
+```rust
+let mut children = Vec::with_capacity(props.children.len());
+for child in props.children {
+    ChildList::append_to(child, &mut children);
+}
+ui! { view() { children } }
+```
+
+`ChildList` appends vectors as siblings and pushes a single Element intact, including a fragment.
+
+## §9.4 Put conditions and iteration inside the tree
+
+Use `if`, `if let`, `match` and `for` inside `ui!`. Static collections can omit keys. Reactive collections require a stable key. Hosts with splice support reconcile by key. The anchored fallback rebuilds rows. Keep reads in the branch condition so changes are tracked. See `checkbox.rs`, `select.rs` and `calendar.rs`. Direct `when` or `switch` needs one of the two reasons in `components/mod.rs` (static-prop fast path or keyed rebuild of one shape) and a local `// idealyst-lint-disable-next-line prefer-ui-control-flow -- <reason>`.
+
+When already editing `websites/website/src/pages/further_reading.rs`, convert both prebuilt row vectors to inline loops.
+
+## §9.5 Keep helpers local
+
+A file-local, zero-argument `fn phones() -> Element` used once can stay a plain helper, as in `websites/website/src/pages/targets.rs`. Promote it to a component as soon as it takes parameters, gains variants or has a second call site. Use named props such as `Phones(variant = choice)`.
+
+## §9.6 Attach optional callbacks only when present
+
+Use `Handler` or `Handler<dyn Fn(String)>` (aliases over `Rc`). For handlers taking references, use `Rc::new`. For owned arguments, construct with `handle(move |value: String| …)` or use `handle(move || …)` for zero arguments during build to capture the owner for state created later. For an `Option<Handler>`, attach inside `if let Some(cb) = on_press`. A dummy listener can claim a hit or change event routing. Test the absent case.
+
+Distinguish intentional interception. Modal keeps its backdrop pressable and can swallow back events even without an app callback (see `DismissRouting` and `assemble_overlay` in `modal.rs`). Button has a non-optional `on_click` with a no-op default.
+
+### §9.6a Signal capabilities
+
+Observe via `ReadSignal<T>`, report via `WriteSignal<T>` and reserve `Signal<T>` for two-way state like `CheckboxProps.value`. Pass `.read_only()`, `.write_only()` or the appropriate half of `.split()`. For a `memo(...)` result, call `.read_only()` to obtain a read signal.
+
+### §9.6b Replaceable labels
+
+Read visible and accessible words from `idea_ui::ui_labels()`, `idea_ui_layout::layout_labels()` or the SDK's label set. Include glyph names, placeholders, loading and empty states, device fallbacks and dialog titles. Add a field with an English default for each new label. Use a function such as `Rc<dyn Fn(usize) -> String>` for interpolated text so translations control word order. Install translations before mounting with `install_ui_labels` or `install_layout_labels`. Let per-instance props win. See [UiLabels](../../../crates/ui/idea-ui/src/labels.rs).
+
+## §9.7 Finish the touched file
+
+Apply these standards throughout component files you edit. Keep cleanup local. Follow [AGENTS.md §§1, 2 and 8](../../../AGENTS.md). For style tests install the theme with `install_idea_theme(light_theme())`, inspect the returned element and assert resolved styles with `resolve_style`. Run `cargo test -p idea-ui` for idea-ui changes. Check `idealyst lint` and, when using MCP, `lint_project`. Fix diagnostics and review the guide checklist. Update the served guide and [component hygiene](../../../crates/mcp/catalog/guides/component-hygiene.md) alongside relevant behavior or convention changes.

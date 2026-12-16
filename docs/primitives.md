@@ -447,7 +447,7 @@ independently-coloured underline, so the framework draws that one
 itself), and tiled rects off the shaped glyph geometry on the GPU
 renderer. Wavy is deliberately absent — Apple's public underline enum
 has no wavy pattern, and a style that silently flattens to a straight
-line on one platform is the divergence CLAUDE.md §7 rules out.
+line on one platform is the divergence [AGENTS.md](../AGENTS.md) §7 rules out.
 
 **Links.** A run can be a link: `TextRun::new("docs").with_link(url)`.
 Each host renders it as a real link — an `<a href target=_blank

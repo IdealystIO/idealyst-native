@@ -40,7 +40,7 @@ that layer.
 
 ## Design tenets
 
-- **Core gets the primitive; the SDK gets the composition.** Per CLAUDE.md §3,
+- **Core gets the primitive; the SDK gets the composition.** Per [AGENTS.md](../AGENTS.md) §3,
   the bare `Recognizer` trait + state enum live in `runtime_shared::touch`
   (so the four stock recognizers can implement them and stay in the shared
   substrate; they are re-exported flat under `runtime_core::…`). The
@@ -294,7 +294,7 @@ APIs stay.
 
 ## Part 5 — Testing
 
-Per CLAUDE.md §1 & §8, the arbiter is core-adjacent coordination logic and must
+Per [AGENTS.md](../AGENTS.md) §1 & §8, the arbiter is core-adjacent coordination logic and must
 land with a full unit matrix (the recognizers already have ~850 lines of FSM
 tests to mirror):
 
