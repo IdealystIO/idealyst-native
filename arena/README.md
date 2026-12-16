@@ -178,3 +178,6 @@ Reports estimate USD from `rates.toml` using native CLI usage. Total input
 includes cache reads and cache writes. The report lists both cache counts
 separately and applies the corresponding rates. Unpriced models and runs
 without usage have no cost estimate.
+
+For short, binary tasks and per-arm time, token and cost comparisons, see
+the [small-task suite](small-tasks/README.md).

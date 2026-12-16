@@ -1,0 +1,4 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -60,0 +61 @@
++        "es" => "Espacio de trabajo",

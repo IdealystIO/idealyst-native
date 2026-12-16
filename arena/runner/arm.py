@@ -5,11 +5,13 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess as sp
 import time
 import tomllib
 
-from pricing import usage
+from pricing import cost_usd, usage
+import small_suite
 
 ROOT = Path("/workspaces/idealyst-native")
 IMAGE = "idealyst-arena-runner"
@@ -20,7 +22,8 @@ def parse_arm(value):
     if len(parts) in (2, 3):
         agent, model = parts[:2]
         effort = parts[2] if len(parts) == 3 else None
-        if agent == "claude" and model in ("opus", "sonnet", "haiku"):
+        if agent == "claude" and model in ("opus", "sonnet", "haiku", "claude-opus-5-5",
+                                         "claude-sonnet-5-5", "claude-haiku-5-5"):
             if effort in (None, "low", "medium", "high", "max"):
                 return agent, model, effort
         if agent == "codex" and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", model):
@@ -100,6 +103,7 @@ def main():
     parser.add_argument("scenario")
     parser.add_argument("index", type=int)
     parser.add_argument("arm", type=parse_arm)
+    parser.add_argument("--small-task", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--mcp", choices=["plain", "design"], default="plain")
     parser.add_argument("--lint-gate", action="store_true",
                         help="ask the implementer to run lint_project and fix all diagnostics")
@@ -107,6 +111,8 @@ def main():
     parser.add_argument("--defer-record", action="store_true",
                         help="score and tear down, then run arena record separately")
     args = parser.parse_args()
+    if args.small_task and (args.action != "start" or args.lint_gate or args.mcp != "plain"):
+        parser.error("small tasks use start with the plain MCP and prompt")
     if args.lint_gate and args.mcp != "plain":
         parser.error("--lint-gate requires plain MCP")
     sid, idx, mode, port = args.scenario, args.index, args.mcp, str(args.port)
@@ -117,7 +123,12 @@ def main():
     sha = (fw / ".arena-commit").read_text().strip()
     name = f"arena-run-{sid}-{mode}-{idx}"
     scenario = Path("arena/scenarios") / sid
+    task_spec = small_suite.tasks(fw).get(sid) if args.small_task else None
+    if args.small_task and not task_spec:
+        parser.error("unknown small task in snapshot")
     relative = Path(sid) / f"run-{idx}"
+    if task_spec:
+        relative = Path("small-tasks") / relative
     host = fw.parent / relative
     run = Path("/workspaces/arena-runs") / relative
     metadata = dict(type="arena.arm", agent=agent, model=model, mcp=mode, commit=sha)
@@ -132,6 +143,14 @@ def main():
 
     setup_path = host / "setup.json"
 
+    def write_small_result(status, elapsed=None, counts=None):
+        counts = counts or {}
+        tokens = {field: counts.get(field) for field in small_suite.TOKEN_FIELDS}
+        arm = ":".join(part for part in (agent, model, reasoning) if part)
+        result = dict(task=sid, arm=arm, status=status, wall_seconds=elapsed,
+                      cost_usd=cost_usd(counts.get("resolved_model") or model, counts), **tokens)
+        (host / "small-result.json").write_text(json.dumps(result, indent=2))
+
     def record():
         if not args.defer_record:
             sp.run(["arena/target/debug/arena", "record", scenario, host, "--commit", sha], check=True)
@@ -140,7 +159,14 @@ def main():
         setup.update(status="infra-failed", infra_reason=reason)
         setup_path.write_text(json.dumps(setup, indent=2))
         print(f"infra-failed: {reason}")
-        record()
+        if task_spec:
+            stats_path = host / "usage.json"
+            seconds_path = host / "seconds"
+            write_small_result("infra-failed",
+                               float(seconds_path.read_text()) if seconds_path.exists() else None,
+                               json.loads(stats_path.read_text()) if stats_path.exists() else None)
+        else:
+            record()
 
     if args.action == "finish":
         setup = json.loads(setup_path.read_text()) if setup_path.exists() else {}
@@ -196,26 +222,43 @@ def main():
         os.environ["CLAUDE_CODE_OAUTH_TOKEN"] = (config / "claude-oauth-token").read_text().strip()
         auth = ["-e", "CLAUDE_CODE_OAUTH_TOKEN"]
     host.mkdir(parents=True, exist_ok=False)
+    docker_isolation = (["--tmpfs", f"{ROOT / small_suite.SUITE}:ro"]
+                        if task_spec else ["-p", f"127.0.0.1:{port}:{port}"])
+    build_env = ["env", f"CARGO_TARGET_DIR={ROOT / 'target/arena-small-cache'}"] if task_spec else ["env"]
     setup = dict(metadata, mcp_servers="idealyst+design" if mode == "design" else "idealyst",
                  prompt_variant="lint-gate" if args.lint_gate else "plain",
                  image=f"{IMAGE}@{sha}", image_id=output("docker", "image", "inspect", "--format", "{{.Id}}", IMAGE),
                  launcher_commit=output("git", "rev-parse", "--short", "HEAD"), status="scored")
     setup_path.write_text(json.dumps(setup, indent=2))
+    if task_spec:
+        setup.update(suite="small-tasks", task=sid)
+        small_suite.prepare(fw, host / "project", ROOT)
+        project = run / "project"
     stage = "container initialization"
     container_started = False
     try:
         sp.run(["docker", "run", "-d", "--rm", "--init", "--name", name, "--label", "arena-run",
-                "--cap-add", "NET_ADMIN", "--cap-add", "NET_RAW", "-p", f"127.0.0.1:{port}:{port}",
+                "--cap-add", "NET_ADMIN", "--cap-add", "NET_RAW", *docker_isolation,
                 "-v", f"{fw}:{ROOT}:ro", "-v", f"{fw}/target:{ROOT}/target",
                 "-v", f"{host}:{run}", "-e", f"ARENA_AGENT={agent}", *auth, setup["image_id"]], check=True)
         container_started = True
         setup["agent_cli"] = output(*execute(agent, "--version"))
         setup_path.write_text(json.dumps(setup, indent=2))
         wait_for(lambda: output("docker", "logs", name), "firewall ok: open web blocked")
-        project = output(*execute("arena", "scaffold", scenario, ROOT, "--run-dir", run,
-                                  "--index", str(idx))).splitlines()[-1]
-        (host / "proj.txt").write_text(project)
-        prompt = tomllib.loads((fw / scenario / "scenario.toml").read_text())["prompt"]
+        if task_spec:
+            stage = "small-task starter prebuild"
+            prompt = task_spec["prompt"] + (
+                "\nMake only the requested change in src/. Run cargo test locally to check your work. "
+                "The evaluator runs headless."
+            )
+            with (host / "prebuild.log").open("w") as log:
+                sp.run(execute(*build_env, *small_suite.CARGO_TEST, "--no-run", cwd=project),
+                       stdout=log, stderr=sp.STDOUT, check=True)
+        else:
+            project = output(*execute("arena", "scaffold", scenario, ROOT, "--run-dir", run,
+                                      "--index", str(idx))).splitlines()[-1]
+            prompt = tomllib.loads((fw / scenario / "scenario.toml").read_text())["prompt"]
+        (host / "proj.txt").write_text(str(project))
         servers, task = inputs(project, mode, prompt, args.lint_gate)
         (host / Path(project).relative_to(run) / ".mcp.json").write_text(json.dumps({"mcpServers": servers}))
         (host / "task-prompt.txt").write_text(task)
@@ -228,11 +271,40 @@ def main():
         start = time.monotonic()
         with transcript.open("w") as out, (host / "impl-stderr.log").open("w") as err:
             print(json.dumps(metadata), file=out, flush=True)
-            sp.run(execute("env", "MCP_TIMEOUT=120000", *command(agent, model, servers, task, reasoning),
+            sp.run(execute(*build_env, "MCP_TIMEOUT=120000", *command(agent, model, servers, task, reasoning),
                            cwd=project), stdout=out, stderr=err, check=True)
-        (host / "seconds").write_text(str(time.monotonic() - start))
+        elapsed = time.monotonic() - start
+        (host / "seconds").write_text(str(elapsed))
         stats = dict(metadata, **usage(transcript))
         (host / "usage.json").write_text(json.dumps(stats, indent=2))
+
+        if task_spec:
+            # Stage checks only after the implementer process exits. Keep the
+            # trusted Cargo manifest and lockfile, and evaluate submitted src/.
+            evaluation = host / "evaluation"
+            small_suite.prepare(fw, evaluation, ROOT)
+            shutil.rmtree(evaluation / "src")
+            submitted = host / "project/src"
+            if not submitted.is_dir() or submitted.is_symlink() or any(
+                path.is_symlink() for path in submitted.rglob("*")
+            ):
+                write_small_result("fail", elapsed, stats)
+                (host / "check.log").write_text("Expected regular source files under src/.\n")
+                return
+            shutil.copytree(submitted, evaluation / "src", copy_function=shutil.copy)
+
+            def cargo(*cmd):
+                return sp.run(execute(*build_env, *cmd, cwd=run / "evaluation"), text=True,
+                              stdout=sp.PIPE, stderr=sp.STDOUT)
+
+            passed, log = small_suite.evaluate(fw, evaluation, task_spec, cargo)
+            (host / "check.log").write_text(log)
+            reason = infrastructure_error(log)
+            if reason:
+                return infra_failed(reason)
+            write_small_result("pass" if passed else "fail", elapsed, stats)
+            print(f"{sid}: {'pass' if passed else 'fail'}")
+            return
 
         def build(log_name):
             with (host / log_name).open("w") as log:
@@ -274,7 +346,7 @@ def main():
             raise
         infra_failed(reason)
     finally:
-        if container_started and setup["status"] == "infra-failed":
+        if container_started and (task_spec or setup["status"] == "infra-failed"):
             sp.run(["docker", "rm", "-f", name], check=False)
 
 

@@ -1,0 +1,8 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -35,0 +36 @@
++    let name = signal(String::new());
+@@ -39 +40,2 @@
+-            button(label = "Submit")
++            text_input(value = name, on_change = move |value| name.set(value), placeholder = "Display name")
++            button(label = "Submit", disabled = move || name.get().trim().chars().count() < 2)

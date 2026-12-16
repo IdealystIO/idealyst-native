@@ -1,0 +1,7 @@
+--- a/src/store.rs
++++ b/src/store.rs
+@@ -30 +30,3 @@
+-    pub fn cancel(&mut self) {}
++    pub fn cancel(&mut self) {
++        self.pending = None;
++    }

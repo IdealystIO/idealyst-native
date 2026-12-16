@@ -1,0 +1,10 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -30 +30,6 @@
+-    ui! { text(move || count.get().to_string()) }
++    ui! {
++        view() {
++            text(move || count.get().to_string())
++            button(label = "Increment", on_click = move || count.update(|current| current + 1))
++        }
++    }

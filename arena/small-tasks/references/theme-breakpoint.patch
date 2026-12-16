@@ -1,0 +1,5 @@
+--- a/src/labels.rs
++++ b/src/labels.rs
+@@ -18 +18 @@
+-    Length::Px(16.0)
++    Length::Px(runtime_core::breakpoints().md_min)

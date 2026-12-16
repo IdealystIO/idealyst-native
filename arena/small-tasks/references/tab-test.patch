@@ -1,0 +1,13 @@
+--- a/src/labels.rs
++++ b/src/labels.rs
+@@ -19,0 +20,10 @@
++
++#[cfg(test)]
++mod tests {
++    use super::tab_title;
++
++    #[test]
++    fn search_tab_title() {
++        assert_eq!(tab_title(1), "Search");
++    }
++}

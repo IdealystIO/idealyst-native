@@ -1,0 +1,49 @@
+[[task]]
+id = "copy-label"
+prompt = 'In CopyPanel rename the existing "Copy" button to "Copy snippet".'
+
+[[task]]
+id = "counter-button"
+prompt = 'In Counter, add an "Increment" button. Each press must add one to the existing count signal and update the displayed count, which starts at zero.'
+
+[[task]]
+id = "badge-prop"
+prompt = 'Add an optional String prop named prefix to StatusBadge, defaulting to an empty string. Show the prefix directly before the label. Set prefix to "Status: " at the App call site.'
+
+[[task]]
+id = "todo-row"
+prompt = 'Add a third seed todo with ID 3 and title "Ship". Keep both existing todos in their current order.'
+
+[[task]]
+id = "details-toggle"
+prompt = 'In CopyPanel, add a "Toggle details" button and a text line reading "Run this command in your terminal." The text starts empty and alternates between the instruction and an empty string with each press. Keep the existing Copy button.'
+
+[[task]]
+id = "tab-test"
+prompt = 'Add a Rust unit test named search_tab_title in src/labels.rs asserting that tab_title(1) returns "Search". Keep tab_title itself unchanged.'
+unit_test = "search_tab_title"
+
+[[task]]
+id = "rename-badge"
+prompt = 'Rename StatusBadge to ReadinessBadge throughout src/labels.rs and src/lib.rs, including the exported props name. Keep the displayed Ready label.'
+forbidden = '\bStatusBadge(?:Props)?\b'
+
+[[task]]
+id = "signup-field"
+prompt = 'In Signup, add a controlled text input with the placeholder "Display name". Disable Submit until the trimmed display name contains at least two characters.'
+
+[[task]]
+id = "copy-icon"
+prompt = 'Add the Lucide COPY glyph as the leading icon of the existing CopyPanel button. Keep its label unchanged.'
+
+[[task]]
+id = "theme-breakpoint"
+prompt = 'Fix this lint finding in src/labels.rs: panel_width returns a hard-coded layout width. Use the current theme’s medium breakpoint for the layout width instead.'
+
+[[task]]
+id = "cancel-delete"
+prompt = 'Fix DeleteDialog::cancel in src/store.rs so it clears the pending item ID. Keep open working for future items.'
+
+[[task]]
+id = "spanish-title"
+prompt = 'Teach workspace_title to return "Espacio de trabajo" for locale "es". Keep English and unknown locales returning "Workspace".'

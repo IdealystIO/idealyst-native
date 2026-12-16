@@ -1,0 +1,4 @@
+--- a/src/store.rs
++++ b/src/store.rs
+@@ -16,0 +17 @@
++        Todo { id: 3, title: "Ship" },

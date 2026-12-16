@@ -1,0 +1,5 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -24 +24 @@
+-    ui! { button(label = "Copy") }
++    ui! { button(label = "Copy", leading_icon = icons_lucide::COPY) }

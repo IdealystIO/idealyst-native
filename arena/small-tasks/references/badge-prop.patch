@@ -1,0 +1,12 @@
+--- a/src/labels.rs
++++ b/src/labels.rs
+@@ -6,2 +6,2 @@
+-pub fn StatusBadge(label: String) -> Element {
+-    ui! { text(label) }
++pub fn StatusBadge(label: String, prefix: String) -> Element {
++    ui! { text(format!("{}{}", prefix.get(), label.get())) }
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -50 +50 @@
+-            StatusBadge(label = "Ready")
++            StatusBadge(label = "Ready", prefix = "Status: ")

@@ -1,0 +1,11 @@
+[package]
+name = "arena-small-app"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+runtime-core = { path = "../../../crates/runtime/core" }
+icons-lucide = { path = "../../../crates/ui/icons-lucide" }
+runtime-vocabulary = { path = "../../../crates/runtime/vocabulary" }

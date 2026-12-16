@@ -1,0 +1,12 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -24 +24,8 @@
+-    ui! { button(label = "Copy") }
++    let visible = signal(false);
++    ui! {
++        view() {
++            button(label = "Copy")
++            button(label = "Toggle details", on_click = move || visible.update(|shown| !shown))
++            text(move || if visible.get() { "Run this command in your terminal." } else { "" })
++        }
++    }

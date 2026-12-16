@@ -1,0 +1,13 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -8 +8 @@
+-pub use labels::{StatusBadge, StatusBadgeProps, panel_width};
++pub use labels::{ReadinessBadge, ReadinessBadgeProps, panel_width};
+@@ -50 +50 @@
+-            StatusBadge(label = "Ready")
++            ReadinessBadge(label = "Ready")
+--- a/src/labels.rs
++++ b/src/labels.rs
+@@ -6 +6 @@
+-pub fn StatusBadge(label: String) -> Element {
++pub fn ReadinessBadge(label: String) -> Element {
