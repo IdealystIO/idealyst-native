@@ -6292,6 +6292,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **idealyst-cli** — `idealyst test` no longer fails to attach to a busy
+  Chromium with "DevTools websocket handshake: Interrupted handshake
+  (WouldBlock)". The DevTools handshake waits up to 30 s, as a command does;
+  the 500 ms read timeout applies only once the session is open (#3455).
+
 - **net 2.3.0** — Uses test-net 0.3.0, so runtime-vocabulary 17.0.0's robot
   request holds and in-flight tracking share the SDK's request registry
   (#3458). [Robot guide](docs/robot.md#the-network-net).

@@ -626,6 +626,14 @@ fn http_get(port: u16, path: &str) -> Option<String> {
     String::from_utf8(body).ok()
 }
 
+/// How long a DevTools command waits for its reply, and the websocket
+/// handshake for its answer.
+const CDP_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// A session's read timeout once it is open: how often a wait for a reply
+/// or an event checks its deadline.
+const CDP_POLL: Duration = Duration::from_millis(500);
+
 /// One DevTools-protocol session (a websocket to a page target, or to the
 /// browser's own).
 struct Cdp {
@@ -641,10 +649,17 @@ impl Cdp {
     /// browser's own), on the browser at `port`.
     fn connect(port: u16, ws_url: &str) -> Result<Cdp> {
         let stream = TcpStream::connect(("127.0.0.1", port)).context("connecting to DevTools")?;
-        // Bounded reads, so a wait can time out instead of blocking forever.
-        stream.set_read_timeout(Some(Duration::from_millis(500)))?;
+        // The handshake reads under a command's budget, not the poll
+        // interval below: `tungstenite::client` takes a timed-out read as
+        // an interrupted handshake, and a loaded browser (a page for each of
+        // 15 workers in one Chromium) took longer than 500 ms to answer it
+        // (#3455, "Interrupted handshake (WouldBlock)").
+        stream.set_read_timeout(Some(CDP_REPLY_TIMEOUT))?;
         let (ws, _) =
             tungstenite::client(ws_url, stream).map_err(|e| anyhow::anyhow!("DevTools websocket handshake: {e}"))?;
+        // Then bounded reads, so a wait can time out instead of blocking
+        // forever: [`Self::read`] takes a timed-out read as "nothing yet".
+        ws.get_ref().set_read_timeout(Some(CDP_POLL))?;
         Ok(Cdp { ws: Some(ws), next_id: 1, events: VecDeque::new() })
     }
 
@@ -701,7 +716,7 @@ impl Cdp {
         self.ws()?
             .send(tungstenite::Message::text(msg.to_string()))
             .map_err(|e| anyhow::anyhow!("DevTools send {method}: {e}"))?;
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + CDP_REPLY_TIMEOUT;
         loop {
             match self.read()? {
                 Some(v) if v["id"].as_u64() == Some(id) => {
@@ -797,6 +812,36 @@ mod tests {
     fn an_unknown_device_lists_the_known_ones() {
         let err = device_preset("nokia-3310").unwrap_err().to_string();
         assert!(err.contains("iphone-14") && err.contains("pixel-7"), "{err}");
+    }
+
+    /// REGRESSION #3455: with 15 workers' pages in one Chromium, the
+    /// browser took longer than the session's 500 ms read timeout to answer
+    /// the DevTools websocket handshake, and the attach failed with
+    /// "Interrupted handshake (WouldBlock)". A stand-in DevTools endpoint
+    /// that answers the handshake after 1.5 s, and a command after 1.2 s,
+    /// must still give a working session that polls at [`CDP_POLL`].
+    #[test]
+    fn regression_3455_a_slow_devtools_handshake_still_attaches() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let devtools = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            std::thread::sleep(Duration::from_millis(1500));
+            let mut ws = tungstenite::accept(stream).unwrap();
+            let msg = ws.read().unwrap();
+            let id = serde_json::from_str::<Value>(msg.to_text().unwrap()).unwrap()["id"].clone();
+            std::thread::sleep(Duration::from_millis(1200));
+            ws.send(tungstenite::Message::text(json!({ "id": id, "result": { "ok": true } }).to_string()))
+                .unwrap();
+            // Held open until the session is done with it.
+            let _ = ws.read();
+        });
+        let mut cdp = Cdp::connect(port, &format!("ws://127.0.0.1:{port}/devtools/page/1"))
+            .expect("a handshake slower than the poll interval attaches");
+        assert_eq!(cdp.ws.as_ref().unwrap().get_ref().read_timeout().unwrap(), Some(CDP_POLL));
+        assert_eq!(cdp.call("Page.enable", json!({})).unwrap(), json!({ "ok": true }));
+        drop(cdp);
+        devtools.join().unwrap();
     }
 
     /// Real headless Chrome: the emulated page reports exactly what the run
