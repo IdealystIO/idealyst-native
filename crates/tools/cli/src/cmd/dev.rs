@@ -195,7 +195,7 @@ fn dev_env_vars(
         if m.app.server_bin.is_some() || m.app.server_manifest.is_some() {
             out.push((
                 "IDEALYST_SERVER_URL".to_string(),
-                format!("http://127.0.0.1:{}", dev_server_port(args, &m.app)),
+                http_url(connect_host(args.backend_host()), dev_server_port(args, &m.app)),
             ));
         }
     }
@@ -355,6 +355,8 @@ fn pre_launch_clear_registry(_project_dir: &Path) {}
 /// full-stack session has no static-file server of its own and falls
 /// back to `[package.metadata.idealyst.app].server_port` instead.
 pub const DEFAULT_WEB_PORT: u16 = 8080;
+const DEFAULT_SSR_PORT: u16 = 8081;
+const DEFAULT_STATIC_PORT: u16 = 8082;
 
 #[derive(clap::Args, Debug)]
 pub struct Args {
@@ -753,7 +755,7 @@ pub struct Args {
     /// HTTP port for the dev session's web server.
     ///
     /// On a project with no server declared this is the CLI's own
-    /// static-file server (default 8080). On a full-stack project
+    /// static-file server (overrides dev.toml port, default 8080). On a full-stack project
     /// (`server_bin` / `server_manifest`) the project's own server
     /// serves the bundle and the API same-origin, and `--port`
     /// overrides `[app].server_port` for it — including the
@@ -781,18 +783,19 @@ pub struct Args {
     #[arg(long, value_name = "PORT")]
     pub stream_port: Option<u16>,
 
-    /// HTTP port for the `--ssr` SSR-with-hydration server.
-    #[arg(long, default_value_t = 8081)]
-    pub ssr_port: u16,
+    /// HTTP port for `--ssr`. Overrides dev.toml ssr_port (default 8081).
+    #[arg(long, value_name = "PORT")]
+    pub ssr_port: Option<u16>,
 
-    /// HTTP port for the `--static` SSR-without-hydration server.
-    #[arg(long, default_value_t = 8082)]
-    pub static_port: u16,
+    /// HTTP port for `--static`. Overrides dev.toml static_port (default 8082).
+    #[arg(long, value_name = "PORT")]
+    pub static_port: Option<u16>,
 
-    /// Interface for the web target's static-file server.
-    /// `0.0.0.0` to expose to the LAN.
-    #[arg(long, default_value = "0.0.0.0")]
-    pub host: String,
+    /// Bind host for web, SSR, static and full-stack servers. Overrides dev.toml host.
+    /// Defaults to 0.0.0.0 for CLI-hosted web servers and container app servers,
+    /// and 127.0.0.1 for native full-stack app servers.
+    #[arg(long)]
+    pub host: Option<String>,
 
     /// Pin the Robot bridge to a specific port on the launched app.
     /// Overrides `dev.toml` and the default (ephemeral). Use when an
@@ -1117,12 +1120,37 @@ fn protect_configured_web_build(
     Ok(())
 }
 
+impl Args {
+    fn apply_listener_config(&mut self, cfg: &crate::dev_config::DevConfig, app: &build_ios::AppMetadata) {
+        if app.server_bin.is_none() && app.server_manifest.is_none() {
+            self.port = self.port.or(cfg.port);
+        }
+        self.ssr_port = self.ssr_port.or(cfg.ssr_port);
+        self.static_port = self.static_port.or(cfg.static_port);
+        if self.host.is_none() {
+            self.host = cfg.host.clone();
+        }
+    }
+
+    fn web_host(&self) -> &str {
+        self.host.as_deref().unwrap_or("0.0.0.0")
+    }
+
+    fn backend_host(&self) -> &str {
+        self.host.as_deref().unwrap_or_else(|| {
+            if in_container() { "0.0.0.0" } else { "127.0.0.1" }
+        })
+    }
+}
+
 pub fn run(mut args: Args) -> Result<()> {
     if args.events_schema {
         println!("{}", serde_json::to_string_pretty(&dev_events::json_schema())?);
         return Ok(());
     }
     let dir = crate::framework_source::abs_project_dir(&args.dir)?;
+
+    let dev_config = crate::dev_config::DevConfig::load(&dir)?;
 
     // Before anything reads a build setting. Absent, the flags and their
     // defaults stand, with nothing to compare them with.
@@ -1161,6 +1189,7 @@ pub fn run(mut args: Args) -> Result<()> {
     // manifest either way so the user sees the same error message
     // shape ("missing targets") regardless of how they invoked.
     let manifest = parse_manifest(&dir)?;
+    args.apply_listener_config(&dev_config, &manifest.app);
     let active_targets = resolve_targets(&args, &manifest.app.targets)?;
     if let Some(why) = server_flags_refused(&args, &active_targets) {
         anyhow::bail!(why);
@@ -1199,7 +1228,7 @@ pub fn run(mut args: Args) -> Result<()> {
     )?;
     let interactive = ui == crate::dev_log::Ui::Panel;
     // `[hooks]` in dev.toml: shell commands on session events.
-    let hooks = crate::dev_config::DevConfig::load(&dir).map(|c| c.hooks).unwrap_or_default();
+    let hooks = dev_config.hooks;
     if let Some(sink) = crate::dev_hooks::HookSink::new(hooks, dir.clone()) {
         session.reporter.subscribe(Box::new(sink));
     }
@@ -1565,6 +1594,7 @@ pub fn run(mut args: Args) -> Result<()> {
             None,
             &server_target,
             backend_port,
+            args.backend_host(),
             None,
             &server_log,
             prebuilt,
@@ -1598,11 +1628,8 @@ pub fn run(mut args: Args) -> Result<()> {
     let worker_declared =
         manifest.app.worker_bin.is_some() || manifest.app.worker_manifest.is_some();
     if worker_declared {
-        let jobs_cfg = crate::dev_config::DevConfig::load(&dir)
-            .map(|c| c.jobs)
-            .unwrap_or_default();
-        match jobs_cfg.as_ref() {
-            Some(jobs) if jobs.is_shared() => match spawn_worker(&dir, &manifest, jobs, backend_port) {
+        match dev_config.jobs.as_ref() {
+            Some(jobs) if jobs.is_shared() => match spawn_worker(&dir, &manifest, jobs, args.backend_host(), backend_port) {
                 Ok(child) => {
                     let pid = child.id();
                     crate::dlog!(
@@ -2763,13 +2790,13 @@ fn launch_web(
         crate::dev_log::emit(dev_events::DevEvent::ServerReady {
             target: "web".into(),
             kind: dev_events::ServerKind::RuntimeServerBridged,
-            url: format!("http://{}:{}", args.host, web_port),
+            url: format!("http://{}:{}", args.web_host(), web_port),
         });
         // Fire-and-forget browser open — matches the iOS sim
         // `open -a Simulator` UX. Spawned before `serve_static`
         // (which blocks forever) and TCP-polls until the bind lands
         // so we don't beat the server to the punch.
-        spawn_browser_opener(&args.host, web_port, args.no_open);
+        spawn_browser_opener(args.web_host(), web_port, args.no_open);
         // No livereload here — the sidecar applies every save and the
         // page is a wire client — but the page still gets the session's
         // build state for its status overlay, and the event stream, over
@@ -2777,7 +2804,7 @@ fn launch_web(
         let state_signal = dev_reload::ReloadSignal::new();
         crate::dev_log::attach_signal(&state_signal);
         serve_static(
-            &args.host,
+            args.web_host(),
             web_port,
             dir,
             // No relay: in runtime-server mode the app (and its robot
@@ -2961,9 +2988,9 @@ fn launch_web(
         crate::dev_log::emit(dev_events::DevEvent::ServerReady {
             target: "web".into(),
             kind: dev_events::ServerKind::Livereload,
-            url: format!("http://{}:{}", args.host, web_port),
+            url: format!("http://{}:{}", args.web_host(), web_port),
         });
-        spawn_browser_opener(&args.host, web_port, args.no_open);
+        spawn_browser_opener(args.web_host(), web_port, args.no_open);
         // Headless web client: with no display, nothing would ever load the
         // served page, so the app never dials the relay and the robot bridge
         // stays empty (MCP wait_for_app times out). Auto-launch a headless
@@ -2975,7 +3002,7 @@ fn launch_web(
             relay_active,
             crate::headless_client::has_display(),
         ) {
-            spawn_headless_client(&args.host, web_port, dir, Arc::clone(&children));
+            spawn_headless_client(args.web_host(), web_port, dir, Arc::clone(&children));
         }
         // `idealyst test --workers` serves its other workers the same way.
         if launched_by_test() {
@@ -2991,7 +3018,7 @@ fn launch_web(
             }
         }
         serve_static(
-            &args.host,
+            args.web_host(),
             web_port,
             dir,
             Some(ctx),
@@ -3211,8 +3238,12 @@ fn launch_ssr(
     children: Arc<Mutex<Vec<Child>>>,
 ) -> Result<()> {
     let label = if static_only { "dev static" } else { "dev ssr" };
-    let port = if static_only { args.static_port } else { args.ssr_port };
-    let addr = format!("{}:{}", args.host, port);
+    let port = if static_only {
+        args.static_port.unwrap_or(DEFAULT_STATIC_PORT)
+    } else {
+        args.ssr_port.unwrap_or(DEFAULT_SSR_PORT)
+    };
+    let addr = http_authority(args.web_host(), port);
 
     let source = crate::framework_source::resolve(dir)?;
 
@@ -3758,6 +3789,7 @@ fn launch_web_with_backend(
         dist_web: &dist_web,
         target_dir: &server_target,
         port,
+        host: args.backend_host(),
         dev_stream: dev_stream_env.as_deref(),
         log: &server_log,
         prebuilt: watched,
@@ -3780,7 +3812,7 @@ fn launch_web_with_backend(
         *child = launch.start(&shared)?;
         if child.is_some() && !*route_reported {
             if let Some(stream) = &stream {
-                report_stream_route(port, stream);
+                report_stream_route(connect_host(launch.host), port, stream);
             }
             *route_reported = true;
         }
@@ -3863,7 +3895,7 @@ fn launch_web_with_backend(
 
     // The server serves the UI same-origin, so its port is the only URL
     // the user needs. Open the browser once it's accepting connections.
-    spawn_browser_opener("127.0.0.1", port, args.no_open);
+    spawn_browser_opener(launch.host, port, args.no_open);
     // Headless web client, same policy as the static path: a web app's
     // robot support is dial-out, so with no display nothing ever loads
     // the page and the relay stays empty however well the bundle is
@@ -3875,7 +3907,7 @@ fn launch_web_with_backend(
         relay_url.is_some(),
         crate::headless_client::has_display(),
     ) {
-        spawn_headless_client("127.0.0.1", port, dir, Arc::clone(&children));
+        spawn_headless_client(launch.host, port, dir, Arc::clone(&children));
     }
 
     if child.is_none() {
@@ -4204,13 +4236,13 @@ fn builds_contend(web_target: &Path, server_target: &Path) -> bool {
 /// (`server::dev_stream`), and say which way the page reaches it: a
 /// `stream_route` event, plus a warning when the page depends on a port
 /// a container may not forward.
-fn report_stream_route(app_port: u16, stream: &PageStream) {
+fn report_stream_route(app_host: &str, app_port: u16, stream: &PageStream) {
     let reporter = dev_events::global();
-    if server_proxies_stream(app_port) {
+    if server_proxies_stream(app_host, app_port) {
         reporter.emit(dev_events::DevEvent::StreamRoute {
             target: "web".into(),
             route: dev_events::StreamRoute::SameOrigin,
-            url: format!("http://127.0.0.1:{app_port}{}", dev_http::RELOAD_SSE_URL),
+            url: format!("{}{}", http_url(app_host, app_port), dev_http::RELOAD_SSE_URL),
         });
         return;
     }
@@ -4235,18 +4267,15 @@ fn report_stream_route(app_port: u16, stream: &PageStream) {
 /// `GET /__idealyst/stream` on the app server answers `204` with the
 /// proxy's header when it proxies the stream. Anything else — a 404, the
 /// app's `index.html` from a catch-all, no answer — means it does not.
-fn server_proxies_stream(port: u16) -> bool {
+fn server_proxies_stream(host: &str, port: u16) -> bool {
     use std::io::{Read, Write};
-    let Ok(mut s) = std::net::TcpStream::connect_timeout(
-        &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
-        std::time::Duration::from_secs(2),
-    ) else {
+    let Some(mut s) = connect_http(host, port, std::time::Duration::from_secs(2)) else {
         return false;
     };
     let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(5)));
     let request = format!(
-        "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n",
-        DEV_STREAM_PROBE_PATH
+        "GET {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+        DEV_STREAM_PROBE_PATH, http_authority(host, port)
     );
     if s.write_all(request.as_bytes()).is_err() {
         return false;
@@ -4295,6 +4324,7 @@ struct ServerLaunch<'a> {
     dist_web: &'a Path,
     target_dir: &'a Path,
     port: u16,
+    host: &'a str,
     dev_stream: Option<&'a str>,
     log: &'a Path,
     /// The server is built by the session's watcher before every start,
@@ -4325,7 +4355,7 @@ impl ServerLaunch<'_> {
         // Something else on the port would answer `wait_listening` in our
         // server's place: the row went to "running" on a stale server's
         // word, then flipped to a bare "exited" when ours lost the bind.
-        if !wait_port_free(self.port, PORT_FREE_GRACE) {
+        if !wait_port_free(connect_host(self.host), self.port, PORT_FREE_GRACE) {
             dev_events::global().emit(dev_events::DevEvent::ServerDown {
                 target: dev_events::SERVER_TARGET.into(),
                 down: dev_events::ServerDown::PortInUse { port: self.port, holder: port_holder(self.port) },
@@ -4341,6 +4371,7 @@ impl ServerLaunch<'_> {
             Some(self.dist_web),
             self.target_dir,
             self.port,
+            self.host,
             self.dev_stream,
             self.log,
             self.prebuilt,
@@ -4366,7 +4397,7 @@ impl ServerLaunch<'_> {
         // session's teardown take it (and the server under `cargo run`)
         // down rather than orphaning it.
         crate::memory_limit::watch_pid(server.child.id());
-        let ready = wait_listening(self.port, &mut server.child);
+        let ready = wait_listening(connect_host(self.host), self.port, &mut server.child);
         // Whatever happened, the page is not kept waiting past this.
         let hold = shared.restart_hold.lock().unwrap().take();
         if !ready {
@@ -4399,7 +4430,7 @@ impl ServerLaunch<'_> {
         crate::dev_log::emit(dev_events::DevEvent::ServerReady {
             target: "web".into(),
             kind: dev_events::ServerKind::FullStack,
-            url: format!("http://127.0.0.1:{}", self.port),
+            url: http_url(connect_host(self.host), self.port),
         });
         // After `server_ready`: a page reloading now reaches the new server.
         drop(hold);
@@ -4424,13 +4455,12 @@ fn cmd_refused_line(line: &str) -> bool {
 /// `cargo run` can take a moment to die and close its listener.
 const PORT_FREE_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// Whether nothing listens on `port` (loopback) — waiting up to `grace`
+/// Whether nothing listens on `host:port` — waiting up to `grace`
 /// for a listener that is going away.
-fn wait_port_free(port: u16, grace: std::time::Duration) -> bool {
-    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+fn wait_port_free(host: &str, port: u16, grace: std::time::Duration) -> bool {
     let deadline = std::time::Instant::now() + grace;
     loop {
-        if std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(250)).is_err() {
+        if connect_http(host, port, std::time::Duration::from_millis(250)).is_none() {
             return true;
         }
         if std::time::Instant::now() >= deadline {
@@ -4516,7 +4546,7 @@ fn reap_leftover_server(path: &Path, port: u16) -> Option<u32> {
         return None;
     }
     crate::memory_limit::kill_tree(pid);
-    wait_port_free(port, PORT_FREE_GRACE);
+    wait_port_free("127.0.0.1", port, PORT_FREE_GRACE);
     crate::dlog!(
         "dev",
         "stopped the server (pid {pid}) an earlier session left running on port {port}",
@@ -4663,12 +4693,11 @@ fn view_truncate(s: &str, w: usize) -> String {
 /// server exits first (`false`). No deadline while it lives: a server
 /// that takes a minute to run its migrations is still starting, and the
 /// only thing waiting on it is the page, which cannot load without it.
-fn wait_listening(port: u16, child: &mut Child) -> bool {
-    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+fn wait_listening(host: &str, port: u16, child: &mut Child) -> bool {
     let started = std::time::Instant::now();
     let mut said = false;
     loop {
-        if std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(250)).is_ok() {
+        if connect_http(host, port, std::time::Duration::from_millis(250)).is_some() {
             return true;
         }
         if child.try_wait().ok().flatten().is_some() {
@@ -5352,12 +5381,17 @@ fn linked_runner_config() -> Option<&'static str> {
         .as_deref()
 }
 
+fn set_backend_bind_env(cmd: &mut Command, host: &str, port: u16) {
+    cmd.env("HOST", host).env("PORT", port.to_string());
+}
+
 fn spawn_backend(
     dir: &Path,
     manifest: &build_ios::Manifest,
     web_dist: Option<&Path>,
     target_dir: &Path,
     port: u16,
+    host: &str,
     dev_stream: Option<&str>,
     log: &Path,
     prebuilt: bool,
@@ -5400,7 +5434,7 @@ fn spawn_backend(
     // Resolved by the caller through `dev_server_port` — NOT read off
     // `app.server_port` here, so a `--port` override reaches the process
     // that actually binds.
-    cmd.env("PORT", port.to_string());
+    set_backend_bind_env(&mut cmd, host, port);
     if let Some(d) = web_dist {
         cmd.env("WEB_DIST", d);
     }
@@ -5612,6 +5646,7 @@ fn spawn_worker(
     dir: &Path,
     manifest: &build_ios::Manifest,
     jobs: &crate::dev_config::JobsConfig,
+    server_host: &str,
     server_port: u16,
 ) -> Result<std::process::Child> {
     let app = &manifest.app;
@@ -5652,7 +5687,7 @@ fn spawn_worker(
     // would talk to nothing.
     cmd.env(
         "IDEALYST_SERVER_URL",
-        format!("http://127.0.0.1:{server_port}"),
+        http_url(connect_host(server_host), server_port),
     );
     cmd.env("PORT", server_port.to_string());
     apply_pubsub_env(&mut cmd, dir);
@@ -5662,12 +5697,37 @@ fn spawn_worker(
 /// Launch the headless web client once the server's listener is up (same
 /// TCP-poll dance as [`spawn_browser_opener`]). The browser `Child` goes into
 /// `children` so Ctrl-C / MCP `dev_session` `stop` teardown kills it with the session.
+fn connect_host(host: &str) -> &str {
+    match host {
+        "0.0.0.0" => "127.0.0.1",
+        "::" | "[::]" => "::1",
+        _ => host,
+    }
+}
+
+fn http_authority(host: &str, port: u16) -> String {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
+fn http_url(host: &str, port: u16) -> String {
+    format!("http://{}", http_authority(host, port))
+}
+
+fn connect_http(host: &str, port: u16, timeout: std::time::Duration) -> Option<std::net::TcpStream> {
+    use std::net::ToSocketAddrs;
+    (host.trim_start_matches('[').trim_end_matches(']'), port)
+        .to_socket_addrs().ok()?
+        .find_map(|addr| std::net::TcpStream::connect_timeout(&addr, timeout).ok())
+}
+
 fn spawn_headless_client(host: &str, port: u16, dir: &Path, children: Arc<Mutex<Vec<Child>>>) {
-    let connect_host = match host {
-        "0.0.0.0" | "::" | "[::]" => "localhost".to_string(),
-        other => other.to_string(),
-    };
-    let url = format!("http://{connect_host}:{port}");
+    let host = connect_host(host).to_string();
+    let url = http_url(&host, port);
     // Per-port profile: chromium's ProcessSingleton means a second launch on
     // the SAME user-data-dir doesn't start a browser — it hands the URL to
     // whatever instance holds the lock (possibly a stale one from a dead
@@ -5677,7 +5737,7 @@ fn spawn_headless_client(host: &str, port: u16, dir: &Path, children: Arc<Mutex<
     std::thread::spawn(move || {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while std::time::Instant::now() < deadline {
-            if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            if connect_http(&host, port, std::time::Duration::from_millis(250)).is_some() {
                 match crate::headless_client::launch(&url, &profile) {
                     Ok(child) => children.lock().unwrap().push(child),
                     Err(e) => crate::dlog!("dev", "headless web client failed: {e:#}"),
@@ -5707,26 +5767,16 @@ fn spawn_browser_opener(host: &str, port: u16, no_open: bool) {
         crate::dlog!("dev web", "not opening a browser");
         return;
     }
-    let connect_host = match host {
-        "0.0.0.0" | "::" | "[::]" => "localhost".to_string(),
-        other => other.to_string(),
-    };
-    let url = format!("http://{}:{}", connect_host, port);
+    let host = connect_host(host).to_string();
+    let url = http_url(&host, port);
     std::thread::spawn(move || {
         // Poll until the listener is up. Short cap — the bind is
         // synchronous from the spawning thread's perspective so this
         // usually resolves in <50 ms.
-        use std::net::TcpStream;
         use std::time::{Duration, Instant};
         let deadline = Instant::now() + Duration::from_secs(5);
-        let probe_addr = format!("127.0.0.1:{port}");
         while Instant::now() < deadline {
-            if TcpStream::connect_timeout(
-                &probe_addr.parse().expect("valid socket addr"),
-                Duration::from_millis(100),
-            )
-            .is_ok()
-            {
+            if connect_http(&host, port, Duration::from_millis(100)).is_some() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -7432,6 +7482,51 @@ mod tests {
     /// With no `--port`, a full-stack project keeps binding the port its
     /// manifest declares. The override must not move existing sessions.
     #[test]
+    fn regression_dev_toml_web_settings_apply_and_cli_flags_override_them() {
+        let (_, manifest) = manifest_with("");
+        let cfg = crate::dev_config::DevConfig {
+            port: Some(8050),
+            ssr_port: Some(8051),
+            static_port: Some(8052),
+            host: Some("127.0.0.1".into()),
+            ..Default::default()
+        };
+        let mut args = parse_dev(&["idealyst", "dev", "--web"]);
+        args.apply_listener_config(&cfg, &manifest.app);
+        assert_eq!((args.port, args.ssr_port, args.static_port), (Some(8050), Some(8051), Some(8052)));
+        assert_eq!(args.web_host(), "127.0.0.1");
+        let mut args = parse_dev(&["idealyst", "dev", "--web", "--port", "8060",
+            "--ssr-port", "8061", "--static-port", "8062", "--host", "0.0.0.0"]);
+        args.apply_listener_config(&cfg, &manifest.app);
+        assert_eq!((args.port, args.ssr_port, args.static_port), (Some(8060), Some(8061), Some(8062)));
+        assert_eq!(args.web_host(), "0.0.0.0");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn regression_full_stack_server_child_receives_host_flag() {
+        let mut args = parse_dev(&["idealyst", "dev", "--web", "--host", "127.0.0.2"]);
+        let (_, manifest) = manifest_with(
+            "[package.metadata.idealyst.app]\nserver_bin = 'server'\nserver_port = 8050\n",
+        );
+        let cfg = crate::dev_config::DevConfig {
+            host: Some("0.0.0.0".into()),
+            port: Some(8060),
+            ..Default::default()
+        };
+        args.apply_listener_config(&cfg, &manifest.app);
+        let mut child = Command::new("sh");
+        child.args(["-c", "printf '%s:%s' \"$HOST\" \"$PORT\""]);
+        set_backend_bind_env(&mut child, args.backend_host(), dev_server_port(&args, &manifest.app));
+        let output = child.output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"127.0.0.2:8050");
+        let mut args = parse_dev(&["idealyst", "dev", "--web"]);
+        args.apply_listener_config(&cfg, &manifest.app);
+        assert_eq!(args.backend_host(), "0.0.0.0");
+    }
+
+    #[test]
     fn full_stack_port_defaults_to_the_manifest_value() {
         let (_tmp, manifest) = manifest_with(
             "[package.metadata.idealyst.app]\nserver_bin = \"server\"\nserver_port = 3000\n",
@@ -7963,12 +8058,12 @@ mod tests {
     fn regression_a_taken_server_port_is_seen_before_the_server_starts() {
         let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = held.local_addr().unwrap().port();
-        assert!(!wait_port_free(port, std::time::Duration::from_millis(300)), "a held port is taken");
+        assert!(!wait_port_free("127.0.0.1", port, std::time::Duration::from_millis(300)), "a held port is taken");
         let releasing = std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(200));
             drop(held);
         });
-        assert!(wait_port_free(port, std::time::Duration::from_secs(3)), "one that frees within the grace is not");
+        assert!(wait_port_free("127.0.0.1", port, std::time::Duration::from_secs(3)), "one that frees within the grace is not");
         releasing.join().unwrap();
     }
 

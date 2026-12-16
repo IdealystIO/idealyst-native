@@ -247,6 +247,19 @@ where
         .into_response()
 }
 
+/// The server bind host from `HOST`. Defaults to loopback on the host
+/// and every interface inside a container.
+pub fn bind_host() -> String {
+    std::env::var("HOST").unwrap_or_else(|_| {
+        let in_container = std::path::Path::new("/.dockerenv").exists()
+            || std::path::Path::new("/run/.containerenv").exists()
+            || ["REMOTE_CONTAINERS", "CODESPACES", "container"]
+                .iter()
+                .any(|name| std::env::var_os(name).is_some());
+        if in_container { "0.0.0.0" } else { "127.0.0.1" }.to_string()
+    })
+}
+
 /// Bind a TCP listener on `addr` and serve the registered server
 /// functions. Convenience for the common "just run the server"
 /// case; authors who need to compose with their own routes should

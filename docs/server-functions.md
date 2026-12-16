@@ -1127,13 +1127,12 @@ async fn main() {
     server::install_state(Arc::new(AppState::new()));   // State<T> source
     install_auth_guard();                               // middleware (§5)
 
-    // Simplest form — API only:
-    // server::serve("0.0.0.0:3000".parse().unwrap()).await.unwrap();
-
     // Composed form — API + the static wasm bundle from one process:
     let app = server::router()                          // /_srv/* + WS + SSE
         .fallback_service(ServeDir::new("dist/web"));
-    let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
+    let port = std::env::var("PORT").ok().and_then(|port| port.parse().ok()).unwrap_or(3000);
+    let host = server::bind_host();
+    let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await.unwrap();
     axum::serve(listener, app).await.unwrap();
 }
 ```
@@ -1143,7 +1142,10 @@ async fn main() {
 
 This bin is the production server, built with plain cargo (`cargo build
 --release --bin server --features server`): the CLI adds only dev wiring
-(`PORT`, `WEB_DIST`, the dev stream and relay variables, hot patching).
+(`HOST`, `PORT`, `WEB_DIST`, the dev stream and relay variables, hot patching).
+`server::bind_host()` reads `HOST` and defaults to `127.0.0.1` on the host
+or `0.0.0.0` in a container. Set `HOST` in the deployment environment to
+choose an interface when running the binary directly.
 
 ### With server-side rendering
 

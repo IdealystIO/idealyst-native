@@ -2387,7 +2387,30 @@ the server's build. A harness goes around the capture wrapper, whose records
 are per crate name and would replace what a hot patch replays. It disturbs the
 session no more than a check does.
 
-### Configuring the build — `[package.metadata.idealyst.dev]`
+### Configuring dev listeners
+
+Put project-specific listener settings in `dev.toml` beside the app's
+`Cargo.toml`. Flags override the corresponding file settings for one run.
+
+| Key | CLI flag | Default |
+| --- | --- | --- |
+| `port` | `--port` | Web-only HTTP port 8080 |
+| `ssr_port` | `--ssr-port` | Hydrated SSR port 8081 |
+| `static_port` | `--static-port` | Static SSR port 8082 |
+| `host` | `--host` | `0.0.0.0` for CLI-hosted web, SSR and static servers. Full-stack servers receive `127.0.0.1` on the host and `0.0.0.0` in a container. |
+
+For a full-stack project, set
+`[package.metadata.idealyst.app].server_port` in `Cargo.toml` or override
+it for one run with `--port`. The CLI passes `HOST` and `PORT` to the
+server process. Use `server::bind_host()` in the server entry point to
+bind to the configured host.
+
+The other top-level `dev.toml` keys are `bridge_port`, `stream_port`,
+`robot_port`, `control_port`, `events_port`, and the tables `[jobs]`,
+`[pubsub]`, `[cache]` and `[hooks]`. Unknown fields fail startup and the
+error lists the accepted fields. Use snake_case for file keys.
+
+## Configuring the build — `[package.metadata.idealyst.dev]`
 
 A project can declare its session's build, so that a plain `idealyst dev
 crates/app-main` needs no build flags:

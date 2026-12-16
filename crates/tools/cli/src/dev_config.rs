@@ -2,9 +2,8 @@
 //! `idealyst dev` reads at startup.
 //!
 //! Lives at `<project>/dev.toml`. Optional — absence is fine, every
-//! field has a default. Today's surface is small (just bridge_port);
-//! the file exists so future dev knobs have a home that doesn't
-//! pollute `Cargo.toml`'s metadata table.
+//! field has a default. It configures local listeners and dev services.
+//! Unknown keys are errors with a list of accepted keys.
 
 use std::path::Path;
 
@@ -124,7 +123,18 @@ fn workspace_manifest(dir: &Path, manifest: &str) -> Option<String> {
 }
 
 #[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DevConfig {
+    /// HTTP port for a web-only app. Overridden by `--port`.
+    pub port: Option<u16>,
+    /// HTTP port for `--ssr`. Overridden by `--ssr-port`.
+    pub ssr_port: Option<u16>,
+    /// HTTP port for `--static`. Overridden by `--static-port`.
+    pub static_port: Option<u16>,
+    /// Bind host for web, SSR, static and full-stack app servers.
+    /// Overridden by `--host`.
+    pub host: Option<String>,
+
     /// Optional fixed port for the Robot bridge. When set, the
     /// running app tries to bind exactly this port (and falls back
     /// to ephemeral with a warning if it's already taken). When
@@ -252,6 +262,7 @@ pub struct DevConfig {
 
 /// The `[cache]` block in `dev.toml`.
 #[derive(Debug, Default, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct CacheConfig {
     /// `memory` (default) | `redis`.
     #[serde(default)]
@@ -263,6 +274,7 @@ pub struct CacheConfig {
 
 /// The `[pubsub]` block in `dev.toml`.
 #[derive(Debug, Default, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct PubsubConfig {
     /// `memory` (default) | `redis` | `postgres`.
     #[serde(default)]
@@ -275,6 +287,7 @@ pub struct PubsubConfig {
 
 /// The `[jobs]` block in `dev.toml`.
 #[derive(Debug, Default, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct JobsConfig {
     /// `memory` (default) | `redis` | `postgres` | `sqs`.
     #[serde(default)]
@@ -317,7 +330,8 @@ impl DevConfig {
             let path = dir.join("dev.toml");
             if path.is_file() {
                 let raw = std::fs::read_to_string(&path)?;
-                toml::from_str::<DevConfig>(&raw)?
+                toml::from_str::<DevConfig>(&raw)
+                    .map_err(|e| anyhow::anyhow!("invalid {}: {e}", path.display()))?
             } else {
                 DevConfig::default()
             }
@@ -355,6 +369,30 @@ impl DevConfig {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn regression_dev_toml_web_listener_settings_are_read() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("dev.toml"),
+            "port = 8050\nssr_port = 8051\nstatic_port = 8052\nhost = '127.0.0.1'\n").unwrap();
+        let cfg = DevConfig::load(dir.path()).unwrap();
+        assert_eq!((cfg.port, cfg.ssr_port, cfg.static_port), (Some(8050), Some(8051), Some(8052)));
+        assert_eq!(cfg.host.as_deref(), Some("127.0.0.1"));
+    }
+
+    #[test]
+    fn regression_dev_toml_unknown_keys_are_rejected_with_accepted_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        for (contents, key, replacement) in [
+            ("web_port = 8050", "web_port", "port"),
+            ("[pubsub]\nbacked = 'redis'", "backed", "backend"),
+        ] {
+            std::fs::write(dir.path().join("dev.toml"), contents).unwrap();
+            let error = DevConfig::load(dir.path()).unwrap_err().to_string();
+            assert!(error.contains("dev.toml") && error.contains(&format!("unknown field `{key}`")), "{error}");
+            assert!(error.contains(&format!("`{replacement}`")), "{error}");
+        }
+    }
 
     #[test]
     fn the_build_table_is_optional_and_strict() {

@@ -79,13 +79,14 @@ async fn main() {
         .ok()
         .and_then(|p| p.parse().ok())
         .unwrap_or(3000);
-    let addr: std::net::SocketAddr = ([127, 0, 0, 1], port).into();
+    let host = server::bind_host();
+    let addr = format!("{host}:{port}");
     println!("server-fn-demo:");
     println!("  UI       → http://{addr}/");
     println!("  API      → http://{addr}/_srv/<fn-name>");
     println!("  pkg/     → {}", pkg_dir.display());
     println!();
 
-    let listener = tokio::net::TcpListener::bind(addr).await.expect("bind");
+    let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await.expect("bind");
     axum::serve(listener, app).await.expect("serve");
 }

@@ -845,6 +845,13 @@ const DEV_TOML: &str = r#"# Per-project dev-mode configuration. Read by `idealys
 # All fields are optional — delete this file or any individual field
 # to fall back to defaults.
 
+# Web-only, hydrated SSR and static SSR listener defaults. Their CLI flags
+# override these values. Full-stack projects set server_port in Cargo.toml.
+# port = 8080
+# ssr_port = 8081
+# static_port = 8082
+# host = "127.0.0.1"
+
 # Pin the Robot bridge to a specific port. Default: ephemeral (the
 # bridge picks an unused port and writes it to
 # `.idealyst/bridge.port` for the MCP server to discover).

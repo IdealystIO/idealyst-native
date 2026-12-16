@@ -16,7 +16,9 @@
 //! // cargo build --features server
 //! #[tokio::main]
 //! async fn main() {
-//!     server::serve("0.0.0.0:3000".parse().unwrap()).await.unwrap();
+//!     let listener = tokio::net::TcpListener::bind((server::bind_host().as_str(), 3000))
+//!         .await.unwrap();
+//!     server::axum::serve(listener, server::router()).await.unwrap();
 //! }
 //!
 //! // ----- client binary -----
@@ -147,7 +149,7 @@ pub use hook::{install_dispatch_hook, DispatchHook, HookFuture, Next, OpenFuture
 #[cfg(feature = "server")]
 pub use response::{append_response_header, ResponseHeaderJar};
 #[cfg(feature = "server")]
-pub use runtime::{router, schema_for, serve};
+pub use runtime::{bind_host, router, schema_for, serve};
 
 /// Decode a `#[server]` / `#[channel]` / `#[subscription]` / `#[sse]` args
 /// tuple from its JSON bytes.
