@@ -1,5 +1,6 @@
 {
-  "format": 1,
+  "format": 2,
+  "kit": "32.0.0",
   "kind": "screen",
   "name": "AppShellSidebarSettings",
   "palette": [

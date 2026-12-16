@@ -92,7 +92,7 @@ pub fn op_example(op: &str) -> Option<&'static str> {
         "add_handler" => r#"{"op": "add_handler", "handler": {"id": "clear", "do": [{"set": "search", "to": {"text": ""}}]}} (or "slot": fn in place of "do")"#,
         "remove_handler" => r#"{"op": "remove_handler", "id": "clear"}"#,
         "rename" => r#"{"op": "rename", "id": "s1", "to": "profile"}"#,
-        "set_file" => r#"{"op": "set_file", "field": "doc", "value": "The team directory."} (fields: name, doc, strict_theme, palette)"#,
+        "set_file" => r#"{"op": "set_file", "field": "doc", "value": "The team directory."} (fields: name, doc, strict_theme, palette, kit, theme, project_components)"#,
         _ => return None,
     })
 }
@@ -270,8 +270,11 @@ fn apply_one(model: &mut Model, op: &Op) -> Result<(), String> {
         }
         Op::SetFile { field, value } => {
             let mut raw = serde_json::to_value(&*model).expect("a model serializes");
-            if !matches!(field.as_str(), "name" | "doc" | "strict_theme" | "palette" | "resources" | "output") {
-                return Err(format!("`{field}` can't be set this way (name, doc, strict_theme, palette, resources, output)"));
+            if !matches!(field.as_str(), "name" | "doc" | "strict_theme" | "palette" | "resources" | "output" | "kit" | "theme" | "project_components") {
+                return Err(format!("`{field}` can't be set this way (name, doc, strict_theme, palette, kit, theme, project_components, resources, output)"));
+            }
+            if field == "kit" {
+                raw["format"] = serde_json::json!(crate::FORMAT);
             }
             raw[field.as_str()] = value.clone();
             *model = serde_json::from_value(raw).map_err(|e| format!("`{field}`: {e}"))?;

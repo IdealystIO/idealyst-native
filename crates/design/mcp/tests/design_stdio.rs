@@ -74,19 +74,28 @@ async fn regression_broken_cargo_still_completes_the_handshake() -> Result<()> {
     let dir = std::env::temp_dir().join(format!("design-mcp-broken-cargo-{}", std::process::id()));
     std::fs::create_dir(&dir)?;
     let cargo = dir.join("cargo");
-    std::fs::write(&cargo, "#!/bin/sh\necho 'test cargo: Rust toolchain unavailable' >&2\nexit 1\n")?;
+    std::fs::write(
+        &cargo,
+        "#!/bin/sh\necho 'test cargo: Rust toolchain unavailable' >&2\nexit 1\n",
+    )?;
     std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755))?;
 
     let check = async {
         let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_design-mcp"));
-        cmd.arg("--project")
+        cmd.arg("--project-host")
+            .arg("--project")
             .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../fixture"))
             .env("PATH", &dir);
         let client = ().serve(TokioChildProcess::new(cmd)?).await.context("design-mcp handshake")?;
         let result = client
-            .call_tool(CallToolRequestParams::new("design_get").with_arguments(
-                json!({"path": "design/members.screen.json"}).as_object().unwrap().clone(),
-            ))
+            .call_tool(
+                CallToolRequestParams::new("design_get").with_arguments(
+                    json!({"path": "design/members.screen.json"})
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                ),
+            )
             .await?;
         client.cancel().await?;
         Ok::<_, anyhow::Error>(result)
@@ -96,7 +105,10 @@ async fn regression_broken_cargo_still_completes_the_handshake() -> Result<()> {
 
     let result = result?;
     assert_eq!(result.is_error, Some(true), "{result:?}");
-    let text = &result.content[0].as_text().context("discovery error text")?.text;
+    let text = &result.content[0]
+        .as_text()
+        .context("discovery error text")?
+        .text;
     for expected in [
         "cargo metadata failed",
         "test cargo: Rust toolchain unavailable",
@@ -112,22 +124,158 @@ async fn regression_broken_cargo_still_completes_the_handshake() -> Result<()> {
 #[tokio::test]
 async fn regression_bundled_advice_works_without_a_project() -> Result<()> {
     let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_design-mcp"));
-    cmd.arg("--project")
-        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/no-such-project"));
+    cmd.arg("--project").arg(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/no-such-project"
+    ));
     let client = ().serve(TokioChildProcess::new(cmd)?).await.context("design-mcp handshake")?;
     for (tool, args, expected) in [
-        ("design_guide", json!({"kind":"skill","name":"states"}), "ListStates"),
-        ("vocabulary", json!({"kind":"recipe","filter":"settings"}), "settings_form"),
-        ("design_guide", json!({"kind":"search","query":"failed-state"}), "rule failed-state"),
+        (
+            "design_guide",
+            json!({"kind":"skill","name":"states"}),
+            "ListStates",
+        ),
+        (
+            "vocabulary",
+            json!({"kind":"recipe","filter":"settings"}),
+            "settings_form",
+        ),
+        (
+            "design_guide",
+            json!({"kind":"search","query":"failed-state"}),
+            "rule failed-state",
+        ),
         ("vocabulary", json!({"kind":"primitive"}), "scroll_view"),
     ] {
         let result = client
-            .call_tool(CallToolRequestParams::new(tool).with_arguments(args.as_object().unwrap().clone()))
+            .call_tool(
+                CallToolRequestParams::new(tool).with_arguments(args.as_object().unwrap().clone()),
+            )
             .await?;
         assert_ne!(result.is_error, Some(true), "{result:?}");
-        let text = &result.content[0].as_text().context("bundled advice text")?.text;
+        let text = &result.content[0]
+            .as_text()
+            .context("bundled advice text")?
+            .text;
         assert!(text.contains(expected), "expected {expected:?} in {text:?}");
     }
+    client.cancel().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn regression_quoted_ops_array_or_entry_explains_shape_without_writing() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("quoted-ops-{}", std::process::id()));
+    std::fs::create_dir(&dir)?;
+    let file = dir.join("screen.json");
+    let before = include_str!("../../fixture/design/settings.screen.json");
+    std::fs::write(&file, before)?;
+    let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_design-mcp"));
+    cmd.arg("--project").arg(&dir);
+    let client = ().serve(TokioChildProcess::new(cmd)?).await?;
+    for (ops, expected) in [
+        (
+            json!(r#"[{"op":"remove","id":"sw1"}]"#),
+            "ops must be an array",
+        ),
+        (
+            json!([{"op":"set_file","field":"doc","value":"changed"}, r#"{"op":"remove","id":"sw1"}"#]),
+            "ops[1]",
+        ),
+    ] {
+        let args = json!({"path":"screen.json","ops":ops});
+        let result = client
+            .call_tool(
+                CallToolRequestParams::new("design_edit")
+                    .with_arguments(args.as_object().unwrap().clone()),
+            )
+            .await?;
+        assert_eq!(result.is_error, Some(true));
+        let text = &result.content[0].as_text().unwrap().text;
+        assert!(
+            text.contains(expected) && text.contains(r#""ops":[{"op":"remove","id":"s1"}]"#),
+            "{text}"
+        );
+        assert_eq!(std::fs::read_to_string(&file)?, before);
+    }
+    client.cancel().await?;
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires packaged sibling assets and headless Chromium"]
+async fn stock_edit_and_render_without_cargo() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    std::fs::write(dir.path().join("Cargo.toml"), "broken [")?;
+    let source = include_str!("../../fixture/design/settings.screen.json");
+    let file = dir.path().join("settings.json");
+    std::fs::write(&file, source)?;
+    let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_design-mcp"));
+    cmd.arg("--project").arg(dir.path()).env("PATH", dir.path());
+    let client = ().serve(TokioChildProcess::new(cmd)?).await?;
+    let call = |name: &'static str, args: serde_json::Value| {
+        client.call_tool(
+            CallToolRequestParams::new(name).with_arguments(args.as_object().unwrap().clone()),
+        )
+    };
+    let r = call("design_preview", json!({"path":"settings.json"})).await?;
+    assert!(r.content[0].as_text().unwrap().text.contains("try_legacy"));
+    assert_eq!(std::fs::read_to_string(&file)?, source);
+    for run in 0..2 {
+        let r=call("design_edit",json!({"path":"settings.json","ops":[{"op":"set_file","field":"doc","value":format!("revision {run}")}]})).await?;
+        assert_ne!(r.is_error, Some(true), "{r:?}");
+        assert!(std::fs::read_to_string(&file)?.contains(&format!("revision {run}")));
+        let start = std::time::Instant::now();
+        let r=call("design_preview",json!({"path":"settings.json","try_legacy":true,"state":{"confirm_delete":{"bool":true}}})).await?;
+        eprintln!("stock preview {run}: {:?}", start.elapsed());
+        let text = &r.content[0].as_text().unwrap().text;
+        assert_ne!(r.is_error, Some(true), "{text}");
+        assert_eq!(r.content.len(), 3, "{text}");
+        for label in [
+            "390px",
+            "1280px",
+            "UsageChart",
+            "name_note",
+            "Delete this workspace?",
+        ] {
+            assert!(text.contains(label), "{label}: {text}");
+        }
+    }
+    let probe = call(
+        "design_preview",
+        json!({
+            "path":"settings.json","try_legacy":true,"theme":"probe","widths":[390],"image":false
+        }),
+    )
+    .await?;
+    assert_eq!(probe.content.len(), 1);
+    let text = &probe.content[0].as_text().unwrap().text;
+    assert!(
+        text.contains("Probe compared ") && !text.contains("Probe compared 0 "),
+        "{text}"
+    );
+    let before = std::fs::read_to_string(&file)?;
+    let pin = json!({"op":"set_file","field":"kit","value":design_model::stock::KIT});
+    let rejected = call("design_edit", json!({"path":"settings.json","ops":[pin]})).await?;
+    assert_eq!(
+        rejected.is_error,
+        Some(true),
+        "the chart still needs a project declaration"
+    );
+    assert_eq!(std::fs::read_to_string(&file)?, before);
+    let upgraded = call(
+        "design_edit",
+        json!({"path":"settings.json","ops":[pin,
+            {"op":"set_file","field":"project_components","value":["design_fixture::UsageChart"]}
+        ]}),
+    )
+    .await?;
+    assert_ne!(upgraded.is_error, Some(true), "{upgraded:?}");
+    let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file)?)?;
+    assert_eq!(saved["format"], 2);
+    assert_eq!(saved["kit"], design_model::stock::KIT);
+    assert_eq!(std::fs::read_dir(dir.path())?.count(), 2);
     client.cancel().await?;
     Ok(())
 }

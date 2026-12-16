@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Idealyst · Design preview</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef1f6;color:#172340;font:15px system-ui}
+header,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{padding:14px 4%;background:white;border-bottom:1px solid #d8dee9;justify-content:space-between}
+button,label{cursor:pointer;border:1px solid #cad2e2;border-radius:8px;background:white;padding:8px 14px;color:inherit;font:inherit}
+label,button[aria-pressed=true]{background:#3735b9;color:white;border-color:transparent}
+label:focus-within{outline:3px solid #78a1ff}input{position:absolute;width:1px;height:1px;opacity:0}
+main{padding:20px;overflow:auto}#empty{margin:12vh auto;padding:52px 20px;text-align:center;max-width:620px;border:2px dashed #a3b0cc;border-radius:18px;background:#fafbff}
+h1{font-size:26px;margin:0}p{line-height:1.6}pre,output{white-space:pre-wrap;overflow-wrap:anywhere}
+output{color:#952744}iframe{display:block;margin:auto;border:0;background:white;width:100%;height:calc(100vh - 156px);box-shadow:0 4px 24px #162d5414}
+details{padding:12px 0}body.still header,body.still details,body.still #empty{display:none}
+body.still main{padding:0}body.still iframe{height:100vh}
+</style>
+<header><strong>Idealyst &nbsp; / &nbsp; Design preview</strong>
+<nav aria-label="Viewport"><button data-width="390px">Phone</button><button data-width="1280px">Desktop</button><button data-width="100%" aria-pressed="true">Fit</button></nav>
+<label>Open JSON<input id="file" type="file" accept=".json,application/json"></label></header>
+<main>
+<section id="empty"><h1>Drop a design here</h1><p>Choose a screen, component or app JSON file.<br>Your file stays in this browser.</p></section>
+<output role="alert"></output><button id="legacy" hidden>Try this kit without saving</button>
+<details hidden><summary>Design notes</summary><pre></pre></details>
+<div id="stage"></div>
+</main>
+<script src="preview.js"></script>
+</html>

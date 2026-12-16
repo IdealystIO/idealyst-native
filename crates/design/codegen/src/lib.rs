@@ -810,7 +810,7 @@ fn literal(value: &Value, ty: &str) -> String {
 
 fn action_code(model: &Model, vocab: &Vocabulary, action: &Action) -> String {
     match action {
-        Action::Call { call, args, busy, error, refresh } => {
+        Action::Call { call, args, busy, error, refresh, .. } => {
             let params = vocab.server_fns[call]
                 .args
                 .iter()

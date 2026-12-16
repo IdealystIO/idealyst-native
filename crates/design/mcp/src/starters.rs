@@ -1,7 +1,7 @@
 //! Recipe twins are ordinary editable models. Build each set in memory
 //! before touching disk so a conflicting destination leaves no partial app.
-use design_model::{app::App, scaffold, snake_case, Layout, Model, ModelKind, Node, Value};
-use serde_json::{json, Value as Json};
+use design_model::{Layout, Model, ModelKind, Node, Value, app::App, scaffold, snake_case};
+use serde_json::{Value as Json, json};
 use std::{collections::BTreeMap, path::Path};
 
 pub fn create(
@@ -39,6 +39,18 @@ pub fn create(
             let mut model = Model::load(&text)?;
             model.name = name.into();
             model.output = None;
+            if model.kit.is_none() {
+                model.format = design_model::FORMAT;
+                model.kit = Some(design_model::stock::KIT.into());
+                model.project_components = model
+                    .tree
+                    .walk()
+                    .into_iter()
+                    .filter_map(|n| n.c.as_ref())
+                    .filter(|path| design_model::stock::is_project_path(path))
+                    .cloned()
+                    .collect();
+            }
             write(path, model.save())?;
         }
     } else {
@@ -92,7 +104,7 @@ pub fn create(
                 write(&file, screen(from, &child, id)?.save())?;
                 entries.push(json!({"id":id,"path":url,"label":label,"screen":file}));
             }
-            let app:App=serde_json::from_value(json!({"kind":"app","format":design_model::FORMAT,"name":name,"navigator":nav,"sidebar_title":title,"routes":entries})).map_err(|e|e.to_string())?;
+            let app:App=serde_json::from_value(json!({"kind":"app","format":design_model::FORMAT,"kit":design_model::stock::KIT,"name":name,"navigator":nav,"sidebar_title":title,"routes":entries})).map_err(|e|e.to_string())?;
             write(path, app.save())?;
         }
     }
@@ -191,21 +203,25 @@ fn screen(recipe: &str, name: &str, route: &str) -> Result<Model, String> {
             states.extend([state("email"), state("password")]);
             (
                 "Acme",
-                vec![section("credentials", "Sign in to Acme")
-                    .with_child(field("email", "Email"))
-                    .with_child(
-                        field("password", "Password").with_prop("secure", Value::Bool(true)),
-                    )
-                    .with_child(button("submit", "Sign in"))
-                    .with_child(button("forgot", "Forgot password?"))
-                    .with_child(button("create_account", "Create an account"))],
+                vec![
+                    section("credentials", "Sign in to Acme")
+                        .with_child(field("email", "Email"))
+                        .with_child(
+                            field("password", "Password").with_prop("secure", Value::Bool(true)),
+                        )
+                        .with_child(button("submit", "Sign in"))
+                        .with_child(button("forgot", "Forgot password?"))
+                        .with_child(button("create_account", "Create an account")),
+                ],
             )
         }
         "brand_module" => (
             "Acme",
-            vec![section("plan", "Starter")
-                .with_child(text("intro", "Your brand drives every surface."))
-                .with_child(button("create", "Create project"))],
+            vec![
+                section("plan", "Starter")
+                    .with_child(text("intro", "Your brand drives every surface."))
+                    .with_child(button("create", "Create project")),
+            ],
         ),
         "page_layout" => (
             "Billing",
@@ -314,10 +330,48 @@ fn screen(recipe: &str, name: &str, route: &str) -> Result<Model, String> {
         }
         _ => {
             return Err(format!(
-            "unknown recipe {recipe}. Use vocabulary kind recipe or a model file ending in .json."
-        ))
+                "unknown recipe {recipe}. Use vocabulary kind recipe or a model file ending in .json."
+            ));
         }
     };
+    if recipe == "brand_module" {
+        // Light ramp and radii from the embedded brand_module recipe.
+        m.theme = Some(
+            serde_json::from_value(json!({
+                "base": "light",
+                "tokens": {
+                    "intent.primary.border": {
+                        "color": "#1d4fd8"
+                    },
+                    "intent.primary.fg": {
+                        "color": "#1d4fd8"
+                    },
+                    "intent.primary.soft_bg": {
+                        "color": "#eaf0ff"
+                    },
+                    "intent.primary.soft_text": {
+                        "color": "#1d4fd8"
+                    },
+                    "intent.primary.solid_bg": {
+                        "color": "#2f6bff"
+                    },
+                    "intent.primary.solid_text": {
+                        "color": "#ffffff"
+                    },
+                    "radius.lg": {
+                        "px": 14.0
+                    },
+                    "radius.md": {
+                        "px": 10.0
+                    },
+                    "radius.sm": {
+                        "px": 6.0
+                    }
+                }
+            }))
+            .unwrap(),
+        );
+    }
     m.state = serde_json::from_value(json!(states)).unwrap();
     m.handlers = serde_json::from_value(json!(handlers)).unwrap();
     m.tree

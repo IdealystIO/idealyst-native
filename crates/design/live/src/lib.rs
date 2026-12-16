@@ -4,21 +4,25 @@
 //! app links this crate and shows the model as a real screen, on any
 //! backend, with the components the app links:
 //!
-//! ```ignore
+//! ```no_run
 //! use design_live::{DesignView, Palette};
-//! use runtime_core::ComponentSet;
+//! use design_model::{Model, Vocabulary};
+//! use runtime_core::{signal, ui, Element};
+//! use runtime_vocabulary::ComponentSet;
 //!
-//! let palette = Palette::new(
-//!     ComponentSet::crates(["idea_ui", "idea_ui_layout"]),
-//!     Vocabulary::parse(include_str!("vocabulary.json"))?, // `idealyst design vocabulary`
-//! );
-//! let model = signal(first_revision);   // set it as revisions arrive
-//! ui! { DesignView(model = model.read_only(), palette = palette) }
+//! fn screen(first_revision: Model, vocabulary_json: &str) -> Result<Element, String> {
+//!     let palette = Palette::new(
+//!         ComponentSet::crates(["idea_ui", "idea_ui_layout"]),
+//!         Vocabulary::parse(vocabulary_json)?,
+//!     );
+//!     let model = signal(first_revision);
+//!     Ok(ui! { DesignView(model = model.read_only(), palette = palette) })
+//! }
 //! ```
 //!
 //! - **Live**: the model's state is real signals; a press runs its closed
-//!   actions (`set`, `toggle`, `toast`); a handler that is a slot (app code)
-//!   does nothing, and a `code` node draws its slot's name.
+//!   actions, including local navigation and canned call results.
+//!   Slot handlers and code nodes report their names.
 //! - **Tagged**: each component node's first element has its model node id
 //!   as its `test_id` (`runtime_vocabulary::robot::with_test_id`), so the
 //!   Robot and an editor find it.
@@ -46,13 +50,13 @@ pub mod walk;
 /// The most nodes a revision may have. A model is a screen: Lumicode caps
 /// one at 500 nodes; this bound is the renderer's own, so a model can't
 /// grow a render without end whatever sent it.
-pub const MAX_NODES: usize = 2_000;
+pub const MAX_NODES: usize = design_model::stock::MAX_NODES;
 /// The deepest a revision's tree may nest.
-pub const MAX_DEPTH: usize = 64;
+pub const MAX_DEPTH: usize = design_model::stock::MAX_DEPTH;
 
 /// The components a live design may use, and their vocabulary.
 #[derive(Clone)]
-pub struct Palette(Rc<Vocabulary>);
+pub struct Palette(Rc<Vocabulary>, bool);
 
 impl Palette {
     /// `vocabulary` (what `idealyst design vocabulary` writes for the
@@ -61,7 +65,14 @@ impl Palette {
     /// A model naming another component fails its check.
     pub fn new(components: ComponentSet, mut vocabulary: Vocabulary) -> Palette {
         vocabulary.components.retain(|c| components.contains(&format!("{}::{}", c.module_path, c.name)));
-        Palette(Rc::new(vocabulary))
+        Palette(Rc::new(vocabulary), false)
+    }
+
+    /// Only checked release copies may defer project signatures.
+    pub fn stock(vocabulary: Vocabulary) -> Self {
+        let mut p = Self::new(ComponentSet::crates(design_model::vocab::KIT_CRATES.iter().copied()), vocabulary);
+        p.1 = true;
+        p
     }
 
     /// The vocabulary a model is checked and built against.
@@ -89,6 +100,15 @@ pub fn problems(model: &Model, palette: &Palette) -> Vec<String> {
     }
     if !out.is_empty() {
         return out;
+    }
+    if palette.1 {
+        // Never send an unconverted custom node or project sheet to the
+        // walker. The upload boundary owns substitution and its notes.
+        return match design_model::stock::check(model, palette.vocabulary(), true, &BTreeMap::new()) {
+            Ok(checked) if &checked.model == model => Vec::new(),
+            Ok(_) => vec!["Pass the renderable copy returned by stock::check".into()],
+            Err(message) => vec![message],
+        };
     }
     let found = design_model::check(model, palette.vocabulary());
     if has_errors(&found) {

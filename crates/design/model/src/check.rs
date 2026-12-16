@@ -62,8 +62,16 @@ impl Diagnostic {
 
 /// Every layer 1–3 finding. Empty means the model generates.
 pub fn check(model: &Model, vocab: &Vocabulary) -> Vec<Diagnostic> {
+    run(model, vocab, false)
+}
+
+pub(crate) fn stock(model: &Model, vocab: &Vocabulary) -> Vec<Diagnostic> {
+    run(model, vocab, true)
+}
+
+fn run(model: &Model, vocab: &Vocabulary, stock: bool) -> Vec<Diagnostic> {
     let mut out = Vec::new();
-    let mut cx = Cx { model, vocab, out: &mut out, items: BTreeMap::new() };
+    let mut cx = Cx { model, vocab, stock, out: &mut out, items: BTreeMap::new() };
     cx.declarations();
     cx.node(&model.tree);
     out
@@ -97,6 +105,7 @@ pub fn outside_kit(model: &Model, vocab: &Vocabulary) -> Vec<(String, Tier)> {
 type TypeCheck<'a> = Box<dyn Fn(&str) -> Result<(), String> + 'a>;
 
 struct Cx<'a> {
+    stock: bool,
     model: &'a Model,
     vocab: &'a Vocabulary,
     out: &'a mut Vec<Diagnostic>,
@@ -129,10 +138,11 @@ impl Cx<'_> {
         for r in &m.resources {
             let error = |msg| Diagnostic::error("resource", None, Some(&r.id), msg);
             let valid_fetch = if r.fetch.starts_with("crate::") {
-                self.vocab
-                    .server_fns
-                    .get(&r.fetch)
-                    .is_some_and(|f| f.collection && matches!(f.args.as_slice(), [(_,ty)] if ty=="String"))
+                if self.stock {
+                    server_path(&r.fetch)
+                } else {
+                    self.vocab.server_fns.get(&r.fetch).is_some_and(|f| f.collection && matches!(f.args.as_slice(), [(_,ty)] if ty=="String"))
+                }
             } else {
                 is_ident(&r.fetch)
             };
@@ -213,25 +223,41 @@ impl Cx<'_> {
 
     fn action(&mut self, handler: &str, action: &Action) {
         let (target, check): (&str, TypeCheck<'_>) = match action {
-            Action::Call { call, args, busy, error, refresh } => {
+            Action::Call { call, args, busy, error, refresh, preview } => {
                 let bad = |msg| Diagnostic::error("server-call", None, Some(handler), msg);
-                let Some(f) = self.vocab.server_fns.get(call) else {
-                    self.out.push(bad("unknown server function, check vocabulary server_fn"));
-                    return;
-                };
                 let state_is = |id: &str, ty: &str| self.model.state(id).is_some_and(|s| normalize_type(&s.ty) == ty);
-                if f.args.len() != args.len()
-                    || !f.args.iter().all(|(name, ty)| match args.get(name) {
-                        Some(Value::Read(id)) => state_is(id, ty),
-                        Some(v) => literal_fits(v, ty).is_ok(),
-                        None => false,
-                    })
-                {
-                    self.out.push(bad("supply each server argument by name with a matching literal or state read"));
+                if self.stock {
+                    if !server_path(call)
+                        || !args.iter().all(|(name, v)| {
+                            is_ident(name)
+                                && match v {
+                                    Value::Read(id) => self.model.state(id).is_some(),
+                                    Value::Text(_) | Value::Bool(_) | Value::Number(_) => true,
+                                    _ => false,
+                                }
+                        })
+                    {
+                        self.out.push(bad("expected a crate:: server path and named literals or declared state reads"));
+                    }
+                } else if let Some(f) = self.vocab.server_fns.get(call) {
+                    if f.args.len() != args.len()
+                        || !f.args.iter().all(|(name, ty)| match args.get(name) {
+                            Some(Value::Read(id)) => state_is(id, ty),
+                            Some(v) => literal_fits(v, ty).is_ok(),
+                            None => false,
+                        })
+                    {
+                        self.out.push(bad("supply each server argument by name with a matching literal or state read"));
+                    }
+                } else {
+                    self.out.push(bad("unknown server function, check vocabulary server_fn"));
                 }
-                if !state_is(busy, "bool")
-                    || !state_is(error, "String")
-                    || refresh.as_ref().is_some_and(|id| self.model.resource(id).is_none())
+                if let Some(crate::stock::Sample::Success { ok, rows }) = preview {
+                    if !ok || rows.as_ref().is_some_and(|r| refresh.is_none() || r.iter().collect::<BTreeSet<_>>().len() != r.len()) {
+                        self.out.push(bad("sample success needs ok: true and unique rows with a refresh target"));
+                    }
+                }
+                if !state_is(busy, "bool") || !state_is(error, "String") || refresh.as_ref().is_some_and(|id| self.model.resource(id).is_none())
                 {
                     self.out.push(bad("expected bool busy and String error states and an optional resource to refresh"));
                 }
@@ -418,12 +444,13 @@ impl Cx<'_> {
             if key == "style" {
                 match value {
                     Value::Sheet(id) => match self.vocab.sheets.get(id) {
+                        None if self.stock
+                            && id.starts_with("crate::")
+                            && id.split("::").all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) => {}
                         None => error("unknown-sheet", Some(key), format!("unknown project sheet {id}")),
-                        Some(s) if !self.vocab.tokens.iter().any(|t| t.vocabulary == s.vocabulary) => error(
-                            "sheet-vocabulary",
-                            Some(key),
-                            format!("{id} uses unregistered vocabulary {}", s.vocabulary),
-                        ),
+                        Some(s) if !self.vocab.tokens.iter().any(|t| t.vocabulary == s.vocabulary) => {
+                            error("sheet-vocabulary", Some(key), format!("{id} uses unregistered vocabulary {}", s.vocabulary))
+                        }
                         _ => {}
                     },
                     _ => error("sheet", Some(key), "style accepts only a sheet reference".into()),
@@ -451,6 +478,28 @@ impl Cx<'_> {
     fn component(&mut self, node: &Node, path: &str) {
         let id = node.id.as_str();
         let Some(spec) = self.vocab.component(path) else {
+            if self.stock && crate::stock::custom(self.model, path) {
+                for (key, value) in &node.props {
+                    let mut refs = Vec::new();
+                    value.refs(&mut refs);
+                    for name in refs {
+                        if self.ref_type(&name).is_none() {
+                            self.unknown_ref(id, key, &name);
+                        }
+                    }
+                    let mut handlers = Vec::new();
+                    value.handlers(&mut handlers);
+                    for name in handlers {
+                        if self.model.handler(&name).is_none() {
+                            self.out.push(Diagnostic::error("unknown-handler", Some(id), Some(key), format!("unknown handler {name}")));
+                        }
+                    }
+                }
+                for child in node.children.iter().chain(node.regions.values()) {
+                    self.node(child);
+                }
+                return;
+            }
             let near = self.vocab.suggest(path);
             let hint = if near.is_empty() { String::new() } else { format!("; did you mean {}?", near.join(" or ")) };
             self.out.push(Diagnostic::error("unknown-component", Some(id), None, format!("no component `{path}` in the catalog{hint}")));
@@ -674,7 +723,7 @@ impl Cx<'_> {
 }
 
 /// Whether a literal value can initialise a state of type `ty`.
-fn literal_fits(value: &Value, ty: &str) -> Result<(), String> {
+pub(crate) fn literal_fits(value: &Value, ty: &str) -> Result<(), String> {
     let ty = normalize_type(ty);
     let ok = match (ty.as_str(), value) {
         ("String", Value::Text(_)) | ("bool", Value::Bool(_)) => true,
@@ -698,6 +747,10 @@ fn literal_fits(value: &Value, ty: &str) -> Result<(), String> {
     } else {
         Err(format!("a `{}` value can't initialise a {ty}", value.kind()))
     }
+}
+
+fn server_path(path: &str) -> bool {
+    path.strip_prefix("crate::").is_some_and(|s| s.split("::").all(is_ident))
 }
 
 fn is_ident(s: &str) -> bool {

@@ -1,0 +1,34 @@
+[package]
+name = "design-preview"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[package.metadata.idealyst.app]
+name = "Design Preview"
+bundle_id = "io.idealyst.designpreview"
+targets = ["web"]
+
+[dependencies]
+design-model.workspace = true
+design-live = { workspace = true, features = ["previews"] }
+runtime-core = { workspace = true, features = ["previews", "robot", "async-driver"] }
+runtime-vocabulary.workspace = true
+runtime-shared.workspace = true
+idea-ui.workspace = true
+idea-ui-layout = { workspace = true, features = ["previews"] }
+idea-ui-nav.workspace = true
+icons-lucide = { workspace = true, features = ["registry", "catalog"] }
+serde_json.workspace = true
+serde.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+idealyst = { workspace = true, features = ["robot"] }
+wasm-bindgen = "0.2"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+design-host.workspace = true
+
+[build-dependencies]
+design-codegen.workspace = true

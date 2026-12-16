@@ -1,0 +1,264 @@
+use design_live::{DesignView, Palette};
+use design_model::{
+    Model, Value, Vocabulary,
+    app::{App, Navigator},
+    stock::{self, Base, Theme, Token},
+};
+use idea_ui::{ToastHost, dark_theme, install_idea_theme, light_theme};
+use idea_ui_nav as _;
+use runtime_core::{Element, component, provide, rx, signal, ui};
+use runtime_shared::{Color, Length, TokenEntry, TokenValue};
+use runtime_vocabulary::{
+    previews::{self, IconChoice},
+    robot::{Query, Robot, style_json},
+};
+use serde_json::json;
+use std::{collections::BTreeMap, rc::Rc};
+use wasm_bindgen::prelude::*;
+include!(concat!(env!("OUT_DIR"), "/frame.rs"));
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace=parent)]
+    fn design_input() -> String;
+    #[wasm_bindgen(js_namespace=parent)]
+    fn vocabulary_input() -> String;
+    #[wasm_bindgen(js_namespace=parent)]
+    fn design_ready(child: &JsValue, metadata: String, inspect: JsValue);
+    #[wasm_bindgen(thread_local_v2,js_name=window)]
+    static CHILD: JsValue;
+}
+
+#[derive(serde::Deserialize)]
+struct Request {
+    source: String,
+    route: Option<String>,
+    #[serde(default)]
+    state: BTreeMap<String, Value>,
+    #[serde(default)]
+    try_legacy: bool,
+    #[serde(default)]
+    perturb: bool,
+}
+
+pub fn app() -> Element {
+    match load() {
+        Ok(tree) => tree,
+        Err(error) => {
+            CHILD.with(|child| {
+                design_ready(child, json!({"error":error}).to_string(), JsValue::NULL)
+            });
+            ui! { text { error } }
+        }
+    }
+}
+
+fn install(theme: &Theme, v: &Vocabulary, perturb: bool) -> Result<(), String> {
+    install_idea_theme(match theme.base {
+        Base::Light => light_theme(),
+        Base::Dark => dark_theme(),
+    });
+    let names = runtime_core::token_names();
+    let mut entries = Vec::new();
+    for (path, token) in &theme.tokens {
+        let key = &v.token(path).unwrap().name;
+        let name = names
+            .iter()
+            .copied()
+            .find(|n| *n == key)
+            .ok_or_else(|| format!("unregistered theme token {path}"))?;
+        let value = match token {
+            Token::Color(s) => TokenValue::Color(Color(s.clone())),
+            Token::Px(px) => TokenValue::Length(Length::Px(*px)),
+            Token::Number(n) => TokenValue::Number(*n),
+        };
+        entries.push(TokenEntry { name, value });
+    }
+    runtime_core::update_tokens(&entries);
+    if perturb {
+        let entries = names
+            .into_iter()
+            .filter_map(|name| {
+                let value = match runtime_core::token_value(name)? {
+                    TokenValue::Color(Color(c)) => TokenValue::Color(Color(
+                        if c == "#fa3157" { "#0045bd" } else { "#fa3157" }.into(),
+                    )),
+                    TokenValue::Length(Length::Px(n)) => {
+                        TokenValue::Length(Length::Px(n * 1.5 + 3.))
+                    }
+                    TokenValue::Number(n) => TokenValue::Number(n * 1.25 + 0.1),
+                    value => value,
+                };
+                Some(TokenEntry { name, value })
+            })
+            .collect::<Vec<_>>();
+        runtime_core::update_tokens(&entries);
+    }
+    Ok(())
+}
+
+fn palette() -> Result<Palette, String> {
+    let v = Vocabulary::parse(&vocabulary_input())?;
+    if v.crates.get("idea_ui").map(String::as_str) != Some(stock::KIT) {
+        return Err("kit and vocabulary differ".into());
+    }
+    for c in &v.components {
+        if previews::preview_fn(&c.module_path, &c.name).is_none() {
+            return Err(format!("missing web preview for {}", c.path));
+        }
+    }
+    let icons = icons_lucide::ALL
+        .iter()
+        .map(|i| (i.name, i.data))
+        .collect::<BTreeMap<_, _>>();
+    let mut choices = Vec::new();
+    for i in &v.icons {
+        let icon = i
+            .path
+            .strip_prefix("icons-lucide::")
+            .and_then(|key| icons.get(key))
+            .ok_or_else(|| format!("missing web icon {}", i.path))?;
+        // A renderer frame owns one immutable release registry for its lifetime.
+        choices.push(IconChoice {
+            name: Box::leak(i.choice.clone().into_boxed_str()),
+            code: Box::leak(i.ident.clone().into_boxed_str()),
+            icon: *icon,
+        });
+    }
+    previews::set_icon_choices(choices);
+    Ok(Palette::stock(v))
+}
+
+fn load() -> Result<Element, String> {
+    let request: Request = serde_json::from_str(&design_input()).map_err(|e| e.to_string())?;
+    let palette = palette()?;
+    let v = palette.vocabulary();
+    let (app, models) = stock::open(&request.source)?;
+    let mut active = 0;
+    let theme = if let Some(a) = &app {
+        let r = a.route(request.route.as_deref())?;
+        active = a.routes.iter().position(|dest| dest.id == r.id).unwrap();
+        stock::app_theme(a, &models, v, request.try_legacy)?
+    } else {
+        models[0].theme.clone().unwrap_or_default()
+    };
+    let empty = BTreeMap::new();
+    let mut screens = Vec::new();
+    let mut notes = Vec::new();
+    let mut ids = Vec::new();
+    for (i, m) in models.iter().enumerate() {
+        let checked = stock::check(
+            m,
+            v,
+            request.try_legacy,
+            if i == active { &request.state } else { &empty },
+        )
+        .map_err(|e| format!("{}: {e}", m.name))?;
+        notes.extend(
+            checked
+                .notes
+                .into_iter()
+                .map(|line| format!("{} · {line}", m.name)),
+        );
+        if i == active {
+            ids = checked
+                .model
+                .tree
+                .walk()
+                .iter()
+                .map(|n| (n.id.clone(), n.c.clone().unwrap_or_default(), !checked.placeholders.contains(&n.id)))
+                .collect();
+        }
+        screens.push(checked.model);
+    }
+    install(&theme, v, request.perturb)?;
+    let title = format!(
+        "Stock kit {} · {:?} · {} brand overrides · {}",
+        stock::KIT,
+        theme.base,
+        theme.tokens.len(),
+        screens[active].name
+    );
+    let inspect = Closure::once_into_js(move || {
+        let robot = Robot::new();
+        let mut nodes = Vec::new();
+        let mut styles = BTreeMap::new();
+        for (id, component, drawn) in &ids {
+            if let Some(el) = robot.find(Query::test_id(id)) {
+                nodes.push(format!(
+                    "{id} · {component}{}",
+                    el.label.as_ref().map_or_else(String::new, |s| format!(" · {s}"))
+                ));
+                if *drawn {
+                    if let Ok(Some((source, s))) = robot.style(&el) {
+                        styles.insert(id, style_json(source, &s));
+                    }
+                }
+            }
+        }
+        json!({"nodes":nodes,"styles":styles}).to_string()
+    });
+    CHILD.with(|child| {
+        design_ready(
+            child,
+            json!({"title":title,"notes":notes}).to_string(),
+            inspect,
+        )
+    });
+    let state = request.state;
+    let body = if let Some(app) = app {
+        ui! { Routes(app=app, screens=screens, initial=active, palette=palette, state=state) }
+    } else {
+        let model = signal(screens.remove(0));
+        ui! { DesignView(model=model.read_only(),palette=palette,state=state) }
+    };
+    Ok(ui! { {body} ToastHost() })
+}
+
+// Keep uploaded paths out of the browser's history and URL. The frame
+// handles the kit's responsive sidebar and tabs, with local Back history.
+#[component]
+fn Routes(
+    #[prop(required, static)] app: App,
+    #[prop(static)] screens: Vec<Model>,
+    #[prop(static)] initial: usize,
+    #[prop(required, static)] palette: Palette,
+    #[prop(static)] state: BTreeMap<String, Value>,
+) -> Element {
+    let tabs = signal(
+        app.routes
+            .iter()
+            .map(|r| Tab::new(r.id.clone(), r.label.clone()))
+            .collect::<Vec<_>>(),
+    );
+    let history = signal(vec![initial]);
+    let index = runtime_core::memo(move || *history.get().last().unwrap());
+    let routes = app.routes;
+    let go: Rc<dyn Fn(&str)> = Rc::new(move |id| {
+        history.update(|previous| {
+            let mut next = previous.clone();
+            if id == "back" {
+                if next.len() > 1 {
+                    next.pop();
+                }
+            } else if let Some(i) = routes.iter().position(|r| r.id == id) {
+                if next.last() != Some(&i) {
+                    next.push(i)
+                }
+            }
+            next
+        });
+    });
+    provide(go.clone());
+    let current = rx!(tabs.get()[index.get()].id.clone());
+    let swap = app.navigator == Navigator::Swap;
+    ui! {
+        RouteFrame(tabs=tabs,active=current,navigate=go,swap=swap,sidebar_title=app.sidebar_title){
+            match index.get() {
+                i => {
+                    DesignView(model=signal(screens[*i].clone()).read_only(),palette=palette.clone(),state=if *i==initial {state.clone()} else {BTreeMap::new()})
+                }
+            }
+        }
+    }
+}

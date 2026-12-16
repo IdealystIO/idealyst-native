@@ -3708,9 +3708,12 @@ dependencies = [
  "rmcp",
  "serde",
  "serde_json",
+ "tempfile",
+ "tiny_http",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "tungstenite 0.24.0",
 ]
 
 [[package]]
@@ -3719,6 +3722,27 @@ version = "3.0.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "design-preview"
+version = "1.5.2"
+dependencies = [
+ "design-codegen",
+ "design-host",
+ "design-live",
+ "design-model",
+ "icons-lucide",
+ "idea-ui",
+ "idea-ui-layout",
+ "idea-ui-nav",
+ "idealyst",
+ "runtime-core",
+ "runtime-shared",
+ "runtime-vocabulary",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
 ]
 
 [[package]]

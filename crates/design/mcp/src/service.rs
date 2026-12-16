@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use base64::Engine as _;
-use design_model::app::App;
+use design_model::{app::App, stock};
+use crate::browser::{self,Browser};
 use design_model::lower::from_control_value;
 use design_model::spell::{SpellItem, Spelled};
 use design_model::vocab::{binding_of, Binding, Tier};
@@ -22,6 +23,8 @@ use design_mcp::{host::Host, project};
 pub struct DesignService {
     tool_router: ToolRouter<DesignService>,
     dir: PathBuf,
+    project_host: bool,
+    browser: Arc<Mutex<Option<Browser>>>,
     host: Arc<OnceLock<anyhow::Result<Mutex<Host>>>>,
     vocab: Arc<Mutex<Option<Vocabulary>>>,
 }
@@ -87,7 +90,7 @@ pub struct EditRequest {
     /// remove_handler {id}, rename {id, to}, set_file {field, value}. An
     /// op that doesn't parse is answered with a whole example of it.
     #[schemars(with = "Vec<serde_json::Value>")]
-    pub ops: Vec<Json>,
+    pub ops: Json,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -111,6 +114,8 @@ pub struct PreviewRequest {
     pub state: Option<Json>,
     /// Attach a PNG per width (default true).
     pub image: Option<bool>,
+    /// Confirm a one-time preview of untargeted format 1 designs.
+    pub try_legacy: Option<bool>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -141,12 +146,19 @@ macro_rules! tri {
 }
 
 impl DesignService {
-    pub fn new(dir: PathBuf) -> Self {
+    pub fn new(dir: PathBuf, project_host: bool) -> Self {
         let mut tool_router = Self::tool_router();
         for route in tool_router.map.values_mut() {
             mcp_server::schema_minify::minify(Arc::make_mut(&mut route.attr.input_schema));
         }
-        DesignService { tool_router, dir, host: Arc::new(OnceLock::new()), vocab: Arc::new(Mutex::new(None)) }
+        DesignService {
+            tool_router,
+            dir,
+            project_host,
+            browser: Arc::default(),
+            host: Arc::new(OnceLock::new()),
+            vocab: Arc::new(Mutex::new(None)),
+        }
     }
 
     fn host(&self) -> anyhow::Result<&Mutex<Host>> {
@@ -159,6 +171,9 @@ impl DesignService {
     }
 
     fn root(&self) -> anyhow::Result<PathBuf> {
+        if !self.project_host {
+            return Ok(self.dir.canonicalize()?);
+        }
         Ok(self.host()?.lock().unwrap().project().dir.clone())
     }
 
@@ -166,9 +181,21 @@ impl DesignService {
         self.host()?.lock().unwrap().request(request)
     }
 
-    /// The project's vocabulary, from the host (cached until the host is
-    /// rebuilt).
+    /// Stock assets are immutable for this session. A native host rebuild
+    /// invalidates the project vocabulary.
     fn vocab(&self) -> anyhow::Result<Vocabulary> {
+        if !self.project_host {
+            let mut cache = self.vocab.lock().unwrap();
+            if let Some(v) = cache.as_ref() {
+                return Ok(v.clone());
+            }
+            let path = browser::assets()?.join("vocabulary.json");
+            let v = Vocabulary::parse(&std::fs::read_to_string(&path).map_err(|e| anyhow::anyhow!("install {}: {e}", path.display()))?)
+                .map_err(anyhow::Error::msg)?;
+            anyhow::ensure!(v.crates.get("idea_ui").map(String::as_str) == Some(stock::KIT), "wrong stock vocabulary, expected {}", stock::KIT);
+            *cache = Some(v.clone());
+            return Ok(v);
+        }
         let (json, note) = self.host_request(json!({"op": "vocabulary"}))?;
         let mut cache = self.vocab.lock().unwrap();
         if note.is_some() || cache.is_none() {
@@ -179,14 +206,34 @@ impl DesignService {
         Ok(cache.clone().expect("set"))
     }
 
+    fn file(&self, path: &str) -> anyhow::Result<PathBuf> {
+        let root = self.root()?;
+        let file = root.join(path);
+        if !self.project_host {
+            anyhow::ensure!(
+                path.ends_with(".json") && Path::new(path).components().all(|part| matches!(part, std::path::Component::Normal(_))),
+                "expected a relative JSON path under --project"
+            );
+            let mut parent = file.as_path();
+            while !parent.exists() {
+                parent = parent.parent().ok_or_else(|| anyhow::anyhow!("missing parent"))?;
+            }
+            anyhow::ensure!(parent.canonicalize()?.starts_with(&root), "path leaves --project");
+            if file.exists() {
+                anyhow::ensure!(file.metadata()?.len() <= stock::MAX_BYTES as u64, "design exceeds 4 MiB");
+            }
+        }
+        Ok(file)
+    }
+
     fn load(&self, path: &str) -> anyhow::Result<(PathBuf, Model)> {
-        let file = self.root()?.join(path);
+        let file = self.file(path)?;
         let text = std::fs::read_to_string(&file).map_err(|e| anyhow::anyhow!("read {}: {e}", file.display()))?;
         Ok((file, Model::load(&text).map_err(|e| anyhow::anyhow!("{path}: {e}"))?))
     }
 
     fn app(&self, path: &str) -> anyhow::Result<Option<App>> {
-        let raw: Json = serde_json::from_str(&std::fs::read_to_string(self.root()?.join(path))?)?;
+        let raw: Json = serde_json::from_str(&std::fs::read_to_string(self.file(path)?)?)?;
         if raw["kind"] == "app" {
             Ok(Some(serde_json::from_value(raw)?))
         } else {
@@ -195,16 +242,48 @@ impl DesignService {
     }
 
     fn screens(&self, app: &App) -> Result<Vec<Model>, String> {
-        app.resolve(|path| self.load(path).map(|(_, m)| m).map_err(|e| e.to_string()))
+        let mut remaining = stock::MAX_BYTES as u64;
+        app.resolve(|path| {
+            let route = app.routes.iter().find(|r| r.screen == path).unwrap();
+            if !self.project_host {
+                let file = self.file(path).map_err(|e| e.to_string())?;
+                let len = file.metadata().map_err(|e| format!("route {}: {e}", route.id))?.len();
+                remaining = remaining.checked_sub(len).ok_or("app screens exceed 4 MiB")?;
+            }
+            self.load(path).map(|(_, m)| m).map_err(|e| format!("route {}: {e}", route.id))
+        })
     }
 
-    fn app_report(root: &Path, app: &App, screens: &[Model], vocab: &Vocabulary) -> String {
-        app.routes
-            .iter()
-            .zip(screens)
-            .map(|(r, m)| format!("{}: {}", r.screen, Self::report(root, m, vocab).0))
-            .collect::<Vec<_>>()
-            .join("\n")
+    fn checked(&self, root: &Path, model: &Model, vocab: &Vocabulary) -> String {
+        if self.project_host {
+            return Self::report(root, model, vocab).0;
+        }
+        let mut lines_out = vec![format!("Stock kit {}. Project signatures and source theme checks deferred.", stock::KIT)];
+        match stock::check(model, vocab, true, &Default::default()) {
+            Ok(checked) => lines_out.extend(checked.notes),
+            Err(e) => lines_out.push(format!("error: {e}")),
+        }
+        for node in model.tree.walk() {
+            if let Some(path) = &node.c {
+                if stock::is_project_path(path) {
+                    lines_out.push(format!("{}: project component {path}, prop types deferred", node.id));
+                }
+            }
+        }
+        for (id, tier) in outside_kit(model, vocab) {
+            lines_out.push(format!("{id}: outside kit ({})", tier.as_str()));
+        }
+        lines_out.push(lines(&design_rules::rules(model, vocab)));
+        lines_out.join("\n")
+    }
+
+    fn app_report(&self, root: &Path, app: &App, screens: &[Model], vocab: &Vocabulary) -> String {
+        if !self.project_host {
+            if let Err(e) = stock::app_theme(app, screens, vocab, true) {
+                return format!("error: {e}");
+            }
+        }
+        app.routes.iter().zip(screens).map(|(r, m)| format!("{}: {}", r.screen, self.checked(root, m, vocab))).collect::<Vec<_>>().join("\n")
     }
 
     /// Layers 1–5 and the escape list, as text an agent reads.
@@ -496,12 +575,32 @@ impl DesignService {
     async fn design_new(&self, Parameters(req): Parameters<NewRequest>) -> Result<CallToolResult, McpError> {
         let path = req.path.unwrap_or_else(|| format!("design/{}.json", snake_case(&req.name)));
         let root = tri!(self.root());
-        let file = root.join(&path);
+        let file = tri!(self.file(&path));
         if file.exists() {
             return fail(format!("{path} already exists"));
         }
         if let Some(from) = &req.from {
+            if from.ends_with(".json") {
+                tri!(self.file(from));
+                if !self.project_host {
+                    if let Some(app) = tri!(self.app(from)) {
+                        let screens = tri!(self.screens(&app));
+                        let vocab = tri!(self.vocab());
+                        tri!(stock::app_theme(&app, &screens, &vocab, false));
+                    }
+                }
+            }
             let files = tri!(design_mcp::starters::create(&root, from, &req.name, &path));
+            for dest in files.keys() {
+                tri!(self.file(dest));
+            }
+            if !self.project_host && from.ends_with(".json") {
+                let copy: Json = tri!(serde_json::from_str(&files[&path]));
+                if copy["kind"] != "app" {
+                    let model = tri!(Model::load(&files[&path]));
+                    tri!(stock::check(&model, &tri!(self.vocab()), false, &Default::default()));
+                }
+            }
             for (dest, body) in &files {
                 let output = root.join(dest);
                 tri!(std::fs::create_dir_all(output.parent().unwrap()));
@@ -509,7 +608,7 @@ impl DesignService {
                 tri!(tri!(std::fs::File::create_new(output)).write_all(body.as_bytes()));
             }
             let note = match from.as_str() {
-                "brand_module" => " Brand tokens stay in brand.rs. See design_guide recipe brand_module.",
+                "brand_module" => " Edit the inline theme and mirror it in brand.rs for export. See design_guide recipe brand_module.",
                 "collection_states" => " Fill each load_customers slot for the corresponding demo route.",
                 _ => "",
             };
@@ -517,9 +616,12 @@ impl DesignService {
         }
         if req.kind.as_deref() == Some("app") {
             let app: App = tri!(serde_json::from_value(
-                json!({"format":design_model::FORMAT,"kind":"app","name":req.name,"navigator":req.navigator.as_deref().unwrap_or("swap"),"routes":req.routes})
+                json!({"format":design_model::FORMAT,"kit":stock::KIT,"kind":"app","name":req.name,"navigator":req.navigator.as_deref().unwrap_or("swap"),"routes":req.routes})
             ));
-            tri!(self.screens(&app));
+            let screens = tri!(self.screens(&app));
+            if !self.project_host {
+                tri!(stock::app_theme(&app, &screens, &tri!(self.vocab()), false));
+            }
             tri!(std::fs::create_dir_all(file.parent().unwrap()));
             tri!(std::fs::write(file, app.save()));
             return ok(format!("Wrote {path}.\n{}", app.save()));
@@ -560,20 +662,33 @@ impl DesignService {
     }
 
     #[tool(
-        description = "For apps use set_file on routes, navigator or name. Set resources via set_file with [{id,query,fetch,preview,blank,failed_title,retry_label,no_match}]. Bind ListStates with node.resource and iterate its id in regions.rows using key self. Use vocabulary server_fn paths for fetch or a handler action {call, args: {name: value}, busy: bool_state, error: string_state, refresh?: resource}. Screen handlers may navigate by route id or back. Edit a model with ops (all or none) and save it; returns the check result. Values: {\"text\"}, {\"bool\"}, {\"number\"}, {\"choice\": key}, {\"some\"}, {\"none\": true}, {\"list\": […]}, {\"record\": type, part: value…}, {\"token\": path}, {\"icon\": set::name}, {\"read\": state}, {\"bind\": state}, {\"handler\": id}, {\"slot\": fn}. Nodes: {\"id\", \"c\": component path, \"props\", \"regions\": {name: node}, \"children\": […]}, or {\"id\", \"if\": {\"read\": s}, \"children\", \"else\"}, {\"id\", \"for\": list_state, \"as\", \"key\", \"children\"}, {\"id\", \"code\": slot}. Handlers: {\"id\", \"do\": [{\"set\": state, \"to\": value}, {\"toggle\": state}, {\"toast\": message}]} or {\"id\", \"slot\": fn}."
+        description = "Use set_file for kit, theme, project_components or app routes, navigator and name. Set resources via set_file with [{id,query,fetch,preview,blank,failed_title,retry_label,no_match}]. Bind ListStates with node.resource and iterate its id in regions.rows using key self. Use vocabulary server_fn paths for fetch or a handler action {call, args: {name: value}, busy: bool_state, error: string_state, refresh?: resource}. Screen handlers may navigate by route id or back. Edit a model with ops (all or none) and save it; returns the check result. Values: {\"text\"}, {\"bool\"}, {\"number\"}, {\"choice\": key}, {\"some\"}, {\"none\": true}, {\"list\": […]}, {\"record\": type, part: value…}, {\"token\": path}, {\"icon\": set::name}, {\"read\": state}, {\"bind\": state}, {\"handler\": id}, {\"slot\": fn}. Nodes: {\"id\", \"c\": component path, \"props\", \"regions\": {name: node}, \"children\": […]}, or {\"id\", \"if\": {\"read\": s}, \"children\", \"else\"}, {\"id\", \"for\": list_state, \"as\", \"key\", \"children\"}, {\"id\", \"code\": slot}. Handlers: {\"id\", \"do\": [{\"set\": state, \"to\": value}, {\"toggle\": state}, {\"toast\": message}]} or {\"id\", \"slot\": fn}."
     )]
     async fn design_edit(&self, Parameters(req): Parameters<EditRequest>) -> Result<CallToolResult, McpError> {
+        const EXAMPLE: &str = r#""ops":[{"op":"remove","id":"s1"}]"#;
+        let Json::Array(batch) = req.ops else {
+            return fail(format!("ops must be an array of objects. Remove quotes around the array. Example: {EXAMPLE}"));
+        };
+        if let Some(i) = batch.iter().position(|o| !o.is_object()) {
+            return fail(format!("ops[{i}] must be an object. Remove quotes around the entry. Example: {EXAMPLE}"));
+        }
         let root = tri!(self.root());
         if let Some(app) = tri!(self.app(&req.path)) {
-            let next = tri!(app.edit(req.ops));
+            let next = tri!(app.edit(batch));
             let screens = tri!(self.screens(&next));
             let vocab = tri!(self.vocab());
+            if !self.project_host && (app.kit != next.kit || app.format != next.format) {
+                tri!(stock::app_theme(&next, &screens, &vocab, false));
+                for screen in &screens {
+                    tri!(stock::check(screen, &vocab, false, &Default::default()));
+                }
+            }
             tri!(std::fs::write(root.join(req.path), next.save()));
-            return ok(Self::app_report(&root, &next, &screens, &vocab));
+            return ok(self.app_report(&root, &next, &screens, &vocab));
         }
         let (file, model) = tri!(self.load(&req.path));
         let mut ops = Vec::new();
-        for (i, raw) in req.ops.into_iter().enumerate() {
+        for (i, raw) in batch.into_iter().enumerate() {
             match serde_json::from_value::<Op>(raw.clone()) {
                 Ok(op) => ops.push(op),
                 Err(e) => return fail(format!("op {i}: {}", design_model::op_parse_error(&raw, &e))),
@@ -583,9 +698,14 @@ impl DesignService {
             Ok(m) => m,
             Err((i, e)) => return fail(format!("op {i} failed, nothing applied: {e}")),
         };
-        tri!(std::fs::write(&file, next.save()));
         let vocab = tri!(self.vocab());
-        let (report, _) = Self::report(&root, &next, &vocab);
+        // An explicit upgrade promises that this release can open the file.
+        // Ordinary edits may still save intermediate work with diagnostics.
+        if !self.project_host && (model.kit != next.kit || model.format != next.format) {
+            tri!(stock::check(&next, &vocab, false, &Default::default()));
+        }
+        tri!(std::fs::write(&file, next.save()));
+        let report = self.checked(&root, &next, &vocab);
         ok(format!("Applied {} op(s).\n{report}", ops.len()))
     }
 
@@ -593,16 +713,54 @@ impl DesignService {
     async fn design_check(&self, Parameters(req): Parameters<PathRequest>) -> Result<CallToolResult, McpError> {
         let root = tri!(self.root());
         if let Some(app) = tri!(self.app(&req.path)) {
-            return ok(Self::app_report(&root, &app, &tri!(self.screens(&app)), &tri!(self.vocab())));
+            return ok(self.app_report(&root, &app, &tri!(self.screens(&app)), &tri!(self.vocab())));
         }
         let (_, model) = tri!(self.load(&req.path));
         let vocab = tri!(self.vocab());
-        let (report, _) = Self::report(&root, &model, &vocab);
+        let report = self.checked(&root, &model, &vocab);
         ok(report)
     }
 
-    #[tool(description = "Preview a model with the project's real components and theme at phone and desktop width: an outline of which nodes' text rendered, notes on what only runs in the app, and a PNG per width. theme=probe lists escape nodes whose look didn't follow the theme.")]
+    #[tool(description = "Preview with the stock kit in Chromium (or native with --project-host) at phone and desktop width: an outline of which nodes' text rendered, notes on what only runs in the app, and a PNG per width. theme=probe lists escape nodes whose look didn't follow the theme.")]
     async fn design_preview(&self, Parameters(req): Parameters<PreviewRequest>) -> Result<CallToolResult, McpError> {
+        if !self.project_host {
+            let source = if let Some(app) = tri!(self.app(&req.path)) {
+                let screens = tri!(self.screens(&app));
+                tri!(stock::app_theme(&app, &screens, &tri!(self.vocab()), req.try_legacy.unwrap_or(false)));
+                let files = app.routes.iter().zip(screens).map(|(r, m)| (&r.screen, m)).collect::<std::collections::BTreeMap<_, _>>();
+                json!({"app":app,"screens":files}).to_string()
+            } else {
+                let model = tri!(self.load(&req.path)).1;
+                tri!(stock::target(model.format, model.kit.as_deref(), req.try_legacy.unwrap_or(false)));
+                tri!(serde_json::to_string(&model))
+            };
+            if source.len() > stock::MAX_BYTES {
+                return fail("design exceeds 4 MiB");
+            }
+            let probe = req.theme.as_deref() == Some("probe");
+            let request = json!({"source":source,"route":req.route,"state":req.state.unwrap_or(json!({})),"probe":probe,"try_legacy":req.try_legacy.unwrap_or(false)});
+            let mut content = Vec::new();
+            let mut text = String::new();
+            let mut browser = self.browser.lock().unwrap();
+            if browser.is_none() {
+                *browser = Some(tri!(Browser::launch()));
+            }
+            for w in req.widths.unwrap_or_else(|| vec![390., 1280.]) {
+                let (outline, image) = match browser.as_mut().unwrap().render(&request, w as u32, !probe && req.image.unwrap_or(true)) {
+                    Ok(data) => data,
+                    Err(e) => {
+                        *browser = None;
+                        return fail(format!("{e:#}"));
+                    }
+                };
+                text += &format!("== {w}px\n{outline}\n");
+                if let Some(png) = image {
+                    content.push(Content::image(png, "image/png"));
+                }
+            }
+            content.insert(0, Content::text(text));
+            return Ok(CallToolResult::success(content));
+        }
         let (model, frame) = if let Some(app) = tri!(self.app(&req.path)) {
             let r = tri!(app.route(req.route.as_deref()));
             let active = r.id.clone();
@@ -659,12 +817,18 @@ impl DesignService {
 
     #[tool(description = "Generate the model's #[component] + ui! module (and, the first time, its slot stub: the hand-written functions it calls). write=true writes them into the crate; check=true then runs cargo check and returns its errors.")]
     async fn design_generate(&self, Parameters(req): Parameters<GenerateRequest>) -> Result<CallToolResult, McpError> {
-        let root = tri!(self.root());
-        let vocab = tri!(self.vocab());
-        let app = tri!(self.app(&req.path));
+        // Export always uses the real project vocabulary and source checks.
+        let mut project = self.clone();
+        project.project_host = true;
+        if !self.project_host {
+            project.vocab = Arc::default();
+        }
+        let root = tri!(project.root());
+        let vocab = tri!(project.vocab());
+        let app = tri!(project.app(&req.path));
         let screens = match &app {
-            Some(app) => tri!(self.screens(app)),
-            None => vec![tri!(self.load(&req.path)).1],
+            Some(app) => tri!(project.screens(app)),
+            None => vec![tri!(project.load(&req.path)).1],
         };
         let mut outputs = Vec::new();
         for (i, model) in screens.iter().enumerate() {
@@ -865,7 +1029,7 @@ const INSTRUCTIONS: &str = "design-mcp: design idealyst screens and apps as data
 Use design_guide to search skills, recipes and layout rules. Use kind app to connect screens by route id with swap or stack. Each route has id, label, path and screen (file). Use navigate with a route id or back. A screen model (design/<name>.json) is a tree of idea-ui and idea-ui-layout components with stable node ids, \
 in the framework's own vocabulary; it holds no Rust and no raw colours or sizes, so a screen built from \
 it stays on the app's theme. Workflow: design_new (pick a layout) → vocabulary (props of a component) → \
-design_edit (ops) → design_check → design_preview (phone and desktop, real theme) → design_generate \
+design_edit (ops) → design_check → design_preview (stock kit in Chromium, --project-host for native project previews) → design_generate \
 (write=true, check=true), then fill in the slot functions it names. Logic the model can't hold (a \
 validation, a save) is a slot: a named hand-written function taking the screen's `&State`. A code \
 node's slot is a `#[component]` instead (slot `note_list` → `#[component] pub fn NoteList(#[prop(required)] \

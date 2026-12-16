@@ -203,6 +203,7 @@ members = [
     "crates/design/host",
     "crates/design/live",
     "crates/design/live/web",
+    "crates/design/preview",
     "crates/design/codegen",
     "crates/design/rules",
     "crates/design/fixture",

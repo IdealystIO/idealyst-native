@@ -25,6 +25,9 @@ base64 = "0.22"
 # Crop a preview screenshot to its width (headless Chrome keeps a minimum
 # window width, so a phone preview is rendered in a frame and cut out).
 png = "0.18"
+tiny_http = "0.12"
+tempfile = "3"
+tungstenite = "0.24"
 # `schema_minify`: every idealyst server advertises its tool schemas the
 # same trimmed way.
 mcp-server = { workspace = true }

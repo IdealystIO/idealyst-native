@@ -4,13 +4,81 @@ Install `design-mcp` on PATH and register it with `idealyst mcp install --design
 in the project. Use `design-mcp --project DIR` to select another app.
 For one release `idealyst mcp design` forwards to the same binary.
 
-The MCP handshake and bundled skills, recipes, rules and search work
-without a project. The first project tool call runs `cargo metadata`.
+## Stock web preview
+
+Open the hosted kit page. Choose or drop a single JSON file and select
+Phone (390), Desktop (1280) or Fit. The browser reads the file locally.
+Each upload starts fresh. A screen or component is a single model.
+For an app, put its JSON under `app` and put each screen object under
+`screens`, keyed by the exact path in `routes[].screen`. For example,
+assemble the fixture from the fixture directory with
+
+```sh
+jq -n --slurpfile app design/workspace.app.json \
+  --slurpfile projects design/projects.screen.json \
+  --slurpfile setup design/setup.screen.json \
+  '{app:$app[0],screens:{"design/projects.screen.json":$projects[0],"design/setup.screen.json":$setup[0]}}' > workspace.json
+```
+
+New models use `"format":2,"kit":"32.0.0"`. A previous patch of the same
+major and minor opens silently. Other releases require the matching
+previewer or an explicit kit edit and recheck. To try an untargeted
+format 1 design, confirm in the browser or pass `try_legacy:true` to
+`design_preview`. Opening leaves the source alone. To pin it, use
+`set_file` on `kit` and declare any custom paths in `project_components`
+with the `project` palette tier in the same batch. A kit change checks
+the resulting file before writing it. Pin the screens first, then the app.
+Use one target across an app.
+
+Set `theme` on a standalone model or on the app. A route can omit it
+or repeat the same theme. For example,
+
+```json
+{"base":"light","tokens":{"color.surface":{"color":"#f8f9ff"},"spacing.md":{"px":16}}}
+```
+
+The base defaults to light. Dark is also available. Use catalog token
+paths and typed `color` (#RRGGBB or #RRGGBBAA), `px` (0–10000) or
+`number` values. Install the corresponding brand in Rust for export.
+The player labels project components, code slots and unavailable images.
+It lists deferred server and slot checks, omitted project sheets and
+unapplied restyles. Kit typos are errors. A handler slot reports its
+name on press. The player never invokes project Rust, writes output
+paths or fetches missing screens. Uploads are limited to 4 MiB, 2,000
+nodes and 64 levels per screen with at most 10,000 expanded nodes.
+
+The MCP defaults to these same assets. `--project DIR` sets the JSON
+root (default current directory). It reads and checks files without
+Cargo. For previews, including outlines and probes, install Chromium
+or point `IDEALYST_BROWSER` at its executable. The MCP assembles app
+files automatically. Use `route` and `state` to select a destination and
+force values. `image:false` omits PNGs. A probe compares mounted nodes
+that expose styles and skips placeholders.
+
+For a release, run `crates/design/preview/package.sh` at the workspace
+root with the Idealyst CLI on PATH. Serve the resulting
+`target/debug/preview/32.0.0/` as a static site and install the same
+directory as `preview/32.0.0/` beside the design-mcp executable.
+Serve wasm as `application/wasm`. The native vocabulary generator and
+web renderer must use the same checkout. After packaging, exercise the
+installed app with `cargo test -p design-mcp -- --ignored --nocapture`.
+
+Pass an array of objects to `design_edit`, for example
+`"ops":[{"op":"remove","id":"s1"}]`. Quoting the array or an entry
+rejects the entire request before any file changes.
+
+## Project mode
+
+Use `design-mcp --project-host --project DIR` for the real app components,
+sheets, source checks, theme and native SSR previews. Export always uses
+the project host. The first project operation runs `cargo metadata`.
 If discovery fails, project tools report the cause and include Cargo's
 stderr when available. If the client launches with a reduced environment,
 set `CARGO_HOME` and `RUSTUP_HOME` to your toolchain directories in the
 client's MCP server `env` and ensure its `PATH` includes Cargo. Restart the
 server after correcting the project path or environment.
+
+## Screen layouts
 
 Use `design_new` with `kind: "screen"`, a PascalCase name and a layout.
 Each screen starts with a Page and a PageHeader. Use the stable node ids
@@ -153,7 +221,11 @@ The named arguments are literals or state reads. Declare bool `busy`
 and String `failure` state. The screen ignores repeat presses while busy,
 clears the error on retry and optionally refetches `refresh` on success.
 Completion runs in the component scope. Other actions in the same handler
-run immediately. Previews use sample rows and ignore calls. The fixture
+run immediately. Stock previews play the optional `preview` on a call, such as
+`{"error":"Offline"}` or `{"ok":true,"rows":["Ada","Sam"]}`. Rows must
+be unique and require a refresh target. Omitting a sample leaves state
+alone and reports the unplayed call. Export ignores samples. Native
+stills have inert handlers. The fixture
 uses the server feature for local tests (`server` and `invite`).
 
 ## Design guidance
@@ -185,7 +257,7 @@ writing and never replaces existing models.
 | `sign_in` | Sign-in form with secure password entry |
 | `page_layout` | Billing page with plan and invoice sections |
 | `dashboard` | Responsive StatGrid and account list |
-| `brand_module` | Product demo page. Keep theme installation and tokens in brand.rs. |
+| `brand_module` | Product demo with light ramp and radii. Install the brand in Rust at export. |
 | `app_shell_sidebar` | Three stack destinations with a drawer on phones |
 | `app_shell_tabs` | Three swap destinations and a pinned sidebar title on desktop |
 | `list_detail_adaptive` | SplitView with project and missing-project routes |

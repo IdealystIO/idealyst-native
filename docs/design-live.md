@@ -45,10 +45,11 @@ shows why instead.
 - **State** is real signals. A `bind` on a controlled component (a
   `Switch`'s `value`, a `Field`'s) writes its state through the
   component's `on_change`, as generated code does.
-- **Handlers** run the model's closed actions: `set`, `toggle` and
-  `toast` (idea-ui's `push_toast`, neutral tone). A handler that is a slot
-  is app code, which a design doesn't have, so it does nothing. A `code`
-  node draws its slot's name.
+- **Handlers** run `set`, `toggle` and `toast`. `navigate` uses an
+  injected route callback or reports a missing navigator. A handler
+  slot reports its name. A `call` can play a canned success or failure
+  and refresh sample rows. It never contacts the server. Mount a
+  `ToastHost` to see notices. A `code` node draws its slot's name.
 - **`state`** holds state at given values (a dialog held open), set again
   with each revision.
 

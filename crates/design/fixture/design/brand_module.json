@@ -1,5 +1,38 @@
 {
-  "format": 1,
+  "format": 2,
+  "kit": "32.0.0",
+  "theme": {
+    "base": "light",
+    "tokens": {
+      "intent.primary.border": {
+        "color": "#1d4fd8"
+      },
+      "intent.primary.fg": {
+        "color": "#1d4fd8"
+      },
+      "intent.primary.soft_bg": {
+        "color": "#eaf0ff"
+      },
+      "intent.primary.soft_text": {
+        "color": "#1d4fd8"
+      },
+      "intent.primary.solid_bg": {
+        "color": "#2f6bff"
+      },
+      "intent.primary.solid_text": {
+        "color": "#ffffff"
+      },
+      "radius.lg": {
+        "px": 14.0
+      },
+      "radius.md": {
+        "px": 10.0
+      },
+      "radius.sm": {
+        "px": 6.0
+      }
+    }
+  },
   "kind": "screen",
   "name": "BrandModule",
   "palette": [

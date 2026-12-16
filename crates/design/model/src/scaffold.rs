@@ -96,6 +96,9 @@ pub fn scaffold(kind: ModelKind, name: &str, layout: Layout) -> Result<Model, St
         .with_region("body", body);
     Ok(Model {
         format: FORMAT,
+        kit: Some(crate::stock::KIT.into()),
+        theme: None,
+        project_components: Vec::new(),
         kind,
         name: name.to_string(),
         doc: String::new(),

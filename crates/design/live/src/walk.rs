@@ -51,6 +51,8 @@ struct Live {
     /// Bumped once a new revision is in place: every node's guard re-reads
     /// its own content then.
     revision: runtime_core::Signal<u64>,
+    // Completion belongs to the design, even if busy replaces the button.
+    pending: runtime_core::Signal<Vec<Action>>,
     /// Component builds per node id, for tests ([`Walker::builds`]).
     builds: RefCell<HashMap<String, usize>>,
 }
@@ -73,9 +75,23 @@ impl Walker {
             vocab,
             states: RefCell::new(HashMap::new()),
             notes: Rc::new(RefCell::new(Vec::new())),
-            live: Some(Live { revision: signal(0u64), builds: RefCell::new(HashMap::new()) }),
+            live: Some(Live { revision: signal(0u64), pending: signal(Vec::new()), builds: RefCell::new(HashMap::new()) }),
         });
         w.sync_state(forced);
+        let weak = Rc::downgrade(&w);
+        let pending = w.live.as_ref().unwrap().pending;
+        runtime_core::effect(move || {
+            let calls = pending.get();
+            if calls.is_empty() {
+                return;
+            }
+            pending.set(Vec::new());
+            if let Some(walker) = weak.upgrade() {
+                for call in calls {
+                    walker.complete(call);
+                }
+            }
+        });
         w
     }
 
@@ -389,6 +405,9 @@ impl Walker {
                 let Some(walker) = this.upgrade() else { return };
                 let model = walker.model();
                 let Some(handler) = model.handler(&id) else { return };
+                if let Some(slot) = &handler.slot {
+                    idea_ui::push_toast(format!("Handler slot: {slot}"), idea_ui::tone::Neutral);
+                }
                 for action in &handler.actions {
                     walker.run(action, go.as_deref());
                 }
@@ -408,15 +427,62 @@ impl Walker {
                     state::toggle(&h.state);
                 }
             }
-            Action::Call { .. } => {} // Previews never dispatch RPCs.
+            Action::Call { preview: None, call, .. } => {
+                idea_ui::push_toast(format!("No sample for {call}"), idea_ui::tone::Neutral);
+            }
+            Action::Call { busy, error, .. } => {
+                let Some(live) = &self.live else { return };
+                let states = self.states.borrow();
+                let Some(flag) = states.get(busy).and_then(|s| s.state.signal::<bool>()) else { return };
+                if flag.get() {
+                    return;
+                }
+                flag.set(true);
+                if let Some(s) = states.get(error) {
+                    state::write(&s.ty, &s.state, &Value::Text(String::new()));
+                }
+                live.pending.update(|calls| {
+                    let mut next = calls.clone();
+                    if !calls.iter().any(|c| matches!(c,Action::Call{busy:b,..} if b==busy)) {
+                        next.push(action.clone());
+                    }
+                    next
+                });
+            }
             Action::Navigate { navigate } => {
                 if let Some(go) = go {
                     go(navigate);
+                } else {
+                    idea_ui::push_toast("No navigator for this screen", idea_ui::tone::Neutral);
                 }
             }
             Action::Toast { toast } => {
                 idea_ui::push_toast(toast.clone(), idea_ui::tone::Neutral);
             }
+        }
+    }
+
+    fn complete(&self, call: Action) {
+        use design_model::{model::ResourcePreview, stock::Sample};
+        let Action::Call { busy, error, preview: Some(sample), refresh, .. } = call else { return };
+        let states = self.states.borrow();
+        if let Some(s) = states.get(&busy) {
+            state::write(&s.ty, &s.state, &Value::Bool(false));
+        }
+        match sample {
+            Sample::Failure { error: message } => {
+                if let Some(s) = states.get(&error) {
+                    state::write(&s.ty, &s.state, &Value::Text(message));
+                }
+            }
+            Sample::Success { rows: Some(rows), .. } => {
+                let mut model = self.model.borrow_mut();
+                if let Some(r) = Rc::make_mut(&mut model).resources.iter_mut().find(|r| Some(&r.id) == refresh.as_ref()) {
+                    r.preview = ResourcePreview::Rows(rows);
+                    self.live.as_ref().unwrap().revision.update(|n| n + 1);
+                }
+            }
+            _ => {}
         }
     }
 

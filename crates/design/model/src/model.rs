@@ -9,12 +9,18 @@ use crate::vocab::Tier;
 
 /// The schema version this crate writes. [`crate::migrate`] brings older
 /// files up to it on load.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 
 /// One screen or component.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Model {
     pub format: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<crate::stock::Theme>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub project_components: Vec<String>,
     pub kind: ModelKind,
     /// The `#[component]` fn name (PascalCase).
     pub name: String,
@@ -126,6 +132,8 @@ pub enum Action {
         error: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         refresh: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preview: Option<crate::stock::Sample>,
     },
     /// An app route id or "back".
     Navigate { navigate: String },
@@ -306,7 +314,7 @@ impl Model {
         serde_json::from_value(raw).map_err(|e| format!("model: {e}"))
     }
 
-    /// The file's text: pretty JSON, newest format, with a trailing newline.
+    /// The file's text: pretty JSON, preserving untargeted legacy files, with a trailing newline.
     pub fn save(&self) -> String {
         let mut s = serde_json::to_string_pretty(self).expect("a model serializes");
         s.push('\n');

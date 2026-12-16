@@ -12,12 +12,9 @@ tokens. The stock preview draws that kit and labels the places where the
 app supplies code. To see the app's own chart, opt into the project host.
 To ship the screen, export `#[component]` and `ui!` code (§4.2).
 
-> **Status.** Phases 0–2 are built (LumiTask #2785). The
-> [current tools](../../crates/design/README.md) use a per-project
-> native host for vocabulary, SSR previews and prop spelling.
-> [`design-live`](../design-live.md) already draws a model interactively,
-> including on web. The stock app, its JSON additions and the change of
-> default are proposed for phase 3 (§8, #3581).
+> **Status.** The [design tools](../../crates/design/README.md) include
+> the stock web previewer and MCP default. Editing on the canvas and
+> importing Rust remain open in §8.
 
 ---
 
@@ -58,13 +55,13 @@ because each session re-learns the spelling rules.
 A model describes one **component** or **screen**. An **app** names
 a navigator and routes pointing at screen files. The
 [settings fixture](../../crates/design/fixture/design/settings.screen.json)
-shows the current format. This shorter example shows the proposed kit
+is an untargeted format 1 file. This shorter example shows the kit
 target (§2.5) and marks the chart as a project component (§4.1).
 
 ```jsonc
 {
-  "format": 2,                           // proposed schema version
-  "kit": "2026.12.1",                    // illustrative release id
+  "format": 2,
+  "kit": "32.0.0",                    // idea-ui release
   "kind": "screen",
   "name": "SettingsScreen",
   "doc": "Profile, notifications and the danger zone.",
@@ -217,7 +214,7 @@ the first tier alone.
 **The kit tier is the design system.** `design_new` scaffolds a screen
 on a kit layout.
 
-- **The brand travels with the design.** Propose an optional `theme`
+- **The brand travels with the design.** Use an optional `theme`
   object on the screen, component or app. Start from the kit's light or
   dark theme and overlay a map of token paths to typed values. Only
   this map can define a colour or size. Check each path and value kind
@@ -237,9 +234,7 @@ on a kit layout.
   control over one component on one screen (this card's padding, that
   button's radius), a kit node takes a `restyle` entry: per slot, a
   property and a **token** (`{"root": {"radius": {"token": "radius.lg"}}}`).
-  The current walker draws the theme and notes an unapplied restyle.
-  Stock previews should resolve these overrides from the same tokens
-  as export and flag any they cannot draw. Move recurring choices to
+  The player reports unapplied restyles and draws the theme defaults. Move recurring choices to
   the brand.
 - **The kit owns the breakpoints.** Following “Choosing a layout” in
   `RULES.md`, `design_new` offers a `Content`, `Table` or `Blank` page,
@@ -257,7 +252,8 @@ prototype drift off the theme quietly:
 2. **Project checks reach into code.** `design_check` looks for the
    project component sources, referenced sheets and slot module and
    reports `theme-only` findings. `brand.rs` defines the theme and is
-   exempt. Findings warn unless `strict_theme` makes them errors.
+   exempt. Missing, unreadable or unparseable slot files produce a
+   warning. Theme-only violations become errors under `strict_theme`.
    An upload has no Rust to lint. Say which checks were skipped (§8).
 3. **Drift is visible.** List the nodes outside the kit. The host's
    probe perturbs registered tokens and compares the resulting styles.
@@ -298,29 +294,21 @@ restyle slots. The project host also reads server signatures from source.
 
 ### 2.5 Versioning
 
-**Which JSON can I read?** `format` is the schema version. Today it is
-1. `Model::load` runs the migration table, and `App::resolve` checks the
-app format. Extend both for the new fields. Keep node ids stable across
-migrations, edits and canvas selection.
+**Which JSON can I read?** New files use format 2. The kit id is the
+idea-ui release. All screens in an app must name the same kit. An
+earlier patch of the installed major and minor opens silently. On
+other mismatches use the matching previewer or explicitly retarget
+with `set_file` on `kit` and run the checks again.
 
-**Which components will I see?** Propose a required `kit` release id on
-new models and apps. It selects one published combination of component
-crates, icon sets and vocabulary. The existing optional `Model.catalog`
-map records crate versions at the last check. It can't select a renderer
-on its own.
-
-`design_new` stamps the release it uses. Require the same target across
-an app's screens. On a mismatch, show the requested and installed
-versions and offer the matching previewer or an explicit upgrade.
-Recheck choices, props, tokens and icons before saving an upgrade.
-For untargeted format 1 files, offer to try the installed kit with a
-warning and pin it only on confirmation. Opening a file never rewrites it.
+Untargeted format 1 files stay unpinned until that edit. Confirm a
+one-time trial in the browser or pass `try_legacy: true` to MCP preview.
+Opening leaves the files and their node ids alone.
 
 ---
 
 ## 3. The MCP tool surface
 
-Keep the eight tools. In the proposed default mode they read JSON
+Keep the eight tools. In the default mode they read JSON
 relative to the chosen directory and use the shipped kit vocabulary.
 Only project-specific requests and Rust export need project discovery
 (§6.2).
@@ -369,63 +357,49 @@ preview as proof that the Rust compiles.
 
 ### 4.1 The stock preview app
 
-**Build once per release.** Link `idea-ui`, `idea-ui-layout`, their
-navigation components and the supported icon sets with `previews` on.
-Publish the wasm app, its assets and the matching `Vocabulary` together
-under the kit id. Generate the vocabulary at release time. On web,
-`idealyst build --web` supplies the component table installed by
-`idealyst::entry!`. Check the shipped vocabulary against that table and
-the icon registries. The [web fixture](../../crates/design/live/web/src/lib.rs)
-uses a trimmed vocabulary for Settings. The release needs the whole kit.
-In particular, the primitive icon fallback in `design-live` knows Lucide
-today. Verify every advertised set in the web build.
+**Build once per release.** [design-preview](../../crates/design/preview/)
+links the kit, layout, navigation and Lucide pack with previews enabled.
+The native build emits the whole kit vocabulary. On web the app checks
+the kit id, each preview table entry and each icon before mounting.
 
 **Open a design.** Choose or drop one JSON file. Read it locally in
-the browser. A screen or component stands alone. For an app, propose
-one JSON object containing the app and a map of screen paths to models.
+the browser. A screen or component stands alone. For an app, use
+one JSON object with `app` and a `screens` map of paths to models.
 Resolve `routes[].screen` against that map with `App::resolve`. The MCP
 can assemble the same input from the files under `design/`. Missing
 screens name the route and path. An upload cannot read local files,
 follow URLs to fetch missing screens or write to a model's `output`.
-Use bundled assets and mark unavailable images.
+The player marks unavailable images.
 
 **Check before mounting.** Validate the format and kit, then the
-palette, ids, bindings, regions, routes, tokens and samples. Keep
-`design-live`'s limits of 2,000 nodes and 64 levels per screen. Bound
-the input size and expanded rows too. Show a bad revision's diagnostics
+palette, ids, bindings, regions, routes, tokens and samples. Show diagnostics
 in place of the design, naming the screen and node where possible.
 
-Today `DesignView` checks the model against its `Palette`. An unknown
-component, a missing sheet or an unknown server function can fail that
-check before the walker sees it. Add a shared stock check that produces
-a renderable copy and a list of substitutions. Preserve the source
-model for editing and export. Require an explicit `project_components`
-entry and the `project` tier for custom paths. Keep the kit namespaces
-reserved, so `idea_ui::Buton` still fails. For older designs, offer
-to mark unrecognised paths outside the kit as project components for
-this preview. Check the local
-parts of fetches and calls, including state references and refresh
-targets. Defer only the checks needing project definitions, such as
-server argument types. The live view and still renderer must accept the
-same checked copy.
+The shared stock check validates a copy, labels substitutions and
+keeps the source intact. Custom paths require `project_components` and
+the project tier. A confirmed legacy trial can infer project paths
+outside the reserved kit namespaces. Fetch and call signatures stay
+deferred. Local state reads, busy and error types, sample rows and
+refresh targets are checked. Limits are 4 MiB per upload, 2,000 nodes,
+64 levels and 10,000 expanded nodes per screen.
 
-**Try it.** Mount `DesignView` with the release palette and real
-signals. Supply the app frame, navigator and toast host. A new upload
-starts a fresh session. Revisions of the same screen keep compatible
-state by id, as `design-live` does today.
+**Try it.** The page mounts `DesignView` with real signals and a toast
+host. Apps use the kit frame with tabs or a drawer and local route
+history for Back. A new upload starts a fresh session. Switching widths
+resizes the same frame. Within a mounted `DesignView`, compatible state
+survives revisions by id.
 
 | What the design names | What the stock app does |
 |---|---|
 | Kit component or layout | Build the real component with its props, children and regions. A bound Field or Switch writes back to state. |
 | Project component or `code` node | Draw a labelled placeholder with the component path or slot name and node id. In §2.1 the chart is a box marked `UsageChart`. The fields around it still work. |
-| Prop, derived or handler slot | Name the slot in the outline and on its control. Use a forced value or the available default for data. A press reports the handler slot without running Rust. |
+| Prop, derived or handler slot | Name the slot in the design notes. Use a forced value or the available default for data. A press reports the handler slot without running Rust. |
 | Primitive with a project sheet | Show the primitive and note the omitted sheet by name. Never look up a missing native sheet factory on web. |
 | `set`, `toggle`, `navigate`, `toast` | Run the existing live actions. Wire `navigate` to the injected route callback, including Back. A standalone screen reports that it has no navigator. |
 | Collection | Use the existing `resources[].preview` data for `ListStates`. Accept `"loading"`, `{"failed":"Offline"}` or `{"rows":["Ada"]}`. Rows are unique strings keyed by `self`. Empty rows with a nonempty query show no matches. |
 | `call` | Play a canned success or failure from the JSON. Never dispatch an RPC or run a fetch slot. |
 
-Today the walker ignores `call`. Propose a `preview` field on each
-call action with a canned result such as `{"error":"Offline"}` or
+Use an optional `preview` field on a call action with a canned result such as `{"error":"Offline"}` or
 `{"ok":true,"rows":["Ada","Sam"]}`. Rows require a `refresh` target.
 For the [invite fixture](../../crates/design/fixture/design/invite.screen.json),
 a failure sets `failure` to “Offline”. Retrying with a success clears it
@@ -559,37 +533,22 @@ The [design crates](../../crates/design/) divide the work this way.
 | `design-live` | `DesignView`, the palette and the walker shared with SSR. |
 | `design-host` | Native vocabulary, SSR, probe comparison and prop spelling over a JSON lines protocol. |
 | `design-codegen` | Modules and slot stubs, asking a speller for prop code. |
+| `design-preview` | Web upload and playback, plus the release vocabulary generator. |
 | `design-mcp` | The eight tools, files, project discovery, host process and screenshots. |
 | `design-fixture` | Models, generated modules, hand-written slots and checks against compiled screens. |
 
-**Proposed release.** Ship the static web app in §4.1 and give
-`design-mcp` the same assets and vocabulary. Recommend using that wasm
-app in headless Chromium for MCP stills. This keeps the interactive view
-and screenshots on one renderer. It needs a browser even for an outline,
-so report a missing browser separately from a bad design.
-
-**Native option.** A prebuilt stock host inside `design-mcp` could link
-the kit once and reuse `design-host` for fast SSR outlines and probes
-without a browser. PNGs would still need Chromium. It adds binary size
-and a second rendering path to check for agreement on text, theme,
-routes and substitutions. Measure that cost against browser startup
-before shipping both. This option is independent of the per-project
-host and of the longer-term GPU renderer.
+**Release.** Package the static site and vocabulary together with
+`crates/design/preview/package.sh`. Host the result and install an
+identical copy beside design-mcp in `preview/<kit>/`. The MCP serves
+the assets on loopback and drives headless Chromium for outlines,
+screenshots and probes. Only the static assets are served.
 
 ### 6.2 Where Cargo enters
 
-**Today**, the handshake and bundled guidance work without a project.
-Even reading a model goes through `DesignService::root`, which gets the
-project via `cargo metadata`. Obtaining the vocabulary or rendering a
-preview starts the host. `Host::ensure` rebuilds it when the project's
-Rust sources change.
-
-**In stock mode**, resolve files under `--project` or the working
-directory directly. Serve the release vocabulary and run `design_new`,
-`design_get`, `design_edit`, `design_check` and `design_preview` without
-project discovery. Keep screenshot storage independent of Cargo's
-target directory. A broken app or absent toolchain must have no effect
-on these operations.
+**In stock mode** the tools resolve JSON under `--project` or the working
+directory directly. They use the release vocabulary and return screenshots
+in the MCP response. No Cargo or project discovery is needed. Select the
+native project host with `--project-host`.
 
 **In project mode or at export**, discover the library crate and
 generate the host under `target/idealyst/<package>/design/host`.
@@ -604,9 +563,8 @@ components and export. An uploaded file cannot select it.
 
 `design-mcp` embeds the skills, recipes and layout rules and exposes
 them through `design_guide` and `vocabulary`. All nine recipes have
-starting models. The `brand_module` starter currently demonstrates the
-brand and leaves installation to Rust. Give its stock version the
-corresponding token data. For one release `idealyst mcp design` forwards
+starting models. The `brand_module` starter includes its light colour ramp and
+radii. Rust installs the brand at export. For one release `idealyst mcp design` forwards
 to `design-mcp` on PATH. `idealyst mcp install --design` registers it
 directly.
 
@@ -614,8 +572,8 @@ directly.
 
 ## 7. The path to an app builder
 
-**The stock app is the builder's first slice.** Give it a file picker
-and a live viewport first. A reviewer can use the whole design before
+**The stock app is the builder's first slice.** It has a file picker
+and a live viewport. A reviewer can use the whole design before
 there is a canvas editor. Keep the same loader, kit vocabulary, model
 checks, theme and simulated responses when editing arrives.
 
@@ -1012,16 +970,15 @@ The transcripts also point to three fixes.
 
 | Finding | Where it belongs and how to check the fix |
 |---|---|
-| `design_edit` rejected operations sent as JSON strings with an unclear error in three of four runs. | **Fold into phase 3a.** Keep the array-of-objects contract. Catch a quoted array at the tool boundary and a quoted entry at its index. Show a valid example such as `"ops":[{"op":"remove","id":"s1"}]`. Check that neither error changes the file. |
+| `design_edit` rejected operations sent as JSON strings with an unclear error in three of four runs. | **Handled at the MCP boundary.** Keep the array-of-objects contract. Catch a quoted array at the tool boundary and a quoted entry at its index. Show a valid example such as `"ops":[{"op":"remove","id":"s1"}]`. Check that neither error changes the file. |
 | `design_generate` wrote a `settings_screen.rs` that failed to compile after `design_edit` accepted the model. Rust reported `Reactive<Option<ToneRef>>: From<Option<idea_ui::tone::Danger>>`. | **Separate export fix.** Reproduce the optional tone in a generated fixture and compile it. Check the spelling of the inner `ToneRef` before wrapping it in `Some`. A rendered Button alone cannot catch this. |
-| `design_check` missed hex colours and px sizes in slot code. | **Separate project lint fix.** `DesignService::theme_only` already includes `model.slots_path()`. It skips missing or unreadable files and only forwards `theme-only` findings. Reproduce the missed forms in a filled slot, distinguish skipped files from clean ones and check warnings plus refusal under `strict_theme`. Keep theme-derived lengths valid. |
+| `design_check` missed hex colours and px sizes in slot code. | Project lint coverage is tracked in #3587. See §2.2. |
 
-### Phase 3 (proposed)
+### Phase 3
 
-**3a. Ship the stock previewer.** Package the wasm model, web host and
-kit vocabulary. Add the kit target, brand data, upload, stand-ins and
-sample responses. Switch the MCP default with it. Keep the current
-project host as an explicit option. Prove the boundary with these cases.
+**3a. Stock previewer.** The wasm app and MCP share kit targeting,
+inline tokens, checks, stand-ins and sample playback. See §4.1 for
+the contract and §6 for packaging. Test cases include the following.
 
 1. Open Settings without a checkout. Change the brand, toggle the
    switch and open the dialog. Compare the browser and MCP at 390 and

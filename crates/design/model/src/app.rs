@@ -7,6 +7,10 @@ use std::collections::BTreeSet;
 #[serde(deny_unknown_fields)]
 pub struct App {
     pub format: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<crate::stock::Theme>,
     pub kind: AppKind,
     pub name: String,
     pub navigator: Navigator,
@@ -42,11 +46,14 @@ impl App {
     pub fn edit(&self, ops: Vec<serde_json::Value>) -> Result<Self, String> {
         let mut raw = serde_json::json!(self);
         for (i, op) in ops.into_iter().enumerate() {
-            let Some(field @ ("routes" | "navigator" | "sidebar_title" | "name")) = op["field"].as_str() else {
-                return Err(format!("op {i}: app fields are routes, navigator, sidebar_title and name"));
+            let Some(field @ ("routes" | "navigator" | "sidebar_title" | "name" | "kit" | "theme")) = op["field"].as_str() else {
+                return Err(format!("op {i}: app fields are routes, navigator, sidebar_title, name, kit and theme"));
             };
             if op["op"] != "set_file" {
                 return Err(format!("op {i}: use set_file for app edits"));
+            }
+            if field == "kit" {
+                raw["format"] = serde_json::json!(crate::FORMAT);
             }
             raw[field] = op["value"].clone();
         }
@@ -76,7 +83,7 @@ impl App {
         &self,
         mut load: impl FnMut(&str) -> Result<Model, String>,
     ) -> Result<Vec<Model>, String> {
-        if self.format != FORMAT {
+        if !matches!(self.format, 1 | FORMAT) {
             return Err(format!("unsupported app format {}", self.format));
         }
         let valid = |s: &str| {
