@@ -1987,7 +1987,7 @@ dependencies = [
 
 [[package]]
 name = "build-android"
-version = "7.0.0"
+version = "7.0.1"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -1997,7 +1997,7 @@ dependencies = [
 
 [[package]]
 name = "build-ios"
-version = "6.0.0"
+version = "6.1.0"
 dependencies = [
  "anyhow",
  "semver",
@@ -2011,7 +2011,7 @@ dependencies = [
 
 [[package]]
 name = "build-linux"
-version = "6.0.0"
+version = "6.0.1"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -2021,7 +2021,7 @@ dependencies = [
 
 [[package]]
 name = "build-macos"
-version = "6.0.0"
+version = "6.0.1"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -2089,7 +2089,7 @@ dependencies = [
 
 [[package]]
 name = "build-sim"
-version = "6.0.0"
+version = "6.0.1"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -2099,7 +2099,7 @@ dependencies = [
 
 [[package]]
 name = "build-ssr"
-version = "6.0.0"
+version = "6.0.1"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -2109,7 +2109,7 @@ dependencies = [
 
 [[package]]
 name = "build-terminal"
-version = "6.0.0"
+version = "6.0.1"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -2118,7 +2118,7 @@ dependencies = [
 
 [[package]]
 name = "build-web"
-version = "13.1.0"
+version = "13.2.0"
 dependencies = [
  "anyhow",
  "brotli 7.0.0",
@@ -2142,7 +2142,7 @@ dependencies = [
 
 [[package]]
 name = "build-windows"
-version = "7.0.0"
+version = "7.0.1"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -3607,7 +3607,7 @@ dependencies = [
 
 [[package]]
 name = "design-codegen"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "design-model",
 ]
@@ -3636,7 +3636,7 @@ dependencies = [
 
 [[package]]
 name = "design-host"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "backend-ssr",
  "design-codegen",
@@ -3655,7 +3655,7 @@ dependencies = [
 
 [[package]]
 name = "design-live"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "design-host",
  "design-model",
@@ -3694,7 +3694,7 @@ dependencies = [
 
 [[package]]
 name = "design-mcp"
-version = "2.0.0"
+version = "3.0.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -3718,7 +3718,7 @@ dependencies = [
 
 [[package]]
 name = "design-model"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3747,7 +3747,7 @@ dependencies = [
 
 [[package]]
 name = "design-rules"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "design-model",
  "serde_json",
@@ -3796,7 +3796,7 @@ dependencies = [
 
 [[package]]
 name = "dev-http"
-version = "14.0.0"
+version = "14.1.0"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -3826,7 +3826,7 @@ dependencies = [
 
 [[package]]
 name = "dev-reload"
-version = "14.0.0"
+version = "14.0.1"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -6269,7 +6269,7 @@ dependencies = [
 
 [[package]]
 name = "host-winit"
-version = "21.0.0"
+version = "21.1.0"
 dependencies = [
  "host-wgpu-accesskit",
  "log",
@@ -6883,7 +6883,7 @@ dependencies = [
 
 [[package]]
 name = "idealyst-cli"
-version = "3.11.0"
+version = "3.12.0"
 dependencies = [
  "anyhow",
  "backend-roku-transpile",
@@ -7790,7 +7790,7 @@ dependencies = [
 
 [[package]]
 name = "lint"
-version = "1.11.0"
+version = "1.11.1"
 dependencies = [
  "anyhow",
  "proc-macro2",
@@ -8106,7 +8106,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-catalog"
-version = "3.3.0"
+version = "3.3.1"
 dependencies = [
  "catalog-scan",
  "inventory",
@@ -8164,7 +8164,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-server"
-version = "9.0.1"
+version = "9.0.2"
 dependencies = [
  "anyhow",
  "base64",
@@ -11032,7 +11032,7 @@ dependencies = [
 
 [[package]]
 name = "render-wgpu"
-version = "21.0.0"
+version = "21.1.0"
 dependencies = [
  "backend-image-source",
  "bytemuck",
@@ -11254,7 +11254,7 @@ dependencies = [
 
 [[package]]
 name = "robot-relay"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "anyhow",
  "base64",
@@ -11402,7 +11402,7 @@ dependencies = [
 
 [[package]]
 name = "runtime-layout"
-version = "11.0.0"
+version = "11.1.0"
 dependencies = [
  "runtime-shared",
  "taffy",
@@ -11498,7 +11498,7 @@ version = "0.1.1"
 
 [[package]]
 name = "runtime-vocabulary"
-version = "17.0.0"
+version = "17.1.0"
 dependencies = [
  "dev-hot",
  "host-mock",
@@ -12144,7 +12144,7 @@ dependencies = [
 
 [[package]]
 name = "server"
-version = "17.0.0"
+version = "17.1.0"
 dependencies = [
  "axum",
  "backend-ssr",
