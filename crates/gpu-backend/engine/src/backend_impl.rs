@@ -213,6 +213,10 @@ pub struct WgpuBackend {
     /// `AppEnvOps::fullscreen_setter`. `None` = this shell has no window
     /// to make full-screen; `set_fullscreen` does nothing.
     pub(crate) fullscreen: Option<Rc<dyn Fn(bool)>>,
+    /// The logical viewport the tree is laid out against: the last
+    /// layout pass's, or the shell's (`Host::set_viewport`) before any.
+    /// `None` until either — there is no size to lay out at yet.
+    pub(crate) layout_viewport: Option<[f32; 2]>,
     /// The platform shell's URL opener (`Host::set_url_opener`), handed to
     /// `open_url` through `AppEnvOps::url_opener`. `None` = this shell
     /// cannot reach a browser; `open_url` does nothing.
@@ -325,6 +329,7 @@ impl WgpuBackend {
             pointer_sink: None,
             pointer_control: None,
             fullscreen: None,
+            layout_viewport: None,
             url_opener: None,
             pointer_lock_requested: false,
             pointer_locked: false,

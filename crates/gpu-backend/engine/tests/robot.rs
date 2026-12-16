@@ -27,6 +27,12 @@ fn host() -> Host {
 }
 
 fn request(host: &mut Host, cmd: &str, args: Value) -> Value {
+    request_with(host, cmd, args, true)
+}
+
+/// [`request`] with `frames: false`: the loop never lays out, as a window
+/// the OS reports covered draws no frame.
+fn request_with(host: &mut Host, cmd: &str, args: Value, frames: bool) -> Value {
     let (bridge, port) = start_on_port(0).expect("bind Robot bridge");
     let mut socket = TcpStream::connect(("127.0.0.1", port)).expect("connect waiting client");
     socket
@@ -48,7 +54,9 @@ fn request(host: &mut Host, cmd: &str, args: Value) -> Value {
         while Instant::now() < deadline {
             host_mock::pump::pump_timers();
             host.pump_injected_input();
-            render_wgpu::lay_out(host.backend(), [200.0, 120.0]);
+            if frames {
+                render_wgpu::lay_out(host.backend(), [200.0, 120.0]);
+            }
             bridge.poll();
             match reply_rx.recv_timeout(Duration::from_millis(4)) {
                 Ok(reply) => {
@@ -104,6 +112,55 @@ fn regression_robot_drives_a_gpu_app_through_the_shared_bridge() {
         1,
         "a Robot click reaches the author's handler"
     );
+}
+
+/// REGRESSION #3510: on the macOS GPU host, an error panel's text set after
+/// a failed load showed in `screenshot` but `get_snapshot` and
+/// `find_element` gave it zero size. Robot geometry came from the last
+/// layout, and the shell lays out only when it draws a frame, which a
+/// covered window never does; the screenshot draws offscreen. The text
+/// here appears after the last frame, and the Robot is asked with no frame
+/// since: it must answer from the current tree.
+#[test]
+fn regression_3510_text_set_after_the_last_frame_has_its_laid_out_size() {
+    let mut host = host();
+    let slot = Rc::new(Cell::new(None));
+    let set_slot = slot.clone();
+    let _app = render_wgpu::newcore::start(
+        host.backend().clone(),
+        |_| {},
+        move || {
+            // Created in the app's world, where its writes are flushed.
+            let message = runtime_world::signal(String::new());
+            set_slot.set(Some(message));
+            // A row: the text is as wide as what it says.
+            runtime_vocabulary::view()
+                .test_id("panel")
+                .style(runtime_shared::StyleRules {
+                    flex_direction: Some(runtime_shared::FlexDirection::Row),
+                    ..Default::default()
+                })
+                .child(runtime_vocabulary::text().content(move || message.get()).test_id("error").build())
+                .build()
+        },
+    );
+    let message = slot.get().expect("the app ran");
+    // Laid out by a frame while the text is empty.
+    let error = find(&mut host, "error");
+    let empty = request(&mut host, "get_frame", json!({"element_id": error["id"]}));
+    assert_eq!(empty["width"].as_f64(), Some(0.0), "an empty text has no width: {empty}");
+
+    // The load fails; the window draws no frame from here on.
+    // As the load's continuation does: write, then flush into the scene.
+    message.set("Could not open /missing/file.html".to_string());
+    render_wgpu::newcore::schedule_flush();
+    let frame = request_with(&mut host, "get_frame", json!({"element_id": error["id"]}), false);
+    assert!(
+        frame["width"].as_f64().unwrap() > 0.0 && frame["height"].as_f64().unwrap() > 0.0,
+        "the text's real size without a frame: {frame}"
+    );
+    let snapshot = request_with(&mut host, "get_snapshot", json!({}), false);
+    assert!(snapshot.to_string().contains("Could not open"), "{snapshot}");
 }
 
 /// Bug (#940): `find_element` reported `focused: false` for a GPU text

@@ -6292,6 +6292,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **render-wgpu** — Robot geometry on the GPU engine follows the tree, not
+  the last drawn frame. A windowed host lays out only when it draws, and a
+  covered window draws nothing, so text set after that (an error panel's
+  message) reported zero size in `get_snapshot` and `find_element` while
+  `screenshot` showed it. Every Robot verb now lays out a changed tree
+  first; `render_wgpu::lay_out_if_stale` is new (#3510).
+  [Robot guide](docs/robot.md).
+
 - **robot-relay, mcp-server** — A running app no longer drops out of MCP
   discovery ("no live apps") between scans. The relay rewrote its
   `~/.idealyst/apps` and `robot.json` registrations in place (truncate,

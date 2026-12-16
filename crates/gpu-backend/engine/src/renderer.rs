@@ -4669,6 +4669,31 @@ pub fn lay_out(backend: &Rc<RefCell<crate::WgpuBackend>>, viewport: [f32; 2]) {
     crate::layout_subs::fire(backend);
 }
 
+/// Run the frame's layout ([`lay_out`]) now if the tree changed since the
+/// last one, at the viewport that one used. A no-op with nothing to lay
+/// out, or no viewport yet. Returns whether it laid out.
+///
+/// Geometry the Robot reads comes from the last layout, and a windowed
+/// shell lays out only when it draws a frame. A window the OS reports
+/// covered draws none (its surface answers `Occluded`), so a node added or
+/// a text changed after the window was covered kept its old frame, zero
+/// for a new one, while a `screenshot`, which draws offscreen, showed it
+/// (#3510). Robot verbs call this first, as a browser lays out before
+/// answering a geometry read.
+pub fn lay_out_if_stale(backend: &Rc<RefCell<crate::WgpuBackend>>) -> bool {
+    let viewport = {
+        let Ok(b) = backend.try_borrow() else { return false };
+        let (Some(viewport), Some(root)) = (b.layout_viewport, b.root()) else { return false };
+        let stale = |n: &WgpuNode| b.layout.is_dirty(n.borrow().layout);
+        if !stale(&root) && !collect_overlays(&root).iter().any(stale) {
+            return false;
+        }
+        viewport
+    };
+    lay_out(backend, viewport);
+    true
+}
+
 /// Lay out the tree against the logical viewport: the root, then every
 /// overlay subtree against the full viewport, then the sticky positions
 /// and text shaping that read the result.
@@ -4683,6 +4708,7 @@ fn layout_pass(rc: &Rc<RefCell<crate::WgpuBackend>>, viewport: [f32; 2]) {
             let backend_ref: &mut crate::WgpuBackend = &mut backend;
             backend_ref.text.borrow_mut().shape_pending(&mut backend_ref.font_system.borrow_mut());
         }
+        backend.layout_viewport = Some(viewport);
         let root_layout = root.borrow().layout;
         {
             let _t = crate::phase_timer::PhaseTimer::start("layout_compute");

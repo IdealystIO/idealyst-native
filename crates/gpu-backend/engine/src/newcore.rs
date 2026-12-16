@@ -502,6 +502,10 @@ fn set_flush_world(world: Option<World>) {
 /// `install_async_verb_router` takes the actions that wait until the app
 /// has settled (`route_settling`), which answer later.
 ///
+/// Before either router dispatches, a tree changed since the last layout
+/// is laid out (`lay_out_if_stale`): a windowed shell lays out only when
+/// it draws, and a covered window draws nothing.
+///
 /// `install_driver_env` lets queries run inside the mounted world (a
 /// reactive label reads world signals) and settles actions with a flush,
 /// so a `click` returns after the callback's writes are committed.
@@ -522,7 +526,10 @@ fn install_robot_env() {
             }
         },
     );
+    // Every verb answers from the current tree: a change since the last
+    // frame's layout is laid out first (`lay_out_if_stale`, #3510).
     runtime_shared::robot::bridge::install_verb_router(|cmd, args| {
+        with_backend(crate::renderer::lay_out_if_stale);
         match runtime_vocabulary::robot::bridge::invoke_command(cmd, args) {
             Err(e) if e.starts_with("unknown command:") => None,
             other => Some(other),
@@ -530,6 +537,7 @@ fn install_robot_env() {
     });
     // The actions that wait until the app has settled answer later.
     runtime_shared::robot::bridge::install_async_verb_router(|cmd, args, reply| {
+        with_backend(crate::renderer::lay_out_if_stale);
         runtime_vocabulary::robot::bridge::route_settling(
             cmd,
             args,

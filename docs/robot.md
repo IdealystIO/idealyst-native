@@ -384,6 +384,14 @@ and `scroll_into_view`, even during teardown while its registration still
 exists. No ancestor scrolls in that case. A live zero-sized frame remains
 valid geometry.
 
+On the GPU engine, geometry comes from its layout, which a windowed host
+runs when it draws a frame, and a window the OS reports covered draws none.
+So every Robot verb first lays out a tree that changed since the last
+layout, at that layout's viewport (`render_wgpu::lay_out_if_stale`), as a
+browser does before a geometry read. Text set or nodes added while the
+window is covered report their real frames, as the `screenshot` (drawn
+offscreen) shows them (#3510).
+
 The scrollers are every registered ancestor the toolkit scrolls — a
 `scroll_view`, and any other element whose native object scrolls
 (`IntrospectionOps::scroll_port`: a virtualizer's own scroller, a web element

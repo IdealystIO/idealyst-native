@@ -130,6 +130,6 @@ pub use painter::{
     ButtonPressVisual, NavigatorHeaderAction, NavigatorHeaderChrome, NavigatorHeaderHit, Painter,
     TextFieldPaint,
 };
-pub use renderer::{lay_out, paint_icon, target_format, Renderer};
+pub use renderer::{lay_out, lay_out_if_stale, paint_icon, target_format, Renderer};
 pub use scheduler::{install_redraw_hook, request_redraw};
 pub use device_limits::{device_limits, meets_webgpu_defaults};

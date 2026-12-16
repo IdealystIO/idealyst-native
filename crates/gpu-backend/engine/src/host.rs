@@ -628,6 +628,11 @@ impl Host {
     /// is.
     pub fn set_viewport(&mut self, w: f32, h: f32) {
         self.viewport = (w, h);
+        // What a Robot verb lays out a changed tree at before the first
+        // frame (`lay_out_if_stale`); each layout pass records its own.
+        if let Ok(mut backend) = self.backend.try_borrow_mut() {
+            backend.layout_viewport = Some([w, h]);
+        }
         // The logical viewport is this backend's author-visible
         // viewport, and this method is its one source of truth —
         // forward it into the mounted world's viewport ctx so
