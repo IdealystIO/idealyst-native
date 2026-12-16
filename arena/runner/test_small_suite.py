@@ -11,7 +11,11 @@ class SmallSuite(unittest.TestCase):
                      output_tokens=10)
         for arm, model in ARMS.items():
             self.assertEqual(parse_arm(arm)[1], model)
-            self.assertGreater(cost_usd(model, usage), 0)
+            if arm.startswith("dsh:"):
+                # Self-hosted models are priced at zero, never left unpriced.
+                self.assertEqual(cost_usd(model, usage), 0)
+            else:
+                self.assertGreater(cost_usd(model, usage), 0)
         self.assertEqual(len(tasks(ROOT)), 12)
 
     def test_arm_summary_includes_failed_task_cost_and_excludes_infra(self):

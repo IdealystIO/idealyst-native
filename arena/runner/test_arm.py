@@ -1,5 +1,6 @@
 import json
 import unittest
+import unittest.mock
 from argparse import ArgumentTypeError
 
 from pathlib import Path
@@ -7,6 +8,7 @@ from tempfile import TemporaryDirectory
 from table import efficiency, metrics
 from pricing import cost_usd
 from arm import command, inputs, parse_arm, usage, infrastructure_error, bindgen_repair_version
+import dsh
 
 
 class Arms(unittest.TestCase):
@@ -99,3 +101,85 @@ class Arms(unittest.TestCase):
             path = Path(directory)
             (path / "setup.json").write_text(json.dumps(dict(status="infra-failed", infra_reason="MCP")))
             self.assertEqual(metrics(path), (None, "MCP"))
+
+
+class DshArm(unittest.TestCase):
+    ENTRY = dict(name="Local", harness="dsh", protocol="openai", base_url="https://models.example/v1/",
+                 model="qwen-test", tool_calls="native", context_window=1000, key=dict(env="ARENA_TEST_KEY"))
+
+    @staticmethod
+    def rows(text):
+        return [json.loads(line.removeprefix("- ")) for line in text.splitlines() if line.startswith("- {")]
+
+    def test_dsh_arms_name_a_models_entry_and_supported_effort(self):
+        self.assertEqual(parse_arm("dsh:TimQwen:low"), ("dsh", "TimQwen", "low"))
+        self.assertEqual(parse_arm("dsh:TimQwen"), ("dsh", "TimQwen", None))
+        for bad in ("dsh:", "dsh:--x", "dsh:TimQwen:max", "dsh:a:b:c"):
+            with self.assertRaises(ArgumentTypeError):
+                parse_arm(bad)
+
+    def test_dsh_overlay_names_the_key_variable_and_attaches_only_idealyst(self):
+        rows = self.rows(dsh.overlay(self.ENTRY, "low", "/runs/project"))
+        provider = rows[0]["config"]["providers"][dsh.PROVIDER]
+        self.assertEqual(provider["apiKeyEnv"], dsh.KEY_ENV)
+        self.assertEqual(provider["baseURL"], "https://models.example/v1")
+        self.assertEqual(provider["api"], "openai-completions")
+        self.assertEqual(provider["models"][0]["reasoningEfforts"], {"low": "low"})
+        self.assertEqual(rows[1]["config"], dict(provider=dsh.PROVIDER, model="qwen-test", reasoningEffort="low"))
+        servers = [row for entry in rows for row in entry.get("insert", [])]
+        self.assertEqual([(s["config"]["serverName"], s["config"]["command"], s["config"]["cwd"])
+                          for s in servers], [("idealyst", "idealyst", "/runs/project")])
+        self.assertTrue(servers[0]["config"]["failOnStartupError"])
+        self.assertIn(dict(id="tool-web", disabled=True), rows)
+        # Every model call is a counted step, and the session log stays readable.
+        self.assertIn(dict(id="session-title-llm", disabled=True), rows)
+        self.assertIn("    compression: none\n", dsh.overlay(self.ENTRY, "low", "/p"))
+        self.assertEqual(provider["models"][0]["input"], ["text"])
+        seeing = self.rows(dsh.overlay(dict(self.ENTRY, images=True), None, "/p"))
+        self.assertEqual(seeing[0]["config"]["providers"][dsh.PROVIDER]["models"][0]["input"], ["text", "image"])
+        plain = self.rows(dsh.overlay(self.ENTRY, None, "/p"))
+        self.assertNotIn("reasoningEfforts", plain[0]["config"]["providers"][dsh.PROVIDER]["models"][0])
+        self.assertNotIn("reasoningEffort", plain[1]["config"])
+
+    def test_dsh_key_stays_out_of_argv_and_run_files(self):
+        with TemporaryDirectory() as directory, unittest.mock.patch.dict("os.environ", ARENA_TEST_KEY="sk-test-123"):
+            key = dsh.credential(self.ENTRY)
+            args = dsh.command("/runs/overlay.yml", "Do it.", "/runs/home")
+            self.assertNotIn(key, " ".join(args))
+            self.assertIn("danger-full-access", args)
+            self.assertEqual(args[-2:], ["--json", "Do it."])
+            path = Path(directory)
+            (path / "nested").mkdir()
+            (path / "nested/log").write_text(f"ARENA_DSH_API_KEY={key}\n")
+            (path / "clean").write_text("nothing")
+            self.assertEqual(dsh.redact(path, key), 1)
+            self.assertEqual((path / "nested/log").read_text(), "ARENA_DSH_API_KEY=<redacted>\n")
+        with unittest.mock.patch.dict("os.environ", ARENA_TEST_KEY=""), self.assertRaises(SystemExit):
+            dsh.credential(self.ENTRY)
+
+    def test_dsh_usage_counts_cache_reads_in_input(self):
+        with TemporaryDirectory() as directory:
+            log = Path(directory) / "sessions/--runs-project--/abc/session.v4.jsonl"
+            log.parent.mkdir(parents=True)
+            events = [dict(type="user/message", data={}),
+                      dict(type="assistant/message", data=dict(usage=dict(inputTokens=4660, outputTokens=71))),
+                      dict(type="assistant/message", data=dict(usage=dict(
+                          inputTokens=573, outputTokens=220, cacheReadTokens=4730, reasoningTokens=50))),
+                      dict(type="assistant/message", data=dict(interrupted=True))]
+            log.write_text("".join(json.dumps(e) + "\n" for e in events))
+            counts = dsh.usage(directory)
+            self.assertEqual(counts["input_tokens"], 4660 + 573 + 4730)
+            self.assertEqual(counts["cached_input_tokens"], 4730)
+            self.assertEqual(counts["output_tokens"], 291)
+            self.assertEqual(counts["steps"], 2)
+            self.assertEqual(cost_usd("TimQwen", counts), 0)
+            with self.assertRaises(ValueError):
+                dsh.usage(Path(directory) / "empty")
+
+    def test_dsh_endpoint_failures_are_infrastructure_but_model_aborts_are_not(self):
+        self.assertEqual(infrastructure_error("dsh: PROVIDER_ERROR: fetch failed\n"), "model endpoint unreachable")
+        self.assertIsNone(infrastructure_error("dsh: TURN_ABORTED: step limit reached\n"))
+        with TemporaryDirectory() as directory:
+            transcript = Path(directory) / "t"
+            transcript.write_text('{"type":"arena.arm"}\n{"type":"final","reason":{"kind":"completed"}}\n')
+            self.assertEqual(dsh.final(transcript), "completed")

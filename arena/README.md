@@ -115,7 +115,8 @@ and the runner from one committed snapshot. Set `FW` to an extracted
 `git archive` under the runs directory, with a writable `target/` and
 the same short SHA in `.arena-commit` and Docker build argument `COMMIT`.
 
-Choose `claude:opus`, `claude:sonnet`, `claude:haiku` or `codex:MODEL`.
+Choose `claude:opus`, `claude:sonnet`, `claude:haiku`, `codex:MODEL`
+or, for small tasks, `dsh:MODEL`.
 The launcher reads only the selected subscription login at runtime.
 Claude uses `~/.config/arena/claude-oauth-token`. For Codex set
 `ARENA_CODEX_AUTH` to a ChatGPT CLI login file outside the checkout
@@ -143,6 +144,29 @@ columns on first append. Run tests with `python3 -B -m unittest discover
 
 For Codex use e.g. `codex:gpt-6.2-sol:low` or
 `codex:gpt-6.3-astra:medium` on both start and finish.
+
+`dsh:NAME[:EFFORT]` runs the DeepSeek Harness on a `[[models]]` entry
+in Lumicode's `~/.lumicode/models.toml` (or `ARENA_DSH_MODELS`), e.g.
+`dsh:TimQwen:low`. It runs small tasks only, because the scenario
+scorer reads Claude and Codex transcripts. The image has no Node, so
+`runner/dsh-toolkit.sh` installs Linux Node and dsh once in a throwaway
+Node container under `~/.cache/arena` (or `ARENA_DSH_TOOLKIT`), and the
+run mounts that tree read-only. After the firewall applies, the run adds
+an allow rule for the entry's endpoint host. The key comes from the
+entry's environment variable or Keychain item. It is passed by name to
+the implementer's `docker exec` only, and the runner replaces any copy
+in the run directory with `<redacted>`. dsh runs headless with
+`--json`, full access and approval `never`, like the other arms'
+bypass flags. Its overlay (`dsh-overlay.yml` in the run directory)
+names the provider, attaches the idealyst MCP and turns off the same
+tool plugins as Lumicode's dsh sessions. Like Lumicode, it declares image
+input when the entry sets `images = true`. It also turns off dsh's
+session-title model call, so every model call is a counted step. An
+effort becomes the model's only `reasoning_effort` level. Usage is
+summed from the uncompressed session log in `dsh-home`, where input
+excludes cache reads. A nonzero exit is graded
+like any other attempt unless stderr shows the endpoint was unreachable
+or the model never answered.
 The host stores the selected effort, raw input (including cached), cached
 input, output and any reported rate-limit snapshots in `usage.json`.
 An empty rate-limit list means the CLI supplied no usage-window data.

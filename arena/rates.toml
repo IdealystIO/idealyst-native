@@ -30,3 +30,11 @@ input = 0.10
 output = 0.50
 cache_read = 0.01
 cache_write = 0.20
+
+# Self-hosted qwen4-35b-a3b behind Lumicode's TimQwen models.toml entry. Its
+# tokens cost nothing per call; reports still record them so they can be priced.
+[TimQwen]
+input = 0
+output = 0
+cache_read = 0
+cache_write = 0

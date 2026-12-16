@@ -40,8 +40,13 @@ python3 -B arena/runner/small_suite.py run codex:gpt-6.2-sol:low 1
 python3 -B arena/runner/small_suite.py report "$(dirname "$FW")/small-tasks"
 ```
 
-The runner also accepts Astra, Opus 5.5, Sonnet 5.5 and Haiku 5.5. The
-`estimate` command lists their exact arm strings. Each task stores its
+The runner also accepts Astra, Opus 5.5, Sonnet 5.5, Haiku 5.5 and
+`dsh:TimQwen:low`, a self-hosted Qwen model run through the DeepSeek
+Harness. The `estimate` command lists their exact arm strings. The dsh
+arm's setup, key handling and usage source are described in the
+[parent README](../README.md#comparing-agents). Its rate is $0 per
+token, so its cost metrics read zero while its token counts can be
+priced later. Each task stores its
 setup, implementer wall time (including tool waits), transcript usage,
 binary outcome, grade log and estimated cost. Per-arm output pools
 completed tasks and shows tasks per hour, tokens per task and USD per task
@@ -68,6 +73,7 @@ Actual cost depends on tool output and cache reuse.
 | Claude Opus 5.5 | 36,000 | 780,000 | 264,000 | 21,600 | 9–20 | $2.844 |
 | Claude Sonnet 5.5 | 36,000 | 780,000 | 264,000 | 21,600 | 7–16 | $1.422 |
 | Claude Haiku 5.5 | 36,000 | 780,000 | 264,000 | 21,600 | 5–13 | $0.075 |
+| dsh TimQwen | n/a | n/a | n/a | n/a | n/a | $0 |
 
 The estimates use the Arena rate card. Sonnet and Haiku use Anthropic's
 standard rates with one-hour cache writes. Haiku uses the tier for

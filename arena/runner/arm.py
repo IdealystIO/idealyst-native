@@ -11,6 +11,7 @@ import time
 import tomllib
 
 from pricing import cost_usd, usage
+import dsh
 import small_suite
 
 ROOT = Path("/workspaces/idealyst-native")
@@ -29,7 +30,11 @@ def parse_arm(value):
         if agent == "codex" and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", model):
             if effort in (None, "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"):
                 return agent, model, effort
-    raise argparse.ArgumentTypeError("expected claude:MODEL[:EFFORT] or codex:MODEL[:EFFORT]")
+        # A dsh model is a models.toml entry name, resolved when the run starts.
+        if agent == "dsh" and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", model):
+            if effort in (None, "minimal", "low", "medium", "high", "xhigh"):
+                return agent, model, effort
+    raise argparse.ArgumentTypeError("expected claude:MODEL[:EFFORT], codex:MODEL[:EFFORT] or dsh:MODEL[:EFFORT]")
 
 
 def inputs(project, mode, prompt, lint_gate=False):
@@ -71,6 +76,10 @@ def infrastructure_error(log):
     if re.search(r"(?:MCP startup failed|required MCP server|MCP handshake|"
                  r"handshaking with MCP server failed)", log, re.I):
         return "MCP startup handshake"
+    # dsh prints `dsh: <code>: <message>` when the run fails outside the model's work.
+    if re.search(r"^dsh: .*(fetch failed|ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|"
+                 r"socket hang up|Connection error)", log, re.I | re.M):
+        return "model endpoint unreachable"
     if re.search(r"container .* is not running|Cannot connect to the Docker daemon|"
                  r"OCI runtime exec failed|no space left on device", log, re.I):
         return "container or host unavailable"
@@ -119,6 +128,9 @@ def main():
     if not re.fullmatch("[a-z0-9-]+", sid) or idx < 0:
         parser.error("invalid scenario or index")
     agent, model, reasoning = args.arm
+    if agent == "dsh" and not args.small_task:
+        # The scenario scorer reads Claude and Codex transcripts only.
+        parser.error("dsh arms run small tasks only")
     fw = Path(os.environ["FW"]).resolve()
     sha = (fw / ".arena-commit").read_text().strip()
     name = f"arena-run-{sid}-{mode}-{idx}"
@@ -138,8 +150,10 @@ def main():
         metadata["lint_gate"] = True
     transcript = host / "impl-transcript.jsonl"
 
-    def execute(*cmd, cwd=ROOT):
-        return ["docker", "exec", "-u", "vscode", "-w", str(cwd), name, *cmd]
+    def execute(*cmd, cwd=ROOT, env=()):
+        # `-e NAME` without a value copies NAME from this process, keeping values off argv.
+        passed = [arg for var in env for arg in ("-e", var)]
+        return ["docker", "exec", "-u", "vscode", *passed, "-w", str(cwd), name, *cmd]
 
     setup_path = host / "setup.json"
 
@@ -215,9 +229,18 @@ def main():
         parser.error(f"image {baked} differs from snapshot {sha}")
     config = Path.home() / ".config/arena"
     auth = []
+    secret = None
     if agent == "codex":
         login = Path(os.environ.get("ARENA_CODEX_AUTH", config / "codex-auth.json")).resolve(strict=True)
         auth = ["-v", f"{login}:/run/codex-auth.json:ro"]
+    elif agent == "dsh":
+        entry = dsh.model_entry(model)
+        toolkit = Path(os.environ.get("ARENA_DSH_TOOLKIT") or sp.check_output(
+            ["bash", str(Path(__file__).with_name("dsh-toolkit.sh"))], text=True).strip())
+        auth = ["-v", f"{toolkit.resolve(strict=True)}:{dsh.TOOLKIT}:ro"]
+        # Only the implementer's exec receives the key, by name.
+        secret = dsh.credential(entry)
+        os.environ[dsh.KEY_ENV] = secret
     else:
         os.environ["CLAUDE_CODE_OAUTH_TOKEN"] = (config / "claude-oauth-token").read_text().strip()
         auth = ["-e", "CLAUDE_CODE_OAUTH_TOKEN"]
@@ -229,6 +252,9 @@ def main():
                  prompt_variant="lint-gate" if args.lint_gate else "plain",
                  image=f"{IMAGE}@{sha}", image_id=output("docker", "image", "inspect", "--format", "{{.Id}}", IMAGE),
                  launcher_commit=output("git", "rev-parse", "--short", "HEAD"), status="scored")
+    if agent == "dsh":
+        setup.update(dsh_model=entry["model"], dsh_endpoint=dsh.endpoint_host(entry),
+                     dsh_toolkit=toolkit.name)
     setup_path.write_text(json.dumps(setup, indent=2))
     if task_spec:
         setup.update(suite="small-tasks", task=sid)
@@ -242,9 +268,17 @@ def main():
                 "-v", f"{fw}:{ROOT}:ro", "-v", f"{fw}/target:{ROOT}/target",
                 "-v", f"{host}:{run}", "-e", f"ARENA_AGENT={agent}", *auth, setup["image_id"]], check=True)
         container_started = True
-        setup["agent_cli"] = output(*execute(agent, "--version"))
+        setup["agent_cli"] = output(*execute(*(dsh.CLI if agent == "dsh" else [agent]), "--version"))
         setup_path.write_text(json.dumps(setup, indent=2))
         wait_for(lambda: output("docker", "logs", name), "firewall ok: open web blocked")
+        if agent == "dsh":
+            # The shared firewall allowlists Anthropic and Codex hosts only. Add
+            # the model endpoint's current addresses after it applies.
+            stage = "dsh endpoint firewall rule"
+            sp.run(["docker", "exec", "-u", "root", name, "bash", "-c",
+                    'ips=$(dig +short A "$1" | grep -E "^[0-9.]+$"); [ -n "$ips" ]; '
+                    'for ip in $ips; do iptables -I OUTPUT 1 -d "$ip" -j ACCEPT; done',
+                    "allow", dsh.endpoint_host(entry)], check=True)
         if task_spec:
             stage = "small-task starter prebuild"
             prompt = task_spec["prompt"] + (
@@ -267,15 +301,35 @@ def main():
         print("Warming catalog", flush=True)
         sp.run(execute("idealyst", "catalog-json", cwd=project), stdout=sp.DEVNULL, check=True)
         stage = None
+        if agent == "dsh":
+            (host / "dsh-overlay.yml").write_text(dsh.overlay(entry, reasoning, project))
+            cli = dsh.command(run / "dsh-overlay.yml", task, run / "dsh-home")
+        else:
+            cli = command(agent, model, servers, task, reasoning)
         print("Running", agent, model, flush=True)
         start = time.monotonic()
         with transcript.open("w") as out, (host / "impl-stderr.log").open("w") as err:
             print(json.dumps(metadata), file=out, flush=True)
-            sp.run(execute(*build_env, "MCP_TIMEOUT=120000", *command(agent, model, servers, task, reasoning),
-                           cwd=project), stdout=out, stderr=err, check=True)
+            exited = sp.run(execute(*build_env, "MCP_TIMEOUT=120000", *cli, cwd=project,
+                                    env=[dsh.KEY_ENV] if agent == "dsh" else []),
+                            stdout=out, stderr=err)
         elapsed = time.monotonic() - start
         (host / "seconds").write_text(str(elapsed))
-        stats = dict(metadata, **usage(transcript))
+        if agent == "dsh":
+            # dsh exits 1 when the turn aborts, including a model that gives up.
+            # The grader still judges its edits unless stderr names an
+            # infrastructure cause. A run whose model never answered has no usage.
+            reason = infrastructure_error((host / "impl-stderr.log").read_text())
+            if exited.returncode and reason:
+                return infra_failed(reason)
+            try:
+                counts = dsh.usage(host / "dsh-home")
+            except ValueError:
+                return infra_failed("dsh reported no model usage")
+            stats = dict(metadata, **counts, exit_code=exited.returncode, final_reason=dsh.final(transcript))
+        else:
+            exited.check_returncode()
+            stats = dict(metadata, **usage(transcript))
         (host / "usage.json").write_text(json.dumps(stats, indent=2))
 
         if task_spec:
@@ -348,6 +402,10 @@ def main():
     finally:
         if container_started and (task_spec or setup["status"] == "infra-failed"):
             sp.run(["docker", "rm", "-f", name], check=False)
+        if secret:
+            changed = dsh.redact(host, secret)
+            if changed:
+                print(f"Redacted the dsh key from {changed} run files", flush=True)
 
 
 if __name__ == "__main__":

@@ -22,6 +22,8 @@ ARMS = {
     "claude:claude-opus-5-5:low": "claude-opus-5-5",
     "claude:claude-sonnet-5-5:low": "claude-sonnet-5-5",
     "claude:claude-haiku-5-5:low": "claude-haiku-5-5",
+    # Self-hosted Qwen through the DeepSeek Harness; a Lumicode models.toml entry.
+    "dsh:TimQwen:low": "TimQwen",
 }
 TOKEN_FIELDS = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens")
 CARGO_TEST = ["cargo", "test", "--locked"]
@@ -151,6 +153,10 @@ def estimate():
     count = len(tasks(ROOT))
     print("arm | uncached input | cache read | cache write | output | active min | estimated USD")
     for arm, model in ARMS.items():
+        if arm.startswith("dsh"):
+            # No planning baseline exists for self-hosted models; tokens cost $0.
+            print(f"{arm} | n/a | n/a | n/a | n/a | n/a | $0.000")
+            continue
         claude = arm.startswith("claude")
         # Planning inputs per task, including CLI/tool context and several edit turns.
         uncached, cached, writes, output = (3000, 65000, 22000, 1800) if claude else (30000, 85000, 0, 2000)
