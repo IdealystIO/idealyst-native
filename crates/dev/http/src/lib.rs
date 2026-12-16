@@ -561,6 +561,12 @@ pub fn serve_events(
 ) -> Result<()> {
     let addr = format!("{host}:{port}");
     let server = Server::http(&addr).map_err(|e| anyhow::anyhow!("failed to bind {addr}: {e}"))?;
+    serve_bound_events(server, events);
+    Ok(())
+}
+
+/// Serve the event stream on an already-bound HTTP server.
+pub fn serve_bound_events(server: Server, events: Arc<dev_events::broadcast::Broadcast>) {
     for request in server.incoming_requests() {
         let url_path = request.url().split('?').next().unwrap_or("/").to_string();
         if url_path != EVENTS_URL {
@@ -569,7 +575,6 @@ pub fn serve_events(
         }
         stream_events(request, events.clone());
     }
-    Ok(())
 }
 
 /// Hand `request` a stream of `events` on its own thread.

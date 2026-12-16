@@ -815,6 +815,16 @@ pub struct Args {
     #[arg(long, value_name = "PORT")]
     pub robot_port: Option<u16>,
 
+    /// Pin the session control endpoint. Overrides dev.toml control_port.
+    /// Falls back to a random loopback port if the requested port is busy.
+    #[arg(long, value_name = "PORT")]
+    pub control_port: Option<u16>,
+
+    /// Pin the session event stream. Overrides dev.toml events_port.
+    /// Falls back to a random loopback port if the requested port is busy.
+    #[arg(long, value_name = "PORT")]
+    pub events_port: Option<u16>,
+
     /// Web only: skip the initial build and just start the static
     /// server. Use when `pkg/` is already up to date.
     #[arg(long)]
@@ -1132,6 +1142,10 @@ impl Args {
         }
     }
 
+    fn session_ports(&self, cfg: &crate::dev_config::DevConfig) -> (Option<u16>, Option<u16>) {
+        (self.control_port.or(cfg.control_port), self.events_port.or(cfg.events_port))
+    }
+
     fn web_host(&self) -> &str {
         self.host.as_deref().unwrap_or("0.0.0.0")
     }
@@ -1228,6 +1242,7 @@ pub fn run(mut args: Args) -> Result<()> {
     )?;
     let interactive = ui == crate::dev_log::Ui::Panel;
     // `[hooks]` in dev.toml: shell commands on session events.
+    let (control_port, events_port) = args.session_ports(&dev_config);
     let hooks = dev_config.hooks;
     if let Some(sink) = crate::dev_hooks::HookSink::new(hooks, dir.clone()) {
         session.reporter.subscribe(Box::new(sink));
@@ -1306,12 +1321,7 @@ pub fn run(mut args: Args) -> Result<()> {
         crate::memory_limit::prepare_web_pipeline(&session.reporter);
     }
     // After the session line: a late subscriber's snapshot starts at it.
-    // `control_port` / `events_port` in `dev.toml`: pinned so a
-    // devcontainer can forward them to the host's MCP server.
-    let session_ports = crate::dev_config::DevConfig::load(&dir)
-        .map(|c| (c.control_port, c.events_port))
-        .unwrap_or_default();
-    let events_url = crate::dev_log::serve_events(&dir, session_ports.1, in_container());
+    let events_url = crate::dev_log::serve_events(&dir, events_port, in_container());
     // In the machine's session registry, with a control endpoint, so a
     // tool (`idealyst mcp` for an agent) finds and drives this session as
     // one it started itself. Kept for the rest of `run`: dropping it
@@ -1358,7 +1368,7 @@ pub fn run(mut args: Args) -> Result<()> {
                 recent_checks: Box::new(crate::dev_log::recent_checks),
             },
             crate::dev_control::Endpoint::for_session(
-                session_ports.0,
+                control_port,
                 in_container(),
                 project_state_dir(&dir).join(dev_events::sessions::PROJECT_ENTRY),
             ),
@@ -6550,6 +6560,8 @@ impl Args {
             no_build: self.no_build,
             bridge_port: self.bridge_port,
             robot_port: self.robot_port,
+            control_port: self.control_port,
+            events_port: self.events_port,
             interactive: self.interactive,
             events: self.events.clone(),
             events_file: self.events_file.clone(),
@@ -7976,6 +7988,26 @@ mod tests {
                 cause: Some("after-our-build".into()),
             }]
         );
+    }
+
+    #[test]
+    fn session_port_flags_override_each_dev_toml_port_independently() {
+        let cfg = crate::dev_config::DevConfig {
+            control_port: Some(8051),
+            events_port: Some(8052),
+            ..Default::default()
+        };
+        for (flags, expected) in [
+            (&[][..], (Some(8051), Some(8052))),
+            (&["--control-port", "8061"][..], (Some(8061), Some(8052))),
+            (&["--events-port", "8062"][..], (Some(8051), Some(8062))),
+            (&["--control-port", "8061", "--events-port", "8062"][..], (Some(8061), Some(8062))),
+        ] {
+            let mut command = vec!["idealyst", "dev", "--web"];
+            command.extend_from_slice(flags);
+            assert_eq!(parse_dev(&command).session_ports(&cfg), expected);
+        }
+        assert_eq!(parse_dev(&["idealyst", "dev", "--web"]).session_ports(&Default::default()), (None, None));
     }
 
     /// `--robot-port` pins the relay's bridge; a pinned port binds every

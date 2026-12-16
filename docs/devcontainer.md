@@ -266,6 +266,12 @@ control_port = 4779
 events_port = 4780
 ```
 
+For a single run, `--control-port` and `--events-port` override these
+settings. Forward any override the host needs to reach. When a pinned
+port is busy the session logs a fallback to an ephemeral loopback
+listener inside the container. The bound events URL is written to
+`.idealyst/events.url`.
+
 With them set:
 
 - inside a container, both listen on every interface;

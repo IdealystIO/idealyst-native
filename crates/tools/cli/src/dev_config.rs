@@ -190,6 +190,8 @@ pub struct DevConfig {
     /// finds the session through the shared project directory and reaches
     /// it through the forwarded ports (`idealyst configure devcontainer`
     /// forwards them). Outside a container they stay on loopback.
+    /// `--control-port` and `--events-port` override these values for one
+    /// run. A bind failure on a fixed port falls back to ephemeral loopback.
     ///
     /// ```toml
     /// control_port = 4211

@@ -12,6 +12,12 @@ in Cargo metadata, and their server process receives `HOST` alongside
 
 A session inside a devcontainer registers in the CONTAINER's home, out of this server's sight. Pin its control endpoint and event stream in the project's `dev.toml` (`control_port = …`, `events_port = …`) and forward both (`idealyst configure devcontainer` does): the session then binds them on every interface and writes `<project>/.idealyst/dev-session.json`, which this server reads through the shared project directory — in the working directory and its ancestors, and in every directory of the relay catalog (`~/.idealyst/relays.toml`). `dev_session` `list`, `status`, `log`, `rebuild` and `wait` then work on it as on any session, with its paths given as the host's. Its pid is the container's, so `dev_session` `stop` refuses it: stop it in the container.
 
+For a terminal launch, `--control-port` and `--events-port` override those
+pins for one run. Busy ports fall back to ephemeral loopback listeners.
+The session log reports the fallback and `.idealyst/events.url` records
+the bound event stream URL. A container fallback is reachable inside the
+container through that URL.
+
 A project directory runs ONE session. Two would share its target directory, its `dev.log` and its metrics file, and their cargo builds would race (it surfaces as `can't find crate for …` in a registry crate). So when `dev_session` `list` shows a session in the directory, use it — by `pid` — rather than starting another: `run_dev` refuses, and so does `idealyst dev` itself.
 
 Before finishing, run the idealyst `lint_project` tool and fix every diagnostic until it reports clean.

@@ -185,33 +185,52 @@ pub fn session_events() -> Option<Arc<dev_events::broadcast::Broadcast>> {
     BROADCAST.get().cloned()
 }
 
-/// Run the stand-alone events endpoint on an ephemeral loopback port and
-/// write its URL to `<project>/.idealyst/events.url` (an isolated
-/// session's `.idealyst/isolated/<key>/`), so a tool finds a session — even
-/// one with no web target — with nothing but the project directory.
-/// Returns the URL.
+/// Serve session events and write the bound URL to `.idealyst/events.url`
+/// (under `isolated/<key>/` for an isolated session).
 pub fn serve_events(project_dir: &Path, pinned: Option<u16>, in_container: bool) -> Option<String> {
-    let events = session_events()?;
-    // `events_port` from `dev.toml`: pinned, and on every interface inside
-    // a container, where the host reaches it through a forwarded port
-    // (see `DevConfig::control_port`). Ephemeral and on loopback otherwise.
-    let (host, port) = match pinned {
-        Some(p) => (if in_container { "0.0.0.0" } else { "127.0.0.1" }, p),
-        None => {
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").ok()?;
-            let port = listener.local_addr().ok()?.port();
-            drop(listener);
-            ("127.0.0.1", port)
+    start_events(project_dir, pinned, in_container, session_events()?)
+}
+
+fn start_events(
+    project_dir: &Path,
+    pinned: Option<u16>,
+    in_container: bool,
+    events: Arc<dev_events::broadcast::Broadcast>,
+) -> Option<String> {
+    let host = if pinned.is_some_and(|port| port != 0) && in_container {
+        "0.0.0.0"
+    } else {
+        "127.0.0.1"
+    };
+    let requested = pinned.unwrap_or(0);
+    let server = match tiny_http::Server::http((host, requested)) {
+        Ok(server) => server,
+        Err(e) if requested != 0 => {
+            let server = match tiny_http::Server::http(("127.0.0.1", 0)) {
+                Ok(server) => server,
+                Err(fallback) => {
+                    dev_events::global().warn("dev", format!(
+                        "cannot bind the events stream on {host}:{requested} ({e}) or on a random loopback port ({fallback})"
+                    ));
+                    return None;
+                }
+            };
+            let bound = server.server_addr();
+            dev_events::global().warn("dev", format!(
+                "cannot bind the events stream on {host}:{requested} ({e}); using {bound}"
+            ));
+            server
+        }
+        Err(e) => {
+            dev_events::global().warn("dev", format!("cannot bind the events stream: {e}"));
+            return None;
         }
     };
+    let port = server.server_addr().to_ip()?.port();
     let url = format!("http://127.0.0.1:{port}{}", dev_http::EVENTS_URL);
     std::thread::Builder::new()
         .name("dev-events-http".into())
-        .spawn(move || {
-            if let Err(e) = dev_http::serve_events(host, port, events) {
-                dev_events::global().warn("dev", format!("event stream stopped: {e:#}"));
-            }
-        })
+        .spawn(move || dev_http::serve_bound_events(server, events))
         .ok()?;
     let file = crate::cmd::dev::project_state_dir(project_dir).join("events.url");
     if let Some(parent) = file.parent() {
@@ -226,6 +245,30 @@ pub fn serve_events(project_dir: &Path, pinned: Option<u16>, in_container: bool)
         url: url.clone(),
     });
     Some(url)
+}
+
+#[cfg(test)]
+#[test]
+fn regression_busy_events_port_publishes_a_working_loopback_url() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::time::Duration;
+
+    let occupied = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = occupied.local_addr().unwrap().port();
+    let dir = tempfile::tempdir().unwrap();
+    let url = start_events(dir.path(), Some(port), true, dev_events::broadcast::Broadcast::new()).unwrap();
+    let authority = url.strip_prefix("http://").unwrap().strip_suffix(dev_http::EVENTS_URL).unwrap();
+    assert!(authority.starts_with("127.0.0.1:"));
+    assert_ne!(authority, format!("127.0.0.1:{port}"));
+    assert_eq!(std::fs::read_to_string(dir.path().join(".idealyst/events.url")).unwrap().trim(), url);
+
+    let mut stream = TcpStream::connect(authority).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    write!(stream, "GET {} HTTP/1.1\r\nHost: {authority}\r\n\r\n", dev_http::EVENTS_URL).unwrap();
+    let mut status = String::new();
+    BufReader::new(stream).read_line(&mut status).unwrap();
+    assert!(status.starts_with("HTTP/1.1 200"), "{status}");
 }
 
 /// Wire a page-facing reload signal into the session: pages get the

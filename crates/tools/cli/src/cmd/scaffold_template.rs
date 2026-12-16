@@ -874,8 +874,9 @@ const DEV_TOML: &str = r#"# Per-project dev-mode configuration. Read by `idealys
 # the host drives a session in a devcontainer (`dev_session`, `rebuild_dev`,
 # `wait_for_build`): in a container both bind every interface and the
 # session writes `.idealyst/dev-session.json` for the host to find;
-# `idealyst configure devcontainer` forwards them. Default: random, on
-# loopback.
+# `idealyst configure devcontainer` forwards them. Override these values
+# per run with `--control-port` and `--events-port`. Unset or busy ports
+# fall back to an ephemeral loopback listener.
 # control_port = 4779
 # events_port = 4780
 "#;

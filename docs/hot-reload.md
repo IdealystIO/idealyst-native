@@ -2410,6 +2410,12 @@ The other top-level `dev.toml` keys are `bridge_port`, `stream_port`,
 `[pubsub]`, `[cache]` and `[hooks]`. Unknown fields fail startup and the
 error lists the accepted fields. Use snake_case for file keys.
 
+Use `--control-port` and `--events-port` to override `control_port` and
+`events_port` for one run. Fixed ports bind to loopback on the host and
+all interfaces in a container. Unset or busy ports use ephemeral loopback
+listeners. The log reports a busy-port fallback and `.idealyst/events.url`
+contains the actual event stream URL.
+
 ## Configuring the build — `[package.metadata.idealyst.dev]`
 
 A project can declare its session's build, so that a plain `idealyst dev
