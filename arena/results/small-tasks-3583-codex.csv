@@ -1,0 +1,3 @@
+arm,attempted,passed,completed,tasks_per_hour,tokens_per_task,cost_per_task_usd,cost_per_passed_task_usd
+codex:gpt-6.2-sol:low,24,24,24,120.81762471737804,135527.25,0.05009731666666667,0.05009731666666667
+codex:gpt-6.3-astra:low,24,24,24,148.67773381006708,65077.0,0.09778543333333334,0.09778543333333334
