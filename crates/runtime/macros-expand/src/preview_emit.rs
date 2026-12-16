@@ -298,9 +298,19 @@ pub(crate) fn component_symbol(tag: &Ident, setup: Option<&Expr>) -> (TokenStrea
 
 /// A zero-argument recipe's export: `(fn tokens, symbol)`, empty as for
 /// [`component_symbol`]. A recipe with parameters defines props rather
-/// than rendering on its own, so it gets none.
+/// than rendering on its own, so it gets none. Neither does one that returns
+/// `()` — a recipe for a plain function, which has nothing to render and
+/// whose `()` is no `IntoElement`.
 pub(crate) fn recipe_symbol(item_fn: &syn::ItemFn) -> (TokenStream2, String) {
-    if !cfg!(feature = "previews") || !item_fn.sig.inputs.is_empty() || !item_fn.sig.generics.params.is_empty() {
+    let returns_unit = match &item_fn.sig.output {
+        syn::ReturnType::Default => true,
+        syn::ReturnType::Type(_, ty) => matches!(&**ty, syn::Type::Tuple(t) if t.elems.is_empty()),
+    };
+    if !cfg!(feature = "previews")
+        || !item_fn.sig.inputs.is_empty()
+        || !item_fn.sig.generics.params.is_empty()
+        || returns_unit
+    {
         return (TokenStream2::new(), String::new());
     }
     let name = &item_fn.sig.ident;
@@ -432,6 +442,21 @@ mod tests {
         assert!(squash(tokens).contains("into_element(button_basic())"));
         let with_args: syn::ItemFn = syn::parse_quote!(fn custom(label: String) -> Element { todo!() });
         let (tokens, symbol) = recipe_symbol(&with_args);
+        assert!(tokens.is_empty() && symbol.is_empty());
+    }
+
+    /// A recipe for a free function (`recipe!(compute_thing, fn example() {
+    /// let _ = compute_thing(21); })`) returns `()`, so it renders nothing:
+    /// exporting `IntoElement::into_element(example())` for it failed to
+    /// compile, and any build whose feature unification turned `previews`
+    /// on (mcp-catalog's catalog-emission suite beside design-host) broke.
+    #[test]
+    fn recipe_returning_unit_exports_no_render_symbol() {
+        let unit: syn::ItemFn = syn::parse_quote!(fn compute_thing_example() { let _ = 1; });
+        let (tokens, symbol) = recipe_symbol(&unit);
+        assert!(tokens.is_empty() && symbol.is_empty(), "{}", squash(tokens));
+        let explicit_unit: syn::ItemFn = syn::parse_quote!(fn example() -> () {});
+        let (tokens, symbol) = recipe_symbol(&explicit_unit);
         assert!(tokens.is_empty() && symbol.is_empty());
     }
 }

@@ -237,6 +237,16 @@ pub struct SegControlProps {
     pub block: bool,
 }
 
+/// With `previews` on (feature unification from design-host / docs-app in a
+/// grouped `cargo test`), `#[props]` also emits `PreviewProps`, which needs
+/// `BuildElement`. A real component supplies it through `#[component]`; this
+/// props-only fixture states it so the suite compiles either way.
+impl runtime_vocabulary::glue::BuildElement for SegControlProps {
+    fn build(self) -> runtime_vocabulary::glue::Element {
+        runtime_scene::fragment(Vec::new())
+    }
+}
+
 #[test]
 fn props_styles_argument_adds_the_generated_override_set() {
     let props = SegControlProps {

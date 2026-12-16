@@ -6359,6 +6359,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **runtime-macros-expand** — With `previews` on, `recipe!` for a
+  function that returns `()` (`recipe!(compute_thing, fn example() { … })`)
+  no longer exports a render symbol that failed to compile (`()` is no
+  `IntoElement`). Cargo feature unification triggered it, for example
+  `mcp-catalog`'s tests built together with `design-host`. Patch.
+
 - **render-wgpu, runtime-layout, runtime-vocabulary** — A released GPU
   node answers the Robot with `ElementGone`. Frame queries and
   `scroll_into_view` return it even while teardown still holds the node's
