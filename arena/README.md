@@ -158,3 +158,23 @@ For the lint-gate prompt comparison, pass `--lint-gate` on both commands
 with plain MCP. This appends a single instruction to run `lint_project`
 and fix its diagnostics. Run artifacts and the comparison table identify
 the prompt variant.
+
+The summary ledger records the MCP servers, prompt variant, CLI version,
+image and image ID, launcher commit, and run status. The run's
+`setup.json` also records the exact prompt hash when a prompt was prepared.
+Study #3451 is backfilled from its reports and run artifacts. The
+historical image content ID and per-run launcher commit were not recorded.
+The #3451 image is identified by its pinned framework commit and the
+Codex version by the runner's image recipe.
+
+Infrastructure failures have a status and reason in the summary ledger.
+Their score fields are blank and the comparison table lists those attempts
+separately. Ordinary app compile errors remain eligible for scoring.
+When the build identifies a wasm-bindgen CLI mismatch and supplies the
+resolved version, the runner installs that exact CLI in the disposable
+container and retries once.
+
+Reports estimate USD from `rates.toml` using native CLI usage. Total input
+includes cache reads and cache writes. The report lists both cache counts
+separately and applies the corresponding rates. Unpriced models and runs
+without usage have no cost estimate.

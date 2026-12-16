@@ -2,7 +2,7 @@
 //! cheapest objective check — proves the agent *chose the right API* without
 //! building or running anything.
 
-use super::{RunContext, VerifyResult, Verifier};
+use super::{RunContext, Verifier, VerifyResult};
 use crate::rubric::RubricItem;
 use regex::Regex;
 
@@ -16,6 +16,17 @@ impl Verifier for StaticAstVerifier {
         let re = match Regex::new(pattern) {
             Ok(re) => re,
             Err(e) => return VerifyResult::fail(format!("bad regex `{pattern}`: {e}")),
+        };
+
+        let ignore = match item
+            .assertion
+            .ignore_pattern
+            .as_deref()
+            .map(Regex::new)
+            .transpose()
+        {
+            Ok(ignore) => ignore,
+            Err(error) => return VerifyResult::fail(format!("bad ignore_pattern: {error}")),
         };
 
         let glob_rel = item.assertion.glob.as_deref().unwrap_or("**/*.rs");
@@ -38,7 +49,14 @@ impl Verifier for StaticAstVerifier {
             let Ok(content) = std::fs::read_to_string(&entry) else {
                 continue; // binary / unreadable — skip
             };
-            for m in re.find_iter(&content) {
+            let filtered;
+            let source = if let Some(ignore) = &ignore {
+                filtered = ignore.replace_all(&content, " ");
+                &filtered
+            } else {
+                content.as_str()
+            };
+            for m in re.find_iter(source) {
                 total += 1;
                 if first_hit.is_none() {
                     let rel = entry

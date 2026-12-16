@@ -1,9 +1,13 @@
 """Print the design suite comparison table from explicit run directories."""
+import csv
 import json
 from pathlib import Path
 import re
 import statistics
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pricing import cost_usd, usage
 
 BUILD = re.compile(r"cargo (check|build)|idealyst (build|check)")
 # Approximate relative prices supplied for the comparison, in Sol units.
@@ -54,9 +58,28 @@ def metrics(directory):
     def read(name):
         return json.loads((directory / name).read_text())
 
+    setup = read("setup.json") if (directory / "setup.json").exists() else {}
+    if not setup:
+        transcript = directory / "impl-transcript.jsonl"
+        ledger = Path(__file__).resolve().parents[1] / "results" / f"{directory.parent.name}.csv"
+        if ledger.exists() and transcript.exists():
+            with transcript.open() as stream:
+                first = json.loads(stream.readline())
+            with ledger.open() as stream:
+                setup = next((row for row in csv.DictReader(stream)
+                              if row["run_id"] == directory.name and
+                              row["framework_commit"] == first.get("commit")), {})
+    if setup.get("status") == "infra-failed":
+        return None, setup["infra_reason"]
     score = read("scored.json")
     process = read("process.json")
     stats = read("usage.json") if (directory / "usage.json").exists() else {}
+    transcript = directory / "impl-transcript.jsonl"
+    if "cache_write_input_tokens" not in stats:
+        try:
+            stats = usage(transcript)
+        except ValueError:
+            pass
     mode, final, commands, generations = activity(directory)
     seconds = directory / "seconds"
     minutes = float(seconds.read_text()) / 60 if seconds.exists() else final["duration_ms"] / 60000
@@ -76,7 +99,8 @@ def metrics(directory):
                 for o in outcomes),
         cmds=commands, gens=generations, mins=minutes, turns=final.get("num_turns"),
         tok=tokens / 1000, pay=score["mcp_payload_tokens"] / 1000,
-        cost=final.get("total_cost_usd"), mcp=process["pathologies"]["mcp_calls"],
+        writes=stats.get("cache_write_input_tokens"),
+        cost=cost_usd(stats.get("resolved_model") or score["model"], stats if "cache_write_input_tokens" in stats else None), mcp=process["pathologies"]["mcp_calls"],
         err=process["pathologies"]["mcp_errors"], src=process["doc_bypass_reads"],
         **efficiency(points, minutes, tokens, score["model"]),
     )
@@ -97,19 +121,27 @@ ROWS = [
     ("`idealyst lint` findings", "lint"), ("Off-theme items failed (hex, px)", "off"),
     ("Compile commands the agent ran", "cmds"), ("`design_generate` calls", "gens"),
     ("Active time, min", "mins", 2), ("Input including cached", "raw"),
-    ("Cached input", "cached"), ("Output", "output"), ("Turns", "turns"),
+    ("Cached input", "cached"), ("Cache writes", "writes"), ("Output", "output"), ("Turns", "turns"),
     ("Agent tokens, k", "tok", 3), ("idealyst MCP payload, k", "pay", 1),
-    ("Reported cost, $", "cost", 2), ("MCP calls", "mcp"), ("MCP errors", "err"),
+    ("Estimated cost, $", "cost", 2), ("MCP calls", "mcp"), ("MCP errors", "err"),
     ("Framework-source reads", "src"),
 ]
 
 
 if __name__ == "__main__":
     groups = {}
+    failures = []
     for path in map(Path, sys.argv[1:]):
         arm, data = metrics(path)
-        groups.setdefault(arm, []).append(data)
+        if arm is None:
+            failures.append((path, data))
+        else:
+            groups.setdefault(arm, []).append(data)
     print("| Metric | " + " | ".join(groups) + " |")
     print("|---|" + "---|" * len(groups))
     for title, *spec in ROWS:
         print("| " + title + " | " + " | ".join(cell(g, *spec) for g in groups.values()) + " |")
+    if failures:
+        print("\nInfrastructure failures")
+        for path, reason in failures:
+            print(f"- {path}: {reason}")

@@ -43,6 +43,8 @@ pub struct Assertion {
     // --- static ---
     /// Regex the source must (or, with `absent`, must not) contain.
     pub pattern: Option<String>,
+    /// Source expressions exempt from the static pattern.
+    pub ignore_pattern: Option<String>,
     /// Glob (relative to the project root) of files to search. Default `**/*.rs`.
     #[serde(rename = "in")]
     pub glob: Option<String>,

@@ -28,7 +28,8 @@ fn fixture_dir() -> PathBuf {
 #[test]
 fn todo_app_scenario_and_rubric_load_and_link() {
     let scenario = Scenario::load(&scenario_dir().join("scenario.toml")).expect("scenario loads");
-    let rubric = Rubric::load(&scenario_dir().join("rubric.toml")).expect("rubric loads + validates");
+    let rubric =
+        Rubric::load(&scenario_dir().join("rubric.toml")).expect("rubric loads + validates");
     assert_eq!(scenario.id, rubric.scenario_id, "ids must match");
     assert!(!rubric.items.is_empty());
 }
@@ -75,5 +76,36 @@ fn static_verifier_fails_a_pattern_the_fixture_lacks() {
 
     let ctx = RunContext::source_only(fixture_dir());
     let result = StaticAstVerifier.verify(&item, &ctx);
-    assert!(!result.passed, "absent pattern must fail: {}", result.evidence);
+    assert!(
+        !result.passed,
+        "absent pattern must fail: {}",
+        result.evidence
+    );
+}
+
+#[test]
+fn theme_breakpoint_passes_without_hiding_hard_coded_pixels() {
+    let dir = std::env::temp_dir().join(format!("arena-breakpoint-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let rubric = Rubric::load(
+        &scenario_dir()
+            .with_file_name("design-settings")
+            .join("rubric.toml"),
+    )
+    .unwrap();
+    let item = rubric
+        .items
+        .iter()
+        .find(|item| item.id == "no_px_sizes")
+        .unwrap();
+    let ctx = RunContext::source_only(dir.clone());
+    let path = dir.join("src/app.rs");
+    let breakpoint = "let width = Length::Px(breakpoints().md_min);";
+    std::fs::write(&path, breakpoint).unwrap();
+    assert!(StaticAstVerifier.verify(item, &ctx).passed);
+    for invalid in ["px(12)", "Length::Px(breakpoints().md_min + 12.0)"] {
+        std::fs::write(&path, format!("{breakpoint}\n{invalid}")).unwrap();
+        assert!(!StaticAstVerifier.verify(item, &ctx).passed, "{invalid}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }

@@ -1,0 +1,18 @@
+# USD per million tokens. Input here means uncached input.
+["gpt-6.2-sol"]
+input = 2
+output = 10
+cache_read = 0.20
+cache_write = 0
+
+["gpt-6.3-astra"]
+input = 8
+output = 40
+cache_read = 0.80
+cache_write = 0
+
+[claude-opus-5-5]
+input = 4
+output = 20
+cache_read = 0.20
+cache_write = 8

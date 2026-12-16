@@ -4,8 +4,9 @@ from argparse import ArgumentTypeError
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from table import efficiency
-from arm import command, inputs, parse_arm, usage
+from table import efficiency, metrics
+from pricing import cost_usd
+from arm import command, inputs, parse_arm, usage, infrastructure_error, bindgen_repair_version
 
 
 class Arms(unittest.TestCase):
@@ -27,7 +28,7 @@ class Arms(unittest.TestCase):
             event = dict(type="turn.completed", usage=dict(input_tokens=25, cached_input_tokens=15, output_tokens=4))
             transcript.write_text((json.dumps(event) + "\n") * 2)
             self.assertEqual(usage(transcript), dict(input_tokens=50, cached_input_tokens=30,
-                                                     output_tokens=8, rate_limits=[]))
+                                                     output_tokens=8, cache_write_input_tokens=0, rate_limits=[]))
 
     def test_efficiency_uses_sol_equivalent_tokens(self):
         sol = efficiency(30, 5, 10000, "gpt-6.2-sol")
@@ -70,3 +71,31 @@ class Arms(unittest.TestCase):
             command("codex", "gpt-6.2-sol", servers, task, "low")[:-1],
             command("codex", "gpt-6.2-sol", lint_servers, lint_task, "low")[:-1],
         )
+
+
+    def test_claude_cache_read_and_write_are_billed_once(self):
+        usage_counts = dict(input_tokens=10, cache_creation_input_tokens=20,
+                            cache_read_input_tokens=30, output_tokens=40)
+        with TemporaryDirectory() as directory:
+            transcript = Path(directory) / "events"
+            transcript.write_text(json.dumps(dict(type="result", usage=usage_counts,
+                                                   modelUsage={"claude-opus-5-5": {}})))
+            counts = usage(transcript)
+        self.assertEqual(counts["input_tokens"], 60)
+        self.assertEqual(counts["cache_write_input_tokens"], 20)
+        self.assertAlmostEqual(cost_usd(counts["resolved_model"], counts), 1006 / 1_000_000)
+        self.assertAlmostEqual(cost_usd("gpt-6.2-sol", dict(input_tokens=25,
+                               cached_input_tokens=15, cache_write_input_tokens=0,
+                               output_tokens=4)), 63 / 1_000_000)
+
+    def test_infrastructure_failures_have_no_score_dependency(self):
+        for log in ("required MCP servers failed to initialize",
+                    "OCI runtime exec failed", "the installed wasm-bindgen CLI is 0.2.128"):
+            self.assertIsNotNone(infrastructure_error(log))
+        self.assertIsNone(infrastructure_error("error[E0308]: mismatched types"))
+        self.assertEqual(bindgen_repair_version("installed wasm-bindgen CLI is 0.2.128\n"
+                         "cargo install -f wasm-bindgen-cli --version 0.2.130"), "0.2.130")
+        with TemporaryDirectory() as directory:
+            path = Path(directory)
+            (path / "setup.json").write_text(json.dumps(dict(status="infra-failed", infra_reason="MCP")))
+            self.assertEqual(metrics(path), (None, "MCP"))

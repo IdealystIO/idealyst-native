@@ -1,17 +1,19 @@
-recorded_at_epoch,scenario_id,run_id,framework_commit,model,rubric_points,max_points,final_score,agent_total_tokens,mcp_payload_tokens,total_calls,duplicate_calls,mcp_calls,mcp_errors,mcp_tools_used,doc_bypass_reads,items_passed,items_failed,items_skipped,items_neutralized,lint_clean,lint_diagnostics,judge_visual_polish,judge_layout_sanity,judge_accessibility,judge_error_handling,judge_code_organization,agent,reasoning
-1797278970,design-members,run-0,e48a2baf0,claude-opus-5-5,40,42,40.427,367222,33432,88,14,55,2,20,12,18,1,0,0,true,0,,,,,,,
-1797278970,design-members,run-1,e48a2baf0,claude-opus-5-5,40,42,40.448,259190,26123,77,11,49,1,16,9,18,1,0,0,true,0,,,,,,,
-1797278970,design-members,run-2,e48a2baf0,claude-opus-5-5,38,42,38.433,334425,37337,74,5,46,1,21,10,17,2,0,0,true,0,,,,,,,
-1797278970,design-members,run-3,e48a2baf0,claude-opus-5-5,40,42,40.448,257902,9538,93,6,54,1,23,20,18,1,0,0,false,2,,,,,,,
-1797278970,design-members,run-4,e48a2baf0,claude-opus-5-5,40,42,40.442,292317,4820,108,10,66,5,23,15,18,1,0,0,false,2,,,,,,,
-1797278970,design-members,run-5,e48a2baf0,claude-opus-5-5,40,42,40.433,332826,9507,115,9,72,9,23,14,18,1,0,0,false,3,,,,,,,
-1797358169,design-members,run-15,b114fb9b3,gpt-6.2-sol,38,42,38.484,80823,6329,190,109,159,0,15,13,17,2,0,0,false,7,,,,,,codex,low
-1797359261,design-members,run-7,b114fb9b3,gpt-6.3-astra,39,42,39.483,84943,3759,112,32,66,0,12,43,17,2,0,0,true,0,,,,,,codex,medium
-1797360177,design-members,run-8,b114fb9b3,gpt-6.2-sol,38,42,38.485,77150,286431,83,33,57,4,13,13,17,2,0,0,false,8,,,,,,codex,low
-1797361681,design-members,run-9,b114fb9b3,gpt-6.2-sol,38,42,38.473,135433,33236,184,68,130,1,26,23,17,2,0,0,false,7,,,,,,codex,medium
-1797362917,design-members,run-10,b114fb9b3,gpt-6.2-sol,38,42,38.472,139565,78653,163,44,112,1,19,22,17,2,0,0,false,7,,,,,,codex,medium
-1797363700,design-members,run-11,b114fb9b3,gpt-6.2-sol,38,42,38.483,83733,181599,70,20,50,8,15,13,17,2,0,0,false,8,,,,,,codex,low
-1797364829,design-members,run-12,b114fb9b3,gpt-6.2-sol,38,42,38.482,90555,533,66,3,18,4,12,17,17,2,0,0,false,7,,,,,,codex,low
-1797365716,design-members,run-13,b114fb9b3,gpt-6.3-astra,39,42,39.483,82901,9346,133,45,69,1,12,45,17,2,0,0,true,0,,,,,,codex,medium
-1797366537,design-members,run-16,b114fb9b3,gpt-6.2-sol,42,42,42.474,128390,37653,102,13,66,5,20,15,19,0,0,0,true,0,,,,,,codex,low
-1797367677,design-members,run-17,b114fb9b3,gpt-6.2-sol,42,42,42.486,71446,166322,64,15,39,6,12,10,19,0,0,0,true,0,,,,,,codex,low
+recorded_at_epoch,scenario_id,run_id,framework_commit,model,rubric_points,max_points,final_score,agent_total_tokens,mcp_payload_tokens,total_calls,duplicate_calls,mcp_calls,mcp_errors,mcp_tools_used,doc_bypass_reads,items_passed,items_failed,items_skipped,items_neutralized,lint_clean,lint_diagnostics,judge_visual_polish,judge_layout_sanity,judge_accessibility,judge_error_handling,judge_code_organization,agent,reasoning,mcp_servers,prompt_variant,agent_cli,image,image_id,launcher_commit,status,infra_reason
+1797278970,design-members,run-0,e48a2baf0,claude-opus-5-5,40,42,40.427,367222,33432,88,14,55,2,20,12,18,1,0,0,true,0,,,,,,,,,,,,,,,
+1797278970,design-members,run-1,e48a2baf0,claude-opus-5-5,40,42,40.448,259190,26123,77,11,49,1,16,9,18,1,0,0,true,0,,,,,,,,,,,,,,,
+1797278970,design-members,run-2,e48a2baf0,claude-opus-5-5,38,42,38.433,334425,37337,74,5,46,1,21,10,17,2,0,0,true,0,,,,,,,,,,,,,,,
+1797278970,design-members,run-3,e48a2baf0,claude-opus-5-5,40,42,40.448,257902,9538,93,6,54,1,23,20,18,1,0,0,false,2,,,,,,,,,,,,,,,
+1797278970,design-members,run-4,e48a2baf0,claude-opus-5-5,40,42,40.442,292317,4820,108,10,66,5,23,15,18,1,0,0,false,2,,,,,,,,,,,,,,,
+1797278970,design-members,run-5,e48a2baf0,claude-opus-5-5,40,42,40.433,332826,9507,115,9,72,9,23,14,18,1,0,0,false,3,,,,,,,,,,,,,,,
+1797358169,design-members,run-15,b114fb9b3,gpt-6.2-sol,38,42,38.484,80823,6329,190,109,159,0,15,13,17,2,0,0,false,7,,,,,,codex,low,idealyst+design,plain,codex-cli 0.177.4,idealyst-arena-runner@b114fb9b3,,,scored,
+1797359261,design-members,run-7,b114fb9b3,gpt-6.3-astra,39,42,39.483,84943,3759,112,32,66,0,12,43,17,2,0,0,true,0,,,,,,codex,medium,idealyst,plain,codex-cli 0.177.4,idealyst-arena-runner@b114fb9b3,,,scored,
+1797360177,design-members,run-8,b114fb9b3,gpt-6.2-sol,38,42,38.485,77150,286431,83,33,57,4,13,13,17,2,0,0,false,8,,,,,,codex,low,idealyst,plain,codex-cli 0.177.4,idealyst-arena-runner@b114fb9b3,,,scored,
+1797361681,design-members,run-9,b114fb9b3,gpt-6.2-sol,38,42,38.473,135433,33236,184,68,130,1,26,23,17,2,0,0,false,7,,,,,,codex,medium,idealyst,plain,codex-cli 0.177.4,idealyst-arena-runner@b114fb9b3,,,scored,
+1797362917,design-members,run-10,b114fb9b3,gpt-6.2-sol,38,42,38.472,139565,78653,163,44,112,1,19,22,17,2,0,0,false,7,,,,,,codex,medium,idealyst,plain,codex-cli 0.177.4,idealyst-arena-runner@b114fb9b3,,,scored,
+1797363700,design-members,run-11,b114fb9b3,gpt-6.2-sol,38,42,38.483,83733,181599,70,20,50,8,15,13,17,2,0,0,false,8,,,,,,codex,low,idealyst,plain,codex-cli 0.177.4,idealyst-arena-runner@b114fb9b3,,,scored,
+1797364829,design-members,run-12,b114fb9b3,gpt-6.2-sol,38,42,38.482,90555,533,66,3,18,4,12,17,17,2,0,0,false,7,,,,,,codex,low,idealyst+design,plain,codex-cli 0.177.4,idealyst-arena-runner@b114fb9b3,,,scored,
+1797365716,design-members,run-13,b114fb9b3,gpt-6.3-astra,39,42,39.483,82901,9346,133,45,69,1,12,45,17,2,0,0,true,0,,,,,,codex,medium,idealyst,plain,codex-cli 0.177.4,idealyst-arena-runner@b114fb9b3,,,scored,
+1797366537,design-members,run-16,b114fb9b3,gpt-6.2-sol,42,42,42.474,128390,37653,102,13,66,5,20,15,19,0,0,0,true,0,,,,,,codex,low,idealyst,lint-gate,codex-cli 0.177.4,idealyst-arena-runner@b114fb9b3,,,scored,
+1797367677,design-members,run-17,b114fb9b3,gpt-6.2-sol,42,42,42.486,71446,166322,64,15,39,6,12,10,19,0,0,0,true,0,,,,,,codex,low,idealyst,lint-gate,codex-cli 0.177.4,idealyst-arena-runner@b114fb9b3,,,scored,
+1797357443,design-members,run-6,b114fb9b3,gpt-6.2-sol,,,,,,,,,,,,,,,,,,,,,,,codex,low,idealyst+design,plain,codex-cli 0.177.4,idealyst-arena-runner@b114fb9b3,,,infra-failed,design MCP startup handshake
+1797357554,design-members,run-14,b114fb9b3,gpt-6.2-sol,,,,,,,,,,,,,,,,,,,,,,,codex,low,idealyst+design,plain,codex-cli 0.177.4,idealyst-arena-runner@b114fb9b3,,,infra-failed,design MCP startup handshake

@@ -23,10 +23,10 @@ rubric_points,max_points,final_score,agent_total_tokens,mcp_payload_tokens,\
 total_calls,duplicate_calls,mcp_calls,mcp_errors,mcp_tools_used,doc_bypass_reads,\
 items_passed,items_failed,items_skipped,items_neutralized,\
 lint_clean,lint_diagnostics,judge_visual_polish,judge_layout_sanity,judge_accessibility,\
-judge_error_handling,judge_code_organization,agent,reasoning";
+judge_error_handling,judge_code_organization,agent,reasoning,mcp_servers,prompt_variant,agent_cli,image,image_id,launcher_commit,status,infra_reason";
 
 pub const ITEMS_HEADER: &str =
-    "recorded_at_epoch,scenario_id,run_id,item_id,passed,skipped,neutralized,awarded,points,agent,model,reasoning";
+    "recorded_at_epoch,scenario_id,run_id,item_id,passed,skipped,neutralized,awarded,points,agent,model,reasoning,status";
 
 /// Everything a record needs, pre-loaded by the CLI from the run dir.
 pub struct RunRecord<'a> {
@@ -34,7 +34,8 @@ pub struct RunRecord<'a> {
     pub run_id: &'a str,
     pub framework_commit: &'a str,
     pub recorded_at_epoch: u64,
-    pub scored: &'a ScoredRun,
+    pub scored: Option<&'a ScoredRun>,
+    pub setup: Option<&'a serde_json::Value>,
     pub process: Option<&'a serde_json::Value>,
     pub quality: Option<&'a QualityReport>,
 }
@@ -61,8 +62,63 @@ fn opt_u64(v: Option<&serde_json::Value>, path: &[&str]) -> String {
     cur.as_u64().map(|n| n.to_string()).unwrap_or_default()
 }
 
+const SETUP_FIELDS: &[&str] = &[
+    "mcp_servers",
+    "prompt_variant",
+    "agent_cli",
+    "image",
+    "image_id",
+    "launcher_commit",
+    "status",
+    "infra_reason",
+];
+
+impl RunRecord<'_> {
+    fn field(&self, key: &str) -> &str {
+        self.setup
+            .and_then(|setup| setup[key].as_str())
+            .unwrap_or("")
+    }
+
+    fn status(&self) -> &str {
+        if self.field("status") == "infra-failed" {
+            "infra-failed"
+        } else {
+            "scored"
+        }
+    }
+}
+
 pub fn summary_row(r: &RunRecord) -> String {
-    let s = r.scored;
+    let setup = SETUP_FIELDS
+        .iter()
+        .map(|key| {
+            csv_quote(if *key == "status" {
+                r.status()
+            } else {
+                r.field(key)
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let identity = [
+        r.recorded_at_epoch.to_string(),
+        csv_quote(r.scenario_id),
+        csv_quote(r.run_id),
+        csv_quote(r.framework_commit),
+    ]
+    .join(",");
+    if r.status() == "infra-failed" {
+        return format!(
+            "{identity},{}{},{},{},{}",
+            csv_quote(r.field("model")),
+            ",".repeat(22),
+            csv_quote(r.field("agent")),
+            csv_quote(r.field("reasoning")),
+            setup
+        );
+    }
+    let s = r.scored.expect("scored run");
     let passed = s.outcomes.iter().filter(|o| o.passed).count();
     let skipped = s.outcomes.iter().filter(|o| o.skipped).count();
     let neutralized = s.outcomes.iter().filter(|o| o.neutralized).count();
@@ -84,10 +140,7 @@ pub fn summary_row(r: &RunRecord) -> String {
     };
 
     [
-        r.recorded_at_epoch.to_string(),
-        csv_quote(r.scenario_id),
-        csv_quote(r.run_id),
-        csv_quote(r.framework_commit),
+        identity,
         csv_quote(s.model.as_deref().unwrap_or("")),
         s.rubric_points.to_string(),
         s.max_points.to_string(),
@@ -117,12 +170,17 @@ pub fn summary_row(r: &RunRecord) -> String {
         judge("code-organization"),
         csv_quote(s.agent.as_deref().unwrap_or("")),
         csv_quote(s.reasoning.as_deref().unwrap_or("")),
+        setup,
     ]
     .join(",")
 }
 
 pub fn item_rows(r: &RunRecord) -> Vec<String> {
-    r.scored
+    if r.status() == "infra-failed" {
+        return vec![];
+    }
+    let scored = r.scored.expect("scored run");
+    scored
         .outcomes
         .iter()
         .map(|o| {
@@ -136,9 +194,10 @@ pub fn item_rows(r: &RunRecord) -> Vec<String> {
                 o.neutralized.to_string(),
                 o.awarded.to_string(),
                 o.points.to_string(),
-                csv_quote(r.scored.agent.as_deref().unwrap_or("")),
-                csv_quote(r.scored.model.as_deref().unwrap_or("")),
-                csv_quote(r.scored.reasoning.as_deref().unwrap_or("")),
+                csv_quote(scored.agent.as_deref().unwrap_or("")),
+                csv_quote(scored.model.as_deref().unwrap_or("")),
+                csv_quote(scored.reasoning.as_deref().unwrap_or("")),
+                r.status().into(),
             ]
             .join(",")
         })
@@ -185,18 +244,16 @@ pub fn append(
         if first == header {
             return Ok(data);
         }
-        let suffix = if header.strip_suffix(",reasoning") == Some(first) {
-            ",reasoning"
-        } else {
-            suffix
-        };
+        let before_status = header.split_once(suffix).unwrap().0;
         anyhow::ensure!(
-            Some(first) == header.strip_suffix(suffix),
+            first == before_status
+                || first == format!("{before_status}{suffix}")
+                || first == format!("{before_status}{}", suffix.trim_end_matches(",reasoning")),
             "unknown CSV header in {}",
             path.display()
         );
         let mut out = format!("{header}\n");
-        let padding = ",".repeat(suffix.matches(',').count());
+        let padding = ",".repeat(header.matches(',').count() - first.matches(',').count());
         for line in lines {
             out.push_str(&format!("{line}{padding}\n"));
         }
@@ -261,7 +318,8 @@ mod tests {
             run_id: "run-9",
             framework_commit: "abc1234",
             recorded_at_epoch: 1_784_700_000,
-            scored: s,
+            scored: Some(s),
+            setup: None,
             process: None,
             quality: None,
         }
@@ -296,7 +354,7 @@ mod tests {
             &summary,
             format!(
                 "{}\nold\n",
-                SUMMARY_HEADER.trim_end_matches(",agent,reasoning")
+                SUMMARY_HEADER.split_once(",agent,reasoning").unwrap().0
             ),
         )
         .unwrap();
@@ -304,7 +362,7 @@ mod tests {
             &items,
             format!(
                 "{}\nold\n",
-                ITEMS_HEADER.trim_end_matches(",agent,model,reasoning")
+                ITEMS_HEADER.split_once(",agent,model,reasoning").unwrap().0
             ),
         )
         .unwrap();
@@ -318,17 +376,42 @@ mod tests {
         )
         .unwrap();
         let data = std::fs::read_to_string(summary).unwrap();
-        assert!(data.contains("\nold,,\n"));
+        assert!(data.contains(&format!("\nold{}\n", ",".repeat(10))));
         assert!(data.contains(",gpt-test,"));
-        assert!(data.ends_with(",codex,medium\n"));
+        assert!(data.ends_with(",codex,medium,,,,,,,scored,\n"));
         let data = std::fs::read_to_string(items).unwrap();
-        assert!(data.contains("\nold,,,\n"));
-        assert!(data.ends_with(",codex,gpt-test,medium\n"));
+        assert!(data.contains("\nold,,,,\n"));
+        assert!(data.ends_with(",codex,gpt-test,medium,scored\n"));
         assert_eq!(
             data.lines().last().unwrap().split(',').count(),
             ITEMS_HEADER.split(',').count()
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn setup_is_recorded_even_before_the_first_model_turn() {
+        let scored = scored();
+        let setup = serde_json::json!({
+            "model": "gpt-test", "agent": "codex", "reasoning": "low",
+            "mcp_servers": "idealyst+design", "prompt_variant": "plain",
+            "agent_cli": "codex-cli 1.0", "image": "runner@sha", "image_id": "sha256:test",
+            "launcher_commit": "launcher", "status": "infra-failed", "infra_reason": "MCP startup",
+        });
+        let mut run = record(&scored);
+        run.scored = None;
+        run.setup = Some(&setup);
+        let row = summary_row(&run);
+        let fields: std::collections::HashMap<_, _> =
+            SUMMARY_HEADER.split(',').zip(row.split(',')).collect();
+        assert_eq!(row.split(',').count(), SUMMARY_HEADER.split(',').count());
+        assert_eq!(fields["rubric_points"], "");
+        assert_eq!(fields["model"], "gpt-test");
+        assert_eq!(fields["mcp_servers"], "idealyst+design");
+        assert_eq!(fields["agent_cli"], "codex-cli 1.0");
+        assert_eq!(fields["image_id"], "sha256:test");
+        assert_eq!(fields["status"], "infra-failed");
+        assert!(item_rows(&run).is_empty());
     }
 
     #[test]

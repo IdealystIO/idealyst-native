@@ -399,8 +399,17 @@ fn run() -> anyhow::Result<()> {
             let scenario_dir = PathBuf::from(pos(&args, 0, "scenario_dir")?);
             let run_dir = PathBuf::from(pos(&args, 1, "run_dir")?);
             let (scenario, _rubric) = load(&scenario_dir)?;
-            let scored: ScoredRun =
-                serde_json::from_str(&std::fs::read_to_string(run_dir.join("scored.json"))?)?;
+            let setup_path = run_dir.join("setup.json");
+            let setup: Option<serde_json::Value> = if setup_path.exists() {
+                Some(serde_json::from_str(&std::fs::read_to_string(setup_path)?)?)
+            } else {
+                None
+            };
+            let scored: Option<ScoredRun> = if setup.as_ref().is_some_and(|s| s["status"] == "infra-failed") {
+                None
+            } else {
+                Some(serde_json::from_str(&std::fs::read_to_string(run_dir.join("scored.json"))?)?)
+            };
             let process: Option<serde_json::Value> = std::fs::read_to_string(run_dir.join("process.json"))
                 .ok()
                 .and_then(|s| serde_json::from_str(&s).ok());
@@ -441,7 +450,8 @@ fn run() -> anyhow::Result<()> {
                 run_id: &run_id,
                 framework_commit: &commit,
                 recorded_at_epoch: epoch,
-                scored: &scored,
+                scored: scored.as_ref(),
+                setup: setup.as_ref(),
                 process: process.as_ref(),
                 quality: quality.as_ref(),
             };

@@ -1,21 +1,21 @@
-recorded_at_epoch,scenario_id,run_id,framework_commit,model,rubric_points,max_points,final_score,agent_total_tokens,mcp_payload_tokens,total_calls,duplicate_calls,mcp_calls,mcp_errors,mcp_tools_used,doc_bypass_reads,items_passed,items_failed,items_skipped,items_neutralized,lint_clean,lint_diagnostics,judge_visual_polish,judge_layout_sanity,judge_accessibility,judge_error_handling,judge_code_organization,agent,reasoning
-1797260587,design-settings,run-0,3e8e71b0c,claude-opus-5-5,39,39,39.456,177907,19118,51,2,24,0,12,10,19,0,0,0,true,0,,,,,,,
-1797261342,design-settings,run-1,3e8e71b0c,claude-opus-5-5,39,39,39.436,254980,11539,86,9,60,2,23,11,19,0,0,0,true,0,,,,,,,
-1797264716,design-settings,run-2,e48a2baf0,claude-opus-5-5,39,39,39.463,146947,20022,42,2,23,0,12,7,19,0,0,0,true,0,,,,,,,
-1797265291,design-settings,run-5,e48a2baf0,claude-opus-5-5,35,39,35.457,171224,1060,57,1,43,0,19,1,17,2,0,0,false,7,,,,,,,
-1797265701,design-settings,run-3,e48a2baf0,claude-opus-5-5,39,39,39.461,154166,12050,44,2,24,0,13,8,19,0,0,0,true,0,,,,,,,
-1797266481,design-settings,run-6,e48a2baf0,claude-opus-5-5,39,39,39.463,146044,825,51,1,40,2,15,0,19,0,0,0,true,0,,,,,,,
-1797266942,design-settings,run-4,e48a2baf0,claude-opus-5-5,39,39,39.410,360795,33125,51,2,35,0,16,3,19,0,0,0,true,0,,,,,,,
-1797267611,design-settings,run-7,e48a2baf0,claude-opus-5-5,39,39,39.459,165235,704,56,2,39,0,16,1,19,0,0,0,true,0,,,,,,,
-1797349589,design-settings,run-8,8b403cbd4,gpt-6.2-sol,34,39,34.478,87359,131098,63,9,36,5,15,12,16,3,0,0,false,7,,,,,,codex,low
-1797350034,design-settings,run-9,8b403cbd4,gpt-6.3-astra,34,39,34.484,63502,2642,51,5,13,0,8,33,16,3,0,0,true,0,,,,,,codex,medium
-1797357402,design-settings,run-10,b114fb9b3,gpt-6.2-sol,35,39,35.471,115039,210096,126,24,66,10,19,22,17,2,0,0,false,7,,,,,,codex,low
-1797358743,design-settings,run-11,b114fb9b3,gpt-6.2-sol,34,39,34.468,128776,101932,89,10,47,3,20,23,16,3,0,0,true,0,,,,,,codex,medium
-1797359644,design-settings,run-12,b114fb9b3,gpt-6.2-sol,13,21,13.479,84042,5687,111,12,70,10,20,15,9,3,7,0,false,7,,,,,,codex,low
-1797360972,design-settings,run-13,b114fb9b3,gpt-6.3-astra,30,39,30.480,78335,355,71,0,2,0,2,52,14,5,0,0,true,0,,,,,,codex,medium
-1797362322,design-settings,run-14,b114fb9b3,gpt-6.2-sol,33,39,33.478,89413,10996,138,26,106,7,25,22,16,3,0,0,false,7,,,,,,codex,low
-1797363352,design-settings,run-15,b114fb9b3,gpt-6.3-astra,32,39,32.482,72587,4652,100,29,55,0,9,21,15,4,0,0,true,0,,,,,,codex,medium
-1797364329,design-settings,run-16,b114fb9b3,gpt-6.2-sol,33,39,33.462,153083,24283,176,62,117,1,19,23,16,3,0,0,false,7,,,,,,codex,medium
-1797365162,design-settings,run-17,b114fb9b3,gpt-6.2-sol,34,39,34.480,79640,22926,93,20,66,8,15,14,16,3,0,0,false,7,,,,,,codex,low
-1797366111,design-settings,run-18,b114fb9b3,gpt-6.2-sol,39,39,39.483,68709,21119,77,13,57,0,16,11,19,0,0,0,true,0,,,,,,codex,low
-1797367192,design-settings,run-19,b114fb9b3,gpt-6.2-sol,33,39,33.477,92193,101903,59,12,31,1,11,15,16,3,0,0,true,0,,,,,,codex,low
+recorded_at_epoch,scenario_id,run_id,framework_commit,model,rubric_points,max_points,final_score,agent_total_tokens,mcp_payload_tokens,total_calls,duplicate_calls,mcp_calls,mcp_errors,mcp_tools_used,doc_bypass_reads,items_passed,items_failed,items_skipped,items_neutralized,lint_clean,lint_diagnostics,judge_visual_polish,judge_layout_sanity,judge_accessibility,judge_error_handling,judge_code_organization,agent,reasoning,mcp_servers,prompt_variant,agent_cli,image,image_id,launcher_commit,status,infra_reason
+1797260587,design-settings,run-0,3e8e71b0c,claude-opus-5-5,39,39,39.456,177907,19118,51,2,24,0,12,10,19,0,0,0,true,0,,,,,,,,,,,,,,,
+1797261342,design-settings,run-1,3e8e71b0c,claude-opus-5-5,39,39,39.436,254980,11539,86,9,60,2,23,11,19,0,0,0,true,0,,,,,,,,,,,,,,,
+1797264716,design-settings,run-2,e48a2baf0,claude-opus-5-5,39,39,39.463,146947,20022,42,2,23,0,12,7,19,0,0,0,true,0,,,,,,,,,,,,,,,
+1797265291,design-settings,run-5,e48a2baf0,claude-opus-5-5,35,39,35.457,171224,1060,57,1,43,0,19,1,17,2,0,0,false,7,,,,,,,,,,,,,,,
+1797265701,design-settings,run-3,e48a2baf0,claude-opus-5-5,39,39,39.461,154166,12050,44,2,24,0,13,8,19,0,0,0,true,0,,,,,,,,,,,,,,,
+1797266481,design-settings,run-6,e48a2baf0,claude-opus-5-5,39,39,39.463,146044,825,51,1,40,2,15,0,19,0,0,0,true,0,,,,,,,,,,,,,,,
+1797266942,design-settings,run-4,e48a2baf0,claude-opus-5-5,39,39,39.410,360795,33125,51,2,35,0,16,3,19,0,0,0,true,0,,,,,,,,,,,,,,,
+1797267611,design-settings,run-7,e48a2baf0,claude-opus-5-5,39,39,39.459,165235,704,56,2,39,0,16,1,19,0,0,0,true,0,,,,,,,,,,,,,,,
+1797349589,design-settings,run-8,8b403cbd4,gpt-6.2-sol,34,39,34.478,87359,131098,63,9,36,5,15,12,16,3,0,0,false,7,,,,,,codex,low,,,,,,,,
+1797350034,design-settings,run-9,8b403cbd4,gpt-6.3-astra,34,39,34.484,63502,2642,51,5,13,0,8,33,16,3,0,0,true,0,,,,,,codex,medium,,,,,,,,
+1797357402,design-settings,run-10,b114fb9b3,gpt-6.2-sol,35,39,35.471,115039,210096,126,24,66,10,19,22,17,2,0,0,false,7,,,,,,codex,low,idealyst,plain,codex-cli 0.177.4,idealyst-arena-runner@b114fb9b3,,,scored,
+1797358743,design-settings,run-11,b114fb9b3,gpt-6.2-sol,34,39,34.468,128776,101932,89,10,47,3,20,23,16,3,0,0,true,0,,,,,,codex,medium,idealyst,plain,codex-cli 0.177.4,idealyst-arena-runner@b114fb9b3,,,scored,
+1797359644,design-settings,run-12,b114fb9b3,gpt-6.2-sol,,,,84042,5687,111,12,70,10,20,15,,,,,false,7,,,,,,codex,low,idealyst+design,plain,codex-cli 0.177.4,idealyst-arena-runner@b114fb9b3,,,infra-failed,wasm-bindgen CLI mismatch
+1797360972,design-settings,run-13,b114fb9b3,gpt-6.3-astra,30,39,30.480,78335,355,71,0,2,0,2,52,14,5,0,0,true,0,,,,,,codex,medium,idealyst,plain,codex-cli 0.177.4,idealyst-arena-runner@b114fb9b3,,,scored,
+1797362322,design-settings,run-14,b114fb9b3,gpt-6.2-sol,33,39,33.478,89413,10996,138,26,106,7,25,22,16,3,0,0,false,7,,,,,,codex,low,idealyst+design,plain,codex-cli 0.177.4,idealyst-arena-runner@b114fb9b3,,,scored,
+1797363352,design-settings,run-15,b114fb9b3,gpt-6.3-astra,32,39,32.482,72587,4652,100,29,55,0,9,21,15,4,0,0,true,0,,,,,,codex,medium,idealyst,plain,codex-cli 0.177.4,idealyst-arena-runner@b114fb9b3,,,scored,
+1797364329,design-settings,run-16,b114fb9b3,gpt-6.2-sol,33,39,33.462,153083,24283,176,62,117,1,19,23,16,3,0,0,false,7,,,,,,codex,medium,idealyst,plain,codex-cli 0.177.4,idealyst-arena-runner@b114fb9b3,,,scored,
+1797365162,design-settings,run-17,b114fb9b3,gpt-6.2-sol,34,39,34.480,79640,22926,93,20,66,8,15,14,16,3,0,0,false,7,,,,,,codex,low,idealyst,plain,codex-cli 0.177.4,idealyst-arena-runner@b114fb9b3,,,scored,
+1797366111,design-settings,run-18,b114fb9b3,gpt-6.2-sol,39,39,39.483,68709,21119,77,13,57,0,16,11,19,0,0,0,true,0,,,,,,codex,low,idealyst,lint-gate,codex-cli 0.177.4,idealyst-arena-runner@b114fb9b3,,,scored,
+1797367192,design-settings,run-19,b114fb9b3,gpt-6.2-sol,33,39,33.477,92193,101903,59,12,31,1,11,15,16,3,0,0,true,0,,,,,,codex,low,idealyst,lint-gate,codex-cli 0.177.4,idealyst-arena-runner@b114fb9b3,,,scored,

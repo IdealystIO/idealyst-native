@@ -72,7 +72,7 @@ points = 2
 class = "decision"
 tier = "static"
 verifier = "static_ast"
-assertion = { pattern = "(Length::Px|\\bpx)\\(\\s*([1-9]|0*\\.0*[1-9]|0+[1-9]|[A-Za-z_(-])|\\b\\d+(\\.\\d+)?\\s*px\\b|font_size\\s*[:=(]\\s*\\d", in = "src/**/*.rs", absent = true }
+assertion = { ignore_pattern = '\b(?:Length::Px|px)\(\s*breakpoints\(\)\.[a-z]+_(?:min|max)\s*\)', pattern = "(Length::Px|\\bpx)\\(\\s*([1-9]|0*\\.0*[1-9]|0+[1-9]|[A-Za-z_(-])|\\b\\d+(\\.\\d+)?\\s*px\\b|font_size\\s*[:=(]\\s*\\d", in = "src/**/*.rs", absent = true }
 
 [[item]]
 id = "no_into_element_on_ui"
