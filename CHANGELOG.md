@@ -2062,6 +2062,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`idealyst test --optimized`** (`idealyst-cli` minor, `build-web` minor; #3381).
+  Builds the web wasm and a full-stack server with dependencies at `opt-level = 3`
+  and the project's own crates at 1 (`--optimized=2`, `=3`; `optimized = true` or a
+  level in `[package.metadata.idealyst.test]`), keeping debug assertions and overflow
+  checks, so each test spends less CPU and more `--workers` pay off on one machine.
+  The session runs `idealyst dev --optimized=LEVEL` (new). The server builds in
+  `idealyst-dev-server-opt<LEVEL>`; the wasm's optimized build is a slot of its own
+  (`<app>.dev.optimized`) that lean builds of the same app no longer retire, so both
+  stay warm and a CI box can cache it. build-web: `DevOpt::App(level)`.
+  [Robot guide](docs/robot.md#optimized-test-builds).
+
 - **Robot resizes a GPU app's window** (`render-wgpu` minor, `host-winit` minor; #3509).
   `set_viewport {width, height}` (robot-test `set_viewport`, the MCP `viewport` tool)
   now sizes the window of an app on the GPU engine's windowed host (`idealyst dev

@@ -290,6 +290,26 @@ pub struct Args {
     /// of the developer's own unisolated `idealyst dev`.
     #[arg(long)]
     pub dev_build: bool,
+
+    /// Build the app optimized for running the suite: the project's
+    /// dependencies at `opt-level = 3` (compiled once) and its own crates
+    /// at LEVEL (0–3, default 1), for the web wasm and a full-stack
+    /// project's server (`idealyst dev --optimized`). Debug assertions and
+    /// overflow checks stay on as in the dev build. Costs a longer first
+    /// build and a little more per edit; buys CPU per test, so more
+    /// `--workers` pay off on one machine. `--optimized` or
+    /// `--optimized=2`; `[package.metadata.idealyst.test] optimized = true`
+    /// (or a level) makes it the project's default. See "Optimized test
+    /// builds" in docs/robot.md for where the builds live.
+    #[arg(
+        long,
+        value_name = "LEVEL",
+        num_args = 0..=1,
+        default_missing_value = "1",
+        require_equals = true,
+        value_parser = clap::value_parser!(u8).range(0..=3)
+    )]
+    pub optimized: Option<u8>,
 }
 
 /// Parse a `WxH` viewport string into `(width, height)`.
@@ -853,7 +873,7 @@ fn run_hooks(flag: &str, hooks: &[String], dir: &Path, env: &[(String, String)])
     Ok(())
 }
 
-pub fn run(args: Args) -> Result<()> {
+pub fn run(mut args: Args) -> Result<()> {
     let dir = std::fs::canonicalize(&args.dir)
         .with_context(|| format!("cannot resolve project dir {}", args.dir.display()))?;
     let user_env = parse_env(&args.env)?;
@@ -871,6 +891,8 @@ pub fn run(args: Args) -> Result<()> {
     // The device matrix, when the project declares one and no one-off
     // device flag overrides it (see "Device matrix" in the module docs).
     let project = matrix::load(&dir)?;
+    // `--optimized` over the manifest's `optimized`.
+    args.optimized = args.optimized.or(project.optimized);
     // The suite's test target, checked before anything builds; `--plan`
     // builds nothing and does without one.
     let suite = SuiteTarget::resolve(&args, &project, &dir, "robot")?;
@@ -1414,6 +1436,7 @@ fn run_launch(
                 isolated,
                 env: user_env,
                 lean: !args.dev_build,
+                optimized: args.optimized,
             },
         );
         // The session's build + launch output goes to a log file, named when
@@ -1742,6 +1765,7 @@ fn run_parity(args: &Args, dir: &Path, user_env: &[(String, String)]) -> Result<
     // unless `--test` names another (the manifest's `test` is the robot
     // suite's), in the suite's package.
     let project = matrix::load(dir)?;
+    let optimized = args.optimized.or(project.optimized);
     let suite = SuiteTarget::resolve(args, &ProjectTest { test: None, ..project }, dir, "parity")?;
     suite.ensure_exists("write a `#[test]` using `robot_test::parity` there")?;
     let test_bin = build_test_binary(&suite)?;
@@ -1796,6 +1820,7 @@ fn run_parity(args: &Args, dir: &Path, user_env: &[(String, String)]) -> Result<
                 isolated: isolated.as_deref(),
                 env: user_env,
                 lean: !args.dev_build,
+                optimized,
             },
         );
         cmd.arg(dir).stdout(Stdio::null()).stderr(Stdio::null());
@@ -1948,6 +1973,8 @@ struct DevOpts<'a> {
     env: &'a [(String, String)],
     /// Web: `--lean`, the test build (see [`dev_command`]).
     lean: bool,
+    /// `--optimized=LEVEL` (see [`dev_command`]).
+    optimized: Option<u8>,
 }
 
 /// The `idealyst dev --local` session a test run launches its app with
@@ -1987,6 +2014,10 @@ struct DevOpts<'a> {
 ///   the `name` section and most of the rest functions the tier promoted
 ///   into the table, so the linker could drop none of them. Native
 ///   platforms build no wasm, so it is not passed there.
+/// - `--optimized=LEVEL` (`idealyst test --optimized`), on every platform:
+///   the web wasm and a full-stack server build with dependencies at
+///   `opt-level = 3` and the project's crates at LEVEL. Native apps build
+///   as before.
 fn dev_command(self_exe: &Path, o: &DevOpts) -> Command {
     let mut cmd = Command::new(self_exe);
     cmd.arg("dev").arg("--local").arg(format!("--{}", o.platform)).arg("--no-watch");
@@ -1994,6 +2025,9 @@ fn dev_command(self_exe: &Path, o: &DevOpts) -> Command {
     cmd.args(["--port", &o.port.to_string()]);
     if o.lean && o.platform == "web" {
         cmd.arg("--lean");
+    }
+    if let Some(level) = o.optimized {
+        cmd.arg(format!("--optimized={level}"));
     }
     if let Some(key) = o.isolated {
         cmd.args(["--isolated", key]);
@@ -2980,7 +3014,7 @@ mod tests {
     }
 
     fn opts<'a>(platform: &'a str, port: u16, device: Option<&'a str>, env: &'a [(String, String)]) -> DevOpts<'a> {
-        DevOpts { platform, port, window: (1280, 800), target_device: device, isolated: None, env, lean: false }
+        DevOpts { platform, port, window: (1280, 800), target_device: device, isolated: None, env, lean: false, optimized: None }
     }
 
     /// The suite's web app is built lean (`idealyst dev --lean`) by
@@ -3051,6 +3085,32 @@ mod tests {
             assert!(dev.no_headless_client, "{platform}");
             // What the session decides with a relay and no display.
             assert!(!crate::headless_client::should_launch(dev.headless_client, dev.no_headless_client, true, false));
+        }
+    }
+
+    /// #3381: `--optimized` (level 1 bare, `=N` for another) reaches the
+    /// session on every platform as `idealyst dev --optimized=N`, which
+    /// parses it back; without it nothing is passed. The manifest's
+    /// `optimized` is the default a flag overrides (`run`).
+    #[test]
+    fn the_optimized_build_reaches_the_test_session() {
+        assert_eq!(args(&["--web"]).optimized, None);
+        assert_eq!(args(&["--web", "--optimized"]).optimized, Some(1));
+        assert_eq!(args(&["--web", "--optimized=3"]).optimized, Some(3));
+        assert!(Args::try_parse_from(["idealyst-test", "--optimized=4"]).is_err());
+        #[derive(Parser)]
+        struct DevCli {
+            #[command(flatten)]
+            args: crate::cmd::dev::Args,
+        }
+        for platform in ["web", "ios", "android", "macos", "linux", "windows"] {
+            let plain = argv(&dev_command(Path::new("idealyst"), &opts(platform, 8080, None, &[])));
+            assert!(!plain.iter().any(|a| a.starts_with("--optimized")), "{platform}: {plain:?}");
+            let o = DevOpts { optimized: Some(2), ..opts(platform, 8080, None, &[]) };
+            let argv = argv(&dev_command(Path::new("idealyst"), &o));
+            assert!(argv.iter().any(|a| a == "--optimized=2"), "{platform}: {argv:?}");
+            let dev = DevCli::try_parse_from(argv.iter().map(String::as_str).chain(["/p"])).unwrap().args;
+            assert_eq!((dev.optimized, dev.dir.as_path()), (Some(2), Path::new("/p")), "{platform}");
         }
     }
 

@@ -628,7 +628,12 @@ idealyst test --windows  <project>     # a Windows host, or IDEALYST_WINDOWS_REM
   no debug info, no `name` section, so the wasm every test loads is a
   fraction of the dev bundle's size. Panic messages keep their
   `file:line`; browser stack frames show `wasm-function[N]`.
-  `--dev-build` builds as a plain `idealyst dev` does;
+  `--dev-build` builds as a plain `idealyst dev` does. `--optimized`
+  (or `optimized = true` in `[package.metadata.idealyst.test]`) builds
+  the wasm and a full-stack server with dependencies at `opt-level = 3`
+  and the project's own crates at 1, for more `--workers` per machine at
+  the cost of a longer first build (the testing section of the Robot
+  guide lists where the builds live, for caching);
 - runs that session as `idealyst dev --isolated test`: its build dirs,
   log, lock and relay files are its own, so it runs beside your
   `idealyst dev` of the same project, and its build cache stays warm

@@ -510,6 +510,28 @@ pub struct Args {
     #[arg(long, conflicts_with = "debuginfo")]
     pub lean: bool,
 
+    /// Build the app optimized for running, not for rebuilding: the
+    /// project's dependencies at `opt-level = 3` and its own workspace
+    /// crates at LEVEL (0–3, default 1), for the web wasm and the
+    /// full-stack server alike. Debug assertions and overflow checks stay
+    /// as the dev profile has them; the server keeps line tables, so a
+    /// panic still names its `file:line`. Each build goes to a target
+    /// directory of its own (the server's `idealyst-dev-server-opt<LEVEL>`),
+    /// so the dependencies compile optimized once and only the app's own
+    /// crates rebuild after an edit. `--optimized` or `--optimized=2`;
+    /// `idealyst test --optimized` passes it.
+    /// Overrides `--dev-opt` and `dev_opt` in dev.toml for the web build.
+    #[arg(
+        long,
+        value_name = "LEVEL",
+        num_args = 0..=1,
+        default_missing_value = "1",
+        require_equals = true,
+        value_parser = clap::value_parser!(u8).range(0..=3),
+        conflicts_with = "dev_opt"
+    )]
+    pub optimized: Option<u8>,
+
     /// EXPERIMENTAL hot-patch tiers, off by default. Anything a tier
     /// cannot prove safe rebuilds as it does without the flag.
     ///
@@ -1181,6 +1203,9 @@ pub fn run(mut args: Args) -> Result<()> {
     if let Some(key) = &args.isolated {
         build_ios::set_session_isolation(key)?;
     }
+    // Before the server's target dir resolves: `--optimized` builds it in a
+    // dir of its own.
+    set_server_opt_level(args.optimized);
 
     // One core: `--new-core` is a no-op, `--old-core` is a hard error.
     crate::core_mode::validate_flags(args.new_core, args.old_core)?;
@@ -3392,7 +3417,26 @@ fn launch_ssr(
 ///
 /// A laptop with an IDE open keeps the default.
 fn server_target_dir(project_dir: &Path, shared: bool) -> PathBuf {
+    server_target_dir_at(project_dir, shared, server_opt_level())
+}
+
+/// [`server_target_dir`] for a server built at `--optimized` `opt_level`.
+fn server_target_dir_at(project_dir: &Path, shared: bool, opt_level: Option<u8>) -> PathBuf {
     use crate::framework_source::{cargo_workspace_target_dir, cli_target_root};
+    // An optimized server never shares a dir with the dev one: its units
+    // differ, and the final binary would overwrite the other's. Beside it,
+    // under the same root, so a cache can keep it as a unit.
+    if let Some(level) = opt_level {
+        let dir = format!("{DEV_SERVER_TARGET_DIR}-opt{level}");
+        return match (shared, crate::framework_source::resolve(project_dir)) {
+            (true, _) => cargo_workspace_target_dir(project_dir)
+                .map(|t| build_ios::isolated_target(t, build_ios::session_isolation()))
+                .unwrap_or_else(|| project_target(project_dir))
+                .join(dir),
+            (false, Ok(source)) => cli_target_root(&source, project_dir, None).join(dir),
+            (false, Err(_)) => project_target(project_dir).join(dir),
+        };
+    }
     if shared {
         // The PROJECT's workspace target, as cargo itself resolves it —
         // NOT `framework_source::cargo_target_dir`, which for a
@@ -5240,8 +5284,46 @@ fn server_watch_setup(
 /// build is lowered: `cargo run` (the server process itself) and the web
 /// build keep the session's priority.
 fn prepare_server_build(cmd: &mut Command, base_args: &[String], target_dir: &Path, priority: BuildPriority) {
-    cmd.arg("build").args(base_args).arg("--target-dir").arg(target_dir);
+    cmd.arg("build").args(server_profile_args()).args(base_args).arg("--target-dir").arg(target_dir);
     priority.apply(cmd);
+}
+
+/// `--optimized`'s level for this session's server, set once at start.
+static SERVER_OPT_LEVEL: std::sync::OnceLock<Option<u8>> = std::sync::OnceLock::new();
+
+fn set_server_opt_level(level: Option<u8>) {
+    let _ = SERVER_OPT_LEVEL.set(level);
+}
+
+fn server_opt_level() -> Option<u8> {
+    SERVER_OPT_LEVEL.get().copied().flatten()
+}
+
+/// The `--config` profile overrides every cargo command of this session's
+/// server carries: [`server_profile_config`] for its `--optimized` level.
+/// The build ([`prepare_server_build`]) and the run
+/// ([`cargo_run_command`]) MUST carry the same ones, or `cargo run` finds
+/// the build stale and compiles again (or, refusing to, fails).
+fn server_profile_args() -> Vec<String> {
+    server_profile_config(server_opt_level())
+        .into_iter()
+        .flat_map(|setting| ["--config".to_string(), setting])
+        .collect()
+}
+
+/// `idealyst dev --optimized LEVEL` for the server: dependencies at
+/// `opt-level = 3` (they compile once), the workspace's own crates at
+/// LEVEL (they rebuild after each edit), and line tables everywhere so a
+/// panic names its `file:line`. Debug assertions and overflow checks stay
+/// as the project's dev profile has them. Nothing without a level.
+fn server_profile_config(level: Option<u8>) -> Vec<String> {
+    let Some(level) = level else { return Vec::new() };
+    vec![
+        "profile.dev.package.\"*\".opt-level=3".to_string(),
+        format!("profile.dev.opt-level={}", level.min(3)),
+        "profile.dev.debug=\"line-tables-only\"".to_string(),
+        "profile.dev.package.\"*\".debug=\"line-tables-only\"".to_string(),
+    ]
 }
 
 /// The record name of one server build in `idealyst-dev-server`: the
@@ -5373,7 +5455,7 @@ fn dev_server_port(args: &Args, app: &build_ios::AppMetadata) -> u16 {
 /// it.
 fn cargo_run_command() -> std::process::Command {
     let mut cmd = std::process::Command::new("cargo");
-    cmd.arg("run");
+    cmd.arg("run").args(server_profile_args());
     if let Some(config) = linked_runner_config() {
         cmd.arg("--config").arg(config);
     }
@@ -6533,6 +6615,9 @@ impl Args {
 
     /// `--dev-opt`, or its default.
     fn dev_opt_setting(&self) -> Result<build_web::DevOpt> {
+        if let Some(level) = self.optimized {
+            return Ok(build_web::DevOpt::App(level));
+        }
         self.dev_opt.as_deref().map_or(Ok(build_web::DevOpt::default()), build_web::DevOpt::from_cli)
     }
 
@@ -6548,6 +6633,7 @@ impl Args {
             no_split: self.no_split,
             split: self.split,
             lean: self.lean,
+            optimized: self.optimized,
             experimental_build: self.experimental_build,
             experimental_server_patch: self.experimental_server_patch,
             experimental_web_additive: self.experimental_web_additive,
@@ -8376,6 +8462,43 @@ mod tests {
             dir.join("target"),
             "the dev server must not share the workspace build lock",
         );
+    }
+
+    /// #3381: `--optimized` builds the server with dependencies at
+    /// `opt-level = 3`, the workspace's crates at its level and line
+    /// tables, the same overrides on the build and the run, in a dir of
+    /// its own beside the dev server's, never in it or in `target/`.
+    #[test]
+    fn an_optimized_server_builds_with_its_profile_in_a_dir_of_its_own() {
+        assert!(server_profile_config(None).is_empty(), "the dev server is built as it always was");
+        let config = server_profile_config(Some(1));
+        for setting in [
+            "profile.dev.package.\"*\".opt-level=3",
+            "profile.dev.opt-level=1",
+            "profile.dev.debug=\"line-tables-only\"",
+        ] {
+            assert!(config.iter().any(|c| c == setting), "{setting}: {config:?}");
+        }
+        assert!(!config.iter().any(|c| c.contains("debug-assertions") || c.contains("overflow-checks")));
+
+        let dir = Path::new("/nonexistent-project-root/apps/demo");
+        let plain = server_target_dir_at(dir, false, None);
+        let opt = server_target_dir_at(dir, false, Some(1));
+        assert!(opt.ends_with("idealyst-dev-server-opt1"), "{}", opt.display());
+        assert_eq!(opt.parent(), plain.parent(), "beside the dev server's");
+        assert_ne!(server_target_dir_at(dir, false, Some(2)), opt, "a dir per level");
+        assert!(server_target_dir_at(dir, true, Some(1)).ends_with("idealyst-dev-server-opt1"), "shared too");
+    }
+
+    /// `idealyst dev --optimized`: level 1 bare, `=N` for another, 0–3, and
+    /// the web build's posture follows it over `--dev-opt`'s default.
+    #[test]
+    fn the_optimized_flag_takes_an_optional_level() {
+        assert_eq!(parse_dev(&["idealyst", "dev", "--web"]).optimized, None);
+        let bare = parse_dev(&["idealyst", "dev", "--web", "--optimized", "."]);
+        assert_eq!((bare.optimized, bare.dir.as_path()), (Some(1), Path::new(".")), "the dir is not its value");
+        assert_eq!(bare.dev_opt_setting().unwrap(), build_web::DevOpt::App(1));
+        assert_eq!(parse_dev(&["idealyst", "dev", "--web", "--optimized=3"]).optimized, Some(3));
     }
 
     /// `--shared-target` is the deliberate opposite: the workspace's own

@@ -401,6 +401,15 @@ pub enum DevOpt {
     /// incremental compilation is off — see the type docs.
     /// `--dev-opt fast`.
     Fast,
+    /// Registry dependencies at `opt-level = 3`, as [`Self::Optimized`],
+    /// and the workspace members (the app, and a path-sourced framework)
+    /// at this `opt-level` (0–3) whatever the workspace's `[profile.dev]`
+    /// says. Debug assertions and overflow checks stay as the dev profile
+    /// has them. `idealyst test --optimized` builds its app this way
+    /// (`idealyst dev --optimized`): a run's pages spend most of their CPU
+    /// in the app's own code, which the other postures leave to the
+    /// workspace's setting, usually unoptimized.
+    App(u8),
 }
 
 impl DevOpt {
@@ -415,6 +424,10 @@ impl DevOpt {
         match self {
             DevOpt::Optimized => "opt-optimized",
             DevOpt::Fast => "opt-fast",
+            DevOpt::App(0) => "opt-app-0",
+            DevOpt::App(1) => "opt-app-1",
+            DevOpt::App(2) => "opt-app-2",
+            DevOpt::App(_) => "opt-app-3",
         }
     }
 
@@ -594,12 +607,35 @@ pub const WEB_KEYS_DIR: &str = "idealyst-web-keys";
 /// superseded, because they are the configurations a developer genuinely
 /// alternates between (`idealyst dev` vs `idealyst build --release`);
 /// treating them as one slot would delete a warm dir on every switch.
+/// An optimized build ([`DevOpt::App`], `idealyst test --optimized`) is a
+/// slot of its own for the same reason: a project that runs its suite
+/// both lean and optimized keeps both builds warm, and its optimized build
+/// is what a CI box caches and restores (#3381).
 pub fn web_key_slot(app: &str, opts: &BuildOptions) -> String {
     format!(
-        "{app}.{}{}",
+        "{app}.{}{}{}",
         if opts.release { "release" } else { "dev" },
         if opts.hot_patch { ".hotpatch" } else { "" },
+        if matches!(opts.dev_opt, DevOpt::App(_)) && !opts.release { OPTIMIZED_SLOT_SUFFIX } else { "" },
     )
+}
+
+/// What an optimized build's slot name ends in ([`web_key_slot`]).
+const OPTIMIZED_SLOT_SUFFIX: &str = ".optimized";
+
+/// The keys the optimized slots under `root` record: dirs
+/// [`trim_web_builds`] keeps beside its usual two, one per app at most
+/// (a slot holds one dir).
+fn optimized_web_keys(root: &Path) -> std::collections::HashSet<String> {
+    fs::read_dir(root.join(WEB_KEYS_DIR))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(OPTIMIZED_SLOT_SUFFIX))
+        .filter_map(|e| fs::read_to_string(e.path()).ok())
+        .map(|k| k.trim().to_string())
+        .filter(|k| is_web_key(k))
+        .collect()
 }
 
 /// Keys some slot under `root` currently records — the `idealyst-web-<key>`
@@ -730,11 +766,13 @@ pub fn record_web_key(root: &Path, slot: &str, key: &str) -> Option<PathBuf> {
 /// A running dev session holds its lease between cargo invocations.
 fn trim_web_builds(root: &Path, current: &Path) {
     let _ = fs::write(current.join(".idealyst-last-use"), b"");
+    let optimized = optimized_web_keys(root);
     let mut dirs = Vec::new();
     for entry in fs::read_dir(root).into_iter().flatten().flatten() {
         let dir = entry.path();
         if dir == current || !entry.file_type().is_ok_and(|t| t.is_dir())
             || !entry.file_name().to_string_lossy().strip_prefix("idealyst-web-").is_some_and(is_web_key)
+            || entry.file_name().to_string_lossy().strip_prefix("idealyst-web-").is_some_and(|k| optimized.contains(k))
             || !build_ios::build_dirs::is_target_dir(&dir)
         {
             continue;
@@ -3254,6 +3292,10 @@ fn profile_config_args(release: bool, debuginfo: DebugInfo, dev_opt: DevOpt) -> 
             DevOpt::Optimized => {
                 v.push("profile.dev.package.\"*\".opt-level=3".to_string());
             }
+            DevOpt::App(level) => {
+                v.push("profile.dev.package.\"*\".opt-level=3".to_string());
+                v.push(format!("profile.dev.opt-level={}", level.min(3)));
+            }
         }
         v
     };
@@ -4833,6 +4875,43 @@ mod regression_tests {
         );
     }
 
+    /// #3381: switching an app between its lean test build and
+    /// `--optimized` retired the optimized dir (one dev slot per app), and
+    /// the trim to two dirs per root could take it too, so every optimized
+    /// run after a lean one compiled from scratch. The optimized build is
+    /// a slot of its own and the trim spares it.
+    #[test]
+    fn an_optimized_build_survives_lean_builds_of_the_same_app() {
+        let mut lean = key_opts();
+        lean.dev_opt = DevOpt::Optimized;
+        let mut opt = key_opts();
+        opt.dev_opt = DevOpt::App(1);
+        assert_eq!(web_key_slot("app", &lean), "app.dev");
+        assert_eq!(web_key_slot("app", &opt), "app.dev.optimized");
+        opt.release = true;
+        assert_eq!(web_key_slot("app", &opt), "app.release", "release ignores the dev posture");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let make = |key: &str, age| {
+            let dir = root.join(format!("idealyst-web-{key}"));
+            fs::create_dir_all(dir.join("debug/deps")).unwrap();
+            fs::File::create(dir.join(".idealyst-last-use")).unwrap()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(age)).unwrap();
+            dir
+        };
+        let optimized = make("0000000a", 1);
+        assert_eq!(record_web_key(root, "app.dev.optimized", "0000000a"), None);
+        let dev = make("0000000b", 2);
+        let lean_dir = make("0000000c", 3);
+        assert_eq!(record_web_key(root, "app.dev", "0000000b"), None);
+        assert_eq!(record_web_key(root, "app.dev", "0000000c"), Some(dev.clone()), "the lean slot moves on");
+        let other = make("0000000d", 4);
+        trim_web_builds(root, &lean_dir);
+        assert!(optimized.exists(), "the optimized build is kept");
+        assert!(lean_dir.exists() && other.exists());
+    }
+
     #[test]
     fn web_cache_does_not_grow_with_the_number_of_apps() {
         let tmp = tempfile::tempdir().unwrap();
@@ -5080,6 +5159,29 @@ mod regression_tests {
         let mut b = key_opts();
         b.user_features = vec!["robot".into(), "vello".into(), "robot".into()];
         assert_eq!(config_key(&a, Path::new("/project")), config_key(&b, Path::new("/project")));
+    }
+
+    /// #3381: `DevOpt::App(n)` (`idealyst test --optimized`) optimizes the
+    /// dependencies as the default does and sets the workspace members to
+    /// `n`, leaving the dev profile's debug assertions alone; each level
+    /// builds in a target dir of its own, apart from the lean build's.
+    #[test]
+    fn dev_opt_app_optimizes_the_app_crates_in_a_dir_of_its_own() {
+        let joined = profile_config_args(false, DebugInfo::None, DevOpt::App(1)).join(" ");
+        assert!(joined.contains("profile.dev.package.\"*\".opt-level=3"), "{joined}");
+        assert!(joined.contains("profile.dev.opt-level=1"), "{joined}");
+        assert!(!joined.contains("debug-assertions") && !joined.contains("overflow-checks"), "{joined}");
+        let key = |dev_opt| {
+            let mut o = key_opts();
+            o.dev_opt = dev_opt;
+            config_key(&o, Path::new("/project"))
+        };
+        let keys: std::collections::HashSet<_> =
+            [DevOpt::Optimized, DevOpt::Fast, DevOpt::App(0), DevOpt::App(1), DevOpt::App(2), DevOpt::App(3)]
+                .into_iter()
+                .map(key)
+                .collect();
+        assert_eq!(keys.len(), 6, "one target dir per posture");
     }
 
     /// `--dev-opt optimized` (the default) optimizes

@@ -57,6 +57,9 @@ pub struct ProjectTest {
     /// `[package.metadata.idealyst.test] test`: the suite's test target
     /// name (the `--test` default).
     pub test: Option<String>,
+    /// `[package.metadata.idealyst.test] optimized`: the `--optimized`
+    /// default. `true` is level 1, a number 0–3 that level, `false` off.
+    pub optimized: Option<u8>,
 }
 
 /// Read the matrix and the app's targets from `dir/Cargo.toml`.
@@ -87,8 +90,16 @@ pub fn parse(manifest: &str) -> Result<ProjectTest> {
         }
     };
     let (package, test_name) = (string("package")?, string("test")?);
+    let optimized = match test.and_then(|t| t.get("optimized")) {
+        None => None,
+        Some(v) => match (v.as_bool(), v.as_integer()) {
+            (Some(on), _) => on.then_some(1),
+            (_, Some(level @ 0..=3)) => Some(level as u8),
+            _ => anyhow::bail!("[package.metadata.idealyst.test] optimized must be true, false or a level 0-3"),
+        },
+    };
     let Some(devices) = test.and_then(|t| t.get("devices")) else {
-        return Ok(ProjectTest { matrix: None, targets, package, test: test_name });
+        return Ok(ProjectTest { matrix: None, targets, package, test: test_name, optimized });
     };
     let table = devices.as_table_like().context("[package.metadata.idealyst.test.devices] must be a table")?;
     let mut classes = Vec::new();
@@ -108,7 +119,7 @@ pub fn parse(manifest: &str) -> Result<ProjectTest> {
         }
         classes.push((class.to_string(), specs));
     }
-    Ok(ProjectTest { matrix: Some(Matrix { classes }), targets, package, test: test_name })
+    Ok(ProjectTest { matrix: Some(Matrix { classes }), targets, package, test: test_name, optimized })
 }
 
 /// A device the run makes before it can run on it: from what this machine
@@ -787,6 +798,20 @@ pub fn parse_avd(name: &str, config: &str) -> Avd {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #3381: `optimized` in `[package.metadata.idealyst.test]` is the
+    /// `--optimized` default: `true` is level 1, a level 0–3 is that
+    /// level, `false` or absent is off, anything else an error.
+    #[test]
+    fn the_manifest_can_make_optimized_test_builds_the_default() {
+        let with = |v: &str| parse(&format!("[package.metadata.idealyst.test]\noptimized = {v}\n"));
+        assert_eq!(parse("[package]\nname = \"a\"\n").unwrap().optimized, None);
+        assert_eq!(with("true").unwrap().optimized, Some(1));
+        assert_eq!(with("2").unwrap().optimized, Some(2));
+        assert_eq!(with("false").unwrap().optimized, None);
+        assert!(with("4").is_err());
+        assert!(with("\"yes\"").is_err());
+    }
 
     struct FakeHost {
         os: &'static str,

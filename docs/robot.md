@@ -1079,6 +1079,69 @@ no longer shares the developer's `idealyst dev` build directory.
 `--dev-build` builds as a plain `idealyst dev` does: for readable stack
 frames, or to reuse that directory.
 
+#### Optimized test builds
+
+`idealyst test --optimized` (or `--optimized=2`, `=3`; `optimized = true`
+or a level in `[package.metadata.idealyst.test]` makes it the project's
+default) builds the app for running rather than rebuilding. The session
+runs as `idealyst dev --optimized=LEVEL`, which builds the web wasm and a
+full-stack project's server with:
+
+- the project's dependencies at `opt-level = 3`. They compile once and
+  rarely change. (The web build already does this by default; the server
+  did not.)
+- its own workspace crates, the app and a path-sourced framework, at
+  LEVEL, default 1, whatever the workspace's `[profile.dev]` says. Only
+  these rebuild after an edit, so LEVEL is the knob that trades rebuild
+  time for speed.
+- debug assertions and overflow checks as the dev profile has them, so
+  the suite still trips them, and line tables on the server, so a panic
+  names its `file:line`. The wasm stays lean otherwise (no debug info, no
+  `name` section), and dev builds run no `wasm-opt`.
+
+Native apps build as before. The lean build stays the default: a laptop
+that rebuilds after every edit pays a longer first build and a little
+more per edit for `--optimized`, and gets back CPU per test, which lets
+more `--workers` pay off on one machine.
+
+Where the builds live, to cache and restore them as a unit:
+
+- web: `<target>/idealyst-web-<key>`, the optimized key per LEVEL, under
+  the same root as the lean build (`<target>/isolated/test/` for an
+  isolated session). `idealyst-web-keys/<app>.dev.optimized` records
+  which key is live. The optimized build is a slot of its own, so lean and
+  optimized runs of one app keep both warm, and the per-root trim of old
+  web builds spares it.
+- server: `idealyst-dev-server-opt<LEVEL>` beside the dev server's
+  `idealyst-dev-server` (under `<workspace target>` with
+  `--shared-target`).
+
+Cargo decides what to rebuild from file mtimes and its own fingerprints:
+restore a cache with the tree's mtimes kept (`tar` keeps them), into the
+same absolute project path, built with the same rustc, CLI version and
+`Cargo.lock`. A fresh checkout's sources are newer than the restored
+build, so the app's own crates recompile once while the dependencies'
+units are reused, which is most of the build. Key the cache on rustc +
+CLI version + `Cargo.lock`, per architecture.
+
+Measured on this repository, single runs on a shared Mac. This
+workspace's own `[profile.dev]` is `opt-level = "z"` for every crate, so
+its lean build is already size-optimized. On a project at cargo's default
+(0), where CrewForge's test pages and servers spend most of their CPU,
+the runtime gain is the part to measure there.
+
+| | lean | `--optimized` |
+|---|---|---|
+| robot-e2e demo wasm, cold cargo build | 3 min 37 s | 1 min 16 s |
+| … after an app-crate edit | 3.95 s | 3.32 s |
+| … raw wasm before the `name` section goes | 7.09 MB | 7.73 MB |
+| … suite at `--workers 4`, 3 sizes, warm | 19.7 s | 19.8 s |
+| `server-fn-demo` server, cold build | 3 min 22 s | 3 min 39 s |
+| … after an app-crate edit | 4.5 s | 2.5 s |
+
+Lean and optimized runs alternated four times without either build
+recompiling more than the edited crate.
+
 The session gets its own port (`--port`, else a free one) on every
 platform, so a full-stack app's server — and the `IDEALYST_SERVER_URL` a
 native app dials — is the run's, never the developer's `idealyst dev`.
