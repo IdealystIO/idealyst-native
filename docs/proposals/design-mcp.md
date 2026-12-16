@@ -1,88 +1,32 @@
-# Proposal: a design-model MCP
+# Proposal: a design-model MCP and a stock preview app
 
-An agent building idealyst UI today writes Rust straight away. It reads
-design advice from the `idealyst-design` MCP, looks props up in the
-`idealyst` MCP's catalog, and then translates both into `#[component]` +
-`ui!` code by hand. Most of the mistakes we see in agent-written screens
-happen in that translation, not in the design.
+**Ship one preview app per kit release.** Open it in a browser, upload
+the design JSON and try the screen at phone and desktop widths. Change
+a field, flip a switch, open the dialog. A teammate with just the file
+can see the same branded screen. Neither person needs the app's source,
+a Rust toolchain or a working build.
 
-This proposal adds a second kind of design tool: a **design model**. A
-screen or component is first written as typed data in the framework's
-own vocabulary. An MCP edits that data, checks it against the project's
-catalog and the house design rules, renders it at phone and desktop
-width, and generates the `#[component]` + `ui!` code mechanically. The
-same model is what a visual app builder would edit later.
+The agent edits the same JSON through `design-mcp`. The default palette
+is `idea-ui` and `idea-ui-layout`, with real controls, regions and theme
+tokens. The stock preview draws that kit and labels the places where the
+app supplies code. To see the app's own chart, opt into the project host.
+To ship the screen, export `#[component]` and `ui!` code (§4.2).
 
-**The model builds from the design system first.** Its default palette
-is idea-ui's components and the `idea-ui-layout` kit (`AppFrame`,
-`Page`, `PageHeader`, `SplitView`, `Flow`, the blocks and the adaptive
-overlays), with their real props. A screen built that way stays inside
-the theme by construction: tokens, `idea-theme`, the app's own restyles,
-and no style value that isn't a token. Raw primitives and custom components are
-still there for something very custom, behind an escape hatch that
-keeps them on the theme too (§2.2). That makes the model good for fast
-prototypes that already look like the product, and it keeps agents in a
-clean design and theme system without asking them to remember to.
-
-> **Status: phase 0 built** (Nicho's go, 2026-12-13). Built: §2.4
-> item 1, the controls and defaults as catalog data (each component's
-> `"controls"` key in a `previews` build); item 2, region props
-> (`Control::Element { lazy }`, `PropControl::from_region`, and `Slot` /
-> `OptionalSlot` as regions, filled through `Preview::render_filled`;
-> an optional region is `Control::Optional` around it, so there is no
-> separate `optional` flag); item 5, shared state (`previews::State`, a
-> type-erased signal plus reader; `Preview::new_state` and
-> `Preview::render_filled` with `Fill::Region` / `Fill::Bound`); item 3,
-> lists and records (`Control::List`, `Vec<T>` controls, `Action` and
-> `Crumb` as records whose code is the builder chain; sidebar items are a
-> component's props already, so they need no record); item 4, overlays
-> (a `Modal` or `Dialog` held open by `open` or bound state; an anchored
-> overlay open while its `Option<AnchorTarget>` is set, `Control::Anchor`,
-> against a stand-in or a model's trigger with `Fill::Anchor`; modal and
-> hover-card content as lazy regions; `Tooltip` and `HoverCard` preview as
-> their trigger, since only the pointer opens them); item 6, stylesheets
-> in the catalog (`StylesheetEntry` under `"stylesheets"`: vocabulary,
-> axes, overrides, states, properties; read by the source scan too); item
-> 7, restyle slots as data (`ComponentStylesEntry` under
-> `"component_styles"`, each slot with the properties it sets;
-> `ResolvedCatalog::component_styles_of`; `"style_properties"` gives each
-> `StyleRules` property's value kind, read off the field types). Phase 0
-> is complete.
->
-> **Phase 1 built** (Nicho's go, 2026-12-13), including the Arena
-> comparison (§8 item 5, results under it): `crates/design/{model,rules,host,codegen,mcp}`, the
-> `theme-only` lint rule, and `crates/design/fixture`, whose tests prove
-> §8 items 1-4 on the settings screen. Differences from the text below:
-> phase 1 has seven tools (no `design_guide`); the vocabulary is served
-> by the host in its own schema (`design_model::Vocabulary`), with each
-> crate's public import paths; a node's look in a PNG preview omits an
-> open overlay until backend-ssr draws one at its settled state (LumiTask
-> #3047), though the outline and HTML show it. The rest of this document
-> was written as a proposal. It was written after
-> reading `crates/mcp/design-server`, `crates/mcp/catalog`,
-> `crates/runtime/macros-parse`, `crates/runtime/template`,
-> `crates/runtime/vocabulary/src/previews.rs`, the SSR backend, idea-ui,
-> and `idea-ui-layout` with its `RULES.md`. The direction it was asked to
-> test is mostly sound; §2.4 and §4.1 change it in one important way
-> (previews and code spelling come from a compiled **preview host**, not
-> from the catalog alone), and §5 recommends a narrower round-trip than
-> "model as source of truth for everything".
+> **Status.** Phases 0–2 are built (LumiTask #2785). The
+> [current tools](../../crates/design/README.md) use a per-project
+> native host for vocabulary, SSR previews and prop spelling.
+> [`design-live`](../design-live.md) already draws a model interactively,
+> including on web. The stock app, its JSON additions and the change of
+> default are proposed for phase 3 (§8, #3581).
 
 ---
 
 ## 1. The problem: where agents translate
 
-The `idealyst-design` MCP (`crates/mcp/design-server`, served as
-`idealyst mcp design`) is advice only: 14 skills, 9 recipes and four
-prompts behind five read-only tools. The recipes are good. Each is a
-whole module compiled against idea-ui and server-rendered at phone and
-desktop width by `recipes-check`, so they can't drift from the real API.
-But an agent still has to adapt a recipe to its own screen, and that
-adaptation is free-hand Rust.
-
-These are the mistakes that come out of that step. Each one is
-something a typed model either cannot express or rejects before code
-exists.
+An agent can start with a compiled recipe and still get the Rust wrong
+when adapting it to a screen. A typed model gives the checker and the
+generator a share of that work. The agent can review the design before
+it exports any Rust.
 
 | Mistake | Why it happens | What the model does |
 |---|---|---|
@@ -98,8 +42,8 @@ exists.
 | an `Option` handler wired to a no-op closure | §9.6 | an unset handler prop is absent from the generated call |
 | `Signal<T>` prop where `ReadSignal<T>` is enough; a two-way prop given a plain value | §9.6a | bindings are checked against the prop's capability |
 | hex colours and px gaps in screens, a one-off `styles = …` override with literal values, a `Color` token on a `Length` prop | "tokens only" and `theme-owns-look` are prose | the model has no raw style values; a one-instance restyle takes tokens only; token refs are typed |
-| breakpoint read once at build time, so the phone layout sticks | `.get()` outside a reactive closure | the kit layouts own their breakpoints; a responsive value is a node kind with a reactive spelling |
-| a data screen with no loading, empty or error state | the `states` skill is prose | a collection bound to a `resource` goes through `ListStates`, or the check warns |
+| breakpoint read once at build time, so the phone layout sticks | `.get()` outside a reactive closure | the kit layouts own their breakpoints |
+| a data screen with no loading, empty or error state | the `states` skill is prose | a collection bound to a `resource` must go through `ListStates` |
 
 None of these are design errors. The agent knew what screen it wanted.
 They are translation errors, and agents repeat them across sessions
@@ -111,22 +55,28 @@ because each session re-learns the spelling rules.
 
 ### 2.1 What a model file holds
 
-A model file describes one **component** (a reusable piece with props)
-or one **screen** (a component that a route mounts). An **app** file,
-added in phase 2, holds the `AppFrame`, navigators and routes, and
-points at screen files.
-
-The example is a settings screen built only from the kit and idea-ui,
-plus one project component to show the escape hatch:
+A model describes one **component** or **screen**. An **app** names
+a navigator and routes pointing at screen files. The
+[settings fixture](../../crates/design/fixture/design/settings.screen.json)
+shows the current format. This shorter example shows the proposed kit
+target (§2.5) and marks the chart as a project component (§4.1).
 
 ```jsonc
 {
-  "format": 1,                          // schema version (§2.5)
-  "kind": "screen",                      // component | screen
-  "name": "SettingsScreen",              // becomes the #[component] fn name
+  "format": 2,                           // proposed schema version
+  "kit": "2026.12.1",                    // illustrative release id
+  "kind": "screen",
+  "name": "SettingsScreen",
   "doc": "Profile, notifications and the danger zone.",
-  "palette": ["kit", "project"],         // §2.2; "kit" alone is the default
-  "catalog": { "idea-ui": "13.2", "idea-ui-layout": "4.1", "my-app": "0.4.0" },
+  "palette": ["kit", "project"],
+  "project_components": ["design_fixture::UsageChart"],
+  "theme": {
+    "base": "light",
+    "tokens": {
+      "color.surface": { "color": "#f8f9ff" },
+      "spacing.md": { "px": 16 }
+    }
+  },
 
   "state": [                             // becomes signal(...) locals
     { "id": "display_name",    "type": "String", "init": { "text": "" } },
@@ -158,7 +108,7 @@ plus one project component to show the escape hatch:
               "label": { "text": "Save" }, "on_press": { "handler": "save" }, "primary": { "bool": true } }
           ] }
         } },
-      "body": { "id": "body", "c": "idea_ui::Stack", "props": { "gap": { "choice": "Lg" } },
+      "body": { "id": "body", "c": "idea_ui::Stack", "props": { "gap": { "choice": "lg" } },
         "children": [
           { "id": "s1", "c": "idea_ui_layout::Section", "props": { "title": { "text": "Profile" } },
             "children": [
@@ -180,14 +130,14 @@ plus one project component to show the escape hatch:
             ] },
           { "id": "s3", "c": "idea_ui_layout::Section", "props": { "title": { "text": "Usage" } },
             "children": [
-              { "id": "u1", "c": "crate::charts::UsageChart",            // project component (§2.2)
-                "props": { "range": { "choice": "Week" } } }
+              { "id": "u1", "c": "design_fixture::UsageChart",            // project component (§2.2)
+                "props": { "range": { "choice": "Month" } } }
             ] },
           { "id": "s4", "c": "idea_ui_layout::Section", "props": { "title": { "text": "Danger zone" } },
             "children": [
               { "id": "del", "c": "idea_ui::Button", "props": {
-                  "label": { "text": "Delete workspace" }, "tone": { "choice": "Danger" },
-                  "variant": { "choice": "Outlined" }, "on_click": { "handler": "ask_delete" } } }
+                  "label": { "text": "Delete workspace" }, "tone": { "choice": "danger" },
+                  "variant": { "choice": "outlined" }, "on_click": { "handler": "ask_delete" } } }
             ] }
         ] }
     },
@@ -199,7 +149,7 @@ plus one project component to show the escape hatch:
           "body":   { "id": "dlg-b", "c": "idea_ui::Typography",
                       "props": { "content": { "text": "Every project and member is removed." } } },
           "footer": { "id": "dlg-f", "c": "idea_ui::Button",
-                      "props": { "label": { "text": "Delete workspace" }, "tone": { "choice": "Danger" },
+                      "props": { "label": { "text": "Delete workspace" }, "tone": { "choice": "danger" },
                                  "on_click": { "handler": "delete" } } }
         } }
     ]
@@ -213,9 +163,8 @@ The parts:
   one of:
   - `c`: a catalog component, by path. What paths are allowed depends on
     the file's palette (§2.2).
-  - `if` / `match` / `for`: control flow, as the `ui!` macro has it.
-    `if` and `match` take a state or derived ref as the condition; `for`
-    takes a list state, an `as` name and a required `key` field.
+  - `if` tests a bool or optional value read from state or a derived
+    slot. `for` takes a list state or resource, an `as` name and a `key`.
   - `code`: an element slot, a named hand-written `#[component]` the
     generated module calls through `ui!` (§2.2, §4.2).
 - **Regions.** Layouts take most of their content through named props,
@@ -230,34 +179,28 @@ The parts:
 
   | Value | Meaning |
   |---|---|
-  | `{"text": …}`, `{"bool": …}`, `{"number": …}`, `{"choice": key}`, `{"some": v}`, `{"none": true}`, `{"group": […]}` | literal data. Exactly the preview `ControlValue` shapes (§2.4). |
+  | `{"text": …}`, `{"bool": …}`, `{"number": …}`, `{"choice": key}`, `{"some": v}`, `{"none": true}`, `{"group": […]}` | literal data, lowered to `ControlValue` (§2.4) |
   | `{"list": […]}`, `{"record": type, field: value, …}` | a list prop and a value-type record, for props like `PageHeader.actions: Vec<Action>`, breadcrumb trails, `SidebarItem`s |
   | `{"token": "spacing.md"}` | a style token by path, from the catalog's token slice |
-  | `{"icon": "lucide::pencil"}` | an icon from a registered icon set |
+  | `{"icon": "icons-lucide::pencil"}` | an icon from a registered icon set |
   | `{"read": id}` | read-only binding to state or derived |
-  | `{"bind": id}` | two-way binding: the prop must be a `Signal<T>` of the state's type. A kit control (`Field`, `Switch`, `Select`, …) only reads its `value` and reports edits through `on_change: Fn(T)`, so codegen writes the state from `on_change`; a model's own `on_change` handler runs after that write |
+  | `{"bind": id}` | two-way binding to matching state. A kit control (`Field`, `Switch`, `Select`, …) only reads its `value` and reports edits through `on_change: Fn(T)`, so codegen writes the state from `on_change`; a model's own `on_change` handler runs after that write |
   | `{"handler": id}` | a handler entry |
-  | `{"responsive": {"base": v, "md": v, …}}` | a value per breakpoint, any of the above inside |
-  | `{"prop": name}` | pass one of the component's own props through |
+  | `{"sheet": path}` | a primitive's project stylesheet |
   | `{"slot": name}` | a hand-written expression of the prop's type |
 
-  There is no raw colour, length or style value of any kind (§2.2).
+  Node props cannot define raw colours, lengths or styles (§2.2).
 - **State.** `state` entries become `signal(init)` locals. `derived`
   entries become `rx!`/`memo` and their expression is always a slot: the
   model does not grow an expression language.
-- **Handlers.** Either a short list of closed **actions** (`set`,
-  `toggle`, `navigate`, `toast`, and in phase 2 `call` for a `#[server]`
-  function) or a slot. Built so far: `{"set": state, "to": value}`,
-  `{"toggle": state}` and `{"toast": "message"}` (idea-ui's `push_toast` in
-  the neutral tone); `navigate` waits for models with routes. The action list is what lets a no-code builder
-  wire simple behaviour later; anything more is a slot. This closed set
-  is a first pass. A builder will need a fuller low-code action system
-  (sequences, conditions, results of a call feeding state), designed as
-  its own piece of work on top of the same handler entries.
+- **Handlers.** A handler names a slot or lists closed actions. `set`
+  and `toggle` change state, `navigate` selects a route or goes back,
+  `toast` shows a message and `call` names a server function. A fuller
+  action language for the builder is a separate design.
 - **Slots** are the boundary with hand-written Rust. A slot has a name
   and a type the generator derives from where it is used (`Fn()` for a
   handler, `Option<String>` for `name_error`, a `#[component]` for a
-  `code` node). §4.2 shows the code they become.
+  `code` node). §4.2 links the generated module and its slots.
 
 ### 2.2 The palette: design system first, with a themed escape hatch
 
@@ -271,60 +214,56 @@ the first tier alone.
 | `primitives` | `view`, `text`, `image`, `icon`, `scroll_view`, … | opt in | only `{"sheet": path}`: a reference to a `stylesheet!` written in code over the theme's token vocabulary |
 | `code` | a slot `#[component]` taking the screen's state | opt in | none in the model; its code gets the theme lint |
 
-**The kit tier is the design system.** `vocabulary` lists it first, and
-`design_new` builds every new screen on a kit layout. Two things keep it
-clean:
+**The kit tier is the design system.** `design_new` scaffolds a screen
+on a kit layout.
 
-- **The look is app-wide first.** Changing how every `Button` looks is
-  the app's `brand.rs` job (theme tokens, `set_default`, `restyle`),
-  which is code, owned by the app, and run by the preview host, so
-  previews show the real brand. This is the `brand` skill's rule and
-  `RULES.md` rule `theme-owns-look`.
+- **The brand travels with the design.** Propose an optional `theme`
+  object on the screen, component or app. Start from the kit's light or
+  dark theme and overlay a map of token paths to typed values. Only
+  this map can define a colour or size. Check each path and value kind
+  against the release's token vocabulary before installing it. An
+  omitted token inherits the base. An unknown token or the wrong kind
+  points back to the entry. An app supplies one theme for its routes,
+  so flag conflicting screen themes when assembling it.
+
+  The stock app installs those tokens before mounting the tree.
+  A fresh upload starts from the base again. The same JSON can supply
+  the app's token values at export. Keep arbitrary defaults, style
+  functions and other Rust in the app's `brand.rs`. Only the project
+  host can run that install. Report which theme was used, including
+  the kit default for a file with no brand data.
+
 - **One instance can still be restyled, in theme terms.** For more
   control over one component on one screen (this card's padding, that
   button's radius), a kit node takes a `restyle` entry: per slot, a
   property and a **token** (`{"root": {"radius": {"token": "radius.lg"}}}`).
-  Codegen writes it as the component's slot override (`styles =
-  ButtonSlotStyles::default().root(…)`). It can only name tokens, so it
-  can't leave the theme, and `design_check` lists every restyled node so
-  a pattern that repeats can be moved into `brand.rs`.
-- **The layout is picked, not drawn.** `design_new` asks for a layout
-  kind and scaffolds it by `RULES.md` "Choosing a layout": a `Content`,
-  `Table` or `Blank` page, `SplitView` in `Nav`, `Detail` or
-  `Inspector` mode, or a `Flow`. The kit's layouts own every breakpoint
-  decision (the ladder: phone drawer vs pinned sidebar, sheet vs
-  anchored menu), so a kit-only screen never reads the breakpoint and is
-  adaptive without trying.
+  The current walker draws the theme and notes an unapplied restyle.
+  Stock previews should resolve these overrides from the same tokens
+  as export and flag any they cannot draw. Move recurring choices to
+  the brand.
+- **The kit owns the breakpoints.** Following “Choosing a layout” in
+  `RULES.md`, `design_new` offers a `Content`, `Table` or `Blank` page,
+  `SplitView` in `Nav`, `Detail` or `Inspector` mode, or a `Flow`.
+  The same screen can show a drawer on a phone and a pinned sidebar
+  on desktop.
 
 **The escape hatch** is for something the kit can't draw: a chart, a
 canvas, a board. It works at three levels, and none of them lets a
 prototype drift off the theme quietly:
 
-1. **Nothing in the model can carry a raw value.** Not in any tier.
-   Colours, lengths, radii and fonts come from tokens or from code. A
-   primitive's only style input is a reference to a named `stylesheet!`,
-   and the check confirms that sheet is written over the app's theme
-   vocabulary (`IdeaThemeRef`, or whatever token vocabulary the theme
-   registers). That needs the catalog to list sheets with their
-   vocabulary (phase 0).
-2. **Escape code gets a theme lint.** A new `idealyst lint` rule,
-   `theme-only`, flags literal colours (`Color::rgb`, hex strings),
-   literal lengths in style blocks, and stylesheets over another
-   vocabulary. `design_check` runs it over exactly the code a model
-   reaches through its escape nodes: the project components it uses, its
-   slot module, the sheets it references. `brand.rs` is exempt, since
-   that is where the theme is made. It warns by default and is an error
-   when the file sets `"strict_theme": true`.
-3. **Drift is visible and measurable.** `design_check` lists every node
-   outside the kit tier ("3 of 41 nodes are outside the kit: …"), so a
-   reviewer sees it. And `design_preview` can render with a **probe
-   theme**, a deliberately different palette and scale. A kit node
-   always changes under it. An escape node whose colours and sizes come
-   out identical under both themes is using fixed values, whatever the
-   lint saw. That turns "stays on the theme" into a mechanical check.
-
-So the default path is fenced into the design system by construction,
-and the custom path is allowed but has to show its work.
+1. **Nodes take tokens.** A primitive's only styling input is a named
+   `stylesheet!`. A project check verifies its token vocabulary. The
+   stock app cannot load the sheet's Rust and flags the missing style.
+2. **Project checks reach into code.** `design_check` looks for the
+   project component sources, referenced sheets and slot module and
+   reports `theme-only` findings. `brand.rs` defines the theme and is
+   exempt. Findings warn unless `strict_theme` makes them errors.
+   An upload has no Rust to lint. Say which checks were skipped (§8).
+3. **Drift is visible.** List the nodes outside the kit. The host's
+   probe perturbs registered tokens and compares the resulting styles.
+   Report unchanged kit nodes and fixed values in escape nodes. A
+   placeholder tells us nothing about the component's colours or sizes,
+   so exclude it from that comparison and list it as untested.
 
 ### 2.3 What the model deliberately leaves out
 
@@ -333,351 +272,218 @@ and the custom path is allowed but has to show its work.
   of CrewForge history found 61% of `ui!` edits add or change a dynamic
   expression; trying to model those as data would turn the model into a
   worse Rust.
-- Raw styles, `stylesheet!` bodies, `component_styles!` axes and theme
-  values. Those stay code (`brand.rs`, app sheets). The model picks
-  values from axes and tokens the catalog lists.
-- Async plumbing. `resource` and `mutation` appear in phase 2 as a
-  binding kind (`{"resource": id}`), drawn through `ListStates` with its
-  loading, empty and failed regions; the fetch itself is a slot or a
-  `#[server]` call.
+- Raw styles on nodes, `stylesheet!` bodies and `component_styles!`
+  definitions. Brand data sets tokens, and nodes use those tokens.
+- Async plumbing. A `resource` declaration names a fetch slot or server
+  function. A `ListStates` node names the resource and supplies a rows
+  region. Only the exported app fetches data or sends mutations.
 
-### 2.4 Types come from the catalog, plus one thing the catalog lacks
+### 2.4 Types come from the catalog and preview controls
 
-The model validator must know, for every component, its props, each
-prop's kind, its default, which values a choice allows and whether it
-takes a plain value, a read signal or a two-way signal. None of this
-should be a hand-kept list.
+The catalog's Rust type strings alone can't tell the editor what choices
+a `ToneRef` allows. A `previews` build records the controls, examples and
+defaults derived from the props. `design-host` builds a
+`design_model::Vocabulary` from the linked catalog and preview functions.
+It includes public paths, binding information, tokens, icons, sheets and
+restyle slots. The project host also reads server signatures from source.
 
-What the catalog has today:
-
-- `ComponentEntry` and `PropsSchemaEntry` (`crates/mcp/catalog/src/lib.rs`):
-  prop names, docs, a free-text `constraint`, and the type as a
-  stringified token stream (`type_str`). Enough for a human, not for a
-  validator: `"Reactive < String >"` and `"ToneRef"` say nothing about
-  what values are legal.
-- `StyleTokenEntry`: every token with its `path`, `namespace` and
-  `value_type` (`Color` or `Length`). Already typed and usable as is.
-- Icon sets, recipes, scopes, SDKs, `#[server]` functions as utilities.
-
-What already exists **outside** the catalog and fits exactly: the
-**preview controls** in `crates/runtime/vocabulary/src/previews.rs`,
-built for `idealyst docs`. Under the `previews` feature every
-`#[props]` and inline-props `#[component]` implements `PreviewProps`,
-which gives per prop:
-
-- a `Control`: `Text`, `Bool`, `Number{min,max,step,integer}`,
-  `Choice(keys)` (every `component_styles!` axis and every
-  `VariantEnum`; idea-theme's `ToneRef` has its own impl), `Optional`,
-  `Group`, `Handler`, plus children;
-- `preview_base`, the `#[prop(example = …)]` starting values;
-- `Preview::render(&[ControlValue]) -> Element`, which builds the real
-  component from data;
-- `Preview::code(index, value)` and `imports`, which spell a value as
-  `ui!` prop code with the `use` paths it needs.
-
-That is a typed prop schema, a data-to-element renderer and a code
-speller, all derived from the component's own types. The model uses it
-rather than building a second one. So the catalog grows one thing:
-**the catalog document records each prop's `Control` and default as
-data** when extracted from a build with `previews` on. The model's
-literal value shapes are `ControlValue` on purpose, so a value in a
-model file is exactly what the docs page's controls already produce.
-
-The layout kit leans on prop kinds the preview layer doesn't cover yet.
-These are the phase 0 gaps (§8):
-
-1. **Region props.** `Control` covers `children` but not a prop of type
-   `Element`, `Option<Element>`, `Slot` or `OptionalSlot`. Nearly every
-   layout takes its content that way. Add `Control::Element` (with an
-   optional flag and a "built lazily" flag) that the renderer fills
-   from a subtree.
-2. **Lists and records.** `PageHeader.actions: Vec<Action>`, crumbs and
-   sidebar items are lists of a value type built with a builder
-   (`Action::new(label, h).icon(…).primary()`). Add `Control::List` and
-   `#[prop_control]` impls for the kit's value types, whose `code`
-   spells the builder chain.
-3. **Overlay components.** Components that reach `Modal`, `Menu`,
-   `Popover`, `Tooltip`, `HoverCard` or `ToastHost` get no live preview
-   today, and the kit's `Dialog`, `ActionMenu`, `AdaptivePopover` and
-   `DrillSheet` are all overlays. The preview renderer needs to mount
-   them, closed or held open by state.
-4. **Shared state.** `Preview::render` creates each controlled signal
-   itself. A model binds two nodes to one state, so the renderer needs a
-   way to pass an existing signal in (`ControlValue::Bound(handle)`, or
-   a render hook).
-5. **Defaults as data.** Record each prop's `Default` value next to its
-   example, so the validator can tell "unset" from "set to the default"
-   and codegen can leave defaults out.
-6. **Stylesheets in the catalog.** List each `stylesheet!` with its
-   token vocabulary, so a primitive's `{"sheet": …}` can be checked
-   (§2.2).
-7. **Restyle slots as data.** Record each component's style slots and
-   which properties they take, so a node's `restyle` entry can be
-   checked and spelled without a hand-kept list.
-
-Everything else (tokens, icons, server functions, recipes) is already
-in the catalog as data.
+- `design-model` lowers literal values to `ControlValue` against the
+  prop's `Control`. `Control::List` and groups cover lists and records
+  such as `PageHeader.actions`.
+- `Preview::render_filled` takes the values plus regions and bound
+  signals. `Control::Element { lazy }` describes a region, wrapped in
+  `Optional` when needed. `Fill::Anchor` supplies an overlay trigger.
+- `Preview::code` and `imports` spell values for export. Rendering a
+  component and compiling its generated call exercise different paths.
 
 ### 2.5 Versioning
 
-- `format` is an integer for the schema itself. The `design-model`
-  crate holds one migration function per step (`1 → 2`), run on load.
-  The MCP always writes the newest format.
-- `catalog` records the versions of the component crates the file was
-  last checked against. When the project's catalog changes, `check`
-  re-validates and reports exact problems: a removed prop, a renamed
-  choice key, a prop whose kind changed. A rename the catalog can
-  detect (same docs, same kind) is offered as a one-op fix. It is never
-  applied silently.
-- Node ids are stable strings, so edits, diffs, previews and a future
-  builder's selection all name nodes the same way across versions.
+**Which JSON can I read?** `format` is the schema version. Today it is
+1. `Model::load` runs the migration table, and `App::resolve` checks the
+app format. Extend both for the new fields. Keep node ids stable across
+migrations, edits and canvas selection.
+
+**Which components will I see?** Propose a required `kit` release id on
+new models and apps. It selects one published combination of component
+crates, icon sets and vocabulary. The existing optional `Model.catalog`
+map records crate versions at the last check. It can't select a renderer
+on its own.
+
+`design_new` stamps the release it uses. Require the same target across
+an app's screens. On a mismatch, show the requested and installed
+versions and offer the matching previewer or an explicit upgrade.
+Recheck choices, props, tokens and icons before saving an upgrade.
+For untargeted format 1 files, offer to try the installed kit with a
+warning and pin it only on confirmation. Opening a file never rewrites it.
 
 ---
 
 ## 3. The MCP tool surface
 
-The main MCP went from 87 tools to 44 because each tool's description
-costs context in every session that loads it. This server stays under
-ten and uses one tool with an enum argument where the main MCP does.
+Keep the eight tools. In the proposed default mode they read JSON
+relative to the chosen directory and use the shipped kit vocabulary.
+Only project-specific requests and Rust export need project discovery
+(§6.2).
 
 | Tool | Input | Output |
 |---|---|---|
-| `vocabulary` | `kind`: `component` \| `layout` \| `token` \| `icon` \| `server_fn` \| `recipe`; `name?`; `filter?`; `palette?` (default `kit`) | What the model can use, as model types: a component's props with kind, choices, default, binding capability and doc; a layout's regions and which `RULES.md` case it is for. Never Rust type strings. |
-| `design_new` | `kind`, `name`, `layout` (`content` \| `table` \| `blank` \| `split_nav` \| `split_detail` \| `inspector` \| `flow`), `from?` (a recipe or another model) | the new file, scaffolded on that kit layout with its header in place |
+| `vocabulary` | `kind`: component, layout, primitive, sheet, token, icon, server_fn, recipe, skill or rule; `name?`; `filter?`; `palette?` (default `kit`) | What the model can use, as model types: a component's props with kind, choices, default, binding capability and doc; a layout's regions and which `RULES.md` case it is for. Never Rust type strings. |
+| `design_new` | `kind`, `name`, `layout?`, `from?` (a recipe or another model), `navigator?`, `routes?`, `path?` | a component, a screen on a kit layout or an app referencing screens |
 | `design_get` | `path`, `node?` | the model or one subtree, with ids |
-| `design_edit` | `path`, `ops[]` | the new model revision and the check result for the changed nodes; all ops apply or none do |
+| `design_edit` | `path`, `ops[]` | apply the batch and report diagnostics for the resulting model |
 | `design_check` | `path` | diagnostics: errors (won't generate), warnings (house and kit rules), and the list of nodes outside the kit |
-| `design_preview` | `path`, `widths?` (default phone 390, desktop 1280), `theme?` (`light` \| `dark` \| `probe`), `state?` (values to force, e.g. `confirm_delete: true`) | per width: a PNG, a text outline of what rendered, any render error mapped to a node id; with `probe`, the escape nodes that didn't change |
+| `design_preview` | `path`, `widths?` (default 390 and 1280), `route?`, `state?`, `image?`, `theme?` | outline, notes and optional PNG per width, or a comparison report for `probe` |
 | `design_generate` | `path`, `write` (default false), `check` (run `cargo check` on the crate) | the generated module, the slot stubs it needs, and where they go |
 | `design_guide` | `kind`: `skill` \| `recipe` \| `rule` \| `search`; `name?` / `query?` | the existing advice content and the kit's `RULES.md` by rule name (§6.3) |
 
-Eight tools. Two choices in it are worth explaining.
+**Edits are operations.** Send an array of objects. A label change is
+one `set`. Other operations include `insert`, `move`, `wrap`, `restyle`,
+`add_state` and `add_handler`. Use `set_file` for resources or app
+routes. A parse or application failure leaves the batch unapplied.
+A successful edit can save a model with diagnostics. For instance, an
+agent may need another edit to supply a missing binding.
 
-**Edits are operations, not whole-file rewrites.** `ops` is a short
-list: `insert {parent, region?, index, node}`, `remove {id}`, `move {id,
-parent, region?, index}`, `wrap {ids, node}`, `set {id, prop, value}`,
-`unset {id, prop}`, `add_state`, `add_handler`, `rename`,
-`set_layout {kind}`. An agent changing one label sends one op, not the
-whole tree. Each op is validated as it applies, so an error points at
-the op that caused it. An op log is also what a builder needs for undo,
-and later for more than one editor.
+**Validation depends on what the checker can see.** Keep the layers
+distinct in the report.
 
-**Validation runs on every edit and is layered.**
+1. *Schema* checks the palette, component paths, props, choice keys,
+   regions, required values and unique ids.
+2. *Bindings* check state types and the prop's read or write capability,
+   handler references, loop keys and resources. A collection needs a
+   `ListStates` with a matching `for` in `regions.rows`.
+3. *Theme* checks the token kinds and restyle slots, and the vocabulary
+   of a primitive's sheet when project definitions are available.
+4. *Kit rules* cover `header-per-screen`, `one-scroller`,
+   `header-actions` and `overlays` from `idea-ui-layout/RULES.md`.
+5. *House rules* cover `one-primary` and `labelled-inputs`.
+6. *Escape code* gets the `theme-only` lint (§2.2).
 
-1. *Schema*: unknown component or prop, a component outside the file's
-   palette, wrong value kind, a choice key not in the list, a region the
-   component doesn't have, missing required prop, duplicate id.
-2. *Bindings*: `bind` only to a two-way prop and a state of the same
-   type; `read` only where the prop takes a read signal or a plain value
-   (codegen reads inside `rx!` for the latter); a `for` over a list
-   state has a `key`; a handler slot's type matches the prop.
-3. *Theme*: tokens exist and their `value_type` fits the prop; a
-   primitive's sheet is over the theme vocabulary; a `restyle` entry
-   names real slots and properties and gives them tokens only. These three are structural and make `design_generate`
-   refuse.
-4. *Kit rules*, from `idea-ui-layout/RULES.md`, each reported under the
-   rule's own name: `header-per-screen` (a screen has one `Page` with a
-   `PageHeader`), `one-scroller` (nothing scrolls inside a `Content`
-   page's body), `header-actions` (at most one primary verb), the page's
-   dialogs mounted as its children, `blank-state` / `empty-state` /
-   `loading-state` / `failed-state` for a collection bound to data.
-5. *House rules*, from the design skills: one filled primary button per
-   view, labelled inputs, no horizontal overflow at phone width.
-6. *Escape code*: the `theme-only` lint over code the escape nodes
-   reach (§2.2).
-
-Layers 1–3 are facts about the framework and the theme, and block
-generation. Layers 4–6 are opinion and warn (layer 6 blocks under
-`strict_theme`). That keeps the catalog a mirror: the opinions live in
-this server and in the kit's own rules file, as they already do in the
-design skills, and nothing in the catalog or the main MCP grows them.
+Layers 1–3 block export on errors. Kit and house rules warn. Layer 6
+runs with project sources and follows `strict_theme`. The stock report
+lists deferred project checks separately. Never describe a successful
+preview as proof that the Rust compiles.
 
 ---
 
 ## 4. Previews and code generation
 
-### 4.1 The preview host
+### 4.1 The stock preview app
 
-A preview has to run the real components with the project's theme, or
-it isn't a preview. Two ways to get there:
+**Build once per release.** Link `idea-ui`, `idea-ui-layout`, their
+navigation components and the supported icon sets with `previews` on.
+Publish the wasm app, its assets and the matching `Vocabulary` together
+under the kit id. Generate the vocabulary at release time. On web,
+`idealyst build --web` supplies the component table installed by
+`idealyst::entry!`. Check the shipped vocabulary against that table and
+the icon registries. The [web fixture](../../crates/design/live/web/src/lib.rs)
+uses a trimmed vocabulary for Settings. The release needs the whole kit.
+In particular, the primitive icon fallback in `design-live` knows Lucide
+today. Verify every advertised set in the web build.
 
-- **Generate code, compile, render.** Correct, but every edit pays a
-  cargo build. The fiddle server measures about a second warm for a tiny
-  app; a real app is much slower, and cold is minutes.
-- **Compile once, render data.** Build a small host binary per project
-  that links the project's component crates with `previews` and
-  `catalog` on, and runs the app's `brand.rs` install. The host reads a
-  model, walks its tree and builds each node with `Preview::render`,
-  regions and children filled from the subtree, state as real signals.
-  Model edits then cost milliseconds; only a change to the project's
-  Rust rebuilds the host.
+**Open a design.** Choose or drop one JSON file. Read it locally in
+the browser. A screen or component stands alone. For an app, propose
+one JSON object containing the app and a map of screen paths to models.
+Resolve `routes[].screen` against that map with `App::resolve`. The MCP
+can assemble the same input from the files under `design/`. Missing
+screens name the route and path. An upload cannot read local files,
+follow URLs to fetch missing screens or write to a model's `output`.
+Use bundled assets and mark unavailable images.
 
-Recommend the second. The parts already exist: `idealyst docs` builds
-exactly this kind of host (`catalog_wrapper::generate_for_docs`, links
-the projects, previews on), and `recipes-check` already renders an
-`app()` through `backend_ssr::newcore::render_path_with` at a set
-viewport size. The host is a native process speaking JSON on stdin and
-stdout:
+**Check before mounting.** Validate the format and kit, then the
+palette, ids, bindings, regions, routes, tokens and samples. Keep
+`design-live`'s limits of 2,000 nodes and 64 levels per screen. Bound
+the input size and expanded rows too. Show a bad revision's diagnostics
+in place of the design, naming the screen and node where possible.
 
-```text
-design-mcp ──stdin──▶ preview host (native, links project + idea-ui + idea-ui-layout, previews on)
-            render {model, width, theme}    → html + outline + node map
-            catalog                         → catalog JSON with Controls (§2.4)
-            spell {component, prop, value}  → ui! code + imports
-```
+Today `DesignView` checks the model against its `Palette`. An unknown
+component, a missing sheet or an unknown server function can fail that
+check before the walker sees it. Add a shared stock check that produces
+a renderable copy and a list of substitutions. Preserve the source
+model for editing and export. Require an explicit `project_components`
+entry and the `project` tier for custom paths. Keep the kit namespaces
+reserved, so `idea_ui::Buton` still fails. For older designs, offer
+to mark unrecognised paths outside the kit as project components for
+this preview. Check the local
+parts of fetches and calls, including state references and refresh
+targets. Defer only the checks needing project definitions, such as
+server argument types. The live view and still renderer must accept the
+same checked copy.
 
-So one build gives the catalog, the renderer and the code speller, from
-the same types. Pixels come from the SSR HTML rasterised by the
-headless Chromium that `idealyst dev --headless-client` already
-drives. The text outline (what rendered, in order, with node ids) is
-what an agent reads first; the PNG is for when layout matters. The
-probe theme (§2.2) is a second theme the host installs instead of the
-app's, built by perturbing every token the app registers.
+**Try it.** Mount `DesignView` with the release palette and real
+signals. Supply the app frame, navigator and toast host. A new upload
+starts a fresh session. Revisions of the same screen keep compatible
+state by id, as `design-live` does today.
 
-The host lives under `target/idealyst/<project>/design/host`, like the
-docs crate. A rebuild is triggered when the project's sources change
-and is reported, not hidden: a preview made with a stale host says so.
+| What the design names | What the stock app does |
+|---|---|
+| Kit component or layout | Build the real component with its props, children and regions. A bound Field or Switch writes back to state. |
+| Project component or `code` node | Draw a labelled placeholder with the component path or slot name and node id. In §2.1 the chart is a box marked `UsageChart`. The fields around it still work. |
+| Prop, derived or handler slot | Name the slot in the outline and on its control. Use a forced value or the available default for data. A press reports the handler slot without running Rust. |
+| Primitive with a project sheet | Show the primitive and note the omitted sheet by name. Never look up a missing native sheet factory on web. |
+| `set`, `toggle`, `navigate`, `toast` | Run the existing live actions. Wire `navigate` to the injected route callback, including Back. A standalone screen reports that it has no navigator. |
+| Collection | Use the existing `resources[].preview` data for `ListStates`. Accept `"loading"`, `{"failed":"Offline"}` or `{"rows":["Ada"]}`. Rows are unique strings keyed by `self`. Empty rows with a nonempty query show no matches. |
+| `call` | Play a canned success or failure from the JSON. Never dispatch an RPC or run a fetch slot. |
 
-Web is the only preview platform in phases 1 and 2. The long-term
-preview renders through idealyst's GPU backend instead: it draws the
-same tree on every platform without a webview, so one host gives a
-native-faithful preview and the builder's canvas the same pixels on a
-Mac, a tablet or the web. The host's protocol (model in; image, outline
-and node map out) doesn't change when the renderer does.
+Today the walker ignores `call`. Propose a `preview` field on each
+call action with a canned result such as `{"error":"Offline"}` or
+`{"ok":true,"rows":["Ada","Sam"]}`. Rows require a `refresh` target.
+For the [invite fixture](../../crates/design/fixture/design/invite.screen.json),
+a failure sets `failure` to “Offline”. Retrying with a success clears it
+and can replace `members` with sample rows including the new name.
+Mirror the generated handler's `busy` guard and completion, leaving
+other actions in the handler free to run immediately. With no sample,
+name the unplayed call and leave state alone. Export ignores samples.
+
+**For an agent**, `design_preview` uses the same release at 390 and
+1280 by default. Pass in the selected route and forced state, such as
+`confirm_delete`. Return the rendered text in node order, notes naming
+the substitutions, and a PNG at each requested width unless `image`
+is false. Label the kit, theme and mode. A probe compares only the
+nodes the renderer can draw.
+
+**For a project**, explicitly select the existing native host (§6.2).
+It can draw the real `UsageChart`, apply project sheets and run the
+app's theme install. Its SSR stills use the same walker with inert
+handlers. Linking the project doesn't make slot bodies or live server
+calls part of a preview. A build failure affects only this option and
+project-dependent exports. Never start a project build to resolve an
+upload.
 
 ### 4.2 What the generator writes
 
-One model file becomes one Rust module. The model in §2.1 produces
-this (the Notifications and Danger zone sections are left out):
+**Generation is an explicit export.** Nothing in the upload, edit or
+preview loop needs a generated module, slot stub, `spell` request or
+`cargo check`. When the user asks for Rust, `design_generate` validates
+against the destination project's full vocabulary. Resolve every
+placeholder to the original declaration, check sheets and server
+signatures and report any kit mismatch. Never emit the preview copy.
 
-```rust
-// @generated by design-mcp from design/settings.screen.json — edit the model, not this file.
-use crate::charts::{UsageChart, UsageRange};
-use idea_ui::{tone, Button, Field, Stack, StackGap, Typography};
-use idea_ui_layout::{Action, Dialog, FieldGrid, Page, PageHeader, PageVariant, Section};
-use runtime_core::{component, handle, rx, signal, ui, Element};
+The [settings model](../../crates/design/fixture/design/settings.screen.json),
+[generated module](../../crates/design/fixture/src/design/settings_screen.rs)
+and [filled slots](../../crates/design/fixture/src/design/settings_screen_slots.rs)
+show the boundary.
 
-use super::settings_logic as logic;
+- `design-codegen` writes a `#[component]` with `ui!`, inline children,
+  bindings and handler wiring. The host's `spell` request uses
+  `Preview::code` and `imports` for literal props. A bound Field gets
+  an `on_change` that writes its signal. A node's `restyle` becomes a
+  token-based slot override.
+- A `code` slot is itself a `#[component]`. The generator imports
+  `NameNote` for `name_note` and calls it with the screen state.
+  `name_error` is a derived value and `save_profile` a handler. Their
+  functions live in the developer's `_slots.rs` file, created once.
+- Exporting an app emits the frame and its screens together. The
+  default destination is `src/design/`. With `write` off, inspect the
+  output first. With `write` and `check` on, run `cargo check` after
+  writing. Compiler errors belong to export and leave the JSON usable.
 
-/// Profile, notifications and the danger zone.
-#[component]
-pub fn SettingsScreen() -> Element {
-    let display_name = signal(String::new());
-    let email = signal(String::new());
-    let product_updates = signal(true);
-    let confirm_delete = signal(false);
-    let state = logic::State { display_name, email, product_updates, confirm_delete };
-
-    let name_error = rx!(logic::name_error(&state));
-    let save = handle(move || logic::save_profile(&state));
-    let ask_delete = handle(move || confirm_delete.set(true));
-    let close_delete = handle(move || confirm_delete.set(false));
-    let delete = handle(move || logic::delete_workspace(&state));
-
-    ui! {
-        Page(
-            variant = PageVariant::Content,
-            header = ui! {
-                PageHeader(
-                    title = "Settings".to_string(),
-                    actions = vec![Action::new("Save", save.clone()).primary()],
-                )
-            },
-            body = ui! {
-                Stack(gap = StackGap::Lg) {
-                    Section(title = "Profile".to_string()) {
-                        FieldGrid(columns = 2_usize) {
-                            Field(label = Some("Display name".to_string()), value = display_name, error = name_error)
-                            Field(label = Some("Email".to_string()), value = email)
-                        }
-                    }
-                    Section(title = "Usage".to_string()) {
-                        UsageChart(range = UsageRange::Week)
-                    }
-                }
-            },
-        ) {
-            Dialog(
-                open = confirm_delete,
-                title = "Delete this workspace?".to_string(),
-                on_close = close_delete,
-                body = move || ui! { Typography(content = "Every project and member is removed.") },
-                footer = Some(move || ui! { Button(label = "Delete workspace", tone = tone::Danger, on_click = delete.clone()) }),
-            )
-        }
-    }
-}
-```
-
-The exact spelling of each region and value (`Some(…)`, `.to_string()`,
-`2_usize`, a `Slot` closure) is whatever the prop's type needs, which
-is the point: the generator asks the host, and the agent never has to
-know.
-
-And, once, a stub the developer owns:
-
-```rust
-// design/settings.screen.json slots. Written once by design-mcp; yours from now on.
-use runtime_core::Signal;
-
-#[derive(Clone, Copy)]
-pub struct State {
-    pub display_name: Signal<String>,
-    pub email: Signal<String>,
-    pub product_updates: Signal<bool>,
-    pub confirm_delete: Signal<bool>,
-}
-
-pub fn name_error(s: &State) -> Option<String> { todo!("name_error") }
-pub fn save_profile(s: &State) { todo!("save_profile") }
-pub fn delete_workspace(s: &State) { todo!("delete_workspace") }
-```
-
-A `code` node's slot is the one that draws, so it is a component, not a
-function: the slot `usage_note` becomes
-
-```rust
-#[component]
-pub fn UsageNote(#[prop(required)] state: State) -> Element { todo!("usage_note") }
-```
-
-and the generated module imports it by name and calls it inside its
-`ui!` as `UsageNote(state = state)` (a `ui!` tag is one identifier, so a
-code slot can't share a name with a component the screen uses). The model keeps the snake_case slot
-name; only the Rust is PascalCase. A plain `fn usage_note(state: &State)
--> Element` would be a component outside `#[component]` (CLAUDE.md §9.5),
-which `idealyst lint`'s `prefer-component` rule flags.
-
-Rules the generator follows, and how each is checked:
-
-- **CLAUDE.md §9.** `#[component]` with inline props (an explicit
-  `#[props]` struct only when the model asks for extra derives); one
-  `ui!` per component; children written inline; `if`/`match`/`for`
-  inside `ui!` with `key =` on reactive loops; an unset optional handler
-  or region is left out; signal props take the narrowest capability the
-  binding allows; lowercase primitives, PascalCase components; no
-  `.into_element()`.
-- **Prop spelling comes from the host**, not from a table in the
-  generator: `spell` calls the prop type's own `PropControl::value_code`
-  and `imports`. A new component library is supported the day it
-  compiles.
-- **Default values are left out.** A prop set to its default doesn't
-  appear in the call.
-- **Output is rustfmt'd and must pass `idealyst lint`** (the `lint`
-  crate, the same engine `recipes-check` runs over recipes), including
-  the new `theme-only` rule. The generator's own tests keep a set of
-  model fixtures, compile their output in a check crate and SSR-render
-  it against declared text, the way `recipes-check` does for recipes. A
-  generator change that emits non-idiomatic code fails there.
-- **Slots are typed by the compiler.** If a slot function is missing or
-  has the wrong signature, rustc points at the `logic::` call in the
-  generated file. `design_generate` with `check: true` runs that build
-  and maps the errors back to slot names.
-
-A side effect worth having: the generated module's static parts (text,
-choice paths, token paths) are exactly what the `ui!` template
-hot-reload tier treats as data, so a model edit that only changes
-literals reaches a running `idealyst dev` app without a rebuild.
+Keep the generator accountable to CLAUDE.md §9. Leave default props
+and absent optional handlers out, use the narrowest signal capability
+and key reactive loops. The
+[fixture proof](../../crates/design/fixture/tests/proof.rs) compares the
+committed module with fresh output, lints the screen and slots, and
+checks compiled SSR against the project preview at both widths. A
+stock placeholder cannot stand in for that check.
 
 ---
 
@@ -724,7 +530,7 @@ available as "eject", and B limited to a one-way import later.**
 
 - New screens start as models. `design_generate` writes the module and
   the slot stub.
-- `design_generate` with `eject: true` removes the `@generated` header
+- A proposed `eject: true` option removes the `@generated` header
   and deletes the model file. The screen is plain code from then on, and
   nothing tracks it. This is also the answer for a screen that outgrows
   the kit: eject it rather than filling the model with escape nodes.
@@ -742,122 +548,99 @@ normal `#[component]` and can be called from any `ui!`.
 
 ## 6. Packaging
 
-### 6.1 Crates and binary
+### 6.1 What ships
 
-All new, none in `crates/tools/cli`:
+The [design crates](../../crates/design/) divide the work this way.
 
-| Crate | What | Depends on |
-|---|---|---|
-| `crates/design/model` → `design-model` | schema types, ops, migrations, validation layers 1–3 against a catalog JSON | serde only. Must build for wasm32 (§7). |
-| `crates/design/rules` → `design-rules` | layers 4–5: the kit rules (named after `RULES.md`) and the house rules | `design-model` |
-| `crates/design/codegen` → `design-codegen` | model → Rust module + slot stub | `design-model`, `prettyplease` |
-| `crates/design/host` → `design-host` | the preview host's library: model walker over `Preview`, the stdio protocol, SSR render, probe theme | `runtime-vocabulary` (`previews`), `backend-ssr`, `mcp-catalog`, `idea-theme` |
-| `crates/design/mcp` → `design-mcp` (binary) | the MCP server: tools, host lifecycle, files | the above, `rmcp`, `mcp-design-server` (as a content library, §6.3) |
+| Crate | Job |
+|---|---|
+| `design-model` | JSON, migrations, ops, app resolution and checks against a vocabulary. Builds for wasm32 with serde and serde_json. |
+| `design-rules` | Kit and house rules over the model. |
+| `design-live` | `DesignView`, the palette and the walker shared with SSR. |
+| `design-host` | Native vocabulary, SSR, probe comparison and prop spelling over a JSON lines protocol. |
+| `design-codegen` | Modules and slot stubs, asking a speller for prop code. |
+| `design-mcp` | The eight tools, files, project discovery, host process and screenshots. |
+| `design-fixture` | Models, generated modules, hand-written slots and checks against compiled screens. |
 
-The `theme-only` lint rule goes in the existing `lint` crate, so
-`idealyst lint` enforces it on hand-written code too. No `idealyst-`
-prefixes, per the repo's naming rule. The binary is published to the
-`idealyst` registry and installed with `cargo install design-mcp`.
+**Proposed release.** Ship the static web app in §4.1 and give
+`design-mcp` the same assets and vocabulary. Recommend using that wasm
+app in headless Chromium for MCP stills. This keeps the interactive view
+and screenshots on one renderer. It needs a browser even for an outline,
+so report a missing browser separately from a bad design.
 
-### 6.2 Finding a project and its catalog
+**Native option.** A prebuilt stock host inside `design-mcp` could link
+the kit once and reuse `design-host` for fast SSR outlines and probes
+without a browser. PNGs would still need Chromium. It adds binary size
+and a second rendering path to check for agreement on text, theme,
+routes and substitutions. Measure that cost against browser startup
+before shipping both. This option is independent of the per-project
+host and of the longer-term GPU renderer.
 
-- The server takes `--project <dir>` or uses its working directory, and
-  discovers the nearest project crate and its `runtime-core` dependency
-  on the first project tool call. The handshake and bundled advice are
-  available independently. Project tools report discovery failures,
-  including Cargo's stderr when available and an MCP environment hint
-  when Cargo fails.
-- It generates the host crate under that workspace's
-  `target/idealyst/<project>/design/host`, with the project's own
-  `[patch]` block carried over (the same problem `idealyst docs` already
-  solves in `catalog_wrapper`), and builds it with `cargo`. It does not
-  call the `idealyst` CLI.
-- It finds the app's theme install (`brand::install` by the `setup`
-  skill's convention, or named in the app file) so previews use the
-  real brand.
-- The catalog comes from the host (`catalog` request), so it always
-  matches the components the previews run. Model files live in each
-  crate's `design/` folder; generated modules go where the model says
-  (default `src/design/<name>.rs`).
-- The host build is a heavy build. The server follows the machine rules
-  in `~/Development/CLAUDE.md`: it reports when it would start a cold
-  build, and it never runs two host builds at once.
+### 6.2 Where Cargo enters
 
-### 6.3 Relation to the existing `idealyst-design` MCP
+**Today**, the handshake and bundled guidance work without a project.
+Even reading a model goes through `DesignService::root`, which gets the
+project via `cargo metadata`. Obtaining the vocabulary or rendering a
+preview starts the host. `Host::ensure` rebuilds it when the project's
+Rust sources change.
 
-Options: sit beside it, merge into it, or replace it.
+**In stock mode**, resolve files under `--project` or the working
+directory directly. Serve the release vocabulary and run `design_new`,
+`design_get`, `design_edit`, `design_check` and `design_preview` without
+project discovery. Keep screenshot storage independent of Cargo's
+target directory. A broken app or absent toolchain must have no effect
+on these operations.
 
-**Recommendation: replace it, keeping its content.** The skills,
-recipes and the kit's `RULES.md` are what an agent needs while designing
-a model; two servers means two sets of instructions and an agent that
-reads advice in one and edits in the other. `mcp-design-server` already
-keeps its content as a library (`content.rs`), so `design-mcp` depends
-on it and serves it through `design_guide`. The recipes become starting
-models too: `design_new from: "settings_form"`, once each recipe has a
-model twin (checked by generating it and comparing the SSR text with the
-recipe's `//! render:` lines).
+**In project mode or at export**, discover the library crate and
+generate the host under `target/idealyst/<package>/design/host`.
+It links the app and kit with `previews` on and uses `brand::install`
+when detected in `src/brand.rs`, otherwise the kit's light theme. The
+protocol has four requests, `vocabulary`, `render`, `probe` and `spell`.
+The MCP takes PNGs from the SSR document with headless Chrome. Keep
+this path available for project vocabulary, source checks, real project
+components and export. An uploaded file cannot select it.
 
-For one release, `idealyst mcp design` keeps working and prints that it
-has moved; `idealyst mcp install --design` registers `design-mcp`
-instead. After that the CLI drops its `mcp-design-server` dependency,
-which is the decoupling asked for.
+### 6.3 Relation to the design guidance
+
+`design-mcp` embeds the skills, recipes and layout rules and exposes
+them through `design_guide` and `vocabulary`. All nine recipes have
+starting models. The `brand_module` starter currently demonstrates the
+brand and leaves installation to Rust. Give its stock version the
+corresponding token data. For one release `idealyst mcp design` forwards
+to `design-mcp` on PATH. `idealyst mcp install --design` registers it
+directly.
 
 ---
 
 ## 7. The path to an app builder
 
-A visual builder is a UI over the same model: a canvas showing the
-preview, a tree, a property panel, a state and handler list. For it to
-arrive without redesigning the model, the model needs these from
-phase 1:
+**The stock app is the builder's first slice.** Give it a file picker
+and a live viewport first. A reviewer can use the whole design before
+there is a canvas editor. Keep the same loader, kit vocabulary, model
+checks, theme and simulated responses when editing arrives.
 
-- **Stable node ids.** Canvas selection, the tree view and edits all
-  name nodes by id.
-- **Ops as the only way to change a model.** The builder sends the same
-  `ops` the MCP accepts. Undo is the inverse op; two editors later is an
-  op log.
-- **The kit as the builder's palette.** Layouts as page templates
-  (`design_new`'s layout kinds), kit components in the insert panel,
-  regions as drop targets. Because nothing in the palette takes a raw style value, a
-  person dragging things around can't leave the design system either.
-- **`design-model` builds for wasm32.** The builder validates in the
-  browser with the same code the MCP runs.
-- **A live renderer: built, as `design-live`** (#3193,
-  `docs/design-live.md`). It draws a model live in an app on any backend
-  (web included, through the generated table), with real signals and the
-  closed actions, so a toggle in the canvas toggles. A builder uses it.
-- **Node-to-element mapping: built.** `design-live` tags each component
-  node's first element with its node id as its `test_id`
-  (`robot::with_test_id`), so the Robot finds it and an editor can map an
-  element back to its node. Selecting by a press on the canvas still needs
-  an edit mode that takes presses from the components.
-- **Property panels from `Control`.** `docs-app` already draws an
-  editor for each `Control` kind. A builder's property panel is that,
-  plus token, icon and binding pickers.
-- **Closed actions for no-code behaviour.** `set`, `toggle`,
-  `navigate`, `toast`, `call` cover forms, settings, simple CRUD and
-  navigation without code. Anything else stays a slot, which a
-  developer fills.
-- **App files with routes and the `AppFrame`.** Phase 2 adds them for
-  agents; the builder needs them to show more than one screen.
-
-What can wait for the builder itself: the canvas, drag and drop, more
-than one editor, hosting.
+- **Play and edit.** In play mode, presses reach the components.
+  In edit mode, intercept a press to select a node. `design-live` tags
+  each component's first element with the node id as its `test_id`.
+  Map that id back to the tree, scoped to the selected screen.
+- **Insert and change.** Use the kit layouts as templates, regions as
+  drop targets and `Control`s for the property panel alongside token,
+  icon and binding pickers. Show the sample data next to its resource
+  or call.
+- **Save.** Send the same ops as `design_edit` to `design-model` in
+  wasm. Keep prior revisions for undo. Save the source JSON with its
+  kit target, preserving project references even where the canvas
+  shows placeholders. Export to Rust stays a separate command.
 
 ---
 
 ## 8. Phases
 
-**Phase 0: preview-layer gaps (framework).** The seven items in §2.4:
-`Control`s and defaults in the catalog document, region props, lists
-and the kit's value records, overlays in previews, shared-signal render
-input, stylesheets in the catalog, restyle slots as data. Each is a
-framework-core change with its own tests, and each also improves
-`idealyst docs`, whose live previews can't show most of the layout kit
-today.
+**Phase 0 (built).** Preview controls and defaults in the catalog,
+region props, lists and records, overlays, shared state, stylesheets
+and restyle slots (§2.4).
 
-**Phase 1: one whole screen, end to end, on the kit.** The smallest
-slice that proves the idea:
+**Phase 1 (built).** One whole screen, end to end, on the kit.
 
 - `design-model` with nodes, regions, literal/list/record/token/icon/
   choice values, `read`/`bind`, `state`, `derived` slots, `set`/`toggle`
@@ -871,7 +654,7 @@ slice that proves the idea:
   `design_edit`, `design_check`, `design_preview`, `design_generate`.
 - The `theme-only` lint rule.
 
-The proof is the settings screen of §2.1, built by an agent through the
+The proof uses the settings fixture linked in §2.1 through the
 MCP on a `Content` page: `Page`, `PageHeader` with a primary action,
 `Section`s, a `FieldGrid` of `Field`s, `Switch`es, a danger `Button`
 and a `Dialog`, plus one project component.
@@ -1210,43 +993,99 @@ and a `Dialog`, plus one project component.
    design arm's lint and errors; whether it then beats the plain arm is
    not shown here.
 
-**Phase 2: apps and data.** App files with `AppFrame`, swap and stack
-navigators and routes; `SplitView` and `Flow` screens; the primitives
-tier with sheet references; `resource` bindings through `ListStates`;
-`call` actions for `#[server]` functions; recipes as starting models;
-`design_guide`; `idealyst mcp design` moved over.
+**Phase 2 (built).** Apps with `AppFrame`, swap and stack navigation,
+routes, `SplitView` and `Flow` screens, themed primitives, collections,
+server calls, recipe starters, `design_guide` and CLI forwarding.
+The [fixture tests](../../crates/design/fixture/tests/) cover the nine
+recipes' 27 render cases, resource states, retry, navigation and input.
 
-**Phase 3: builder.** `design-model` in wasm, the web host, the canvas
-and property panel, and the one-way import from existing `ui!` code.
+### What the Arena runs tell us
+
+In the four design-MCP runs of Settings and Members in
+[LumiTask #3451](https://lumitask.app/lumi/idealyst/t/3451), previews
+that rebuilt the project host took 13–17 seconds. In three runs a
+broken app blocked previews even when the model was valid. Moving
+the kit build to release time removes that dependency. It says
+nothing about whether the exported Rust will compile.
+
+The transcripts also point to three fixes.
+
+| Finding | Where it belongs and how to check the fix |
+|---|---|
+| `design_edit` rejected operations sent as JSON strings with an unclear error in three of four runs. | **Fold into phase 3a.** Keep the array-of-objects contract. Catch a quoted array at the tool boundary and a quoted entry at its index. Show a valid example such as `"ops":[{"op":"remove","id":"s1"}]`. Check that neither error changes the file. |
+| `design_generate` wrote a `settings_screen.rs` that failed to compile after `design_edit` accepted the model. Rust reported `Reactive<Option<ToneRef>>: From<Option<idea_ui::tone::Danger>>`. | **Separate export fix.** Reproduce the optional tone in a generated fixture and compile it. Check the spelling of the inner `ToneRef` before wrapping it in `Some`. A rendered Button alone cannot catch this. |
+| `design_check` missed hex colours and px sizes in slot code. | **Separate project lint fix.** `DesignService::theme_only` already includes `model.slots_path()`. It skips missing or unreadable files and only forwards `theme-only` findings. Reproduce the missed forms in a filled slot, distinguish skipped files from clean ones and check warnings plus refusal under `strict_theme`. Keep theme-derived lengths valid. |
+
+### Phase 3 (proposed)
+
+**3a. Ship the stock previewer.** Package the wasm model, web host and
+kit vocabulary. Add the kit target, brand data, upload, stand-ins and
+sample responses. Switch the MCP default with it. Keep the current
+project host as an explicit option. Prove the boundary with these cases.
+
+1. Open Settings without a checkout. Change the brand, toggle the
+   switch and open the dialog. Compare the browser and MCP at 390 and
+   1280. The chart and code slot have labels. Project mode draws the
+   actual chart and the probe can inspect it.
+2. Open an app with two routes. Navigate and go back. Show Members
+   loading, failed, empty, filtered and populated. Try Invite with
+   failure and success. Observe no server traffic.
+3. Repeat the MCP edit and preview with a broken project and with
+   Cargo unavailable. Neither invokes Cargo, builds a host, generates
+   Rust or touches slots. Record first-open and repeat-preview times
+   separately.
+4. Reject an unknown kit component, invalid token, missing route file
+   and incompatible kit with actionable diagnostics. Verify an older
+   file can be tried without changing it.
+
+**3b. Edit on the same canvas.** Add selection, tree, property panel,
+drag and drop, bindings, sample editing, undo and save (§7). Round-trip
+a design through the builder and MCP and check that both reopen it with
+the same ids and kit.
+
+**3c. Import existing screens.** Use `macros-parse` for the one-way
+`ui!` import in §5. Keep dynamic expressions in code-owned slots. A
+richer low-code action system and GPU rendering remain separate designs.
 
 ---
 
 ## 9. Decisions
 
-Nicho answered these on 2026-12-10.
+**Standing decisions from Nicho (#2785).**
 
-1. **Generated modules are committed**, with the `@generated` header,
-   and `design_check` in CI catches hand edits.
-2. **`design-mcp` replaces `idealyst mcp design`**, with one release
-   where the old command points to the new binary (§6.3).
-3. **The host build turns on `previews`**, like `idealyst docs`. Dev
-   and release builds still never compile `PropControl`.
-4. **One instance can be restyled**, for more control on one screen, but
-   only with tokens, through a node's `restyle` entry (§2.2). The theme
-   stays in charge; a restyle that repeats belongs in `brand.rs`.
-5. **The closed action set is the first pass**: `set`, `toggle`,
-   `navigate`, `toast`, then `call` in phase 2. A low-code action system
-   for the builder is its own later design (§2.1).
-6. **Previews are web-only until the builder.** Long term they render
-   through the GPU backend, which is cross-platform with no webview
-   (§4.1).
-7. **Model files are JSON.**
+1. Commit generated modules with their `@generated` header. The model
+   owns the tree and the developer owns the slots. Check for drift in CI.
+2. `design-mcp` replaces `idealyst mcp design` with one release of
+   forwarding (§6.3).
+3. Enable `previews` for preview builds. Ordinary apps need no preview
+   dependency to run exported screens.
+4. Allow one-instance restyles with tokens only.
+5. Keep the first action set closed to `set`, `toggle`, `navigate`,
+   `toast` and `call`.
+6. Target the web for previews. The longer-term GPU renderer should
+   draw the same tree across platforms without a webview.
+7. Store models as JSON.
+8. Enable escape tiers per file. Hard-coded colours and sizes in escape
+   code warn and block generation under `strict_theme`.
 
-8. **Escape nodes are switched on per file, and hard-coded values
-   warn.** A new model file allows only the kit; project components,
-   primitives and code nodes are each switched on in that file's
-   `palette`. The `theme-only` check warns on a hard-coded colour or
-   size in escape code, and refuses to generate only when the file sets
-   `strict_theme`.
+**Proposed changes for review (#3581).** Make the versioned stock web
+app the default for both people and agents. Build it with `previews`
+once per release. Carry brand tokens and sample behaviour in JSON.
+Label app code and deferred checks. Keep the project host for explicit
+project previews and full project validation at export. Make upload
+and playback the first deliverable of the builder.
 
-No questions are open.
+### Open questions for Nicho
+
+1. **How should people open a preview?** I recommend a hosted,
+   versioned web app that reads the file locally. Should the first
+   release also include an offline bundle?
+2. **Does the MCP need browser-free outlines and probes from day one?**
+   I recommend starting with the same wasm app in headless Chromium
+   and measuring it before adding a native stock host.
+3. **Where should the brand live?** I recommend inline tokens for a
+   standalone design and one shared theme on an app. Do teams also
+   need a sibling theme file shared across independent designs?
+4. **How strict should kit matching be?** I recommend an exact release
+   for targeted designs and a warning before trying older files. Should
+   compatible patch releases open automatically?
