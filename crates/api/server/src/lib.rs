@@ -18,7 +18,7 @@
 //! async fn main() {
 //!     let listener = tokio::net::TcpListener::bind((server::bind_host().as_str(), 3000))
 //!         .await.unwrap();
-//!     server::axum::serve(listener, server::router()).await.unwrap();
+//!     axum::serve(listener, server::router()).await.unwrap();
 //! }
 //!
 //! // ----- client binary -----
