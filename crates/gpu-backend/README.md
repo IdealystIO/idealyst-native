@@ -86,7 +86,10 @@ cannot draw. `render_api::native_view` lets one sit over the surface:
   surface, so a view that can cut itself overrides
   `NativeView::place_covered` and masks those parts out (the macOS web
   view does); any other view is hidden while something covers it, rather
-  than cover a panel or a menu. Releasing the node releases the view.
+  than cover a panel or a menu. A soft drop shadow covers nothing: a
+  cut-out shows the surface, never the view's content, so the shadow is
+  dropped where it falls on the view and only the box that casts it is cut
+  out. Releasing the node releases the view.
 
 ## Whole apps on phones: `ios-gpu` and `android-gpu`
 

@@ -171,6 +171,55 @@ fn regression_3098_a_view_that_cannot_cut_itself_hides_under_a_sibling_panel() {
     assert_eq!(log.borrow().placed.last().copied(), Some(None), "hidden rather than drawn over the panel");
 }
 
+/// The repro of idealyst #3521: a page-filling native view and a card
+/// over it casting a soft drop shadow, as a popover does.
+fn page_under_a_shadowed_card() -> Element {
+    runtime_vocabulary::view()
+        .style(StyleRules { position: Some(Position::Relative), width: px(400.0), height: px(300.0), ..Default::default() })
+        .child(map(StyleRules { width: px(400.0), height: px(300.0), ..Default::default() }))
+        .child(
+            runtime_vocabulary::view()
+                .style(StyleRules {
+                    position: Some(Position::Absolute),
+                    top: px(40.0),
+                    left: px(100.0),
+                    width: px(200.0),
+                    height: px(150.0),
+                    z_index: Some(10),
+                    background: Some(Tokenized::Literal(Color("#ffffff".into()))),
+                    shadow: Some(runtime_shared::Shadow {
+                        x: 0.0,
+                        y: 8.0,
+                        blur: 24.0,
+                        color: Tokenized::Literal(Color("rgba(0,0,0,0.3)".into())),
+                    }),
+                    ..Default::default()
+                })
+                .build(),
+        )
+        .build()
+}
+
+/// A soft shadow can't be blended over a platform view, and a cut-out
+/// shows the GPU surface: cutting the shadow's bounds out of a web view
+/// blanked the page around a popover (#3521). Only the card is cut out.
+#[test]
+fn regression_3521_a_shadowed_card_cuts_only_itself_out_of_a_native_view() {
+    let Some(mut shot) = try_screenshotter(400, 300) else { return };
+    let log = Rc::new(RefCell::new(Log::default()));
+    install_cutter(&log);
+    let _app = render_wgpu::newcore::start(
+        shot.backend(),
+        |r| {
+            r.register::<MapPrim, _>(mount_map);
+        },
+        page_under_a_shadowed_card,
+    );
+    shot.capture_rgba();
+    let log = log.borrow();
+    assert_eq!(log.covered.last().cloned(), Some(vec![NativeRect::new(100.0, 40.0, 200.0, 150.0)]), "only the card is cut out");
+}
+
 fn try_screenshotter(w: u32, h: u32) -> Option<Screenshotter> {
     match Screenshotter::new(w, h) {
         Ok(s) => Some(s),

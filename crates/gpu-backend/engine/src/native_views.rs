@@ -15,6 +15,13 @@
 //! same walk, the keyboard, a sliding screen, an overlay, a drawer) is
 //! handed to the view as covered areas, and the view cuts them out of
 //! itself or hides (`NativeView::place_covered`).
+//!
+//! A soft shadow is not a covered area. Its quad spans the blur around
+//! the box that casts it, and a cut-out shows the GPU surface, never the
+//! view's own content: covering for a shadow would blank the view under
+//! the whole blur (the page under a popover's shadow turned to the app's
+//! background, #3521). The shadow is dropped over a native view instead;
+//! the box that casts it covers its own rect.
 
 use std::rc::Rc;
 
@@ -184,10 +191,14 @@ impl NativeViews {
     }
 }
 
-/// Whether a rect paints: it fills, strokes, shades or draws a
-/// gradient. A fully transparent rect (an empty hit box) does not.
+/// Whether a rect covers what is under it: it fills, strokes or draws a
+/// gradient. A fully transparent rect (an empty hit box) does not, nor
+/// does a soft shadow (see the module docs).
 fn paints(r: &RectInstance) -> bool {
-    r.bg[3] > 0.0 || (r.border_width > 0.0 && r.border_color[3] > 0.0) || r.shadow_blur > 0.0 || r.gradient_kind > 0.0
+    if r.shadow_blur > 0.0 {
+        return false;
+    }
+    r.bg[3] > 0.0 || (r.border_width > 0.0 && r.border_color[3] > 0.0) || r.gradient_kind > 0.0
 }
 
 #[cfg(test)]
@@ -240,6 +251,18 @@ mod tests {
         let mut clipped = fill(50.0, 50.0, 100.0, 100.0, 1.0);
         clipped.clip_rect = [0.0, 0.0, 60.0, 60.0];
         assert_eq!(cover(clipped), vec![NativeRect::new(50.0, 50.0, 10.0, 10.0)], "cut to its own clip");
+    }
+
+    /// #3521: a popover's soft shadow covered the native view under it out
+    /// to the blur's bounds, blanking the page there. Only the card does.
+    #[test]
+    fn regression_3521_a_soft_shadow_does_not_cover() {
+        let area = NativeRect::new(0.0, 0.0, 400.0, 400.0);
+        let shadow = RectInstance { shadow_blur: 24.0, ..fill(76.0, 84.0, 248.0, 248.0, 0.3) };
+        let card = fill(100.0, 100.0, 200.0, 200.0, 1.0);
+        let mut out = Vec::new();
+        rects(&[shadow, card]).cover(area, &mut out);
+        assert_eq!(out, vec![NativeRect::new(100.0, 100.0, 200.0, 200.0)]);
     }
 
     #[test]

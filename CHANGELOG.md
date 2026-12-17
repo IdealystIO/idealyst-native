@@ -6404,6 +6404,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   kept until the slot was reused. `Screenshotter::graphics_targets`
   counts those targets. canvas-vello patch, render-wgpu minor.
 
+- **render-wgpu** — A popover's soft drop shadow over a native view (the
+  macOS web view on the GPU host) no longer blanks the page out to the
+  shadow's bounds (#3521). The shadow counted as paint covering the view,
+  so the view cut out the whole blur and the app's background showed
+  there. Only the box that casts the shadow is cut out now; the shadow is
+  dropped where it falls on the view. Patch.
+
 - **mcp-server** — The `screenshot` tool's capture argument is now
   `capture`. Some OpenAI-compatible gateways read any tool parameter
   named `source` as an image source and rejected every request that
