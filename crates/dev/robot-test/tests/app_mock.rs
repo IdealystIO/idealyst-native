@@ -1347,3 +1347,24 @@ fn a_component_locator_can_be_reused_to_find_and_read_local_parts() {
     dialog.part("footer-email").assert_count(0);
     dialog.wait_settled();
 }
+
+/// A suite's own condition waits like an assertion: asked until it holds,
+/// its value returned; past the timeout it fails naming the wait and the
+/// last thing it saw.
+#[test]
+fn wait_until_asks_again_until_the_condition_holds_then_fails_naming_it() {
+    let mut app = app();
+    let mut looks = 0;
+    let got = app.wait_until("the third look", |app| {
+        looks += 1;
+        app.call("ping", json!({}));
+        if looks < 3 { Err(format!("look {looks}")) } else { Ok(looks * 10) }
+    });
+    assert_eq!((got, looks), (30, 3));
+
+    app.set_timeout(Duration::from_millis(200));
+    let msg = panic_message(|| {
+        app.wait_until("a row that never lands", |_| Err::<(), _>("no row".to_string()));
+    });
+    assert!(msg.contains("a row that never lands") && msg.contains("no row"), "got: {msg}");
+}

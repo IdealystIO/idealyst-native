@@ -187,7 +187,11 @@ fn sign_in(app: &mut App) {
 **Everything auto-waits.** An action waits for its element to exist and
 accept it, and an assertion retries until it holds. Both give up after
 `App::set_timeout` (5 s by default) and panic with the last thing they
-saw. Never sleep for a reactive update, a load or a navigation.
+saw. Never sleep for a reactive update, a load or a navigation. For a
+condition of the suite's own (a database row, a server's answer),
+`app.wait_until("the stored rule", |app| …)` waits the same way: it runs
+the closure until it returns `Ok(value)`, and `IDEALYST_ROBOT_TRACE`
+records its polls under that description.
 
 A busy app is "not yet" too. When the app is slow to answer a lookup (the
 error reads `app response timed out: …` — the relay is up, the app is busy;

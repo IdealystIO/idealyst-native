@@ -927,6 +927,32 @@ impl App {
             .unwrap_or_else(|e| panic!("capture_native failed: {e}"))
     }
 
+    // --- waiting on anything ---
+
+    /// Wait until `check` returns `Ok`, and return its value: the suite's
+    /// own condition (a database row, a server's answer, several elements
+    /// at once), waited for the way an assertion waits. `check` runs at
+    /// once, then again every 50 ms until it holds or the app's timeout
+    /// ([`set_timeout`](Self::set_timeout)) passes; then this panics with
+    /// `desc` and the last `Err`.
+    ///
+    /// With `IDEALYST_ROBOT_TRACE` on, the polls and every bridge call
+    /// `check` makes are written under `desc` with their attempt number,
+    /// as a locator's are, instead of counting as the test's own
+    /// (`host_ms`) time. `check` gets the app, so it can read it; use the
+    /// reads that don't wait (`count()`, `is_visible()`, `label()`,
+    /// `signal(..).value()`, `net().held()`) rather than assertions,
+    /// which would wait out their own timeout inside one attempt.
+    ///
+    /// ```ignore
+    /// let row = app.wait_until("the saved rule", |_| {
+    ///     db.rule(id).filter(|r| r.name == "Night shift").ok_or_else(|| "not stored yet".to_string())
+    /// });
+    /// ```
+    pub fn wait_until<T>(&mut self, desc: &str, mut check: impl FnMut(&mut App) -> Result<T, String>) -> T {
+        self.wait(desc, |app| check(app).map_err(Failure::NotYet))
+    }
+
     // --- internals ---
 
     /// Run `attempt` until it returns `Ok` or the timeout passes; then panic

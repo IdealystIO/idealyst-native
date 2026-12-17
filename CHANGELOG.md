@@ -2086,6 +2086,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`App::wait_until` for a suite's own waits** (`robot-test` minor;
+  #3628). `app.wait_until("the stored rule", |app| …)` runs the closure
+  until it returns `Ok(value)`, every 50 ms up to the app's timeout, and
+  returns the value or panics with the description and the last `Err`.
+  `IDEALYST_ROBOT_TRACE` writes its polls and calls under the
+  description, where a hand-written `sleep` loop counted as `host_ms`.
+  [Robot](docs/robot.md#robot-test-idea_test).
+
 - **Dev listener settings** (`idealyst-cli` minor, `server` minor,
   `dev-http` minor; #3594, #3598). `dev.toml` takes `port`, `ssr_port`,
   `static_port` and `host`. The flags `--port`, `--ssr-port`,

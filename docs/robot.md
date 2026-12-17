@@ -818,6 +818,13 @@ fn sign_in(app: &mut App) {
 - Settle: `locator.wait_settled()` waits for one subtree, `app.wait_settled(&["sheet-period-load"])` waits for named work,
   `app.wait_settled_all()` for everything; both ask again until the test's
   timeout, then fail naming what is still pending.
+- Wait on anything else: `app.wait_until("the stored rule", |app| …)`
+  runs the closure until it returns `Ok(value)` (every 50 ms, up to the
+  timeout) and returns the value, or panics with the description and the
+  last `Err`. For a condition the suite checks itself (a database row,
+  several elements at once) instead of a `sleep` loop; read the app
+  inside with the reads that don't wait (`count()`, `is_visible()`,
+  `signal(..).value()`).
 - Read: `state()` ([`ElementState`]), `is_visible()`, `label()`, `count()`.
 - Assert: `assert_visible`, `assert_hidden`, `assert_in_viewport`, `assert_text`,
   `assert_text_contains`, `assert_value`, `assert_checked`,
@@ -953,7 +960,9 @@ action's or assertion's attempts, with whether the look before it was
 total, its calls and retries, and how much of it went to round trips,
 polls, holds and the test's own work between calls (`host_ms`). A call
 made inside a waiting action or assertion names it (`wait`) and its
-`attempt`; above 1 is a retry. `idealyst test` gives each run its own
+`attempt`; above 1 is a retry. `app.wait_until(desc, …)` is traced the
+same way under `desc`, so a suite's own waits show by name rather than
+as `host_ms`. `idealyst test` gives each run its own
 directory, `<dir>/<run label>`, and prints each run's per-test summary,
 slowest first, before the results. Nothing is traced without the variable.
 `crates/dev/robot-test/src/trace.rs` has the line format.
