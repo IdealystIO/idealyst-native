@@ -311,7 +311,18 @@ where
                 let fut = primed.borrow_mut().take().unwrap_or_else(|| (loader)());
                 let pending = pending.clone();
                 let cancelled = cancelled.clone();
+                // A chunk on its way is work the robot waits for: until it
+                // lands, the screen it carries (and any navigator in it) is
+                // not up, so an action would tap the placeholder and
+                // `open_link` could not tell a link stopped for good from
+                // one waiting on this load (#3625). Held by the component
+                // the boundary sits in, so its subtree wait counts it too;
+                // dropped when the load ends or is abandoned, after the
+                // outcome is staged — the swap commits on the flush a
+                // settle look runs first.
+                let busy = crate::robot::busy_owned();
                 runtime_shared::driver::spawn_detached(async move {
+                    let _busy = busy;
                     let outcome = fut.await;
                     if cancelled.get() {
                         return; // subtree gone — abandon the load

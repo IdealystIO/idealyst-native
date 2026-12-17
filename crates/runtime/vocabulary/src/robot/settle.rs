@@ -16,7 +16,8 @@
 //!   (`test_net::in_flight`: every `#[server]` call and resource fetch; not
 //!   a request a test holds, nor a `.background()` one), and no animation
 //!   that finishes running ([`runtime_shared::animation::settling_count`];
-//!   a `Repeat::Forever` loop is left out). Sockets, SSE, subscriptions and
+//!   a `Repeat::Forever` loop is left out). A lazy chunk counts while it
+//!   loads (`handlers/lazy.rs`). Sockets, SSE, subscriptions and
 //!   timers are never counted. Running stylesheet transitions count.
 //!
 //! Settled means nothing is pending on two looks a frame apart and nothing

@@ -83,6 +83,8 @@ struct Mock {
     unsettled: u32,
     /// `find_all_elements` looks for "submit": it shows from the third.
     either_looks: u32,
+    /// Answer `wait_settled` as an app from before the verb.
+    no_wait_settled: bool,
     /// `read_signal "query"` reads: it moves to "copper" on the third.
     query_reads: u32,
     /// The requests `net.held` reports, and how many more of them each
@@ -196,6 +198,9 @@ fn respond(cmd: &str, args: &Value, m: &mut Mock) -> Result<Value, String> {
     if (cmd == "tap_native" || cmd == "wait_settled") && m.unsettled > 0 {
         m.unsettled -= 1;
         return Err("not settled after 3000 ms: still pending: `load`".into());
+    }
+    if cmd == "wait_settled" && m.no_wait_settled {
+        return Err("unknown command: wait_settled".into());
     }
     Ok(match cmd {
         "ping" => json!("pong"),
@@ -416,9 +421,13 @@ fn respond(cmd: &str, args: &Value, m: &mut Mock) -> Result<Value, String> {
                     m.link_levels = 0;
                 }
                 let reachable = if segs.last() == Some(&"bogus") { segs.len() - 1 } else { segs.len() };
+                let before = m.link_levels;
                 m.link_levels = (m.link_levels + 1).min(reachable);
                 m.path = format!("/{}", segs[..m.link_levels].join("/"));
-                return Ok(json!({ "reached": m.path, "complete": m.path == target, "routed": true }));
+                // As the app answers: a resume that moved no navigator
+                // reports `routed: false`.
+                let routed = args["resume"] != json!(true) || m.link_levels != before;
+                return Ok(json!({ "reached": m.path, "complete": m.path == target, "routed": routed }));
             }
             m.path = target;
             json!({ "reached": m.path.split('?').next().unwrap(), "complete": true, "routed": true })
@@ -1517,4 +1526,46 @@ fn regression_net_waits_for_the_nth_held_request_and_the_one_after() {
         app.net().wait_held_count(rule, 5);
     });
     assert!(msg.contains("wait_held_count(7, 5)") && msg.contains("holds 3 of 5"), "got: {msg}");
+}
+
+fn resumes(state: &Arc<Mutex<Mock>>) -> usize {
+    state.lock().unwrap().requests.iter().filter(|(c, a)| c == "open_link" && a["resume"] == true).count()
+}
+
+/// #3625: a link that stops short by design (a retired URL that lands on
+/// an area's root) came back only after the whole test timeout — 20 s a
+/// call in CrewForge. Once the app has settled and a resume moves the link
+/// no further, the stop is final, and the link comes back then.
+#[test]
+fn regression_a_link_that_stops_short_comes_back_once_the_app_has_settled() {
+    let (addr, state) = spawn_mock_app_with(Mock::default());
+    let mut app = App::connect(addr).unwrap();
+    app.set_timeout(Duration::from_secs(20));
+    let started = Instant::now();
+    let outcome = app.try_open_link("myapp://projects/7/bogus");
+    assert!(started.elapsed() < Duration::from_secs(2), "took {:?}", started.elapsed());
+    assert_eq!(outcome, robot_test::LinkOutcome { routed: true, reached: "/projects/7".into(), complete: false });
+    assert_eq!(resumes(&state), 2, "one resume that moved it, one that did not");
+
+    // While the app is busy the link is carried on: the stop isn't final
+    // until it has settled.
+    state.lock().unwrap().unsettled = 3;
+    let before = resumes(&state);
+    let outcome = app.try_open_link("myapp://projects/7/bogus");
+    assert_eq!(outcome.reached, "/projects/7");
+    assert!(resumes(&state) - before >= 3, "resumed while unsettled");
+    assert_eq!(state.lock().unwrap().unsettled, 0);
+}
+
+/// An app from before `wait_settled` can't say when a stop is final: the
+/// link is resumed until the timeout, as before.
+#[test]
+fn a_link_on_an_app_without_wait_settled_is_resumed_until_the_timeout() {
+    let (addr, state) = spawn_mock_app_with(Mock { no_wait_settled: true, ..Mock::default() });
+    let mut app = App::connect(addr).unwrap();
+    app.set_timeout(Duration::from_millis(400));
+    let started = Instant::now();
+    assert_eq!(app.try_open_link("myapp://projects/7/bogus").reached, "/projects/7");
+    assert!(started.elapsed() >= Duration::from_millis(400));
+    assert!(resumes(&state) > 2);
 }

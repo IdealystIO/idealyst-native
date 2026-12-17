@@ -305,6 +305,14 @@ pub enum FindMode {
     Last,
 }
 
+/// How long `open_link` carries a link on to navigators that mount late.
+const OPEN_LINK_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The longest one `wait_settled` inside `open_link` may take: the app's
+/// own default bound for one wait (runtime-vocabulary's `robot/settle.rs`),
+/// under the 5 s the relay holds a request open.
+const OPEN_LINK_SETTLE_BOUND: std::time::Duration = std::time::Duration::from_millis(3_000);
+
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct RobotInspect {
     pub element_id: u64,
@@ -2262,11 +2270,41 @@ impl CatalogService {
             Ok(v) => v,
             Err(e) => return Ok(CallToolResult::error(vec![Content::text(e.to_string())])),
         };
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        // A link that stops short (a segment no screen matches, a tab the
+        // reader may not open) is final once the app has settled — a
+        // navigator still to mount waits on a lazy chunk or a request,
+        // both pending work — and a resume moves it no further; it comes
+        // back then, not after the whole window. robot-test's
+        // `try_open_link` does the same.
+        let deadline = std::time::Instant::now() + OPEN_LINK_WINDOW;
+        let mut can_settle = true;
         while answer["routed"] == true && answer["complete"] == false && std::time::Instant::now() < deadline {
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            let mut settled = false;
+            if can_settle {
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                let bound = left.min(OPEN_LINK_SETTLE_BOUND).as_millis() as u64;
+                match bridge.call("wait_settled", json!({ "timeout_ms": bound })).await {
+                    Ok(_) => settled = true,
+                    // An app too old for the verb: resume on a timer.
+                    Err(e) if e.to_string().contains("unknown command") => can_settle = false,
+                    Err(_) => {}
+                }
+            }
+            if !can_settle {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
             match bridge.call("open_link", json!({ "url": args.url, "resume": true })).await {
-                Ok(v) => answer = v,
+                Ok(mut v) => {
+                    let moved = v["reached"] != answer["reached"];
+                    // A resume's `routed` says whether that call moved a
+                    // navigator; whether one took the link is the first
+                    // answer's.
+                    v["routed"] = json!(true);
+                    answer = v;
+                    if settled && !moved {
+                        break;
+                    }
+                }
                 Err(e) => return Ok(CallToolResult::error(vec![Content::text(e.to_string())])),
             }
         }
@@ -7676,6 +7714,53 @@ mod tests {
         let got: Vec<(&str, serde_json::Value)> =
             seen.iter().filter(|(c, _)| c != "health").map(|(c, a)| (c.as_str(), a.clone())).collect();
         assert_eq!(got, expected);
+    }
+
+    /// #3625: a link that stops short by design (a segment no screen
+    /// matches) came back only after the 5 s window. Once the app has
+    /// settled and a resume moves it no further, the stop is final.
+    #[tokio::test]
+    async fn regression_open_link_returns_a_stopped_link_once_the_app_has_settled() {
+        use std::sync::{Arc, Mutex};
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let log = seen.clone();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (r, mut w) = stream.into_split();
+            let mut lines = BufReader::new(r).lines();
+            // One level more per call, up to `/projects/7`.
+            let mut level = 0;
+            while let Ok(Some(line)) = lines.next_line().await {
+                let req: serde_json::Value = serde_json::from_str(&line).unwrap();
+                let cmd = req["cmd"].as_str().unwrap().to_string();
+                let ok = match cmd.as_str() {
+                    "open_link" => {
+                        let before = level;
+                        level = (level + 1).min(2);
+                        let reached = ["/projects", "/projects/7"][level - 1];
+                        // As the app answers: a resume that moved nothing
+                        // routed nothing.
+                        json!({ "reached": reached, "complete": false, "routed": level != before })
+                    }
+                    "wait_settled" => json!({ "waited_ms": 16 }),
+                    _ => json!("ok"),
+                };
+                log.lock().unwrap().push(cmd);
+                let resp = json!({ "id": req["id"], "ok": ok });
+                w.write_all(format!("{resp}\n").as_bytes()).await.unwrap();
+            }
+        });
+        let svc = CatalogService::with_robot_mode(true, Some(addr.to_string()));
+        let started = std::time::Instant::now();
+        let r = svc.open_link(Parameters(RobotOpenLink { url: "myapp://projects/7/bogus".into(), app: None })).await.unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "took {:?}", started.elapsed());
+        let answer: serde_json::Value = serde_json::from_str(&r.content[0].as_text().unwrap().text).unwrap();
+        assert_eq!(answer, json!({ "reached": "/projects/7", "complete": false, "routed": true }));
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen, ["open_link", "wait_settled", "open_link", "wait_settled", "open_link"]);
     }
 
     /// #3627: a native stack keeps the screens under the top one mounted

@@ -526,9 +526,9 @@ impl App {
     /// Returns `false` when no navigator took the link (an interceptor
     /// claimed it, or no screen matches); `true` once the full path shows.
     /// Panics, naming the path it did reach, when the link was taken but
-    /// stops short within the timeout (a segment no screen matches). See
+    /// stops short (a segment no screen matches). See
     /// [`try_open_link`](Self::try_open_link) for the outcome without the
-    /// panic.
+    /// panic, for a link meant to stop short.
     pub fn open_link(&mut self, url: &str) -> bool {
         let outcome = self.try_open_link(url);
         if outcome.routed && !outcome.complete {
@@ -541,11 +541,20 @@ impl App {
     }
 
     /// [`open_link`](Self::open_link), returning how far the link got
-    /// instead of panicking. Still waits up to the timeout for the path
-    /// to complete. Sending the link is an action, so a busy app fails it
-    /// at once (it is never delivered twice); carrying it on to
-    /// navigators that mount later only routes again, which is safe to
-    /// repeat.
+    /// instead of panicking — for a link meant to stop short (a retired
+    /// URL that lands on an area's root, a tab the reader may not open):
+    /// assert where it landed yourself. Sending the link is an action, so
+    /// a busy app fails it at once (it is never delivered twice); carrying
+    /// it on to navigators that mount later only routes again, which is
+    /// safe to repeat.
+    ///
+    /// A link that stops short comes back as soon as the stop is final,
+    /// not after the timeout: between resumes the app is asked to settle
+    /// (a navigator still to mount waits on a lazy chunk or a request,
+    /// both pending work), and once it has settled and a resume moves the
+    /// link no further, nothing more can. Up to the timeout while the app
+    /// stays busy with other work; an app too old for `wait_settled` is
+    /// resumed until the timeout.
     pub fn try_open_link(&mut self, url: &str) -> LinkOutcome {
         let first = self.call("open_link", json!({ "url": url }));
         let mut outcome = LinkOutcome::from_answer(&first)
@@ -555,13 +564,29 @@ impl App {
         }
         let deadline = Instant::now() + self.timeout;
         let _wait = crate::trace::wait(&format!("open_link({url:?})"));
+        let mut can_settle = true;
         while Instant::now() < deadline {
-            crate::trace::poll(POLL, crate::trace::After::NotYet);
+            // Waits in the app when it can, so no poll sleep after it.
+            let settled = can_settle && match self.settle_once(deadline) {
+                Some(settled) => settled,
+                None => {
+                    can_settle = false;
+                    false
+                }
+            };
+            if !can_settle {
+                crate::trace::poll(POLL, crate::trace::After::NotYet);
+            }
             match self.query("open_link", json!({ "url": url, "resume": true })) {
                 Ok(v) => {
-                    outcome = LinkOutcome::from_answer(&v)
+                    let next = LinkOutcome::from_answer(&v)
                         .unwrap_or_else(|| panic!("open_link: unexpected shape {v}"));
-                    if outcome.complete {
+                    let moved = next.reached != outcome.reached;
+                    // A resume's `routed` says whether THAT call moved a
+                    // navigator; whether one took the link is the first
+                    // answer's, and stays.
+                    outcome = LinkOutcome { routed: true, ..next };
+                    if outcome.complete || (settled && !moved) {
                         break;
                     }
                 }
@@ -570,6 +595,21 @@ impl App {
             }
         }
         outcome
+    }
+
+    /// One `wait_settled` for everything, bounded by `deadline`:
+    /// `Some(true)` settled, `Some(false)` not yet (pending work, or a busy
+    /// app), `None` when the app has no such verb (too old) — then the
+    /// caller can't tell.
+    fn settle_once(&mut self, deadline: Instant) -> Option<bool> {
+        match self.client.call("wait_settled", self.with_settle_bound(json!({}), deadline)) {
+            Ok(_) => Some(true),
+            Err(e) => match CallError::of(&e) {
+                Some(CallError::Verb(m)) if m.contains("unknown command") => None,
+                Some(_) => Some(false),
+                None => None,
+            },
+        }
     }
 
     /// Assert the current navigator's active path is `path`, waiting for it.

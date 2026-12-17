@@ -161,7 +161,10 @@ path the way a cold load of that URL does: a nested navigator that mounts
 only later (inside a `#[component(lazy)]` screen, or once its screen's
 data arrives) is moved as soon as it is up, and `App::open_link` waits
 for that — then fails naming the path it reached if a segment matches no
-screen.
+screen. A link meant to stop short (a retired URL that lands on an
+area's root) goes through `App::try_open_link`, which returns where it
+landed as soon as the app has settled and the link can move no further;
+assert on that.
 
 ## 3. Write the suite
 
@@ -557,7 +560,8 @@ waits **in the app** until the app has settled: no `robot::busy` work, no
 `net` request on the network (`#[server]` calls and resource fetches) and
 no animation that finishes running (a forever loop like a spinner doesn't
 count), and the element holding still for a frame. Then it taps where the
-element rests. Sockets, subscriptions and timers never count. A test
+element rests. A `#[component(lazy)]` chunk still loading counts too.
+Sockets, subscriptions and timers never count. A test
 needs no `sleep` and no "read the frame twice" helper.
 
 For one component, wait on its locator. The wait includes foreground

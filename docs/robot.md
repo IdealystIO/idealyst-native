@@ -234,6 +234,9 @@ element:
   holds with `net.intercept`, nor one sent with `RequestBuilder::background()`),
   and no animation that finishes running (`AnimatedValue` tweens, springs,
   sequences; a `Repeat::Forever` loop such as a spinner is left out).
+  A `#[component(lazy)]` chunk still loading counts too, held by the
+  component it sits in: the screen it carries (and any navigator in it)
+  is not up yet.
   Sockets, SSE, subscriptions and timers are never counted: they never
   finish. Live stylesheet transitions count on backends that interpolate
   styles. The web backend queries CSS transitions on each registered node.
@@ -712,7 +715,7 @@ Deep links need no SDK: `open_link {url}` delivers a URL as the OS would
 |---|---|
 | Tree | `get_snapshot`, `get_children`, `get_parent`, `count_elements` |
 | Geometry / rendering | `get_frame`, `get_absolute_frame`, `get_device_frame`, `get_style`, `introspect_native`, `introspect_subtree`, `screenshot` |
-| Navigation | `list_navigators`, `get_navigator_state`, `navigate {nav_id, action: push\|replace\|reset\|pop, path}`, `open_link {url}` (a deep / universal link, as the OS delivers one: observers, interceptors, then the navigators; answers `{reached, complete, routed}` — the deepest path the shown navigators reached, whether that is the whole link, and whether a navigator took it at all; a nested navigator that mounts later (a lazy screen, a data fetch) is moved by `open_link {url, resume: true}`, which routes again without re-running observers or interceptors). Navigator entries carry `query` (the active screen's decoded query parameters) and `href` (`active_path` plus the encoded query); `active_path` itself is path-only |
+| Navigation | `list_navigators`, `get_navigator_state`, `navigate {nav_id, action: push\|replace\|reset\|pop, path}`, `open_link {url}` (a deep / universal link, as the OS delivers one: observers, interceptors, then the navigators; answers `{reached, complete, routed}` — the deepest path the shown navigators reached, whether that is the whole link, and whether a navigator took it at all; a nested navigator that mounts later (a lazy screen, a data fetch) is moved by `open_link {url, resume: true}`, which routes again without re-running observers or interceptors (its `routed` says whether that call moved a navigator); a client waits for `wait_settled` between resumes, and a link still short once the app has settled and a resume moves it no further has stopped for good). Navigator entries carry `query` (the active screen's decoded query parameters) and `href` (`active_path` plus the encoded query); `active_path` itself is path-only |
 | Components | `list_components` (mounted instances), `get_component {instance_id}` (live props), `invoke_method {instance_id, method, args}` |
 | Signals | `list_watched_signals`, `read_signal`, `write_signal` (`watch_signal_writable` only), `get_signal_history` |
 | Functions | `list_functions`, `call_function`, `poll_function` (above) |
@@ -894,7 +897,10 @@ fn sign_in(app: &mut App) {
   (each with `query` and `href`), `open_link(url)` (waits until the whole
   path shows, nested navigators that mount late included, and panics
   naming the path it reached otherwise; `try_open_link` returns the
-  `LinkOutcome` instead), `call_function(name, args)` /
+  `LinkOutcome` instead, for a link meant to stop short. Between resumes
+  it lets the app settle, and a link that has stopped short comes back
+  once the app has settled and a resume moves it no further, not after
+  the timeout), `call_function(name, args)` /
   `try_call_function` / `functions()` (waits for the function to register
   and for an async one to finish), `component(name).invoke(method, args)` / `.prop(name)`,
   `signal(name).assert_eq` / `.value()` / `.set(v)` /

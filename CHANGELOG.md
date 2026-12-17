@@ -2110,6 +2110,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A deep link that stops short by design comes back once the app has
+  settled** (`robot-test` minor, `mcp-server` minor, `runtime-vocabulary`
+  minor; #3625). `App::try_open_link` and the MCP `open_link` wait for the
+  app to settle between resumes, and return as soon as the app has settled
+  and a resume moves the link no further. A retired URL that lands on an
+  area's root used to take the whole timeout (20 s a call in CrewForge).
+  A `#[component(lazy)]` chunk that is still loading now counts as pending
+  work for the robot's settle, held by the component it sits in, so
+  actions wait for the screen it carries. An app without `wait_settled`
+  is resumed until the timeout, as before.
+  [Robot](docs/robot.md#robot-test-idea_test).
+
 - **A closure literal reaches a component's handler prop under `ui!`**
   (`runtime-macros-expand` minor, `runtime-vocabulary` minor; #3511).
   `Tabs(on_change = move |key| active.set(key.to_uppercase()))` and
