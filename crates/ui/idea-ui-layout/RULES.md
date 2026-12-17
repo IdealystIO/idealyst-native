@@ -499,7 +499,9 @@ on a phone.**
 
 `FieldGrid(columns = 2_usize) { … }`, `md` apart both ways. A field
 that must span the row is wrapped in `FieldGridRow`. Reading order is
-source order at every width.
+source order at every width. The columns are always equal: a field
+with fixed-width adornments (AM/PM chips, a unit suffix) fits the
+column it is given and never widens it.
 
 ### label-value
 **A read-only fact is its label and its value: beside each other when

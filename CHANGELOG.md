@@ -6394,6 +6394,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **idea-ui-layout** — `FieldGrid` columns stay equal on the web when a
+  field has fixed-width adornments (#3611). The tracks were `1fr`, whose
+  CSS minimum is the widest field's min-content, so a time field's AM/PM
+  chips widened their column and pushed the next one past the grid's
+  edge. They are `minmax(0, 1fr)` now. Patch.
+
 - **canvas-vello, render-wgpu** — Canvases on the GPU host no longer hold
   about 165 MB of GPU memory each (#3618). A vello renderer sizes its
   working buffers for vello's busiest test scenes, whatever the canvas

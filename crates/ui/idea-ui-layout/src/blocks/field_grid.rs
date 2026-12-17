@@ -48,6 +48,16 @@ pub fn FieldGrid(props: FieldGridProps) -> Element {
     }
 }
 
+/// One column track: an equal share of the row whose minimum is zero
+/// (`minmax(0, 1fr)`). A bare `1fr` has an `auto` minimum, the widest
+/// field's min-content, so a field with intrinsic-width adornments (a
+/// time input's AM/PM chips) widened its own track and pushed the row's
+/// last column past the grid's edge. With a zero minimum the columns stay
+/// equal and each field fits the width it is given.
+fn column() -> TrackSize {
+    TrackSize::Minmax(Box::new(TrackSize::Px(0.0)), Box::new(TrackSize::Fr(1.0)))
+}
+
 // One sheet per column count rather than a variant: a variant arm cannot
 // be scoped to a breakpoint, and the phone is one column whatever the
 // count.
@@ -55,7 +65,7 @@ stylesheet! {
     FieldGridOne<idea_ui::IdeaThemeRef> {
         base(t) {
             display: DisplayKind::Grid,
-            grid_template_columns: vec![TrackSize::Fr(1.0)],
+            grid_template_columns: vec![column()],
             gap: t.spacing.md(),
             width: Length::pct(100.0),
         }
@@ -66,12 +76,12 @@ stylesheet! {
     FieldGridTwo<idea_ui::IdeaThemeRef> {
         base(t) {
             display: DisplayKind::Grid,
-            grid_template_columns: vec![TrackSize::Fr(1.0)],
+            grid_template_columns: vec![column()],
             gap: t.spacing.md(),
             width: Length::pct(100.0),
         }
         breakpoint sm(_t) {
-            grid_template_columns: vec![TrackSize::Fr(1.0), TrackSize::Fr(1.0)],
+            grid_template_columns: vec![column(), column()],
         }
     }
 }
@@ -80,12 +90,12 @@ stylesheet! {
     FieldGridThree<idea_ui::IdeaThemeRef> {
         base(t) {
             display: DisplayKind::Grid,
-            grid_template_columns: vec![TrackSize::Fr(1.0)],
+            grid_template_columns: vec![column()],
             gap: t.spacing.md(),
             width: Length::pct(100.0),
         }
         breakpoint sm(_t) {
-            grid_template_columns: vec![TrackSize::Fr(1.0), TrackSize::Fr(1.0), TrackSize::Fr(1.0)],
+            grid_template_columns: vec![column(), column(), column()],
         }
     }
 }
