@@ -465,6 +465,15 @@
 //!   is merely selected, only while no text field holds the keyboard
 //!   (`text_entry_focused()`). Otherwise the arrows in a search box would
 //!   move the table.
+//! - **Leaving.** A mouse press outside the table, and Escape on the
+//!   selected cell, set `current` to `None`, as a click away does in a
+//!   spreadsheet. The press clears once it has been handled (its click
+//!   has run), and only if nothing moved the cell meanwhile, so a toolbar
+//!   button outside the table still reads the cell it acts on. An open
+//!   editor is left alone: Escape closes it first. `clear_on_leave(false)`
+//!   keeps the cell, for a toolbar whose menu acts on it over a second
+//!   press. A finger tap outside does not clear it: the runtime has no
+//!   app-level touch listener (`on_pointer` hears the mouse only).
 //! - **Editors.** `editor(column, f)` builds what the cell shows while it
 //!   is edited, drawn over the cell's content in the `cell_cursor` layer
 //!   (the table's surface under it, the ring around it), so the cell's box
@@ -482,7 +491,26 @@
 //! - **The look.** The ring and the editor's layer are the `cell_cursor`
 //!   slot, `mode` `selected` or `editing`: restyle it with
 //!   `TableStyles::restyle`, or per table with
-//!   `TableSlotStyles::cell_cursor`.
+//!   `TableSlotStyles::cell_cursor`. To style the current cell ITSELF
+//!   (a fill behind its value, an inset ring that a rounded frame never
+//!   clips), use `body_cell`'s `cursor` axis ([`TableCursor`]: `Off`,
+//!   `Selected`, `Editing`, set on every cell that can be current) and
+//!   turn the layer's ring and fill off with `TableCells::ring(false)`.
+//!   A fill goes in compounds with [`TableRowHovered`], since the row's
+//!   resting `transparent`, its tone and a frozen column's surface sort
+//!   after the `cursor` axis; a compound in a restyle layers after them
+//!   all:
+//!
+//!   ```ignore
+//!   TableStyles::restyle(|s| {
+//!       for hovered in [TableRowHovered::Off, TableRowHovered::On] {
+//!           s.body_cell().compound((TableCursor::Selected, hovered), |t| StyleRules {
+//!               background: Some(t.color.surface_alt()),
+//!               ..Default::default()
+//!           });
+//!       }
+//!   });
+//!   ```
 //! - **Scrolling.** A cell moved to by the keyboard scrolls into view on
 //!   both axes, past the frozen header and frozen columns, as far as it
 //!   needs. A built table scrolls only on the axes it owns (`scroll_x`,
@@ -2099,6 +2127,14 @@ pub fn Table(mut props: TableProps) -> Element {
         }
         None => table,
     };
+    // The current cell tells a press inside the table from one outside it
+    // by the table's whole box (header and frame included): unbound, every
+    // press read as outside, and a press on the header or a row's ⋯ menu
+    // cleared the cell (`TableCells::clear_on_leave`).
+    let table = match cursor.as_ref() {
+        Some(cursor) => table.bind_surface(cursor.frame),
+        None => table,
+    };
     let surface = match edges {
         Some(edges) => table.on_scroll_edges(move |e| edges.set(e)).into_element(),
         None => table.into_element(),
@@ -2150,6 +2186,15 @@ fn wire_cursor_cell(
     frames: &Rc<RefCell<CellFrames>>,
 ) {
     table::map_cell_application(cell, Rc::new(|app| app.with("anchor", "on")));
+    // The cell's own `cursor` axis, for an app that styles the current
+    // cell on the cell (`TableCells::ring(false)`). A memo, so a move of
+    // the current cell restyles the cell it left and the one it reached,
+    // not every cell of the table.
+    let mode = {
+        let (cursor, row, column) = (cursor.clone(), row.clone(), column.clone());
+        runtime_core::memo(move || cursor.mode(&row, &column))
+    };
+    table::map_cell_style(cell, Rc::new(move |app| app.set_axis(cursor::cell_axis(mode.get()))));
     let at = CellRef { row: row.clone(), column: column.clone() };
     let press: Rc<dyn Fn()> = {
         let (cursor, at) = (cursor.clone(), at.clone());

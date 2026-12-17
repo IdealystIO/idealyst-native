@@ -102,7 +102,7 @@ use super::select::{select_all_line, select_row_box_live};
 use super::styles::{TableDivider, TableDrag, TableInteractive, TableRowHovered, TableSlotStyles, TableStyles};
 use super::virtual_column_reorder::VirtualColumnReorder;
 use super::virtual_reorder::VirtualReorder;
-use super::cursor::{cursor_layer, reveal_span, CellGrid, CellRef, Cursor};
+use super::cursor::{cell_axis, cursor_layer, reveal_span, CellGrid, CellMode, CellRef, Cursor};
 use super::{
     added_column_growth, cell_text_children, select_cell_axes, side_inset, sort_indicator, CellTone, ColumnId,
     ColumnPin, ColumnWidths, InsetSide, RowId, RowTone, SortState, TableColumn, TableEmpty,
@@ -1587,10 +1587,28 @@ fn body_cell(shared: &Rc<Shared>, col: usize, row: Memo<usize>) -> Element {
             hovered.get() == r || pressed.get() == r
         })
     });
+    // The cell's own `cursor` axis (`TableCells::ring(false)` styles the
+    // current cell here): a memo, so moving the current cell restyles the
+    // cell it left and the one it reached. `None` for a column that can't
+    // hold the cursor.
+    let cursor_mode = match (shared.cursor.as_ref(), &shared.cols[col]) {
+        (Some(cursor), GridCol::Author(c)) if cursor.holds(&c.id) => {
+            let (cursor, column) = (cursor.clone(), c.id.clone());
+            Some(memo(move || {
+                let r = row.get();
+                items.with(|v| v.get(r).map(|(id, _)| id.clone())).map_or(CellMode::Off, |id| cursor.mode(&id, &column))
+            }))
+        }
+        _ => None,
+    };
     let style = {
         let shared = shared.clone();
         move || {
             let app = shared.inset(col, shared.frozen_axes(col, base.clone()));
+            let app = match cursor_mode {
+                Some(mode) => app.set_axis(cell_axis(mode.get())),
+                None => app,
+            };
             let app = match tone.as_ref().map(|f| f(row.get())) {
                 Some(t) if t != RowTone::None => app.set_axis(t),
                 _ => app,

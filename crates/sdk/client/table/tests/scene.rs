@@ -2101,3 +2101,33 @@ fn regression_591_web_region_rows_join_the_grid() {
     assert!(html.contains("alpha") && html.contains("beta"), "{html}");
     assert_eq!(html.matches("role=\"cell\"").count(), 4, "region cells take the grid's roles: {html}");
 }
+
+/// `bind_surface` hands out the table's outermost node — the surface a
+/// styled table sits in, with its slots and scroller inside, or the plain
+/// table's outer node — so a caller can tell a press inside the table
+/// from one outside it (idea-ui's current cell, #3637).
+#[test]
+fn bind_surface_binds_the_outermost_node_of_every_native_shape() {
+    use runtime_shared::{Ref, ViewHandle};
+    let style = || StyleProp::Static(Rc::new(runtime_vocabulary::glue::StyleRules::default()));
+    let shapes: Vec<(&str, Box<dyn Fn() -> table::TableBound>)> = vec![
+        ("plain", Box::new(|| table(TableProps { children: vec![row(2)], ..Default::default() }))),
+        ("styled", Box::new(move || table(TableProps { children: vec![row(2)], ..Default::default() }).with_style(style()))),
+        (
+            "scrolling",
+            Box::new(move || {
+                table(TableProps { children: vec![row(2)], scroll_x: true, ..Default::default() }).with_style(style())
+            }),
+        ),
+    ];
+    for (shape, build) in shapes {
+        let surface: Ref<ViewHandle> = Ref::new();
+        let t = build().bind_surface(surface).into_element();
+        let (root, _) = peel_owned(t);
+        let prim = take_view_prim(&root);
+        assert!(prim.ref_fill.is_some(), "{shape}: the outermost view takes the surface's binder");
+        let unbound = build().into_element();
+        let (root, _) = peel_owned(unbound);
+        assert!(take_view_prim(&root).ref_fill.is_none(), "{shape}: nothing bound without bind_surface");
+    }
+}

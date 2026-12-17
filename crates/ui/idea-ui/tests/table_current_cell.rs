@@ -140,6 +140,7 @@ fn virtual_table(count: usize, enter: EnterMove) -> Virtual {
 /// [`virtual_table`], with `more` adding to its `TableCells`.
 fn virtual_table_with(count: usize, enter: EnterMove, more: impl FnOnce(TableCells) -> TableCells) -> Virtual {
     let h = host_mock::Harness::new();
+    runtime_vocabulary::backend::install_env_services(&h.backend);
     let heard = Rc::new(Heard { accept: Cell::new(true), ..Default::default() });
     let made = Cell::new(None);
     let tree = h.world.enter(|| {
@@ -396,6 +397,9 @@ fn built_table() -> Built {
 fn built_table_with(more: impl FnOnce(TableCells) -> TableCells) -> Built {
     host_mock::pump::install_scheduler();
     let h = host_mock::Harness::new();
+    // The app-level pointer source, so a press outside the table reaches
+    // its `on_pointer` listener (`mouse`).
+    runtime_vocabulary::backend::install_env_services(&h.backend);
     let heard = Rc::new(Heard { accept: Cell::new(true), ..Default::default() });
     let made = Cell::new(None);
     let tree = h.world.enter(|| {
@@ -797,4 +801,236 @@ fn regression_a_rebuilt_tables_old_cursor_stops_hearing_keys() {
     // ever built.
     key(&t.h, "ArrowDown");
     assert_eq!(t.current(), Some(CurrentCell::selected(at("b", "hours"))));
+}
+
+// ---- leaving the table (LumiTask #3637) -------------------------------------
+
+/// Where the tables in these tests sit on screen.
+const TABLE_RECT: runtime_core::ViewportRect = runtime_core::ViewportRect { x: 0.0, y: 0.0, width: 800.0, height: 400.0 };
+const INSIDE: (f32, f32) = (200.0, 200.0);
+const OUTSIDE: (f32, f32) = (200.0, 600.0);
+
+/// Put every node on the table's rect, so the table's frame reports it.
+fn place_table(h: &host_mock::Harness) {
+    let nodes: Vec<host_mock::Node> = h.shared.kinds.borrow().keys().copied().collect();
+    for n in nodes {
+        h.place(n, TABLE_RECT);
+    }
+}
+
+/// An app-level mouse event, as the platform's pointer source sends it.
+fn mouse(h: &host_mock::Harness, phase: runtime_core::PointerPhase, button: runtime_core::MouseButton, (x, y): (f32, f32)) {
+    let sink = h.shared.pointer_sink.borrow().clone().expect("the table listens to the app's pointer");
+    h.world.enter(|| sink.event(&runtime_core::AppPointerEvent { button: Some(button), ..runtime_core::AppPointerEvent::new(phase, x, y) }));
+    h.flush();
+}
+
+/// A whole primary click at `at`: down and up, without running the task
+/// after it.
+fn click(h: &host_mock::Harness, at: (f32, f32)) {
+    use runtime_core::{MouseButton, PointerPhase};
+    mouse(h, PointerPhase::Down, MouseButton::Primary, at);
+    mouse(h, PointerPhase::Up, MouseButton::Primary, at);
+}
+
+/// The task after the press's whole dispatch.
+fn after_press(h: &host_mock::Harness) {
+    h.world.enter(host_mock::pump::pump_timers);
+    h.flush();
+}
+
+/// CrewForge #3637: once a cell was current, a press outside the table only
+/// stopped its keys; the ring stayed on the cell for good. A press outside
+/// now clears a selected cell, in the built table and the virtualized one,
+/// once the press is over.
+#[test]
+fn regression_3637_a_press_outside_the_table_clears_the_selected_cell() {
+    let t = built_table();
+    place_table(&t.h);
+    tap_at(&t.h, t.cell("hours-a"), 0);
+    click(&t.h, OUTSIDE);
+    assert_eq!(
+        t.current(),
+        Some(CurrentCell::selected(at("a", "hours"))),
+        "still current while the press's click runs: a button outside the table reads it"
+    );
+    after_press(&t.h);
+    assert_eq!(t.current(), None, "cleared once the press is over");
+
+    host_mock::pump::install_scheduler();
+    let v = virtual_table(5, EnterMove::Down);
+    place_table(&v.h);
+    tap_at(&v.h, v.cell(HOURS, 2), 0);
+    click(&v.h, OUTSIDE);
+    after_press(&v.h);
+    assert_eq!(v.current(), None, "the virtualized table clears too");
+}
+
+#[test]
+fn a_press_inside_the_table_or_with_another_button_keeps_the_cell() {
+    let t = built_table();
+    place_table(&t.h);
+    tap_at(&t.h, t.cell("hours-a"), 0);
+    click(&t.h, INSIDE);
+    after_press(&t.h);
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("a", "hours"))), "a press inside the table");
+    use runtime_core::{MouseButton, PointerPhase};
+    mouse(&t.h, PointerPhase::Down, MouseButton::Secondary, OUTSIDE);
+    mouse(&t.h, PointerPhase::Up, MouseButton::Secondary, OUTSIDE);
+    after_press(&t.h);
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("a", "hours"))), "a right-click outside");
+}
+
+/// The app moved the cell while the press outside was down (a toolbar
+/// button's own action): the press leaves the new cell alone.
+#[test]
+fn a_press_outside_leaves_a_cell_the_app_moved_meanwhile() {
+    let t = built_table();
+    place_table(&t.h);
+    tap_at(&t.h, t.cell("hours-a"), 0);
+    use runtime_core::{MouseButton, PointerPhase};
+    mouse(&t.h, PointerPhase::Down, MouseButton::Primary, OUTSIDE);
+    t.h.world.enter(|| t.current.set(Some(CurrentCell::selected(at("c", "hours")))));
+    mouse(&t.h, PointerPhase::Up, MouseButton::Primary, OUTSIDE);
+    after_press(&t.h);
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("c", "hours"))));
+}
+
+#[test]
+fn a_press_outside_leaves_an_open_editor_and_clear_on_leave_false_keeps_the_cell() {
+    let t = built_table();
+    place_table(&t.h);
+    let cell = t.cell("hours-a");
+    tap_at(&t.h, cell, 0);
+    tap_at(&t.h, cell, 1_000);
+    click(&t.h, OUTSIDE);
+    after_press(&t.h);
+    assert_eq!(t.current(), Some(CurrentCell::editing(at("a", "hours"))), "the editor's press is its own");
+
+    let t = built_table_with(|c| c.clear_on_leave(false));
+    place_table(&t.h);
+    tap_at(&t.h, t.cell("hours-a"), 0);
+    click(&t.h, OUTSIDE);
+    after_press(&t.h);
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("a", "hours"))), "kept");
+    key(&t.h, "Escape");
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("a", "hours"))), "Escape keeps it too");
+}
+
+/// CrewForge #3637: Escape on a selected cell did nothing (it only closed
+/// an editor). It now takes the table back to no cell; in an editor it
+/// still closes the editor first.
+#[test]
+fn regression_3637_escape_clears_a_selected_cell() {
+    let t = built_table();
+    let cell = t.cell("hours-a");
+    tap_at(&t.h, cell, 0);
+    tap_at(&t.h, cell, 1_000);
+    key(&t.h, "Escape");
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("a", "hours"))), "the editor closes first");
+    key(&t.h, "Escape");
+    assert_eq!(t.current(), None, "then the selection clears");
+    key(&t.h, "ArrowDown");
+    assert_eq!(t.current(), None, "and the arrows have nothing to move");
+}
+
+// ---- the current cell on the cell's own styles (LumiTask #3643) ------------
+
+const SELECTED_FILL: &str = "#123456";
+const EDITING_FILL: &str = "#654321";
+
+/// The app's look for the current cell, on `body_cell` through its
+/// `cursor` axis: compounds with `row_hovered`, as the module docs say.
+fn restyle_current_cell() {
+    use idea_ui::{TableCursor, TableRowHovered, TableStyles};
+    use runtime_core::{Color, StyleRules, Tokenized};
+    TableStyles::restyle(|s| {
+        for hovered in [TableRowHovered::Off, TableRowHovered::On] {
+            for (state, fill) in [(TableCursor::Selected, SELECTED_FILL), (TableCursor::Editing, EDITING_FILL)] {
+                s.body_cell().compound((state, hovered), |_| StyleRules {
+                    background: Some(Tokenized::Literal(Color(fill.into()))),
+                    ..Default::default()
+                });
+            }
+        }
+    });
+}
+
+type Applied = Rc<RefCell<HashMap<host_mock::Node, runtime_core::StyleRules>>>;
+
+fn record_styles(h: &host_mock::Harness) -> Applied {
+    let applied: Applied = Rc::default();
+    let a = applied.clone();
+    h.set_style_line(move |node, rules| {
+        a.borrow_mut().insert(node, rules.clone());
+        format!("apply_style n{node}")
+    });
+    applied
+}
+
+fn fill(applied: &Applied, node: host_mock::Node) -> Option<String> {
+    applied.borrow().get(&node).and_then(|r| r.background.as_ref()).map(|c| c.resolve().0)
+}
+
+/// Whether `node` or anything under it last applied a style with a border.
+fn draws_ring(h: &host_mock::Harness, applied: &Applied, node: host_mock::Node) -> bool {
+    let ringed = |r: &runtime_core::StyleRules| r.border_top_color.as_ref().and_then(|c| c.name()) == Some("color-focus-ring")
+        && r.border_top_width.as_ref().is_some_and(|w| w.resolve() > 0.0);
+    applied.borrow().get(&node).is_some_and(ringed) || h.children_of(node).into_iter().any(|c| draws_ring(h, applied, c))
+}
+
+/// CrewForge #3643: an app could restyle only the `cell_cursor` layer over
+/// the current cell, never the cell, so a selected fill sat over the value
+/// as a wash and could not compose with the row's hover or tone. The cell
+/// now carries `cursor: off | selected | editing`, and `ring(false)` turns
+/// the table's own ring off.
+#[test]
+fn regression_3643_the_current_cell_carries_its_state_on_its_own_style() {
+    // Restyled at boot, before the table builds, as an app does.
+    let t = built_table_with(|c| {
+        restyle_current_cell();
+        c.ring(false)
+    });
+    let applied = record_styles(&t.h);
+    let (a, c) = (t.cell("hours-a"), t.cell("hours-c"));
+    tap_at(&t.h, a, 0);
+    assert_eq!(fill(&applied, a).as_deref(), Some(SELECTED_FILL), "the selected cell's own fill");
+    assert!(!draws_ring(&t.h, &applied, a), "ring(false): no ring layer");
+    tap_at(&t.h, a, 1_000);
+    assert_eq!(fill(&applied, a).as_deref(), Some(EDITING_FILL), "the editing arm");
+    assert!(!draws_ring(&t.h, &applied, a), "the editor's layer draws no ring either");
+    key(&t.h, "Escape");
+    tap_at(&t.h, c, 2_000);
+    assert_ne!(fill(&applied, a).as_deref(), Some(SELECTED_FILL), "the cell it left goes back");
+    assert_eq!(fill(&applied, c).as_deref(), Some(SELECTED_FILL));
+    t.h.world.enter(runtime_core::component_styles::__reset::<idea_ui::TableStyles>);
+}
+
+#[test]
+fn regression_3643_a_virtualized_tables_current_cell_carries_its_state_too() {
+    let t = virtual_table_with(5, EnterMove::Down, |c| {
+        restyle_current_cell();
+        c.ring(false)
+    });
+    let applied = record_styles(&t.h);
+    let (here, below) = (t.cell(HOURS, 1), t.cell(HOURS, 2));
+    tap_at(&t.h, here, 0);
+    assert_eq!(fill(&applied, here).as_deref(), Some(SELECTED_FILL));
+    assert!(!draws_ring(&t.h, &applied, here));
+    key(&t.h, "ArrowDown");
+    assert_ne!(fill(&applied, here).as_deref(), Some(SELECTED_FILL));
+    assert_eq!(fill(&applied, below).as_deref(), Some(SELECTED_FILL));
+    t.h.world.enter(runtime_core::component_styles::__reset::<idea_ui::TableStyles>);
+}
+
+/// Nothing changes for an app that doesn't opt in: the ring is the look,
+/// and the cell's `cursor` arms are empty.
+#[test]
+fn the_ring_stays_the_default_look() {
+    let t = built_table();
+    let applied = record_styles(&t.h);
+    let a = t.cell("hours-a");
+    tap_at(&t.h, a, 0);
+    assert!(draws_ring(&t.h, &applied, a));
+    assert_ne!(fill(&applied, a).as_deref(), Some(SELECTED_FILL));
 }

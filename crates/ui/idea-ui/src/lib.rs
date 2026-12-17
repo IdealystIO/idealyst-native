@@ -298,7 +298,7 @@ pub use components::table::{
     TableAlign, TableAnchor, TableCellPadding, TableDivider, TableDrag, TableDragging, TableDropTarget, TableEdge,
     TableInsetLeft, TableInsetRight, TableInteractive, TablePinEdge, TablePinned, TablePlaced, TableRevealed,
     TableRowHovered, TableRowKind, TableScroll, TableSection, TableShown, TableSpan, TableStickyHeader,
-    TableTextTone, TableTruncate, TableMode,
+    TableTextTone, TableTruncate, TableMode, TableCursor, TableRing,
     CellEdit, CellEditor, CellRef, CurrentCell, EnterMove, TableCells,
     VirtualRows,
     ACTIONS_COLUMN_WIDTH_PX, CARD_CELL_CAP,

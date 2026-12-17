@@ -11,6 +11,20 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A Table's current cell clears when the reader leaves the table**
+  (`idea-ui` minor, `table` minor; #3637). With `Table(cells = …)`, a mouse press
+  outside the table and Escape on a selected cell set `current` to
+  `None`, as a click away does in a spreadsheet. The press clears once
+  its click has run, and only if nothing moved the cell meanwhile, so a
+  toolbar button outside the table still reads the cell. An open editor
+  is left alone (Escape closes it first). A finger tap outside does not
+  clear it: the runtime has no app-level touch listener. A built table
+  now knows its own box for this (the `table` SDK's new
+  `TableBound::bind_surface`); before, every press counted as outside it.
+  **Migration:** pass `TableCells::clear_on_leave(false)` to keep the
+  cell, for a toolbar whose menu acts on it over a second press.
+  [Table](crates/ui/idea-ui/src/components/table/mod.rs).
+
 - **IconButton, and Select and Autocomplete rows, meet the 44 pt phone
   tap target** (`idea-ui` minor; #3638, #3612). Below the touch release
   (`Md`, or the app's `set_touch_target_release`) an `IconButton` of any
@@ -2095,6 +2109,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `scroll_y` from `Default`.
 
 ### Added
+
+- **Style a Table's current cell on the cell itself** (`idea-ui` minor;
+  #3643). `body_cell` has a `cursor` axis (`TableCursor::Off`,
+  `Selected`, `Editing`) on every cell that can be current, so a restyle
+  can give the selected cell a fill behind its value or an inset ring
+  that composes with the row's hover, tone and frozen column.
+  `TableCells::ring(false)` turns off the table's own ring and the fill
+  behind an open editor. A fill goes in compounds with `TableRowHovered`,
+  which sorts after `cursor`. The ring stays the default look.
 
 - **Robot waits for the Nth held request and for a signal to move**
   (`robot-test` minor; #3629). `app.net().wait_held_count(rule, n)`

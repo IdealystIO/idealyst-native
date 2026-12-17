@@ -477,6 +477,21 @@ component_styles! {
                 off(_t) {}
                 on(_t) { cursor: Cursor::Pointer }
             }
+            // The current cell (`Table(cells = …)`), on the cell itself:
+            // `selected` or `editing` on the one current cell of a table,
+            // `off` on every other cell that can be current. Empty arms: the
+            // table's own look is the `cell_cursor` layer, and an app that
+            // styles the cell here turns that off (`TableCells::ring(false)`).
+            // A FILL must be a compound with `row_hovered`, whose resting
+            // `transparent` (and the pinned and tone compounds) sort after
+            // this axis — `(TableCursor::Selected, TableRowHovered::Off)`
+            // and `…On`; an app compound layers after the built-in ones.
+            variant cursor {
+                #[default]
+                off(_t) {}
+                selected(_t) {}
+                editing(_t) {}
+            }
             // Explicit resting background — see `head_cell`. A body cell
             // has none of its own, so resting is TRANSPARENT rather than a
             // token: the table surface shows through exactly as before, and
@@ -933,6 +948,21 @@ component_styles! {
                     align_items: AlignItems::Stretch,
                     overflow: Overflow::Hidden,
                     padding_horizontal: t.spacing.sm(),
+                }
+            }
+            // `TableCells::ring(false)`: the app styles the current cell
+            // through `body_cell`'s `cursor` axis, so this layer draws no
+            // ring and, around an open editor, no fill of its own. Sorts
+            // after `mode`, so it wins over the `editing` arm's fill.
+            variant ring {
+                #[default]
+                on(_t) {}
+                off(_t) {
+                    border_top_width: 0.0,
+                    border_right_width: 0.0,
+                    border_bottom_width: 0.0,
+                    border_left_width: 0.0,
+                    background: Color("transparent".into()),
                 }
             }
         }

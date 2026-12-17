@@ -767,6 +767,7 @@ pub struct TableBound {
     on_viewport: Option<Rc<dyn Fn(f32)>>,
     head_corner: Option<StyleProp>,
     scroller: Option<ScrollerBinding>,
+    surface: Option<Ref<runtime_shared::ViewHandle>>,
 }
 table_wrapper_common!(TableBound);
 
@@ -825,11 +826,43 @@ impl TableBound {
         self.scroller = Some(ScrollerBinding { viewport: Some(viewport), ..binding });
         self
     }
+
+    /// Fill `surface` with the table's outermost node at mount: the
+    /// styled surface around the table (its frame, slots and scroller),
+    /// or the table itself when there is nothing around it. Its
+    /// `absolute_frame` is the whole table on screen, header and frame
+    /// included: what a caller asks whether a press landed in the table.
+    pub fn bind_surface(mut self, surface: Ref<runtime_shared::ViewHandle>) -> Self {
+        self.surface = Some(surface);
+        self
+    }
+}
+
+/// Chain `fill` onto the handle binder of `el`'s outermost node (through
+/// any `Owned` row scopes): a view (the surface, a native table's outer
+/// node) or a web `<table>`. Returns whether there was one.
+fn bind_outermost(el: &Element, fill: Box<dyn FnOnce(runtime_shared::ViewHandle)>) -> bool {
+    match el {
+        Element::Owned { element, .. } => bind_outermost(element, fill),
+        Element::Item { data, .. } => {
+            if let Some(c) = data.downcast_ref::<PrimCell<prims::ViewPrim>>() {
+                c.with_mut(|p| p.ref_fill = Some(chain_fill(p.ref_fill.take(), fill)));
+                true
+            } else if let Some(c) = data.downcast_ref::<PrimCell<TablePrim>>() {
+                c.with_mut(|p| p.ref_fill = Some(chain_fill(p.ref_fill.take(), fill)));
+                true
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
 }
 
 impl IntoElement for TableBound {
     fn into_element(self) -> Element {
-        build_table(TableParts {
+        let surface = self.surface;
+        let el = build_table(TableParts {
             // A `for i in 0..n` of rows is one repeat item until built
             // out; the table reads every row at build.
             rows: glue::expand_repeats(self.children),
@@ -843,7 +876,12 @@ impl IntoElement for TableBound {
             on_viewport: self.on_viewport,
             head_corner: self.head_corner,
             scroller: self.scroller,
-        })
+        });
+        if let Some(surface) = surface {
+            let bound = bind_outermost(&el, Box::new(move |h| glue::fill_ref_while_mounted(surface, h)));
+            debug_assert!(bound, "a table lowers to a view or a <table> at its root");
+        }
+        el
     }
 }
 
@@ -933,6 +971,7 @@ pub fn table(mut props: TableProps) -> TableBound {
         on_viewport: None,
         head_corner: props.head_corner.take(),
         scroller: None,
+        surface: None,
     }
 }
 

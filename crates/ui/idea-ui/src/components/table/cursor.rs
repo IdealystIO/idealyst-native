@@ -18,6 +18,15 @@
 //! rebuilt over the same current-cell signal inherits — and, while a
 //! cell is merely selected, only while no text field holds the keyboard:
 //! otherwise arrows pressed in a search box elsewhere would move the table.
+//!
+//! Leaving the table clears a selected cell, as a spreadsheet's click away
+//! does ([`TableCells::clear_on_leave`], on by default): a mouse press
+//! outside the table's frame and Escape on the selected cell both set the
+//! current cell to `None`. The press clears only once it has been handled
+//! (after its release and the click it makes), so a toolbar button outside
+//! the table still reads the cell it acts on. An open editor is never
+//! cleared this way: Escape closes it first, and a press outside is the
+//! editor's own (a pick from its menu).
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -29,7 +38,7 @@ use runtime_core::{
     Ref, Signal, StyleApplication, ViewHandle, WheelDefault,
 };
 
-use super::styles::{TableSlotStyles, TableStyles};
+use super::styles::{TableCursor, TableSlotStyles, TableStyles};
 use super::{ColumnId, RowId};
 
 /// One cell of a table: its row and its column.
@@ -197,6 +206,8 @@ pub struct TableCells {
     pub(super) activates: Vec<(ColumnId, Rc<dyn Fn(&RowId)>)>,
     pub(super) gate: Option<Rc<dyn Fn(&RowId, &ColumnId) -> bool>>,
     pub(super) skipped: Vec<ColumnId>,
+    pub(super) clear_on_leave: bool,
+    pub(super) ring: bool,
 }
 
 impl TableCells {
@@ -212,7 +223,54 @@ impl TableCells {
             activates: Vec::new(),
             gate: None,
             skipped: Vec::new(),
+            clear_on_leave: true,
+            ring: true,
         }
+    }
+
+    /// Whether leaving the table clears a selected cell: a mouse press
+    /// outside the table, or Escape on the selected cell, sets the current
+    /// cell to `None`, as a click away does in a spreadsheet. Default
+    /// `true`. Turn it off when something outside the table acts on the
+    /// current cell over more than one press (a toolbar menu whose item
+    /// edits the selected cell).
+    ///
+    /// The press clears once it has been handled, so a button outside the
+    /// table still reads the cell from its `on_click`; and only if nothing
+    /// moved the cell meanwhile. A finger tap outside the table does not
+    /// clear it: there is no app-level touch listener to hear it.
+    pub fn clear_on_leave(mut self, on: bool) -> Self {
+        self.clear_on_leave = on;
+        self
+    }
+
+    /// Whether the table draws the current cell's look itself: a ring over
+    /// the selected cell, and the ring and the table's fill behind an open
+    /// editor. Default `true`. Turn it off when the app styles the cell
+    /// through `body_cell`'s `cursor` axis ([`TableCursor`](super::styles::TableCursor)),
+    /// a fill behind the value or an inset ring that composes with the
+    /// row's hover, tone and frozen column:
+    ///
+    /// ```ignore
+    /// TableStyles::restyle(|s| {
+    ///     // Compounds: the row's resting `transparent`, its tone and a
+    ///     // frozen column's surface sort after the `cursor` axis.
+    ///     for hovered in [TableRowHovered::Off, TableRowHovered::On] {
+    ///         s.body_cell().compound((TableCursor::Selected, hovered), |t| StyleRules {
+    ///             background: Some(t.color.surface_alt()),
+    ///             ..Default::default()
+    ///         });
+    ///     }
+    /// });
+    /// TableCells::new(current).ring(false)
+    /// ```
+    ///
+    /// The editor still opens over the cell's content, now without a fill
+    /// of its own: the cell's `editing` arm shows through around it, so
+    /// give the editor an opaque control (a `Field`) or the arm a fill.
+    pub fn ring(mut self, on: bool) -> Self {
+        self.ring = on;
+        self
     }
 
     /// Where Enter leaves the selection after saving an edit.
@@ -377,6 +435,15 @@ pub(super) enum CellMode {
     Editing,
 }
 
+/// The `body_cell` `cursor` arm a cell in `mode` takes.
+pub(super) fn cell_axis(mode: CellMode) -> TableCursor {
+    match mode {
+        CellMode::Off => TableCursor::Off,
+        CellMode::Selected => TableCursor::Selected,
+        CellMode::Editing => TableCursor::Editing,
+    }
+}
+
 impl CellMode {
     pub(super) fn of(current: &Option<CurrentCell>, row: &RowId, column: &ColumnId) -> CellMode {
         match current {
@@ -427,6 +494,12 @@ pub(super) struct Cursor {
     /// The table's frame, for telling a press inside the table from one
     /// outside it.
     pub(super) frame: Ref<ViewHandle>,
+    /// The selected cell a primary press outside the table found, which
+    /// that press clears once it is over ([`TableCells::clear_on_leave`]).
+    leaving: RefCell<Option<CurrentCell>>,
+    /// The deferred clear of [`Self::leaving`], run after the release's
+    /// whole dispatch.
+    leave_task: RefCell<Option<ScheduledTask>>,
 }
 
 impl Cursor {
@@ -440,6 +513,8 @@ impl Cursor {
             taken: RefCell::new(None),
             reveal: RefCell::new(None),
             frame: Ref::new(),
+            leaving: RefCell::new(None),
+            leave_task: RefCell::new(None),
         })
     }
 
@@ -468,7 +543,7 @@ impl Cursor {
         let weak = Rc::downgrade(self);
         runtime_core::on_pointer_with(WheelDefault::Passive, move |ev| {
             if let Some(c) = weak.upgrade() {
-                c.pointer(ev);
+                c.pointer(&c, ev);
             }
             PointerOutcome::Default
         });
@@ -501,6 +576,8 @@ impl Cursor {
     /// editing saves first, and stays put when the save refuses.
     pub(super) fn press(&self, cell: CellRef) {
         self.engage(true);
+        // A press on a cell is inside the table, whatever the frame said.
+        self.leaving.borrow_mut().take();
         match self.cells.current.peek() {
             Some(c) if c.cell == cell => {
                 if !c.editing && self.editable(&cell.row, &cell.column) {
@@ -572,8 +649,19 @@ impl Cursor {
         true
     }
 
-    fn pointer(&self, ev: &AppPointerEvent) {
-        if ev.phase != PointerPhase::Down || self.cells.current.peek().is_some_and(|c| c.editing) {
+    fn pointer(&self, this: &Rc<Self>, ev: &AppPointerEvent) {
+        match ev.phase {
+            PointerPhase::Up => {
+                if self.leaving.borrow().is_some() {
+                    self.leave_after_press(this);
+                }
+                return;
+            }
+            PointerPhase::Down => {}
+            _ => return,
+        }
+        let current = self.cells.current.peek();
+        if current.as_ref().is_some_and(|c| c.editing) {
             return;
         }
         let (ox, oy) = runtime_core::pointer_root_origin();
@@ -582,6 +670,37 @@ impl Cursor {
             x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height
         });
         self.engage(inside);
+        let leaves = !inside && self.cells.clear_on_leave && ev.button == Some(runtime_core::MouseButton::Primary);
+        *self.leaving.borrow_mut() = if leaves { current } else { None };
+    }
+
+    /// Clear the cell a press outside the table left, once that press is
+    /// over: on the next task, so the click its release makes (a toolbar
+    /// button reading the current cell) runs first. Without a scheduler (a
+    /// test host) it clears at once. Kept only if nothing moved the cell
+    /// since the press went down.
+    fn leave_after_press(&self, this: &Rc<Self>) {
+        if !runtime_core::scheduling::is_scheduler_installed() {
+            self.leave();
+            return;
+        }
+        let weak = Rc::downgrade(this);
+        let task = runtime_core::scheduling::after_ms(0, move || {
+            if let Some(c) = weak.upgrade() {
+                c.leave();
+            }
+        });
+        // The old task drops (cancels) outside the borrow.
+        let old = self.leave_task.replace(Some(task));
+        drop(old);
+    }
+
+    fn leave(&self) {
+        let Some(left) = self.leaving.borrow_mut().take() else { return };
+        if self.cells.current.peek().as_ref() == Some(&left) {
+            self.clear_edit();
+            self.cells.current.set(None);
+        }
     }
 
     /// The editor's field acted on `key`: the app-level copy of the same
@@ -634,6 +753,13 @@ impl Cursor {
         };
         let column = &cur.cell.column;
         match key {
+            // Back to no cell, as in a spreadsheet. Only a selected cell:
+            // Escape in an editor closes the editor (`edit_key`).
+            "Escape" if self.cells.clear_on_leave => {
+                self.clear_edit();
+                self.cells.current.set(None);
+                KeyOutcome::PreventDefault
+            }
             "ArrowLeft" => moved(Step::Left),
             "ArrowRight" => moved(Step::Right),
             "ArrowUp" => moved(Step::Up),
@@ -736,15 +862,23 @@ pub(super) fn cursor_layer(
             None => CellMode::Off,
         })
     };
+    // `TableCells::ring(false)`: the app draws the current cell on the
+    // cell (its `cursor` axis), so a selected cell needs no layer at all
+    // and an editor's layer draws no ring or fill.
+    let ring = cursor.cells.ring;
     let sheet = |arm: &'static str| -> StyleApplication {
-        TableStyles::cell_cursor().overridden(styles.cell_cursor.as_ref()).into_style_application().with("mode", arm)
+        TableStyles::cell_cursor()
+            .overridden(styles.cell_cursor.as_ref())
+            .into_style_application()
+            .with("mode", arm)
+            .with("ring", if ring { "on" } else { "off" })
     };
     let (selected, editing) = (sheet("selected"), sheet("editing"));
     let cursor = cursor.clone();
     ui! {
         match mode.get() {
-            CellMode::Off => {}
-            CellMode::Selected => { view(style = selected.clone()) {} }
+            CellMode::Selected if ring => { view(style = selected.clone()) {} }
+            CellMode::Off | CellMode::Selected => {}
             CellMode::Editing => {
                 view(style = editing.clone()) {
                     {

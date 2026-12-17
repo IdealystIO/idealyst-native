@@ -852,6 +852,11 @@ fn table_api() -> Element {
                         ty: "Option<TableEmpty>",
                         desc: "What a table with no body rows says: one row under the header spanning every column past the added ones. Some(\"…\".into()) or any element. Default None.",
                     },
+                    Prop {
+                        name: "cells",
+                        ty: "Option<TableCells>",
+                        desc: "A current cell, spreadsheet-style, in a `Signal<Option<CurrentCell>>` the screen owns: a press selects a cell, the arrows, Tab and Home / End move it, Enter, F2, a second press or typing opens the column's editor. A mouse press outside the table or Escape on the selected cell clears it (`TableCells::clear_on_leave(false)` keeps it). The table draws a ring over the current cell; to style the cell itself, restyle `body_cell` through its `TableCursor` axis (a fill as compounds with `TableRowHovered`) and pass `TableCells::ring(false)`. Needs `columns`. Default None.",
+                    },
                 ])
             }
         },
