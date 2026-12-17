@@ -84,7 +84,10 @@ pub type Handler<F = dyn Fn()> = Rc<F>;
 /// `move || …`, `Handler<dyn Fn(A)>` for `move |a: A| …`, up to three
 /// arguments. An argument the body only calls methods on needs its type
 /// written (`move |v: String| n.set(v.len())`): the prop's type does not
-/// reach the closure through `handle`. Handlers taking a reference
+/// reach the closure through `handle`. A closure written inline for a
+/// component's handler prop in `ui!` (`on_change = move |id| …`) is made
+/// with `handle` by the macro and does get the prop's types
+/// (`crate::__ClosureSlot`). Handlers taking a reference
 /// (`&KeyEvent`) are made with `Rc::new`.
 pub fn handle<Args, F: IntoHandler<Args>>(f: F) -> F::Handler {
     f.into_handler(HandlerOwner::capture())

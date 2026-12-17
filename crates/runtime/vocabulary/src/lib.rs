@@ -195,6 +195,87 @@ pub fn __defaults<P: glue::BuildElement>() -> P {
     P::defaults()
 }
 
+/// A closure literal's prop field, by its type: `ui!` assigns a closure
+/// literal written for a component prop as
+/// `p.f = (&&__closure_slot(&p.f)).__closure_prop(closure)`, after the
+/// struct literal, instead of `f: (closure).into()` inside it.
+///
+/// `.into()` gives a closure no expected signature, and no `From<closure>`
+/// exists for a handler field's `Rc<dyn Fn(A) -> R>`, so `on_change =
+/// move |id| …` failed (E0277), and a parameter the body calls a method
+/// on failed first (E0282, "type annotations needed"). Naming the field
+/// by reference pins its type before the closure is checked: a handler
+/// field selects [`__ViaHandler`], whose `F: Fn(A) -> R` bound gives the
+/// closure its parameter types, and every other field falls through
+/// (one autoref step later) to [`__ViaInto`], the `.into()` it always
+/// had (a `Reactive<T>` from `move || …`, a slot type's `From<F>`).
+#[doc(hidden)]
+pub struct __ClosureSlot<T>(::core::marker::PhantomData<fn() -> T>);
+
+#[doc(hidden)]
+#[inline(always)]
+pub fn __closure_slot<T>(_field: &T) -> __ClosureSlot<T> {
+    __ClosureSlot(::core::marker::PhantomData)
+}
+
+/// A closure literal into a handler field ([`__ClosureSlot`]).
+#[doc(hidden)]
+pub trait __ViaHandler<F> {
+    type Field;
+    fn __closure_prop(self, f: F) -> Self::Field;
+}
+
+/// A closure literal into any other field: `.into()` ([`__ClosureSlot`]).
+#[doc(hidden)]
+pub trait __ViaInto<F> {
+    type Field;
+    fn __closure_prop(self, f: F) -> Self::Field;
+}
+
+impl<F: Into<T>, T> __ViaInto<F> for &__ClosureSlot<T> {
+    type Field = T;
+    #[inline(always)]
+    fn __closure_prop(self, f: F) -> T {
+        f.into()
+    }
+}
+
+/// `Rc<dyn Fn(args) -> R>` and `Option<…>` of it, for each arity up to
+/// three, made with [`handle::handle`]: an inline closure prop is owned by
+/// the component whose build wrote it, so state it creates when it runs
+/// lives as long as that component (the handle module docs). A handler
+/// taking a reference (`Rc<dyn Fn(&KeyEvent) -> …>`) is higher-ranked and
+/// matches none of these: it keeps `.into()`, so its closure is still made
+/// with `Rc::new`.
+macro_rules! closure_handler_slots {
+    ($($arg:ident),*) => {
+        impl<F, R: 'static, $($arg: 'static),*> __ViaHandler<F> for &&__ClosureSlot<::std::rc::Rc<dyn Fn($($arg),*) -> R>>
+        where
+            F: Fn($($arg),*) -> R + 'static,
+        {
+            type Field = ::std::rc::Rc<dyn Fn($($arg),*) -> R>;
+            #[inline(always)]
+            fn __closure_prop(self, f: F) -> Self::Field {
+                handle::handle::<($($arg,)*), F>(f)
+            }
+        }
+        impl<F, R: 'static, $($arg: 'static),*> __ViaHandler<F> for &&__ClosureSlot<Option<::std::rc::Rc<dyn Fn($($arg),*) -> R>>>
+        where
+            F: Fn($($arg),*) -> R + 'static,
+        {
+            type Field = Option<::std::rc::Rc<dyn Fn($($arg),*) -> R>>;
+            #[inline(always)]
+            fn __closure_prop(self, f: F) -> Self::Field {
+                Some(handle::handle::<($($arg,)*), F>(f))
+            }
+        }
+    };
+}
+closure_handler_slots!();
+closure_handler_slots!(A);
+closure_handler_slots!(A, B);
+closure_handler_slots!(A, B, C);
+
 /// In a remote bundle build, the `BuildElement` overrides of an imported app
 /// component: `build_set` sends only the fields its call site set, and
 /// `__build_site` also leaves the record of which ones (`remote::site`).
@@ -611,6 +692,8 @@ pub mod dropped_work;
 #[cfg(feature = "async-driver")]
 pub mod scoped_spawn;
 pub mod scoped_scheduling;
+// `Debounce`: a debounced action the robot's settle waits for.
+pub mod debounce;
 pub mod slot_style;
 pub mod slots;
 // The dev-time overlay (`ui-overlay`): the per-node origin tag a patch

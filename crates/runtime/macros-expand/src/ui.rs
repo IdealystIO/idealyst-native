@@ -1839,7 +1839,19 @@ fn emit_user(
     // a uniform coercion — `"x"` → `String`/`Reactive<String>`, identity
     // for matching types. An unsuffixed float literal is the exception:
     // `float_lit` picks its suffix from the field type instead.
-    let field_assignments = props.iter().map(|p| {
+    //
+    // A CLOSURE LITERAL is the exception the other way: `.into()` gives a
+    // closure no expected signature, and nothing converts a closure into a
+    // handler field's `Rc<dyn Fn(A) -> R>`, so `on_change = move |id| …`
+    // did not compile (and a parameter the body calls a method on needed
+    // its type written). It is assigned after the literal instead, through
+    // `__closure_slot`, which names the field by reference so its type is
+    // known before the closure is checked: a handler field gives the
+    // closure its signature and takes `Rc::new` of it, any other field
+    // keeps `.into()` (see `runtime_vocabulary::__ClosureSlot`).
+    let (closure_props, plain_props): (Vec<&Prop>, Vec<&Prop>) =
+        props.iter().partition(|p| is_closure_literal(&p.value));
+    let field_assignments = plain_props.iter().map(|p| {
         let n = &p.name;
         let v = crate::float_lit::coerce_prop_value(&p.value);
         quote! { #n: #v, }
@@ -1855,12 +1867,31 @@ fn emit_user(
         }
     });
 
-    let built = quote! {
+    let literal = quote! {
         #props_ty {
             #(#field_assignments)*
             #children_field
             ..::runtime_vocabulary::__defaults()
         }
+    };
+    let built = if closure_props.is_empty() {
+        literal
+    } else {
+        // Mixed-site: the author's closures can't name (or shadow) it.
+        let built_props = Ident::new("__idealyst_props", proc_macro2::Span::mixed_site());
+        let assigns = closure_props.iter().map(|p| {
+            let (n, v) = (&p.name, &p.value);
+            quote! {
+                #built_props.#n = (&&::runtime_vocabulary::__closure_slot(&#built_props.#n)).__closure_prop(#v);
+            }
+        });
+        quote! {{
+            #[allow(unused_imports)]
+            use ::runtime_vocabulary::{__ViaHandler as _, __ViaInto as _};
+            let mut #built_props = #literal;
+            #(#assigns)*
+            #built_props
+        }}
     };
     // The fields this call site set, by name: a remote bundle's import of
     // an app component sends only these (`BuildElement::build_set`).
@@ -1872,6 +1903,17 @@ fn emit_user(
     // address, which the generated `build` reads. A no-op otherwise.
     let call = crate::ui_overlay::component_props(built, name, node, &set);
     with_required_check(name, &set, call)
+}
+
+/// Whether a prop's value is a closure literal (seen through parentheses
+/// and the invisible group a `macro_rules!` fragment arrives in).
+fn is_closure_literal(value: &Expr) -> bool {
+    match value {
+        Expr::Closure(_) => true,
+        Expr::Paren(p) => is_closure_literal(&p.expr),
+        Expr::Group(g) => is_closure_literal(&g.expr),
+        _ => false,
+    }
 }
 
 /// `call` (a component's built `Element`), with a compile-time check that
@@ -3876,6 +3918,25 @@ mod tests {
         assert!(out.contains("(\"x\") . into ()"), "got: {out}");
         assert!(out.contains("let __ui_s0 ; __ui_s0 = score ;"), "got: {out}");
         assert!(out.contains("(__ui_s0) . into ()"), "got: {out}");
+    }
+
+    /// LumiTask #3511: `Tabs(on_change = move |key| …)` did not compile —
+    /// `(closure).into()` gave the closure no signature and nothing turns a
+    /// closure into `Rc<dyn Fn(String)>`. A closure literal is assigned
+    /// after the struct literal through the field-typed slot; every other
+    /// prop stays an `.into()` field of the literal.
+    #[test]
+    fn regression_3511_closure_literal_props_assign_through_the_field_slot() {
+        let out = parse_and_emit(quote! { Tabs(active = active, on_change = move |key| active.set(key)) });
+        assert!(out.contains("__closure_slot (& __idealyst_props . on_change)"), "got: {out}");
+        assert!(out.contains(". __closure_prop (move | key | active . set (key))"), "got: {out}");
+        assert!(
+            out.contains("Tabs { active : (__ui_s0) . into () , .. :: runtime_vocabulary :: __defaults () }"),
+            "the literal keeps the other props as `.into()` fields and not the closure: {out}"
+        );
+
+        let plain = parse_and_emit(quote! { Tabs(active = active, on_change = handler) });
+        assert!(!plain.contains("__closure_slot"), "a non-closure value keeps the plain literal: {plain}");
     }
 
     #[test]

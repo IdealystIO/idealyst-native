@@ -68,7 +68,7 @@ A file-local, zero-argument `fn phones() -> Element` used once can stay a plain 
 
 ## §9.6 Attach optional callbacks only when present
 
-Use `Handler` or `Handler<dyn Fn(String)>` (aliases over `Rc`). For handlers taking references, use `Rc::new`. For owned arguments, construct with `handle(move |value: String| …)` or use `handle(move || …)` for zero arguments during build to capture the owner for state created later. For an `Option<Handler>`, attach inside `if let Some(cb) = on_press`. A dummy listener can claim a hit or change event routing. Test the absent case.
+Use `Handler` or `Handler<dyn Fn(String)>` (aliases over `Rc`). For handlers taking references, use `Rc::new`. For owned arguments, construct with `handle(move |value: String| …)` or use `handle(move || …)` for zero arguments during build to capture the owner for state created later. A closure written inline for a handler prop in `ui!` (`on_change = move |id| …`) is made with `handle` and takes its argument types from the prop. For an `Option<Handler>`, attach inside `if let Some(cb) = on_press`. A dummy listener can claim a hit or change event routing. Test the absent case.
 
 Distinguish intentional interception. Modal keeps its backdrop pressable and can swallow back events even without an app callback (see `DismissRouting` and `assemble_overlay` in `modal.rs`). Button has a non-optional `on_click` with a no-op default.
 

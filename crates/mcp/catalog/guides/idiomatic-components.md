@@ -266,7 +266,9 @@ back as-is. Never append `.into_element()` to a `ui!` block: it converts an
 
 Handler props are `Handler` (`Handler<dyn Fn(String)>` with arguments), an
 alias of `Rc<dyn Fn…>`. Callers make them with `handle(move || …)`, which
-lets the handler create state its component owns.
+lets the handler create state its component owns, or write the closure
+inline in `ui!` (`on_change = move |id| …`): an inline closure prop is made
+with `handle` and takes its argument types from the prop.
 
 For an `Option<Handler>`, attach the handler conditionally — an
 unconditional closure that no-ops on `None` can block hit-test fall-through

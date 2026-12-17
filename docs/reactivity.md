@@ -599,6 +599,13 @@ no arguments, `Handler<dyn Fn(String)>` with one, any signature
 written as `Rc<dyn Fn()>` accept a `handle(…)`. The props macros leave
 `Handler` props unwrapped, like any other handler.
 
+A closure written inline for a handler prop in `ui!`
+(`Tabs(on_change = move |key| active.set(key.to_uppercase()))`) is made
+with `handle` for you, and takes its argument types from the prop, so
+unlike a `handle(…)` call it needs none written. It covers zero to three
+owned arguments and `Option<Handler…>` props (it becomes `Some(…)`). A
+handler taking a reference is still made with `Rc::new`.
+
 `runtime_world::is_entered()` is the probe code that must serve both
 callers forks on; `runtime_world::in_effect()` is the equivalent probe
 for `on_cleanup` legality (`tests.rs::is_entered_tracks_ambient_world`,

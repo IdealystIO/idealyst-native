@@ -2110,6 +2110,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A closure literal reaches a component's handler prop under `ui!`**
+  (`runtime-macros-expand` minor, `runtime-vocabulary` minor; #3511).
+  `Tabs(on_change = move |key| active.set(key.to_uppercase()))` and
+  `Button(on_click = move || …)` compile without `Rc::new` or a written
+  parameter type: a closure literal written for a prop whose field is
+  `Rc<dyn Fn(A…) -> R>` (up to three arguments) becomes `handle(…)` of
+  it with the signature inferred, so it may create state its component
+  owns, and `Option<…>` of one `Some(…)`. Every other
+  field keeps the `.into()` it had. A handler taking a reference
+  (`Fn(&KeyEvent)`) still needs `Rc::new`.
+
 - **Style a Table's current cell on the cell itself** (`idea-ui` minor;
   #3643). `body_cell` has a `cursor` axis (`TableCursor::Off`,
   `Selected`, `Editing`) on every cell that can be current, so a restyle
