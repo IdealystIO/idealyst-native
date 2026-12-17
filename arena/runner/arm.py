@@ -16,6 +16,8 @@ import small_suite
 
 ROOT = Path("/workspaces/idealyst-native")
 IMAGE = "idealyst-arena-runner"
+# Where the runner image installs the idealyst CLI.
+BAKED_IDEALYST = "/usr/local/cargo/bin/idealyst"
 
 
 def parse_arm(value):
@@ -255,6 +257,14 @@ def main():
     if agent == "dsh":
         setup.update(dsh_model=entry["model"], dsh_endpoint=dsh.endpoint_host(entry),
                      dsh_toolkit=toolkit.name)
+    # A replacement Linux `idealyst` (CLI and MCP server) for this run only,
+    # e.g. one built from the snapshot plus a single MCP fix. Everything else
+    # still comes from the image and the snapshot.
+    swapped = []
+    if os.environ.get("ARENA_IDEALYST_BIN"):
+        binary = Path(os.environ["ARENA_IDEALYST_BIN"]).resolve(strict=True)
+        swapped = ["-v", f"{binary}:{BAKED_IDEALYST}:ro"]
+        setup.update(idealyst_bin=str(binary), idealyst_bin_sha256=hashlib.sha256(binary.read_bytes()).hexdigest())
     setup_path.write_text(json.dumps(setup, indent=2))
     if task_spec:
         setup.update(suite="small-tasks", task=sid)
@@ -266,7 +276,7 @@ def main():
         sp.run(["docker", "run", "-d", "--rm", "--init", "--name", name, "--label", "arena-run",
                 "--cap-add", "NET_ADMIN", "--cap-add", "NET_RAW", *docker_isolation,
                 "-v", f"{fw}:{ROOT}:ro", "-v", f"{fw}/target:{ROOT}/target",
-                "-v", f"{host}:{run}", "-e", f"ARENA_AGENT={agent}", *auth, setup["image_id"]], check=True)
+                "-v", f"{host}:{run}", "-e", f"ARENA_AGENT={agent}", *auth, *swapped, setup["image_id"]], check=True)
         container_started = True
         setup["agent_cli"] = output(*execute(*(dsh.CLI if agent == "dsh" else [agent]), "--version"))
         setup_path.write_text(json.dumps(setup, indent=2))

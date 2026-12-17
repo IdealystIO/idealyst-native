@@ -191,6 +191,12 @@ historical image content ID and per-run launcher commit were not recorded.
 The #3451 image is identified by its pinned framework commit and the
 Codex version by the runner's image recipe.
 
+To test one CLI or MCP change against an unchanged snapshot, set
+`ARENA_IDEALYST_BIN` to a Linux `idealyst` built in the runner image.
+The run bind-mounts it read-only over the image's own, and `setup.json`
+records its path and SHA-256 as `idealyst_bin` and
+`idealyst_bin_sha256`.
+
 Infrastructure failures have a status and reason in the summary ledger.
 Their score fields are blank and the comparison table lists those attempts
 separately. Ordinary app compile errors remain eligible for scoring.
