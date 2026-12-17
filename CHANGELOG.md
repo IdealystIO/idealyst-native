@@ -6481,6 +6481,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   chips widened their column and pushed the next one past the grid's
   edge. They are `minmax(0, 1fr)` now. Patch.
 
+- **render-wgpu** — An image whose `data:` src keeps changing holds only
+  its current frame (#3654). The image loader cached every `data:` decode
+  under its whole URI for the life of the process — for a live preview at
+  10 fps, about 25 MB a second of 540×1170 RGBA frames and their keys —
+  and the renderer kept each decode's texture until it had gone 600
+  frames undrawn. A `data:` decode is now shared only while an image shows
+  it, and an image texture is freed with its decode. Remote and asset
+  srcs are still cached by src. render-wgpu patch.
+
 - **canvas-vello, render-wgpu** — Canvases on the GPU host no longer hold
   about 165 MB of GPU memory each (#3618). A vello renderer sizes its
   working buffers for vello's busiest test scenes, whatever the canvas

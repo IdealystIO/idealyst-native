@@ -41,9 +41,14 @@
 //! install (`data:` and asset srcs settle inside `create_image`, before
 //! the framework installs handlers).
 //!
-//! **Caching.** Successful decodes are cached by `src`, so a second node
-//! (or a src swapped back) reuses the bitmap without refetching.
-//! Failures are not cached: setting a failed `src` again retries.
+//! **Caching.** Successful decodes of a remote or asset `src` are cached
+//! by `src`, so a second node (or a src swapped back) reuses the bitmap
+//! without refetching. A `data:` decode is shared only while a node still
+//! shows it ([`ImageLoader::live_data`] holds it weakly): the bytes are in
+//! the src itself, so nothing is saved by keeping it, and an app that
+//! streams frames as `data:` srcs (a live preview at 10 fps) would
+//! otherwise keep every frame's key and RGBA decode for the life of the
+//! process. Failures are not cached: setting a failed `src` again retries.
 //!
 //! **Decoding.** Native decodes with the `image` crate (PNG / JPEG / GIF /
 //! WebP) and parses SVG with resvg (`backend-image-source`), synchronously
@@ -209,8 +214,13 @@ pub(crate) struct FetchDone {
 /// Backend-owned loader state (see the module docs).
 #[derive(Default)]
 pub struct ImageLoader {
-    /// Successful decodes by `src`.
+    /// Successful decodes of remote and asset srcs, by `src`.
     cache: HashMap<String, Rc<DecodedImage>>,
+    /// `data:` decodes by `src`, held weakly: the nodes showing one own
+    /// it, and it is freed with the last of them (module docs,
+    /// "Caching"). Dead entries are pruned on insert, so the keys (the
+    /// whole URI, often 100 KB+) go too.
+    live_data: HashMap<String, Weak<DecodedImage>>,
     /// `src`s with a fetch in flight — a second node asking for the same
     /// src waits on the first fetch instead of starting another.
     in_flight: HashSet<String>,
@@ -227,6 +237,32 @@ impl ImageLoader {
     /// Drop everything cached for `src` (asset hot-reload / unregister).
     pub(crate) fn evict(&mut self, src: &str) {
         self.cache.remove(src);
+    }
+
+    /// The decode cached for `src`, if any.
+    fn cached(&self, src: &str) -> Option<Rc<DecodedImage>> {
+        self.cache
+            .get(src)
+            .cloned()
+            .or_else(|| self.live_data.get(src).and_then(Weak::upgrade))
+    }
+
+    /// Cache a successful decode of `src`: strongly for a remote or asset
+    /// src, weakly for a `data:` one (module docs, "Caching").
+    fn remember(&mut self, src: &str, img: &Rc<DecodedImage>) {
+        if matches!(image_src::classify(src), ImageSrc::Data(_)) {
+            self.live_data.retain(|_, w| w.strong_count() > 0);
+            self.live_data.insert(src.to_string(), Rc::downgrade(img));
+        } else {
+            self.cache.insert(src.to_string(), img.clone());
+        }
+    }
+
+    /// Decodes the loader is keeping alive or can still hand out: every
+    /// strong entry plus each `data:` entry some node still shows.
+    #[cfg(test)]
+    fn cached_decodes(&self) -> usize {
+        self.cache.len() + self.live_data.values().filter(|w| w.strong_count() > 0).count()
     }
 
     /// `true` while any fetch is in flight — tests poll on it.
@@ -278,8 +314,8 @@ impl WgpuBackend {
     }
 
     fn resolve_image_src(&mut self, src: &str, node: &WgpuNode, generation: u64) -> Resolution {
-        if let Some(img) = self.images.cache.get(src) {
-            return Resolution::Ready(img.clone());
+        if let Some(img) = self.images.cached(src) {
+            return Resolution::Ready(img);
         }
         // The bytes of a local source (`data:`, embedded or — on native —
         // bundled asset); remote sources return early as a pending fetch.
@@ -339,7 +375,7 @@ impl WgpuBackend {
         match decoded {
             Ok(img) => {
                 let img = Rc::new(img);
-                self.images.cache.insert(src.to_string(), img.clone());
+                self.images.remember(src, &img);
                 Resolution::Ready(img)
             }
             Err(e) => {
@@ -381,7 +417,7 @@ impl WgpuBackend {
             let outcome = match result {
                 Ok(img) => {
                     let img = Rc::new(img);
-                    self.images.cache.insert(key.clone(), img.clone());
+                    self.images.remember(&key, &img);
                     ImageOutcome::Loaded(img)
                 }
                 Err(e) => {
@@ -921,6 +957,48 @@ mod tests {
         assert_eq!(*log.borrow(), vec![Event::Error]);
     }
 
+    /// A distinct `data:` SVG of `w`×1 px (percent-encoded, like
+    /// [`vectors::SVG_2X1_PERCENT`]).
+    fn svg_data_uri(w: u32) -> String {
+        format!(
+            "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22{w}%22%20height%3D%221%22%2F%3E"
+        )
+    }
+
+    /// Lumicode #3651: a live preview set each frame as a new `data:` src,
+    /// and the loader cached every decode under its whole URI for good
+    /// (`evict` covers assets only), growing ~25 MB/s at 10 fps. A node
+    /// now holds only its current decode; an earlier frame is freed as
+    /// soon as no node shows it, key included.
+    #[test]
+    fn regression_data_src_decodes_cached_forever() {
+        let mut b = make_backend();
+        let (node, log) = image(&mut b, &svg_data_uri(1));
+        let first = match outcome(&node) {
+            Some(ImageOutcome::Loaded(img)) => Rc::downgrade(&img),
+            _ => panic!("first frame loads"),
+        };
+        for w in 2..=50 {
+            b.update_image_src_impl(&node, &svg_data_uri(w));
+            assert_eq!(b.images.cached_decodes(), 1, "frame {w}: only the current decode is kept");
+        }
+        assert!(first.upgrade().is_none(), "the first frame's decode was freed");
+        assert!(b.images.live_data.len() <= 2, "dead keys are pruned: {}", b.images.live_data.len());
+        assert_eq!(log.borrow().len(), 50, "every frame still fires on_load");
+
+        // While a node shows a `data:` src, a second node with it shares
+        // the decode instead of decoding again.
+        let shown = match outcome(&node) {
+            Some(ImageOutcome::Loaded(img)) => img,
+            _ => unreachable!(),
+        };
+        let (other, _) = image(&mut b, &svg_data_uri(50));
+        match outcome(&other) {
+            Some(ImageOutcome::Loaded(img)) => assert!(Rc::ptr_eq(&img, &shown)),
+            _ => panic!("second node loads"),
+        }
+    }
+
     /// GIF (first frame) and WebP decode — required by the src contract
     /// alongside PNG and JPEG.
     #[test]
@@ -1145,9 +1223,11 @@ mod web_tests {
         b.update_image_src_impl(&node, vectors::SVG_2X1_PERCENT);
         settle(&mut b).await;
         assert_eq!(*log.borrow(), vec![Event::Load(2.0, 1.0)]);
-        // The PNG still decoded and is cached: setting it settles at once.
+        // No node showed the PNG's decode, so nothing kept it (`data:`
+        // decodes live only while shown): setting it decodes again.
         b.update_image_src_impl(&node, vectors::PNG_1X1_BASE64);
-        assert!(!b.has_pending_image_loads());
+        assert!(b.has_pending_image_loads());
+        settle(&mut b).await;
         assert_eq!(*log.borrow(), vec![Event::Load(2.0, 1.0), Event::Load(1.0, 1.0)]);
     }
 }

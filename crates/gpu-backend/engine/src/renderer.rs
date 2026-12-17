@@ -156,8 +156,10 @@ pub struct Renderer {
     /// Uploaded image textures, keyed by the decoded image's id (and,
     /// for an SVG, the raster density). The backend loads + decodes
     /// (`crate::image_load`); the renderer only uploads what loaded.
-    /// Entries unused for [`IMAGE_TEXTURE_IDLE_FRAMES`] frames are
-    /// dropped, so a replaced src or a resized SVG doesn't pin VRAM.
+    /// An entry goes as soon as its decode is dropped (no node shows it
+    /// and the loader doesn't cache it: a replaced `data:` src), and
+    /// otherwise after [`IMAGE_TEXTURE_IDLE_FRAMES`] frames unused, so a
+    /// replaced src or a resized SVG doesn't pin VRAM.
     image_cache: std::collections::HashMap<ImageTexKey, ImageEntry>,
     /// Frames rendered — the clock `image_cache` eviction runs on.
     frame_counter: u64,
@@ -197,6 +199,11 @@ pub struct ImageEntry {
     pub size: (u32, u32),
     /// `Renderer::frame_counter` when last drawn.
     last_used: u64,
+    /// The decode uploaded here. Ids are never reused, so once it is gone
+    /// no draw can ask for this texture again and it is freed at the end
+    /// of the frame, not [`IMAGE_TEXTURE_IDLE_FRAMES`] later: a node fed
+    /// a new frame 10 times a second would otherwise hold 600 textures.
+    source: std::rc::Weak<crate::image_load::DecodedImage>,
 }
 
 /// `(decoded image id, SVG raster density step)`; the step is `0` for a
@@ -360,6 +367,13 @@ impl Renderer {
         self.graphics_cache.clear();
     }
 
+    /// Image textures currently uploaded. For tests that hold the
+    /// renderer's VRAM to what is on screen.
+    #[doc(hidden)]
+    pub fn image_texture_count(&self) -> usize {
+        self.image_cache.len()
+    }
+
     /// Ensure the cache holds a `GraphicsTextureEntry` for `layout`
     /// sized to `(w, h)` physical px. Reallocates if the cached
     /// size doesn't match (resize via parent layout). Returns
@@ -444,7 +458,7 @@ impl Renderer {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        img: &crate::image_load::DecodedImage,
+        img: &Rc<crate::image_load::DecodedImage>,
         rect: (f32, f32, f32, f32),
         px_scale: f32,
     ) -> Option<ImageTexKey> {
@@ -470,7 +484,7 @@ impl Renderer {
                 }
                 (DecodedKind::Svg(_), None) => unreachable!("svg always has a scale"),
             };
-            self.image_cache.insert(key, entry);
+            self.image_cache.insert(key, ImageEntry { source: Rc::downgrade(img), ..entry });
         }
         if let Some(e) = self.image_cache.get_mut(&key) {
             e.last_used = self.frame_counter;
@@ -859,8 +873,9 @@ impl Renderer {
         let nav_top_keys = texture_keys(&nav_top_image_requests, self);
         let overlay_keys = texture_keys(&overlay_image_requests, self);
         let frame = self.frame_counter;
-        self.image_cache
-            .retain(|_, e| frame.saturating_sub(e.last_used) <= IMAGE_TEXTURE_IDLE_FRAMES);
+        self.image_cache.retain(|_, e| {
+            e.source.strong_count() > 0 && frame.saturating_sub(e.last_used) <= IMAGE_TEXTURE_IDLE_FRAMES
+        });
         // Phase 2: resolve each request to either a textured-quad
         // draw (loaded) or the missing-image placeholder (failed).
         // A pending fetch paints nothing.
@@ -4462,6 +4477,7 @@ fn upload_image(
         bind_group,
         size: (w, h),
         last_used: 0,
+        source: std::rc::Weak::new(),
     }
 }
 
