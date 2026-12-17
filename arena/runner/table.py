@@ -43,6 +43,12 @@ def activity(directory):
                     commands += 1
                 if item.get("server") == "design" and item.get("tool") == "design_generate":
                     generations += 1
+            elif kind == "tool_call":
+                # dsh: one event per call, with its built-in tools in lower case.
+                if event["tool"] == "bash" and BUILD.search(event["input"].get("command", "")):
+                    commands += 1
+                if event["tool"] == "mcp__design__design_generate":
+                    generations += 1
             elif kind == "assistant":
                 for block in event["message"]["content"]:
                     if block.get("type") != "tool_use":
@@ -97,7 +103,9 @@ def metrics(directory):
         lint=read("quality.json")["lint"]["diagnostics"],
         off=sum(o["item_id"] in ("no_hex_colours", "no_px_sizes") and not o["passed"]
                 for o in outcomes),
-        cmds=commands, gens=generations, mins=minutes, turns=final.get("num_turns"),
+        cmds=commands, gens=generations, mins=minutes,
+        # dsh reports no turn count; its model calls (steps) are the same measure.
+        turns=final.get("num_turns") or stats.get("steps"),
         tok=tokens / 1000, pay=score["mcp_payload_tokens"] / 1000,
         writes=stats.get("cache_write_input_tokens"),
         cost=cost_usd(stats.get("resolved_model") or score["model"], stats if "cache_write_input_tokens" in stats else None), mcp=process["pathologies"]["mcp_calls"],

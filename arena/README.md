@@ -116,7 +116,7 @@ and the runner from one committed snapshot. Set `FW` to an extracted
 the same short SHA in `.arena-commit` and Docker build argument `COMMIT`.
 
 Choose `claude:opus`, `claude:sonnet`, `claude:haiku`, `codex:MODEL`
-or, for small tasks, `dsh:MODEL`.
+or `dsh:MODEL`.
 The launcher reads only the selected subscription login at runtime.
 Claude uses `~/.config/arena/claude-oauth-token`. For Codex set
 `ARENA_CODEX_AUTH` to a ChatGPT CLI login file outside the checkout
@@ -147,8 +147,11 @@ For Codex use e.g. `codex:gpt-6.2-sol:low` or
 
 `dsh:NAME[:EFFORT]` runs the DeepSeek Harness on a `[[models]]` entry
 in Lumicode's `~/.lumicode/models.toml` (or `ARENA_DSH_MODELS`), e.g.
-`dsh:TimQwen:low`. It runs small tasks only, because the scenario
-scorer reads Claude and Codex transcripts. The image has no Node, so
+`dsh:TimQwen:low`, on scenarios and small tasks alike. The scenario
+scorer reads dsh's `--json` events: `tool_call`/`tool_result` pairs
+become the call log (its lower-case built-in tools map to the Claude
+names the framework-source read count matches), and each `step_end`
+status supplies that model call's usage. The image has no Node, so
 `runner/dsh-toolkit.sh` installs Linux Node and dsh once in a throwaway
 Node container under `~/.cache/arena` (or `ARENA_DSH_TOOLKIT`), and the
 run mounts that tree read-only. After the firewall applies, the run adds

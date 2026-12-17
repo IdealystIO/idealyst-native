@@ -1,7 +1,8 @@
 //! Distill an implementer transcript into what the spine scores over.
 //!
-//! The runner prefixes Claude stream-json or Codex exec JSONL with an
-//! arena.arm event. Plain Claude subagent logs are also accepted.
+//! The runner prefixes Claude stream-json, Codex exec JSONL or DeepSeek
+//! Harness (dsh) `--json` events with an arena.arm event. Plain Claude
+//! subagent logs are also accepted.
 //! This module parses one of those files into:
 //!   * a [`crate::metrics::Transcript`] (tool calls) for the pathology pass, and
 //!   * token totals, including an estimate of MCP **payload** tokens — the
@@ -59,7 +60,7 @@ pub fn load_session_jsonl(path: &Path) -> anyhow::Result<AgentRun> {
     Ok(run)
 }
 
-/// Parse a runner JSONL log (Claude Code or Codex exec) into a transcript + token totals.
+/// Parse a runner JSONL log (Claude Code, Codex exec or dsh) into a transcript + token totals.
 /// Defensive throughout: the schema is broad and we only pull the fields we
 /// understand, so unrelated event types (`queue-operation`, `attachment`,
 /// `file-history-snapshot`, …) are simply ignored.
@@ -94,12 +95,61 @@ pub fn parse_session_jsonl(bytes: &[u8]) -> AgentRun {
         };
         match ev.get("type").and_then(|t| t.as_str()) {
             // The host prefixes native CLI events with the requested arm.
-            // Claude reports its resolved model, Codex exec may only emit usage.
+            // Claude reports its resolved model. Codex exec may only emit
+            // usage, and dsh's stream never names a model, so both keep the
+            // requested one (a dsh arm names its models.toml entry, which is
+            // also the rate card's key).
             Some("arena.arm") => {
                 reasoning = ev["reasoning"].as_str().map(String::from);
                 agent = ev["agent"].as_str().map(String::from);
-                if agent.as_deref() == Some("codex") {
+                if matches!(agent.as_deref(), Some("codex" | "dsh")) {
                     model = ev["model"].as_str().map(String::from);
+                }
+            }
+            // dsh: one `tool_call` per request and a `tool_result` with the
+            // same `callId`. Its built-in tools are lower-case; they map to
+            // the Claude names the doc-bypass count matches on.
+            Some("tool_call") => {
+                let name = ev["tool"].as_str().unwrap_or_default();
+                let tool = match name {
+                    "bash" => "Bash",
+                    "read" => "Read",
+                    "write" => "Write",
+                    "edit" => "Edit",
+                    "grep" => "Grep",
+                    "glob" => "Glob",
+                    other => other,
+                };
+                if let Some(id) = ev["callId"].as_str() {
+                    tool_names.insert(id.to_string(), tool.to_string());
+                    call_index.insert(id.to_string(), calls.len());
+                }
+                calls.push(ToolCall { tool: tool.to_string(), args: ev["input"].clone(), error: false });
+            }
+            Some("tool_result") => {
+                let id = ev["callId"].as_str().unwrap_or_default();
+                if ev["status"] == "error" {
+                    if let Some(&i) = call_index.get(id) {
+                        calls[i].error = true;
+                    }
+                }
+                if tool_names.get(id).is_some_and(|n| n.starts_with("mcp__idealyst")) {
+                    mcp_payload_chars += tool_result_len(ev.get("result"));
+                }
+            }
+            // dsh reports each model call's usage at its step's end. Input
+            // excludes cache reads; cache writes count as new input, as
+            // Claude's cache creation does.
+            Some("status") if ev["phase"] == "step_end" => {
+                let usage = &ev["usage"];
+                let get = |k: &str| usage[k].as_u64().unwrap_or_default();
+                input_tokens += get("inputTokens") + get("cacheWriteTokens");
+                cache_read_tokens += get("cacheReadTokens");
+                output_tokens += get("outputTokens");
+            }
+            Some("final") => {
+                if let Some(text) = ev["text"].as_str() {
+                    final_text = text.to_string();
                 }
             }
             Some("turn.completed") => {
@@ -307,6 +357,41 @@ mod tests {
         assert_eq!(calls[0].tool, "mcp__idealyst__list");
         assert!(calls[1].error);
         assert_eq!(calls[2].args["command"], "cargo check");
+    }
+
+    #[test]
+    fn dsh_transcript_is_scored_like_claude_and_codex() {
+        // Before dsh support the spine ignored every dsh event, so a scenario
+        // run scored zero calls, zero tokens and no model.
+        let run = parse_session_jsonl(br#"
+{"type":"arena.arm","agent":"dsh","model":"TimQwen","mcp":"plain","reasoning":"low"}
+{"type":"session","sessionId":"s","cwd":"/runs/p"}
+{"type":"tool_call","callId":"c1","tool":"mcp__idealyst__describe","input":{"kind":"primitive","name":"button"}}
+{"type":"tool_result","callId":"c1","status":"completed","result":"abcdefgh"}
+{"type":"status","phase":"step_end","turn":1,"step":1,"usage":{"inputTokens":40,"outputTokens":6,"cacheReadTokens":300}}
+{"type":"tool_call","callId":"c2","tool":"mcp__idealyst__list","input":{"kind":"state"}}
+{"type":"tool_result","callId":"c2","status":"error","result":"Error: unknown variant"}
+{"type":"tool_call","callId":"c3","tool":"read","input":{"file_path":"/workspaces/idealyst-native/crates/x.rs"}}
+{"type":"tool_result","callId":"c3","status":"completed","result":"framework source, not MCP payload"}
+{"type":"status","phase":"step_end","turn":1,"step":2,"usage":{"inputTokens":10,"outputTokens":4,"cacheReadTokens":340,"cacheWriteTokens":5}}
+{"type":"final","sessionId":"s","reason":{"kind":"completed"},"text":"Done."}
+"#);
+        assert_eq!(run.agent.as_deref(), Some("dsh"));
+        assert_eq!(run.model.as_deref(), Some("TimQwen"));
+        assert_eq!(run.reasoning.as_deref(), Some("low"));
+        assert_eq!((run.input_tokens, run.output_tokens, run.cache_read_tokens), (55, 10, 640));
+        // (8 + 22 idealyst result chars) / 4; the framework read doesn't count.
+        assert_eq!(run.mcp_payload_tokens, 7);
+        assert_eq!(run.final_text, "Done.");
+        let calls = &run.transcript.calls;
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[0].tool, "mcp__idealyst__describe");
+        assert!(!calls[0].error && calls[1].error);
+        assert_eq!(calls[2].tool, "Read");
+        let project = std::path::Path::new("/runs/p");
+        assert_eq!(crate::metrics::doc_bypass_reads(&run.transcript, project), 1);
+        let p = crate::metrics::analyze(&run.transcript);
+        assert_eq!((p.mcp_calls, p.mcp_errors), (2, 1));
     }
 
     #[test]

@@ -130,9 +130,6 @@ def main():
     if not re.fullmatch("[a-z0-9-]+", sid) or idx < 0:
         parser.error("invalid scenario or index")
     agent, model, reasoning = args.arm
-    if agent == "dsh" and not args.small_task:
-        # The scenario scorer reads Claude and Codex transcripts only.
-        parser.error("dsh arms run small tasks only")
     fw = Path(os.environ["FW"]).resolve()
     sha = (fw / ".arena-commit").read_text().strip()
     name = f"arena-run-{sid}-{mode}-{idx}"

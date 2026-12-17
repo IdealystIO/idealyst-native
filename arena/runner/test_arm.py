@@ -176,6 +176,29 @@ class DshArm(unittest.TestCase):
             with self.assertRaises(ValueError):
                 dsh.usage(Path(directory) / "empty")
 
+    def test_dsh_scenario_run_fills_the_comparison_table(self):
+        # Scenario runs were rejected for dsh arms; the table must read a
+        # scored dsh run's compile commands, steps and $0 cost.
+        with TemporaryDirectory() as directory:
+            path = Path(directory)
+            events = [dict(type="arena.arm", agent="dsh", model="TimQwen", mcp="plain", reasoning="low"),
+                      dict(type="tool_call", callId="a", tool="bash", input=dict(command="idealyst build --web")),
+                      dict(type="tool_call", callId="b", tool="bash", input=dict(command="ls src"))]
+            (path / "impl-transcript.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
+            (path / "seconds").write_text("120")
+            (path / "usage.json").write_text(json.dumps(dict(
+                input_tokens=900, cached_input_tokens=800, cache_write_input_tokens=0, output_tokens=50,
+                steps=7, resolved_model=None)))
+            (path / "scored.json").write_text(json.dumps(dict(
+                rubric_points=3, agent_total_tokens=150, agent="dsh", model="TimQwen", reasoning="low",
+                mcp_payload_tokens=2000, outcomes=[dict(item_id="x", points=4, passed=True)])))
+            (path / "process.json").write_text(json.dumps(dict(
+                pathologies=dict(mcp_calls=5, mcp_errors=1), doc_bypass_reads=0)))
+            (path / "quality.json").write_text(json.dumps(dict(lint=dict(diagnostics=2))))
+            label, row = metrics(path)
+        self.assertEqual(label, "dsh / TimQwen / low / plain")
+        self.assertEqual((row["cmds"], row["turns"], row["mins"], row["cost"]), (1, 7, 2, 0))
+
     def test_dsh_endpoint_failures_are_infrastructure_but_model_aborts_are_not(self):
         self.assertEqual(infrastructure_error("dsh: PROVIDER_ERROR: fetch failed\n"), "model endpoint unreachable")
         self.assertIsNone(infrastructure_error("dsh: TURN_ABORTED: step limit reached\n"))
