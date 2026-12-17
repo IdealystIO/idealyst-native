@@ -782,7 +782,9 @@ pub struct Args {
     /// serves the bundle and the API same-origin, and `--port`
     /// overrides `[app].server_port` for it — including the
     /// `IDEALYST_SERVER_URL` advertised to native clients and the jobs
-    /// worker. Unset: the manifest's `server_port` (or 8080) stands.
+    /// worker. Unset: the manifest's `server_port` stands (3000 when the
+    /// manifest declares a server but no `server_port`; 8080 is only the
+    /// default of the CLI's own static-file server).
     // `Option` rather than a clap `default_value_t`: a default erases
     // "the user picked a port" from "nobody said anything," and the
     // full-stack path needs that distinction to know whether to fall
@@ -822,8 +824,10 @@ pub struct Args {
     /// Pin the Robot bridge to a specific port on the launched app.
     /// Overrides `dev.toml` and the default (ephemeral). Use when an
     /// external tool needs a stable target; otherwise omit and let
-    /// the bridge pick a free port (its address is written to
-    /// `.idealyst/bridge.port` for the MCP server to read).
+    /// the bridge pick a free port. The app registers itself in
+    /// `~/.idealyst/apps/` (and `.idealyst/robot.json`), which the MCP
+    /// server scans to find it; the port is also written to
+    /// `.idealyst/bridge.port` for other tools.
     #[arg(long, value_name = "PORT")]
     pub bridge_port: Option<u16>,
 
@@ -7588,6 +7592,38 @@ mod tests {
         let script = opts.head_script.expect("a port yields a script");
         assert!(script.contains("\"/__idealyst/reload\""), "{script}");
         assert!(script.contains("http://127.0.0.1:44321/__idealyst/reload"), "{script}");
+    }
+
+    /// `idealyst dev --help` told full-stack users `--port` defaulted to
+    /// 8080, but a manifest with `server_bin` and no `server_port` binds 3000
+    /// (8080 is the CLI's static-file server).
+    #[test]
+    fn regression_full_stack_default_port_is_3000_not_8080() {
+        let (_, manifest) = manifest_with(
+            "[package.metadata.idealyst.app]\nserver_bin = \"demo-server\"\n",
+        );
+        let args = parse_dev(&["idealyst", "dev", "--web"]);
+        assert_eq!(dev_server_port(&args, &manifest.app), 3000);
+        let args = parse_dev(&["idealyst", "dev", "--web", "--port", "9000"]);
+        assert_eq!(dev_server_port(&args, &manifest.app), 9000);
+    }
+
+    /// The rendered `--help` must state the full-stack default and point
+    /// Robot discovery at the registration files the MCP server scans.
+    #[test]
+    fn regression_dev_help_states_full_stack_port_and_robot_discovery() {
+        use clap::CommandFactory;
+        #[derive(clap::Parser)]
+        struct TestCli {
+            #[command(flatten)]
+            args: Args,
+        }
+        let help = TestCli::command().render_long_help().to_string();
+        let flat = help.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(!flat.contains("(or 8080) stands"), "{flat}");
+        assert!(flat.contains("3000 when the manifest declares a server"), "{flat}");
+        assert!(flat.contains("~/.idealyst/apps/"), "{flat}");
+        assert!(!flat.contains("for the MCP server to read"), "{flat}");
     }
 
     /// A project manifest with whatever `[package.metadata.idealyst.app]`

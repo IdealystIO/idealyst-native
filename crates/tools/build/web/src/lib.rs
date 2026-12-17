@@ -3876,13 +3876,19 @@ fn preflight_wasm_bindgen_cli(
     package: &str,
     features: &[String],
 ) -> Result<()> {
-    use std::collections::HashSet;
+    use std::collections::HashMap;
     use std::sync::Mutex;
-    static CHECKED: Mutex<Option<HashSet<(PathBuf, String)>>> = Mutex::new(None);
+    static CHECKED: Mutex<Option<HashMap<(PathBuf, String), Option<PathBuf>>>> = Mutex::new(None);
     let key = (project_dir.to_path_buf(), format!("{package}|{}", features.join(",")));
-    if CHECKED.lock().ok().is_some_and(|c| c.as_ref().is_some_and(|c| c.contains(&key))) {
+    let seen = CHECKED.lock().ok().and_then(|c| c.as_ref().and_then(|c| c.get(&key).cloned()));
+    if let Some(cli) = seen {
+        set_bindgen_cli(cli);
         return Ok(());
     }
+    // This build's own answer until the check below settles it: an early
+    // return (a probe that failed) leaves the PATH CLI, never a stale one
+    // from another project's build.
+    set_bindgen_cli(None);
     let mut tree = Command::new("cargo");
     tree.current_dir(project_dir)
         .args(["tree", "-q", "-p", package, "--target", "wasm32-unknown-unknown"])
@@ -3909,12 +3915,34 @@ fn preflight_wasm_bindgen_cli(
         .ok()
         .filter(|o| o.status.success())
         .and_then(|o| installed_wasm_bindgen(&String::from_utf8_lossy(&o.stdout)));
-    bindgen_cli_verdict(locked.as_deref(), installed.as_deref()).map_err(|msg| anyhow::anyhow!(msg))?;
-    if let Some(v) = &locked {
-        reporter.log("build-web", format!("hybrid build: wasm-bindgen {v} (CLI matches)"));
-    }
+    let cache_root = bindgen_cache_root(locked.as_deref());
+    let cli = match bindgen_cli_plan(
+        locked.as_deref(),
+        installed.as_deref(),
+        cache_root.as_deref().is_some_and(|r| bindgen_cache_binary(r).is_file()),
+    ) {
+        BindgenCliPlan::NotNeeded => None,
+        BindgenCliPlan::UsePath => {
+            reporter.log(
+                "build-web",
+                format!("hybrid build: wasm-bindgen {} (PATH CLI matches)", locked.as_deref().unwrap_or_default()),
+            );
+            None
+        }
+        BindgenCliPlan::UseCached => {
+            let bin = bindgen_cache_binary(cache_root.as_deref().expect("cached implies a root"));
+            reporter.log("build-web", format!("hybrid build: wasm-bindgen {} from {}", locked.as_deref().unwrap_or_default(), bin.display()));
+            Some(bin)
+        }
+        BindgenCliPlan::Install => {
+            let v = locked.as_deref().unwrap_or_default();
+            let root = cache_root.ok_or_else(|| anyhow::anyhow!(bindgen_manual_install_hint(v, installed.as_deref(), "no home directory for the tool cache")))?;
+            Some(install_bindgen_cli(reporter, v, installed.as_deref(), &root)?)
+        }
+    };
+    set_bindgen_cli(cli.clone());
     if let Ok(mut c) = CHECKED.lock() {
-        c.get_or_insert_with(HashSet::new).insert(key);
+        c.get_or_insert_with(HashMap::new).insert(key, cli);
     }
     Ok(())
 }
@@ -3932,23 +3960,114 @@ fn installed_wasm_bindgen(version_out: &str) -> Option<String> {
     Some(v.split_whitespace().next()?.to_string())
 }
 
-/// Whether a build whose wasm32 graph locks wasm-bindgen `locked` (`None`:
-/// an own-mode build, no CLI needed) can run with the CLI at `installed`.
-fn bindgen_cli_verdict(locked: Option<&str>, installed: Option<&str>) -> Result<(), String> {
-    let Some(locked) = locked else { return Ok(()) };
-    let install = format!("cargo install -f wasm-bindgen-cli --version {locked}");
-    match installed {
-        Some(i) if i == locked => Ok(()),
-        Some(i) => Err(format!(
-            "this app links wasm-bindgen {locked} on wasm32 (a hybrid build), but the installed \
-             wasm-bindgen CLI is {i}; the CLI only accepts a module from its own version, so the \
-             bindgen step would fail after compiling. Install the matching CLI:\n\n    {install}"
-        )),
-        None => Err(format!(
-            "this app links wasm-bindgen {locked} on wasm32 (a hybrid build), which needs the \
-             wasm-bindgen CLI at exactly that version, and none is on PATH:\n\n    {install}"
-        )),
+/// Which wasm-bindgen CLI a build runs.
+#[derive(Debug, PartialEq, Eq)]
+enum BindgenCliPlan {
+    /// An own-mode build: no CLI.
+    NotNeeded,
+    /// The CLI on PATH is exactly the locked version.
+    UsePath,
+    /// The per-version cache already holds the locked version.
+    UseCached,
+    /// Neither matches: install the locked version into the cache.
+    Install,
+}
+
+/// Decide the CLI for a build whose wasm32 graph locks wasm-bindgen `locked`
+/// (`None`: an own-mode build) given the PATH CLI's version `installed` and
+/// whether the per-version cache holds `locked`.
+///
+/// The CLI only accepts a module from exactly its own version, and a
+/// machine has ONE `~/.cargo/bin/wasm-bindgen` while every project locks
+/// its own version, so "install the matching CLI" on PATH fixes one project
+/// by breaking the next. The match is kept per version in
+/// [`bindgen_cache_root`] instead.
+fn bindgen_cli_plan(locked: Option<&str>, installed: Option<&str>, cached: bool) -> BindgenCliPlan {
+    match locked {
+        None => BindgenCliPlan::NotNeeded,
+        Some(l) if installed == Some(l) => BindgenCliPlan::UsePath,
+        Some(_) if cached => BindgenCliPlan::UseCached,
+        Some(_) => BindgenCliPlan::Install,
     }
+}
+
+/// `~/.idealyst/tools/wasm-bindgen/<version>` — the `cargo install --root`
+/// of one wasm-bindgen CLI version. `None` without a version or home dir.
+fn bindgen_cache_root(locked: Option<&str>) -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    Some(bindgen_cache_root_in(Path::new(&home), locked?))
+}
+
+fn bindgen_cache_root_in(home: &Path, version: &str) -> PathBuf {
+    home.join(".idealyst").join("tools").join("wasm-bindgen").join(version)
+}
+
+fn bindgen_cache_binary(root: &Path) -> PathBuf {
+    root.join("bin").join(if cfg!(windows) { "wasm-bindgen.exe" } else { "wasm-bindgen" })
+}
+
+fn bindgen_manual_install_hint(locked: &str, installed: Option<&str>, why: &str) -> String {
+    let have = match installed {
+        Some(i) => format!("the CLI on PATH is {i}"),
+        None => "none is on PATH".to_string(),
+    };
+    format!(
+        "this app links wasm-bindgen {locked} on wasm32 (a hybrid build), which needs the \
+         wasm-bindgen CLI at exactly that version ({have}), and installing it into the tool \
+         cache failed: {why}. Install it by hand:\n\n    cargo install wasm-bindgen-cli \
+         --version {locked} --locked --root <dir>\n\nand put <dir>/bin first on PATH."
+    )
+}
+
+/// `cargo install wasm-bindgen-cli --version <locked> --locked --root <root>`,
+/// once per version per machine; later builds find it in the cache.
+fn install_bindgen_cli(
+    reporter: &dev_events::Reporter,
+    locked: &str,
+    installed: Option<&str>,
+    root: &Path,
+) -> Result<PathBuf> {
+    reporter.log(
+        "build-web",
+        format!(
+            "wasm-bindgen CLI {locked} is not installed (PATH has {}); installing it into {} (first use per version, a few minutes)",
+            installed.unwrap_or("none"),
+            root.display()
+        ),
+    );
+    let status = dev_events::process::run_lines(
+        Command::new("cargo")
+            .args(["install", "wasm-bindgen-cli", "--version", locked, "--locked", "--root"])
+            .arg(root),
+        reporter,
+        "cargo-install",
+    )
+    .map_err(|e| anyhow::anyhow!(bindgen_manual_install_hint(locked, installed, &e.to_string())))?;
+    let bin = bindgen_cache_binary(root);
+    if !status.success() || !bin.is_file() {
+        anyhow::bail!(bindgen_manual_install_hint(locked, installed, &format!("cargo install exited with {status}")));
+    }
+    Ok(bin)
+}
+
+/// The CLI the current build's preflight chose (`None`: the one on PATH).
+/// Process-wide because the bindgen step has no project in hand; a dev
+/// session builds one project, and every build runs the preflight first
+/// (it sets this, even when its verdict is cached).
+static BINDGEN_CLI: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+fn set_bindgen_cli(cli: Option<PathBuf>) {
+    if let Ok(mut g) = BINDGEN_CLI.lock() {
+        *g = cli;
+    }
+}
+
+fn bindgen_program() -> std::ffi::OsString {
+    BINDGEN_CLI
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .map_or_else(|| "wasm-bindgen".into(), PathBuf::into_os_string)
 }
 
 fn wasm_bindgen_build(
@@ -3969,7 +4088,7 @@ fn wasm_bindgen_build(
         format!("wasm-bindgen --target web {} → {}", split_flags.join(" "), out_dir.display()),
     );
     let status = dev_events::process::run_lines(
-        Command::new("wasm-bindgen")
+        Command::new(bindgen_program())
             .args(["--target", "web"])
             .args(split_flags)
             .args(["--out-name", lib_name])
@@ -7175,25 +7294,53 @@ mod parallel_stage_tests {
 mod wasm_bindgen_preflight_tests {
     use super::*;
 
-    /// Regression (Idea Chat): `cargo update` moved the wasm-bindgen library
-    /// to 0.2.129 with the 0.2.125 CLI installed, and `idealyst build --web`
-    /// compiled everything before the bindgen step refused the module. The
-    /// verdict now runs before compiling and names the install command.
+    /// Regression (#3604): the machine has one `wasm-bindgen` on PATH while
+    /// each project locks its own version, so a mismatch used to demand
+    /// `cargo install -f`, which broke every other project. A mismatch now
+    /// resolves to a per-version cached CLI (installed on first use).
     #[test]
-    fn regression_a_mismatched_wasm_bindgen_cli_fails_before_the_build() {
-        let err = bindgen_cli_verdict(Some("0.2.129"), Some("0.2.125")).unwrap_err();
-        assert!(err.contains("0.2.129") && err.contains("0.2.125"), "{err}");
-        assert!(err.contains("cargo install -f wasm-bindgen-cli --version 0.2.129"), "{err}");
-
-        let err = bindgen_cli_verdict(Some("0.2.129"), None).unwrap_err();
-        assert!(err.contains("none is on PATH") && err.contains("--version 0.2.129"), "{err}");
+    fn regression_a_mismatched_wasm_bindgen_cli_resolves_to_a_per_version_cache() {
+        assert_eq!(bindgen_cli_plan(Some("0.2.129"), Some("0.2.125"), false), BindgenCliPlan::Install);
+        assert_eq!(bindgen_cli_plan(Some("0.2.129"), None, false), BindgenCliPlan::Install);
+        assert_eq!(bindgen_cli_plan(Some("0.2.129"), Some("0.2.125"), true), BindgenCliPlan::UseCached);
+        // The PATH CLI wins when it already matches: nothing is installed.
+        assert_eq!(bindgen_cli_plan(Some("0.2.129"), Some("0.2.129"), false), BindgenCliPlan::UsePath);
+        assert_eq!(bindgen_cli_plan(Some("0.2.129"), Some("0.2.129"), true), BindgenCliPlan::UsePath);
     }
 
     #[test]
-    fn own_mode_and_matching_cli_pass() {
-        assert!(bindgen_cli_verdict(None, None).is_ok(), "own mode needs no CLI");
-        assert!(bindgen_cli_verdict(None, Some("0.2.1")).is_ok());
-        assert!(bindgen_cli_verdict(Some("0.2.129"), Some("0.2.129")).is_ok());
+    fn own_mode_needs_no_cli() {
+        assert_eq!(bindgen_cli_plan(None, None, false), BindgenCliPlan::NotNeeded);
+        assert_eq!(bindgen_cli_plan(None, Some("0.2.1"), true), BindgenCliPlan::NotNeeded);
+    }
+
+    #[test]
+    fn each_version_gets_its_own_cache_root() {
+        let home = Path::new("/h");
+        let a = bindgen_cache_root_in(home, "0.2.126");
+        let b = bindgen_cache_root_in(home, "0.2.130");
+        assert_ne!(a, b);
+        assert_eq!(a, Path::new("/h/.idealyst/tools/wasm-bindgen/0.2.126"));
+        assert!(bindgen_cache_binary(&a).starts_with(&a));
+        assert!(bindgen_cache_binary(&a).ends_with(if cfg!(windows) { "bin/wasm-bindgen.exe" } else { "bin/wasm-bindgen" })
+            || cfg!(windows));
+    }
+
+    #[test]
+    fn the_manual_hint_names_the_version_and_a_private_root() {
+        let hint = bindgen_manual_install_hint("0.2.129", Some("0.2.125"), "offline");
+        assert!(hint.contains("0.2.129") && hint.contains("0.2.125") && hint.contains("offline"), "{hint}");
+        assert!(hint.contains("--root"), "{hint}");
+        assert!(!hint.contains("cargo install -f"), "{hint}");
+    }
+
+    /// The bindgen step runs the CLI the preflight chose, else PATH's.
+    #[test]
+    fn the_bindgen_step_runs_the_chosen_cli() {
+        set_bindgen_cli(Some(PathBuf::from("/c/bin/wasm-bindgen")));
+        assert_eq!(bindgen_program(), std::ffi::OsString::from("/c/bin/wasm-bindgen"));
+        set_bindgen_cli(None);
+        assert_eq!(bindgen_program(), std::ffi::OsString::from("wasm-bindgen"));
     }
 
     #[test]

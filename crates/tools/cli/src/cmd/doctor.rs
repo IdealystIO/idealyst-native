@@ -161,8 +161,9 @@ fn checks() -> Vec<Check> {
             id: "wasm-bindgen",
             category: Category::Web,
             level: Level::Optional,
-            fix: "cargo install wasm-bindgen-cli --version <the wasm-bindgen in your Cargo.lock> — \
-                  only for apps that use wgpu or web-sys (hybrid builds) and `idealyst export`",
+            fix: "only for apps that use wgpu or web-sys (hybrid builds) and `idealyst export`: \
+                  `idealyst build/dev --web` installs the version your Cargo.lock pins into \
+                  ~/.idealyst/tools/wasm-bindgen/ itself; `export` needs `cargo install wasm-bindgen-cli`",
             probe: || bin_version("wasm-bindgen", &["--version"]),
         },
         Check {

@@ -49,7 +49,8 @@ pub struct Args {
     pub no_robot: bool,
 
     /// Connect the Robot tools to an explicit bridge port instead of
-    /// discovering the running app via `~/.idealyst/apps/`. Use when
+    /// discovering the running app via `~/.idealyst/apps/` (and the
+    /// project's `.idealyst/robot.json`). Use when
     /// the port is known up front (e.g. `idealyst dev` established it).
     /// Ignored when `--no-robot` is set.
     #[arg(long, value_name = "PORT")]
@@ -616,13 +617,15 @@ fn run_install(args: InstallArgs) -> Result<()> {
     if args.design {
         eprintln!("[idealyst mcp install] Also registered `{DESIGN_SERVER_NAME}` (design-mcp).");
     }
-    eprintln!(
-        "[idealyst mcp install] Run `idealyst dev` to launch the app; the bridge \
-         port is written to .idealyst/bridge.port and the MCP server discovers \
-         it from cwd."
-    );
+    eprintln!("[idealyst mcp install] {INSTALL_DISCOVERY_NOTE}");
     Ok(())
 }
+
+/// What `install` tells the user about how the server finds the app. The
+/// server scans `~/.idealyst/apps/` and the project's `.idealyst/robot.json`
+/// (`mcp_server::app_discovery`); it does not read `.idealyst/bridge.port`.
+const INSTALL_DISCOVERY_NOTE: &str = "Run `idealyst dev` to launch the app; it registers itself in \
+    ~/.idealyst/apps/ (and .idealyst/robot.json), which the MCP server scans to find it.";
 
 /// Build the project's catalog the same way the server does, for
 /// `--check`.
@@ -758,6 +761,15 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// `install` claimed the server discovers the app from
+    /// `.idealyst/bridge.port`; discovery scans the app registrations.
+    #[test]
+    fn regression_install_note_names_the_registrations_the_server_scans() {
+        assert!(INSTALL_DISCOVERY_NOTE.contains("~/.idealyst/apps/"));
+        assert!(INSTALL_DISCOVERY_NOTE.contains("robot.json"));
+        assert!(!INSTALL_DISCOVERY_NOTE.contains("bridge.port"));
     }
 
     fn install_args(design: bool) -> InstallArgs {

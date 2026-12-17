@@ -802,7 +802,17 @@ ar = "{ar}"
 # warning dialog, and Google Play requires it for apps targeting API 35+.
 # Loads unchanged on 4 KB-page devices.
 rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
+
+# C build scripts (`ring`, via rustls/quic) compile through `cc-rs`, which
+# reads the target-specific `CC_<triple>` / `AR_<triple>` and ignores the
+# linker above. Cargo's [env] table hands them to every build script, the
+# same pair the Gradle path exports (`run_android::gradle::ndk_env`).
+[env]
+{cc_var} = "{linker}"
+{ar_var} = "{ar}"
 "#,
+        cc_var = format!("CC_{}", target_triple.replace('-', "_")),
+        ar_var = format!("AR_{}", target_triple.replace('-', "_")),
         target_dir = wrapper_target_dir(wrapper_dir).display(),
         target_triple = target_triple,
         linker = clang_wrapper.display(),
@@ -1397,6 +1407,21 @@ mod regression_tests {
         let (wrapper_dir, _tmp) = run_generator(BuildMode::Local);
         let cfg = std::fs::read_to_string(wrapper_dir.join(".cargo/config.toml")).unwrap();
         assert!(cfg.contains(r#"rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]"#), "{cfg}");
+    }
+
+    /// `idealyst build --android` set only the linker and archiver, so a C
+    /// build script (`ring`) could not find `aarch64-linux-android-clang`.
+    #[test]
+    fn regression_android_wrapper_exports_ndk_cc_and_ar_for_build_scripts() {
+        let (wrapper_dir, _tmp) = run_generator(BuildMode::Local);
+        let cfg = std::fs::read_to_string(wrapper_dir.join(".cargo/config.toml")).unwrap();
+        let doc: toml::Value = toml::from_str(&cfg).unwrap();
+        let triple_key = |p: &str| format!("{p}_aarch64_linux_android");
+        let env = &doc["env"];
+        let linker = doc["target"]["aarch64-linux-android"]["linker"].as_str().unwrap();
+        let ar = doc["target"]["aarch64-linux-android"]["ar"].as_str().unwrap();
+        assert_eq!(env[&triple_key("CC")].as_str(), Some(linker), "{cfg}");
+        assert_eq!(env[&triple_key("AR")].as_str(), Some(ar), "{cfg}");
     }
 
     /// The wrapper builds into its OWN target dir: a seeded lock and the

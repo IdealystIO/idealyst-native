@@ -570,7 +570,12 @@ with no wasm-bindgen metadata in it — no `__wbindgen*` import, no
 `__wasm_bindgen_unstable` section — the build is in **own mode** and the
 glue pass writes `pkg/` itself; otherwise (wgpu, an app's own web-sys) it
 is **hybrid** and wasm-bindgen runs over the glue-stripped module as
-before. The hot-patch tier in each:
+before. The CLI must be the version the app's `Cargo.lock` pins. When the
+`wasm-bindgen` on PATH is another version, the build installs the locked
+one once into `~/.idealyst/tools/wasm-bindgen/<version>/` (`cargo install
+wasm-bindgen-cli --version <v> --locked --root …`) and runs that, so projects
+with different locked versions share a machine; a PATH CLI that already
+matches is used as is. The hot-patch tier in each:
 
 | step | own mode | hybrid |
 |---|---|---|
@@ -2394,7 +2399,7 @@ Put project-specific listener settings in `dev.toml` beside the app's
 
 | Key | CLI flag | Default |
 | --- | --- | --- |
-| `port` | `--port` | Web-only HTTP port 8080 |
+| `port` | `--port` | HTTP port. Web-only: 8080. Full-stack (`server_bin`): `[app].server_port`, 3000 when absent |
 | `ssr_port` | `--ssr-port` | Hydrated SSR port 8081 |
 | `static_port` | `--static-port` | Static SSR port 8082 |
 | `host` | `--host` | `0.0.0.0` for CLI-hosted web, SSR and static servers. Full-stack servers receive `127.0.0.1` on the host and `0.0.0.0` in a container. |

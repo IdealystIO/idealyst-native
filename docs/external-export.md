@@ -216,6 +216,7 @@ exported components on framework primitives + idea-ui.
 
 - `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`)
 - `wasm-bindgen-cli` (`cargo install wasm-bindgen-cli`); `idealyst doctor`
-  checks for it.
+  checks for it. `idealyst export` runs the one on PATH; `idealyst build/dev
+  --web` installs the version a project's lockfile pins on its own.
 - Exported components and their props structs must be reachable down their
   `module_path` (i.e. declared in `pub` modules).
