@@ -6460,6 +6460,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **host-winit** — Minimizing a GPU-host window on Windows no longer lays
+  the app out at a 1×1 viewport. Windows resizes a minimized window to
+  0×0; the host passed that on, so every breakpoint went to `xs` (and back
+  on restore, rebuilding what depends on it) and the Robot measured text
+  at 0×0. The window keeps its last size while it has none (#3656). Patch.
+
 - **backend-windows** — A press on painted content blurs a focused text
   field or focusable view, as on web, macOS and Android. Win32 leaves
   keyboard focus in the child `EDIT` when its parent's client area is

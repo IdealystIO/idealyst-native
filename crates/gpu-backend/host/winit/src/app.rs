@@ -554,6 +554,17 @@ fn window_resize_refusal(reflow: bool, full_screen: bool, maximized: bool, width
     None
 }
 
+/// The client size to lay out at: `current`, unless the window reports no
+/// area (minimized on Windows), then the last size it had (`last`), and
+/// 1×1 only before it ever had one.
+fn usable_size(current: (u32, u32), last: Option<(u32, u32)>) -> (u32, u32) {
+    match (current, last) {
+        ((w, h), _) if w > 0 && h > 0 => (w, h),
+        (_, Some((w, h))) if w > 0 && h > 0 => (w, h),
+        ((w, h), _) => (w.max(1), h.max(1)),
+    }
+}
+
 /// The logical viewport for a window: a reflowing one's live surface
 /// (`(physical size, scale factor)`, once it exists) in logical px, else
 /// the profile's fixed size.
@@ -883,25 +894,29 @@ impl App {
 
     /// The logical viewport: the profile's size, or for a reflowing
     /// window its live size (surface px over the scale factor).
+    /// The window's client size, which the surface is configured to;
+    /// known before the device is. A minimized window reports 0×0 on
+    /// Windows, so it answers the last size the window had instead
+    /// ([`usable_size`]).
+    fn window_size(&self) -> Option<(u32, u32)> {
+        let window = self.window.as_ref()?;
+        let size = window.inner_size();
+        Some(usable_size((size.width, size.height), self.last_size.map(|s| (s.width, s.height))))
+    }
+
     fn logical_size(&self) -> (f32, f32) {
-        // The window's size, which the surface is configured to; known
-        // before the device is.
-        let surface = self.window.as_ref().map(|w| {
-            let size = w.inner_size();
-            ((size.width.max(1), size.height.max(1)), w.scale_factor())
-        });
+        let surface = self.window_size().zip(self.window.as_ref().map(|w| w.scale_factor()));
         logical_viewport(self.reflow, self.profile.logical_size, surface)
     }
 
     fn refresh_viewport(&mut self) {
         let logical = self.logical_size();
-        if let Some(window) = self.window.as_ref() {
-            let size = window.inner_size();
-            self.viewport = ViewportScale::new((size.width.max(1), size.height.max(1)), logical);
+        if let (Some((width, height)), Some(window)) = (self.window_size(), self.window.as_ref()) {
+            self.viewport = ViewportScale::new((width, height), logical);
             // Window points per logical px, for platform views placed in
             // the window's coordinates: 1 unless a fixed device size is
             // scaled into the window.
-            let points = window.inner_size().to_logical::<f32>(window.scale_factor());
+            let points = PhysicalSize::new(width, height).to_logical::<f32>(window.scale_factor());
             render_api::native_view::set_native_scale((
                 points.width / logical.0.max(1.0),
                 points.height / logical.1.max(1.0),
@@ -1893,6 +1908,13 @@ impl ApplicationHandler<AppEvent> for App {
                 std::process::exit(0);
             }
             WindowEvent::Resized(size) => {
+                // A minimized window on Windows resizes to 0×0. The app
+                // keeps the size it had: laying it out at 1×1 flipped
+                // every breakpoint to `xs` and zeroed what the Robot
+                // measured. The restore's `Resized` brings the real size.
+                if size.width == 0 || size.height == 0 {
+                    return;
+                }
                 // First, snap back to the locked aspect ratio if
                 // the user dragged us off it. `enforce_aspect`
                 // schedules another `Resized` with the corrected
@@ -2455,7 +2477,21 @@ mod frame_request_tests {
 
 #[cfg(test)]
 mod window_resize_tests {
-    use super::window_resize_refusal;
+    use super::{logical_viewport, usable_size, window_resize_refusal};
+
+    /// Minimizing the GPU host's window on Windows (a 0×0 `Resized`) laid
+    /// the app out at a 1×1 viewport: every breakpoint went to `xs` and the
+    /// Robot measured its text at 0×0 until the window came back. The
+    /// window keeps its last size while it has none.
+    #[test]
+    fn regression_minimizing_on_windows_laid_the_app_out_at_one_pixel() {
+        assert_eq!(usable_size((0, 0), Some((1400, 1000))), (1400, 1000));
+        assert_eq!(usable_size((1400, 0), Some((1400, 1000))), (1400, 1000));
+        assert_eq!(usable_size((800, 600), Some((1400, 1000))), (800, 600), "a real size wins");
+        assert_eq!(usable_size((0, 0), None), (1, 1), "nothing known yet");
+        let restored = usable_size((0, 0), Some((1400, 1000)));
+        assert_eq!(logical_viewport(true, (1024, 768), Some((restored, 1.25))), (1120.0, 800.0));
+    }
 
     /// #3509: the Robot's `set_viewport` sizes a reflowing window and
     /// refuses, with the desktop backends' words, a size the window can't
