@@ -12,9 +12,11 @@
 
 use std::rc::Rc;
 
+use idea_ui::IdeaThemeRef;
+
 use runtime_core::primitives::graphics::{OnReadyEvent, OnResizeEvent};
 use runtime_core::{
-    component, ui, view, Color, IntoElement, Length, Overflow, Element, Shadow, StyleRules,
+    component, stylesheet, ui, Color, Length, Overflow, Element, Shadow, StyleRules,
     StyleSheet,
 };
 // `DeviceProfile` + `Painter` come through the `host-wgpu` umbrella,
@@ -64,7 +66,7 @@ fn painter_for(skin: SimulatorSkin) -> Rc<dyn Painter> {
     // `with_corner_radius(0.0)` suppresses each painter's rounded
     // device-frame SDF pass, so the engine doesn't draw an inner
     // black bezel ring inside the canvas. The outer chassis on the
-    // Simulator component (`chassis_sheet`) is the only device
+    // Simulator component (`ChassisFrame`) is the only device
     // frame visible on the page.
     match skin {
         SimulatorSkin::Android => Rc::new(android_sim::AndroidSim::new().with_corner_radius(0.0)),
@@ -113,8 +115,8 @@ pub struct SimulatorProps {
     /// When true, wrap the canvas in a black outer chassis (rounded
     /// corners + drop shadow + clip) so the embedded device reads
     /// as a complete handset rather than a bare wgpu surface.
-    /// Matches the chassis used by [`simulator_placeholder`], so a
-    /// lazy simulator component with `loading = simulator_placeholder`
+    /// Matches the chassis used by [`SimulatorPlaceholder`], so a
+    /// lazy simulator component with `loading = SimulatorPlaceholder`
     /// has zero on-load layout shift and a continuous bezel
     /// across the loading→loaded transition. Defaults to `true`.
     pub chassis: bool,
@@ -123,7 +125,7 @@ pub struct SimulatorProps {
 impl Default for SimulatorProps {
     fn default() -> Self {
         Self {
-            build_ui: Rc::new(|| runtime_core::view(Vec::new()).into()),
+            build_ui: Rc::new(|| ui! { view() {} }),
             skin: SimulatorSkin::default(),
             chassis: true,
         }
@@ -151,30 +153,29 @@ fn screen_inner_radius() -> f32 {
     (CHASSIS_RADIUS_PX - CHASSIS_PADDING_PX).max(0.0)
 }
 
-fn chassis_sheet() -> Rc<StyleSheet> {
-    // Named so it premints (an anonymous static sheet has no build-time
-    // CSS; this was a website premint-report fall-through).
-    StyleSheet::r#static(StyleRules {
-        background: Some(Color("#000000".into()).into()),
-        border_top_left_radius: Some(Length::Px(CHASSIS_RADIUS_PX).into()),
-        border_top_right_radius: Some(Length::Px(CHASSIS_RADIUS_PX).into()),
-        border_bottom_left_radius: Some(Length::Px(CHASSIS_RADIUS_PX).into()),
-        border_bottom_right_radius: Some(Length::Px(CHASSIS_RADIUS_PX).into()),
-        padding_top: Some(Length::Px(CHASSIS_PADDING_PX).into()),
-        padding_right: Some(Length::Px(CHASSIS_PADDING_PX).into()),
-        padding_bottom: Some(Length::Px(CHASSIS_PADDING_PX).into()),
-        padding_left: Some(Length::Px(CHASSIS_PADDING_PX).into()),
-        overflow: Some(Overflow::Hidden),
-        shadow: Some(Shadow {
-            x: 0.0,
-            y: 18.0,
-            blur: 48.0,
-            color: Color("rgba(15, 17, 30, 0.28)".into()).into(),
-        }),
-        flex_shrink: Some(0.0_f32.into()),
-        ..Default::default()
-    })
-    .premint_as("website.v1.sim.chassis")
+stylesheet! {
+    // The bezel: an opaque black rounded frame whose corner radius and
+    // padding are the simulated hardware's, not the theme's. The
+    // background is the one colour that stays literal, because it has
+    // to equal the opaque black the engine's `device_frame_pipeline`
+    // paints outside the screen rounded rect; the drop shadow follows
+    // the theme's shadow token.
+    pub ChassisFrame<IdeaThemeRef> {
+        base(t) {
+            background: Color("black".into()),
+            border_top_left_radius: Length::Px(CHASSIS_RADIUS_PX),
+            border_top_right_radius: Length::Px(CHASSIS_RADIUS_PX),
+            border_bottom_left_radius: Length::Px(CHASSIS_RADIUS_PX),
+            border_bottom_right_radius: Length::Px(CHASSIS_RADIUS_PX),
+            padding_top: Length::Px(CHASSIS_PADDING_PX),
+            padding_right: Length::Px(CHASSIS_PADDING_PX),
+            padding_bottom: Length::Px(CHASSIS_PADDING_PX),
+            padding_left: Length::Px(CHASSIS_PADDING_PX),
+            overflow: Overflow::Hidden,
+            shadow: Shadow { x: 0.0, y: 18.0, blur: 48.0, color: t.effect.shadow() },
+            flex_shrink: 0.0,
+        }
+    }
 }
 
 /// Outer device chassis — bezel + corner clip + drop shadow. Sits
@@ -193,9 +194,8 @@ pub struct ChassisProps {
 
 #[component]
 pub fn Chassis(props: ChassisProps) -> Element {
-    view(props.children)
-        .with_style(chassis_sheet())
-        .into_element()
+    let children = props.children;
+    ui! { view(style = ChassisFrame()) { children } }
 }
 
 /// Compute the on-screen (CSS px) width/height of the simulator
@@ -219,9 +219,13 @@ fn preview_dimensions(logical: (u32, u32)) -> (f32, f32) {
 /// default) so the placeholder's preview rectangle matches the loaded
 /// canvas's aspect ratio. Plain `(u32, u32)` instead of
 /// `host_web::DeviceProfile` so this function — which IS reachable
-/// from the base bundle (via `.placeholder(|| simulator_placeholder())`)
+/// from the base bundle (via `.placeholder(|| SimulatorPlaceholder())`)
 /// — doesn't drag the wgpu / text layer / naga stack into base.
-pub fn simulator_placeholder(logical_size: Option<(u32, u32)>) -> Element {
+#[component]
+pub fn SimulatorPlaceholder(
+    /// Logical device size; `None` is the iPhone-portrait default.
+    logical_size: Option<(u32, u32)>,
+) -> Element {
     // Welcome app's COLOR_LIGHT_BG. Inlined rather than imported so
     // the placeholder stays in main's bundle on web (importing the
     // welcome crate would pull its full transitive deps into main).
@@ -245,9 +249,7 @@ pub fn simulator_placeholder(logical_size: Option<(u32, u32)>) -> Element {
     })
     .premint_as(&format!("website.v1.sim.screen.{w}x{h}x{inner_radius}"));
 
-    let off_screen = view(Vec::new())
-        .with_style(screen_style)
-        .into_element();
+    let off_screen = ui! { view(style = screen_style) {} };
     ui! {
         Chassis {
             off_screen
@@ -301,7 +303,7 @@ pub fn Simulator(props: SimulatorProps) -> Element {
     //     painting is paused, tracking paused time so positions resume
     //     where they left off.
 
-    let graphics = runtime_core::primitives::graphics::graphics(move |event: OnReadyEvent| {
+    let on_ready = move |event: OnReadyEvent| {
         let slot = slot_ready.clone();
         let build_ui = build_ui.clone();
         let painter = painter_for(skin);
@@ -344,22 +346,22 @@ pub fn Simulator(props: SimulatorProps) -> Element {
                 }
             }
         });
-    })
-    .on_resize(move |event: OnResizeEvent| {
+    };
+    let on_resize = move |event: OnResizeEvent| {
         shared::with_ref(&slot_resize, |handle| {
             if let Some(h) = handle {
                 h.resize(event.size);
             }
         });
-    })
-    .on_lost(move || {
+    };
+    let on_lost = move || {
         // Take the handle OUT of the slot before letting it drop —
         // the handle's Drop walks the render loop + host state, and
         // we don't want any of that running while the slot is still
         // borrowed.
         let stale = shared::take(&slot_lost);
         drop(stale);
-    });
+    };
 
     // Pin the canvas to the device aspect via a sized wrapper. The
     // web Graphics primitive forces `width: 100%; height: 100%`
@@ -403,11 +405,18 @@ pub fn Simulator(props: SimulatorProps) -> Element {
         "website.v1.sim.wrapper.{preview_w_px}x{preview_height_px}.{}",
         if chassis { "chassis" } else { "bare" },
     );
-    let wrapper = view(vec![graphics
-        .with_style(StyleSheet::r#static(graphics_rules).premint_as("website.v1.sim.graphics_fill"))
-        .into_element()])
-        .with_style(StyleSheet::r#static(wrapper_rules).premint_as(&wrapper_id))
-        .into_element();
+    let graphics_style = StyleSheet::r#static(graphics_rules).premint_as("website.v1.sim.graphics_fill");
+    let wrapper_style = StyleSheet::r#static(wrapper_rules).premint_as(&wrapper_id);
+    let wrapper = ui! {
+        view(style = wrapper_style) {
+            graphics(
+                style = graphics_style,
+                on_ready = on_ready,
+                on_resize = on_resize,
+                on_lost = on_lost,
+            )
+        }
+    };
 
     if chassis {
         ui! {

@@ -18,6 +18,7 @@ use runtime_core::{
 use runtime_core::primitives::navigator::Screen;
 use swap_navigator::{MountPolicy, SwapBuilder, SwapHandle, SwapNavigator};
 use idea_ui::{install_idea_theme, light_theme};
+use shell::{MobileHeaderBar, Sidebar};
 
 /// Wrap a page's `Element` in a `Screen` whose nav-bar title is the
 /// sidebar label resolved via [`routes::label_for_route`] (which
@@ -27,7 +28,7 @@ use idea_ui::{install_idea_theme, light_theme};
 /// without this the bar renders empty (iOS does not fall back to
 /// `route.name()`).
 fn titled(route: &'static Route<()>, el: Element) -> Screen {
-    // The label is drawn by the shell's own header (`shell::mobile_header`
+    // The label is drawn by the shell's own header (`shell::MobileHeaderBar`
     // derives it reactively from `active_route`), so the Screen carries no
     // navigator-chrome options anymore.
     let _ = route;
@@ -59,8 +60,15 @@ use routes::{
     SSR_ROUTE, STYLING_ROUTE, TARGETS_ROUTE, TYPE_SAFETY_ROUTE, WHY_RUST_ROUTE,
 };
 
-#[component]
+/// The entry every toolchain seam names (`idealyst::entry!`, the SSG
+/// and premint crawls call `website::app`); it mounts the [`App`]
+/// component, which owns the theme install and the navigator.
 pub fn app() -> Element {
+    ui! { App() }
+}
+
+#[component]
+fn App() -> Element {
     // Override idea-ui's default type scale for the website. The
     // marketing pages want bigger section headings than idea-ui's
     // defaults (which are tuned for the dense docs app). Same
@@ -173,8 +181,8 @@ pub fn app() -> Element {
                 }
             });
 
-            let sidebar_el = shell::sidebar(active_route, is_dark);
-            let header = shell::mobile_header(active_route, drawer_open);
+            let sidebar_el = ui! { Sidebar(active_route = active_route, is_dark = is_dark) };
+            let header = ui! { MobileHeaderBar(active_route = active_route, drawer_open = drawer_open) };
             let body: Element = ui! {
                 view(style = shell::outlet_grow_style) {
                     { nav_ctx.outlet }

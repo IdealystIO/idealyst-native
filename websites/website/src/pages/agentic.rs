@@ -10,7 +10,7 @@ use idea_ui::{Stack, Typography, StackGap};
 
 use crate::pages::common::{CodePanel, PageHeader, PageSection};
 use crate::routes::CLI_ROUTE;
-use crate::shell::{layout_with_toc, TocEntry};
+use crate::shell::{LayoutWithToc, TocEntry};
 
 pub fn page() -> Element {
     let registry_ref: Ref<ViewHandle> = Ref::new();
@@ -42,7 +42,7 @@ pub fn page() -> Element {
             PageSection(handle = build_ref) { build_profile() }
         }
     };
-    layout_with_toc(content, toc)
+    ui! { LayoutWithToc(content = content, entries = toc) }
 }
 
 fn registry() -> Element {

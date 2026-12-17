@@ -5,7 +5,7 @@ use idea_ui::{typography_kind, Stack, StackGap, Typography};
 
 use crate::pages::common::PageHeader;
 use crate::routes::{COMPARISONS_ROUTE, TARGETS_ROUTE};
-use crate::shell::layout;
+use crate::shell::Layout;
 
 pub fn page() -> Element {
     let content = ui! {
@@ -23,7 +23,7 @@ pub fn page() -> Element {
             footer_links()
         }
     };
-    layout(content)
+    ui! { Layout(content = content) }
 }
 
 fn real_native_software() -> Element {

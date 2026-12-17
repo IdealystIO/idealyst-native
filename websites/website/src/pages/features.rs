@@ -14,7 +14,7 @@ use crate::routes::{
     AGENTIC_ROUTE, CODE_SPLITTING_ROUTE, CONCEPTS_ROUTE, CROSS_PLATFORM_ROUTE, PERFORMANCE_ROUTE,
     SERVER_FUNCTIONS_ROUTE, SSR_ROUTE, TYPE_SAFETY_ROUTE, WHY_RUST_ROUTE,
 };
-use crate::shell::layout;
+use crate::shell::Layout;
 use crate::styles::{HomeSection, PillarCard, PillarCta, PillarGrid};
 
 pub fn page() -> Element {
@@ -24,7 +24,7 @@ pub fn page() -> Element {
             { grid() }
         }
     };
-    layout(content)
+    ui! { Layout(content = content) }
 }
 
 // =============================================================================

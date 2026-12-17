@@ -9,7 +9,7 @@ use idea_ui::{Stack, Typography, StackGap};
 
 use crate::pages::common::{PageHeader, PageSection, Section};
 use crate::routes::QUICKSTART_ROUTE;
-use crate::shell::{layout_with_toc, TocEntry};
+use crate::shell::{LayoutWithToc, TocEntry};
 
 pub fn page() -> Element {
     // One `Ref<ViewHandle>` per section. The same handle is stored
@@ -65,7 +65,7 @@ pub fn page() -> Element {
             PageSection(handle = tradeoff) { tradeoff_section() }
         }
     };
-    layout_with_toc(content, toc)
+    ui! { LayoutWithToc(content = content, entries = toc) }
 }
 
 // =============================================================================

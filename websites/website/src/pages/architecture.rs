@@ -8,13 +8,13 @@
 //! overview; the in-depth walkthroughs live in the tutorial site.
 
 use runtime_core::{
-    component, stylesheet, ui, AlignItems, Color, Element, FlexDirection, FontWeight, Length, Ref,
-    StyleApplication, TextAlign, TextTransform, Tokenized, ViewHandle,
+    component, stylesheet, ui, AlignItems, Element, FlexDirection, FontWeight, Length, Ref,
+    StyleApplication, TextAlign, TextTransform, ViewHandle,
 };
 use idea_ui::{typography_kind, Stack, StackGap, Typography};
 
 use crate::pages::common::{PageHeader, PageSection};
-use crate::shell::{layout_with_toc, TocEntry};
+use crate::shell::{LayoutWithToc, TocEntry};
 use idea_ui::IdeaThemeRef;
 
 // =============================================================================
@@ -26,9 +26,9 @@ stylesheet! {
         base(t) {
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
-            gap: 6.0,
-            padding: 18.0,
-            border_radius: 14.0,
+            gap: t.spacing.sm(),
+            padding: t.spacing.lg(),
+            border_radius: t.radius.lg(),
             border_width: 1.0,
             border_color: t.color.border(),
             background: t.color.surface(),
@@ -49,9 +49,9 @@ stylesheet! {
         base(t) {
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
-            gap: 6.0,
-            padding: 18.0,
-            border_radius: 14.0,
+            gap: t.spacing.sm(),
+            padding: t.spacing.lg(),
+            border_radius: t.radius.lg(),
             border_width: 1.0,
             border_color: t.intent.primary.fg(),
             background: t.intent.primary.soft_bg(),
@@ -69,11 +69,11 @@ stylesheet! {
 // child in a flex-1 cell so the cards share the width evenly and stretch
 // to equal height.
 stylesheet! {
-    pub ChartSplit<()> {
-        base(_t) {
+    pub ChartSplit<IdeaThemeRef> {
+        base(t) {
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Stretch,
-            gap: 14.0,
+            gap: t.spacing.lg(),
             width: Length::pct(100.0),
         }
     }
@@ -93,7 +93,7 @@ stylesheet! {
 stylesheet! {
     pub ChartEyebrow<IdeaThemeRef> {
         base(t) {
-            font_size: 11.0,
+            font_size: t.typography.overline_size(),
             font_weight: FontWeight::SemiBold,
             letter_spacing: 0.8,
             text_transform: TextTransform::Uppercase,
@@ -107,7 +107,7 @@ stylesheet! {
 stylesheet! {
     pub ChartTitle<IdeaThemeRef> {
         base(t) {
-            font_size: 17.0,
+            font_size: t.typography.body_lg_size(),
             font_weight: FontWeight::Bold,
             color: t.color.text(),
             text_align: TextAlign::Center,
@@ -119,7 +119,7 @@ stylesheet! {
 stylesheet! {
     pub ChartBody<IdeaThemeRef> {
         base(t) {
-            font_size: 14.0,
+            font_size: t.typography.body_size(),
             line_height: 20.0,
             color: t.color.text_muted(),
             text_align: TextAlign::Center,
@@ -131,7 +131,7 @@ stylesheet! {
 stylesheet! {
     pub ChartArrowText<IdeaThemeRef> {
         base(t) {
-            font_size: 20.0,
+            font_size: t.typography.h3_size(),
             color: t.color.text_muted(),
             text_align: TextAlign::Center,
         }
@@ -336,7 +336,7 @@ pub fn page() -> Element {
                             everything composable from primitives lives outside it, as a \
                             component library, an SDK, or a third-party extension.".to_string(),
                     )
-                    learn_more("How third-party primitives plug in.", &crate::routes::EXTENSIBILITY_ROUTE, "Extensibility")
+                    LearnMore(summary = "How third-party primitives plug in.".to_string(), route = &crate::routes::EXTENSIBILITY_ROUTE, link_label = "Extensibility".to_string())
                 }
             }
 
@@ -380,7 +380,7 @@ pub fn page() -> Element {
                             system, but it's a powerful one.".to_string(),
                         muted = true,
                     )
-                    learn_more("See the Backends page for per-platform status of each target.", &crate::routes::BACKENDS_ROUTE, "Backends")
+                    LearnMore(summary = "See the Backends page for per-platform status of each target.".to_string(), route = &crate::routes::BACKENDS_ROUTE, link_label = "Backends".to_string())
                 }
             }
 
@@ -400,7 +400,7 @@ pub fn page() -> Element {
                             fails the build. The docs and the LLM context can't silently drift out \
                             of date — if they're stale, the code doesn't compile.".to_string(),
                     )
-                    learn_more("The Robot & MCP page covers the introspection surface.", &crate::routes::AGENTIC_ROUTE, "Robot & MCP")
+                    LearnMore(summary = "The Robot & MCP page covers the introspection surface.".to_string(), route = &crate::routes::AGENTIC_ROUTE, link_label = "Robot & MCP".to_string())
                 }
             }
 
@@ -424,15 +424,19 @@ pub fn page() -> Element {
             }
         }
     };
-    layout_with_toc(content, toc)
+    ui! { LayoutWithToc(content = content, entries = toc) }
 }
 
 /// A small "learn more" line with an inline route link. The website's
 /// `Section` component is prose-only, so sections that cross-link build
 /// the link themselves with the framework's `link` primitive.
-fn learn_more(summary: &str, route: &'static runtime_core::Route<()>, link_label: &str) -> Element {
+#[component]
+fn LearnMore(
+    #[prop(required)] summary: String,
+    #[prop(required)] route: &'static runtime_core::Route<()>,
+    #[prop(required)] link_label: String,
+) -> Element {
     let link_style = move || StyleApplication::new(LearnMoreLink::sheet());
-    let summary = summary.to_string();
     let link_label = format!("{} \u{2192}", link_label);
     ui! {
         view(style = LearnMoreRow()) {
@@ -445,11 +449,11 @@ fn learn_more(summary: &str, route: &'static runtime_core::Route<()>, link_label
 }
 
 stylesheet! {
-    pub LearnMoreRow<()> {
-        base(_t) {
+    pub LearnMoreRow<IdeaThemeRef> {
+        base(t) {
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
-            gap: 8.0,
+            gap: t.spacing.sm(),
         }
     }
 }
@@ -458,7 +462,7 @@ stylesheet! {
     pub LearnMoreLink<IdeaThemeRef> {
         base(t) {
             color: t.intent.primary.fg(),
-            font_size: 15.0,
+            font_size: t.typography.body_lg_size(),
             font_weight: FontWeight::SemiBold,
         }
         state hovered(t) {

@@ -57,7 +57,7 @@ pub struct PageSectionProps {
 /// table-of-contents column reads each section's
 /// `ViewHandle::absolute_frame()` to drive the active-link highlight
 /// and to compute the click-to-scroll target. Pairs with
-/// `shell::layout_with_toc(...)` and the matching `TocEntry::handle`.
+/// `shell::LayoutWithToc` and the matching `TocEntry::handle`.
 ///
 /// `Ref<H>` is `Copy`, so the same handle threads through both the
 /// `TocEntry` list and this section's `handle` prop without ceremony.

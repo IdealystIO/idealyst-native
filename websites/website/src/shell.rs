@@ -13,9 +13,9 @@
 
 use std::rc::Rc;
 
-use runtime_core::ScrollViewHandle;
+use runtime_core::{ScrollViewHandle, Tokenized};
 use runtime_core::{
-    component, derived, effect, icon, pressable, signal, text, ui, view, Easing,
+    component, derived, effect, icon, pressable, signal, ui, Easing,
     IntoElement, Element, Ref, Route, SafeAreaSides, Signal, StrokeAnimation, StyleApplication,
     ViewHandle,
 };
@@ -64,13 +64,16 @@ pub struct TocEntry {
 /// into view at the end of the page rather than being a pinned slot.
 ///
 /// The mobile header sits above the outlet in `app()`'s shell column
-/// (`shell::mobile_header`), outside this scroll surface.
-pub fn layout(content: Element) -> Element {
+/// (`shell::MobileHeaderBar`), outside this scroll surface.
+#[component]
+pub fn Layout(
+    #[prop(required)] content: Element,
+) -> Element {
     let style = ScreenScroll();
     ui! {
         scroll_view(style = style) {
             content
-            footer()
+            SiteFooter()
         }
     }
 }
@@ -114,7 +117,11 @@ const BAND_COMPARE_TOLERANCE: f32 = 8.0;
 /// tick). The author-side code is target-agnostic: write to a
 /// `Signal<f32>`, read each section's `ViewHandle::absolute_frame()`
 /// inside an `effect!`, set the active index.
-pub fn layout_with_toc(content: Element, entries: Vec<TocEntry>) -> Element {
+#[component]
+pub fn LayoutWithToc(
+    #[prop(required)] content: Element,
+    #[prop(required)] entries: Vec<TocEntry>,
+) -> Element {
     let row_style = crate::responsive::responsive_style(PageRow::sheet());
     let column_style = PageColumn();
 
@@ -149,13 +156,13 @@ pub fn layout_with_toc(content: Element, entries: Vec<TocEntry>) -> Element {
     let toc_entries = entries;
     let toc = ui! {
         if matches!(current_breakpoint().get(), Breakpoint::Lg | Breakpoint::Xl) {
-            render_toc(
-                toc_entries.clone(),
-                active_idx,
-                scroll_y,
-                scroll_ref,
-                viewport_ref,
-                content_ref,
+            TocList(
+                entries = toc_entries.clone(),
+                active_idx = active_idx,
+                scroll_y = scroll_y,
+                scroll_ref = scroll_ref,
+                viewport_ref = viewport_ref,
+                content_ref = content_ref,
             )
         }
     };
@@ -175,7 +182,7 @@ pub fn layout_with_toc(content: Element, entries: Vec<TocEntry>) -> Element {
                 view(style = column_style) { content }
                 toc
             }
-            footer()
+            SiteFooter()
         }.bind(content_ref)
     };
     // The scroll surface with a bound [`ScrollViewHandle`] +
@@ -258,12 +265,13 @@ pub fn FooterLinkInternal(props: FooterLinkInternalProps) -> Element {
 }
 
 /// Build the site-wide footer. Rendered as the LAST child inside the
-/// page's own `scroll_view` by [`layout`] / [`layout_with_toc`], so
+/// page's own `scroll_view` by [`Layout`] / [`LayoutWithToc`], so
 /// it scrolls in at the end of the page content. Mounted
 /// unconditionally; CSS variant switching handles
 /// narrow-viewport stacking via the `size` variant on the footer
 /// stylesheets.
-pub fn footer() -> Element {
+#[component]
+pub fn SiteFooter() -> Element {
     let footer_style = crate::responsive::responsive_style(Footer::sheet());
     let grid_style = crate::responsive::responsive_style(FooterGrid::sheet());
     let bottom_style = FooterBottom();
@@ -340,9 +348,10 @@ pub fn footer() -> Element {
 ///
 /// Menu dispatch: sets the app-owned `drawer_open` signal the
 /// `AppShell` panel + scrim subscribe to.
-pub fn mobile_header(
-    active_route: NavSignal<&'static str>,
-    drawer_open: Signal<bool>,
+#[component]
+pub fn MobileHeaderBar(
+    #[prop(required)] active_route: NavSignal<&'static str>,
+    #[prop(required)] drawer_open: Signal<bool>,
 ) -> Element {
     // Keyed on the sidebar-collapse breakpoint (not the content-tighten
     // breakpoint `responsive_style` uses): the hamburger is the only way
@@ -361,9 +370,15 @@ pub fn mobile_header(
         let app = collapse_style();
         let insets = runtime_core::safe_area_insets().get();
         if crate::responsive::sidebar_collapsed_now() && insets.top > 0.0 {
-            app.with_computed("mobile_header_safe_top", move || runtime_core::StyleRules {
-                // Base vertical padding (8) + the platform inset.
-                padding_top: Some(runtime_core::Length::Px(8.0 + insets.top).into()),
+            // The inset is a continuous per-device value, so it rides the
+            // inline layer; the base padding is the sheet's own `sm` step,
+            // read from the same token.
+            let sm = match Tokenized::<runtime_core::Length>::token("spacing-sm", runtime_core::Length::Px(0.0)).resolve() {
+                runtime_core::Length::Px(v) => v,
+                _ => 0.0,
+            };
+            app.with_inline(runtime_core::StyleRules {
+                padding_top: Some(runtime_core::Length::Px(sm + insets.top).into()),
                 ..Default::default()
             })
         } else {
@@ -381,9 +396,10 @@ pub fn mobile_header(
 
     // --- title (center) — reactive on the navigator's active_route ---
     let title_source = move || label_for_route(active_route.get()).to_string();
-    let title_view: Element = text(title_source).with_style(title_style).into_element();
     let title_node = ui! {
-        view(style = title_wrap_style) { title_view }
+        view(style = title_wrap_style) {
+            text(style = title_style) { title_source }
+        }
     };
 
     ui! {
@@ -399,13 +415,14 @@ pub fn mobile_header(
 /// [`ScrollViewHandle::scroll_to`] (via `scroll_ref`) to scroll the
 /// body to the matching section. `viewport_ref` / `content_ref`
 /// supply the body geometry the click target math needs.
-fn render_toc(
-    entries: Vec<TocEntry>,
-    active_idx: Signal<Option<usize>>,
-    scroll_y: Signal<f32>,
-    scroll_ref: Ref<ScrollViewHandle>,
-    viewport_ref: Ref<ViewHandle>,
-    content_ref: Ref<ViewHandle>,
+#[component]
+fn TocList(
+    #[prop(required)] entries: Vec<TocEntry>,
+    #[prop(required)] active_idx: Signal<Option<usize>>,
+    #[prop(required)] scroll_y: Signal<f32>,
+    #[prop(required)] scroll_ref: Ref<ScrollViewHandle>,
+    #[prop(required)] viewport_ref: Ref<ViewHandle>,
+    #[prop(required)] content_ref: Ref<ViewHandle>,
 ) -> Element {
     let panel_style = TocPanel();
     let header_style = TocHeader();
@@ -416,7 +433,15 @@ fn render_toc(
         view(style = panel_style) {
             text(style = header_style) { "On this page" }
             for (i, entry) in entries.iter().enumerate() {
-                { toc_link(i, *entry, active_idx, scroll_y, scroll_ref, viewport_ref, content_ref) }
+                TocEntryLink(
+                    index = i,
+                    entry = *entry,
+                    active_idx = active_idx,
+                    scroll_y = scroll_y,
+                    scroll_ref = scroll_ref,
+                    viewport_ref = viewport_ref,
+                    content_ref = content_ref,
+                )
             }
         }
     }
@@ -426,14 +451,15 @@ fn render_toc(
 /// to flip the `active` variant. Click computes the target Y in
 /// the page `scroll_view`'s scroll coords and dispatches via the
 /// bound [`ScrollViewHandle`] (`scroll_ref`).
-fn toc_link(
-    index: usize,
-    entry: TocEntry,
-    active_idx: Signal<Option<usize>>,
-    scroll_y: Signal<f32>,
-    scroll_ref: Ref<ScrollViewHandle>,
-    viewport_ref: Ref<ViewHandle>,
-    content_ref: Ref<ViewHandle>,
+#[component]
+fn TocEntryLink(
+    #[prop(required)] index: usize,
+    #[prop(required)] entry: TocEntry,
+    #[prop(required)] active_idx: Signal<Option<usize>>,
+    #[prop(required)] scroll_y: Signal<f32>,
+    #[prop(required)] scroll_ref: Ref<ScrollViewHandle>,
+    #[prop(required)] viewport_ref: Ref<ViewHandle>,
+    #[prop(required)] content_ref: Ref<ViewHandle>,
 ) -> Element {
     let label_text = entry.label.to_string();
     let style = move || {
@@ -647,7 +673,11 @@ pub fn outlet_grow_style() -> runtime_core::StyleApplication {
     runtime_core::StyleApplication::new(sheet)
 }
 
-pub fn sidebar(active_route: NavSignal<&'static str>, is_dark: Signal<bool>) -> Element {
+#[component]
+pub fn Sidebar(
+    #[prop(required)] active_route: NavSignal<&'static str>,
+    #[prop(required)] is_dark: Signal<bool>,
+) -> Element {
     let frame_style = SidebarFrame();
     let scroll_style = SidebarScroll();
     let body_style = SidebarBody();

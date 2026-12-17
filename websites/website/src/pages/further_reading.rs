@@ -4,7 +4,7 @@ use runtime_core::{ui, Element, Ref, ViewHandle};
 use idea_ui::{Stack, Typography, StackGap};
 
 use crate::pages::common::{PageHeader, PageSection};
-use crate::shell::{layout_with_toc, TocEntry};
+use crate::shell::{LayoutWithToc, TocEntry};
 
 pub fn page() -> Element {
     let source_ref: Ref<ViewHandle> = Ref::new();
@@ -33,7 +33,7 @@ pub fn page() -> Element {
             PageSection(handle = ack_ref) { acknowledgements() }
         }
     };
-    layout_with_toc(content, toc)
+    ui! { LayoutWithToc(content = content, entries = toc) }
 }
 
 fn source_section() -> Element {
@@ -61,20 +61,17 @@ fn docs_section() -> Element {
         ("docs/backend.md", "The platform seam contract \u{2014} the `Host` trait, the capability traits, per-primitive lifecycle, what a backend must guarantee."),
         ("docs/fonts.md", "Typeface registration, fallback chains, per-platform font loading."),
     ];
-    let mut rows: Vec<Element> = Vec::with_capacity(entries.len() * 2);
-    for (path, desc) in entries {
-        rows.push(ui! { Typography(content = path.to_string(), kind = idea_ui::typography_kind::H3) });
-        rows.push(ui! { Typography(content = desc.to_string(), muted = true) });
-    }
-    let mut children: Vec<Element> = vec![
-        ui! { Typography(content = "Design documents".to_string(), kind = idea_ui::typography_kind::H2) },
-        ui! {
+    ui! {
+        Stack(gap = StackGap::Md) {
+            Typography(content = "Design documents".to_string(), kind = idea_ui::typography_kind::H2)
             Typography(content = "Long-form design rationale and reference material. \
                 These live in the `docs/` directory of the repo.".to_string())
-        },
-    ];
-    children.extend(rows);
-    ui! { Stack(gap = StackGap::Md) { children } }
+            for (path, desc) in entries, key = path {
+                Typography(content = path.to_string(), kind = idea_ui::typography_kind::H3)
+                Typography(content = desc.to_string(), muted = true)
+            }
+        }
+    }
 }
 
 fn crate_readmes() -> Element {
@@ -86,20 +83,17 @@ fn crate_readmes() -> Element {
         ("crates/backend/android/mobile/README.md", "Kotlin runtime requirements, JNI integration, Android Views translation."),
         ("crates/sdk/README.md", "How third-party SDKs (Maps, WebView, navigators) plug in via the scene registry."),
     ];
-    let mut rows: Vec<Element> = Vec::with_capacity(entries.len() * 2);
-    for (path, desc) in entries {
-        rows.push(ui! { Typography(content = path.to_string(), kind = idea_ui::typography_kind::H3) });
-        rows.push(ui! { Typography(content = desc.to_string(), muted = true) });
-    }
-    let mut children: Vec<Element> = vec![
-        ui! { Typography(content = "Per-crate READMEs".to_string(), kind = idea_ui::typography_kind::H2) },
-        ui! {
+    ui! {
+        Stack(gap = StackGap::Md) {
+            Typography(content = "Per-crate READMEs".to_string(), kind = idea_ui::typography_kind::H2)
             Typography(content = "When a crate has non-obvious wiring or behavioural \
                 quirks, it has its own README. The most useful entry points:".to_string())
-        },
-    ];
-    children.extend(rows);
-    ui! { Stack(gap = StackGap::Md) { children } }
+            for (path, desc) in entries, key = path {
+                Typography(content = path.to_string(), kind = idea_ui::typography_kind::H3)
+                Typography(content = desc.to_string(), muted = true)
+            }
+        }
+    }
 }
 
 fn acknowledgements() -> Element {

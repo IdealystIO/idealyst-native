@@ -63,7 +63,7 @@ stylesheet! {
         base(t) {
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
-            gap: 4.0,
+            gap: t.spacing.xs(),
             background: t.color.surface(),
             border_bottom_color: t.color.border(),
             font_family: &INTER,
@@ -94,14 +94,14 @@ stylesheet! {
             // Content-driven height (40px button + 8px vertical padding
             // = the same 56px bar), NOT an explicit `height: 56`: the
             // mobile safe-area inset is delivered as extra padding_top
-            // (see `mobile_header`), and a fixed height can't grow to
+            // (see `MobileHeaderBar`), and a fixed height can't grow to
             // absorb it — the bar stays 56px and the button renders
             // under the status bar / dynamic island, clipped and
             // untappable.
-            narrow(_t) {
+            narrow(t) {
                 min_height: 56.0,
-                padding_vertical: 8.0,
-                padding_horizontal: 8.0,
+                padding_vertical: t.spacing.sm(),
+                padding_horizontal: t.spacing.sm(),
                 border_bottom_width: 1.0,
             }
         }
@@ -122,7 +122,7 @@ stylesheet! {
             border_radius: t.radius.md(),
             background: Color("transparent".into()),
             color: t.color.text(),
-            font_size: 22.0,
+            font_size: t.typography.h3_size(),
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
             flex_shrink: 0.0,
@@ -141,11 +141,11 @@ stylesheet! {
 /// header competes with the menu button visually on short titles).
 stylesheet! {
     pub MobileHeaderTitleWrap<IdeaThemeRef> {
-        base(_t) {
+        base(t) {
             flex_basis: 0.0,
             flex_grow: 1.0,
             min_width: 0.0,
-            padding_horizontal: 4.0,
+            padding_horizontal: t.spacing.xs(),
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
         }
@@ -156,7 +156,7 @@ stylesheet! {
     pub MobileHeaderTitle<IdeaThemeRef> {
         base(t) {
             color: t.color.text(),
-            font_size: 17.0,
+            font_size: t.typography.body_lg_size(),
             font_weight: runtime_core::FontWeight::SemiBold,
             text_align: TextAlign::Left,
             // Single-line; long titles ellipsize via the
@@ -256,10 +256,10 @@ stylesheet! {
 /// wordmark + tagline on the right.
 stylesheet! {
     pub SidebarBrandRow<IdeaThemeRef> {
-        base(_t) {
+        base(t) {
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
-            gap: 10.0,
+            gap: t.spacing.sm(),
         }
     }
 }
@@ -340,7 +340,7 @@ stylesheet! {
             padding_bottom: t.spacing.xs(),
             padding_horizontal: t.spacing.md(),
             color: t.color.text_muted(),
-            font_size: 11.0,
+            font_size: t.typography.overline_size(),
             font_weight: runtime_core::FontWeight::SemiBold,
             letter_spacing: 0.8,
             text_align: TextAlign::Left,
@@ -378,7 +378,7 @@ stylesheet! {
 }
 
 /// Content-sized column that wraps the WHOLE scrolled tree (page row
-/// + footer) inside `layout_with_toc`'s `scroll_view`. Bound to a
+/// + footer) inside `LayoutWithToc`'s `scroll_view`. Bound to a
 /// `Ref<ViewHandle>` whose `absolute_frame().height` the scroll-spy
 /// reads as the total scrollable content height. Deliberately has NO
 /// `flex_grow` (it must size to its content, not fill the viewport)
@@ -417,13 +417,13 @@ stylesheet! {
         }
         variant size {
             #[default]
-            wide(_t) {
-                padding: 56.0,
-                gap: 72.0,
+            wide(t) {
+                padding: t.spacing.xxl(),
+                gap: t.spacing.xxl(),
             }
-            narrow(_t) {
-                padding: 24.0,
-                gap: 48.0,
+            narrow(t) {
+                padding: t.spacing.xl(),
+                gap: t.spacing.xxl(),
             }
         }
     }
@@ -432,7 +432,7 @@ stylesheet! {
 // =============================================================================
 // Page row + table-of-contents panel
 //
-// `layout_with_toc(...)` (see `shell.rs`) wraps the page content in a
+// `LayoutWithToc` (see `shell.rs`) wraps the page content in a
 // flex row: the PagePad column on the left, a sticky TOC on the
 // right. Wide-viewport docs sites (Material UI, the React docs, etc.)
 // have this pattern \u{2014} the TOC shows the H2/H3 outline and
@@ -450,18 +450,18 @@ stylesheet! {
         }
         variant size {
             #[default]
-            wide(_t) {
+            wide(t) {
                 flex_direction: FlexDirection::Row,
-                gap: 64.0,
-                padding: 56.0,
+                gap: t.spacing.xxl(),
+                padding: t.spacing.xxl(),
             }
-            narrow(_t) {
+            narrow(t) {
                 // Single-column stack on narrow viewports — the
                 // PageColumn loses its TOC sibling, so a row layout
                 // adds nothing but extra side gutters.
                 flex_direction: FlexDirection::Column,
-                gap: 32.0,
-                padding: 24.0,
+                gap: t.spacing.xxl(),
+                padding: t.spacing.xl(),
             }
         }
     }
@@ -469,9 +469,9 @@ stylesheet! {
 
 stylesheet! {
     pub PageColumn<IdeaThemeRef> {
-        base(_t) {
+        base(t) {
             flex_direction: FlexDirection::Column,
-            gap: 72.0,
+            gap: t.spacing.xxl(),
             flex_basis: 0.0,
             flex_grow: 1.0,
             min_width: 0.0,
@@ -482,9 +482,9 @@ stylesheet! {
 
 stylesheet! {
     pub SectionWrap<IdeaThemeRef> {
-        base(_t) {
+        base(t) {
             flex_direction: FlexDirection::Column,
-            gap: 16.0,
+            gap: t.spacing.lg(),
         }
     }
 }
@@ -497,7 +497,7 @@ stylesheet! {
             width: 220.0,
             min_width: 220.0,
             flex_shrink: 0.0,
-            padding_top: 8.0,
+            padding_top: t.spacing.sm(),
             // Sticky positioning so the TOC stays in view as the
             // page content scrolls. Web emits CSS `sticky`; iOS,
             // macOS, Android, and wgpu pin via their per-backend
@@ -513,11 +513,11 @@ stylesheet! {
     pub TocHeader<IdeaThemeRef> {
         base(t) {
             color: t.color.text_muted(),
-            font_size: 11.0,
+            font_size: t.typography.overline_size(),
             font_weight: runtime_core::FontWeight::SemiBold,
             letter_spacing: 0.8,
             text_transform: runtime_core::TextTransform::Uppercase,
-            padding_bottom: 8.0,
+            padding_bottom: t.spacing.sm(),
         }
     }
 }
@@ -525,12 +525,12 @@ stylesheet! {
 stylesheet! {
     pub TocLink<IdeaThemeRef> {
         base(t) {
-            padding_vertical: 6.0,
-            padding_left: 12.0,
+            padding_vertical: t.spacing.sm(),
+            padding_left: t.spacing.md(),
             border_left_width: 2.0,
             border_left_color: t.color.border(),
             color: t.color.text_muted(),
-            font_size: 13.0,
+            font_size: t.typography.body_sm_size(),
             line_height: 18.0,
             text_align: TextAlign::Left,
         }
@@ -613,15 +613,15 @@ stylesheet! {
         }
         variant size {
             #[default]
-            wide(_t) {
-                padding_horizontal: 64.0,
-                padding_top: 72.0,
-                padding_bottom: 72.0,
+            wide(t) {
+                padding_horizontal: t.spacing.xxl(),
+                padding_top: t.spacing.xxl(),
+                padding_bottom: t.spacing.xxl(),
             }
-            narrow(_t) {
-                padding_horizontal: 24.0,
-                padding_top: 48.0,
-                padding_bottom: 48.0,
+            narrow(t) {
+                padding_horizontal: t.spacing.xl(),
+                padding_top: t.spacing.xxl(),
+                padding_bottom: t.spacing.xxl(),
             }
         }
         transitions {
@@ -631,44 +631,39 @@ stylesheet! {
     }
 }
 
-/// Static sun-glare disc anchored to the hero's top-right corner.
-/// Same gradient stops as `welcome::sun_glare`'s bright frame, just
-/// frozen — no animation. Pointer-events stay off the absolute child
-/// so clicks on the hero text below pass through.
-pub fn hero_glare_sheet() -> std::rc::Rc<runtime_core::StyleSheet> {
-    use runtime_core::StyleRules;
-    runtime_core::StyleSheet::r#static(StyleRules {
-        position: Some(Position::Absolute),
-        top: Some(Tokenized::Literal(Length::Px(0.0))),
-        right: Some(Tokenized::Literal(Length::Px(0.0))),
-        width: Some(Tokenized::Literal(Length::Px(520.0))),
-        height: Some(Tokenized::Literal(Length::Px(520.0))),
-        transform: Some(vec![
-            Transform::TranslateX(Length::Percent(45.0)),
-            Transform::TranslateY(Length::Percent(-45.0)),
-        ]),
-        border_top_left_radius: Some(Tokenized::Literal(Length::Px(999.0))),
-        border_top_right_radius: Some(Tokenized::Literal(Length::Px(999.0))),
-        border_bottom_left_radius: Some(Tokenized::Literal(Length::Px(999.0))),
-        border_bottom_right_radius: Some(Tokenized::Literal(Length::Px(999.0))),
-        overflow: Some(Overflow::Hidden),
-        background_gradient: Some(Gradient {
-            kind: GradientKind::Radial {
-                center: (0.5, 0.5),
-                radius: 1.0,
-                extent: RadialExtent::ClosestSide,
-            },
-            stops: vec![
-                GradientStop { offset: 0.0,  color: Color("#fff6d8".into()).into() },
-                GradientStop { offset: 0.30, color: Color("rgba(255, 210, 110, 0.55)".into()).into() },
-                GradientStop { offset: 0.60, color: Color("rgba(255, 168, 60, 0.18)".into()).into() },
-                GradientStop { offset: 0.85, color: Color("rgba(255, 168, 60, 0.04)".into()).into() },
-                GradientStop { offset: 1.0,  color: Color("rgba(255, 168, 60, 0.0)".into()).into() },
+stylesheet! {
+    // Static sun-glare disc anchored to the hero's top-right corner,
+    // frozen (no animation). It is tinted from the theme's warning
+    // intent and glow so a retheme recolours it. Pointer-events stay
+    // off the absolute child so clicks on the hero text below pass
+    // through.
+    pub HeroGlare<IdeaThemeRef> {
+        base(t) {
+            position: Position::Absolute,
+            top: Length::Px(0.0),
+            right: Length::Px(0.0),
+            width: Length::Px(520.0),
+            height: Length::Px(520.0),
+            transform: vec![
+                Transform::TranslateX(Length::Percent(45.0)),
+                Transform::TranslateY(Length::Percent(-45.0)),
             ],
-        }),
-        ..Default::default()
-    })
-    .premint_as("website.v1.hero_glare")
+            border_radius: t.radius.pill(),
+            overflow: Overflow::Hidden,
+            background_gradient: Gradient {
+                kind: GradientKind::Radial {
+                    center: (0.5, 0.5),
+                    radius: 1.0,
+                    extent: RadialExtent::ClosestSide,
+                },
+                stops: vec![
+                    GradientStop { offset: 0.0, color: t.intent.warning.soft_bg() },
+                    GradientStop { offset: 0.45, color: t.effect.glow_warning() },
+                    GradientStop { offset: 1.0, color: Color("transparent".into()).into() },
+                ],
+            },
+        }
+    }
 }
 
 /// Headline wrapper so the text claims the column width without the
@@ -679,9 +674,9 @@ pub fn hero_glare_sheet() -> std::rc::Rc<runtime_core::StyleSheet> {
 /// instead of forcing horizontal scroll.
 stylesheet! {
     pub HeroText<IdeaThemeRef> {
-        base(_t) {
+        base(t) {
             position: Position::Relative,
-            gap: 16.0,
+            gap: t.spacing.lg(),
             flex_direction: FlexDirection::Column,
             flex_basis: 0.0,
             flex_grow: 1.0,
@@ -699,13 +694,13 @@ stylesheet! {
         }
         variant size {
             #[default]
-            wide(_t) {
-                font_size: 56.0,
+            wide(t) {
+                font_size: t.typography.display_size(),
                 letter_spacing: -1.4,
                 line_height: 60.0,
             }
-            narrow(_t) {
-                font_size: 36.0,
+            narrow(t) {
+                font_size: t.typography.h1_size(),
                 letter_spacing: -0.8,
                 line_height: 42.0,
             }
@@ -722,12 +717,12 @@ stylesheet! {
         }
         variant size {
             #[default]
-            wide(_t) {
-                font_size: 21.0,
+            wide(t) {
+                font_size: t.typography.h3_size(),
                 line_height: 32.0,
             }
-            narrow(_t) {
-                font_size: 17.0,
+            narrow(t) {
+                font_size: t.typography.body_lg_size(),
                 line_height: 26.0,
             }
         }
@@ -737,10 +732,10 @@ stylesheet! {
 /// Side-by-side row for the hero CTA buttons.
 stylesheet! {
     pub HeroCtaRow<IdeaThemeRef> {
-        base(_t) {
+        base(t) {
             flex_direction: FlexDirection::Row,
-            gap: 12.0,
-            margin_top: 12.0,
+            gap: t.spacing.md(),
+            margin_top: t.spacing.md(),
             flex_wrap: runtime_core::FlexWrap::Wrap,
         }
     }
@@ -809,7 +804,7 @@ stylesheet! {
             // still stamped by the highlighter \u{2014} see
             // `common::highlight` for the palette.
             font_family: "ui-monospace, SFMono-Regular, Menlo, monospace",
-            font_size: 14.0,
+            font_size: t.typography.body_size(),
             line_height: 22.0,
             color: t.color.text(),
             // The code surface's inset. Lives on the code block (not the
@@ -817,7 +812,7 @@ stylesheet! {
             // backends divert it to the text widget's insets, so the
             // padding scrolls with the content and mid-scroll text reaches
             // the panel edge — the `<pre> { padding }` observable model.
-            padding: 20.0,
+            padding: t.spacing.lg(),
         }
         transitions {
             color: 250ms EaseInOut,
@@ -863,7 +858,7 @@ stylesheet! {
         base(t) {
             flex_direction: FlexDirection::Column,
             gap: t.spacing.md(),
-            padding: 20.0,
+            padding: t.spacing.lg(),
             background: t.color.surface(),
         }
     }
@@ -891,9 +886,9 @@ stylesheet! {
 
 stylesheet! {
     pub PillarGrid<IdeaThemeRef> {
-        base(_t) {
+        base(t) {
             flex_direction: FlexDirection::Row,
-            gap: 20.0,
+            gap: t.spacing.lg(),
             flex_wrap: runtime_core::FlexWrap::Wrap,
         }
     }
@@ -906,8 +901,8 @@ stylesheet! {
             border_width: 1.0,
             border_color: t.color.border(),
             border_radius: t.radius.lg(),
-            padding: 20.0,
-            gap: 10.0,
+            padding: t.spacing.lg(),
+            gap: t.spacing.sm(),
             flex_direction: FlexDirection::Column,
             flex_basis: 0.0,
             flex_grow: 1.0,
@@ -922,16 +917,16 @@ stylesheet! {
 
 stylesheet! {
     pub PillarCta<IdeaThemeRef> {
-        base(_t) {
+        base(t) {
             // Footer "Read more \u{2192}" link inside each pillar card.
             // `margin_top: auto` (inside the card's flex-column) sticks
             // the CTA to the bottom regardless of blurb length, so
             // cards on the same row align their CTAs even when the
             // body text varies.
-            color: Color("#7a6f5a".into()),
-            font_size: 13.0,
+            color: t.color.text_muted(),
+            font_size: t.typography.body_sm_size(),
             font_weight: runtime_core::FontWeight::SemiBold,
-            margin_top: Length::Px(8.0),
+            margin_top: t.spacing.sm(),
         }
     }
 }
@@ -958,15 +953,15 @@ stylesheet! {
         }
         variant size {
             #[default]
-            wide(_t) {
-                padding_horizontal: 64.0,
-                padding_vertical: 56.0,
-                gap: 40.0,
+            wide(t) {
+                padding_horizontal: t.spacing.xxl(),
+                padding_vertical: t.spacing.xxl(),
+                gap: t.spacing.xxl(),
             }
-            narrow(_t) {
-                padding_horizontal: 24.0,
-                padding_vertical: 40.0,
-                gap: 32.0,
+            narrow(t) {
+                padding_horizontal: t.spacing.xl(),
+                padding_vertical: t.spacing.xxl(),
+                gap: t.spacing.xxl(),
             }
         }
         transitions {
@@ -989,14 +984,14 @@ stylesheet! {
         }
         variant size {
             #[default]
-            wide(_t) {
+            wide(t) {
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::FlexStart,
-                gap: 64.0,
+                gap: t.spacing.xxl(),
             }
-            narrow(_t) {
+            narrow(t) {
                 flex_direction: FlexDirection::Column,
-                gap: 32.0,
+                gap: t.spacing.xxl(),
             }
         }
     }
@@ -1006,9 +1001,9 @@ stylesheet! {
 /// the link columns so the tagline can breathe.
 stylesheet! {
     pub FooterBrand<IdeaThemeRef> {
-        base(_t) {
+        base(t) {
             flex_direction: FlexDirection::Column,
-            gap: 8.0,
+            gap: t.spacing.sm(),
             flex_basis: 0.0,
             flex_grow: 1.5,
             min_width: 0.0,
@@ -1020,9 +1015,9 @@ stylesheet! {
 /// One link column. Equal flex on the right side of the grid.
 stylesheet! {
     pub FooterColumn<IdeaThemeRef> {
-        base(_t) {
+        base(t) {
             flex_direction: FlexDirection::Column,
-            gap: 10.0,
+            gap: t.spacing.sm(),
             flex_basis: 0.0,
             flex_grow: 1.0,
             min_width: 140.0,
@@ -1035,11 +1030,11 @@ stylesheet! {
     pub FooterTitle<IdeaThemeRef> {
         base(t) {
             color: t.color.text_muted(),
-            font_size: 11.0,
+            font_size: t.typography.overline_size(),
             font_weight: runtime_core::FontWeight::SemiBold,
             letter_spacing: 0.8,
             text_transform: runtime_core::TextTransform::Uppercase,
-            padding_bottom: 4.0,
+            padding_bottom: t.spacing.xs(),
         }
         transitions {
             color: 250ms EaseInOut,
@@ -1053,7 +1048,7 @@ stylesheet! {
     pub FooterLink<IdeaThemeRef> {
         base(t) {
             color: t.color.text_muted(),
-            font_size: 14.0,
+            font_size: t.typography.body_size(),
             line_height: 20.0,
             text_align: TextAlign::Left,
         }
@@ -1086,7 +1081,7 @@ stylesheet! {
     pub FooterTagline<IdeaThemeRef> {
         base(t) {
             color: t.color.text_muted(),
-            font_size: 14.0,
+            font_size: t.typography.body_size(),
             line_height: 20.0,
         }
         transitions {
@@ -1104,7 +1099,7 @@ stylesheet! {
             width: Length::pct(100.0),
             max_width: 1120.0,
             align_self: runtime_core::AlignSelf::Center,
-            padding_top: 24.0,
+            padding_top: t.spacing.xl(),
             border_top_width: 1.0,
             border_top_color: t.color.border(),
             flex_direction: FlexDirection::Row,
@@ -1121,7 +1116,7 @@ stylesheet! {
     pub FooterCopy<IdeaThemeRef> {
         base(t) {
             color: t.color.text_muted(),
-            font_size: 12.0,
+            font_size: t.typography.caption_size(),
             text_align: TextAlign::Center,
         }
         transitions {
@@ -1133,8 +1128,8 @@ stylesheet! {
 /// Centered, padded wrapper for the home page sections under the hero.
 stylesheet! {
     pub HomeSection<IdeaThemeRef> {
-        base(_t) {
-            gap: 28.0,
+        base(t) {
+            gap: t.spacing.xl(),
             flex_direction: FlexDirection::Column,
             max_width: 1120.0,
             align_self: runtime_core::AlignSelf::Center,
@@ -1142,13 +1137,13 @@ stylesheet! {
         }
         variant size {
             #[default]
-            wide(_t) {
-                padding_horizontal: 64.0,
-                padding_vertical: 72.0,
+            wide(t) {
+                padding_horizontal: t.spacing.xxl(),
+                padding_vertical: t.spacing.xxl(),
             }
-            narrow(_t) {
-                padding_horizontal: 24.0,
-                padding_vertical: 48.0,
+            narrow(t) {
+                padding_horizontal: t.spacing.xl(),
+                padding_vertical: t.spacing.xxl(),
             }
         }
     }
@@ -1162,11 +1157,11 @@ stylesheet! {
 /// inner dimension).
 stylesheet! {
     pub SimulatorStage<IdeaThemeRef> {
-        base(_t) {
+        base(t) {
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
-            gap: 24.0,
-            padding_top: 8.0,
+            gap: t.spacing.xl(),
+            padding_top: t.spacing.sm(),
             flex_shrink: 0.0,
         }
     }
@@ -1189,20 +1184,20 @@ stylesheet! {
         }
         variant size {
             #[default]
-            wide(_t) {
+            wide(t) {
                 // Side-by-side: headline + CTAs on the left, simulator
                 // on the right.
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
-                gap: 72.0,
+                gap: t.spacing.xxl(),
             }
-            narrow(_t) {
+            narrow(t) {
                 // Stacked: headline on top, simulator below. Keep the
                 // device centered horizontally so it doesn't read as
                 // mis-anchored against the left-aligned text column.
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
-                gap: 32.0,
+                gap: t.spacing.xxl(),
             }
         }
     }
@@ -1219,11 +1214,11 @@ stylesheet! {
 /// is the box's center (matters for scale animations).
 stylesheet! {
     pub DemoStage<IdeaThemeRef> {
-        base(_t) {
+        base(t) {
             width: 80.0,
             height: 80.0,
-            border_radius: 16.0,
-            background: Color("#5a4fcf".into()),
+            border_radius: t.radius.lg(),
+            background: t.intent.primary.solid_bg(),
         }
     }
 }
@@ -1232,13 +1227,13 @@ stylesheet! {
     pub DemoStageRow<IdeaThemeRef> {
         base(t) {
             flex_direction: FlexDirection::Row,
-            gap: 24.0,
+            gap: t.spacing.xl(),
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
-            padding_vertical: 24.0,
+            padding_vertical: t.spacing.xl(),
             min_height: 140.0,
             background: t.color.surface_alt(),
-            border_radius: 12.0,
+            border_radius: t.radius.lg(),
         }
     }
 }
@@ -1249,9 +1244,9 @@ stylesheet! {
             background: t.color.surface_alt(),
             border_width: 1.0,
             border_color: t.color.border(),
-            border_radius: 12.0,
-            padding: 24.0,
-            gap: 12.0,
+            border_radius: t.radius.lg(),
+            padding: t.spacing.xl(),
+            gap: t.spacing.md(),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::FlexStart,
             justify_content: JustifyContent::Center,
@@ -1271,10 +1266,10 @@ stylesheet! {
 /// so a row holds as many equal-width cells as fit and wraps the rest.
 stylesheet! {
     pub PrimGrid<IdeaThemeRef> {
-        base(_t) {
+        base(t) {
             flex_direction: FlexDirection::Row,
             flex_wrap: runtime_core::FlexWrap::Wrap,
-            gap: 16.0,
+            gap: t.spacing.lg(),
         }
     }
 }
@@ -1289,8 +1284,8 @@ stylesheet! {
             border_width: 1.0,
             border_color: t.color.border(),
             border_radius: t.radius.lg(),
-            padding: 16.0,
-            gap: 12.0,
+            padding: t.spacing.lg(),
+            gap: t.spacing.md(),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::FlexStart,
             flex_basis: 0.0,
@@ -1311,7 +1306,7 @@ stylesheet! {
     pub PrimTag<IdeaThemeRef> {
         base(t) {
             font_family: "ui-monospace, SFMono-Regular, Menlo, monospace",
-            font_size: 14.0,
+            font_size: t.typography.body_size(),
             font_weight: runtime_core::FontWeight::SemiBold,
             color: t.intent.primary.fg(),
         }
@@ -1325,10 +1320,10 @@ stylesheet! {
 /// a trigger beside its swatch). Wraps so narrow cells stack gracefully.
 stylesheet! {
     pub PrimRow<IdeaThemeRef> {
-        base(_t) {
+        base(t) {
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
-            gap: 12.0,
+            gap: t.spacing.md(),
             flex_wrap: runtime_core::FlexWrap::Wrap,
         }
     }
@@ -1349,11 +1344,11 @@ stylesheet! {
 /// reused as the thing a `presence` mounts/unmounts.
 stylesheet! {
     pub PrimSwatch<IdeaThemeRef> {
-        base(_t) {
+        base(t) {
             width: 64.0,
             height: 64.0,
-            border_radius: 12.0,
-            background: Color("#5a4fcf".into()),
+            border_radius: t.radius.lg(),
+            background: t.intent.primary.solid_bg(),
         }
     }
 }
@@ -1380,9 +1375,9 @@ stylesheet! {
             width: Length::pct(100.0),
             border_width: 1.0,
             border_color: t.color.border(),
-            border_radius: 8.0,
-            padding: 8.0,
-            gap: 6.0,
+            border_radius: t.radius.md(),
+            padding: t.spacing.sm(),
+            gap: t.spacing.sm(),
             flex_direction: FlexDirection::Column,
             background: t.color.surface_alt(),
             overflow: Overflow::Hidden,
@@ -1411,9 +1406,9 @@ stylesheet! {
             background: t.color.surface(),
             border_width: 1.0,
             border_color: t.color.border(),
-            border_radius: 12.0,
-            padding: 20.0,
-            gap: 12.0,
+            border_radius: t.radius.lg(),
+            padding: t.spacing.lg(),
+            gap: t.spacing.md(),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::FlexStart,
             max_width: 280.0,

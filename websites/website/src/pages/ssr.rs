@@ -9,7 +9,7 @@ use idea_ui::{Stack, Typography, StackGap};
 
 use crate::pages::common::{PageHeader, PageSection, Section};
 use crate::routes::CODE_SPLITTING_ROUTE;
-use crate::shell::{layout_with_toc, TocEntry};
+use crate::shell::{LayoutWithToc, TocEntry};
 
 pub fn page() -> Element {
     let render_ref: Ref<ViewHandle> = Ref::new();
@@ -41,7 +41,7 @@ pub fn page() -> Element {
             PageSection(handle = status_ref) { status() }
         }
     };
-    layout_with_toc(content, toc)
+    ui! { LayoutWithToc(content = content, entries = toc) }
 }
 
 // =============================================================================

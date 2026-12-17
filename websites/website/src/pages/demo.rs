@@ -19,7 +19,7 @@ use idea_ui::{
 };
 
 use crate::pages::common::{DemoShowcase, PageHeader, PageSection};
-use crate::shell::{layout_with_toc, TocEntry};
+use crate::shell::{LayoutWithToc, TocEntry};
 use crate::styles::{DemoStage, DemoStageRow};
 
 pub fn page() -> Element {
@@ -71,7 +71,7 @@ pub fn page() -> Element {
             PageSection(handle = typography_ref) { typography_demo() }
         }
     };
-    layout_with_toc(content, toc)
+    ui! { LayoutWithToc(content = content, entries = toc) }
 }
 
 // =============================================================================

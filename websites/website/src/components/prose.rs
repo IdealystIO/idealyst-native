@@ -126,7 +126,12 @@ pub fn Prose(props: &ProseProps) -> Element {
             ..Default::default()
         });
     }
-    build(segs, props.kind.get(), props.muted.get())
+    // One styled-text node carrying the paragraph's Typography-sheet
+    // style (same axes Typography uses).
+    let paragraph_style = TypographyStyles::text()
+        .set(props.kind.get())
+        .raw("tone", if props.muted.get() { "muted" } else { "default" });
+    runtime_core::IntoElement::into_element(styled_text(runs_for(segs)).with_style(paragraph_style))
 }
 
 /// Map parsed segments to styled-text runs: prose stays unstyled (it
@@ -134,7 +139,7 @@ pub fn Prose(props: &ProseProps) -> Element {
 /// Typography-sheet application) and each code segment carries the
 /// mono/chip delta.
 ///
-/// Split out of [`build`] so the run shape is assertable without
+/// Split out of [`Prose`] so the run shape is assertable without
 /// introspecting the built element's opaque item payload.
 pub(crate) fn runs_for(segs: Vec<Segment>) -> Vec<TextRun> {
     segs.into_iter()
@@ -143,18 +148,6 @@ pub(crate) fn runs_for(segs: Vec<Segment>) -> Vec<TextRun> {
             Segment::Code(c) => TextRun::styled(c, code_run_style()),
         })
         .collect()
-}
-
-/// Lower parsed segments to one styled-text node carrying the
-/// paragraph's Typography-sheet style (same axes Typography uses).
-fn build(segs: Vec<Segment>, kind: TypographyKind, muted: bool) -> Element {
-    let runs: Vec<TextRun> = runs_for(segs);
-
-    let paragraph_style = TypographyStyles::text()
-        .set(kind)
-        .raw("tone", if muted { "muted" } else { "default" });
-
-    runtime_core::IntoElement::into_element(styled_text(runs).with_style(paragraph_style))
 }
 
 #[cfg(test)]

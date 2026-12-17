@@ -4,7 +4,7 @@ use runtime_core::{ui, Element, Ref, ViewHandle};
 use idea_ui::{Stack, Typography, StackGap};
 
 use crate::pages::common::{PageHeader, PageSection};
-use crate::shell::{layout_with_toc, TocEntry};
+use crate::shell::{LayoutWithToc, TocEntry};
 
 pub fn page() -> Element {
     let matrix_ref: Ref<ViewHandle> = Ref::new();
@@ -31,7 +31,7 @@ pub fn page() -> Element {
             PageSection(handle = roadmap_ref) { roadmap() }
         }
     };
-    layout_with_toc(content, toc)
+    ui! { LayoutWithToc(content = content, entries = toc) }
 }
 
 fn matrix() -> Element {
@@ -48,28 +48,18 @@ fn matrix() -> Element {
         ("Terminal (TTY)", "Working", "crossterm-backed; no animations or auto-rendered header chrome (per terminal-minimalism convention)."),
     ];
 
-    let mut row_children: Vec<Element> = Vec::with_capacity(rows.len() * 3);
-    for (name, status, notes) in rows {
-        let title = format!("{} \u{00b7} {}", name, status);
-        row_children.push(ui! {
-            Typography(content = title, kind = idea_ui::typography_kind::H3)
-        });
-        row_children.push(ui! {
-            Typography(content = notes.to_string(), muted = true)
-        });
-    }
-    let children: Vec<Element> = vec![
-        ui! { Typography(content = "Backend status".to_string(), kind = idea_ui::typography_kind::H2) },
-        ui! {
+    ui! {
+        Stack(gap = StackGap::Md) {
+            Typography(content = "Backend status".to_string(), kind = idea_ui::typography_kind::H2)
             Typography(content = "\"Working\" means the backend implements the Backend \
                 trait and runs the existing example apps. It doesn't mean every primitive \
                 works (see the coverage matrix below).".to_string())
-        },
-    ];
-    let mut all: Vec<Element> = Vec::with_capacity(children.len() + row_children.len());
-    all.extend(children);
-    all.extend(row_children);
-    ui! { Stack(gap = StackGap::Md) { all } }
+            for (name, status, notes) in rows, key = name {
+                Typography(content = format!("{} \u{00b7} {}", name, status), kind = idea_ui::typography_kind::H3)
+                Typography(content = notes.to_string(), muted = true)
+            }
+        }
+    }
 }
 
 fn coverage() -> Element {

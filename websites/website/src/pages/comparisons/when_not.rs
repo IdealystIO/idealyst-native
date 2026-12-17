@@ -8,7 +8,7 @@ use idea_ui::{typography_kind, Stack, StackGap, Typography};
 
 use crate::pages::common::PageHeader;
 use crate::routes::{COMPARISONS_ROUTE, WHY_RUST_ROUTE};
-use crate::shell::layout;
+use crate::shell::Layout;
 
 const GITHUB_DISCUSSIONS_URL: &str =
     "https://github.com/IdealystIO/idealyst-native/discussions";
@@ -31,7 +31,7 @@ pub fn page() -> Element {
             footer_links()
         }
     };
-    layout(content)
+    ui! { Layout(content = content) }
 }
 
 fn wasm_maturity() -> Element {

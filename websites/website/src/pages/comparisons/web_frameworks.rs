@@ -7,7 +7,7 @@ use idea_ui::{typography_kind, Stack, StackGap, Typography};
 
 use crate::pages::common::PageHeader;
 use crate::routes::{COMPARISONS_ROUTE, COMPARE_WHEN_NOT_ROUTE, PERFORMANCE_ROUTE};
-use crate::shell::layout;
+use crate::shell::Layout;
 
 const GITHUB_DISCUSSIONS_URL: &str =
     "https://github.com/IdealystIO/idealyst-native/discussions";
@@ -29,7 +29,7 @@ pub fn page() -> Element {
             footer_links()
         }
     };
-    layout(content)
+    ui! { Layout(content = content) }
 }
 
 fn not_a_fair_comparison() -> Element {

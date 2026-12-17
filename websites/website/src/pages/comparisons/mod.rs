@@ -26,7 +26,7 @@ use crate::routes::{
     COMPARE_DIOXUS_ROUTE, COMPARE_ELECTRON_ROUTE, COMPARE_FLUTTER_ROUTE, COMPARE_REACT_ROUTE,
     COMPARE_WEB_FRAMEWORKS_ROUTE, COMPARE_WHEN_NOT_ROUTE,
 };
-use crate::shell::layout;
+use crate::shell::Layout;
 use crate::styles::{PillarCard, PillarCta, PillarGrid};
 
 /// Comparison index — title, blurb, and a grid of cards pointing to
@@ -44,7 +44,7 @@ pub fn page() -> Element {
             comparisons_grid()
         }
     };
-    layout(content)
+    ui! { Layout(content = content) }
 }
 
 fn comparisons_grid() -> Element {

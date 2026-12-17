@@ -28,7 +28,7 @@ use idea_ui::{Stack, StackGap, Typography};
 use crate::branding::LIGHT_LOGO;
 use crate::pages::common::{PageHeader, PageSection};
 use crate::routes::{CONCEPTS_ROUTE, HOME_ROUTE};
-use crate::shell::{layout_with_toc, TocEntry};
+use crate::shell::{LayoutWithToc, TocEntry};
 use crate::styles::{
     PrimCard, PrimControl, PrimGrid, PrimIcon, PrimPopCard, PrimRow, PrimScrollBox, PrimSwatch,
     PrimTag,
@@ -78,7 +78,7 @@ pub fn page() -> Element {
             PageSection(handle = gpu_ref) { gpu() }
         }
     };
-    layout_with_toc(content, toc)
+    ui! { LayoutWithToc(content = content, entries = toc) }
 }
 
 // =============================================================================

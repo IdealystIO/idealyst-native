@@ -8,18 +8,18 @@
 
 use std::rc::Rc;
 
-use runtime_core::{component, ui, Element, IntoElement, Route, StyleApplication};
+use runtime_core::{component, ui, Element, Route, StyleApplication};
 use idea_ui::Typography;
 
-use crate::components::simulator::{simulator_placeholder, Simulator, SimulatorSkin};
+use crate::components::simulator::{Simulator, SimulatorPlaceholder, SimulatorSkin};
 use crate::pages::common::CodePanel;
 use crate::routes::{
     AGENTIC_ROUTE, BACKENDS_ROUTE, COMPARISONS_ROUTE, CONCEPTS_ROUTE, INSTALL_ROUTE,
     QUICKSTART_ROUTE, TARGETS_ROUTE, WHY_RUST_ROUTE,
 };
-use crate::shell::layout;
+use crate::shell::Layout;
 use crate::styles::{
-    hero_glare_sheet, Hero, HeroCtaRow, HeroHeadline, HeroSubhead, HeroText, HomeSection,
+    Hero, HeroCtaRow, HeroGlare, HeroHeadline, HeroSubhead, HeroText, HomeSection,
     PillarCard, PillarCta, PillarGrid,
 };
 
@@ -32,7 +32,7 @@ pub fn page() -> Element {
             { comparisons_section() }
         }
     };
-    layout(content)
+    ui! { Layout(content = content) }
 }
 
 // =============================================================================
@@ -41,7 +41,7 @@ pub fn page() -> Element {
 
 fn hero() -> Element {
     let hero_style = crate::responsive::responsive_style(Hero::sheet());
-    let glare_style = hero_glare_sheet();
+    let glare_style = HeroGlare();
     let text_style = HeroText();
     let headline_style = crate::responsive::responsive_style(HeroHeadline::sheet());
     let subhead_style = crate::responsive::responsive_style(HeroSubhead::sheet());
@@ -125,7 +125,7 @@ fn HeroSimulator() -> Element {
 
 fn hero_simulator() -> Element {
     // While the chunk loads, render the device chassis with an "off"
-    // screen inside (from `simulator_placeholder`). Reserving the
+    // screen inside (from `SimulatorPlaceholder`). Reserving the
     // footprint means the surrounding hero layout doesn't reflow
     // when the simulator pops in — the only on-load delta is the
     // wgpu canvas painting INSIDE the chassis.
@@ -133,7 +133,7 @@ fn hero_simulator() -> Element {
         HeroSimulator(
             loading = || ui! {
                 view(style = crate::styles::SimulatorStage()) {
-                    { simulator_placeholder(None) }
+                    SimulatorPlaceholder()
                 }
             },
         )

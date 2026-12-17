@@ -8,7 +8,7 @@ use idea_ui::{Stack, Typography, StackGap};
 
 use crate::pages::common::{PageHeader, PageSection, Section};
 use crate::routes::{SERVER_FUNCTIONS_ROUTE, WHY_RUST_ROUTE};
-use crate::shell::{layout_with_toc, TocEntry};
+use crate::shell::{LayoutWithToc, TocEntry};
 
 pub fn page() -> Element {
     let contract_ref: Ref<ViewHandle> = Ref::new();
@@ -44,7 +44,7 @@ pub fn page() -> Element {
             PageSection(handle = next_ref) { where_next() }
         }
     };
-    layout_with_toc(content, toc)
+    ui! { LayoutWithToc(content = content, entries = toc) }
 }
 
 // =============================================================================

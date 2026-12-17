@@ -5,7 +5,7 @@ use idea_ui::{Stack, Typography, StackGap};
 
 use crate::pages::common::{CodePanel, PageHeader, PageSection};
 use crate::routes::CONCEPTS_ROUTE;
-use crate::shell::{layout_with_toc, TocEntry};
+use crate::shell::{LayoutWithToc, TocEntry};
 
 pub fn page() -> Element {
     let scaffold_ref: Ref<ViewHandle> = Ref::new();
@@ -39,7 +39,7 @@ pub fn page() -> Element {
             PageSection(handle = next_ref) { next() }
         }
     };
-    layout_with_toc(content, toc)
+    ui! { LayoutWithToc(content = content, entries = toc) }
 }
 
 fn scaffold() -> Element {

@@ -8,7 +8,7 @@ use runtime_core::{component, ui, Element, Ref, ViewHandle};
 use idea_ui::{typography_kind, Stack, StackAlign, StackAxis, StackGap, Tag, Typography};
 
 use crate::pages::common::{PageHeader, PageSection};
-use crate::shell::{layout_with_toc, TocEntry};
+use crate::shell::{LayoutWithToc, TocEntry};
 
 pub fn page() -> Element {
     let docs_ref: Ref<ViewHandle> = Ref::new();
@@ -88,7 +88,7 @@ pub fn page() -> Element {
             PageSection(handle = a11y_ref) { a11y_section }
         }
     };
-    layout_with_toc(content, toc)
+    ui! { LayoutWithToc(content = content, entries = toc) }
 }
 
 // =============================================================================
