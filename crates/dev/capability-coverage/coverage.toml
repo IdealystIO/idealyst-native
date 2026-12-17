@@ -543,10 +543,22 @@ status = "gap"
 reason = "icon refs are inert"
 
 [[allow]]
+method = "ImageOps::create_image_bytes"
+backends = ["macos", "ios", "android", "linux", "windows"]
+status = "gap"
+reason = "bytes are base64-encoded into a data: src and decoded again, instead of decoded in place"
+
+[[allow]]
 method = "ImageOps::update_image_alt"
 backends = ["macos", "ios", "android", "windows"]
 status = "gap"
 reason = "a live alt text is not exposed to accessibility"
+
+[[allow]]
+method = "ImageOps::update_image_bytes"
+backends = ["macos", "ios", "android", "linux", "windows"]
+status = "gap"
+reason = "each frame is base64-encoded into a data: src and decoded again, instead of written into the existing bitmap"
 
 [[allow]]
 method = "InputOps::claim_touch"
