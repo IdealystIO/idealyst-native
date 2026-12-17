@@ -158,10 +158,11 @@ fn no_vdom() -> Element {
 fn async_data() -> Element {
     let snippet = "let user_id = signal(1_u64);\n\
                    \n\
-                   // Re-fetches whenever `user_id` changes; prior fetch is cancelled.\n\
-                   let user = resource(user_id, |id, cancel| async move {\n    \
-                       server::with_cancel(cancel, get_user(id)).await\n\
-                   });\n\
+                   // Re-fetches whenever `user_id` changes; the prior fetch is dropped, which aborts its request.\n\
+                   let user = resource(user_id, |id, _| get_user(id));\n\
+                   \n\
+                   // A user action that writes; the policy says what a second trigger does:\n\
+                   let save = mutation(create_todo).concurrency(Concurrency::IgnoreWhileBusy);\n\
                    \n\
                    // Writes that fold their response back into local state:\n\
                    let create = async_reducer(\n    \
@@ -175,8 +176,8 @@ fn async_data() -> Element {
             Typography(content = "Async work plugs into the same reactive system. \
                 `resource(deps, fetcher)` is a dep-driven read: it runs the fetcher, exposes \
                 loading / error / data state as signals, and re-fetches when its deps change \
-                — cancelling the prior in-flight call so a stale response can't clobber a \
-                fresh one. `mutation()` is fire-and-forget; `async_reducer()` folds a \
+                — dropping the prior in-flight call (which aborts its request) so a stale \
+                response can't clobber a fresh one. `mutation()` is a user action that writes, with a `.concurrency(…)` policy for a second trigger; `async_reducer()` folds a \
                 response straight into a local `Signal<S>` — the workhorse for any write that \
                 updates a list, map, or record.".to_string())
             CodePanel(src = snippet)

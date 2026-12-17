@@ -355,62 +355,58 @@ fn batching() -> Element {
 fn cancellation() -> Element {
     let snippet = "let user_id = signal(1u64);\n\
                    \n\
-                   let user = resource(user_id, |id, resource_cancel| async move {\n    \
-                       server::with_cancel(resource_cancel, get_user(id)).await\n\
-                   });\n\
+                   let user = resource(user_id, |id, _| get_user(id));\n\
                    \n\
-                   // `user_id.set(2)` cancels:\n\
-                   //   1. the resource's prior fetch (ResourceCancel)\n\
-                   //   2. the in-flight HTTP request (net::CancelToken)\n\
-                   //   3. the actual network read (reqwest drops / browser aborts / iOS \n\
-                   //      task.cancel / Android conn.disconnect)";
+                   // `user_id.set(2)` (or closing the screen):\n\
+                   //   1. the resource drops the in-flight get_user call\n\
+                   //   2. the transport aborts the HTTP request (reqwest drops / browser \n\
+                   //      aborts / iOS task.cancel / Android conn.disconnect)";
     ui! {
         Stack(gap = StackGap::Md) {
             Typography(content = "Cancellation, end-to-end".to_string(), kind = idea_ui::typography_kind::H2)
-            Typography(content = "When a `resource` fetcher's deps change, the \
-                in-flight server-fn call aborts for real: `server::with_cancel(...)` \
-                bridges the reactive system's `ResourceCancel` token to the HTTP \
-                transport's cancel primitive, all the way down to the per-platform \
-                network stack.".to_string())
+            Typography(content = "When a `resource`'s deps change, or its screen \
+                closes, the resource drops the in-flight call, which aborts the HTTP \
+                request on every target: reqwest drops, the browser aborts the fetch, \
+                iOS cancels the task, Android disconnects.".to_string())
             CodePanel(src = snippet)
-            Typography(content = "Cancellation interop with batching: if a cancellable \
-                call is still queued when its token fires, the flusher removes it from \
-                the batch before sending. If it's already in flight, the HTTP completes \
-                (the other calls in the batch deserve their results) but the cancelled \
-                caller still returns `Cancelled`.".to_string())
+            Typography(content = "Cancellation interop with batching: calls inside a \
+                `server::batch` scope share one HTTP request, so dropping one call does \
+                not stop that request. The call goes out with its batch (the other calls \
+                deserve their results) and its answer is discarded.".to_string())
+            Typography(content = "A fetcher is a read, and it can be stopped at any \
+                `.await`, so it must not write: put a save or a follow-up call in a \
+                `mutation`, whose default policy never drops a run. For a stream, poll or \
+                loop that `use_sse` / `use_socket` don't cover, `spawn_scoped` runs the \
+                future while its screen lives and drops it, closing the connection, when \
+                the screen goes.".to_string())
         }
     }
 }
 
 fn reactive_integration() -> Element {
-    let snippet = "let todos: Signal<Vec<Todo>> = signal(Vec::new());\n\
+    let snippet = "let filter = signal(TodoFilter::All);\n\
                    \n\
-                   // load on mount, refresh on dep change\n\
-                   let refresh = async_reducer(\n    \
-                       todos,\n    \
-                       |_| async { list_todos().await },\n    \
-                       |list, new_list| *list = new_list,\n\
-                   );\n\
+                   // a read: loads on mount, re-fetches on refetch() or a dep change\n\
+                   let todos = resource(filter, |f, _| list_todos(f));\n\
                    \n\
-                   // mutation that folds response straight into local state\n\
-                   let create = async_reducer(\n    \
-                       todos,\n    \
-                       |input| async move { create_todo(input).await },\n    \
-                       |list, new_todo| list.push(new_todo),\n\
-                   );";
+                   // a write: the policy says what a second press does\n\
+                   let create = mutation(create_todo)\n    \
+                       .concurrency(Concurrency::IgnoreWhileBusy);";
     ui! {
         Stack(gap = StackGap::Md) {
             Typography(content = "Wiring into the UI".to_string(), kind = idea_ui::typography_kind::H2)
             Typography(content = "Server functions are async fns. They compose with \
                 every reactive async primitive: `resource()` for dep-driven reads, \
-                `mutation()` for fire-and-forget writes, `async_reducer()` for writes \
-                that fold their response into local state \u{2014} the workhorse \
-                pattern for any mutation that updates a list / map / record.".to_string())
+                `mutation()` for user actions that write, with `.concurrency(...)` naming \
+                what a second trigger does (`All`, `Latest`, `IgnoreWhileBusy`, `Queue`), \
+                and `async_reducer()` for writes that fold their response into local \
+                state.".to_string())
             CodePanel(src = snippet)
-            Typography(content = "Each reducer exposes loading / error state via its \
-                own `AsyncStatus<E>` signal, so UI bindings get spinners + error \
-                rendering for free. The data lives in your `Signal<S>`; the lifecycle \
-                lives on the handle.".to_string())
+            Typography(content = "A resource exposes `data()`, `error()` and `loading()`; a \
+                mutation exposes `data()`, `error()` and `loading()` too, so UI bindings get \
+                spinners and error rendering for free. A trigger that arrives while an \
+                `IgnoreWhileBusy` run is in flight is ignored from every path (button, \
+                shortcut, robot call).".to_string())
         }
     }
 }
