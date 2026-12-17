@@ -1651,7 +1651,7 @@ dependencies = [
 
 [[package]]
 name = "backend-web"
-version = "19.0.0"
+version = "19.1.0"
 dependencies = [
  "css",
  "dev-client",
@@ -1679,7 +1679,7 @@ dependencies = [
 
 [[package]]
 name = "backend-windows"
-version = "17.0.0"
+version = "17.0.1"
 dependencies = [
  "backend-image-source",
  "clipboard",
@@ -1987,7 +1987,7 @@ dependencies = [
 
 [[package]]
 name = "build-android"
-version = "7.0.1"
+version = "7.0.2"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -2118,7 +2118,7 @@ dependencies = [
 
 [[package]]
 name = "build-web"
-version = "13.2.0"
+version = "13.2.1"
 dependencies = [
  "anyhow",
  "brotli 7.0.0",
@@ -2406,7 +2406,7 @@ dependencies = [
 
 [[package]]
 name = "canvas-vello"
-version = "21.0.0"
+version = "21.0.1"
 dependencies = [
  "backend-linux",
  "backend-ssr",
@@ -2515,7 +2515,7 @@ checksum = "37b2a672a2cb129a2e41c10b1224bb368f9f37a2b16b612598138befd7b37eb5"
 
 [[package]]
 name = "catalog-scan"
-version = "11.0.0"
+version = "12.0.0"
 dependencies = [
  "mcp-catalog",
  "proc-macro2",
@@ -6273,7 +6273,7 @@ dependencies = [
 
 [[package]]
 name = "host-winit"
-version = "21.1.0"
+version = "21.1.1"
 dependencies = [
  "host-wgpu-accesskit",
  "log",
@@ -6737,7 +6737,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui"
-version = "32.0.0"
+version = "32.1.0"
 dependencies = [
  "backend-ssr",
  "dnd",
@@ -6758,7 +6758,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-docs"
-version = "38.0.0"
+version = "38.1.0"
 dependencies = [
  "anyhow",
  "backend-android-mobile",
@@ -6821,7 +6821,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-layout"
-version = "11.0.0"
+version = "11.0.1"
 dependencies = [
  "host-mock",
  "icons-lucide",
@@ -6857,7 +6857,7 @@ dependencies = [
 
 [[package]]
 name = "idealyst"
-version = "19.0.0"
+version = "19.0.1"
 dependencies = [
  "backend-android-mobile",
  "backend-ios-mobile",
@@ -6887,7 +6887,7 @@ dependencies = [
 
 [[package]]
 name = "idealyst-cli"
-version = "3.12.0"
+version = "3.12.1"
 dependencies = [
  "anyhow",
  "backend-roku-transpile",
@@ -7794,7 +7794,7 @@ dependencies = [
 
 [[package]]
 name = "lint"
-version = "1.11.1"
+version = "1.12.0"
 dependencies = [
  "anyhow",
  "proc-macro2",
@@ -8110,7 +8110,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-catalog"
-version = "3.3.1"
+version = "3.4.0"
 dependencies = [
  "catalog-scan",
  "inventory",
@@ -8168,7 +8168,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-server"
-version = "9.0.2"
+version = "9.1.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -8637,7 +8637,7 @@ dependencies = [
 
 [[package]]
 name = "net"
-version = "2.3.0"
+version = "2.4.0"
 dependencies = [
  "block2 0.5.1",
  "cancel",
@@ -11037,7 +11037,7 @@ dependencies = [
 
 [[package]]
 name = "render-wgpu"
-version = "21.1.0"
+version = "21.2.0"
 dependencies = [
  "backend-image-source",
  "bytemuck",
@@ -11271,7 +11271,7 @@ dependencies = [
 
 [[package]]
 name = "robot-test"
-version = "3.12.0"
+version = "3.13.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -11399,7 +11399,7 @@ dependencies = [
 
 [[package]]
 name = "runtime-core"
-version = "16.0.0"
+version = "16.0.1"
 dependencies = [
  "runtime-macros",
  "runtime-shared",
@@ -11417,14 +11417,14 @@ dependencies = [
 
 [[package]]
 name = "runtime-macros"
-version = "9.0.0"
+version = "10.0.0"
 dependencies = [
  "runtime-macros-expand",
 ]
 
 [[package]]
 name = "runtime-macros-expand"
-version = "9.0.0"
+version = "10.0.0"
 dependencies = [
  "prettyplease",
  "proc-macro2",
@@ -11469,7 +11469,7 @@ dependencies = [
 
 [[package]]
 name = "runtime-shared"
-version = "10.2.0"
+version = "10.3.0"
 dependencies = [
  "base64",
  "bitflags 2.11.1",
@@ -11506,7 +11506,7 @@ version = "0.1.1"
 
 [[package]]
 name = "runtime-vocabulary"
-version = "17.1.0"
+version = "17.2.0"
 dependencies = [
  "cancel",
  "dev-hot",
@@ -11533,7 +11533,7 @@ dependencies = [
 
 [[package]]
 name = "runtime-world"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "runtime-tls",
  "rustc-hash 2.1.2",
@@ -12153,7 +12153,7 @@ dependencies = [
 
 [[package]]
 name = "server"
-version = "17.1.0"
+version = "17.2.0"
 dependencies = [
  "axum",
  "backend-ssr",
@@ -13561,7 +13561,7 @@ dependencies = [
 
 [[package]]
 name = "table"
-version = "20.0.0"
+version = "20.1.0"
 dependencies = [
  "backend-ssr",
  "runtime-scene",

@@ -6583,6 +6583,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   there. Only the box that casts the shadow is cut out now; the shadow is
   dropped where it falls on the view. Patch.
 
+- **build-web, build-android, idealyst-cli** — A hybrid web build whose
+  locked `wasm-bindgen` differs from the CLI on PATH now installs the
+  locked version once into `~/.idealyst/tools/wasm-bindgen/<version>/`
+  and runs it, instead of asking you to `cargo install -f` over every
+  other project's CLI (#3604). The generated Android wrapper's
+  `.cargo/config.toml` sets `CC_<triple>` / `AR_<triple>` through `[env]`,
+  so C build scripts (`ring`) find the NDK clang as the Gradle path does
+  (#3613). `idealyst dev --help` and `idealyst mcp install` no longer
+  claim an 8080 full-stack default or `bridge.port` discovery (#3610).
+  Patch.
+
 - **mcp-server** — The `screenshot` tool's capture argument is now
   `capture`. Some OpenAI-compatible gateways read any tool parameter
   named `source` as an image source and rejected every request that
