@@ -126,6 +126,11 @@ fn login_form() -> Vec<Value> {
         json!({ "id": 41, "kind": "Text", "label": "Email", "test_id": null }),
         json!({ "id": 42, "kind": "TextInput", "label": "Email", "test_id": "dialog-email" }),
         json!({ "id": 43, "kind": "TextInput", "label": "Email", "test_id": "footer-email" }),
+        // Three copies of a Save button: on the screen a stack keeps under
+        // the top one, on the top screen, and in a closed overlay.
+        json!({ "id": 44, "kind": "Button", "label": "Save", "test_id": "save", "visible": false }),
+        json!({ "id": 45, "kind": "Button", "label": "Save", "test_id": "save", "visible": true }),
+        json!({ "id": 46, "kind": "Button", "label": "Save", "test_id": "save", "visible": false }),
     ]
 }
 
@@ -153,7 +158,10 @@ fn find_in_form(args: &Value, old_app: bool) -> Vec<Value> {
                 (want, f) => &el[f] == want,
             })
         })
-        .filter(|el| old_app || args["within"].is_null() || (args["within"]["test_id"] == "dialog" && [41, 42].contains(&el["id"].as_u64().unwrap())))
+        .filter(|el| {
+            let in_dialog = args["within"]["test_id"] == "dialog" || args["within"] == json!(40);
+            old_app || args["within"].is_null() || (in_dialog && [41, 42].contains(&el["id"].as_u64().unwrap()))
+        })
         .collect()
 }
 
@@ -257,7 +265,7 @@ fn respond(cmd: &str, args: &Value, m: &mut Mock) -> Result<Value, String> {
                     json!([])
                 }
             }
-            _ => json!([]),
+            _ => json!(find_in_form(args, m.old_app)),
         },
         "find_all_elements" => match args.get("kind").and_then(|v| v.as_str()) {
             Some("TextInput") => json!([field(m, 11), field(m, 12)]),
@@ -1406,4 +1414,49 @@ fn first_of_waits_for_whichever_selector_shows_and_names_them_when_none_does() {
     });
     assert!(msg.contains("first_of([test_id(\"continue\"), test_id(\"nothing\")])"), "got: {msg}");
     assert!(msg.contains("none of them is visible"), "got: {msg}");
+}
+
+/// The element ids the scroll_into_view requests named, in order.
+fn scrolled_ids(state: &Arc<Mutex<Mock>>) -> Vec<u64> {
+    state.lock().unwrap().requests.iter()
+        .filter(|(c, _)| c == "scroll_into_view")
+        .map(|(_, a)| a["element_id"].as_u64().unwrap())
+        .collect()
+}
+
+/// #3627: a stack keeps the screens under the top one mounted, and a
+/// closed overlay may stay mounted, so the control a person sees is the
+/// last VISIBLE match — which `visible()` and `last()` pick, composed with
+/// the other filters, in a container too, and for a settle wait.
+#[test]
+fn regression_visible_and_last_pick_the_copy_a_person_sees() {
+    let (addr, state) = spawn_mock_app_with(Mock::default());
+    let mut app = App::connect(addr).unwrap();
+    app.label("Save").visible().last().scroll_into_view();
+    app.label("Save").last().scroll_into_view();
+    app.label("Save").visible().nth(0).scroll_into_view();
+    app.test_id("save").last().scroll_into_view(); // one picked: not ambiguous
+    assert_eq!(scrolled_ids(&state), [45, 46, 45, 46]);
+    assert_eq!(app.label("Save").count(), 3);
+    assert_eq!(app.label("Save").visible().count(), 1);
+    app.label("Save").visible().assert_count(1);
+    app.locate(Selector::label("Save").visible().last()).assert_visible();
+    let msg = panic_message(|| app.label("Save").with_test_id("save").scroll_into_view());
+    assert!(msg.contains("ambiguous"), "got: {msg}");
+
+    // A container with them is resolved first and queried by id.
+    app.role("TextInput").within(Selector::test_id("dialog").visible().last()).scroll_into_view();
+    assert_eq!(scrolled_ids(&state).last(), Some(&42));
+    assert!(state.lock().unwrap().requests.iter().any(|(c, a)| c == "find_all_elements" && a["within"] == json!(40)));
+
+    // The app re-resolves a settle wait's selector itself: it is sent the
+    // picked element's place among the query's matches.
+    app.label("Save").visible().last().wait_settled();
+    let sent = state.lock().unwrap().requests.iter().rev()
+        .find(|(c, _)| c == "wait_settled").map(|(_, a)| a["selector"].clone()).unwrap();
+    assert_eq!(sent, json!({ "label": "Save", "nth": 1 }));
+
+    app.set_timeout(Duration::from_millis(200));
+    let msg = panic_message(|| app.label("Nothing").visible().last().scroll_into_view());
+    assert!(msg.contains("no visible element matches"), "got: {msg}");
 }

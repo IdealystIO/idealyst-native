@@ -802,6 +802,12 @@ fn sign_in(app: &mut App) {
   then narrow with `.with_label(..)`, `.with_text(..)`, `.with_role(..)`,
   `.with_test_id(..)`, `.within(container)` and `.nth(i)` —
   `app.role("TextInput").with_label("Email").within(Selector::test_id("login"))`.
+  `.visible()` keeps only the elements a person can see and `.last()`
+  takes the last match (the most recently mounted copy), so
+  `app.label("Save").visible().last()` is the Save button on the top
+  screen of a stack or in the open overlay, not a copy under it. robot-test
+  applies both to what the query returned, so they work with every app;
+  a container that has them is found first and searched by id.
   Use `.find(selector)` or `.part("panel")` for descendants. Each look sends one query. A
   `Selector` is the same thing without the app borrowed (to keep in a
   variable, or pass to `within`); `locator.selector()` detaches one, and

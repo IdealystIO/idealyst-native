@@ -211,7 +211,10 @@ app busy for long on purpose.
   (element kind, e.g. `"Toggle"`), then narrow with `.with_label(..)`,
   `.with_text(..)`, `.with_role(..)`, `.with_test_id(..)`,
   `.within(container)` and `.nth(i)`. Every filter must hold, and the
-  whole chain is one query to the app:
+  whole chain is one query to the app. `.visible()` keeps only the
+  elements a person can see and `.last()` takes the last match: a stack
+  keeps the screens under the top one mounted, so
+  `app.label("Save").visible().last()` is the Save a person sees:
 
   ```rust
   use robot_test::Selector;
@@ -816,7 +819,9 @@ it down:
 
 1. `list_apps`: what is running.
 2. `find_element {test_id}` → an `element_id`, with `visible`,
-   `in_viewport` and `state`; `mode: "all"` or `"count"` for every match.
+   `in_viewport` and `state`; `mode: "all"` or `"count"` for every match,
+   `mode: "last"` for the last, and `visible: true` for only what a person
+   can see.
 3. `inspect_element {element_id, what}` (`state`, `frame`, `children`,
    `native`, …), `get_snapshot`, `screenshot`, `get_logs`: read.
 4. `click`, `type_text`, `set_toggle`, `set_slider`, `set_scroll`, and

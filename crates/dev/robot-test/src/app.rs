@@ -1022,21 +1022,57 @@ impl App {
     /// filters are checked again here against what came back, so an app
     /// older than combined queries (which honoured only the first field)
     /// can't return a wider match than asked.
+    ///
+    /// Before `visible`, `last` and `nth`: [`find_picked`](Self::find_picked)
+    /// applies those.
     fn find_all(&mut self, sel: &Selector) -> Result<Vec<Value>, Failure> {
-        match self.query("find_all_elements", sel.to_query())? {
-            Value::Array(els) => Ok(els.into_iter().filter(|el| sel.leaf_matches(el)).collect()),
-            other => Err(Failure::Fatal(format!("find_all_elements: unexpected shape {other}"))),
+        let mut out: Vec<Value> = Vec::new();
+        for query in self.app_queries(sel)? {
+            match self.query("find_all_elements", query)? {
+                Value::Array(els) => {
+                    for el in els.into_iter().filter(|el| sel.leaf_matches(el)) {
+                        // Nested containers can return an element twice.
+                        if !out.iter().any(|seen| seen["id"] == el["id"]) {
+                            out.push(el);
+                        }
+                    }
+                }
+                other => return Err(Failure::Fatal(format!("find_all_elements: unexpected shape {other}"))),
+            }
         }
+        Ok(out)
     }
 
-    /// [`find_all`](Self::find_all), narrowed to the one element `sel`'s
-    /// `nth` picks when it has one (empty when there are fewer).
+    /// [`find_all`](Self::find_all), narrowed by `sel`'s `visible`.
+    fn find_visible(&mut self, sel: &Selector) -> Result<Vec<Value>, Failure> {
+        let mut all = self.find_all(sel)?;
+        if sel.visible {
+            all.retain(|el| el["visible"] != false);
+        }
+        Ok(all)
+    }
+
+    /// The elements `sel` matches now, narrowed by its `visible`, then to
+    /// the one its `nth` or `last` picks (empty when there is none).
     fn find_picked(&mut self, sel: &Selector) -> Result<Vec<Value>, Failure> {
         let all = self.find_all(sel)?;
-        Ok(match sel.nth {
-            Some(n) => all.into_iter().nth(n).into_iter().collect(),
-            None => all,
-        })
+        Ok(sel.pick(all))
+    }
+
+    /// The query objects that find what `sel` matches before its own
+    /// `visible` / `last` / `nth`. One, unless its container filters here
+    /// ([`Selector::filters_here`]): that container is resolved first and
+    /// each element it picks is one query (`within` its id). None when the
+    /// container matches nothing yet.
+    fn app_queries(&mut self, sel: &Selector) -> Result<Vec<Value>, Failure> {
+        match sel.within.as_deref() {
+            Some(container) if container.filters_here() => Ok(self
+                .find_picked(container)?
+                .iter()
+                .map(|c| sel.to_query_within(Some(c["id"].clone())))
+                .collect()),
+            _ => Ok(vec![sel.to_query()]),
+        }
     }
 }
 
@@ -1243,6 +1279,10 @@ pub struct Selector {
     texts: Vec<String>,
     within: Option<Box<Selector>>,
     nth: Option<usize>,
+    /// [`visible`](Self::visible): only elements a person can see.
+    visible: bool,
+    /// [`last`](Self::last): the last match rather than the first.
+    last: bool,
     desc: String,
 }
 
@@ -1334,21 +1374,90 @@ impl Selector {
         self
     }
 
-    /// The `index`th (0-based, document order) of the elements matched.
+    /// The `index`th (0-based, document order) of the elements matched —
+    /// counted among the visible ones after [`visible`](Self::visible).
+    /// Replaces a [`last`](Self::last).
     pub fn nth(mut self, index: usize) -> Self {
         self.desc = format!("{}.nth({index})", self.desc);
         self.nth = Some(index);
+        self.last = false;
+        self
+    }
+
+    /// Only elements a person can see (`visible` in the bridge's answer:
+    /// shown by the toolkit with a non-empty box, not hidden by an
+    /// ancestor). A native stack keeps the screens under the top one
+    /// mounted, and a closed overlay may stay mounted: this skips them.
+    /// Combine with [`last`](Self::last) for the copy on top:
+    /// `app.label("Save").visible().last().click()`.
+    pub fn visible(mut self) -> Self {
+        self.desc = format!("{}.visible()", self.desc);
+        self.visible = true;
+        self
+    }
+
+    /// The last of the elements matched (document order): the most
+    /// recently mounted copy — the top screen of a stack, an overlay
+    /// above the page that opened it. After [`visible`](Self::visible),
+    /// the last visible one. Replaces an [`nth`](Self::nth), and picks one
+    /// element, so a repeated `test_id` is not ambiguous.
+    pub fn last(mut self) -> Self {
+        self.desc = format!("{}.last()", self.desc);
+        self.last = true;
+        self.nth = None;
         self
     }
 
     fn is_plain_test_id(&self) -> bool {
-        self.test_id.is_some() && self.kind.is_none() && self.label.is_none() && self.texts.is_empty() && self.within.is_none()
+        self.test_id.is_some()
+            && self.kind.is_none()
+            && self.label.is_none()
+            && self.texts.is_empty()
+            && self.within.is_none()
+            && !self.visible
+            && !self.last
+    }
+
+    /// Whether the app can't apply this selector's own filters: `visible`
+    /// and `last` are applied here, over what the app's query returned, so
+    /// they work against every app. A container that has them is resolved
+    /// to element ids first ([`App::app_queries`]).
+    fn filters_here(&self) -> bool {
+        self.visible || self.last
+    }
+
+    /// Keep the elements this selector's `visible` allows, then the one its
+    /// `nth` or `last` picks (all of them when it picks none).
+    fn pick(&self, mut matches: Vec<Value>) -> Vec<Value> {
+        if self.visible {
+            matches.retain(|el| el["visible"] != false);
+        }
+        if self.last {
+            return matches.pop().into_iter().collect();
+        }
+        match self.nth {
+            Some(n) => matches.into_iter().nth(n).into_iter().collect(),
+            None => matches,
+        }
     }
 
     /// The query object `find_element` / `find_all_elements` take. `nth` is
     /// the caller's to apply, except a container's, which goes along so the
     /// app picks that one container.
     fn to_query(&self) -> Value {
+        let within = self.within.as_ref().map(|container| {
+            let mut c = container.to_query();
+            if let (Some(n), Value::Object(map)) = (container.nth, &mut c) {
+                map.insert("nth".into(), json!(n));
+            }
+            c
+        });
+        self.to_query_within(within)
+    }
+
+    /// [`to_query`](Self::to_query) with `within` as given (a container's
+    /// query object, or an element id), not from this selector.
+    fn to_query_within(&self, within: Option<Value>) -> Value {
         let mut q = serde_json::Map::new();
         if let Some(id) = &self.test_id {
             q.insert("test_id".into(), json!(id));
@@ -1368,12 +1477,8 @@ impl Selector {
                 q.insert("label_contains".into(), json!(many));
             }
         }
-        if let Some(container) = &self.within {
-            let mut c = container.to_query();
-            if let (Some(n), Value::Object(map)) = (container.nth, &mut c) {
-                map.insert("nth".into(), json!(n));
-            }
-            q.insert("within".into(), c);
+        if let Some(within) = within {
+            q.insert("within".into(), within);
         }
         Value::Object(q)
     }
@@ -1519,16 +1624,59 @@ impl<'a> Locator<'a> {
     }
 
     /// Wait for this subtree's foreground work and two stable frame samples.
+    ///
+    /// The app re-resolves the selector on every look. `visible` and
+    /// `last` are applied here, not in the app, so a locator with them (or
+    /// with a container that has them) is first resolved to the element it
+    /// picks now, and the app is sent that element's place among the
+    /// query's matches (`nth`).
     pub fn wait_settled(&mut self) {
-        let mut selector = self.sel.to_query();
-        if let Some(n) = self.sel.nth { selector["nth"] = json!(n); }
-        self.app.settled(&format!("{}.wait_settled()", self.sel.desc), json!({"selector":selector}));
+        let desc = format!("{}.wait_settled()", self.sel.desc);
+        let filters_here = self.sel.filters_here() || self.sel.within.as_deref().is_some_and(Selector::filters_here);
+        let selector = if filters_here {
+            let sel = self.sel.clone();
+            self.app.wait(&desc, |app| {
+                let [query] = <[Value; 1]>::try_from(app.app_queries(&sel)?).map_err(|qs| {
+                    if qs.is_empty() {
+                        Failure::NotYet("its container matches nothing".into())
+                    } else {
+                        Failure::Fatal("its container matches several elements: pick one with nth or last".into())
+                    }
+                })?;
+                let all = app.find_all(&sel)?;
+                let picked = sel.pick(all.clone());
+                let el = picked.first().ok_or_else(|| Failure::NotYet("no element matches".into()))?;
+                let index = all.iter().position(|e| e["id"] == el["id"]).unwrap_or_default();
+                let mut query = query;
+                query["nth"] = json!(index);
+                Ok(query)
+            })
+        } else {
+            let mut selector = self.sel.to_query();
+            if let Some(n) = self.sel.nth { selector["nth"] = json!(n); }
+            selector
+        };
+        self.app.settled(&desc, json!({"selector":selector}));
     }
 
     /// The `index`th (0-based, document order) of the elements the selector
     /// matches — `app.role("TextInput").nth(1)` is the second field.
     pub fn nth(mut self, index: usize) -> Self {
         self.sel = self.sel.nth(index);
+        self
+    }
+
+    /// Only elements a person can see. See [`Selector::visible`].
+    pub fn visible(mut self) -> Self {
+        self.sel = self.sel.visible();
+        self
+    }
+
+    /// The last match (the most recently mounted copy): with
+    /// [`visible`](Self::visible), the one on top —
+    /// `app.label("Save").visible().last().click()`. See [`Selector::last`].
+    pub fn last(mut self) -> Self {
+        self.sel = self.sel.last();
         self
     }
 
@@ -1576,19 +1724,26 @@ impl<'a> Locator<'a> {
 
     /// The element as the bridge reports it now, or why there is none.
     fn resolve(&mut self) -> Result<Value, Failure> {
-        let index = self.sel.nth.unwrap_or(0);
         if self.sel.is_plain_test_id() && self.sel.nth.is_none() {
             let v = self.app.query("find_element", self.sel.to_query())?;
             return if v.is_null() { Err(Failure::NotYet("no element matches".into())) } else { Ok(v) };
         }
-        let matches = self.app.find_all(&self.sel)?;
-        if self.sel.test_id.is_some() && self.sel.nth.is_none() && matches.len() > 1 {
-            return Err(Failure::Fatal("ambiguous test_id, scope with within or nth".into()));
+        let mut matches = self.app.find_all(&self.sel)?;
+        if self.sel.visible {
+            matches.retain(|el| el["visible"] != false);
         }
+        let none = || if self.sel.visible { "no visible element matches" } else { "no element matches" };
+        if self.sel.last {
+            return matches.pop().ok_or_else(|| Failure::NotYet(none().into()));
+        }
+        if self.sel.test_id.is_some() && self.sel.nth.is_none() && matches.len() > 1 {
+            return Err(Failure::Fatal("ambiguous test_id, scope with within, nth or last".into()));
+        }
+        let index = self.sel.nth.unwrap_or(0);
         match matches.into_iter().nth(index) {
             Some(v) => Ok(v),
             None if self.sel.nth.is_some() => Err(Failure::NotYet(format!("fewer than {} elements match", index + 1))),
-            None => Err(Failure::NotYet("no element matches".into())),
+            None => Err(Failure::NotYet(none().into())),
         }
     }
 
@@ -2009,10 +2164,11 @@ impl<'a> Locator<'a> {
 
     /// How many elements the selector matches now (does not wait for a
     /// count; asks again while the app is busy).
+    /// After [`visible`](Self::visible), only the visible ones count.
     pub fn count(self) -> usize {
         let desc = format!("{}.count()", self.sel.desc);
         let sel = self.sel;
-        self.app.wait(&desc, |app| app.find_all(&sel)).len()
+        self.app.wait(&desc, |app| app.find_visible(&sel)).len()
     }
 
     // --- assertions (retry until they hold) ---
@@ -2217,12 +2373,13 @@ impl<'a> Locator<'a> {
         });
     }
 
-    /// Assert exactly `expected` elements match the selector.
+    /// Assert exactly `expected` elements match the selector (after
+    /// [`visible`](Self::visible), exactly that many visible ones).
     pub fn assert_count(self, expected: usize) {
         let desc = format!("{}.assert_count({expected})", self.sel.desc);
         let sel = self.sel;
         self.app.wait(&desc, |app| {
-            let actual = app.find_all(&sel)?.len();
+            let actual = app.find_visible(&sel)?.len();
             if actual == expected { Ok(()) } else { Err(Failure::NotYet(format!("{actual} match"))) }
         });
     }

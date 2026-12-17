@@ -2086,6 +2086,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Robot selectors for the copy a person sees** (`robot-test` minor,
+  `mcp-server` minor; #3627). `Selector::visible()` / `Locator::visible()`
+  keep only the elements a person can see, and `.last()` takes the last
+  match (the most recently mounted copy), composable with `with_label`,
+  `with_text`, `within` and `nth`: `app.label("Save").visible().last().click()`
+  is the Save on the top screen of a stack, not a copy under it. robot-test
+  applies both to the query's answer, so they work with every app; a
+  container that has them is found first and searched by id. The MCP
+  `find_element` takes `visible: true` and `mode: "last"`.
+  [Robot](docs/robot.md#robot-test-idea_test).
+
 - **`App::first_of` waits for whichever of several selectors shows**
   (`robot-test` minor; #3630). `app.first_of(&[Selector::label("Continue"),
   Selector::label("Submit")])` returns the index of the first selector

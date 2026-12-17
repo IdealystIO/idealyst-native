@@ -286,6 +286,9 @@ pub struct RobotFindArgs {
     /// Descendants of an element_id or find object (+`nth`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub within: Option<serde_json::Value>,
+    /// Only visible elements.
+    #[serde(default, skip_serializing)]
+    pub visible: Option<bool>,
     /// Default `first`.
     #[serde(default, skip_serializing)]
     pub mode: Option<FindMode>,
@@ -299,6 +302,7 @@ pub enum FindMode {
     First,
     All,
     Count,
+    Last,
 }
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -1905,19 +1909,41 @@ impl CatalogService {
     // returns "robot tools disabled" and the catalog tools keep
     // working.
 
-    #[tool(description = "Find elements in a running app matching all given criteria: the first (default), all, or a count.")]
+    #[tool(description = "Find elements in a running app matching all given criteria: the first (default), the last, all, or a count.")]
     async fn find_element(
         &self,
         Parameters(args): Parameters<RobotFindArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let verb = match args.mode.unwrap_or(FindMode::First) {
-            FindMode::First => "find_element",
-            FindMode::All => "find_all_elements",
-            FindMode::Count => "count_elements",
-        };
+        let mode = args.mode.unwrap_or(FindMode::First);
+        let visible = args.visible == Some(true);
         let app = args.app.clone();
         let body = strip_app(serde_json::to_value(args).unwrap_or_default());
-        self.robot_call(verb, app.as_deref(), body).await
+        let verb = match mode {
+            FindMode::First if !visible => "find_element",
+            FindMode::Count if !visible => "count_elements",
+            // `visible` and `last` are applied here, over every match, so
+            // they work against every app (robot-test's `Selector::visible`
+            // / `last` do the same).
+            _ => "find_all_elements",
+        };
+        if verb != "find_all_elements" || (matches!(mode, FindMode::All) && !visible) {
+            return self.robot_call(verb, app.as_deref(), body).await;
+        }
+        self.robot_call_then(verb, app.as_deref(), body, move |all| {
+            let serde_json::Value::Array(mut els) = all else {
+                return Err(format!("find_all_elements: unexpected shape {all}"));
+            };
+            if visible {
+                els.retain(|el| el["visible"] != false);
+            }
+            Ok(match mode {
+                FindMode::First => els.into_iter().next().unwrap_or(serde_json::Value::Null),
+                FindMode::Last => els.pop().unwrap_or(serde_json::Value::Null),
+                FindMode::Count => json!(els.len()),
+                FindMode::All => serde_json::Value::Array(els),
+            })
+        })
+        .await
     }
 
     #[tool(description = "Read one aspect of an element: state, frame, absolute_frame, children, parent, or its native render.")]
@@ -2833,8 +2859,24 @@ impl CatalogService {
         app: Option<&str>,
         args: serde_json::Value,
     ) -> Result<CallToolResult, McpError> {
+        self.robot_call_then(cmd, app, args, Ok).await
+    }
+
+    /// [`robot_call`](Self::robot_call), with the bridge's answer passed
+    /// through `then` before it is returned (an `Err` from it is the tool's
+    /// error).
+    async fn robot_call_then(
+        &self,
+        cmd: &str,
+        app: Option<&str>,
+        args: serde_json::Value,
+        then: impl FnOnce(serde_json::Value) -> Result<serde_json::Value, String>,
+    ) -> Result<CallToolResult, McpError> {
         let bridge = self.resolve_bridge(app).await?;
-        let result = bridge.call(cmd, args).await;
+        let result = match bridge.call(cmd, args).await {
+            Ok(v) => then(v).map_err(|e| anyhow::anyhow!(e)),
+            Err(e) => Err(e),
+        };
         // A panicked app keeps answering (a web page outlives its wasm
         // panic) but its state is suspect, and an action may silently do
         // nothing: say so on every call until it is reloaded.
@@ -7534,6 +7576,7 @@ mod tests {
                 kind: Some("TextInput".into()),
                 role: None,
                 within: Some(json!({ "test_id": "dialog" })),
+                visible: None,
                 mode,
             }))
             .await
@@ -7633,6 +7676,65 @@ mod tests {
         let got: Vec<(&str, serde_json::Value)> =
             seen.iter().filter(|(c, _)| c != "health").map(|(c, a)| (c.as_str(), a.clone())).collect();
         assert_eq!(got, expected);
+    }
+
+    /// #3627: a native stack keeps the screens under the top one mounted
+    /// and a closed overlay may stay mounted, so the copy a person sees is
+    /// the last visible match. `visible: true` and `mode: "last"` pick it
+    /// over `find_all_elements`, for any app.
+    #[tokio::test]
+    async fn regression_find_element_picks_the_visible_and_the_last_match() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (r, mut w) = stream.into_split();
+            let mut lines = BufReader::new(r).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let req: serde_json::Value = serde_json::from_str(&line).unwrap();
+                let ok = match req["cmd"].as_str().unwrap() {
+                    "find_all_elements" => {
+                        assert!(req["args"].get("visible").is_none(), "visible stays off the wire: {req}");
+                        json!([
+                            { "id": 44, "label": "Save", "visible": false },
+                            { "id": 45, "label": "Save", "visible": true },
+                            { "id": 46, "label": "Save", "visible": false },
+                        ])
+                    }
+                    _ => json!("ok"),
+                };
+                let resp = json!({ "id": req["id"], "ok": ok });
+                w.write_all(format!("{resp}\n").as_bytes()).await.unwrap();
+            }
+        });
+        let svc = CatalogService::with_robot_mode(true, Some(addr.to_string()));
+        let find = |visible: Option<bool>, mode: FindMode| RobotFindArgs {
+            app: None,
+            test_id: None,
+            label: Some("Save".into()),
+            label_contains: None,
+            kind: None,
+            role: None,
+            within: None,
+            visible,
+            mode: Some(mode),
+        };
+        let text = |r: CallToolResult| -> serde_json::Value {
+            assert_ne!(r.is_error, Some(true), "{r:?}");
+            let t = r.content[0].as_text().unwrap().text.clone();
+            serde_json::from_str(&t).unwrap()
+        };
+        let got = text(svc.find_element(Parameters(find(Some(true), FindMode::Last))).await.unwrap());
+        assert_eq!(got["id"], 45);
+        let got = text(svc.find_element(Parameters(find(None, FindMode::Last))).await.unwrap());
+        assert_eq!(got["id"], 46);
+        let got = text(svc.find_element(Parameters(find(Some(true), FindMode::First))).await.unwrap());
+        assert_eq!(got["id"], 45);
+        let got = text(svc.find_element(Parameters(find(Some(true), FindMode::Count))).await.unwrap());
+        assert_eq!(got, json!(1));
+        let got = text(svc.find_element(Parameters(find(Some(true), FindMode::All))).await.unwrap());
+        assert_eq!(got.as_array().map(Vec::len), Some(1));
     }
 
     /// `call_function` waits for an async robot function: the bridge
