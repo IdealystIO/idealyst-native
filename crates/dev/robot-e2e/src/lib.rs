@@ -25,6 +25,7 @@
 //! | `expect(l).toBeVisible()`  | [`Expect::to_be_visible`]     | `visibility().visible` |
 //! | `expect(l).toHaveText()`   | [`Expect::to_have_text`]      | live `label`        |
 //! | `expect(l).toHaveCount()`  | [`Expect::to_have_count`]     | `find_all().len()`  |
+//! | `locator.nth(n)`           | [`Locator::nth`]              | `find_all()[n]`     |
 //!
 //! ## Output
 //!
@@ -246,13 +247,23 @@ enum Sel {
 #[derive(Clone)]
 pub struct Locator {
     sel: Sel,
+    /// The match to act on, in document order ([`Locator::nth`]); `None`
+    /// asks for the one element the selector names.
+    nth: Option<usize>,
     /// Human-readable form for the console, e.g. `getByTestId('inc')`.
     desc: String,
 }
 
 impl Locator {
     fn new(sel: Sel, desc: String) -> Self {
-        Locator { sel, desc }
+        Locator { sel, nth: None, desc }
+    }
+
+    /// The `n`th match (0-based, document order) — Playwright's
+    /// `locator.nth(n)`. A single lookup of a test id that several elements
+    /// carry (a list's rows) resolves to no element, so pick one this way.
+    pub fn nth(&self, n: usize) -> Locator {
+        Locator { sel: self.sel.clone(), nth: Some(n), desc: format!("{}.nth({n})", self.desc) }
     }
 
     fn query(&self) -> Query {
@@ -264,9 +275,11 @@ impl Locator {
     }
 
     fn resolve(&self) -> Result<Element, String> {
-        Robot::new()
-            .find(self.query())
-            .ok_or_else(|| format!("{} resolved to no element", self.desc))
+        let found = match self.nth {
+            Some(n) => Robot::new().find_all(self.query()).into_iter().nth(n),
+            None => Robot::new().find(self.query()),
+        };
+        found.ok_or_else(|| format!("{} resolved to no element", self.desc))
     }
 
     /// Click / press the element (buttons, pressables, links).
@@ -412,7 +425,10 @@ impl Locator {
 
     /// Number of elements this locator currently matches.
     pub fn count(&self) -> usize {
-        Robot::new().find_all(self.query()).len()
+        match self.nth {
+            Some(_) => usize::from(self.resolve().is_ok()),
+            None => Robot::new().find_all(self.query()).len(),
+        }
     }
 
     /// The element's laid-out rect in parent coordinates. `Err` if it isn't

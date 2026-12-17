@@ -11233,6 +11233,8 @@ dependencies = [
 name = "robot-e2e"
 version = "1.5.2"
 dependencies = [
+ "host-mock",
+ "runtime-scene",
  "runtime-shared",
  "runtime-tls",
  "runtime-vocabulary",

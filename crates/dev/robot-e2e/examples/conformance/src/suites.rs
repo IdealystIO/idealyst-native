@@ -364,7 +364,7 @@ fn capabilities_suite() -> robot_e2e::Suite {
                 .build(),
             flow("a flat_list row sits in its slot")
                 .poll(|p: &Page| {
-                    let frame = p.get_by_test_id("cap-row").frame()?;
+                    let frame = p.get_by_test_id("cap-row").nth(0).frame()?;
                     if (frame.height - 32.0).abs() > 0.5 {
                         return Err(format!("the first row is {} tall, its size says 32", frame.height));
                     }

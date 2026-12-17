@@ -26,3 +26,9 @@ runtime-shared = { workspace = true }
 # The results listener slot (framework thread_locals go through
 # runtime-tls: Android's per-process TLS key budget).
 runtime-tls = { workspace = true }
+
+# `tests/locator_nth.rs` mounts views on the mock host to fill the Robot
+# registry the locators read.
+[dev-dependencies]
+host-mock = { workspace = true }
+runtime-scene = { workspace = true }
