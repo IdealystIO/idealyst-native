@@ -1,0 +1,2 @@
+arm,attempted,passed,completed,tasks_per_hour,tokens_per_task,cost_per_task_usd,cost_per_passed_task_usd,mcp_build
+dsh:TimQwen:low,24,24,24,58.00194540324855,338584.7083333333,0.0,0.0,7ce7ac2e5+0cae75afc (crates/mcp/server only)
