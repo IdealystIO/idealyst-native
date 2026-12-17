@@ -13,6 +13,9 @@ it.
 | `image_asset(asset)` | The asset's bytes. `embed_asset!` (bytes compiled in) and `asset!` (a file the build ships, see below) both work everywhere. idea-ui's `Image` and `Avatar` take an asset as their `src`. |
 | `/path` (root-relative) | Resolved against the image base, see below. |
 
+Bytes the app already holds are not a `src`: pass them as `bytes` (see
+[Bytes](#bytes)).
+
 ### Root-relative paths
 
 A `src` starting with a single `/` (`/uploads/x.png`) is joined to the image
@@ -56,6 +59,43 @@ the wgpu renderer running on the web — the browser decodes every format
 pixels), so no Rust decoder ships in the web bundle and SVG `<text>` is
 drawn there. Because browser decoding is asynchronous, a `data:` or embedded
 `src` settles a moment after mount on the web, as it does for `<img>`.
+
+## Bytes
+
+For encoded image bytes the app already holds — a camera frame, a remote
+screen, a thumbnail from a database — skip the URL and pass the bytes:
+
+```rust
+let frame: Signal<Rc<[u8]>> = signal(first_jpeg);
+ui! { image(bytes = frame) }
+// any component that takes an `ImageSource`:
+ui! { Image(src = frame, width = Some(270.0f32)) }
+```
+
+`bytes` takes an `Rc<[u8]>` (static), or a signal, memo or closure of one
+(live). In code, `image_bytes(…)` or an `ImageSource` built from the bytes
+(`ImageSource::from(rc)`, `ImageSource::from(vec)`,
+`ImageSource::from(signal)`) does the same. The formats are the ones above,
+sniffed from the bytes.
+
+Each new value decodes and replaces the image in place, with `on_load` /
+`on_error` per value, as a changed `src` does; the image keeps showing the
+previous bytes until the new ones decode. A value in the same allocation as
+the one showing (`Rc::ptr_eq`) is not reloaded. Bytes are never cached by
+key, so a source that changes 10 times a second holds one frame:
+
+- the wgpu renderer decodes in place and writes a new frame of the same
+  pixel size into the texture already on the GPU;
+- the web DOM backend wraps the bytes in a `Blob` and points the `<img>` at
+  its URL, revoking the previous one (and the last when the image is
+  removed);
+- every other backend receives the bytes as a base64 `data:` URI through its
+  `data:` path, which decodes per value and keeps nothing.
+
+A `data:` `src` that changes every frame also works, at the cost of a base64
+encode per frame; the wgpu renderer keeps a `data:` decode only while an
+image shows it. A remote component (a streamed bundle) can't pass bytes to
+the host yet: encoding an image with `bytes` there panics, naming the field.
 
 ## Events
 
@@ -131,5 +171,5 @@ load only) and every `net` request (where the request's own header of the
 same name wins). A header goes to that exact origin (`scheme://host[:port]`)
 only. On web a browser `<img>` can't carry headers: there the same-origin
 cookie covers it, or serve such images through signed URLs, or fetch the
-bytes yourself and pass a `data:` URI. A change applies to loads that start
+bytes yourself and pass them as [`bytes`](#bytes). A change applies to loads that start
 after it; an image already showing is not fetched again.

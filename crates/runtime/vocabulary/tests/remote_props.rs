@@ -217,6 +217,11 @@ fn an_image_source_crosses_as_plain_data() {
     runtime_vocabulary::remote::__send_value(&"Decoded", &mut bytes);
     let err = ImageSource::decode(&mut &bytes[..]).err().expect("refused");
     assert!(err.contains("`Decoded`"), "{err}");
+    // Bytes have no crossing yet: refused by name, not sent as something else.
+    let mut bytes = Vec::new();
+    ImageSource::from(vec![0x89, b'P', b'N', b'G']).encode(&mut bytes);
+    let err = ImageSource::decode(&mut &bytes[..]).err().expect("refused");
+    assert!(err.contains("`Bytes`"), "{err}");
 }
 
 // ---- the static crossing check ----

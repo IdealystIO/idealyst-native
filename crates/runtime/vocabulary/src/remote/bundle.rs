@@ -505,6 +505,9 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
     }
     if let Some(cell) = data.downcast_ref::<PrimCell<ImagePrim>>() {
         let p = cell.take();
+        if p.bytes.is_some() {
+            refuse("image", "bytes");
+        }
         let fill = super::handles::fill(p.ref_fill, |n| runtime_shared::primitives::image::ImageHandle::new(n, &super::handles::REMOTE_OPS));
         return Node::Image {
             common: common(p.test_id, p.style, p.a11y).with_fill(fill),

@@ -14,6 +14,7 @@
 //! |---|---|
 //! | `data:` | parsed + decoded synchronously in `create_image` / `update_image_src` (web: decoded by the browser, settles on a later tick) |
 //! | `asset://id`, `embed_asset!` | the registered bytes, decoded synchronously (web: as `data:`) |
+//! | bytes (`image(bytes = …)`, [`WgpuBackend::begin_image_bytes`]) | decoded synchronously (web: in the browser, like `data:`), never cached |
 //! | `asset://id`, `asset!` (Bundled) | native: `image_src::read_bundled_asset`; web: fetched from `/assets/<path>` |
 //! | `asset://id`, Remote asset | fetched like `http(s)` |
 //! | `http(s)://` | fetched + decoded off the render thread ([`spawn_fetch`]) |
@@ -49,6 +50,15 @@
 //! streams frames as `data:` srcs (a live preview at 10 fps) would
 //! otherwise keep every frame's key and RGBA decode for the life of the
 //! process. Failures are not cached: setting a failed `src` again retries.
+//!
+//! **Bytes.** A bytes image (`ImageSource::Bytes`) is a stream the app
+//! owns, so its decodes are never cached at all: each new value decodes
+//! and replaces the node's outcome, freeing the previous decode. The node
+//! keeps one texture slot for its life ([`DecodedImage::slot`]), and the
+//! renderer writes a new decode of the same pixel size into the texture
+//! already there instead of allocating one per frame. Until a new value
+//! settles (a later tick on the web) the node keeps painting the previous
+//! one, as `<img>` does when its src changes.
 //!
 //! **Decoding.** Native decodes with the `image` crate (PNG / JPEG / GIF /
 //! WebP) and parses SVG with resvg (`backend-image-source`), synchronously
@@ -94,6 +104,11 @@ fn next_image_id() -> u64 {
 pub struct DecodedImage {
     /// Unique per decode — see [`NEXT_IMAGE_ID`].
     pub id: u64,
+    /// The texture slot of the bytes image this was decoded for (module
+    /// docs, "Bytes"): the renderer keys the texture on it instead of
+    /// `id`, so each new frame is written into the node's one texture.
+    /// `None` for a src decode, which may be shared by several nodes.
+    pub slot: Option<u64>,
     pub kind: DecodedKind,
 }
 
@@ -172,7 +187,7 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedImage, String> {
     } else {
         DecodedKind::Raster(image::load_from_memory(bytes).map_err(|e| e.to_string())?.to_rgba8())
     };
-    Ok(DecodedImage { id: next_image_id(), kind })
+    Ok(DecodedImage { id: next_image_id(), slot: None, kind })
 }
 
 /// How a node's current `src` ended up.
@@ -201,6 +216,25 @@ pub struct ImageLoadState {
     /// an unsized image lays out at its natural size, like `<img>`,
     /// `UIImageView` and `NSImageView`.
     pub natural: Rc<Cell<Option<(f32, f32)>>>,
+    /// A bytes image's texture slot ([`DecodedImage::slot`]), assigned at
+    /// its first bytes load. `None` for a src image.
+    bytes_slot: Option<u64>,
+}
+
+/// Completion keys of bytes decodes (web only) start with this. They are
+/// never cached and carry the node's texture slot: `bytes:<slot>#<generation>`.
+/// No `src` can collide: the contract rejects a `bytes:` scheme.
+#[cfg(target_arch = "wasm32")]
+const BYTES_KEY_PREFIX: &str = "bytes:";
+
+/// The texture slot a bytes completion key carries, or `None` for a `src`.
+#[cfg(target_arch = "wasm32")]
+fn bytes_key_slot(key: &str) -> Option<u64> {
+    key.strip_prefix(BYTES_KEY_PREFIX)?.split('#').next()?.parse().ok()
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn bytes_key_slot(_key: &str) -> Option<u64> {
+    None
 }
 
 /// One finished fetch, handed from the worker to the UI thread.
@@ -260,7 +294,7 @@ impl ImageLoader {
 
     /// Decodes the loader is keeping alive or can still hand out: every
     /// strong entry plus each `data:` entry some node still shows.
-    #[cfg(test)]
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     fn cached_decodes(&self) -> usize {
         self.cache.len() + self.live_data.values().filter(|w| w.strong_count() > 0).count()
     }
@@ -310,6 +344,44 @@ impl WgpuBackend {
             Resolution::Ready(img) => settle(node, generation, ImageOutcome::Loaded(img)),
             Resolution::Failed => settle(node, generation, ImageOutcome::Failed),
             Resolution::Pending => {}
+        }
+    }
+
+    /// Show encoded `bytes` in `node` (a bytes image; module docs,
+    /// "Bytes"): bump its generation and decode, without caching and
+    /// without clearing the current outcome, so the previous frame stays
+    /// up until this one settles. Native settles synchronously; the
+    /// browser decodes asynchronously and settles on a later tick.
+    pub(crate) fn begin_image_bytes(&mut self, node: &WgpuNode, bytes: &[u8]) {
+        let (generation, slot) = {
+            let mut n = node.borrow_mut();
+            let NodeKind::Image { load, .. } = &mut n.kind else { return };
+            load.generation += 1;
+            load.load_delivered = false;
+            load.error_delivered = false;
+            let slot = *load.bytes_slot.get_or_insert_with(next_image_id);
+            (load.generation, slot)
+        };
+        let layout = node.borrow().layout;
+        self.layout.mark_dirty(layout);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let outcome = match decode(bytes) {
+                Ok(mut img) => {
+                    img.slot = Some(slot);
+                    ImageOutcome::Loaded(Rc::new(img))
+                }
+                Err(e) => {
+                    log::warn!("image(bytes): {} bytes failed to decode: {e}", bytes.len());
+                    ImageOutcome::Failed
+                }
+            };
+            settle(node, generation, outcome);
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let key = format!("{BYTES_KEY_PREFIX}{slot}#{generation}");
+            self.fetch_for(&key, LoadJob::Decode(bytes.to_vec()), node, generation);
         }
     }
 
@@ -415,11 +487,18 @@ impl WgpuBackend {
         for FetchDone { key, result } in done {
             self.images.in_flight.remove(&key);
             let outcome = match result {
-                Ok(img) => {
-                    let img = Rc::new(img);
-                    self.images.remember(&key, &img);
-                    ImageOutcome::Loaded(img)
-                }
+                Ok(mut img) => match bytes_key_slot(&key) {
+                    // A bytes decode: never cached (module docs, "Bytes").
+                    Some(slot) => {
+                        img.slot = Some(slot);
+                        ImageOutcome::Loaded(Rc::new(img))
+                    }
+                    None => {
+                        let img = Rc::new(img);
+                        self.images.remember(&key, &img);
+                        ImageOutcome::Loaded(img)
+                    }
+                },
                 Err(e) => {
                     log::warn!("image(): {:?} failed to load: {e}", truncate_src(&key));
                     ImageOutcome::Failed
@@ -997,6 +1076,52 @@ mod tests {
             Some(ImageOutcome::Loaded(img)) => assert!(Rc::ptr_eq(&img, &shown)),
             _ => panic!("second node loads"),
         }
+    }
+
+    /// The current decode and its texture slot.
+    fn loaded(node: &WgpuNode) -> (Rc<DecodedImage>, Option<u64>) {
+        match outcome(node) {
+            Some(ImageOutcome::Loaded(img)) => {
+                let slot = img.slot;
+                (img, slot)
+            }
+            _ => panic!("image not loaded"),
+        }
+    }
+
+    /// A bytes image (`image(bytes = …)`): each new value decodes and
+    /// replaces the outcome in place under the node's one texture slot,
+    /// nothing is cached, the previous decode is freed, and bytes that
+    /// don't decode fire `on_error` like a broken src.
+    #[test]
+    fn bytes_image_replaces_in_place_and_caches_nothing() {
+        let mut b = make_backend();
+        let node = b.create_image_bytes_impl(&png_1x1(), None, &Default::default());
+        let log = install(&mut b, &node);
+        assert_eq!(*log.borrow(), vec![Event::Load(1.0, 1.0)]);
+        let (first, slot) = {
+            let (img, slot) = loaded(&node);
+            (Rc::downgrade(&img), slot)
+        };
+        assert!(slot.is_some(), "a bytes decode carries the node's slot");
+        for w in 2..=20 {
+            let bytes = image_src::parse_data_uri(&svg_data_uri(w)).unwrap().bytes;
+            b.update_image_bytes_impl(&node, &bytes);
+            let (img, s) = loaded(&node);
+            assert_eq!(s, slot, "frame {w}: same texture slot");
+            assert_eq!(img.natural_size(), (w as f32, 1.0));
+            assert_eq!(b.images.cached_decodes(), 0, "frame {w}: bytes are never cached");
+        }
+        assert!(first.upgrade().is_none(), "the first frame's decode was freed");
+        assert_eq!(log.borrow().len(), 20, "one on_load per frame");
+
+        b.update_image_bytes_impl(&node, b"not an image");
+        assert!(matches!(outcome(&node), Some(ImageOutcome::Failed)));
+        assert_eq!(log.borrow().last(), Some(&Event::Error));
+
+        // A second bytes image gets a slot of its own.
+        let other = b.create_image_bytes_impl(&png_1x1(), None, &Default::default());
+        assert_ne!(loaded(&other).1, slot);
     }
 
     /// GIF (first frame) and WebP decode — required by the src contract

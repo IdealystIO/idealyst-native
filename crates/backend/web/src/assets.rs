@@ -43,7 +43,7 @@ use crate::WebBackend;
 /// `blob:` URL. Returns `None` if `Blob` or `URL.createObjectURL`
 /// rejects the call — extremely rare; the caller falls back to the
 /// "broken image" path so the failure is visible rather than silent.
-fn blob_url_for(bytes: &[u8], mime: &str) -> Option<String> {
+pub(crate) fn blob_url_for(bytes: &[u8], mime: &str) -> Option<String> {
     let chunk = Uint8Array::from(bytes);
     let parts = Array::new();
     parts.push(&JsValue::from(chunk));

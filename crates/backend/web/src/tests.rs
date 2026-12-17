@@ -6085,6 +6085,57 @@ async fn image_src_conformance_vectors_on_web() {
     }
 }
 
+/// `image(bytes = …)` on web: the `<img>` loads a Blob URL of the bytes
+/// (SVG typed so the browser renders it), `on_load` fires per frame with
+/// its size, each new frame revokes the previous URL, and releasing the
+/// node revokes the last one.
+#[wasm_bindgen_test]
+async fn image_bytes_show_through_a_revoked_blob_url() {
+    use runtime_shared::image_src::{parse_data_uri, vectors};
+    use runtime_scene::Host as _;
+    use runtime_vocabulary::caps::ImageOps;
+    use std::rc::Rc;
+    install_mount();
+    crate::install_scheduler();
+    let mut backend = WebBackend::new("#app");
+    let png: runtime_shared::ImageBytes = parse_data_uri(vectors::PNG_1X1_BASE64).unwrap().bytes.into();
+    let svg: runtime_shared::ImageBytes = parse_data_uri(vectors::SVG_2X1_PERCENT).unwrap().bytes.into();
+    let node = backend.create_image_bytes(&png, None, &Default::default());
+    let out = Rc::new(std::cell::RefCell::new(ImgOutcome::default()));
+    let o = out.clone();
+    backend.install_image_load_handler_impl(
+        &node,
+        Rc::new(move |ev: &runtime_shared::ImageLoadEvent| o.borrow_mut().loads.push((ev.width, ev.height))),
+    );
+    let el: web_glue::dom::Element = node.clone().unchecked_into();
+    web_glue::dom::window().unwrap().document().unwrap().body().unwrap().append_child(&el).unwrap();
+    settle(&out).await;
+    let first = el.get_attribute("src").expect("a src");
+    assert!(first.starts_with("blob:"), "{first}");
+    assert_eq!(out.borrow().loads, vec![(1.0, 1.0)]);
+
+    backend.update_image_bytes(&node, &svg);
+    out.borrow_mut().loads.clear();
+    settle(&out).await;
+    let second = el.get_attribute("src").expect("a src");
+    assert!(second.starts_with("blob:") && second != first, "{second}");
+    assert_eq!(out.borrow().loads, vec![(2.0, 1.0)], "the SVG frame rendered at its size");
+    assert!(!blob_url_live(&first).await, "the previous frame's URL was revoked");
+    assert!(blob_url_live(&second).await);
+
+    backend.release_subtree(&node);
+    assert!(!blob_url_live(&second).await, "releasing the image revoked the last URL");
+}
+
+/// Whether `url` still resolves (a revoked Blob URL fails to fetch).
+async fn blob_url_live(url: &str) -> bool {
+    let f = web_glue::js::Function::new_no_args(&format!(
+        "return fetch({url:?}).then(() => true, () => false)"
+    ));
+    let p = f.call0(&web_glue::JsValue::undefined()).unwrap();
+    web_glue::JsFuture::new(&p).await.unwrap().as_bool().unwrap_or(false)
+}
+
 /// REGRESSION: a root-relative `src` (`/assets/logo.svg`) was rejected on
 /// web, so a same-origin image the browser had always loaded rendered
 /// broken. With no image base set it reaches `<img src>` unchanged.

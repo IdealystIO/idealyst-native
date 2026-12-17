@@ -970,6 +970,10 @@ Sources follow one contract on every backend — see
 - `data:` URIs, base64 or percent-encoded, scheme in any case.
 - declared assets (`image_asset`), both `embed_asset!` and bundled
   `asset!` files.
+- encoded bytes the app holds (`image(bytes = …)` in `ui!`, `image_bytes`,
+  `ImageSource::Bytes`): an `Rc<[u8]>` or a signal of one. Each new value
+  replaces the image in place and nothing is cached by key, so a stream of
+  frames holds one (see [Bytes](image-src.md#bytes)).
 - root-relative paths (`/uploads/x.png`), joined to the base
   `server::configure` sets (or `set_image_base_url`). With no base, a
   browser resolves them against the page and other backends reject them.

@@ -221,5 +221,5 @@ pub async fn decode(bytes: Vec<u8>) -> Result<DecodedImage, String> {
             image::RgbaImage::from_raw(w as u32, h as u32, px).ok_or("decoder pixel buffer size mismatch")?,
         )
     };
-    Ok(DecodedImage { id: next_image_id(), kind })
+    Ok(DecodedImage { id: next_image_id(), slot: None, kind })
 }

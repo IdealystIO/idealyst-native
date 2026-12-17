@@ -401,6 +401,56 @@ pub fn looks_like_svg(bytes: &[u8]) -> bool {
     }
 }
 
+/// The media type of encoded image `bytes`, from their signature: PNG,
+/// JPEG, GIF, WebP, BMP, ICO or SVG ([`looks_like_svg`]). Anything else is
+/// `application/octet-stream`; it still decodes where the decoder sniffs
+/// (every native backend), and fails like any undecodable src where it
+/// doesn't. A browser trusts the type for SVG only, which is why SVG must
+/// be named.
+pub fn sniff_image_mime(bytes: &[u8]) -> &'static str {
+    match bytes {
+        [0x89, b'P', b'N', b'G', ..] => "image/png",
+        [0xFF, 0xD8, 0xFF, ..] => "image/jpeg",
+        [b'G', b'I', b'F', b'8', ..] => "image/gif",
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "image/webp",
+        [b'B', b'M', ..] => "image/bmp",
+        [0, 0, 1, 0, ..] => "image/x-icon",
+        _ if looks_like_svg(bytes) => "image/svg+xml",
+        _ => "application/octet-stream",
+    }
+}
+
+/// `bytes` as a base64 `data:` URI typed by [`sniff_image_mime`]. How a
+/// bytes image source (`ImageSource::Bytes`) reaches a backend that has
+/// no bytes path of its own: the `ImageOps::create_image_bytes` /
+/// `update_image_bytes` defaults hand this to the backend's `data:` path.
+pub fn bytes_data_uri(bytes: &[u8]) -> String {
+    let mime = sniff_image_mime(bytes);
+    let mut out = String::with_capacity("data:;base64,".len() + mime.len() + bytes.len().div_ceil(3) * 4);
+    out.push_str("data:");
+    out.push_str(mime);
+    out.push_str(";base64,");
+    base64_encode_into(&mut out, bytes);
+    out
+}
+
+/// Standard-alphabet base64 (RFC 4648) with padding, appended to `out`.
+fn base64_encode_into(out: &mut String, bytes: &[u8]) {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for chunk in bytes.chunks(3) {
+        let n = (chunk[0] as u32) << 16
+            | (*chunk.get(1).unwrap_or(&0) as u32) << 8
+            | *chunk.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ALPHABET[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+}
+
 /// The largest raster edge, in pixels, an SVG is drawn at. A view stretched
 /// to an absurd size (or a scale computed from a transient huge frame) would
 /// otherwise allocate `edge² × 4` bytes per re-raster. 4096 px covers a
@@ -658,5 +708,29 @@ mod tests {
         assert_eq!(parse_data_uri("data:,hi").unwrap().mime, "text/plain");
         assert!(parse_data_uri("data:image/png;base64,%ZZ").is_none());
         assert!(parse_data_uri("data:nocomma").is_none());
+    }
+
+    /// The bytes-source fallback: every length mod 3 round-trips through
+    /// the backends' own `data:` parser, typed by the bytes' signature.
+    #[test]
+    fn bytes_data_uri_round_trips_through_parse() {
+        let png = parse_data_uri(vectors::PNG_1X1_BASE64).unwrap().bytes;
+        let uri = bytes_data_uri(&png);
+        assert_eq!(uri, vectors::PNG_1X1_BASE64, "standard padded base64");
+        let svg = parse_data_uri(vectors::SVG_2X1_PERCENT).unwrap().bytes;
+        for (bytes, mime) in [
+            (png.clone(), "image/png"),
+            (svg, "image/svg+xml"),
+            (vec![0xFF, 0xD8, 0xFF, 0xE0], "image/jpeg"),
+            (b"GIF89a".to_vec(), "image/gif"),
+            (b"RIFF\0\0\0\0WEBPVP8L".to_vec(), "image/webp"),
+            (vec![1], "application/octet-stream"),
+            (vec![1, 2], "application/octet-stream"),
+            (Vec::new(), "application/octet-stream"),
+        ] {
+            let parsed = parse_data_uri(&bytes_data_uri(&bytes)).unwrap();
+            assert_eq!(parsed.mime, mime);
+            assert_eq!(parsed.bytes, bytes);
+        }
     }
 }

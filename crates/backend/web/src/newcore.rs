@@ -859,6 +859,7 @@ impl Host for WebBackend {
     /// Tracked listeners go too: a styled node's teardown already drops
     /// them, an unstyled input's has nothing to run it.
     fn release_subtree(&mut self, node: &Self::Node) {
+        crate::primitives::image::release_bytes_under(node);
         crate::drop_deferral::drop_released(web_glue::release_owned(node.as_ref()));
         self.release_tracked_listeners_under(node);
         crate::scroll_keep::released(node);
@@ -1262,6 +1263,22 @@ impl caps::ImageOps for WebBackend {
 
     fn update_image_src(&mut self, node: &Self::Node, src: &str) {
         WebBackend::update_image_src_impl(self, node, src)
+    }
+
+    fn create_image_bytes(
+        &mut self,
+        bytes: &runtime_shared::ImageBytes,
+        alt: Option<&str>,
+        a11y: &AccessibilityProps,
+    ) -> Self::Node {
+        let node = crate::primitives::image::create_bytes(self, bytes, alt);
+        // As `create_image_impl`: `<img>` carries an implicit `role="img"`.
+        crate::a11y::apply(&node, a11y, None);
+        node
+    }
+
+    fn update_image_bytes(&mut self, node: &Self::Node, bytes: &runtime_shared::ImageBytes) {
+        crate::primitives::image::update_bytes(node, bytes)
     }
 
     fn update_image_alt(&mut self, node: &Self::Node, alt: Option<&str>) {

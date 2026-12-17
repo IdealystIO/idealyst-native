@@ -1111,6 +1111,19 @@ impl caps::ImageOps for WgpuBackend {
         WgpuBackend::update_image_src_impl(self, node, src)
     }
 
+    fn create_image_bytes(
+        &mut self,
+        bytes: &primitives::image::ImageBytes,
+        alt: Option<&str>,
+        a11y: &AccessibilityProps,
+    ) -> Self::Node {
+        WgpuBackend::create_image_bytes_impl(self, bytes, alt, a11y)
+    }
+
+    fn update_image_bytes(&mut self, node: &Self::Node, bytes: &primitives::image::ImageBytes) {
+        WgpuBackend::update_image_bytes_impl(self, node, bytes)
+    }
+
     fn update_image_alt(&mut self, node: &Self::Node, alt: Option<&str>) {
         WgpuBackend::update_image_alt_impl(self, node, alt)
     }

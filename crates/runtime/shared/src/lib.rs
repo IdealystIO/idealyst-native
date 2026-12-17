@@ -331,7 +331,7 @@ pub use primitives::navigator::query::{
 };
 pub use primitives::icon::{FillRule, IconData, IconHandle, IconOps, StrokeAnimation};
 pub use primitives::image::{
-    ImageErrorHandler, ImageHandle, ImageLoadEvent, ImageLoadHandler, ImageOps, ImageSource,
+    ImageBytes, ImageErrorHandler, ImageHandle, ImageLoadEvent, ImageLoadHandler, ImageOps, ImageSource,
 };
 pub use primitives::key::{
     AppKeyEvent, KeyEvent, KeyOutcome, KeyPhase, KeyUpHandler, KeyboardSink, TextEvent, TextEventSource, TextHandler,

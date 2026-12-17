@@ -133,12 +133,13 @@ pub struct AvatarProps {
     /// Robot id for the surface and its work. Parts use the same id with a suffix.
     #[prop(static)]
     pub test_id: Option<&'static str>,
-    /// Optional image source — a URL **or** a bundled
-    /// [`Asset`](runtime_core::assets::Asset), via
+    /// Optional image source — a URL, a bundled
+    /// [`Asset`](runtime_core::assets::Asset) **or** encoded bytes, via
     /// [`ImageSource`]. When `Some`, an image renders and the initials are
     /// hidden; when `None`, the initials show. Build it from a string
-    /// (`Some("https://…".into())`) or an asset (`Some(LOGO.into())`).
-    #[schema(constraint = "ImageSource — URL string or bundled Asset")]
+    /// (`Some("https://…".into())`), an asset (`Some(LOGO.into())`) or
+    /// bytes (`Some(photo_bytes.into())`, an `Rc<[u8]>`).
+    #[schema(constraint = "ImageSource — URL string, bundled Asset or encoded bytes (Rc<[u8]>)")]
     pub src: Option<ImageSource>,
     /// Fallback text rendered when `src` is `None`.
     /// `Reactive<String>` — static or live (signal/`rx!`).

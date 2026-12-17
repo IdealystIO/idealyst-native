@@ -6,6 +6,9 @@
 //!
 //! static LOGO: Asset<kinds::Image> = asset!("logo.svg");
 //! ui! { Image(src = LOGO, alt = Some("Logo".into())) }
+//!
+//! // Live frames: a `Signal<Rc<[u8]>>` of encoded bytes.
+//! ui! { Image(src = frame, width = Some(270.0f32)) }
 //! ```
 //!
 //! `ui!` routes the PascalCase `Image` tag to this component; the
@@ -52,10 +55,12 @@ component_styles! {
 #[derive(IdealystSchema)]
 pub struct ImageProps {
     /// What to show: a URL (`https://…`, `data:…`, or a root-relative
-    /// `/path` resolved against the server base) or a bundled
+    /// `/path` resolved against the server base), a bundled
     /// [`Asset`](runtime_core::assets::Asset) from `asset!` /
-    /// `embed_asset!`. Static or live (`Signal`/`rx!` URL).
-    #[schema(constraint = "ImageSource — URL string or bundled Asset")]
+    /// `embed_asset!`, or encoded bytes (`Rc<[u8]>`). Static or live (a
+    /// `Signal`/`rx!` URL, or a `Signal` of bytes: each new frame replaces
+    /// the image in place and none is cached — `docs/image-src.md#bytes`).
+    #[schema(constraint = "ImageSource — URL string, bundled Asset or encoded bytes (Rc<[u8]>)")]
     #[prop(static)]
     #[prop(example = runtime_core::previews::SAMPLE_IMAGE_URL)]
     pub src: ImageSource,

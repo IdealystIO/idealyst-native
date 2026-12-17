@@ -163,6 +163,8 @@ pub struct Renderer {
     image_cache: std::collections::HashMap<ImageTexKey, ImageEntry>,
     /// Frames rendered — the clock `image_cache` eviction runs on.
     frame_counter: u64,
+    /// Image textures created so far (a rewrite in place is not one).
+    image_texture_allocations: u64,
     /// Per-`Graphics`-node offscreen render targets. Keyed by the
     /// node's Taffy id (stable across remounts of the same Rc).
     /// Allocated lazily on first encounter at the node's current
@@ -191,7 +193,8 @@ struct GraphicsTextureEntry {
 /// One uploaded image texture. Holds the GPU texture + the bind group
 /// the pipeline binds at draw time.
 pub struct ImageEntry {
-    #[allow(dead_code)]
+    /// Written again in place when a bytes image's next frame has the
+    /// same size (`Renderer::ensure_image_texture`).
     pub texture: wgpu::Texture,
     #[allow(dead_code)]
     pub view: wgpu::TextureView,
@@ -204,10 +207,15 @@ pub struct ImageEntry {
     /// of the frame, not [`IMAGE_TEXTURE_IDLE_FRAMES`] later: a node fed
     /// a new frame 10 times a second would otherwise hold 600 textures.
     source: std::rc::Weak<crate::image_load::DecodedImage>,
+    /// `DecodedImage::id` of the decode the texture holds. Differs from
+    /// the drawn decode's only for a bytes image's slot (`DecodedImage::slot`)
+    /// after a new frame: the texture is then rewritten or replaced.
+    decode_id: u64,
 }
 
-/// `(decoded image id, SVG raster density step)`; the step is `0` for a
-/// bitmap (one texture per decode).
+/// `(decoded image id — or a bytes image's slot —, SVG raster density
+/// step)`; the step is `0` for a bitmap (one texture per decode, or per
+/// bytes image).
 type ImageTexKey = (u64, u32);
 
 /// Frames an image texture survives undrawn before it's freed.
@@ -341,6 +349,7 @@ impl Renderer {
             image: ImagePipeline::new(device, format),
             device_frame: crate::device_frame_pipeline::DeviceFramePipeline::new(device, format),
             image_cache: std::collections::HashMap::new(),
+            image_texture_allocations: 0,
             frame_counter: 0,
             graphics_cache: std::collections::HashMap::new(),
             last_frame_submits: 0,
@@ -372,6 +381,13 @@ impl Renderer {
     #[doc(hidden)]
     pub fn image_texture_count(&self) -> usize {
         self.image_cache.len()
+    }
+
+    /// Image textures created since the renderer was built; a bytes
+    /// image's frame written into its existing texture doesn't count.
+    #[doc(hidden)]
+    pub fn image_texture_allocations(&self) -> u64 {
+        self.image_texture_allocations
     }
 
     /// Ensure the cache holds a `GraphicsTextureEntry` for `layout`
@@ -463,8 +479,10 @@ impl Renderer {
         px_scale: f32,
     ) -> Option<ImageTexKey> {
         use crate::image_load::DecodedKind;
+        // A bytes image keeps one texture for its life, keyed on its slot.
+        let base = img.slot.unwrap_or(img.id);
         let (key, svg_scale) = match &img.kind {
-            DecodedKind::Raster(_) => ((img.id, 0), None),
+            DecodedKind::Raster(_) => ((base, 0), None),
             DecodedKind::Svg(svg) => {
                 let need = runtime_shared::image_src::svg_raster_scale(
                     svg.intrinsic_size(),
@@ -472,19 +490,36 @@ impl Renderer {
                     px_scale as f64,
                 );
                 let step = (need * SVG_SCALE_STEPS).ceil().max(1.0);
-                ((img.id, step as u32), Some(step / SVG_SCALE_STEPS))
+                ((base, step as u32), Some(step / SVG_SCALE_STEPS))
             }
         };
-        if !self.image_cache.contains_key(&key) {
-            let entry = match (&img.kind, svg_scale) {
-                (DecodedKind::Raster(rgba), _) => upload_image(device, queue, &self.image, rgba),
+        let current = self.image_cache.get(&key).is_some_and(|e| e.decode_id == img.id);
+        if !current {
+            let rastered;
+            let rgba = match (&img.kind, svg_scale) {
+                (DecodedKind::Raster(rgba), _) => rgba,
                 (DecodedKind::Svg(svg), Some(scale)) => {
-                    let rgba = crate::image_load::rasterize_svg(svg, scale)?;
-                    upload_image(device, queue, &self.image, &rgba)
+                    rastered = crate::image_load::rasterize_svg(svg, scale)?;
+                    &rastered
                 }
                 (DecodedKind::Svg(_), None) => unreachable!("svg always has a scale"),
             };
-            self.image_cache.insert(key, ImageEntry { source: Rc::downgrade(img), ..entry });
+            match self.image_cache.get_mut(&key) {
+                // A bytes image's next frame at the size already allocated:
+                // overwrite the pixels. The queue orders the write after
+                // every frame already submitted that samples the old ones.
+                Some(e) if e.size == rgba.dimensions() => {
+                    write_image_pixels(queue, &e.texture, rgba);
+                    e.decode_id = img.id;
+                    e.source = Rc::downgrade(img);
+                }
+                _ => {
+                    self.image_texture_allocations += 1;
+                    let entry = upload_image(device, queue, &self.image, rgba);
+                    self.image_cache
+                        .insert(key, ImageEntry { source: Rc::downgrade(img), decode_id: img.id, ..entry });
+                }
+            }
         }
         if let Some(e) = self.image_cache.get_mut(&key) {
             e.last_used = self.frame_counter;
@@ -4437,25 +4472,7 @@ fn upload_image(
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    queue.write_texture(
-        wgpu::TexelCopyTextureInfo {
-            texture: &texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        decoded.as_raw(),
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(4 * w),
-            rows_per_image: Some(h),
-        },
-        wgpu::Extent3d {
-            width: w,
-            height: h,
-            depth_or_array_layers: 1,
-        },
-    );
+    write_image_pixels(queue, &texture, decoded);
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("image-texture-bg"),
@@ -4478,7 +4495,32 @@ fn upload_image(
         size: (w, h),
         last_used: 0,
         source: std::rc::Weak::new(),
+        decode_id: 0,
     }
+}
+
+/// Write `rgba` over the whole of `texture`, which is exactly its size.
+fn write_image_pixels(queue: &wgpu::Queue, texture: &wgpu::Texture, rgba: &image::RgbaImage) {
+    let (w, h) = rgba.dimensions();
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        rgba.as_raw(),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4 * w),
+            rows_per_image: Some(h),
+        },
+        wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+    );
 }
 
 #[cfg(test)]

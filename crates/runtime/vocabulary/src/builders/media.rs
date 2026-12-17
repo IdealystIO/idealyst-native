@@ -5,7 +5,7 @@ use std::rc::Rc;
 use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::assets::{kinds, Asset};
 use runtime_shared::primitives::icon::{IconData, IconHandle, StrokeAnimation};
-use runtime_shared::primitives::image::ImageHandle;
+use runtime_shared::primitives::image::{ImageBytes, ImageHandle};
 use runtime_shared::primitives::link::LinkHandle;
 use runtime_shared::{Color, ImageErrorHandler, ImageLoadHandler};
 use runtime_scene::{item, Element};
@@ -16,14 +16,15 @@ use crate::style_attach::IntoStyleProp;
 
 use super::SceneChild;
 
-/// Start an `image`. `.src(...)` is required (`build()` panics without
-/// it).
+/// Start an `image`. One of `.src(...)`, `.asset(...)` or `.bytes(...)`
+/// is required (`build()` panics without one).
 pub fn image() -> ImageBuilder {
     ImageBuilder {
         src: None,
         prim: ImagePrim {
             test_id: None,
             src: Value::Const(String::new()),
+            bytes: None,
             alt: Value::Const(None),
             on_load: None,
             on_error: None,
@@ -45,6 +46,7 @@ impl ImageBuilder {
     /// (signal/closure).
     pub fn src(mut self, src: impl IntoValue<String>) -> Self {
         self.src = Some(src.into_value());
+        self.prim.bytes = None;
         self
     }
 
@@ -53,7 +55,19 @@ impl ImageBuilder {
     pub fn asset(mut self, asset: Asset<kinds::Image>) -> Self {
         let id = asset.id;
         self.prim.asset = Some(asset);
+        self.prim.bytes = None;
         self.src = Some(Value::Const(format!("asset://{}", id.0)));
+        self
+    }
+
+    /// Encoded image bytes — static (`Rc<[u8]>`) or reactive
+    /// (signal/closure). Each new value decodes and replaces the bitmap in
+    /// place, never cached by key (`ImageSource::Bytes`). Replaces any
+    /// `.src(...)` / `.asset(...)`.
+    pub fn bytes(mut self, bytes: impl IntoValue<ImageBytes>) -> Self {
+        self.prim.bytes = Some(bytes.into_value());
+        self.prim.asset = None;
+        self.src = Some(Value::Const(String::new()));
         self
     }
 
@@ -106,7 +120,7 @@ impl ImageBuilder {
     pub fn build(mut self) -> Element {
         self.prim.src = self
             .src
-            .expect("image(): .src(...) (or .asset(...)) is required");
+            .expect("image(): .src(...), .asset(...) or .bytes(...) is required");
         item(PrimCell::new(self.prim), Vec::new())
     }
 }

@@ -30,6 +30,35 @@ pub trait ImageOps: ExternalOps {
         // leave the URL static.
     }
 
+    /// Create an image node showing encoded `bytes` (`image(bytes = …)`,
+    /// `ImageSource::Bytes`).
+    ///
+    /// Default: the bytes as a `data:` URI
+    /// ([`image_src::bytes_data_uri`](runtime_shared::image_src::bytes_data_uri))
+    /// through [`create_image`](Self::create_image), so every backend shows
+    /// them through the `data:` path it already has. A backend overrides it
+    /// when it can do better: skip the base64 round trip, reuse the
+    /// decoded bitmap's storage, and keep the bytes out of any src-keyed
+    /// cache (a stream of frames must not accumulate).
+    fn create_image_bytes(
+        &mut self,
+        bytes: &primitives::image::ImageBytes,
+        alt: Option<&str>,
+        a11y: &AccessibilityProps,
+    ) -> Self::Node {
+        self.create_image(&runtime_shared::image_src::bytes_data_uri(bytes), alt, a11y)
+    }
+
+    /// Show new encoded `bytes` in an image created by
+    /// [`create_image_bytes`](Self::create_image_bytes), replacing the
+    /// bitmap in place; `on_load` / `on_error` fire for each. The mount
+    /// handler only calls it for bytes in a new allocation, never twice
+    /// with one. Default: as a `data:` URI through
+    /// [`update_image_src`](Self::update_image_src).
+    fn update_image_bytes(&mut self, node: &Self::Node, bytes: &primitives::image::ImageBytes) {
+        self.update_image_src(node, &runtime_shared::image_src::bytes_data_uri(bytes))
+    }
+
     /// Update `alt` text in place (`None` clears).
     #[allow(unused_variables)]
     fn update_image_alt(&mut self, node: &Self::Node, alt: Option<&str>) {

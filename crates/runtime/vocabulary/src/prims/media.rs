@@ -5,7 +5,7 @@ use std::rc::Rc;
 use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::assets::{kinds, Asset};
 use runtime_shared::primitives::icon::{IconData, IconHandle, StrokeAnimation};
-use runtime_shared::primitives::image::ImageHandle;
+use runtime_shared::primitives::image::{ImageBytes, ImageHandle};
 use runtime_shared::primitives::link::LinkHandle;
 use runtime_shared::{Color, ImageErrorHandler, ImageLoadHandler};
 use runtime_world::Value;
@@ -22,12 +22,18 @@ use crate::style_attach::StyleProp;
 ///   updates in place (`update_image_alt`), first fire at mount.
 /// - `asset`: registered with the backend BEFORE `create_image` so the
 ///   `asset://{id}` sentinel resolves.
+/// - `bytes`: when set, the image shows these encoded bytes and `src` is
+///   unused. `create_image_bytes(initial)` replaces `create_image`, and
+///   only bytes from a different allocation than the last applied
+///   (`!Rc::ptr_eq`) reach `update_image_bytes` — so unlike `src` there is
+///   no repeat apply at mount.
 pub struct ImagePrim {
     /// Robot/automation anchor (`test_id = …`). Always present so the
     /// builder setter compiles in every build; read only by the
     /// `robot`-feature registration in the mount handler.
     pub test_id: Option<crate::TestId>,
     pub src: Value<String>,
+    pub bytes: Option<Value<ImageBytes>>,
     pub alt: Value<Option<String>>,
     pub on_load: Option<ImageLoadHandler>,
     pub on_error: Option<ImageErrorHandler>,

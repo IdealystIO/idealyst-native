@@ -488,6 +488,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                 PrimCell::new(ImagePrim {
                     test_id,
                     src: value(conn, src),
+                    bytes: None,
                     alt: value(conn, alt),
                     on_load: on_load.map(|id| Rc::new(handler::<_, ()>(conn, id, || ())) as _),
                     on_error: on_error.map(|id| {

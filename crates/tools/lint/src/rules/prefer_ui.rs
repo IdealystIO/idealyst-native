@@ -65,8 +65,8 @@ const EXEMPT_VARIANTS: &[&str] = &["External", "Component"];
 /// every snake_case tag the macro accepts (`canonical_primitive` in
 /// `runtime-macros-parse/src/primitives.rs`) plus the glue siblings the
 /// macro emits for a tag's prop variants (`image(asset = …)` →
-/// `image_asset`, `image(src = …)` → `image_from`, `link(external = …)` →
-/// `external_link`). All reachable as `runtime_core::<name>` /
+/// `image_asset`, `image(bytes = …)` → `image_bytes`, `image(src = …)` →
+/// `image_from`, `link(external = …)` → `external_link`). All reachable as `runtime_core::<name>` /
 /// `runtime_vocabulary::glue::<name>` (or, for `slider` /
 /// `activity_indicator` / `graphics`, under
 /// `runtime_core::primitives::<name>::<name>`).
@@ -85,6 +85,7 @@ const PRIMITIVE_CONSTRUCTORS: &[&str] = &[
     "icon",
     "image",
     "image_asset",
+    "image_bytes",
     "image_from",
     "link",
     "external_link",

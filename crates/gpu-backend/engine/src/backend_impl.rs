@@ -1207,6 +1207,36 @@ impl WgpuBackend {
         alt: Option<&str>,
         a11y: &runtime_shared::accessibility::AccessibilityProps,
     ) -> WgpuNode {
+        let node = self.new_image_node(src, alt, a11y);
+        self.begin_image_load(&node);
+        node
+    }
+
+    /// A bytes image (`image(bytes = …)`): no `src`, decoded in place and
+    /// never cached — see `crate::image_load`, "Bytes".
+    pub(crate) fn create_image_bytes_impl(
+        &mut self,
+        bytes: &[u8],
+        alt: Option<&str>,
+        a11y: &runtime_shared::accessibility::AccessibilityProps,
+    ) -> WgpuNode {
+        let node = self.new_image_node("", alt, a11y);
+        self.begin_image_bytes(&node, bytes);
+        node
+    }
+
+    pub(crate) fn update_image_bytes_impl(&mut self, node: &WgpuNode, bytes: &[u8]) {
+        self.begin_image_bytes(node, bytes);
+        request_redraw();
+    }
+
+    /// An image node with nothing loading yet.
+    fn new_image_node(
+        &mut self,
+        src: &str,
+        alt: Option<&str>,
+        a11y: &runtime_shared::accessibility::AccessibilityProps,
+    ) -> WgpuNode {
         let layout = self.layout.new_node();
         let load = crate::image_load::ImageLoadState::default();
         // A measure fn, not `set_intrinsic_size`: that writes a
@@ -1224,7 +1254,6 @@ impl WgpuBackend {
         );
         init_node_a11y(&node, a11y, PrimitiveKind::Image);
         self.roots.push(node.clone());
-        self.begin_image_load(&node);
         node
     }
 

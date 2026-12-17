@@ -897,7 +897,7 @@ pub fn __flush_test_world() -> bool {
 // types.
 
 pub use runtime_shared::{
-    ImageErrorHandler, ImageHandle, ImageLoadEvent, ImageLoadHandler, ImageSource,
+    ImageBytes, ImageErrorHandler, ImageHandle, ImageLoadEvent, ImageLoadHandler, ImageSource,
 };
 pub use runtime_shared::{KeyEvent, KeyOutcome};
 pub use runtime_shared::{ScrollViewHandle, TextAreaHandle, TextInputHandle, ToggleHandle};
@@ -1065,7 +1065,7 @@ pub use crate::style_attach::IntoStyleProp as IntoStyleSource;
 //
 // Root spellings of the glue's `primitives::…` wrappers.
 
-pub use primitives::image::{image, image_asset};
+pub use primitives::image::{image, image_asset, image_bytes};
 /// The base a root-relative `image()` src (`/uploads/x.png`) resolves
 /// against; `server::configure` sets it. See `docs/image-src.md`.
 pub use runtime_shared::image_src::set_base_url as set_image_base_url;
@@ -1104,13 +1104,25 @@ impl From<Reactive<String>> for ImageSource {
     }
 }
 
-/// Dispatch an [`ImageSource`] to the url / asset constructor. A `Url`
-/// source becomes a closure over its `Reactive<String>`'s `get`, so it
-/// binds as a reactive prop.
+// The same conversion for a live bytes source (`rx!(frame.get())`).
+impl From<Reactive<runtime_shared::ImageBytes>> for ImageSource {
+    fn from(r: Reactive<runtime_shared::ImageBytes>) -> Self {
+        ImageSource::Bytes(match r {
+            Reactive::Static(b) => runtime_shared::Reactive::Static(b),
+            Reactive::Dynamic(f) => runtime_shared::Reactive::Dynamic(f),
+        })
+    }
+}
+
+/// Dispatch an [`ImageSource`] to the url / asset / bytes constructor. A
+/// `Url` or `Bytes` source becomes a closure over its `Reactive`'s `get`,
+/// so it binds as a reactive prop (a static one stays a constant).
 pub fn image_from(src: impl Into<ImageSource>) -> primitives::image::GlueImage {
     match src.into() {
         ImageSource::Url(r) => primitives::image::image(move || r.get()),
         ImageSource::Asset(a) => primitives::image::image_asset(a),
+        ImageSource::Bytes(runtime_shared::Reactive::Static(b)) => primitives::image::image_bytes(b),
+        ImageSource::Bytes(r) => primitives::image::image_bytes(move || r.get()),
         // `ImageSource` is `#[non_exhaustive]`-shaped upstream; new
         // variants must be wired here deliberately, not silently
         // rendered as an empty URL.
@@ -2070,6 +2082,17 @@ pub mod primitives {
         pub fn image_asset(asset: Asset<kinds::Image>) -> GlueImage {
             GlueImage {
                 b: builders::image().asset(asset),
+                a11y: AccessibilityProps::default(),
+            }
+        }
+
+        /// `image_bytes(bytes)` — encoded image bytes (`Rc<[u8]>`), static
+        /// or reactive. Each new value replaces the bitmap in place and is
+        /// never cached by key (`ImageSource::Bytes`); `ui!` writes it
+        /// `image(bytes = …)`.
+        pub fn image_bytes(bytes: impl IntoValue<runtime_shared::ImageBytes>) -> GlueImage {
+            GlueImage {
+                b: builders::image().bytes(bytes),
                 a11y: AccessibilityProps::default(),
             }
         }

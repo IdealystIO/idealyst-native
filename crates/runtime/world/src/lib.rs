@@ -2619,3 +2619,10 @@ impl IntoValue<String> for &'static str {
         Value::Const(self.into())
     }
 }
+
+/// Shared bytes (an image's encoded bytes, `image(bytes = …)`) are Const.
+impl IntoValue<std::rc::Rc<[u8]>> for std::rc::Rc<[u8]> {
+    fn into_value(self) -> Value<std::rc::Rc<[u8]>> {
+        Value::Const(self)
+    }
+}

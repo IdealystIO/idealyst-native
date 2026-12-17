@@ -21,6 +21,10 @@ use super::{bind_dyn, bind_value, initial_of};
 /// (one `update_image_src` at mount for Const AND Dyn — an
 /// unconditional effect) → `Dyn` alt binding → ref-fill.
 ///
+/// A bytes image (`ImagePrim::bytes`) swaps the two src steps for
+/// `create_image_bytes(initial bytes)` and a binding that calls
+/// `update_image_bytes` only for bytes in a new allocation.
+///
 /// Every `src` passes through `image_src::with_base` first, so a
 /// root-relative `/uploads/x.png` reaches every backend as the same
 /// absolute URL once a base is set (`docs/image-src.md`).
@@ -35,17 +39,31 @@ where
             .register_asset(asset.id, asset.tag, &asset.source);
     }
     let mut prim = prim;
+    // Bytes are already local, so a sandbox has nothing to deny (it allows
+    // `data:` srcs for the same reason).
+    let bytes = prim.bytes.take().map(|v| {
+        let initial = initial_of(&v);
+        (v, initial)
+    });
     if let Some(policy) = crate::sandbox::current() {
         prim.src = sandboxed_src(prim.src, policy, prim.on_error.clone());
     }
-    let initial_src = initial_of(&prim.src);
     let (initial_alt, dyn_alt) = match prim.alt {
         Value::Const(alt) => (alt, None),
         Value::Dyn(f) => (None, Some(f)),
     };
-    let node = backend
-        .borrow_mut()
-        .create_image(&with_base(&initial_src), initial_alt.as_deref(), &prim.a11y);
+    let node = match &bytes {
+        Some((_, initial)) => {
+            backend
+                .borrow_mut()
+                .create_image_bytes(initial, initial_alt.as_deref(), &prim.a11y)
+        }
+        None => backend.borrow_mut().create_image(
+            &with_base(&initial_of(&prim.src)),
+            initial_alt.as_deref(),
+            &prim.a11y,
+        ),
+    };
     #[cfg(feature = "robot")]
     let _robot = crate::robot::register_mount(
         &backend,
@@ -67,7 +85,21 @@ where
     if let Some(h) = prim.on_error {
         backend.borrow_mut().install_image_error_handler(&node, h);
     }
-    {
+    if let Some((value, initial)) = bytes {
+        // Only bytes in a new allocation reach the backend: the initial
+        // value is already showing, and a re-run of the closure that hands
+        // back the same `Rc` is not a new frame. Holding the last `Rc`
+        // keeps no more than the node already shows.
+        let b = backend.clone();
+        let n = node.clone();
+        let mut shown = initial;
+        bind_dyn(value, move |bytes| {
+            if !Rc::ptr_eq(&shown, bytes) {
+                shown = bytes.clone();
+                b.borrow_mut().update_image_bytes(&n, bytes);
+            }
+        });
+    } else {
         let b = backend.clone();
         let n = node.clone();
         bind_value(prim.src, move |url| {

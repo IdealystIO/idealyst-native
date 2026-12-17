@@ -931,7 +931,8 @@ fn emit_icon(props: &[Prop], _children: Option<&[UiNode]>) -> TokenStream2 {
     }
 }
 
-/// `Image(src = ..., alt = ...)` or `Image(asset = &LOGO, alt = ...)`.
+/// `Image(src = ..., alt = ...)`, `Image(asset = &LOGO, alt = ...)` or
+/// `Image(bytes = frame, alt = ...)`.
 ///
 /// Exactly one source prop should be set:
 /// - `src = ...` routes through [`image`](runtime_core::primitives::image::image)
@@ -942,6 +943,9 @@ fn emit_icon(props: &[Prop], _children: Option<&[UiNode]>) -> TokenStream2 {
 ///   should evaluate to a `Copy` `Asset<kinds::Image>` (typically by
 ///   dereferencing a `static`: `asset = *LOGO`, or shorthand
 ///   `asset = &LOGO` which the macro auto-derefs).
+/// - `bytes = ...` routes through
+///   [`image_bytes`](runtime_core::primitives::image::image_bytes) for
+///   encoded bytes (`Rc<[u8]>`, or a signal / closure of them).
 fn emit_image(props: &[Prop], _children: Option<&[UiNode]>) -> TokenStream2 {
     // `on_load` / `on_error` / `alt_reactive` / `bind` — the setters
     // `GlueImage` always had and the emitter never lowered, so
@@ -961,6 +965,13 @@ fn emit_image(props: &[Prop], _children: Option<&[UiNode]>) -> TokenStream2 {
         // `Asset<kinds::Image>` by value, write `asset = &owned`.
         return quote! {
             ::runtime_core::primitives::image::image_asset(*#v) #alt_call
+        };
+    }
+    if let Some(b) = props.iter().find(|p| p.name == "bytes") {
+        // Encoded bytes (`Rc<[u8]>`, a signal of them, a closure).
+        let v = b.value.to_token_stream();
+        return quote! {
+            ::runtime_core::primitives::image::image_bytes(#v) #alt_call
         };
     }
     let src = props
@@ -1249,7 +1260,7 @@ pub(crate) fn prim_surface(canonical: &str) -> PrimSurface {
         }
         "when" => s(&[], &["cond", "then", "otherwise"], &[], &[], false),
         "icon" => s(COMMON_PROPS, &["data", "draw_in"], ICON_BUILDER_PROPS, &[], false),
-        "image" => s(COMMON_PROPS, &["src", "asset", "alt"], IMAGE_BUILDER_PROPS, &[], false),
+        "image" => s(COMMON_PROPS, &["src", "asset", "bytes", "alt"], IMAGE_BUILDER_PROPS, &[], false),
         "text_input" => s(
             COMMON_PROPS,
             &["value", "on_change", "placeholder"],
@@ -1306,6 +1317,7 @@ pub(crate) fn prim_surface(canonical: &str) -> PrimSurface {
 /// is an error. Each row is a drop the emitter would otherwise perform.
 const CONFLICTING_PROPS: &[(&str, &[&str], &[&str], &str)] = &[
     ("image", &["src"], &["asset"], "`asset` won and `src` was ignored — give one source"),
+    ("image", &["src", "asset"], &["bytes"], "`bytes` won and the other source was ignored — give one source"),
     (
         "icon",
         &["animate"],
@@ -3074,6 +3086,8 @@ mod tests {
         for (src, needle) in [
             (quote::quote! { view(on_hover = a, on_hover = b) {} }, "written twice"),
             (quote::quote! { image(asset = &LOGO, src = "x") }, "cannot both be given"),
+            (quote::quote! { image(src = "x", bytes = frame) }, "cannot both be given"),
+            (quote::quote! { image(asset = &LOGO, bytes = frame) }, "cannot both be given"),
             (quote::quote! { icon(data = D, animate = a, draw_in = b) }, "cannot both be given"),
             (quote::quote! { link(external = "u", route = R) {} }, "cannot both be given"),
             (quote::quote! { flat_list(data = d, gap = 1.0, main_spacing = 2.0) }, "cannot both be given"),
@@ -3098,10 +3112,24 @@ mod tests {
             quote::quote! { flat_list(data = d, main_spacing = 1.0, cross_spacing = 2.0) },
             quote::quote! { overlay(style = s, on_dismiss = f) {} },
             quote::quote! { image(src = "a") {} },
+            quote::quote! { image(bytes = frame, alt = "a") },
         ] {
             let out = parse_and_emit(src.clone());
             assert!(!out.contains("compile_error"), "`{src}` must be accepted:\n{out}");
         }
+    }
+
+    /// `image(bytes = …)` lowers to `image_bytes`, never to a `src` image.
+    #[test]
+    fn image_bytes_prop_lowers_to_image_bytes() {
+        let out: String = parse_and_emit(quote::quote! { image(bytes = frame, alt = "a") })
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        // The split pass may hoist the value into a `__ui_sN` local first.
+        assert!(out.contains("primitives::image::image_bytes("), "{out}");
+        assert!(out.contains(").alt("), "{out}");
+        assert!(!out.contains("primitives::image::image("), "{out}");
     }
 
     /// Every canonical primitive, with the glue wrapper its emission

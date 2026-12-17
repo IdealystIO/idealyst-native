@@ -2110,6 +2110,22 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Images from bytes: `image(bytes = …)` and `ImageSource::Bytes`**
+  (`runtime-shared` minor, `runtime-world` minor, `runtime-vocabulary`
+  minor, `runtime-macros-expand` minor, `render-wgpu` minor, `backend-web`
+  minor, `idea-ui` patch, `lint` patch; #3654). An image can show encoded
+  bytes the app already holds (a live frame, a thumbnail from a database)
+  with no URL: `image(bytes = frame)` in `ui!`, `image_bytes(…)` in code, or
+  an `ImageSource` built from an `Rc<[u8]>`, a `Vec<u8>` or a signal of
+  bytes, so idea-ui's `Image(src = frame)` and `Avatar` take bytes too.
+  Each new value replaces the image in place and nothing is cached by key.
+  The wgpu renderer writes a same-size frame into the texture it already
+  has; the web DOM backend shows a Blob URL and revokes the previous one;
+  every other backend receives a `data:` URI through the new
+  `ImageOps::create_image_bytes` / `update_image_bytes` defaults. A remote
+  component can't pass bytes to the host yet.
+  [Image sources](docs/image-src.md#bytes).
+
 - **`Debounce`: a debounced action the robot's settle waits for**
   (`runtime-vocabulary` minor, `runtime-core`; #3626).
   `Debounce::new(ms, action)` runs the action once its `trigger()`s stop

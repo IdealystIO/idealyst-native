@@ -1,4 +1,5 @@
-//! The `image` primitive — an `<img>` with reactive `src`.
+//! The `image` primitive — an `<img>` with reactive `src`, or with encoded
+//! bytes (`image(bytes = …)`) shown through a Blob URL ([`create_bytes`]).
 
 use crate::WebBackend;
 use runtime_shared::image_src::{self, ImageSrc, RejectReason};
@@ -107,8 +108,114 @@ fn apply_src(b: &WebBackend, img: &web_glue::dom::Element, src: &str) {
 }
 
 pub(crate) fn create(b: &mut WebBackend, src: &str, alt: Option<&str>) -> Node {
+    let img = img_element(b);
+    apply_src(b, &img, src);
+    if let Some(a) = alt {
+        let _ = img.set_attribute("alt", a);
+    }
+    img.unchecked_into::<Node>()
+}
+
+/// Marks an `<img>` showing bytes: its `src` is a Blob URL this module
+/// minted, which it revokes when the next bytes replace it and when the
+/// node is released ([`release_bytes_under`]).
+const BYTES_ATTR: &str = "data-src-bytes";
+
+thread_local! {
+    /// `<img>`s created for bytes and not yet released. While zero,
+    /// [`release_bytes_under`] skips its query: most apps show no bytes
+    /// image, and every released subtree passes through it.
+    static BYTES_IMAGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// An `<img>` showing encoded `bytes` (`ImageSource::Bytes`). The bytes
+/// become a Blob typed by their signature (`image_src::sniff_image_mime`;
+/// the browser only renders SVG from a blob typed `image/svg+xml`) and the
+/// `<img>` loads its URL, so `load` / `error` and the natural size behave
+/// as for any src, with no base64 round trip.
+pub(crate) fn create_bytes(b: &mut WebBackend, bytes: &[u8], alt: Option<&str>) -> Node {
+    let img = img_element(b);
+    let _ = img.set_attribute(BYTES_ATTR, "");
+    BYTES_IMAGES.with(|n| n.set(n.get() + 1));
+    show_bytes(&img, bytes);
+    if let Some(a) = alt {
+        let _ = img.set_attribute("alt", a);
+    }
+    img.unchecked_into::<Node>()
+}
+
+pub(crate) fn update_bytes(node: &Node, bytes: &[u8]) {
+    if let Ok(el) = node.clone().dyn_into::<web_glue::dom::Element>() {
+        show_bytes(&el, bytes);
+    }
+}
+
+/// Point `img` at a fresh Blob URL for `bytes` and revoke the one it
+/// showed. The previous URL's load is abandoned by the `src` change, so
+/// nothing reads it again; the decoded bitmap on screen stays until the
+/// new one loads. The new URL is not revoked on `load`: a `load` queued
+/// for the previous URL can arrive after the `src` change, before the
+/// browser has fetched the new one.
+fn show_bytes(img: &web_glue::dom::Element, bytes: &[u8]) {
+    let previous = img.get_attribute("src");
+    let _ = img.remove_attribute(REPLAYED_ATTR);
+    match crate::assets::blob_url_for(bytes, image_src::sniff_image_mime(bytes)) {
+        Some(url) => {
+            let _ = img.set_attribute("src", &url);
+        }
+        None => {
+            // `Blob` / `createObjectURL` refused (out of memory): fail the
+            // image like an undecodable src, on a microtask as in `apply_src`.
+            let _ = img.remove_attribute("src");
+            let img = img.clone();
+            runtime_shared::schedule_microtask(move || {
+                if let Ok(ev) = web_glue::dom::Event::new("error") {
+                    let _ = img.dispatch_event(&ev);
+                }
+            });
+        }
+    }
+    if let Some(prev) = previous.filter(|p| p.starts_with("blob:")) {
+        let _ = web_glue::dom::Url::revoke_object_url(&prev);
+    }
+}
+
+/// Revoke the Blob URL of every bytes `<img>` in the released subtree at
+/// `node` (itself included). Without it the last frame's blob would live
+/// until the page unloads.
+pub(crate) fn release_bytes_under(node: &Node) {
+    if BYTES_IMAGES.with(|n| n.get()) == 0 {
+        return;
+    }
+    let Ok(root) = node.clone().dyn_into::<web_glue::dom::Element>() else {
+        return;
+    };
+    let selector = format!("img[{BYTES_ATTR}]");
+    let mut found = Vec::new();
+    if root.matches(&selector).unwrap_or(false) {
+        found.push(root.clone());
+    }
+    if let Ok(list) = root.query_selector_all(&selector) {
+        for i in 0..list.length() {
+            if let Some(el) = list.item(i).and_then(|n| n.dyn_into::<web_glue::dom::Element>().ok()) {
+                found.push(el);
+            }
+        }
+    }
+    for img in found {
+        if let Some(src) = img.get_attribute("src").filter(|s| s.starts_with("blob:")) {
+            let _ = web_glue::dom::Url::revoke_object_url(&src);
+        }
+        let _ = img.remove_attribute("src");
+        let _ = img.remove_attribute(BYTES_ATTR);
+        BYTES_IMAGES.with(|n| n.set(n.get().saturating_sub(1)));
+    }
+}
+
+/// A fresh `<img>`, or the server-rendered one hydration adopts.
+fn img_element(b: &mut WebBackend) -> web_glue::dom::Element {
     // Hydration adoption — see `text_input::create` for the rationale.
-    let img = if let Some(el) = b.hydrate_next("img") {
+    if let Some(el) = b.hydrate_next("img") {
         el
     } else {
         let fresh = b
@@ -118,12 +225,7 @@ pub(crate) fn create(b: &mut WebBackend, src: &str, alt: Option<&str>) -> Node {
         let node: Node = fresh.clone().unchecked_into();
         b.hydrate_note_fresh(&node);
         fresh
-    };
-    apply_src(b, &img, src);
-    if let Some(a) = alt {
-        let _ = img.set_attribute("alt", a);
     }
-    img.unchecked_into::<Node>()
 }
 
 pub(crate) fn update_src(b: &WebBackend, node: &Node, src: &str) {
