@@ -83,6 +83,12 @@ struct Mock {
     unsettled: u32,
     /// `find_all_elements` looks for "submit": it shows from the third.
     either_looks: u32,
+    /// `read_signal "query"` reads: it moves to "copper" on the third.
+    query_reads: u32,
+    /// The requests `net.held` reports, and how many more of them each
+    /// `net.held` call adds (one a call, as the app sends them in turn).
+    held: Vec<Value>,
+    held_to_add: Vec<Value>,
 }
 
 /// A mock app:
@@ -374,6 +380,10 @@ fn respond(cmd: &str, args: &Value, m: &mut Mock) -> Result<Value, String> {
         }
         // Watched values come back as a JSON string of the Debug form.
         "read_signal" if args["name"] == "count" => json!(m.count.to_string()),
+        "read_signal" if args["name"] == "query" => {
+            m.query_reads += 1;
+            json!(if m.query_reads >= 3 { "\"copper\"" } else { "\"\"" })
+        }
         "read_signal" => return Err("no such signal".into()),
         "list_navigators" => {
             let (path, query) = m.path.split_once('?').unwrap_or((&m.path, ""));
@@ -417,6 +427,13 @@ fn respond(cmd: &str, args: &Value, m: &mut Mock) -> Result<Value, String> {
             { "name": "demo.count", "doc": "Counts.", "args": [{ "name": "by", "type": "u32" }], "returns": "u32", "async": false },
             { "name": "demo.slow", "doc": "", "args": [], "returns": "u32", "async": true },
         ]),
+        "call_function" if args["name"] == "net.held" => {
+            if !m.held_to_add.is_empty() {
+                let next = m.held_to_add.remove(0);
+                m.held.push(next);
+            }
+            json!({ "done": true, "value": m.held })
+        }
         "call_function" => match args["name"].as_str() {
             Some("demo.count") => json!({ "done": true, "value": args["args"]["by"].as_u64().unwrap_or(0) * 10 }),
             Some("demo.slow") => json!({ "done": false, "call": 9 }),
@@ -1459,4 +1476,45 @@ fn regression_visible_and_last_pick_the_copy_a_person_sees() {
     app.set_timeout(Duration::from_millis(200));
     let msg = panic_message(|| app.label("Nothing").visible().last().scroll_into_view());
     assert!(msg.contains("no visible element matches"), "got: {msg}");
+}
+
+/// #3629: a watched signal that moves off its value is waited for, not
+/// polled by hand; the new value comes back.
+#[test]
+fn regression_wait_ne_waits_for_a_signal_to_move_off_its_value() {
+    let (addr, state) = spawn_mock_app_with(Mock::default());
+    let mut app = App::connect(addr).unwrap();
+    let before = app.signal("query").value();
+    assert_eq!(app.signal("query").wait_ne(&before), "\"copper\"");
+    assert_eq!(state.lock().unwrap().query_reads, 3, "answered on the read it moved");
+    app.set_timeout(Duration::from_millis(200));
+    let msg = panic_message(|| {
+        app.signal("query").wait_ne("\"copper\"");
+    });
+    assert!(msg.contains("wait_ne") && msg.contains("still \"\\\"copper\\\"\""), "got: {msg}");
+}
+
+/// #3629: one rule catches a board's load, then the editor's read, then
+/// the refetch on close, holding them all: a test waits for the 2nd and
+/// 3rd by count, or for the one after a request it saw.
+#[test]
+fn regression_net_waits_for_the_nth_held_request_and_the_one_after() {
+    let held = |request: u64, rule: u64| json!({ "request": request, "rule": rule, "method": "POST", "url": "/_srv/day_log_board" });
+    let (addr, _) = spawn_mock_app_with(Mock {
+        held_to_add: vec![held(1, 7), held(2, 9), held(3, 7), held(4, 7)],
+        ..Mock::default()
+    });
+    let mut app = App::connect(addr).unwrap();
+    let rule = robot_test::NetRule(7);
+    let first = app.net().wait_held(rule);
+    assert_eq!(first.request, 1);
+    let two = app.net().wait_held_count(rule, 2);
+    assert_eq!(two.iter().map(|h| h.request).collect::<Vec<_>>(), [1, 3], "another rule's request doesn't count");
+    let next = app.net().wait_held_after(rule, &two[1]);
+    assert_eq!(next.request, 4);
+    app.set_timeout(Duration::from_millis(200));
+    let msg = panic_message(|| {
+        app.net().wait_held_count(rule, 5);
+    });
+    assert!(msg.contains("wait_held_count(7, 5)") && msg.contains("holds 3 of 5"), "got: {msg}");
 }

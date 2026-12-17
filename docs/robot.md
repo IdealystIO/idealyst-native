@@ -643,6 +643,20 @@ app.net().fail_status("/_srv/save", 503, "down");
 app.net().clear();
 ```
 
+One rule can catch several requests in turn. While it holds them all,
+`app.net().wait_held_count(rule, 3)` waits until it holds three and
+returns them, oldest first (a board's load, the editor's read, the
+refetch on close). `wait_held_after(rule, &seen)` waits for one sent
+after a request already seen, released or not. Both are traced and
+bounded by the timeout, like `wait_held`.
+
+```rust
+let board = app.net().hold("/_srv/day_log_board");
+app.net().wait_held(board);                     // the board's load
+app.test_id("crew-hours").click();
+app.net().wait_held_count(board, 2);            // and the editor's read
+```
+
 ### External URLs: `urls.*`
 
 Also in every robot build. `open_url` leaves the app: a phone app goes to
@@ -883,7 +897,9 @@ fn sign_in(app: &mut App) {
   `LinkOutcome` instead), `call_function(name, args)` /
   `try_call_function` / `functions()` (waits for the function to register
   and for an async one to finish), `component(name).invoke(method, args)` / `.prop(name)`,
-  `signal(name).assert_eq` / `.value()` / `.set(v)`, `logs()`,
+  `signal(name).assert_eq` / `.value()` / `.set(v)` /
+  `.wait_ne(&before)` (waits until the value is no longer `before`, read
+  before the action that moves it, and returns the new one), `logs()`,
   `screenshot()`, and `call(verb, args)` for any other verb.
 - Page: `load_url(url)` boots the app again at `url` and waits for the new
   instance to answer (web and Android; up to the larger of the timeout and

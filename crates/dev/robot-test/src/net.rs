@@ -82,14 +82,60 @@ impl Net<'_> {
     /// return the first. The app sends asynchronously after a click, so a
     /// test waits for the request to arrive before acting on it in flight.
     pub fn wait_held(&mut self, rule: NetRule) -> HeldRequest {
+        let desc = format!("net.wait_held({})", rule.0);
+        self.wait_for_held(&desc, rule, 1).swap_remove(0)
+    }
+
+    /// Wait (up to the app's timeout) until `rule` holds at least `n`
+    /// requests at once, and return them, oldest first. For one rule that
+    /// catches several requests in turn while it holds them all (a board's
+    /// load, then an editor's read, then the refetch on close): wait for
+    /// 1, act, wait for 2, act, wait for 3. A request released or answered
+    /// meanwhile no longer counts; to wait for the one after a given
+    /// request, see [`wait_held_after`](Self::wait_held_after).
+    pub fn wait_held_count(&mut self, rule: NetRule, n: usize) -> Vec<HeldRequest> {
+        let desc = format!("net.wait_held_count({}, {n})", rule.0);
+        self.wait_for_held(&desc, rule, n.max(1))
+    }
+
+    /// Wait (up to the app's timeout) until `rule` holds a request sent
+    /// after `seen` (request ids grow with every request), and return the
+    /// first such. Works whether or not `seen` was released.
+    ///
+    /// ```ignore
+    /// let load = app.net().wait_held(rule);
+    /// app.net().release(rule);
+    /// app.test_id("refresh").click();
+    /// let refetch = app.net().wait_held_after(rule, &load);
+    /// ```
+    pub fn wait_held_after(&mut self, rule: NetRule, seen: &HeldRequest) -> HeldRequest {
+        let desc = format!("net.wait_held_after({}, {})", rule.0, seen.request);
         let deadline = Instant::now() + self.app.timeout;
-        let _wait = crate::trace::wait(&format!("net.wait_held({})", rule.0));
+        let _wait = crate::trace::wait(&desc);
         loop {
-            if let Some(h) = self.held().into_iter().find(|h| h.rule == rule.0) {
+            if let Some(h) = self.held().into_iter().find(|h| h.rule == rule.0 && h.request > seen.request) {
                 return h;
             }
             if Instant::now() >= deadline {
-                panic!("net: rule {} held no request within {:?}", rule.0, self.app.timeout);
+                panic!("{desc}: rule {} held no request after {} within {:?}", rule.0, seen.request, self.app.timeout);
+            }
+            crate::trace::poll(Duration::from_millis(25), crate::trace::After::NotYet);
+        }
+    }
+
+    /// The wait under [`wait_held`](Self::wait_held) and
+    /// [`wait_held_count`](Self::wait_held_count): `rule`'s held requests
+    /// once there are `n`.
+    fn wait_for_held(&mut self, desc: &str, rule: NetRule, n: usize) -> Vec<HeldRequest> {
+        let deadline = Instant::now() + self.app.timeout;
+        let _wait = crate::trace::wait(desc);
+        loop {
+            let held: Vec<HeldRequest> = self.held().into_iter().filter(|h| h.rule == rule.0).collect();
+            if held.len() >= n {
+                return held;
+            }
+            if Instant::now() >= deadline {
+                panic!("{desc}: rule {} holds {} of {n} requests after {:?}", rule.0, held.len(), self.app.timeout);
             }
             crate::trace::poll(Duration::from_millis(25), crate::trace::After::NotYet);
         }

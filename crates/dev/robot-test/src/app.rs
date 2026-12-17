@@ -2631,6 +2631,36 @@ impl SignalAssert<'_> {
         }
     }
 
+    /// Wait until the signal's value (as [`value`](Self::value) reads it)
+    /// is no longer `old`, and return the new one — for a signal that
+    /// moves off its value when the app reacts. Read `old` BEFORE the
+    /// action that changes it, so a change that lands at once is not
+    /// missed:
+    ///
+    /// ```ignore
+    /// let before = app.signal("search_query").value();
+    /// app.test_id("filter-status").click();
+    /// let after = app.signal("search_query").wait_ne(&before);
+    /// ```
+    ///
+    /// Up to the app's timeout, then panics with the value it still had.
+    pub fn wait_ne(mut self, old: &str) -> String {
+        let desc = format!("signal({:?}).wait_ne({old:?})", self.name);
+        let deadline = Instant::now() + self.app.timeout;
+        let _wait = crate::trace::wait(&desc);
+        loop {
+            let last = match self.read() {
+                Ok(v) if v != old => return v,
+                Ok(v) => format!("the value is still {v:?}"),
+                Err(e) => e,
+            };
+            if Instant::now() >= deadline {
+                panic!("{desc} — still failing after {:?}: {last}", self.app.timeout);
+            }
+            crate::trace::poll(POLL, crate::trace::After::NotYet);
+        }
+    }
+
     /// Write the signal (it must be registered with `watch_signal_writable`).
     pub fn set(self, value: Value) {
         self.app.call("write_signal", json!({ "name": self.name, "value": value }));

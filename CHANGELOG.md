@@ -2086,6 +2086,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Robot waits for the Nth held request and for a signal to move**
+  (`robot-test` minor; #3629). `app.net().wait_held_count(rule, n)`
+  waits until a rule holds `n` requests and returns them, oldest first;
+  `wait_held_after(rule, &seen)` waits for one sent after a request
+  already seen. `app.signal(name).wait_ne(&before)` waits until a watched
+  signal is no longer `before` and returns the new value. All are traced
+  and bounded by the app's timeout. [Robot](docs/robot.md#the-network-net).
+
 - **Robot selectors for the copy a person sees** (`robot-test` minor,
   `mcp-server` minor; #3627). `Selector::visible()` / `Locator::visible()`
   keep only the elements a person can see, and `.last()` takes the last

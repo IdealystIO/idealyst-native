@@ -145,6 +145,7 @@ app.clock().set_utc("2026-11-17T22:30:00Z").freeze();
 app.clock().advance(Duration::from_secs(2 * 3600));
 let search = app.net().hold("/_srv/*search");
 app.net().wait_held(search);                  // the request is in flight
+app.net().wait_held_count(search, 2);         // and the next, both still held
 app.net().release(search);
 app.net().fail_status("/_srv/save", 503, "down");
 app.file_picker().queue_files(["tests/fixtures/template.pdf"]);
@@ -262,7 +263,9 @@ app busy for long on purpose.
   - functions: `call_function(name, args)`, `try_call_function`,
     `functions()`;
   - components: `component(name).invoke(method, args)` / `.prop(name)`;
-  - signals: `signal(name).assert_eq` / `.value()` / `.set(v)`;
+  - signals: `signal(name).assert_eq` / `.value()` / `.set(v)`, and
+    `.wait_ne(&before)` for a value that moves off what it was (read
+    `before` ahead of the action);
   - platform: `platform()` (`Platform::Ios`, …; `is_mobile()`,
     `is_desktop()`, `is_native()`) — for a check one platform does
     differently. A test that only applies on some platforms declares them
