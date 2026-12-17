@@ -189,6 +189,14 @@ The `gpu` feature is accepted for compatibility. `canvas-native` alone
 provides only a placeholder here. Texture layers and self-capture are
 unavailable on this path.
 
+A vello renderer keeps about 165 MB of GPU working buffers once it has drawn,
+whatever the canvas size (vello sizes them for its busiest test scenes). On
+the GPU host the canvases on a device share one renderer for image-less
+scenes, so a page of charts costs that once, and it is freed when the last
+canvas unmounts; mounting a canvas again builds a new one, which compiles
+vello's shaders again. A canvas whose scene draws images gets its own
+renderer, since vello keeps one image atlas per renderer.
+
 ## Self-capture (recording the canvas's own output)
 
 A canvas can record **its own rendered content** — strokes plus any composited

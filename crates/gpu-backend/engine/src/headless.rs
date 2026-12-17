@@ -387,6 +387,12 @@ impl Screenshotter {
         self.surface.renderer.last_frame_submits
     }
 
+    /// Offscreen targets the renderer holds for `Graphics` nodes: one per
+    /// mounted node that has drawn, none left behind by a released one.
+    pub fn graphics_targets(&self) -> usize {
+        self.surface.renderer.graphics_cache_len()
+    }
+
     /// Current target size in physical pixels.
     /// The host, to drive input (scroll, pointer, keys) between captures.
     pub fn host_mut(&mut self) -> &mut Host {

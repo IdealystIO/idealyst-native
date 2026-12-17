@@ -83,6 +83,9 @@ pub use render::register;
 // the window surface that backend doesn't hand out.
 #[cfg(not(target_arch = "wasm32"))]
 mod gpu_host;
+#[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
+pub use gpu_host::live_renderers as gpu_host_live_renderers;
 // Headless offscreen export — render a `canvas::Scene` to RGBA8 with no surface
 // (server-side thumbnails / image export). GPU with software fallback.
 #[cfg(not(target_arch = "wasm32"))]

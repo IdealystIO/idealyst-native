@@ -647,6 +647,7 @@ fn unmount(rc: &Rc<RefCell<WgpuBackend>>, content: &WgpuNode, row: Row, cb: &Cal
         &mut b.active_spinner_count,
         &mut b.sticky_registry,
         &mut b.scroll_view_layouts,
+        &mut b.released_graphics,
         &row.node,
     );
     b.drop_released_focus();

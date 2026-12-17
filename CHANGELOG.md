@@ -6394,6 +6394,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **canvas-vello, render-wgpu** — Canvases on the GPU host no longer hold
+  about 165 MB of GPU memory each (#3618). A vello renderer sizes its
+  working buffers for vello's busiest test scenes, whatever the canvas
+  size, and each canvas built its own: a page with two charts held
+  ~390 MB. The canvases on a device now share one renderer for scenes
+  without images, freed when the last canvas unmounts. render-wgpu drops a
+  released `Graphics` node's drawer and its offscreen target, which it
+  kept until the slot was reused. `Screenshotter::graphics_targets`
+  counts those targets. canvas-vello patch, render-wgpu minor.
+
 - **mcp-server** — The `screenshot` tool's capture argument is now
   `capture`. Some OpenAI-compatible gateways read any tool parameter
   named `source` as an image source and rejected every request that

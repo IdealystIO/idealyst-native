@@ -136,6 +136,10 @@ pub struct WgpuBackend {
     /// [`crate::sticky::ScrollViewLayouts`]). Added in
     /// `create_scroll_view_impl`, removed in `drop_subtree`.
     pub(crate) scroll_view_layouts: crate::sticky::ScrollViewLayouts,
+    /// Layout ids of `Graphics` nodes freed since the last frame. The
+    /// renderer drops their offscreen targets at the start of its next
+    /// frame (`Renderer::render`); `drop_subtree` adds them.
+    pub(crate) released_graphics: Vec<runtime_layout::LayoutNode>,
     /// Every live virtualizer's content node, for the renderer's
     /// per-frame window passes (`crate::virtualizer`).
     pub(crate) virtualizers: Vec<std::rc::Weak<RefCell<crate::node::NodeData>>>,
@@ -329,6 +333,7 @@ impl WgpuBackend {
             presence_tweens: std::collections::HashMap::new(),
             sticky_registry: crate::sticky::StickyRegistry::new(),
             scroll_view_layouts: crate::sticky::ScrollViewLayouts::new(),
+            released_graphics: Vec::new(),
             virtualizers: Vec::new(),
             scroll_end_watchers: Vec::new(),
             image_asset_bytes: std::collections::HashMap::new(),
@@ -1654,6 +1659,7 @@ impl WgpuBackend {
             &mut self.active_spinner_count,
             &mut self.sticky_registry,
             &mut self.scroll_view_layouts,
+            &mut self.released_graphics,
             node,
         );
         self.drop_released_focus();
@@ -2972,6 +2978,7 @@ pub(crate) fn drop_subtree(
     spinner_count: &mut u32,
     sticky_registry: &mut crate::sticky::StickyRegistry,
     scroll_view_layouts: &mut crate::sticky::ScrollViewLayouts,
+    released_graphics: &mut Vec<runtime_layout::LayoutNode>,
     node: &WgpuNode,
 ) {
     let mut children: Vec<WgpuNode> = node.borrow().children.clone();
@@ -2988,6 +2995,7 @@ pub(crate) fn drop_subtree(
             spinner_count,
             sticky_registry,
             scroll_view_layouts,
+            released_graphics,
             child,
         );
     }
@@ -3002,6 +3010,14 @@ pub(crate) fn drop_subtree(
     scroll_view_layouts.remove(&id);
     if matches!(node.borrow().kind, NodeKind::ActivityIndicator { .. }) {
         *spinner_count = spinner_count.saturating_sub(1);
+    }
+    // A drawer can own a lot of GPU memory (a canvas-vello renderer holds
+    // ~165 MB), and the node can outlive its release in a handle or closure
+    // someone kept: drop the drawer now, and have the renderer free the
+    // node's offscreen target on its next frame (#3618).
+    if let NodeKind::Graphics { drawer, .. } = &node.borrow().kind {
+        drop(drawer.borrow_mut().take());
+        released_graphics.push(id);
     }
     // Drop the sticky registry entry (if any). Sticky entries
     // hold a layout-id pair (`child_layout` + `scroll_layout`)

@@ -165,10 +165,10 @@ pub struct Renderer {
     /// node's Taffy id (stable across remounts of the same Rc).
     /// Allocated lazily on first encounter at the node's current
     /// pixel size; re-allocated when that size changes by more
-    /// than one pixel on either axis. Entries are not currently
-    /// evicted — Graphics nodes are rare and long-lived; a future
-    /// eviction pass keyed on `drop_subtree` would close
-    /// the leak when the framework supports release_graphics.
+    /// than one pixel on either axis. Freed when the node is
+    /// released (`WgpuBackend::released_graphics`, drained at the start
+    /// of each frame); Taffy recycles ids, so an entry left behind would
+    /// leak until a later node reused the slot.
     graphics_cache: std::collections::HashMap<runtime_layout::LayoutNode, GraphicsTextureEntry>,
     /// Queue submits the last frame made: one for the frame, plus one
     /// before it when a `Graphics` node drew offscreen. Kept so a test
@@ -338,6 +338,11 @@ impl Renderer {
             graphics_cache: std::collections::HashMap::new(),
             last_frame_submits: 0,
         }
+    }
+
+    /// How many `Graphics` offscreen targets are cached (headless tests).
+    pub(crate) fn graphics_cache_len(&self) -> usize {
+        self.graphics_cache.len()
     }
 
     /// Drop the per-tree caches that key off `LayoutNode` IDs from
@@ -513,6 +518,11 @@ impl Renderer {
         host.refresh_hover();
         let _paint = crate::phase_timer::PhaseTimer::start("frame_walk_and_submit");
         let root = host.backend().borrow().root();
+        // Ahead of this frame's graphics pre-pass: a node created since at
+        // a recycled id just gets a fresh target there.
+        for id in std::mem::take(&mut host.backend().borrow_mut().released_graphics) {
+            self.graphics_cache.remove(&id);
+        }
 
         // Hold the immutable borrows for the rest of the frame.
         // The text store is its own `Rc<RefCell<>>` so text

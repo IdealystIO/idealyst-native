@@ -170,3 +170,125 @@ fn regression_chart_marks_reach_gpu_frame() {
         .count();
     assert!(bars > 500, "only {bars} red bar pixels in plot");
 }
+
+fn red_bars() -> charts::prelude::ChartSpec {
+    use charts::prelude::*;
+    ChartSpec::new(vec![Series::new(
+        "bars",
+        SeriesKind::bar(),
+        Color::rgb(220, 30, 40),
+        vec![datum(0.0, 4.0), datum(1.0, 6.0), datum(2.0, 5.0)],
+    )])
+}
+
+/// Mount two charts behind `show`, draw them, then unmount them. Returns
+/// the screenshotter and app (kept alive by the caller) and the switch.
+fn two_charts_behind_a_switch(
+    shot: &mut render_wgpu::headless::Screenshotter,
+) -> (impl Sized, runtime_world::Signal<bool>) {
+    use charts::prelude::*;
+    use runtime_core::ui;
+    let shown: Rc<Cell<Option<runtime_world::Signal<bool>>>> = Rc::new(Cell::new(None));
+    let shown_out = shown.clone();
+    let app = render_wgpu::newcore::start(
+        shot.backend(),
+        |r| canvas_vello::register(r),
+        move || {
+            let show = runtime_world::signal(true);
+            shown_out.set(Some(show));
+            ui! {
+                view {
+                    if show.get() {
+                        Chart(spec = red_bars())
+                        Chart(spec = red_bars())
+                    }
+                }
+            }
+        },
+    );
+    (app, shown.get().expect("the app ran"))
+}
+
+fn draw_frames(shot: &mut render_wgpu::headless::Screenshotter) {
+    for _ in 0..4 {
+        shot.tick();
+        shot.capture_rgba();
+        run_timers();
+    }
+}
+
+/// #3618: a vello 0.9 renderer keeps ~165 MB of working buffers on the GPU
+/// whatever the canvas size. The GPU host built one per canvas and never
+/// dropped it, since render-wgpu kept a released graphics node's drawer, so
+/// one chart page held ~335 MB for the life of the process. Canvases on a
+/// device share one renderer, and releasing the last canvas frees it along
+/// with the nodes' offscreen targets.
+#[test]
+fn regression_3618_gpu_host_canvases_share_one_renderer_and_free_it_on_unmount() {
+    install_scheduler(Box::new(TestScheduler));
+    let mut shot = match render_wgpu::headless::Screenshotter::new(320, 400) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("[gpu] skipping: no usable wgpu adapter: {e}");
+            return;
+        }
+    };
+    let (_app, show) = two_charts_behind_a_switch(&mut shot);
+    draw_frames(&mut shot);
+    assert_eq!(shot.graphics_targets(), 2, "both charts drew");
+    assert_eq!(canvas_vello::gpu_host_live_renderers(), 1, "the two charts share one vello renderer");
+
+    show.set(false);
+    draw_frames(&mut shot);
+    assert_eq!(canvas_vello::gpu_host_live_renderers(), 0, "the unmounted charts' renderer is freed");
+    assert_eq!(shot.graphics_targets(), 0, "the unmounted charts' offscreen targets are freed");
+
+    // Mounting again builds a fresh renderer, and the charts still draw.
+    show.set(true);
+    draw_frames(&mut shot);
+    assert_eq!(canvas_vello::gpu_host_live_renderers(), 1);
+    let red = shot.capture_rgba().chunks_exact(4).filter(|p| p[0] > 200 && p[1] < 50 && p[2] < 60).count();
+    assert!(red > 500, "only {red} red bar pixels after remounting");
+}
+
+/// The process's GPU memory around mounting and unmounting two charts on the
+/// GPU host, as `footprint` reports it (#3618's before/after numbers). macOS
+/// only; run with
+/// `cargo test -p canvas-vello --test gpu_host -- --ignored --nocapture measure_`.
+#[test]
+#[ignore = "measurement: prints the process's GPU footprint"]
+#[cfg(target_os = "macos")]
+fn measure_gpu_host_chart_footprint() {
+    fn graphics_mb() -> f64 {
+        let out = std::process::Command::new("footprint")
+            .arg(std::process::id().to_string())
+            .output()
+            .expect("footprint runs");
+        let text = String::from_utf8_lossy(&out.stdout);
+        // "  <dirty> <unit>  ...  Owned physical footprint (unmapped) (graphics)"
+        let line = text.lines().find(|l| l.contains("(graphics)")).unwrap_or("");
+        let mut words = line.split_whitespace();
+        let (n, unit) = (words.next().unwrap_or("0"), words.next().unwrap_or("B"));
+        let n: f64 = n.parse().unwrap_or(0.0);
+        match unit {
+            "GB" => n * 1024.0,
+            "MB" => n,
+            "KB" => n / 1024.0,
+            _ => n / (1024.0 * 1024.0),
+        }
+    }
+    install_scheduler(Box::new(TestScheduler));
+    let mut shot = render_wgpu::headless::Screenshotter::new(2200, 1320).expect("a wgpu adapter");
+    draw_frames(&mut shot);
+    let before = graphics_mb();
+    let (_app, show) = two_charts_behind_a_switch(&mut shot);
+    draw_frames(&mut shot);
+    let mounted = graphics_mb();
+    show.set(false);
+    draw_frames(&mut shot);
+    let unmounted = graphics_mb();
+    eprintln!(
+        "[3618] GPU footprint: {before:.1} MB at launch, {mounted:.1} MB with two charts, {unmounted:.1} MB after unmount; {} live renderer(s)",
+        canvas_vello::gpu_host_live_renderers()
+    );
+}
