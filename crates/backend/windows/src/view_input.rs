@@ -830,6 +830,72 @@ mod tests {
         assert!(!holds_capture(&cell), "the press is over");
     }
 
+    /// The conformance suite's "a tap outside a text input blurs it" failed on
+    /// Windows: a click on the host window's client area leaves Win32 focus in
+    /// the child `EDIT`, so the field stayed focused after a press on painted
+    /// content (web, macOS and Android blur). A press outside every focusable
+    /// view now hands focus to the host window; inside a subtree marked
+    /// `mark_preserves_focus` (a combobox's option menu) it blurs nothing.
+    #[test]
+    fn regression_a_press_on_painted_content_left_the_field_focused() {
+        use runtime_shared::accessibility::AccessibilityProps;
+        use runtime_vocabulary::caps::{InputOps, TextInputOps};
+        use windows::core::PCWSTR;
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP, WS_VISIBLE,
+        };
+
+        let host = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                PCWSTR(windows::core::w!("STATIC").as_ptr()),
+                PCWSTR::null(),
+                WS_POPUP | WS_VISIBLE,
+                0,
+                0,
+                800,
+                600,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .expect("host window");
+        let mut b = WindowsBackend::new(host);
+        put(&mut b, 1, None, (0.0, 0.0, 800.0, 600.0));
+        put(&mut b, 2, Some(1), (100.0, 100.0, 400.0, 300.0));
+        let field = TextInputOps::create_text_input(
+            &mut b,
+            "",
+            None,
+            Rc::new(|_: String| {}),
+            None,
+            None,
+            false,
+            &AccessibilityProps::default(),
+        );
+        let edit = b.nodes[&field.id].hwnd().expect("an EDIT control");
+        let cell = RefCell::new(b);
+
+        unsafe { SetFocus(Some(edit)).unwrap() };
+        assert_eq!(unsafe { GetFocus() }, edit);
+        mouse_down(&cell, 150.0, 120.0, LEFT, NONE);
+        mouse_up(&cell, 150.0, 120.0, LEFT, NONE);
+        assert_eq!(unsafe { GetFocus() }, host, "a press on a plain view blurs the field");
+
+        unsafe { SetFocus(Some(edit)).unwrap() };
+        let menu = crate::WindowsNode { id: 2, hwnd: HWND(std::ptr::null_mut()) };
+        InputOps::mark_preserves_focus(&mut *cell.borrow_mut(), &menu);
+        mouse_down(&cell, 150.0, 120.0, LEFT, NONE);
+        mouse_up(&cell, 150.0, 120.0, LEFT, NONE);
+        assert_eq!(unsafe { GetFocus() }, edit, "a press inside a focus-preserving subtree keeps it");
+
+        drop(cell);
+        unsafe { DestroyWindow(host).unwrap() };
+    }
+
     /// A pressable between the pointer and a handler owns the press (a
     /// button over a canvas must not also orbit it).
     #[test]

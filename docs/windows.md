@@ -20,7 +20,12 @@ banner), toggle `secure` live, and report focus through `on_focus` and the
 `state focused` style. A field's `on_key_down` runs from the host's message
 pump before the app keyboard, so Enter-to-submit works and
 `PreventDefault` keeps the key out of the field. `on_blur` runs when the
-field loses focus (`EN_KILLFOCUS`). Windows moves focus without asking
+field loses focus (`EN_KILLFOCUS`). A press on painted content outside
+every focusable view takes focus from a field back to the host window, as a
+click on a non-focusable element does on web (Win32 itself leaves focus in
+the field when its parent is clicked); a press inside a subtree marked with
+`InputOps::mark_preserves_focus`, such as a combobox's option menu, keeps
+it. Windows moves focus without asking
 first, so a `BlurOutcome::Keep` takes it back on the next turn, as web
 does: after a click on painted content, a native button or `blur()`, but
 not when focus moved to another field or to another app. A `text_area`

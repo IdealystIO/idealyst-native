@@ -6460,6 +6460,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **backend-windows** — A press on painted content blurs a focused text
+  field or focusable view, as on web, macOS and Android. Win32 leaves
+  keyboard focus in the child `EDIT` when its parent's client area is
+  clicked, so the field stayed focused (the conformance suite's "a tap
+  outside a text input blurs it" failed there). A press inside a subtree
+  marked with `InputOps::mark_preserves_focus` (a combobox's option menu)
+  keeps the focus; Windows now implements that mark (#3655). Patch.
+  [Windows](docs/windows.md).
+
 - **idea-ui-layout** — `FieldGrid` columns stay equal on the web when a
   field has fixed-width adornments (#3611). The tracks were `1fr`, whose
   CSS minimum is the widest field's min-content, so a time field's AM/PM

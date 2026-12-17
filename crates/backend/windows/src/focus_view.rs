@@ -9,6 +9,17 @@
 //!   inside it ([`press`], from `view_input::mouse_down`) focuses it and
 //!   takes Win32 focus back to the host window from a field. A field taking
 //!   focus (`EN_SETFOCUS`) blurs the view ([`edit_took_focus`]).
+//! - **A press elsewhere blurs.** A primary press on painted content outside
+//!   every focusable view blurs whatever holds focus, as a click on a
+//!   non-focusable element does on web: the focused view hears
+//!   `on_focus_change(false)`, and a focused field (a child `EDIT`) loses
+//!   Win32 focus to the host window, so its own `EN_KILLFOCUS` runs its
+//!   `on_blur` (and a `BlurOutcome::Keep` takes it back, `blur_policy`).
+//!   Win32 never does this itself: a click on the parent's client area
+//!   leaves keyboard focus in the child. A press inside a subtree marked
+//!   with `InputOps::mark_preserves_focus` (a combobox's option menu, an
+//!   input's adornments) blurs nothing, so the field keeps focus while its
+//!   menu takes the click ([`mark_preserves_focus`]).
 //!   `ViewHandle::focus` needs no attach: the view is focused at once and
 //!   hears keys as soon as it is on screen. The backend has no Tab
 //!   traversal for any control, fields included, so a view is no Tab stop
@@ -30,7 +41,7 @@
 //!   clipboard through the clipboard SDK as `Paste`.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use runtime_shared::primitives::key::{KeyDownHandler, KeyOutcome};
 use runtime_shared::{FocusWithinHandler, KeyUpHandler, TextEvent, TextEventSource, TextHandler};
@@ -71,6 +82,9 @@ pub(crate) struct FocusViews {
     after_dead: bool,
     /// Keys whose down was swallowed and that haven't been released.
     swallowed: Vec<u32>,
+    /// Roots of the subtrees a press inside of blurs nothing
+    /// (`InputOps::mark_preserves_focus`).
+    preserving: HashSet<u64>,
 }
 
 impl FocusViews {
@@ -81,6 +95,7 @@ impl FocusViews {
     /// A node left the tree.
     pub(crate) fn forget(&mut self, id: u64) {
         self.views.remove(&id);
+        self.preserving.remove(&id);
         if self.focused == Some(id) {
             self.focused = None;
             self.reset_input();
@@ -177,12 +192,40 @@ pub(crate) fn blur(cell: &RefCell<WindowsBackend>, id: u64) {
 /// A primary press on the hit `chain` (deepest first): the nearest
 /// focusable view on it takes focus.
 pub(crate) fn press(cell: &RefCell<WindowsBackend>, chain: &[u64]) {
-    let target = {
+    let (target, preserves, host) = {
         let Ok(b) = cell.try_borrow() else { return };
-        chain.iter().copied().find(|id| b.focus_views.views.get(id).is_some_and(|v| v.focusable))
+        let fv = &b.focus_views;
+        let target = chain.iter().copied().find(|id| fv.views.get(id).is_some_and(|v| v.focusable));
+        (target, chain.iter().any(|id| fv.preserving.contains(id)), b.host_hwnd)
     };
-    if let Some(id) = target {
-        focus(cell, id);
+    match target {
+        Some(id) => focus(cell, id),
+        None if !preserves => blur_on_press(cell, host),
+        None => {}
+    }
+}
+
+/// Mark `id`'s subtree as one a press inside of blurs nothing (module docs).
+pub(crate) fn mark_preserves_focus(b: &mut WindowsBackend, id: u64) {
+    b.focus_views.preserving.insert(id);
+}
+
+/// A press outside every focusable view: blur the focused view, and take
+/// Win32 focus from a child control (a field) back to the host window.
+/// No backend borrow is held while the field's `EN_KILLFOCUS` runs.
+fn blur_on_press(cell: &RefCell<WindowsBackend>, host: windows::Win32::Foundation::HWND) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+    use windows::Win32::UI::WindowsAndMessaging::IsChild;
+    let old = {
+        let Ok(mut b) = cell.try_borrow_mut() else { return };
+        b.focus_views.take_focus()
+    };
+    report(old, false);
+    unsafe {
+        let focus = GetFocus();
+        if !focus.is_invalid() && focus != host && IsChild(host, focus).as_bool() {
+            let _ = SetFocus(Some(host));
+        }
     }
 }
 

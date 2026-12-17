@@ -709,6 +709,11 @@ impl caps::InputOps for WindowsBackend {
         self.view_input.focus.insert(node.id, flushing1(handler));
     }
 
+    /// A press inside `node` blurs nothing (`focus_view::press`).
+    fn mark_preserves_focus(&mut self, node: &Self::Node) {
+        crate::focus_view::mark_preserves_focus(self, node.id);
+    }
+
     fn set_focusable(&mut self, node: &Self::Node, focusable: bool) {
         crate::focus_view::set_focusable(self, node.id, focusable);
     }
