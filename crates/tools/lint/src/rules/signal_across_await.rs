@@ -77,7 +77,9 @@
 //! `spawn_async(…)`, its deprecated name), or to the
 //! FUTURE half of `spawn_then(…)` / `spawn_then_in(…)` (the callback is
 //! where signal work belongs and is never scanned); a block handed to any
-//! other spawner never matches.
+//! other spawner never matches. A future passed to `spawn_scoped` is never
+//! scanned: `spawn_scoped` drops the future when its scope tears down, so it
+//! can never resume into a freed scope.
 //!
 //! Every hit in the block is reported. A hit after the block's first
 //! `.await` (in source order — a write inside a `match fetch().await { … }`
@@ -503,7 +505,7 @@ fn spawner_of(node: &syn::ExprCall) -> Option<(&'static str, Option<usize>)> {
     INSPECTED_SPAWNERS.iter().find(|(name, _)| last.ident == *name).copied()
 }
 
-fn effect_body(node: &syn::Macro) -> Option<syn::Block> {
+pub(crate) fn effect_body(node: &syn::Macro) -> Option<syn::Block> {
     let is_effect = node.path.segments.last().is_some_and(|s| s.ident == "effect");
     if !is_effect {
         return None;
@@ -1527,6 +1529,29 @@ fn A() -> Element {
     let go = move || {
         spawn_scoped(async move {
             save().await;
+            busy.set(false);
+        });
+    };
+    ui! { view() {} }
+}
+"#,
+        );
+        assert!(out.is_empty(), "{out:?}");
+    }
+
+    #[test]
+    fn a_spawn_scoped_future_is_never_scanned() {
+        // Same shape as the canonical positive test with the spawner
+        // swapped: the future is dropped on scope teardown, so the write
+        // after the `.await` cannot land on a freed slot.
+        let out = diags(
+            r#"
+#[component]
+fn EditReport() -> Element {
+    let busy = signal(false);
+    let on_save = move || {
+        spawn_scoped(async move {
+            save_report().await;
             busy.set(false);
         });
     };

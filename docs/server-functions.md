@@ -933,11 +933,25 @@ and the write aborts with `idealyst[stale-signal-handle]`. The callback runs
 inside a turn or not at all, so the whole update applies or none of it does.
 The `signal-across-await` lint flags the raw form.
 
-The same holds for the reload shape — an `effect!` that reads a counter and
-calls a stub, so bumping the counter refetches. `spawn_then` anchors a call
-issued from an effect body to that effect's owner, so the callback is skipped
-if the component is torn down while the request is in flight, and a re-run of
-the effect does *not* cancel a request that already went out.
+**Loads go in a `resource`, not an effect.** For data the screen shows,
+keyed on state, call the stub from a `resource` fetcher and use `refetch()`
+for a reload button:
+
+```rust
+let todos = resource(filter, move |f, _| list_todos(f));
+// todos.data(), todos.loading(), todos.error(); Reload: todos.refetch()
+```
+
+When `filter` changes, `refetch()` runs or the screen closes, the resource
+drops the in-flight call, which aborts its request, and it writes only the
+latest answer. An `effect!` that reads signals and calls a stub through
+`spawn_then` has neither property: a re-run starts another request without
+stopping the one already out, and an older answer can land last. The
+`load-in-effect` lint flags that shape. For repeated user actions
+(submit, load more, a filter applied by a press) use `mutation` with a
+`Concurrency` policy; see
+[Migrating to request cancellation](migrating-to-request-cancellation.md)
+for each shape.
 
 **One trap in the handler case.** A call spawned from a handler is anchored
 to the node that mounted the handler — so if the handler's own first write
@@ -969,16 +983,37 @@ let (todos, me) = server::batch(async {
 
 ### Cancellation
 
-Inside a `resource()` fetcher, bridge the resource's cancel signal so a dep
-change aborts the in-flight request (it resolves as `ServerError::Cancelled`):
+A call stops when its future is dropped: the request aborts and the
+server's answer is never read. So inside a `resource()` fetcher nothing
+needs wiring. A dep change, `refetch()` or unmount drops the fetch, and
+the call with it:
 
 ```rust
-let r = resource(deps, |args, cancel| async move {
-    server::with_cancel(cancel, search(args)).await
-});
+let r = resource(deps, |args, _| search(args));
 ```
 
-`server::with_cancel_token(token, fut)` is the explicit-token variant.
+The same holds for a `mutation` whose policy drops runs
+(`Concurrency::Latest`). Calls coalesced by `server::batch` share one HTTP
+request, so dropping one does not stop that request: the call still goes
+out with its batch and its answer is discarded. A call made inside
+`server::with_cancel` (below) whose token fired before the batch went out
+is left out of it.
+
+A cancel token is for a call the dropping future does not own, or a
+cancel decided somewhere else (a Stop button, a deadline). Every
+`#[server]` call made inside `server::with_cancel(token, fut)` sees the
+token and resolves `ServerError::Cancelled` when it fires:
+
+```rust
+let (stop, token) = net::cancel_token();
+spawn_then(server::with_cancel(token, export_report(id)), move |r| …);
+// a Stop button calls stop.cancel()
+```
+
+`with_cancel` takes anything that converts into a `net::CancelToken`,
+including a fetcher's `ResourceCancel` (`server::with_cancel(&cancel, …)`),
+which holds the same token type. `server::with_cancel_token(token, fut)` is
+the same call with a token only.
 
 ### Mocking calls (`server::mock`)
 

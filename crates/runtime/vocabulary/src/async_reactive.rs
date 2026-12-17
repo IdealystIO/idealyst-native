@@ -45,9 +45,12 @@
 //!   the owning scope dropped MUST NOT touch the state signal. The
 //!   resource guards with its cancel token (fired by the inner effect's
 //!   cleanup at re-run/teardown — load-bearing here, not just an
-//!   optimization); the mutation carries a liveness sentinel (a
-//!   dependency-free effect whose cleanup flips the flag at scope
-//!   teardown). Completions after the whole `World` died are
+//!   optimization), and the same token makes the spawned task drop the
+//!   fetch future at its next poll, so a superseded or orphaned request
+//!   aborts instead of running to completion; the mutation's run core
+//!   (`crate::async_runs`) carries a liveness flag flipped by a
+//!   dependency-free effect's cleanup at scope teardown, and that same
+//!   teardown drops a `Latest` run and the `Queue` runs not yet started. Completions after the whole `World` died are
 //!   additionally covered by the kernel's "writes to a dead world are
 //!   silent no-ops" rule.
 //!
@@ -77,9 +80,9 @@
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;
-use std::pin::Pin;
 use std::rc::Rc;
 
+use cancel::{CancelHandle, CancelToken, Cancelled};
 use runtime_shared::driver::spawn_detached;
 use runtime_shared::NetworkState;
 // `AsyncStatus<E>` is pure DATA (a 3-variant enum) and is reused as-is
@@ -87,6 +90,8 @@ use runtime_shared::NetworkState;
 pub use runtime_shared::AsyncStatus;
 use runtime_world::{collect_owned, in_effect, on_cleanup, signal, Signal};
 
+pub use crate::async_runs::Concurrency;
+use crate::async_runs::{drive, Hooks, RunFuture, Runs, Settle};
 use crate::glue::Trackable;
 
 // =============================================================================
@@ -106,23 +111,6 @@ fn anchor_to_scope<R>(make: impl FnOnce() -> R) -> R {
     } else {
         make()
     }
-}
-
-/// Liveness sentinel: `true` until the registering scope tears down.
-/// Implemented as a dependency-free world effect whose returned cleanup
-/// flips the flag — it reads no signals, so it never re-runs, and its
-/// cleanup fires exactly once, at the owning collector's (or world's)
-/// teardown. Async continuations consult it before touching state
-/// signals, because a stale-handle write panics by kernel design (see
-/// the module docs).
-fn liveness_sentinel() -> Rc<Cell<bool>> {
-    let live = Rc::new(Cell::new(true));
-    let flag = live.clone();
-    let _ = runtime_world::effect(move || {
-        let f = flag.clone();
-        move || f.set(false)
-    });
-    live
 }
 
 // =============================================================================
@@ -219,56 +207,99 @@ fn project<T: Clone, E: Clone>(
 /// `runtime_shared::ResourceCancel` (same fire conditions: dep change /
 /// refetch starting a fresh fetch, or the owning scope tearing down).
 ///
+/// When it fires, the resource **drops the fetch future** (see
+/// [`resource`]), so a `net` request or `#[server]` call inside it aborts
+/// with no wiring. The token is for the work the future does not own:
+/// [`token`](Self::token) / `CancelToken::from(&cancel)` hand it to
+/// `net`'s `cancel_on` or `server::with_cancel` in one argument (the same
+/// `cancel::CancelToken` type), and [`on_cancel`](Self::on_cancel) runs a
+/// local callback.
+///
 /// The completion-side `is_cancelled` check is **load-bearing**, not an
-/// optimization: the token is what stops a
-/// post-teardown completion from writing through a freed signal slot,
-/// which the kernel treats as a panic-worthy use-after-unmount. Pure
-/// `Rc` machinery — safe to poll from any continuation.
+/// optimization: the token is what stops a post-teardown completion from
+/// writing through a freed signal slot, which the kernel treats as a
+/// panic-worthy use-after-unmount. The handle inside is `Arc`-based
+/// (`Send`); the callbacks stay local (`Rc`), so the token itself is
+/// `!Send`.
 #[derive(Clone)]
 pub struct ResourceCancel {
     inner: Rc<ResourceCancelInner>,
 }
 
 struct ResourceCancelInner {
-    cancelled: Cell<bool>,
+    /// The shared signal. `token()` mints tokens from it; firing it wakes
+    /// every `cancelled()` future and aborts every request it was passed to.
+    handle: CancelHandle,
     callbacks: RefCell<Vec<Box<dyn FnOnce()>>>,
 }
 
 impl ResourceCancel {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
+        let (handle, _) = cancel::cancel_token();
         Self {
-            inner: Rc::new(ResourceCancelInner {
-                cancelled: Cell::new(false),
-                callbacks: RefCell::new(Vec::new()),
-            }),
+            inner: Rc::new(ResourceCancelInner { handle, callbacks: RefCell::new(Vec::new()) }),
         }
     }
 
-    /// Has the token been cancelled? Poll at await points.
+    /// Has the token been cancelled?
     pub fn is_cancelled(&self) -> bool {
-        self.inner.cancelled.get()
+        self.inner.handle.is_cancelled()
+    }
+
+    /// The token as a `cancel::CancelToken` (`net::CancelToken` is the same
+    /// type): `client.get(url).cancel_on(cancel.token())`. One `Arc` clone.
+    /// `cancel_on(&cancel)` does the same through `From`.
+    pub fn token(&self) -> CancelToken {
+        self.inner.handle.token()
+    }
+
+    /// A future that resolves once the token fires: for `select`ing work
+    /// the fetch future does not own against the cancel.
+    pub fn cancelled(&self) -> Cancelled {
+        self.inner.handle.token().cancelled()
     }
 
     /// Register a callback that runs once on cancellation (already-
-    /// cancelled tokens fire it immediately). Bridge to platform abort
-    /// APIs (`AbortController` on wasm).
+    /// cancelled tokens fire it immediately). For a callback-based
+    /// platform API the fetch future does not own.
     pub fn on_cancel<F: FnOnce() + 'static>(&self, f: F) {
-        if self.inner.cancelled.get() {
+        if self.is_cancelled() {
             f();
             return;
         }
         self.inner.callbacks.borrow_mut().push(Box::new(f));
     }
 
+    /// Whether two handles are the same token.
+    pub(crate) fn same(&self, other: &ResourceCancel) -> bool {
+        Rc::ptr_eq(&self.inner, &other.inner)
+    }
+
     /// Fire the token. Idempotent.
-    fn cancel(&self) {
-        if self.inner.cancelled.replace(true) {
+    pub(crate) fn cancel(&self) {
+        if self.is_cancelled() {
             return;
         }
+        self.inner.handle.cancel();
         let callbacks = std::mem::take(&mut *self.inner.callbacks.borrow_mut());
         for cb in callbacks {
             cb();
         }
+    }
+}
+
+/// `client.get(url).cancel_on(&cancel)` and `server::with_cancel(&cancel, …)`.
+impl From<&ResourceCancel> for CancelToken {
+    fn from(cancel: &ResourceCancel) -> Self {
+        cancel.token()
+    }
+}
+
+/// By value, so `server::with_cancel(cancel, fut)` written before the
+/// token was shared still compiles.
+impl From<ResourceCancel> for CancelToken {
+    fn from(cancel: ResourceCancel) -> Self {
+        cancel.token()
     }
 }
 
@@ -357,6 +388,24 @@ impl<T: Clone + 'static, E: Clone + 'static> Resource<T, E> {
 /// [`ResourceCancel`]). World-kernel specifics — creation context, lifetime
 /// anchoring, completion staging, teardown safety — are in the module
 /// docs. Panics outside `World::enter`.
+///
+/// # A fetcher is a read, and may be stopped at any `.await`
+///
+/// When the deps change, `refetch()` runs, or the owning scope tears down,
+/// the in-flight fetch future is **dropped**. A `net` request or
+/// `#[server]` call inside it aborts (dropping their futures aborts the
+/// exchange on every target), and the robot stops counting it at once.
+/// Nothing in the fetcher needs to read the [`ResourceCancel`] for this.
+///
+/// So a fetcher must not do work that has to finish: a save, a cache
+/// write after the request, an upload. Put that in a
+/// [`mutation`] (whose default policy never drops a run) or `spawn_then`.
+///
+/// ```ignore
+/// let user = resource(id, move |id, _| async move {
+///     client.get(format!("/users/{id}")).send().await?.json().await
+/// });
+/// ```
 pub fn resource<D, T, E, Fut, F>(deps: D, fetcher: F) -> Resource<T, E>
 where
     D: Trackable + 'static,
@@ -382,8 +431,9 @@ where
             let inputs = deps.track();
             let _ = refetch_counter.get();
 
-            // Cancel the previously-active fetch (advisory for IO; the
-            // sequence guard below is the correctness backstop).
+            // Cancel the previously-active fetch: its future is dropped at
+            // its next poll (the sequence guard below stays the backstop
+            // for a fetch that finished in the same turn).
             if let Some(prev) = active_cancel.borrow_mut().take() {
                 prev.cancel();
             }
@@ -409,9 +459,18 @@ where
             let fut = fetcher(inputs, cancel.clone());
             let sequence_for_spawn = sequence.clone();
             let cancel_for_spawn = cancel.clone();
+            let token = cancel.token();
 
             spawn_detached(async move {
-                let result = fut.await;
+                // A fetch is a read: when the token fires (dep change,
+                // refetch, teardown) its future is DROPPED, so a `net`
+                // request or server call inside it aborts, and a busy
+                // guard, sleep or retry loop inside it stops. Nothing it
+                // would have produced could be used: the guards below
+                // discard it anyway.
+                let Some(result) = token.run_until_cancelled(fut).await else {
+                    return;
+                };
 
                 // Stale-result guard: only the most-recently-issued
                 // fetch wins, whatever order IO completes in.
@@ -449,30 +508,48 @@ where
 /// mirror of `runtime_shared::Mutation` (fires only on
 /// [`trigger`](Self::trigger)/[`run`](Self::run); the write-side
 /// sibling of [`Resource`]). `Clone`, not `Copy` — it owns the handler
-/// closure via `Rc`.
-pub struct Mutation<I, T, E> {
+/// closure via `Rc`. Clones share one state, one policy and one queue.
+///
+/// What a trigger does while an earlier run is in flight is its
+/// [`Concurrency`] policy, chosen with [`concurrency`](Self::concurrency);
+/// the default, `All`, never drops a run (see `crate::async_runs` for the
+/// table).
+pub struct Mutation<I: 'static, T: 'static, E: 'static> {
     state: Signal<MutationState<T, E>>,
-    /// Trigger sequence guard: out-of-order completions (slow first
-    /// trigger settling after a fast second) are discarded.
-    sequence: Rc<Cell<u64>>,
-    /// Scope-teardown flag consulted by in-flight completions before
-    /// they write (module docs).
-    live: Rc<Cell<bool>>,
-    handler: Rc<dyn Fn(I) -> Pin<Box<dyn Future<Output = Result<T, E>>>>>,
+    runs: Rc<Runs<I, Result<T, E>, Result<T, E>>>,
 }
 
 impl<I, T, E> Clone for Mutation<I, T, E> {
     fn clone(&self) -> Self {
-        Self {
-            state: self.state,
-            sequence: self.sequence.clone(),
-            live: self.live.clone(),
-            handler: self.handler.clone(),
-        }
+        Self { state: self.state, runs: self.runs.clone() }
     }
 }
 
 impl<I: 'static, T: Clone + 'static, E: Clone + 'static> Mutation<I, T, E> {
+    /// Set what a trigger does while a run is in flight (default
+    /// [`Concurrency::All`]). Choose it once, where the mutation is made:
+    ///
+    /// ```ignore
+    /// let submit = mutation(create_order).concurrency(Concurrency::IgnoreWhileBusy);
+    /// let page = mutation(load_page).concurrency(Concurrency::Latest);
+    /// let save = mutation(move |(id, done)| set_done(id, done)).concurrency(Concurrency::Queue);
+    /// ```
+    pub fn concurrency(self, policy: Concurrency) -> Self {
+        self.runs.set_policy(policy);
+        self
+    }
+
+    /// Hold a robot busy guard under `id` from a trigger until its run (and
+    /// every run queued behind it) has settled, so a test can wait for "the
+    /// save" by name: `app.wait_settled(&["order-submit"])`. A trigger an
+    /// `IgnoreWhileBusy` mutation ignores adds no work. Does nothing in a
+    /// build without the robot. Requests the run sends already count while
+    /// they are on the network; the name is for waiting on this one action.
+    pub fn named(self, id: impl Into<String>) -> Self {
+        self.runs.set_name(id.into());
+        self
+    }
+
     /// Single-read snapshot of the full state (subscribes reactive
     /// callers).
     #[cfg_attr(debug_assertions, track_caller)]
@@ -492,7 +569,7 @@ impl<I: 'static, T: Clone + 'static, E: Clone + 'static> Mutation<I, T, E> {
         self.state.get().error
     }
 
-    /// Whether a triggered run is in flight.
+    /// Whether a triggered run is in flight (or, under `Queue`, waiting).
     #[cfg_attr(debug_assertions, track_caller)]
     pub fn loading(&self) -> bool {
         self.state.get().loading
@@ -512,79 +589,72 @@ impl<I: 'static, T: Clone + 'static, E: Clone + 'static> Mutation<I, T, E> {
         project(&s.data, &s.error, s.loading, NetworkState::Idle)
     }
 
-    /// Fire the handler with `input`; observe via the state signal.
-    /// Stale-result guard: if a newer trigger supersedes this one, its
-    /// completion is discarded. The completion write stages and commits
-    /// at the host's post-dispatch flush (module docs).
+    /// Fire the handler with `input`; observe via the state signal. Under
+    /// the default policy a newer trigger's run supersedes this one's
+    /// result (it is discarded, the run is not stopped). The completion
+    /// write stages and commits at the host's post-dispatch flush (module
+    /// docs). [`try_trigger`](Self::try_trigger) reports whether the policy
+    /// accepted it.
     pub fn trigger(&self, input: I) {
-        let my_seq = self.sequence.get().wrapping_add(1);
-        self.sequence.set(my_seq);
+        let _ = self.try_trigger(input);
+    }
 
-        // Loading on, stale error cleared, data kept (optimistic-UI).
-        self.state.update(|s| MutationState {
-            data: s.data.clone(),
-            error: None,
-            loading: true,
-        });
-
-        let fut = (self.handler)(input);
-        let sequence = self.sequence.clone();
-        let live = self.live.clone();
-        let state = self.state;
-
+    /// [`trigger`](Self::trigger), returning whether the trigger started or
+    /// queued a run (`false`: an `IgnoreWhileBusy` mutation was busy).
+    pub fn try_trigger(&self, input: I) -> bool {
+        let Some(ticket) = self.runs.admit(input) else { return false };
         spawn_detached(async move {
-            let result = fut.await;
-            if sequence.get() != my_seq {
-                return; // superseded by a newer trigger
-            }
-            if !live.get() {
-                return; // owning scope tore down mid-flight (module docs)
-            }
-            state.update(|s| Self::settled(s, result));
+            let _ = drive(ticket, false).await;
         });
+        true
     }
 
     /// Fire the handler and return the result inline (navigate / toast
-    /// after settle). State-signal updates match [`trigger`](Self::trigger),
-    /// including the stale guard — a superseded run still RETURNS its
-    /// result but does not write it.
+    /// after settle), driving the run in the caller's own future. State
+    /// updates match [`trigger`](Self::trigger), including the stale
+    /// guard — a superseded run still RETURNS its result but does not
+    /// write it.
+    ///
+    /// Under the default `All` this always resolves. When the policy
+    /// ignores the run (`IgnoreWhileBusy`), drops it (`Latest`), or it
+    /// never gets its turn (`Queue` at unmount), there is no result to
+    /// return, and the future **never resolves**: a follow-up awaiting it
+    /// (`spawn_then(save.run(x), then)`) does not run, which is what an
+    /// ignored press or a superseded page wants. Use
+    /// [`try_run`](Self::try_run) to see `None` instead.
     pub async fn run(&self, input: I) -> Result<T, E> {
-        let my_seq = self.sequence.get().wrapping_add(1);
-        self.sequence.set(my_seq);
-
-        self.state.update(|s| MutationState {
-            data: s.data.clone(),
-            error: None,
-            loading: true,
-        });
-
-        let fut = (self.handler)(input);
-        let result = fut.await;
-
-        if self.sequence.get() == my_seq && self.live.get() {
-            let settled = result.clone();
-            self.state.update(move |s| Self::settled(s, settled));
+        match self.try_run(input).await {
+            Some(result) => result,
+            None => std::future::pending().await,
         }
-        result
+    }
+
+    /// [`run`](Self::run), resolving `None` when the policy ignored or
+    /// dropped the run, or the run never got its turn.
+    pub async fn try_run(&self, input: I) -> Option<Result<T, E>> {
+        let ticket = self.runs.admit(input)?;
+        drive(ticket, true).await
     }
 
     /// Clear back to the never-triggered default and invalidate any
-    /// in-flight trigger. `set_always`: a reset notifying its subscribers
-    /// is the contract (and the
-    /// state's `PartialEq` is a notification identity anyway).
+    /// in-flight run (its result is not written; a `Latest` run is also
+    /// dropped, the other policies' runs finish). `set_always`: a reset
+    /// notifying its subscribers is the contract (and the state's
+    /// `PartialEq` is a notification identity anyway).
     pub fn reset(&self) {
-        self.sequence.set(self.sequence.get().wrapping_add(1));
+        self.runs.reset();
         self.state.set_always(MutationState::default());
     }
 
-    /// The settle transition shared by `trigger`/`run`.
-    fn settled(prev: &MutationState<T, E>, result: Result<T, E>) -> MutationState<T, E> {
+    /// The settle transition shared by `trigger`/`run`. `loading` stays on
+    /// while queued runs follow.
+    fn settled(prev: &MutationState<T, E>, result: Result<T, E>, more: bool) -> MutationState<T, E> {
         match result {
-            Ok(d) => MutationState { data: Some(d), error: None, loading: false },
+            Ok(d) => MutationState { data: Some(d), error: None, loading: more },
             Err(e) => MutationState {
                 data: prev.data.clone(),
                 error: Some(e),
-                loading: false,
+                loading: more,
             },
         }
     }
@@ -597,6 +667,11 @@ impl<I: 'static, T: Clone + 'static, E: Clone + 'static> Mutation<I, T, E> {
 /// registering scope like [`resource`] — clones share the one state
 /// slot, so a `Mutation` captured by a longer-lived closure must not be
 /// triggered after its creating component unmounts (module docs).
+///
+/// The default policy, [`Concurrency::All`], runs every trigger to
+/// completion and never drops one, at a newer trigger or at unmount: the
+/// policy for saves. Pick another with
+/// [`.concurrency(…)`](Mutation::concurrency).
 pub fn mutation<I, T, E, Fut, F>(handler: F) -> Mutation<I, T, E>
 where
     I: 'static,
@@ -605,11 +680,50 @@ where
     Fut: Future<Output = Result<T, E>> + 'static,
     F: Fn(I) -> Fut + 'static,
 {
-    anchor_to_scope(move || Mutation {
-        state: signal(MutationState::default()),
-        sequence: Rc::new(Cell::new(0u64)),
-        live: liveness_sentinel(),
-        handler: Rc::new(move |input| Box::pin(handler(input))),
+    mutation_with_cancel(move |input, _cancel| handler(input))
+}
+
+/// [`mutation`] whose handler also gets the run's [`ResourceCancel`]. It
+/// fires when the policy drops the run (`Latest`: a newer trigger, unmount,
+/// `reset`), for work the run's future does not own: a task it spawned, a
+/// callback-based platform API, a request started elsewhere. Work the
+/// future owns (a `net` request, a server call) stops with the drop and
+/// needs no token.
+///
+/// ```ignore
+/// let preview = mutation_with_cancel(move |doc: DocId, cancel| async move {
+///     render_preview(doc).cancel_on(&cancel).send().await
+/// })
+/// .concurrency(Concurrency::Latest);
+/// ```
+pub fn mutation_with_cancel<I, T, E, Fut, F>(handler: F) -> Mutation<I, T, E>
+where
+    I: 'static,
+    T: Clone + 'static,
+    E: Clone + 'static,
+    Fut: Future<Output = Result<T, E>> + 'static,
+    F: Fn(I, ResourceCancel) -> Fut + 'static,
+{
+    anchor_to_scope(move || {
+        let state: Signal<MutationState<T, E>> = signal(MutationState::default());
+        let runs = Runs::new(Hooks {
+            handler: Box::new(move |input, cancel| Box::pin(handler(input, cancel)) as RunFuture<Result<T, E>>),
+            // Loading on, stale error cleared, data kept (optimistic-UI).
+            on_start: Box::new(move || {
+                state.update(|s| MutationState { data: s.data.clone(), error: None, loading: true });
+            }),
+            on_settle: Box::new(move |result: Result<T, E>, settle: Settle| {
+                let value = settle.want.then(|| result.clone());
+                if settle.write {
+                    // Event-boundary write: stages; the host's
+                    // post-dispatch hook flushes (module docs).
+                    let more = settle.more;
+                    state.update(move |s| Mutation::<I, T, E>::settled(s, result, more));
+                }
+                value
+            }),
+        });
+        Mutation { state, runs }
     })
 }
 
@@ -635,56 +749,77 @@ where
 //   `set_always` keeps the always-notify contract.
 
 /// Handle for an [`async_reducer`]. `Clone` so it can be captured into
-/// multiple event handlers; cheap (one `Rc` clone per call).
-pub struct AsyncReducer<I, E> {
+/// multiple event handlers; cheap (one `Rc` clone per call). Takes the same
+/// [`Concurrency`] policies as [`Mutation`].
+pub struct AsyncReducer<I: 'static, E: 'static> {
     status: Signal<AsyncStatus<E>>,
-    /// Stale-result guard: each trigger claims a number, and only the
-    /// latest applies its result. Out-of-order completions are dropped.
-    sequence: Rc<Cell<u64>>,
-    /// Scope-teardown flag consulted by in-flight completions before
-    /// they write (module docs).
-    live: Rc<Cell<bool>>,
-    /// All the work — sequence bump, status flip, perform-and-apply —
-    /// in one closure, which type-erases `R` and `S` away from the
-    /// public handle type.
-    #[allow(clippy::type_complexity)]
-    run_fn: Rc<dyn Fn(I) -> Pin<Box<dyn Future<Output = Result<(), E>>>>>,
+    /// A run's output is the success's apply step, type-erased so `R` and
+    /// `S` stay out of the public handle type; it runs only when the run
+    /// may write.
+    runs: Rc<Runs<I, Result<Box<dyn FnOnce()>, E>, Result<(), E>>>,
 }
 
 impl<I, E> Clone for AsyncReducer<I, E> {
     fn clone(&self) -> Self {
-        Self {
-            status: self.status,
-            sequence: self.sequence.clone(),
-            live: self.live.clone(),
-            run_fn: self.run_fn.clone(),
-        }
+        Self { status: self.status, runs: self.runs.clone() }
     }
 }
 
 impl<I: 'static, E: Clone + PartialEq + 'static> AsyncReducer<I, E> {
+    /// Set what a trigger does while a run is in flight (default
+    /// [`Concurrency::All`]); see [`Mutation::concurrency`].
+    pub fn concurrency(self, policy: Concurrency) -> Self {
+        self.runs.set_policy(policy);
+        self
+    }
+
+    /// Hold a robot busy guard under `id` while runs are in flight or
+    /// queued; see [`Mutation::named`].
+    pub fn named(self, id: impl Into<String>) -> Self {
+        self.runs.set_name(id.into());
+        self
+    }
+
     /// Fire the action and forget the future. Status flips to `Loading`
     /// immediately; the result (success applied to state, error stored
     /// in status) lands when the future settles.
     pub fn trigger(&self, input: I) {
-        let fut = (self.run_fn)(input);
+        let _ = self.try_trigger(input);
+    }
+
+    /// [`trigger`](Self::trigger), returning whether the policy started or
+    /// queued a run.
+    pub fn try_trigger(&self, input: I) -> bool {
+        let Some(ticket) = self.runs.admit(input) else { return false };
         spawn_detached(async move {
-            // The side effects already happened inside `run_fn`.
-            let _ = fut.await;
+            let _ = drive(ticket, false).await;
         });
+        true
     }
 
     /// Fire the action and await the result inline — for callers that
     /// navigate or commit a follow-up only on success. State and status
-    /// are updated exactly as in [`trigger`](Self::trigger).
+    /// are updated exactly as in [`trigger`](Self::trigger). Never
+    /// resolves when the policy ignored or dropped the run (see
+    /// [`Mutation::run`]); [`try_run`](Self::try_run) resolves `None`.
     pub async fn run(&self, input: I) -> Result<(), E> {
-        (self.run_fn)(input).await
+        match self.try_run(input).await {
+            Some(result) => result,
+            None => std::future::pending().await,
+        }
+    }
+
+    /// [`run`](Self::run), resolving `None` when the policy ignored or
+    /// dropped the run.
+    pub async fn try_run(&self, input: I) -> Option<Result<(), E>> {
+        let ticket = self.runs.admit(input)?;
+        drive(ticket, true).await
     }
 
     /// Invalidate any in-flight trigger and clear status to `Idle`. The
     /// caller's state signal is untouched — `reset` is status-only.
     pub fn reset(&self) {
-        self.sequence.set(self.sequence.get().wrapping_add(1));
+        self.runs.reset();
         self.status.set_always(AsyncStatus::Idle);
     }
 
@@ -734,73 +869,51 @@ where
 {
     anchor_to_scope(move || {
         let status: Signal<AsyncStatus<E>> = signal(AsyncStatus::Idle);
-        let sequence = Rc::new(Cell::new(0u64));
-        let live = liveness_sentinel();
-        let perform = Rc::new(perform);
         let apply = Rc::new(apply);
-
-        #[allow(clippy::type_complexity)]
-        let run_fn: Rc<dyn Fn(I) -> Pin<Box<dyn Future<Output = Result<(), E>>>>> = {
-            let sequence_outer = sequence.clone();
-            let live_outer = live.clone();
-            Rc::new(move |input: I| {
-                // Claim the sequence number BEFORE moving into the async
-                // block: the "this trigger is now the latest" writes must
-                // be observable by the next synchronous trigger even if
-                // the future has not been polled.
-                let my_seq = sequence_outer.get().wrapping_add(1);
-                sequence_outer.set(my_seq);
-                status.set_always(AsyncStatus::Loading);
-
+        let runs = Runs::new(Hooks {
+            handler: Box::new(move |input, _cancel| {
                 let fut = perform(input);
-                let sequence_for_task = sequence_outer.clone();
-                let live_for_task = live_outer.clone();
-                let apply_for_task = apply.clone();
-
+                let apply = apply.clone();
                 Box::pin(async move {
-                    let result = fut.await;
-
-                    // Superseded: the newer trigger owns the canonical
-                    // status. Still return the result to an inline
-                    // caller — they asked, they get it.
-                    if sequence_for_task.get() != my_seq {
-                        return result.map(|_| ());
-                    }
-                    // Owning scope tore down mid-flight. A stale-handle
-                    // write panics by kernel design, so bail (module
-                    // docs).
-                    if !live_for_task.get() {
-                        return result.map(|_| ());
-                    }
-
-                    // No `cycle(..)`: staging IS the batch here. Both
-                    // writes commit together at the host's post-dispatch
-                    // flush, one fan-out.
-                    match result {
-                        Ok(r) => {
+                    // The success becomes a deferred apply: it runs only if
+                    // the run may write (latest, scope alive).
+                    fut.await.map(|r| {
+                        Box::new(move || {
+                            // No `cycle(..)`: staging IS the batch here.
+                            // This and the status write commit together at
+                            // the host's post-dispatch flush, one fan-out.
                             state.update(|s| {
                                 let mut next = s.clone();
-                                apply_for_task(&mut next, r);
+                                apply(&mut next, r);
                                 next
                             });
-                            status.set_always(AsyncStatus::Idle);
-                            Ok(())
+                        }) as Box<dyn FnOnce()>
+                    })
+                }) as RunFuture<Result<Box<dyn FnOnce()>, E>>
+            }),
+            on_start: Box::new(move || status.set_always(AsyncStatus::Loading)),
+            on_settle: Box::new(move |result: Result<Box<dyn FnOnce()>, E>, settle: Settle| {
+                // Superseded or torn down: the newer run owns the status, or
+                // a stale-handle write would panic (module docs). An inline
+                // caller still gets the result: they asked, they get it.
+                match result {
+                    Ok(commit) => {
+                        if settle.write {
+                            commit();
+                            status.set_always(if settle.more { AsyncStatus::Loading } else { AsyncStatus::Idle });
                         }
-                        Err(e) => {
-                            let e_clone = e.clone();
-                            status.set_always(AsyncStatus::Error(e));
-                            Err(e_clone)
-                        }
+                        settle.want.then_some(Ok(()))
                     }
-                }) as Pin<Box<dyn Future<Output = Result<(), E>>>>
-            })
-        };
-
-        AsyncReducer {
-            status,
-            sequence,
-            live,
-            run_fn,
-        }
+                    Err(e) => {
+                        let value = settle.want.then(|| Err(e.clone()));
+                        if settle.write {
+                            status.set_always(AsyncStatus::Error(e));
+                        }
+                        value
+                    }
+                }
+            }),
+        });
+        AsyncReducer { status, runs }
     })
 }

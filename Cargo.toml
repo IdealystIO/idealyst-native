@@ -40,6 +40,9 @@ members = [
     "crates/runtime/test-clock",
     "crates/runtime/test-net",
     "crates/runtime/origin-headers",
+    # The cancel signal shared by the net SDK and the runtime's
+    # ResourceCancel (a leaf, like test-net).
+    "crates/runtime/cancel",
 
     # Shared StyleRules → CSS conversion (used by web + ssr backends).
     "crates/css",
@@ -594,6 +597,7 @@ zone-offset = { path = "crates/runtime/zone-offset", version = "1.6.1", registry
 test-clock = { path = "crates/runtime/test-clock", version = "0.1.0", registry = "idealyst" }
 test-net = { path = "crates/runtime/test-net", version = "0.3.0", registry = "idealyst" }
 origin-headers = { path = "crates/runtime/origin-headers", version = "0.1.0", registry = "idealyst" }
+cancel = { path = "crates/runtime/cancel", version = "0.1.0", registry = "idealyst" }
 wire = { path = "crates/dev/wire", version = "7.0.1", registry = "idealyst" }
 dev-client = { path = "crates/dev/client", version = "18.0.0", registry = "idealyst" }
 dev-server = { path = "crates/dev/server", version = "23.0.0", registry = "idealyst" }

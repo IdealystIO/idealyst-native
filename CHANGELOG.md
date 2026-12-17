@@ -11,6 +11,20 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A `resource` drops its fetch when it cancels, so the request aborts**
+  (`runtime-vocabulary` minor, `runtime-shared` minor). On a dep change,
+  `refetch()` or unmount, the in-flight fetch future is dropped at its next
+  poll instead of running until the server answers. A `net` request or
+  `#[server]` call inside it aborts on every target, a `robot::busy` guard
+  held in it is released, and the robot stops counting the request, so a
+  superseded search no longer holds `wait_settled`. A fetcher may now stop
+  at any `.await`. **Migration:** keep writes out of fetchers (a cache
+  write after the request, a save): move them into a `mutation` or a
+  `spawn_then` from the code that triggers the load. The
+  `net::cancel_token` + `on_cancel` wiring and `server::with_cancel` inside
+  a fetcher are no longer needed and can be deleted; they still compile.
+  [Migrating to request cancellation](docs/migrating-to-request-cancellation.md).
+
 - **A Table's current cell clears when the reader leaves the table**
   (`idea-ui` minor, `table` minor; #3637). With `Table(cells = …)`, a mouse press
   outside the table and Escape on a selected cell set `current` to
@@ -2109,6 +2123,52 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `scroll_y` from `Default`.
 
 ### Added
+
+- **One cancel token shared by `net` and the runtime** (new `cancel` 0.1,
+  `net` minor, `server` minor, `runtime-vocabulary` minor, `runtime-shared`
+  minor). `CancelHandle` / `CancelToken` / `Cancelled` / `cancel_token()`
+  moved to the dependency-free `cancel` crate; `net` re-exports them, so
+  `net::cancel_token()` is unchanged. New: `CancelToken::run_until_cancelled(fut)`
+  (drops `fut` when the token fires) and `CancelHandle::token()`.
+  `ResourceCancel` holds the same token: `cancel.token()`, `cancel.cancelled()`,
+  and `From<&ResourceCancel>` / `From<ResourceCancel> for CancelToken`, so
+  `RequestBuilder::cancel_on(&cancel)` and `server::with_cancel(&cancel, fut)`
+  take it in one argument (both now accept `impl Into<CancelToken>`).
+  [Migrating to request cancellation](docs/migrating-to-request-cancellation.md).
+
+- **`mutation(…).concurrency(…)`: what a second trigger does**
+  (`runtime-vocabulary` minor). `Concurrency::All` (the default, unchanged:
+  every trigger runs, none is ever cut off), `Latest` (a newer trigger or
+  unmount drops the run in flight, aborting its request), `IgnoreWhileBusy`
+  (a trigger while a run is in flight is ignored, from any path), `Queue`
+  (one run at a time, in order; at unmount the queued runs that haven't
+  started are dropped). `.named(id)` makes the action pending robot work
+  until its runs settle (`wait_settled(&["order-submit"])`).
+  `try_trigger(input) -> bool` and `try_run(input) -> Option<Result<…>>`
+  report an ignored or dropped run; `trigger` and `run` keep their
+  signatures. `mutation_with_cancel(|input, cancel| …)` hands the handler
+  the run's `ResourceCancel`. `async_reducer` takes the same
+  `.concurrency` / `.named` / `try_*`. `run` now drives its run in the
+  caller's future through the shared machinery; under `All` it behaves as
+  before. [Reactivity in depth](crates/mcp/catalog/guides/reactivity-in-depth.md).
+
+- **`spawn_scoped(fut)`: a loop or stream that stops with its screen**
+  (`runtime-vocabulary` minor). Runs `fut` while the spawning scope lives
+  and drops it when the scope ends (unmount, the handler's node going
+  away, or the re-run of the effect that spawned it); the returned
+  `ScopedTask::abort()` stops it early. The future is never polled after
+  its scope ends, so it may write signals after an `.await`; the
+  `signal-across-await` lint does not scan it. For raw `EventSource` /
+  `WebSocket` read loops, long polls and polling loops; never for saves.
+  [spawn_scoped](crates/runtime/vocabulary/src/scoped_spawn.rs).
+
+- **Lint `load-in-effect`** (`lint` minor). Warns on `spawn_then` /
+  `spawn_then_in` / `spawn_detached` called directly in an `effect!` /
+  `effect(…)` / `Effect::new(…)` body that reads a signal: a re-run starts
+  another request without stopping the one already out, and an older
+  answer can land last. The fix is `resource(deps, |v, _| load(v))` with
+  `.refetch()`. `docs/server-functions.md` no longer teaches that shape.
+  [lint README](crates/tools/lint/README.md).
 
 - **Images from bytes: `image(bytes = …)` and `ImageSource::Bytes`**
   (`runtime-shared` minor, `runtime-world` minor, `runtime-vocabulary`

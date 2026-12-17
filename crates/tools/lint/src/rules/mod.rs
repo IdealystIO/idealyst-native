@@ -27,6 +27,7 @@ use crate::diagnostic::RawDiag;
 mod component_case;
 mod create_in_handler;
 mod keyed_list;
+mod load_in_effect;
 mod prefer_component;
 mod prefer_list_states;
 mod prefer_macros;
@@ -121,6 +122,11 @@ pub fn all_rules() -> &'static [RuleInfo] {
             id: signal_across_await::ANCHOR_RULE,
             default_level: Level::Warn,
             summary: "a handler that writes a component signal and then calls a bare `spawn_then` — the task is anchored to the control, so if the write rebuilds it the result is silently dropped; use `spawn_then_in(&alive, …)`",
+        },
+        RuleInfo {
+            id: load_in_effect::RULE,
+            default_level: Level::Warn,
+            summary: "a `spawn_then` / `spawn_detached` load started from an effect that reads signals — a re-run starts another request without cancelling the one in flight, and an older answer can land last; use `resource(deps, |value, _| load(value))`",
         },
         RuleInfo {
             id: create_in_handler::RULE,
@@ -222,6 +228,7 @@ impl<'ast> Visit<'ast> for Linter {
         prefer_macros::check_call(node, &mut self.diags);
         prefer_ui::check_call(node, &self.file_cx, &mut self.diags);
         premint_crawl::check_call(node, &mut self.diags);
+        load_in_effect::check_call(node, &mut self.diags);
         create_in_handler::check_call(node, &self.create_cx, &mut self.diags);
         theme_only::check_call(node, &mut self.diags);
         syn::visit::visit_expr_call(self, node);
@@ -253,6 +260,7 @@ impl<'ast> Visit<'ast> for Linter {
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
         prefer_macros::check_macro(node, &mut self.diags);
         snapshot_loop::check_ui_macro(node, &mut self.diags);
+        load_in_effect::check_macro(node, &mut self.diags);
         prefer_list_states::check_ui_macro(node, &mut self.diags);
         create_in_handler::check_ui_macro(node, &self.create_cx, &mut self.diags);
         theme_only::check_macro(node, &mut self.diags);

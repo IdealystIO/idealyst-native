@@ -13,7 +13,8 @@ sometimes but need to recognize when you do. The kernel is
 `crates/runtime/world/src/lib.rs` (`signal`, `effect`, `memo`, `untrack`,
 `on_cleanup`, `provide`/`inject`) and the author surface that wraps it is
 `crates/runtime/vocabulary/src/glue.rs` (`memo_with`, `reducer`, `watch`,
-`when`/`switch`) plus `async_reactive.rs` (`resource`, `mutation`); everything
+`when`/`switch`) plus `async_reactive.rs` (`resource`, `mutation`), `async_runs.rs`
+(`Concurrency`) and `scoped_spawn.rs` (`spawn_then`, `spawn_scoped`); everything
 is re-exported under `idealyst::…`. Reach for these when the plain
 signal/effect pair isn't enough.
 
@@ -146,7 +147,72 @@ button("+", move || dispatch(Msg::Inc));
 `resource(deps, fetcher)` drives an async fetch keyed on reactive `deps`,
 exposing a `Resource<T, E>` whose status is `Loading`/`Error`/`Success`/`Idle`
 (precedence `Loading > Error > Success > Idle`; a refetch-while-stale collapses
-to `Loading`). Use it for data that depends on signals and lives off a future.
+to `Loading`). Use it for data that depends on signals and lives off a future:
+
+```rust
+let rows = resource(filter, move |f, _| list_rows(f));
+// rows.data(), rows.loading(), rows.error(); a Reload button: rows.refetch()
+```
+
+When `deps` change, `refetch()` runs or the scope tears down, the in-flight
+fetch future is **dropped**. A `net` request or `#[server]` call inside it
+aborts, and only the latest fetch's answer is ever written. So a fetcher is a
+read that may stop at any `.await`: never put a save or a cache write in it
+(that is a `mutation`). The second argument is the fetch's `ResourceCancel`,
+for work the future does not own: `client.get(url).cancel_on(&cancel)` for a
+request sent from another task, `cancel.on_cancel(move || …)` for a
+callback-based API, `cancel.cancelled().await` to race by hand.
+
+Don't load in an `effect!` that reads signals and calls `spawn_then`: a re-run
+starts another request without stopping the one already out, and an older
+answer can land last. The `load-in-effect` lint flags it.
+
+### `mutation` — triggered async work, with a concurrency policy
+
+`mutation(handler)` runs `handler(input)` on each `m.trigger(input)` and
+exposes `data()` / `error()` / `loading()`. What a trigger does while an
+earlier run is in flight is its `Concurrency` policy, chosen once:
+
+```rust
+let save = mutation(save_note);                                   // All
+let submit = mutation(create_order).concurrency(Concurrency::IgnoreWhileBusy).named("order-submit");
+let page = mutation(load_page).concurrency(Concurrency::Latest);
+let toggle = mutation(move |(id, done)| set_done(id, done)).concurrency(Concurrency::Queue);
+```
+
+| Policy | A trigger while busy | At unmount | For |
+| --- | --- | --- | --- |
+| `All` (default) | starts another run; only the latest writes | runs finish, nothing is written | saves |
+| `Latest` | drops the run in flight (its request aborts) | the run is dropped | filters, previews, go to page N |
+| `IgnoreWhileBusy` | ignored (`try_trigger` returns `false`) | the run finishes | submit, load more, refresh |
+| `Queue` | waits its turn; runs one at a time, in order | the run finishes; queued ones never start | writes that must arrive in order |
+
+`.named(id)` makes the mutation pending robot work from the trigger until its
+runs settle (`wait_settled(["order-submit"])`). `m.run(input).await` /
+`m.try_run(input).await` return the result inline; `try_run` is `None` when the
+policy ignored or dropped the run. `mutation_with_cancel(|input, cancel| …)`
+hands the handler the run's `ResourceCancel`. `async_reducer(state, perform,
+apply)` takes the same `.concurrency(…)` / `.named(…)`.
+
+### `spawn_scoped` — a loop or stream that stops with its screen
+
+`spawn_scoped(fut)` runs `fut` while the spawning scope lives and drops it when
+the scope ends (the component unmounts, the handler's node goes away, or the
+effect that started it re-runs). `ScopedTask::abort()` stops it early. Because
+the future is never polled after its scope ends, it may write the scope's
+signals after an `.await`:
+
+```rust
+spawn_scoped(async move {
+    let mut events = EventSource::connect(&url).await?;
+    while let Some(msg) = events.recv().await {
+        feed.update(|f| f.push(msg?));
+    }
+    Ok::<_, net::Error>(())
+});
+```
+
+Never put a save in it: a write in flight is cut off at teardown.
 
 ## Context — `provide` / `inject`
 
@@ -317,7 +383,9 @@ intended.
   The IO itself still completes; only its result is discarded, so an
   in-flight save is never abandoned. `resource(deps, fetcher)` and
   `mutation(handler)` carry the same guard for fetch-and-store and
-  submit-and-settle. The `signal-across-await` lint flags the raw form —
+  submit-and-settle (a resource also drops a fetch nobody can use; see
+  above), and `spawn_scoped` is the form for a loop that should stop with
+  its screen. The `signal-across-await` lint flags the raw form —
   including writes through a closure or callback the task calls, signal
   props, and struct-held signals.
 

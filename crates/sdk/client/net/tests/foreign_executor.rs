@@ -263,6 +263,49 @@ fn regression_dropping_the_request_future_closes_the_connection() {
         .expect("dropping the future must close the in-flight connection");
 }
 
+/// reqwest arm: the shape a `resource` uses. The request carries no token;
+/// `run_until_cancelled` drops the `send` future when the token fires, and
+/// that drop alone closes the connection. Pins the composition the runtime
+/// relies on (each piece is covered above and in the `cancel` crate).
+#[cfg(not(any(
+    target_os = "ios",
+    target_os = "macos",
+    target_os = "tvos",
+    target_os = "android"
+)))]
+#[test]
+fn a_resource_style_cancel_race_closes_the_connection() {
+    let server = serve(Behavior::HoldUntilClientCloses);
+    let client = Client::new();
+    let url = format!("{}/slow", server.base_url);
+    let (handle, token) = cancel_token();
+    let mut fut = Box::pin(token.run_until_cancelled(client.get(url).send()));
+
+    let waker = Waker::from(Arc::new(NoopWake));
+    let mut cx = Context::from_waker(&waker);
+    let deadline = Instant::now() + SLACK;
+    loop {
+        if let Poll::Ready(r) = fut.as_mut().poll(&mut cx) {
+            panic!("held request resolved early: {r:?}");
+        }
+        if server.received.try_recv().is_ok() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "request never reached the server");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    handle.cancel();
+    assert!(
+        matches!(fut.as_mut().poll(&mut cx), Poll::Ready(None)),
+        "the race resolves None once the token fired"
+    );
+    server
+        .closed
+        .recv_timeout(SLACK)
+        .expect("the dropped request must close its connection");
+    drop(fut);
+}
+
 #[cfg(not(any(
     target_os = "ios",
     target_os = "macos",

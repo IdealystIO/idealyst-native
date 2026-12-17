@@ -23,7 +23,7 @@ use host_mock::Harness;
 use runtime_shared::driver::{install_async_executor, AsyncExecutor};
 use runtime_vocabulary::builders::view;
 use runtime_vocabulary::callback_guard::ScopeAlive;
-use runtime_vocabulary::scoped_spawn::{spawn_then, spawn_then_in};
+use runtime_vocabulary::scoped_spawn::{spawn_scoped, spawn_then, spawn_then_in};
 use runtime_world::{signal, Signal};
 
 // ---------------------------------------------------------------------
@@ -983,4 +983,129 @@ fn regression_after_ms_scoped_inside_a_spawn_then_callback_warns() {
         warnings.iter().any(|w| w.contains("after_ms_scoped at") && w.contains("after_ms_detached")),
         "an inert scoped timer must say so and name the alternative: {warnings:?}",
     );
+}
+
+// ---------------------------------------------------------------------
+// spawn_scoped — dropped when its scope ends
+// ---------------------------------------------------------------------
+
+/// A loop that never finishes on its own: each poll writes the scope's
+/// signal (what a stream read loop does after each `.await`), and its drop
+/// is recorded.
+struct Loop {
+    scoped: Signal<i32>,
+    dropped: Rc<RefCell<bool>>,
+}
+impl Future for Loop {
+    type Output = ();
+    fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<()> {
+        // A write after the await point: aborts if the scope were freed.
+        self.scoped.update(|n| n + 1);
+        Poll::Pending
+    }
+}
+impl Drop for Loop {
+    fn drop(&mut self) {
+        *self.dropped.borrow_mut() = true;
+    }
+}
+
+/// Spawned during a build: the screen unmounting drops the loop, and it is
+/// never polled again (its write after an await would abort otherwise).
+#[test]
+fn regression_spawn_scoped_drops_its_future_when_the_scope_ends() {
+    ensure_executor();
+    let h = Harness::new();
+    let dropped = Rc::new(RefCell::new(false));
+    let d = dropped.clone();
+    let screen = mount_screen(&h, move |scoped| {
+        spawn_scoped(Loop { scoped, dropped: d.clone() });
+    });
+    h.world.flush();
+    pump();
+    pump();
+    h.world.flush();
+    let scoped = screen.scoped.borrow().expect("built");
+    assert!(h.world.enter(|| scoped.get()) >= 2, "the loop runs while the screen lives");
+
+    screen.shown.set(false);
+    h.world.flush();
+    pump(); // would write a freed slot if it were polled
+    assert!(*dropped.borrow(), "unmount dropped the loop");
+}
+
+/// Spawned from a handler: dies with the handler's node, like `spawn_then`.
+#[test]
+fn spawn_scoped_from_a_handler_dies_with_its_node() {
+    ensure_executor();
+    let h = Harness::new();
+    let dropped = Rc::new(RefCell::new(false));
+    let d = dropped.clone();
+    let screen = mount_button(&h, move |scoped| {
+        spawn_scoped(Loop { scoped, dropped: d.clone() });
+    });
+    h.world.flush();
+    h.press_handler(0)();
+    h.world.flush();
+    pump();
+    assert!(!*dropped.borrow());
+
+    screen.shown.set(false);
+    h.world.flush();
+    pump();
+    assert!(*dropped.borrow(), "the loop died with the pressed node");
+}
+
+/// Spawned from an effect body: the effect's re-run ends the old loop (the
+/// new run starts its replacement), unlike `spawn_then`, whose IO finishes.
+#[test]
+fn spawn_scoped_from_an_effect_ends_at_the_effect_s_rerun() {
+    ensure_executor();
+    let h = Harness::new();
+    let tick = h.world.enter(|| signal(0i32));
+    let drops: Rc<RefCell<Vec<Rc<RefCell<bool>>>>> = Rc::new(RefCell::new(Vec::new()));
+    let d = drops.clone();
+    let screen = mount_effect_screen(&h, tick, move |scoped, _n| {
+        let dropped = Rc::new(RefCell::new(false));
+        d.borrow_mut().push(dropped.clone());
+        spawn_scoped(Loop { scoped, dropped });
+    });
+    h.world.flush();
+    pump();
+
+    h.world.enter(|| tick.set(1));
+    h.world.flush();
+    pump();
+    assert!(*drops.borrow()[0].borrow(), "the re-run ended the first loop");
+    assert!(!*drops.borrow()[1].borrow(), "the new run's loop is running");
+
+    screen.shown.set(false);
+    h.world.flush();
+    pump();
+    assert!(*drops.borrow()[1].borrow(), "unmount ended the second");
+}
+
+/// `abort()` drops the loop early; dropping the handle does not.
+#[test]
+fn spawn_scoped_abort_drops_the_future() {
+    ensure_executor();
+    let h = Harness::new();
+    let dropped = Rc::new(RefCell::new(false));
+    let d = dropped.clone();
+    let task: Rc<RefCell<Option<runtime_vocabulary::scoped_spawn::ScopedTask>>> = Rc::default();
+    let t = task.clone();
+    let _screen = mount_screen(&h, move |scoped| {
+        *t.borrow_mut() = Some(spawn_scoped(Loop { scoped, dropped: d.clone() }));
+    });
+    h.world.flush();
+    pump();
+    let handle = task.borrow_mut().take().expect("spawned");
+    let clone = handle.clone();
+    drop(handle);
+    pump();
+    assert!(!*dropped.borrow(), "dropping the handle leaves the task running");
+    clone.abort();
+    assert!(clone.is_stopped());
+    pump();
+    assert!(*dropped.borrow());
 }

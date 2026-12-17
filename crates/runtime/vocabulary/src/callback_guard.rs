@@ -120,11 +120,29 @@ struct FlagAnchor {
     /// whose opener was still mounted, with a reply owed: that opener, and
     /// the teardown's signals, kept until the last owed reply settles.
     afterlife: RefCell<Option<(OverlayOpener, runtime_world::TeardownRetention)>>,
+    /// Run once when the scope ends: what a `spawn_scoped` task registers
+    /// to be dropped promptly at teardown instead of at its next poll.
+    on_end: RefCell<Vec<Box<dyn FnOnce()>>>,
 }
 
 impl FlagAnchor {
     fn new() -> Rc<Self> {
-        Rc::new(Self { alive: Cell::new(true), owed: Cell::new(0), afterlife: RefCell::new(None) })
+        Rc::new(Self {
+            alive: Cell::new(true),
+            owed: Cell::new(0),
+            afterlife: RefCell::new(None),
+            on_end: RefCell::new(Vec::new()),
+        })
+    }
+
+    /// Run `f` when the scope ends (now, if it already has).
+    #[cfg(feature = "async-driver")]
+    fn when_ended(&self, f: Box<dyn FnOnce()>) {
+        if self.alive.get() {
+            self.on_end.borrow_mut().push(f);
+        } else {
+            f();
+        }
     }
 
     /// The scope ended. With a reply still owed and inside a teardown,
@@ -132,6 +150,10 @@ impl FlagAnchor {
     /// dropped, so an overlay dropped after this one still counts.
     fn end(self: &Rc<Self>) {
         self.alive.set(false);
+        let ended = std::mem::take(&mut *self.on_end.borrow_mut());
+        for f in ended {
+            f();
+        }
         if self.owed.get() == 0 {
             return;
         }
@@ -388,6 +410,45 @@ impl ScopeAlive {
             return Self::capture(anchor);
         }
         Self::anchored()
+    }
+
+    /// The scope a [`spawn_scoped`](crate::scoped_spawn::spawn_scoped)
+    /// task lives in, with `on_end` run when that scope ends so the task is
+    /// dropped promptly.
+    ///
+    /// Inside an effect body the task ends at the effect's next re-run as
+    /// well as its teardown (`on_cleanup`), the rule `resource` and the
+    /// scoped timers follow: a loop or stream keyed on what the effect read
+    /// is replaced by the re-run's, so the old one must stop. `spawn_then`
+    /// deliberately keeps the effect owner's lifetime instead, because its
+    /// IO is a write that must finish. A component body is not an effect
+    /// body even when a structural driver builds it (builds run
+    /// `runtime_world::unanchored`), so a row's task belongs to the row.
+    ///
+    /// Everywhere else the rungs of [`current`](Self::current) apply
+    /// (build, handler, root). When the inherited anchor is an effect's (a
+    /// handler chained from a `spawn_then` callback taken during an effect
+    /// re-run) there is no end event to hook: the task is then dropped at
+    /// its next poll after the owner dies, which still never resumes it
+    /// into freed state.
+    #[cfg(feature = "async-driver")]
+    pub(crate) fn for_scoped_task(on_end: Box<dyn FnOnce()>) -> Self {
+        let token = Self::current();
+        if runtime_world::in_effect() {
+            runtime_world::on_cleanup(on_end);
+        } else {
+            token.when_ended(on_end);
+        }
+        token
+    }
+
+    /// Run `f` when a flag-anchored token's scope ends. An effect anchor has
+    /// no end event; `f` is dropped unrun (see `for_scoped_task`).
+    #[cfg(feature = "async-driver")]
+    fn when_ended(&self, f: Box<dyn FnOnce()>) {
+        if let Anchor::Flag(flag) = &self.0 {
+            flag.when_ended(f);
+        }
     }
 
     /// A fresh token tied to the innermost ownership scope, or permanently

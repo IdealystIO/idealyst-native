@@ -593,13 +593,22 @@ dialog.find(Selector::test_id("save")).click();
 ```
 
 For app-level work a test waits on by name, hold `robot::busy(id)` in
-the future that does it so cancellation releases it.
+the future that does it. A resource drops its fetch future when its deps
+change, on `refetch()` and at unmount, so the guard is released then, along
+with the request (a superseded fetch stops counting at once).
 
 ```rust
 let period = resource(month, move |m, _| async move {
     let _b = robot::busy("sheet-period-load");
     load_period(m).await
 });
+```
+
+A user action is named on its mutation: `.named(id)` holds the guard from
+the trigger until its runs (queued ones included) settle.
+
+```rust
+let submit = mutation(create_order).concurrency(Concurrency::IgnoreWhileBusy).named("order-submit");
 ```
 
 ```rust

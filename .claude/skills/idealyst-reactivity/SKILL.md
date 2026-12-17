@@ -23,6 +23,8 @@ thin root over `runtime_vocabulary::glue` — the implementations live here:
 | The kernel: `signal()`, `effect`, `memo`, `untrack`, `on_cleanup`, `provide`/`inject`, `Signal` methods, staged writes + `World::flush` | `crates/runtime/world/src/lib.rs` |
 | `memo_with`, `reducer`, `watch`/`Subscription`, `when`/`switch` constructors, the whole author surface | `crates/runtime/vocabulary/src/glue.rs` |
 | `resource(...)` / `mutation(...)` async state | `crates/runtime/vocabulary/src/async_reactive.rs` |
+| `Concurrency` (mutation / async_reducer trigger policies) | `crates/runtime/vocabulary/src/async_runs.rs` |
+| `spawn_then` / `spawn_scoped` | `crates/runtime/vocabulary/src/scoped_spawn.rs` |
 | `fragment(children)` | `crates/runtime/scene/src/element.rs` |
 | `derived(...)` style-variant source (NOT the reactive one) | `crates/runtime/shared/src/style.rs` |
 | `Ref` generational-slot semantics + the `with` borrow rule (a shared-substrate arena, deliberately outside the world kernel) | `crates/runtime/shared/src/reactive.rs` |
@@ -38,7 +40,9 @@ thin root over `runtime_vocabulary::glue` — the implementations live here:
 | Read a signal without subscribing | `untrack(\|\| s.get())` | |
 | Coalesce several writes into one fan-out | nothing — it's automatic | Writes **stage** and commit in one `World::flush` at the end of the turn. There is no `batch(…)` on the author surface. |
 | Action-dispatched state | `reducer(init, \|&s,a\| next)` → `(Signal, dispatch)` | folds on the staged value (dispatches compose); always notifies; never subscribes the caller. |
-| Async data keyed on signals | `resource(deps, fetcher)` → `Resource<T,E>` | `Loading/Error/Success/Idle`. |
+| Async data keyed on signals | `resource(deps, \|v, _\| fetch(v))` → `Resource<T,E>` | `Loading/Error/Success/Idle`. Dep change, `refetch()` and unmount DROP the in-flight fetch (its request aborts): a fetcher may stop at any `.await`, so no writes in it. Not an `effect!` + `spawn_then` load (lint `load-in-effect`). |
+| A user action (save, submit, filter, load more) | `mutation(handler).concurrency(Concurrency::…)` | `All` (default, never drops), `Latest` (newer trigger / unmount drops the run), `IgnoreWhileBusy` (extra triggers ignored), `Queue` (one at a time, in order). `.named(id)` for robot waits; `try_trigger` / `try_run`. |
+| A loop / stream / long poll that stops with its screen | `spawn_scoped(fut)` → `ScopedTask` | dropped at scope teardown (and at the re-run of the effect that spawned it); may write signals after `.await`. Never for saves. |
 | Pass a value down the scope tree | `provide(v)` / `inject::<T>()` / `inject_or` / `with_inject` | keyed by TYPE — newtype to disambiguate; panics outside a scope. Follows the tree: visible to what the provider builds, not to siblings built after it. The entry is **owned by the providing scope** (retracted on its drop), like a signal. World-lifetime service ⇒ `unscoped(\|\| provide(v))`; bounded region ⇒ wrap the `provide` in its own `collect_owned`. |
 | Two-way reactive subtree | `if cond.get() { … } else { … }` inside `ui!` | lowers to `when`; dispose-on-hide. Don't hand-call `when` (lint `prefer-ui-control-flow`). |
 | Multi-way reactive subtree | `match key.get() { … }` inside `ui!` | lowers to `switch`; key is `PartialEq`. Hand-call `switch` only for the two cases in `idea-ui/src/components/mod.rs`, with a `-- reason` suppression. |

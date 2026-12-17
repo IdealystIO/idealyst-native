@@ -335,12 +335,189 @@ fn regression_teardown_drops_pending_completion_safely() {
             "scope teardown must fire the fetch's cancel token"
         );
 
-        // The completion lands AFTER teardown. Un-guarded, this write
-        // would hit a freed slot and abort with the kernel's
+        // The gate completes AFTER teardown. The cancelled task drops the
+        // fetch at its next poll, before it could write; un-guarded, the
+        // write would hit a freed slot and abort with the kernel's
         // stale-handle panic — surviving the pump IS the assertion.
         gate.complete(Ok(1));
-        assert_eq!(pump(), 1, "completion future settled without touching freed state");
+        assert_eq!(pump(), 1, "the task ended without touching freed state");
         world.flush();
+    });
+}
+
+// ---------------------------------------------------------------------------
+// D1: a cancelled fetch is DROPPED, not left running
+// ---------------------------------------------------------------------------
+
+/// A fetch future that records when it is dropped: the stand-in for a
+/// `net` request, whose drop aborts the exchange.
+struct DropFlag<F> {
+    inner: F,
+    dropped: Rc<Cell<bool>>,
+}
+
+impl<F: Future + Unpin> Future for DropFlag<F> {
+    type Output = F::Output;
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<F::Output> {
+        Pin::new(&mut self.inner).poll(cx)
+    }
+}
+
+impl<F> Drop for DropFlag<F> {
+    fn drop(&mut self) {
+        self.dropped.set(true);
+    }
+}
+
+/// Before: a dep change fired the token but the superseded fetch future
+/// ran until its IO answered, so its request stayed on the network.
+/// Now the task drops it at its next poll, before the gate completes.
+#[test]
+fn regression_cancelled_fetch_future_is_dropped_on_dep_change() {
+    ensure_test_executor();
+    let world = World::new();
+    world.enter(|| {
+        let dep = signal(1u32);
+        let drops: Rc<RefCell<Vec<Rc<Cell<bool>>>>> = Rc::new(RefCell::new(Vec::new()));
+        let d = drops.clone();
+        let r = glue::resource(dep, move |_k, _cancel| {
+            let dropped = Rc::new(Cell::new(false));
+            d.borrow_mut().push(dropped.clone());
+            DropFlag { inner: Gate::<u32, &'static str>::new().fut(), dropped }
+        });
+        world.flush();
+        pump();
+        assert!(!drops.borrow()[0].get(), "a live fetch is not dropped");
+
+        dep.set(2);
+        world.flush(); // re-run: cancel fetch 1, issue fetch 2
+        pump();
+        assert!(drops.borrow()[0].get(), "the superseded fetch future was dropped");
+        assert!(!drops.borrow()[1].get(), "the current fetch keeps running");
+        assert!(r.loading(), "the current fetch is still in flight");
+    });
+}
+
+/// Same, on unmount: leaving the screen mid-load drops the fetch.
+#[test]
+fn regression_cancelled_fetch_future_is_dropped_on_unmount() {
+    ensure_test_executor();
+    let world = World::new();
+    world.enter(|| {
+        let dropped = Rc::new(Cell::new(false));
+        let d = dropped.clone();
+        let (_r, owned) = collect_owned(|| {
+            let dep = signal(0u32);
+            glue::resource(dep, move |_k, _cancel| DropFlag {
+                inner: Gate::<u32, &'static str>::new().fut(),
+                dropped: d.clone(),
+            })
+        });
+        world.flush();
+        pump();
+        assert!(!dropped.get());
+
+        drop(owned);
+        assert_eq!(pump(), 1, "the cancelled task ends");
+        assert!(dropped.get(), "unmount dropped the in-flight fetch");
+    });
+}
+
+/// `refetch()` supersedes the in-flight fetch the same way.
+#[test]
+fn refetch_drops_the_in_flight_fetch() {
+    ensure_test_executor();
+    let world = World::new();
+    world.enter(|| {
+        let drops: Rc<RefCell<Vec<Rc<Cell<bool>>>>> = Rc::new(RefCell::new(Vec::new()));
+        let d = drops.clone();
+        let dep = signal(0u32);
+        let r = glue::resource(dep, move |_k, _cancel| {
+            let dropped = Rc::new(Cell::new(false));
+            d.borrow_mut().push(dropped.clone());
+            DropFlag { inner: Gate::<u32, &'static str>::new().fut(), dropped }
+        });
+        world.flush();
+        r.refetch();
+        world.flush();
+        pump();
+        assert!(drops.borrow()[0].get());
+        assert!(!drops.borrow()[1].get());
+    });
+}
+
+/// The robot counts a request while it is on the network (`test_net`'s
+/// in-flight list, which `net` fills while a request future is alive).
+/// Before: a superseded search kept counting until the server answered,
+/// so `wait_settled` sat out requests whose answers were thrown away.
+/// Now the drop releases it at once, without the test releasing anything.
+#[test]
+fn regression_superseded_fetch_leaves_robot_in_flight() {
+    ensure_test_executor();
+    test_net::track_in_flight();
+    let world = World::new();
+    world.enter(|| {
+        let query = signal("a".to_string());
+        let _r = glue::resource(query, move |q, _cancel| {
+            // What `net` holds for the life of a request.
+            let in_flight = test_net::begin("GET", &format!("/regression-superseded/search?q={q}"));
+            let gate = Gate::<u32, &'static str>::new();
+            async move {
+                let _in_flight = in_flight;
+                gate.fut().await
+            }
+        });
+        world.flush();
+        pump();
+        let mine = || {
+            test_net::in_flight()
+                .into_iter()
+                .filter(|r| r.contains("/regression-superseded/"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(mine(), vec!["GET /regression-superseded/search?q=a".to_string()]);
+
+        query.set("ab".to_string());
+        world.flush();
+        pump();
+        assert_eq!(
+            mine(),
+            vec!["GET /regression-superseded/search?q=ab".to_string()],
+            "only the current search is on the network"
+        );
+    });
+}
+
+/// `ResourceCancel` holds the same `cancel::CancelToken` `net` takes, so a
+/// fetcher passes it on in one argument, and its `cancelled()` future
+/// resolves when the resource cancels.
+#[test]
+fn resource_cancel_converts_into_the_shared_token() {
+    ensure_test_executor();
+    let world = World::new();
+    world.enter(|| {
+        let tokens: Rc<RefCell<Vec<cancel::CancelToken>>> = Rc::new(RefCell::new(Vec::new()));
+        let waits: Rc<RefCell<Vec<Pin<Box<cancel::Cancelled>>>>> = Rc::new(RefCell::new(Vec::new()));
+        let (to, wa) = (tokens.clone(), waits.clone());
+        let dep = signal(0u32);
+        let _r = glue::resource(dep, move |_k, cancel| {
+            let by_ref: cancel::CancelToken = (&cancel).into();
+            assert!(by_ref == cancel.token(), "one signal, however it is reached");
+            to.borrow_mut().push(by_ref);
+            wa.borrow_mut().push(Box::pin(cancel.cancelled()));
+            Gate::<u32, &'static str>::new().fut()
+        });
+        world.flush();
+        let waker = std::task::Waker::noop();
+        let mut cx = Context::from_waker(waker);
+        assert!(!tokens.borrow()[0].is_cancelled());
+        assert!(waits.borrow_mut()[0].as_mut().poll(&mut cx).is_pending());
+
+        dep.set(1);
+        world.flush();
+        assert!(tokens.borrow()[0].is_cancelled(), "the shared token fired with the resource");
+        assert!(waits.borrow_mut()[0].as_mut().poll(&mut cx).is_ready());
+        assert!(!tokens.borrow()[1].is_cancelled());
     });
 }
 
@@ -606,5 +783,375 @@ fn mutation_run_returns_result_inline() {
         }
         world.flush();
         assert_eq!(m.data(), Some(42), "state signal updated too");
+    });
+}
+
+// ===========================================================================
+// mutation concurrency policies (`Concurrency`)
+// ===========================================================================
+
+/// The runs a test mutation started: one gate and one drop flag each, in
+/// start order, with the input each run got.
+#[derive(Clone, Default)]
+struct Started {
+    gates: Rc<RefCell<Vec<Gate<i32, &'static str>>>>,
+    drops: Rc<RefCell<Vec<Rc<Cell<bool>>>>>,
+    inputs: Rc<RefCell<Vec<i32>>>,
+    cancels: Rc<RefCell<Vec<glue::ResourceCancel>>>,
+}
+
+impl Started {
+    /// A handler whose run `i` resolves to `gate_i + input` once the test
+    /// completes gate `i`, and records its drop.
+    fn mutation(&self, policy: glue::Concurrency) -> glue::Mutation<i32, i32, &'static str> {
+        let me = self.clone();
+        glue::mutation_with_cancel(move |x: i32, cancel| {
+            let gate = Gate::new();
+            let dropped = Rc::new(Cell::new(false));
+            me.gates.borrow_mut().push(gate.clone());
+            me.drops.borrow_mut().push(dropped.clone());
+            me.inputs.borrow_mut().push(x);
+            me.cancels.borrow_mut().push(cancel);
+            let fut = DropFlag { inner: gate.fut(), dropped };
+            async move { fut.await.map(|base| base + x) }
+        })
+        .concurrency(policy)
+    }
+    fn complete(&self, i: usize, r: Result<i32, &'static str>) {
+        self.gates.borrow()[i].complete(r);
+    }
+    fn dropped(&self, i: usize) -> bool {
+        self.drops.borrow()[i].get()
+    }
+    fn runs(&self) -> usize {
+        self.gates.borrow().len()
+    }
+}
+
+/// `All` (the default): every trigger runs, none is dropped, only the
+/// latest started run writes.
+#[test]
+fn mutation_all_runs_every_trigger_and_only_the_latest_writes() {
+    ensure_test_executor();
+    let world = World::new();
+    world.enter(|| {
+        let s = Started::default();
+        let m = s.mutation(glue::Concurrency::All);
+        assert!(m.try_trigger(1));
+        assert!(m.try_trigger(2));
+        world.flush();
+        pump();
+        assert_eq!(s.runs(), 2, "both triggers started a run");
+        assert!(!s.dropped(0), "a newer trigger never drops an All run");
+
+        s.complete(0, Ok(10));
+        pump();
+        world.flush();
+        assert_eq!(m.data(), None, "the superseded run's result is discarded");
+        assert!(m.loading());
+
+        s.complete(1, Ok(20));
+        pump();
+        world.flush();
+        assert_eq!(m.data(), Some(22));
+        assert!(!m.loading());
+    });
+}
+
+/// `All` never drops a run at unmount: a save outlives its screen.
+#[test]
+fn mutation_all_never_drops_a_run_at_unmount() {
+    ensure_test_executor();
+    let world = World::new();
+    world.enter(|| {
+        let s = Started::default();
+        let (_m, owned) = collect_owned(|| {
+            let m = s.mutation(glue::Concurrency::All);
+            m.trigger(1);
+            m
+        });
+        world.flush();
+        pump();
+        drop(owned);
+        pump();
+        assert!(!s.dropped(0), "the save keeps running after unmount");
+        assert!(!s.cancels.borrow()[0].is_cancelled());
+        s.complete(0, Ok(1));
+        assert_eq!(pump(), 1, "it finishes without writing freed state");
+        world.flush();
+    });
+}
+
+/// `Latest`: a newer trigger drops the run in flight (its future, so its
+/// request aborts) and fires its cancel; the new run writes.
+#[test]
+fn mutation_latest_drops_the_run_in_flight_on_a_newer_trigger() {
+    ensure_test_executor();
+    let world = World::new();
+    world.enter(|| {
+        let s = Started::default();
+        let m = s.mutation(glue::Concurrency::Latest);
+        m.trigger(1);
+        m.trigger(2);
+        world.flush();
+        pump();
+        assert_eq!(s.runs(), 2);
+        assert!(s.dropped(0), "the superseded run's future was dropped");
+        assert!(s.cancels.borrow()[0].is_cancelled(), "and its cancel fired");
+        assert!(!s.dropped(1));
+
+        s.complete(1, Ok(20));
+        pump();
+        world.flush();
+        assert_eq!(m.data(), Some(22));
+        assert!(!m.loading());
+    });
+}
+
+/// `Latest` drops its run at unmount too: nobody is left to see it.
+#[test]
+fn mutation_latest_drops_the_run_in_flight_at_unmount() {
+    ensure_test_executor();
+    let world = World::new();
+    world.enter(|| {
+        let s = Started::default();
+        let (_m, owned) = collect_owned(|| {
+            let m = s.mutation(glue::Concurrency::Latest);
+            m.trigger(1);
+            m
+        });
+        world.flush();
+        pump();
+        drop(owned);
+        assert_eq!(pump(), 1, "the dropped run's task ends");
+        assert!(s.dropped(0));
+    });
+}
+
+/// `IgnoreWhileBusy`: a trigger while a run is in flight is ignored (no
+/// handler call, no state change); once it settles, triggers run again.
+#[test]
+fn mutation_ignore_while_busy_ignores_a_second_trigger() {
+    ensure_test_executor();
+    let world = World::new();
+    world.enter(|| {
+        let s = Started::default();
+        let m = s.mutation(glue::Concurrency::IgnoreWhileBusy);
+        assert!(m.try_trigger(1));
+        assert!(!m.try_trigger(2), "busy: ignored");
+        m.trigger(3); // ignored as well
+        world.flush();
+        pump();
+        assert_eq!(s.runs(), 1, "the handler ran once");
+        assert!(!s.dropped(0));
+
+        s.complete(0, Ok(10));
+        pump();
+        world.flush();
+        assert_eq!(m.data(), Some(11), "the first press's result");
+        assert!(m.try_trigger(4), "idle again: accepted");
+        assert_eq!(s.runs(), 2);
+    });
+}
+
+/// `IgnoreWhileBusy` never drops its run at unmount (a submit finishes).
+#[test]
+fn mutation_ignore_while_busy_never_drops_at_unmount() {
+    ensure_test_executor();
+    let world = World::new();
+    world.enter(|| {
+        let s = Started::default();
+        let (_m, owned) = collect_owned(|| {
+            let m = s.mutation(glue::Concurrency::IgnoreWhileBusy);
+            m.trigger(1);
+            m
+        });
+        world.flush();
+        pump();
+        drop(owned);
+        pump();
+        assert!(!s.dropped(0));
+        s.complete(0, Ok(1));
+        assert_eq!(pump(), 1);
+        world.flush();
+    });
+}
+
+/// `Queue`: one run at a time, in order; each writes as it settles, with
+/// `loading` on while more wait.
+#[test]
+fn mutation_queue_runs_triggers_one_at_a_time_in_order() {
+    ensure_test_executor();
+    let world = World::new();
+    world.enter(|| {
+        let s = Started::default();
+        let m = s.mutation(glue::Concurrency::Queue);
+        assert!(m.try_trigger(1));
+        assert!(m.try_trigger(2), "queued counts as accepted");
+        m.trigger(3);
+        world.flush();
+        pump();
+        assert_eq!(*s.inputs.borrow(), vec![1], "only the first has started");
+        assert!(!s.dropped(0), "queued triggers do not disturb the run in flight");
+
+        s.complete(0, Ok(10));
+        pump();
+        world.flush();
+        assert_eq!(*s.inputs.borrow(), vec![1, 2], "the next starts when the first settles");
+        assert_eq!(m.data(), Some(11), "each run writes in turn");
+        assert!(m.loading(), "more are queued");
+
+        s.complete(1, Ok(20));
+        pump();
+        world.flush();
+        assert_eq!(*s.inputs.borrow(), vec![1, 2, 3]);
+        assert_eq!(m.data(), Some(22));
+
+        s.complete(2, Ok(30));
+        pump();
+        world.flush();
+        assert_eq!(m.data(), Some(33));
+        assert!(!m.loading(), "the queue drained");
+    });
+}
+
+/// `Queue` at unmount: the run on the network finishes; queued runs never
+/// start (no UI is left to report their failure).
+#[test]
+fn mutation_queue_drops_unstarted_runs_at_unmount() {
+    ensure_test_executor();
+    let world = World::new();
+    world.enter(|| {
+        let s = Started::default();
+        let (m, owned) = collect_owned(|| {
+            let m = s.mutation(glue::Concurrency::Queue);
+            m.trigger(1);
+            m.trigger(2);
+            m
+        });
+        world.flush();
+        pump();
+        // An inline caller queued behind them learns its run never started.
+        let mut queued = Box::pin(m.try_run(3));
+        let waker = std::task::Waker::noop();
+        let mut cx = Context::from_waker(waker);
+        assert!(queued.as_mut().poll(&mut cx).is_pending());
+
+        drop(owned);
+        assert!(matches!(queued.as_mut().poll(&mut cx), Poll::Ready(None)));
+        pump();
+        assert!(!s.dropped(0), "the run in flight finishes");
+        s.complete(0, Ok(1));
+        pump();
+        world.flush();
+        assert_eq!(*s.inputs.borrow(), vec![1], "the queued runs never started");
+    });
+}
+
+/// Inline callers: `try_run` says `None` when the policy ignored or dropped
+/// its run; `run` keeps its old signature and stays pending instead, so a
+/// follow-up chained on it never runs.
+#[test]
+fn mutation_try_run_is_none_and_run_stays_pending_when_the_policy_drops_it() {
+    ensure_test_executor();
+    let world = World::new();
+    world.enter(|| {
+        let waker = std::task::Waker::noop();
+        let mut cx = Context::from_waker(waker);
+
+        let s = Started::default();
+        let busy = s.mutation(glue::Concurrency::IgnoreWhileBusy);
+        busy.trigger(1);
+        let mut ignored = Box::pin(busy.try_run(2));
+        assert!(matches!(ignored.as_mut().poll(&mut cx), Poll::Ready(None)));
+
+        let s = Started::default();
+        let latest = s.mutation(glue::Concurrency::Latest);
+        let mut first = Box::pin(latest.run(1));
+        let mut first_try = Box::pin(latest.try_run(2));
+        assert!(first.as_mut().poll(&mut cx).is_pending());
+        assert!(first_try.as_mut().poll(&mut cx).is_pending());
+        latest.trigger(3); // supersedes run 2 (run 1 was superseded by 2)
+        assert!(matches!(first_try.as_mut().poll(&mut cx), Poll::Ready(None)));
+        assert!(first.as_mut().poll(&mut cx).is_pending(), "`run` never resolves once dropped");
+        assert!(s.dropped(0) && s.dropped(1));
+    });
+}
+
+/// A `run` caller that drops its own future gives up the run's place:
+/// without that, `IgnoreWhileBusy` would ignore every later trigger.
+#[test]
+fn regression_a_dropped_run_caller_releases_ignore_while_busy() {
+    ensure_test_executor();
+    let world = World::new();
+    world.enter(|| {
+        let s = Started::default();
+        let m = s.mutation(glue::Concurrency::IgnoreWhileBusy);
+        let waker = std::task::Waker::noop();
+        let mut cx = Context::from_waker(waker);
+        let mut run = Box::pin(m.run(1));
+        assert!(run.as_mut().poll(&mut cx).is_pending());
+        assert!(!m.try_trigger(2), "busy while the run is driven");
+        drop(run);
+        assert!(m.try_trigger(3), "the abandoned run no longer counts");
+    });
+}
+
+/// `.named(id)` holds a robot busy guard from the trigger until every run
+/// (queued ones included) has settled, so a test can wait for it by name.
+#[test]
+fn mutation_named_is_pending_work_until_its_runs_settle() {
+    use runtime_shared::__serde_json::json;
+    use runtime_vocabulary::robot::bridge::invoke_command;
+    ensure_test_executor();
+    let settled = || invoke_command("wait_settled", &json!({ "ids": ["note-save"] })).is_ok();
+    let world = World::new();
+    world.enter(|| {
+        let s = Started::default();
+        let m = s.mutation(glue::Concurrency::Queue).named("note-save");
+        assert!(settled(), "nothing triggered yet");
+        m.trigger(1);
+        m.trigger(2);
+        assert!(!settled(), "a run in flight is pending work");
+        pump();
+        s.complete(0, Ok(1));
+        pump();
+        world.flush();
+        assert!(!settled(), "the queued run is still pending work");
+        s.complete(1, Ok(2));
+        pump();
+        world.flush();
+        assert!(settled(), "released once the queue drained");
+    });
+}
+
+/// `async_reducer` takes the same policies.
+#[test]
+fn async_reducer_ignore_while_busy_runs_once() {
+    ensure_test_executor();
+    let world = World::new();
+    world.enter(|| {
+        let total = signal(0i32);
+        let gate: Gate<i32, &'static str> = Gate::new();
+        let calls = Rc::new(Cell::new(0));
+        let (g, c) = (gate.clone(), calls.clone());
+        let r = glue::async_reducer(
+            total,
+            move |x: i32| {
+                c.set(c.get() + 1);
+                let fut = g.fut();
+                async move { fut.await.map(|b| b + x) }
+            },
+            |s: &mut i32, v: i32| *s += v,
+        )
+        .concurrency(glue::Concurrency::IgnoreWhileBusy);
+        assert!(r.try_trigger(1));
+        assert!(!r.try_trigger(2));
+        assert_eq!(calls.get(), 1);
+        gate.complete(Ok(10));
+        pump();
+        world.flush();
+        assert_eq!(total.get(), 11);
+        assert_eq!(r.status_now(), glue::AsyncStatus::Idle);
     });
 }

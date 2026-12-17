@@ -190,6 +190,36 @@
 //!
 //! Outside any world the token is permanently live, so a task spawned from
 //! a test or a boot path still applies its result.
+//!
+//! # `spawn_scoped`: the read-side sibling, for loops and streams
+//!
+//! [`spawn_scoped`] runs a future while the spawning scope lives and
+//! **drops it** when that scope ends (or when [`ScopedTask::abort`] is
+//! called). It is for work that has nothing to finish and must stop with
+//! its screen: a raw `EventSource` / `WebSocket` read loop, a long poll, a
+//! polling loop with a sleep. Dropping the future closes what it owns (a
+//! `net` request aborts, an `EventSource` / `WebSocket` closes on drop).
+//!
+//! Because the future is never polled again once its scope has ended, it
+//! may read and write that scope's signals after an `.await`, which
+//! `spawn_then` and `spawn_detached` forbid: it can never resume into
+//! freed state. The `signal-across-await` lint does not scan it.
+//!
+//! It anchors like `spawn_then` (build, handler), with one deliberate
+//! difference: spawned from an effect body it ends at that effect's next
+//! re-run, because a loop keyed on what the effect read is replaced by the
+//! new run's loop (the rule `resource` follows). See
+//! `ScopeAlive::for_scoped_task`.
+//! Each poll runs with the scope published, so a `spawn_then` /
+//! `spawn_scoped` started inside the loop anchors to the same scope.
+//!
+//! Never use it for a save: a write cut off at teardown loses data. That is
+//! `spawn_then` (above) or a `mutation`.
+//!
+//! Regression: `regression_spawn_scoped_drops_its_future_when_the_scope_ends`,
+//! `spawn_scoped_from_a_handler_dies_with_its_node`,
+//! `spawn_scoped_from_an_effect_ends_at_the_effect_s_rerun`,
+//! `spawn_scoped_abort_drops_the_future`.
 
 use std::future::Future;
 
@@ -301,4 +331,74 @@ fn spawn_guarded<T, F, A>(
             crate::dropped_work::spawn_then_dropped(at);
         }
     });
+}
+
+/// Handle to a [`spawn_scoped`] task. Dropping the handle does nothing (the
+/// task keeps running until its scope ends); [`abort`](Self::abort) stops it
+/// early. Cheap to clone.
+#[derive(Clone)]
+pub struct ScopedTask {
+    stop: cancel::CancelHandle,
+}
+
+impl ScopedTask {
+    /// Drop the task's future now (at its task's next poll, which the
+    /// abort wakes). Idempotent.
+    pub fn abort(&self) {
+        self.stop.cancel();
+    }
+
+    /// Whether the task was aborted or its scope ended.
+    pub fn is_stopped(&self) -> bool {
+        self.stop.is_cancelled()
+    }
+}
+
+impl std::fmt::Debug for ScopedTask {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScopedTask").field("stopped", &self.is_stopped()).finish()
+    }
+}
+
+/// Run `task` while the spawning scope lives, and **drop it** when that
+/// scope ends: for a read loop, a stream, a long poll or a polling task.
+/// The future may touch the scope's signals after an `.await`, because it
+/// is never polled again once the scope has ended. Its output is dropped.
+///
+/// ```ignore
+/// spawn_scoped(async move {
+///     let mut events = EventSource::connect(&url).await?;
+///     while let Some(msg) = events.recv().await {
+///         feed.update(|f| f.push(msg?));
+///     }
+///     Ok::<_, net::Error>(())
+/// });
+/// ```
+///
+/// Never for a save (see the module docs): a write in flight is cut off.
+pub fn spawn_scoped<T, F>(task: F) -> ScopedTask
+where
+    T: 'static,
+    F: Future<Output = T> + 'static,
+{
+    let (stop, stopped) = cancel::cancel_token();
+    let on_end = stop.clone();
+    // Taken HERE, in the caller's scope, like `spawn_then`'s token.
+    let alive = ScopeAlive::for_scoped_task(Box::new(move || on_end.cancel()));
+    spawn_detached(async move {
+        let mut task = std::pin::pin!(task);
+        let mut stopped = std::pin::pin!(stopped.cancelled());
+        std::future::poll_fn(|cx| {
+            // The scope check comes first on every poll, so the task is
+            // never resumed after its scope ended, even when that scope has
+            // no end event to fire `stopped` (an effect-anchored token).
+            if stopped.as_mut().poll(cx).is_ready() || !alive.get() {
+                return std::task::Poll::Ready(());
+            }
+            alive.run_within(|| task.as_mut().poll(cx)).map(drop)
+        })
+        .await;
+        // `task` drops here, closing whatever it owns.
+    });
+    ScopedTask { stop }
 }

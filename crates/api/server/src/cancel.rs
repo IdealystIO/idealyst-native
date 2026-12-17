@@ -6,9 +6,9 @@
 //!   stub (via [`crate::batch::enqueue`]) reads to discover a
 //!   cancellation token associated with the *current async polling*.
 //!
-//! - **[`with_cancel`]**: the author-facing helper that bridges a
-//!   `runtime_core::ResourceCancel` (handed to a `resource` fetcher
-//!   on dep change) to a `net::CancelToken`, and scopes that token
+//! - **[`with_cancel`]**: the author-facing helper that scopes a
+//!   `net::CancelToken` (or anything that converts into one, such as a
+//!   `runtime_core::ResourceCancel`, which holds the same token type)
 //!   for the lifetime of an inner future. While the inner future is
 //!   being polled, any `#[server]` call it transitively makes sees
 //!   the token in `CURRENT_CANCEL` and threads it through to the
@@ -29,7 +29,6 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use net::CancelToken;
-use runtime_core::ResourceCancel;
 
 thread_local! {
     /// The currently-active cancel token for any server-fn call made
@@ -52,48 +51,38 @@ pub(crate) fn current_cancel() -> Option<CancelToken> {
 /// `CURRENT_CANCEL` thread-local and threads it through to the
 /// transport.
 ///
-/// Useful when the caller already has a token (e.g. driving a
-/// request from a button press, or from a manually-installed cancel
-/// system). Authors using `resource()` should reach for
-/// [`with_cancel`] instead.
+/// The same as [`with_cancel`], which takes anything that converts into a
+/// token; kept so existing callers compile.
 pub fn with_cancel_token<F: Future>(token: CancelToken, future: F) -> WithCancel<F> {
     WithCancel { future, token }
 }
 
-/// Run `future` with the given `ResourceCancel` bridged to a
-/// `net::CancelToken` that any inner `#[server]` call will see and
-/// honour.
+/// Run `future` with a cancel token that every `#[server]` call inside it
+/// sees and honours: when the token fires, those calls resolve
+/// `Error::Cancelled` and their requests abort.
 ///
-/// Use inside a `resource` fetcher:
+/// Takes anything that converts into a `net::CancelToken`: a token from
+/// `net::cancel_token()`, or a `resource` fetcher's / `mutation_with_cancel`
+/// handler's `ResourceCancel` (by value or by reference; it holds the same
+/// token type).
+///
+/// Inside a `resource` fetcher this is no longer needed: the resource
+/// drops its fetch future when it cancels, and dropping a server call's
+/// future aborts its request. It is for a call the future does not own,
+/// or for a token held somewhere else (a timeout, a Stop button):
 ///
 /// ```ignore
-/// let r = resource(deps, |args, cancel| async move {
-///     server::with_cancel(cancel, my_server_fn(args)).await
-/// });
+/// let (stop, token) = net::cancel_token();
+/// spawn_then(server::with_cancel(token, export_report(id)), move |r| …);
+/// // a Stop button calls `stop.cancel()`
 /// ```
 ///
-/// Mechanics:
-/// 1. Make a fresh `(handle, token)` pair.
-/// 2. Register `resource_cancel.on_cancel(...)` so that when the
-///    `Resource` flags a dep change, the handle fires.
-/// 3. Wrap `future` in a `WithCancel` that scopes the token into
-///    `CURRENT_CANCEL` per poll.
-///
-/// The bridge from `ResourceCancel` is one-way: cancelling our
-/// `CancelHandle` directly (if the caller ever got one) does not
-/// fire `resource_cancel` back. Server fns inside the scope see
-/// either kind of cancel as the same.
-pub fn with_cancel<F: Future>(
-    resource_cancel: ResourceCancel,
-    future: F,
-) -> WithCancel<F> {
-    let (handle, token) = net::cancel_token();
-    // When the resource decides to cancel (dep change / scope drop),
-    // forward to our net token. Cheap clone since `CancelHandle`
-    // is just an `Arc` newtype.
-    let handle_for_callback = handle.clone();
-    resource_cancel.on_cancel(move || handle_for_callback.cancel());
-    with_cancel_token(token, future)
+/// Batched calls: a call whose token fired before its batch went out is
+/// left out of the batch; one in a batch already sent settles
+/// `Error::Cancelled` while the batch's request runs on for its other
+/// calls.
+pub fn with_cancel<F: Future>(cancel: impl Into<CancelToken>, future: F) -> WithCancel<F> {
+    with_cancel_token(cancel.into(), future)
 }
 
 /// Future returned by [`with_cancel`].
@@ -146,7 +135,7 @@ impl Drop for ScopeGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use runtime_core::resource;
+    use runtime_core::{resource, ResourceCancel};
     use std::cell::RefCell;
     use std::future::poll_fn;
     use std::rc::Rc;
@@ -213,8 +202,8 @@ mod tests {
         );
     }
 
-    /// The net token visible inside the scope is freshly constructed
-    /// per `with_cancel` call (not shared across invocations).
+    /// Each resource's token is its own: the tokens two scopes see are
+    /// independent.
     #[tokio::test(flavor = "current_thread")]
     async fn each_with_cancel_scope_gets_a_fresh_token() {
         let mut tokens: Vec<net::CancelToken> = Vec::new();
@@ -233,5 +222,23 @@ mod tests {
         for t in &tokens {
             assert!(!t.is_cancelled());
         }
+        assert!(tokens[0] != tokens[1] && tokens[1] != tokens[2]);
+    }
+
+    /// The token a server call inside `with_cancel(&cancel, …)` sees is the
+    /// resource's own, so the resource cancelling reaches the call with no
+    /// bridge callback in between.
+    #[tokio::test(flavor = "current_thread")]
+    async fn with_cancel_scopes_the_resource_s_own_token() {
+        let resource_token = fresh_resource_cancel();
+        let expected: net::CancelToken = (&resource_token).into();
+        let mut seen = None;
+        with_cancel(&resource_token, async {
+            seen = current_cancel();
+        })
+        .await;
+        assert!(seen == Some(expected), "the scope carries the resource's token");
+        // A by-value `ResourceCancel` still compiles (the pre-sharing shape).
+        with_cancel(resource_token, async {}).await;
     }
 }

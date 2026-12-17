@@ -92,22 +92,26 @@ match user.network_state() {
 
 ### Cancellation
 
-`resource`'s fetcher receives a `ResourceCancel` token. The token
-fires when:
+When the dep changes, when `refetch()` runs, or when the owning scope
+drops (the component unmounted), the resource drops the in-flight fetch
+future. Dropping it aborts the `net` request or `#[server]` call inside
+the fetcher on every target, so the fetcher needs no cancel wiring:
 
-- The dep changes (the previous fetch is being superseded).
-- The owning scope drops (the component unmounted).
+```rust
+let user = resource(user_id, |id, _| get_user(id));
+```
 
-Fetchers can poll `cancel.is_cancelled()` between awaits, or
-register `cancel.on_cancel(|| ...)` to bridge to whatever
-abort-mechanism the underlying IO supports. The framework's stale-
-result guard discards any result that arrives after a newer fetch
-has started, so cancellation is an *optimisation* (saves wall-clock
-+ bytes), not a correctness requirement.
+The fetcher may stop at any `.await`, so it must not write (a save or a
+cache update after the request). Put writes in a `mutation`. The
+fetcher's second argument, a `ResourceCancel`, has `.token()`,
+`.cancelled()` and `.on_cancel(f)` for work the fetch future does not
+own. It converts into a `net::CancelToken` (`.cancel_on(&cancel)` on a
+request, `server::with_cancel(&cancel, fut)` for a call). The stale-
+result guard still discards a result that arrives after a newer fetch
+has started.
 
 See [Server functions](./16-server-functions.md#cancellation) for
-how server-fn calls inside a resource fetcher pick up the cancel
-token automatically.
+server-fn calls inside a resource fetcher.
 
 ### Refetch on demand
 
@@ -117,7 +121,7 @@ For pull-to-refresh and retry-after-error:
 resource_handle.refetch();
 ```
 
-Same machinery as a dep change — cancel previous, spawn fresh.
+Same machinery as a dep change: drop the previous fetch, start a fresh one.
 
 ## `mutation(handler)` — explicit trigger, response on handle
 
@@ -146,6 +150,20 @@ ui! {
 - `.run(input).await` does the same but returns the result inline —
   useful in event handlers that want to navigate / commit a
   follow-up only on success.
+- `.concurrency(Concurrency::…)` sets what a second trigger does while a
+  run is in flight (default `All`); `.named("id")` gives tests a name to
+  wait on. `try_trigger(input)` returns whether the trigger ran or
+  queued, and `try_run(input)` returns `None` when it was ignored or
+  dropped. `mutation_with_cancel(|input, cancel| …)` gives the handler
+  the run's `ResourceCancel`. `async_reducer(…)` takes the same two
+  methods.
+
+  | Policy | A trigger while a run is in flight |
+  | --- | --- |
+  | `All` | Starts another run (default) |
+  | `Latest` | Drops the run in flight, which aborts its request |
+  | `IgnoreWhileBusy` | Is ignored |
+  | `Queue` | Waits and runs in order |
 - `.state()` returns a `MutationState<T, E>` snapshot (a tracked
   read) with the same fields as `ResourceState`; before the first
   trigger `loading` is `false` and there is no data.
@@ -328,20 +346,16 @@ uses `async_reducer`. `mutation` is the exception, not the default.
 
 ## Cancellation across the family
 
-All three primitives respect cancellation via the same mechanism:
-a `ResourceCancel` token (for `resource`) or a `net::CancelToken`
-(for the lower-level cases). Cancellation prevents the post-
-completion state update from firing; whether it also aborts the
-underlying IO depends on the IO layer.
+A `resource` drops its in-flight fetch on dep change, `refetch()` and
+unmount, and the drop aborts the request inside it. A `mutation` drops
+a run in flight only under `Concurrency::Latest` (a newer trigger or
+unmount); its default never cuts off a write. For a loop or a poll, `spawn_scoped(fut)` returns a
+`ScopedTask` (`.abort()`, `.is_stopped()`): the future runs while its
+scope lives, is dropped at teardown, and may write signals after an
+`.await`.
 
-`resource()` always cancels on dep change and on scope drop. The
-fetcher decides what to do with the token.
-
-For server-fn calls (the most common async work in real apps), the
-`server::with_cancel(resource_cancel, future)` helper bridges
-`ResourceCancel` → the HTTP transport's cancel mechanism. See
-[Server functions → cancellation](./16-server-functions.md#cancellation)
-for the details.
+For server-fn calls, see
+[Server functions → cancellation](./16-server-functions.md#cancellation).
 
 ## Performance properties
 

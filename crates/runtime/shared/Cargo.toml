@@ -77,6 +77,10 @@ runtime-tls = { workspace = true }
 # depends back on this crate, so
 # this adds no cycle.
 runtime-world = { workspace = true }
+# The cancel signal `net` also uses: the legacy `ResourceCancel` holds a
+# `CancelHandle` and `resource` races its fetch against it. A
+# dependency-free leaf.
+cancel = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 # Bitflags for `AccessibilityTraits` (one u16 of orthogonal a11y flags

@@ -89,7 +89,8 @@ pub fn app() -> Element {
 #[runtime_core::component]
 fn CustomersScreen(#[prop(static, default = Backend::Customers)] backend: Backend) -> Element {
     let query: Signal<String> = signal(String::new());
-    // Refetches whenever `query` changes; the previous request is cancelled.
+    // Refetches whenever `query` changes; the resource drops the superseded fetch,
+    // which aborts its request.
     let customers = resource(query, move |q, _cancel| fetch_customers(backend, q));
 
     let on_query: Rc<dyn Fn(String)> = Rc::new(move |v| query.set(v));

@@ -1,9 +1,17 @@
 # Proposal: request cancellation as the default
 
-> **Status: proposal, not built.** Nothing here has landed. The gaps are
-> the current behavior, checked against the source on 2026-12-17. The
-> design is a recommendation for Nicho to accept or change. The open
-> questions are at the end.
+> **Status: D1-D4 built (2026-12-17); D5 (retries) and D6's paged
+> `resource` are not.** Nicho's answers: Q1 yes; Q2 yes, a leaf crate
+> named `cancel`; Q3 as written; Q4 yes; Q5 later; Q6 a separate item;
+> Q7 keep `All`; Q8 a CrewForge issue. The `load-in-effect` lint (D6)
+> ships as a warning. Two API details differ from the text below so that
+> existing code keeps compiling: `trigger` still returns `()` and `run`
+> still returns `Result<T, E>`; the new `try_trigger` returns `bool` and
+> `try_run` returns `Option<Result<T, E>>`. `spawn_scoped` returns a
+> `ScopedTask`, and spawned from an effect body it also ends at that
+> effect's re-run. How to move existing code:
+> [Migrating to request cancellation](../migrating-to-request-cancellation.md).
+> The "Gaps" sections describe the behaviour before this change.
 
 An app author should not have to think about cancelling a request. A
 request that only feeds the screen should stop when nothing can use its

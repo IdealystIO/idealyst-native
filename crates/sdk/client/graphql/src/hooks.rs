@@ -68,6 +68,8 @@ where
     // a fresh `Signal` is the minimal one.)
     let trigger: Signal<u32> = signal(0);
 
+    // On unmount or `refetch()` the resource drops the in-flight fetch, which
+    // aborts the HTTP request.
     resource(trigger, move |_, _cancel| {
         let client = client.clone();
         let built = built.clone();

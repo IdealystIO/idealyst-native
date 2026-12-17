@@ -11,10 +11,10 @@
 //! - **Stale-result protection.** A sequence-number guard ensures only
 //!   the most-recently-issued fetch's result is applied — even if an
 //!   older fetch's IO completes after a newer one.
-//! - **Explicit cancellation.** Fetchers receive a [`ResourceCancel`]
-//!   token that fires on dep change or scope drop. Fetchers can poll
-//!   it, or register `on_cancel` callbacks to abort underlying IO
-//!   (e.g. wire it to a `web_sys::AbortController` on wasm).
+//! - **Cancellation by drop.** On dep change, refetch or scope drop the
+//!   in-flight fetch future is dropped, so the IO it owns aborts. The
+//!   fetcher's [`ResourceCancel`] token fires at the same moment, for
+//!   work the future does not own.
 //! - **Refetch on demand.** [`Resource::refetch`] re-runs the fetcher
 //!   without changing deps, for pull-to-refresh / retry-after-error
 //!   patterns.
@@ -78,74 +78,81 @@ impl<T, E> Default for ResourceState<T, E> {
 /// - The resource's owning scope dropped (e.g. the component
 ///   unmounted).
 ///
-/// Fetchers can poll [`is_cancelled`](Self::is_cancelled) at await
-/// points, or register an [`on_cancel`](Self::on_cancel) callback to
-/// abort an underlying IO source (e.g. invoke `AbortController::abort`
-/// on wasm).
-///
-/// Cancellation is **advisory** — if a fetcher ignores the token and
-/// completes anyway, the resource's stale-result guard ensures its
-/// output is still discarded as long as a newer fetch has started.
-/// Explicit cancellation only saves wall-clock + bandwidth.
+/// When it fires, the resource **drops the fetch future**, so a `net`
+/// request inside it aborts with no wiring (see [`resource`]). The token is
+/// for work the future does not own: [`token`](Self::token) hands it to
+/// `net`'s `cancel_on` in one argument (the same `cancel::CancelToken`
+/// type), [`cancelled`](Self::cancelled) is a future to `select` against,
+/// and [`on_cancel`](Self::on_cancel) runs a callback.
 #[derive(Clone)]
 pub struct ResourceCancel {
     inner: Rc<ResourceCancelInner>,
 }
 
 struct ResourceCancelInner {
-    cancelled: Cell<bool>,
+    handle: cancel::CancelHandle,
     callbacks: RefCell<Vec<Box<dyn FnOnce()>>>,
 }
 
 impl ResourceCancel {
     pub(crate) fn new() -> Self {
+        let (handle, _) = cancel::cancel_token();
         Self {
-            inner: Rc::new(ResourceCancelInner {
-                cancelled: Cell::new(false),
-                callbacks: RefCell::new(Vec::new()),
-            }),
+            inner: Rc::new(ResourceCancelInner { handle, callbacks: RefCell::new(Vec::new()) }),
         }
     }
 
-    /// Has the token been cancelled? Poll this at await points inside
-    /// fetchers that don't have native cancellation support.
+    /// Has the token been cancelled?
     pub fn is_cancelled(&self) -> bool {
-        self.inner.cancelled.get()
+        self.inner.handle.is_cancelled()
+    }
+
+    /// The token as a `cancel::CancelToken` (`net::CancelToken` is the same
+    /// type). One `Arc` clone.
+    pub fn token(&self) -> cancel::CancelToken {
+        self.inner.handle.token()
+    }
+
+    /// A future that resolves once the token fires.
+    pub fn cancelled(&self) -> cancel::Cancelled {
+        self.inner.handle.token().cancelled()
     }
 
     /// Register a callback that runs once when the token is cancelled.
     /// If the token has already been cancelled, the callback fires
-    /// immediately.
-    ///
-    /// Bridges the token to platform-specific abort APIs. Typical
-    /// usage on wasm:
-    ///
-    /// ```ignore
-    /// resource(query, |q, cancel| async move {
-    ///     let ctrl = web_sys::AbortController::new().unwrap();
-    ///     let signal = ctrl.signal();
-    ///     cancel.on_cancel(move || ctrl.abort());
-    ///     // ... pass `signal` to fetch's init options.
-    /// });
-    /// ```
+    /// immediately. For a callback-based platform API the fetch future
+    /// does not own.
     pub fn on_cancel<F: FnOnce() + 'static>(&self, f: F) {
-        if self.inner.cancelled.get() {
+        if self.is_cancelled() {
             f();
             return;
         }
         self.inner.callbacks.borrow_mut().push(Box::new(f));
     }
 
-    /// Fire the token: flip the cancelled flag and run all registered
+    /// Fire the token: fire the shared handle and run all registered
     /// callbacks. Idempotent — subsequent calls are no-ops.
     pub(crate) fn cancel(&self) {
-        if self.inner.cancelled.replace(true) {
+        if self.is_cancelled() {
             return;
         }
+        self.inner.handle.cancel();
         let callbacks = std::mem::take(&mut *self.inner.callbacks.borrow_mut());
         for cb in callbacks {
             cb();
         }
+    }
+}
+
+impl From<&ResourceCancel> for cancel::CancelToken {
+    fn from(cancel: &ResourceCancel) -> Self {
+        cancel.token()
+    }
+}
+
+impl From<ResourceCancel> for cancel::CancelToken {
+    fn from(cancel: ResourceCancel) -> Self {
+        cancel.token()
     }
 }
 
@@ -233,8 +240,9 @@ impl<T: Clone + 'static, E: Clone + 'static> Resource<T, E> {
 ///   tracked input cancel the in-flight fetch and start a fresh one.
 /// - `fetcher` is `Fn(D::Value, ResourceCancel) -> Fut` — invoked
 ///   eagerly on construction and re-invoked on every dep change /
-///   refetch. The `ResourceCancel` token fires on dep change, refetch,
-///   or scope drop.
+///   refetch. On dep change, refetch or scope drop the in-flight fetch
+///   future is dropped (so it may stop at any `.await`: keep writes out
+///   of it) and the `ResourceCancel` token fires.
 ///
 /// Returns a [`Resource`] handle that's `Copy` — pass it freely to
 /// child components.
@@ -242,16 +250,12 @@ impl<T: Clone + 'static, E: Clone + 'static> Resource<T, E> {
 /// ```ignore
 /// let query = signal(String::new());
 ///
-/// let results = resource(query, |q, cancel| async move {
+/// let results = resource(query, |q, _cancel| async move {
 ///     if q.is_empty() {
 ///         return Ok(Vec::<Item>::new());
 ///     }
-///     // On wasm, bridge cancellation to AbortController.
-///     let ctrl = AbortController::new().unwrap();
-///     let signal = ctrl.signal();
-///     cancel.on_cancel(move || ctrl.abort());
-///
-///     fetch_with_signal(&format!("/api/q={q}"), signal).await
+///     // A new query drops this future, which aborts the request.
+///     search(&q).await
 /// });
 ///
 /// // Read reactively:
@@ -286,10 +290,9 @@ where
         let inputs = deps.track();
         let _ = refetch_counter.get();
 
-        // Cancel any previously-active fetch. Its in-flight result (if
-        // any arrives later) is also guarded out by the sequence check
-        // below, so cancellation here is an optimization, not a
-        // correctness requirement.
+        // Cancel any previously-active fetch: its future is dropped at
+        // its next poll. A result that lands in the same turn is still
+        // guarded out by the sequence check below.
         if let Some(prev) = active_cancel_for_effect.borrow_mut().take() {
             prev.cancel();
         }
@@ -322,9 +325,14 @@ where
         let sequence_for_spawn = sequence_for_effect.clone();
         let cancel_for_spawn = cancel.clone();
         let state_for_spawn = state;
+        let token = cancel.token();
 
         spawn_detached(async move {
-            let result = fut.await;
+            // A fetch is a read: when the token fires its future is
+            // dropped, so the IO inside it aborts.
+            let Some(result) = token.run_until_cancelled(fut).await else {
+                return;
+            };
 
             // Stale-result guard: only the most-recently-issued fetch
             // wins. Any older fetch whose IO completes after a newer

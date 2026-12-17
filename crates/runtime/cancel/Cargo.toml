@@ -1,0 +1,22 @@
+# cancel — the one cancel signal shared by the `net` SDK and the runtime.
+#
+# `cancel_token()` returns a `(CancelHandle, CancelToken)` pair. The runtime's
+# `ResourceCancel` (handed to a `resource` fetcher, a `mutation_with_cancel`
+# handler) holds one, and `net`'s `RequestBuilder::cancel_on` and
+# `server::with_cancel` take the token, so a fetcher passes its cancel to a
+# request in one argument.
+#
+# Why a crate of its own: `net` must stay free of the framework (servers use
+# it), and the runtime must not depend on `net` (an OS service lives in its
+# SDK). Both reach this dependency-free leaf, the `test-net` /
+# `origin-headers` shape. `net` re-exports everything here, so
+# `net::cancel_token()` and `net::CancelToken` keep working.
+
+[package]
+name = "cancel"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "A Send + Sync cancel signal (handle, token, cancelled future) shared by the net SDK and the Idealyst runtime."
+
+[dependencies]

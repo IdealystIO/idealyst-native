@@ -215,7 +215,9 @@ element:
 
 - **Named work.** App code holds a `robot::busy(id)` guard across work a
   test may wait on by name. Hold it in the future that does the work, so a
-  cancelled future releases it too:
+  dropped future releases it too (a `resource` drops its fetch on a dep
+  change, `refetch()` and unmount; `mutation(…).named(id)` holds one for a
+  user action until its runs settle):
 
   ```rust
   let period = resource(month, move |m, _| async move {

@@ -51,6 +51,10 @@ test-net = { workspace = true }
 # Per-origin headers the app set (`origin_headers::set`): every request to
 # that origin carries them unless it sets the same header itself.
 origin-headers = { workspace = true }
+# The cancel signal (`cancel_token`, `CancelHandle`, `CancelToken`,
+# `Cancelled`), re-exported at the root. A leaf crate so the runtime's
+# `ResourceCancel` can hold the same type without depending on `net`.
+cancel = { workspace = true }
 
 # reqwest with rustls (no native-tls, no OpenSSL). The async HTTP `transport`
 # uses it only on Linux/Windows (Apple/mobile have native stacks — see lib.rs),

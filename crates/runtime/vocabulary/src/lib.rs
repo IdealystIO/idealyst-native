@@ -85,6 +85,9 @@
 // `resource()` / `mutation()` (feature `async-driver`).
 #[cfg(feature = "async-driver")]
 pub mod async_reactive;
+// The trigger policies `mutation` / `async_reducer` share (`Concurrency`).
+#[cfg(feature = "async-driver")]
+pub mod async_runs;
 // The generic active-theme stash (`install_theme` / `active_theme`).
 pub mod active_theme;
 pub mod backend;

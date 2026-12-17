@@ -61,8 +61,11 @@
 //! [`cancel_token`] returns a paired `(CancelHandle, CancelToken)`. Attach
 //! the token to one or more requests via
 //! [`RequestBuilder::cancel_on`]; firing the handle aborts every in-flight
-//! request sharing that token with [`Error::Cancelled`]. Self-contained
-//! (no `tokio` / `runtime-core` dependency) so the SDK stays standalone.
+//! request sharing that token with [`Error::Cancelled`]. The types come
+//! from the dependency-free `cancel` crate, which the runtime shares: a
+//! `resource` fetcher's `ResourceCancel` converts into a `CancelToken`, so
+//! `.cancel_on(&cancel)` takes it directly. No `tokio` / `runtime-core`
+//! dependency, so the SDK stays standalone.
 //!
 //! Dropping a request future (a component unmounting, a `select` losing)
 //! aborts its exchange on every arm too, with or without a token: reqwest
@@ -118,7 +121,7 @@ pub use body::{FromBody, IntoBody};
 pub use body::Form;
 #[cfg(feature = "json")]
 pub use body::Json;
-pub use cancel::{cancel_token, CancelHandle, CancelToken, Cancelled};
+pub use self::cancel::{cancel_token, CancelHandle, CancelToken, Cancelled};
 pub use client::{Client, ClientBuilder};
 pub use error::Error;
 pub use headers::Headers;

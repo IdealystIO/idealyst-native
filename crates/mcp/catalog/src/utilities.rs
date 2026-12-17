@@ -55,6 +55,26 @@ inventory::submit! {
 
 inventory::submit! {
     UtilityEntry {
+        name: "spawn_scoped",
+        module_path: "idealyst",
+        docs: "Run a future for as long as its scope lives: `let task = spawn_scoped(async move { … })` returns a `ScopedTask` (`task.abort()` stops it early, `task.is_stopped()` reports whether it has stopped). The future is dropped when the scope tears down, and when an effect that spawned it re-runs. Unlike `spawn_then`, the future may write signals after an `.await`. Use it for a loop or a poll; load data a screen shows with `resource`. See [[reactivity-in-depth]].",
+        params: &[
+            ParamSpec {
+                name: "task",
+                type_str: "impl Future<Output = T>",
+                type_short_name: "Future",
+            },
+        ],
+        return_type: "ScopedTask",
+        return_type_short: "ScopedTask",
+        category: UtilityCategory::Reactive,
+        snippet: "let ${1:task} = spawn_scoped(async move {\n\t$0\n});",
+        _seal: (),
+    }
+}
+
+inventory::submit! {
+    UtilityEntry {
         name: "spawn_then_in",
         module_path: "idealyst",
         docs: "`spawn_then` with an explicit lifetime: `spawn_then_in(&alive, future, |result| { … })` applies `result` only while `alive`'s scope is up, instead of the scope ambient at the call. Needed in exactly one common place — an event handler whose own write rebuilds the control it is mounted on (`busy.set(true)` with `busy` driving the button's `loading` / `disabled`, or an `if` around it). There plain `spawn_then` binds to that control, the rebuild flips its token, and the result is silently dropped (spinner forever). Take `let alive = ScopeAlive::current();` in the COMPONENT BODY and pass it here: the task survives the control's rebuild and still dies when the component unmounts. idea-ui's `Button` already re-anchors its `on_click`. A press that closes its own dialog, menu or popover needs neither: idea-ui's overlays call `mark_overlay`, so the reply runs while whatever opened the overlay stays mounted. The `spawn-then-handler-anchor` lint flags the unanchored shape. See [[reactivity-in-depth]].",
@@ -476,7 +496,7 @@ inventory::submit! {
     UtilityEntry {
         name: "resource",
         module_path: "idealyst",
-        docs: "Declarative async data keyed on signals: `resource(deps, |deps, cancel| async move { … })` runs the fetcher eagerly and again whenever `deps` (a signal, a tuple of signals, or any `Trackable`) changes, cancelling the previous run (`cancel.on_cancel(…)` bridges to an AbortController or similar). The result is a `Resource<T, E>` read as `Loading` / `Error` / `Success` / `Idle`; `.refetch()` re-runs with the current deps. Carries the same stale-scope guard as `spawn_then`, so completion after unmount is discarded, never applied. For submit-and-settle flows use `mutation`. See [[reactivity-in-depth]].",
+        docs: "Declarative async data keyed on signals: `resource(deps, |deps, cancel| async move { … })` runs the fetcher eagerly and again whenever `deps` (a signal, a tuple of signals, or any `Trackable`) changes, dropping the in-flight fetch future when `deps` change, when `.refetch()` runs and when the screen unmounts; dropping it aborts the `net` request or `#[server]` call inside, on every target, so no cancel wiring is needed. The fetcher may stop at any `.await`, so it must not write (saves go in `mutation`). Its second argument, a `ResourceCancel`, has `.token()`, `.cancelled()` and `.on_cancel(f)` for work the future does not own. The result is a `Resource<T, E>` read as `Loading` / `Error` / `Success` / `Idle`; `.refetch()` re-runs with the current deps. Carries the same stale-scope guard as `spawn_then`, so completion after unmount is discarded, never applied. For submit-and-settle flows use `mutation`. See [[reactivity-in-depth]].",
         params: &[
             ParamSpec {
                 name: "deps",
@@ -501,7 +521,7 @@ inventory::submit! {
     UtilityEntry {
         name: "mutation",
         module_path: "idealyst",
-        docs: "Callback-driven async state for submit-and-settle flows: `let save = mutation(|input| async move { … })`, then `save.trigger(value)` from a handler and read `save.loading()` / the settled result in the UI. `Clone` — capture it into several closures; clones share one state slot. Anchors to the registering scope like `resource`, so do not trigger it after its creating component unmounts. See [[reactivity-in-depth]].",
+        docs: "Callback-driven async state for submit-and-settle flows: `let save = mutation(|input| async move { … })`, then `save.trigger(value)` from a handler and read `save.loading()` / the settled result in the UI. `Clone` — capture it into several closures; clones share one state slot. Anchors to the registering scope like `resource`, so do not trigger it after its creating component unmounts. What a second trigger does while a run is in flight is set with `.concurrency(Concurrency::All | Latest | IgnoreWhileBusy | Queue)` (default `All`); `.named(\"id\")` gives tests a name to wait on; `try_trigger(value)` returns whether it ran or queued and `try_run(value)` returns `None` when the trigger was ignored or dropped. See [[reactivity-in-depth]].",
         params: &[
             ParamSpec {
                 name: "handler",
@@ -513,6 +533,26 @@ inventory::submit! {
         return_type_short: "Mutation",
         category: UtilityCategory::Reactive,
         snippet: "let ${1:save} = mutation(|${2:input}| async move {\n\t$0\n});",
+        _seal: (),
+    }
+}
+
+inventory::submit! {
+    UtilityEntry {
+        name: "mutation_with_cancel",
+        module_path: "idealyst",
+        docs: "`mutation` whose handler also receives the run's `ResourceCancel`: `let upload = mutation_with_cancel(|input, cancel| async move { … })`. Use `cancel.token()`, `cancel.cancelled()` or `cancel.on_cancel(f)` for work the handler's future does not own. Takes the same `.concurrency(Concurrency::…)` and `.named(\"id\")` as `mutation`. See [[reactivity-in-depth]].",
+        params: &[
+            ParamSpec {
+                name: "handler",
+                type_str: "impl Fn(I, ResourceCancel) -> impl Future<Output = Result<T, E>>",
+                type_short_name: "Fn",
+            },
+        ],
+        return_type: "Mutation<I, T, E>",
+        return_type_short: "Mutation",
+        category: UtilityCategory::Reactive,
+        snippet: "let ${1:save} = mutation_with_cancel(|${2:input}, ${3:cancel}| async move {\n\t$0\n});",
         _seal: (),
     }
 }

@@ -149,6 +149,13 @@ If you're new to the codebase, read the docs in this order:
 Guides are listed newest first. **Upgrading an app? Start with the
 version-pair guide for where you are** — each one links onward.
 
+- [`migrating-to-request-cancellation.md`](./migrating-to-request-cancellation.md).
+  A `resource` now drops a fetch nobody can use (the request aborts), so a
+  fetcher must not write. Before and after for each load and action shape:
+  the `effect!` + `spawn_then` load, hand-rolled latest-wins tickets, busy
+  flags against double submit, ordered saves, raw stream loops
+  (`spawn_scoped`), and the `mutation(…).concurrency(…)` policies. No
+  breaking changes.
 - [`migration-1.1-to-1.2.md`](./migration-1.1-to-1.2.md). **The 1.2 front
   door.** The build-time CSS release: the `shadow`/`text_shadow` split
   (the one breaking change), the `--premint` / `--premint-report` /

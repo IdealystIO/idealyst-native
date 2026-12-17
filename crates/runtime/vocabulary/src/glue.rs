@@ -1018,9 +1018,10 @@ pub use runtime_shared::driver;
 // `spawn_then` — the scope-safe imperative spawn: IO in the future, every
 // signal read/write in a sync callback that runs inside a turn or not at
 // all. Prefer it over reaching into `driver::spawn_detached` directly; see
-// `crate::scoped_spawn` for the guarantee.
+// `crate::scoped_spawn` for the guarantee. `spawn_scoped` is its read-side
+// sibling for loops and streams: dropped when the spawning scope ends.
 #[cfg(feature = "async-driver")]
-pub use crate::scoped_spawn::{spawn_then, spawn_then_in};
+pub use crate::scoped_spawn::{spawn_scoped, spawn_then, spawn_then_in, ScopedTask};
 // `resource` / `mutation` — world-backed implementations (the
 // runtime-shared fns of the same names are built on the legacy arena);
 // see `crate::async_reactive`'s module docs for anchoring and completion
@@ -1029,8 +1030,8 @@ pub use crate::scoped_spawn::{spawn_then, spawn_then_in};
 // use the handles' `network_state()`.
 #[cfg(feature = "async-driver")]
 pub use crate::async_reactive::{
-    async_reducer, mutation, resource, AsyncReducer, AsyncStatus, Mutation, MutationState,
-    Resource, ResourceCancel, ResourceState,
+    async_reducer, mutation, mutation_with_cancel, resource, AsyncReducer, AsyncStatus,
+    Concurrency, Mutation, MutationState, Resource, ResourceCancel, ResourceState,
 };
 #[cfg(feature = "async-driver")]
 pub use runtime_shared::NetworkState;

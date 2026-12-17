@@ -336,6 +336,25 @@ async fn regression_dropping_the_send_future_aborts_the_fetch() {
     );
 }
 
+/// The shape a `resource` uses (`cancel::CancelToken::run_until_cancelled`):
+/// the request carries NO token; the race drops the `send` future when the
+/// resource's token fires, and that drop alone tears the browser request
+/// down. Pins the composition the runtime relies on, over the web arm.
+#[wasm_bindgen_test]
+async fn a_resource_style_cancel_race_aborts_the_fetch() {
+    let _f = FetchOverride::install(HANGING_FETCH);
+    let (handle, token) = cancel_token();
+    let raced = token.run_until_cancelled(Client::new().get("https://example.invalid/raced").send());
+    let canceller = async {
+        sleep(10).await;
+        assert!(!global("__fetchAborted").as_bool().unwrap(), "not aborted before the cancel");
+        handle.cancel();
+    };
+    let (result, ()) = futures_util::future::join(raced, canceller).await;
+    assert!(result.is_none(), "the race resolves None: the request future was dropped");
+    assert_eq!(global("__fetchAborted").as_bool(), Some(true), "the browser request was torn down");
+}
+
 #[wasm_bindgen_test]
 async fn a_cancel_after_completion_is_harmless() {
     real_fetch();

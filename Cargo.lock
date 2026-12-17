@@ -2331,6 +2331,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "cancel"
+version = "0.1.0"
+
+[[package]]
 name = "canvas"
 version = "16.0.0"
 dependencies = [
@@ -8636,6 +8640,7 @@ name = "net"
 version = "2.3.0"
 dependencies = [
  "block2 0.5.1",
+ "cancel",
  "futures-channel",
  "futures-util",
  "http-body-util",
@@ -11468,6 +11473,7 @@ version = "10.2.0"
 dependencies = [
  "base64",
  "bitflags 2.11.1",
+ "cancel",
  "libc",
  "linkme",
  "log",
@@ -11502,6 +11508,7 @@ version = "0.1.1"
 name = "runtime-vocabulary"
 version = "17.1.0"
 dependencies = [
+ "cancel",
  "dev-hot",
  "host-mock",
  "inventory",

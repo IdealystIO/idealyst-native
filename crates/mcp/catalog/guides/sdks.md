@@ -380,6 +380,11 @@ reads are safe too. The in-flight IO still completes — only its result is
 discarded — so a save is never abandoned mid-write. The
 `signal-across-await` lint flags the raw form.
 
+`spawn_then` is for one-off actions from a handler. Data a screen shows,
+keyed on state, loads in `resource(deps, |value, _| fetch(value))`, with
+`.refetch()` to reload; it keeps the latest answer and drops a superseded
+request, which an `effect!` that calls `spawn_then` does not.
+
 `idealyst::driver::spawn_detached` remains for genuinely detached work
 that must outlive the component (a background upload, a storage
 write-through). No `Send` bound is required, and the executor is

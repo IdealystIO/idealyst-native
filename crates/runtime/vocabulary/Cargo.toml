@@ -135,6 +135,11 @@ runtime-shared = { workspace = true }
 origin-headers = { workspace = true }
 runtime-scene = { workspace = true }
 runtime-world = { workspace = true }
+# The cancel signal `net` also uses: `ResourceCancel` holds a
+# `CancelHandle`, converts into a `CancelToken` (so a fetcher passes it to
+# `cancel_on` in one argument), and `resource` / `spawn_scoped` race their
+# futures against it. A dependency-free leaf, so the runtime gains no `net`.
+cancel = { workspace = true }
 # The wall-clock fake the robot's `clock.*` functions set (robot builds).
 test-clock = { workspace = true, optional = true }
 # The request hold/fail rules the robot's `net.*` functions set (robot builds).

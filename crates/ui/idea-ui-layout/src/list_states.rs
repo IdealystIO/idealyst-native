@@ -34,7 +34,7 @@ impl ListPhase {
     /// `resource` as it is:
     ///
     /// ```ignore
-    /// let members = resource(team, |team| api::list_members(team));
+    /// let members = resource(team, |team, _| api::list_members(team));
     /// ListStates(phase = rx!(ListPhase::of(members.loading(), members.error())), …)
     /// ```
     pub fn of<E: std::fmt::Display>(loading: bool, error: Option<E>) -> Self {

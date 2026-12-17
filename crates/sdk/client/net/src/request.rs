@@ -89,8 +89,16 @@ impl RequestBuilder {
     /// [`CancelHandle`](crate::CancelHandle) fires (before or during
     /// the request) `.send().await` resolves with [`Error::Cancelled`]
     /// and the underlying transport drops the in-flight request.
-    pub fn cancel_on(mut self, token: CancelToken) -> Self {
-        self.cancel = Some(token);
+    ///
+    /// Takes anything that converts into a [`CancelToken`]: a token from
+    /// [`cancel_token`](crate::cancel_token), or the runtime's
+    /// `ResourceCancel` (`.cancel_on(&cancel)` inside a `resource`
+    /// fetcher). Inside a fetcher this is rarely needed: the resource
+    /// drops its fetch on cancel, and dropping the `send` future aborts
+    /// the exchange anyway. It matters for a request the fetch future does
+    /// not own (one it spawned, or one started elsewhere).
+    pub fn cancel_on(mut self, token: impl Into<CancelToken>) -> Self {
+        self.cancel = Some(token.into());
         self
     }
 

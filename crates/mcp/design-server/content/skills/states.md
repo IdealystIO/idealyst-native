@@ -52,6 +52,8 @@ ui! {
 }
 ```
 
+- When `query` changes, `refetch()` runs or the screen closes, the resource
+  drops the fetch in flight, which aborts its request.
 - `ListPhase::of(loading, error)` maps a `resource` onto the phase.
 - `narrowed` is what tells first-run empty from no results: whether any
   search or filter is on.

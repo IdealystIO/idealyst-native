@@ -322,36 +322,27 @@ Aborting a server-fn call has two flavours:
 
 ### Cancelling a `resource` fetch
 
-When a `resource()`'s deps change, the in-flight fetch should
-abort. Wrap the fetcher's future in `server::with_cancel`:
+When a `resource()`'s deps change, when `refetch()` runs, or when its
+screen closes, the resource drops the in-flight call, which aborts the
+HTTP request on every target. The fetcher needs no wiring:
 
 ```rust
 use runtime_core::resource;
-use server::with_cancel;
 
 let user_id = signal(1u64);
 
-let user = resource(user_id, |id, resource_cancel| async move {
-    with_cancel(resource_cancel, get_user(id)).await
-});
+let user = resource(user_id, |id, _| get_user(id));
 ```
 
-`with_cancel` does three things:
+So a single `dep.set(new_value)` drops the prior fetch and aborts the
+network read on whichever platform (reqwest drops the future, browser
+fetches abort, iOS `NSURLSessionTask::cancel`, Android
+`HttpURLConnection::disconnect`).
 
-1. Creates a fresh `(net::CancelHandle, net::CancelToken)` pair.
-2. Registers `resource_cancel.on_cancel(|| handle.cancel())` so a
-   resource cancel flows downstream to the HTTP layer.
-3. Wraps the inner future in a scope that puts the token into a
-   thread-local. The macro's client stub reads it and threads it
-   into the underlying `net::RequestBuilder::cancel_on(token)`.
-
-So a single `dep.set(new_value)` cancels:
-
-- The resource's prior fetch (via `resource_cancel`).
-- The in-flight HTTP request (via `net::CancelToken`).
-- The actual network read on whichever platform (reqwest drops
-  the future, browser fetches abort, iOS `NSURLSessionTask::cancel`,
-  Android `HttpURLConnection::disconnect`).
+For work the fetch future does not own, `server::with_cancel(&cancel, fut)`
+takes the fetcher's `ResourceCancel` (or a `net::CancelToken`) and ties
+the call to it. It still compiles inside a resource and is no longer
+needed there.
 
 ### Cancelling explicitly
 
@@ -505,9 +496,7 @@ on the [Async reactivity](async-reactivity) page:
 
 ```rust
 // load on mount, refresh on dep change
-let user = resource(user_id, |id, cancel| async move {
-    with_cancel(cancel, get_user(id)).await
-});
+let user = resource(user_id, |id, _| get_user(id));
 
 // fire-and-forget mutation (analytics, etc.)
 let log = mutation(|name: String| async move { log_event(name).await });

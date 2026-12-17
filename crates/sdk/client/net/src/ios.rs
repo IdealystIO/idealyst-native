@@ -482,6 +482,10 @@ mod tests {
         /// Fire the attached cancel token; the future must then resolve
         /// `Error::Cancelled` before it is dropped.
         Token,
+        /// The shape a `resource` uses: no token on the request; the
+        /// request future is raced with `run_until_cancelled` and a fired
+        /// token drops it.
+        Race,
     }
 
     /// Start a request, poll it until the server holds its head, stop
@@ -493,8 +497,9 @@ mod tests {
         let completions = test_hook::observe();
         let transport = Transport::new();
         let (handle, token) = crate::cancel_token();
+        let (race_handle, race_token) = crate::cancel_token();
         let token = matches!(stop, StopBy::Token).then_some(token);
-        let mut fut = Box::pin(send(
+        let request = send(
             &transport,
             Method::Get,
             url.clone(),
@@ -502,7 +507,9 @@ mod tests {
             Vec::new(),
             timeout,
             token,
-        ));
+        );
+        // Every arm polls through the race; only `Race` ever fires it.
+        let mut fut = Box::pin(race_token.run_until_cancelled(request));
         let waker = Waker::from(Arc::new(NoopWake));
         let mut cx = Context::from_waker(&waker);
         let deadline = Instant::now() + SLACK;
@@ -516,12 +523,22 @@ mod tests {
             assert!(Instant::now() < deadline, "request never reached the server");
             std::thread::sleep(Duration::from_millis(10));
         }
-        if let StopBy::Token = stop {
-            handle.cancel();
-            match fut.as_mut().poll(&mut cx) {
-                Poll::Ready(Err(Error::Cancelled)) => {}
-                other => panic!("cancel token must resolve Cancelled, got {other:?}"),
+        match stop {
+            StopBy::Token => {
+                handle.cancel();
+                match fut.as_mut().poll(&mut cx) {
+                    Poll::Ready(Some(Err(Error::Cancelled))) => {}
+                    other => panic!("cancel token must resolve Cancelled, got {other:?}"),
+                }
             }
+            StopBy::Race => {
+                race_handle.cancel();
+                match fut.as_mut().poll(&mut cx) {
+                    Poll::Ready(None) => {}
+                    other => panic!("the race must drop the request, got {other:?}"),
+                }
+            }
+            StopBy::Drop => {}
         }
         drop(fut);
 
@@ -568,6 +585,18 @@ mod tests {
             stop_in_flight(StopBy::Drop, Some(Duration::from_secs(30))),
             Some(NS_URL_ERROR_CANCELLED),
             "dropping a request with a timeout must cancel its task"
+        );
+    }
+
+    /// The composition the runtime's `resource` relies on: the request
+    /// carries no token, and the race against the resource's token drops
+    /// it. The drop alone must cancel the task.
+    #[test]
+    fn a_resource_style_cancel_race_cancels_the_task() {
+        assert_eq!(
+            stop_in_flight(StopBy::Race, None),
+            Some(NS_URL_ERROR_CANCELLED),
+            "a request dropped by the race must cancel its NSURLSession task"
         );
     }
 
