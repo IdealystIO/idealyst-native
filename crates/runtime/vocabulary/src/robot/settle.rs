@@ -17,8 +17,11 @@
 //!   a request a test holds, nor a `.background()` one), and no animation
 //!   that finishes running ([`runtime_shared::animation::settling_count`];
 //!   a `Repeat::Forever` loop is left out). A lazy chunk counts while it
-//!   loads (`handlers/lazy.rs`). Sockets, SSE, subscriptions and
-//!   timers are never counted. Running stylesheet transitions count.
+//!   loads (`handlers/lazy.rs`). Sockets, SSE, subscriptions and plain
+//!   timers are never counted (most never finish: a poll re-arms, a
+//!   toast's dismissal is seconds off); a [`crate::debounce::Debounce`]
+//!   holds a guard while a run is pending. Running stylesheet transitions
+//!   count.
 //!
 //! Settled means nothing is pending on two looks a frame apart and nothing
 //! new started between them; an action's wait also needs its target's

@@ -578,6 +578,7 @@ pub use runtime_shared::scheduling::{
     ScheduledTask,
 };
 pub use crate::scoped_scheduling::{after_ms_scoped, raf_loop_scoped};
+pub use crate::debounce::Debounce;
 
 // Interaction handles (filled by the mount handlers' `ref_fill` via
 // `make_*_handle`).

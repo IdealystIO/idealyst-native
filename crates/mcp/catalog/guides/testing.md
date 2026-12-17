@@ -561,7 +561,22 @@ waits **in the app** until the app has settled: no `robot::busy` work, no
 no animation that finishes running (a forever loop like a spinner doesn't
 count), and the element holding still for a frame. Then it taps where the
 element rests. A `#[component(lazy)]` chunk still loading counts too.
-Sockets, subscriptions and timers never count. A test
+Sockets, subscriptions and plain timers never count; a debounce built
+with `runtime_core::Debounce` does, from each `trigger()` until its action
+has run, so a debounced save is waited for:
+
+```rust
+let save = Debounce::new(AUTOSAVE_MS, move || save_tick.update(|n| n + 1)).named("rule-autosave");
+effect!({
+    if dirty.get() > 0 {
+        save.trigger(); // re-arms: one save, after the last edit
+    }
+});
+```
+
+A test that claims opening a rule saved nothing settles, then reads once
+(`app.wait_settled_all()`, then compare). `.named(id)` lets a test wait
+for it by name, and `.background()` leaves it out of everything. A test
 needs no `sleep` and no "read the frame twice" helper.
 
 For one component, wait on its locator. The wait includes foreground

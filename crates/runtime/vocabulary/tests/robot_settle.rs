@@ -296,3 +296,54 @@ fn subtree_wait_rechecks_a_moving_child_and_a_recycled_root() {
     assert!(pump(&answer, 1).is_none(), "a replacement needs its own pair of looks");
     assert!(pump(&answer, 1).unwrap().is_ok());
 }
+
+/// #3626 (CrewForge): a debounced save is pending work. A test that
+/// claims opening a rule saved nothing had to watch a fixed 2 s window,
+/// because timers never count. A `Debounce` holds a busy guard from each
+/// trigger until its action has run or it is cancelled, so a settle wait
+/// covers it and "nothing was saved" is a settle plus one read.
+#[test]
+fn regression_a_pending_debounce_holds_the_wait_until_it_runs_or_is_cancelled() {
+    use runtime_vocabulary::debounce::Debounce;
+    let _f = fixture();
+    let saves = Rc::new(Cell::new(0));
+    let s = saves.clone();
+    let save = Debounce::new(900, move || s.set(s.get() + 1)).named("rule-autosave");
+
+    // Twenty edits are one save, pending under its name meanwhile.
+    save.trigger();
+    save.trigger();
+    assert!(save.is_pending());
+    let err = invoke_command("wait_settled", &json!({})).unwrap_err();
+    assert!(err.starts_with(NOT_SETTLED) && err.contains("`rule-autosave`") && !err.contains("×2"), "{err}");
+    let got = send("wait_settled", json!({ "ids": ["rule-autosave"] }));
+    assert!(pump(&got, 5).expect("the save ran").is_ok());
+    assert_eq!(saves.get(), 1, "one save for two triggers");
+    assert!(!save.is_pending());
+    assert!(invoke_command("wait_settled", &json!({})).is_ok(), "settled once it ran");
+
+    // Cancelled, or dropped with its screen: nothing to wait for, and the
+    // action never runs.
+    save.trigger();
+    save.cancel();
+    assert!(invoke_command("wait_settled", &json!({})).is_ok());
+    let dropped = Debounce::new(900, {
+        let s = saves.clone();
+        move || s.set(s.get() + 1)
+    });
+    dropped.trigger();
+    let err = invoke_command("wait_settled", &json!({})).unwrap_err();
+    assert!(err.contains("component work"), "an unnamed debounce is anonymous work: {err}");
+    drop(dropped);
+    assert!(invoke_command("wait_settled", &json!({})).is_ok());
+    pump_timers();
+    assert_eq!(saves.get(), 1, "neither ran");
+
+    // A background debounce stays out of everything; a wait that names it
+    // still waits.
+    let poll = Debounce::new(900, || {}).named("presence-poll").background();
+    poll.trigger();
+    assert!(invoke_command("wait_settled", &json!({})).is_ok());
+    assert!(invoke_command("wait_settled", &json!({ "ids": ["presence-poll"] })).is_err());
+    poll.cancel();
+}

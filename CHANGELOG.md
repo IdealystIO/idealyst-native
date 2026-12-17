@@ -2110,6 +2110,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`Debounce`: a debounced action the robot's settle waits for**
+  (`runtime-vocabulary` minor, `runtime-core`; #3626).
+  `Debounce::new(ms, action)` runs the action once its `trigger()`s stop
+  for `ms`, and holds a robot busy guard from each trigger until the
+  action has run or is cancelled. `wait_settled_all()` and every action's
+  own wait therefore wait for a debounced save, so "nothing was saved" is
+  a settle plus one read instead of a fixed window. `.named(id)` lets a
+  test wait for it by name; `.background()` leaves it out of everything.
+  Plain timers still never count. [Robot](docs/robot.md#waiting-until-the-app-has-settled).
+
 - **A deep link that stops short by design comes back once the app has
   settled** (`robot-test` minor, `mcp-server` minor, `runtime-vocabulary`
   minor; #3625). `App::try_open_link` and the MCP `open_link` wait for the

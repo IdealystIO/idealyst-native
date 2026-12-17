@@ -237,8 +237,14 @@ element:
   A `#[component(lazy)]` chunk still loading counts too, held by the
   component it sits in: the screen it carries (and any navigator in it)
   is not up yet.
-  Sockets, SSE, subscriptions and timers are never counted: they never
-  finish. Live stylesheet transitions count on backends that interpolate
+  Sockets, SSE, subscriptions and plain timers are never counted: most
+  never finish in a way a test waits for (a poll re-arms, a toast's
+  dismissal is seconds away). A **debounce** does count: a
+  `Debounce::new(ms, action)` (`runtime_core::Debounce`) holds a busy
+  guard from each `trigger()` until its action has run or it is
+  cancelled, so a debounced save is waited for and "nothing was saved" is
+  `wait_settled_all()` plus one read. `.named(id)` puts it under an id a
+  test can wait on by name, `.background()` leaves it out of everything. Live stylesheet transitions count on backends that interpolate
   styles. The web backend queries CSS transitions on each registered node.
   GPU, Linux and Windows consult their tween state, macOS checks its color
   tweens and layer transform, iOS reads finite layer animations and Android
