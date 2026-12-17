@@ -191,7 +191,10 @@ saw. Never sleep for a reactive update, a load or a navigation. For a
 condition of the suite's own (a database row, a server's answer),
 `app.wait_until("the stored rule", |app| …)` waits the same way: it runs
 the closure until it returns `Ok(value)`, and `IDEALYST_ROBOT_TRACE`
-records its polls under that description.
+records its polls under that description. When a flow can end one of two
+ways (Continue or the final Submit), `app.first_of(&[Selector::label("Continue"),
+Selector::label("Submit")])` returns the index of whichever shows first,
+instead of waiting out a fixed window for one of them.
 
 A busy app is "not yet" too. When the app is slow to answer a lookup (the
 error reads `app response timed out: …` — the relay is up, the app is busy;

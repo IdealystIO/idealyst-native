@@ -953,6 +953,32 @@ impl App {
         self.wait(desc, |app| check(app).map_err(Failure::NotYet))
     }
 
+    /// Wait until one of `selectors` matches a visible element, and return
+    /// its index in `selectors` — for a flow that can go either way (a
+    /// wizard's next step is Continue or the final Submit; an empty list
+    /// offers New, a full one a picker). Every look asks for each selector
+    /// in turn, so when two show at once the earlier one in the list wins.
+    /// Up to the app's timeout, then panics naming them all.
+    ///
+    /// ```ignore
+    /// match app.first_of(&[Selector::label("Continue"), Selector::label("Submit")]) {
+    ///     0 => app.label("Continue").click(),
+    ///     _ => app.label("Submit").click(),
+    /// }
+    /// ```
+    pub fn first_of(&mut self, selectors: &[Selector]) -> usize {
+        let names: Vec<&str> = selectors.iter().map(|s| s.desc.as_str()).collect();
+        let desc = format!("first_of([{}])", names.join(", "));
+        self.wait(&desc, |app| {
+            for (i, sel) in selectors.iter().enumerate() {
+                if app.find_picked(sel)?.iter().any(|el| el["visible"] != false) {
+                    return Ok(i);
+                }
+            }
+            Err(Failure::NotYet("none of them is visible".into()))
+        })
+    }
+
     // --- internals ---
 
     /// Run `attempt` until it returns `Ok` or the timeout passes; then panic
@@ -1001,6 +1027,16 @@ impl App {
             Value::Array(els) => Ok(els.into_iter().filter(|el| sel.leaf_matches(el)).collect()),
             other => Err(Failure::Fatal(format!("find_all_elements: unexpected shape {other}"))),
         }
+    }
+
+    /// [`find_all`](Self::find_all), narrowed to the one element `sel`'s
+    /// `nth` picks when it has one (empty when there are fewer).
+    fn find_picked(&mut self, sel: &Selector) -> Result<Vec<Value>, Failure> {
+        let all = self.find_all(sel)?;
+        Ok(match sel.nth {
+            Some(n) => all.into_iter().nth(n).into_iter().collect(),
+            None => all,
+        })
     }
 }
 

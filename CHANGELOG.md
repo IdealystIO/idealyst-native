@@ -2086,6 +2086,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`App::first_of` waits for whichever of several selectors shows**
+  (`robot-test` minor; #3630). `app.first_of(&[Selector::label("Continue"),
+  Selector::label("Submit")])` returns the index of the first selector
+  that matches a visible element (the earlier one when both show),
+  traced and bounded by the app's timeout. A flow that ends one of two
+  ways no longer waits out a fixed window for one of them.
+  [Robot](docs/robot.md#robot-test-idea_test).
+
 - **`App::wait_until` for a suite's own waits** (`robot-test` minor;
   #3628). `app.wait_until("the stored rule", |app| …)` runs the closure
   until it returns `Ok(value)`, every 50 ms up to the app's timeout, and

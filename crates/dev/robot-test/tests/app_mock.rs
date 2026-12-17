@@ -81,6 +81,8 @@ struct Mock {
     /// `tap_native` / `wait_settled` calls still to answer "not settled" (a
     /// wait in the app that ran out with `load` pending; the tap not run).
     unsettled: u32,
+    /// `find_all_elements` looks for "submit": it shows from the third.
+    either_looks: u32,
 }
 
 /// A mock app:
@@ -242,6 +244,21 @@ fn respond(cmd: &str, args: &Value, m: &mut Mock) -> Result<Value, String> {
         "find_all_elements" if args.get("label").is_some() || args.get("within").is_some() || args.get("label_contains").is_some() => {
             json!(find_in_form(args, m.old_app))
         }
+        // A wizard step that ends one of two ways: "continue" is mounted
+        // but hidden (the step under the top one), "submit" shows on the
+        // third look.
+        "find_all_elements" if args.get("test_id").is_some() => match args["test_id"].as_str() {
+            Some("continue") => json!([{ "id": 70, "kind": "Button", "label": "Continue", "test_id": "continue", "visible": false }]),
+            Some("submit") => {
+                m.either_looks += 1;
+                if m.either_looks >= 3 {
+                    json!([{ "id": 71, "kind": "Button", "label": "Submit", "test_id": "submit", "visible": true }])
+                } else {
+                    json!([])
+                }
+            }
+            _ => json!([]),
+        },
         "find_all_elements" => match args.get("kind").and_then(|v| v.as_str()) {
             Some("TextInput") => json!([field(m, 11), field(m, 12)]),
             _ => json!([]),
@@ -1367,4 +1384,26 @@ fn wait_until_asks_again_until_the_condition_holds_then_fails_naming_it() {
         app.wait_until("a row that never lands", |_| Err::<(), _>("no row".to_string()));
     });
     assert!(msg.contains("a row that never lands") && msg.contains("no row"), "got: {msg}");
+}
+
+/// A flow that ends one of two ways waits for whichever shows: a hidden
+/// match doesn't count, and the answer is the index of the one that
+/// showed, as soon as it does — no fixed window for the other.
+#[test]
+fn first_of_waits_for_whichever_selector_shows_and_names_them_when_none_does() {
+    let (addr, state) = spawn_mock_app_with(Mock::default());
+    let mut app = App::connect(addr).unwrap();
+    let got = app.first_of(&[Selector::test_id("continue"), Selector::test_id("submit")]);
+    assert_eq!(got, 1);
+    assert_eq!(state.lock().unwrap().either_looks, 3, "answered on the look it showed");
+    // The earlier selector wins a tie, and `nth` narrows a selector.
+    assert_eq!(app.first_of(&[Selector::test_id("submit"), Selector::role("TextInput").nth(1)]), 0);
+    assert_eq!(app.first_of(&[Selector::test_id("continue"), Selector::role("TextInput").nth(1)]), 1);
+
+    app.set_timeout(Duration::from_millis(200));
+    let msg = panic_message(|| {
+        app.first_of(&[Selector::test_id("continue"), Selector::test_id("nothing")]);
+    });
+    assert!(msg.contains("first_of([test_id(\"continue\"), test_id(\"nothing\")])"), "got: {msg}");
+    assert!(msg.contains("none of them is visible"), "got: {msg}");
 }

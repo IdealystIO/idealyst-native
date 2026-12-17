@@ -825,6 +825,11 @@ fn sign_in(app: &mut App) {
   several elements at once) instead of a `sleep` loop; read the app
   inside with the reads that don't wait (`count()`, `is_visible()`,
   `signal(..).value()`).
+- Either way: `app.first_of(&[Selector::label("Continue"),
+  Selector::label("Submit")])` waits until one of the selectors matches a
+  visible element and returns its index (the earlier one when both show),
+  for a flow that ends one of two ways; it panics naming them all after
+  the timeout.
 - Read: `state()` ([`ElementState`]), `is_visible()`, `label()`, `count()`.
 - Assert: `assert_visible`, `assert_hidden`, `assert_in_viewport`, `assert_text`,
   `assert_text_contains`, `assert_value`, `assert_checked`,
