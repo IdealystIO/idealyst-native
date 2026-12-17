@@ -1535,6 +1535,10 @@ activates at exactly the same width everywhere:
   SSR first paint is already responsive — no JS needed to pick the
   bucket. Each `@media` rule holds only what its block sets, so stacked
   rules cascade exactly like the native merge.
+  Stacked rules resolve by sheet order, so the backend keeps one copy of
+  each class's rules, base first and breakpoints ascending, for as long
+  as any element uses the class. A remounted component reuses that copy
+  (see the [web backend README](../crates/backend/web/README.md#style-architecture)).
 - **Native** turns every active breakpoint on and resolves once. The
   framework reads the viewport bucket (re-firing only when the *bucket*
   changes), and the apply-style effect re-resolves with the active

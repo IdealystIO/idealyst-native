@@ -647,7 +647,15 @@ pub struct WebBackend {
     /// batch flushes, so recycling the slot before then deletes the
     /// rule out from under a painted element. `flush_pending_classes`
     /// moves these to `free_rule_indices` once the swaps are applied.
+    /// Pre-generated classes only; dynamic entries defer as a whole
+    /// through `pending_rule_releases`.
     pub(crate) quarantined_rule_indices: Vec<u32>,
+    /// Dynamic entries whose refcount reached zero this turn, still in
+    /// `dynamic_by_content` with their rules live. A re-mint of the same
+    /// content before the flush revives the entry instead of inserting a
+    /// second copy of the class; `flush_pending_classes` retires the rest
+    /// (`WebBackend::retire_dynamic_rule`).
+    pub(crate) pending_rule_releases: Vec<std::rc::Rc<DynamicPtrEntry>>,
     /// CSS rule index of the `:root { --token: value; ... }` block
     /// that holds the active theme's token variables. `None` until the
     /// first `install_theme_variables` call. On theme swap we reach
@@ -755,7 +763,9 @@ pub(crate) struct DynamicPtrEntry {
     /// CSS rule. Bumped on every apply that resolves to this
     /// content; decremented when the slot is replaced or the node
     /// unmounts. When it hits zero, the `dynamic_by_content`
-    /// entry (and the rules it owns) gets dropped.
+    /// entry (and the rules it owns) is retired at the next class
+    /// flush unless a re-mint revives it first — see
+    /// `WebBackend::release_dynamic_rule`.
     pub(crate) refcount: std::cell::Cell<u32>,
 }
 
@@ -1343,6 +1353,7 @@ impl WebBackend {
             dynamic_by_ptr: FxHashMap::default(),
             free_rule_indices: Vec::new(),
             quarantined_rule_indices: Vec::new(),
+            pending_rule_releases: Vec::new(),
             theme_root_rule_index: None,
             app_bg_rule_index: None,
             scrollbar_rule_indices: Vec::new(),
@@ -1924,6 +1935,7 @@ impl WebBackend {
         self.class_queue.flush();
         // Every queued swap is on its node now: no element still carries
         // a class whose rule was released this turn.
+        self.retire_pending_rule_releases();
         self.free_rule_indices.append(&mut self.quarantined_rule_indices);
     }
 

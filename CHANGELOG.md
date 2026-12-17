@@ -6536,6 +6536,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **backend-web** — A remounted component's breakpoint rules no longer
+  lose to the old instance's. On a screen swap the old instance released
+  its class and the new one minted a second copy of the same class into
+  lower stylesheet slots. The old copy's slots were then recycled one at a
+  time, and while its `(min-width: 640px)` rule outlived its
+  `(min-width: 1024px)` rule it beat the new copy's, so CrewForge's page
+  toolbar gutter dropped from 28 to 24px on tab switches. A released class
+  now stays live until the class flush, so a remount in the same turn
+  reuses the one copy, and a retired rule group's slots are all blanked
+  together before reuse (#3671). Patch.
+
 - **host-winit** — Minimizing a GPU-host window on Windows no longer lays
   the app out at a 1×1 viewport. Windows resizes a minimized window to
   0×0; the host passed that on, so every breakpoint went to `xs` (and back

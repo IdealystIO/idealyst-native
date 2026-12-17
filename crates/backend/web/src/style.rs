@@ -60,6 +60,11 @@ pub(crate) fn easing_to_css(e: Easing) -> &'static str {
 /// It targets a class no element ever carries, so it matches nothing.
 const REJECTED_RULE_PLACEHOLDER: &str = ".__idl-rejected-rule{}";
 
+/// What a retired rule group's slots hold until they are recycled (see
+/// `WebBackend::retire_dynamic_rule`). Matches no element, so a
+/// partly recycled group can never leave live overlays behind.
+const RETIRED_RULE_PLACEHOLDER: &str = ".__idl-retired-rule{}";
+
 /// Insert `rule` into `sheet` at `idx`, returning the index it landed at —
 /// **without ever panicking on a browser rejection**.
 ///
@@ -420,20 +425,30 @@ impl WebBackend {
     /// sidebar's content jumping to `margin-left: 0` and sliding back).
     /// So with the batched path live the slot is quarantined until
     /// `flush_pending_classes` has applied the swaps.
+    ///
+    /// Used for pre-generated classes. Dynamic classes go through
+    /// `release_dynamic_rule`, which defers the whole entry rather than
+    /// single slots.
     pub(crate) fn delete_class_rule(&mut self, idx: u32) {
-        // The batch flushes on the INSTALLED backend, so only that one
-        // has a flush to wait for. `RefCell::as_ptr` takes no borrow.
-        let this: *const WebBackend = self;
-        let batched = crate::WEB_BACKEND_HANDLE
-            .with(|s| s.borrow().as_ref().and_then(|w| w.upgrade()))
-            .is_some_and(|rc| std::ptr::eq(rc.as_ptr(), this));
-        if batched {
+        if self.class_batch_is_live() {
             self.quarantined_rule_indices.push(idx);
             self.schedule_class_flush();
         } else {
             // Class swaps are synchronous `setAttribute`s here.
             self.free_rule_indices.push(idx);
         }
+    }
+
+    /// Whether this backend's class swaps ride the batched queue (and so
+    /// a `flush_pending_classes` will come). The batch flushes on the
+    /// INSTALLED backend only; any other instance (tests, a second
+    /// backend) applies classes synchronously. `RefCell::as_ptr` takes no
+    /// borrow.
+    fn class_batch_is_live(&self) -> bool {
+        let this: *const WebBackend = self;
+        crate::WEB_BACKEND_HANDLE
+            .with(|s| s.borrow().as_ref().and_then(|w| w.upgrade()))
+            .is_some_and(|rc| std::ptr::eq(rc.as_ptr(), this))
     }
 }
 
@@ -1156,26 +1171,106 @@ impl WebBackend {
     /// hashed `content_key` to find the `dynamic_by_content` slot
     /// just to bump a counter; at 20 k Effects per SHARED fan-out
     /// that was ~6 ms of needless HashMap probing per bump.
+    ///
+    /// When the count hits zero the entry is NOT retired on the spot
+    /// while the batched class path is live: it joins
+    /// `pending_rule_releases` and stays in both maps, rules intact,
+    /// until `flush_pending_classes` retires it. Two reasons:
+    ///
+    /// - A node that released the class may still carry it until the
+    ///   queued class swap lands (the quarantine rule on
+    ///   [`Self::delete_class_rule`]), so the rules must outlive the turn.
+    /// - A screen swap unmounts the old instance and mounts the new one
+    ///   in the same turn. Keeping the entry findable lets the new
+    ///   instance REVIVE it (its cache hit bumps the count back from
+    ///   zero) instead of minting a second copy of the same class. A
+    ///   second copy lands in recycled slots below the first, so the two
+    ///   copies' `@media` rules interleave; the moment one of the old
+    ///   copy's slots was recycled, its leftover `(min-width: 640px)`
+    ///   rule sat after the new `(min-width: 1024px)` rule and won —
+    ///   CrewForge's page-toolbar gutter dropping 28 → 24px on every tab
+    ///   switch (LumiTask #3671).
     pub(crate) fn release_dynamic_rule(&mut self, shared: &std::rc::Rc<DynamicPtrEntry>) {
         let new_count = shared.refcount.get().saturating_sub(1);
         shared.refcount.set(new_count);
         if new_count != 0 {
             return;
         }
-        // Cold path: the last slot referencing this rule just
-        // dropped. Walk the maps to free the CSS rules + their
-        // index slots. The pointer-cache `retain` is O(N) on the
-        // map size, but the map only holds one entry per unique
-        // resolved-Rc currently in use, so this stays tiny.
-        if let Some(rule) = self.dynamic_by_content.remove(shared.content_key.as_str()) {
-            self.dynamic_by_ptr
-                .retain(|_, v| !std::rc::Rc::ptr_eq(v, &rule.shared));
-            let _t = PhaseTimer::start("delete_rule");
-            self.delete_class_rule(rule.rule_index);
-            for idx in rule.state_rule_indices {
-                self.delete_class_rule(idx);
+        if self.class_batch_is_live() {
+            self.pending_rule_releases.push(shared.clone());
+            self.schedule_class_flush();
+        } else {
+            // Class swaps are synchronous `setAttribute`s here: nothing
+            // can still carry the class, and no flush will come.
+            self.retire_dynamic_rule(shared);
+        }
+    }
+
+    /// Retire every entry `release_dynamic_rule` deferred this turn whose
+    /// count is still zero. Called by `flush_pending_classes` after the
+    /// class queue has applied its swaps, so no element carries a retired
+    /// class any more.
+    pub(crate) fn retire_pending_rule_releases(&mut self) {
+        let pending = std::mem::take(&mut self.pending_rule_releases);
+        for shared in &pending {
+            self.retire_dynamic_rule(shared);
+        }
+    }
+
+    /// Drop a dynamic entry whose count is zero: remove it from both
+    /// caches and free all of its rule slots in one synchronous pass.
+    ///
+    /// A no-op when the entry was revived (count above zero) or already
+    /// retired — an entry that hits zero twice in one turn sits in
+    /// `pending_rule_releases` twice, and the map may by then hold a
+    /// different entry for the key, hence the `Rc::ptr_eq` guard.
+    ///
+    /// A freed slot keeps its rule text until `insert_rule_raw` /
+    /// `insert_rule_group` recycles it, and slots recycle one at a time
+    /// as unrelated classes mint. For a single-rule class that leftover
+    /// is inert: the class name is the hash of the rule content, so any
+    /// later element carrying the class gets an identical body. For a
+    /// RULE GROUP (base + `@media` / `@container` / state overlays) it is
+    /// not: once some of the group's slots have been recycled, the rest
+    /// form a partial copy, and a re-mint of the class into lower slots
+    /// loses to it — the old base or a lower breakpoint overlay sitting
+    /// after the new higher one. So a group's slots are overwritten with
+    /// a never-matching placeholder here, all of them before this
+    /// function returns. The extra `deleteRule` + `insertRule` per slot
+    /// is paid only by groups; single-rule classes, the bulk of the
+    /// churn, keep the free-list-only release.
+    fn retire_dynamic_rule(&mut self, shared: &std::rc::Rc<DynamicPtrEntry>) {
+        if shared.refcount.get() != 0 {
+            return;
+        }
+        let owned = self
+            .dynamic_by_content
+            .get(shared.content_key.as_str())
+            .is_some_and(|rule| std::rc::Rc::ptr_eq(&rule.shared, shared));
+        if !owned {
+            return;
+        }
+        let Some(rule) = self.dynamic_by_content.remove(shared.content_key.as_str()) else {
+            return;
+        };
+        // The pointer-cache `retain` is O(N) on the map size, but the
+        // map only holds one entry per unique resolved-Rc currently in
+        // use, so this stays tiny.
+        self.dynamic_by_ptr
+            .retain(|_, v| !std::rc::Rc::ptr_eq(v, &rule.shared));
+        let _t = PhaseTimer::start("delete_rule");
+        if !rule.state_rule_indices.is_empty() {
+            let sheet = self.sheet();
+            for &idx in std::iter::once(&rule.rule_index).chain(&rule.state_rule_indices) {
+                // Net-zero index change, as in the recycle path.
+                let _ = sheet.delete_rule(idx);
+                insert_rule_or_placeholder(&sheet, RETIRED_RULE_PLACEHOLDER, idx);
             }
         }
+        // Past the class flush (or on the synchronous path), so the slots
+        // go straight to the free list without quarantine.
+        self.free_rule_indices.push(rule.rule_index);
+        self.free_rule_indices.extend_from_slice(&rule.state_rule_indices);
     }
 
     /// Mint a class name for a `StyleApplication` without applying
@@ -1423,5 +1518,175 @@ mod z_index_tests {
         seat_el.remove();
         let other_el: web_glue::dom::Element = other.dyn_into().unwrap();
         other_el.remove();
+    }
+
+    /// LumiTask #3671 (CrewForge #3645): switching tabs made the page
+    /// toolbar's gutter drop from 28px to 24px for a frame or more.
+    /// `PageToolbarSeat` carries a base rule plus `(min-width: 640px)` and
+    /// `(min-width: 1024px)` overlays, which resolve by sheet order. The
+    /// old page unmounted (entry dropped, slots quarantined with their
+    /// rules still in the sheet) and the new page re-minted the same class
+    /// as a SECOND copy in lower recycled slots; the old copy's slots were
+    /// then recycled one at a time as unrelated classes minted, and while
+    /// its 640 rule outlived its 1024 rule it sat after the new 1024 rule
+    /// and won.
+    ///
+    /// This drives the stylesheet bookkeeping directly on the INSTALLED
+    /// (batched) backend, which is where releases defer to the class
+    /// flush, and checks after every step that the sheet holds exactly one
+    /// live copy of the class, in ascending breakpoint order, and that the
+    /// element's computed padding is the one the highest matching overlay
+    /// sets. Overlays are `sm`/`md` (640/768px) rather than CrewForge's
+    /// 1024 so the cascade check still bites in a small headless window;
+    /// the ordering check does not depend on the viewport at all. A
+    /// browser test because the bookkeeping is CSSOM indices, which only
+    /// exist in a real `CSSStyleSheet`.
+    #[wasm_bindgen_test]
+    async fn regression_remounted_breakpoint_rules_never_lose_to_the_old_instance() {
+        use runtime_shared::Breakpoint;
+        crate::tests::install_mount();
+        crate::install_scheduler();
+        let shared = Rc::new(std::cell::RefCell::new(WebBackend::new("#app")));
+        crate::install_text_batcher(&shared);
+        let _ = shared.borrow_mut().sheet();
+        let window = web_glue::dom::window().unwrap();
+        let doc = window.document().unwrap();
+        let app = doc.get_element_by_id("app").unwrap();
+
+        let px = |v: f32| Some(Tokenized::Literal(Length::Px(v)));
+        let pad = |v: f32| Rc::new(StyleRules { padding_left: px(v), ..Default::default() });
+        let margin = |v: f32| Rc::new(StyleRules { margin_left: px(v), ..Default::default() });
+        // Fresh Rcs per mount, as a rebuilt screen hands the backend.
+        let seat = |b: &mut WebBackend, node: &web_glue::dom::Node| {
+            b.apply_styled_variants_impl(
+                node,
+                &pad(16.0),
+                &[],
+                &[(Breakpoint::Sm, pad(24.0)), (Breakpoint::Md, pad(28.0))],
+                &[],
+            );
+        };
+        let new_node = || {
+            let node = crate::primitives::view::create(&mut shared.borrow_mut());
+            app.append_child(&node).unwrap();
+            node
+        };
+        let class_of = |node: &web_glue::dom::Node| {
+            let mut b = shared.borrow_mut();
+            let id = b.node_id(node);
+            b.dynamic.get(&id).expect("styled node holds a dynamic slot").shared.class_name.clone()
+        };
+        let unstyle = |node: &web_glue::dom::Node| {
+            let mut b = shared.borrow_mut();
+            let id = b.node_id(node);
+            b.drop_dynamic_slot(id);
+        };
+        // The class's live rules in sheet order, each tagged by its
+        // condition: "base", "640px" or "768px".
+        let live_rules = |class: &str| -> Vec<&'static str> {
+            let sheet = shared.borrow_mut().sheet();
+            let rules = sheet.css_rules().unwrap();
+            let needle = format!(".{class} ");
+            let mut out = Vec::new();
+            for i in 0..rules.length() {
+                let text = rules.get(i).unwrap().css_text();
+                if !text.contains(&needle) {
+                    continue;
+                }
+                out.push(if text.contains("640px") {
+                    "640px"
+                } else if text.contains("768px") {
+                    "768px"
+                } else {
+                    "base"
+                });
+            }
+            out
+        };
+        let matches = |q: &str| window.match_media(q).unwrap().unwrap().matches();
+        let expected_padding = if matches("(min-width: 768px)") {
+            "28px"
+        } else if matches("(min-width: 640px)") {
+            "24px"
+        } else {
+            "16px"
+        };
+        // `carrier` is an element whose class attribute already names the
+        // class: a mount's class swap lands at the flush, so same-turn
+        // steps check an element styled in an earlier turn.
+        let assert_one_ordered_copy = |class: &str, carrier: Option<&web_glue::dom::Node>, step: &str| {
+            assert_eq!(
+                live_rules(class),
+                ["base", "640px", "768px"],
+                "{step}: one copy of the class's rules, base then ascending breakpoints",
+            );
+            let Some(node) = carrier else { return };
+            let el: &web_glue::dom::Element = node.unchecked_ref();
+            let cs = window.get_computed_style(el).unwrap().unwrap();
+            assert_eq!(
+                cs.get_property_value("padding-left").unwrap(),
+                expected_padding,
+                "{step}: the highest matching breakpoint sets the padding",
+            );
+        };
+
+        // Free slots BELOW the seat's rules, as a long-running page has:
+        // three single-rule classes minted first, released after the seat.
+        let fillers: Vec<_> = (0..3).map(|_| new_node()).collect();
+        for (i, f) in fillers.iter().enumerate() {
+            shared.borrow_mut().apply_style_impl(f, &margin(1.0 + i as f32));
+        }
+        let a = new_node();
+        seat(&mut shared.borrow_mut(), &a);
+        let class = class_of(&a);
+        for f in &fillers {
+            unstyle(f);
+        }
+        crate::tests::sleep_ms(0).await;
+        assert_one_ordered_copy(&class, Some(&a), "A mounted");
+
+        // Mount A, mount B, unmount A: B shares A's copy throughout.
+        let b = new_node();
+        seat(&mut shared.borrow_mut(), &b);
+        assert_eq!(class_of(&b), class, "same content mints the same class");
+        assert_one_ordered_copy(&class, Some(&a), "B mounted beside A");
+        unstyle(&a);
+        assert_one_ordered_copy(&class, Some(&a), "A unmounted, same turn");
+        crate::tests::sleep_ms(0).await;
+        assert_one_ordered_copy(&class, Some(&b), "A unmounted, after the flush");
+
+        // The screen swap: the old instance unmounts and the new one
+        // mounts in one turn. Pre-fix the new one minted a second copy
+        // into the lower free slots here.
+        let c = new_node();
+        unstyle(&b);
+        seat(&mut shared.borrow_mut(), &c);
+        assert_one_ordered_copy(&class, Some(&b), "swap, same turn");
+        crate::tests::sleep_ms(0).await;
+        assert_one_ordered_copy(&class, Some(&c), "swap, after the flush");
+        // Unrelated mints recycle free slots one at a time. Pre-fix the
+        // first one overwrote the old copy's 768 rule and left its 640
+        // rule after the new 768 rule: padding 24px at 768+.
+        for (i, f) in fillers.iter().enumerate() {
+            shared.borrow_mut().apply_style_impl(f, &margin(10.0 + i as f32));
+            assert_one_ordered_copy(&class, Some(&c), &format!("unrelated mint {i}"));
+        }
+
+        // Released across turns: once retired, no rule of the class may
+        // stay live, or a later re-mint into lower slots competes with
+        // the leftovers.
+        unstyle(&c);
+        crate::tests::sleep_ms(0).await;
+        assert_eq!(live_rules(&class), Vec::<&str>::new(), "a retired group leaves no live rule");
+        let d = new_node();
+        seat(&mut shared.borrow_mut(), &d);
+        assert_one_ordered_copy(&class, None, "re-mounted after retirement");
+        crate::tests::sleep_ms(0).await;
+        assert_one_ordered_copy(&class, Some(&d), "re-mounted, after the flush");
+
+        for node in fillers.iter().chain([&a, &b, &c, &d]) {
+            let el: &web_glue::dom::Element = node.unchecked_ref();
+            el.remove();
+        }
     }
 }

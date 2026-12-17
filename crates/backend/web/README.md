@@ -123,25 +123,49 @@ the backend up by hand must call them.
 
 ## Style architecture
 
-Two distinct caches:
+All minted classes live in one shared `<style>` sheet. Two caches map
+resolved styles to classes, both keyed by content (the class name is a
+hash of the rule content, so equal content always names the same class)
+and both refcounted:
 
-1. **Pre-generated cache.** Holds classes minted via `register_stylesheet`,
-   keyed by variant combinations × theme. Content-keyed and shared across
-   nodes. Lifecycle is anchored by the framework's `register_stylesheet` /
-   `unregister_stylesheet` calls.
-2. **Dynamic slots, one per styled node.** When a node's resolved style
-   doesn't match any pre-generated class, the backend mints a per-node class
-   for it. Each styled node owns at most one dynamic class. When the
-   resolved style changes:
-   1. Mint the new class (insert a CSS rule).
-   2. Swap the node's `className`.
-   3. Remove the old class's CSS rule.
+1. **Pre-generated cache.** Classes minted via `register_stylesheet`, one
+   flat rule each. Lifecycle follows the framework's `register_stylesheet`
+   / `unregister_stylesheet` calls.
+2. **Dynamic cache.** Classes minted at apply time when a node's resolved
+   style matches no pre-generated class. Every node that resolves to the
+   same content shares one entry; each styled node holds at most one
+   dynamic slot. A class with `state`, `breakpoint` or `container` blocks
+   is a **rule group**: the base rule, then `@media (min-width: …)`
+   overlays in ascending breakpoint order, then `@container` overlays,
+   then state pseudo-class rules, inserted together by
+   `insert_rule_group` with ascending physical indices. The overlays have
+   the base's specificity and win only by sheet order, so that order is
+   the contract.
 
-Dynamic classes are not shared across nodes; two nodes with the same
-dynamic style get separate classes. The cost (slight CSS duplication) is
-intentional: it eliminates content-keyed cache contention for per-instance
-values and keeps dynamic-class lifecycle simple (one class per node,
-replaced atomically).
+Rule slots are recycled, not deleted: freeing a rule records its index,
+and the next insert replaces it in place (`deleteRule` + `insertRule` at
+the same index), so no other index moves. The rules for the class
+lifecycle:
+
+- **One copy per class.** When a dynamic entry's refcount reaches zero it
+  stays in the cache, rules intact, until the next class flush
+  (`flush_pending_classes`, a microtask). A remount in the same turn (a
+  screen swap: the old instance unmounts, the new one mounts) revives the
+  entry. Without this the new instance minted a second copy of the class
+  into lower recycled slots, the two copies' `@media` rules interleaved,
+  and a leftover lower-breakpoint rule from the old copy beat the new
+  copy's higher one (LumiTask #3671).
+- **A group retires as a whole.** At the flush, a retired rule group's
+  slots are all overwritten with a never-matching placeholder in one
+  synchronous pass before they join the free list. Freed slots otherwise
+  keep their old text until recycled, one at a time, and a partly
+  recycled group left live overlays that a later re-mint of the same
+  class lost to. A single-rule class skips the overwrite: its leftover
+  text is identical to any later copy, so it cannot change the cascade.
+- **Rules outlive the turn.** A restyled node keeps its old class until
+  the batched class swap lands at the flush, so neither the deferred
+  dynamic release nor a pre-generated class's quarantined slot is reused
+  before then.
 
 ## Animation
 
