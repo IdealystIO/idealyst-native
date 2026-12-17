@@ -19,6 +19,12 @@
 //! compounds with hover/press feedback, the `selected` accent fill, the
 //! `size` steps), `icon` (the vector icon's square) and `glyph` (the text
 //! glyph, in the fill's foreground).
+//!
+//! On phones the square is at least 44 × 44 pt whatever its `size`
+//! ([`touch_target`](crate::touch::touch_target), as on `Button`): the
+//! floor sits on the `Xs` base and releases at `Md`, or where the app's
+//! `set_touch_target_release` puts it. Opt one button out with
+//! `styles = IconButtonSlotStyles::default().root(no_touch_target())`.
 
 use std::rc::Rc;
 
@@ -138,6 +144,11 @@ component_styles! {
 /// the `selected` accent fill — the tone's solid fill and its on-fill
 /// text, so a Ghost tool button fills with the accent when active.
 fn root_surfaces(s: &mut SlotRestyle<'_, IconButtonStyles>) {
+    // The phone tap-target floor, as on `Button`: at least 44 × 44 pt at
+    // `Xs`/`Sm`, the `size` step's square from the release breakpoint up.
+    // The `size` arms set `width`/`height`, never `min_*`, so the floor
+    // holds for every step (a `min_*` wins over the fixed side).
+    crate::touch::touch_target(s);
     let tones = semantic_tones();
     // A button is a control: `outlined` rests on the theme's control
     // fill (`variant::control_recipes`).
@@ -250,7 +261,9 @@ pub struct IconButtonProps {
     /// Surface treatment (Filled, Ghost, Soft, …, or an app value). Default
     /// Filled.
     pub variant: IconButtonVariant,
-    /// Square dimension preset (Sm, Md, Lg). Default Md.
+    /// Square dimension preset (Sm, Md, Lg). Default Md. On phones (`Xs`/`Sm`
+    /// breakpoints) every size is floored at a 44 pt tap target — see
+    /// [`crate::touch`] for the rule and the opt-out.
     pub size: IconButtonSize,
     /// When `true`, blocks the press and dims the button. Default `false`.
     /// For reactive disabling, read a signal in the enclosing render scope
@@ -610,6 +623,45 @@ mod tests {
             let selected = resolve_style(&root_app(IconButton(&props(true))));
             let accent = with_idea_theme(|t| ToneRef::default().0.fill_bg(t));
             assert_eq!(selected.background, Some(accent), "selected keeps the accent fill over the new value");
+            reset_styles();
+        });
+    }
+
+    /// CrewForge #3638: at a 390-wide viewport an IconButton (the sidebar's
+    /// "Menu" toggle) measured 34 × 34, under the 44 pt tap target `Button`
+    /// already met — IconButton had no floor at all. Every size is now
+    /// floored on `Xs` and `Sm` and keeps its square from `Md` up, with
+    /// nothing else changed across widths.
+    #[test]
+    fn regression_3638_icon_button_meets_the_touch_floor_on_phones_only() {
+        use crate::touch::MIN_TOUCH_TARGET_PX;
+        let at = |app: &runtime_core::StyleApplication, overlays: &[&'static str]| {
+            resolve_style(&overlays.iter().fold(app.clone(), |a, axis| a.with(*axis, "on")))
+        };
+        let min = |r: &StyleRules| {
+            (r.min_width.as_ref().map(|t| t.resolve()), r.min_height.as_ref().map(|t| t.resolve()))
+        };
+        with_test_world(|| {
+            reset_styles();
+            theme();
+            let floor = Some(Length::Px(MIN_TOUCH_TARGET_PX));
+            for size in [IconButtonSize::Sm, IconButtonSize::Md, IconButtonSize::Lg] {
+                let app = root_app(IconButton(&IconButtonProps {
+                    glyph: Reactive::Static("≡".into()),
+                    size: Reactive::Static(size),
+                    ..Default::default()
+                }));
+                let xs = at(&app, &[]);
+                assert_eq!(min(&xs), (floor, floor), "Xs floors {size:?}");
+                assert_eq!(min(&at(&app, &["__bp_sm"])), (floor, floor), "Sm keeps it for {size:?}");
+                let wide = at(&app, &["__bp_sm", "__bp_md"]);
+                assert_eq!(min(&wide), (Some(Length::Auto), Some(Length::Auto)), "Md releases {size:?}");
+                assert_eq!(
+                    StyleRules { min_width: None, min_height: None, ..(*wide).clone() },
+                    StyleRules { min_width: None, min_height: None, ..(*xs).clone() },
+                    "the floor is the only thing that varies with width"
+                );
+            }
             reset_styles();
         });
     }

@@ -319,7 +319,10 @@ pub fn icon_button() -> Element {
         ui! {
             Section(title = "Sizes".to_string()) {
                 P(content = "Sm / Md / Lg map to 24 / 32 / 48 px squares — a closed enum \
-                    because the size controls the square footprint.".to_string())
+                    because the size controls the square footprint. On a phone every size is at \
+                    least a 44 pt tap target, as on Button: below the `Md` breakpoint the square \
+                    carries `min_width` / `min_height` of `idea_ui::touch::MIN_TOUCH_TARGET_PX`. \
+                    Opt one out with `styles = IconButtonSlotStyles::default().root(no_touch_target())`.".to_string())
                 DemoSurface { icon_button_size_row() }
             }
         },

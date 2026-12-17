@@ -912,7 +912,8 @@ pub fn select() -> Element {
                 optional muted description line under the label in the menu (the trigger \
                 shows only the label); the bound `Signal<String>` holds the active id. The value type is a string so it \
                 round-trips through URL params, persisted state, and analytics events \
-                without a generic.".to_string())
+                without a generic. On a phone each menu row is at least a 44 pt tap target \
+                tall, as a Menu row is; Autocomplete's rows share the style.".to_string())
             Demo(preview = Some(preview), controls = Some(controls))
         }
     }, ui! {

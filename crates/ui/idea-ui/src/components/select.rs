@@ -187,9 +187,15 @@ component_styles! {
             }
         }
 
-        /// One row in the menu.
+        /// One row in the menu. On a phone it is floored at the tap
+        /// target's height ([`crate::touch`]), as a `Menu` row is, with its
+        /// text centred in the row.
         slot option {
+            extend(option_touch_target)
             base(t) {
+                // A column whose text sits in the middle of the row, so the
+                // phone floor adds space above and below the label evenly.
+                justify_content: JustifyContent::Center,
                 background: Color("transparent".into()),
                 color: t.color.text(),
                 padding_vertical: t.spacing.xs(),
@@ -227,6 +233,9 @@ component_styles! {
                 on(t) {
                     flex_direction: FlexDirection::Row,
                     align_items: AlignItems::Center,
+                    // In a row the base's centring would move the checkbox
+                    // and label to the middle of the row's width.
+                    justify_content: JustifyContent::FlexStart,
                     gap: t.spacing.sm(),
                 }
             }
@@ -302,6 +311,13 @@ component_styles! {
             }
         }
     }
+}
+
+/// An option row's phone tap target: the height half of the shared floor,
+/// the same rule a `Menu` row takes. A row already spans its panel, so it
+/// needs no width floor.
+fn option_touch_target(s: &mut runtime_core::SlotRestyle<'_, SelectStyles>) {
+    crate::touch::touch_target_height(s);
 }
 
 /// Full-bleed, fully-transparent backdrop for the open menu: it catches the
@@ -1391,5 +1407,57 @@ mod tests {
                  --premint-only"
             );
     });
+    }
+    /// CrewForge #3612: at 390 wide a Select's and an Autocomplete's option
+    /// rows were shorter than a Menu's. Menu floored its `item` slot at the
+    /// phone tap target and the shared `option` slot (Select, Autocomplete
+    /// and the date pickers' footer row) had no floor. Every arm a row can
+    /// be drawn with (Select's `active` on/off, Autocomplete's keyboard
+    /// `cursor` and `multi` rows) now matches Menu's row: 44 tall on `Xs`
+    /// and `Sm`, its natural height from the release breakpoint up.
+    #[test]
+    fn regression_3612_option_rows_take_menus_touch_floor() {
+        use crate::components::menu::MenuStyles;
+        use crate::touch::MIN_TOUCH_TARGET_PX;
+        use runtime_core::StyleApplication;
+
+        fn at(app: StyleApplication, overlays: &[&'static str]) -> Rc<runtime_core::StyleRules> {
+            resolve_style(&overlays.iter().fold(app, |app, axis| app.with(*axis, "on")))
+        }
+        fn min_height(rules: &runtime_core::StyleRules) -> Option<Length> {
+            rules.min_height.as_ref().map(|t| t.resolve())
+        }
+        with_test_world(|| {
+            install_idea_theme(light_theme());
+            let menu_row = MenuStyles::item().into_style_application();
+            let floor = Some(Length::Px(MIN_TOUCH_TARGET_PX));
+            assert_eq!(min_height(&at(menu_row.clone(), &[])), floor, "Menu's row is the reference");
+            let rows = [
+                ("Select row", SelectStyles::option().into_style_application()),
+                ("Select's chosen row", SelectStyles::option().set(SelectActive::On).into_style_application()),
+                ("Autocomplete cursor row", SelectStyles::option().set(SelectActive::Cursor).into_style_application()),
+                ("Autocomplete multi row", SelectStyles::option().set(SelectMulti::On).into_style_application()),
+            ];
+            for (what, row) in rows {
+                for phone in [&[][..], &["__bp_sm"]] {
+                    let rules = at(row.clone(), phone);
+                    assert_eq!(min_height(&rules), floor, "{what} at {phone:?} is floored like a Menu row");
+                    assert_eq!(rules.min_width, None, "{what}: the height alone; a row spans its panel");
+                }
+                let wide = at(row.clone(), &["__bp_sm", "__bp_md"]);
+                assert_eq!(
+                    min_height(&wide),
+                    min_height(&at(menu_row.clone(), &["__bp_sm", "__bp_md"])),
+                    "{what} releases where a Menu row does"
+                );
+            }
+            // The floor's extra height goes above and below the label; a
+            // multi row (checkbox + label in a row) keeps them at its start.
+            let single = at(SelectStyles::option().into_style_application(), &[]);
+            assert_eq!(single.justify_content, Some(JustifyContent::Center));
+            let multi = at(SelectStyles::option().set(SelectMulti::On).into_style_application(), &[]);
+            assert_eq!(multi.justify_content, Some(JustifyContent::FlexStart));
+            assert_eq!(multi.align_items, Some(AlignItems::Center));
+        });
     }
 }

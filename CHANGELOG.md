@@ -11,6 +11,16 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **IconButton, and Select and Autocomplete rows, meet the 44 pt phone
+  tap target** (`idea-ui` minor; #3638, #3612). Below the touch release
+  (`Md`, or the app's `set_touch_target_release`) an `IconButton` of any
+  size is at least 44 × 44 pt, as `Button` already was, and a dropdown's
+  option row is at least 44 pt tall, as a `Menu` row already was, with
+  its label centred. Wider layouts are unchanged.
+  **Migration:** opt one IconButton out with
+  `styles = IconButtonSlotStyles::default().root(no_touch_target())`.
+  [Touch targets](crates/ui/idea-ui/src/touch.rs).
+
 - **Unknown keys in `dev.toml` stop `idealyst dev`** (`idealyst-cli`
   minor; #3594, #3598). The top level and the `[cache]`, `[pubsub]` and
   `[jobs]` tables reject fields they don't know, and the error names the
