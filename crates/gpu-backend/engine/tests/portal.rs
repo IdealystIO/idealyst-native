@@ -227,3 +227,62 @@ fn portal_focus_release_honours_the_on_blur_veto() {
     assert!(f.focused("inside"), "on_blur kept focus");
     f.app.stop();
 }
+
+/// `release_portal` keeps the trait's no-op on the GPU engine because a
+/// portal here is an ordinary node in the tree: when it unmounts, the
+/// scene's `release_subtree` frees its layout slot, its hoisted-portal
+/// mark and its content like any other node's, and it leaves the tree the
+/// dismiss and focus walks search. This pins that.
+#[test]
+fn an_unmounted_portal_is_released_with_its_content() {
+    use runtime_vocabulary::glue::when;
+    install_scheduler(Box::new(TestScheduler));
+    let host = render_wgpu::Host::new(Rc::new(NativeSkin::new(Platform::MacOs)), ColorScheme::Light);
+    let backend = host.backend().clone();
+    let shown: Rc<Cell<Option<runtime_world::Signal<bool>>>> = Rc::default();
+    let app = {
+        let shown = shown.clone();
+        newcore::start(backend.clone(), |_| {}, move || {
+            let show = runtime_world::signal(true);
+            shown.set(Some(show));
+            let portaled = when(
+                move || show.get(),
+                || {
+                    portal(PortalTarget::Viewport(ViewportPlacement::Center))
+                        .child(
+                            view(vec![])
+                                .with_style(StyleRules { width: px(CONTENT.0), height: px(CONTENT.1), ..Default::default() })
+                                .into_element(),
+                        )
+                        .build()
+                },
+                || view(vec![]).into_element(),
+            );
+            view(vec![portaled])
+                .with_style(StyleRules { width: pct(100.0), height: pct(100.0), ..Default::default() })
+                .into_element()
+        })
+    };
+    drain();
+    render_wgpu::lay_out(&backend, VIEWPORT);
+    let find = || {
+        fn find(n: &WgpuNode) -> Option<WgpuNode> {
+            if matches!(n.borrow().kind, NodeKind::Portal { .. }) {
+                return Some(n.clone());
+            }
+            n.borrow().children.iter().find_map(find)
+        }
+        find(&backend.borrow().root().expect("mounted"))
+    };
+    let portal_node = find().expect("the portal mounted");
+    let content = portal_node.borrow().children.first().cloned().expect("the portal holds its content");
+
+    shown.get().expect("the build ran").set(false);
+    newcore::flush_sync();
+    drain();
+    render_wgpu::lay_out(&backend, VIEWPORT);
+    assert!(find().is_none(), "the portal left the tree");
+    assert!(backend.borrow().is_released(&portal_node), "its layout slot is freed");
+    assert!(backend.borrow().is_released(&content), "and its content's");
+    app.stop();
+}

@@ -2157,6 +2157,7 @@ fn walk<'a>(
                         push_scrollbar_thumbs(
                             rects,
                             text_area_thumb((x, y, w, h), content.3, lines_h, -text_offset_y),
+                            backend.scrollbar_thumb,
                         );
                     }
                     // The focused field's selection (or caret), for its
@@ -2742,7 +2743,11 @@ fn paint_scrollbars(
     rects: &mut Vec<RectInstance>,
 ) {
     let content = scrollview_content_extent(backend, node);
-    push_scrollbar_thumbs(rects, scrollbar_thumbs(axis, (x, y, w, h), content, (offset_x, offset_y)));
+    push_scrollbar_thumbs(
+        rects,
+        scrollbar_thumbs(axis, (x, y, w, h), content, (offset_x, offset_y)),
+        backend.scrollbar_thumb,
+    );
 }
 
 /// The overlay scrollbar thumb of a text area whose lines overflow it:
@@ -2761,11 +2766,18 @@ fn text_area_thumb(frame: (f32, f32, f32, f32), room: f32, lines_h: f32, scroll:
 }
 
 /// Push overlay scrollbar thumbs (`[x, y, w, h]`) as rects.
-fn push_scrollbar_thumbs(rects: &mut Vec<RectInstance>, thumbs: Vec<[f32; 4]>) {
-    // Track color: translucent black overlay (works on light + dark
-    // backgrounds without a theme-bound resolve). Drawn in sRGB
-    // and linearized below.
-    const THUMB_SRGB: [f32; 4] = [0.0, 0.0, 0.0, 0.35];
+/// The overlay scrollbar thumb before a theme sets one: translucent
+/// black, sRGB.
+pub(crate) const DEFAULT_SCROLLBAR_THUMB: [f32; 4] = [0.0, 0.0, 0.0, 0.35];
+
+/// Stage overlay scrollbar thumbs in `theme_thumb`, the theme's thumb
+/// color (`AppEnvOps::set_scrollbar_theme`, resolved), or
+/// [`DEFAULT_SCROLLBAR_THUMB`] before any. The default barely shows on a
+/// dark theme, which is why the theme's is honoured. Overlay scrollbars
+/// draw no track, so the theme's track color has nothing to paint, as on
+/// the native overlay scrollbars.
+fn push_scrollbar_thumbs(rects: &mut Vec<RectInstance>, thumbs: Vec<[f32; 4]>, theme_thumb: Option<[f32; 4]>) {
+    let thumb = theme_thumb.unwrap_or(srgb_rgba_to_linear(DEFAULT_SCROLLBAR_THUMB));
     let radius = SCROLLBAR_WIDTH * 0.5;
 
     for rect in thumbs {

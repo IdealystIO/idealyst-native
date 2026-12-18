@@ -6602,6 +6602,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **render-wgpu** — The GPU engine's overlay scrollbar thumb takes the
+  theme's thumb color (`set_scrollbar_theme`); its own translucent black
+  all but disappeared on a dark theme. Overlay scrollbars draw no track,
+  so the track color has nothing to paint.
+
 - **render-wgpu, render-text, host-web** — Declared typefaces work on
   the GPU engine. `register_typeface` was a no-op, and text looked a
   typeface up by its declared family name among the loaded fonts' own

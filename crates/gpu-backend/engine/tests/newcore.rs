@@ -432,6 +432,35 @@ fn realize_builds_live_node_tree_and_finish_records_root() {
     app.stop();
 }
 
+/// A button whose label follows a signal redraws it on the GPU engine. The
+/// engine keeps `update_button_label`'s default, which forwards to
+/// `update_text`; that sets a button node's label and its text buffer.
+#[test]
+fn a_reactive_button_label_updates_through_update_text() {
+    ensure_test_scheduler();
+    let count: Rc<Cell<Option<runtime_world::Signal<u32>>>> = Rc::default();
+    let app = {
+        let count = count.clone();
+        boot(move || {
+            let n = signal(0u32);
+            count.set(Some(n));
+            button().label(move || format!("Pressed {}", n.get())).on_press(|| {}).build()
+        })
+    };
+    drain();
+    let root = root_of(&app);
+    let label = |root: &WgpuNode| match &root.borrow().kind {
+        NodeKind::Button { label, .. } => label.clone(),
+        other => panic!("a button, got {other:?}"),
+    };
+    assert_eq!(label(&root), "Pressed 0");
+    count.get().expect("the build ran").set(3);
+    newcore::flush_sync();
+    drain();
+    assert_eq!(label(&root), "Pressed 3", "the live label reached the node");
+    app.stop();
+}
+
 /// Regression for #2828: an icon whose data follows a signal kept its
 /// first glyph on the GPU host. `IconOps::update_icon_data` fell through
 /// to the trait's no-op, so a chevron toggled by `rx!` never turned.

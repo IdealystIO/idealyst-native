@@ -100,7 +100,7 @@ reason = "document <head> metadata is SSR output"
 [[allow]]
 method = "AppEnvOps::set_scrollbar_theme"
 backends = ["*"]
-except = ["web", "ssr"]
+except = ["web", "ssr", "gpu"]
 status = "na"
 reason = "CSS scrollbar colors"
 
@@ -454,9 +454,15 @@ reason = "button refs are inert"
 
 [[allow]]
 method = "ButtonOps::update_button_label"
-backends = ["web", "android", "gpu"]
+backends = ["web", "android"]
 status = "gap"
 reason = "verify: a reactive label may not update"
+
+[[allow]]
+method = "ButtonOps::update_button_label"
+backends = ["gpu"]
+status = "na"
+reason = "the default forwards to update_text, which sets a button node's label and text buffer (tests/newcore.rs a_reactive_button_label_updates_through_update_text)"
 
 [[allow]]
 method = "ExternalOps::release_external"
@@ -472,9 +478,15 @@ reason = "graphics refs are inert"
 
 [[allow]]
 method = "GraphicsOps::release_graphics"
-backends = ["macos", "ios", "linux", "windows", "gpu"]
+backends = ["macos", "ios", "linux", "windows"]
 status = "gap"
 reason = "verify: surface teardown may only happen on node removal"
+
+[[allow]]
+method = "GraphicsOps::release_graphics"
+backends = ["gpu"]
+status = "na"
+reason = "a graphics node is freed by release_subtree: its drawer drops and the renderer frees its offscreen target on the next frame (canvas-vello's regression_3618 test)"
 
 [[allow]]
 method = "GridOps::create_virtual_grid"
@@ -662,15 +674,21 @@ reason = "link refs are inert"
 
 [[allow]]
 method = "PortalOps::make_portal_handle"
-backends = ["macos", "ios", "android", "linux", "windows", "gpu"]
+backends = ["macos", "ios", "android", "linux", "windows"]
 status = "gap"
 reason = "portal refs are inert"
 
 [[allow]]
+method = "PortalOps::make_portal_handle"
+backends = ["gpu"]
+status = "na"
+reason = "PortalHandle has no methods, so the default handle is the same as an implemented one"
+
+[[allow]]
 method = "PortalOps::release_portal"
 backends = ["gpu"]
-status = "gap"
-reason = "portal state is not torn down"
+status = "na"
+reason = "a portal is an ordinary node here: release_subtree frees it and its content (tests/portal.rs an_unmounted_portal_is_released_with_its_content)"
 
 [[allow]]
 method = "PresenceOps::apply_presence"

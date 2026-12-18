@@ -1785,3 +1785,36 @@ fn regression_3093_image_drew_over_a_later_absolute_sibling() {
     let bottom = pixel(&rgba, w, 20, 35);
     assert_eq!(&bottom[..3], &[255, 255, 255], "the dock covers the image");
 }
+
+/// The GPU engine's overlay scrollbar thumb takes the theme's thumb color
+/// (`set_scrollbar_theme`). Its own thumb is translucent black, which all
+/// but disappears on a dark theme's surface.
+#[test]
+fn the_scrollbar_thumb_takes_the_theme_color() {
+    use runtime_vocabulary::caps::AppEnvOps;
+    let (w, h) = (64u32, 64u32);
+    let Some(mut shot) = try_screenshotter(w, h) else {
+        return;
+    };
+    let px = |v: f32| Some(Tokenized::Literal(Length::Px(v)));
+    let pct = |v: f32| Some(Tokenized::Literal(Length::Percent(v)));
+    let white = || Some(Tokenized::Literal(Color("#ffffff".to_string())));
+    let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, move || {
+        runtime_vocabulary::scroll_view()
+            .style(StyleRules { width: pct(100.0), height: pct(100.0), background: white(), ..Default::default() })
+            .child(
+                runtime_vocabulary::view()
+                    .style(StyleRules { width: pct(100.0), height: px(640.0), background: white(), ..Default::default() })
+                    .build(),
+            )
+            .build()
+    });
+    // The vertical thumb runs down the trailing edge from the top.
+    let (x, y) = (w - 3, 8);
+    let default = pixel(&shot.capture_rgba(), w, x, y);
+    assert!(default[0] < 230 && default[0] == default[2], "the default thumb: a gray over white, got {default:?}");
+    let theme = |hex: &str| Tokenized::Token { name: "scrollbar-thumb", fallback: Color(hex.to_string()) };
+    shot.backend().borrow_mut().set_scrollbar_theme(&theme("#ff0000"), &theme("#00ff00"));
+    let [r, g, b, _] = pixel(&shot.capture_rgba(), w, x, y);
+    assert!(r > 200 && g < 80 && b < 80, "the theme's thumb, got {:?}", [r, g, b]);
+}

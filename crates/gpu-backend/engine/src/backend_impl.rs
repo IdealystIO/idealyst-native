@@ -253,6 +253,10 @@ pub struct WgpuBackend {
     /// of its own show the theme, as the native backends' window
     /// background does. `None` until a theme sets one: white.
     pub(crate) app_background: Option<[f32; 4]>,
+    /// The theme's overlay scrollbar thumb (`AppEnvOps::set_scrollbar_theme`),
+    /// resolved; `None` until a theme sets one
+    /// (`renderer::DEFAULT_SCROLLBAR_THUMB`).
+    pub(crate) scrollbar_thumb: Option<[f32; 4]>,
     /// Last lock state the app asked for (forwarded to the hook).
     pub(crate) pointer_lock_requested: bool,
     /// Platform views placed over the surface, and where this frame's
@@ -369,6 +373,7 @@ impl WgpuBackend {
             url_opener: None,
             system_back: None,
             app_background: None,
+            scrollbar_thumb: None,
             pointer_lock_requested: false,
             pointer_locked: false,
             cursor_hidden: false,

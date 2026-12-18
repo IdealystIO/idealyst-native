@@ -896,6 +896,18 @@ impl caps::AppEnvOps for WgpuBackend {
         crate::request_redraw();
     }
 
+    fn set_scrollbar_theme(
+        &mut self,
+        thumb: &runtime_shared::Tokenized<runtime_shared::Color>,
+        // Overlay scrollbars draw no track.
+        _track: &runtime_shared::Tokenized<runtime_shared::Color>,
+    ) {
+        self.scrollbar_thumb = Some(crate::style_convert::srgb_rgba_to_linear(crate::style_convert::parse_color(
+            thumb.value(),
+        )));
+        crate::request_redraw();
+    }
+
     fn set_system_back_wanted(&mut self, wanted: bool) {
         // The shell's switch (`Host::set_system_back_hook`); a shell with
         // no system Back has none, and handlers never run there.
