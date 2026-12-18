@@ -557,10 +557,15 @@ back held where the reader is looking: "Clear search", "Clear filters".
 Never an action that creates a record: that is the blank state's.
 
 ### loading-state
-**Loading: placeholder rows in the table's own shape.**
+**Loading: a table keeps its header row and shows one spinner under it.**
 
-The same columns, row height and phone form as the rows that will
-replace them, supplied by the screen through `loading`.
+`ListStates(loading_mode = ListLoading::Spinner)`: the header row
+stays, with no body rows, and one large spinner sits just under it,
+near the top however tall the page. `rows` is built during the load, so
+it draws with no data. A list with no header row (cards, a feed) may
+pass placeholder rows through `loading` instead, in the same row height
+and phone form as the rows that will replace them; with neither, a
+spinner is centred in the list's seat.
 
 ### failed-state
 **Failed: the screen's title for the failure, the reason, and Retry.**

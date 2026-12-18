@@ -12,7 +12,7 @@
 //!
 //! | State | Show | Never |
 //! | --- | --- | --- |
-//! | loading | a placeholder where the rows go | a blank page, or a spinner over the whole screen |
+//! | loading | a table's header row with one spinner under it (`loading_mode = ListLoading::Spinner`), or a placeholder where a list's rows go | a blank page, or a spinner over the whole screen |
 //! | error | what failed and a retry, where the rows go | a toast (it vanishes before it's read) |
 //! | empty (first run) | what this is for + the action that fills it | "No data" |
 //! | no results (filtered) | which search matched nothing + how to clear it | the first-run empty state |

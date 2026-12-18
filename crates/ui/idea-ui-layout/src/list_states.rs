@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use icons_lucide::{INBOX, SEARCH_X, TRIANGLE_ALERT};
-use idea_ui::{variant, Button, Spinner};
+use idea_ui::{variant, Button, Spinner, SpinnerSize};
 use runtime_core::{
     component, memo, stylesheet, ui, AlignItems, Element, FlexDirection, IconData, IdealystSchema, JustifyContent,
     Length, Reactive,
@@ -44,6 +44,21 @@ impl ListPhase {
             (false, None) => Self::Ready,
         }
     }
+}
+
+/// What a list shows while its first load is out (rule `loading-state`).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, IdealystSchema, runtime_core::Remote, runtime_core::PropControl)]
+pub enum ListLoading {
+    /// The `loading` slot's placeholder; a spinner centred in the list's
+    /// seat when no slot is given.
+    #[default]
+    Placeholder,
+    /// The rows as they stand with no data — a table draws its header row
+    /// and no body rows — and one large spinner just under them, near the
+    /// top of the seat however tall it is. `rows` is built during the
+    /// load, so it must draw with no data (an empty `Vec`, `None`). The
+    /// `loading` slot is not used.
+    Spinner,
 }
 
 /// What a list says when no records exist at all: a glyph over a
@@ -153,9 +168,14 @@ pub struct ListStatesProps {
     /// ("Retry" in English).
     #[prop(static)]
     pub retry_label: String,
-    /// Builds the loading state: placeholder rows in the table's own
-    /// shape (the same columns, row height and phone form as the rows
-    /// that will replace them). `None` draws a spinner.
+    /// How the first load shows: [`ListLoading::Placeholder`] (the
+    /// `loading` slot, the default) or [`ListLoading::Spinner`] (the rows'
+    /// header with one spinner under it).
+    pub loading_mode: ListLoading,
+    /// Builds the loading state under [`ListLoading::Placeholder`]:
+    /// placeholder rows in the table's own shape (the same columns, row
+    /// height and phone form as the rows that will replace them). `None`
+    /// draws a spinner centred in the seat.
     #[prop(static)]
     pub loading: OptionalSlot,
     /// Builds the rows. Called when the list goes from having none to
@@ -178,6 +198,7 @@ impl Default for ListStatesProps {
             failed_title: Reactive::Static(crate::layout_labels().failed_to_load.clone()),
             on_retry: None,
             retry_label: crate::layout_labels().retry.clone(),
+            loading_mode: Reactive::Static(ListLoading::Placeholder),
             loading: OptionalSlot::default(),
             rows: Slot::default(),
         }
@@ -193,7 +214,9 @@ impl Default for ListStatesProps {
 /// "nothing here" messages. The same four states on every list, at
 /// every width; a screen supplies the words and never draws a state.
 ///
-/// - **Loading**: the `loading` placeholder, a spinner by default.
+/// - **Loading**: the `loading` placeholder, a spinner by default; or,
+///   with `loading_mode = ListLoading::Spinner`, the table's header row
+///   with one spinner under it.
 /// - **Failed** (error): the title, the reason, and the retry button
 ///   (`on_retry`, worded by `retry_label`).
 /// - **Blank** (empty, first run): no records exist. The glyph, the
@@ -235,6 +258,7 @@ pub fn ListStates(props: &ListStatesProps) -> Element {
     let on_retry = props.on_retry.clone();
     let retry_label = props.retry_label.clone();
     let loading = props.loading.clone();
+    let loading_mode = props.loading_mode.clone();
     let rows = props.rows.clone();
     let test_id = props.test_id;
     ui! {
@@ -242,9 +266,25 @@ pub fn ListStates(props: &ListStatesProps) -> Element {
             Shown::Rows => { idea_ui::testing::tag(rows.build(), test_id) }
             Shown::Loading => {
                 {
-                    match loading.build() {
-                        Some(placeholder) => idea_ui::testing::tag(placeholder, test_id),
-                        None => ui! { view(style = ListLoadingSeat(), test_id = test_id.unwrap_or("list-loading")) { Spinner() } },
+                    let mode = loading_mode.get();
+                    match mode {
+                        // The rows sit in a box that does not grow, so a
+                        // table that fills its parent (`scroll_y`) stays
+                        // header-high and the spinner sits right under it
+                        // instead of below the free height.
+                        ListLoading::Spinner => {
+                            let header = rows.build();
+                            ui! {
+                                view(style = ListSpinnerColumn(), test_id = test_id.unwrap_or("list-loading")) {
+                                    view(style = ListSpinnerRows()) { header }
+                                    view(style = ListSpinnerSeat()) { Spinner(size = SpinnerSize::Large) }
+                                }
+                            }
+                        }
+                        _ => match loading.build() {
+                            Some(placeholder) => idea_ui::testing::tag(placeholder, test_id),
+                            None => ui! { view(style = ListLoadingSeat(), test_id = test_id.unwrap_or("list-loading")) { Spinner() } },
+                        },
                     }
                 }
             }
@@ -255,6 +295,7 @@ pub fn ListStates(props: &ListStatesProps) -> Element {
                     });
                     let body = (!reason.is_empty()).then(|| reason.clone());
                     ui! {
+                        // idealyst-lint-disable-next-line prefer-list-states -- this is ListStates drawing its own failed state
                         StateMessage(
                             icon = Some(TRIANGLE_ALERT),
                             title = failed_title.clone(),
@@ -323,6 +364,42 @@ stylesheet! {
             justify_content: JustifyContent::Center,
             flex_grow: 1.0,
             min_height: Length::Px(LOADING_MIN_HEIGHT),
+        }
+    }
+}
+
+stylesheet! {
+    /// [`ListLoading::Spinner`]'s seat: fills the list's room as the rows
+    /// would.
+    ListSpinnerColumn<idea_ui::IdeaThemeRef> {
+        base(_t) {
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Stretch,
+            flex_grow: 1.0,
+        }
+    }
+}
+
+stylesheet! {
+    /// The rows during a [`ListLoading::Spinner`] load: as tall as their
+    /// header, never growing into the seat.
+    ListSpinnerRows<idea_ui::IdeaThemeRef> {
+        base(_t) {
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Stretch,
+            flex_grow: 0.0,
+            flex_shrink: 0.0,
+        }
+    }
+}
+
+stylesheet! {
+    /// The spinner under the header, near the top of the seat.
+    ListSpinnerSeat<idea_ui::IdeaThemeRef> {
+        base(t) {
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            padding_vertical: t.spacing.xl(),
         }
     }
 }

@@ -60,6 +60,23 @@ fn checks_resource_and_list_contract() {
     assert!(design_model::has_errors(&check(&m, &v)));
 }
 
+/// #3679: a resource-bound ListStates takes `loading_mode` (rule
+/// `loading-state`: a table's header with one spinner under it), and the
+/// generated call carries it. Any other prop still breaks the contract.
+#[test]
+fn a_bound_list_takes_its_loading_mode() {
+    use design_model::Value;
+    let v = vocab();
+    let path = "design/members.screen.json";
+    let mut m = load(path).unwrap();
+    m.tree.find_mut("states").unwrap().props.insert("loading_mode".into(), Value::Choice("Spinner".into()));
+    assert_eq!(check(&m, &v), vec![]);
+    let out = design_codegen::generate(&m, &v, &Host(v.clone()), path).unwrap();
+    assert!(out.module.contains("loading_mode = ListLoading::Spinner"), "{}", out.module);
+    m.tree.find_mut("states").unwrap().props.insert("retry_label".into(), Value::Text("Again".into()));
+    assert!(check(&m, &v).iter().any(|d| d.code == "list-states"));
+}
+
 #[test]
 fn directory_states() {
     use design_model::{model::ResourcePreview::*, Value};

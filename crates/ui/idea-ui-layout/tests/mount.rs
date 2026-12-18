@@ -7,7 +7,7 @@ use std::rc::Rc;
 use host_mock::Harness;
 use idea_ui::{install_idea_theme, light_theme, Typography};
 use idea_ui_layout::{
-    Action, ActionMenu, Blank, HeaderWayBack, InspectorPhone, ListPhase, ListStates, Page, PageFrame, PageHeader, PageVariant,
+    Action, ActionMenu, Blank, HeaderWayBack, InspectorPhone, ListLoading, ListPhase, ListStates, Page, PageFrame, PageHeader, PageVariant,
     PinnedPane, SplitMode, SplitView,
 };
 use runtime_core::{signal, ui, viewport_size, Element, IconData, Ref, ScrollViewHandle, Signal, ViewportSize};
@@ -524,6 +524,36 @@ fn a_list_shows_its_rows_or_the_one_state_that_explains_their_absence() {
 
     let loading = mount_at(PHONE, || states(ListPhase::Loading, true, false)).log();
     assert!(!loading.contains("\"ROWS\"") && !loading.contains("\"No materials yet\""), "{loading}");
+}
+
+/// #3679: a table's first load can keep its header row and show one
+/// spinner under it instead of placeholder rows. Under
+/// `ListLoading::Spinner` the rows are built during the load (a table with
+/// no data draws its header) and the `loading` slot is not; the default
+/// still draws the slot.
+#[test]
+fn spinner_loading_keeps_the_header_and_skips_the_placeholder() {
+    let build = |mode: ListLoading| {
+        move || {
+            ui! {
+                ListStates(
+                    phase = ListPhase::Loading,
+                    loading_mode = mode,
+                    loading = || ui! { Typography(content = "GHOST ROWS".to_string()) },
+                    rows = || ui! { Typography(content = "HEADER".to_string()) },
+                )
+            }
+        }
+    };
+    let spinner = mount_at(DESKTOP, build(ListLoading::Spinner)).log();
+    assert!(spinner.contains("\"HEADER\""), "the rows' header shows during the load:\n{spinner}");
+    assert!(!spinner.contains("\"GHOST ROWS\""), "no placeholder rows:\n{spinner}");
+    let (header, spin) = (spinner.find("\"HEADER\"").unwrap(), spinner.find("activity_indicator"));
+    assert!(spin.is_some_and(|at| at > header), "one spinner, under the header:\n{spinner}");
+
+    let placeholder = mount_at(DESKTOP, build(ListLoading::Placeholder)).log();
+    assert!(placeholder.contains("\"GHOST ROWS\"") && !placeholder.contains("\"HEADER\""), "{placeholder}");
+    assert!(!placeholder.contains("activity_indicator"), "the slot replaces the spinner:\n{placeholder}");
 }
 
 /// In the #2785 challenge runs every agent read `ListStates` and then

@@ -2148,6 +2148,19 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A list's first load can keep the table header and show one spinner**
+  (`idea-ui-layout` minor, `design-model` minor, `design-live` minor;
+  #3679). `ListStates(loading_mode = ListLoading::Spinner)` builds the
+  rows during the load, so a table draws its header row with no body
+  rows, and puts one large spinner just under it, near the top however
+  tall the page (the rows sit in a box that does not grow, so a
+  `scroll_y` table no longer pushes the spinner down). The default,
+  `ListLoading::Placeholder`, is unchanged. Rule `loading-state` now
+  prefers the spinner for a table and keeps placeholder rows for lists
+  without a header; a design model may set `loading_mode` on a
+  resource-bound `ListStates`.
+  [ListStates](crates/ui/idea-ui-layout/src/list_states.rs).
+
 - **One cancel token shared by `net` and the runtime** (new `cancel` 0.1,
   `net` minor, `server` minor, `runtime-vocabulary` minor, `runtime-shared`
   minor). `CancelHandle` / `CancelToken` / `Cancelled` / `cancel_token()`

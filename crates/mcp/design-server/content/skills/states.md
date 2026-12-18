@@ -16,7 +16,7 @@ them; the `collection_states` recipe is the whole screen.
 
 | State | Show | Built by |
 | --- | --- | --- |
-| loading (first load) | placeholder rows in the data's shape | `ListStates(loading = …)`, a spinner by default; `Skeleton` rows for a custom placeholder |
+| loading (first load) | a table: its header row with one spinner under it; a list without a header: placeholder rows in the data's shape | `ListStates(loading_mode = ListLoading::Spinner)` for a table; `ListStates(loading = …)` with `Skeleton` rows otherwise (a centred spinner when neither is set) |
 | refreshing (data already shown) | keep the data; a small inline indicator | `Spinner(size = Small)` by the title, or `Progress(Indeterminate)` at the top |
 | error | what failed + retry, where the data would be | `ListStates(failed_title, on_retry, retry_label)`; off a list, `Alert(tone = Danger, variant = Soft, action = Retry)` |
 | empty — first run | what belongs here + the action that adds it | `ListStates(blank = Blank::new(…).action(…))` |
@@ -25,8 +25,9 @@ them; the `collection_states` recipe is the whole screen.
 
 - **The frame stays put.** Header, actions, search and filters render in
   every state; only the region below them changes, so nothing jumps.
-- **Never a full-screen spinner** for content. A spinner says "wait";
-  a skeleton says "this is coming, shaped like this".
+- **Never a full-screen spinner** for content. A table's first-load
+  spinner sits under its header row, inside the frame; elsewhere a
+  skeleton says "this is coming, shaped like this".
 - **Errors are inline, not toasts.** A toast disappears before it's read;
   a failed load must stay visible with a retry.
 - **First-run empty ≠ no results.** Telling a user with 400 customers

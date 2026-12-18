@@ -286,7 +286,7 @@ impl Walker {
         // directly, without installing a fetcher in either preview mode.
         if let Some(r) = node.resource.as_deref().and_then(|id| self.model().resource(id).cloned()) {
             use design_model::model::ResourcePreview;
-            use idea_ui_layout::{Blank, ListPhase, ListStates, OptionalSlot};
+            use idea_ui_layout::{Blank, ListLoading, ListPhase, ListStates, OptionalSlot};
             let (phase, empty) = match r.preview {
                 ResourcePreview::Loading => (ListPhase::Loading, true),
                 ResourcePreview::Failed(reason) => (ListPhase::Failed(reason), true),
@@ -306,10 +306,16 @@ impl Walker {
             let rows = node.regions.get("rows").map(slot);
             let rows = move || rows.as_ref().map_or_else(|| fragment(Vec::new()), |build| build());
             let loading = node.regions.get("loading").map(|n| OptionalSlot::from(slot(n))).unwrap_or_default();
+            // The check admits `loading_mode` as the one prop; its choice
+            // keys are the variant names.
+            let loading_mode = match node.props.get("loading_mode") {
+                Some(design_model::value::Value::Choice(k)) if k == "Spinner" => ListLoading::Spinner,
+                _ => ListLoading::Placeholder,
+            };
             return ui! {
                 ListStates(phase=phase,is_empty=empty,narrowed=narrowed,blank=Blank::new(r.blank),
                     failed_title=r.failed_title,retry_label=r.retry_label,no_match=r.no_match,
-                    on_retry=Some(runtime_core::handle(||{})),rows=rows,loading=loading)
+                    on_retry=Some(runtime_core::handle(||{})),rows=rows,loading=loading,loading_mode=loading_mode)
             };
         }
         let spec = self.vocab.component(path).unwrap_or_else(|| panic!("node `{}`: no component `{path}`", node.id));

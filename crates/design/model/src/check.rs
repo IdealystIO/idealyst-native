@@ -315,13 +315,15 @@ impl Cx<'_> {
         if let Some(r) = &node.resource {
             if node.c.as_deref() != Some("idea_ui_layout::ListStates")
                 || self.model.resource(r).is_none()
-                || !node.props.is_empty()
+                // `loading_mode` is the one prop a screen picks itself: how
+                // the first load shows (rule `loading-state`).
+                || node.props.keys().any(|k| k != "loading_mode")
                 || node.regions.keys().any(|k| k != "rows" && k != "loading")
                 || !node.regions.get("rows").is_some_and(|rows| rows.walk().iter().any(|n| n.each.as_ref() == Some(r)))
             {
                 self.out.push(Diagnostic::error(
                     "list-states", Some(id), None,
-                    "bind a declared resource to ListStates with a matching for in regions.rows, optional loading and no manual props",
+                    "bind a declared resource to ListStates with a matching for in regions.rows, optional loading, and no props but loading_mode",
                 ));
             }
         }
