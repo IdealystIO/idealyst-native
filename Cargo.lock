@@ -1396,7 +1396,7 @@ dependencies = [
 
 [[package]]
 name = "backend-android-mobile"
-version = "18.0.0"
+version = "18.1.0"
 dependencies = [
  "android_logger",
  "backend-android-core",
@@ -1435,7 +1435,7 @@ dependencies = [
 
 [[package]]
 name = "backend-apple-core"
-version = "11.0.0"
+version = "11.1.0"
 dependencies = [
  "backend-image-source",
  "block2 0.5.1",
@@ -1496,7 +1496,7 @@ dependencies = [
 
 [[package]]
 name = "backend-ios-mobile"
-version = "19.0.1"
+version = "19.0.2"
 dependencies = [
  "backend-apple-core",
  "backend-image-source",
@@ -1651,7 +1651,7 @@ dependencies = [
 
 [[package]]
 name = "backend-web"
-version = "19.1.1"
+version = "19.2.0"
 dependencies = [
  "css",
  "dev-client",
@@ -6033,7 +6033,7 @@ dependencies = [
 
 [[package]]
 name = "host-android-gpu"
-version = "20.0.0"
+version = "20.1.0"
 dependencies = [
  "backend-android-mobile",
  "host-phone-policy",
@@ -6095,7 +6095,7 @@ dependencies = [
 
 [[package]]
 name = "host-ios-gpu"
-version = "20.0.0"
+version = "20.1.0"
 dependencies = [
  "backend-apple-core",
  "host-phone-policy",
@@ -6177,7 +6177,7 @@ dependencies = [
 
 [[package]]
 name = "host-phone-policy"
-version = "16.0.0"
+version = "16.1.0"
 dependencies = [
  "render-api",
  "runtime-shared",
@@ -6198,7 +6198,7 @@ dependencies = [
 
 [[package]]
 name = "host-web"
-version = "21.0.0"
+version = "21.0.1"
 dependencies = [
  "backend-web",
  "js-sys",
@@ -11025,7 +11025,7 @@ dependencies = [
 
 [[package]]
 name = "render-text"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "fontdb 0.23.0",
  "harfrust",
@@ -11037,7 +11037,7 @@ dependencies = [
 
 [[package]]
 name = "render-wgpu"
-version = "21.2.0"
+version = "21.3.0"
 dependencies = [
  "backend-image-source",
  "bytemuck",
@@ -11507,7 +11507,7 @@ version = "0.1.1"
 
 [[package]]
 name = "runtime-vocabulary"
-version = "17.2.1"
+version = "17.3.0"
 dependencies = [
  "cancel",
  "dev-hot",
