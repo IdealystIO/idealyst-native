@@ -219,6 +219,9 @@ pub async fn mount_with(
     // without an opener there, `open_url` went dead on the whole page once
     // a canvas mounted. A new tab, as the page's own opener does.
     host.set_url_opener(url_opener::open);
+    // `open_url_in_place` leaves the app in this tab, as the page's own
+    // backend does (a checkout or sign-in returns to the same tab).
+    host.set_url_in_place_opener(backend_web::open_url_in_place);
     let app = render_wgpu::newcore::start_in_world(
         host.backend().clone(),
         register,

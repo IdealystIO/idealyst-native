@@ -131,6 +131,15 @@ pub use scheduler::install_scheduler;
 pub use time_source::{install_time_source, install_wall_clock_source};
 pub use viewport_observer::{install_viewport_observer, page_is_prerendered, ssr_viewport};
 
+/// Leave the app for `url` in this tab (`location.assign`, so Back returns
+/// to the app): what `open_url_in_place` runs on this backend, and on the
+/// GPU engine's browser host, which installs it as its in-place opener.
+pub fn open_url_in_place(url: &str) {
+    if let Some(win) = web_glue::dom::window() {
+        assign_location(&win, url);
+    }
+}
+
 /// The files a drop's `DataTransfer` carries, as the `DroppedFile`s this
 /// backend's `on_file_drop` delivers: no path, the raw file in `source` as
 /// a `web_glue::dom::File` (what the file-picker SDK streams). For a host
@@ -2305,11 +2314,7 @@ impl WebBackend {
         // person to the app in the same tab. `assign`, not `replace`: Back
         // from the hosted page comes back to the app.
         // Regression: `open_url_in_place_navigates_this_tab`.
-        Some(std::rc::Rc::new(|url: &str| {
-            if let Some(win) = web_glue::dom::window() {
-                assign_location(&win, url);
-            }
-        }))
+        Some(std::rc::Rc::new(open_url_in_place))
     }
 
     pub(crate) fn fullscreen_setter_impl(&self) -> Option<std::rc::Rc<dyn Fn(bool)>> {

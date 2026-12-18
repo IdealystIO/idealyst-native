@@ -338,7 +338,7 @@ component body, effect, or event handler:
 | `platform()` | `AppEnvOps::platform` |
 | `color_scheme()` | `AppEnvOps::color_scheme` |
 | `open_url(url)` | `AppEnvOps::url_opener` |
-| `open_url_in_place(url)` | `AppEnvOps::url_in_place_opener`, else `url_opener` (only a backend whose app lives in a tab it can replace — web — declares one) |
+| `open_url_in_place(url)` | `AppEnvOps::url_in_place_opener`, else `url_opener` (only a backend whose app lives in a tab it can replace declares one: web, and the GPU engine when its browser host installs `backend_web::open_url_in_place` through `Host::set_url_in_place_opener`) |
 | `set_fullscreen(on)` | `AppEnvOps::fullscreen_setter` |
 | `announce(msg, priority)` | `A11yOps::announce_for_accessibility` |
 

@@ -711,12 +711,6 @@ status = "gap"
 reason = "styled runs render as plain text"
 
 [[allow]]
-method = "AppEnvOps::url_in_place_opener"
-backends = ["gpu"]
-status = "gap"
-reason = "the GPU backend also runs in a browser tab, where open_url_in_place opens a new tab instead of replacing this one"
-
-[[allow]]
 method = "TextInputOps::set_text_input_paste_handler"
 backends = ["macos", "linux", "windows"]
 status = "gap"

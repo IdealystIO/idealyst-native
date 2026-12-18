@@ -3800,6 +3800,16 @@ impl Host {
         self.backend.borrow_mut().url_opener = Some(Rc::new(opener));
     }
 
+    /// Install the opener for `open_url_in_place`: replace the app with the
+    /// URL in its own window. The browser host passes
+    /// `backend_web::open_url_in_place` (the tab navigates, as on the DOM
+    /// backend); a shell with no tab to replace installs none, and
+    /// `open_url_in_place` opens through [`Self::set_url_opener`]'s opener.
+    /// Call it before the app mounts, like the URL opener.
+    pub fn set_url_in_place_opener(&self, opener: impl Fn(&str) + 'static) {
+        self.backend.borrow_mut().url_in_place_opener = Some(Rc::new(opener));
+    }
+
     /// Install the platform's system Back switch (Android's back button
     /// and gesture): `runtime_shared::system_back` calls it with `true`
     /// while an app or navigator back handler is registered and `false`
@@ -7392,6 +7402,25 @@ mod tests {
         runtime_shared::host::open_url_in_place("https://example.com/b");
         assert_eq!(*opened.borrow(), ["https://example.com/a", "https://example.com/b"]);
         runtime_shared::host::install_url_opener(None);
+    }
+
+    /// The GPU engine had no `url_in_place_opener`, so in a browser tab
+    /// `open_url_in_place` went to the new-tab opener instead of replacing
+    /// the tab. A shell's in-place opener now takes it; `open_url` still
+    /// opens through the URL opener.
+    #[test]
+    fn regression_gpu_open_url_in_place_opened_a_new_tab() {
+        let host = Host::new(Rc::new(TestPainter), ColorScheme::Light);
+        let log: Rc<RefCell<Vec<String>>> = Rc::default();
+        let (new_tab, same_tab) = (log.clone(), log.clone());
+        host.set_url_opener(move |url| new_tab.borrow_mut().push(format!("new {url}")));
+        host.set_url_in_place_opener(move |url| same_tab.borrow_mut().push(format!("here {url}")));
+        runtime_vocabulary::backend::install_env_services(host.backend());
+        runtime_shared::host::open_url_in_place("https://example.com/checkout");
+        runtime_shared::host::open_url("https://example.com/help");
+        assert_eq!(*log.borrow(), ["here https://example.com/checkout", "new https://example.com/help"]);
+        runtime_shared::host::install_url_opener(None);
+        runtime_shared::host::install_url_in_place_opener(None);
     }
 
     /// Lock / cursor requests reach the shell hook; the shell's answer

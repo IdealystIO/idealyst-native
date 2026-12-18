@@ -6641,6 +6641,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **render-wgpu, host-web, backend-web** — `open_url_in_place` replaces
+  the tab under the GPU engine's browser host, as on the DOM backend; it
+  opened a new tab. The engine takes an in-place opener from its shell
+  (`Host::set_url_in_place_opener`, answered through
+  `AppEnvOps::url_in_place_opener`), and the browser host installs
+  `backend_web::open_url_in_place` (`location.assign`, new and shared with
+  the DOM backend). Desktop and phone GPU shells install none and keep
+  opening the system browser.
+
 - **render-wgpu, host-winit, host-web, backend-web** — `on_file_drop`
   works on the GPU engine's desktop window and browser canvas
   (`install_file_drop_handler` was the trait's no-op). The hosts report a

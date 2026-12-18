@@ -888,6 +888,13 @@ impl caps::AppEnvOps for WgpuBackend {
         self.url_opener.clone()
     }
 
+    fn url_in_place_opener(&self) -> Option<Rc<dyn Fn(&str)>> {
+        // The browser host's own-tab navigation
+        // (`Host::set_url_in_place_opener`); `None` on a shell with no tab,
+        // where `open_url_in_place` falls back to `url_opener`.
+        self.url_in_place_opener.clone()
+    }
+
     fn set_app_background(&mut self, color: &runtime_shared::Tokenized<runtime_shared::Color>) {
         // The resolved value: a theme swap calls again with the new one.
         self.app_background = Some(crate::style_convert::srgb_rgba_to_linear(crate::style_convert::parse_color(
