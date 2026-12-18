@@ -957,6 +957,16 @@ impl caps::InputOps for WgpuBackend {
         WgpuBackend::install_touch_handler_impl(self, node, handler)
     }
 
+    fn install_file_drop_handler(&mut self, node: &Self::Node, handler: runtime_shared::FileDropHandler) {
+        // Dispatch-site glue (module docs): flush after author code.
+        let handler: runtime_shared::FileDropHandler = Rc::new(move |ev| {
+            let response = handler(ev);
+            schedule_flush();
+            response
+        });
+        node.borrow_mut().file_drop_handler = Some(handler);
+    }
+
     fn install_wheel_handler(&mut self, node: &Self::Node, handler: runtime_shared::WheelHandler) {
         // Dispatch-site glue (module docs): flush after author code.
         let handler: runtime_shared::WheelHandler = {

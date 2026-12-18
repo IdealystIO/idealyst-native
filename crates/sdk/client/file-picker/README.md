@@ -91,7 +91,10 @@ tracks the `active` signal, and converts dropped files to `PickedFile`s for
 
 Drag-*in* is a desktop/web affordance: it's delivered on **web** (HTML5
 `DataTransfer`), **macOS** (`NSDraggingDestination`), **Linux** (GTK4
-`DropTarget`) and **Windows** (OLE `IDropTarget`). On iOS / Android (no OS
+`DropTarget`), **Windows** (OLE `IDropTarget`) and the GPU engine's desktop
+window and browser canvas (the deepest zone under the pointer; winit reports
+a desktop drag only on entry and on the drop, so the zone hears no moves in
+between). On iOS / Android (no OS
 file-drag concept) the `on_file_drop` view slot is a no-op, so the zone renders
 inertly — exactly like a wheel handler
 on a phone. Dropping app content *out* to Finder (a native drag **source**) is a

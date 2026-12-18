@@ -53,6 +53,10 @@ runtime-scene = { workspace = true }
 # (behind backend-web's `async-driver`).
 backend-web = { workspace = true, features = ["async-driver"] }
 wgpu = { version = "29", default-features = false, features = ["webgl", "wgsl"] }
+# A file dropped on the canvas crosses to web-glue (`bridge::from_bindgen`):
+# backend-web's `dropped_files` reads it as the `web_glue::dom::File` the
+# file-picker SDK streams. The page already links wasm-bindgen (wgpu).
+web-glue = { workspace = true, features = ["wasm-bindgen-bridge"] }
 # `open_url`: the system browser or the scheme's handler, through the
 # `url-opener` SDK the native backends use too (`Host::set_url_opener`).
 url-opener = { workspace = true }
@@ -72,6 +76,7 @@ web-sys = { version = "0.3", features = [
     "CompositionEvent",
     "CssStyleDeclaration",
     "DataTransfer",
+    "DragEvent",
     "Document",
     "Element",
     "EventTarget",

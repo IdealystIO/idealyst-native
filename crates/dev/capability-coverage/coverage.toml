@@ -574,7 +574,7 @@ reason = "verify: mobile browsers' scroll containers compete for touches"
 
 [[allow]]
 method = "InputOps::install_file_drop_handler"
-backends = ["ios", "android", "gpu"]
+backends = ["ios", "android"]
 status = "gap"
 reason = "on_file_drop is inert (iPadOS and Android support drag and drop)"
 

@@ -792,6 +792,12 @@ pub struct NodeData {
     /// pinch / rotation under the pointer to the handlers on the path,
     /// deepest first, until one consumes it (`Host::deliver_wheel`).
     pub wheel_handler: Option<WheelHandler>,
+    /// Author `on_file_drop`, installed by
+    /// `InputOps::install_file_drop_handler`. The shell reports a file drag
+    /// from outside the app (`Host::file_drag_over`, `file_dropped`,
+    /// `file_drag_left`); the deepest node under the pointer with one hears
+    /// it.
+    pub file_drop_handler: Option<runtime_shared::FileDropHandler>,
     /// Author `on_hover`: `true` when the mouse enters this node or a
     /// descendant, `false` when it leaves. Driven by the host's hover
     /// tracking (`Host::refresh_hover`).
@@ -973,6 +979,7 @@ pub fn new_node(kind: NodeKind, layout: LayoutNode) -> WgpuNode {
         disabled: false,
         touch_handler: None,
         wheel_handler: None,
+        file_drop_handler: None,
         hover_handler: None,
         focus_handler: None,
         blur_handler: None,

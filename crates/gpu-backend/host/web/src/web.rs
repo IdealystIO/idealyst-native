@@ -709,6 +709,10 @@ fn install_listeners(
         pointer_listener(target.clone(), "pointerup", inner.clone(), PointerPhase::Up),
         pointer_cancel_listener(target.clone(), inner.clone()),
         pointer_leave_listener(target.clone(), inner.clone()),
+        file_drag_listener(target.clone(), "dragenter", inner.clone()),
+        file_drag_listener(target.clone(), "dragover", inner.clone()),
+        file_drag_listener(target.clone(), "dragleave", inner.clone()),
+        file_drag_listener(target.clone(), "drop", inner.clone()),
         wheel_listener(target, inner),
     ];
     listeners.extend(keys);
@@ -947,6 +951,44 @@ fn pointer_listener(
         event,
         closure,
     }
+}
+
+/// A file drag from outside the page over the canvas → the host's
+/// `on_file_drop` routing. `dragenter` / `dragover` ask the zone under the
+/// pointer (`Host::file_drag_over`) and `preventDefault` when it accepts:
+/// without it the browser refuses the drop and opens the file in the tab,
+/// as backend-web's own `on_file_drop` does for an element. `dragleave` is
+/// the drag leaving the canvas (it has no children to move between), and
+/// `drop` hands over the files (`backend_web::dropped_files`). A drag that
+/// carries no files (selected text, a link) is left to the browser.
+fn file_drag_listener(target: web_sys::EventTarget, event: &'static str, inner: Rc<RefCell<HostInner>>) -> EventListener {
+    let closure: Closure<dyn FnMut(JsValue)> = Closure::new(move |jsv: JsValue| {
+        let Ok(ev) = jsv.dyn_into::<web_sys::DragEvent>() else { return };
+        let Some(transfer) = ev.data_transfer() else { return };
+        if !transfer.types().iter().any(|t| t.as_string().as_deref() == Some("Files")) {
+            return;
+        }
+        let Ok(mut inner) = inner.try_borrow_mut() else { return };
+        let at = canvas_to_logical(&inner, ev.client_x() as f64, ev.client_y() as f64);
+        match event {
+            "dragleave" => inner.host.file_drag_left(),
+            "drop" => {
+                ev.prevent_default();
+                // HYBRID-BRIDGE: a dropped file crosses to web-glue, the
+                // handle the file-picker SDK reads.
+                let transfer: web_glue::dom::DataTransfer = web_glue::bridge::from_bindgen(transfer.as_ref());
+                let files = backend_web::dropped_files(&transfer);
+                inner.host.file_dropped(at, files);
+            }
+            _ => {
+                if inner.host.file_drag_over(at) {
+                    ev.prevent_default();
+                }
+            }
+        }
+    });
+    let _ = target.add_event_listener_with_callback(event, closure.as_ref().unchecked_ref());
+    EventListener { target, event, closure }
 }
 
 /// The mouse left the canvas: nothing in the app is hovered. A pen or

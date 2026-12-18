@@ -137,6 +137,20 @@ for `Default`). The paint pass and the key hit-test lay out the same rows,
 and the keyboard keeps its layout while it slides away after the field
 blurs.
 
+## Files dragged in from outside the app
+
+A view's `on_file_drop` is stored on its node. The shell reports a file
+drag over its window or canvas: `Host::file_drag_over(position)` on entry
+and each move, `Host::file_dropped(position, files)` on the drop and
+`Host::file_drag_left()` when it leaves. The deepest view under the
+pointer with a handler hears it in its own coordinates, as on macOS, GTK
+and Windows; moving to another zone exits the first. Only a zone whose last
+`Entered` answered `consumed` gets the files. The browser host takes
+`dragenter` / `dragover` / `dragleave` / `drop` on its canvas and calls
+`preventDefault` when the zone accepts. winit 0.30 reports a desktop drag
+only on entry (per file, no position) and on the drop, so host-winit asks
+AppKit for the mouse on macOS and uses the last cursor position elsewhere.
+
 ## Virtualized lists and grids
 
 `flat_list` / `virtualizer` (`src/virtualizer.rs`) and `virtual_grid`

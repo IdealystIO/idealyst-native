@@ -6641,6 +6641,20 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **render-wgpu, host-winit, host-web, backend-web** — `on_file_drop`
+  works on the GPU engine's desktop window and browser canvas
+  (`install_file_drop_handler` was the trait's no-op). The hosts report a
+  file drag to the new `Host::file_drag_over` / `file_dropped` /
+  `file_drag_left`, and the deepest view under the pointer with a handler
+  hears `Entered`, `Exited` and `Dropped` in its own coordinates; only a
+  zone that accepted the drag gets the files. The browser host
+  `preventDefault`s an accepted drag on its canvas and hands over
+  `web_glue::dom::File` sources through the new `backend_web::dropped_files`,
+  so `FileDropZone` reads them as on the DOM backend. winit 0.30 reports a
+  desktop drag only on entry and on the drop, without a position, so
+  host-winit asks AppKit for the mouse on macOS and uses the last cursor
+  position elsewhere.
+
 - **render-wgpu** — A text area's `on_selection_change` fires on the GPU
   engine (`set_text_area_selection_listener` was the trait's no-op).
   Typing, arrow keys, a press or drag, an input method, a paste, the

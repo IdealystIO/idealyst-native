@@ -198,6 +198,9 @@ pub struct Host {
     /// field blurs, so a digit pad doesn't turn into letters on its way
     /// out.
     drawn_keyboard: std::cell::Cell<SoftKeyboard>,
+    /// The drop zone a file drag from outside the app is over, and
+    /// whether its last `Entered` accepted the drag ([`Self::file_drag_over`]).
+    file_drag: Option<(WgpuNode, bool)>,
     /// Wall-clock at which the press flash was set. Used by
     /// `tick` to clear the label once the flash duration has
     /// elapsed.
@@ -618,6 +621,7 @@ impl Host {
             system_keyboard_height: 0.0,
             keyboard_pressed_label: std::cell::Cell::new(None),
             drawn_keyboard: std::cell::Cell::new(SoftKeyboard::default()),
+            file_drag: None,
             keyboard_pressed_at: std::cell::Cell::new(None),
             frame_wake: None,
             active_touches: HashMap::new(),
@@ -2983,6 +2987,89 @@ impl Host {
         false
     }
 
+    /// The deepest `on_file_drop` zone under `position` (logical px), with
+    /// its handler and absolute origin.
+    fn file_drop_zone_at(&self, position: (f32, f32)) -> Option<FileDropPathEntry> {
+        let backend = self.backend.borrow();
+        let root = backend.root()?;
+        let mut path = Vec::new();
+        file_drop_path_at(&backend, &root, position, &mut path);
+        path.pop()
+    }
+
+    /// A file drag from outside the app is over the window at `position`
+    /// (logical px): the shell's drag-enter and drag-move (a browser's
+    /// `dragenter` / `dragover`, the desktop window's file hover). The
+    /// deepest view under it with an `on_file_drop` hears
+    /// [`FileDropPhase::Entered`] in its own coordinates, on every move
+    /// as `dragover` and `draggingUpdated:` repeat it; when the pointer
+    /// moves to another zone, the one it left hears `Exited` first.
+    /// Returns whether the zone accepted the drag (its handler answered
+    /// `consumed`): a shell that must accept a drag up front (a browser's
+    /// `preventDefault`) asks with this, and only an accepted drag drops.
+    ///
+    /// The deepest zone alone hears it, as on macOS, GTK and Windows, where
+    /// the drag goes to the one view under the pointer that registered.
+    ///
+    /// [`FileDropPhase::Entered`]: runtime_shared::FileDropPhase::Entered
+    pub fn file_drag_over(&mut self, position: (f32, f32)) -> bool {
+        use runtime_shared::{FileDropEvent, FileDropPhase};
+        let zone = self.file_drop_zone_at(position);
+        let same = matches!((&self.file_drag, &zone), (Some((prev, _)), Some(z)) if Rc::ptr_eq(prev, &z.node));
+        if !same {
+            self.file_drag_left();
+        }
+        let Some(zone) = zone else { return false };
+        let ev = FileDropEvent {
+            phase: FileDropPhase::Entered,
+            position: TouchPoint::new(position.0 - zone.origin.0, position.1 - zone.origin.1),
+        };
+        let accepted = (zone.handler)(&ev).consumed;
+        self.file_drag = Some((zone.node, accepted));
+        accepted
+    }
+
+    /// The file drag left the window, or was cancelled: the zone it was
+    /// over hears `Exited`.
+    pub fn file_drag_left(&mut self) {
+        use runtime_shared::{FileDropEvent, FileDropPhase};
+        let Some((node, _)) = self.file_drag.take() else { return };
+        let handler = node.borrow().file_drop_handler.clone();
+        if let Some(h) = handler {
+            let _ = h(&FileDropEvent { phase: FileDropPhase::Exited, position: TouchPoint::new(0.0, 0.0) });
+        }
+    }
+
+    /// Files from outside the app were released over the window at
+    /// `position` (logical px). The zone under it hears
+    /// [`FileDropPhase::Dropped`] with them, in its own coordinates, if it
+    /// accepted the drag. A shell that reports no drag-over first (the
+    /// winit window reports a hover without a position) gets one here, so
+    /// the zone is asked to accept before it drops. Returns whether a zone
+    /// took the files.
+    ///
+    /// [`FileDropPhase::Dropped`]: runtime_shared::FileDropPhase::Dropped
+    pub fn file_dropped(&mut self, position: (f32, f32), files: Vec<runtime_shared::DroppedFile>) -> bool {
+        use runtime_shared::{FileDropEvent, FileDropPhase};
+        report_user_activity();
+        let accepted = self.file_drag_over(position);
+        let Some((node, _)) = self.file_drag.take() else { return false };
+        if !accepted {
+            let handler = node.borrow().file_drop_handler.clone();
+            if let Some(h) = handler {
+                let _ = h(&FileDropEvent { phase: FileDropPhase::Exited, position: TouchPoint::new(0.0, 0.0) });
+            }
+            return false;
+        }
+        let Some(zone) = self.file_drop_zone_at(position) else { return false };
+        let ev = FileDropEvent {
+            phase: FileDropPhase::Dropped(files),
+            position: TouchPoint::new(position.0 - zone.origin.0, position.1 - zone.origin.1),
+        };
+        let _ = (zone.handler)(&ev);
+        true
+    }
+
     /// Move a drag-pan: pick its scroll view once the drag passes
     /// [`PAN_THRESHOLD`], then scroll it by the motion since `last`.
     fn drive_pan(&mut self, mut pan: PanGesture, pos: (f32, f32)) {
@@ -4772,6 +4859,24 @@ fn pick_touch(n: &crate::node::NodeData) -> Option<&TouchHandler> {
 
 fn pick_wheel(n: &crate::node::NodeData) -> Option<&runtime_shared::WheelHandler> {
     n.wheel_handler.as_ref()
+}
+
+fn pick_file_drop(n: &crate::node::NodeData) -> Option<&runtime_shared::FileDropHandler> {
+    n.file_drop_handler.as_ref()
+}
+
+/// An `on_file_drop` path entry.
+pub(crate) type FileDropPathEntry = ResponderEntry<runtime_shared::FileDropHandler>;
+
+/// The `on_file_drop` path at `point`, overlays first, resolved as
+/// [`touch_path_at`] resolves a touch's.
+pub(crate) fn file_drop_path_at(
+    backend: &WgpuBackend,
+    root: &WgpuNode,
+    point: (f32, f32),
+    out: &mut Vec<FileDropPathEntry>,
+) {
+    path_at(backend, root, point, out, pick_file_drop)
 }
 
 /// Walks from `root` down to the leaf at `point`, collecting every

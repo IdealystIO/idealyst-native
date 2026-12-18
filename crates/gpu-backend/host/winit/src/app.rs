@@ -185,6 +185,71 @@ mod mac {
         ns_window_ptr(window).and_then(|w| std::ptr::NonNull::new(w.cast()))
     }
 
+    /// The mouse in `window`'s content view, in points from its top left.
+    /// For a file drag: winit 0.30 reports one with no position, and AppKit
+    /// sends a view no mouse moves during a drag session.
+    pub fn mouse_in_view(window: &Window) -> Option<(f64, f64)> {
+        use objc2_foundation::NSPoint;
+        let handle = window.window_handle().ok()?;
+        let RawWindowHandle::AppKit(h) = handle.as_raw() else {
+            return None;
+        };
+        let view = h.ns_view.as_ptr() as *mut AnyObject;
+        if view.is_null() {
+            return None;
+        }
+        // SAFETY: `view` is the live content NSView for the duration of the
+        // `Window` borrow, and `-[NSView window]` a borrowed live NSWindow.
+        // `+[NSEvent mouseLocation]` is screen coordinates;
+        // `convertPointFromScreen:` (10.12+) and `convertPoint:fromView:nil`
+        // take it to the view's own, whose y runs up unless it is flipped.
+        unsafe {
+            let win: *mut AnyObject = msg_send![view, window];
+            if win.is_null() {
+                return None;
+            }
+            let screen: NSPoint = msg_send![objc2::class!(NSEvent), mouseLocation];
+            let in_window: NSPoint = msg_send![win, convertPointFromScreen: screen];
+            Some(view_point(view, in_window))
+        }
+    }
+
+    /// `in_window` (window coordinates) in `view`'s, from its top left.
+    ///
+    /// # Safety
+    /// `view` is a live `NSView`.
+    unsafe fn view_point(view: *mut AnyObject, in_window: objc2_foundation::NSPoint) -> (f64, f64) {
+        use objc2_foundation::{NSPoint, NSRect};
+        let in_view: NSPoint = msg_send![view, convertPoint: in_window, fromView: None::<&AnyObject>];
+        let flipped: bool = msg_send![view, isFlipped];
+        let bounds: NSRect = msg_send![view, bounds];
+        let y = if flipped { in_view.y } else { bounds.size.height - in_view.y };
+        (in_view.x, y)
+    }
+
+    /// The AppKit messages `mouse_in_view` sends, checked for their type
+    /// encodings (objc2 verifies them in debug) on a bare `NSView`: no
+    /// window is made or shown. `convertPointFromScreen:` needs a window
+    /// and is the one left to a desktop run.
+    #[cfg(test)]
+    #[test]
+    fn mouse_in_view_messages_match_appkit() {
+        use objc2_foundation::NSPoint;
+        // SAFETY: a fresh view, released at the end; class messages only.
+        unsafe {
+            let at: NSPoint = msg_send![objc2::class!(NSEvent), mouseLocation];
+            assert!(at.x.is_finite() && at.y.is_finite());
+            let view: *mut AnyObject = msg_send![objc2::class!(NSView), new];
+            assert!(!view.is_null());
+            let flipped: bool = msg_send![view, isFlipped];
+            assert!(!flipped, "a plain NSView's y runs up");
+            // A zero-size, windowless view: window coordinates are its own,
+            // and y flips about its zero height.
+            assert_eq!(view_point(view, NSPoint::new(5.0, 7.0)), (5.0, -7.0));
+            let _: () = msg_send![view, release];
+        }
+    }
+
     fn ns_window_ptr(window: &Window) -> Option<*mut AnyObject> {
         let handle = window.window_handle().ok()?;
         let RawWindowHandle::AppKit(h) = handle.as_raw() else {
@@ -669,6 +734,9 @@ struct App {
     /// the last move so every `PointerEvent` we hand to the host
     /// has an authoritative position.
     last_pointer: (f32, f32),
+    /// Files winit reported dropped (`WindowEvent::DroppedFile`, one event
+    /// per file), handed to the host together in `about_to_wait`.
+    pending_drop: Vec<std::path::PathBuf>,
     /// The cursor last set on the window, so it is set only on a change.
     shown_cursor: runtime_shared::Cursor,
     /// Most recent physical size we accepted, used to detect
@@ -746,6 +814,7 @@ impl App {
             viewport,
             modifiers: KeyModifiers::default(),
             last_pointer: (0.0, 0.0),
+            pending_drop: Vec::new(),
             shown_cursor: runtime_shared::Cursor::Default,
             last_size: None,
             reflow,
@@ -793,6 +862,7 @@ impl App {
             viewport,
             modifiers: KeyModifiers::default(),
             last_pointer: (0.0, 0.0),
+            pending_drop: Vec::new(),
             shown_cursor: runtime_shared::Cursor::Default,
             last_size: None,
             reflow,
@@ -1042,6 +1112,22 @@ impl App {
 
     /// Show the cursor the host worked out for what the mouse is over
     /// (`Host::cursor`), when it changed.
+    /// Where a file drag is, in content-logical px. winit 0.30 gives a file
+    /// hover or drop no position, and a window gets no cursor moves during
+    /// a system drag, so on macOS the host asks AppKit for the mouse
+    /// (`mac::mouse_in_view`); elsewhere it is the last cursor position
+    /// winit reported.
+    fn file_drag_position(&self) -> (f32, f32) {
+        #[cfg(target_os = "macos")]
+        if let Some(window) = &self.window {
+            if let Some((x, y)) = mac::mouse_in_view(window) {
+                let scale = window.scale_factor();
+                return self.viewport.physical_to_logical(((x * scale) as f32, (y * scale) as f32));
+            }
+        }
+        self.last_pointer
+    }
+
     fn sync_cursor(&mut self) {
         let cursor = self.host.cursor();
         if cursor == self.shown_cursor {
@@ -1820,6 +1906,12 @@ impl ApplicationHandler<AppEvent> for App {
 
     /// Sleep until a held-back frame is due, if one is.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // winit reports a drop one file per event; the app hears one drop.
+        if !self.pending_drop.is_empty() {
+            let files = std::mem::take(&mut self.pending_drop).into_iter().map(runtime_shared::file_drop::dropped_file_at).collect();
+            let at = self.file_drag_position();
+            self.host.file_dropped(at, files);
+        }
         event_loop.set_control_flow(match self.pacer.deferred() {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,
@@ -2099,6 +2191,15 @@ impl ApplicationHandler<AppEvent> for App {
                     self.host.color_scheme_changed(scheme);
                 }
             }
+            // A file drag from outside the app (`on_file_drop`). winit 0.30
+            // reports the hover once per file, with no position and no
+            // moves after it; see `file_drag_position`.
+            WindowEvent::HoveredFile(_) => {
+                let at = self.file_drag_position();
+                self.host.file_drag_over(at);
+            }
+            WindowEvent::HoveredFileCancelled => self.host.file_drag_left(),
+            WindowEvent::DroppedFile(path) => self.pending_drop.push(path),
             WindowEvent::RedrawRequested => self.redraw(),
             _ => {}
         }

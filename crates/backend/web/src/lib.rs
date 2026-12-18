@@ -131,6 +131,15 @@ pub use scheduler::install_scheduler;
 pub use time_source::{install_time_source, install_wall_clock_source};
 pub use viewport_observer::{install_viewport_observer, page_is_prerendered, ssr_viewport};
 
+/// The files a drop's `DataTransfer` carries, as the `DroppedFile`s this
+/// backend's `on_file_drop` delivers: no path, the raw file in `source` as
+/// a `web_glue::dom::File` (what the file-picker SDK streams). For a host
+/// that takes a drop on its own element, as the GPU engine's browser host
+/// does on its canvas, so its files read the same way.
+pub fn dropped_files(transfer: &web_glue::dom::DataTransfer) -> Vec<runtime_shared::DroppedFile> {
+    primitives::file_drop::files_of(transfer)
+}
+
 /// Install a `Weak` self-handle for the active `WebBackend`. Required
 /// by any code path that needs `&mut WebBackend` from outside a
 /// capability call (where the scene already hands one in):

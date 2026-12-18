@@ -6211,6 +6211,7 @@ dependencies = [
  "url-opener",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "web-glue",
  "web-sys",
  "wgpu",
 ]

@@ -15,8 +15,11 @@
 //! Only the desktop-class backends source these: **web** (`dragenter` /
 //! `dragover` / `dragleave` / `drop`), **macOS** (`draggingEntered:` /
 //! `draggingExited:` / `performDragOperation:`), **Linux** (GTK4
-//! `DropTarget` `enter`/`motion`/`leave`/`drop`) and **Windows** (the host
-//! window's OLE `IDropTarget`, routed to views by hit test). iOS / Android
+//! `DropTarget` `enter`/`motion`/`leave`/`drop`), **Windows** (the host
+//! window's OLE `IDropTarget`, routed to views by hit test) and the **GPU
+//! engine**, whose desktop (winit) and browser hosts report the drag to
+//! `Host::file_drag_over` / `file_dropped` / `file_drag_left` and route it
+//! to the deepest zone under the pointer. iOS / Android
 //! leave the trait method at its no-op default — there is no OS file-drag
 //! concept on a phone. This is genuine input availability, not a
 //! per-platform hack.
