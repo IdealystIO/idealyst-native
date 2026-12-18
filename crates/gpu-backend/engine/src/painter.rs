@@ -99,6 +99,14 @@ pub struct TextFieldPaint<'a> {
     /// [`Painter::text_selection_color`].
     pub selection_color: [f32; 4],
     pub text_color: [f32; 4],
+    /// The placeholder's ink the app set (a theme's placeholder token,
+    /// `update_text_input_placeholder_color`), for `is_placeholder`.
+    /// `None`: the skin's own placeholder color. A skin draws the
+    /// placeholder in it when set, as the native toolkits draw their hint
+    /// in the color the app gives. The deprecated `paint_text_input` hook
+    /// has no such parameter, so a skin that only overrides it keeps its
+    /// own.
+    pub placeholder_color: Option<[f32; 4]>,
     /// The field's fill, for a skin that draws its frame.
     pub field_bg: Option<[f32; 4]>,
 }

@@ -1298,6 +1298,18 @@ impl caps::TextInputOps for WgpuBackend {
         WgpuBackend::update_text_input_secure_impl(self, node, secure)
     }
 
+    fn update_text_input_placeholder(&mut self, node: &Self::Node, placeholder: Option<&str>) {
+        WgpuBackend::update_text_input_placeholder_impl(self, node, placeholder)
+    }
+
+    fn update_text_input_placeholder_color(&mut self, node: &Self::Node, color: Option<&runtime_shared::Color>) {
+        WgpuBackend::update_field_placeholder_color_impl(self, node, color)
+    }
+
+    fn update_text_area_placeholder_color(&mut self, node: &Self::Node, color: Option<&runtime_shared::Color>) {
+        WgpuBackend::update_field_placeholder_color_impl(self, node, color)
+    }
+
     fn create_text_area(
         &mut self,
         initial_value: &str,

@@ -811,8 +811,9 @@ ui! {
 | Android | `EditText.setHintTextColor`; unset restores the theme's hint colors |
 | macOS | the field cell's `placeholderAttributedString`, built at draw time in the cell's current font; the `text_area`'s drawn placeholder |
 | Web | a `--idealyst-placeholder-color` custom property read by one shared `::placeholder` rule (at full opacity: Firefox dims placeholders) |
+| GPU (wgpu) | the engine hands it to the skin (`TextFieldPaint::placeholder_color`), which draws the placeholder in it; unset, the skin's own (a faded text color) |
 
-Linux, Windows and the drawn backends (wgpu, terminal, CPU) keep their
+Linux, Windows and the other drawn backends (terminal, CPU) keep their
 own placeholder color. Over a remote bundle it crosses as a field of the
 node (`CODEC_VERSION` 15), and under runtime-server dev as
 `Command::UpdateTextInputPlaceholderColor` /

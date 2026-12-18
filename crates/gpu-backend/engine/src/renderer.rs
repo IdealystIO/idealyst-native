@@ -2053,7 +2053,8 @@ fn walk<'a>(
             NodeKind::ActivityIndicator { color, .. } => {
                 skin.paint_activity_indicator(x, y, w, h, spinner_phase, *color, rects);
             }
-            NodeKind::TextInput { value, edit, .. } | NodeKind::TextArea { value, edit, .. } => {
+            NodeKind::TextInput { value, edit, placeholder_color, .. }
+            | NodeKind::TextArea { value, edit, placeholder_color, .. } => {
                 let is_focused = focused_input_layout == Some(data.layout);
                 let is_placeholder = value.is_empty();
                 let multiline = matches!(data.kind, NodeKind::TextArea { .. });
@@ -2111,6 +2112,7 @@ fn walk<'a>(
                             selection: if is_focused { selection.clone() } else { Vec::new() },
                             selection_color: skin.text_selection_color(),
                             text_color: r.color,
+                            placeholder_color: *placeholder_color,
                             field_bg,
                         },
                         rects,

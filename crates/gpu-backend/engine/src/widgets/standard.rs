@@ -108,7 +108,7 @@ pub fn paint_text_field<'a>(paint: &TextFieldPaint<'a>, rects: &mut Vec<RectInst
     }
     let color = if paint.is_placeholder {
         let c = paint.text_color;
-        [c[0], c[1], c[2], c[3] * PLACEHOLDER_ALPHA]
+        paint.placeholder_color.unwrap_or([c[0], c[1], c[2], c[3] * PLACEHOLDER_ALPHA])
     } else {
         paint.text_color
     };

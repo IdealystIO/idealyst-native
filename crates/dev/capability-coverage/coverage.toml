@@ -722,7 +722,7 @@ reason = "verify: per-node style state may not be freed"
 
 [[allow]]
 method = "TextInputOps::update_text_input_placeholder"
-backends = ["android", "gpu"]
+backends = ["android"]
 status = "gap"
 reason = "a live placeholder is ignored"
 
@@ -776,13 +776,13 @@ reason = "on_paste is inert: a pasted image or file is lost"
 
 [[allow]]
 method = "TextInputOps::update_text_input_placeholder_color"
-backends = ["linux", "windows", "gpu"]
+backends = ["linux", "windows"]
 status = "gap"
 reason = "the placeholder ink from the theme is ignored (Windows' EM_SETCUEBANNER draws in the system gray, so it needs an owner-drawn cue)"
 
 [[allow]]
 method = "TextInputOps::update_text_area_placeholder_color"
-backends = ["linux", "windows", "gpu"]
+backends = ["linux", "windows"]
 status = "gap"
 reason = "the placeholder ink from the theme is ignored"
 

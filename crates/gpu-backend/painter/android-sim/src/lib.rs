@@ -535,7 +535,11 @@ impl Painter for AndroidSim {
             border_color,
             border_w,
         ));
-        let glyph_color = if paint.is_placeholder { M3_ON_SURFACE_VARIANT } else { paint.text_color };
+        let glyph_color = if paint.is_placeholder {
+            paint.placeholder_color.unwrap_or(M3_ON_SURFACE_VARIANT)
+        } else {
+            paint.text_color
+        };
         let inner_x = x + TEXT_INPUT_HPAD;
         let text_x = inner_x + paint.text_offset_x;
         let text_y = y + TEXT_INPUT_VPAD + paint.text_offset_y;

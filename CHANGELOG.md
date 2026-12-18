@@ -6602,6 +6602,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **render-wgpu, painter-ios-sim, painter-android-sim** — On the GPU
+  engine a live placeholder updates (`update_text_input_placeholder`), and
+  text inputs and text areas draw their placeholder in the ink the app
+  gives (`placeholder_color`, a theme's placeholder token). Both were the
+  trait's no-op: a `Field` kept its first placeholder and every skin drew
+  its own gray. Skins read the ink from the new
+  `TextFieldPaint::placeholder_color` (`None`: the skin's own).
+  [Placeholder color](docs/primitives.md).
+
 - **render-wgpu** — The GPU engine clears each frame to the theme's app
   background (`set_app_background`, the `#[tokens(app_background)]`
   field) and follows a theme swap. It always cleared to white, so a dark

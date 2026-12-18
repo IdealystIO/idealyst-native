@@ -812,6 +812,7 @@ impl WgpuBackend {
             NodeKind::TextInput {
                 value: initial_value.to_string(),
                 placeholder: placeholder.map(|s| s.to_string()),
+                placeholder_color: None,
                 secure,
                 on_change,
                 on_key_down,
@@ -869,6 +870,46 @@ impl WgpuBackend {
             text.set_text(&mut fs, layout, &visible);
         }
         self.layout.mark_dirty(layout);
+        request_redraw();
+    }
+
+    /// The app changed the field's placeholder (`None` clears it). An
+    /// empty field shows the new one at once; a field with a value keeps
+    /// it for when it empties.
+    pub(crate) fn update_text_input_placeholder_impl(&mut self, node: &WgpuNode, new: Option<&str>) {
+        let layout = node.borrow().layout;
+        let visible = {
+            let mut data = node.borrow_mut();
+            let NodeKind::TextInput { value, placeholder, .. } = &mut data.kind else {
+                return;
+            };
+            *placeholder = new.map(str::to_string);
+            if !value.is_empty() {
+                return;
+            }
+            new.unwrap_or_default().to_string()
+        };
+        {
+            let mut text = self.text.borrow_mut();
+            let mut fs = self.font_system.borrow_mut();
+            text.set_text(&mut fs, layout, &visible);
+        }
+        self.layout.mark_dirty(layout);
+        request_redraw();
+    }
+
+    /// The placeholder's ink for a text input or text area (`None`: the
+    /// skin's own, a faded text color), as the native backends set their
+    /// widget's hint color. Resolved here; the renderer hands it to the
+    /// skin (`TextFieldPaint::placeholder_color`).
+    pub(crate) fn update_field_placeholder_color_impl(&mut self, node: &WgpuNode, color: Option<&Color>) {
+        let resolved = color.map(|c| crate::style_convert::srgb_rgba_to_linear(crate::style_convert::parse_color(c)));
+        match &mut node.borrow_mut().kind {
+            NodeKind::TextInput { placeholder_color, .. } | NodeKind::TextArea { placeholder_color, .. } => {
+                *placeholder_color = resolved;
+            }
+            _ => return,
+        }
         request_redraw();
     }
 
@@ -940,6 +981,7 @@ impl WgpuBackend {
             NodeKind::TextArea {
                 value: initial_value.to_string(),
                 placeholder: placeholder.map(|s| s.to_string()),
+                placeholder_color: None,
                 on_change,
                 on_key_down,
                 on_paste: None,

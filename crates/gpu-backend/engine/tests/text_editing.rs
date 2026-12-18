@@ -40,6 +40,10 @@ struct Drawn {
     /// The x of a caret before each byte index of `text` (at char
     /// boundaries), local to the buffer, and each index's line top.
     carets: HashMap<usize, (f32, f32)>,
+    /// The buffer showed the placeholder.
+    is_placeholder: bool,
+    /// The color the text was staged in.
+    color: [f32; 4],
 }
 
 struct Rec {
@@ -78,6 +82,8 @@ impl Painter for Rec {
             text_offset_x: paint.text_offset_x,
             text_offset_y: paint.text_offset_y,
             carets,
+            is_placeholder: paint.is_placeholder,
+            color: staged.color,
         };
     }
 
@@ -957,4 +963,103 @@ fn regression_robot_keys_reach_the_field_through_the_host() {
     inject("x");
     f.shot.tick();
     assert_eq!(f.value(), "x");
+}
+
+/// A field whose placeholder text and ink come from signals, as idea-ui's
+/// `Field` passes a reactive placeholder and the theme's placeholder ink.
+struct PlaceholderFixture {
+    shot: Screenshotter,
+    drawn: Rc<RefCell<Drawn>>,
+    text: runtime_world::Signal<Option<String>>,
+    ink: runtime_world::Signal<Option<Color>>,
+    _app: Box<dyn std::any::Any>,
+}
+
+fn mount_placeholder(kind: Kind) -> Option<PlaceholderFixture> {
+    let drawn = Rc::new(RefCell::new(Drawn::default()));
+    let skin = Rc::new(Rec { platform: Platform::MacOs, drawn: drawn.clone() });
+    let mut shot = match Screenshotter::with_color_scheme_and_skin(400, 200, ColorScheme::Light, skin) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("[text_editing] skipping, no usable wgpu adapter: {e}");
+            return None;
+        }
+    };
+    let slots: Rc<RefCell<Option<(runtime_world::Signal<Option<String>>, runtime_world::Signal<Option<Color>>)>>> =
+        Rc::default();
+    let fill = slots.clone();
+    let app = render_wgpu::newcore::start(shot.backend(), |_| {}, move || {
+        let text = runtime_world::signal(Some("Search".to_string()));
+        let ink = runtime_world::signal(Some(Color("#ff0000".into())));
+        *fill.borrow_mut() = Some((text, ink));
+        let style = StyleRules {
+            width: Some(Tokenized::Literal(Length::Px(300.0))),
+            color: Some(Tokenized::Literal(Color("#000000".into()))),
+            ..Default::default()
+        };
+        match kind {
+            Kind::Input => runtime_vocabulary::builders::text_input()
+                .placeholder_dyn(move || text.get())
+                .placeholder_color_dyn(move || ink.get())
+                .style(style)
+                .build(),
+            Kind::Area => runtime_vocabulary::builders::text_area()
+                .placeholder("Notes")
+                .placeholder_color_dyn(move || ink.get())
+                .style(style)
+                .build(),
+        }
+    });
+    shot.capture_rgba();
+    let (text, ink) = slots.borrow_mut().take().expect("the build ran");
+    Some(PlaceholderFixture { shot, drawn, text, ink, _app: Box::new(app) })
+}
+
+impl PlaceholderFixture {
+    /// Commit the signal writes, then draw a frame.
+    fn frame(&mut self) {
+        render_wgpu::newcore::flush_sync();
+        self.shot.capture_rgba();
+    }
+}
+
+const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
+const BLUE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+
+/// A live placeholder never updated on the GPU engine
+/// (`update_text_input_placeholder` was the trait's no-op), so a `Field`
+/// whose placeholder follows the app's state kept the first one. An empty
+/// field now draws the new text at once, and clearing it draws nothing.
+#[test]
+fn regression_gpu_live_placeholder_never_updated() {
+    let Some(mut f) = mount_placeholder(Kind::Input) else { return };
+    assert_eq!(f.drawn.borrow().text, "Search");
+    f.text.set(Some("Find a task".into()));
+    f.frame();
+    assert_eq!(f.drawn.borrow().text, "Find a task", "the new placeholder draws");
+    assert!(f.drawn.borrow().is_placeholder);
+    f.text.set(None);
+    f.frame();
+    assert_eq!(f.drawn.borrow().text, "", "a cleared placeholder draws nothing");
+}
+
+/// The theme's placeholder ink was ignored on the GPU engine
+/// (`update_text_input_placeholder_color` and
+/// `update_text_area_placeholder_color` were no-ops): every skin drew its
+/// own gray. The field now draws its placeholder in the ink the app gives,
+/// follows a change, and goes back to the skin's own when it is cleared.
+#[test]
+fn regression_gpu_placeholder_ink_ignored() {
+    for kind in [Kind::Input, Kind::Area] {
+        let Some(mut f) = mount_placeholder(kind) else { return };
+        assert!(f.drawn.borrow().is_placeholder);
+        assert_eq!(f.drawn.borrow().color, RED, "the app's placeholder ink");
+        f.ink.set(Some(Color("#0000ff".into())));
+        f.frame();
+        assert_eq!(f.drawn.borrow().color, BLUE, "a live ink follows");
+        f.ink.set(None);
+        f.frame();
+        let skin_own = f.drawn.borrow().color;
+        assert!(skin_own != BLUE && skin_own[3] < 1.0, "cleared: the skin's faded text color, got {skin_own:?}");
+    }
 }

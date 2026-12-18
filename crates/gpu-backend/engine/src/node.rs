@@ -303,6 +303,9 @@ pub enum NodeKind {
     TextInput {
         value: String,
         placeholder: Option<String>,
+        /// The author's placeholder ink, resolved
+        /// (`update_text_input_placeholder_color`); `None`: the skin's own.
+        placeholder_color: Option<[f32; 4]>,
         /// Password masking: when true, the rendered glyph buffer
         /// shows `•` per character instead of the real `value`. The
         /// authoritative `value` is still stored in cleartext so
@@ -326,6 +329,8 @@ pub enum NodeKind {
     TextArea {
         value: String,
         placeholder: Option<String>,
+        /// As [`NodeKind::TextInput`]'s.
+        placeholder_color: Option<[f32; 4]>,
         on_change: Rc<dyn Fn(String)>,
         on_key_down: Option<KeyDownHandler>,
         /// As [`NodeKind::TextInput`]'s.
