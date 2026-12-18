@@ -30,6 +30,8 @@ struct Fixture {
     backgrounds: Rc<RefCell<HashMap<host_mock::Node, Option<String>>>>,
     /// Every node's last applied `flex_grow`.
     grows: Rc<RefCell<HashMap<host_mock::Node, Option<f32>>>>,
+    /// Every node's last applied right border colour, resolved.
+    right_edges: Rc<RefCell<HashMap<host_mock::Node, Option<String>>>>,
 }
 
 fn columns() -> Vec<TableColumn> {
@@ -45,12 +47,14 @@ fn table(count: usize, extra: impl FnOnce(VirtualRows, &mut TableProps) -> Virtu
     let h = host_mock::Harness::new();
     let backgrounds: Rc<RefCell<HashMap<host_mock::Node, Option<String>>>> = Rc::new(RefCell::new(HashMap::new()));
     let grows: Rc<RefCell<HashMap<host_mock::Node, Option<f32>>>> = Rc::new(RefCell::new(HashMap::new()));
+    let right_edges: Rc<RefCell<HashMap<host_mock::Node, Option<String>>>> = Rc::new(RefCell::new(HashMap::new()));
     {
-        let (b, g) = (backgrounds.clone(), grows.clone());
+        let (b, g, e) = (backgrounds.clone(), grows.clone(), right_edges.clone());
         h.set_style_line(move |node, rules| {
             let bg = rules.background.as_ref().and_then(|c| c.name().map(str::to_string));
             b.borrow_mut().insert(node, bg.clone());
             g.borrow_mut().insert(node, rules.flex_grow.as_ref().map(|t| *t.value()));
+            e.borrow_mut().insert(node, rules.border_right_color.as_ref().map(|c| c.resolve().0));
             format!("apply_style n{node} bg={bg:?}")
         });
     }
@@ -76,7 +80,7 @@ fn table(count: usize, extra: impl FnOnce(VirtualRows, &mut TableProps) -> Virtu
     let realized = h.mount(realized);
     h.flush();
     let (rows, selection) = cell.take().unwrap();
-    Fixture { h, _realized: realized, rows, selection, backgrounds, grows }
+    Fixture { h, _realized: realized, rows, selection, backgrounds, grows, right_edges }
 }
 
 impl Fixture {
@@ -286,6 +290,21 @@ fn frozen_body_cells_are_opaque() {
     let f = table(10, |r, _| r);
     let pinned = f.mount(1, 3);
     assert_eq!(f.bg(pinned).as_deref(), Some("color-table-surface"));
+}
+
+/// #3646: a framed virtualized table's frozen column hides its inner edge
+/// until columns scroll beneath it, as a plain one does (it drew the line
+/// at rest).
+#[test]
+fn regression_3646_a_framed_virtual_tables_frozen_edge_hides_at_rest() {
+    let f = table(10, |r, _| r);
+    let name = f.mount(1, 3);
+    let edge = || f.right_edges.borrow().get(&name).cloned().flatten();
+    assert_eq!(edge().as_deref(), Some("transparent"), "hidden while nothing is beneath it");
+    let scroll = f.grid().on_scroll.expect("the table observes the grid's scroll");
+    f.h.world.enter(|| scroll(40.0, 0.0));
+    f.h.flush();
+    assert_ne!(edge().as_deref(), Some("transparent"), "drawn once columns scroll beneath it");
 }
 
 /// A row whose record changed under the same id gets a new cell key, so the

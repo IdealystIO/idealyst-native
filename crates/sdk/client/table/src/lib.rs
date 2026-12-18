@@ -1423,7 +1423,7 @@ fn edge_watched_scroller(
 }
 
 /// The viewport-measuring holder `edge_watched_scroller` puts around a
-/// watched (plain `scroll_x`) table's scroller. It must pass the
+/// watched `scroll_x` table's scroller. It must pass the
 /// surface's bound through to the scroller: an unstyled node's
 /// automatic minimum size is its content (a flex item's `min-height:
 /// auto` on web, Taffy's content-based minimum natively), so it grew to

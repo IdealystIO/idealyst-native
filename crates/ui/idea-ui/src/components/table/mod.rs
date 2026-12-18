@@ -549,15 +549,21 @@
 //!
 //! `Table(variant = TableVariant::Plain)` drops the card — no frame, no
 //! rounded corners, no header band, no fill of its own — so it sits on
-//! the surface around it with the row dividers as its only lines. In a
-//! `scroll_x` table a frozen column then draws its inner-edge hairline
-//! only while columns are scrolled beneath it: the left-frozen edge once
-//! the scroll offset passes 0, the right-frozen edge while the columns
-//! run on past the right. The table learns that from the SDK's
+//! the surface around it with the row dividers as its only lines. Frozen
+//! cells must stay opaque and paint `color-surface`, so a plain table
+//! belongs on that surface.
+//!
+//! # Frozen column edges
+//!
+//! In a `scroll_x` table, framed or plain, a frozen column draws its
+//! inner-edge hairline only while columns are scrolled beneath it: the
+//! left-frozen edge once the scroll offset passes 0, the right-frozen
+//! edge while the columns run on past the right. A table that fits its
+//! width draws neither. The table learns that from the SDK's
 //! `on_scroll_edges` and re-styles only its frozen cells (the edge goes
 //! transparent rather than thin, so the column never shifts); every
-//! other cell stays a static selection. Frozen cells must stay opaque
-//! and paint `color-surface`, so a plain table belongs on that surface.
+//! other cell stays a static selection. A table without `scroll_x` has
+//! nothing to scroll beneath its frozen columns and keeps their edges.
 //!
 //! # The header over scrolled rows
 //!
@@ -1122,8 +1128,7 @@ pub struct TableProps {
     // built (the cells already exist by then; see `Table`).
     #[prop(static)]
     pub density: TableDensity,
-    /// `Framed` (the default card) or `Plain` (row dividers only, frozen
-    /// edges drawn while content scrolls beneath them) — see
+    /// `Framed` (the default card) or `Plain` (row dividers only) — see
     /// [`TableVariant`].
     // STATIC — selected onto the surface and every built cell, and it
     // decides whether the scroller is watched, all at build.
@@ -1928,12 +1933,12 @@ pub fn Table(mut props: TableProps) -> Element {
         }
         scrolled
     });
-    // A plain table's frozen columns draw their inner edge only while
-    // columns are scrolled beneath it. Last, so it composes over every
-    // selection above; and only on pinned cells, so the rest stay static.
-    // A reactive cell is judged by the `pinned` arm it selects now — a
-    // column's pin is fixed for the cell's lifetime.
-    let edges = (plain && props.scroll_x).then(|| {
+    // A `scroll_x` table's frozen columns, framed or plain, draw their
+    // inner edge only while columns are scrolled beneath it. Last, so it
+    // composes over every selection above; and only on pinned cells, so
+    // the rest stay static. A reactive cell is judged by the `pinned` arm
+    // it selects now — a column's pin is fixed for the cell's lifetime.
+    let edges = props.scroll_x.then(|| {
         let edges = signal(table::ScrollEdges::default());
         // A band's spanning cell has no frozen cell to draw the edges, so
         // its pinned bar draws them (`BandEdges`).

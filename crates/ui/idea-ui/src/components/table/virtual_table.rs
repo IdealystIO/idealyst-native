@@ -677,8 +677,8 @@ struct Shared {
     /// signal created in one cell's scope would die with that cell.
     hovered: Signal<Option<usize>>,
     pressed: Signal<Option<usize>>,
-    /// The grid's scroll offset and how far it can scroll sideways — what a
-    /// plain table's frozen edges show by.
+    /// The grid's scroll offset and how far it can scroll sideways — what
+    /// the frozen columns' edges show by.
     scroll_x: Signal<(f32, f32)>,
     /// Whether rows have scrolled beneath the frozen header — the header
     /// cells' `head_edge` arm.
@@ -703,8 +703,8 @@ struct Shared {
 
 impl Shared {
     /// `pinned` arm, and `pin_edge` for a frozen column: its inner edge
-    /// draws only on the last frozen column of its side, and a plain
-    /// table's only while columns are scrolled beneath it.
+    /// draws only on the last frozen column of its side, and only while
+    /// columns are scrolled beneath it (framed or plain).
     fn frozen_axes(&self, col: usize, app: StyleApplication) -> StyleApplication {
         let (left, right) = self.frozen;
         let n = self.cols.len();
@@ -718,9 +718,6 @@ impl Shared {
         let app = app.with("pinned", arm);
         if !inner_edge {
             return app.with("pin_edge", "interior");
-        }
-        if !self.plain {
-            return app;
         }
         let (x, max) = self.scroll_x.get();
         let behind = if side == 0 { x > 0.5 } else { x < max - 0.5 };
@@ -1148,7 +1145,7 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
             let (vw, vh) = port.map_or((0.0, 0.0), |p| (p.width, p.height));
             let content_w: f32 = runtime_core::untrack(|| col_widths.with(|w| w.iter().sum()));
             let max_x = (content_w - vw).max(0.0);
-            if shared.plain && shared.frozen != (0, 0) {
+            if shared.frozen != (0, 0) {
                 shared.scroll_x.set((x, max_x));
             }
             if port.is_some() {

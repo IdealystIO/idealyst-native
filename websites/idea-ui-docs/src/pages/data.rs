@@ -709,12 +709,12 @@ TableFooter {
                 P(content = "`variant = TableVariant::Plain` drops the card: no frame, no \
                     rounded corners, no header band and no fill of its own — it sits on the \
                     surface around it, and the row dividers are its only lines (give the \
-                    container a background if you want one). In a `scroll_x` table a \
-                    frozen column draws its inner edge only while columns are scrolled \
-                    beneath it: at rest the right edge shows (there is more to the right), \
-                    and the left edge appears once you scroll. Frozen cells must stay \
+                    container a background if you want one). Frozen cells must stay \
                     opaque, so they paint `color-surface`: sit a plain table on that \
-                    surface.".to_string())
+                    surface. In any `scroll_x` table, framed or plain, a frozen column \
+                    draws its inner edge only while columns are scrolled beneath it: at \
+                    rest the right edge shows (there is more to the right), and the left \
+                    edge appears once you scroll. A table that fits draws neither.".to_string())
                 // On a surface, as a plain table belongs: its frozen cells
                 // paint `color-surface`, which the demo ground is not.
                 Card(padding = CardPadding::Md) { wide_table(TableVariant::Plain) }
@@ -775,7 +775,7 @@ fn table_api() -> Element {
                     Prop {
                         name: "variant",
                         ty: "TableVariant",
-                        desc: "Framed (default: the card — frame, rounded corners, surface fill, header band) or Plain (no frame or fill of its own — it sits on the surface around it; row dividers only; a frozen column's edge shows only while columns are scrolled beneath it).",
+                        desc: "Framed (default: the card — frame, rounded corners, surface fill, header band) or Plain (no frame or fill of its own — it sits on the surface around it; row dividers only). Either way a scroll_x table's frozen column edge shows only while columns are scrolled beneath it.",
                     },
                     Prop {
                         name: "density",

@@ -472,7 +472,13 @@ fn scroll_x_table_lowers_to_surface_around_horizontal_scroller() {
             }
             _ => panic!("scroll_x table must lower to the surface view"),
         };
-        match surface_children.pop().expect("surface wraps the scroller") {
+        // The scroller sits in the viewport holder that watches its edges
+        // for the frozen columns' `pin_edge`.
+        let holder = match peel_owned_keepalive(surface_children.pop().expect("surface wraps the scroller")) {
+            Element::Item { mut children, .. } => children.pop().expect("the holder wraps the scroller"),
+            _ => panic!("surface must wrap the scroller's holder"),
+        };
+        match peel_owned_keepalive(holder) {
             Element::Item { data, .. } => {
                 assert!(
                     data.downcast_ref::<runtime_vocabulary::prims::PrimCell<
@@ -1029,12 +1035,19 @@ fn any_grid_cells(t: Element, wrapped: bool, header_slot: bool, scroll_x: bool) 
     if !scroll_x {
         return grid_cells(content);
     }
-    match peel_owned_keepalive(content) {
-        Element::Item { children, .. } => {
-            grid_cells(children.into_iter().last().expect("the scroller wraps the table"))
+    // A `scroll_x` table watches its scroller's edges (the frozen columns'
+    // `pin_edge`), so the scroller sits in its viewport holder.
+    fn scroller_cells(el: Element) -> Vec<Element> {
+        use runtime_vocabulary::prims::{PrimCell, ScrollViewPrim};
+        match peel_owned_keepalive(el) {
+            Element::Item { data, children, .. } => match data.downcast_ref::<PrimCell<ScrollViewPrim>>() {
+                Some(_) => grid_cells(children.into_iter().last().expect("the scroller wraps the table")),
+                None => scroller_cells(children.into_iter().next().expect("the holder wraps the scroller")),
+            },
+            _ => panic!("scroll-x content is the scroller"),
         }
-        _ => panic!("scroll-x content is the scroller"),
     }
+    scroller_cells(content)
 }
 
 /// Each rendered cell's bottom-divider width, in render order.
@@ -1344,22 +1357,51 @@ fn pin_edge_shows_only_the_edge_with_content_behind_it() {
     });
 }
 
-/// `Framed` (the default) is unchanged: a frozen column in a scroll-x
-/// table keeps its hairline at rest and stays static — nothing
-/// watches its scroller.
+/// #3646 (CrewForge): a framed `scroll_x` table's frozen columns drew
+/// their inner-edge hairline at rest — a card with a frozen Heading
+/// column and a ⋯ column showed two vertical lines though it could not
+/// scroll — because only a `Plain` table watched its scroller. Both
+/// variants now hide the edge until columns scroll beneath it.
 #[test]
-fn framed_scroll_table_keeps_its_frozen_edge_static() {
+fn regression_3646_a_framed_tables_frozen_edges_hide_until_columns_scroll_beneath() {
     with_test_world(|| {
         let t = Table(TableProps {
-            children: vec![row_of(vec![pinned_body("Ana", ColumnPin::Left), body_cell("8")])],
+            children: vec![row_of(vec![
+                pinned_body("Ana", ColumnPin::Left),
+                body_cell("8"),
+                pinned_body("…", ColumnPin::Right),
+            ])],
             scroll_x: true,
             ..Default::default()
         });
-        let frozen = any_grid_cells(t, true, false, true).into_iter().next().unwrap();
-        let app = cell_app(frozen);
-        assert!(app.preminted_class_list().is_some(), "a framed frozen cell stays static");
-        let rules = runtime_core::resolve_style(&app);
-        assert!(!is_transparent(&rules.border_right_color), "and draws its edge at rest");
+        let cells = any_grid_cells(t, true, false, true);
+        let styles: Vec<_> = cells
+            .into_iter()
+            .map(|cell| match classify(cell_node(cell)) {
+                P::View { style, .. } => style.expect("cell keeps a style"),
+                _ => panic!("native cell must classify as a View"),
+            })
+            .collect();
+        let rules: Vec<_> = styles.iter().map(|s| runtime_core::resolve_style(&s.application())).collect();
+        assert!(styles[0].is_reactive() && styles[2].is_reactive(), "the frozen cells follow the scroll");
+        assert_eq!(rules[0].border_right_width.as_ref().map(|w| w.resolve()), Some(1.0), "the edge keeps its width");
+        assert!(is_transparent(&rules[0].border_right_color), "the left edge hides at rest");
+        assert!(is_transparent(&rules[2].border_left_color), "the right edge hides until there is more to the right");
+        assert!(!styles[1].is_reactive(), "an unfrozen cell stays static");
+    });
+}
+
+/// A table without `scroll_x` has nothing to scroll beneath its frozen
+/// columns: it watches nothing and its frozen cells stay static.
+#[test]
+fn a_frozen_column_without_scroll_x_stays_static() {
+    with_test_world(|| {
+        let t = Table(TableProps {
+            children: vec![row_of(vec![pinned_body("Ana", ColumnPin::Left), body_cell("8")])],
+            ..Default::default()
+        });
+        let frozen = grid_cells(t).into_iter().next().unwrap();
+        assert!(cell_app(frozen).preminted_class_list().is_some(), "a frozen cell stays a static selection");
     });
 }
 
@@ -2353,7 +2395,11 @@ fn frozen_columns_inset_by_the_widths_before_them() {
         assert_eq!(px_of(&r[1].left), Some(120.0), "b clears a");
         assert_eq!(cells[0].variants.0.get("pin_edge").map(String::as_str), Some("interior"));
         assert!(is_transparent(&r[0].border_right_color), "a's edge is inside the frozen block");
-        assert!(!is_transparent(&r[1].border_right_color), "b draws the frozen block's edge");
+        assert_eq!(
+            cells[1].variants.0.get("pin_edge").map(String::as_str),
+            Some("hidden"),
+            "b draws the frozen block's edge, hidden until columns scroll beneath it"
+        );
         assert_eq!(r[2].position, None);
         assert_eq!(r[3].position, Some(runtime_core::Position::Sticky));
         assert_eq!(px_of(&r[3].right), Some(0.0), "the actions column is frozen right");
@@ -3355,9 +3401,10 @@ fn regression_band_continues_the_frozen_columns_scroll_edge_hairline() {
     });
 }
 
-/// Outside a plain `scroll_x` table the band's edge lines stay inert.
+/// A band continues the frozen edges in any `scroll_x` table (#3646:
+/// framed too); without `scroll_x` its edge lines stay inert.
 #[test]
-fn band_edges_draw_only_in_a_plain_scroll_x_table() {
+fn band_edges_draw_only_in_a_scroll_x_table() {
     with_test_world(|| {
         let g = TableGroup(TableGroupProps {
             children: vec![row_of(vec![body_cell("Ana"), body_cell("⋮")])],
@@ -3372,14 +3419,33 @@ fn band_edges_draw_only_in_a_plain_scroll_x_table() {
         });
         let lead = lead.expect("the band row");
         let _t = Table(TableProps {
+            columns: vec![TableColumn::new("name").width(120.0).pinned(ColumnPin::Left), TableColumn::actions("menu")],
+            children: vec![row_of(vec![head_cell("Name"), head_cell("")]), g],
+            ..Default::default()
+        });
+        assert!(lead.borrow().edges.is_none(), "a table without scroll_x draws no frozen edges");
+        let r = runtime_core::resolve_style(&group::band_edge_style(&lead.borrow(), ColumnPin::Left));
+        assert!(r.border_left_width.is_none(), "an inert line draws nothing");
+
+        let g = TableGroup(TableGroupProps {
+            children: vec![row_of(vec![body_cell("Ana"), body_cell("⋮")])],
+            title: Reactive::Static("Ops".into()),
+            ..Default::default()
+        });
+        let mut lead = None;
+        table::visit_rows(&g, |row| {
+            if let Some(b) = rows::row_meta(row).and_then(|m| m.band.clone()) {
+                lead = Some(b.lead);
+            }
+        });
+        let lead = lead.expect("the band row");
+        let _framed = Table(TableProps {
             scroll_x: true,
             columns: vec![TableColumn::new("name").width(120.0).pinned(ColumnPin::Left), TableColumn::actions("menu")],
             children: vec![row_of(vec![head_cell("Name"), head_cell("")]), g],
             ..Default::default()
         });
-        assert!(lead.borrow().edges.is_none(), "a framed table draws no frozen edges");
-        let r = runtime_core::resolve_style(&group::band_edge_style(&lead.borrow(), ColumnPin::Left));
-        assert!(r.border_left_width.is_none(), "an inert line draws nothing");
+        assert!(lead.borrow().edges.is_some(), "a framed scroll_x table's band draws the frozen edges");
     });
 }
 

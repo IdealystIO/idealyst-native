@@ -6585,6 +6585,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **idea-ui** — A framed `scroll_x` table's frozen columns hide their
+  inner-edge hairline until columns scroll beneath them, as a plain
+  table's do (#3646). Only `TableVariant::Plain` watched its scroller, so
+  a framed card with a frozen name column and a ⋯ column drew two
+  vertical lines even when it could not scroll. Static and virtualized
+  tables both follow the scroll edges now (the left edge once the offset
+  passes 0, the right while columns run on past the right), and a band's
+  bar continues the edges in a framed table too. A table without
+  `scroll_x` keeps its frozen edges. Patch.
+  [Table](crates/ui/idea-ui/src/components/table/mod.rs).
+
 - **runtime-vocabulary** — The Robot's `scroll_into_view` now shows the
   whole element when the offset that would show it falls between pixels.
   On a phone, a CrewForge timesheet day's module-card row ended 0.3 px past

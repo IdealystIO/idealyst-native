@@ -366,7 +366,7 @@ component_styles! {
                     z_index: 2,
                 }
             }
-            // A frozen column's inner-edge hairline, for a `plain` table:
+            // A frozen column's inner-edge hairline in a `scroll_x` table:
             // `Table` selects `hidden` while nothing is scrolled beneath that
             // edge, so the line appears only once content slides under the
             // column. The colour goes transparent rather than the width to 0,
@@ -752,7 +752,7 @@ component_styles! {
                 off(_t) {}
                 on(t) { background: t.color.surface_alt() }
             }
-            // A frozen column's inner-edge hairline, for a `plain` table:
+            // A frozen column's inner-edge hairline in a `scroll_x` table:
             // `Table` selects `hidden` while nothing is scrolled beneath that
             // edge, so the line appears only once content slides under the
             // column. The colour goes transparent rather than the width to 0,
