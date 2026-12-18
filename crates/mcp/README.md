@@ -170,7 +170,10 @@ Install `design-mcp` on PATH and run `idealyst mcp install --design`
 in the app crate. This registers `idealyst-design` alongside the base
 server. The design server uses the current project or `--project DIR`.
 For one release `idealyst mcp design` forwards arguments and stdio to
-`design-mcp` and prints a migration notice on stderr.
+`design-mcp` and prints a migration notice on stderr. Results that
+write or show a model end with the project's live preview address, a
+page that redraws as the design changes (see
+[the design README](../design/README.md#live-preview)).
 
 Use `design_guide` for skills, recipe source, layout rules and search.
 Use `design_new` with a recipe slug in `from` to create editable models.

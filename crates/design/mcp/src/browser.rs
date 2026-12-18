@@ -22,7 +22,9 @@ pub fn assets() -> Result<PathBuf> {
         .join(design_model::stock::KIT))
 }
 
-fn serve(root: &Path, request: tiny_http::Request) {
+/// Answer `request` with a file under `root` (`index.html` for `/`), or 404.
+/// Paths that resolve outside `root` are 404 too.
+pub(crate) fn serve(root: &Path, request: tiny_http::Request) {
     let name = request
         .url()
         .split('?')
@@ -30,6 +32,11 @@ fn serve(root: &Path, request: tiny_http::Request) {
         .unwrap_or("")
         .trim_start_matches('/');
     let path = root.join(if name.is_empty() { "index.html" } else { name });
+    serve_file(root, &path, request)
+}
+
+/// Answer `request` with `path`, a file under `root`, or 404.
+pub(crate) fn serve_file(root: &Path, path: &Path, request: tiny_http::Request) {
     let Ok(file) = path
         .canonicalize()
         .ok()
@@ -67,10 +74,17 @@ pub struct Browser {
     id: u64,
     _chrome: Process,
     _profile: tempfile::TempDir,
-    _server: std::sync::mpsc::Sender<()>,
+    _server: Option<std::sync::mpsc::Sender<()>>,
 }
 impl Browser {
+    /// Headless Chromium on the installed release, served privately.
     pub fn launch() -> Result<Self> {
+        Self::launch_at(None)
+    }
+
+    /// Headless Chromium on `page`, or on the installed release served
+    /// privately when `None`; waits for the release's `preview` hook.
+    pub fn launch_at(page: Option<&str>) -> Result<Self> {
         let browser = std::env::var_os("IDEALYST_BROWSER")
             .map(PathBuf::from)
             .into_iter()
@@ -85,19 +99,25 @@ impl Browser {
             )
             .find(|p| p.is_file())
             .context("stock previews need headless Chromium, set IDEALYST_BROWSER")?;
-        let root = assets()?
-            .canonicalize()
-            .context("install preview assets beside design-mcp")?;
-        let server = Server::http("127.0.0.1:0").map_err(|e| anyhow::anyhow!("{e}"))?;
-        let url = format!("http://{}/", server.server_addr());
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            while matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)) {
-                if let Ok(Some(request)) = server.recv_timeout(Duration::from_millis(200)) {
-                    serve(&root, request)
-                }
+        let (url, tx) = match page {
+            Some(page) => (page.to_owned(), None),
+            None => {
+                let root = assets()?
+                    .canonicalize()
+                    .context("install preview assets beside design-mcp")?;
+                let server = Server::http("127.0.0.1:0").map_err(|e| anyhow::anyhow!("{e}"))?;
+                let url = format!("http://{}/", server.server_addr());
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    while matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)) {
+                        if let Ok(Some(request)) = server.recv_timeout(Duration::from_millis(200)) {
+                            serve(&root, request)
+                        }
+                    }
+                });
+                (url, Some(tx))
             }
-        });
+        };
         let profile = tempfile::tempdir()?;
         let mut chrome = Process(
             Command::new(browser)
@@ -149,6 +169,9 @@ impl Browser {
         client.session = Some(s["sessionId"].as_str().context("no page session")?.into());
         client.call("Page.enable", json!({}))?;
         client.call("Page.navigate", json!({"url":url}))?;
+        if page.is_some() {
+            return Ok(client);
+        }
         let start = Instant::now();
         while client.evaluate("typeof window.preview === 'function'")? != true {
             if start.elapsed() > Duration::from_secs(10) {
@@ -259,6 +282,96 @@ mod tests {
             )?;
         }
         Ok(b.evaluate("new Promise(r=>setTimeout(()=>r(document.querySelector('iframe').contentDocument.body.innerText),300))")?.as_str().unwrap().to_owned())
+    }
+
+    /// Poll `test` (a JS expression) in the page until it is true.
+    fn wait_for(b: &mut Browser, test: &str, what: &str) -> Result<()> {
+        let start = Instant::now();
+        while b.evaluate(&format!("(()=>{{try{{return !!({test})}}catch(e){{return false}}}})()"))? != true {
+            if start.elapsed() > Duration::from_secs(30) {
+                bail!("timed out waiting for {what}: {}", b.evaluate("document.body.innerText")?)
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Ok(())
+    }
+
+    /// Press the element labelled `label` inside the studio's `index`th
+    /// render, with real mouse events at its on-screen centre (the frame
+    /// may be scaled down).
+    fn press_in_render(b: &mut Browser, index: usize, label: &str) -> Result<()> {
+        let xy = b.evaluate(&format!(
+            r#"(()=>{{
+            const f=document.querySelectorAll('iframe')[{index}], d=f.contentDocument
+            const e=[...d.querySelectorAll('[aria-label]')].find(e=>e.getAttribute('aria-label')==={label:?}) ||
+                [...d.querySelectorAll('*')].reverse().find(e=>e.textContent.trim()==={label:?})
+            if(!e)throw Error(d.body.innerText)
+            const outer=f.getBoundingClientRect(), k=outer.width/f.offsetWidth, r=e.getBoundingClientRect()
+            return [outer.left+(r.x+r.width/2)*k, outer.top+(r.y+r.height/2)*k]
+        }})()"#
+        ))?;
+        for kind in ["mousePressed", "mouseReleased"] {
+            b.call("Input.dispatchMouseEvent", json!({"type":kind,"button":"left","clickCount":1,"x":xy[0],"y":xy[1]}))?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires packaged release and headless Chromium"]
+    fn studio_redraws_in_place_and_keeps_the_last_good_drawing() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        std::fs::create_dir(dir.path().join("design"))?;
+        let screen = |title: &str| {
+            let mut model: Json = serde_json::from_str(include_str!("../../host/tests/fixtures/settings_kit.screen.json")).unwrap();
+            model["format"] = json!(2);
+            model["kit"] = json!(design_model::stock::KIT);
+            model.to_string().replacen("\"Settings\"", &format!("{title:?}"), 1)
+        };
+        let file = dir.path().join("design/settings.screen.json");
+        std::fs::write(&file, screen("Settings"))?;
+        let live = crate::live::Live::start(
+            crate::service::DesignService::new(dir.path().to_owned(), false),
+            crate::live::Live::assets()?,
+            Some(0),
+            false,
+        )?;
+        let mut b = Browser::launch_at(Some(&live.url(Some("design/settings.screen.json"))))?;
+        b.call("Emulation.setDeviceMetricsOverride", json!({"width":1600,"height":1000,"deviceScaleFactor":1,"mobile":false}))?;
+        let renders_say = |text: &str| {
+            format!("(()=>{{const f=[...document.querySelectorAll('iframe')];return f.length===2&&f.every(f=>f.contentDocument.body.innerText.includes({text:?}))}})()")
+        };
+        wait_for(&mut b, &renders_say("Settings"), "phone and desktop renders")?;
+        // The phone render really lays out at 390 (its own viewport).
+        assert_eq!(b.evaluate("document.querySelectorAll('iframe')[0].contentWindow.innerWidth")?, 390);
+        assert_eq!(b.evaluate("document.querySelectorAll('iframe')[1].contentWindow.innerWidth")?, 1280);
+
+        // State set by clicking survives a revision, drawn in place (no reload).
+        b.evaluate("document.querySelectorAll('iframe').forEach(f=>f.contentWindow.__kept=1)")?;
+        let checked = "document.querySelectorAll('iframe')[0].contentDocument.querySelector('[role=switch]').getAttribute('aria-checked')";
+        let before = b.evaluate(checked)?;
+        press_in_render(&mut b, 0, "Product updates")?;
+        wait_for(&mut b, &format!("{checked} !== {before}"), "the switch to flip")?;
+        let flipped = b.evaluate(checked)?;
+        std::fs::write(&file, screen("Preferences"))?;
+        wait_for(&mut b, &renders_say("Preferences"), "the revision")?;
+        assert_eq!(b.evaluate("[...document.querySelectorAll('iframe')].every(f=>f.contentWindow.__kept===1)")?, true, "drawn in place");
+        assert_eq!(b.evaluate(checked)?, flipped, "state the model still declares is kept");
+
+        // A broken save leaves the last good drawing up under the reason.
+        std::fs::write(&file, "{\"format\":2,")?;
+        wait_for(&mut b, "document.body.innerText.includes('Showing the last good revision')", "the problem banner")?;
+        assert_eq!(b.evaluate(&renders_say("Preferences"))?, true);
+        let page = b.evaluate("document.body.innerText")?;
+        assert!(page.as_str().unwrap().contains("design/settings.screen.json: EOF"), "the banner says why: {page}");
+
+        // The next good save clears it.
+        std::fs::write(&file, screen("Fixed"))?;
+        wait_for(&mut b, &renders_say("Fixed"), "the fixed revision")?;
+        wait_for(&mut b, "!document.body.innerText.includes('Showing the last good revision')", "the banner to clear")?;
+        // The sidebar lists the file.
+        let page = b.evaluate("document.body.innerText")?;
+        assert!(page.as_str().unwrap().contains("design/settings.screen.json"), "{page}");
+        Ok(())
     }
 
     #[test]

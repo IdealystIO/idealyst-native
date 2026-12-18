@@ -27,6 +27,26 @@ pub struct DesignService {
     browser: Arc<Mutex<Option<Browser>>>,
     host: Arc<OnceLock<anyhow::Result<Mutex<Host>>>>,
     vocab: Arc<Mutex<Option<Vocabulary>>>,
+    /// This project's live preview (`live.rs`): started or found by the
+    /// first result that writes or shows a model.
+    preview: Arc<Mutex<Preview>>,
+    /// Start the preview automatically (off: `--no-preview`,
+    /// `DESIGN_MCP_PREVIEW=off`).
+    auto_preview: bool,
+    /// Each model file's content as this session last read or wrote it, to
+    /// tell an agent that someone else changed it since.
+    seen: Arc<Mutex<std::collections::HashMap<PathBuf, u64>>>,
+}
+
+/// Where this session's preview stands.
+#[derive(Default)]
+struct Preview {
+    /// The server, when this session runs it.
+    owned: Option<crate::live::Live>,
+    /// The studio's address, this session's server or another's.
+    base: Option<String>,
+    /// Why it couldn't start, said once.
+    failed: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -128,6 +148,16 @@ pub struct GenerateRequest {
     pub check: Option<bool>,
 }
 
+fn content_hash(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut h);
+    h.finish()
+}
+
+/// What `design_edit` says when the file changed under this session.
+const CHANGED_ON_DISK: &str = "Note: the file changed on disk since this session last read or wrote it (another agent or an editor); the ops were applied to the newer file. Re-read it with design_get before more edits.\n";
+
 fn ok(text: impl Into<String>) -> Result<CallToolResult, McpError> {
     Ok(CallToolResult::success(vec![Content::text(text.into())]))
 }
@@ -158,7 +188,61 @@ impl DesignService {
             browser: Arc::default(),
             host: Arc::new(OnceLock::new()),
             vocab: Arc::new(Mutex::new(None)),
+            preview: Arc::default(),
+            auto_preview: false,
+            seen: Arc::default(),
         }
+    }
+
+    /// Start (or find) the project's live preview with the first result
+    /// that writes or shows a model.
+    pub fn with_auto_preview(mut self, on: bool) -> Self {
+        self.auto_preview = on;
+        self
+    }
+
+    /// The line a result that writes or shows `path` ends with: where the
+    /// live preview shows it. The project's server is started, or found
+    /// running for this project, on the first call; a session whose server
+    /// went away (its owner exited) starts its own on the same port.
+    fn preview_line(&self, path: &str) -> String {
+        if !self.auto_preview {
+            return String::new();
+        }
+        let mut preview = self.preview.lock().unwrap();
+        let stock = self.stock();
+        let alive = preview.owned.is_some()
+            || preview.base.as_deref().is_some_and(|base| stock.stock_root().is_ok_and(|root| crate::live::serves(base, &root)));
+        if !alive {
+            let started = crate::live::Live::assets().and_then(|assets| crate::live::ensure(&stock, assets, None));
+            match started {
+                Ok((base, owned)) => {
+                    preview.base = Some(base);
+                    preview.owned = owned;
+                }
+                Err(error) => {
+                    if preview.failed.is_some() {
+                        return String::new();
+                    }
+                    let note = format!("\nPreview unavailable: {error:#}");
+                    preview.failed = Some(note.clone());
+                    return note;
+                }
+            }
+        }
+        format!("\nPreview: {}", crate::live::page_url(preview.base.as_deref().unwrap_or_default(), Some(path)))
+    }
+
+    /// Note `file`'s content as this session's last view of it.
+    fn saw(&self, file: &Path, text: &str) {
+        self.seen.lock().unwrap().insert(file.to_owned(), content_hash(text));
+    }
+
+    /// Whether `file` holds something other than this session last read
+    /// or wrote (another agent, or an editor, changed it since).
+    fn changed_since_seen(&self, file: &Path) -> bool {
+        let Some(seen) = self.seen.lock().unwrap().get(file).copied() else { return false };
+        std::fs::read_to_string(file).map_or(false, |text| content_hash(&text) != seen)
     }
 
     fn host(&self) -> anyhow::Result<&Mutex<Host>> {
@@ -233,7 +317,9 @@ impl DesignService {
     }
 
     fn app(&self, path: &str) -> anyhow::Result<Option<App>> {
-        let raw: Json = serde_json::from_str(&std::fs::read_to_string(self.file(path)?)?)?;
+        let file = self.file(path)?;
+        let text = std::fs::read_to_string(&file).map_err(|e| anyhow::anyhow!("read {}: {e}", file.display()))?;
+        let raw: Json = serde_json::from_str(&text).map_err(|e| anyhow::anyhow!("{path}: {e}"))?;
         if raw["kind"] == "app" {
             Ok(Some(serde_json::from_value(raw)?))
         } else {
@@ -252,6 +338,67 @@ impl DesignService {
             }
             self.load(path).map(|(_, m)| m).map_err(|e| format!("route {}: {e}", route.id))
         })
+    }
+
+    /// The upload the stock page draws for `path`: the model itself, or an
+    /// app as `{"app", "screens"}` with each screen keyed by its route's
+    /// `screen` path, checked against the installed kit and the app theme.
+    /// `design_preview` hands it to headless Chromium and the live preview
+    /// (`live.rs`) pushes it to the browser, so both draw the same thing.
+    pub(crate) fn stock_source(&self, path: &str, try_legacy: bool) -> anyhow::Result<String> {
+        let source = if let Some(app) = self.app(path)? {
+            let screens = self.screens(&app).map_err(anyhow::Error::msg)?;
+            stock::app_theme(&app, &screens, &self.vocab()?, try_legacy).map_err(anyhow::Error::msg)?;
+            let files = app.routes.iter().zip(screens).map(|(r, m)| (&r.screen, m)).collect::<std::collections::BTreeMap<_, _>>();
+            json!({"app":app,"screens":files}).to_string()
+        } else {
+            let model = self.load(path)?.1;
+            stock::target(model.format, model.kit.as_deref(), try_legacy).map_err(anyhow::Error::msg)?;
+            serde_json::to_string(&model)?
+        };
+        anyhow::ensure!(source.len() <= stock::MAX_BYTES, "design exceeds 4 MiB");
+        Ok(source)
+    }
+
+    /// The files [`Self::stock_source`] reads for `path`: the model, and for
+    /// an app that parses, each route's screen. A file that is missing or
+    /// unreadable is still listed, so its arrival is noticed.
+    pub(crate) fn source_files(&self, path: &str) -> Vec<PathBuf> {
+        let mut files: Vec<PathBuf> = self.file(path).into_iter().collect();
+        if let Ok(Some(app)) = self.app(path) {
+            files.extend(app.routes.iter().filter_map(|r| self.file(&r.screen).ok()));
+        }
+        files
+    }
+
+    /// The JSON root and the stock vocabulary, as a stock-mode service sees
+    /// them (the live preview always draws with the stock kit).
+    pub(crate) fn stock_root(&self) -> anyhow::Result<PathBuf> {
+        self.root()
+    }
+
+    pub(crate) fn stock_vocab(&self) -> anyhow::Result<Vocabulary> {
+        self.vocab()
+    }
+
+    /// A stock-mode service over the same directory: what the live preview
+    /// watches with, whatever mode this session runs in.
+    pub(crate) fn stock(&self) -> DesignService {
+        let mut stock = self.clone();
+        if self.project_host {
+            stock.project_host = false;
+            stock.vocab = Arc::default();
+        }
+        stock
+    }
+
+    /// A stock-mode service whose vocabulary is `vocab` instead of the
+    /// installed release's (tests run without packaged assets).
+    #[cfg(test)]
+    pub(crate) fn with_vocab(dir: PathBuf, vocab: Vocabulary) -> Self {
+        let service = Self::new(dir, false);
+        *service.vocab.lock().unwrap() = Some(vocab);
+        service
     }
 
     fn checked(&self, root: &Path, model: &Model, vocab: &Vocabulary) -> String {
@@ -605,14 +752,15 @@ impl DesignService {
                 let output = root.join(dest);
                 tri!(std::fs::create_dir_all(output.parent().unwrap()));
                 use std::io::Write;
-                tri!(tri!(std::fs::File::create_new(output)).write_all(body.as_bytes()));
+                tri!(tri!(std::fs::File::create_new(&output)).write_all(body.as_bytes()));
+                self.saw(&output, body);
             }
             let note = match from.as_str() {
                 "brand_module" => " Edit the inline theme and mirror it in brand.rs for export. See design_guide recipe brand_module.",
                 "collection_states" => " Fill each load_customers slot for the corresponding demo route.",
                 _ => "",
             };
-            return ok(format!("Wrote {}.{note}\n{}", files.keys().cloned().collect::<Vec<_>>().join(", "), files[&path]));
+            return ok(format!("Wrote {}.{note}\n{}{}", files.keys().cloned().collect::<Vec<_>>().join(", "), files[&path], self.preview_line(&path)));
         }
         if req.kind.as_deref() == Some("app") {
             let app: App = tri!(serde_json::from_value(
@@ -623,8 +771,9 @@ impl DesignService {
                 tri!(stock::app_theme(&app, &screens, &tri!(self.vocab()), false));
             }
             tri!(std::fs::create_dir_all(file.parent().unwrap()));
-            tri!(std::fs::write(file, app.save()));
-            return ok(format!("Wrote {path}.\n{}", app.save()));
+            tri!(std::fs::write(&file, app.save()));
+            self.saw(&file, &app.save());
+            return ok(format!("Wrote {path}.\n{}{}", app.save(), self.preview_line(&path)));
         }
         let kind = match req.kind.as_deref().unwrap_or("screen") {
             "screen" => ModelKind::Screen,
@@ -635,29 +784,35 @@ impl DesignService {
         let model = tri!(scaffold(kind, &req.name, layout));
         tri!(std::fs::create_dir_all(file.parent().unwrap()));
         tri!(std::fs::write(&file, model.save()));
+        self.saw(&file, &model.save());
         let regions = match layout {
             Layout::SplitNav | Layout::SplitDetail | Layout::Inspector => "split (SplitView), first and second (Stacks)",
             Layout::Flow => "flow (Flow), body and actions (Stacks)",
             _ => "body (Stack; insert sections here)",
         };
-        ok(format!("Wrote {path}. Node ids: page (Page), header (PageHeader), {regions}.\n\n{}", model.save()))
+        ok(format!("Wrote {path}. Node ids: page (Page), header (PageHeader), {regions}.\n\n{}{}", model.save(), self.preview_line(&path)))
     }
 
     #[tool(description = "Read a model, or one node's subtree, with its ids.")]
     async fn design_get(&self, Parameters(req): Parameters<GetRequest>) -> Result<CallToolResult, McpError> {
+        let file = tri!(self.file(&req.path));
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            self.saw(&file, &text);
+        }
+        let preview = self.preview_line(&req.path);
         if let Some(app) = tri!(self.app(&req.path)) {
             if req.node.is_some() {
-                return ok(serde_json::to_string_pretty(tri!(app.route(req.node.as_deref()))).unwrap());
+                return ok(serde_json::to_string_pretty(tri!(app.route(req.node.as_deref()))).unwrap() + &preview);
             }
-            return ok(app.save());
+            return ok(app.save() + &preview);
         }
         let (_, model) = tri!(self.load(&req.path));
         match req.node {
             Some(id) => match model.tree.find(&id) {
-                Some(n) => ok(serde_json::to_string_pretty(n).unwrap()),
+                Some(n) => ok(serde_json::to_string_pretty(n).unwrap() + &preview),
                 None => fail(format!("no node `{id}`")),
             },
-            None => ok(model.save()),
+            None => ok(model.save() + &preview),
         }
     }
 
@@ -673,6 +828,7 @@ impl DesignService {
             return fail(format!("ops[{i}] must be an object. Remove quotes around the entry. Example: {EXAMPLE}"));
         }
         let root = tri!(self.root());
+        let changed = if self.changed_since_seen(&tri!(self.file(&req.path))) { CHANGED_ON_DISK } else { "" };
         if let Some(app) = tri!(self.app(&req.path)) {
             let next = tri!(app.edit(batch));
             let screens = tri!(self.screens(&next));
@@ -683,8 +839,10 @@ impl DesignService {
                     tri!(stock::check(screen, &vocab, false, &Default::default()));
                 }
             }
-            tri!(std::fs::write(root.join(req.path), next.save()));
-            return ok(self.app_report(&root, &next, &screens, &vocab));
+            let file = tri!(self.file(&req.path));
+            tri!(std::fs::write(&file, next.save()));
+            self.saw(&file, &next.save());
+            return ok(format!("{changed}{}{}", self.app_report(&root, &next, &screens, &vocab), self.preview_line(&req.path)));
         }
         let (file, model) = tri!(self.load(&req.path));
         let mut ops = Vec::new();
@@ -705,38 +863,27 @@ impl DesignService {
             tri!(stock::check(&next, &vocab, false, &Default::default()));
         }
         tri!(std::fs::write(&file, next.save()));
+        self.saw(&file, &next.save());
         let report = self.checked(&root, &next, &vocab);
-        ok(format!("Applied {} op(s).\n{report}", ops.len()))
+        ok(format!("{changed}Applied {} op(s).\n{report}{}", ops.len(), self.preview_line(&req.path)))
     }
 
     #[tool(description = "Check a model: errors (won't generate: unknown props, wrong values, bad bindings, off-theme restyles), warnings (the kit's RULES.md rules and house rules, by name), theme-only findings in escape code, skipped slot checks, and the nodes outside the kit.")]
     async fn design_check(&self, Parameters(req): Parameters<PathRequest>) -> Result<CallToolResult, McpError> {
         let root = tri!(self.root());
         if let Some(app) = tri!(self.app(&req.path)) {
-            return ok(self.app_report(&root, &app, &tri!(self.screens(&app)), &tri!(self.vocab())));
+            return ok(self.app_report(&root, &app, &tri!(self.screens(&app)), &tri!(self.vocab())) + &self.preview_line(&req.path));
         }
         let (_, model) = tri!(self.load(&req.path));
         let vocab = tri!(self.vocab());
         let report = self.checked(&root, &model, &vocab);
-        ok(report)
+        ok(report + &self.preview_line(&req.path))
     }
 
-    #[tool(description = "Preview with the stock kit in Chromium (or native with --project-host) at phone and desktop width: an outline of which nodes' text rendered, notes on what only runs in the app, and a PNG per width. theme=probe lists escape nodes whose look didn't follow the theme.")]
+    #[tool(description = "Preview with the stock kit in Chromium (or native with --project-host) at phone and desktop width: an outline of which nodes' text rendered, notes on what only runs in the app, and a PNG per width, for you to read. theme=probe lists escape nodes whose look didn't follow the theme. The person watches the live preview URL instead.")]
     async fn design_preview(&self, Parameters(req): Parameters<PreviewRequest>) -> Result<CallToolResult, McpError> {
         if !self.project_host {
-            let source = if let Some(app) = tri!(self.app(&req.path)) {
-                let screens = tri!(self.screens(&app));
-                tri!(stock::app_theme(&app, &screens, &tri!(self.vocab()), req.try_legacy.unwrap_or(false)));
-                let files = app.routes.iter().zip(screens).map(|(r, m)| (&r.screen, m)).collect::<std::collections::BTreeMap<_, _>>();
-                json!({"app":app,"screens":files}).to_string()
-            } else {
-                let model = tri!(self.load(&req.path)).1;
-                tri!(stock::target(model.format, model.kit.as_deref(), req.try_legacy.unwrap_or(false)));
-                tri!(serde_json::to_string(&model))
-            };
-            if source.len() > stock::MAX_BYTES {
-                return fail("design exceeds 4 MiB");
-            }
+            let source = tri!(self.stock_source(&req.path, req.try_legacy.unwrap_or(false)));
             let probe = req.theme.as_deref() == Some("probe");
             let request = json!({"source":source,"route":req.route,"state":req.state.unwrap_or(json!({})),"probe":probe,"try_legacy":req.try_legacy.unwrap_or(false)});
             let mut content = Vec::new();
@@ -758,6 +905,7 @@ impl DesignService {
                     content.push(Content::image(png, "image/png"));
                 }
             }
+            text += self.preview_line(&req.path).trim_start();
             content.insert(0, Content::text(text));
             return Ok(CallToolResult::success(content));
         }
@@ -811,6 +959,7 @@ impl DesignService {
                 }
             }
         }
+        text += self.preview_line(&req.path).trim_start();
         content.insert(0, Content::text(text));
         Ok(CallToolResult::success(content))
     }
@@ -1030,7 +1179,9 @@ Use design_guide to search skills, recipes and layout rules. Use kind app to con
 in the framework's own vocabulary; it holds no Rust and no raw colours or sizes, so a screen built from \
 it stays on the app's theme. Workflow: design_new (pick a layout) → vocabulary (props of a component) → \
 design_edit (ops) → design_check → design_preview (stock kit in Chromium, --project-host for native project previews) → design_generate \
-(write=true, check=true), then fill in the slot functions it names. Logic the model can't hold (a \
+(write=true, check=true), then fill in the slot functions it names. Results that write or show a model end with \
+`Preview: <url>`: the project's live preview, phone and desktop side by side, redrawn on every change and \
+following the file just written; give the person that URL once. Logic the model can't hold (a \
 validation, a save) is a slot: a named hand-written function taking the screen's `&State`. A code \
 node's slot is a `#[component]` instead (slot `note_list` → `#[component] pub fn NoteList(#[prop(required)] \
 state: State) -> Element`, built with `ui!`), which the generated module imports and calls in its `ui!` as `NoteList(state = \
@@ -1108,6 +1259,21 @@ pub fn Chart() -> Element {
             assert!(skipped.0.contains("warning [theme-check-skipped]") && skipped.0.contains("slot_screen_slots.rs"), "{}", skipped.0);
             assert!(!skipped.1, "{}", skipped.0);
         }
+    }
+
+    #[test]
+    fn edit_notes_a_file_changed_on_disk_since_this_session_saw_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.screen.json");
+        let service = DesignService::new(dir.path().to_owned(), false);
+        std::fs::write(&file, "one").unwrap();
+        assert!(!service.changed_since_seen(&file), "a file never read is not flagged");
+        service.saw(&file, "one");
+        assert!(!service.changed_since_seen(&file));
+        std::fs::write(&file, "two").unwrap();
+        assert!(service.changed_since_seen(&file), "another writer changed it");
+        service.saw(&file, "two");
+        assert!(!service.changed_since_seen(&file));
     }
 
     /// `vocabulary` answered "no component" for `idea_ui_layout::Action`,

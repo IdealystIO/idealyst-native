@@ -2148,6 +2148,23 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A live design preview in the browser** (`design-mcp` minor,
+  `design-preview` and the new `design-studio`, both unpublished). The
+  first design tool result that writes or shows a model starts the
+  project's preview on 127.0.0.1 and ends with
+  `Preview: http://127.0.0.1:4390/#<file>`. There's one server per
+  project: other sessions and `design-mcp serve [--port N]` reuse it
+  through `.idealyst/design-preview.url`. `--no-preview` or
+  `DESIGN_MCP_PREVIEW=off` turns it off. The page is an idea-ui web app.
+  It lists the project's designs, follows each file as it is written
+  (pin it with Follow edits), and shows phone and desktop side by side
+  (or Phone, Desktop, Fit, Custom). Each save is drawn in place, keeping
+  state, scroll and route. A save that can't be drawn keeps the last
+  good drawing under a banner. Apps are assembled from their routes,
+  with a route picker. `design_edit` notes a file that changed on disk
+  since the session last read it, and a JSON error from an app file
+  names the file. [Live preview](crates/design/README.md#live-preview).
+
 - **Phone GPU apps raise the field's keyboard and label its return key;
   the Android one keeps sensitive fields out of a screen share**
   (`render-wgpu` minor, `host-phone-policy` minor, `host-ios-gpu` minor,

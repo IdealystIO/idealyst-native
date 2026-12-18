@@ -1,0 +1,41 @@
+[package]
+name = "design-studio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The live design preview page design-mcp serves: an idea-ui web app with the project's design files, phone and desktop renders side by side, a route picker and check errors, redrawn as the files change."
+# Packaged beside design-mcp by crates/design/preview/package.sh, never
+# published: consumers run it through `design-mcp serve` or the
+# auto-started preview.
+publish = false
+
+[package.metadata.idealyst.app]
+name = "Design Studio"
+bundle_id = "io.idealyst.designstudio"
+targets = ["web"]
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+# The platform surface, used by `src/main.rs` on wasm only.
+idealyst = { workspace = true }
+runtime-core = { workspace = true }
+# The `ui!` emission spells `::runtime_vocabulary::…` paths, and the
+# registration seam is generic over the registry host.
+runtime-vocabulary = { workspace = true }
+runtime-scene = { workspace = true }
+# `host::request_flush`: commit signal writes made from browser callbacks
+# (event streams, the frames' report) the backend never sees.
+runtime-shared = { workspace = true }
+idea-ui = { workspace = true }
+idea-ui-layout = { workspace = true }
+# Each width's render is an `<iframe>` of the stock renderer.
+webview = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# The page's browser APIs (EventSource, fetch, location.hash, the hooks the
+# render frames call on their parent).
+web-glue = { workspace = true }

@@ -1,0 +1,529 @@
+//! The studio's one screen: the design files beside the stage, the
+//! viewport and route controls above it.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use idea_ui::{
+    install_idea_theme, light_theme, tone, Alert, Field, List, ListItem, SegmentOption, SegmentedControl, Select,
+    SelectOption, Stack, StackGap, StackPadding, Switch, Typography, TypographyKind,
+};
+use idea_ui_layout::{Blank, ListPhase, ListStates, Page, PageHeader, PageVariant, SplitMode, SplitView, StateMessage, Toolbar};
+use runtime_core::{
+    after_animation_frame, component, effect, on_scope_drop, rx, signal, stylesheet, ui, untrack, Element,
+    AlignItems, FlexDirection, JustifyContent, LayoutSubscription, Length, Overflow, Ref, Signal, StyleRules, Transform, ViewHandle,
+};
+
+use crate::bridge;
+use crate::logic::{self, DesignEvent, Entry, Follow, Mode, Revised, Route, Width};
+
+/// The page's state. Every field is a signal, so the struct is a copy of
+/// handles that callbacks and components share.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Studio {
+    /// The project's design files, and whether the server has listed them yet.
+    models: Signal<Vec<Entry>>,
+    listed: Signal<bool>,
+    /// The open file, `""` for none.
+    current: Signal<String>,
+    /// Open each file an agent writes (off: pinned to `current`).
+    follow: Signal<bool>,
+    mode: Signal<String>,
+    custom: Signal<String>,
+    /// The open app's routes (empty for a screen) and the chosen one.
+    routes: Signal<Vec<Route>>,
+    route: Signal<String>,
+    /// Why the latest revision isn't drawn, if it isn't.
+    problem: Signal<Option<String>>,
+    status: Signal<String>,
+    /// Bumped to mount fresh renders.
+    epoch: Signal<u64>,
+    vocabulary_ready: Signal<bool>,
+    /// Whether a revision has arrived for the open file.
+    has_source: Signal<bool>,
+    /// Whether the mounted renders have drawn (so they take revisions in place).
+    drawn: Signal<bool>,
+}
+
+std::thread_local! {
+    /// The project's event stream and the open design's, held for as long
+    /// as they should listen.
+    static PROJECT_STREAM: RefCell<Option<bridge::Stream>> = const { RefCell::new(None) };
+    static DESIGN_STREAM: RefCell<Option<bridge::Stream>> = const { RefCell::new(None) };
+}
+
+/// The studio, mounted by the web entry.
+pub fn app() -> Element {
+    ui! { StudioScreen() }
+}
+
+#[component]
+fn StudioScreen() -> Element {
+    install_idea_theme(light_theme());
+    let s = Studio {
+        models: signal(Vec::new()),
+        listed: signal(false),
+        current: signal(logic::path_from_hash(&bridge::hash()).unwrap_or_default()),
+        follow: signal(true),
+        mode: signal(Mode::Both.id().to_string()),
+        custom: signal(String::from("768")),
+        routes: signal(Vec::new()),
+        route: signal(String::new()),
+        problem: signal(None),
+        status: signal(String::new()),
+        epoch: signal(0),
+        vocabulary_ready: signal(false),
+        has_source: signal(false),
+        drawn: signal(false),
+    };
+    bridge::install(move |metadata| {
+        on_ready(s, &metadata);
+        runtime_shared::host::request_flush();
+    });
+    bridge::fetch_text("/vocabulary.json", move |result| {
+        match result {
+            Ok(text) => {
+                bridge::set_vocabulary(text);
+                s.vocabulary_ready.set(true);
+            }
+            Err(error) => s.problem.set(Some(format!("The kit vocabulary didn't load: {error}"))),
+        }
+        runtime_shared::host::request_flush();
+    });
+    let project = bridge::Stream::open("/live/project", &["models"], move |name, data| {
+        on_project(s, name, &data);
+        runtime_shared::host::request_flush();
+    });
+    PROJECT_STREAM.with(|p| *p.borrow_mut() = project);
+    bridge::on_hash_change(move |hash| {
+        s.current.set(logic::path_from_hash(&hash).unwrap_or_default());
+        runtime_shared::host::request_flush();
+    });
+    effect(move || {
+        let path = s.current.get();
+        untrack(|| connect(s, path));
+    });
+    let open = rx!(!s.current.get().is_empty());
+    let close: Rc<dyn Fn()> = Rc::new(move || open_file(s, String::new()));
+    ui! {
+        Page(
+            variant = PageVariant::Blank,
+            header = ui! { PageHeader(title = "Design preview".to_string()) },
+            toolbar = ui! { Controls(s = s) },
+            body = ui! {
+                SplitView(
+                    mode = SplitMode::Nav,
+                    open = open,
+                    on_close = Some(close),
+                    grow = true,
+                    first = ui! { Sidebar(s = s) },
+                    second = ui! { Stage(s = s) },
+                )
+            },
+        )
+    }
+}
+
+/// Open `path` (empty: none), through the URL so back and reload agree.
+fn open_file(s: Studio, path: String) {
+    bridge::set_hash(&path);
+    s.current.set(path);
+}
+
+/// Mount fresh renders: they read the current request as they load.
+fn remount(s: Studio) {
+    bridge::forget_frames();
+    s.drawn.set(false);
+    s.epoch.set(s.epoch.peek() + 1);
+}
+
+fn chosen_route(s: Studio) -> Option<String> {
+    Some(s.route.peek()).filter(|r| !r.is_empty())
+}
+
+/// Listen to `path`'s design stream, dropping the previous file's.
+fn connect(s: Studio, path: String) {
+    DESIGN_STREAM.with(|d| *d.borrow_mut() = None);
+    s.routes.set(Vec::new());
+    s.route.set(String::new());
+    s.problem.set(None);
+    s.has_source.set(false);
+    remount(s);
+    if path.is_empty() {
+        s.status.set(String::new());
+        return;
+    }
+    s.status.set("Connecting…".into());
+    let url = format!("/live/events?path={}", logic::query_escape(&path));
+    let stream = bridge::Stream::open(&url, &["revision", "problem"], move |name, data| {
+        on_design(s, name, &data);
+        runtime_shared::host::request_flush();
+    });
+    DESIGN_STREAM.with(|d| *d.borrow_mut() = stream);
+}
+
+fn on_design(s: Studio, name: &str, data: &str) {
+    match DesignEvent::parse(name, data) {
+        Some(DesignEvent::Revision { revision, source }) => {
+            let routes = logic::routes(&source);
+            if !routes.iter().any(|r| r.id == s.route.peek()) {
+                s.route.set(routes.first().map(|r| r.id.clone()).unwrap_or_default());
+            }
+            s.routes.set(routes);
+            s.status.set(format!("Revision {revision}"));
+            bridge::set_request(logic::request(&source, chosen_route(s).as_deref()));
+            s.has_source.set(true);
+            if !s.drawn.peek() || bridge::frame_count() == 0 {
+                return remount(s);
+            }
+            // Each drawn render takes the revision in place, keeping the
+            // state, scroll and route it can.
+            let answers: Vec<Revised> = bridge::revise_all(&source).iter().map(|a| Revised::parse(a)).collect();
+            if answers.is_empty() || answers.contains(&Revised::Reload) {
+                return remount(s);
+            }
+            match answers.into_iter().find_map(|a| if let Revised::Failed(e) = a { Some(e) } else { None }) {
+                Some(error) => s.problem.set(Some(error)),
+                None => s.problem.set(None),
+            }
+        }
+        Some(DesignEvent::Problem { revision, error }) => {
+            s.status.set(format!("Revision {revision} · not drawn"));
+            s.problem.set(Some(error));
+        }
+        None => match name {
+            "lost" => s.status.set("Disconnected · retrying".into()),
+            "open" if s.status.peek() == "Disconnected · retrying" => s.status.set("Reconnected".into()),
+            _ => {}
+        },
+    }
+}
+
+/// A render's report after loading.
+fn on_ready(s: Studio, metadata: &str) {
+    let value: serde_json::Value = serde_json::from_str(metadata).unwrap_or_default();
+    match value["error"].as_str() {
+        Some(error) => s.problem.set(Some(error.to_owned())),
+        None => {
+            s.drawn.set(true);
+            s.problem.set(None);
+        }
+    }
+}
+
+fn on_project(s: Studio, name: &str, data: &str) {
+    if name != "models" {
+        return;
+    }
+    let Ok(event) = serde_json::from_str::<logic::Models>(data) else { return };
+    s.models.set(event.models.clone());
+    s.listed.set(true);
+    if !s.follow.peek() || event.written.is_empty() {
+        return;
+    }
+    let current = s.current.peek();
+    let current = Some(current.as_str()).filter(|c| !c.is_empty());
+    match logic::follow(current, &s.routes.peek(), &event.written, &event.models) {
+        Follow::Stay => {}
+        Follow::Open(path) => open_file(s, path),
+        Follow::Route(id) => {
+            s.route.set(id);
+            if let Some(source) = bridge_source() {
+                bridge::set_request(logic::request(&source, chosen_route(s).as_deref()));
+            }
+            remount(s);
+        }
+    }
+}
+
+/// The request's source, read back (the studio keeps one copy of it, in
+/// the bridge, for the renders).
+fn bridge_source() -> Option<String> {
+    let request: serde_json::Value = serde_json::from_str(&bridge::request()).ok()?;
+    request["source"].as_str().map(str::to_owned)
+}
+
+/// The viewport modes, the custom width, the route and the status line.
+#[component]
+fn Controls(#[prop(required, static)] s: Studio) -> Element {
+    let options: Vec<SegmentOption> = Mode::ALL
+        .into_iter()
+        .map(|m| {
+            SegmentOption::new(
+                m.id(),
+                match m {
+                    Mode::Both => "Both",
+                    Mode::Phone => "Phone",
+                    Mode::Desktop => "Desktop",
+                    Mode::Fit => "Fit",
+                    Mode::Custom => "Custom",
+                },
+            )
+        })
+        .collect();
+    let pick: Rc<dyn Fn(String)> = Rc::new(move |id: String| {
+        if s.mode.peek() != id {
+            s.mode.set(id);
+            remount(s);
+        }
+    });
+    let width: Rc<dyn Fn(String)> = Rc::new(move |text: String| s.custom.set(text));
+    ui! {
+        Toolbar(
+            start = ui! {
+                Stack(axis = idea_ui::StackAxis::Row, gap = StackGap::Sm, align = idea_ui::StackAlign::Center) {
+                    SegmentedControl(value = rx!(s.mode.get()), on_change = pick, options = options)
+                    if s.mode.get() == Mode::Custom.id() {
+                        Field(value = s.custom, on_change = width.clone(), placeholder = Some("Width".to_string()), accessibility_label = Some("Custom width in pixels".to_string()))
+                    }
+                }
+            },
+            end = ui! {
+                Stack(axis = idea_ui::StackAxis::Row, gap = StackGap::Sm, align = idea_ui::StackAlign::Center) {
+                    match s.routes.get() {
+                        routes => { RoutePicker(s = s, routes = routes.clone()) }
+                    }
+                    Typography(content = rx!(s.status.get()), kind = TypographyKind::BodySm, muted = true)
+                }
+            },
+        )
+    }
+}
+
+/// The open app's routes; nothing for a screen.
+#[component]
+fn RoutePicker(#[prop(required, static)] s: Studio, #[prop(static)] routes: Vec<Route>) -> Element {
+    let options: Vec<SelectOption> = routes.iter().map(|r| SelectOption::new(r.id.clone(), format!("{} · {}", r.label, r.path))).collect();
+    let choose: Rc<dyn Fn(String)> = Rc::new(move |id: String| {
+        s.route.set(id);
+        if let Some(source) = bridge_source() {
+            bridge::set_request(logic::request(&source, chosen_route(s).as_deref()));
+        }
+        remount(s);
+    });
+    ui! {
+        if !routes.is_empty() {
+            Select(value = s.route, on_change = choose.clone(), options = options.clone())
+        }
+    }
+}
+
+/// The project's design files and the follow switch.
+#[component]
+fn Sidebar(#[prop(required, static)] s: Studio) -> Element {
+    let models = s.models;
+    let follow: Rc<dyn Fn(bool)> = Rc::new(move |on: bool| s.follow.set(on));
+    ui! {
+        Stack(gap = StackGap::Md, padding = StackPadding::Sm) {
+            Switch(label = Some("Follow edits".to_string()), value = s.follow, on_change = follow)
+            ListStates(
+                phase = rx!(if s.listed.get() { ListPhase::Ready } else { ListPhase::Loading }),
+                is_empty = rx!(models.get().is_empty()),
+                blank = Blank::new("No design files yet").body("design_new writes one."),
+                rows = move || ui! {
+                    List {
+                        for entry in models, key = entry.path.clone() {
+                            ModelRow(s = s, entry = entry.clone())
+                        }
+                    }
+                },
+            )
+        }
+    }
+}
+
+#[component]
+fn ModelRow(#[prop(required, static)] s: Studio, #[prop(required, static)] entry: Entry) -> Element {
+    let path = entry.path.clone();
+    let active = rx!(s.current.get() == path);
+    let target = entry.path.clone();
+    let press: Rc<dyn Fn()> = Rc::new(move || open_file(s, target.clone()));
+    ui! {
+        ListItem(label = entry.path.clone(), active = active, on_press = Some(press))
+    }
+}
+
+/// The problem banner over the renders.
+#[component]
+fn Stage(#[prop(required, static)] s: Studio) -> Element {
+    let body = rx!(s.problem.get());
+    ui! {
+        view(style = StageColumn()) {
+            if s.problem.get().is_some() {
+                Alert(
+                    title = rx!(if s.drawn.get() { "Showing the last good revision".to_string() } else { "Not drawn".to_string() }),
+                    body = body.clone(),
+                    tone = tone::Danger,
+                )
+            }
+            match (s.epoch.get(), s.vocabulary_ready.get() && s.has_source.get(), s.current.get().is_empty()) {
+                (_, _, true) => {
+                    // idealyst-lint-disable-next-line prefer-list-states -- the stage holds renders, not a list's rows
+                    StateMessage(title = "Pick a design", body = Some("Choose a screen or app from the list. It redraws as the file changes.".to_string()), test_id = "studio-empty")
+                }
+                (_, false, false) => {
+                    // idealyst-lint-disable-next-line prefer-list-states -- the stage holds renders, not a list's rows
+                    StateMessage(title = "Waiting for the design", body = Some("The first revision draws here.".to_string()), test_id = "studio-waiting")
+                }
+                (epoch, true, false) => {
+                    Renders(s = s, epoch = *epoch)
+                }
+            }
+        }
+    }
+}
+
+/// One render per width of the current mode, mounted afresh for each
+/// `epoch`.
+#[component]
+fn Renders(#[prop(required, static)] s: Studio, #[prop(static)] epoch: u64) -> Element {
+    let _ = epoch;
+    let mode = Mode::from_id(&s.mode.peek());
+    let widths = logic::widths(mode, &s.custom.peek());
+    let captioned = widths.len() > 1;
+    ui! {
+        view(style = RenderRow()) {
+            for width in widths {
+                Render(s = s, width = width, captioned = captioned)
+            }
+        }
+    }
+}
+
+/// One `<iframe>` of the renderer. A fixed width shrinks with the stage
+/// (its box takes a share of the row in proportion to its width, up to the
+/// width itself) and the frame inside keeps the full width, scaled down to
+/// the box, so the design always lays out at its real viewport width.
+#[component]
+fn Render(#[prop(required, static)] s: Studio, #[prop(required, static)] width: Width, #[prop(static)] captioned: bool) -> Element {
+    let box_width = signal(0.0_f32);
+    let seat: Ref<ViewHandle> = Ref::new();
+    watch_width(seat.clone(), box_width);
+    let want = move || match width {
+        Width::Px(_) if Mode::from_id(&s.mode.get()) == Mode::Custom => Some(logic::custom_width(&s.custom.get())),
+        Width::Px(px) => Some(px),
+        Width::Fill => None,
+    };
+    let scale = move || match want() {
+        Some(px) if box_width.get() > 0.0 => (box_width.get() / px).clamp(MIN_SCALE, 1.0),
+        _ => 1.0,
+    };
+    let caption = match width {
+        Width::Px(px) if px == logic::PHONE_WIDTH => format!("Phone · {px}"),
+        Width::Px(px) => format!("Desktop · {px}"),
+        Width::Fill => String::new(),
+    };
+    // The column takes a share of the row in proportion to its width,
+    // never wider than the width; a fill render takes the whole row.
+    let column_style = move || {
+        let mut rules = StyleRules {
+            flex_direction: Some(FlexDirection::Column),
+            flex_basis: Some(Length::Px(0.0).into()),
+            flex_shrink: Some(1.0.into()),
+            min_width: Some(Length::Px(0.0).into()),
+            ..Default::default()
+        };
+        match want() {
+            Some(px) => {
+                rules.flex_grow = Some(px.into());
+                rules.max_width = Some(Length::Px(px).into());
+            }
+            None => rules.flex_grow = Some(1.0.into()),
+        }
+        rules
+    };
+    let seat_style = move || StyleRules {
+        flex_grow: Some(1.0.into()),
+        overflow: Some(Overflow::Hidden),
+        opacity: Some(if s.problem.get().is_some() { STALE_OPACITY } else { 1.0 }.into()),
+        ..Default::default()
+    };
+    let frame_style = move || {
+        let k = scale();
+        StyleRules {
+            width: Some(match want() {
+                Some(px) => Length::Px(px),
+                None => Length::Percent(100.0),
+            }
+            .into()),
+            height: Some(Length::Percent(100.0 / k).into()),
+            transform: Some(vec![Transform::Scale(k)]),
+            transform_origin: Some((Length::Px(0.0), Length::Px(0.0))),
+            ..Default::default()
+        }
+    };
+    let frame = Element::from(
+        webview::WebView(webview::WebViewProps { url: webview::url("/render.html"), ..Default::default() }).with_style(frame_style),
+    );
+    ui! {
+        view(style = column_style, bind = seat) {
+            if captioned {
+                Typography(content = caption.clone(), kind = TypographyKind::Caption, muted = true)
+            }
+            view(style = seat_style) {
+                frame
+            }
+        }
+    }
+}
+
+/// The smallest a side-by-side render shrinks, so a very narrow window
+/// still shows something legible to scroll to.
+const MIN_SCALE: f32 = 0.1;
+/// How faint a drawing is while the newest revision can't be drawn.
+const STALE_OPACITY: f32 = 0.45;
+/// A width change smaller than this is layout noise, not a resize.
+const WIDTH_EPSILON: f32 = 0.5;
+
+/// Keep `into` at `view`'s width while the calling scope lives.
+fn watch_width(view: Ref<ViewHandle>, into: Signal<f32>) {
+    let held: Rc<RefCell<Option<LayoutSubscription>>> = Rc::new(RefCell::new(None));
+    let holder = held.clone();
+    // A frame later: the ref is filled at mount, after this runs.
+    let task = after_animation_frame(move || {
+        if let Some(width) = view.with(|h| h.frame().map(|r| r.width)).flatten() {
+            into.set(width);
+        }
+        let sub = view.with(|h| {
+            h.on_layout(move |width, _| {
+                if (into.peek() - width).abs() > WIDTH_EPSILON {
+                    into.set(width);
+                }
+            })
+        });
+        if let Some(sub) = sub {
+            *holder.borrow_mut() = Some(sub);
+        }
+    });
+    on_scope_drop(move || {
+        drop(task);
+        drop(held);
+    });
+}
+
+stylesheet! {
+    /// The stage: the banner, then the renders filling the rest.
+    StageColumn<idea_ui::IdeaThemeRef> {
+        base(t) {
+            flex_direction: FlexDirection::Column,
+            flex_grow: 1.0,
+            gap: t.spacing.md(),
+            padding: t.spacing.md(),
+            min_height: Length::Px(0.0),
+        }
+    }
+}
+
+stylesheet! {
+    /// The renders side by side, centred, sharing the stage's height.
+    RenderRow<idea_ui::IdeaThemeRef> {
+        base(t) {
+            flex_direction: FlexDirection::Row,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Stretch,
+            flex_grow: 1.0,
+            gap: t.spacing.lg(),
+            min_height: Length::Px(0.0),
+        }
+    }
+}

@@ -7,6 +7,8 @@ use serde_json::json;
 #[tokio::test]
 async fn design_stdio_serves_the_fixture_and_advice() -> Result<()> {
     let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_design-mcp"));
+    // Tests never start the live preview (it writes .idealyst/ beside the models).
+    cmd.env("DESIGN_MCP_PREVIEW", "off");
     cmd.arg("--project")
         .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../fixture"));
     let client = ().serve(TokioChildProcess::new(cmd)?).await.context("design-mcp handshake")?;
@@ -82,6 +84,8 @@ async fn regression_broken_cargo_still_completes_the_handshake() -> Result<()> {
 
     let check = async {
         let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_design-mcp"));
+        // Tests never start the live preview (it writes .idealyst/ beside the models).
+        cmd.env("DESIGN_MCP_PREVIEW", "off");
         cmd.arg("--project-host")
             .arg("--project")
             .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../fixture"))
@@ -124,6 +128,8 @@ async fn regression_broken_cargo_still_completes_the_handshake() -> Result<()> {
 #[tokio::test]
 async fn regression_bundled_advice_works_without_a_project() -> Result<()> {
     let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_design-mcp"));
+    // Tests never start the live preview (it writes .idealyst/ beside the models).
+    cmd.env("DESIGN_MCP_PREVIEW", "off");
     cmd.arg("--project").arg(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/no-such-project"
@@ -171,6 +177,8 @@ async fn regression_quoted_ops_array_or_entry_explains_shape_without_writing() -
     let before = include_str!("../../fixture/design/settings.screen.json");
     std::fs::write(&file, before)?;
     let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_design-mcp"));
+    // Tests never start the live preview (it writes .idealyst/ beside the models).
+    cmd.env("DESIGN_MCP_PREVIEW", "off");
     cmd.arg("--project").arg(&dir);
     let client = ().serve(TokioChildProcess::new(cmd)?).await?;
     for (ops, expected) in [
@@ -212,6 +220,8 @@ async fn stock_edit_and_render_without_cargo() -> Result<()> {
     let file = dir.path().join("settings.json");
     std::fs::write(&file, source)?;
     let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_design-mcp"));
+    // Tests never start the live preview (it writes .idealyst/ beside the models).
+    cmd.env("DESIGN_MCP_PREVIEW", "off");
     cmd.arg("--project").arg(dir.path()).env("PATH", dir.path());
     let client = ().serve(TokioChildProcess::new(cmd)?).await?;
     let call = |name: &'static str, args: serde_json::Value| {

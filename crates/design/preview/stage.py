@@ -1,4 +1,5 @@
-"""Wrap Idealyst's generated renderer in the local upload page."""
+"""Wrap Idealyst's generated renderer in the local upload page, and point
+the studio's page at its own directory (design-mcp serves it at /)."""
 from pathlib import Path
 import shutil
 import sys
@@ -21,3 +22,10 @@ window.addEventListener("unhandledrejection", e => report(e.reason))
 (out / "render.html").write_text(html.replace("<head>", "<head>" + guard))
 shutil.copyfile(source / "shell.html", index)
 shutil.copyfile(source / "preview.js", out / "preview.js")
+
+# design-mcp serves the studio's page at / (the live preview URL stays
+# short); its scripts stay under studio/.
+studio = out / "studio" / "index.html"
+if studio.exists():
+    page = studio.read_text().replace('<base href="/"', '<base href="/studio/"').replace('"/pkg/', '"/studio/pkg/')
+    studio.write_text(page)

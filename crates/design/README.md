@@ -4,6 +4,63 @@ Install `design-mcp` on PATH and register it with `idealyst mcp install --design
 in the project. Use `design-mcp --project DIR` to select another app.
 For one release `idealyst mcp design` forwards to the same binary.
 
+## Live preview
+
+The first tool result that writes or shows a model (`design_new`,
+`design_edit`, `design_get`, `design_check`, `design_preview`) starts the
+project's live preview and ends with its address, for example
+`Preview: http://127.0.0.1:4390/#design/settings.screen.json`. Open it in
+a browser. Nothing else to run.
+
+- **One server per project.** It listens on 127.0.0.1 only, port 4390 or
+  the next free one, and records its address in
+  `.idealyst/design-preview.url` (the directory gets a `.gitignore` of
+  `*`). Another design-mcp session on the same project, or
+  `design-mcp serve`, finds that server and reuses it. The server lives
+  as long as the session that started it. When it goes, the next result
+  from any session starts a new one on the same port, and an open tab
+  reconnects by itself.
+- **Live.** The page redraws within about half a second of each save,
+  from `design_edit` or any editor. The open render takes each revision
+  in place, keeping its state, scroll and in-app route where the model
+  still declares them. Changing an app's routes, navigator or theme
+  draws it fresh.
+- **Never blank.** A save that can't be drawn (JSON that doesn't parse, a
+  missing screen, a failed stock check) shows why in a banner and leaves
+  the last good drawing up, dimmed.
+- **Follow edits.** The sidebar lists every screen, component and app
+  under the project (four levels deep, skipping `target`, `node_modules`
+  and hidden directories). By default the page opens each design file as
+  it is written. When the open app's own screen changes, it shows that
+  route instead. Turn off **Follow edits** to stay on one file. The URL
+  hash names the open file, so back, reload and a shared link agree.
+- **Widths.** Both (the default) puts phone (390) and desktop (1280) side
+  by side, each scaled down together when the window is narrower than
+  both. Phone, Desktop, Fit and Custom show one render. Every render lays
+  out at its real width and is clickable, like the drop page.
+- **Apps.** Point it at an `*.app.json` and it assembles the route
+  screens itself, exactly as `design_preview` does. The route picker
+  chooses the first screen, and navigation inside the render works.
+
+`design-mcp serve [--port N] [--project DIR]` runs the same preview in
+the foreground and prints its address, or prints the address of the one
+already running for the project. An explicit port that is taken fails
+rather than moving. Pass `--no-preview` to the MCP server, or set
+`DESIGN_MCP_PREVIEW=off` in its environment (for CI), to leave the
+preview off. The preview always draws with the stock kit, also under
+`--project-host`, so project components show as labelled placeholders.
+
+`design_edit` starts with a note when the file changed on disk since
+this session last read or wrote it (another agent, or an editor). The
+ops still apply to the newer file. Re-read it before more edits.
+
+The page is the `design-studio` web app (idea-ui and idea-ui-layout).
+Each render is its own `<iframe>` of the stock renderer, because a
+render must see its own viewport width for breakpoints, a design's theme
+must not recolour the page, and on web a component panic ends only the
+frame it happens in. Its server routes and event formats are documented
+in [`mcp/src/live.rs`](mcp/src/live.rs).
+
 ## Stock web preview
 
 Open the hosted kit page. Choose or drop a single JSON file and select
@@ -56,7 +113,8 @@ force values. `image:false` omits PNGs. A probe compares mounted nodes
 that expose styles and skips placeholders.
 
 For a release, run `crates/design/preview/package.sh` at the workspace
-root with the Idealyst CLI on PATH. Serve the resulting
+root with the Idealyst CLI on PATH. It builds the renderer and the live
+preview's studio (`studio/`). Serve the resulting
 `target/debug/preview/32.0.0/` as a static site and install the same
 directory as `preview/32.0.0/` beside the design-mcp executable.
 Serve wasm as `application/wasm`. The native vocabulary generator and

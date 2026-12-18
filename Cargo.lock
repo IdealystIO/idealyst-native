@@ -3758,6 +3758,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "design-studio"
+version = "1.5.2"
+dependencies = [
+ "idea-ui",
+ "idea-ui-layout",
+ "idealyst",
+ "runtime-core",
+ "runtime-scene",
+ "runtime-shared",
+ "runtime-vocabulary",
+ "serde",
+ "serde_json",
+ "web-glue",
+ "webview",
+]
+
+[[package]]
 name = "desktop-shells"
 version = "1.5.2"
 dependencies = [

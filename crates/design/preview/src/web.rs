@@ -24,7 +24,7 @@ extern "C" {
     #[wasm_bindgen(js_namespace=parent)]
     fn vocabulary_input() -> String;
     #[wasm_bindgen(js_namespace=parent)]
-    fn design_ready(child: &JsValue, metadata: String, inspect: JsValue);
+    fn design_ready(child: &JsValue, metadata: String, inspect: JsValue, revise: JsValue);
     #[wasm_bindgen(thread_local_v2,js_name=window)]
     static CHILD: JsValue;
 }
@@ -46,7 +46,12 @@ pub fn app() -> Element {
         Ok(tree) => tree,
         Err(error) => {
             CHILD.with(|child| {
-                design_ready(child, json!({"error":error}).to_string(), JsValue::NULL)
+                design_ready(
+                    child,
+                    json!({"error":error}).to_string(),
+                    JsValue::NULL,
+                    JsValue::NULL,
+                )
             });
             ui! { text { error } }
         }
@@ -198,21 +203,98 @@ fn load() -> Result<Element, String> {
         }
         json!({"nodes":nodes,"styles":styles}).to_string()
     });
+    let screens: Vec<Signal<Model>> = screens.into_iter().map(signal).collect();
+    let live = Live {
+        app: app.clone(),
+        theme,
+        active,
+        state: request.state.clone(),
+        try_legacy: request.try_legacy,
+        palette: palette.clone(),
+        screens: screens.clone(),
+    };
+    let revise = Closure::<dyn Fn(String) -> String>::new(move |source: String| {
+        live.revise(&source).to_string()
+    })
+    .into_js_value();
     CHILD.with(|child| {
         design_ready(
             child,
             json!({"title":title,"notes":notes}).to_string(),
             inspect,
+            revise,
         )
     });
     let state = request.state;
     let body = if let Some(app) = app {
         ui! { Routes(app=app, screens=screens, initial=active, palette=palette, state=state) }
     } else {
-        let model = signal(screens.remove(0));
-        ui! { DesignView(model=model.read_only(),palette=palette,state=state) }
+        ui! { DesignView(model=screens[0].read_only(),palette=palette,state=state) }
     };
     Ok(ui! { {body} ToastHost() })
+}
+
+/// What a drawn frame needs to take a new revision of its upload in place
+/// (the live preview's `revise`, called by the page with each pushed
+/// source).
+struct Live {
+    app: Option<App>,
+    theme: Theme,
+    active: usize,
+    state: BTreeMap<String, Value>,
+    try_legacy: bool,
+    palette: Palette,
+    screens: Vec<Signal<Model>>,
+}
+
+impl Live {
+    /// Put `source` in place. Answers `{"notes"}` once each screen's signal
+    /// holds its checked revision (DesignView patches by node id and keeps
+    /// state the model still declares), `{"error"}` when the revision fails
+    /// its check (the frame keeps drawing the last good one), or
+    /// `{"reload":true}` when the app's routes, navigator or theme changed:
+    /// the frame was built for those, so the page draws a fresh one.
+    fn revise(&self, source: &str) -> serde_json::Value {
+        let (app, models) = match stock::open(source) {
+            Ok(opened) => opened,
+            Err(error) => return json!({"error":error}),
+        };
+        let shape = |a: &Option<App>| a.as_ref().map(|a| serde_json::to_value(a).ok());
+        if shape(&app) != shape(&self.app) || models.len() != self.screens.len() {
+            return json!({"reload":true});
+        }
+        let v = self.palette.vocabulary();
+        let theme = match &app {
+            Some(a) => match stock::app_theme(a, &models, v, self.try_legacy) {
+                Ok(theme) => theme,
+                Err(error) => return json!({"error":error}),
+            },
+            None => models[0].theme.clone().unwrap_or_default(),
+        };
+        if theme != self.theme {
+            return json!({"reload":true});
+        }
+        let empty = BTreeMap::new();
+        let mut checked = Vec::new();
+        let mut notes = Vec::new();
+        for (i, m) in models.iter().enumerate() {
+            let forced = if i == self.active { &self.state } else { &empty };
+            match stock::check(m, v, self.try_legacy, forced) {
+                Ok(c) => {
+                    notes.extend(c.notes.into_iter().map(|line| format!("{} · {line}", m.name)));
+                    checked.push(c.model);
+                }
+                Err(e) => return json!({"error":format!("{}: {e}", m.name)}),
+            }
+        }
+        for (screen, model) in self.screens.iter().zip(checked) {
+            screen.set(model);
+        }
+        // The page's call is a callback the backend never sees: ask it to
+        // commit the writes, as an event handler's return would.
+        runtime_shared::host::request_flush();
+        json!({"notes":notes})
+    }
 }
 
 // Keep uploaded paths out of the browser's history and URL. The frame
@@ -220,7 +302,7 @@ fn load() -> Result<Element, String> {
 #[component]
 fn Routes(
     #[prop(required, static)] app: App,
-    #[prop(static)] screens: Vec<Model>,
+    #[prop(static)] screens: Vec<Signal<Model>>,
     #[prop(static)] initial: usize,
     #[prop(required, static)] palette: Palette,
     #[prop(static)] state: BTreeMap<String, Value>,
@@ -256,7 +338,7 @@ fn Routes(
         RouteFrame(tabs=tabs,active=current,navigate=go,swap=swap,sidebar_title=app.sidebar_title){
             match index.get() {
                 i => {
-                    DesignView(model=signal(screens[*i].clone()).read_only(),palette=palette.clone(),state=if *i==initial {state.clone()} else {BTreeMap::new()})
+                    DesignView(model=screens[*i].read_only(),palette=palette.clone(),state=if *i==initial {state.clone()} else {BTreeMap::new()})
                 }
             }
         }
