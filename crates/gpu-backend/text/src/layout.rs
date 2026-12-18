@@ -375,6 +375,11 @@ impl PlanCache {
     pub(crate) fn new() -> Self {
         Self(Vec::new())
     }
+
+    /// Drop the plans for a removed face.
+    pub(crate) fn forget(&mut self, id: fontdb::ID) {
+        self.0.retain(|(key, _)| key.id != id);
+    }
 }
 
 /// Shaped and laid-out text.

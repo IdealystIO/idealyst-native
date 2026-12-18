@@ -275,7 +275,7 @@ pub fn font_metrics(
     spec: &runtime_shared::FontSpec,
 ) -> Option<runtime_shared::FontMetrics> {
     let attrs = TextAttrs {
-        family: Some(spec.family.as_stack().to_string()),
+        family: Some(family_stack(&spec.family)),
         weight: spec.weight,
         style: spec.style,
         ..Default::default()
@@ -332,7 +332,7 @@ impl TextAttrs {
     }
 }
 
-fn font_weight_to_attrs(w: FontWeight) -> GWeight {
+pub(crate) fn font_weight_to_attrs(w: FontWeight) -> GWeight {
     match w {
         FontWeight::Thin => GWeight::THIN,
         FontWeight::ExtraLight => GWeight::EXTRA_LIGHT,
@@ -346,10 +346,20 @@ fn font_weight_to_attrs(w: FontWeight) -> GWeight {
     }
 }
 
-fn font_style_to_attrs(s: FontStyle) -> GStyle {
+pub(crate) fn font_style_to_attrs(s: FontStyle) -> GStyle {
     match s {
         FontStyle::Normal => GStyle::Normal,
         FontStyle::Italic => GStyle::Italic,
+    }
+}
+
+/// The font stack `family` resolves through ([`resolve_stack`]): a
+/// typeface's declared name then its fallback generic
+/// (`crate::typefaces::stack`), any other family's stack as written.
+pub(crate) fn family_stack(family: &runtime_shared::FontFamily) -> String {
+    match family {
+        runtime_shared::FontFamily::Typeface(tf) => crate::typefaces::stack(tf),
+        other => other.as_stack().to_string(),
     }
 }
 
@@ -829,9 +839,7 @@ impl RichFamily {
     pub fn classify(f: &runtime_shared::FontFamily) -> Option<RichFamily> {
         use runtime_shared::font_stack::{parse, StackEntry};
         match f {
-            runtime_shared::FontFamily::Typeface(tf) => {
-                Some(RichFamily::Stack(tf.family_name.to_string()))
-            }
+            runtime_shared::FontFamily::Typeface(tf) => Some(RichFamily::Stack(crate::typefaces::stack(tf))),
             runtime_shared::FontFamily::Monospace => Some(RichFamily::Monospace),
             runtime_shared::FontFamily::System(stack) => Some(match parse(stack).first()? {
                 StackEntry::Monospace => RichFamily::Monospace,

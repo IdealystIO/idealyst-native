@@ -1853,6 +1853,22 @@ impl caps::AssetOps for WgpuBackend {
     fn unregister_asset(&mut self, id: AssetId, kind: AssetTag) {
         WgpuBackend::unregister_asset_impl(self, id, kind)
     }
+
+    fn register_typeface(
+        &mut self,
+        id: runtime_shared::assets::TypefaceId,
+        family_name: &str,
+        faces: &[runtime_shared::assets::TypefaceFace],
+        // Read from the typeface itself where a style resolves it
+        // (`typefaces::stack`).
+        _fallback: runtime_shared::assets::SystemFallback,
+    ) {
+        WgpuBackend::register_typeface_impl(self, id, family_name, faces)
+    }
+
+    fn unregister_typeface(&mut self, id: runtime_shared::assets::TypefaceId) {
+        WgpuBackend::unregister_typeface_impl(self, id)
+    }
 }
 
 // ---------------------------------------------------------------------------

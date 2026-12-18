@@ -977,6 +977,20 @@ impl Host {
         self.font_system.borrow_mut().db_mut().load_font_data(bytes);
     }
 
+    /// Feed the bytes fetched from `url`, one of
+    /// [`Host::take_pending_font_urls`]. Known as the font asset
+    /// registered there, so a typeface that declares it finds it by the
+    /// declared name, and unregistering the asset releases it; bytes from
+    /// any other URL load as [`Host::load_font_bytes`] does. Pair with
+    /// [`Host::invalidate_text_layout`] as that does.
+    pub fn load_font_bytes_from(&self, url: &str, bytes: Vec<u8>) {
+        let mut b = self.backend.borrow_mut();
+        let mut fs = self.font_system.borrow_mut();
+        if let Err(bytes) = b.typefaces.load_url(&mut fs, url, bytes) {
+            fs.db_mut().load_font_data(bytes);
+        }
+    }
+
     /// Mark every shaped text node dirty so the next layout pass
     /// re-measures (and thus re-shapes) it against the current font
     /// database. Called once after late-arriving fonts load so text

@@ -154,6 +154,10 @@ pub struct WgpuBackend {
     /// an `image()` whose src is `asset://{id}` decodes them
     /// (`crate::image_load`).
     pub(crate) image_asset_bytes: std::collections::HashMap<runtime_shared::AssetId, Vec<u8>>,
+    /// Font assets and declared typefaces in the shaper's font database
+    /// (`crate::typefaces`): a typeface's name finds its faces whatever
+    /// the files call themselves, and both can be released.
+    pub(crate) typefaces: crate::typefaces::Typefaces,
     /// `image()` src loading: decoded-image cache, in-flight fetches,
     /// bundled/remote image assets. See [`crate::image_load`].
     pub(crate) images: crate::image_load::ImageLoader,
@@ -352,6 +356,7 @@ impl WgpuBackend {
             virtual_grids: Vec::new(),
             scroll_end_watchers: Vec::new(),
             image_asset_bytes: std::collections::HashMap::new(),
+            typefaces: Default::default(),
             images: Default::default(),
             pending_font_urls: Vec::new(),
             keyboard_sink: None,
@@ -1968,10 +1973,7 @@ impl WgpuBackend {
                     // one-time-per-font clone.
                     runtime_shared::AssetSource::Embedded { bytes, .. }
                     | runtime_shared::AssetSource::BundledEmbedded { bytes, .. } => {
-                        self.font_system
-                            .borrow_mut()
-                            .db_mut()
-                            .load_font_data(bytes.to_vec());
+                        self.typefaces.load_asset(&mut self.font_system.borrow_mut(), id, bytes.to_vec());
                         // A `font_metrics` signal for this family can now
                         // be answered from the real face.
                         runtime_shared::backend::fonts_changed();
@@ -2003,13 +2005,13 @@ impl WgpuBackend {
                     runtime_shared::AssetSource::Bundled { path } => {
                         #[cfg(target_arch = "wasm32")]
                         {
-                            self.pending_font_urls.push(format!("/{path}"));
+                            self.expect_font_url(format!("/{path}"), id);
                         }
                         #[cfg(not(target_arch = "wasm32"))]
                         {
                             match std::fs::read(path) {
                                 Ok(bytes) => {
-                                    self.font_system.borrow_mut().db_mut().load_font_data(bytes);
+                                    self.typefaces.load_asset(&mut self.font_system.borrow_mut(), id, bytes);
                                     runtime_shared::backend::fonts_changed();
                                 }
                                 Err(e) => {
@@ -2017,7 +2019,7 @@ impl WgpuBackend {
                                     // too — harmless on native, and lets
                                     // any future fetch-capable native
                                     // host still resolve it.
-                                    self.pending_font_urls.push(format!("/{path}"));
+                                    self.expect_font_url(format!("/{path}"), id);
                                     eprintln!(
                                         "[render-wgpu] bundled font {path:?} not loadable from \
                                          disk ({e}); text in this family/weight will fall back \
@@ -2029,7 +2031,7 @@ impl WgpuBackend {
                     }
                     // Arbitrary remote URL — same deferred-fetch hook.
                     runtime_shared::AssetSource::Remote { url } => {
-                        self.pending_font_urls.push((*url).to_string());
+                        self.expect_font_url((*url).to_string(), id);
                     }
                 }
             }
@@ -2056,15 +2058,56 @@ impl WgpuBackend {
         }
     }
 
+    /// A served font the shell fetches (`Host::take_pending_font_urls`)
+    /// and hands back by URL (`Host::load_font_bytes_from`).
+    fn expect_font_url(&mut self, url: String, id: runtime_shared::AssetId) {
+        self.typefaces.expect_url(url.clone(), id);
+        self.pending_font_urls.push(url);
+    }
+
+    /// Declare a typeface (`crate::typefaces`). Its faces' assets are
+    /// registered first in the same flush, or arrive later from the shell.
+    pub(crate) fn register_typeface_impl(
+        &mut self,
+        id: runtime_shared::assets::TypefaceId,
+        family_name: &str,
+        faces: &[runtime_shared::assets::TypefaceFace],
+    ) {
+        self.typefaces.register(&mut self.font_system.borrow_mut(), id, family_name, faces);
+        self.reshape_all_text();
+    }
+
+    /// Release a typeface: its name stops finding its faces, and text in
+    /// it shapes again in its fallback.
+    pub(crate) fn unregister_typeface_impl(&mut self, id: runtime_shared::assets::TypefaceId) {
+        self.typefaces.unregister(&mut self.font_system.borrow_mut(), id);
+        self.reshape_all_text();
+    }
+
+    /// The font database changed under shaped text: `font_metrics`
+    /// signals answer again, and every text node is laid out (so shaped)
+    /// again on the next frame, against faces that may have gone.
+    pub(crate) fn reshape_all_text(&mut self) {
+        runtime_shared::backend::fonts_changed();
+        let nodes: Vec<runtime_layout::LayoutNode> = self.text.borrow().buffers.keys().copied().collect();
+        for node in nodes {
+            self.layout.mark_dirty(node);
+        }
+        request_redraw();
+    }
+
     pub(crate) fn unregister_asset_impl(
         &mut self,
         id: runtime_shared::AssetId,
         kind: runtime_shared::AssetTag,
     ) {
         // Remove the cached bytes when the framework hot-reloads or
-        // explicitly retires an asset. Font removal can't be undone
-        // through the font database's `load_font_data` API (faces
-        // stay loaded), so we just drop our image-side entry.
+        // explicitly retires an asset. A font's faces leave the font
+        // database, with every typeface alias made from them.
+        if matches!(kind, runtime_shared::AssetTag::Font) {
+            self.typefaces.unload_asset(&mut self.font_system.borrow_mut(), id);
+            self.reshape_all_text();
+        }
         if matches!(kind, runtime_shared::AssetTag::Image) {
             self.image_asset_bytes.remove(&id);
             self.images.bundled_assets.remove(&id);

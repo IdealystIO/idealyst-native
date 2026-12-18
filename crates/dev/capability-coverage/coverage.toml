@@ -435,12 +435,6 @@ status = "gap"
 reason = "the surface behind the tree is not themed"
 
 [[allow]]
-method = "AssetOps::register_typeface"
-backends = ["gpu"]
-status = "gap"
-reason = "custom fonts are not registered"
-
-[[allow]]
 method = "AssetOps::unregister_asset"
 backends = ["linux", "windows"]
 status = "gap"
@@ -448,7 +442,7 @@ reason = "assets are never released"
 
 [[allow]]
 method = "AssetOps::unregister_typeface"
-backends = ["linux", "windows", "gpu"]
+backends = ["linux", "windows"]
 status = "gap"
 reason = "typefaces are never released"
 

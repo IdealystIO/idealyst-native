@@ -273,7 +273,7 @@ async fn finish_mount(
     for url in &font_urls {
         match fetch_font_bytes(url).await {
             Some(bytes) => {
-                host.load_font_bytes(bytes);
+                host.load_font_bytes_from(url, bytes);
                 loaded_any = true;
             }
             None => web_sys::console::warn_1(

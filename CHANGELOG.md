@@ -6602,6 +6602,19 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **render-wgpu, render-text, host-web** — Declared typefaces work on
+  the GPU engine. `register_typeface` was a no-op, and text looked a
+  typeface up by its declared family name among the loaded fonts' own
+  names, so a font whose file names another family ("Inter Display"
+  declared as "Brand") fell back to the system font. The engine now adds
+  each declared face to its font database under the declared name, at the
+  declared weight and style, when both the typeface and the face's bytes
+  are there (the web GPU host hands fetched fonts back by URL,
+  `Host::load_font_bytes_from`). A typeface whose faces never loaded
+  draws in its declared `fallback` role. `unregister_typeface` and
+  `unregister_asset` release the faces (`FontSystem::alias_face`,
+  `remove_face`). [Fonts](docs/fonts.md).
+
 - **render-wgpu** — A field in a portal whose screen went behind
   another no longer keeps keyboard focus on the GPU engine
   (`portal_focus_release` was the trait's default), so keys typed on the

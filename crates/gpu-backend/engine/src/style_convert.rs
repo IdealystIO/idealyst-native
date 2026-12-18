@@ -72,10 +72,11 @@ pub struct RenderStyle {
     /// Resolved font family name. `None` keeps the renderer's
     /// fallback (the generic `Family::SansSerif`). `Some(name)`
     /// is passed to `Attrs::family(Family::Name(...))`. For
-    /// [`FontFamily::Typeface`] this is the typeface's
-    /// `family_name`; the framework registers the font bytes via
-    /// `register_asset` before the first `apply_style` references
-    /// the family, so the font database resolves it by name.
+    /// [`FontFamily::Typeface`] this is the typeface's quoted
+    /// `family_name` and its fallback generic: the framework registers
+    /// the faces (`register_asset`, `register_typeface`) before the first
+    /// `apply_style` references the family, so the font database
+    /// resolves it by name (`crate::typefaces`).
     pub font_family: Option<String>,
     pub font_weight: FontWeight,
     pub font_style: FontStyle,
@@ -208,13 +209,12 @@ impl RenderStyle {
         }
         // Font family / weight / style — passed through to the text
         // shaper. `FontFamily::Typeface` resolves to the typeface's
-        // family_name (the framework has called `register_asset` for
-        // each face's bytes by the time this style applies, so
-        // the font database can resolve the name).
+        // family_name, under which its faces were registered before this
+        // style applies (`crate::typefaces`), then its fallback generic.
         if let Some(fam) = rules.font_family.as_ref() {
-            // A stack, a typeface's family name, or `monospace` for
+            // A stack, a typeface's name and fallback, or `monospace` for
             // `FontFamily::Monospace`; `text::resolve_stack` walks it.
-            self.font_family = Some(fam.as_stack().to_string());
+            self.font_family = Some(crate::text::family_stack(fam));
         }
         if let Some(w) = rules.font_weight.as_ref() {
             self.font_weight = *w;

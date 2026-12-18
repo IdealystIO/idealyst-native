@@ -188,6 +188,40 @@ impl FontSystem {
         &mut self.db
     }
 
+    /// Load a font file's faces and return their ids, to alias
+    /// ([`Self::alias_face`]) or remove ([`Self::remove_face`]) later.
+    pub fn load_font(&mut self, data: Vec<u8>) -> Vec<ID> {
+        self.fallback.clear();
+        self.db.load_font_source(fontdb::Source::Binary(Arc::new(data))).into_iter().collect()
+    }
+
+    /// Add a copy of face `id` known only as `family`, at `weight` and
+    /// `style`, and return its id: how a declared typeface's name finds a
+    /// font whose own family name differs (a file named "Inter Display"
+    /// declared as "Brand"). The copy shares the face's bytes. Matching
+    /// then picks among the family's copies by the declared weight and
+    /// style, as the native font registries do. `None` when `id` is gone.
+    pub fn alias_face(&mut self, id: ID, family: &str, weight: Weight, style: Style) -> Option<ID> {
+        let mut info = self.db.face(id)?.clone();
+        info.families = vec![(family.to_string(), fontdb::Language::English_UnitedStates)];
+        info.weight = weight;
+        info.style = style;
+        self.fallback.clear();
+        Some(self.db.push_face_info(info))
+    }
+
+    /// Remove face `id` and everything cached for it. Ids are versioned,
+    /// so a later face never reuses this one's; anything a caller still
+    /// holds keyed by it (a glyph atlas cell) is only unused, never wrong.
+    pub fn remove_face(&mut self, id: ID) {
+        self.db.remove_face(id);
+        self.data.remove(&id);
+        self.axes.remove(&id);
+        self.fonts.retain(|key, _| key.id != id);
+        self.plans.forget(id);
+        self.fallback.clear();
+    }
+
     /// The face CSS font matching picks for `family` at `weight` and
     /// `style`: the family's nearest weight and style, never another
     /// family's.

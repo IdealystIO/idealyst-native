@@ -135,6 +135,15 @@ Either way the framework calls `AssetOps::register_asset` for each face,
 then `AssetOps::register_typeface`, once per `TypefaceId` per world;
 later sightings short-circuit through the world's seen-set.
 
+The family name you declare is the name text finds the faces by, whatever
+the font files call themselves: the GPU engine adds each declared face to
+its font database again under the declared name, at the declared weight
+and style, as the native font registries do. A face whose file has not
+loaded yet (the web GPU host fetches served fonts after mount) is added
+when its bytes arrive, and until then the text draws in the typeface's
+`fallback` role. `unregister_typeface` and `unregister_asset` take the
+faces out again.
+
 ---
 
 ## Why bundle every weight
