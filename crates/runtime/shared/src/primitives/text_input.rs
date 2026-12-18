@@ -108,8 +108,10 @@ pub fn measured_width(known_width: Option<f32>) -> f32 {
 /// numeric kinds and `TEXT | VARIATION_PASSWORD` for the text kinds; web keeps
 /// `inputmode` on the `type=password` input).
 ///
-/// Desktop and drawn backends (macOS, Windows, Linux, wgpu, terminal, CPU)
-/// have no soft keyboard and ignore it.
+/// The GPU engine (`render-wgpu`) stores it, and its iOS and Android phone
+/// shells raise the same keyboard from the same tables. Desktop and drawn
+/// backends without a soft keyboard (macOS, Windows, Linux, the GPU engine's
+/// desktop and browser hosts, terminal, CPU) ignore it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "remote-serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum KeyboardKind {
@@ -166,8 +168,10 @@ impl KeyboardKind {
 /// | `Send`    | `send`             | `send`                | `actionSend`         |
 /// | `Search`  | `search`           | `search`              | `actionSearch`       |
 ///
-/// Desktop and drawn backends (macOS, Windows, Linux, wgpu, terminal, CPU)
-/// have no soft keyboard and ignore it.
+/// The GPU engine's iOS and Android phone shells label the system keyboard's
+/// key the same way. Desktop and drawn backends without a soft keyboard
+/// (macOS, Windows, Linux, the GPU engine's desktop and browser hosts,
+/// terminal, CPU) ignore it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "remote-serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ReturnKey {
@@ -212,8 +216,10 @@ impl ReturnKey {
 /// any other app's screen capture, with a system toast, for as long as the
 /// view is on screen. Android counts every password field as sensitive, so
 /// one PIN box blanks a whole kiosk for the person supporting it remotely.
-/// The other platforms have no such setting and ignore this: iOS always
-/// leaves a secure field's text out of a capture, and nothing else there.
+/// The Android GPU shell, which draws every field into one view, marks that
+/// view while a field that counts is on screen, by the same rule. The other
+/// platforms have no such setting and ignore this: iOS always leaves a
+/// secure field's text out of a capture, and nothing else there.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "remote-serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ContentSensitivity {

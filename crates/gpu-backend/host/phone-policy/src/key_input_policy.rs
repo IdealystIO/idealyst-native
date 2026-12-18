@@ -124,6 +124,44 @@ mod hid {
     pub const UP: u32 = 0x52;
 }
 
+/// The hardware keyboard keys held down, so a shell can tell whose edit a
+/// text call carries. iOS sends a hardware key's typed text through
+/// `insertText:` just as it sends the on-screen keyboard's, but always
+/// while the key's `UIPress` is down (between `pressesBegan:` and
+/// `pressesEnded:`). An edit made while no hardware key is held came from
+/// the on-screen keyboard (or dictation, a suggestion), and reaches the
+/// field as `KeySource::SoftKeyboard` (`Host::soft_key`); one made while
+/// a key is held is the hardware key's (`Host::key`), as on the iOS
+/// backend (`field_key_policy`). That matters to a text area: the soft
+/// return key types a line break unless it is labelled, while a hardware
+/// Enter submits.
+///
+/// Presses are told apart by an id (the `UIPress`'s address), since
+/// several keys can be down at once.
+#[derive(Clone, Debug, Default)]
+pub struct HeldPresses {
+    held: Vec<usize>,
+}
+
+impl HeldPresses {
+    /// A hardware key went down.
+    pub fn press(&mut self, id: usize) {
+        if !self.held.contains(&id) {
+            self.held.push(id);
+        }
+    }
+
+    /// A hardware key came up, or its press was cancelled.
+    pub fn release(&mut self, id: usize) {
+        self.held.retain(|h| *h != id);
+    }
+
+    /// Whether an edit arriving now came from the on-screen keyboard.
+    pub fn edit_is_soft(&self) -> bool {
+        self.held.is_empty()
+    }
+}
+
 /// A named key, or a chord on one, as a press and a release with
 /// `modifiers` held.
 pub fn modified_key(key: Key, code: &str, modifiers: KeyModifiers) -> Vec<KeyEvent> {
@@ -189,6 +227,23 @@ mod tests {
             summary(&delete_backward()),
             vec![(Key::Backspace, None, true), (Key::Backspace, None, false)]
         );
+    }
+
+    /// A hardware Return reaches `insertText:` like the soft keyboard's;
+    /// only the held press tells them apart, and a text area submits on the
+    /// first and types a line break on the second.
+    #[test]
+    fn an_edit_is_soft_only_while_no_hardware_key_is_held() {
+        let mut held = HeldPresses::default();
+        assert!(held.edit_is_soft());
+        held.press(1);
+        held.press(2);
+        assert!(!held.edit_is_soft(), "a hardware key's own text");
+        held.release(1);
+        assert!(!held.edit_is_soft(), "another key is still down");
+        held.release(2);
+        held.release(2);
+        assert!(held.edit_is_soft(), "every key up");
     }
 
     #[test]

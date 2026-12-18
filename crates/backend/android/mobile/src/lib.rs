@@ -149,6 +149,11 @@ mod font_family_policy;
 #[allow(dead_code)]
 mod return_key_policy;
 
+/// The `EditorInfo` (`inputType`, `imeOptions`) a text field hands the soft
+/// keyboard, shared with the Android GPU shell, whose view is the editor
+/// the keyboard connects to. Un-gated like `return_key_policy`.
+pub mod editor_info_policy;
+
 /// `on_paste`: a paste's clip items → `DroppedFile`s. Un-gated like
 /// `soft_keyboard_policy`; the JNI half is `imp/jni_exports.rs`
 /// (`nativePaste`) and `RustEditText.pasteFiles`.
@@ -373,6 +378,16 @@ pub use imp::init_ndk_context as publish_context;
 /// of the service on Android (CLAUDE.md §7a). See `imp::system_back`.
 #[cfg(target_os = "android")]
 pub use imp::system_back::SystemBack;
+
+/// Content sensitivity (Android 15+ `View.setContentSensitivity`) for the
+/// GPU shell (`host-android-gpu`), which draws every field into one view:
+/// `app_content_sensitivity(view)` is the app-wide setting the CLI writes
+/// into the manifest, and `mark_view_sensitive(view, sensitive)` marks the
+/// shell's view while a sensitive field is on screen. This backend marks
+/// its own fields through the same module (CLAUDE.md §7a). See
+/// `imp::content_sensitivity`.
+#[cfg(target_os = "android")]
+pub use imp::content_sensitivity::{app_content_sensitivity, mark_view_sensitive};
 
 /// Schedule a layout pass retry. The host scheduling layer
 /// already wraps this in a retry loop for the initial 0×0 case;

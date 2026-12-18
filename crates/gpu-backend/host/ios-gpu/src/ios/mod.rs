@@ -9,7 +9,7 @@
 
 mod view;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::rc::Rc;
@@ -23,7 +23,7 @@ use objc2_ui_kit::{UITouch, UIView, UIViewAutoresizing};
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle, UiKitDisplayHandle, UiKitWindowHandle};
 use render_api::{PointerButton, PointerEvent};
 use render_wgpu::newcore::{NewCoreApp, SceneElement, SceneRegistry};
-use render_wgpu::{install_redraw_hook, EditCommand, EditMenu, Host, Painter, Renderer, WgpuBackend};
+use render_wgpu::{install_redraw_hook, EditCommand, EditMenu, Host, Painter, Renderer, SoftKeyboard, WgpuBackend};
 use runtime_layout::LayoutNode;
 use runtime_shared::app_state::{report, AppStateChange, PointerKind};
 use runtime_vocabulary::caps::ScreenOrientation;
@@ -32,8 +32,9 @@ use host_phone_policy::device_request_policy::{self, Pending};
 use host_phone_policy::edit_menu_policy::{EditMenuSync, MenuAction};
 use host_phone_policy::frame_policy::{FramePacer, Tick};
 use host_phone_policy::ime_raise_policy::{ImeRaise, KeyboardAction};
-use host_phone_policy::key_input_policy;
+use host_phone_policy::key_input_policy::{self, HeldPresses};
 use host_phone_policy::keyboard_policy::{self, KeyboardMailbox};
+use host_phone_policy::keyboard_traits_policy::{KeyboardTraitsSync, TraitsAction};
 use host_phone_policy::touch_ids_policy::TouchIds;
 use host_phone_policy::viewport_policy::{self, Viewport};
 
@@ -54,6 +55,14 @@ thread_local! {
     /// UIKit asks about it (`canPerformAction:`, the target rect) while
     /// the shell presents it.
     static MENU: RefCell<MenuState> = RefCell::new(MenuState::default());
+    /// The keyboard's look the view answers UIKit's `UITextInputTraits`
+    /// questions with (`keyboardType`, `returnKeyType`…). Outside the
+    /// shell's cell: UIKit asks while the shell makes the view first
+    /// responder.
+    static TRAITS: Cell<SoftKeyboard> = Cell::new(SoftKeyboard::default());
+    /// Hardware keys held down: an edit made while one is held is the
+    /// hardware key's, any other the on-screen keyboard's.
+    static PRESSES: RefCell<HeldPresses> = RefCell::new(HeldPresses::default());
 }
 
 /// The platform's edit menu, kept in step with `Host::edit_menu`.
@@ -115,6 +124,8 @@ struct Shell {
     /// When to raise and lower the keyboard: input focus, and presses on
     /// the focused input.
     ime: ImeRaise<LayoutNode>,
+    /// The keyboard traits last handed to [`TRAITS`].
+    traits: KeyboardTraitsSync<SoftKeyboard>,
     link: Option<Retained<NSObject>>,
 }
 
@@ -257,6 +268,7 @@ where
             pacer: FramePacer::default(),
             active: true,
             ime: ImeRaise::default(),
+            traits: KeyboardTraitsSync::default(),
             link: None,
         })
     });
@@ -385,10 +397,13 @@ fn on_touches(view: &GpuView, touches: &NSSet<UITouch>, phase: TouchPhase) {
     sync_keyboard();
 }
 
+/// `insertText:`: the on-screen keyboard's text, or a hardware key's
+/// (UIKit types it through here while the key is held, [`HeldPresses`]).
 fn on_insert_text(text: &str) {
+    let soft = PRESSES.with(|p| p.borrow().edit_is_soft());
     with_shell(|shell| {
         for ev in key_input_policy::insert_text(text) {
-            shell.host.key(&ev);
+            send_key(&mut shell.host, &ev, soft);
         }
     });
     request_frame();
@@ -413,12 +428,40 @@ fn on_hardware_key(usage: u32, flags: i64) -> bool {
 }
 
 fn on_delete_backward() {
+    let soft = PRESSES.with(|p| p.borrow().edit_is_soft());
     with_shell(|shell| {
         for ev in key_input_policy::delete_backward() {
-            shell.host.key(&ev);
+            send_key(&mut shell.host, &ev, soft);
         }
     });
     request_frame();
+}
+
+/// A key from the text path, as the on-screen keyboard's (`soft`) or a
+/// hardware key's: the field hears which (`KeySource`), as on the iOS
+/// backend, so a text area's soft return key types a line break unless it
+/// is labelled while a hardware Return submits.
+fn send_key(host: &mut Host, ev: &render_api::KeyEvent, soft: bool) {
+    if soft {
+        host.soft_key(ev);
+    } else {
+        host.key(ev);
+    }
+}
+
+/// A hardware key went down (`pressesBegan:`); `id` names its `UIPress`.
+fn on_press_began(id: usize) {
+    PRESSES.with(|p| p.borrow_mut().press(id));
+}
+
+/// A hardware key came up or its press was cancelled.
+fn on_press_ended(id: usize) {
+    PRESSES.with(|p| p.borrow_mut().release(id));
+}
+
+/// The keyboard's look for UIKit's `UITextInputTraits` questions.
+fn keyboard_traits() -> SoftKeyboard {
+    TRAITS.with(Cell::get)
 }
 
 /// `UIKeyboardWillChangeFrameNotification`: how much of the view the
@@ -628,14 +671,31 @@ fn draw_frame(shell: &mut Shell) -> bool {
 /// becoming first responder again brings it back, and is a no-op while the
 /// view still is. Runs outside the shell borrow: becoming or resigning
 /// first responder posts keyboard notifications synchronously.
+///
+/// The keyboard's look follows the focused field ([`KeyboardTraitsSync`]):
+/// the view answers UIKit's trait questions from [`TRAITS`] with the iOS
+/// backend's own table (`backend_apple_core::keyboard_traits`). UIKit asks
+/// as the view becomes first responder, so new traits are in place before
+/// it does; a view that already is (focus moved to another field, or a
+/// live kind changed mid-edit) reloads its input views to be asked again.
 fn sync_keyboard() {
     let change = with_shell(|shell| {
-        let focused = shell.host.focused_input_layout().filter(|_| shell.active);
+        let active = shell.active;
+        let focused = shell.host.focused_input_layout().filter(|_| active);
         let action = shell.ime.sync(focused, shell.host.input_press_count());
-        (action != KeyboardAction::None).then(|| (shell.view.clone(), action))
+        let traits = shell.traits.sync(shell.host.focused_soft_keyboard().filter(|_| active), action);
+        (action != KeyboardAction::None || traits != TraitsAction::None).then(|| (shell.view.clone(), action, traits))
     })
     .flatten();
-    if let Some((view, action)) = change {
+    let Some((view, action, traits)) = change else { return };
+    if let TraitsAction::Apply(k) | TraitsAction::Restart(k) = traits {
+        TRAITS.with(|t| t.set(k));
+        let first: bool = unsafe { msg_send![&view, isFirstResponder] };
+        if first {
+            let _: () = unsafe { msg_send![&view, reloadInputViews] };
+        }
+    }
+    if action != KeyboardAction::None {
         // The view may be first responder for the edit menu alone, with
         // an empty input view: the keyboard takes it back.
         let menu_only = MENU.with(|m| std::mem::take(&mut m.borrow_mut().menu_only));

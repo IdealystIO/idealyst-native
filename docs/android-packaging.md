@@ -63,7 +63,10 @@ other app's capture, while it holds a sensitive view, and it counts every
 password field as one: a capture goes black with the toast "App content
 hidden from screen share for security". A kiosk supported over live video
 sets it. The default, `"auto"`, leaves Android's rule. One field can differ
-from the app with `text_input`'s (or `Field`'s) `content_sensitivity`. It
+from the app with `text_input`'s (or `Field`'s) `content_sensitivity`. A
+GPU app (`host-android-gpu`) draws its fields into one view Android can't
+see into, so the shell marks that view sensitive while a field that counts
+by the same rule is on screen, and unmarks it once none is. It
 does nothing below API 35, and does not change notifications, which Android
 protects on its own. To see what is blanking an app, start the capture and
 run `adb shell dumpsys window | grep -A3 SensitiveContentPackages`: a

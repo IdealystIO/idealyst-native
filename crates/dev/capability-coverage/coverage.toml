@@ -620,17 +620,6 @@ backends = ["linux"]
 status = "gap"
 reason = "robot key presses run the framework's key paths: GTK4 has no key synthesis, and XTest (X11 only) would have to carry it, as for native_pointer"
 
-# Robot reads and injections the GPU backend doesn't answer yet. Its hosts boot
-# the robot bridge (`install_robot_env`, feature `robot`), so these are what the
-# robot can't do there.
-
-[[allow]]
-method = "IntrospectionOps::keyboard_kind"
-backends = ["gpu"]
-status = "gap"
-reason = "the phone hosts have a soft keyboard the robot can't see, and update_text_input_keyboard is missing too"
-
-
 [[allow]]
 method = "LifecycleOps::run_layout"
 backends = ["macos", "windows", "gpu"]
@@ -710,12 +699,6 @@ status = "gap"
 reason = "a live placeholder is ignored"
 
 [[allow]]
-method = "TextInputOps::update_text_input_keyboard"
-backends = ["gpu"]
-status = "gap"
-reason = "the gpu backend also runs on phones"
-
-[[allow]]
 method = "TextOps::create_styled_text"
 backends = ["windows"]
 status = "gap"
@@ -756,15 +739,3 @@ method = "TextInputOps::update_text_area_placeholder_color"
 backends = ["linux", "windows"]
 status = "gap"
 reason = "the placeholder ink from the theme is ignored"
-
-[[allow]]
-method = "TextInputOps::update_text_input_content_sensitivity"
-backends = ["gpu"]
-status = "gap"
-reason = "the Android GPU shell could mark a field sensitive as the Android backend does"
-
-[[allow]]
-method = "TextInputOps::update_text_input_return_key"
-backends = ["gpu"]
-status = "gap"
-reason = "the gpu backend also runs on phones"

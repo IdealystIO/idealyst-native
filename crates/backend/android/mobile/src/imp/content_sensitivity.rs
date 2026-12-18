@@ -10,6 +10,10 @@
 //!
 //! Set as a field is made, before it is in a window: the protection is per
 //! window and is dropped only after the window's next draw.
+//!
+//! The GPU shell draws its fields into one view, which Android sees as no
+//! text field at all; it marks that view through [`mark_view_sensitive`]
+//! while the engine says a sensitive field is on screen.
 
 use std::sync::OnceLock;
 
@@ -50,6 +54,25 @@ pub(crate) fn apply(field: &GlobalRef, sensitivity: ContentSensitivity) {
         if android_sdk_int(env) >= API_LEVEL {
             let app = app_wide(env, field.as_obj());
             set(env, field, sensitivity.or(app));
+        }
+    });
+}
+
+/// The app-wide setting (`content_sensitivity` in
+/// `[package.metadata.idealyst.app.android]`), read from the manifest of
+/// `view`'s app: `NotSensitive`, or `Auto` when unset.
+pub fn app_content_sensitivity(view: &GlobalRef) -> ContentSensitivity {
+    with_env(|env| app_wide(env, view.as_obj()))
+}
+
+/// Mark a view that draws fields itself (the GPU shell's) sensitive while
+/// one it shows is, and back to `Auto` (a view with no password autofill
+/// hint, so not sensitive) once none is. A no-op before API 35.
+pub fn mark_view_sensitive(view: &GlobalRef, sensitive: bool) {
+    with_env(|env| {
+        if android_sdk_int(env) >= API_LEVEL {
+            let mode = if sensitive { ContentSensitivity::Sensitive } else { ContentSensitivity::Auto };
+            set(env, view, mode);
         }
     });
 }

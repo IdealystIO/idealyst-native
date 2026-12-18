@@ -165,7 +165,7 @@ would see on screen — with no help from the app:
 | `scroll` | `scroll_view` | `{x, y}` content offset, read from the native scroller |
 | `hovered`, `pressed` | any element whose style has `state hovered` / `state pressed` variants | Whether that style state is on, as the backend set it |
 | `keyboard` | `text_input` | The soft-keyboard kind the app asked for (`keyboard = KeyboardKind::…`): `"default"`, `"email"`, `"phone"`, `"number"`, `"decimal"`, `"url"`, `"signed_decimal"` |
-| `native_keyboard` | `text_input` | The kind the native widget holds, read back from it: web `inputmode`, iOS `keyboardType`, Android `inputType` (a masked type several kinds share reads as the first, the keyboard actually shown). Absent on desktop backends, which have no soft keyboard |
+| `native_keyboard` | `text_input` | The kind the native widget holds, read back from it: web `inputmode`, iOS `keyboardType`, Android `inputType` (a masked type several kinds share reads as the first, the keyboard actually shown); on the GPU engine under an iOS or Android skin, the kind the phone shell raises. Absent on desktop backends, which have no soft keyboard |
 
 It is the primitive's view, not the author's: an uncontrolled toggle reports
 what it was last flipped to, a controlled one the author's value after each

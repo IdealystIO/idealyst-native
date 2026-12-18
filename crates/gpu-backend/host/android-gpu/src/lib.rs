@@ -32,6 +32,16 @@
 //!   every `keyboard_avoiding_view`; the window is laid out edge to edge
 //!   and neither resizes nor pans (API 30+). A hardware keyboard covers
 //!   nothing.
+//! - The keyboard is the focused field's: the view's `EditorInfo`
+//!   (`inputType`, `imeOptions`) comes from `Host::focused_soft_keyboard`
+//!   through the Android backend's table
+//!   (`backend_android::editor_info_policy`), and the IME restarts when it
+//!   changes ([`host_phone_policy::keyboard_traits_policy`]). Edits through
+//!   the `InputConnection` are the soft keyboard's (`Host::soft_key`).
+//! - While a field a screen share must not show is on screen
+//!   (`Host::shows_sensitive_text`, under the manifest's
+//!   `content_sensitivity`), the view is marked sensitive (Android 15+,
+//!   through `backend_android::mark_view_sensitive`).
 //! - A selection made by touch shows Android's floating text toolbar (a
 //!   `TYPE_FLOATING` `ActionMode`) with the commands the engine offers
 //!   (`Host::edit_menu`, [`menu_policy`]), placed over the selection; a

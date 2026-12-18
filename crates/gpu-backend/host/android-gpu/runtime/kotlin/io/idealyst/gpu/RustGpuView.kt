@@ -39,6 +39,10 @@ import android.view.inputmethod.InputMethodManager
  *   to; `setKeyboardShown` raises and lowers it as Rust's focused input
  *   changes, and `raiseKeyboard` brings it back when the focused input is
  *   pressed after the user closed it. A hardware keyboard arrives through `onKeyDown`.
+ *   `setEditorInfo` gives the keyboard the focused field's look (its
+ *   layout, mask and return key, the native backend's `EditorInfo` for
+ *   that field), read in `onCreateInputConnection`. Edits through the
+ *   `InputConnection` reach Rust marked as the soft keyboard's.
  * - The window's system-bar and cutout insets → `nativeInsets`, with
  *   the view's rect in the window, so Rust can work out the safe area.
  * - The IME's inset → `nativeKeyboard`, on every insets change and at
@@ -167,20 +171,40 @@ class RustGpuView(context: Context) : SurfaceView(context), SurfaceHolder.Callba
         imm.showSoftInput(this, 0)
     }
 
+    /** The focused field's `EditorInfo.inputType` (Rust's `editor_info_policy`). */
+    private var editorInputType = InputType.TYPE_CLASS_TEXT
+    /** The focused field's `EditorInfo.imeOptions`: the return key's action. */
+    private var editorImeOptions = 0
+
+    /**
+     * Give the keyboard the focused field's look. Rust calls this before
+     * showing the keyboard for a field (whose `restartInput` reads it), and
+     * with `restart` when the look changes while the keyboard is up (a live
+     * keyboard kind), so the keyboard starts over with it. Main thread.
+     */
+    fun setEditorInfo(inputType: Int, imeOptions: Int, restart: Boolean) {
+        editorInputType = inputType
+        editorImeOptions = imeOptions
+        if (restart && hasFocus()) {
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.restartInput(this)
+        }
+    }
+
     override fun onCheckIsTextEditor(): Boolean = true
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
-        outAttrs.inputType = InputType.TYPE_CLASS_TEXT
+        outAttrs.inputType = editorInputType
         // No full-screen extract UI in landscape: the app draws its own
         // field, and the extract view would hide it.
-        outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        outAttrs.imeOptions = editorImeOptions or EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI
         return Connection(this)
     }
 
     private class Connection(private val view: RustGpuView) : BaseInputConnection(view, false) {
         override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
             if (text != null && text.isNotEmpty()) {
-                view.nativeCommitText(text.toString())
+                view.nativeCommitText(text.toString(), true)
             }
             return true
         }
@@ -190,22 +214,29 @@ class RustGpuView(context: Context) : SurfaceView(context), SurfaceHolder.Callba
             return true
         }
 
+        // The keyboard's own key presses (Enter, backspace on some
+        // keyboards), and its action key: `performEditorAction` sends Enter
+        // through here.
         override fun sendKeyEvent(event: KeyEvent): Boolean {
             if (event.action == KeyEvent.ACTION_DOWN) {
-                view.handleKeyDown(event)
+                view.handleKeyDown(event, true)
             }
             return true
         }
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
-        handleKeyDown(event) || super.onKeyDown(keyCode, event)
+        handleKeyDown(event, event.flags and KeyEvent.FLAG_SOFT_KEYBOARD != 0) || super.onKeyDown(keyCode, event)
 
-    /** A key press from a hardware keyboard or the IME. */
-    internal fun handleKeyDown(event: KeyEvent): Boolean {
+    /**
+     * A key press from a hardware keyboard or the IME. `soft`: the soft
+     * keyboard sent it, so a text area's return key types a line break
+     * unless it is labelled (the field hears where the key came from).
+     */
+    internal fun handleKeyDown(event: KeyEvent, soft: Boolean): Boolean {
         // The meta state carries a hardware keyboard's modifiers: Ctrl+C
         // is a shortcut, Shift+arrow selects.
-        if (nativeKeyCode(event.keyCode, event.metaState)) {
+        if (nativeKeyCode(event.keyCode, event.metaState, soft)) {
             return true
         }
         // A shortcut the app didn't take types nothing.
@@ -214,7 +245,7 @@ class RustGpuView(context: Context) : SurfaceView(context), SurfaceHolder.Callba
         }
         val ch = event.unicodeChar
         if (ch != 0 && !Character.isISOControl(ch)) {
-            return nativeCommitText(String(Character.toChars(ch)))
+            return nativeCommitText(String(Character.toChars(ch)), soft)
         }
         return false
     }
@@ -389,9 +420,9 @@ class RustGpuView(context: Context) : SurfaceView(context), SurfaceHolder.Callba
     external fun nativeSurfaceDestroyed()
     external fun nativeFrame(): Boolean
     external fun nativeTouch(action: Int, actionIndex: Int, ids: IntArray, xs: FloatArray, ys: FloatArray, density: Float)
-    external fun nativeCommitText(text: String): Boolean
+    external fun nativeCommitText(text: String, soft: Boolean): Boolean
     external fun nativeDeleteSurrounding(before: Int, after: Int)
-    external fun nativeKeyCode(keyCode: Int, metaState: Int): Boolean
+    external fun nativeKeyCode(keyCode: Int, metaState: Int, soft: Boolean): Boolean
     external fun nativeConfigurationChanged()
     external fun nativeInsets(
         left: Int, top: Int, right: Int, bottom: Int,

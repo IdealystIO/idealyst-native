@@ -18,6 +18,7 @@ use host_phone_policy::frame_policy::{FramePacer, Tick};
 use host_phone_policy::ime_raise_policy::{ImeRaise, KeyboardAction};
 use host_phone_policy::key_input_policy;
 use host_phone_policy::keyboard_policy::{self, KeyboardMailbox};
+use host_phone_policy::keyboard_traits_policy::{KeyboardTraitsSync, TraitsAction};
 use host_phone_policy::touch_ids_policy::TouchIds;
 use host_phone_policy::viewport_policy::{self, Viewport};
 use jni::objects::{GlobalRef, JFloatArray, JIntArray, JObject, JString, JValue};
@@ -28,9 +29,10 @@ use raw_window_handle::{
 };
 use render_api::{KeyEvent, PointerButton, PointerEvent};
 use render_wgpu::newcore::{NewCoreApp, SceneElement, SceneRegistry};
-use render_wgpu::{install_redraw_hook, EditMenu, Host, Painter, Renderer, WgpuBackend};
+use render_wgpu::{install_redraw_hook, EditMenu, Host, Painter, Renderer, SoftKeyboard, WgpuBackend};
 use runtime_layout::LayoutNode;
 use runtime_shared::app_state::{report, AppStateChange, PointerKind};
+use runtime_shared::primitives::text_input::ContentSensitivity;
 
 use crate::motion_policy::{self, Phase};
 use crate::{ime_policy, insets_policy, menu_policy};
@@ -132,6 +134,13 @@ struct Shell {
     /// When to raise and lower the soft keyboard: input focus, and
     /// presses on the focused input.
     ime: ImeRaise<LayoutNode>,
+    /// The keyboard traits (`EditorInfo`) last handed to the view.
+    traits: KeyboardTraitsSync<SoftKeyboard>,
+    /// The app-wide content sensitivity from the manifest, read once.
+    app_sensitivity: ContentSensitivity,
+    /// The view is marked sensitive (`View.setContentSensitivity`); it
+    /// starts unmarked (`Auto`, and a `SurfaceView` has no password hint).
+    marked_sensitive: bool,
     /// The last safe area pushed, logical px (left, top, right, bottom).
     safe_area: insets_policy::Edges<f32>,
     /// The Activity's system Back, routed to the app's back handlers
@@ -239,6 +248,8 @@ where
     .expect("host-android-gpu: add the GPU view to the root");
     let view = env.new_global_ref(&view).expect("host-android-gpu: global ref to the view");
     let native_layer = add_native_layer(env, context, root);
+    // Fixed for the installed app, so read before the app mounts.
+    let app_sensitivity = backend_android::app_content_sensitivity(&view);
     *VIEW.lock().unwrap_or_else(|e| e.into_inner()) = Some(view.clone());
 
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
@@ -303,6 +314,9 @@ where
             pacer: FramePacer::default(),
             visible: true,
             ime: ImeRaise::default(),
+            traits: KeyboardTraitsSync::default(),
+            app_sensitivity,
+            marked_sensitive: false,
             safe_area: (0.0, 0.0, 0.0, 0.0),
             system_back,
         })
@@ -495,9 +509,10 @@ pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeCommitText<'l>(
     mut env: JNIEnv<'l>,
     _this: JObject<'l>,
     text: JString<'l>,
+    soft: jboolean,
 ) -> jboolean {
     let Ok(text) = env.get_string(&text).map(String::from) else { return JNI_FALSE };
-    to_jboolean(send_keys(key_input_policy::insert_text(&text)))
+    to_jboolean(send_keys(key_input_policy::insert_text(&text), soft == JNI_TRUE))
 }
 
 #[no_mangle]
@@ -507,7 +522,7 @@ pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeDeleteSurrounding<
     before: jint,
     after: jint,
 ) {
-    send_keys(ime_policy::delete_surrounding(before, after));
+    send_keys(ime_policy::delete_surrounding(before, after), true);
 }
 
 #[no_mangle]
@@ -516,9 +531,10 @@ pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeKeyCode<'l>(
     _this: JObject<'l>,
     key_code: jint,
     meta_state: jint,
+    soft: jboolean,
 ) -> jboolean {
     match ime_policy::key_code(key_code, ime_policy::modifiers(meta_state)) {
-        Some(events) => to_jboolean(send_keys(events)),
+        Some(events) => to_jboolean(send_keys(events, soft == JNI_TRUE)),
         None => JNI_FALSE,
     }
 }
@@ -689,11 +705,14 @@ fn read_pointers(
 }
 
 /// Feed key events to the host; true when the host took the press.
-fn send_keys(events: Vec<KeyEvent>) -> bool {
+/// `soft`: the soft keyboard made them (`InputConnection`), so the field
+/// hears `KeySource::SoftKeyboard` (`Host::soft_key`); a hardware
+/// keyboard's arrive through `onKeyDown`.
+fn send_keys(events: Vec<KeyEvent>, soft: bool) -> bool {
     let handled = with_shell(|shell| {
         let mut handled = false;
         for ev in &events {
-            let took = shell.host.key(ev);
+            let took = if soft { shell.host.soft_key(ev) } else { shell.host.key(ev) };
             if ev.pressed {
                 handled |= took;
             }
@@ -731,26 +750,70 @@ fn push_safe_area((left, top, right, bottom): insets_policy::Edges<f32>) {
 /// progress survives a tap on its own field. The JNI call runs outside
 /// the shell borrow: `showSoftInput` can call back into the view
 /// synchronously.
+///
+/// The keyboard's look follows the focused field
+/// ([`KeyboardTraitsSync`]): its `EditorInfo` (the layout, the mask and the
+/// return key's action, from the Android backend's own table,
+/// `backend_android::editor_info_policy`) is handed to the view before a
+/// show, whose `restartInput` reads it, and handed over with a restart
+/// when it changes while the keyboard is up.
 fn sync_keyboard() {
     let change = with_shell(|shell| {
-        let focused = shell.host.focused_input_layout().filter(|_| shell.visible);
+        let visible = shell.visible;
+        let focused = shell.host.focused_input_layout().filter(|_| visible);
         let action = shell.ime.sync(focused, shell.host.input_press_count());
-        (action != KeyboardAction::None).then(|| (shell.view.clone(), action))
+        let traits = shell.traits.sync(shell.host.focused_soft_keyboard().filter(|_| visible), action);
+        (action != KeyboardAction::None || traits != TraitsAction::None).then(|| (shell.view.clone(), action, traits))
     })
     .flatten();
-    if let Some((view, action)) = change {
+    if let Some((view, action, traits)) = change {
         backend_android::with_jni_env(|env| {
+            if let TraitsAction::Apply(k) | TraitsAction::Restart(k) = traits {
+                let info = backend_android::editor_info_policy::editor_info(k.kind, k.return_key, k.secure, k.multiline);
+                let restart = matches!(traits, TraitsAction::Restart(_));
+                let _ = env.call_method(
+                    view.as_obj(),
+                    "setEditorInfo",
+                    "(IIZ)V",
+                    &[JValue::Int(info.input_type), JValue::Int(info.ime_options), JValue::Bool(restart as u8)],
+                );
+                clear_exception(env);
+            }
             let _ = match action {
                 KeyboardAction::Raise => env.call_method(view.as_obj(), "raiseKeyboard", "()V", &[]),
                 KeyboardAction::Show => {
                     env.call_method(view.as_obj(), "setKeyboardShown", "(Z)V", &[JValue::Bool(JNI_TRUE)])
                 }
-                KeyboardAction::Hide | KeyboardAction::None => {
+                KeyboardAction::Hide => {
                     env.call_method(view.as_obj(), "setKeyboardShown", "(Z)V", &[JValue::Bool(JNI_FALSE)])
                 }
+                KeyboardAction::None => return,
             };
             clear_exception(env);
         });
+    }
+}
+
+/// Mark the view sensitive to a screen share (Android 15+) while a field
+/// the engine counts sensitive is on screen, and unmark it once none is
+/// (`Host::shows_sensitive_text`, under the app-wide setting). The engine
+/// draws every field into this one view, so Android can't see a password
+/// field itself, as it does an `EditText` (the native backend marks each
+/// field). Runs before each frame draws, so the frame that first shows a
+/// sensitive field draws into a marked view; a field the frame's own layout
+/// mounts (a virtualized list's) is marked from the next frame. The JNI
+/// call runs outside the shell borrow.
+fn sync_content_sensitivity() {
+    let change = with_shell(|shell| {
+        let sensitive = shell.host.shows_sensitive_text(shell.app_sensitivity);
+        (sensitive != shell.marked_sensitive).then(|| {
+            shell.marked_sensitive = sensitive;
+            (shell.view.clone(), sensitive)
+        })
+    })
+    .flatten();
+    if let Some((view, sensitive)) = change {
+        backend_android::mark_view_sensitive(&view, sensitive);
     }
 }
 
@@ -842,6 +905,7 @@ fn draw_now() -> bool {
     // Every frame, not only after a touch: focus set from code or by the
     // Robot comes with no input event, and requests a frame instead.
     sync_keyboard();
+    sync_content_sensitivity();
     #[cfg(feature = "robot")]
     answer_screenshots();
     let tick = with_shell(|shell| {

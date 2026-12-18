@@ -57,6 +57,8 @@ use render_api::{
     ScrollPhase,
 };
 use runtime_shared::pointer_input::{PointerOutcome, PointerPhase};
+use runtime_shared::primitives::key::KeySource;
+use runtime_shared::primitives::text_input::{ContentSensitivity, KeyboardKind, ReturnKey};
 
 use crate::app_pointer::{self, PointerControl};
 
@@ -1069,6 +1071,57 @@ impl Host {
         self.focused_input().filter(|n| n.borrow().focusable)
     }
 
+    /// The system keyboard a phone shell raises for the node that wants
+    /// one ([`Self::focused_input_layout`]): the field's keyboard kind and
+    /// return key, whether it masks its text, and whether it is a text area.
+    /// A focusable view with `on_text` gets the default single-line
+    /// keyboard. `None` when nothing wants the keyboard.
+    ///
+    /// The platform reads these when its keyboard comes up, so a shell
+    /// compares this with what it last handed the platform, each frame
+    /// while a field has focus, and restarts the keyboard when it changes:
+    /// focus moving to a field with another keyboard, or a live kind
+    /// changing mid-edit.
+    pub fn focused_soft_keyboard(&self) -> Option<SoftKeyboard> {
+        let node = self.keyboard_target()?;
+        let data = node.borrow();
+        Some(match &data.kind {
+            NodeKind::TextInput { keyboard, return_key, secure, .. } => {
+                SoftKeyboard { kind: *keyboard, return_key: *return_key, secure: *secure, multiline: false }
+            }
+            NodeKind::TextArea { return_key, .. } => {
+                SoftKeyboard { return_key: *return_key, multiline: true, ..SoftKeyboard::default() }
+            }
+            _ => SoftKeyboard::default(),
+        })
+    }
+
+    /// Whether a text input a screen share must not show is on screen:
+    /// one whose `content_sensitivity`, or else `app`'s (the app-wide
+    /// setting), is `Sensitive`, or a masked one under `Auto` (Android
+    /// counts every password field sensitive). "On screen" is the painted
+    /// tree: under the root, on a navigator's shown screen, not in a portal
+    /// hidden behind another screen. A field scrolled out of its scroller
+    /// still counts, as an Android view does while it is attached and
+    /// visible.
+    ///
+    /// The Android GPU shell marks its view with it
+    /// (`View.setContentSensitivity`), the one view the system sees. Walks
+    /// the tree only while a field that could count exists, so a frame
+    /// without one costs a check of an empty list.
+    pub fn shows_sensitive_text(&self, app: ContentSensitivity) -> bool {
+        let root = {
+            let mut backend = self.backend.borrow_mut();
+            backend.sensitive_candidates.retain(|w| w.strong_count() > 0);
+            let any = backend.sensitive_candidates.iter().filter_map(|w| w.upgrade()).any(|n| is_sensitive_input(&n, app));
+            if !any {
+                return false;
+            }
+            backend.root()
+        };
+        root.is_some_and(|root| shows_sensitive_input(&root, app))
+    }
+
     /// Advance the per-frame state that the renderer samples:
     /// - the tween engine (toggle slide, theme crossfade, …)
     /// - momentum scroll (post-pan deceleration)
@@ -1845,8 +1898,8 @@ impl Host {
                 // the app-level keyboard sink sees both, so an on-screen
                 // key never stays "held" in the key dispatcher.
                 let ke = keyboard::action_to_key_event(action);
-                self.dispatch_key(&ke);
-                self.dispatch_key(&KeyEvent { pressed: false, ..ke });
+                self.dispatch_key(&ke, KeySource::SoftKeyboard);
+                self.dispatch_key(&KeyEvent { pressed: false, ..ke }, KeySource::SoftKeyboard);
                 return;
             }
             // Inside keyboard frame but no key → swallow.
@@ -3188,13 +3241,27 @@ impl Host {
         if event.pressed {
             report_user_activity();
         }
-        self.dispatch_key(event)
+        self.dispatch_key(event, KeySource::Keyboard)
+    }
+
+    /// [`Self::key`] for an edit the platform's on-screen keyboard made: a
+    /// phone shell's `insertText:` / `deleteBackward` (iOS) or
+    /// `InputConnection` (Android) call. The field's `on_key_down` sees it
+    /// as `KeySource::SoftKeyboard`, as on the native backends, so a text
+    /// area's soft return key types a line break unless its return key is
+    /// labelled (idea-ui's `Textarea` submit rule).
+    pub fn soft_key(&mut self, event: &KeyEvent) -> bool {
+        if event.pressed {
+            report_user_activity();
+        }
+        self.dispatch_key(event, KeySource::SoftKeyboard)
     }
 
     /// [`Self::key`] minus the activity report. The on-screen keyboard's
     /// tap enters here: the tap already reported through
     /// [`Self::pointer_down`], and one interaction must be one tick.
-    fn dispatch_key(&mut self, event: &KeyEvent) -> bool {
+    /// `source` is what the field's `on_key_down` reports the key came from.
+    fn dispatch_key(&mut self, event: &KeyEvent, source: KeySource) -> bool {
         // A press reaches the focused field's `on_key_down`, then the
         // app-level keyboard sink, which fires regardless of focus (WASD /
         // arrow game controls, app shortcuts) and for releases too.
@@ -3221,12 +3288,12 @@ impl Host {
             let input = view.borrow().view_input.clone();
             let handler = if event.pressed { input.down } else { input.up };
             if let Some(handler) = handler {
-                prevented = handler(&view_key_event(event, web_key_name(event)))
+                prevented = handler(&view_key_event(event, web_key_name(event), source))
                     == runtime_shared::primitives::key::KeyOutcome::PreventDefault;
             }
         } else if event.pressed {
             let field = self.focused_input().filter(|n| !n.borrow().disabled);
-            if let Some((handler, ev)) = field.as_ref().and_then(|n| crate::text_field::field_key_event(n, event, web_key_name(event))) {
+            if let Some((handler, ev)) = field.as_ref().and_then(|n| crate::text_field::field_key_event(n, event, web_key_name(event), source)) {
                 prevented = handler(&ev) == runtime_shared::primitives::key::KeyOutcome::PreventDefault;
             }
         }
@@ -3889,6 +3956,42 @@ pub(crate) fn visible_children_for_input(node: &WgpuNode) -> Vec<WgpuNode> {
     // so no pointer path, overlay layer or scroll chain may reach it.
     children.retain(|c| !crate::node::is_hidden_portal(c));
     children
+}
+
+/// What a phone shell's system keyboard looks like for the focused field
+/// ([`Host::focused_soft_keyboard`]). Each shell maps it onto its platform's
+/// own setting with the table the native backend uses (iOS
+/// `backend_apple_core::keyboard_traits`, Android
+/// `backend_android::editor_info_policy`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SoftKeyboard {
+    /// The layout (`text_input`'s `keyboard`).
+    pub kind: KeyboardKind,
+    /// What the return key says.
+    pub return_key: ReturnKey,
+    /// The field masks its text (`secure`): no suggestions, no learning.
+    pub secure: bool,
+    /// A text area: the return key types a line break unless
+    /// `return_key` labels it as an action.
+    pub multiline: bool,
+}
+
+/// `node` is a text input a screen share must not show
+/// ([`Host::shows_sensitive_text`]).
+fn is_sensitive_input(node: &WgpuNode, app: ContentSensitivity) -> bool {
+    match &node.borrow().kind {
+        NodeKind::TextInput { secure, content_sensitivity, .. } => match content_sensitivity.or(app) {
+            ContentSensitivity::Sensitive => true,
+            ContentSensitivity::NotSensitive => false,
+            ContentSensitivity::Auto => *secure,
+        },
+        _ => false,
+    }
+}
+
+/// A sensitive text input is on the painted tree under `node`.
+fn shows_sensitive_input(node: &WgpuNode, app: ContentSensitivity) -> bool {
+    is_sensitive_input(node, app) || visible_children_for_input(node).iter().any(|c| shows_sensitive_input(c, app))
 }
 
 /// The children the renderer walks: a navigator's active screen, a
@@ -8307,14 +8410,15 @@ mod keyboard_band_tests {
 /// (`Host::ime_cursor_area`): one line of text, not the whole view.
 const MAX_VIEW_IME_LINE: f32 = 24.0;
 
-/// A focusable view's `KeyEvent`: no selection, the source a keyboard.
-fn view_key_event(event: &KeyEvent, key_name: String) -> runtime_shared::primitives::key::KeyEvent {
+/// A focusable view's `KeyEvent`: no selection, from `source`.
+fn view_key_event(event: &KeyEvent, key_name: String, source: KeySource) -> runtime_shared::primitives::key::KeyEvent {
     runtime_shared::primitives::key::KeyEvent {
         key: key_name,
         shift: event.modifiers.shift,
         ctrl: event.modifiers.ctrl,
         alt: event.modifiers.alt,
         meta: event.modifiers.meta,
+        source,
         ..Default::default()
     }
 }

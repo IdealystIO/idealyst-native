@@ -1,12 +1,11 @@
-//! `text_input`'s soft-keyboard hint ([`KeyboardKind`]) on `UITextField`.
+//! `text_input`'s soft-keyboard hint ([`KeyboardKind`]) and return key on
+//! `UITextField` / `UITextView`.
 //!
-//! One kind sets four `UITextInputTraits` together — `keyboardType` (the
-//! layout), `textContentType` (the AutoFill hint: the QuickType bar offers
-//! the user's own email / phone / URL), and auto-capitalization /
-//! auto-correction, which an email or URL must not get (a capitalized or
-//! "corrected" address is a wrong address). They are set as a unit so a
-//! kind flipping back to `Default` restores every trait, not only the
-//! layout.
+//! The values come from `backend_apple_core::keyboard_traits`, the table
+//! the iOS GPU shell answers from too: one kind sets `keyboardType`,
+//! `textContentType`, auto-capitalization, auto-correction and
+//! spell-checking as a unit, so a kind flipping back to `Default` restores
+//! every trait, not only the layout. This module sends them to the field.
 //!
 //! `secureTextEntry` is a separate trait, so `secure` composes with any
 //! kind in either call order (UIKit keeps the chosen layout under the mask
@@ -15,77 +14,8 @@
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, Sel};
 use objc2::{msg_send, sel};
-use objc2_foundation::NSString;
+use backend_apple_core::keyboard_traits::{content_type_name, kind_of_keyboard_type, return_key_type, traits};
 use runtime_shared::primitives::text_input::{KeyboardKind, ReturnKey};
-
-// `UITextContentType` constants. Linked from UIKit (which the crate
-// already links) rather than spelled as string literals: the constants'
-// values are not API, the symbols are.
-extern "C" {
-    static UITextContentTypeEmailAddress: &'static NSString;
-    static UITextContentTypeTelephoneNumber: &'static NSString;
-    static UITextContentTypeURL: &'static NSString;
-}
-
-/// Which `UITextContentType` constant a kind sets (`None` = nil).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ContentType {
-    EmailAddress,
-    TelephoneNumber,
-    Url,
-}
-
-/// The `UITextInputTraits` values for one kind. Raw enum values, so the
-/// mapping is a pure function the tests pin without UIKit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Traits {
-    /// `UIKeyboardType`.
-    pub keyboard_type: isize,
-    pub content_type: Option<ContentType>,
-    /// `UITextAutocapitalizationType`.
-    pub autocapitalization: isize,
-    /// `UITextAutocorrectionType`.
-    pub autocorrection: isize,
-    /// `UITextSpellCheckingType`.
-    pub spell_checking: isize,
-}
-
-// UIKeyboardType.
-const KEYBOARD_DEFAULT: isize = 0;
-const KEYBOARD_NUMBERS_AND_PUNCTUATION: isize = 2;
-const KEYBOARD_URL: isize = 3;
-const KEYBOARD_NUMBER_PAD: isize = 4;
-const KEYBOARD_PHONE_PAD: isize = 5;
-const KEYBOARD_EMAIL_ADDRESS: isize = 7;
-const KEYBOARD_DECIMAL_PAD: isize = 8;
-// UITextAutocapitalizationType: `.none` / `.sentences` (UITextField's
-// default, restored for `Default`).
-const AUTOCAP_NONE: isize = 0;
-const AUTOCAP_SENTENCES: isize = 2;
-// UITextAutocorrectionType / UITextSpellCheckingType: `.default` / `.no`.
-const TRAIT_DEFAULT: isize = 0;
-const TRAIT_NO: isize = 1;
-
-pub(crate) fn traits(kind: KeyboardKind) -> Traits {
-    let (keyboard_type, content_type, address) = match kind {
-        KeyboardKind::Default => (KEYBOARD_DEFAULT, None, false),
-        KeyboardKind::Email => (KEYBOARD_EMAIL_ADDRESS, Some(ContentType::EmailAddress), true),
-        KeyboardKind::Phone => (KEYBOARD_PHONE_PAD, Some(ContentType::TelephoneNumber), false),
-        KeyboardKind::Number => (KEYBOARD_NUMBER_PAD, None, false),
-        KeyboardKind::Decimal => (KEYBOARD_DECIMAL_PAD, None, false),
-        KeyboardKind::Url => (KEYBOARD_URL, Some(ContentType::Url), true),
-        // UIKit has no number pad with a minus key. This layout has one, and
-        // can switch to letters, which must not be capitalized or "corrected".
-        KeyboardKind::SignedDecimal => (KEYBOARD_NUMBERS_AND_PUNCTUATION, None, true),
-    };
-    Traits {
-        keyboard_type,
-        content_type,
-        autocapitalization: if address { AUTOCAP_NONE } else { AUTOCAP_SENTENCES },
-        autocorrection: if address { TRAIT_NO } else { TRAIT_DEFAULT },
-        spell_checking: if address { TRAIT_NO } else { TRAIT_DEFAULT },
-    }
-}
 
 /// The object that implements text-input-trait selector `sel` for
 /// `field`: the field, when its class implements it, else the object the
@@ -131,11 +61,6 @@ pub(crate) fn read(field: &AnyObject) -> Option<KeyboardKind> {
     kind_of_keyboard_type(ty)
 }
 
-/// The kind whose [`traits`] write `keyboard_type`.
-pub(crate) fn kind_of_keyboard_type(keyboard_type: isize) -> Option<KeyboardKind> {
-    KeyboardKind::ALL.into_iter().find(|k| traits(*k).keyboard_type == keyboard_type)
-}
-
 /// Mask `field`'s text (`secureTextEntry`), sent to the receiver
 /// [`trait_receiver`] picks.
 pub(crate) fn set_secure(field: &AnyObject, secure: bool) {
@@ -157,11 +82,7 @@ pub(crate) fn apply(field: &AnyObject, kind: KeyboardKind) {
     let to = |sel: Sel| trait_receiver(field, sel);
     unsafe {
         let _: () = msg_send![&*to(sel!(setKeyboardType:)), setKeyboardType: t.keyboard_type];
-        let content: Option<&NSString> = t.content_type.map(|c| match c {
-            ContentType::EmailAddress => UITextContentTypeEmailAddress,
-            ContentType::TelephoneNumber => UITextContentTypeTelephoneNumber,
-            ContentType::Url => UITextContentTypeURL,
-        });
+        let content = t.content_type.map(content_type_name);
         let _: () = msg_send![&*to(sel!(setTextContentType:)), setTextContentType: content];
         let _: () =
             msg_send![&*to(sel!(setAutocapitalizationType:)), setAutocapitalizationType: t.autocapitalization];
@@ -171,18 +92,6 @@ pub(crate) fn apply(field: &AnyObject, kind: KeyboardKind) {
         if first {
             let _: () = msg_send![field, reloadInputViews];
         }
-    }
-}
-
-/// `UIReturnKeyType` for a return key (raw values of UIKit's enum).
-pub(crate) fn return_key_type(key: ReturnKey) -> isize {
-    match key {
-        ReturnKey::Default => 0,
-        ReturnKey::Go => 1,
-        ReturnKey::Next => 4,
-        ReturnKey::Search => 6,
-        ReturnKey::Send => 7,
-        ReturnKey::Done => 9,
     }
 }
 
@@ -197,63 +106,5 @@ pub(crate) fn apply_return_key(field: &AnyObject, key: ReturnKey) {
         if first {
             let _: () = msg_send![field, reloadInputViews];
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Pins the `UIReturnKeyType` raw values, one per kind.
-    #[test]
-    fn return_key_types() {
-        let got: Vec<isize> = ReturnKey::ALL.iter().map(|k| return_key_type(*k)).collect();
-        assert_eq!(got, [0, 4, 1, 9, 7, 6]);
-    }
-
-    /// Pins the `UIKeyboardType` raw values (UIKit's `UIKeyboardType` enum)
-    /// and that Email/Url — and only they — turn off auto-capitalization,
-    /// auto-correction and spell-checking.
-    #[test]
-    fn traits_per_kind() {
-        let t = traits(KeyboardKind::Email);
-        assert_eq!((t.keyboard_type, t.content_type), (7, Some(ContentType::EmailAddress)));
-        assert_eq!((t.autocapitalization, t.autocorrection, t.spell_checking), (0, 1, 1));
-        let t = traits(KeyboardKind::Url);
-        assert_eq!((t.keyboard_type, t.content_type), (3, Some(ContentType::Url)));
-        assert_eq!((t.autocapitalization, t.autocorrection, t.spell_checking), (0, 1, 1));
-        let t = traits(KeyboardKind::Phone);
-        assert_eq!((t.keyboard_type, t.content_type), (5, Some(ContentType::TelephoneNumber)));
-        assert_eq!(traits(KeyboardKind::Number).keyboard_type, 4);
-        assert_eq!(traits(KeyboardKind::Decimal).keyboard_type, 8);
-        let t = traits(KeyboardKind::SignedDecimal);
-        assert_eq!((t.keyboard_type, t.content_type), (2, None));
-        assert_eq!((t.autocapitalization, t.autocorrection, t.spell_checking), (0, 1, 1));
-        // `Default` restores UITextField's own defaults, so a live kind
-        // flipping back leaves no trait behind.
-        assert_eq!(
-            traits(KeyboardKind::Default),
-            Traits {
-                keyboard_type: 0,
-                content_type: None,
-                autocapitalization: 2,
-                autocorrection: 0,
-                spell_checking: 0,
-            }
-        );
-        for k in [KeyboardKind::Phone, KeyboardKind::Number, KeyboardKind::Decimal] {
-            let t = traits(k);
-            assert_eq!((t.autocapitalization, t.autocorrection), (2, 0), "{k:?}");
-        }
-    }
-
-    /// Every kind's `UIKeyboardType` reads back as that kind (the robot's
-    /// `native_keyboard`); a type no kind writes reads as none.
-    #[test]
-    fn every_keyboard_type_reads_back_as_its_kind() {
-        for k in KeyboardKind::ALL {
-            assert_eq!(kind_of_keyboard_type(traits(k).keyboard_type), Some(k), "{k:?}");
-        }
-        assert_eq!(kind_of_keyboard_type(1), None, "ASCII-capable is no kind's");
     }
 }

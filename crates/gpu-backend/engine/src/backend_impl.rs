@@ -23,6 +23,7 @@ use runtime_shared::accessibility::{
     LiveRegionPriority, PrimitiveKind, Role,
 };
 use runtime_shared::primitives::activity_indicator::ActivityIndicatorSize;
+use runtime_shared::primitives::text_input::{ContentSensitivity, KeyboardKind, ReturnKey};
 use runtime_shared::{Action, Color, ColorScheme, Easing, StateBits, StyleRules};
 
 use crate::animation::{AnimProperty, Animator, TweenKey};
@@ -153,6 +154,11 @@ pub struct WgpuBackend {
     /// Every live `virtual_grid`'s content node, for the same passes
     /// (`crate::virtual_grid`).
     pub(crate) virtual_grids: Vec<std::rc::Weak<RefCell<crate::node::NodeData>>>,
+    /// Text inputs that may make the screen sensitive to a screen share
+    /// (`note_sensitive_candidate`): `Host::shows_sensitive_text` walks the
+    /// shown tree only while one of them is alive. Dead entries are pruned
+    /// there.
+    pub(crate) sensitive_candidates: Vec<Weak<RefCell<NodeData>>>,
     /// Scrollers watched for the reader arriving at their end
     /// (`observe_scroll_end`), sampled after each frame's layout.
     pub(crate) scroll_end_watchers: Vec<crate::scroll_end::EndWatcher>,
@@ -371,6 +377,7 @@ impl WgpuBackend {
             released_graphics: Vec::new(),
             virtualizers: Vec::new(),
             virtual_grids: Vec::new(),
+            sensitive_candidates: Vec::new(),
             scroll_end_watchers: Vec::new(),
             image_asset_bytes: std::collections::HashMap::new(),
             typefaces: Default::default(),
@@ -842,10 +849,14 @@ impl WgpuBackend {
                 on_key_down,
                 on_paste: None,
                 edit: crate::text_edit::EditState::at_end(initial_value),
+                keyboard: Default::default(),
+                return_key: Default::default(),
+                content_sensitivity: Default::default(),
             },
             layout,
         );
         node.borrow_mut().blur_handler = on_blur;
+        self.note_sensitive_candidate(&node);
         init_node_a11y(&node, a11y, PrimitiveKind::TextInput);
         self.apply_style_defaults(&node);
         self.roots.push(node.clone());
@@ -968,7 +979,53 @@ impl WgpuBackend {
             text.set_text(&mut fs, layout, &visible);
         }
         self.layout.mark_dirty(layout);
+        self.note_sensitive_candidate(node);
         request_redraw();
+    }
+
+    /// The soft keyboard a phone shell raises for this text input
+    /// (`Host::focused_soft_keyboard`). Stored only: a shell reads it as
+    /// the field takes focus, and again each frame while it has focus, so
+    /// a live kind changing mid-edit reaches a keyboard already up.
+    pub(crate) fn update_text_input_keyboard_impl(&mut self, node: &WgpuNode, kind: KeyboardKind) {
+        if let NodeKind::TextInput { keyboard, .. } = &mut node.borrow_mut().kind {
+            *keyboard = kind;
+        }
+    }
+
+    /// What the soft keyboard's return key says on a text input or text
+    /// area. Stored only, as [`Self::update_text_input_keyboard_impl`].
+    pub(crate) fn update_field_return_key_impl(&mut self, node: &WgpuNode, key: ReturnKey) {
+        match &mut node.borrow_mut().kind {
+            NodeKind::TextInput { return_key, .. } | NodeKind::TextArea { return_key, .. } => *return_key = key,
+            _ => {}
+        }
+    }
+
+    /// Whether a screen share must not show this text input
+    /// (`Host::shows_sensitive_text`, which the Android shell turns into
+    /// its view's `setContentSensitivity`).
+    pub(crate) fn update_text_input_content_sensitivity_impl(&mut self, node: &WgpuNode, sensitivity: ContentSensitivity) {
+        if let NodeKind::TextInput { content_sensitivity, .. } = &mut node.borrow_mut().kind {
+            *content_sensitivity = sensitivity;
+        }
+        self.note_sensitive_candidate(node);
+    }
+
+    /// Remember a text input that may make the screen sensitive (one marked
+    /// `Sensitive`, or a masked one, which Android counts sensitive unless
+    /// told otherwise), so `Host::shows_sensitive_text` walks the tree only
+    /// while one exists.
+    pub(crate) fn note_sensitive_candidate(&mut self, node: &WgpuNode) {
+        let candidate = match &node.borrow().kind {
+            NodeKind::TextInput { secure, content_sensitivity, .. } => {
+                *secure || *content_sensitivity == ContentSensitivity::Sensitive
+            }
+            _ => false,
+        };
+        if candidate && !self.sensitive_candidates.iter().any(|w| w.as_ptr() == Rc::as_ptr(node)) {
+            self.sensitive_candidates.push(Rc::downgrade(node));
+        }
     }
 
     pub(crate) fn create_text_area_impl(
@@ -1010,6 +1067,7 @@ impl WgpuBackend {
                 on_key_down,
                 on_paste: None,
                 edit: crate::text_edit::EditState::at_end(initial_value),
+                return_key: Default::default(),
             },
             layout,
         );

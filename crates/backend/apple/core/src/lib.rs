@@ -122,6 +122,12 @@ pub mod word_overflow;
 /// source of truth for "what background/color does an editable control get".
 pub mod text_control_style;
 
+/// The `UITextInputTraits` (keyboard layout, AutoFill hint, return key) a
+/// text field's soft keyboard shows, shared by the UIKit backend and the
+/// iOS GPU shell. NOT OS-gated: raw enum values, host-tested; the
+/// `UITextContentType` constants are iOS-only.
+pub mod keyboard_traits;
+
 /// Typed CoreGraphics pointer newtypes (`CGColorRef`, `CGPathRef`) whose
 /// Objective-C type encodings are pinned by host-run tests. A bare
 /// `*const c_void` encodes as `^v` and makes objc2 abort the process at calls

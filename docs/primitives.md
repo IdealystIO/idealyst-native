@@ -783,8 +783,16 @@ masked field. On Android the keyboard and the mask are one setting, so a
 masked `Number`, `Decimal`, `SignedDecimal` or `Phone` field gets the masked digit pad (a
 PIN pad), and a masked text kind gets the text password keyboard.
 
-macOS, Windows, Linux and the drawn backends (wgpu, terminal, CPU) have no
-on-screen keyboard and ignore it. SSR writes the same attributes as the web
+The GPU engine's iOS and Android shells raise the same keyboard: the
+engine stores the kind, and each shell answers its platform with the
+native backend's table (UIKit's `UITextInputTraits` from
+`backend_apple_core::keyboard_traits`, Android's `EditorInfo` from
+`backend_android::editor_info_policy`), restarting a keyboard that is up
+when the focused field's kind changes. `return_key` reaches the same
+shells, and a text area's soft return key types a line break there unless
+it is labelled, as on the native backends. macOS, Windows, Linux and the
+drawn backends without a soft keyboard (the GPU engine's desktop and
+browser hosts, terminal, CPU) ignore it. SSR writes the same attributes as the web
 backend, so the server-rendered field already has the right keyboard and
 hydrates without a change. Over a remote bundle `keyboard` crosses as a
 field of the node (`CODEC_VERSION` 5), and under runtime-server dev as

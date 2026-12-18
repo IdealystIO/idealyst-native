@@ -252,12 +252,14 @@ fn buffer_index(buffer: &Buffer, value: &str, i: usize, secure: bool) -> usize {
 }
 
 /// What a field's `on_key_down` receives for a press: the key and its
-/// modifiers, and the field's selection in UTF-16 units. `None` when the
+/// modifiers, where it came from (`source`: the on-screen keyboard or a
+/// physical one), and the field's selection in UTF-16 units. `None` when the
 /// field has no handler.
 pub(crate) fn field_key_event(
     node: &WgpuNode,
     event: &render_api::KeyEvent,
     key_name: String,
+    source: runtime_shared::primitives::key::KeySource,
 ) -> Option<(runtime_shared::primitives::key::KeyDownHandler, runtime_shared::primitives::key::KeyEvent)> {
     let data = node.borrow();
     let (value, edit, handler) = match &data.kind {
@@ -276,6 +278,7 @@ pub(crate) fn field_key_event(
         selection_start: crate::text_edit::utf16_offset(value, range.start),
         selection_end: crate::text_edit::utf16_offset(value, range.end),
         composing: edit.composing(),
+        source,
         ..Default::default()
     };
     Some((handler, ev))

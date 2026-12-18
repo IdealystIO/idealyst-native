@@ -111,7 +111,7 @@ pub use backend_impl::{
     install_global_self, register_graphics_drawer, set_animated_color, set_animated_f32,
     OrientationHook, WgpuBackend, WindowResizeHook,
 };
-pub use host::Host;
+pub use host::{Host, SoftKeyboard};
 pub use touch_select::{EditCommand, EditMenu, SelectionEnd};
 pub use nav_anim::{
     clear_transition_override, default_transition, with_transition, InstantTransition,

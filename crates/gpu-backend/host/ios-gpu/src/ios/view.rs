@@ -14,6 +14,7 @@ use objc2::{declare_class, msg_send, msg_send_id, mutability, sel, ClassType, De
 use objc2_foundation::{CGRect, MainThreadMarker, NSNotification, NSSet, NSString};
 use objc2_ui_kit::{UIEvent, UIKeyInput, UIResponder, UITextInputTraits, UITouch, UIView};
 
+use backend_apple_core::keyboard_traits::{content_type_name, return_key_type, traits};
 use render_wgpu::EditCommand;
 
 use super::TouchPhase;
@@ -82,6 +83,11 @@ declare_class!(
         /// carry (a Cmd/Ctrl shortcut, Shift+arrow, Tab, Escape…) are taken
         /// here (`key_input_policy::hid_usage_key`) and the rest go on to
         /// UIKit, which types them through `insertText:`.
+        ///
+        /// Every keyboard key held is remembered until it comes up
+        /// (`pressesEnded:`), so the text UIKit types for it through
+        /// `insertText:` reaches the field as the hardware key's, not the
+        /// on-screen keyboard's (`HeldPresses`).
         #[method(pressesBegan:withEvent:)]
         fn presses_began(&self, presses: &NSSet<AnyObject>, event: Option<&AnyObject>) {
             let mut all_taken = presses.count() > 0;
@@ -89,6 +95,9 @@ declare_class!(
                 // `UIPress.key` (iOS 13.4): nil for a press that is not a
                 // keyboard key.
                 let key: Option<Retained<AnyObject>> = unsafe { msg_send_id![press, key] };
+                if key.is_some() {
+                    super::on_press_began(press as *const AnyObject as usize);
+                }
                 let taken = key.is_some_and(|key| {
                     let usage: isize = unsafe { msg_send![&*key, keyCode] };
                     let flags: isize = unsafe { msg_send![&*key, modifierFlags] };
@@ -99,6 +108,22 @@ declare_class!(
             if !all_taken {
                 unsafe { msg_send![super(self), pressesBegan: presses, withEvent: event] }
             }
+        }
+
+        #[method(pressesEnded:withEvent:)]
+        fn presses_ended(&self, presses: &NSSet<AnyObject>, event: Option<&AnyObject>) {
+            for press in presses.iter() {
+                super::on_press_ended(press as *const AnyObject as usize);
+            }
+            unsafe { msg_send![super(self), pressesEnded: presses, withEvent: event] }
+        }
+
+        #[method(pressesCancelled:withEvent:)]
+        fn presses_cancelled(&self, presses: &NSSet<AnyObject>, event: Option<&AnyObject>) {
+            for press in presses.iter() {
+                super::on_press_ended(press as *const AnyObject as usize);
+            }
+            unsafe { msg_send![super(self), pressesCancelled: presses, withEvent: event] }
         }
 
         #[method(canBecomeFirstResponder)]
@@ -201,7 +226,56 @@ declare_class!(
 
     unsafe impl NSObjectProtocol for GpuView {}
 
-    unsafe impl UITextInputTraits for GpuView {}
+    /// The keyboard UIKit brings up for the view is the focused field's:
+    /// its layout, AutoFill hint, capitalization and correction, return key
+    /// and mask, from the iOS backend's table
+    /// (`backend_apple_core::keyboard_traits`), so a typed field gets the
+    /// same keyboard as a `UITextField` would. UIKit asks as the view
+    /// becomes first responder and on `reloadInputViews`
+    /// (`super::sync_keyboard`).
+    unsafe impl UITextInputTraits for GpuView {
+        #[method(keyboardType)]
+        fn keyboard_type(&self) -> isize {
+            traits(super::keyboard_traits().kind).keyboard_type
+        }
+
+        #[method_id(textContentType)]
+        fn text_content_type(&self) -> Option<Retained<NSString>> {
+            match traits(super::keyboard_traits().kind).content_type {
+                // SAFETY: a live NSString constant; retaining it is sound.
+                Some(content) => unsafe {
+                    Retained::retain(content_type_name(content) as *const NSString as *mut NSString)
+                },
+                None => None,
+            }
+        }
+
+        #[method(autocapitalizationType)]
+        fn autocapitalization_type(&self) -> isize {
+            traits(super::keyboard_traits().kind).autocapitalization
+        }
+
+        #[method(autocorrectionType)]
+        fn autocorrection_type(&self) -> isize {
+            traits(super::keyboard_traits().kind).autocorrection
+        }
+
+        #[method(spellCheckingType)]
+        fn spell_checking_type(&self) -> isize {
+            traits(super::keyboard_traits().kind).spell_checking
+        }
+
+        #[method(returnKeyType)]
+        fn return_key_type(&self) -> isize {
+            return_key_type(super::keyboard_traits().return_key)
+        }
+
+        /// A masked field's keyboard: no suggestions, no learning.
+        #[method(isSecureTextEntry)]
+        fn is_secure_text_entry(&self) -> bool {
+            super::keyboard_traits().secure
+        }
+    }
 
     unsafe impl UIKeyInput for GpuView {
         /// Always `true`: the engine owns the text, and `false` would

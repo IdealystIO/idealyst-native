@@ -98,7 +98,30 @@ a press at the point takes; `scroll_port`, `set_scroll_offset` and
 scrolls in. `set_orientation` runs the shell's
 `Host::set_orientation_hook` (the iOS shell's scene request); without one
 it is unsupported. The screenshot verb is the host's, since the host owns
-the device and the surface.
+the device and the surface. `keyboard_kind` (the Robot's `native_keyboard`)
+is the kind a phone shell raises, under an iOS or Android skin.
+
+## Phone shells: the system keyboard and screen sharing
+
+A phone shell's one view stands in for every field, so the platform asks
+the shell what an `EditText` or `UITextField` would tell it, and the shell
+asks the engine:
+
+- **`Host::focused_soft_keyboard`**: the focused field's keyboard kind,
+  return key, mask and whether it is a text area (a `SoftKeyboard`). The
+  iOS shell answers UIKit's `UITextInputTraits` with it, the Android shell
+  builds its `EditorInfo` from it, each through the native backend's own
+  table, and both restart a keyboard that is up when it changes
+  (`host_phone_policy::keyboard_traits_policy`).
+- **`Host::soft_key`**: an edit the on-screen keyboard made. The field's
+  `on_key_down` hears `KeySource::SoftKeyboard`, so a text area's soft
+  return key types a line break unless its return key is labelled, while a
+  hardware Enter (`Host::key`) submits.
+- **`Host::shows_sensitive_text(app)`**: whether a field a screen share
+  must not show is on the painted tree (its own `content_sensitivity`, else
+  the app's; a masked field under `Auto`). The Android shell marks its view
+  with it (`View.setContentSensitivity`) before each frame. It walks the
+  tree only while a field that could count exists.
 
 ## Virtualized lists and grids
 

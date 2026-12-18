@@ -2148,6 +2148,28 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Phone GPU apps raise the field's keyboard and label its return key;
+  the Android one keeps sensitive fields out of a screen share**
+  (`render-wgpu` minor, `host-phone-policy` minor, `host-ios-gpu` minor,
+  `host-android-gpu` minor, `backend-apple-core` minor,
+  `backend-android-mobile` minor, `backend-ios` patch). On the iOS and
+  Android GPU shells every field raised the default keyboard: a
+  `text_input`'s `keyboard` and `return_key`, and a `text_area`'s
+  `return_key`, now reach the system keyboard as on the native backends.
+  The iOS shell answers UIKit's `UITextInputTraits` from the table the
+  UIKit backend uses, now shared as `backend_apple_core::keyboard_traits`;
+  the Android shell builds its `EditorInfo` from the Android backend's,
+  now public as `backend_android::editor_info_policy`. A live kind changing
+  while the keyboard is up restarts it. Edits from the on-screen keyboard
+  reach `on_key_down` as `KeySource::SoftKeyboard`, so idea-ui's
+  `Textarea` types a line break on the soft newline key there instead of
+  submitting, and a hardware Enter still submits. On Android 15+ the GPU
+  shell marks its view sensitive (`View.setContentSensitivity`) while a
+  field that counts is on screen: a masked field, unless the field or the
+  app's `content_sensitivity` says `not_sensitive`, or any field marked
+  `Sensitive`. The Robot's `native_keyboard` reads the kind on a phone
+  skin. A shell reads these from `Host::focused_soft_keyboard`,
+  `Host::soft_key` and `Host::shows_sensitive_text`.
 - **Robot tests read a GPU app as they read a native one** (`render-wgpu`
   minor, `backend-apple-core` minor, `backend-ios` patch, `host-ios-gpu`
   minor, `backend-web` minor, `host-web` patch). On the GPU engine the

@@ -192,66 +192,12 @@ fn create_inner(
     })
 }
 
-// `android.text.InputType` bits. A `text_input`'s soft-keyboard hint
+// `input_type` / `kind_of_input_type`: a `text_input`'s soft-keyboard hint
 // (`KeyboardKind`) and its `secure` mask are ONE native setting on Android
-// — both are `setInputType` — so they are computed together from the pair
-// the backend keeps per field (`AndroidBackend::text_input_modes`).
-const TYPE_CLASS_TEXT: i32 = 0x0000_0001;
-const TYPE_CLASS_NUMBER: i32 = 0x0000_0002;
-const TYPE_CLASS_PHONE: i32 = 0x0000_0003;
-const TYPE_TEXT_VARIATION_URI: i32 = 0x0000_0010;
-const TYPE_TEXT_VARIATION_EMAIL_ADDRESS: i32 = 0x0000_0020;
-const TYPE_TEXT_VARIATION_PASSWORD: i32 = 0x0000_0080;
-const TYPE_NUMBER_VARIATION_PASSWORD: i32 = 0x0000_0010;
-const TYPE_NUMBER_FLAG_DECIMAL: i32 = 0x0000_2000;
-const TYPE_NUMBER_FLAG_SIGNED: i32 = 0x0000_1000;
-
-/// The single-line `EditText` input type for a keyboard kind + mask.
-///
-/// The variation is a 4-bit field, so a masked field can't also say
-/// "email": `secure` wins the variation, and the CLASS keeps the keyboard
-/// where Android has a masked form of it — the numeric kinds become
-/// `NUMBER | VARIATION_PASSWORD` (a masked digit pad: a PIN), the text kinds
-/// `TEXT | VARIATION_PASSWORD`. `TYPE_CLASS_PHONE` has no password
-/// variation, so a masked phone field takes the masked digit pad too.
-/// Never `TYPE_TEXT_FLAG_MULTI_LINE`: `text_input` is single-line on every
-/// backend (see `create_inner`).
-pub(crate) fn input_type(kind: runtime_shared::primitives::text_input::KeyboardKind, secure: bool) -> i32 {
-    use runtime_shared::primitives::text_input::KeyboardKind as K;
-    match (kind, secure) {
-        (K::Default, false) => TYPE_CLASS_TEXT,
-        (K::Email, false) => TYPE_CLASS_TEXT | TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
-        (K::Url, false) => TYPE_CLASS_TEXT | TYPE_TEXT_VARIATION_URI,
-        (K::Phone, false) => TYPE_CLASS_PHONE,
-        (K::Number, false) => TYPE_CLASS_NUMBER,
-        (K::Decimal, false) => TYPE_CLASS_NUMBER | TYPE_NUMBER_FLAG_DECIMAL,
-        (K::SignedDecimal, false) => TYPE_CLASS_NUMBER | TYPE_NUMBER_FLAG_DECIMAL | TYPE_NUMBER_FLAG_SIGNED,
-        (K::Default | K::Email | K::Url, true) => TYPE_CLASS_TEXT | TYPE_TEXT_VARIATION_PASSWORD,
-        (K::Phone | K::Number, true) => TYPE_CLASS_NUMBER | TYPE_NUMBER_VARIATION_PASSWORD,
-        (K::Decimal, true) => {
-            TYPE_CLASS_NUMBER | TYPE_NUMBER_FLAG_DECIMAL | TYPE_NUMBER_VARIATION_PASSWORD
-        }
-        (K::SignedDecimal, true) => {
-            TYPE_CLASS_NUMBER
-                | TYPE_NUMBER_FLAG_DECIMAL
-                | TYPE_NUMBER_FLAG_SIGNED
-                | TYPE_NUMBER_VARIATION_PASSWORD
-        }
-    }
-}
-
-/// The keyboard kind an `inputType` shows — the robot's `native_keyboard`
-/// (`IntrospectionOps::keyboard_kind`): the kind whose [`input_type`]
-/// writes it. A masked type is shared by several kinds (`Default`, `Email`
-/// and `Url` all mask to text-password); it reads as the first of them, the
-/// keyboard the user actually gets. `None`: a type no kind writes.
-pub(crate) fn kind_of_input_type(t: i32) -> Option<runtime_shared::primitives::text_input::KeyboardKind> {
-    use runtime_shared::primitives::text_input::KeyboardKind as K;
-    K::ALL
-        .into_iter()
-        .find(|k| input_type(*k, false) == t)
-        .or_else(|| K::ALL.into_iter().find(|k| input_type(*k, true) == t))
-}
+// (`setInputType`), computed together from the pair the backend keeps per
+// field (`AndroidBackend::text_input_modes`). The table is shared with the
+// Android GPU shell (`crate::editor_info_policy`).
+pub(crate) use crate::editor_info_policy::{input_type, kind_of_input_type};
 
 /// `getInputType` of an `EditText`, as a keyboard kind.
 pub(crate) fn read_keyboard_kind(node: &GlobalRef) -> Option<runtime_shared::primitives::text_input::KeyboardKind> {
@@ -711,45 +657,6 @@ impl TextAreaOps for AndroidTextAreaOps {
     }
 }
 pub(crate) static ANDROID_TEXT_AREA_OPS: AndroidTextAreaOps = AndroidTextAreaOps;
-
-#[cfg(test)]
-mod input_type_tests {
-    use super::input_type;
-    use runtime_shared::primitives::text_input::KeyboardKind as K;
-
-    /// Pins the `android.text.InputType` values per kind and their
-    /// composition with `secure` (the two share `setInputType`).
-    #[test]
-    fn input_type_per_kind_and_secure() {
-        assert_eq!(input_type(K::Default, false), 0x01);
-        assert_eq!(input_type(K::Email, false), 0x21);
-        assert_eq!(input_type(K::Url, false), 0x11);
-        assert_eq!(input_type(K::Phone, false), 0x03);
-        assert_eq!(input_type(K::Number, false), 0x02);
-        assert_eq!(input_type(K::Decimal, false), 0x2002);
-        assert_eq!(input_type(K::Default, true), 0x81);
-        assert_eq!(input_type(K::Email, true), 0x81);
-        assert_eq!(input_type(K::Url, true), 0x81);
-        assert_eq!(input_type(K::Number, true), 0x12);
-        assert_eq!(input_type(K::Phone, true), 0x12);
-        assert_eq!(input_type(K::Decimal, true), 0x2012);
-        assert_eq!(input_type(K::SignedDecimal, false), 0x3002);
-        assert_eq!(input_type(K::SignedDecimal, true), 0x3012);
-        for k in K::ALL {
-            for secure in [false, true] {
-                assert_eq!(
-                    input_type(k, secure) & 0x0002_0000,
-                    0,
-                    "{k:?}/{secure}: text_input is never multi-line"
-                );
-            }
-        }
-        for k in K::ALL {
-            assert_eq!(super::kind_of_input_type(input_type(k, false)), Some(k), "{k:?} reads back");
-        }
-        assert_eq!(super::kind_of_input_type(0x81), Some(K::Default), "masked text reads as text");
-    }
-}
 
 /// Hand `on_paste` to the field's `RustEditText.pastePtr` — see
 /// `TextInputOps::set_text_input_paste_handler`. Leaked like the

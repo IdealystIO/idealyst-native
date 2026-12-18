@@ -320,6 +320,16 @@ pub enum NodeKind {
         on_paste: Option<runtime_shared::PasteHandler>,
         /// Caret, selection and undo history (`crate::text_edit`).
         edit: EditState,
+        /// The soft keyboard a phone shell raises for it
+        /// (`update_text_input_keyboard`; `Host::focused_soft_keyboard`).
+        keyboard: runtime_shared::primitives::text_input::KeyboardKind,
+        /// What that keyboard's return key says
+        /// (`update_text_input_return_key`).
+        return_key: runtime_shared::primitives::text_input::ReturnKey,
+        /// Whether a screen share must not show it
+        /// (`update_text_input_content_sensitivity`;
+        /// `Host::shows_sensitive_text`).
+        content_sensitivity: runtime_shared::primitives::text_input::ContentSensitivity,
     },
     /// Editable multi-line text area. Same controlled-component
     /// shape as `TextInput`, and the same editing (`crate::text_edit`),
@@ -336,6 +346,9 @@ pub enum NodeKind {
         /// As [`NodeKind::TextInput`]'s.
         on_paste: Option<runtime_shared::PasteHandler>,
         edit: EditState,
+        /// As [`NodeKind::TextInput`]'s. `Default` keeps the soft
+        /// keyboard's newline key; any other value labels it as an action.
+        return_key: runtime_shared::primitives::text_input::ReturnKey,
     },
     /// On/off switch. Same controlled-component pattern as `TextInput`.
     Toggle {

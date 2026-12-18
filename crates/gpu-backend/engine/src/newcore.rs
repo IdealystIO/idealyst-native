@@ -1318,6 +1318,28 @@ impl caps::TextInputOps for WgpuBackend {
         WgpuBackend::update_field_placeholder_color_impl(self, node, color)
     }
 
+    /// Stored on the node; a phone shell raises the matching system
+    /// keyboard (`Host::focused_soft_keyboard`).
+    fn update_text_input_keyboard(&mut self, node: &Self::Node, keyboard: primitives::text_input::KeyboardKind) {
+        WgpuBackend::update_text_input_keyboard_impl(self, node, keyboard)
+    }
+
+    /// Stored on the text input or text area; a phone shell labels the
+    /// system keyboard's return key with it (`Host::focused_soft_keyboard`).
+    fn update_text_input_return_key(&mut self, node: &Self::Node, key: primitives::text_input::ReturnKey) {
+        WgpuBackend::update_field_return_key_impl(self, node, key)
+    }
+
+    /// Stored on the node; the Android shell marks its view sensitive while
+    /// a sensitive field is shown (`Host::shows_sensitive_text`).
+    fn update_text_input_content_sensitivity(
+        &mut self,
+        node: &Self::Node,
+        sensitivity: primitives::text_input::ContentSensitivity,
+    ) {
+        WgpuBackend::update_text_input_content_sensitivity_impl(self, node, sensitivity)
+    }
+
     fn update_text_area_placeholder_color(&mut self, node: &Self::Node, color: Option<&runtime_shared::Color>) {
         WgpuBackend::update_field_placeholder_color_impl(self, node, color)
     }
@@ -1923,6 +1945,19 @@ impl caps::AnimationOps for WgpuBackend {
 impl caps::IntrospectionOps for WgpuBackend {
     fn is_released(&self, node: &Self::Node) -> bool {
         self.layout.is_dropped(node.borrow().layout)
+    }
+
+    /// The keyboard kind a text input holds, the one a phone shell raises
+    /// for it (`Host::focused_soft_keyboard`). `None` under a desktop or web
+    /// skin, where no shell raises a typed keyboard, and off a text input.
+    fn keyboard_kind(&self, node: &Self::Node) -> Option<primitives::text_input::KeyboardKind> {
+        if !self.platform_impl().is_mobile() {
+            return None;
+        }
+        match &node.borrow().kind {
+            crate::node::NodeKind::TextInput { keyboard, .. } => Some(*keyboard),
+            _ => None,
+        }
     }
 
     fn style_transition_active(&self, node: &Self::Node) -> bool {

@@ -26,6 +26,14 @@
 //!   to `Host::set_system_keyboard_height` with the keyboard's own
 //!   timing, which drives `keyboard_inset()` and every
 //!   `keyboard_avoiding_view`; a hardware keyboard covers nothing.
+//! - The keyboard is the focused field's: the view answers UIKit's
+//!   `UITextInputTraits` (`keyboardType`, `textContentType`,
+//!   `returnKeyType`, `isSecureTextEntry`…) from
+//!   `Host::focused_soft_keyboard` through the iOS backend's table
+//!   (`backend_apple_core::keyboard_traits`), and reloads its input views
+//!   when they change ([`keyboard_traits_policy`]). Text typed while no
+//!   hardware key is held is the on-screen keyboard's (`Host::soft_key`,
+//!   [`key_input_policy::HeldPresses`]).
 //! - `safeAreaInsets` feed `runtime_shared::set_safe_area_insets`, which
 //!   the wgpu backend's safe-area padding reads.
 //! - Rotation and resizes reconfigure the surface and push the new
@@ -37,7 +45,7 @@
 #![allow(clippy::new_without_default)]
 
 pub use host_phone_policy::{
-    frame_policy, key_input_policy, keyboard_policy, touch_ids_policy, viewport_policy,
+    frame_policy, key_input_policy, keyboard_policy, keyboard_traits_policy, touch_ids_policy, viewport_policy,
 };
 
 #[cfg(target_os = "ios")]
