@@ -19,6 +19,14 @@
 //! [`Painter`](crate::Painter) implementation; the layout engine
 //! consumes `skin.keyboard_rows()` + `skin.keyboard_layout_metrics()`,
 //! and the paint pass calls `skin.paint_keyboard(...)`.
+//!
+//! The skin's rows are its text keyboard. The focused field's keyboard
+//! kind and return key ([`SoftKeyboard`]) reshape them here, the same way
+//! for every skin ([`rows_for`]): a digit pad for `Number`, `Decimal`,
+//! `SignedDecimal` and `Phone`, `@` and `.` beside the space bar for
+//! `Email`, `.` and `/` in place of it for `Url`, and the return key
+//! labelled by `return_key` ("Go", "Next", …), so a preview shows the
+//! keyboard a phone would raise for that field.
 
 use std::collections::HashMap;
 
@@ -26,6 +34,9 @@ use render_text::{Attrs, Buffer, Family, FontSystem, Metrics};
 
 use render_api::{Key, KeyEvent, KeyModifiers};
 
+use runtime_shared::primitives::text_input::{KeyboardKind, ReturnKey};
+
+use crate::host::SoftKeyboard;
 use crate::node::{KEYBOARD_HEIGHT, KEYBOARD_KEY_FONT_SIZE};
 use crate::painter::Painter;
 
@@ -108,6 +119,66 @@ mod action_code_tests {
     }
 }
 
+#[cfg(test)]
+mod rows_for_tests {
+    use super::*;
+
+    fn text_rows() -> Vec<Vec<KeySpec>> {
+        vec![
+            vec![letter('q', "q"), letter('w', "w")],
+            vec![key("space", KeyAction::Space, 5.0), key("return", KeyAction::Enter, 2.0)],
+        ]
+    }
+
+    fn labels(kb: SoftKeyboard) -> Vec<&'static str> {
+        rows_for(text_rows(), kb).into_iter().flatten().map(|k| k.label).collect()
+    }
+
+    fn kb(kind: KeyboardKind, return_key: ReturnKey) -> SoftKeyboard {
+        SoftKeyboard { kind, return_key, ..SoftKeyboard::default() }
+    }
+
+    #[test]
+    fn default_keeps_the_skins_keyboard_and_labels_only_the_return_key() {
+        assert_eq!(labels(SoftKeyboard::default()), ["q", "w", "space", "return"]);
+        assert_eq!(labels(kb(KeyboardKind::Default, ReturnKey::Search)), ["q", "w", "space", "Search"]);
+        for rk in ReturnKey::ALL {
+            let want = return_label(rk).unwrap_or("return");
+            for kind in KeyboardKind::ALL {
+                assert!(labels(kb(kind, rk)).contains(&want), "{kind:?} {rk:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn number_kinds_get_a_digit_pad_with_their_extra_keys() {
+        let pad = |extra: &[&'static str]| {
+            let mut v = vec!["1", "2", "3", "4", "5", "6", "7", "8", "9"];
+            v.extend_from_slice(extra);
+            v.extend(["0", "⌫", "return"]);
+            v
+        };
+        assert_eq!(labels(kb(KeyboardKind::Number, ReturnKey::Default)), pad(&[]));
+        assert_eq!(labels(kb(KeyboardKind::Decimal, ReturnKey::Default)), pad(&["."]));
+        assert_eq!(labels(kb(KeyboardKind::SignedDecimal, ReturnKey::Default)), pad(&["-", "."]));
+        assert_eq!(labels(kb(KeyboardKind::Phone, ReturnKey::Default)), pad(&["+"]));
+    }
+
+    #[test]
+    fn email_and_url_keep_the_row_width() {
+        let width = |kind| rows_for(text_rows(), kb(kind, ReturnKey::Default))[1].iter().map(|k| k.width_units).sum::<f32>();
+        assert_eq!(labels(kb(KeyboardKind::Email, ReturnKey::Default)), ["q", "w", "space", "@", ".", "return"]);
+        assert_eq!(labels(kb(KeyboardKind::Url, ReturnKey::Default)), ["q", "w", ".", "/", "return"]);
+        assert_eq!(width(KeyboardKind::Email), 7.0);
+        assert_eq!(width(KeyboardKind::Url), 7.0);
+    }
+
+    #[test]
+    fn a_skin_without_a_keyboard_draws_none() {
+        assert!(rows_for(Vec::new(), kb(KeyboardKind::Number, ReturnKey::Go)).is_empty());
+    }
+}
+
 /// A single keyboard key. `label` doubles as the glyph-buffer
 /// cache key. `width_units` are relative widths within a row:
 /// every letter key is 1.0, space is wider, backspace is ~1.5,
@@ -126,6 +197,95 @@ pub fn letter(c: char, label: &'static str) -> KeySpec {
         action: KeyAction::Character(c),
         width_units: 1.0,
     }
+}
+
+const fn key(label: &'static str, action: KeyAction, width_units: f32) -> KeySpec {
+    KeySpec { label, action, width_units }
+}
+
+/// The return key's label for a labelled [`ReturnKey`]; `None` for
+/// `Default`, which keeps the skin's own label.
+pub fn return_label(return_key: ReturnKey) -> Option<&'static str> {
+    match return_key {
+        ReturnKey::Default => None,
+        ReturnKey::Next => Some("Next"),
+        ReturnKey::Go => Some("Go"),
+        ReturnKey::Done => Some("Done"),
+        ReturnKey::Send => Some("Send"),
+        ReturnKey::Search => Some("Search"),
+    }
+}
+
+/// The rows to draw for `keyboard`, from the skin's text keyboard
+/// `text_rows` (`Painter::keyboard_rows`). Shared by every skin so the
+/// preview's keyboard follows the field the same way under each:
+///
+/// - `Number`, `Decimal`, `SignedDecimal`, `Phone`: a three-column digit
+///   pad. Its bottom row holds the kind's extra keys (`.`; `-` and `.`;
+///   `+`), `0`, backspace and the return key, so Enter still submits.
+/// - `Email`: `@` and `.` beside a narrower space bar.
+/// - `Url`: `.` and `/` where the space bar was (an address has no spaces).
+/// - `Default`: the text keyboard as the skin draws it.
+///
+/// Every layout labels its Enter key by `return_key` ([`return_label`]),
+/// or keeps the skin's label for `Default`. A skin with no rows draws no
+/// keyboard, whatever the field.
+pub fn rows_for(text_rows: Vec<Vec<KeySpec>>, keyboard: SoftKeyboard) -> Vec<Vec<KeySpec>> {
+    if text_rows.is_empty() {
+        return text_rows;
+    }
+    let skin_enter = text_rows
+        .iter()
+        .flatten()
+        .find(|k| k.action == KeyAction::Enter)
+        .map(|k| k.label)
+        .unwrap_or("return");
+    let enter_label = return_label(keyboard.return_key).unwrap_or(skin_enter);
+    let digit = |c: char, label: &'static str| letter(c, label);
+    let pad = |bottom: Vec<KeySpec>| {
+        vec![
+            vec![digit('1', "1"), digit('2', "2"), digit('3', "3")],
+            vec![digit('4', "4"), digit('5', "5"), digit('6', "6")],
+            vec![digit('7', "7"), digit('8', "8"), digit('9', "9")],
+            bottom,
+        ]
+    };
+    let backspace = || key("⌫", KeyAction::Backspace, 1.0);
+    let enter = |w: f32| key(enter_label, KeyAction::Enter, w);
+    match keyboard.kind {
+        KeyboardKind::Number => pad(vec![digit('0', "0"), backspace(), enter(1.0)]),
+        KeyboardKind::Decimal => pad(vec![digit('.', "."), digit('0', "0"), backspace(), enter(1.0)]),
+        KeyboardKind::SignedDecimal => {
+            pad(vec![digit('-', "-"), digit('.', "."), digit('0', "0"), backspace(), enter(1.0)])
+        }
+        KeyboardKind::Phone => pad(vec![digit('+', "+"), digit('0', "0"), backspace(), enter(1.0)]),
+        KeyboardKind::Default | KeyboardKind::Email | KeyboardKind::Url => text_rows
+            .into_iter()
+            .map(|row| {
+                row.into_iter()
+                    .flat_map(|k| match (k.action, keyboard.kind) {
+                        (KeyAction::Enter, _) => vec![enter(k.width_units)],
+                        (KeyAction::Space, KeyboardKind::Email) => vec![
+                            key(k.label, KeyAction::Space, (k.width_units - 2.0).max(1.0)),
+                            letter('@', "@"),
+                            letter('.', "."),
+                        ],
+                        (KeyAction::Space, KeyboardKind::Url) => {
+                            vec![letter('.', "."), key("/", KeyAction::Character('/'), (k.width_units - 1.0).max(1.0))]
+                        }
+                        _ => vec![k],
+                    })
+                    .collect()
+            })
+            .collect(),
+    }
+}
+
+/// Every keyboard [`rows_for`] can produce, one per kind × return key.
+fn every_keyboard() -> impl Iterator<Item = SoftKeyboard> {
+    KeyboardKind::ALL.into_iter().flat_map(|kind| {
+        ReturnKey::ALL.into_iter().map(move |return_key| SoftKeyboard { kind, return_key, ..SoftKeyboard::default() })
+    })
 }
 
 /// Per-skin inter-key spacing knobs. The shared layout engine
@@ -148,7 +308,9 @@ pub fn build_glyph_cache(
     skin: &dyn Painter,
 ) -> HashMap<&'static str, Buffer> {
     let mut cache = HashMap::new();
-    let rows = skin.keyboard_rows();
+    // Every label any field's keyboard can show, so a focus change to a
+    // number field finds its digits already shaped.
+    let rows = every_keyboard().flat_map(|kb| rows_for(skin.keyboard_rows(), kb));
     for row in rows {
         for k in row {
             if cache.contains_key(k.label) {
@@ -208,6 +370,16 @@ pub fn layout(
     viewport: (f32, f32),
     slide: f32,
 ) -> (Option<(f32, f32, f32, f32)>, Vec<LaidKey>) {
+    layout_for(skin, SoftKeyboard::default(), viewport, slide)
+}
+
+/// [`layout`] for the field's `keyboard` ([`rows_for`]).
+pub fn layout_for(
+    skin: &dyn Painter,
+    keyboard: SoftKeyboard,
+    viewport: (f32, f32),
+    slide: f32,
+) -> (Option<(f32, f32, f32, f32)>, Vec<LaidKey>) {
     let Some(kb_rect) = keyboard_rect(viewport, slide) else {
         return (None, Vec::new());
     };
@@ -215,7 +387,7 @@ pub fn layout(
     let metrics = skin.keyboard_layout_metrics();
     let content_w = (kb_w - metrics.side_margin * 2.0).max(0.0);
 
-    let rows = skin.keyboard_rows();
+    let rows = rows_for(skin.keyboard_rows(), keyboard);
     let row_count = rows.len() as f32;
     if row_count == 0.0 {
         return (Some(kb_rect), Vec::new());
@@ -269,7 +441,20 @@ pub fn hit_test(
     slide: f32,
     point: (f32, f32),
 ) -> (Option<(f32, f32, f32, f32)>, Option<KeyAction>) {
-    let (kb_rect, keys) = layout(skin, viewport, slide);
+    let (rect, key) = hit_test_for(skin, SoftKeyboard::default(), viewport, slide, point);
+    (rect, key.map(|k| k.1))
+}
+
+/// [`hit_test`] for the field's `keyboard`, answering the key's label too
+/// (for the press flash).
+pub fn hit_test_for(
+    skin: &dyn Painter,
+    keyboard: SoftKeyboard,
+    viewport: (f32, f32),
+    slide: f32,
+    point: (f32, f32),
+) -> (Option<(f32, f32, f32, f32)>, Option<(&'static str, KeyAction)>) {
+    let (kb_rect, keys) = layout_for(skin, keyboard, viewport, slide);
     let Some(rect) = kb_rect else {
         return (None, None);
     };
@@ -282,7 +467,7 @@ pub fn hit_test(
     }
     for k in keys {
         if point.0 >= k.x && point.0 <= k.x + k.w && point.1 >= k.y && point.1 <= k.y + k.h {
-            return (Some(rect), Some(k.action));
+            return (Some(rect), Some((k.label, k.action)));
         }
     }
     // Inside keyboard frame but in a gutter between keys — swallow
@@ -308,7 +493,22 @@ pub fn paint<'a>(
     rects: &mut Vec<crate::pipeline::Instance>,
     texts: &mut Vec<crate::text::StagedText<'a>>,
 ) {
-    let (kb_rect, keys) = layout(skin, viewport, slide);
+    paint_for(skin, SoftKeyboard::default(), viewport, slide, pressed_label, glyphs, rects, texts)
+}
+
+/// [`paint`] for the field's `keyboard` ([`rows_for`]).
+#[allow(clippy::too_many_arguments)]
+pub fn paint_for<'a>(
+    skin: &dyn Painter,
+    keyboard: SoftKeyboard,
+    viewport: (f32, f32),
+    slide: f32,
+    pressed_label: Option<&'static str>,
+    glyphs: &'a HashMap<&'static str, Buffer>,
+    rects: &mut Vec<crate::pipeline::Instance>,
+    texts: &mut Vec<crate::text::StagedText<'a>>,
+) {
+    let (kb_rect, keys) = layout_for(skin, keyboard, viewport, slide);
     let Some(rect) = kb_rect else { return };
     skin.paint_keyboard(rect, &keys, pressed_label, glyphs, rects, texts);
 }

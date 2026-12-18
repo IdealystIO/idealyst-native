@@ -713,8 +713,9 @@ impl Renderer {
         // Overlay subtrees paint after it again (modals stack
         // above the keyboard).
         if host.keyboard_visible() {
-            keyboard::paint(
+            keyboard::paint_for(
                 skin.as_ref(),
+                host.drawn_keyboard(),
                 (viewport[0], viewport[1]),
                 keyboard_slide,
                 host.keyboard_pressed_label.get(),

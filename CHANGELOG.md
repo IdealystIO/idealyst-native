@@ -6641,6 +6641,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **render-wgpu** — The keyboard a device-preview skin draws follows the
+  focused field's `keyboard` and `return_key`. It was always the text
+  keyboard with a "return" key. Now a number, decimal or phone field gets
+  a digit pad, an email field `@` and `.` beside the space bar, a URL
+  field `.` and `/`, and the return key says "Go", "Next", "Done", "Send"
+  or "Search". The layout is shared by every skin (`keyboard::rows_for`,
+  `layout_for`, `hit_test_for`, `paint_for`, `Host::drawn_keyboard`;
+  additive), and a press lands on the key drawn there.
+  [Keyboard](docs/keyboard.md).
+
 - **host-web, runtime-shared, backend-web, backend-ssr** — The GPU
   engine's browser host opens the focused field's keyboard. A phone
   browser always showed the default keyboard and return key, because the

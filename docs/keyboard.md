@@ -97,7 +97,10 @@ operating system draws the keyboard, and the shell reports it with
 what `keyboard_inset()` carries and what `keyboard_avoiding_view`s move
 by, and the host scrolls the focused input clear of it. With a hardware keyboard attached, the shell reports
 nothing, so nothing is reserved. Only the device-preview skins, which
-draw their own keyboard, reserve a band when an input is focused.
+draw their own keyboard, reserve a band when an input is focused. That
+drawn keyboard follows the field's `keyboard` and `return_key` like a
+phone's: a digit pad for a number or phone field, `@` on an email
+field, the return key labelled "Go" or "Next".
 `viewport_size()` is unaffected by the keyboard.
 
 ## Per-backend mechanism

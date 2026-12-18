@@ -123,6 +123,20 @@ asks the engine:
   with it (`View.setContentSensitivity`) before each frame. It walks the
   tree only while a field that could count exists.
 
+## Device-preview skins: the drawn keyboard
+
+A preview skin (`ios-sim`, `android-sim`) draws its own keyboard instead of
+asking a platform for one. Its `Painter::keyboard_rows` is the text
+keyboard; `keyboard::rows_for` reshapes it for the focused field's
+`SoftKeyboard` (`Host::drawn_keyboard`), the same way under every skin: a
+digit pad for `Number`, `Decimal`, `SignedDecimal` and `Phone` (with `.`,
+`-` and `.`, or `+`), `@` and `.` beside the space bar for `Email`, `.`
+and `/` in its place for `Url`, and the return key labelled by
+`return_key` ("Go", "Next", "Done", "Send", "Search"; the skin's own label
+for `Default`). The paint pass and the key hit-test lay out the same rows,
+and the keyboard keeps its layout while it slides away after the field
+blurs.
+
 ## Virtualized lists and grids
 
 `flat_list` / `virtualizer` (`src/virtualizer.rs`) and `virtual_grid`

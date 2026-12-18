@@ -193,6 +193,11 @@ pub struct Host {
     /// cleared a fixed duration later — gives every keystroke a
     /// brief visual press-feedback flash regardless of source.
     pub(crate) keyboard_pressed_label: std::cell::Cell<Option<&'static str>>,
+    /// The keyboard the simulated keyboard last drew
+    /// ([`Self::drawn_keyboard`]): kept while it slides away after the
+    /// field blurs, so a digit pad doesn't turn into letters on its way
+    /// out.
+    drawn_keyboard: std::cell::Cell<SoftKeyboard>,
     /// Wall-clock at which the press flash was set. Used by
     /// `tick` to clear the label once the flash duration has
     /// elapsed.
@@ -612,6 +617,7 @@ impl Host {
             simulated_keyboard,
             system_keyboard_height: 0.0,
             keyboard_pressed_label: std::cell::Cell::new(None),
+            drawn_keyboard: std::cell::Cell::new(SoftKeyboard::default()),
             keyboard_pressed_at: std::cell::Cell::new(None),
             frame_wake: None,
             active_touches: HashMap::new(),
@@ -654,6 +660,17 @@ impl Host {
     /// it. The actual position is interpolated via
     /// [`Host::sample_keyboard`]; this method is a coarse
     /// "should I paint anything at all" check.
+    /// The keyboard a skin that draws its own shows: the focused field's
+    /// kind and return key ([`Self::focused_soft_keyboard`]), or the last
+    /// one drawn while the keyboard slides away. The paint pass and the
+    /// key hit-test both read it, so a key lands where it is drawn.
+    pub fn drawn_keyboard(&self) -> SoftKeyboard {
+        if let Some(kb) = self.focused_soft_keyboard() {
+            self.drawn_keyboard.set(kb);
+        }
+        self.drawn_keyboard.get()
+    }
+
     pub fn keyboard_visible(&self) -> bool {
         self.simulated_keyboard && (self.keyboard_target().is_some() || self.keyboard_anim.is_some())
     }
@@ -1883,17 +1900,19 @@ impl Host {
         // swallowed so the app underneath doesn't twitch.
         if self.keyboard_visible() {
             let slide = self.sample_keyboard(Instant::now());
-            let (kb_rect, hit) =
-                keyboard::hit_test(self.skin.as_ref(), self.viewport, slide, ev.position);
-            if let Some(action) = hit {
+            let (kb_rect, hit) = keyboard::hit_test_for(
+                self.skin.as_ref(),
+                self.drawn_keyboard(),
+                self.viewport,
+                slide,
+                ev.position,
+            );
+            if let Some((label, action)) = hit {
                 // Flash the on-screen key chrome so the user
-                // sees their tap register. The label lookup
-                // walks the active skin's rows to find the
-                // matching action — same source of truth the
-                // hit-test uses, so they can never disagree.
-                if let Some(label) = label_for_action(self.skin.as_ref(), action) {
-                    self.flash_key_press(label);
-                }
+                // sees their tap register: the label of the key
+                // the hit-test found, from the same layout the
+                // paint pass draws.
+                self.flash_key_press(label);
                 // A tap is a press immediately followed by a release:
                 // the app-level keyboard sink sees both, so an on-screen
                 // key never stays "held" in the key dispatcher.
@@ -3338,7 +3357,7 @@ impl Host {
         // too. Resolves the label by walking the active skin's
         // rows — same source of truth the tap path uses.
         if self.keyboard_visible() {
-            if let Some(label) = label_for_key_event(self.skin.as_ref(), event) {
+            if let Some(label) = label_for_key_event(self.skin.as_ref(), self.drawn_keyboard(), event) {
                 self.flash_key_press(label);
             }
         }
@@ -5138,17 +5157,6 @@ fn slider_value_from_pointer(
     }
 }
 
-/// Find the on-screen-keyboard label matching `action`. Walks
-/// the active skin's row data so iOS / Android keyboards with
-/// different layouts each route their own keys correctly.
-fn label_for_action(skin: &dyn Painter, action: keyboard::KeyAction) -> Option<&'static str> {
-    skin.keyboard_rows()
-        .into_iter()
-        .flatten()
-        .find(|spec| spec.action == action)
-        .map(|spec| spec.label)
-}
-
 /// Report an app-situation change from a platform callback and queue the
 /// world flush that commits it into author signals (same post-event
 /// flush the input sinks queue).
@@ -5266,7 +5274,7 @@ fn key_from_code(code: &str, shift: bool) -> String {
 /// `Key::Character` resolves through the event's `text` payload
 /// (e.g. winit hands us `"a"` for an A keypress); the other
 /// keys map to their fixed [`keyboard::KeyAction`] variants.
-fn label_for_key_event(skin: &dyn Painter, event: &KeyEvent) -> Option<&'static str> {
+fn label_for_key_event(skin: &dyn Painter, keyboard: SoftKeyboard, event: &KeyEvent) -> Option<&'static str> {
     use keyboard::KeyAction;
     let action = match event.key {
         Key::Character => {
@@ -5283,7 +5291,13 @@ fn label_for_key_event(skin: &dyn Painter, event: &KeyEvent) -> Option<&'static 
         Key::Enter => KeyAction::Enter,
         _ => return None,
     };
-    label_for_action(skin, action)
+    // The key as the drawn keyboard shows it (a digit pad's `1`, an
+    // email keyboard's `@`).
+    keyboard::rows_for(skin.keyboard_rows(), keyboard)
+        .into_iter()
+        .flatten()
+        .find(|spec| spec.action == action)
+        .map(|spec| spec.label)
 }
 
 // ---------------------------------------------------------------------------
