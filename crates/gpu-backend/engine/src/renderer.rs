@@ -2783,7 +2783,7 @@ fn push_scrollbar_thumbs(rects: &mut Vec<RectInstance>, thumbs: Vec<[f32; 4]>, t
     for rect in thumbs {
         rects.push(RectInstance {
             rect,
-            bg: srgb_rgba_to_linear(THUMB_SRGB),
+            bg: thumb,
             corner_radius: [radius; 4],
             border_color: [0.0; 4],
             border_width: 0.0,
