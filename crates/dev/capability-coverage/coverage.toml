@@ -757,12 +757,6 @@ status = "gap"
 reason = "the iOS GPU shell could turn its screen as the UIKit backend does; the robot reports the verb unsupported"
 
 [[allow]]
-method = "PortalOps::portal_focus_release"
-backends = ["gpu"]
-status = "gap"
-reason = "a field in a portal whose screen went behind keeps keyboard focus, so keys land in a field nobody can see"
-
-[[allow]]
 method = "TextInputOps::set_text_area_selection_listener"
 backends = ["gpu"]
 status = "gap"

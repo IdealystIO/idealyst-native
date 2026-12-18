@@ -2898,6 +2898,23 @@ pub(crate) fn move_focus(backend: &RefCell<WgpuBackend>, next: Option<WgpuNode>)
 /// cancelable `on_blur` is asked first, and `BlurOutcome::Keep` leaves
 /// it focused with its caret, matching AppKit's outside-click and
 /// `blur()` veto and web's re-`focus()`. Returns whether focus dropped.
+/// Take keyboard focus from the field inside `container` that holds it,
+/// firing its blur as a user's blur would and handing focus to nothing
+/// (`PortalOps::portal_focus_release`). No-op when focus is elsewhere.
+/// A user's blur, so it goes through [`dismiss_focus`] and the field's
+/// `on_blur` may keep focus, as the web's `blur()` and AppKit's resign do
+/// on the other backends.
+pub(crate) fn release_focus_within(backend: &RefCell<WgpuBackend>, container: &WgpuNode) -> bool {
+    fn contains(node: &WgpuNode, target: &WgpuNode) -> bool {
+        node.borrow().children.iter().any(|c| Rc::ptr_eq(c, target) || contains(c, target))
+    }
+    let focused = backend.try_borrow().ok().and_then(|b| b.focused_input.clone());
+    match focused {
+        Some(field) if contains(container, &field) => dismiss_focus(backend),
+        _ => false,
+    }
+}
+
 pub(crate) fn dismiss_focus(backend: &RefCell<WgpuBackend>) -> bool {
     let Some(field) = backend.try_borrow().ok().and_then(|b| b.focused_input.clone()) else {
         return false;

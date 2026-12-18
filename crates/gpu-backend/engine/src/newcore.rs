@@ -1750,6 +1750,18 @@ impl caps::PortalOps for WgpuBackend {
             }
         }
     }
+
+    fn portal_focus_release(&self, node: &Self::Node) -> Option<Box<dyn FnOnce()>> {
+        // Run by the caller with the backend released: the blur runs the
+        // field's focus handlers, author code.
+        let portal = node.clone();
+        let backend = crate::backend_impl::global_self();
+        Some(Box::new(move || {
+            if let Some(backend) = backend.and_then(|w| w.upgrade()) {
+                crate::backend_impl::release_focus_within(&backend, &portal);
+            }
+        }))
+    }
 }
 
 impl caps::PresenceOps for WgpuBackend {

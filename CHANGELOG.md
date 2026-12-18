@@ -6602,6 +6602,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **render-wgpu** — A field in a portal whose screen went behind
+  another no longer keeps keyboard focus on the GPU engine
+  (`portal_focus_release` was the trait's default), so keys typed on the
+  screen in front stop landing in a field nobody can see. The field's blur
+  fires, and its `on_blur` may keep focus, as on the web and macOS.
+
 - **render-wgpu, painter-ios-sim, painter-android-sim** — On the GPU
   engine a live placeholder updates (`update_text_input_placeholder`), and
   text inputs and text areas draw their placeholder in the ink the app

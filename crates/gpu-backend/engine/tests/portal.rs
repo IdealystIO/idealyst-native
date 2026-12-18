@@ -1,16 +1,20 @@
-//! Portals on the GPU engine, laid out with `render_wgpu::lay_out` (the
-//! renderer's layout step), so these need no GPU.
+//! Portals on the GPU engine: where a named portal mounts, and releasing
+//! keyboard focus from a portal that went behind. Laid out with
+//! `render_wgpu::lay_out` (the renderer's layout step), so these need no
+//! GPU.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
 use render_wgpu::newcore::{self, NewCoreApp};
-use render_wgpu::{NativeSkin, WgpuBackend, WgpuNode};
+use render_wgpu::{NativeSkin, NodeKind, WgpuBackend, WgpuNode};
 use runtime_shared::primitives::portal::{PortalTarget, ViewportPlacement};
+use runtime_shared::primitives::text_input::{BlurOutcome, TextInputHandle};
 use runtime_shared::scheduling::{install_scheduler, ScheduleHandle, Scheduler};
 use runtime_shared::{ColorScheme, Length, Platform, StyleRules, Tokenized};
-use runtime_vocabulary::caps::IntrospectionOps;
+use runtime_vocabulary::builders::text_input;
+use runtime_vocabulary::caps::{IntrospectionOps, PortalOps};
 use runtime_vocabulary::glue::{view, IntoElement, Ref, ViewHandle};
 use runtime_vocabulary::portal;
 
@@ -110,4 +114,116 @@ fn regression_named_portal_target_panicked() {
     let (app, backend, content) = mount(PortalTarget::Viewport(ViewportPlacement::Center));
     assert_eq!(frame_of(&backend, &content), named, "the same frame as a centered viewport portal");
     app.stop();
+}
+
+/// A page with a field outside a portal and one inside it, each reporting
+/// its focus changes; the inside field's `on_blur` keeps focus while
+/// `keep` is set.
+struct FocusFixture {
+    app: NewCoreApp,
+    backend: Rc<RefCell<WgpuBackend>>,
+    inside: Rc<RefCell<Option<TextInputHandle>>>,
+    outside: Rc<RefCell<Option<TextInputHandle>>>,
+    focus_log: Rc<RefCell<Vec<(&'static str, bool)>>>,
+    keep: Rc<Cell<bool>>,
+}
+
+fn mount_focus() -> FocusFixture {
+    install_scheduler(Box::new(TestScheduler));
+    let host = render_wgpu::Host::new(Rc::new(NativeSkin::new(Platform::MacOs)), ColorScheme::Light);
+    let backend = host.backend().clone();
+    let inside: Rc<RefCell<Option<TextInputHandle>>> = Rc::default();
+    let outside: Rc<RefCell<Option<TextInputHandle>>> = Rc::default();
+    let focus_log: Rc<RefCell<Vec<(&'static str, bool)>>> = Rc::default();
+    let keep = Rc::new(Cell::new(false));
+    let app = {
+        let (inside, outside, focus_log, keep) = (inside.clone(), outside.clone(), focus_log.clone(), keep.clone());
+        newcore::start(backend.clone(), |_| {}, move || {
+            let field = |name: &'static str, slot: Rc<RefCell<Option<TextInputHandle>>>| {
+                let log = focus_log.clone();
+                let keep = keep.clone();
+                text_input()
+                    .on_focus(move |on| log.borrow_mut().push((name, on)))
+                    .on_blur(move || if keep.get() { BlurOutcome::Keep } else { BlurOutcome::Allow })
+                    .on_handle(move |h| *slot.borrow_mut() = Some(h))
+                    .style(StyleRules { width: px(100.0), height: px(20.0), ..Default::default() })
+                    .build()
+            };
+            let portaled = portal(PortalTarget::Viewport(ViewportPlacement::Center))
+                .child(field("inside", inside.clone()))
+                .build();
+            view(vec![field("outside", outside.clone()), portaled])
+                .with_style(StyleRules { width: pct(100.0), height: pct(100.0), ..Default::default() })
+                .into_element()
+        })
+    };
+    drain();
+    render_wgpu::lay_out(&backend, VIEWPORT);
+    drain();
+    FocusFixture { app, backend, inside, outside, focus_log, keep }
+}
+
+impl FocusFixture {
+    fn portal(&self) -> WgpuNode {
+        fn find(n: &WgpuNode) -> Option<WgpuNode> {
+            if matches!(n.borrow().kind, NodeKind::Portal { .. }) {
+                return Some(n.clone());
+            }
+            n.borrow().children.iter().find_map(find)
+        }
+        let root = self.backend.borrow().root().expect("mounted");
+        find(&root).expect("the page holds the portal")
+    }
+
+    /// What the portal handler does when the portal's screen goes behind.
+    fn release_portal_focus(&self) {
+        let portal = self.portal();
+        let release = self.backend.borrow().portal_focus_release(&portal).expect("the engine has keyboard focus");
+        release();
+        drain();
+    }
+
+    /// Whether the field last reported gaining focus.
+    fn focused(&self, name: &str) -> bool {
+        self.focus_log.borrow().iter().rev().find(|(n, _)| *n == name).is_some_and(|(_, on)| *on)
+    }
+}
+
+/// `portal_focus_release` was the trait's default on the GPU engine
+/// (`None`), so a field in a portal whose screen went behind another kept
+/// keyboard focus and the keys typed on the screen in front landed in a
+/// field nobody could see. The engine now blurs the field inside the
+/// portal, firing its blur, and leaves focus elsewhere alone.
+#[test]
+fn regression_gpu_hidden_portal_field_kept_keyboard_focus() {
+    let f = mount_focus();
+    f.inside.borrow().as_ref().expect("mounted").focus();
+    drain();
+    assert!(f.focused("inside"));
+    f.release_portal_focus();
+    assert!(!f.focused("inside"), "the hidden portal's field lost focus");
+    assert_eq!(f.focus_log.borrow().last(), Some(&("inside", false)), "its blur fired");
+
+    // Focus outside the portal is not the portal's to release.
+    f.outside.borrow().as_ref().expect("mounted").focus();
+    drain();
+    let before = f.focus_log.borrow().len();
+    f.release_portal_focus();
+    assert!(f.focused("outside"), "a field outside the portal keeps focus");
+    assert_eq!(f.focus_log.borrow().len(), before, "no blur fired");
+    f.app.stop();
+}
+
+/// The release is a user's blur, so the field's `on_blur` may keep focus,
+/// as on the web (`blur()` then the handler's re-`focus()`) and macOS (the
+/// cell's resign veto).
+#[test]
+fn portal_focus_release_honours_the_on_blur_veto() {
+    let f = mount_focus();
+    f.inside.borrow().as_ref().expect("mounted").focus();
+    drain();
+    f.keep.set(true);
+    f.release_portal_focus();
+    assert!(f.focused("inside"), "on_blur kept focus");
+    f.app.stop();
 }
