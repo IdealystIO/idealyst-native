@@ -28,7 +28,11 @@ a browser. Nothing else to run.
 - **Never blank.** A save that can't be drawn (JSON that doesn't parse, a
   missing screen, a failed stock check) shows why in a banner and leaves
   the last good drawing up, dimmed. A design file that stops parsing
-  stays in the sidebar, marked "can't read". When the open file is
+  stays in the sidebar, marked "can't read", and the mark follows the live
+  push both ways: it appears when a save breaks the file and clears when
+  the file parses again or is deleted. The renders' browser-only
+  ResizeObserver warnings (a window resize) never raise the banner; real
+  model and render errors do. When the open file is
   deleted, following moves to the project's first app or design. Pinned,
   the banner says the file no longer exists.
 - **Follow edits.** The sidebar lists every screen, component and app

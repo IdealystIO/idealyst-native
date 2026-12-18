@@ -345,6 +345,27 @@ mod tests {
         assert_eq!(b.evaluate("document.querySelectorAll('iframe')[0].contentWindow.innerWidth")?, 390);
         assert_eq!(b.evaluate("document.querySelectorAll('iframe')[1].contentWindow.innerWidth")?, 1280);
 
+        // Regression (resize raised a fake design error): the browser's
+        // ResizeObserver warning, from a real resize and as dispatched into
+        // each render, is not a design failure, so no banner.
+        b.call("Emulation.setDeviceMetricsOverride", json!({"width":1000,"height":900,"deviceScaleFactor":1,"mobile":false}))?;
+        let fire = |b: &mut Browser, message: &str| {
+            b.evaluate(&format!(
+                "document.querySelectorAll('iframe').forEach(f=>f.contentWindow.dispatchEvent(new ErrorEvent('error',{{message:{message:?}}})))"
+            ))
+        };
+        for message in [
+            "ResizeObserver loop completed with undelivered notifications.",
+            "ResizeObserver loop limit exceeded",
+        ] {
+            fire(&mut b, message)?;
+        }
+        b.evaluate("new Promise(r=>setTimeout(r,800))")?;
+        let page = b.evaluate("document.body.innerText")?;
+        assert!(!page.as_str().unwrap().contains("Showing the last good revision") && !page.as_str().unwrap().contains("ResizeObserver"), "{page}");
+        assert_eq!(b.evaluate(&renders_say("Settings"))?, true);
+        b.call("Emulation.setDeviceMetricsOverride", json!({"width":1600,"height":1000,"deviceScaleFactor":1,"mobile":false}))?;
+
         // State set by clicking survives a revision, drawn in place (no reload).
         b.evaluate("document.querySelectorAll('iframe').forEach(f=>f.contentWindow.__kept=1)")?;
         let checked = "document.querySelectorAll('iframe')[0].contentDocument.querySelector('[role=switch]').getAttribute('aria-checked')";
@@ -364,13 +385,25 @@ mod tests {
         let page = b.evaluate("document.body.innerText")?;
         assert!(page.as_str().unwrap().contains("design/settings.screen.json: EOF"), "the banner says why: {page}");
 
-        // The next good save clears it.
+        // Regression (the marker showed only after a reload): the row's mark
+        // follows the push in the open page.
+        wait_for(&mut b, "document.body.innerText.includes('settings.screen.json · can')", "the sidebar's can't-read marker")?;
+
+        // The next good save clears both.
         std::fs::write(&file, screen("Fixed"))?;
         wait_for(&mut b, &renders_say("Fixed"), "the fixed revision")?;
         wait_for(&mut b, "!document.body.innerText.includes('Showing the last good revision')", "the banner to clear")?;
-        // The sidebar lists the file.
-        let page = b.evaluate("document.body.innerText")?;
-        assert!(page.as_str().unwrap().contains("settings.screen.json"), "{page}");
+        wait_for(&mut b, "document.body.innerText.includes('settings.screen.json') && !document.body.innerText.includes('settings.screen.json · can')", "the marker to clear")?;
+
+        // Narrowness: a real error in a render still raises the banner.
+        fire(&mut b, "boom")?;
+        wait_for(&mut b, "document.body.innerText.includes('boom')", "a real error's banner")?;
+
+        // Deleting the open file clears nothing stale: the row goes.
+        std::fs::write(&file, "{\"format\":2,")?;
+        wait_for(&mut b, "document.body.innerText.includes('settings.screen.json · can')", "the marker again")?;
+        std::fs::remove_file(&file)?;
+        wait_for(&mut b, "!document.body.innerText.includes('settings.screen.json')", "the deleted file's row to go")?;
         Ok(())
     }
 

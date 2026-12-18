@@ -343,7 +343,10 @@ fn ModelRow(#[prop(required, static)] s: Studio, #[prop(required, static)] entry
     let active = rx!(s.current.get() == path);
     let target = entry.path.clone();
     let press: Rc<dyn Fn()> = Rc::new(move || open_file(s, target.clone()));
-    let label = logic::row_label(&entry);
+    // Live: the row stays mounted (keyed by path) while its file's kind changes.
+    let models = s.models;
+    let named = entry.path.clone();
+    let label = rx!(logic::label_in(&models.get(), &named));
     let shown = entry.path.clone();
     ui! {
         ListItem(

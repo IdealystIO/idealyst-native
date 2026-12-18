@@ -173,6 +173,17 @@ pub fn row_label(entry: &Entry) -> String {
     }
 }
 
+/// The sidebar label of `path` as the latest list has it. The rows are keyed
+/// by path, so an existing row is not rebuilt when its file's kind changes
+/// (a save that breaks it, the next that fixes it); each row reads its label
+/// from the list instead of from the entry it was mounted with.
+pub fn label_in(models: &[Entry], path: &str) -> String {
+    match models.iter().find(|m| m.path == path) {
+        Some(entry) => row_label(entry),
+        None => row_label(&Entry { path: path.to_owned(), kind: String::new() }),
+    }
+}
+
 /// A render's caption: its name and width, and its scale when shrunk.
 pub fn caption(name: &str, width: f32, scale: f32) -> String {
     if scale < 0.995 {
@@ -316,6 +327,10 @@ mod tests {
         assert_eq!(replacement(&models[2..]), None);
         assert_eq!(row_label(&models[0]), "a.screen.json");
         assert_eq!(row_label(&models[2]), "c.json · can't read");
+        // A row follows its file's kind as the list changes.
+        assert_eq!(label_in(&models, "design/c.json"), "c.json · can't read");
+        assert_eq!(label_in(&[entry("design/c.json", "screen")], "design/c.json"), "c.json");
+        assert_eq!(label_in(&[], "design/gone.json"), "gone.json");
         assert_eq!(caption("Phone", 390.0, 1.0), "Phone · 390");
         assert_eq!(caption("Desktop", 1280.0, 0.42), "Desktop · 1280 · 42%");
     }

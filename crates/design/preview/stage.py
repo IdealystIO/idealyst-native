@@ -16,7 +16,11 @@ guard += """<script>
 function report(message) {
   parent.design_ready(window, JSON.stringify({error:String(message)}), null)
 }
-window.addEventListener("error", e => report(e.message))
+// Browsers fire this when a resize outpaces a ResizeObserver callback. It
+// says nothing about the design, so it must not raise the studio's banner.
+// Matched by message, and only these two spellings, so real errors report.
+const benign = /^ResizeObserver loop (completed with undelivered notifications|limit exceeded)/
+window.addEventListener("error", e => { if (!benign.test(String(e.message))) report(e.message) })
 window.addEventListener("unhandledrejection", e => report(e.reason))
 </script>"""
 (out / "render.html").write_text(html.replace("<head>", "<head>" + guard))
