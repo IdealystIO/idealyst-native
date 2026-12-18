@@ -315,6 +315,25 @@ pub(crate) fn text_field_room(
     }
 }
 
+/// What a frame clears its target to before anything draws: whatever
+/// shows where the tree paints nothing (a root with no background, the
+/// letterbox around the logical viewport, the safe-area edges).
+///
+/// The theme's app background (`AppEnvOps::set_app_background`) when one
+/// is set, as the native backends paint their window behind the tree, so
+/// a dark theme has no white edges; white before any theme, so default
+/// text and idea-ui chrome read naturally instead of being lost on black.
+/// A see-through window (a backdrop behind the content,
+/// `runtime_shared::host::window_transparent`) clears to nothing, so the
+/// app's own background decides what shows.
+pub(crate) fn frame_clear_color(transparent_window: bool, app_background: Option<[f32; 4]>) -> wgpu::Color {
+    match (transparent_window, app_background) {
+        (true, _) => wgpu::Color::TRANSPARENT,
+        (false, Some([r, g, b, a])) => wgpu::Color { r: r as f64, g: g as f64, b: b as f64, a: a as f64 },
+        (false, None) => wgpu::Color::WHITE,
+    }
+}
+
 /// The surface format a host should configure for the renderer: the
 /// first non-sRGB format the surface offers.
 ///
@@ -1262,22 +1281,14 @@ impl Renderer {
                     resolve_target: None,
                     depth_slice: None,
                     ops: wgpu::Operations {
-                        // Clear to white. The display region shows this
-                        // when the app's root has no explicit background,
-                        // which makes default text + idea-ui chrome read
-                        // naturally instead of being lost on black. The
-                        // device silhouette (bezel + notch + rounded
-                        // corners) is painted *opaque black on top* by the
-                        // skin and the `device_frame` inverse-SDF draw.
-                        // A see-through window (a backdrop behind the
-                        // content, `runtime_shared::host::window_transparent`)
-                        // clears to nothing instead, so the app's own
-                        // background decides what shows.
-                        load: wgpu::LoadOp::Clear(if runtime_shared::host::window_transparent() {
-                            wgpu::Color::TRANSPARENT
-                        } else {
-                            wgpu::Color::WHITE
-                        }),
+                        // See `frame_clear_color`. The device silhouette
+                        // (bezel + notch + rounded corners) is painted
+                        // *opaque black on top* by the skin and the
+                        // `device_frame` inverse-SDF draw.
+                        load: wgpu::LoadOp::Clear(frame_clear_color(
+                            runtime_shared::host::window_transparent(),
+                            backend.app_background,
+                        )),
                         store: wgpu::StoreOp::Store,
                     },
                 })],

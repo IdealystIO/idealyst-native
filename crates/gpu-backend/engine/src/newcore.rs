@@ -888,6 +888,14 @@ impl caps::AppEnvOps for WgpuBackend {
         self.url_opener.clone()
     }
 
+    fn set_app_background(&mut self, color: &runtime_shared::Tokenized<runtime_shared::Color>) {
+        // The resolved value: a theme swap calls again with the new one.
+        self.app_background = Some(crate::style_convert::srgb_rgba_to_linear(crate::style_convert::parse_color(
+            color.value(),
+        )));
+        crate::request_redraw();
+    }
+
     fn set_system_back_wanted(&mut self, wanted: bool) {
         // The shell's switch (`Host::set_system_back_hook`); a shell with
         // no system Back has none, and handlers never run there.

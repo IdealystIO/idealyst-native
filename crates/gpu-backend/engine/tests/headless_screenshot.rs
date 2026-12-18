@@ -99,6 +99,27 @@ fn a_see_through_window_clears_to_transparent_where_nothing_draws() {
     runtime_shared::host::set_window_transparent(false);
 }
 
+/// The GPU engine cleared every frame to white whatever the theme said
+/// (`set_app_background` was the trait's no-op), so a dark theme showed
+/// white wherever its tree painted nothing: the letterbox, the safe-area
+/// edges, a root with no background. The frame now clears to the theme's
+/// app background, and follows a swap.
+#[test]
+fn regression_gpu_dark_theme_showed_white_edges() {
+    use runtime_vocabulary::caps::AppEnvOps;
+    let (w, h) = (32u32, 32u32);
+    let Some(mut shot) = try_screenshotter(w, h) else {
+        return;
+    };
+    let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, || runtime_vocabulary::view().build());
+    runtime_shared::host::set_window_transparent(false);
+    let theme = |hex: &str| Tokenized::Token { name: "background", fallback: Color(hex.to_string()) };
+    shot.backend().borrow_mut().set_app_background(&theme("#102030"));
+    assert_eq!(center_pixel(&shot.capture_rgba(), w, h), [0x10, 0x20, 0x30, 255], "the theme's background");
+    shot.backend().borrow_mut().set_app_background(&theme("#f0e0d0"));
+    assert_eq!(center_pixel(&shot.capture_rgba(), w, h), [0xf0, 0xe0, 0xd0, 255], "a swap re-themes it");
+}
+
 #[test]
 fn headless_distinguishes_distinct_colors() {
     let (w, h) = (64u32, 64u32);

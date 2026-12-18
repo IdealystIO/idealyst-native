@@ -430,7 +430,7 @@ reason = "live-region announcements are dropped"
 
 [[allow]]
 method = "AppEnvOps::set_app_background"
-backends = ["ios", "gpu"]
+backends = ["ios"]
 status = "gap"
 reason = "the surface behind the tree is not themed"
 

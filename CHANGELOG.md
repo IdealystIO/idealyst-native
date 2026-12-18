@@ -6602,6 +6602,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **render-wgpu** — The GPU engine clears each frame to the theme's app
+  background (`set_app_background`, the `#[tokens(app_background)]`
+  field) and follows a theme swap. It always cleared to white, so a dark
+  theme showed white edges wherever the tree painted nothing: the
+  letterbox, the safe-area edges, a root with no background.
+  [Styling](docs/styling.md).
+
 - **render-wgpu** — A portal with `PortalTarget::Named` no longer panics
   the GPU engine (`unimplemented!`). Named slots have no registry on any
   backend; the engine mounts one as a centered viewport portal, as

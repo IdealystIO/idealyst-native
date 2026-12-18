@@ -243,6 +243,12 @@ pub struct WgpuBackend {
     /// no system Back (desktop, iOS, the browser); `on_back` handlers are
     /// registered and never run, as on the native backends there.
     pub(crate) system_back: Option<Rc<dyn Fn(bool)>>,
+    /// The theme's app background (`AppEnvOps::set_app_background`),
+    /// resolved to the target's color numbers: what each frame clears to,
+    /// so the letterbox, the safe-area edges and a root with no background
+    /// of its own show the theme, as the native backends' window
+    /// background does. `None` until a theme sets one: white.
+    pub(crate) app_background: Option<[f32; 4]>,
     /// Last lock state the app asked for (forwarded to the hook).
     pub(crate) pointer_lock_requested: bool,
     /// Platform views placed over the surface, and where this frame's
@@ -357,6 +363,7 @@ impl WgpuBackend {
             layout_viewport: None,
             url_opener: None,
             system_back: None,
+            app_background: None,
             pointer_lock_requested: false,
             pointer_locked: false,
             cursor_hidden: false,
