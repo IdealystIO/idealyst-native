@@ -108,7 +108,7 @@ fn StudioScreen() -> Element {
     ui! {
         Page(
             variant = PageVariant::Blank,
-            header = ui! { PageHeader(title = "Design preview".to_string()) },
+            header = ui! { PageHeader(title = "Design Studio".to_string()) },
             toolbar = ui! { Controls(s = s) },
             body = ui! {
                 SplitView(
@@ -218,6 +218,11 @@ fn on_project(s: Studio, name: &str, data: &str) {
     let Ok(event) = serde_json::from_str::<logic::Models>(data) else { return };
     s.models.set(event.models.clone());
     s.listed.set(true);
+    let open = s.current.peek();
+    if s.follow.peek() && !open.is_empty() && !event.models.iter().any(|m| m.path == open) {
+        // The open file went away: follow to what is left.
+        return open_file(s, logic::replacement(&event.models).unwrap_or_default());
+    }
     if !s.follow.peek() || event.written.is_empty() {
         return;
     }
@@ -338,8 +343,20 @@ fn ModelRow(#[prop(required, static)] s: Studio, #[prop(required, static)] entry
     let active = rx!(s.current.get() == path);
     let target = entry.path.clone();
     let press: Rc<dyn Fn()> = Rc::new(move || open_file(s, target.clone()));
+    let label = logic::row_label(&entry);
+    let shown = entry.path.clone();
     ui! {
-        ListItem(label = entry.path.clone(), active = active, on_press = Some(press))
+        ListItem(
+            label = label,
+            active = active,
+            on_press = Some(press),
+            // The open file's mark leads the row, where a long name can't push it out.
+            leading = Some(ui! {
+                if s.current.get() == shown {
+                    Typography(content = "●", kind = TypographyKind::Caption, tone = Some(tone::Primary.into()))
+                }
+            }),
+        )
     }
 }
 
@@ -408,11 +425,15 @@ fn Render(#[prop(required, static)] s: Studio, #[prop(required, static)] width: 
         Some(px) if box_width.get() > 0.0 => (box_width.get() / px).clamp(MIN_SCALE, 1.0),
         _ => 1.0,
     };
-    let caption = match width {
-        Width::Px(px) if px == logic::PHONE_WIDTH => format!("Phone · {px}"),
-        Width::Px(px) => format!("Desktop · {px}"),
-        Width::Fill => String::new(),
+    let name = match width {
+        Width::Px(px) if px == logic::PHONE_WIDTH => "Phone",
+        _ => "Desktop",
     };
+    // The width and, when shrunk to fit, how far.
+    let caption = rx!(match want() {
+        Some(px) => logic::caption(name, px, scale()),
+        None => String::new(),
+    });
     // The column takes a share of the row in proportion to its width,
     // never wider than the width; a fill render takes the whole row.
     let column_style = move || {
@@ -432,7 +453,7 @@ fn Render(#[prop(required, static)] s: Studio, #[prop(required, static)] width: 
         }
         rules
     };
-    let seat_style = move || StyleRules {
+    let stale_style = move || StyleRules {
         flex_grow: Some(1.0.into()),
         overflow: Some(Overflow::Hidden),
         opacity: Some(if s.problem.get().is_some() { STALE_OPACITY } else { 1.0 }.into()),
@@ -447,6 +468,9 @@ fn Render(#[prop(required, static)] s: Studio, #[prop(required, static)] width: 
             }
             .into()),
             height: Some(Length::Percent(100.0 / k).into()),
+            // Taller than its box before scaling: a flex item would be
+            // shrunk back to the box's height.
+            flex_shrink: Some(0.0.into()),
             transform: Some(vec![Transform::Scale(k)]),
             transform_origin: Some((Length::Px(0.0), Length::Px(0.0))),
             ..Default::default()
@@ -460,8 +484,10 @@ fn Render(#[prop(required, static)] s: Studio, #[prop(required, static)] width: 
             if captioned {
                 Typography(content = caption.clone(), kind = TypographyKind::Caption, muted = true)
             }
-            view(style = seat_style) {
-                frame
+            view(style = RenderSeat()) {
+                view(style = stale_style) {
+                    frame
+                }
             }
         }
     }
@@ -510,6 +536,23 @@ stylesheet! {
             gap: t.spacing.md(),
             padding: t.spacing.md(),
             min_height: Length::Px(0.0),
+        }
+    }
+}
+
+stylesheet! {
+    /// A render's frame: a surface with a border, so the phone's edge and
+    /// the desktop's stand out from the page.
+    RenderSeat<idea_ui::IdeaThemeRef> {
+        base(t) {
+            flex_direction: FlexDirection::Column,
+            flex_grow: 1.0,
+            min_height: Length::Px(0.0),
+            overflow: Overflow::Hidden,
+            background: t.color.surface(),
+            border_width: 1.0,
+            border_color: t.color.border(),
+            border_radius: t.radius.md(),
         }
     }
 }

@@ -272,11 +272,17 @@ impl Watch {
     }
 }
 
+/// The kind `/live/project` gives a design file that no longer parses.
+const UNREADABLE: &str = "unreadable";
+
 /// The upload for `path`, checked as the page checks it before drawing, or
 /// why it can't be drawn.
 fn snapshot(service: &DesignService, path: &str) -> Result<String, String> {
     if path.is_empty() {
         return Err("no design file chosen".into());
+    }
+    if service.file(path).is_ok_and(|f| !f.exists()) {
+        return Err(format!("{path} no longer exists (deleted or moved)"));
     }
     let source = service.stock_source(path, false).map_err(|e| format!("{e:#}"))?;
     let vocab = service.stock_vocab().map_err(|e| format!("{e:#}"))?;
@@ -321,10 +327,18 @@ fn json_files(root: &Path, dir: &Path, depth: usize, found: &mut Vec<(String, Pa
     }
 }
 
-/// A file's design kind (`screen`, `component` or `app`), or `None` for
-/// JSON that isn't a design.
+/// A file's design kind (`screen`, `component` or `app`), `unreadable`
+/// for a file that looks like a design (under a `design` directory, or
+/// named `*.screen.json`, `*.app.json`, `*.component.json`) but doesn't
+/// parse, so a save that broke it stays in the list; `None` for other JSON.
 fn model_kind(file: &Path) -> Option<String> {
-    let value: Json = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+    let text = std::fs::read_to_string(file).ok()?;
+    let Ok(value) = serde_json::from_str::<Json>(&text) else {
+        let name = file.file_name()?.to_string_lossy();
+        let named = [".screen.json", ".app.json", ".component.json"].iter().any(|s| name.ends_with(s));
+        let in_design = file.parent().and_then(|d| d.file_name()).is_some_and(|d| d == "design");
+        return (named || in_design).then(|| UNREADABLE.to_owned());
+    };
     match value["kind"].as_str()? {
         kind @ ("screen" | "component" | "app") => Some(kind.to_owned()),
         _ => None,
@@ -678,6 +692,14 @@ mod tests {
         assert_eq!(name, "revision");
         assert!(saved_models(&fixed)[0].contains("\"Fixed\""));
 
+        // A deleted file says so, without an OS error or an absolute path.
+        std::fs::remove_file(project.dir.path().join("design/settings.screen.json"))?;
+        let (name, gone) = read_event(&mut events)?;
+        assert_eq!(name, "problem");
+        assert_eq!(gone["error"], "design/settings.screen.json no longer exists (deleted or moved)");
+        project.write("design/settings.screen.json", &settings("Fixed"));
+        assert_eq!(read_event(&mut events)?.0, "revision");
+
         // The server still answers other requests.
         let mut list = String::new();
         project.request("/live", None).read_to_string(&mut list).ok();
@@ -715,6 +737,11 @@ mod tests {
         project.write("design/settings.screen.json", &settings("Changed"));
         let (_, third) = read_event(&mut events)?;
         assert_eq!(third["written"], json!(["design/settings.screen.json"]));
+
+        // A save that breaks a design keeps it in the list, marked.
+        project.write("design/settings.screen.json", "{\"format\":2,");
+        let (_, broken) = read_event(&mut events)?;
+        assert!(broken["models"].as_array().unwrap().contains(&json!({"path":"design/settings.screen.json","kind":"unreadable"})), "{broken}");
         Ok(())
     }
 

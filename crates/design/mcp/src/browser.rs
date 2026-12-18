@@ -370,7 +370,7 @@ mod tests {
         wait_for(&mut b, "!document.body.innerText.includes('Showing the last good revision')", "the banner to clear")?;
         // The sidebar lists the file.
         let page = b.evaluate("document.body.innerText")?;
-        assert!(page.as_str().unwrap().contains("design/settings.screen.json"), "{page}");
+        assert!(page.as_str().unwrap().contains("settings.screen.json"), "{page}");
         Ok(())
     }
 

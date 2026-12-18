@@ -152,6 +152,36 @@ pub fn custom_width(text: &str) -> f32 {
     text.trim().parse::<f32>().ok().filter(|w| w.is_finite()).map_or(DESKTOP_WIDTH, |w| w.clamp(MIN_WIDTH, MAX_WIDTH))
 }
 
+/// The kind the server gives a design file that no longer parses.
+pub const UNREADABLE: &str = "unreadable";
+
+/// What to open when the open file goes away: the first app, else the first
+/// design that parses.
+pub fn replacement(models: &[Entry]) -> Option<String> {
+    let readable = || models.iter().filter(|m| m.kind != UNREADABLE);
+    readable().find(|m| m.kind == "app").or_else(|| readable().next()).map(|m| m.path.clone())
+}
+
+/// A sidebar row's text: the path without the conventional `design/`
+/// folder, marked when the file doesn't parse.
+pub fn row_label(entry: &Entry) -> String {
+    let name = entry.path.strip_prefix("design/").unwrap_or(&entry.path);
+    if entry.kind == UNREADABLE {
+        format!("{name} · can't read")
+    } else {
+        name.to_owned()
+    }
+}
+
+/// A render's caption: its name and width, and its scale when shrunk.
+pub fn caption(name: &str, width: f32, scale: f32) -> String {
+    if scale < 0.995 {
+        format!("{name} · {width} · {}%", (scale * 100.0).round())
+    } else {
+        format!("{name} · {width}")
+    }
+}
+
 /// How much side-by-side renders shrink to share `room` CSS pixels with
 /// `gap` between them; never above 1.
 pub fn scale(widths: &[Width], room: f32, gap: f32) -> f32 {
@@ -276,6 +306,18 @@ mod tests {
         );
         // A JSON file that isn't a design is not followed.
         assert_eq!(follow(None, &[], &written(&["package.json"]), &models), Follow::Stay);
+    }
+
+    #[test]
+    fn a_deleted_file_falls_back_to_an_app_then_a_readable_design() {
+        let models = [entry("design/a.screen.json", "screen"), entry("design/b.app.json", "app"), entry("design/c.json", UNREADABLE)];
+        assert_eq!(replacement(&models).as_deref(), Some("design/b.app.json"));
+        assert_eq!(replacement(&models[..1]).as_deref(), Some("design/a.screen.json"));
+        assert_eq!(replacement(&models[2..]), None);
+        assert_eq!(row_label(&models[0]), "a.screen.json");
+        assert_eq!(row_label(&models[2]), "c.json · can't read");
+        assert_eq!(caption("Phone", 390.0, 1.0), "Phone · 390");
+        assert_eq!(caption("Desktop", 1280.0, 0.42), "Desktop · 1280 · 42%");
     }
 
     #[test]

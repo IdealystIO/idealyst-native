@@ -27,7 +27,10 @@ a browser. Nothing else to run.
   draws it fresh.
 - **Never blank.** A save that can't be drawn (JSON that doesn't parse, a
   missing screen, a failed stock check) shows why in a banner and leaves
-  the last good drawing up, dimmed.
+  the last good drawing up, dimmed. A design file that stops parsing
+  stays in the sidebar, marked "can't read". When the open file is
+  deleted, following moves to the project's first app or design. Pinned,
+  the banner says the file no longer exists.
 - **Follow edits.** The sidebar lists every screen, component and app
   under the project (four levels deep, skipping `target`, `node_modules`
   and hidden directories). By default the page opens each design file as
@@ -35,8 +38,8 @@ a browser. Nothing else to run.
   route instead. Turn off **Follow edits** to stay on one file. The URL
   hash names the open file, so back, reload and a shared link agree.
 - **Widths.** Both (the default) puts phone (390) and desktop (1280) side
-  by side, each scaled down together when the window is narrower than
-  both. Phone, Desktop, Fit and Custom show one render. Every render lays
+  by side, framed and filling the window's height, scaled down together
+  when the window is narrower than both (each caption shows the scale). Phone, Desktop, Fit and Custom show one render. Every render lays
   out at its real width and is clickable, like the drop page.
 - **Apps.** Point it at an `*.app.json` and it assembles the route
   screens itself, exactly as `design_preview` does. The route picker

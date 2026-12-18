@@ -290,7 +290,7 @@ impl DesignService {
         Ok(cache.clone().expect("set"))
     }
 
-    fn file(&self, path: &str) -> anyhow::Result<PathBuf> {
+    pub(crate) fn file(&self, path: &str) -> anyhow::Result<PathBuf> {
         let root = self.root()?;
         let file = root.join(path);
         if !self.project_host {
