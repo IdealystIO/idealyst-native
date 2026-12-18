@@ -1473,6 +1473,10 @@ impl caps::ScrollOps for WgpuBackend {
         }
     }
 
+    fn set_node_scroll(&mut self, node: &Self::Node, x: f32, y: f32) {
+        WgpuBackend::set_node_scroll_impl(self, node, x, y)
+    }
+
     fn make_scroll_view_handle(&self, node: &Self::Node) -> primitives::scroll_view::ScrollViewHandle {
         primitives::scroll_view::ScrollViewHandle::new(Rc::new(node.clone()), &crate::handles::WGPU_SCROLL_VIEW_OPS)
     }
@@ -1948,6 +1952,14 @@ impl caps::IntrospectionOps for WgpuBackend {
         Some(Box::new(move || resize(width, height)))
     }
 
+    /// The Robot's `set_orientation`, through the shell's screen turn
+    /// (`Host::set_orientation_hook`); unsupported without one, or where
+    /// the shell says the app can't turn.
+    fn set_orientation(&self, _node: &Self::Node, orientation: caps::ScreenOrientation) -> Option<caps::NativeInjection> {
+        let turn = self.orientation.clone()?;
+        turn(orientation)
+    }
+
     /// The shortcut modifier the engine's text fields read: the active
     /// skin's platform, not the machine's (a phone skin on a Mac uses
     /// iOS's Command or Android's Control).
@@ -1965,6 +1977,32 @@ impl caps::IntrospectionOps for WgpuBackend {
 
     fn introspect_native(&self, node: &Self::Node) -> Option<runtime_shared::introspect::NativeNode> {
         Some(WgpuBackend::introspect_native_impl(self, node))
+    }
+
+    fn is_shown(&self, node: &Self::Node) -> Option<bool> {
+        Some(WgpuBackend::is_shown_impl(self, node))
+    }
+
+    fn content_clip(&self, node: &Self::Node) -> Option<caps::ContentClip> {
+        Some(WgpuBackend::content_clip_impl(self, node))
+    }
+
+    fn hit_contains(&self, node: &Self::Node, x: f32, y: f32) -> Option<bool> {
+        WgpuBackend::hit_contains_impl(self, node, x, y)
+    }
+
+    fn scroll_port(&self, node: &Self::Node, target: caps::ScrollTarget) -> Option<caps::ScrollPort> {
+        WgpuBackend::scroll_port_impl(self, node, target)
+    }
+
+    fn set_scroll_offset(
+        &self,
+        node: &Self::Node,
+        target: caps::ScrollTarget,
+        x: f32,
+        y: f32,
+    ) -> Option<caps::NativeInjection> {
+        WgpuBackend::set_scroll_offset_impl(self, node, target, x, y)
     }
 }
 

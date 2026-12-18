@@ -48,6 +48,13 @@ fn mask_value(value: &str) -> String {
 /// device screen).
 pub type WindowResizeHook = Rc<dyn Fn(f32, f32) -> Result<(), String>>;
 
+/// Prepare turning the shell's screen to an orientation: the turn to run once
+/// the Robot has released the backend, or `None` where the app can't turn its
+/// screen on this device (a multitasking iPad app).
+pub type OrientationHook = Rc<
+    dyn Fn(runtime_vocabulary::caps::ScreenOrientation) -> Option<runtime_vocabulary::caps::NativeInjection>,
+>;
+
 pub struct WgpuBackend {
     pub(crate) layout: LayoutTree,
     /// Root node of the rendered tree. The mount path calls
@@ -234,6 +241,12 @@ pub struct WgpuBackend {
     /// `None` = this shell has no window it can resize; the verb is then
     /// unsupported.
     pub(crate) window_resize: Option<WindowResizeHook>,
+    /// The platform shell's screen turn (`Host::set_orientation_hook`), run
+    /// by the Robot's `set_orientation` (`IntrospectionOps::set_orientation`).
+    /// `None` = this shell can't turn its screen (a desktop window or a
+    /// browser tab resizes instead; an Android app can only request an
+    /// orientation); the verb is then unsupported.
+    pub(crate) orientation: Option<OrientationHook>,
     /// The logical viewport the tree is laid out against: the last
     /// layout pass's, or the shell's (`Host::set_viewport`) before any.
     /// `None` until either — there is no size to lay out at yet.
@@ -369,6 +382,7 @@ impl WgpuBackend {
             pointer_control: None,
             fullscreen: None,
             window_resize: None,
+            orientation: None,
             layout_viewport: None,
             url_opener: None,
             system_back: None,

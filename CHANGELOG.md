@@ -2148,6 +2148,23 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Robot tests read a GPU app as they read a native one** (`render-wgpu`
+  minor, `backend-apple-core` minor, `backend-ios` patch, `host-ios-gpu`
+  minor, `backend-web` minor, `host-web` patch). On the GPU engine the
+  Robot's `visible` and `visible_frame` now follow what the renderer draws:
+  an element at opacity 0 (or under one) is not visible, and an
+  `overflow: hidden` box or a scroll view cuts the frame. `tap_native` and
+  the other real-input actions refuse a point something else covers, naming
+  it, instead of sending a press the cover takes. `scroll_into_view` reads
+  each scroll view's offset and range, and `ScrollOps::set_node_scroll`
+  moves a GPU scroll view (a navigator's scroll restore did nothing there).
+  `set_orientation` turns an iPhone app on the iOS GPU shell through the
+  window-scene request the UIKit backend makes, now shared as
+  `backend_apple_core::scene_orientation`; a shell installs it with
+  `Host::set_orientation_hook`, and elsewhere the verb stays unsupported. In
+  a browser page the `dom` screenshot shows the GPU canvas: the canvas
+  registers with the new `backend_web::canvas_capture`, which draws its
+  frame again and reads it before the browser clears it.
 - **`virtual_grid` and the virtualized Table work on the GPU backend**
   (`render-wgpu` minor, `runtime-vocabulary` minor). On the GPU host every
   `virtual_grid`, and so every idea-ui `Table(virtualized = …)`, drew

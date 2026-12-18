@@ -86,6 +86,20 @@ extent. Ordinary absolute children count toward it. The renderer lays out
 each portal against the viewport in a separate pass, so the extent walk
 skips the portal and its descendants.
 
+## Robot reads
+
+The Robot's geometry and visibility reads (`src/robot_reads.rs`) ask the
+walks the engine's own drawing and input use, as a native backend asks its
+toolkit. `is_shown` is the subtree the renderer draws and the opacity it
+draws with; `content_clip` is the clip it draws children with (a scroll
+view scrolls, `overflow: hidden` cuts); `hit_contains` is the pointer path
+a press at the point takes; `scroll_port`, `set_scroll_offset` and
+`set_node_scroll` read and move a scroll view within the range a wheel
+scrolls in. `set_orientation` runs the shell's
+`Host::set_orientation_hook` (the iOS shell's scene request); without one
+it is unsupported. The screenshot verb is the host's, since the host owns
+the device and the surface.
+
 ## Virtualized lists and grids
 
 `flat_list` / `virtualizer` (`src/virtualizer.rs`) and `virtual_grid`

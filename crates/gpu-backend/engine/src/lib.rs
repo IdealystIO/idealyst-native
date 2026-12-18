@@ -56,6 +56,7 @@ mod painter;
 mod phase_timer;
 pub mod pipeline;
 mod renderer;
+mod robot_reads;
 mod scheduler;
 mod scroll_end;
 mod sticky;
@@ -108,7 +109,7 @@ pub use app_pointer::{PointerControl, PointerControlHook};
 pub use animation::{lerp_color, AnimProperty, Animator, TweenKey};
 pub use backend_impl::{
     install_global_self, register_graphics_drawer, set_animated_color, set_animated_f32,
-    WgpuBackend, WindowResizeHook,
+    OrientationHook, WgpuBackend, WindowResizeHook,
 };
 pub use host::Host;
 pub use touch_select::{EditCommand, EditMenu, SelectionEnd};

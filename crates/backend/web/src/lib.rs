@@ -90,6 +90,7 @@ pub mod robot_transport;
 mod robot_screenshot;
 #[cfg(feature = "robot")]
 mod robot_screenshot_source;
+pub mod canvas_capture;
 pub mod dispatch_hook;
 pub mod drop_deferral;
 mod font_metrics;

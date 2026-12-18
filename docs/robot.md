@@ -134,6 +134,7 @@ How an ancestor clips is the backend's read of the live object
 | Android | `canScrollVertically`/`Horizontally` either way | a `ViewGroup` with `getClipChildren()` (Android's default) |
 | Linux | a `GtkScrolledWindow` | an `IdealystView` whose snapshot clips (`overflow: hidden` or a radius) |
 | Windows | a view with a scroll | `overflow: hidden` — the painters' clip |
+| GPU (`--gpu`, every host) | a scroll view (`scroll_view`, a list's or grid's scroller) | `overflow: hidden` — the clip the renderer draws children with |
 | Terminal | not yet: nothing counts as clipping |  |
 
 | Backend | "Shown" means |
@@ -144,6 +145,7 @@ How an ancestor clips is the backend's read of the live object
 | Android | `isShown` (attached, `VISIBLE` up the chain), `getAlpha` up the chain above ~0 |
 | Linux | `is_drawable` (visible and mapped), `opacity` up the parent chain above ~0 |
 | Windows | reachable from a root through no hidden node, opacity product above ~0 — the painters' walk |
+| GPU (`--gpu`, every host) | on the subtree the renderer draws (under the window's root, a navigator's shown screen, not in a portal hidden behind another screen), animated or tweened opacity product above ~0 |
 | Terminal | not yet: the robot falls back on the box alone |
 
 An element with no answer and no frame (a headless host) is visible:
@@ -331,10 +333,12 @@ tap"). It answers `{mechanism}`:
 | Windows | `native` | `WM_LBUTTONDOWN`/`WM_MOUSEMOVE`/`WM_LBUTTONUP` posted to the child window a real click lands on |
 | iOS | `hit_test` | An app can't create touches: UIKit's hit test checks the point, then the press runs as `click` on the deepest element that hit test finds there |
 | Linux | — | Not yet (XTest); `unsupported` |
+| GPU (`--gpu`, every host) | `native` | The steps queued on the engine and delivered through `Host::pointer_*` on its next frame, the path a window's real pointer takes (a touch on a phone skin) |
 
 The hit test (`IntrospectionOps::hit_contains`) is the toolkit's own:
 `elementFromPoint`, `-[NSView hitTest:]`, `-[UIWindow hitTest:]`, the
-Windows scene's hit walk. UIKit's never returns a view with
+Windows scene's hit walk, the GPU engine's pointer path (open overlays first,
+`pointer_events: none` passing through). UIKit's never returns a view with
 `userInteractionEnabled = NO` — every label and image — so on iOS a tap
 on a text that lands on its interactive ancestor (the pressable or row
 around it) reaches the text, as the event bubbles there on web. A text
@@ -433,10 +437,10 @@ for the one outside it.
 It is implemented once, in the vocabulary (`Robot::scroll_into_view`), over
 what every backend reports — the window frames of the element and its
 scrollers (`IntrospectionOps::absolute_frame`) and each scroller's offset and
-range (`scroll_port`; web, macOS, iOS, Android, Windows and Linux report one)
-— and moves a `scroll_view` through the same route as `set_scroll`, any
-other scroller through `IntrospectionOps::set_scroll_offset` (web, macOS,
-iOS, Android). The shifts
+range (`scroll_port`; web, macOS, iOS, Android, Windows, Linux and the GPU
+engine report one) — and moves a `scroll_view` through the same route as
+`set_scroll`, any other scroller through `IntrospectionOps::set_scroll_offset`
+(web, macOS, iOS, Android, the GPU engine). The shifts
 come from one read of the frames (scrolling a view by `d` moves its content
 by `-d`), so a backend that settles a scroll's frames a pass later is not
 scrolled twice.
@@ -742,7 +746,7 @@ Deep links need no SDK: `open_link {url}` delivers a URL as the OS would
 | Components | `list_components` (mounted instances), `get_component {instance_id}` (live props), `invoke_method {instance_id, method, args}` |
 | Signals | `list_watched_signals`, `read_signal`, `write_signal` (`watch_signal_writable` only), `get_signal_history` |
 | Functions | `list_functions`, `call_function`, `poll_function` (above) |
-| Orientation | `set_orientation {orientation: "portrait"\|"landscape"}` turns the app's screen where the app can turn it itself (an iPhone app: `UIWindowScene.requestGeometryUpdate`), through `IntrospectionOps::set_orientation`; elsewhere an error naming the alternative — a desktop window resizes instead. Under `idealyst test` the relay asks the runner when the app refuses (see "The runner, behind the relay" below), which turns an Android display (adb), an iPad simulator (Simulator.app) or a web page. The turned size reaches `get_viewport` after the platform's rotation |
+| Orientation | `set_orientation {orientation: "portrait"\|"landscape"}` turns the app's screen where the app can turn it itself (an iPhone app: `UIWindowScene.requestGeometryUpdate`, on the UIKit backend and the iOS GPU shell alike through `backend_apple_core::scene_orientation`, and the shell's `Host::set_orientation_hook`), through `IntrospectionOps::set_orientation`; elsewhere an error naming the alternative — a desktop window resizes instead. Under `idealyst test` the relay asks the runner when the app refuses (see "The runner, behind the relay" below), which turns an Android display (adb), an iPad simulator (Simulator.app) or a web page. The turned size reaches `get_viewport` after the platform's rotation |
 | Viewport | `get_viewport` → `{width, height, breakpoint}` (logical px; `breakpoint` is `xs`…`xl`, what the app's responsive layout sees); `set_viewport {width, height}` resizes the window so its content area is that size — desktop backends only (macOS `setContentSize:`, Windows `SetWindowPos` on the top-level window, Linux the GTK window's default size, the GPU engine's windowed host (`--gpu`) winit's `request_inner_size` through `Host::set_window_resize_hook`, refused for a fixed device screen), through `IntrospectionOps::resize_window`; on web the page refuses and the relay resizes it instead, from robot-test and from the MCP alike: under `idealyst test --web` through the runner's own control session (pixel ratio, touch and user agent kept), and in an `idealyst dev --headless-client` session through a DevTools session the relay holds open on the tab (see "The runner, behind the relay"). Either way nothing reloads, so the app sees a window resize, and the size holds through `load_url`. A page in a browser the session did not launch (the user's own) stays unsized, and on mobile it is an error naming the alternative. A maximized or full-screen window refuses; the new size reaches `get_viewport` through the window's ordinary resize path |
 | Appearance and situation | `get_app_state` → `{focused, visible, reduce_motion, color_scheme, text_scale, text_scaling, held}`: what the app sees (`app_focused()`, `app_visible()`, `reduce_motion()`, `color_scheme()` as `"light"`, `"dark"` or `"auto"`, the OS text-size setting's `factor()`, and the app's `set_text_scaling` as `{follow, min, max}`, an unbounded side `null`), and under `held` the values the Robot holds (`null` follows the platform). `set_text_scale {factor}` holds the OS text size at `factor` (a positive number) and `{factor: null}` releases it; the held setting follows the platform's curve where the backend installed one (`runtime_shared::text_scale::install_text_scaler_for_factor`), else it is linear, and every mounted text restyles with no rebuild. It answers as `get_app_state` does. `set_appearance {color_scheme?, reduce_motion?}` and `set_app_state {focused?, visible?}` hold each value given, release one given as `null` back to the platform, and leave one not given alone; both answer as `get_app_state` does. Answered inside the app, the same on every backend, device and simulator: the held value is laid over the platform's reports (`runtime_shared::host::force_color_scheme`, `runtime_shared::app_state::set_overrides`), which are kept and come back on release. The OS is not changed: the platform's own chrome (a keyboard, a system dialog, a browser's form controls) keeps its look, and a held `visible: false` neither suspends the app nor throttles its timers, so a test can still drive it |
 | Page (relay) | Answered by the relay, never forwarded to the app (as `screenshot`'s `cdp` is), so `call_verb` reaches them too. `load_url {url}` boots the app again at `url` and answers `{url}` once the new instance has said `hello`: on web the relay navigates the driven tab over DevTools (`url` resolves against the page's address; a change of `#fragment` only reloads); on Android it relaunches the app with the link through the dev session's hook (`am start -S -W -a VIEW -d <link>`; an app path `/x` becomes `https://localhost/x`, whose route is `/x`); iOS and desktop apps answer that the session can't relaunch them (a link launch on the simulator drops the environment the app reconnects with; a desktop dev session ends with its app). `set_cookie {name, value, url?, domain?, path?, http_only?, secure?, same_site?, expires?}` (default: the page's origin; HttpOnly allowed), `get_cookies` (the cookies sent to the page's address, HttpOnly included), `clear_cookies {name?}`: web only, a native app's HTTP stack keeps its own cookie store. All four need a tab in a browser the dev session launched (`idealyst test --web`, the headless web client); on a Firefox or WebKit row of `idealyst test` the relay hands them, with `open_page` and `screenshot`, to the runner, which holds that browser's one WebDriver session. For Chromium: the relay finds it by the page's pairing nonce, among the pages of the browser context the runner named (`runner_control {devtools}`) under `idealyst test`, else among the browser profiles in the session's state directory. Every DevTools command on the tab, the nonce check included, waits as long as the request does (`load_url`: 60 s unless `timeout_ms` says otherwise) — a debug build's navigation, or a page whose main thread is busy, can take far longer than a few seconds — and when no tab matches, the error says what each tab searched answered (another page, no robot client yet, no answer in time) |
@@ -799,7 +803,10 @@ used in the result:
 - `dom` — `backend-web/src/robot_screenshot.rs` copies the DOM (live input
   state, scroll offsets and 2D canvas pixels included) into an SVG
   `<foreignObject>` and rasterizes it. No user step; WebGL, plugin content
-  (a PDF viewer) and exact font rendering can differ.
+  (a PDF viewer) and exact font rendering can differ. The GPU engine's
+  in-page canvas (`host-web`) is the exception among WebGL canvases: it
+  registers with `backend_web::canvas_capture`, and the copy draws its frame
+  again and reads it in the same task, before the browser clears it.
 - `tab` — a frame of the tab's screen-share stream (`dev-http`'s
   `tab_capture.js`). A browser opens `getDisplayMedia` only from a click,
   so the user starts it from the "allow capture" chip on the dev
@@ -1108,6 +1115,12 @@ and network interception use the app's Robot controls. Use
 `--env IDEALYST_GPU_LINK=/projects/7` to seed a cold launch.
 `load_url` sends a deep link to the running app and preserves its state.
 Use the web tier for browser navigation with a fresh page, cookies and tabs.
+
+The Robot's reads answer from the engine as they do from a native toolkit:
+`visible` and `visible_frame` from what the renderer draws and clips, the
+`tap_native` hit check from the engine's pointer path, and
+`scroll_into_view` from each scroll view's offset and range (the tables
+above).
 
 #### The lean test build
 

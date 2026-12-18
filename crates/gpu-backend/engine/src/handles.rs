@@ -334,30 +334,44 @@ impl runtime_shared::primitives::scroll_view::ScrollViewOps for WgpuScrollViewOp
     fn scroll_to(&self, node: &dyn Any, x: f32, y: f32) {
         let Some(n) = node.downcast_ref::<WgpuNode>() else { return };
         let Some(rc) = crate::backend_impl::global_self().and_then(|w| w.upgrade()) else { return };
-        let (max_x, max_y) = {
+        {
             let Ok(backend) = rc.try_borrow() else { return };
-            let layout = n.borrow().layout;
             // A zero range would still dispatch on_scroll on a released handle.
-            if backend.layout.is_dropped(layout) {
+            if backend.layout.is_dropped(n.borrow().layout) {
                 return;
             }
-            let frame = backend.layout.frame_of(layout);
-            let extent = crate::host::scrollview_content_extent(&backend, n);
-            ((extent.0 - frame.width).max(0.0), (extent.1 - frame.height).max(0.0))
-        };
-        {
-            let mut data = n.borrow_mut();
-            let crate::node::NodeKind::ScrollView { axis, offset_x, offset_y, .. } = &mut data.kind else { return };
-            use runtime_shared::ScrollAxis;
-            if matches!(axis, ScrollAxis::Horizontal | ScrollAxis::Both) {
-                *offset_x = x.clamp(0.0, max_x);
-            }
-            if matches!(axis, ScrollAxis::Vertical | ScrollAxis::Both) {
-                *offset_y = y.clamp(0.0, max_y);
-            }
+            place_scroll(&backend, n, x, y);
         }
         // Reported with the backend released: `on_scroll` is author code.
         crate::node::fire_on_scroll(n);
         crate::scheduler::request_redraw();
     }
+}
+
+/// Move scroll view `n` to `(x, y)`, each offset clamped to
+/// `[0, content - viewport]` as a wheel's is, on the axes it scrolls (the
+/// other axis keeps its offset). `true` when an offset changed. Fires
+/// nothing: the caller reports the move to `on_scroll` once no borrow is
+/// held, since `on_scroll` is author code. A no-op off a scroll view.
+pub(crate) fn place_scroll(backend: &crate::backend_impl::WgpuBackend, n: &WgpuNode, x: f32, y: f32) -> bool {
+    let (max_x, max_y) = scroll_range(backend, n);
+    let mut data = n.borrow_mut();
+    let crate::node::NodeKind::ScrollView { axis, offset_x, offset_y, .. } = &mut data.kind else { return false };
+    let (old_x, old_y) = (*offset_x, *offset_y);
+    if axis.scrolls_x() {
+        *offset_x = x.clamp(0.0, max_x);
+    }
+    if axis.scrolls_y() {
+        *offset_y = y.clamp(0.0, max_y);
+    }
+    *offset_x != old_x || *offset_y != old_y
+}
+
+/// The largest offset scroll view `n` can take on each axis: its content
+/// extent less its frame, from the last layout: the range a wheel scrolls
+/// in. The handle, `set_node_scroll` and the Robot's `scroll_port` read it.
+pub(crate) fn scroll_range(backend: &crate::backend_impl::WgpuBackend, n: &WgpuNode) -> (f32, f32) {
+    let frame = backend.layout.frame_of(n.borrow().layout);
+    let extent = crate::host::scrollview_content_extent(backend, n);
+    ((extent.0 - frame.width).max(0.0), (extent.1 - frame.height).max(0.0))
 }

@@ -3580,6 +3580,25 @@ impl Host {
         self.backend.borrow_mut().window_resize = Some(Rc::new(hook));
     }
 
+    /// Install the platform shell's screen turn: what the Robot's
+    /// `set_orientation {orientation}` runs on this backend. The hook runs
+    /// with the backend borrowed, so it only prepares: it answers `None`
+    /// where the app can't turn its screen on this device, or the turn to
+    /// run once the verb has released the backend (the turn lays the app
+    /// out again). The turned size reaches the app through the shell's
+    /// ordinary resize path (`set_viewport`); the Robot's caller waits for
+    /// it. The iOS shell passes `backend_apple_core::scene_orientation`,
+    /// the request the UIKit backend makes. Without one, `set_orientation`
+    /// is unsupported: a desktop window or a browser tab resizes instead,
+    /// and an Android app can only request an orientation.
+    pub fn set_orientation_hook(
+        &self,
+        hook: impl Fn(runtime_vocabulary::caps::ScreenOrientation) -> Option<runtime_vocabulary::caps::NativeInjection>
+            + 'static,
+    ) {
+        self.backend.borrow_mut().orientation = Some(Rc::new(hook));
+    }
+
     /// Install the platform's URL opener: what `open_url` (and, on a
     /// backend with no in-place opener, `open_url_in_place`) runs on this
     /// backend. A shell that reaches the OS passes the `url-opener` SDK's
@@ -3864,7 +3883,7 @@ fn pick_action(node: &WgpuNode) -> HitAction {
 /// `touch_handler` on a covered one — the same propagation bug
 /// that let spam-taps stack duplicate pushes through every
 /// stacked home screen.
-fn visible_children_for_input(node: &WgpuNode) -> Vec<WgpuNode> {
+pub(crate) fn visible_children_for_input(node: &WgpuNode) -> Vec<WgpuNode> {
     let mut children = shown_children(node);
     // A hidden portal (its screen is behind the one shown) is not painted,
     // so no pointer path, overlay layer or scroll chain may reach it.

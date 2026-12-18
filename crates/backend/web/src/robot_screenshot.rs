@@ -35,8 +35,9 @@
 //! **Fidelity caveat:** this is DOM rasterization, not the browser compositor's
 //! output. A *cross-origin* image (no CORS) taints the canvas (→ an error
 //! response); same-origin assets and fonts are inlined and render fine;
-//! `<canvas>` pixels are copied in ([`mirror_canvas_pixels`]). Plugin content
-//! (a PDF viewer), WebGL and exact font rendering can still differ. This is
+//! `<canvas>` pixels are copied in ([`mirror_canvas_pixels`]), the GPU
+//! engine's in-page WebGL canvas included (`canvas_capture`). Plugin content
+//! (a PDF viewer), other WebGL and exact font rendering can still differ. This is
 //! the `dom` source: it needs nothing from the user. The browser's own pixels
 //! come from the `tab` source (the user shares the tab) or the relay's `cdp`
 //! source (a browser the dev session launched) — see
@@ -325,8 +326,9 @@ fn mirror_input_props_into_attributes(live_root: &web_glue::dom::Element, clone_
 /// without the explicit size it covers whatever follows it. A canvas `toDataURL` refuses (tainted by
 /// cross-origin pixels) stays blank. A WebGL canvas created without
 /// `preserveDrawingBuffer` reads back cleared after its frame was
-/// presented, so it is blank here too — the `cdp` and `tab` sources
-/// capture those.
+/// presented: one that registered a source (`canvas_capture`, the GPU
+/// engine's in-page host) draws its frame again for the copy; any other
+/// stays blank here, and the `cdp` and `tab` sources capture it.
 fn mirror_canvas_pixels(window: &Window, live_root: &Element, clone_root: &Element) {
     let (Ok(live), Ok(cloned)) =
         (live_root.query_selector_all("canvas"), clone_root.query_selector_all("canvas"))
@@ -341,7 +343,10 @@ fn mirror_canvas_pixels(window: &Window, live_root: &Element, clone_root: &Eleme
         if size("width") == 0.0 || size("height") == 0.0 {
             continue;
         }
-        let Ok(png) = l.to_data_url_with_type("image/png") else { continue };
+        // A canvas cleared after it presents (the GPU engine's in-page
+        // host) draws its frame again and reads it in this task.
+        let redrawn = l.get_attribute(crate::canvas_capture::ATTRIBUTE).and_then(|k| crate::canvas_capture::capture(&k));
+        let Some(png) = redrawn.or_else(|| l.to_data_url_with_type("image/png").ok()) else { continue };
         let Some(cs) = computed(window, l) else { continue };
         let (w, h) = (
             cs.get_property_value("width").unwrap_or_default(),

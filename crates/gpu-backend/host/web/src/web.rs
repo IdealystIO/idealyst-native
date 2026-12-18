@@ -79,6 +79,11 @@ pub struct WebHostHandle {
     /// during teardown won't reach a dropped host because the
     /// listener already unhooked itself.
     _listeners: Vec<EventListener>,
+    /// The canvas's source for the Robot's `dom` screenshot
+    /// (`backend_web::canvas_capture`): the canvas is cleared once its
+    /// frame presents, so a capture draws a frame and reads it at once.
+    /// Holds `inner` weakly.
+    _capture: backend_web::canvas_capture::CanvasCaptureGuard,
     /// Holding the handle keeps the per-frame closure alive; drop =
     /// cancel rAF. Declared LAST so the loop survives long enough
     /// for `inner` and `_listeners` to drop their `Rc` clones.
@@ -221,7 +226,7 @@ pub async fn mount_with(
         world,
     );
 
-    let (inner, listeners, render_loop_handle) = finish_mount(
+    let (inner, listeners, capture, render_loop_handle) = finish_mount(
         canvas,
         surface,
         device,
@@ -238,6 +243,7 @@ pub async fn mount_with(
         _app: EmbeddedApp(Some(app)),
         inner,
         _listeners: listeners,
+        _capture: capture,
         _render_loop: render_loop_handle,
     })
 }
@@ -267,7 +273,7 @@ async fn finish_mount(
     logical: (f32, f32),
 
     session_scope: runtime_shared::session::ScopeGuard,
-) -> (Rc<RefCell<HostInner>>, Vec<EventListener>, RenderLoop) {
+) -> (Rc<RefCell<HostInner>>, Vec<EventListener>, backend_web::canvas_capture::CanvasCaptureGuard, RenderLoop) {
     let font_urls = host.take_pending_font_urls();
     let mut loaded_any = false;
     for url in &font_urls {
@@ -320,7 +326,27 @@ async fn finish_mount(
     //    but the `Rc` keeps the API forgiving).
     let listeners = install_listeners(&canvas, inner.clone());
 
-    (inner, listeners, render_loop_handle)
+    // 6. The Robot's `dom` screenshot. The surface is a WebGL canvas
+    //    without `preserveDrawingBuffer`, cleared once its frame is
+    //    composited, so `toDataURL` in a later task reads it blank. The
+    //    capture paints a frame and reads it in the same task. No tick:
+    //    a screenshot leaves the app's animations where they were. A host
+    //    mid-frame (borrowed) or a lost surface answers `None`, and the
+    //    screenshot reads the canvas as it is.
+    let capture = {
+        let inner = Rc::downgrade(&inner);
+        backend_web::canvas_capture::register(move || {
+            let inner = inner.upgrade()?;
+            let mut inner = inner.try_borrow_mut().ok()?;
+            if !paint(&mut inner) {
+                return None;
+            }
+            inner.canvas.to_data_url_with_type("image/png").ok()
+        })
+    };
+    let _ = canvas.set_attribute(backend_web::canvas_capture::ATTRIBUTE, &capture.key().to_string());
+
+    (inner, listeners, capture, render_loop_handle)
 }
 
 /// Owns the embedded app for a [`mount`] handle. Drop routes through
@@ -571,6 +597,21 @@ fn extract_canvas(surface: &GraphicsSurface) -> Option<web_sys::HtmlCanvasElemen
 }
 
 fn draw_frame(inner: &mut HostInner) {
+    if !paint(inner) {
+        return;
+    }
+    // Advance per-frame state (caret blink, spinners, tween engine,
+    // momentum). Return value (`true` while anims in flight) doesn't
+    // matter here — `rAF` keeps firing every frame regardless. The
+    // host's redraw hook covers state changes that happen between
+    // frames (signal flips during a pointer handler etc.).
+    let _ = inner.host.tick();
+}
+
+/// Draw the current tree into the canvas and present it. `false` when no
+/// frame was drawn (the surface was lost and is reconfigured for the next
+/// one, or is unavailable now).
+fn paint(inner: &mut HostInner) -> bool {
     // Reconfigure on Lost/Outdated; skip the frame on any other
     // non-Success outcome.
     let surface_tex = match inner.surface.get_current_texture() {
@@ -579,11 +620,11 @@ fn draw_frame(inner: &mut HostInner) {
         wgpu::CurrentSurfaceTexture::Outdated
         | wgpu::CurrentSurfaceTexture::Lost => {
             inner.surface.configure(&inner.device, &inner.config);
-            return;
+            return false;
         }
         wgpu::CurrentSurfaceTexture::Timeout
         | wgpu::CurrentSurfaceTexture::Occluded
-        | wgpu::CurrentSurfaceTexture::Validation => return,
+        | wgpu::CurrentSurfaceTexture::Validation => return false,
     };
     let view = surface_tex
         .texture
@@ -602,12 +643,7 @@ fn draw_frame(inner: &mut HostInner) {
         ),
     );
     surface_tex.present();
-    // Advance per-frame state (caret blink, spinners, tween engine,
-    // momentum). Return value (`true` while anims in flight) doesn't
-    // matter here — `rAF` keeps firing every frame regardless. The
-    // host's redraw hook covers state changes that happen between
-    // frames (signal flips during a pointer handler etc.).
-    let _ = inner.host.tick();
+    true
 }
 
 // ---------------------------------------------------------------------------

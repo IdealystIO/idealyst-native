@@ -593,26 +593,20 @@ reason = "a press inside a combobox blurs its text input"
 [[allow]]
 method = "IntrospectionOps::capture_screenshot"
 backends = ["gpu"]
-status = "gap"
-reason = "robot screenshot unsupported"
+status = "na"
+reason = "each GPU host registers the screenshot verb itself (register_native_screenshot), since it owns the device and surface the engine draws into; in a browser page the page's dom screenshot draws the GPU canvas again through backend_web::canvas_capture"
 
 [[allow]]
 method = "IntrospectionOps::supports_screenshot"
 backends = ["gpu"]
-status = "gap"
-reason = "robot screenshot unsupported"
+status = "na"
+reason = "each GPU host registers the screenshot verb itself (register_native_screenshot), since it owns the device and surface the engine draws into; in a browser page the page's dom screenshot draws the GPU canvas again through backend_web::canvas_capture"
 
 [[allow]]
 method = "IntrospectionOps::hit_contains"
-backends = ["android", "linux", "gpu"]
+backends = ["android", "linux"]
 status = "gap"
 reason = "robot tap_native cannot confirm the hit"
-
-[[allow]]
-method = "IntrospectionOps::is_shown"
-backends = ["gpu"]
-status = "gap"
-reason = "robot visibility checks unsupported"
 
 [[allow]]
 method = "IntrospectionOps::native_pointer"
@@ -631,28 +625,11 @@ reason = "robot key presses run the framework's key paths: GTK4 has no key synth
 # robot can't do there.
 
 [[allow]]
-method = "IntrospectionOps::content_clip"
-backends = ["gpu"]
-status = "gap"
-reason = "the robot's visible_frame ignores clipping"
-
-[[allow]]
 method = "IntrospectionOps::keyboard_kind"
 backends = ["gpu"]
 status = "gap"
 reason = "the phone hosts have a soft keyboard the robot can't see, and update_text_input_keyboard is missing too"
 
-[[allow]]
-method = "IntrospectionOps::scroll_port"
-backends = ["gpu"]
-status = "gap"
-reason = "the robot can't find a node's scroller"
-
-[[allow]]
-method = "IntrospectionOps::set_scroll_offset"
-backends = ["gpu"]
-status = "gap"
-reason = "the robot can't scroll a scroller directly"
 
 [[allow]]
 method = "LifecycleOps::run_layout"
@@ -715,12 +692,6 @@ status = "gap"
 reason = "verify: mobile browsers expose env(safe-area-inset-*)"
 
 [[allow]]
-method = "ScrollOps::set_node_scroll"
-backends = ["gpu"]
-status = "gap"
-reason = "robot scroll unsupported"
-
-[[allow]]
 method = "SliderOps::update_slider_value"
 backends = ["windows"]
 status = "gap"
@@ -761,12 +732,6 @@ method = "AppEnvOps::url_in_place_opener"
 backends = ["gpu"]
 status = "gap"
 reason = "the GPU backend also runs in a browser tab, where open_url_in_place opens a new tab instead of replacing this one"
-
-[[allow]]
-method = "IntrospectionOps::set_orientation"
-backends = ["gpu"]
-status = "gap"
-reason = "the iOS GPU shell could turn its screen as the UIKit backend does; the robot reports the verb unsupported"
 
 [[allow]]
 method = "TextInputOps::set_text_area_selection_listener"

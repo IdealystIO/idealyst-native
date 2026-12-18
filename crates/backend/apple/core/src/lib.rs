@@ -193,6 +193,11 @@ pub mod border_dash_layer;
 #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "macos"))]
 pub mod sublayers;
 
+/// The Robot's `set_orientation` on iOS, shared by the UIKit backend and
+/// the GPU shell: the app turns its own window scene. The choices are NOT
+/// OS-gated and test on any host; the UIKit request is iOS-only.
+pub mod scene_orientation;
+
 /// CSS `pointer-events` hit-test verdict shared by the UIKit + AppKit
 /// hit-test overrides. NOT OS-gated — pure `runtime_shared` logic,
 /// host-testable, so both backends decline/allow hits identically

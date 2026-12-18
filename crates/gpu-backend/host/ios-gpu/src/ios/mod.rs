@@ -26,6 +26,7 @@ use render_wgpu::newcore::{NewCoreApp, SceneElement, SceneRegistry};
 use render_wgpu::{install_redraw_hook, EditCommand, EditMenu, Host, Painter, Renderer, WgpuBackend};
 use runtime_layout::LayoutNode;
 use runtime_shared::app_state::{report, AppStateChange, PointerKind};
+use runtime_vocabulary::caps::ScreenOrientation;
 
 use host_phone_policy::device_request_policy::{self, Pending};
 use host_phone_policy::edit_menu_policy::{EditMenuSync, MenuAction};
@@ -223,6 +224,13 @@ where
     host.set_clipboard(Rc::new(render_wgpu::SystemClipboard));
     // `open_url` reaches the system browser or the scheme's handler.
     host.set_url_opener(url_opener::open);
+    // The Robot's `set_orientation` turns the window scene, through the
+    // request the UIKit backend makes. Held weakly: the shell owns the view.
+    let turned = objc2::rc::Weak::from_retained(&view);
+    host.set_orientation_hook(move |orientation| {
+        let view = turned.load()?;
+        backend_apple_core::scene_orientation::request(&view, orientation == ScreenOrientation::Landscape)
+    });
     let mount: MountFn = Box::new(move |backend| {
         // The process ends with the app: leave the worlds in the
         // thread-locals rather than tearing them down in TLS destructors,
