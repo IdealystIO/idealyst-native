@@ -238,6 +238,11 @@ pub struct WgpuBackend {
     /// `open_url` through `AppEnvOps::url_opener`. `None` = this shell
     /// cannot reach a browser; `open_url` does nothing.
     pub(crate) url_opener: Option<Rc<dyn Fn(&str)>>,
+    /// The platform shell's system Back switch (`Host::set_system_back_hook`),
+    /// run by `AppEnvOps::set_system_back_wanted`. `None` = this shell has
+    /// no system Back (desktop, iOS, the browser); `on_back` handlers are
+    /// registered and never run, as on the native backends there.
+    pub(crate) system_back: Option<Rc<dyn Fn(bool)>>,
     /// Last lock state the app asked for (forwarded to the hook).
     pub(crate) pointer_lock_requested: bool,
     /// Platform views placed over the surface, and where this frame's
@@ -351,6 +356,7 @@ impl WgpuBackend {
             window_resize: None,
             layout_viewport: None,
             url_opener: None,
+            system_back: None,
             pointer_lock_requested: false,
             pointer_locked: false,
             cursor_hidden: false,

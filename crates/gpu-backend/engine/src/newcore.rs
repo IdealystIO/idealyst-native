@@ -600,6 +600,24 @@ fn flush_now() {
     }
 }
 
+/// A system Back the shell received while back handlers are registered
+/// (`Host::set_system_back_hook`): offer it to them inside the mounted
+/// world and queue the flush that commits what they staged. Returns
+/// whether one consumed it; on `false` the shell performs the platform's
+/// default (Android: finish the Activity or move its task back).
+///
+/// In the world because a handler may navigate: a stack navigator pops on
+/// Back through its navigator handler (the GPU engine has no native stack
+/// presenter), and the screen it reveals builds reactive state, which
+/// panics outside `World::enter`. The shell calls this from a raw platform
+/// callback, outside every framework-wrapped handler, so nothing else
+/// would flush.
+pub fn dispatch_system_back() -> bool {
+    let consumed = enter_mounted_world(runtime_shared::system_back::dispatch);
+    schedule_flush();
+    consumed
+}
+
 /// Run a platform-invoked vocabulary callback with the mounted world
 /// ambient (`World::enter`).
 ///
@@ -868,6 +886,14 @@ impl caps::AppEnvOps for WgpuBackend {
         // SDK on every shell that reaches the OS); read once, like the
         // full-screen switch.
         self.url_opener.clone()
+    }
+
+    fn set_system_back_wanted(&mut self, wanted: bool) {
+        // The shell's switch (`Host::set_system_back_hook`); a shell with
+        // no system Back has none, and handlers never run there.
+        if let Some(hook) = &self.system_back {
+            hook(wanted);
+        }
     }
 }
 

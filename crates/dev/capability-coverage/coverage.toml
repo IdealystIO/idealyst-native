@@ -649,12 +649,6 @@ status = "gap"
 reason = "the robot can't scroll a scroller directly"
 
 [[allow]]
-method = "AppEnvOps::set_system_back_wanted"
-backends = ["gpu"]
-status = "gap"
-reason = "the Android host routes no Back to system_back, so on_back never runs there"
-
-[[allow]]
 method = "LifecycleOps::run_layout"
 backends = ["macos", "windows", "gpu"]
 status = "gap"

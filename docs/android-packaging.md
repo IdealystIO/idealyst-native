@@ -120,7 +120,10 @@ on_back(|| BackOutcome::Consume);
 `BackOutcome::Default` passes Back on. `add_back_handler(f)` returns a
 guard for code outside a component. The backend enables its
 `OnBackPressedCallback` only while a handler is registered, so an app
-without one keeps Android's predictive back-to-home animation. Other
+without one keeps Android's predictive back-to-home animation. A GPU-mode
+app (`host-android-gpu`) routes Back the same way, through the same
+`RustSystemBack` callback; its navigators have no native presenter, so
+every stack pop on Back goes through this path. Other
 platforms have no system Back to route; `on_back` compiles everywhere and
 does nothing there.
 

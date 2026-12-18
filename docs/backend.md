@@ -349,7 +349,10 @@ stop intercepting the platform's Back, and while it is on, call
 `runtime_shared::system_back::dispatch()` (inside the mounted world, then
 schedule the flush) for each Back no native navigator took; perform the
 platform default when it returns `false`. A platform without a system Back
-leaves the default no-op.
+leaves the default no-op. On the GPU engine the shell supplies the platform
+half: it installs its switch with `Host::set_system_back_hook` and hands
+each Back to `render_wgpu::newcore::dispatch_system_back`
+(`host-android-gpu` uses the Android backend's `SystemBack`).
 
 Filling those slots is the boot entry's job — there is no central
 `mount()` to hang it on, because the backend's boot entry *is* the mount

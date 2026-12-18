@@ -259,6 +259,12 @@ mod text_caret_policy;
 /// lives in `imp/hosted_root.rs`.
 mod hosted_root_policy;
 
+/// Which host's dispatcher a system Back reaching `RustSystemBack` runs
+/// (this backend's or the GPU shell's). Un-gated so the tests run on the
+/// host.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod system_back_route;
+
 /// Which Android view backs each `ScrollAxis` (`ScrollView`,
 /// `HorizontalScrollView`, `RustTwoAxisScrollView`), the set the sticky walk
 /// recognises, and the inner content container's layout rules. Un-gated like
@@ -358,6 +364,15 @@ pub use imp::scheduler::install_scheduler;
 /// activity) replaces the published context.
 #[cfg(target_os = "android")]
 pub use imp::init_ndk_context as publish_context;
+
+/// Android's system Back (button and gesture) for another Android host,
+/// the GPU shell (`host-android-gpu`): `SystemBack::install(context,
+/// dispatch)` before the app mounts, `set_wanted` from the host's
+/// `AppEnvOps::set_system_back_wanted`, and drop it when the app stops.
+/// This backend routes its own Back the same way: the one implementation
+/// of the service on Android (CLAUDE.md §7a). See `imp::system_back`.
+#[cfg(target_os = "android")]
+pub use imp::system_back::SystemBack;
 
 /// Schedule a layout pass retry. The host scheduling layer
 /// already wraps this in a retry loop for the initial 0×0 case;

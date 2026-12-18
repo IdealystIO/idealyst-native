@@ -39,6 +39,13 @@
 //!   it reaches `Host::edit_menu_dismissed`.
 //! - The window's bar and cutout insets, clipped to the view, are the
 //!   safe area ([`insets_policy`]).
+//! - System Back (button and gesture) goes to the app's back handlers:
+//!   the stack navigators' pops, then `on_back`. The shell installs the
+//!   Android backend's `SystemBack` (the one implementation on Android)
+//!   before the app mounts, switches it on and off through
+//!   `Host::set_system_back_hook`, and hands each Back to
+//!   `render_wgpu::newcore::dispatch_system_back`; a Back nobody takes
+//!   finishes the Activity as usual.
 //! - The surface is destroyed when the app leaves the screen and
 //!   recreated on return; the device, renderer and app survive it.
 

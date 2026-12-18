@@ -6602,6 +6602,19 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **render-wgpu, host-android-gpu, backend-android-mobile** — Android's
+  hardware Back and back gesture reach the app on the GPU host. The engine
+  took the default `set_system_back_wanted` (a no-op), so the GPU shell
+  never intercepted Back: it closed the app even with stack history, and
+  `on_back` never ran. The engine now forwards the switch to a shell hook
+  (`Host::set_system_back_hook`) and offers each Back to the handlers in
+  the mounted world (`render_wgpu::newcore::dispatch_system_back`).
+  `host-android-gpu` installs the Android backend's `RustSystemBack`
+  through the new public `backend_android::SystemBack`, the one
+  implementation on Android, so stack navigators pop and a Back nobody
+  takes still finishes the Activity.
+  [System Back](docs/android-packaging.md#system-back).
+
 - **idea-ui** — A framed `scroll_x` table's frozen columns hide their
   inner-edge hairline until columns scroll beneath them, as a plain
   table's do (#3646). Only `TableVariant::Plain` watched its scroller, so

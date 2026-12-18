@@ -134,6 +134,10 @@ struct Shell {
     ime: ImeRaise<LayoutNode>,
     /// The last safe area pushed, logical px (left, top, right, bottom).
     safe_area: insets_policy::Edges<f32>,
+    /// The Activity's system Back, routed to the app's back handlers
+    /// (`attach`). The engine's hook holds it weakly; dropping this at
+    /// [`GpuApp::stop`] takes the callback off the Activity.
+    system_back: Option<Rc<backend_android::SystemBack>>,
 }
 
 /// The running GPU app. Keep it for the activity's lifetime;
@@ -148,6 +152,9 @@ impl GpuApp {
     pub fn stop(self, env: &mut JNIEnv) {
         let shell = SHELL.with(|s| s.borrow_mut().take());
         let Some(mut shell) = shell else { return };
+        // Off the Activity's dispatcher first: left registered it would
+        // keep swallowing Back for an app that is gone.
+        shell.system_back = None;
         *VIEW.lock().unwrap_or_else(|e| e.into_inner()) = None;
         if shell.ime.wanted() {
             let _ = env.call_method(shell.view.as_obj(), "setKeyboardShown", "(Z)V", &[JValue::Bool(JNI_FALSE)]);
@@ -217,7 +224,7 @@ where
     // The OS text size (Configuration.fontScale), before the first build
     // reads it. The one reader on Android, shared with the native backend.
     backend_android::install_text_scale(&published);
-    *CONTEXT.lock().unwrap_or_else(|e| e.into_inner()) = Some(published);
+    *CONTEXT.lock().unwrap_or_else(|e| e.into_inner()) = Some(published.clone());
 
     let view = env
         .new_object(VIEW_CLASS, "(Landroid/content/Context;)V", &[JValue::Object(context)])
@@ -255,6 +262,22 @@ where
     host.set_clipboard(Rc::new(render_wgpu::SystemClipboard));
     // `open_url` reaches the system browser or the scheme's handler.
     host.set_url_opener(url_opener::open);
+    // System Back (button and gesture) reaches the app's back handlers:
+    // the stack navigators' pops and `on_back`. The Android backend's
+    // `RustSystemBack`, the one implementation on Android (§7a). Installed
+    // before the app mounts, so a handler the first build registers can
+    // turn it on, and so any `OnBackPressedCallback` added later (an SDK's
+    // platform view) takes Back ahead of it, as on the native backend.
+    let system_back =
+        backend_android::SystemBack::install(&published, render_wgpu::newcore::dispatch_system_back).map(Rc::new);
+    if let Some(back) = &system_back {
+        let back = Rc::downgrade(back);
+        host.set_system_back_hook(move |wanted| {
+            if let Some(back) = back.upgrade() {
+                back.set_wanted(wanted);
+            }
+        });
+    }
     let mount: MountFn = Box::new(move |backend| {
         // The process ends with the app: leave the worlds in the
         // thread-locals rather than tearing them down in TLS
@@ -281,6 +304,7 @@ where
             visible: true,
             ime: ImeRaise::default(),
             safe_area: (0.0, 0.0, 0.0, 0.0),
+            system_back,
         })
     });
     #[cfg(feature = "robot")]

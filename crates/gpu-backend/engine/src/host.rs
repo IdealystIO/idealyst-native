@@ -3576,6 +3576,23 @@ impl Host {
         self.backend.borrow_mut().url_opener = Some(Rc::new(opener));
     }
 
+    /// Install the platform's system Back switch (Android's back button
+    /// and gesture): `runtime_shared::system_back` calls it with `true`
+    /// while an app or navigator back handler is registered and `false`
+    /// when the last one goes (`AppEnvOps::set_system_back_wanted`). While
+    /// on, the shell routes each Back no native UI took to
+    /// [`crate::newcore::dispatch_system_back`] and performs the
+    /// platform's default when that returns `false`; while off it must not
+    /// intercept Back. The Android shell passes the Android backend's
+    /// `SystemBack`, the one implementation of the service there. Call it
+    /// before the app mounts: a handler registered during the first build
+    /// asks at once. Runs with the backend borrowed, so the hook must not
+    /// call back into the engine. Without one, Back is the platform's and
+    /// `on_back` never runs (desktop, iOS, the browser, tests).
+    pub fn set_system_back_hook(&self, hook: impl Fn(bool) + 'static) {
+        self.backend.borrow_mut().system_back = Some(Rc::new(hook));
+    }
+
     /// The shell's answer to a lock request, or a platform-side loss.
     /// Forwarded to the app-level pointer sink on change. While locked,
     /// the current mouse position is the lock point.

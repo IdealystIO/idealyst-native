@@ -705,14 +705,16 @@ pub extern "system" fn Java_io_idealyst_runtime_RustAppStateObserver_nativeAppFo
     });
 }
 
-/// `RustSystemBack` → the app's `on_back` handlers. `true` = consumed;
-/// `false` = the Kotlin side performs the platform default.
+/// `RustSystemBack` → the app's `on_back` handlers, through the host that
+/// installed it (this backend or the GPU shell; `system_back_route`).
+/// `true` = consumed; `false` = the Kotlin side performs the platform
+/// default.
 #[no_mangle]
 pub extern "system" fn Java_io_idealyst_runtime_RustSystemBack_nativeDispatch(
     _env: JNIEnv,
     _this: JObject,
 ) -> jboolean {
-    run_returning_callback("system-back", || crate::newcore::dispatch_system_back() as jboolean)
+    run_returning_callback("system-back", || crate::system_back_route::dispatch() as jboolean)
 }
 
 /// `RustAppStateObserver` → `AppStateChange::Visible` (Activity

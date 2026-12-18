@@ -573,7 +573,7 @@ pub struct AndroidBackend {
     /// `on_back` handlers; `None` when the staged runtime lacks it. Removed
     /// from the Activity's dispatcher at `newcore::stop`. See
     /// `imp::system_back`.
-    pub(crate) system_back: Option<GlobalRef>,
+    pub(crate) system_back: Option<system_back::SystemBack>,
     /// Taffy nodes heading subtrees the scene discarded
     /// (`Host::release_subtree`) and the content of released portals,
     /// awaiting [`AndroidBackend::drain_released_subtrees`] at the start of
@@ -1252,7 +1252,8 @@ impl AndroidBackend {
         user_activity::install(&backend);
         // Before the tree mounts, so stack presenters register later and
         // take Back first (see `imp::system_back`).
-        backend.system_back = system_back::install(&backend.context);
+        backend.system_back =
+            system_back::SystemBack::install(&backend.context, crate::newcore::dispatch_system_back);
         backend
     }
 
