@@ -54,6 +54,8 @@ mod pointer_ids;
 mod wheel;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod keys;
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+mod sink_keyboard;
 
 #[cfg(target_arch = "wasm32")]
 pub use web::{mount, mount_with, MountError, WebHostHandle};

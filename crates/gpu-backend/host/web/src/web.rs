@@ -308,6 +308,7 @@ async fn finish_mount(
         logical,
         canvas: canvas.clone(),
         text_sink,
+        sink_keyboard: std::cell::Cell::new(None),
         _session_scope: session_scope,
     }));
 
@@ -512,6 +513,10 @@ struct HostInner {
     /// `on_text`), so the browser's input method, soft keyboard and paste
     /// have somewhere to go. See [`sync_text_sink`].
     text_sink: web_sys::HtmlTextAreaElement,
+    /// The keyboard the sink's attributes ask for now
+    /// ([`crate::sink_keyboard::sink_attrs`]); `None` until a field first
+    /// wants text.
+    sink_keyboard: std::cell::Cell<Option<render_wgpu::SoftKeyboard>>,
 
     /// RAII guard for this host's `session::REGISTRY` scope. Pushed
     /// in `mount(…)` so the embedded app's `keyed(…)` AVs and
@@ -737,8 +742,9 @@ fn create_text_sink(canvas: &web_sys::HtmlCanvasElement) -> web_sys::HtmlTextAre
 
 /// Hand DOM focus between the canvas and the text sink to match what the
 /// engine wants: the sink while it takes text (`Host::ime_wanted`), placed
-/// at the caret (`Host::ime_cursor_area`); the canvas otherwise, if the
-/// sink had it. Focus elsewhere on the page is left alone.
+/// at the caret (`Host::ime_cursor_area`) and asking for the focused
+/// field's keyboard (`Host::focused_soft_keyboard`); the canvas otherwise,
+/// if the sink had it. Focus elsewhere on the page is left alone.
 fn sync_text_sink(inner: &HostInner) {
     let Some(doc) = inner.canvas.owner_document() else { return };
     let active = doc.active_element();
@@ -753,6 +759,24 @@ fn sync_text_sink(inner: &HostInner) {
             let style = inner.text_sink.style();
             let _ = style.set_property("left", &format!("{}px", rect.left() as f32 + x * sx));
             let _ = style.set_property("top", &format!("{}px", rect.top() as f32 + (y + h) * sy));
+        }
+        let keyboard = inner.host.focused_soft_keyboard().unwrap_or_default();
+        if inner.sink_keyboard.get() != Some(keyboard) {
+            for (name, value) in crate::sink_keyboard::sink_attrs(keyboard) {
+                let _ = match value {
+                    Some(v) => inner.text_sink.set_attribute(name, v),
+                    None => inner.text_sink.remove_attribute(name),
+                };
+            }
+            inner.sink_keyboard.set(Some(keyboard));
+            // A browser reads the keyboard attributes when the element takes
+            // focus. Focus moving from one drawn field to another keeps the
+            // sink focused, so refocus it: on the DOM backend the next field
+            // is another `<input>`, whose focus brings up its own keyboard.
+            if is(sink) {
+                let _ = inner.text_sink.blur();
+                let _ = inner.text_sink.focus();
+            }
         }
         if is(canvas) {
             let _ = inner.text_sink.focus();

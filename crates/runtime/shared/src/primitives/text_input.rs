@@ -109,9 +109,11 @@ pub fn measured_width(known_width: Option<f32>) -> f32 {
 /// `inputmode` on the `type=password` input).
 ///
 /// The GPU engine (`render-wgpu`) stores it, and its iOS and Android phone
-/// shells raise the same keyboard from the same tables. Desktop and drawn
-/// backends without a soft keyboard (macOS, Windows, Linux, the GPU engine's
-/// desktop and browser hosts, terminal, CPU) ignore it.
+/// shells raise the same keyboard from the same tables; its browser host
+/// puts the web attributes ([`KeyboardKind::html_attrs`]) on the hidden
+/// text sink it types through. Desktop and drawn backends without a soft
+/// keyboard (macOS, Windows, Linux, the GPU engine's desktop host,
+/// terminal, CPU) ignore it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "remote-serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum KeyboardKind {
@@ -152,6 +154,60 @@ impl KeyboardKind {
         KeyboardKind::Url,
         KeyboardKind::SignedDecimal,
     ];
+
+    /// The HTML attributes a keyboard kind owns on a text field. A web
+    /// renderer sets the kind's [`html_attrs`](Self::html_attrs) and
+    /// removes every other name here, so a live kind flipping back leaves
+    /// no stale hint behind.
+    pub const HTML_ATTRS: [&'static str; 5] = ["inputmode", "autocomplete", "autocapitalize", "autocorrect", "spellcheck"];
+
+    /// The HTML rendering of a kind: the attributes to SET (every other
+    /// name in [`HTML_ATTRS`](Self::HTML_ATTRS) is removed). One table for
+    /// every web renderer (`backend-web`'s `<input>`, `backend-ssr`'s
+    /// markup, so a server-rendered field hydrates with what the client
+    /// would write, and the GPU engine's browser host's hidden text sink).
+    ///
+    /// Why `inputmode` and not `type=email|tel|number|url`: `type` is
+    /// owned by `secure` (`text` ↔ `password`), and the typed inputs change
+    /// behavior beyond the keyboard — `type=email`/`number` make
+    /// `selectionStart` throw (the `on_key_down` bridge reads it), `number`
+    /// rejects non-numeric text and reports `""` for it, and `email`/`url`
+    /// trigger browser constraint validation. `inputmode` changes only the
+    /// on-screen keyboard, which is the whole contract. `autocomplete` adds
+    /// the autofill hint iOS's `textContentType` gives (email/tel/url).
+    /// `Email`/`Url` also switch off auto-capitalize / auto-correct /
+    /// spellcheck, matching iOS's `autocapitalizationType`/`autocorrectionType`.
+    pub fn html_attrs(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            KeyboardKind::Default => &[],
+            KeyboardKind::Email => &[
+                ("inputmode", "email"),
+                ("autocomplete", "email"),
+                ("autocapitalize", "off"),
+                ("autocorrect", "off"),
+                ("spellcheck", "false"),
+            ],
+            KeyboardKind::Phone => &[("inputmode", "tel"), ("autocomplete", "tel")],
+            KeyboardKind::Number => &[("inputmode", "numeric")],
+            KeyboardKind::Decimal => &[("inputmode", "decimal")],
+            // `decimal` has no minus on iOS Safari. `numeric` gives a pad with
+            // minus and period on Chrome for Android. `autocorrect` tells it
+            // from `Number` when the robot reads the kind back.
+            KeyboardKind::SignedDecimal => &[
+                ("inputmode", "numeric"),
+                ("autocapitalize", "off"),
+                ("autocorrect", "off"),
+                ("spellcheck", "false"),
+            ],
+            KeyboardKind::Url => &[
+                ("inputmode", "url"),
+                ("autocomplete", "url"),
+                ("autocapitalize", "off"),
+                ("autocorrect", "off"),
+                ("spellcheck", "false"),
+            ],
+        }
+    }
 }
 
 /// What a `text_input`'s soft-keyboard return key says: `Next` on a field
@@ -169,9 +225,9 @@ impl KeyboardKind {
 /// | `Search`  | `search`           | `search`              | `actionSearch`       |
 ///
 /// The GPU engine's iOS and Android phone shells label the system keyboard's
-/// key the same way. Desktop and drawn backends without a soft keyboard
-/// (macOS, Windows, Linux, the GPU engine's desktop and browser hosts,
-/// terminal, CPU) ignore it.
+/// key the same way, and its browser host sets `enterkeyhint` on the hidden
+/// text sink. Desktop and drawn backends without a soft keyboard (macOS,
+/// Windows, Linux, the GPU engine's desktop host, terminal, CPU) ignore it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "remote-serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ReturnKey {

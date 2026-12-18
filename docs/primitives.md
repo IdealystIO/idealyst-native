@@ -790,10 +790,16 @@ native backend's table (UIKit's `UITextInputTraits` from
 `backend_android::editor_info_policy`), restarting a keyboard that is up
 when the focused field's kind changes. `return_key` reaches the same
 shells, and a text area's soft return key types a line break there unless
-it is labelled, as on the native backends. macOS, Windows, Linux and the
-drawn backends without a soft keyboard (the GPU engine's desktop and
-browser hosts, terminal, CPU) ignore it. SSR writes the same attributes as the web
-backend, so the server-rendered field already has the right keyboard and
+it is labelled, as on the native backends. In a browser tab the GPU
+engine's web host types through a hidden `<textarea>` beside its canvas,
+and gives it the focused field's attributes from the web backend's own
+table (`KeyboardKind::html_attrs`, `ReturnKey::enterkeyhint`), so a phone
+browser opens the same keyboard as for a real `<input>`. Where the kind
+sets nothing, that textarea keeps auto-complete, auto-correct,
+auto-capitalize and spellcheck off, because it is emptied after each
+input. macOS, Windows, Linux and the drawn backends without a soft
+keyboard (the GPU engine's desktop host, terminal, CPU) ignore it. SSR
+writes the same attributes as the web backend, so the server-rendered field already has the right keyboard and
 hydrates without a change. Over a remote bundle `keyboard` crosses as a
 field of the node (`CODEC_VERSION` 5), and under runtime-server dev as
 `Command::UpdateTextInputKeyboard` (`PROTOCOL_VERSION` 24).

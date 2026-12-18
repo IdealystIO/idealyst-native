@@ -6641,6 +6641,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **host-web, runtime-shared, backend-web, backend-ssr** — The GPU
+  engine's browser host opens the focused field's keyboard. A phone
+  browser always showed the default keyboard and return key, because the
+  hidden `<textarea>` the host types through carried none of the field's
+  `.keyboard` / `.return_key`. It now gets the same `inputmode`,
+  `autocomplete`, `autocapitalize`, `autocorrect`, `spellcheck` and
+  `enterkeyhint` the web backend puts on an `<input>`, and is refocused
+  when focus moves to a field with another keyboard. The attribute table
+  moved to `KeyboardKind::html_attrs` / `KeyboardKind::HTML_ATTRS` in
+  runtime-shared (additive), the one copy backend-web, backend-ssr and
+  host-web read. [Primitives](docs/primitives.md).
+
 - **render-wgpu** — `autofocus` and a handle's `focus()` are attach-safe
   on the GPU engine, as on every other backend. A `focus()` on a field
   realize had not inserted yet acted at once, so when several autofocus

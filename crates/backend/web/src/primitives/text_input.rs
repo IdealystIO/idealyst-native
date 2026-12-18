@@ -144,65 +144,17 @@ pub(crate) fn update_secure(node: &Node, secure: bool) {
     }
 }
 
-/// The attributes the soft-keyboard hint owns on the `<input>`. Every one
-/// is removed for [`KeyboardKind::Default`], so a live kind flipping back
-/// leaves no stale hint behind (nothing else on a `text_input` sets them).
-pub(crate) const KEYBOARD_ATTRS: [&str; 5] =
-    ["inputmode", "autocomplete", "autocapitalize", "autocorrect", "spellcheck"];
-
-/// The HTML rendering of a [`KeyboardKind`]: the attributes to SET; every
-/// other name in [`KEYBOARD_ATTRS`] is removed. Kept byte-identical to
-/// `backend-ssr`'s copy (same table, its own test) so a server-rendered
-/// `<input>` hydrates with the attributes the client would have written.
-///
-/// Why `inputmode` and not `type=email|tel|number|url`: `type` is already
-/// owned by `secure` (`text` ↔ `password`), and the typed inputs change
-/// behavior beyond the keyboard — `type=email`/`number` make
-/// `selectionStart` throw (the `on_key_down` bridge reads it), `number`
-/// rejects non-numeric text and reports `""` for it, and `email`/`url`
-/// trigger browser constraint validation. `inputmode` changes only the
-/// on-screen keyboard, which is the whole contract. `autocomplete` adds
-/// the autofill hint iOS's `textContentType` gives (email/tel/url).
-/// `Email`/`Url` also switch off auto-capitalize / auto-correct /
-/// spellcheck, matching iOS's `autocapitalizationType`/`autocorrectionType`.
-pub(crate) fn keyboard_attrs(kind: KeyboardKind) -> &'static [(&'static str, &'static str)] {
-    match kind {
-        KeyboardKind::Default => &[],
-        KeyboardKind::Email => &[
-            ("inputmode", "email"),
-            ("autocomplete", "email"),
-            ("autocapitalize", "off"),
-            ("autocorrect", "off"),
-            ("spellcheck", "false"),
-        ],
-        KeyboardKind::Phone => &[("inputmode", "tel"), ("autocomplete", "tel")],
-        KeyboardKind::Number => &[("inputmode", "numeric")],
-        KeyboardKind::Decimal => &[("inputmode", "decimal")],
-        // `decimal` has no minus on iOS Safari. `numeric` gives a pad with minus
-        // and period on Chrome for Android. `autocorrect` tells it from `Number`
-        // when the robot reads the kind back (`introspect_reads`).
-        KeyboardKind::SignedDecimal => &[
-            ("inputmode", "numeric"),
-            ("autocapitalize", "off"),
-            ("autocorrect", "off"),
-            ("spellcheck", "false"),
-        ],
-        KeyboardKind::Url => &[
-            ("inputmode", "url"),
-            ("autocomplete", "url"),
-            ("autocapitalize", "off"),
-            ("autocorrect", "off"),
-            ("spellcheck", "false"),
-        ],
-    }
-}
+/// The attributes the soft-keyboard hint owns on the `<input>`
+/// ([`KeyboardKind::HTML_ATTRS`]). Every one is removed for
+/// [`KeyboardKind::Default`] (nothing else on a `text_input` sets them).
+pub(crate) const KEYBOARD_ATTRS: [&str; 5] = KeyboardKind::HTML_ATTRS;
 
 /// Apply the soft-keyboard hint to an `<input>`: set the kind's
 /// attributes, remove the rest of [`KEYBOARD_ATTRS`]. Independent of
 /// `secure` (which owns `type`), so the two compose in either order.
 pub(crate) fn update_keyboard(node: &Node, kind: KeyboardKind) {
     if let Ok(el) = node.clone().dyn_into::<web_glue::dom::Element>() {
-        let set = keyboard_attrs(kind);
+        let set = kind.html_attrs();
         for name in KEYBOARD_ATTRS {
             match set.iter().find(|(n, _)| *n == name) {
                 Some((_, value)) => {
