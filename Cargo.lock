@@ -1496,7 +1496,7 @@ dependencies = [
 
 [[package]]
 name = "backend-ios-mobile"
-version = "19.0.0"
+version = "19.0.1"
 dependencies = [
  "backend-apple-core",
  "backend-image-source",
@@ -3659,7 +3659,7 @@ dependencies = [
 
 [[package]]
 name = "design-live"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "design-host",
  "design-model",
@@ -3698,7 +3698,7 @@ dependencies = [
 
 [[package]]
 name = "design-mcp"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -3722,7 +3722,7 @@ dependencies = [
 
 [[package]]
 name = "design-model"
-version = "4.0.0"
+version = "4.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6737,7 +6737,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui"
-version = "32.1.0"
+version = "32.2.0"
 dependencies = [
  "backend-ssr",
  "dnd",
@@ -6758,7 +6758,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-docs"
-version = "38.1.0"
+version = "38.2.0"
 dependencies = [
  "anyhow",
  "backend-android-mobile",
@@ -6821,7 +6821,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-layout"
-version = "11.0.1"
+version = "11.1.0"
 dependencies = [
  "host-mock",
  "icons-lucide",
@@ -8110,7 +8110,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-catalog"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "catalog-scan",
  "inventory",
@@ -8154,7 +8154,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-design-server"
-version = "5.0.1"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "mcp-server",
@@ -8168,7 +8168,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-server"
-version = "9.1.0"
+version = "9.1.1"
 dependencies = [
  "anyhow",
  "base64",
@@ -11507,7 +11507,7 @@ version = "0.1.1"
 
 [[package]]
 name = "runtime-vocabulary"
-version = "17.2.0"
+version = "17.2.1"
 dependencies = [
  "cancel",
  "dev-hot",
