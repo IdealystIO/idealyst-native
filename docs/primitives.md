@@ -581,10 +581,10 @@ that the same way: if the field can take focus now it does; otherwise
 the backend remembers the request and focuses the field when it is
 attached (the DOM insert on web, `viewDidMoveToWindow` on macOS,
 `didMoveToWindow` on iOS, `onViewAttachedToWindow` on Android, `map`
-on GTK). A `blur()` before then cancels it, and only the latest
-request is kept: a later `focus()` on another field wins. No timer
-is needed. (The wgpu, terminal and Windows backends have no
-text-input handle yet; `focus()` does nothing there.)
+on GTK, the insert on Win32, the next microtask on the terminal, and on the GPU engine
+the insert or mount that puts the field in the mounted tree). A
+`blur()` before then cancels it, and only the latest request is kept:
+a later `focus()` on another field wins. No timer is needed.
 
 **`autofocus = true`** focuses the field once, right after it mounts
 (HTML's `autofocus`). It is a plain `bool`, read at mount only.

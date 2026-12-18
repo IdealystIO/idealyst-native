@@ -226,3 +226,71 @@ fn regression_gpu_text_input_on_blur_veto_ignored() {
     f.typ("d");
     assert_eq!(*value.borrow(), "abc", "the field no longer takes typing");
 }
+
+/// Autofocus was not supported on the GPU engine: `focus()` acted at once
+/// on a field realize had not inserted yet, so every `autofocus` field
+/// took and lost focus in turn and no container heard it (its focus chain
+/// was computed outside the tree). As on native backends, the focus waits
+/// for the attach: only the last autofocus field mounted takes it, its
+/// focus-within ancestors hear it, and typing lands in it without a click.
+#[test]
+fn regression_gpu_autofocus_not_supported() {
+    let log: Log = Rc::default();
+    let first = Rc::new(RefCell::new(String::new()));
+    let second = Rc::new(RefCell::new(String::new()));
+    let build = {
+        let (log, first, second) = (log.clone(), first.clone(), second.clone());
+        move || {
+            let a = field(first.clone()).autofocus(true).on_focus(recorder(&log, "first")).into_element();
+            let b = field(second.clone()).autofocus(true).on_focus(recorder(&log, "second")).into_element();
+            page(vec![a, b], Some(Box::new(recorder(&log, "page"))))
+        }
+    };
+    let Some(mut f) = Fixture::start(build) else { return };
+    assert_eq!(
+        take(&log),
+        vec![("second", true), ("page", true)],
+        "only the last autofocus field mounted takes focus, and its container hears it"
+    );
+    f.typ("hi");
+    assert_eq!(*second.borrow(), "hi", "typing lands in the autofocused field without a click");
+    assert_eq!(*first.borrow(), "");
+}
+
+/// The Modal case of `regression_gpu_autofocus_not_supported`: an
+/// autofocus field that mounts after the first frame, inside a portal,
+/// takes focus once its subtree is inserted, and typing lands in it.
+#[test]
+fn autofocus_in_a_portal_mounted_later_takes_focus() {
+    use runtime_shared::primitives::portal::{PortalTarget, ViewportPlacement};
+    use runtime_vocabulary::portal;
+    use runtime_vocabulary::glue::when;
+    let log: Log = Rc::default();
+    let value = Rc::new(RefCell::new(String::new()));
+    let shown: Rc<Cell<Option<runtime_world::Signal<bool>>>> = Rc::default();
+    let build = {
+        let (log, value, shown) = (log.clone(), value.clone(), shown.clone());
+        move || {
+            let show = runtime_world::signal(false);
+            shown.set(Some(show));
+            let (log, value) = (log.clone(), value.clone());
+            let dialog = when(
+                move || show.get(),
+                move || {
+                    portal(PortalTarget::Viewport(ViewportPlacement::Center))
+                        .child(field(value.clone()).autofocus(true).on_focus(recorder(&log, "field")).into_element())
+                        .build()
+                },
+                || view(vec![]).into_element(),
+            );
+            page(vec![dialog], None)
+        }
+    };
+    let Some(mut f) = Fixture::start(build) else { return };
+    assert_eq!(take(&log), vec![], "nothing focused before the dialog opens");
+    shown.get().expect("built").set(true);
+    f.frame();
+    assert_eq!(take(&log), vec![("field", true)], "the dialog's autofocus field took focus");
+    f.typ("ok");
+    assert_eq!(*value.borrow(), "ok");
+}

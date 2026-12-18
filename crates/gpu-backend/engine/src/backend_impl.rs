@@ -198,6 +198,17 @@ pub struct WgpuBackend {
     /// `is_focused` query reach it; the host reads and writes it through
     /// `Host::focused_input` / `Host::set_focused_input`.
     pub(crate) focused_input: Option<WgpuNode>,
+    /// A handle `focus()` that reached a field not yet in the mounted
+    /// tree (realize builds a subtree before inserting it; `autofocus`
+    /// runs right after the field mounts). Focused when an attach makes
+    /// the field reachable from `mounted_root` ([`request_focus`]).
+    pub(crate) pending_focus: runtime_shared::primitives::text_input::PendingFocus<WgpuNode>,
+    /// One drain of `pending_focus` is queued; later attaches in the same
+    /// flush don't queue another.
+    pub(crate) pending_focus_queued: bool,
+    /// The root `finish` mounted: a node is attached when it is reachable
+    /// from here. `None` until the first mount.
+    pub(crate) mounted_root: Option<WgpuNode>,
     /// The focus-within chain of `focused_input` when it took focus: the
     /// field and its ancestors up to its overlay layer, outermost first
     /// ([`focus_chain`]). Held weakly and kept from the moment of focus,
@@ -363,6 +374,9 @@ impl WgpuBackend {
             skin,
             self_weak: std::cell::OnceCell::new(),
             focused_input: None,
+            pending_focus: Default::default(),
+            pending_focus_queued: false,
+            mounted_root: None,
             focus_chain: Vec::new(),
             text_selection: None,
             drawn_selection: Default::default(),
@@ -1704,6 +1718,7 @@ impl WgpuBackend {
         parent.borrow_mut().children.insert(at, child.clone());
         // The child is no longer orphaned — drop it from `roots`.
         self.roots.retain(|n| !Rc::ptr_eq(n, &child));
+        self.queue_pending_focus();
         // A sticky node styled before this subtree was attached under
         // its scroll view gains that ancestor now.
         crate::sticky::resolve_pending(
@@ -1946,9 +1961,29 @@ impl WgpuBackend {
         // other backend; a no-op on an element root.
         self.layout.blockify_root(root.borrow().layout);
         if self.roots.is_empty() {
-            self.roots.push(root);
+            self.roots.push(root.clone());
         }
+        self.mounted_root = Some(root);
+        self.queue_pending_focus();
         request_redraw();
+    }
+
+    /// Whether `node` is in the mounted tree (reachable from the root
+    /// `finish` mounted), the GPU engine's "in a window": a subtree
+    /// realize has built but not yet inserted is not.
+    pub(crate) fn is_attached(&self, node: &WgpuNode) -> bool {
+        reaches(self.mounted_root.as_ref(), node)
+    }
+
+    /// An attach point ran: if a focus waits for its field, check it once
+    /// the current call has returned. The focus itself can't run here:
+    /// this holds `&mut self`, and focus handlers are author code that
+    /// re-enters the backend.
+    fn queue_pending_focus(&mut self) {
+        if self.pending_focus.is_pending() && !self.pending_focus_queued {
+            self.pending_focus_queued = true;
+            runtime_shared::scheduling::schedule_microtask(drain_pending_focus);
+        }
     }
 
     pub(crate) fn attach_states_impl(
@@ -3053,6 +3088,67 @@ pub(crate) fn dismiss_focus(backend: &RefCell<WgpuBackend>) -> bool {
         }
     }
     move_focus(backend, None)
+}
+
+/// A handle's `focus()` on a text field, attach-safe as on every backend
+/// (the `TextInputOps::focus` contract): a field in the mounted tree
+/// takes focus now; one realize hasn't inserted yet takes it when an
+/// attach (`insert`, `finish`) makes it reachable. The latest request
+/// wins and `blur()` cancels a pending one ([`PendingFocus`]), so when
+/// several `autofocus` fields mount together only the last one focuses,
+/// and its focus-within ancestors hear it (the chain is computed once
+/// it is in the tree).
+///
+/// [`PendingFocus`]: runtime_shared::primitives::text_input::PendingFocus
+pub(crate) fn request_focus(backend: &RefCell<WgpuBackend>, node: WgpuNode) {
+    use runtime_shared::primitives::text_input::FocusRequest;
+    let req = {
+        let Ok(mut b) = backend.try_borrow_mut() else { return };
+        let attached = b.is_attached(&node);
+        let req = b.pending_focus.request(node, attached);
+        if matches!(req, FocusRequest::Deferred) {
+            // The common case, realize inserting the subtree later in the
+            // same flush, is caught by the attach hooks; this drain covers
+            // a field that was attached by the time the request landed.
+            b.queue_pending_focus();
+        }
+        req
+    };
+    if let FocusRequest::Now(n) = req {
+        move_focus(backend, Some(n));
+    }
+}
+
+/// A `blur()` on `node`: drop its pending focus, if it has one.
+pub(crate) fn cancel_pending_focus(backend: &mut WgpuBackend, node: &WgpuNode) {
+    backend.pending_focus.cancel(|p| Rc::ptr_eq(p, node));
+}
+
+/// Focus the pending field if an attach has put it in the mounted tree;
+/// otherwise it keeps waiting. Runs as a microtask queued by
+/// [`WgpuBackend::queue_pending_focus`].
+fn drain_pending_focus() {
+    let Some(rc) = global_self().and_then(|w| w.upgrade()) else { return };
+    let ready = {
+        let Ok(mut b) = rc.try_borrow_mut() else { return };
+        b.pending_focus_queued = false;
+        let b = &mut *b;
+        let root = b.mounted_root.as_ref();
+        b.pending_focus.take_attached(|n| reaches(root, n))
+    };
+    // A field that went inert while it waited is skipped, as `focus()`
+    // on a disabled field is.
+    if let Some(n) = ready.filter(|n| !n.borrow().disabled) {
+        move_focus(&rc, Some(n));
+    }
+}
+
+/// Whether `target` is `root` or one of its descendants.
+fn reaches(root: Option<&WgpuNode>, target: &WgpuNode) -> bool {
+    fn walk(node: &WgpuNode, target: &WgpuNode) -> bool {
+        Rc::ptr_eq(node, target) || node.borrow().children.iter().any(|c| walk(c, target))
+    }
+    root.is_some_and(|r| walk(r, target))
 }
 
 /// `target` and its ancestors, outermost first, up to and including the

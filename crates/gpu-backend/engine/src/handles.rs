@@ -207,13 +207,16 @@ fn focus_field(node: &dyn Any) {
         return;
     }
     if let Some(rc) = crate::backend_impl::global_self().and_then(|w| w.upgrade()) {
-        crate::backend_impl::move_focus(&rc, Some(n.clone()));
+        crate::backend_impl::request_focus(&rc, n.clone());
     }
 }
 
 fn blur_field(node: &dyn Any) {
     let Some(n) = node.downcast_ref::<WgpuNode>() else { return };
     let Some(rc) = crate::backend_impl::global_self().and_then(|w| w.upgrade()) else { return };
+    if let Ok(mut b) = rc.try_borrow_mut() {
+        crate::backend_impl::cancel_pending_focus(&mut b, n);
+    }
     let focused = rc.try_borrow().is_ok_and(|b| b.focused_input.as_ref().is_some_and(|f| std::rc::Rc::ptr_eq(f, n)));
     // A programmatic blur is a dismiss: the field's `on_blur` may keep it.
     if focused {

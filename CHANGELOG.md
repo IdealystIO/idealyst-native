@@ -6641,6 +6641,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **render-wgpu** — `autofocus` and a handle's `focus()` are attach-safe
+  on the GPU engine, as on every other backend. A `focus()` on a field
+  realize had not inserted yet acted at once, so when several autofocus
+  fields mounted together each took and lost focus in turn, and no
+  container's focus-within `on_focus` heard it. The engine now keeps the
+  request (the shared `PendingFocus` slot) and focuses the field once an
+  insert puts it in the mounted tree: the last autofocus field wins, a
+  `blur()` before then cancels it, and a field in a dialog that opens
+  later takes focus when it mounts. [Primitives](docs/primitives.md).
+
 - **render-wgpu** — The GPU engine's overlay scrollbar thumb takes the
   theme's thumb color (`set_scrollbar_theme`); its own translucent black
   all but disappeared on a dark theme. Overlay scrollbars draw no track,
