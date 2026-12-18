@@ -63,7 +63,7 @@ target (§2.5) and marks the chart as a project component (§4.1).
 ```jsonc
 {
   "format": 2,
-  "kit": "32.0.0",                    // idea-ui release
+  "kit": "32.2.0",                    // idea-ui release
   "kind": "screen",
   "name": "SettingsScreen",
   "doc": "Profile, notifications and the danger zone.",
@@ -298,7 +298,8 @@ restyle slots. The project host also reads server signatures from source.
 
 **Which JSON can I read?** New files use format 2. The kit id is the
 idea-ui release. All screens in an app must name the same kit. An
-earlier patch of the installed major and minor opens silently. On
+earlier minor or patch of the installed major opens silently (a minor
+only adds to the kit). On
 other mismatches use the matching previewer or explicitly retarget
 with `set_file` on `kit` and run the checks again.
 
@@ -1036,7 +1037,7 @@ richer low-code action system and GPU rendering remain separate designs.
    project previews and export.
 3. Store brand tokens inline in the JSON. An app supplies one theme
    across its screens. There is no separate shared theme file.
-4. Open files targeting an earlier patch of the same release silently.
+4. Open files targeting an earlier minor or patch of the same major silently.
    Keep the warning for untargeted legacy files.
 5. Track optional tone generation (#3586) and missing slot code checks
    (#3587) separately. Include quoted edit diagnostics in 3a.

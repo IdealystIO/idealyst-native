@@ -2148,6 +2148,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Stock kit 32.2.0; a design for an earlier minor opens silently**
+  (`design-model` minor, `design-mcp` minor). The stock previewer is now
+  labelled with the idea-ui release it is built from (32.2.0), and it
+  installs as `preview/32.2.0/` beside design-mcp. A design pinned to an
+  earlier minor or patch of the same major (`"kit":"32.0.0"`) opens
+  without a retarget, since a minor release only adds to the kit. A later
+  kit or another major still needs the matching previewer. design-mcp's
+  packaged layout rules are back in step with idea-ui-layout's.
+  [Designing screens](crates/design/README.md#stock-web-preview).
+
 - **A live design preview in the browser** (`design-mcp` minor,
   `design-preview` and the new `design-studio`, both unpublished). The
   first design tool result that writes or shows a model starts the

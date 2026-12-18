@@ -3,7 +3,7 @@ use crate::{Model, Node, NodeKind, Tier, Value, Vocabulary, app::App, vocab::KIT
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const KIT: &str = "32.0.0";
+pub const KIT: &str = "32.2.0";
 pub const MAX_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_NODES: usize = 2000;
 pub const MAX_DEPTH: usize = 64;
@@ -60,6 +60,10 @@ impl Theme {
     }
 }
 
+/// Whether a design pinned to kit `request` opens in the `installed` kit
+/// without a retarget: the same major, at the same or an earlier minor and
+/// patch. A minor release only adds to the kit (props, components,
+/// tokens), so what a design names in an earlier minor still exists.
 fn compatible(request: &str, installed: &str) -> bool {
     fn version(s: &str) -> Option<[u32; 3]> {
         let mut parts = s.split('.');
@@ -73,7 +77,7 @@ fn compatible(request: &str, installed: &str) -> bool {
         }
         parts.next().is_none().then_some(v)
     }
-    matches!((version(request),version(installed)),(Some(a),Some(b)) if a[..2]==b[..2] && a[2]<=b[2])
+    matches!((version(request), version(installed)), (Some(a), Some(b)) if a[0] == b[0] && a[1..] <= b[1..])
 }
 
 pub fn target(format: u32, kit: Option<&str>, allow_legacy: bool) -> Result<(), String> {
@@ -359,6 +363,18 @@ mod tests {
         assert!(compatible("32.0.0", "32.0.2"));
         for id in ["32.0.3", "31.0.1", "32.1.0", "32.0", "bad"] {
             assert!(!compatible(id, "32.0.2"))
+        }
+    }
+
+    /// The kit moved to 32.2.0 and every file pinned to 32.0.0 (the
+    /// fixtures, people's designs) would have needed a retarget: an
+    /// earlier minor of the same major opens silently.
+    #[test]
+    fn regression_an_earlier_minor_of_the_same_major_opens_silently() {
+        assert!(compatible("32.0.0", "32.2.0"));
+        assert!(compatible("32.1.9", "32.2.0"));
+        for id in ["32.3.0", "32.2.1", "33.0.0", "31.9.0"] {
+            assert!(!compatible(id, "32.2.0"), "{id}");
         }
     }
 }

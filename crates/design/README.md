@@ -77,8 +77,9 @@ jq -n --slurpfile app design/workspace.app.json \
   '{app:$app[0],screens:{"design/projects.screen.json":$projects[0],"design/setup.screen.json":$setup[0]}}' > workspace.json
 ```
 
-New models use `"format":2,"kit":"32.0.0"`. A previous patch of the same
-major and minor opens silently. Other releases require the matching
+New models use `"format":2,"kit":"32.2.0"`. A design for an earlier minor
+or patch of the same major opens silently: a minor release only adds to
+the kit. Other releases (a later kit, another major) require the matching
 previewer or an explicit kit edit and recheck. To try an untargeted
 format 1 design, confirm in the browser or pass `try_legacy:true` to
 `design_preview`. Opening leaves the source alone. To pin it, use
@@ -115,8 +116,8 @@ that expose styles and skips placeholders.
 For a release, run `crates/design/preview/package.sh` at the workspace
 root with the Idealyst CLI on PATH. It builds the renderer and the live
 preview's studio (`studio/`). Serve the resulting
-`target/debug/preview/32.0.0/` as a static site and install the same
-directory as `preview/32.0.0/` beside the design-mcp executable.
+`target/debug/preview/32.2.0/` as a static site and install the same
+directory as `preview/32.2.0/` beside the design-mcp executable.
 Serve wasm as `application/wasm`. The native vocabulary generator and
 web renderer must use the same checkout. After packaging, exercise the
 installed app with `cargo test -p design-mcp -- --ignored --nocapture`.
