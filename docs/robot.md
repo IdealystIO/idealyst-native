@@ -390,8 +390,20 @@ innermost first, moves by the least that shows the whole element inside it —
 and, for the outermost, inside the window. Each moves only along the axes it
 scrolls (a horizontal tab strip never gets a vertical offset); an element
 bigger than its scroll view is aligned to the start; an element already in
-view moves nothing. It answers `{scrolled: [{element_id, x, y, page?}]}`, the
+view moves nothing. A scroller that moves lands on a whole logical pixel,
+rounded so the whole element shows, so it may move up to a pixel more than
+the least. Toolkits keep scroll offsets on a pixel grid (the web keeps whole
+CSS pixels at any pixel ratio). An exact fractional offset would be rounded
+back and leave a sliver of the element outside, and every later call would
+ask for the same offset. It answers `{scrolled: [{element_id, x, y, page?}]}`, the
 scrollers it moved and their new offsets.
+
+`visible` and `in_viewport` answer different questions. An element scrolled
+below the fold of a scroll view is still `visible`, because only an
+`overflow: hidden` ancestor or a hidden element counts against that, so a
+helper that waits for `visible` returns at once. To know whether it is on
+screen, read `in_viewport` (overlap), or compare `visible_frame` with the
+frame for the whole element.
 
 A released GPU target returns `RobotError::ElementGone` for frame queries
 and `scroll_into_view`, even during teardown while its registration still

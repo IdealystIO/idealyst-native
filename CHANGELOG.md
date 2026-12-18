@@ -6573,6 +6573,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **runtime-vocabulary** — The Robot's `scroll_into_view` now shows the
+  whole element when the offset that would show it falls between pixels.
+  On a phone, a CrewForge timesheet day's module-card row ended 0.3 px past
+  the bottom of the page's scroller. The robot asked for that exact
+  fractional offset, the browser kept whole CSS pixels and left the row
+  0.3 px out, and every retry asked for the same offset and moved nothing,
+  so tests that wait for the row to be wholly on screen timed out. A moved
+  scroller now lands on a whole logical pixel, rounded toward the side
+  that shows the whole element, so it may move up to a pixel more than the
+  least (#3665). Patch. [Robot](docs/robot.md#scrolling-into-view).
+
 - **backend-ios-mobile** — The Robot's `tap_native` on iOS no longer
   refuses a plain text as covered. A tap on a Table body cell's text was
   refused as covered by the cell around it, so the row never opened on

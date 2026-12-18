@@ -39,6 +39,8 @@ runtime-scene = { workspace = true }
 # which is what gives the bridge transport the Robot assertions ride on.
 runtime-shared = { workspace = true }
 idea-ui = { workspace = true }
+# `register_scene_extensions` registers its payloads for the module cards.
+table = { workspace = true }
 
 # `demo.page_cookies` reads `document.cookie` on web.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

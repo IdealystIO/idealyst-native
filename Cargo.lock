@@ -11256,6 +11256,7 @@ dependencies = [
  "runtime-scene",
  "runtime-shared",
  "runtime-vocabulary",
+ "table",
  "web-glue",
 ]
 

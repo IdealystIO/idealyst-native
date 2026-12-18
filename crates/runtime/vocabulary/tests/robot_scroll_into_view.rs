@@ -258,6 +258,55 @@ fn a_scrolling_element_that_is_not_a_scroll_view_is_scrolled_too() {
     robot.reset();
 }
 
+/// Regression (LumiTask #3665): at phone width a module card's row ended
+/// 0.3 px past the bottom of the page's scroller, and `scroll_into_view`
+/// asked for the exact offset that would bring its end to the scroller's.
+/// The web stores whole CSS pixels, so the page settled on the pixel below
+/// and left the row 0.3 px out; every retry asked for the same offset and
+/// moved nothing. A moved scroller now lands on a whole pixel, rounded
+/// toward the side that shows the whole element: up when bringing its end
+/// in, down when bringing its start in.
+///
+/// A browser's rounding is what made it stick, so the closest reachable
+/// path is the offsets the robot asks host-mock for; the web side was
+/// reproduced in headless Chrome at 390×844 @3x (the page settled at 1024
+/// for 1024.3 and left the row at y 824.3, its bottom at 844.3), and
+/// robot-e2e-demo's `module_card_rows_scroll_wholly_into_view_on_a_phone`
+/// drives it there.
+#[test]
+fn regression_a_row_a_fraction_past_the_scrollers_edge_is_scrolled_wholly_into_view() {
+    let robot = Robot::new();
+    robot.reset();
+    let h = Harness::new();
+    let _r = h.world.enter(|| {
+        realize(&h.backend, &h.registry, view().test_id("day").child(pressable(|| {}).test_id("row").build()).build())
+    });
+    runtime_shared::viewport::set_viewport_size(runtime_shared::viewport::ViewportSize { width: 390.0, height: 844.0 });
+    // The day's scroller fills the window below a 194 px header.
+    h.shared.frames.borrow_mut().insert(0, rect(0.0, 194.0, 390.0, 650.0));
+    // The row's bottom is 1868.3 - 844 = 1024.3 px below the scroller's.
+    h.shared.frames.borrow_mut().insert(1, rect(33.0, 1848.3, 107.0, 20.0));
+    h.shared.scroll_ports.borrow_mut().insert(0, port(0.0, 0.0, 0.0, 2000.0, None));
+    host_mock::take_handle_log();
+
+    let moved = robot.scroll_into_view(&find(&robot, "row")).unwrap();
+
+    // Up to the next whole pixel: the row ends at 843.3, inside.
+    assert_eq!(moved, vec![ScrollMove { scroll_view: find(&robot, "day").id, page: false, x: 0.0, y: 1025.0 }]);
+    assert_eq!(host_mock::take_handle_log(), ["set_scroll_offset 0 1025 n0"]);
+
+    // Scrolled 1024 down with the row 40.7 px above the scroller's top:
+    // down to the whole pixel below 983.3, so the row starts inside.
+    h.shared.scroll_ports.borrow_mut().insert(0, port(0.0, 1024.0, 0.0, 2000.0, None));
+    h.shared.frames.borrow_mut().insert(1, rect(33.0, 153.3, 107.0, 20.0));
+
+    let moved = robot.scroll_into_view(&find(&robot, "row")).unwrap();
+
+    assert_eq!(moved, vec![ScrollMove { scroll_view: find(&robot, "day").id, page: false, x: 0.0, y: 983.0 }]);
+    assert_eq!(host_mock::take_handle_log(), ["set_scroll_offset 0 983 n0"]);
+    robot.reset();
+}
+
 /// A `scroll_view` that grew to its content (its range is 0) has nothing
 /// to scroll: it is passed over, and the scroller outside it moves. Asking
 /// it would have "moved" a scroller that cannot move, every retry.

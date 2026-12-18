@@ -39,9 +39,12 @@
 //! ```
 
 use idea_ui::theme::IdeaThemeRef;
-use idea_ui::{install_idea_theme, light_theme, typography_kind, Stack, StackGap, StackPadding, Typography};
+use idea_ui::{
+    install_idea_theme, light_theme, typography_kind, ColumnPin, Stack, StackGap, StackPadding, Table, TableCell, TableColumn,
+    TableDensity, TableRow, TableScroller, Typography,
+};
 use runtime_core::{
-    app_focused, app_visible, reduce_motion, signal, stylesheet, system_color_scheme, text, ui, BlurOutcome, Color,
+    app_focused, app_visible, component, reduce_motion, signal, stylesheet, system_color_scheme, text, ui, BlurOutcome, Color,
     ColorScheme, Element, FlexDirection, IntoElement, JustifyContent, KeyEvent, KeyOutcome, KeyboardKind, Length,
     Overflow, Signal, StyleRules,
 };
@@ -50,14 +53,21 @@ use runtime_core::{
 mod e2e;
 
 // ---------------------------------------------------------------------------
-// Per-target registration hooks (no custom extensions; present for parity
-// with the other examples — the sidecar hook is set only by the generated
-// runtime-server wrapper).
+// Per-target registration hook: the SDK payloads the screens use (the
+// sidecar hook is set only by the generated runtime-server wrapper).
 // ---------------------------------------------------------------------------
 
-pub fn register_scene_extensions<H: runtime_scene::Host>(
-    _registry: &mut runtime_scene::Registry<H>,
-) {
+pub fn register_scene_extensions<H>(registry: &mut runtime_scene::Registry<H>)
+where
+    H: runtime_scene::Host
+        + runtime_vocabulary::style_attach::StyleServices
+        + runtime_vocabulary::caps::InputOps
+        + runtime_vocabulary::caps::IntrospectionOps
+        + 'static,
+{
+    // The module cards' `Table`s (`module_cards_section`) lower to the
+    // table SDK's payloads on web.
+    table::register(registry);
 }
 
 /// Android entry: the generated wrapper's `attach` mounts `scene_app()`.
@@ -137,6 +147,9 @@ pub fn app() -> Element {
     TALL_PAGE.with(|c| c.set(Some(tall_page)));
     runtime_vocabulary::robot_fn::register(set_tall_page::robot());
     runtime_vocabulary::robot_fn::register(page_scroll_y::robot());
+    let module_cards: Signal<bool> = signal(false);
+    MODULE_CARDS.with(|c| c.set(Some(module_cards)));
+    runtime_vocabulary::robot_fn::register(set_module_cards::robot());
 
     // The screen is taller than a phone's window, so it scrolls: a
     // vertical `scroll_view` filling the window holds it, as an app's
@@ -146,11 +159,120 @@ pub fn app() -> Element {
     ui! {
         view() {
             scroll_view(style = PageScroll(), test_id = "page") {
-                screen(count, show_secret, name, name_focus)
+                DemoScreen(
+                    count = count,
+                    show_secret = show_secret,
+                    name = name,
+                    name_focus = name_focus,
+                    module_cards = module_cards,
+                )
             }
-            tall_page_end(tall_page)
+            TallPageEnd(on = tall_page)
             cover
             dialog(dialog_open)
+        }
+    }
+}
+
+thread_local! {
+    static MODULE_CARDS: std::cell::Cell<Option<Signal<bool>>> = const { std::cell::Cell::new(None) };
+}
+
+/// Show (or hide) [`module_cards_section`] at the end of the screen.
+#[runtime_core::robot_fn(name = "demo.set_module_cards")]
+fn set_module_cards(on: bool) -> Result<(), String> {
+    let cards = MODULE_CARDS.with(|c| c.get()).ok_or("the app has not mounted")?;
+    cards.set(on);
+    Ok(())
+}
+
+/// How many cards [`module_cards_section`] stacks, and the rows in each.
+const MODULE_CARD_COUNT: usize = 8;
+const MODULE_CARD_ROWS: usize = 4;
+/// Value columns per card: with the pinned name column, wider than a
+/// phone, so each table scrolls sideways inside its card.
+const MODULE_CARD_COLUMNS: usize = 5;
+const MODULE_NAME_WIDTH: f32 = 140.0;
+const MODULE_VALUE_WIDTH: f32 = 110.0;
+
+/// A stack of module cards taller than a phone's window, as a timesheet
+/// day lays them out: each card a framed `Table` with a title in its
+/// header slot, a pinned name column and more value columns than fit, in
+/// its own horizontal scroller, the cards at the end of the screen in the
+/// page's vertical scroll view. A row in a card is below the fold until
+/// the page scrolls to it —
+/// `module_card_rows_scroll_wholly_into_view_on_a_phone` (LumiTask #3665).
+fn module_cards_section() -> Element {
+    let scrollers: Vec<TableScroller> = (0..MODULE_CARD_COUNT).map(|_| TableScroller::new()).collect();
+    ui! {
+        Stack(gap = StackGap::Lg) {
+            // Puts every row below it a fraction of a pixel off the grid,
+            // where an app's line heights put rows: CrewForge's sat at
+            // y 824.3. A reveal there has to land on a whole pixel.
+            view(style = OffGridNudge()) {}
+            Typography(content = "Module cards".to_string(), kind = typography_kind::H1)
+            for (card, scroller) in scrollers.into_iter().enumerate() {
+                ModuleCard(card = card, scroller = scroller)
+            }
+        }
+    }
+}
+
+/// One card of [`module_cards_section`]: rows `Card {card} row {n}`.
+#[component]
+fn ModuleCard(#[prop(static)] card: usize, #[prop(static)] scroller: TableScroller) -> Element {
+    let mut columns = vec![TableColumn::new("name").width(MODULE_NAME_WIDTH).truncate().pinned(ColumnPin::Left)];
+    for c in 0..MODULE_CARD_COLUMNS {
+        columns.push(TableColumn::new(format!("v{c}").as_str()).width(MODULE_VALUE_WIDTH));
+    }
+    let title = ui! { Typography(content = format!("Card {card}"), kind = typography_kind::H3) };
+    ui! {
+        view(style = ModuleCardSlot()) {
+            Table(
+                scroll_x = true,
+                scroller = Some(scroller),
+                density = TableDensity::Compact,
+                header_slot = Some(title),
+                columns = columns,
+            ) {
+                TableRow {
+                    TableCell(header = true, text = Some("Name".to_string()))
+                    for c in 0..MODULE_CARD_COLUMNS {
+                        TableCell(header = true, text = Some(format!("Value {c}")))
+                    }
+                }
+                for row in 0..MODULE_CARD_ROWS {
+                    TableRow {
+                        TableCell(text = Some(format!("Card {card} row {row}")))
+                        for c in 0..MODULE_CARD_COLUMNS {
+                            TableCell(text = Some(format!("{}", card * 100 + row * 10 + c)))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The height of [`OffGridNudge`]: under a pixel, and not a multiple of
+/// any device pixel (1/2, 1/3 px).
+const OFF_GRID_NUDGE_PX: f32 = 0.3;
+
+stylesheet! {
+    pub OffGridNudge<IdeaThemeRef> {
+        base(_t) {
+            height: Length::Px(OFF_GRID_NUDGE_PX),
+            flex_shrink: 0.0,
+        }
+    }
+}
+
+stylesheet! {
+    pub ModuleCardSlot<IdeaThemeRef> {
+        base(_t) {
+            min_width: Length::pct(100.0),
+            max_width: Length::pct(100.0),
+            flex_direction: FlexDirection::Column,
         }
     }
 }
@@ -159,7 +281,7 @@ thread_local! {
     static TALL_PAGE: std::cell::Cell<Option<Signal<bool>>> = const { std::cell::Cell::new(None) };
 }
 
-/// Show (or hide) [`tall_page_end`].
+/// Show (or hide) [`TallPageEnd`].
 #[runtime_core::robot_fn(name = "demo.set_tall_page")]
 fn set_tall_page(on: bool) -> Result<(), String> {
     let tall = TALL_PAGE.with(|c| c.get()).ok_or("the app has not mounted")?;
@@ -191,7 +313,8 @@ fn page_scroll_y() -> Result<f64, String> {
 /// holds. On the web the document itself scrolls to reach the button —
 /// the path `regression_click_reaches_a_button_below_the_fold_of_a_page`
 /// tests. A native window doesn't scroll, so there it stays out of reach.
-fn tall_page_end(on: Signal<bool>) -> Element {
+#[component]
+fn TallPageEnd(#[prop(static)] on: Signal<bool>) -> Element {
     let taps: Signal<i32> = signal(0);
     runtime_vocabulary::robot::watch_signal("page_bottom_taps", taps);
     ui! {
@@ -460,7 +583,7 @@ fn todo_style(done: bool) -> StyleRules {
     StyleRules { strikethrough: Some(done), ..Default::default() }
 }
 
-/// How many tabs [`tab_strip`] holds before its last one.
+/// How many tabs [`TabStrip`] holds before its last one.
 const TAB_COUNT: i32 = 40;
 /// What the last tab sets the counter to.
 const LAST_TAB: i32 = 100;
@@ -468,7 +591,8 @@ const LAST_TAB: i32 = 100;
 /// A tab bar wider than any window, as a phone's scrolling tab strip is:
 /// its last tab starts off screen, so a test reaches it only by scrolling
 /// the strip — what `click()` does first.
-fn tab_strip(count: Signal<i32>) -> Element {
+#[component]
+fn TabStrip(#[prop(static)] count: Signal<i32>) -> Element {
     ui! {
         scroll_view(horizontal = true, test_id = "tabs") {
             view(style = tab_row_style()) {
@@ -491,9 +615,9 @@ stylesheet! {
 
 stylesheet! {
     pub TabRow<IdeaThemeRef> {
-        base(_t) {
+        base(t) {
             flex_direction: FlexDirection::Row,
-            gap: Length::Px(12.0),
+            gap: t.spacing.md(),
         }
     }
 }
@@ -568,7 +692,14 @@ struct NameFocus {
     blurs: Signal<i32>,
 }
 
-fn screen(count: Signal<i32>, show_secret: Signal<bool>, name: Signal<String>, name_focus: NameFocus) -> Element {
+#[component]
+fn DemoScreen(
+    #[prop(static)] count: Signal<i32>,
+    #[prop(static)] show_secret: Signal<bool>,
+    #[prop(static)] name: Signal<String>,
+    #[prop(required, static)] name_focus: NameFocus,
+    #[prop(static)] module_cards: Signal<bool>,
+) -> Element {
     // Button handlers. `Signal` is `Copy`, so each closure captures its
     // own copy.
     let inc = move || count.set(count.get() + 1);
@@ -615,7 +746,7 @@ fn screen(count: Signal<i32>, show_secret: Signal<bool>, name: Signal<String>, n
             // — A to-do with an email field —
             todo_section()
             // — Tabs —
-            tab_strip(count)
+            TabStrip(count = count)
             // — Submit on Enter —
             submit_field()
             // — Tab order —
@@ -652,6 +783,10 @@ fn screen(count: Signal<i32>, show_secret: Signal<bool>, name: Signal<String>, n
             responsive_section()
             // — The end of a screen taller than a phone's window —
             button(label = "Page end", on_click = move || page_end_taps.set(page_end_taps.get() + 1), test_id = "page-end")
+            // — Module cards below it, while `demo.set_module_cards` shows them —
+            if module_cards.get() {
+                module_cards_section()
+            }
         }
     }
 }

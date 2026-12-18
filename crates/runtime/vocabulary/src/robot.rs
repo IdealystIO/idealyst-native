@@ -1780,17 +1780,32 @@ pub fn style_json(source: StyleSource, s: &ResolvedStyle) -> String {
     serde_json::json!({ "source": source.as_str(), "style": serde_json::Value::Object(m) }).to_string()
 }
 
-/// The least scroll along one axis that brings `[start, start + len)`
-/// inside `[port, port + port_len)`: `0` when it is already inside;
-/// aligned to the start when it is longer than the port.
-fn reveal_shift(start: f32, len: f32, port: f32, port_len: f32) -> f32 {
+/// The scroll offset along one axis, from offset `at`, that brings
+/// `[start, start + len)` inside `[port, port + port_len)` by the least
+/// move: `at` when it is already inside; aligned to the start when it is
+/// longer than the port.
+///
+/// A moved offset is a whole logical pixel, rounded toward the side that
+/// keeps the aligned edge inside (down when aligning the start, up when
+/// aligning the end). Toolkits keep scroll offsets on a pixel grid and
+/// round what they are asked for: the web stores whole CSS pixels at any
+/// pixel ratio. Asked for the exact offset 1024.3 to bring an element's
+/// end to the port's, a page settles at 1024 and leaves the element 0.3 px
+/// past the port, and every later call asks for 1024.3 again and moves
+/// nothing, so the element can never be brought wholly on screen. A whole
+/// logical pixel lands exactly on every grid in use: the web's CSS pixels,
+/// UIKit's and AppKit's points (whole device pixels at any scale), and
+/// Android, whose views and scroll offsets sit on whole device pixels, so
+/// a target past the needed offset stays past it when `scrollBy` rounds
+/// to the nearest device pixel.
+fn reveal_offset(at: f32, start: f32, len: f32, port: f32, port_len: f32) -> f32 {
     let (end, port_end) = (start + len, port + port_len);
     if start >= port && end <= port_end {
-        0.0
+        at
     } else if len > port_len || start < port {
-        start - port
+        (at + start - port).floor()
     } else {
-        end - port_end
+        (at + end - port_end).ceil()
     }
 }
 
@@ -2722,6 +2737,11 @@ impl Robot {
     /// window, for the outermost one. An element larger than a scroller is
     /// aligned to its top/left. A scroller moves only along the axes it
     /// scrolls, and never past its range. Already visible: nothing moves.
+    /// A moved scroller lands on a whole logical pixel, rounded so the
+    /// whole element shows (up to a pixel more than the least): a toolkit
+    /// rounds a fractional offset to its own pixel grid and would leave a
+    /// sliver of the element outside, and every later call would ask for
+    /// the same offset and move nothing.
     /// Returns the scrollers it moved, with their new offsets.
     ///
     /// The scrollers are every registered ancestor the toolkit scrolls —
@@ -2859,7 +2879,7 @@ impl Robot {
                 if range == Some(0.0) {
                     return at;
                 }
-                let to = (at + reveal_shift(start, len, port_start, port_len)).max(0.0);
+                let to = reveal_offset(at, start, len, port_start, port_len).max(0.0);
                 // The far end is the toolkit's to clamp when the range is
                 // unknown.
                 range.map_or(to, |max| to.min(max))

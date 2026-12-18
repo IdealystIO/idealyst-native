@@ -528,3 +528,31 @@ fn a_phone_test_runs_only_on_a_phone(app: &mut App) {
     let class = app.device_class();
     assert_eq!(class.form, Some(robot_test::Form::Phone), "{class:?}");
 }
+
+/// Regression (LumiTask #3665): on a phone, a row in one of a page's module
+/// cards (each a framed table in its own horizontal scroller, inside the
+/// page's vertical scroll view) is scrolled wholly into the window. The
+/// rows sit a fraction of a pixel off the grid; `scroll_into_view` asked
+/// for the exact offset that brought a row's end to the window's, the
+/// browser kept whole CSS pixels and left the row 0.3 px past the bottom
+/// edge, and every retry asked for the same offset and moved nothing.
+#[idea_test(form = phone)]
+fn module_card_rows_scroll_wholly_into_view_on_a_phone(app: &mut App) {
+    app.call_function("demo.set_module_cards", json!({ "on": true }));
+    let height = app.viewport().height;
+    // Down the page card by card, then back up to the first, so the
+    // reveal aligns rows to both edges of the window.
+    for card in [1, 3, 5, 7, 0] {
+        let row = format!("Card {card} row 3");
+        app.label(&row).scroll_into_view();
+        let id = app.call("find_element", json!({ "label": row }))["id"].as_u64().expect("the row is registered");
+        let f = app.call("get_absolute_frame", json!({ "element_id": id }));
+        let (y, h) = (f["y"].as_f64().unwrap(), f["height"].as_f64().unwrap());
+        assert!(y >= 0.0 && y + h <= height, "{row} sits at y {y}..{} in a {height} px window", y + h);
+        // Shown whole, a second reveal moves nothing.
+        app.label(&row).scroll_into_view();
+        let again = app.call("get_absolute_frame", json!({ "element_id": id }));
+        assert_eq!(again["y"], f["y"], "{row} moved on a second scroll_into_view");
+    }
+    app.call_function("demo.set_module_cards", json!({ "on": false }));
+}
