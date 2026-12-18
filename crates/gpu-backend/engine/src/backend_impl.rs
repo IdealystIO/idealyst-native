@@ -143,6 +143,9 @@ pub struct WgpuBackend {
     /// Every live virtualizer's content node, for the renderer's
     /// per-frame window passes (`crate::virtualizer`).
     pub(crate) virtualizers: Vec<std::rc::Weak<RefCell<crate::node::NodeData>>>,
+    /// Every live `virtual_grid`'s content node, for the same passes
+    /// (`crate::virtual_grid`).
+    pub(crate) virtual_grids: Vec<std::rc::Weak<RefCell<crate::node::NodeData>>>,
     /// Scrollers watched for the reader arriving at their end
     /// (`observe_scroll_end`), sampled after each frame's layout.
     pub(crate) scroll_end_watchers: Vec<crate::scroll_end::EndWatcher>,
@@ -335,6 +338,7 @@ impl WgpuBackend {
             scroll_view_layouts: crate::sticky::ScrollViewLayouts::new(),
             released_graphics: Vec::new(),
             virtualizers: Vec::new(),
+            virtual_grids: Vec::new(),
             scroll_end_watchers: Vec::new(),
             image_asset_bytes: std::collections::HashMap::new(),
             images: Default::default(),
@@ -2549,13 +2553,12 @@ impl WgpuBackend {
             self.roots.push(node.clone());
             return node;
         }
-        // Otherwise: visible "kind X not registered" text, so author code
-        // that mounted an external with no handler sees the missing wiring
-        // at runtime instead of an empty rect.
-        let msg = format!(
-            "External \"{type_name}\" not registered on wgpu \
-             — the SDK leaf must register a scene handler for its payload"
-        );
+        // Otherwise: visible text naming what is missing, so the author
+        // sees it at runtime instead of an empty rect. A built-in primitive
+        // this engine has not implemented reaches here through
+        // `missing_primitive_placeholder` (`type_name` names it): that is
+        // this backend's gap, not an SDK's, and says so.
+        let msg = missing_external_message(type_id, type_name);
         self.create_text_impl(&msg, a11y)
     }
 
@@ -2564,6 +2567,57 @@ impl WgpuBackend {
         if let NodeKind::NativeView { .. } = data.kind {
             self.native_views.borrow_mut().release(data.layout);
         }
+    }
+}
+
+/// The text `create_external_impl` shows for a node it cannot build: a
+/// built-in primitive the GPU engine does not implement yet
+/// (`runtime_vocabulary::caps::is_missing_primitive`), or a third-party
+/// payload whose SDK registered no scene handler for this host.
+pub(crate) fn missing_external_message(type_id: std::any::TypeId, type_name: &str) -> String {
+    if runtime_vocabulary::caps::is_missing_primitive(type_id) {
+        format!("Primitive \"{type_name}\" is not implemented on the GPU backend yet")
+    } else {
+        format!(
+            "External \"{type_name}\" not registered on wgpu \
+             — the SDK leaf must register a scene handler for its payload"
+        )
+    }
+}
+
+#[cfg(test)]
+mod missing_external_message_tests {
+    use super::missing_external_message;
+    use runtime_vocabulary::caps::ExternalOps;
+
+    /// A built-in primitive the engine lacked (`virtual_grid` before this
+    /// backend had a grid engine) read "External … not registered on wgpu —
+    /// the SDK leaf must register a scene handler", sending the author to an
+    /// SDK that does not exist. It names the backend's own gap; a
+    /// third-party payload with no handler keeps the SDK message.
+    #[test]
+    fn regression_missing_primitive_placeholder_blamed_the_sdk_leaf() {
+        let host = crate::Host::new(
+            std::rc::Rc::new(crate::native_skin::NativeSkin::new(runtime_shared::Platform::MacOs)),
+            runtime_shared::ColorScheme::Light,
+        );
+        let node = host
+            .backend()
+            .borrow_mut()
+            .missing_primitive_placeholder("virtual_grid (this backend has no two-axis grid engine)");
+        let msg = match &node.borrow().kind {
+            crate::node::NodeKind::Text { content } => content.clone(),
+            other => panic!("a text placeholder, got {other:?}"),
+        };
+        assert_eq!(
+            msg,
+            "Primitive \"virtual_grid (this backend has no two-axis grid engine)\" is not implemented on the GPU backend yet"
+        );
+        assert!(!msg.contains("SDK"), "{msg}");
+
+        struct SomeSdkPayload;
+        let msg = missing_external_message(std::any::TypeId::of::<SomeSdkPayload>(), "SomeSdkPayload");
+        assert!(msg.contains("not registered on wgpu") && msg.contains("SDK leaf"), "{msg}");
     }
 }
 

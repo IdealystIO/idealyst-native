@@ -67,6 +67,7 @@ mod text_field;
 mod text_select;
 pub mod time;
 mod touch_select;
+mod virtual_grid;
 mod virtualizer;
 pub mod widgets;
 

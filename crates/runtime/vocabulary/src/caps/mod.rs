@@ -42,7 +42,7 @@ pub use a11y::{
 };
 pub use app::{AppEnvOps, HostOutput, LifecycleOps};
 pub use batch::BatchOps;
-pub use external::{DocumentOps, ExternalOps};
+pub use external::{is_missing_primitive, DocumentOps, ExternalOps};
 pub use input::{InputOps, PressableOps, ViewOps};
 pub use key_press::{KeyChord, KeyPress};
 pub use media::{IconOps, ImageOps, LinkOps};

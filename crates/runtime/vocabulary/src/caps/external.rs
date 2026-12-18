@@ -40,15 +40,16 @@ pub trait ExternalOps: Host {
         // default no-op
     }
 
-    /// Fallback node for a primitive family this backend was compiled
-    /// without (`prim-*` feature mismatch): a visible, labeled
-    /// "unsupported" box via [`create_external`](Self::create_external).
-    /// Not meant to be overridden. The local `MissingPrimitive` TypeId is
-    /// unknown to every registry, so the backend renders its generic
-    /// unsupported box.
+    /// Fallback node for a primitive this backend does not implement (a
+    /// `prim-*` feature compiled out, or a cap the backend has not
+    /// implemented yet): a visible, labeled "unsupported" box via
+    /// [`create_external`](Self::create_external). Not meant to be
+    /// overridden. The `MissingPrimitive` TypeId is unknown to every
+    /// registry, so the backend renders its generic unsupported box; a
+    /// backend that words that box itself tells this case from a
+    /// third-party payload with no handler by [`is_missing_primitive`].
     #[doc(hidden)]
     fn missing_primitive_placeholder(&mut self, label: &'static str) -> Self::Node {
-        struct MissingPrimitive;
         let payload: Rc<dyn Any> = Rc::new(());
         self.create_external(
             std::any::TypeId::of::<MissingPrimitive>(),
@@ -57,6 +58,19 @@ pub trait ExternalOps: Host {
             &AccessibilityProps::default(),
         )
     }
+}
+
+/// The payload type [`ExternalOps::missing_primitive_placeholder`] creates
+/// its node under. Private: nothing else can construct one.
+struct MissingPrimitive;
+
+/// Whether `create_external` was reached for a built-in primitive this
+/// backend does not implement ([`ExternalOps::missing_primitive_placeholder`],
+/// `type_name` then names the primitive) rather than for a third-party
+/// payload whose SDK registered no handler. The two need different
+/// messages: the first is the backend's gap, the second the SDK's.
+pub fn is_missing_primitive(type_id: std::any::TypeId) -> bool {
+    type_id == std::any::TypeId::of::<MissingPrimitive>()
 }
 
 /// Document-backed structural affordances: real HTML tags, id/class/

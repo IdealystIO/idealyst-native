@@ -1434,10 +1434,88 @@ impl caps::SafeAreaOps for WgpuBackend {
     }
 }
 
-// No two-axis grid engine on this backend yet; every `GridOps`
-// method defaults, so `virtual_grid` reports itself as an
-// unsupported primitive instead of silently rendering nothing.
-impl caps::GridOps for WgpuBackend {}
+impl caps::GridOps for WgpuBackend {
+    fn create_virtual_grid(
+        &mut self,
+        callbacks: primitives::virtual_grid::GridCallbacks<Self::Node>,
+        overscan: primitives::virtual_grid::GridOverscan,
+        a11y: &AccessibilityProps,
+    ) -> Self::Node {
+        // Dispatch-site glue, as `create_virtualizer`'s: mount/release
+        // build and drop cells from the frame passes, WORLD-ENTERED
+        // (`mount_cell` realizes — creation-side work that aborts outside
+        // `World::enter`), then flush. Counts, sizes and keys are pure
+        // reads and stay unwrapped.
+        let primitives::virtual_grid::GridCallbacks {
+            col_count,
+            row_count,
+            col_width,
+            row_height,
+            cell_key,
+            mount_cell,
+            release_cell,
+            on_scroll,
+        } = callbacks;
+        let callbacks = primitives::virtual_grid::GridCallbacks {
+            col_count,
+            row_count,
+            col_width,
+            row_height,
+            cell_key,
+            mount_cell: {
+                let f = mount_cell;
+                Rc::new(move |c, r| {
+                    let mounted = enter_mounted_world(|| f(c, r));
+                    schedule_flush();
+                    mounted
+                })
+            },
+            release_cell: {
+                let f = release_cell;
+                Rc::new(move |id| {
+                    enter_mounted_world(|| f(id));
+                    schedule_flush();
+                })
+            },
+            on_scroll: on_scroll.map(|f| -> Rc<dyn Fn(f32, f32)> {
+                Rc::new(move |x, y| {
+                    f(x, y);
+                    schedule_flush();
+                })
+            }),
+        };
+        crate::virtual_grid::create(self, callbacks, overscan, a11y)
+    }
+
+    fn set_virtual_grid_frozen(&mut self, node: &Self::Node, frozen: primitives::virtual_grid::FrozenPanes) {
+        crate::virtual_grid::set_frozen(node, frozen);
+    }
+
+    fn set_virtual_grid_recycling(
+        &mut self,
+        node: &Self::Node,
+        recycling: primitives::virtual_grid::GridRecycling,
+    ) {
+        // `rebind_cell` stages a write; the frame pass flushes the batch
+        // before it lays the rebound cells out.
+        crate::virtual_grid::set_recycling(node, recycling);
+    }
+
+    fn virtual_grid_data_changed(&mut self, node: &Self::Node) {
+        crate::virtual_grid::data_changed(node);
+    }
+
+    fn release_virtual_grid(&mut self, node: &Self::Node) {
+        crate::virtual_grid::release(node);
+    }
+
+    fn make_virtual_grid_handle(&self, node: &Self::Node) -> primitives::virtual_grid::VirtualGridHandle {
+        primitives::virtual_grid::VirtualGridHandle::new(
+            Rc::new(node.clone()),
+            &crate::virtual_grid::WGPU_VIRTUAL_GRID_OPS,
+        )
+    }
+}
 
 impl caps::VirtualizerOps for WgpuBackend {
     fn create_virtualizer(

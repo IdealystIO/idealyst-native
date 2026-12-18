@@ -453,6 +453,12 @@ pub enum NodeKind {
         horizontal: bool,
         state: Rc<RefCell<crate::virtualizer::VirtState>>,
     },
+    /// A `virtual_grid`'s content: the grid-sized node inside its two-axis
+    /// `ScrollView` whose children are the mounted cells' slots
+    /// (`crate::virtual_grid`).
+    VirtualGrid {
+        state: Rc<RefCell<crate::virtual_grid::GridState>>,
+    },
     /// Stack-based navigator. Not constructed by any current mount
     /// path (the navigator variants are dormant substrate — see
     /// `DRAWER_WIDTH_RATIO`). The renderer paints only the
@@ -678,6 +684,7 @@ impl std::fmt::Debug for NodeKind {
             NodeKind::Virtualizer { horizontal, .. } => {
                 write!(f, "Virtualizer(horizontal={horizontal})")
             }
+            NodeKind::VirtualGrid { .. } => f.write_str("VirtualGrid"),
             NodeKind::Navigator { scope_ids, .. } => {
                 write!(f, "Navigator(depth={})", scope_ids.borrow().len())
             }

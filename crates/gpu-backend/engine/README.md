@@ -86,6 +86,26 @@ extent. Ordinary absolute children count toward it. The renderer lays out
 each portal against the viewport in a separate pass, so the extent walk
 skips the portal and its descendants.
 
+## Virtualized lists and grids
+
+`flat_list` / `virtualizer` (`src/virtualizer.rs`) and `virtual_grid`
+(`src/virtual_grid.rs`, which idea-ui's virtualized `Table` is built on) are
+scroll views whose rows or cells mount and release from the frame's layout
+step (`renderer::lay_out`): the window is diffed before layout, the
+viewport read back after it, and a change is laid out again before the frame
+draws.
+
+A grid cell sits in a backend-owned, absolutely positioned slot. Frozen rows
+and columns (`FrozenPanes`) are placed at `GridMetrics::display_origin` for
+the current scroll, so they are held at the viewport edges in layout, and
+paint, hit-testing, the Robot and accessibility all see them where they are
+drawn. A sortable header stays clickable after the rows scroll under it.
+Frozen cells draw above scrolling ones, and corners draw above both. Cells
+built with `virtual_grid_recycled` are rebound to new positions, and the
+rebind is flushed before layout. Scrollbars overlay the content, so
+`VirtualGridHandle::scrollport` is the scroller's content box with no
+scrollbar thickness.
+
 ## Animated property writes
 
 `WgpuViewOps` / `WgpuTextOps` **must override** `set_animated_f32` /

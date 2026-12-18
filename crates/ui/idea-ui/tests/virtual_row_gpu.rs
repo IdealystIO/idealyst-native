@@ -1,6 +1,8 @@
-//! The GPU backend has no two-axis grid host. Mount the table's own
-//! recyclable cell renderer in the frame and supply the position signal
-//! a scrolling grid updates. This exercises the actual view and shader.
+//! The table's recyclable cell renderer on its own: mounted straight into
+//! the frame with a position signal standing in for the grid's rebind, so
+//! one cell's row-opacity paint is checked through the actual view and
+//! shader. The whole virtualized table on the GPU engine's grid is
+//! `virtual_table_gpu.rs`.
 #![cfg(all(feature = "table", not(target_arch = "wasm32")))]
 
 use idea_theme::theme::{install_idea_theme, light_theme};

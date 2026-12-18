@@ -4709,8 +4709,10 @@ const VIRTUALIZER_LAYOUT_PASSES: usize = 4;
 /// Virtualizers mount the rows near their viewport before layout and read
 /// the result back after it; a change (a row measured, a re-window) is
 /// laid out again before anything is drawn, so no row is painted at its
-/// estimate. The passes converge: one changes nothing once sizes and the
-/// window are stable. Then the scroll-end watchers are sampled and the
+/// estimate. `virtual_grid`s do the same with their cells (a new viewport
+/// re-windows them before the frame draws). The passes converge: one
+/// changes nothing once sizes and the window are stable. Then the
+/// scroll-end watchers are sampled and the
 /// `on_layout` subscribers whose view changed size are told
 /// (`crate::layout_subs`).
 ///
@@ -4722,12 +4724,20 @@ pub fn lay_out(backend: &Rc<RefCell<crate::WgpuBackend>>, viewport: [f32; 2]) {
         let _t = crate::phase_timer::PhaseTimer::start("virtualizer_before_layout");
         crate::virtualizer::before_layout(backend);
     }
+    {
+        let _t = crate::phase_timer::PhaseTimer::start("virtual_grid_before_layout");
+        crate::virtual_grid::before_layout(backend);
+    }
     layout_pass(backend, viewport);
     for _ in 0..VIRTUALIZER_LAYOUT_PASSES {
         let more = {
             let _t = crate::phase_timer::PhaseTimer::start("virtualizer_after_layout");
             crate::virtualizer::after_layout(backend)
         };
+        let more = {
+            let _t = crate::phase_timer::PhaseTimer::start("virtual_grid_after_layout");
+            crate::virtual_grid::after_layout(backend)
+        } || more;
         if !more {
             break;
         }

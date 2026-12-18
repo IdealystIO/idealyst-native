@@ -2148,6 +2148,23 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`virtual_grid` and the virtualized Table work on the GPU backend**
+  (`render-wgpu` minor, `runtime-vocabulary` minor). On the GPU host every
+  `virtual_grid`, and so every idea-ui `Table(virtualized = …)`, drew
+  `External "virtual_grid …" not registered on wgpu` instead of its cells.
+  The engine now has a grid engine: a two-axis scroll view that mounts the
+  cells near its viewport in the frame's layout step and holds `FrozenPanes`
+  rows and columns at its edges, where they also take clicks. It rebinds
+  `virtual_grid_recycled` cells and implements every `VirtualGridHandle`
+  method (`scroll_to`, `scroll_to_cell`, `scroll_offset`,
+  `keep_row_mounted`, `keep_col_mounted`, `scrollport`, `on_scrollport`). A
+  built-in primitive the GPU backend lacks now reads `Primitive "…" is not
+  implemented on the GPU backend yet`. The "SDK leaf must register a scene
+  handler" text remains for a third-party payload with no handler, and
+  `runtime_vocabulary::caps::is_missing_primitive` tells the two cases apart
+  in a backend's `create_external`. Linux and Windows still have no grid
+  engine.
+
 - **A page header's phone row can tighten its inset and gap** (`idea-ui-layout`
   minor; #3668). `LayoutTheme` has a `header` group:
   `layout-header-phone-inset` (the phone gutter, 16, by default) pads the
