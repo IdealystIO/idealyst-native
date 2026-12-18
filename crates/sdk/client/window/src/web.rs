@@ -3,8 +3,8 @@
 
 use std::path::Path;
 
-use crate::policy::Limits;
-use crate::{Backdrop, Capability, Frame, Insets};
+use crate::policy::{Limits, WindowState};
+use crate::{Backdrop, Capability, Frame, Insets, SystemButtonPlacement};
 
 web_glue::import! {
     // 1 when there is a document to title.
@@ -43,6 +43,20 @@ pub(crate) fn begin_drag(_x: f32, _y: f32) -> bool {
 
 /// No backdrop here.
 pub(crate) fn set_backdrop(_backdrop: Backdrop) {}
+
+/// The browser owns the window.
+pub(crate) fn close() {}
+
+/// Nothing to follow: the state signals keep their resting values.
+pub(crate) fn watch() -> Option<WindowState> {
+    None
+}
+
+pub(crate) fn set_system_button_placement(_placement: Option<SystemButtonPlacement>) -> Insets {
+    Insets::default()
+}
+
+pub(crate) fn set_title_bar_color(_color: Option<runtime_shared::color::Rgba>) {}
 
 pub(crate) fn supports(capability: Capability) -> bool {
     capability == Capability::Title && unsafe { js_has_document() == 1 }

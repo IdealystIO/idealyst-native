@@ -37,6 +37,10 @@ objc2-foundation = { version = "0.2", features = ["NSString", "NSGeometry"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = [
     "Win32_Foundation",
+    # The caption colour (DWMWA_CAPTION_COLOR, Windows 11).
+    "Win32_Graphics_Dwm",
+    # The monitor a full-screen window covers.
+    "Win32_Graphics_Gdi",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",

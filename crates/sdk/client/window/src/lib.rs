@@ -23,6 +23,10 @@
 //! | Always on top | ✅ | ✅ | — | — |
 //! | Full screen | ✅ | ✅ | ✅ | ✅ (Fullscreen API) |
 //! | Minimise / maximise / restore | ✅ | ✅ | ✅ | — |
+//! | Close | ✅ | ✅ | ✅ | — |
+//! | Maximised / full screen / active signals | ✅ | ✅ | ✅ | — |
+//! | System-button placement | ✅ | — | — | — |
+//! | Title-bar colour | ✅ | ✅ Windows 11 | — | — |
 //!
 //! Phones, the terminal and ESP have no window to change: every call does
 //! nothing there. [`is_supported`] answers for this run, so an app never
@@ -61,7 +65,54 @@
 //! | Hidden title bar | ✅ content under it, the traffic lights kept | — | ◐ a slim header bar with only the window controls; content stays below it |
 //! | Frameless | ✅ the traffic lights hidden too; still rounded, shadowed and focusable | ✅ | ✅ |
 //! | Drag region | ✅ | ✅ | ✅ |
+//! | Drag region double-click | ✅ zoom or minimise, by the system setting | ✅ maximise / restore | ✅ by `gtk-titlebar-double-click` |
 //! | System-button insets | ✅ | zero | zero |
+//!
+//! ## A custom window bar
+//!
+//! A bar of the app's own colour, content and controls, on either frame:
+//!
+//! ```ignore
+//! // Hidden title bar: the traffic lights stay, centred in a 52 px header.
+//! window::set_frame(window::Frame::HiddenTitleBar);
+//! window::set_system_button_placement(Some(window::SystemButtonPlacement::centered_in(52.0)));
+//!
+//! // Frameless: the bar draws its own buttons, driven by the window's state.
+//! let maximized = window::is_maximized();
+//! let active = window::is_active();
+//! ui! {
+//!     DragRegion(style = Some(bar(active))) {
+//!         text { "Notes" }
+//!         Button(label = "–", on_click = window::minimize)
+//!         Button(label = rx!(if maximized.get() { "Restore" } else { "Maximise" }),
+//!                on_click = move || if maximized.get() { window::restore() } else { window::maximize() })
+//!         Button(label = "×", on_click = window::close)
+//!     }
+//! }
+//! ```
+//!
+//! - [`close`] closes the window through the system's should-close path,
+//!   as its close button does.
+//! - [`is_maximized`], [`is_fullscreen`] and [`is_active`] are read signals
+//!   that follow the system: swap the maximise icon, dim the bar while the
+//!   window is inactive.
+//! - [`set_system_button_placement`] centres the traffic lights in a bar
+//!   taller than the system's, and keeps them there through resizes, full
+//!   screen and appearance changes; [`system_button_insets`] reports them
+//!   where they are.
+//! - [`set_title_bar_color`] / [`use_title_bar_color`] tint the standard
+//!   title bar without hiding it; the `use_` form follows a style token or
+//!   the colour scheme.
+//!
+//! | | macOS (AppKit and GPU) | Windows (Win32 and GPU) | Linux (GTK) |
+//! |---|---|---|---|
+//! | Close | ✅ `performClose:` | ✅ `WM_CLOSE` | ✅ `close-request` |
+//! | Maximised, full screen, active | ✅ | ✅ | ✅ |
+//! | System-button placement | ✅ | — | — |
+//! | Title-bar colour | ✅ | ✅ Windows 11 (`DWMWA_CAPTION_COLOR`) | — |
+//!
+//! The Windows hidden title bar is still pending a run on Windows, so a
+//! Windows app's custom bar uses [`Frame::Frameless`] for now.
 //!
 //! ## Backdrop
 //!
@@ -79,7 +130,8 @@ mod policy;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 
-use policy::{Limits, Stack};
+use policy::{Limits, Stack, WindowState};
+use runtime_shared::Color;
 use runtime_core::{
     component, effect, inject, provide, signal, ui, unscope, Element, ReadSignal, Reactive, Signal, StyleRules,
     TouchEvent, TouchPhase, TouchResponse,
@@ -153,6 +205,16 @@ pub enum Capability {
     DragRegion,
     /// [`set_backdrop`] with this backdrop.
     Backdrop(Backdrop),
+    /// [`close`].
+    Close,
+    /// [`is_maximized`], [`is_fullscreen`] and [`is_active`] follow the
+    /// window. Without it they keep their resting values.
+    State,
+    /// [`set_system_button_placement`] moves the system buttons.
+    SystemButtonPlacement,
+    /// [`set_title_bar_color`] / [`use_title_bar_color`] tint the standard
+    /// title bar.
+    TitleBarColor,
 }
 
 /// What the window shows behind the app's content, where the content is
@@ -198,6 +260,33 @@ pub struct Insets {
     pub left: f32,
 }
 
+/// Where the system buttons sit in a [`Frame::HiddenTitleBar`] window's top
+/// bar, for a custom header taller than the system's title bar (see
+/// [`set_system_button_placement`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SystemButtonPlacement {
+    /// The height of the bar the buttons are centred in, from the window's
+    /// top edge, in logical px: the custom header's height.
+    pub bar_height: f32,
+    /// From the window's leading edge to the first button, in logical px.
+    /// `None` keeps the system's margin.
+    pub leading: Option<f32>,
+}
+
+impl SystemButtonPlacement {
+    /// The buttons centred in a bar `bar_height` logical px tall, at the
+    /// system's margin from the leading edge.
+    pub const fn centered_in(bar_height: f32) -> Self {
+        Self { bar_height, leading: None }
+    }
+
+    /// The first button `leading` logical px from the window's leading edge.
+    pub const fn leading(mut self, leading: f32) -> Self {
+        self.leading = Some(leading);
+        self
+    }
+}
+
 /// Whether this run can do `capability`. `false` means the calls for it do
 /// nothing. It answers for the run: before the host has made its window,
 /// and on a host with none, the window capabilities answer `false`.
@@ -220,6 +309,8 @@ struct State {
     backdrop: Backdrop,
     title: Stack<String>,
     edited: Stack<bool>,
+    title_bar_color: Stack<Option<Color>>,
+    placement: Option<SystemButtonPlacement>,
     represented: Option<PathBuf>,
     limits: Limits,
 }
@@ -231,6 +322,8 @@ impl Default for State {
             backdrop: Backdrop::None,
             title: Stack::new(),
             edited: Stack::with_base(false),
+            title_bar_color: Stack::with_base(None),
+            placement: None,
             represented: None,
             limits: Limits::default(),
         }
@@ -245,6 +338,7 @@ runtime_tls::thread_local! {
 enum Call {
     Title(String),
     Edited(bool),
+    TitleBarColor(Option<Color>),
 }
 
 /// Run `f` on this thread's state, then tell the platform what changed.
@@ -259,6 +353,9 @@ fn update<R>(f: impl FnOnce(&mut State) -> R) -> R {
         if let Some(e) = s.edited.take_call() {
             calls.push(Call::Edited(e));
         }
+        if let Some(c) = s.title_bar_color.take_call() {
+            calls.push(Call::TitleBarColor(c));
+        }
         (out, calls)
     });
     // Outside the borrow: a platform call may re-enter (a title change
@@ -268,6 +365,7 @@ fn update<R>(f: impl FnOnce(&mut State) -> R) -> R {
             match call {
                 Call::Title(t) => backend::set_title(&t),
                 Call::Edited(e) => backend::set_edited(e),
+                Call::TitleBarColor(c) => backend::set_title_bar_color(c.as_ref().and_then(parse_color)),
             }
         }
     }
@@ -410,6 +508,117 @@ pub fn restore() {
     }
 }
 
+/// Close the window as its close button does: through the system's
+/// should-close path, so whatever answers the close button answers this too
+/// (on the GPU host, its close request; on Windows, `WM_CLOSE`; on GTK,
+/// `close-request`). Closing the main window quits the app on every desktop
+/// host. Works with every frame, the frameless one included, so a custom
+/// bar's close button calls it.
+pub fn close() {
+    if !renders_on_a_server() {
+        backend::close();
+    }
+}
+
+/// Whether the window is maximised (macOS: zoomed), following the system:
+/// what a custom bar's maximise button reads to show "maximise" or
+/// "restore". `false` where the window can't be followed
+/// ([`Capability::State`]).
+///
+/// Call it in a component body or an effect.
+pub fn is_maximized() -> ReadSignal<bool> {
+    chrome_ctx().maximized.read_only()
+}
+
+/// Whether the window is in full screen, following the system (the green
+/// button, the menu, [`set_fullscreen`], the reader's own shortcut). `false`
+/// where the window can't be followed ([`Capability::State`]).
+///
+/// Call it in a component body or an effect.
+pub fn is_fullscreen() -> ReadSignal<bool> {
+    chrome_ctx().fullscreen.read_only()
+}
+
+/// Whether the window is the one the reader is working in (macOS: the key
+/// or main window; Windows: the active window; GTK: `is-active`), following
+/// the system: what a custom bar dims by, as the system dims its own title
+/// bar. `true` where the window can't be followed ([`Capability::State`]),
+/// so a bar is never drawn dimmed for want of a window to ask.
+///
+/// Call it in a component body or an effect.
+pub fn is_active() -> ReadSignal<bool> {
+    chrome_ctx().active.read_only()
+}
+
+/// Place the system buttons in a [`Frame::HiddenTitleBar`] window's top bar,
+/// for a custom header taller than the system's title bar: centred in a bar
+/// `bar_height` tall, optionally at a leading margin of the app's. `None`
+/// gives them back their system place. The placement holds through resizes,
+/// full screen and appearance changes, applies whenever the frame is the
+/// hidden title bar (it can be set before [`set_frame`]), and
+/// [`system_button_insets`] reports the buttons where they now are.
+/// macOS only ([`Capability::SystemButtonPlacement`]).
+pub fn set_system_button_placement(placement: Option<SystemButtonPlacement>) {
+    let changed = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let changed = s.placement != placement;
+        s.placement = placement;
+        changed
+    });
+    if changed && !renders_on_a_server() {
+        report_insets(backend::set_system_button_placement(placement));
+    }
+}
+
+/// Tint the standard title bar `color`, keeping it (its title, its buttons,
+/// its drag and double-click), or give it back its system colour with
+/// `None`. The title and the buttons switch to light or dark to read on the
+/// tint. A mounted [`use_title_bar_color`] shows over it until it unmounts.
+/// It shows with [`Frame::Standard`]; the other frames have no system bar to
+/// tint, and the app's own header draws its colour. A colour that doesn't
+/// parse (`#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`) clears the tint,
+/// with a warning.
+pub fn set_title_bar_color(color: Option<Color>) {
+    update(|s| s.title_bar_color.set(color));
+}
+
+/// Tint the standard title bar while the calling component's scope is alive,
+/// following `color`: an `Option<Color>`, a signal, a memo or an `rx!`.
+/// Resolve the app's style token inside an `rx!` and the bar follows a theme
+/// swap; pick by the colour scheme there and it follows dark mode. Stacks
+/// like the title. See [`set_title_bar_color`].
+///
+/// Call it in a component body, like an effect.
+pub fn use_title_bar_color(color: impl Into<Reactive<Option<Color>>>) {
+    let color = color.into();
+    let hold: RefCell<Option<Hold>> = RefCell::new(None);
+    effect!({
+        let color = color.get();
+        let mut hold = hold.borrow_mut();
+        match hold.as_ref() {
+            Some(h) => update(|s| s.title_bar_color.update(h.id, color)),
+            None => {
+                let id = update(|s| s.title_bar_color.hold(color));
+                *hold = Some(Hold { id, release: |s, id| s.title_bar_color.release(id) });
+            }
+        }
+    });
+}
+
+/// A title-bar colour, parsed; `None`, with a warning, when it doesn't parse.
+fn parse_color(color: &Color) -> Option<runtime_shared::color::Rgba> {
+    match runtime_shared::color::parse(&color.0) {
+        Ok(rgba) => Some(rgba),
+        Err(_) => {
+            runtime_shared::logging::log(
+                runtime_shared::logging::LogLevel::Warn,
+                &format!("window::set_title_bar_color: {:?} is not a colour; the bar keeps its system colour", color.0),
+            );
+            None
+        }
+    }
+}
+
 /// Show the window with `frame`. On a platform without that frame this does
 /// nothing (see [`Capability::Frame`]). [`system_button_insets`] follows.
 pub fn set_frame(frame: Frame) {
@@ -422,11 +631,7 @@ pub fn set_frame(frame: Frame) {
     if !changed || renders_on_a_server() {
         return;
     }
-    let insets = backend::set_frame(frame);
-    INSETS.with(|i| i.set(insets));
-    if let Some(ctx) = insets_ctx_if_any() {
-        ctx.set(insets);
-    }
+    report_insets(backend::set_frame(frame));
 }
 
 /// Show `backdrop` behind the app's content. It shows only where the content
@@ -446,48 +651,111 @@ pub fn set_backdrop(backdrop: Backdrop) {
 }
 
 runtime_tls::thread_local! {
-    /// The insets the platform last reported: what a world's signal starts
-    /// from.
-    static INSETS: Cell<Insets> = const { Cell::new(Insets { top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 }) };
-    /// The last world's insets signal, for a frame set from outside a world.
-    static LAST_INSETS: Cell<Option<Signal<Insets>>> = const { Cell::new(None) };
+    /// What the platform last reported: what a world's signals start from.
+    static REPORTED: Cell<Reported> = const { Cell::new(Reported {
+        insets: Insets { top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 },
+        state: WindowState { maximized: false, fullscreen: false, active: true },
+    }) };
+    /// The last world's chrome signals, for a report from outside a world
+    /// (a window notification, an event handler).
+    static LAST_CTX: Cell<Option<ChromeCtx>> = const { Cell::new(None) };
 }
 
-/// One world's insets signal, `provide`d at its root.
 #[derive(Clone, Copy)]
-struct InsetsCtx(Signal<Insets>);
-
-/// The ambient world's insets signal, made on first use.
-fn insets_ctx() -> Signal<Insets> {
-    if let Some(InsetsCtx(s)) = inject::<InsetsCtx>() {
-        LAST_INSETS.with(|l| l.set(Some(s)));
-        return s;
-    }
-    // World-root owned: the first reader may be a transient subtree.
-    let s = unscope(|| signal(INSETS.with(Cell::get)));
-    unscope(|| provide(InsetsCtx(s)));
-    LAST_INSETS.with(|l| l.set(Some(s)));
-    s
+struct Reported {
+    insets: Insets,
+    state: WindowState,
 }
 
-/// The insets signal to write: the ambient world's, else the last one made.
-/// A write on a world that is gone does nothing.
-fn insets_ctx_if_any() -> Option<Signal<Insets>> {
-    if runtime_core::world_is_entered() {
-        return inject::<InsetsCtx>().map(|InsetsCtx(s)| s).or_else(|| LAST_INSETS.with(Cell::get));
+/// One world's window signals, `provide`d at its root.
+#[derive(Clone, Copy)]
+struct ChromeCtx {
+    insets: Signal<Insets>,
+    maximized: Signal<bool>,
+    fullscreen: Signal<bool>,
+    active: Signal<bool>,
+}
+
+/// The ambient world's window signals, made on first use. Making them starts
+/// following the window, once per window.
+fn chrome_ctx() -> ChromeCtx {
+    if let Some(ctx) = inject::<ChromeCtx>() {
+        LAST_CTX.with(|l| l.set(Some(ctx)));
+        return ctx;
     }
-    LAST_INSETS.with(Cell::get)
+    if !renders_on_a_server() {
+        if let Some(state) = backend::watch() {
+            REPORTED.with(|r| r.set(Reported { state, ..r.get() }));
+        }
+    }
+    let Reported { insets, state } = REPORTED.with(Cell::get);
+    // World-root owned: the first reader may be a transient subtree.
+    let ctx = unscope(|| ChromeCtx {
+        insets: signal(insets),
+        maximized: signal(state.maximized),
+        fullscreen: signal(state.fullscreen),
+        active: signal(state.active),
+    });
+    unscope(|| provide(ctx));
+    LAST_CTX.with(|l| l.set(Some(ctx)));
+    ctx
+}
+
+/// The signals to write: the ambient world's, else the last ones made. A
+/// write on a world that is gone does nothing.
+fn chrome_ctx_if_any() -> Option<ChromeCtx> {
+    if runtime_core::world_is_entered() {
+        return inject::<ChromeCtx>().or_else(|| LAST_CTX.with(Cell::get));
+    }
+    LAST_CTX.with(Cell::get)
+}
+
+/// The platform reports where the system buttons now sit over the content.
+/// From a native callback too: a change asks the backend for a flush.
+pub(crate) fn report_insets(insets: Insets) {
+    let changed = REPORTED.with(|r| {
+        let was = r.get();
+        r.set(Reported { insets, ..was });
+        was.insets != insets
+    });
+    if changed {
+        if let Some(ctx) = chrome_ctx_if_any() {
+            ctx.insets.set(insets);
+        }
+        runtime_shared::host::request_flush();
+    }
+}
+
+/// The platform reports the window's state. From a native callback too: a
+/// change asks the backend for a flush. The web and the unsupported targets
+/// have no window state to report.
+#[cfg_attr(not(any(test, target_os = "macos", target_os = "windows", target_os = "linux")), allow(dead_code))]
+pub(crate) fn report_state(state: WindowState) {
+    let changed = REPORTED.with(|r| {
+        let was = r.get();
+        r.set(Reported { state, ..was });
+        was.state != state
+    });
+    if changed {
+        if let Some(ctx) = chrome_ctx_if_any() {
+            ctx.maximized.set(state.maximized);
+            ctx.fullscreen.set(state.fullscreen);
+            ctx.active.set(state.active);
+        }
+        runtime_shared::host::request_flush();
+    }
 }
 
 /// Where the system window buttons sit over the content, as the space to
 /// keep clear at each edge, in logical px: what a [`Frame::HiddenTitleBar`]
-/// header pads by (on macOS, the traffic lights at the top left). Zero where
-/// no system button sits over the content (a standard frame, a frameless
-/// window, Windows, Linux). Follows [`set_frame`].
+/// header pads by (on macOS, the traffic lights at the top left, where
+/// [`set_system_button_placement`] put them). Zero where no system button
+/// sits over the content (a standard frame, a frameless window, full screen,
+/// Windows, Linux). Follows [`set_frame`], the placement and full screen.
 ///
 /// Call it in a component body or an effect.
 pub fn system_button_insets() -> ReadSignal<Insets> {
-    insets_ctx().read_only()
+    chrome_ctx().insets.read_only()
 }
 
 /// [`DragRegion`]'s props.
@@ -553,7 +821,15 @@ mod tests {
     fn reset() {
         runtime_shared::backend::install_current_platform(runtime_shared::host::Platform::MacOs);
         STATE.with(|s| *s.borrow_mut() = State::default());
+        REPORTED.with(|r| r.set(Reported { insets: Insets::default(), state: WindowState::default() }));
+        LAST_CTX.with(|l| l.set(None));
         backend::reset();
+    }
+
+    #[runtime_core::component]
+    fn Tinted(color: Signal<Option<Color>>) -> Element {
+        use_title_bar_color(color);
+        ui! { view {} }
     }
 
     #[runtime_core::component]
@@ -745,5 +1021,128 @@ mod tests {
         runtime_shared::host::install_fullscreen_setter(Some(Rc::new(|_| {})));
         assert!(is_supported(Capability::Fullscreen));
         runtime_shared::host::install_fullscreen_setter(None);
+    }
+
+    #[test]
+    fn close_reaches_the_platform_and_a_server_render_closes_nothing() {
+        reset();
+        close();
+        assert_eq!(backend::told(), vec![Told::Close]);
+        backend::reset();
+        runtime_shared::backend::install_current_platform(runtime_shared::host::Platform::Web);
+        close();
+        assert!(backend::told().is_empty());
+    }
+
+    /// The three state signals start from what the window is in, follow
+    /// what the system reports from outside the world (a notification), and
+    /// a world made later starts from the last report.
+    #[test]
+    fn the_state_signals_follow_what_the_system_reports() {
+        reset();
+        host_mock::pump::install_scheduler();
+        let h = Harness::new();
+        let (maximized, fullscreen, active) = h.world.enter(|| (is_maximized(), is_fullscreen(), is_active()));
+        let read = || h.world.enter(|| (maximized.get(), fullscreen.get(), active.get()));
+        assert_eq!(read(), (false, false, true), "no window to follow: active, not maximised");
+        backend::system_reports(WindowState { maximized: true, fullscreen: false, active: true });
+        h.flush();
+        assert_eq!(read(), (true, false, true), "zoomed");
+        backend::system_reports(WindowState { maximized: true, fullscreen: false, active: false });
+        h.flush();
+        assert_eq!(read(), (true, false, false), "another window took the keys");
+        backend::system_reports(WindowState { maximized: false, fullscreen: true, active: true });
+        h.flush();
+        assert_eq!(read(), (false, true, true), "full screen");
+        let later = Harness::new();
+        assert_eq!(later.world.enter(|| (is_maximized().get(), is_fullscreen().get())), (false, true));
+    }
+
+    /// The first state signal a world makes finds the window as it is.
+    #[test]
+    fn the_state_signals_start_from_the_window_as_it_is() {
+        reset();
+        host_mock::pump::install_scheduler();
+        backend::system_reports(WindowState { maximized: true, fullscreen: false, active: false });
+        REPORTED.with(|r| r.set(Reported { insets: Insets::default(), state: WindowState::default() }));
+        let h = Harness::new();
+        assert_eq!(h.world.enter(|| (is_maximized().get(), is_active().get())), (true, false));
+    }
+
+    /// A placement set before the frame waits for the hidden title bar; the
+    /// insets report the moved buttons, nothing in full screen, and the
+    /// system's place once the placement is lifted.
+    #[test]
+    fn a_placement_moves_the_insets_with_the_hidden_title_bar_and_not_in_full_screen() {
+        reset();
+        host_mock::pump::install_scheduler();
+        let h = Harness::new();
+        let insets = h.world.enter(system_button_insets);
+        let read = || h.world.enter(|| insets.get());
+        let placement = SystemButtonPlacement::centered_in(52.0).leading(20.0);
+        set_system_button_placement(Some(placement));
+        set_system_button_placement(Some(placement));
+        h.flush();
+        assert_eq!(read(), Insets::default(), "a standard frame has nothing over the content");
+        set_frame(Frame::HiddenTitleBar);
+        h.flush();
+        assert_eq!(read(), Insets { top: 52.0, left: 20.0 + 62.0 + 8.0, ..Insets::default() });
+        backend::system_reports(WindowState { maximized: false, fullscreen: true, active: true });
+        h.flush();
+        assert_eq!(read(), Insets::default(), "full screen: the buttons are in the system's bar");
+        backend::system_reports(WindowState::default());
+        h.flush();
+        assert_eq!(read().top, 52.0, "back out of full screen");
+        set_system_button_placement(None);
+        h.flush();
+        assert_eq!(read(), backend::HIDDEN_TITLE_BAR_INSETS);
+        assert_eq!(
+            backend::told(),
+            vec![Told::Placement(Some(placement)), Told::Frame(Frame::HiddenTitleBar), Told::Placement(None)]
+        );
+    }
+
+    /// The tint reaches the platform once per change, parsed; a mounted one
+    /// shows over the set one and gives way when it unmounts; a colour that
+    /// doesn't parse clears the tint.
+    #[test]
+    fn title_bar_colours_stack_and_their_scope_owns_them() {
+        use runtime_shared::color::Rgba;
+        reset();
+        host_mock::pump::install_scheduler();
+        let dark = Rgba { r: 0x1e, g: 0x1e, b: 0x2e, a: 0xff };
+        let blue = Rgba { r: 0x3b, g: 0x5b, b: 0xdb, a: 0xff };
+        set_title_bar_color(Some(Color("#1e1e2e".into())));
+        set_title_bar_color(Some(Color("#1e1e2e".into())));
+        assert_eq!(backend::told(), vec![Told::TitleBarColor(Some(dark))]);
+        let h = Harness::new();
+        type Out = (Signal<bool>, Signal<Option<Color>>);
+        let out: Rc<Cell<Option<Out>>> = Rc::default();
+        let tree = {
+            let out = out.clone();
+            h.world.enter(move || {
+                let (shown, color) = (signal(true), signal(Some(Color("#3b5bdb".into()))));
+                out.set(Some((shown, color)));
+                ui! {
+                    view {
+                        if shown.get() {
+                            Tinted(color = color)
+                        }
+                    }
+                }
+            })
+        };
+        let _realized = h.mount(tree);
+        h.flush();
+        let (shown, color) = out.get().expect("built");
+        assert_eq!(backend::told().last(), Some(&Told::TitleBarColor(Some(blue))), "the mounted tint shows");
+        h.world.enter(|| color.set(None));
+        h.flush();
+        assert_eq!(backend::told().last(), Some(&Told::TitleBarColor(None)), "it follows its signal");
+        h.world.enter(|| shown.set(false));
+        h.flush();
+        assert_eq!(backend::told().last(), Some(&Told::TitleBarColor(Some(dark))), "the set tint once it unmounts");
+        set_title_bar_color(Some(Color("not a colour".into())));
+        assert_eq!(backend::told().last(), Some(&Told::TitleBarColor(None)));
     }
 }

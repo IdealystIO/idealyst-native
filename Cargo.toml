@@ -318,6 +318,8 @@ members = [
     "crates/sdk/client/haptics",
     "crates/sdk/client/app-icon",
     "crates/sdk/client/window",
+    # Custom window bars on the desktop hosts.
+    "crates/sdk/client/window/examples/window-bars",
     "crates/sdk/client/keep-awake",
     "crates/sdk/client/keep-awake/examples/keep-awake-demo",
     "crates/sdk/client/url-opener",

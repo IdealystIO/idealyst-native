@@ -15941,6 +15941,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "window-bars"
+version = "0.1.0"
+dependencies = [
+ "icons-lucide",
+ "idea-ui",
+ "idealyst",
+ "runtime-core",
+ "runtime-scene",
+ "runtime-vocabulary",
+ "window",
+]
+
+[[package]]
 name = "windows"
 version = "0.54.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

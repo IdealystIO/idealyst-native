@@ -22,7 +22,15 @@
 > (AppKit and GPU hosts; the GPU host gained a see-through surface through
 > `runtime_shared::host::set_window_transparent`); Windows Mica/Acrylic wait
 > for a run on Windows, since the Win32 host paints its client area opaque.
-> Phase 7 (tray) is not built: only when asked for.
+> Phase 7 (tray) is not built: only when asked for. Phase 8, custom
+> window bars (Nicho, 2026-12-18, for apps like Lumicode): `window::close`
+> (the should-close path), the `is_maximized` / `is_fullscreen` /
+> `is_active` read signals, traffic-light placement for a taller hidden
+> title bar (macOS), a double-click in a drag region (zoom or minimise by
+> the macOS setting, maximise on Windows, `gtk-titlebar-double-click` on
+> GTK), and a tinted standard title bar (macOS; Windows 11 caption colour).
+> Placement and tint are no-ops on GTK; Windows placement waits for the
+> hidden title bar.
 
 Nicho, 2026-12-10: "I want desktop controls for things like menu bars, app
 icon updates, window frame styles, badges and such, and other things that
@@ -116,7 +124,10 @@ process-level column of their parent app. Linux is GTK4.
 | System-button insets (where the traffic lights or caption buttons sit) | ✅ `standardWindowButton:` frames | ✅ same | ✅ `DWMWA_CAPTION_BUTTON_BOUNDS` | ◐ header bar allocation | — | — | — |
 | Backdrop: material (wallpaper-tinted) | ✅ `NSVisualEffectView` `.windowBackground` | ◐ needs a transparent surface and the view behind the `CAMetalLayer` | ✅ `DWMWA_SYSTEMBACKDROP_TYPE` Mica (Windows 11 22H2+) | — | — | — | — |
 | Backdrop: blur (see-through) | ✅ `NSVisualEffectView` `.hudWindow`, `.behindWindow` | ◐ same as above | ✅ Acrylic (`DWMSBT_TRANSIENTWINDOW`) | — | — | — | — |
-| Traffic-light position | ✅ move the `standardWindowButton:` views | ✅ same | — | — | — | — | — |
+| Traffic-light position (built: `set_system_button_placement`) | ✅ size the title bar's container and centre the `standardWindowButton:` views in it, again after each title-bar layout | ✅ same | — (waits for the hidden title bar) | — | — | — | — |
+| Close (built: `close`) | ✅ `performClose:` | ✅ same (winit's close request) | ✅ `WM_CLOSE` | ✅ `gtk_window_close` | — | — | — |
+| Maximised / full screen / active signals (built) | ✅ window notifications: `isZoomed`, the full-screen style bit, key or main | ✅ same | ✅ chained procedure: `IsZoomed`, a frameless window covering its monitor, `WM_ACTIVATE` | ✅ `maximized`, `fullscreened`, `is-active` notifies | — | — | — |
+| Title-bar colour (built: `set_title_bar_color`) | ✅ a tint view under the title bar's title and buttons, transparent title bar, dark or light appearance | ✅ same | ✅ Windows 11 `DWMWA_CAPTION_COLOR` / `DWMWA_TEXT_COLOR` | — (CSD-only CSS, not run on Linux) | — | — | — |
 | Corner style | — (titled windows are always rounded) | — | ✅ `DWMWA_WINDOW_CORNER_PREFERENCE` | — | — | — | — |
 
 Two rows show the uniform-behaviour rule (§7) at work:
@@ -290,9 +301,33 @@ pub fn system_button_insets() -> ReadSignal<Insets>;
 
 pub enum Capability { Title, RepresentedFile, Edited, SizeLimits, MaxSize, Resizable,
                       AlwaysOnTop, Fullscreen, MinimizeMaximize, Frame(Frame),
-                      Backdrop(Backdrop), DragRegion }
+                      Backdrop(Backdrop), DragRegion, Close, State,
+                      SystemButtonPlacement, TitleBarColor }
 pub fn is_supported(capability: Capability) -> bool;
+
+// Phase 8: custom window bars.
+pub fn close();                                    // the should-close path
+pub fn is_maximized() -> ReadSignal<bool>;         // follow the system
+pub fn is_fullscreen() -> ReadSignal<bool>;
+pub fn is_active() -> ReadSignal<bool>;
+pub struct SystemButtonPlacement { pub bar_height: f32, pub leading: Option<f32> }
+pub fn set_system_button_placement(placement: Option<SystemButtonPlacement>);
+pub fn set_title_bar_color(color: Option<Color>);
+pub fn use_title_bar_color(color: impl Into<Reactive<Option<Color>>>);
 ```
+
+- **The state signals rest where nothing can be followed** at not
+  maximised, not full screen, and *active*, so a custom bar is never drawn
+  dimmed for want of a window to ask.
+- **The placement applies only with the hidden title bar**, and the tint
+  only with the standard frame: the other frames have no system bar to
+  place buttons in or to tint. Each can be set before the frame and waits
+  for it.
+- **The tint is not the window's background colour** on macOS: the AppKit
+  host paints the app's background there on every theme change, so the
+  tint is a view of its own at the bottom of the title bar.
+- **The insets read zero in full screen**: the buttons are then in the bar
+  the system slides down over the app, not over the content.
 
 - **`DragRegion` is the only in-tree piece**, so it is the only scene
   `Registry` payload; it mounts a plain view on every backend and adds the
@@ -436,7 +471,8 @@ Per [AGENTS.md](../../AGENTS.md) §1 and §8, every capability lands with tests:
    backend?** *Recommendation: `window` owns the live title;
    `PageMetadata` stays the server-render head.* The other way puts window
    chrome in the core vocabulary.
-6. **Answered: leave both out.** **Windows-only and macOS-only extras:** corner style (Windows),
+6. **Answered: leave both out; traffic-light position built later (phase 8,
+   Nicho asked for it on 2026-12-18).** **Windows-only and macOS-only extras:** corner style (Windows),
    traffic-light position (macOS). Include them as one-platform
    capabilities, or leave them out until asked? *Recommendation: leave
    both out;* the hidden title bar plus insets covers the common need.

@@ -2148,6 +2148,31 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Custom window bars: close, window state, traffic-light placement,
+  a tinted title bar** (`window` minor). `window::close()` closes the
+  main window through the system's should-close path, with any frame
+  (`performClose:` on macOS, `WM_CLOSE` on Windows, `close-request` on
+  GTK). `is_maximized()`, `is_fullscreen()` and `is_active()` are
+  `ReadSignal<bool>`s that follow the system, for a custom bar that swaps
+  its maximise icon and dims while the window is inactive; where nothing
+  can be followed they rest at not maximised, not full screen, active.
+  `set_system_button_placement(Some(SystemButtonPlacement::centered_in(52.0)))`
+  centres the macOS traffic lights in a hidden title bar taller than the
+  system's, kept through resizes, full screen and appearance changes;
+  `system_button_insets()` reports the moved buttons, and now reads zero
+  in full screen, where the buttons are in the system's slide-down bar.
+  `set_title_bar_color` / `use_title_bar_color` tint the standard title
+  bar (macOS; Windows 11 `DWMWA_CAPTION_COLOR`), with light or dark title
+  text to match; the `use_` form follows a style token or the colour
+  scheme. A double-click in a `DragRegion` now does what a double-click
+  on the title bar does: zoom or minimise by the macOS setting
+  (`AppleActionOnDoubleClick`), maximise / restore on Windows,
+  `gtk-titlebar-double-click` on GTK. New `Capability::{Close, State,
+  SystemButtonPlacement, TitleBarColor}`. The example
+  `crates/sdk/client/window/examples/window-bars` shows a coloured hidden
+  title bar, a frameless bar with its own window buttons, and a tinted
+  standard bar.
+
 - **Stock kit 32.2.0; a design for an earlier minor opens silently**
   (`design-model` minor, `design-mcp` minor). The stock previewer is now
   labelled with the idea-ui release it is built from (32.2.0), and it

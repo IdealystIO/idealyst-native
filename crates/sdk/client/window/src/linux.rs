@@ -7,16 +7,33 @@
 //! title bar is a slim header bar holding only the window controls (left
 //! alone when the `toolbar` SDK's header bar is the title bar already), and
 //! frameless is an undecorated window. A drag region hands the press to
-//! `gdk::Toplevel::begin_move`.
+//! `gdk::Toplevel::begin_move`; the second press of a double-click (within
+//! `gtk-double-click-time` and `-distance`) does what
+//! `gtk-titlebar-double-click` says, as a GTK title bar does.
+//!
+//! Close is `gtk_window_close`, which emits `close-request` as the close
+//! button does. The state follows the window's `maximized`, `fullscreened`
+//! and `is-active` properties. No system button sits over the content, so
+//! there is nothing to place; the title-bar colour is not done here (a
+//! server-side title bar can't be tinted, and a client-side one needs CSS
+//! that has not been run on Linux): both answer unsupported.
 
+use std::cell::{Cell, RefCell};
 use std::path::Path;
 
 use gtk4::{gdk, glib};
 use gtk4::prelude::*;
 use runtime_shared::host::{main_window, NativeWindow};
 
-use crate::policy::Limits;
-use crate::{Backdrop, Capability, Frame, Insets, Size};
+use crate::policy::{gtk_double_click, DoubleClick, DoubleClickAction, Limits, Press, WindowState};
+use crate::{Backdrop, Capability, Frame, Insets, Size, SystemButtonPlacement};
+
+runtime_tls::thread_local! {
+    /// The window whose properties are followed (its `GtkWindow *`).
+    static WATCHED: Cell<usize> = const { Cell::new(0) };
+    /// The last press on a drag region, to tell a double-click.
+    static PRESSES: RefCell<DoubleClick> = RefCell::new(DoubleClick::default());
+}
 
 fn window() -> Option<gtk4::Window> {
     let Some(NativeWindow::Gtk(raw)) = main_window() else { return None };
@@ -111,6 +128,9 @@ pub(crate) fn set_frame(frame: Frame) -> Insets {
 /// `CURRENT_TIME` asks for the move now, while the press is down.
 pub(crate) fn begin_drag(x: f32, y: f32) -> bool {
     let Some(w) = window() else { return false };
+    if double_click(&w, x, y) {
+        return true;
+    }
     let Some(surface) = w.surface() else { return false };
     let Ok(toplevel) = surface.downcast::<gdk::Toplevel>() else { return false };
     let Some(pointer) = gtk4::prelude::WidgetExt::display(&w).default_seat().and_then(|seat| seat.pointer()) else { return false };
@@ -118,8 +138,63 @@ pub(crate) fn begin_drag(x: f32, y: f32) -> bool {
     true
 }
 
+/// Whether this press completes a double-click, and if so, do what the
+/// reader's setting says.
+fn double_click(w: &gtk4::Window, x: f32, y: f32) -> bool {
+    let settings = gtk4::prelude::WidgetExt::settings(w);
+    let press = Press { at_ms: (glib::monotonic_time() / 1000) as u64, x, y };
+    let max_ms = settings.gtk_double_click_time().max(0) as u64;
+    let distance = settings.gtk_double_click_distance().max(0) as f32;
+    if !PRESSES.with(|p| p.borrow_mut().press(press, max_ms, distance)) {
+        return false;
+    }
+    match gtk_double_click(settings.gtk_titlebar_double_click().as_deref()) {
+        DoubleClickAction::ToggleMaximize if w.is_resizable() => {
+            if w.is_maximized() {
+                w.unmaximize();
+            } else {
+                w.maximize();
+            }
+        }
+        DoubleClickAction::Minimize => w.minimize(),
+        DoubleClickAction::ToggleMaximize | DoubleClickAction::Nothing => {}
+    }
+    true
+}
+
 /// No backdrop here.
 pub(crate) fn set_backdrop(_backdrop: Backdrop) {}
+
+/// `close-request`, as the close button emits.
+pub(crate) fn close() {
+    if let Some(w) = window() {
+        w.close();
+    }
+}
+
+fn read_state(w: &gtk4::Window) -> WindowState {
+    WindowState { maximized: w.is_maximized(), fullscreen: w.is_fullscreen(), active: w.is_active() }
+}
+
+pub(crate) fn watch() -> Option<WindowState> {
+    let w = window()?;
+    let raw = glib::translate::ToGlibPtr::<*mut gtk4::ffi::GtkWindow>::to_glib_none(&w).0 as usize;
+    if WATCHED.with(|c| c.replace(raw)) != raw {
+        let report = |w: &gtk4::Window| crate::report_state(read_state(w));
+        w.connect_maximized_notify(report);
+        w.connect_fullscreened_notify(report);
+        w.connect_is_active_notify(report);
+    }
+    Some(read_state(&w))
+}
+
+/// No system button sits over the content here.
+pub(crate) fn set_system_button_placement(_placement: Option<SystemButtonPlacement>) -> Insets {
+    Insets::default()
+}
+
+/// Not here (see the module docs).
+pub(crate) fn set_title_bar_color(_color: Option<runtime_shared::color::Rgba>) {}
 
 pub(crate) fn supports(capability: Capability) -> bool {
     if window().is_none() {
@@ -131,12 +206,16 @@ pub(crate) fn supports(capability: Capability) -> bool {
         | Capability::Resizable
         | Capability::MinimizeMaximize
         | Capability::Frame(_)
-        | Capability::DragRegion => true,
+        | Capability::DragRegion
+        | Capability::Close
+        | Capability::State => true,
         Capability::RepresentedFile
         | Capability::Edited
         | Capability::MaxSize
         | Capability::AlwaysOnTop
-        | Capability::Backdrop(_) => false,
+        | Capability::Backdrop(_)
+        | Capability::SystemButtonPlacement
+        | Capability::TitleBarColor => false,
         // Answered by the crate from the full-screen seam.
         Capability::Fullscreen => false,
     }
