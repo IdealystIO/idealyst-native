@@ -19,16 +19,30 @@
 //!
 //! So when the hit lands on an ANCESTOR of the node, the tap still reaches
 //! it when every view from the node up to (not including) that ancestor
-//! contains the point and has `userInteractionEnabled = NO`: UIKit skipped
-//! them only because they refuse touches, and the touch goes to the
-//! ancestor, as it bubbles there on web. An interactive view on that path
-//! that UIKit skipped anyway was skipped by `pointer_events: none` (the
-//! `IdealystTouchView` hit-test override), which web also treats as "the
-//! tap goes through it": not reached. A point outside a view on the path —
-//! a row's content overhanging its smaller cell — is not reached either,
-//! as UIKit never descends there. Reactive anchors (`IdealystAnchorView`,
+//! has the point inside its bounds and declines the touch there: UIKit
+//! skipped them only because they refuse touches, and the touch goes to the
+//! ancestor, as it bubbles there on web. A view declines when it has
+//! `userInteractionEnabled = NO`, or when its own `pointInside:withEvent:`
+//! says no at the point: `IdealystLabel` answers yes only over a link run,
+//! so a tap on the rest of a linked text goes to the row behind it. An
+//! interactive view on that path that accepts the point, yet UIKit skipped,
+//! was skipped by `pointer_events: none` (the `IdealystTouchView` hit-test
+//! override), which web also treats as "the tap goes through it": not
+//! reached. A point outside a view's bounds on the path — a row's content
+//! overhanging its smaller cell — is not reached either, as UIKit never
+//! descends there. Reactive anchors (`IdealystAnchorView`,
 //! `display: contents`) are left off the path: their hit test never
 //! answers with themselves and ignores their own bounds.
+//!
+//! ## Containment is geometry, not `pointInside:`
+//!
+//! "Has the point inside its bounds" is read from the view's bounds, never
+//! from `pointInside:withEvent:`. The two agree on a plain view, but
+//! `IdealystLabel` overrides `pointInside:` to keep touches to its link
+//! runs and answers no everywhere on a text without links. Read as
+//! containment, that put every plain text outside its own box, and
+//! `tap_native` refused a table cell's text as covered by the cell around
+//! it, the view a finger there reaches.
 
 use runtime_vocabulary::caps::ContentClip;
 
@@ -46,10 +60,21 @@ pub(crate) enum Landing<P> {
 /// One view on the path from the node up to the view the hit landed on.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PathView {
-    /// `pointInside:withEvent:` at the tapped point.
+    /// The tapped point lies inside the view's bounds.
     pub contains_point: bool,
-    /// `userInteractionEnabled`.
-    pub interactive: bool,
+    /// The view would take a touch at the point: see [`PathView::read`].
+    pub takes_touch: bool,
+}
+
+impl PathView {
+    /// A path view from UIKit's three answers at the tapped point: whether
+    /// its bounds contain the point, `userInteractionEnabled`, and its own
+    /// `pointInside:withEvent:`. It takes the touch only when it is
+    /// interactive and its `pointInside:` accepts the point. Containment
+    /// comes from the bounds alone (see the module docs).
+    pub(crate) fn read(in_bounds: bool, user_interaction: bool, point_inside: bool) -> Self {
+        PathView { contains_point: in_bounds, takes_touch: user_interaction && point_inside }
+    }
 }
 
 /// Whether a tap whose hit test landed at `landing` reaches the node. See
@@ -58,7 +83,7 @@ pub(crate) fn reaches<P: IntoIterator<Item = PathView>>(landing: Landing<P>) -> 
     match landing {
         Landing::Elsewhere => false,
         Landing::InNode => true,
-        Landing::Ancestor(path) => path.into_iter().all(|v| v.contains_point && !v.interactive),
+        Landing::Ancestor(path) => path.into_iter().all(|v| v.contains_point && !v.takes_touch),
     }
 }
 
@@ -79,7 +104,7 @@ pub(crate) fn content_clip(is_scroll_view: bool, masks_to_bounds: bool) -> Conte
 #[cfg(target_os = "ios")]
 pub(crate) mod uikit {
     use objc2::{msg_send, ClassType};
-    use objc2_foundation::CGPoint;
+    use objc2_foundation::{CGPoint, CGRect};
     use objc2_ui_kit::UIView;
     use runtime_vocabulary::caps::ContentClip;
 
@@ -106,10 +131,12 @@ pub(crate) mod uikit {
                 let is_anchor: bool = unsafe { msg_send![cur, isKindOfClass: anchor] };
                 if !is_anchor {
                     let local: CGPoint = unsafe { msg_send![window, convertPoint: point, toView: cur] };
-                    path.push(PathView {
-                        contains_point: unsafe { msg_send![cur, pointInside: local, withEvent: nil] },
-                        interactive: unsafe { msg_send![cur, isUserInteractionEnabled] },
-                    });
+                    let bounds: CGRect = unsafe { msg_send![cur, bounds] };
+                    path.push(PathView::read(
+                        rect_contains(bounds, local),
+                        unsafe { msg_send![cur, isUserInteractionEnabled] },
+                        unsafe { msg_send![cur, pointInside: local, withEvent: nil] },
+                    ));
                 }
                 cur = unsafe { msg_send![cur, superview] };
             }
@@ -118,6 +145,12 @@ pub(crate) mod uikit {
             Landing::Elsewhere
         };
         Some(super::reaches(landing))
+    }
+
+    /// Whether `p` lies inside `r`, edges at the origin included and the
+    /// far edges excluded, as `CGRectContainsPoint` counts them.
+    fn rect_contains(r: CGRect, p: CGPoint) -> bool {
+        p.x >= r.origin.x && p.y >= r.origin.y && p.x < r.origin.x + r.size.width && p.y < r.origin.y + r.size.height
     }
 
     /// `IntrospectionOps::content_clip` for `view`.
@@ -132,8 +165,8 @@ pub(crate) mod uikit {
 mod tests {
     use super::*;
 
-    const LABEL: PathView = PathView { contains_point: true, interactive: false };
-    const PRESSABLE: PathView = PathView { contains_point: true, interactive: true };
+    const LABEL: PathView = PathView { contains_point: true, takes_touch: false };
+    const PRESSABLE: PathView = PathView { contains_point: true, takes_touch: true };
 
     /// Regression: a `text` inside a pressable (a list row's title) was
     /// refused by `tap_native` as covered — UIKit's hit test returns the
@@ -165,7 +198,34 @@ mod tests {
     /// the node's own recognizers never see it.
     #[test]
     fn a_point_outside_a_view_on_the_path_is_not_reached() {
-        assert!(!reaches(Landing::Ancestor([LABEL, PathView { contains_point: false, interactive: false }])));
+        assert!(!reaches(Landing::Ancestor([LABEL, PathView { contains_point: false, takes_touch: false }])));
+    }
+
+    /// Regression (#3680): on the iPad, `tap_native` on the text of a
+    /// Table body cell refused it as covered by the cell, so the row never
+    /// opened, while `click` opened it. UIKit's hit test lands on the cell
+    /// (the label takes no touches), and the label's `pointInside:` (link
+    /// runs only, `IdealystLabel`) answers no on a text without links; the
+    /// reach check read that answer as "the point is outside the label".
+    /// Bounds contain the point, so the tap reaches the cell's press.
+    #[test]
+    fn regression_tap_native_on_table_cell_text_is_not_refused_as_covered() {
+        // A plain `IdealystLabel`: inert, and its `pointInside:` says no.
+        let label = PathView::read(true, false, false);
+        assert!(reaches(Landing::Ancestor([label])));
+        // A linked label off its links: interactive, `pointInside:` says
+        // no, so UIKit hands the touch to the row behind it.
+        let linked_off_link = PathView::read(true, true, false);
+        assert!(reaches(Landing::Ancestor([linked_off_link])));
+    }
+
+    /// A view that is interactive and accepts the point yet was skipped
+    /// (`pointer_events: none`) still blocks; one whose bounds miss the
+    /// point still does too, whatever its `pointInside:` says.
+    #[test]
+    fn read_keeps_pointer_events_none_and_out_of_bounds_unreached() {
+        assert!(!reaches(Landing::Ancestor([PathView::read(true, true, true)])));
+        assert!(!reaches(Landing::Ancestor([LABEL, PathView::read(false, false, true)])));
     }
 
     #[test]

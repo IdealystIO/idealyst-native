@@ -337,10 +337,13 @@ The hit test (`IntrospectionOps::hit_contains`) is the toolkit's own:
 Windows scene's hit walk. UIKit's never returns a view with
 `userInteractionEnabled = NO` — every label and image — so on iOS a tap
 on a text that lands on its interactive ancestor (the pressable or row
-around it) reaches the text, as the event bubbles there on web; one that
-lands there through an interactive view the hit test skipped
-(`pointer_events: none`), or outside a view on the way (a row overhanging
-its cell), does not. Android has none (Android delivers a touch to
+around it) reaches the text, as the event bubbles there on web. A text
+with links counts as declining the touch off its link runs, as UIKit
+treats it: a tap on the rest of it goes to the row behind it. A tap that
+lands there through an interactive view that accepts the point but was
+skipped by the hit test (`pointer_events: none`), or outside a view's
+bounds on the way (a row overhanging its cell), does not reach the text.
+Android has none (Android delivers a touch to
 the deepest clickable view, which geometry can't tell), so there the
 injected event is the whole check.
 

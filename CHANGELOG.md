@@ -6536,6 +6536,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **backend-ios-mobile** — The Robot's `tap_native` on iOS no longer
+  refuses a plain text as covered. A tap on a Table body cell's text was
+  refused as covered by the cell around it, so the row never opened on
+  the iPad while `click` opened it. The reach check read a label's
+  `pointInside:`, which answers yes only over a link run, as whether the
+  point lies inside the label. It now reads containment from the view's
+  bounds, and a view declines the touch when it takes none or its
+  `pointInside:` refuses the point. A tap on a linked text off its links
+  now reaches the row behind it too (#3680). Patch.
+
 - **backend-web** — A remounted component's breakpoint rules no longer
   lose to the old instance's. On a screen swap the old instance released
   its class and the new one minted a second copy of the same class into
