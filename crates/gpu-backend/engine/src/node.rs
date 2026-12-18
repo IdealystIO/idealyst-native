@@ -384,6 +384,14 @@ pub enum NodeKind {
         /// \u{2014} pan, fling, springback, programmatic `scroll_to`
         /// \u{2014} via [`fire_on_scroll`](crate::node::fire_on_scroll).
         on_scroll: Option<Rc<dyn Fn(f32, f32)>>,
+        /// A drag may pull the content past its edge and spring back
+        /// (`ScrollOps::apply_scroll_view_bounces`; `true` unless the
+        /// author set `bounces = false`). `false` hard-clamps the drag.
+        bounces: bool,
+        /// A drag on content that fits (nothing to scroll) still springs
+        /// (`ScrollOps::apply_scroll_view_always_bounce`; `true` unless the
+        /// author set `always_bounce = false`), as UIKit's `alwaysBounce*`.
+        always_bounce: bool,
     },
     /// Stable parent for reactive `when`/`switch` branch swaps.
     /// Same shape as a View; named separately so the renderer can

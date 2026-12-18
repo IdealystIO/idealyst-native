@@ -137,6 +137,21 @@ for `Default`). The paint pass and the key hit-test lay out the same rows,
 and the keyboard keeps its layout while it slides away after the field
 blurs.
 
+## Scroll bounce and work that waits for layout
+
+A drag-pan pulls a scroll view past its edge and springs back
+(`Host::drive_pan`), and does so on content that fits too, as UIKit's
+`alwaysBounce*`. `bounces = false` clamps the drag
+(`ScrollOps::apply_scroll_view_bounces`), and `always_bounce = false`
+stops content that fits from springing; a drag the scroller can't take
+goes on to the scroller around it. Wheel and momentum always clamp.
+
+Layout runs in the frame (`renderer::lay_out`), so
+`LifecycleOps::schedule_layout_pass` asks for a frame and
+`after_next_layout_pass` queues its work (`runtime_shared::after_layout`)
+until that frame's layout has run: a navigator's scroll restore lands
+against the incoming screen's content, not the outgoing one's.
+
 ## Files dragged in from outside the app
 
 A view's `on_file_drop` is stored on its node. The shell reports a file

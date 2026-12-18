@@ -170,6 +170,41 @@ impl runtime_shared::ButtonOps for WgpuButtonOps {
     }
 }
 
+/// An icon's handle: the stroke reveal, on the same per-node progress and
+/// tween the icon's `stroke_progress` / `animate_stroke` props drive.
+pub(crate) struct WgpuIconOps;
+pub(crate) static WGPU_ICON_OPS: WgpuIconOps = WgpuIconOps;
+
+impl runtime_shared::primitives::icon::IconOps for WgpuIconOps {
+    fn animate_stroke(&self, node: &dyn Any, from: f32, to: f32, duration_ms: u32, easing: runtime_shared::Easing) {
+        let Some(n) = node.downcast_ref::<WgpuNode>() else { return };
+        with_backend(|b| b.animate_icon_stroke_impl(n, from, to, duration_ms, easing, false, false));
+    }
+
+    fn set_stroke_progress(&self, node: &dyn Any, progress: f32) {
+        let Some(n) = node.downcast_ref::<WgpuNode>() else { return };
+        with_backend(|b| b.update_icon_stroke_impl(n, progress));
+    }
+}
+
+/// A link's handle: `activate` runs the link's navigation, as a press on it
+/// does. The closure is cloned out first: navigating may release the link.
+pub(crate) struct WgpuLinkOps;
+pub(crate) static WGPU_LINK_OPS: WgpuLinkOps = WgpuLinkOps;
+
+impl runtime_shared::primitives::link::LinkOps for WgpuLinkOps {
+    fn activate(&self, node: &dyn Any) {
+        let Some(n) = node.downcast_ref::<WgpuNode>() else { return };
+        let fire = match &n.borrow().kind {
+            crate::node::NodeKind::Link { on_activate } => Some(on_activate.clone()),
+            _ => None,
+        };
+        if let Some(fire) = fire {
+            fire();
+        }
+    }
+}
+
 pub(crate) struct WgpuTextOps;
 pub(crate) static WGPU_TEXT_OPS: WgpuTextOps = WgpuTextOps;
 

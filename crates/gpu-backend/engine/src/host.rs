@@ -3131,7 +3131,9 @@ impl Host {
             let frame = backend.layout.frame_of(sv.borrow().layout);
             (scroll_max(&backend, sv), frame.width.max(1.0), frame.height.max(1.0))
         };
-        let rubber_band = rubber_band && matches!(sv.borrow().kind, NodeKind::ScrollView { .. });
+        // `bounces = false` clamps the drag to the content, as UIKit's
+        // `bounces = NO` and CSS `overscroll-behavior: none` do.
+        let rubber_band = rubber_band && matches!(sv.borrow().kind, NodeKind::ScrollView { bounces: true, .. });
         let settle = |raw: f32, max: f32, span: f32| {
             if rubber_band {
                 rubberband(raw, 0.0, max, span)
@@ -4716,10 +4718,16 @@ fn pick_pan_target(backend: &WgpuBackend, chain: &[WgpuNode], delta: (f32, f32))
         let vertical = gesture_axes(delta)[0];
         chain
             .iter()
-            // A text area hard-clamps (`apply_scroll`), so it has no
-            // overshoot to give: the drag goes on to a scroll view.
+            // A text area hard-clamps (`apply_scroll`), and so does a
+            // scroll view with `bounces = false`: neither has an overshoot
+            // to give, so the drag goes on to a scroller that does. One
+            // whose content fits springs only with `always_bounce`.
             .find(|sv| match &sv.borrow().kind {
-                NodeKind::ScrollView { axis, .. } => axis_scrolls(*axis, vertical),
+                NodeKind::ScrollView { axis, bounces, always_bounce, .. } => {
+                    let (max_x, max_y) = scroll_max(backend, sv);
+                    let fits = if vertical { max_y } else { max_x } <= SCROLL_EDGE_EPSILON;
+                    axis_scrolls(*axis, vertical) && *bounces && (*always_bounce || !fits)
+                }
                 _ => false,
             })
             .cloned()
@@ -7920,6 +7928,94 @@ mod tests {
         host.pointer_move(primary_press((30.0, 20.0)));
         assert_eq!(offsets(&sv), (30.0, 50.0), "pan delta lands on both offsets");
         assert_eq!(log.borrow().last().copied(), Some((30.0, 50.0)));
+    }
+
+    /// `after_next_layout_pass` was the microtask default on the GPU
+    /// engine, whose layout runs in the next frame: a navigator's restored
+    /// scroll offset, written for the incoming screen's taller content,
+    /// was clamped to the outgoing screen's. It now runs after the frame's
+    /// layout pass.
+    #[test]
+    fn regression_gpu_after_next_layout_pass_ran_before_the_layout() {
+        let (host, sv, _) = host_with_scroller(runtime_shared::ScrollAxis::Vertical);
+        // The content grows (the incoming screen) but is not laid out yet.
+        {
+            let content = sv.borrow().children[0].clone();
+            let block = content.borrow().children[0].clone();
+            let l = block.borrow().layout;
+            host.backend().borrow_mut().layout.set_style(l, &px_rules(300.0, 600.0));
+        }
+        let restore = {
+            let backend = host.backend().clone();
+            let sv = sv.clone();
+            Box::new(move || caps::ScrollOps::set_node_scroll(&mut *backend.borrow_mut(), &sv, 0.0, 400.0))
+        };
+        <WgpuBackend as caps::LifecycleOps>::after_next_layout_pass(restore);
+        runtime_shared::scheduling::drain_buffered_microtasks();
+        assert_eq!(offsets(&sv), (0.0, 0.0), "nothing runs before the layout pass");
+        crate::renderer::lay_out(host.backend(), [100.0, 100.0]);
+        assert_eq!(offsets(&sv), (0.0, 400.0), "the restore lands against the new content");
+    }
+
+    /// `apply_scroll_view_bounces` was the trait's no-op on the GPU engine,
+    /// so a scroller with `bounces = false` still rubber-banded under a
+    /// drag past its edge. It clamps now; the default still overshoots.
+    #[test]
+    fn regression_gpu_bounces_false_still_rubber_banded() {
+        let drag_down_at_top = |host: &mut Host| {
+            host.pointer_down(primary_press((50.0, 20.0)));
+            host.pointer_move(primary_press((50.0, 60.0)));
+        };
+        let (mut host, sv, _) = host_with_scroller(runtime_shared::ScrollAxis::Vertical);
+        drag_down_at_top(&mut host);
+        assert!(offsets(&sv).1 < 0.0, "default: the drag pulls past the top ({:?})", offsets(&sv));
+
+        let (mut host, sv, _) = host_with_scroller(runtime_shared::ScrollAxis::Vertical);
+        caps::ScrollOps::apply_scroll_view_bounces(&mut *host.backend().borrow_mut(), &sv, false);
+        drag_down_at_top(&mut host);
+        assert_eq!(offsets(&sv), (0.0, 0.0), "bounces = false: clamped at the top");
+        host.pointer_up(primary_press((50.0, 60.0)));
+        host.pointer_down(primary_press((50.0, 60.0)));
+        host.pointer_move(primary_press((50.0, 10.0)));
+        assert_eq!(offsets(&sv), (0.0, 50.0), "and a drag the other way still scrolls its content");
+    }
+
+    /// `always_bounce = false` stops a scroller whose content fits from
+    /// springing under a drag (a bottom sheet); content that overflows
+    /// still overshoots its edge.
+    #[test]
+    fn always_bounce_false_stills_content_that_fits() {
+        let host = Host::new(Rc::new(TestPainter), ColorScheme::Light);
+        let sv = {
+            let backend = host.backend().clone();
+            let mut b = backend.borrow_mut();
+            let mut root = b.create_view_impl(&Default::default());
+            let mut sv = b.create_scroll_view_impl(runtime_shared::ScrollAxis::Vertical, None, &Default::default());
+            let mut content = b.create_view_impl(&Default::default());
+            let block = b.create_view_impl(&Default::default());
+            let block_layout = block.borrow().layout;
+            b.layout.set_style(block_layout, &px_rules(100.0, 40.0));
+            b.insert_impl(&mut content, block);
+            b.insert_impl(&mut sv, content);
+            b.insert_impl(&mut root, sv.clone());
+            b.finish_impl(root.clone());
+            let root_layout = root.borrow().layout;
+            b.layout.compute(root_layout, 100.0, 100.0);
+            sv
+        };
+        let mut host = host;
+        host.pointer_down(primary_press((50.0, 20.0)));
+        host.pointer_move(primary_press((50.0, 60.0)));
+        assert!(offsets(&sv).1 < 0.0, "default: short content springs ({:?})", offsets(&sv));
+        host.pointer_up(primary_press((50.0, 60.0)));
+        if let NodeKind::ScrollView { offset_y, .. } = &mut sv.borrow_mut().kind {
+            *offset_y = 0.0;
+        }
+
+        caps::ScrollOps::apply_scroll_view_always_bounce(&mut *host.backend().borrow_mut(), &sv, false);
+        host.pointer_down(primary_press((50.0, 20.0)));
+        host.pointer_move(primary_press((50.0, 60.0)));
+        assert_eq!(offsets(&sv), (0.0, 0.0), "always_bounce = false: content that fits stays put");
     }
 
     /// A 100×100 root holding a vertical outer scroller whose content

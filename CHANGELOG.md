@@ -6668,6 +6668,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **render-wgpu** — The GPU engine closes four more gaps with the native
+  backends. Icon and link refs work: `IconHandle::set_stroke_progress` /
+  `replay` / `reverse` drive the icon's stroke reveal and
+  `LinkHandle::activate` navigates (they were inert handles). A scroll
+  view with `bounces = false` no longer rubber-bands under a drag, and
+  `always_bounce = false` stops content that fits from springing (the
+  engine bounced both). `after_next_layout_pass` waits for the frame's
+  layout pass instead of a microtask, so a navigator's restored scroll
+  offset is no longer clamped to the outgoing screen's content, and
+  `schedule_layout_pass` asks for that frame.
+
 - **render-wgpu, host-web, backend-web** — `open_url_in_place` replaces
   the tab under the GPU engine's browser host, as on the DOM backend; it
   opened a new tab. The engine takes an in-place opener from its shell

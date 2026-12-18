@@ -4740,7 +4740,8 @@ const VIRTUALIZER_LAYOUT_PASSES: usize = 4;
 /// changes nothing once sizes and the window are stable. Then the
 /// scroll-end watchers are sampled and the
 /// `on_layout` subscribers whose view changed size are told
-/// (`crate::layout_subs`).
+/// (`crate::layout_subs`), and the work queued for after the next layout
+/// pass runs (`runtime_shared::after_layout`).
 ///
 /// Call with `backend` unborrowed: rows mount and author callbacks run
 /// from here.
@@ -4771,6 +4772,9 @@ pub fn lay_out(backend: &Rc<RefCell<crate::WgpuBackend>>, viewport: [f32; 2]) {
     }
     crate::scroll_end::sample(backend);
     crate::layout_subs::fire(backend);
+    // `LifecycleOps::after_next_layout_pass`: work that waited for these
+    // frames (a navigator's scroll restore), with the backend unborrowed.
+    runtime_shared::after_layout::run_queued();
 }
 
 /// Run the frame's layout ([`lay_out`]) now if the tree changed since the

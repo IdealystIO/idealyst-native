@@ -928,6 +928,21 @@ impl caps::LifecycleOps for WgpuBackend {
     fn finish(&mut self, root: Self::Node) {
         WgpuBackend::finish_impl(self, root)
     }
+
+    /// A frame is this engine's layout pass (`renderer::lay_out`), so a
+    /// pass is asked for by asking for a frame.
+    fn schedule_layout_pass() {
+        crate::scheduler::request_redraw();
+    }
+
+    /// Layout runs in the next frame (`renderer::lay_out`), which drains
+    /// this once the tree has its new frames. The microtask default ran
+    /// before that: a navigator's restored scroll offset was clamped to
+    /// the outgoing screen's content.
+    fn after_next_layout_pass(f: Box<dyn FnOnce()>) {
+        runtime_shared::after_layout::queue(f);
+        crate::scheduler::request_redraw();
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1232,6 +1247,10 @@ impl caps::IconOps for WgpuBackend {
         WgpuBackend::update_icon_data_impl(self, node, data)
     }
 
+    fn make_icon_handle(&self, node: &Self::Node) -> primitives::icon::IconHandle {
+        primitives::icon::IconHandle::new(Rc::new(node.clone()), &crate::handles::WGPU_ICON_OPS)
+    }
+
     fn update_icon_stroke(&mut self, node: &Self::Node, progress: f32) {
         WgpuBackend::update_icon_stroke_impl(self, node, progress)
     }
@@ -1270,6 +1289,10 @@ impl caps::LinkOps for WgpuBackend {
         let mut config = config;
         config.on_activate = flushing0(config.on_activate.clone());
         WgpuBackend::create_link_impl(self, config, a11y)
+    }
+
+    fn make_link_handle(&self, node: &Self::Node) -> primitives::link::LinkHandle {
+        primitives::link::LinkHandle::new(Rc::new(node.clone()), &crate::handles::WGPU_LINK_OPS)
     }
 }
 
@@ -1481,6 +1504,16 @@ impl caps::ActivityIndicatorOps for WgpuBackend {
 // ---------------------------------------------------------------------------
 
 impl caps::ScrollOps for WgpuBackend {
+    // A drag-pan rubber-bands past the edge (`Host::drive_pan`); these
+    // turn that off for the author who asked.
+    fn apply_scroll_view_bounces(&mut self, node: &Self::Node, bounces: bool) {
+        WgpuBackend::set_scroll_bounce_impl(self, node, Some(bounces), None)
+    }
+
+    fn apply_scroll_view_always_bounce(&mut self, node: &Self::Node, always: bool) {
+        WgpuBackend::set_scroll_bounce_impl(self, node, None, Some(always))
+    }
+
     fn create_scroll_view(
         &mut self,
         axis: runtime_shared::ScrollAxis,

@@ -121,9 +121,9 @@ reason = "a self-drawn backend exports its own semantics tree; native toolkits a
 [[allow]]
 method = "ScrollOps::apply_scroll_view_always_bounce"
 backends = ["*"]
-except = ["ios"]
+except = ["ios", "gpu"]
 status = "na"
-reason = "UIScrollView alwaysBounce*: UIKit only"
+reason = "UIScrollView alwaysBounce*: only UIKit and the GPU engine's drag spring content that fits"
 
 [[allow]]
 method = "ScrollOps::apply_virtualizer_safe_area_inset"
@@ -135,7 +135,7 @@ reason = "UICollectionView content inset adjustment: UIKit only"
 [[allow]]
 method = "ScrollOps::apply_scroll_view_bounces"
 backends = ["*"]
-except = ["web", "ios"]
+except = ["web", "ios", "gpu"]
 status = "na"
 reason = "trait docs: the default is right for scrollers that do not overscroll"
 
@@ -544,7 +544,7 @@ reason = "swapping an icon reactively keeps the old glyph"
 
 [[allow]]
 method = "IconOps::make_icon_handle"
-backends = ["web", "macos", "android", "linux", "windows", "gpu"]
+backends = ["web", "macos", "android", "linux", "windows"]
 status = "gap"
 reason = "icon refs are inert"
 
@@ -628,13 +628,13 @@ reason = "verify: synchronous layout for runtime-server shells"
 
 [[allow]]
 method = "LifecycleOps::schedule_layout_pass"
-backends = ["linux", "windows", "gpu"]
+backends = ["linux", "windows"]
 status = "gap"
 reason = "verify: navigator driver effects request a layout pass"
 
 [[allow]]
 method = "LinkOps::make_link_handle"
-backends = ["macos", "ios", "android", "linux", "windows", "gpu"]
+backends = ["macos", "ios", "android", "linux", "windows"]
 status = "gap"
 reason = "link refs are inert"
 

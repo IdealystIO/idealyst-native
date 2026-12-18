@@ -1379,12 +1379,26 @@ impl WgpuBackend {
                 offset_x: 0.0,
                 offset_y: 0.0,
                 on_scroll,
+                bounces: true,
+                always_bounce: true,
             },
             layout,
         );
         init_node_a11y(&node, a11y, PrimitiveKind::ScrollView);
         self.roots.push(node.clone());
         node
+    }
+
+    /// `bounces` / `always_bounce` on a scroll view ([`NodeKind::ScrollView`]).
+    pub(crate) fn set_scroll_bounce_impl(&mut self, node: &WgpuNode, bounces: Option<bool>, always: Option<bool>) {
+        if let NodeKind::ScrollView { bounces: b, always_bounce: a, .. } = &mut node.borrow_mut().kind {
+            if let Some(v) = bounces {
+                *b = v;
+            }
+            if let Some(v) = always {
+                *a = v;
+            }
+        }
     }
 
     /// A reactive anchor: the stable node an `if`/`for` region hands its
