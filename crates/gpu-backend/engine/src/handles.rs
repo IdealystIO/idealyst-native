@@ -195,10 +195,15 @@ pub(crate) struct WgpuTextFieldOps;
 
 pub(crate) static WGPU_TEXT_FIELD_OPS: WgpuTextFieldOps = WgpuTextFieldOps;
 
+/// Run `f` on the backend, then report any text-area selection it moved
+/// (with the backend released: the listeners read it back).
 fn with_backend(f: impl FnOnce(&mut crate::backend_impl::WgpuBackend)) {
     let Some(rc) = crate::backend_impl::global_self().and_then(|w| w.upgrade()) else { return };
-    let Ok(mut b) = rc.try_borrow_mut() else { return };
-    f(&mut b);
+    {
+        let Ok(mut b) = rc.try_borrow_mut() else { return };
+        f(&mut b);
+    }
+    crate::backend_impl::report_selection_changes(&rc);
 }
 
 fn focus_field(node: &dyn Any) {

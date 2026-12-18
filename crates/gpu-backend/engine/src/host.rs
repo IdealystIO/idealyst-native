@@ -671,6 +671,13 @@ impl Host {
         self.drawn_keyboard.get()
     }
 
+    /// A guard that reports text-area selection moves when it drops, at
+    /// the end of an input entry point, with every borrow it took released
+    /// ([`crate::backend_impl::report_selection_changes`]).
+    fn selection_report(&self) -> SelectionReport {
+        SelectionReport(self.backend.clone())
+    }
+
     pub fn keyboard_visible(&self) -> bool {
         self.simulated_keyboard && (self.keyboard_target().is_some() || self.keyboard_anim.is_some())
     }
@@ -1178,6 +1185,7 @@ impl Host {
     }
 
     pub fn tick(&mut self) -> bool {
+        let _selection = self.selection_report();
         let _t = crate::phase_timer::PhaseTimer::start("host_tick");
         // Sample the clock once per tick so every animation reads
         // the same "now." Shells don't thread an `Instant` across
@@ -1708,6 +1716,7 @@ impl Host {
     }
 
     pub fn pointer_move(&mut self, ev: PointerEvent) {
+        let _selection = self.selection_report();
         if ev.id == PointerId::MOUSE {
             self.mouse.set(Some(ev.position));
             self.refresh_hover();
@@ -1829,6 +1838,7 @@ impl Host {
     /// - Empty inside SV  → start pan immediately.
     /// - nothing          → drop any active TextInput focus.
     pub fn pointer_down(&mut self, ev: PointerEvent) {
+        let _selection = self.selection_report();
         report_user_activity();
         // A press ends any wheel gesture.
         self.wheel_latch = None;
@@ -2471,6 +2481,7 @@ impl Host {
     /// for its platform's preedit (winit's `Ime::Preedit`). Whether a
     /// field took it.
     pub fn ime_preedit(&mut self, text: &str, cursor: Option<(usize, usize)>) -> bool {
+        let _selection = self.selection_report();
         // A focusable view takes commits only: its composition is not
         // drawn, and its result arrives through `ime_commit`.
         if self.focused_view().is_some_and(|v| v.borrow().view_input.text.is_some()) {
@@ -2489,6 +2500,7 @@ impl Host {
     /// closes and the caret goes after it. The shell calls it for its
     /// platform's commit (winit's `Ime::Commit`). Whether a field took it.
     pub fn ime_commit(&mut self, text: &str) -> bool {
+        let _selection = self.selection_report();
         report_user_activity();
         if let Some(view) = self.focused_view() {
             let handler = view.borrow().view_input.text.clone();
@@ -2512,6 +2524,7 @@ impl Host {
     /// field as an edit that fires `on_change`, or into a focused view's
     /// `on_text` as `Paste`. Whether anything took it.
     pub fn paste_text(&mut self, text: &str) -> bool {
+        let _selection = self.selection_report();
         report_user_activity();
         if text.is_empty() {
             return false;
@@ -2638,6 +2651,7 @@ impl Host {
     /// still over the captured node (the iOS "drag-off-to-cancel"
     /// model).
     pub fn pointer_up(&mut self, ev: PointerEvent) {
+        let _selection = self.selection_report();
         // App-level `Up`. Its outcome is NOT honored: a release has no
         // platform default, and skipping it would strand an engine press
         // whose down was not claimed.
@@ -2916,6 +2930,7 @@ impl Host {
     /// native macOS backend. Nothing scrolls, whether or not a handler
     /// takes it.
     pub fn gesture(&mut self, ev: GestureEvent) {
+        let _selection = self.selection_report();
         report_user_activity();
         let (kind, scale, rotation) = match ev.kind {
             GestureKind::Zoom { scale } => (runtime_shared::WheelKind::Zoom, scale, 0.0),
@@ -3255,6 +3270,7 @@ impl Host {
     /// consumed or produced a state change (useful for shells that
     /// want to decide whether to redraw / propagate).
     pub fn key(&mut self, event: &KeyEvent) -> bool {
+        let _selection = self.selection_report();
         // Presses only (auto-repeat included — a held key is use);
         // a release follows a press that already counted.
         if event.pressed {
@@ -3270,6 +3286,7 @@ impl Host {
     /// area's soft return key types a line break unless its return key is
     /// labelled (idea-ui's `Textarea` submit rule).
     pub fn soft_key(&mut self, event: &KeyEvent) -> bool {
+        let _selection = self.selection_report();
         if event.pressed {
             report_user_activity();
         }
@@ -3424,6 +3441,7 @@ impl Host {
     /// close the menu; Select All keeps it open over the larger
     /// selection. Whether the command applied.
     pub fn run_edit_command(&mut self, cmd: crate::touch_select::EditCommand) -> bool {
+        let _selection = self.selection_report();
         use crate::text_edit::Command;
         use crate::touch_select::EditCommand;
         let field = self.focused_input().filter(|n| !n.borrow().disabled);
@@ -3975,6 +3993,15 @@ pub(crate) fn visible_children_for_input(node: &WgpuNode) -> Vec<WgpuNode> {
     // so no pointer path, overlay layer or scroll chain may reach it.
     children.retain(|c| !crate::node::is_hidden_portal(c));
     children
+}
+
+/// Reports text-area selection moves on drop ([`Host::selection_report`]).
+struct SelectionReport(Rc<RefCell<WgpuBackend>>);
+
+impl Drop for SelectionReport {
+    fn drop(&mut self) {
+        crate::backend_impl::report_selection_changes(&self.0);
+    }
 }
 
 /// What a phone shell's system keyboard looks like for the focused field

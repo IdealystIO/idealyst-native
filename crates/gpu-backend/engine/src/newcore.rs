@@ -1372,6 +1372,15 @@ impl caps::TextInputOps for WgpuBackend {
         WgpuBackend::update_text_area_value_impl(self, node, value)
     }
 
+    fn set_text_area_selection_listener(&mut self, node: &Self::Node, listener: Rc<dyn Fn(usize, usize)>) {
+        // Author code: commit what it writes, as the other input sinks do.
+        let listener: Rc<dyn Fn(usize, usize)> = Rc::new(move |start, end| {
+            listener(start, end);
+            schedule_flush();
+        });
+        WgpuBackend::set_text_area_selection_listener_impl(self, node, listener)
+    }
+
     fn set_text_input_paste_handler(&mut self, node: &Self::Node, handler: runtime_shared::PasteHandler) {
         let handler: runtime_shared::PasteHandler = Rc::new(move |e| {
             handler(e);

@@ -717,12 +717,6 @@ status = "gap"
 reason = "the GPU backend also runs in a browser tab, where open_url_in_place opens a new tab instead of replacing this one"
 
 [[allow]]
-method = "TextInputOps::set_text_area_selection_listener"
-backends = ["gpu"]
-status = "gap"
-reason = "a text area's on_selection_change never fires"
-
-[[allow]]
 method = "TextInputOps::set_text_input_paste_handler"
 backends = ["macos", "linux", "windows"]
 status = "gap"

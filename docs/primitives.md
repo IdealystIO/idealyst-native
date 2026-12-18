@@ -652,7 +652,10 @@ move, including the ones that change no text (arrow keys, a click):
 Every range is a **byte range into the value**, the index space of
 `str` slicing and of `codeblock` decorations. The native widgets count
 UTF-16 units (and a Windows multi-line `EDIT` holds `\r\n`); the handle
-converts, so a range means the same thing on every backend. Together
+converts, so a range means the same thing on every backend. The GPU
+engine reports a move once the key, press, input-method step or handle
+call that made it has run, and a value the app writes on the next
+microtask, as web's `selectionchange` arrives after the change. Together
 they make a typeahead:
 
 ```rust

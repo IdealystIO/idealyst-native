@@ -6641,6 +6641,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **render-wgpu** — A text area's `on_selection_change` fires on the GPU
+  engine (`set_text_area_selection_listener` was the trait's no-op).
+  Typing, arrow keys, a press or drag, an input method, a paste, the
+  handle's `set_selection` / `select_all` / `insert_text` and a value the
+  app writes each report the new range, once.
+  [Primitives](docs/primitives.md).
+
 - **render-wgpu** — The keyboard a device-preview skin draws follows the
   focused field's `keyboard` and `return_key`. It was always the text
   keyboard with a "return" key. Now a number, decimal or phone field gets

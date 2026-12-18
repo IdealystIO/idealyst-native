@@ -56,6 +56,58 @@ pub type OrientationHook = Rc<
     dyn Fn(runtime_vocabulary::caps::ScreenOrientation) -> Option<runtime_vocabulary::caps::NativeInjection>,
 >;
 
+/// A text area's selection listener and the range, in UTF-16 code units,
+/// it last heard.
+pub(crate) struct SelectionListener {
+    node: Weak<RefCell<crate::node::NodeData>>,
+    listener: Rc<dyn Fn(usize, usize)>,
+    last: (usize, usize),
+}
+
+/// A text area's selection as `(start, end)` UTF-16 offsets into its value.
+fn text_area_selection_utf16(node: &WgpuNode) -> Option<(usize, usize)> {
+    let data = node.borrow();
+    let NodeKind::TextArea { value, edit, .. } = &data.kind else { return None };
+    let sel = edit.selection();
+    Some((crate::text_edit::utf16_offset(value, sel.start), crate::text_edit::utf16_offset(value, sel.end)))
+}
+
+/// Tell each text area's `on_selection_change` listener about a selection
+/// that moved since it last heard: typing, an arrow key, a press or drag,
+/// an input method, a paste, a handle's `set_selection` / `select_all` /
+/// `insert_text`, or a value the app wrote.
+///
+/// The engine's selection lives in many edit paths, so instead of a call
+/// in each, this compares every listened area's selection with the range
+/// it last reported. It runs with the backend released, because the
+/// vocabulary's listener reads the value back through the area's handle
+/// (to turn UTF-16 into bytes) and the author's handler is app code:
+/// after each `Host` input entry point (`Host::selection_report`), after
+/// the handle calls, on the microtask after a value write-back, and in
+/// `Host::tick`. A listener is never told its own range twice in a row.
+pub(crate) fn report_selection_changes(backend: &RefCell<WgpuBackend>) {
+    let due: Vec<(Rc<dyn Fn(usize, usize)>, (usize, usize))> = {
+        let Ok(mut b) = backend.try_borrow_mut() else { return };
+        if b.selection_listeners.is_empty() {
+            return;
+        }
+        b.selection_listeners.retain(|l| l.node.strong_count() > 0);
+        b.selection_listeners
+            .iter_mut()
+            .filter_map(|l| {
+                let range = text_area_selection_utf16(&l.node.upgrade()?)?;
+                (range != l.last).then(|| {
+                    l.last = range;
+                    (l.listener.clone(), range)
+                })
+            })
+            .collect()
+    };
+    for (listener, (start, end)) in due {
+        listener(start, end);
+    }
+}
+
 pub struct WgpuBackend {
     pub(crate) layout: LayoutTree,
     /// Root node of the rendered tree. The mount path calls
@@ -209,6 +261,10 @@ pub struct WgpuBackend {
     /// The root `finish` mounted: a node is attached when it is reachable
     /// from here. `None` until the first mount.
     pub(crate) mounted_root: Option<WgpuNode>,
+    /// Text areas with an `on_selection_change`
+    /// (`set_text_area_selection_listener`), each with the range it last
+    /// reported. See [`report_selection_changes`].
+    pub(crate) selection_listeners: Vec<SelectionListener>,
     /// The focus-within chain of `focused_input` when it took focus: the
     /// field and its ancestors up to its overlay layer, outermost first
     /// ([`focus_chain`]). Held weakly and kept from the moment of focus,
@@ -377,6 +433,7 @@ impl WgpuBackend {
             pending_focus: Default::default(),
             pending_focus_queued: false,
             mounted_root: None,
+            selection_listeners: Vec::new(),
             focus_chain: Vec::new(),
             text_selection: None,
             drawn_selection: Default::default(),
@@ -1112,6 +1169,23 @@ impl WgpuBackend {
     /// The app set the text area's value.
     pub(crate) fn update_text_area_value_impl(&mut self, node: &WgpuNode, value: &str) {
         self.set_text_area_value(node, value, true);
+        // An app-written value puts the caret at its end. This runs under
+        // the backend's borrow; the report waits for it to be released.
+        if !self.selection_listeners.is_empty() {
+            runtime_shared::scheduling::schedule_microtask(|| {
+                if let Some(rc) = global_self().and_then(|w| w.upgrade()) {
+                    report_selection_changes(&rc);
+                }
+            });
+        }
+    }
+
+    /// `set_text_area_selection_listener`: report `node`'s selection moves
+    /// to `listener` ([`report_selection_changes`]). The range it has now
+    /// counts as heard, so registering reports nothing.
+    pub(crate) fn set_text_area_selection_listener_impl(&mut self, node: &WgpuNode, listener: Rc<dyn Fn(usize, usize)>) {
+        let Some(last) = text_area_selection_utf16(node) else { return };
+        self.selection_listeners.push(SelectionListener { node: Rc::downgrade(node), listener, last });
     }
 
     /// [`Self::set_text_input_value`] for a text area.
