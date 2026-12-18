@@ -17,6 +17,22 @@ pub struct Gutter {
     pub desktop: Length,
 }
 
+/// A [`PageHeader`](crate::PageHeader)'s title row on a phone (under
+/// 640). From 640 the row takes the gutter and the idea theme's `sm` gap.
+#[derive(Tokens, Clone, Debug, PartialEq)]
+pub struct HeaderTokens {
+    /// The row's side padding (`layout-header-phone-inset`). Default: the
+    /// standard phone gutter, so the title stands on the body's edge. A
+    /// header that starts with a ghost glyph button (☰) and ends with
+    /// ghost glyphs can set the gutter less the glyph's inset inside its
+    /// button, so the glyphs, not the buttons, stand on the body's edge.
+    /// Set it with `gutter.phone` when changing that.
+    pub phone_inset: Length,
+    /// The gap between the row's seats, and between its verbs
+    /// (`layout-header-phone-gap`). Default: the idea theme's `sm` step.
+    pub phone_gap: Length,
+}
+
 /// The kit's theme: its tokens, installed beside the idea theme's and
 /// named under `layout-`. Every kit stylesheet reads these by name, so
 /// installing a changed theme re-gutters every screen at once; an app
@@ -39,6 +55,8 @@ pub struct Gutter {
 pub struct LayoutTheme {
     /// The page gutter.
     pub gutter: Gutter,
+    /// The page header's phone row.
+    pub header: HeaderTokens,
 }
 
 /// [`LayoutTheme::standard`]'s gutter on a phone: the idea theme's `lg`
@@ -48,6 +66,8 @@ const GUTTER_PHONE: f32 = 16.0;
 const GUTTER_TABLET: f32 = 24.0;
 /// On a desktop: the idea theme's `xxl` step.
 const GUTTER_DESKTOP: f32 = 32.0;
+/// A phone header row's gap: the idea theme's `sm` step.
+const HEADER_PHONE_GAP: f32 = 8.0;
 
 impl LayoutTheme {
     /// The kit's defaults.
@@ -58,6 +78,7 @@ impl LayoutTheme {
                 tablet: GUTTER_TABLET.into(),
                 desktop: GUTTER_DESKTOP.into(),
             },
+            header: HeaderTokens { phone_inset: GUTTER_PHONE.into(), phone_gap: HEADER_PHONE_GAP.into() },
         }
     }
 }
@@ -70,7 +91,16 @@ mod tests {
 
     #[test]
     fn the_tokens_are_named_under_layout() {
-        assert_eq!(LayoutTheme::NAMES, ["layout-gutter-phone", "layout-gutter-tablet", "layout-gutter-desktop"]);
+        assert_eq!(
+            LayoutTheme::NAMES,
+            [
+                "layout-gutter-phone",
+                "layout-gutter-tablet",
+                "layout-gutter-desktop",
+                "layout-header-phone-inset",
+                "layout-header-phone-gap",
+            ]
+        );
         let t = LayoutTheme::tokens();
         assert_eq!(t.gutter.phone().name(), Some("layout-gutter-phone"));
     }
@@ -83,5 +113,7 @@ mod tests {
         assert_eq!(t.gutter.phone().value(), &Length::Px(GUTTER_PHONE));
         assert_eq!(t.gutter.tablet().value(), &Length::Px(GUTTER_TABLET));
         assert_eq!(t.gutter.desktop().value(), &Length::Px(GUTTER_DESKTOP));
+        assert_eq!(t.header.phone_inset().value(), &Length::Px(GUTTER_PHONE));
+        assert_eq!(t.header.phone_gap().value(), &Length::Px(HEADER_PHONE_GAP));
     }
 }

@@ -6,8 +6,9 @@ mod common;
 use std::rc::Rc;
 
 use common::{lay_out, Laid};
+use idea_ui::{IconButton, Typography};
 use idea_ui_layout::{layout_labels, Action, PageHeader, HEADER_MAX_PHONE_GLYPHS};
-use runtime_core::{ui, Element};
+use runtime_core::{ui, Element, IntoElement as _};
 use runtime_layout::Frame;
 
 const PHONE: f32 = 390.0;
@@ -220,4 +221,90 @@ fn regression_964_a_selected_glyph_verb_shows_it_is_on() {
     };
     assert!(fill("Details").is_some(), "the selected toggle is filled");
     assert_ne!(fill("Details"), fill("Preview"), "the unselected one is not");
+}
+
+/// A phone header with a ghost ☰ before the title and a primary and ⋮
+/// after it, the way a phone app's title row is built.
+fn phone_row_header() -> Element {
+    ui! {
+        PageHeader(
+            title = "Projects".to_string(),
+            leading = Some(ui! {
+                IconButton(icon = Some(icons_lucide::MENU), label = Some("Menu".to_string()), on_click = noop())
+            }),
+            actions = vec![Action::new("Add project", noop()).icon(icons_lucide::PLUS).primary()],
+            menu = vec![Action::new("Archive", noop())],
+        )
+    }
+}
+
+/// #3668: today's phone row is the default — the phone gutter (16) on
+/// both sides and the idea theme's `sm` gap (8) between seats and verbs.
+#[test]
+fn a_phone_header_row_defaults_to_the_gutter_and_the_sm_gap() {
+    let laid = lay_out(PHONE, 800.0, phone_row_header);
+    let (menu, primary, more) =
+        (pressable(&laid, "Menu"), pressable(&laid, "Add project"), pressable(&laid, &layout_labels().more_actions));
+    assert!((menu.x - 16.0).abs() < 0.5, "☰ at the gutter: {menu:?}");
+    assert!((PHONE - (more.x + more.width) - 16.0).abs() < 0.5, "⋮ at the gutter: {more:?}");
+    assert!((more.x - (primary.x + primary.width) - 8.0).abs() < 0.5, "an 8px gap between verbs");
+}
+
+/// #3668: an app sets the phone row's inset (the gutter less the ghost
+/// glyph's inset inside its button) and gap through `LayoutTheme`'s
+/// header tokens; the row and its verbs take them, and a tablet row keeps
+/// the gutter and the `sm` gap.
+#[test]
+fn a_phone_header_row_takes_the_installed_inset_and_gap() {
+    use runtime_core::Tokens as _;
+    let install = || {
+        idea_ui_layout::LayoutTheme::install(idea_ui_layout::LayoutTheme::standard().with(|t| {
+            t.header.phone_inset = 6.0.into();
+            t.header.phone_gap = 2.0.into();
+        }));
+    };
+    let laid = lay_out(PHONE, 800.0, || {
+        install();
+        phone_row_header()
+    });
+    let (menu, primary, more) =
+        (pressable(&laid, "Menu"), pressable(&laid, "Add project"), pressable(&laid, &layout_labels().more_actions));
+    assert!((menu.x - 6.0).abs() < 0.5, "☰ at the installed inset: {menu:?}");
+    assert!((PHONE - (more.x + more.width) - 6.0).abs() < 0.5, "⋮ at the installed inset: {more:?}");
+    assert!((more.x - (primary.x + primary.width) - 2.0).abs() < 0.5, "the installed gap between verbs");
+
+    const TABLET: f32 = 820.0;
+    let wide = lay_out(TABLET, 800.0, || {
+        install();
+        phone_row_header()
+    });
+    let menu = pressable(&wide, "Menu");
+    assert!((menu.x - 24.0).abs() < 0.5, "a tablet row keeps the tablet gutter: {menu:?}");
+}
+
+/// #3668 (CrewForge's date jumper): with no verbs a phone row still drew
+/// a Spacer after the title seat, so a `title_content` meant to run to
+/// the row's end stopped a gap short of it, and the seat never grew. With
+/// nothing after the title there is no Spacer and the seat takes the row.
+#[test]
+fn regression_3668_a_phone_title_content_runs_to_the_row_end_with_no_verbs() {
+    let laid = lay_out(PHONE, 800.0, || {
+        ui! {
+            PageHeader(
+                // A pressable with no width of its own: it is as wide as
+                // the title's seat lets it stretch.
+                title_content = Some(
+                    runtime_core::pressable(vec![ui! { Typography(content = "Dec 18".to_string()) }], || {})
+                        .a11y_label("Jump to date".to_string())
+                        .into_element(),
+                ),
+            )
+        }
+    });
+    let jumper = pressable(&laid, "Jump to date");
+    assert!(
+        (PHONE - (jumper.x + jumper.width) - 16.0).abs() < 0.5,
+        "the title content ends at the gutter: {jumper:?}\n{}",
+        laid.h.tree(laid.root)
+    );
 }

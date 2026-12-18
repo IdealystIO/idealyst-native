@@ -748,6 +748,15 @@ LayoutTheme::install(LayoutTheme::standard().with(|t| {
 }));
 ```
 
+A page header's phone row pads by `t.header.phone_inset` (the phone
+gutter by default) and spaces its seats and verbs by `t.header.phone_gap`
+(8). A header that begins with a ghost ☰ and ends with ghost glyphs can
+set the inset to the gutter less the glyph's inset inside its button, so
+the glyphs line up with the body's text. From 640 the row takes the
+gutter and the theme's `sm` gap. When nothing follows the title on a
+phone, the title's seat takes the rest of the row, so a `title_content`
+(a date picker, a search) runs to the row's end.
+
 ## The one width question a screen may ask
 
 `opens_on_phone()` reads the width once, untracked, for a value a screen

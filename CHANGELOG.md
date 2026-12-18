@@ -2148,6 +2148,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A page header's phone row can tighten its inset and gap** (`idea-ui-layout`
+  minor; #3668). `LayoutTheme` has a `header` group:
+  `layout-header-phone-inset` (the phone gutter, 16, by default) pads the
+  phone title row, and `layout-header-phone-gap` (8) spaces its seats and
+  verbs, so an app whose row starts and ends with ghost glyph buttons can
+  stand the glyphs on the body's edge
+  (`t.header.phone_inset = 8.0.into()`). From 640 the row keeps the
+  gutter and the theme's `sm` gap. A phone row with no verbs no longer
+  draws a Spacer after the title, and the title's seat takes the rest of
+  the row, so a `title_content` runs to its end instead of stopping a gap
+  short. Today's look is the default. [Layouts](crates/mcp/catalog/guides/layouts.md#changing-the-gutter).
+
 - **A list's first load can keep the table header and show one spinner**
   (`idea-ui-layout` minor, `design-model` minor, `design-live` minor;
   #3679). `ListStates(loading_mode = ListLoading::Spinner)` builds the

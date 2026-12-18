@@ -9,7 +9,7 @@ use idea_ui::{
 };
 use runtime_core::Tokens as _;
 use runtime_core::{
-    accessibility::Role, component, icon, platform, pressable, stylesheet, ui, AlignItems, Cursor, Element,
+    accessibility::Role, component, derived, platform, pressable, stylesheet, ui, AlignItems, Cursor, Element,
     FlexDirection, IdealystSchema, IntoElement, Length, Platform, Reactive, StyleApplication,
 };
 
@@ -90,7 +90,9 @@ pub struct PageHeaderProps {
     /// SLOT, in place of the title's text: for an app that names the
     /// page some other way (the last crumb of its own trail, a title
     /// over a subtitle). It sits in the title's seat, which truncates
-    /// before anything else in the row does.
+    /// before anything else in the row does, and on a phone with no
+    /// verbs takes the rest of the row (stretch the content to run to
+    /// its end).
     pub title_content: Option<Element>,
     /// SLOT, before everything: the app's way around (a
     /// [`SidebarToggle`](crate::SidebarToggle), a logo).
@@ -162,6 +164,9 @@ impl Default for PageHeaderProps {
 /// - The `status` and `trailing` slots are drawn from 640 up.
 /// - The verbs (buttons, glyphs, ⋮) keep their size. When the row is too
 ///   narrow, the title truncates; nothing else gives.
+/// - On a phone the row pads by `LayoutTheme`'s `header.phone_inset` and
+///   spaces its seats by `header.phone_gap` (the phone gutter and 8 by
+///   default); from 640 by the gutter and the theme's `sm` step.
 ///
 /// The menus are [`ActionMenu`]s, so on a phone they open as action
 /// sheets.
@@ -215,6 +220,15 @@ pub fn PageHeader(props: PageHeaderProps) -> Element {
     let phone_verbs = (primary.is_some() || folded_menu.is_some() || !kept.is_empty())
         .then(|| (kept, primary.clone(), folded_menu));
     let wide_verbs = (primary.is_some() || !others.is_empty()).then(|| (others, primary));
+    // On a phone with no verbs nothing follows the title, so there is no
+    // Spacer (it would take the row's gap after the title) and the title's
+    // seat takes the rest of the row, so a `title_content` can run to its
+    // end.
+    let phone_has_verbs = phone_verbs.is_some();
+    let title_fill = derived(move || match is_phone() && !phone_has_verbs {
+        true => HeaderTitleFill::On,
+        false => HeaderTitleFill::Off,
+    });
     ui! {
         view(style = HeaderRow()) {
             if let Some(leading) = leading {
@@ -223,7 +237,7 @@ pub fn PageHeader(props: PageHeaderProps) -> Element {
             if let Some(nav) = nav {
                 nav
             }
-            view(style = HeaderTitle()) {
+            view(style = HeaderTitle().fill(title_fill)) {
                 if let Some(content) = title_content {
                     content
                 } else {
@@ -241,8 +255,8 @@ pub fn PageHeader(props: PageHeaderProps) -> Element {
             // the title is the one that gives.
             match is_phone() {
                 true => {
-                    Spacer()
                     if let Some((kept, primary, menu)) = phone_verbs.clone() {
+                        Spacer()
                         PhoneVerbs(kept = kept, primary = primary, menu = menu)
                     }
                 }
@@ -427,12 +441,15 @@ pub fn HeaderTrail(props: &HeaderTrailProps) -> Element {
 /// ```
 #[component]
 fn CrumbChevron() -> Element {
-    // The `icon` builder rather than `Icon`: the colour is a token
+    // The `icon` primitive rather than `Icon`: the colour is a token
     // closure, which is the primitive's own spelling.
-    icon(CHEVRON_RIGHT)
-        .size(CRUMB_CHEVRON_PX)
-        .color(|| idea_ui::tokens().color.text_muted().resolve())
-        .into_element()
+    ui! {
+        icon(
+            data = CHEVRON_RIGHT,
+            size = CRUMB_CHEVRON_PX,
+            color = || idea_ui::tokens().color.text_muted().resolve(),
+        )
+    }
 }
 
 #[runtime_core::props]
@@ -706,19 +723,23 @@ stylesheet! {
 }
 
 stylesheet! {
-    // In the page gutter, so the title's left edge is the body's.
+    // In the page gutter, so the title's left edge is the body's. On a
+    // phone the side padding and the gap are the header's own tokens
+    // (`layout-header-phone-inset`, `-gap`; the phone gutter and `sm` by
+    // default), so an app can stand ghost glyphs on the body's edge.
     HeaderRow<idea_ui::IdeaThemeRef> {
         base(t) {
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
-            gap: t.spacing.sm(),
+            gap: LayoutTheme::tokens().header.phone_gap(),
             min_height: Length::Px(HEADER_MIN_HEIGHT),
-            padding_left: LayoutTheme::tokens().gutter.phone(),
-            padding_right: LayoutTheme::tokens().gutter.phone(),
+            padding_left: LayoutTheme::tokens().header.phone_inset(),
+            padding_right: LayoutTheme::tokens().header.phone_inset(),
             padding_top: t.spacing.sm(),
             padding_bottom: t.spacing.sm(),
         }
         breakpoint sm(t) {
+            gap: t.spacing.sm(),
             padding_left: LayoutTheme::tokens().gutter.tablet(),
             padding_right: LayoutTheme::tokens().gutter.tablet(),
         }
@@ -735,23 +756,33 @@ stylesheet! {
     // title instead of squeezing a button (a phone's glyph button shrank
     // to 26 of its 34 px beside a long crumb).
     HeaderVerbs<idea_ui::IdeaThemeRef> {
-        base(t) {
+        base(_t) {
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
-            gap: t.spacing.sm(),
+            gap: LayoutTheme::tokens().header.phone_gap(),
             flex_shrink: 0.0,
+        }
+        breakpoint sm(t) {
+            gap: t.spacing.sm(),
         }
     }
 }
 
 stylesheet! {
-    // Shrinks before anything else in the row does, and never grows:
-    // the record's menu follows the title, not the row's far end.
+    // Shrinks before anything else in the row does, and never grows
+    // while something follows it: the record's menu follows the title,
+    // not the row's far end. `fill` (a phone row with no verbs) lets it
+    // take the rest of the row.
     HeaderTitle<idea_ui::IdeaThemeRef> {
         base(_t) {
             flex_direction: FlexDirection::Column,
             flex_shrink: 1.0,
             min_width: Length::Px(0.0),
+        }
+        variant fill {
+            #[default]
+            off(_t) {}
+            on(_t) { flex_grow: 1.0 }
         }
     }
 }

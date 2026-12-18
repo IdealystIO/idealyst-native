@@ -107,7 +107,7 @@ pub use split_resize::{
 pub use split_view::{
     InspectorPhone, SplitMode, SplitView, SplitViewProps, SPLIT_DOCK_MAX_PCT, SPLIT_NAV_WIDTH, SPLIT_PANE_WIDTH,
 };
-pub use theme::{Gutter, LayoutTheme};
+pub use theme::{Gutter, HeaderTokens, LayoutTheme};
 pub use toolbar::{
     Toolbar, ToolbarButton, ToolbarButtonProps, ToolbarProps, ToolbarSearch, ToolbarSearchProps, ToolbarTabs,
     ToolbarTabsProps, TOOLBAR_START_MIN,

@@ -105,6 +105,11 @@ title, and an app re-gutters every screen by installing a changed
 `LayoutTheme` beside its idea theme. A screen adds no side padding of
 its own. A body that must run edge to edge
 passes `bleed = true` and lines its own first text up with the title.
+The header's phone row has two tokens of its own,
+`layout-header-phone-inset` (the phone gutter by default) and
+`layout-header-phone-gap` (8): an app whose phone header starts and ends
+with ghost glyph buttons sets the inset to the gutter less the glyph's
+inset inside its button, so the glyphs stand on the body's edge.
 
 ### one-scroller
 **A screen has one scroller, and its page variant says which.**
@@ -305,7 +310,7 @@ arranges them.**
 |---|---|---|
 | `leading` | the app's way around: a `SidebarToggle` | drawn |
 | `nav` | the way back (`header-nav`) | drawn; what it draws is its own |
-| `title` / `title_content` | the page's name, or the app's own element for it | drawn; it truncates first |
+| `title` / `title_content` | the page's name, or the app's own element for it | drawn; it truncates first, and takes the rest of the row when no verbs follow it |
 | `menu` | what applies to the whole record | folded into the one ⋮ |
 | `status` | the record's status | not drawn |
 | `trailing` | something that is not a verb | not drawn |
