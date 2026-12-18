@@ -310,8 +310,9 @@ pub use components::tabs::{Tab, TabIndicator, Tabs, TabsActive, TabsPad, TabsPro
 pub use components::tag::{Tag, TagProps, TagRestyle, TagSize, TagSlotStyles, TagStyles, TagVariant};
 pub use components::textarea::{Textarea, TextareaProps};
 pub use components::toast::{
-    dismiss_toast, push_standard_toast, push_toast, push_toast_node, push_toast_with, Toast, ToastCard, ToastCardProps,
-    ToastEntry, ToastHost, ToastHostProps, ToastPlacement,
+    dismiss_toast, push_standard_toast, push_tone_toast, push_toast, push_toast_node, push_toast_with, StandardToast,
+    StandardToastProps, Toast, ToastAction, ToastCard, ToastCardProps, ToastClose, ToastEntry, ToastHost,
+    ToastHostProps, ToastPlacement, ToastRender, ToastRestyle, ToastSlotStyles, ToastSpec, ToastStyles, ToastVariant,
 };
 pub use components::typography::{
     typography_kind, TextSpan, Typography, TypographyAlign, TypographyKind, TypographyProps, TypographyRestyle,
@@ -353,6 +354,7 @@ runtime_vocabulary::__remote_guest_split! {
             pub fn host_fns() -> Vec<runtime_vocabulary::remote::HostFnDef> {
                 vec![
                     idea_theme::theme::set_idea_color_scheme::export(),
+                    components::toast::push_tone_toast::export(),
                     components::toast::push_standard_toast::export(),
                     components::toast::dismiss_toast::export(),
                 ]

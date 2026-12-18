@@ -13,7 +13,7 @@ use runtime_core::{memo, rx, signal, ui, Element, PressableHandle, Ref};
 use idea_ui::{
     push_toast, push_toast_with, tone, typography_kind, variant, Alert, AlertClose, Button,
     Collapsible, CollapsibleAppearance, CollapsibleChevronSide, CollapsibleTransition, Field, HoverCard, Icon, IconButton, Modal, ModalPresentation, Popover, Stack, StackAxis, StackGap, StackJustify,
-    Progress, ToastHost, ToastPlacement, Tooltip, Typography,
+    Progress, Toast, ToastHost, ToastPlacement, ToastVariant, Tooltip, Typography,
 };
 
 use crate::pages::body;
@@ -973,7 +973,8 @@ pub fn alert() -> Element {
             Callout(label = "Alert vs Toast".to_string()) {
                 P(content = "Alert is in-flow — it pushes content and stays until dismissed. \
                     For transient, self-dismissing notifications stacked over the app, use \
-                    Toast (same tone × variant styling, different lifecycle).".to_string())
+                    Toast (the same tone × variant look by default, styled through its own \
+                    ToastStyles, different lifecycle).".to_string())
             }
         }
     }])
@@ -1011,6 +1012,13 @@ pub fn toast() -> Element {
         Rc::new(|| { push_toast("Saved successfully", tone::Success); });
     let push_danger: Rc<dyn Fn()> =
         Rc::new(|| { push_toast_with("Upload failed", tone::Danger, variant::Filled); });
+    let push_inverse: Rc<dyn Fn()> = Rc::new(|| {
+        Toast::new("Row archived")
+            .tone(tone::Success)
+            .variant(ToastVariant::Inverse)
+            .action_button("Undo", || {})
+            .push();
+    });
 
     body(vec![ui! {
         Stack(gap = StackGap::Xl) {
@@ -1032,6 +1040,11 @@ pub fn toast() -> Element {
                             on_click = push_danger,
                             tone = tone::Danger,
                             variant = variant::Filled,
+                        )
+                        Button(
+                            label = "Push inverse".to_string(),
+                            on_click = push_inverse,
+                            variant = variant::Outlined,
                         )
                     }
                     // The host: a non-modal, touch-passthrough overlay anchored
@@ -1060,14 +1073,39 @@ idea_ui::dismiss_toast(id);"##.to_string())
                 PropsTable(rows = vec![
                     Prop { name: "placement", ty: "ToastPlacement", desc: "One of nine viewport regions (TopLeft…BottomRight). Default BottomLeft." },
                     Prop { name: "edge_gap", ty: "f32", desc: "Gap (px) from the hugged viewport edge(s). Default 16." },
+                    Prop { name: "variant", ty: "Option<ToastVariant>", desc: "Variant of every standard toast that names none (Some(ToastVariant::Inverse) for the snackbar look). A toast's own variant wins. Default None: the axis default, Soft." },
+                    Prop { name: "render", ty: "Option<ToastRender>", desc: "Draws every standard toast from its ToastSpec instead of StandardToast. push_toast_node toasts skip it." },
                 ])
             }
 
-            Callout(label = "Same styling as Alert".to_string()) {
-                P(content = "A standard toast renders an Alert on an opaque, shadowed card, so it \
-                    carries the same tone × variant treatment, tone icon and theme tokens — \
-                    restyle globally through AlertStyles (the card itself is ToastStyles' \
-                    surface slot). The difference is lifecycle: Alert is in-flow and \
+            Section(title = "Looks, styles and your own renderer".to_string()) {
+                P(content = "A standard toast is drawn by StandardToast through ToastStyles' own \
+                    slots — banner, main, icon, text, title, body, action, action_label, close, \
+                    glyph — on the same tone × variant axes as Alert, so its default look is an \
+                    Alert's. Restyling ToastStyles changes toasts without touching inline \
+                    Alerts. ToastVariant::Inverse is the snackbar look: a near-black surface \
+                    (the theme's text colour), light text, the tone's colour on the icon alone. \
+                    action_button draws a text button readable on every variant.".to_string())
+                CodePanel(src = r##"// Every toast that names no variant, app-wide:
+ui! { ToastHost(variant = Some(ToastVariant::Inverse)) }
+// …or at boot: ToastStyles::set_default(ToastVariant::Inverse);
+
+// Restyle a toast slot without touching Alerts:
+ToastStyles::restyle(|s| {
+    s.title().base(|_| StyleRules { font_weight: Some(FontWeight::Bold), ..Default::default() });
+});
+
+// Draw every standard toast your own way (call sites unchanged):
+ui! {
+    ToastHost(render = |toast: ToastSpec| ui! {
+        MySnackbar(message = toast.message.clone(), on_close = move || toast.dismiss())
+    })
+}"##.to_string())
+            }
+
+            Callout(label = "Toast and Alert".to_string()) {
+                P(content = "Every toast, standard or pushed with push_toast_node, sits on \
+                    ToastStyles' surface slot: an opaque, shadowed layer. Alert is in-flow and \
                     persistent, Toast is overlaid and transient.".to_string())
             }
         }

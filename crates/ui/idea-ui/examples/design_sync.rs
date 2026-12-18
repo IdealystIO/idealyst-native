@@ -283,7 +283,8 @@ fn render_recipes(
             // legitimately multi-root (a Tooltip is anchor + floating panel).
             // An unstyled `view` is the documented wrapper for that; the card
             // generator strips it back off, so it never reaches the preview.
-            runtime_core::IntoElement::into_element(runtime_core::view(vec![build()]))
+            let recipe = build();
+            runtime_core::ui! { view { recipe } }
         });
         let html = page.html;
         if !page.head_css.is_empty() && !head_css.contains(&page.head_css) {
@@ -401,6 +402,7 @@ fn main() {
         ("Spacer", "spacer_gap", "A flexible gap that pushes its siblings apart. In a row it expands to fill the free space, shoving the items on either side to the edges — the standard \"title on the left, actions on the right\" toolbar trick.", idea_ui::recipes::spacer_gap as fn() -> Element),
         ("Spinner", "spinner_loading", "A spinning loading indicator for indeterminate waits. `size` picks `Small` or `Large`. Pair it with a label or center it in the area that's loading.", idea_ui::recipes::spinner_loading as fn() -> Element),
         ("Stack", "stack_layout", "The everyday vertical layout: stacks its children in a column with a uniform `gap`. Switch to a horizontal row with `axis = StackAxis::Row`; `align`/`justify` control cross- and main-axis placement.", idea_ui::recipes::stack_layout as fn() -> Element),
+        ("StandardToast", "standard_toast_inverse", "How a standard toast looks, drawn statically: the Inverse (snackbar) variant with a tone icon, a body line and an Undo action. `ToastHost(variant = Some(ToastVariant::Inverse))` gives every `push_toast` this look; `ToastHost(render = …)` draws toasts your own way and can call `StandardToast(spec = toast)` to fall back.", idea_ui::recipes::standard_toast_inverse as fn() -> Element),
         ("Surface", "surface_panel", "A themed background panel. `background` picks the elevation layer by token (`Background` is the recessed page base, `Surface` the raised panel, `SurfaceAlt` a layer above it), so nesting Surfaces reads as depth without hand-picked colors. `grow` is the flex weight, which is what makes Surface the usual split-pane building block.", idea_ui::recipes::surface_panel as fn() -> Element),
         ("Switch", "switch_controlled", "A controlled slide-toggle with an inline label. The host owns the `value: Signal<bool>`; `on_change` fires the flipped value. Use a semantic `tone` (e.g. Success) to color the \"on\" track.", idea_ui::recipes::switch_controlled as fn() -> Element),
         ("Table", "table_basic", "A themed data table: a header row (cells with `header = true`) plus body rows. Use `TableCell(header = true, text = \"...\")` for the simple text case; pass a `children` block for richer cell content.", idea_ui::recipes::table_basic as fn() -> Element),

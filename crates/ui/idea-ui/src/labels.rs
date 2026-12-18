@@ -38,6 +38,8 @@ pub struct UiLabels {
     pub clear: String,
     /// An autocomplete's chevron, which opens and closes its options.
     pub show_options: String,
+    /// A toast's ✕, which dismisses it.
+    pub dismiss: String,
     /// The menu row of an autocomplete whose query matches nothing.
     pub no_results: String,
     /// The menu row of an autocomplete that is loading.
@@ -105,6 +107,7 @@ impl UiLabels {
             date: DateLabels::english(),
             clear: EN_CLEAR.to_string(),
             show_options: EN_SHOW_OPTIONS.to_string(),
+            dismiss: "Dismiss".to_string(),
             no_results: "No results".to_string(),
             loading: "Loading…".to_string(),
             select_date: "Select date".to_string(),

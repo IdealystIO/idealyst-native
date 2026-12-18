@@ -78,8 +78,13 @@ ui! {
 - **Toasts** (`push_toast(msg, tone)`) are for confirmations that need no
   action: "Profile saved", "Link copied". One `ToastHost` per app, mounted
   at the root (in the shell). `BottomCenter` on phones is thumb-visible.
+  Set the look once on the host, never per call: `ToastHost(variant =
+  Some(ToastVariant::Inverse))` is the snackbar look (dark surface, the
+  tone on the icon only); `ToastStyles::restyle` changes toasts without
+  touching Alerts; `ToastHost(render = …)` draws them your own way.
 - **Undo beats confirm** for reversible actions (archive, remove from a
-  list): do it, toast "Archived — Undo". Confirm only what can't be undone
+  list): do it, toast "Archived — Undo" with
+  `Toast::new("Archived").action_button("Undo", undo).push()`. Confirm only what can't be undone
   (read_design_skill("overlays")).
 - **Optimistic updates** only when the failure path is designed: roll
   back and say so.

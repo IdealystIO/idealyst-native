@@ -1190,6 +1190,30 @@ recipe!(
     }
 );
 
+recipe!(
+    StandardToast,
+    /// How a standard toast looks, drawn statically: the Inverse
+    /// (snackbar) variant with a tone icon, a body line and an Undo
+    /// action. `ToastHost(variant = Some(ToastVariant::Inverse))` gives
+    /// every `push_toast` this look; `ToastHost(render = …)` draws toasts
+    /// your own way and can call `StandardToast(spec = toast)` to fall back.
+    pub fn standard_toast_inverse() -> ::runtime_core::Element {
+        use crate::{tone, StandardToast, ToastAction, ToastSpec, ToastVariant};
+        use ::runtime_core::ui;
+        use ::std::rc::Rc;
+
+        let spec = ToastSpec {
+            message: "Row archived".to_string(),
+            body: Some("Moved to the archive.".to_string()),
+            tone: tone::Success.into(),
+            variant: Some(ToastVariant::Inverse),
+            action: Some(ToastAction::Button { label: "Undo".to_string(), on_press: Rc::new(|| {}) }),
+            ..Default::default()
+        };
+        ui! { StandardToast(spec = spec) }
+    }
+);
+
 // ---------------------------------------------------------------------------
 // Theming recipes — how to install and customize the idea-ui theme. These
 // target the theme functions/types rather than a component, so they surface
@@ -1305,9 +1329,10 @@ recipe!(
 // component with no recipe here ships no card and no usage docs. Note that
 // `typed_field` and `menu_panel` are deliberately absent — they are
 // `pub(crate)` wiring shared by the inputs and the anchored-menu family, not
-// components. `ToastCard` is absent too: `ToastEntry::render` is private
+// components. `ToastCard` is absent too: `ToastEntry`'s content is private
 // (a toast is only ever built through the `Toast` builder / `push_toast`), so
-// a card cannot be constructed from outside the module to render statically.
+// a card cannot be constructed from outside the module to render statically;
+// `StandardToast` (above) draws a toast's look from a `ToastSpec` instead.
 //
 // Recipes also live NEXT TO the components they document (chip.rs,
 // date_input.rs, date_picker.rs, field.rs, segmented_control.rs) — check

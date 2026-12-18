@@ -11,6 +11,30 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **Toasts have their own styles, an Inverse look and a host-level
+  renderer** (`idea-ui` minor; #3649). A standard toast is now drawn by
+  `StandardToast` through `ToastStyles`' own slots (`banner`, `main`,
+  `icon`, `text`, `title`, `body`, `action`, `action_label`, `close`,
+  `glyph`) on Alert's `tone` × `variant` axes, so the default look is
+  unchanged and `ToastStyles::restyle` changes toasts without touching
+  inline Alerts. The `variant` axis adds `ToastVariant::Inverse`: the
+  theme's text colour as the surface (near-black, near-white in the dark
+  theme), `text_inverse` text, ✕ and action label, the tone's colour on
+  the icon alone. `ToastHost(variant = Some(ToastVariant::Inverse))` (or
+  `ToastStyles::set_default`) sets the variant of every toast that names
+  none; `ToastHost(render = |toast: ToastSpec| …)` draws every standard
+  toast your own way without touching call sites, and can fall back to
+  `StandardToast(spec = toast)`. `Toast::action_button(label, on_press)`
+  draws a text action readable on every variant and dismisses the toast
+  after it runs. `push_toast` no longer fixes the variant to Soft (it goes
+  through the new `push_tone_toast` host function; add it to a remote
+  app's allowlist through `idea_ui::host_fns()`). The ✕ has an accessible
+  name, `UiLabels::dismiss`. **Migration:** an `AlertStyles` restyle no
+  longer reaches toasts; restate it on `ToastStyles` (same slot names,
+  with `root` → `banner` and `content` → `text`). `Toast::variant` takes
+  `impl Into<ToastVariant>`; Alert variants and the `variant::*` markers
+  convert. [Toast](crates/ui/idea-ui/src/components/toast.rs).
+
 - **A `resource` drops its fetch when it cancels, so the request aborts**
   (`runtime-vocabulary` minor, `runtime-shared` minor). On a dep change,
   `refetch()` or unmount, the in-flight fetch future is dropped at its next
