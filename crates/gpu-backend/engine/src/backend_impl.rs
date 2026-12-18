@@ -1405,7 +1405,8 @@ impl WgpuBackend {
     // renderer's existing `walk_overlay` pass handles both viewport
     // placement and anchor tracking — anchor positions are
     // re-queried each frame, which is cheap because we re-render
-    // every frame anyway. `Named` slots aren't wired up.
+    // every frame anyway. A `Named` slot has no registry on any
+    // backend yet; it mounts as a centered viewport portal (below).
     // -----------------------------------------------------------
 
     pub(crate) fn create_portal_impl(
@@ -1415,12 +1416,7 @@ impl WgpuBackend {
         _trap_focus: bool,
         a11y: &runtime_shared::accessibility::AccessibilityProps,
     ) -> WgpuNode {
-        if matches!(
-            target,
-            runtime_shared::primitives::portal::PortalTarget::Named(_)
-        ) {
-            unimplemented!("PortalTarget::Named is not supported by the wgpu backend");
-        }
+        let target = named_portal_fallback(target);
         let layout = self.layout.new_node();
         // The renderer computes every portal as a separate viewport root.
         self.layout.mark_hoisted_portal(layout);
@@ -2573,6 +2569,26 @@ impl WgpuBackend {
         if let NodeKind::NativeView { .. } = data.kind {
             self.native_views.borrow_mut().release(data.layout);
         }
+    }
+}
+
+/// The target a portal mounts at. `Named` slots are reserved: no backend
+/// keeps a slot registry yet, so a named portal mounts as a viewport
+/// portal centered over the app, as on Android, and says so once in the
+/// log, rather than panicking and taking the app down.
+fn named_portal_fallback(
+    target: runtime_shared::primitives::portal::PortalTarget,
+) -> runtime_shared::primitives::portal::PortalTarget {
+    use runtime_shared::primitives::portal::{PortalTarget, ViewportPlacement};
+    match target {
+        PortalTarget::Named(name) => {
+            static WARNED: std::sync::Once = std::sync::Once::new();
+            WARNED.call_once(|| {
+                log::warn!("portal: named slot {name:?} has no registry; mounting it centered over the viewport");
+            });
+            PortalTarget::Viewport(ViewportPlacement::Center)
+        }
+        other => other,
     }
 }
 

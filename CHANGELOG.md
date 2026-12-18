@@ -6602,6 +6602,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **render-wgpu** — A portal with `PortalTarget::Named` no longer panics
+  the GPU engine (`unimplemented!`). Named slots have no registry on any
+  backend; the engine mounts one as a centered viewport portal, as
+  Android does, and logs it once.
+
 - **render-wgpu, host-android-gpu, backend-android-mobile** — Android's
   hardware Back and back gesture reach the app on the GPU host. The engine
   took the default `set_system_back_wanted` (a no-op), so the GPU shell
