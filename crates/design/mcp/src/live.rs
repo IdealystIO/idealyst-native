@@ -32,7 +32,7 @@
 //! platform watcher and costs one `stat` per file per [`POLL`]; a design
 //! is a handful of files.
 
-use std::io::{BufRead as _, Write as _};
+use std::io::Write as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -534,7 +534,7 @@ fn read_event(reader: &mut impl std::io::BufRead) -> Result<(String, Json)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{BufReader, Read as _};
+    use std::io::{BufRead as _, BufReader, Read as _};
     use std::net::TcpStream;
 
     fn kit_vocabulary() -> design_model::Vocabulary {
