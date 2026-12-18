@@ -151,20 +151,18 @@ fn HiddenBar() -> Element {
     let active = window::is_active();
     let shared: Rc<dyn Fn()> = Rc::new(|| runtime_core::log_info!("window-bars: share"));
     ui! {
-        DragRegion {
-            view(style = PrimaryBar()) {
-                view(style = move || clear_of_buttons(insets.get().left))
-                view(style = move || dimmed(active.get())) {
-                    text(style = OnPrimary()) { "Window bars" }
-                    view(style = Fill())
-                    IconButton(
-                        icon = Some(icons_lucide::SHARE),
-                        variant = IconButtonVariant::Soft,
-                        label = Some("Share".to_string()),
-                        on_click = shared,
-                        test_id = Some("share"),
-                    )
-                }
+        DragRegion(style = PrimaryBar()) {
+            view(style = move || clear_of_buttons(insets.get().left))
+            view(style = move || dimmed(active.get())) {
+                text(style = OnPrimary()) { "Window bars" }
+                view(style = Fill())
+                IconButton(
+                    icon = Some(icons_lucide::SHARE),
+                    variant = IconButtonVariant::Soft,
+                    label = Some("Share".to_string()),
+                    on_click = shared,
+                    test_id = Some("share"),
+                )
             }
         }
     }
@@ -180,43 +178,41 @@ fn FramelessBar() -> Element {
     let maximize: Rc<dyn Fn()> = Rc::new(window::maximize);
     let close: Rc<dyn Fn()> = Rc::new(window::close);
     ui! {
-        DragRegion {
-            view(style = SurfaceBar()) {
-                view(style = move || dimmed(active.get())) {
-                    text(style = OnSurface()) { "Window bars" }
-                    view(style = Fill())
+        DragRegion(style = SurfaceBar()) {
+            view(style = move || dimmed(active.get())) {
+                text(style = OnSurface()) { "Window bars" }
+                view(style = Fill())
+                IconButton(
+                    icon = Some(icons_lucide::MINUS),
+                    variant = IconButtonVariant::Ghost,
+                    label = Some("Minimise".to_string()),
+                    on_click = minimize,
+                    test_id = Some("minimise"),
+                )
+                if maximized.get() {
                     IconButton(
-                        icon = Some(icons_lucide::MINUS),
+                        icon = Some(icons_lucide::COPY),
                         variant = IconButtonVariant::Ghost,
-                        label = Some("Minimise".to_string()),
-                        on_click = minimize,
-                        test_id = Some("minimise"),
+                        label = Some("Restore".to_string()),
+                        on_click = restore.clone(),
+                        test_id = Some("restore"),
                     )
-                    if maximized.get() {
-                        IconButton(
-                            icon = Some(icons_lucide::COPY),
-                            variant = IconButtonVariant::Ghost,
-                            label = Some("Restore".to_string()),
-                            on_click = restore.clone(),
-                            test_id = Some("restore"),
-                        )
-                    } else {
-                        IconButton(
-                            icon = Some(icons_lucide::SQUARE),
-                            variant = IconButtonVariant::Ghost,
-                            label = Some("Maximise".to_string()),
-                            on_click = maximize.clone(),
-                            test_id = Some("maximise"),
-                        )
-                    }
+                } else {
                     IconButton(
-                        icon = Some(icons_lucide::X),
+                        icon = Some(icons_lucide::SQUARE),
                         variant = IconButtonVariant::Ghost,
-                        label = Some("Close".to_string()),
-                        on_click = close,
-                        test_id = Some("close"),
+                        label = Some("Maximise".to_string()),
+                        on_click = maximize.clone(),
+                        test_id = Some("maximise"),
                     )
                 }
+                IconButton(
+                    icon = Some(icons_lucide::X),
+                    variant = IconButtonVariant::Ghost,
+                    label = Some("Close".to_string()),
+                    on_click = close,
+                    test_id = Some("close"),
+                )
             }
         }
     }

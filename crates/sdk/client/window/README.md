@@ -47,7 +47,7 @@ window::set_frame(window::Frame::HiddenTitleBar);
 fn Header() -> Element {
     let insets = window::system_button_insets();
     ui! {
-        DragRegion(style = Some(header_rules(insets.get()))) {
+        DragRegion(style = move || header_rules(insets.get())) {
             text { "Notes" }
             Button(label = "Share", on_click = share)   // keeps its own press
         }
@@ -65,6 +65,9 @@ fn Header() -> Element {
 - `DragRegion { … }`: pressing in it and dragging moves the window. Controls
   inside it keep their own presses. Where there is no window to move it is a
   plain view.
+  Its `style` takes what a `view`'s does: rules (`Some(rules)` too), a
+  stylesheet entry, or a closure over signals and style tokens, which
+  follows them (a theme swap included): `DragRegion(style = Bar())`.
 
 | | macOS (AppKit and GPU) | Windows (Win32 and GPU) | Linux (GTK) |
 |---|---|---|---|

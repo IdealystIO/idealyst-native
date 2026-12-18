@@ -243,6 +243,17 @@ impl IntoStyleProp for StyleProp {
     }
 }
 
+/// An optional style: `None` is the empty rule set, so a prop typed
+/// `Option<StyleRules>` (or any other style form) passes straight through.
+impl<T: IntoStyleProp> IntoStyleProp for Option<T> {
+    fn into_style_prop(self) -> StyleProp {
+        match self {
+            Some(style) => style.into_style_prop(),
+            None => StyleRules::default().into_style_prop(),
+        }
+    }
+}
+
 impl IntoStyleProp for StyleRules {
     fn into_style_prop(self) -> StyleProp {
         StyleProp::Static(Rc::new(self))
@@ -2887,5 +2898,20 @@ mod tests {
                 "folded spec must take the per-node-effect fallback, not the JS binding"
             );
         });
+    }
+
+    /// An optional style passes through as its inner form, and `None` is
+    /// the empty rule set (what `DragRegion(style = Some(rules))` relies on).
+    #[test]
+    fn an_optional_style_is_its_inner_style_or_the_empty_rules() {
+        let rules = StyleRules { opacity: Some(0.5.into()), ..StyleRules::default() };
+        match Some(rules).into_style_prop() {
+            StyleProp::Static(r) => assert!(r.opacity.is_some()),
+            _ => panic!("Some(rules) is a static style"),
+        }
+        match None::<StyleRules>.into_style_prop() {
+            StyleProp::Static(r) => assert!(r.opacity.is_none()),
+            _ => panic!("None is the empty static style"),
+        }
     }
 }

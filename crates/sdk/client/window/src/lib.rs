@@ -54,7 +54,7 @@
 //! window::set_frame(window::Frame::HiddenTitleBar);
 //! let insets = window::system_button_insets();
 //! ui! {
-//!     DragRegion(style = Some(header_rules(insets))) {
+//!     DragRegion(style = move || header_rules(insets.get())) {
 //!         text { "Notes" }
 //!     }
 //! }
@@ -81,7 +81,7 @@
 //! let maximized = window::is_maximized();
 //! let active = window::is_active();
 //! ui! {
-//!     DragRegion(style = Some(bar(active))) {
+//!     DragRegion(style = move || bar(active.get())) {
 //!         text { "Notes" }
 //!         Button(label = "–", on_click = window::minimize)
 //!         Button(label = rx!(if maximized.get() { "Restore" } else { "Maximise" }),
@@ -132,6 +132,7 @@ use std::path::PathBuf;
 
 use policy::{Limits, Stack, WindowState};
 use runtime_shared::Color;
+use runtime_vocabulary::style_attach::{IntoStyleProp, StyleProp};
 use runtime_core::{
     component, effect, inject, provide, signal, ui, unscope, Element, ReadSignal, Reactive, Signal, StyleRules,
     TouchEvent, TouchPhase, TouchResponse,
@@ -758,14 +759,33 @@ pub fn system_button_insets() -> ReadSignal<Insets> {
     chrome_ctx().insets.read_only()
 }
 
+/// What a [`DragRegion`]'s `style` takes: whatever a `view`'s style takes.
+/// Resolved rules (`Some(rules)` too), a stylesheet application or a bare
+/// sheet, or a closure returning either. A closure (`move || ..`) is
+/// reactive: it re-applies when the signals it reads change, theme-token
+/// styles following a theme change.
+///
+/// Build one with `.into()`, which is what a `DragRegion(style = ..)` call
+/// does.
+#[derive(Default)]
+pub struct RegionStyle(Option<StyleProp>);
+
+/// Anything a view's style takes, `Some(rules)` and `None` included.
+impl<T: IntoStyleProp> From<T> for RegionStyle {
+    fn from(style: T) -> Self {
+        RegionStyle(Some(style.into_style_prop()))
+    }
+}
+
 /// [`DragRegion`]'s props.
 #[runtime_core::props]
 #[derive(Default)]
 pub struct DragRegionProps {
-    /// The region's own style (its size, padding, background); a plain
-    /// view's by default.
+    /// The region's own style (its size, padding, background) with the same
+    /// forms a plain view's style takes: rules, a stylesheet entry, or a
+    /// closure over signals and style tokens. A plain view's by default.
     #[prop(static)]
-    pub style: Option<StyleRules>,
+    pub style: RegionStyle,
     /// What the region holds. Controls among them keep their presses.
     pub children: Vec<Element>,
 }
@@ -776,15 +796,17 @@ pub struct DragRegionProps {
 /// Where there is no window to move, it is a plain view.
 ///
 /// ```ignore
-/// DragRegion(style = Some(header)) {
+/// DragRegion(style = Header::default()) {   // a stylesheet entry
 ///     text { "Notes" }
 ///     Button(label = "Share", on_click = share)
 /// }
+///
+/// DragRegion(style = move || dimmed(active.get())) { .. }   // reactive
 /// ```
 #[component(children)]
 pub fn DragRegion(props: DragRegionProps) -> Element {
     let DragRegionProps { style, children } = props;
-    let rules = style.unwrap_or_default();
+    let style = style.0.unwrap_or_else(|| StyleRules::default().into_style_prop());
     let touch = move |ev: &TouchEvent| -> TouchResponse {
         match ev.phase {
             // The platform runs its own drag from here until the button
@@ -797,7 +819,7 @@ pub fn DragRegion(props: DragRegionProps) -> Element {
         }
     };
     ui! {
-        view(style = move || rules.clone()) {
+        view(style = style) {
             children
         }.on_touch(touch)
     }
@@ -1002,6 +1024,104 @@ mod tests {
         let control = *h.shared.press_by_node.borrow().keys().next().expect("the control");
         h.touch(control, TouchPhase::Began, TouchPoint::new(90.0, 10.0), 200);
         assert_eq!(backend::told().len(), 2, "the control's press is its own");
+    }
+
+    /// A bar's own theme: one token, so a swap has something to re-resolve.
+    #[derive(runtime_core::Tokens, Clone)]
+    #[tokens(default = bar_light)]
+    struct BarTheme {
+        surface: Color,
+    }
+
+    fn bar_light() -> BarTheme {
+        BarTheme { surface: "#ffffff".into() }
+    }
+
+    fn bar_dark() -> BarTheme {
+        BarTheme { surface: "#111827".into() }
+    }
+
+    runtime_core::stylesheet! {
+        /// A region style written in theme tokens, as an app's bar is.
+        pub TokenBar<BarTheme> {
+            base(t) {
+                background: t.surface(),
+            }
+        }
+    }
+
+    /// Mounts `region` under a harness that records each applied background,
+    /// and returns the harness, the realized tree and the region's node.
+    fn mount_region(region: impl FnOnce() -> Element + 'static) -> (Harness, Box<dyn std::any::Any>, host_mock::Node) {
+        reset();
+        host_mock::pump::install_scheduler();
+        let h = Harness::new();
+        h.set_style_line(|node, rules| {
+            let bg = rules.background.as_ref().map(|b| b.resolve().0).unwrap_or_default();
+            format!("apply_style n{node} background={bg}")
+        });
+        let tree = h.world.enter(region);
+        let realized = h.mount(tree);
+        h.flush();
+        let node = h.shared.touch_handlers.borrow()[0].0;
+        (h, Box::new(realized), node)
+    }
+
+    fn applied(h: &Harness, node: host_mock::Node) -> Option<String> {
+        let prefix = format!("apply_style n{node} ");
+        h.take_log().into_iter().rev().find(|l| l.starts_with(&prefix))
+    }
+
+    /// `DragRegion(style = ..)` took only `Option<StyleRules>`, so a
+    /// stylesheet entry or a token style could not reach the region. A
+    /// stylesheet entry now lands on the region's view and re-resolves
+    /// when the theme is swapped.
+    #[test]
+    fn a_drag_region_takes_a_token_stylesheet_and_follows_a_theme_swap() {
+        use runtime_core::Tokens;
+        let (h, _realized, region) = mount_region(|| {
+            BarTheme::install(bar_light());
+            ui! { DragRegion(style = TokenBar()) { text { "Notes" } } }
+        });
+        assert_eq!(applied(&h, region).as_deref(), Some(format!("apply_style n{region} background=#ffffff").as_str()));
+        h.world.enter(|| BarTheme::set(bar_dark()));
+        h.world.flush();
+        assert_eq!(applied(&h, region).as_deref(), Some(format!("apply_style n{region} background=#111827").as_str()));
+    }
+
+    /// A closure style is reactive on the region: a signal it reads, and a
+    /// token it resolves, both re-apply it.
+    #[test]
+    fn a_drag_region_closure_style_follows_its_signals() {
+        let dim = Rc::new(Cell::new(None::<Signal<bool>>));
+        let (h, _realized, region) = mount_region({
+            let dim = dim.clone();
+            move || {
+                let sig = signal(false);
+                dim.set(Some(sig));
+                let style = move || StyleRules {
+                    background: Some(Color(if sig.get() { "#000000" } else { "#ffffff" }.into()).into()),
+                    ..StyleRules::default()
+                };
+                ui! { DragRegion(style = style) { text { "Notes" } } }
+            }
+        });
+        assert_eq!(applied(&h, region).as_deref(), Some(format!("apply_style n{region} background=#ffffff").as_str()));
+        let sig = dim.get().expect("built");
+        h.world.enter(|| sig.set(true));
+        h.world.flush();
+        assert_eq!(applied(&h, region).as_deref(), Some(format!("apply_style n{region} background=#000000").as_str()));
+    }
+
+    /// The prop's former type, `Option<StyleRules>`, still compiles and
+    /// still reaches the view.
+    #[test]
+    fn a_drag_region_still_takes_some_rules() {
+        let (h, _realized, region) = mount_region(|| {
+            let rules = StyleRules { background: Some(Color("#abcdef".into()).into()), ..StyleRules::default() };
+            ui! { DragRegion(style = Some(rules)) { text { "Notes" } } }
+        });
+        assert_eq!(applied(&h, region).as_deref(), Some(format!("apply_style n{region} background=#abcdef").as_str()));
     }
 
     #[test]

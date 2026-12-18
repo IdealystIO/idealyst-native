@@ -2148,6 +2148,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`DragRegion` takes the style a view takes** (`window` minor,
+  `runtime-vocabulary` minor). `DragRegion(style = ..)` accepts resolved
+  rules, a `stylesheet!` entry or a bare sheet, or a `move ||` closure
+  over signals and style tokens, and a closure re-applies when they
+  change, a theme swap included. Before, `style` was a build-time
+  `Option<StyleRules>`, so a stylesheet or token style needed a styled
+  view inside the region. `style = Some(rules)` keeps compiling:
+  `runtime-vocabulary` now implements `IntoStyleProp` for `Option<T>`,
+  with `None` as the empty rules, so `view(style = Some(rules))` works
+  too. The `window-bars` example styles its regions directly.
+
 - **Custom window bars: close, window state, traffic-light placement,
   a tinted title bar** (`window` minor). `window::close()` closes the
   main window through the system's should-close path, with any frame
