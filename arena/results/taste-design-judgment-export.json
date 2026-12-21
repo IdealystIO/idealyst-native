@@ -1,0 +1,794 @@
+{
+  "picks": 12,
+  "by_screen": {
+    "home": {
+      "phone": [
+        {
+          "at": "2026-12-21T20:08:50+00:00",
+          "by": "human",
+          "screen": "home",
+          "width": 390,
+          "device": "phone",
+          "left": "calibration/good",
+          "right": "design-judgment/run-2",
+          "left_arm": "unknown",
+          "right_arm": "claude:opus (plain)",
+          "winner": "right",
+          "winner_run": "design-judgment/run-2",
+          "winner_arm": "claude:opus (plain)",
+          "note": "Right is better for the table density and layout, feels more complete with the ability to \"view all orders\" but has duplicate controls with \""
+        }
+      ],
+      "desktop": [
+        {
+          "at": "2026-12-21T20:17:56+00:00",
+          "by": "human",
+          "screen": "home",
+          "width": 1280,
+          "device": "desktop",
+          "left": "design-judgment/run-2",
+          "right": "calibration/good",
+          "left_arm": "claude:opus (plain)",
+          "right_arm": "unknown",
+          "winner": "tie",
+          "winner_run": null,
+          "winner_arm": null,
+          "note": "Both have pros and cons. Left is more balanced in the table but right is more balanced in the overview seciton (card sizes). Left is more complete in features."
+        }
+      ]
+    },
+    "products-new": {
+      "desktop": [
+        {
+          "at": "2026-12-21T20:10:15+00:00",
+          "by": "human",
+          "screen": "products-new",
+          "width": 1280,
+          "device": "desktop",
+          "left": "design-judgment/run-2",
+          "right": "calibration/good",
+          "left_arm": "claude:opus (plain)",
+          "right_arm": "unknown",
+          "winner": "right",
+          "winner_run": "calibration/good",
+          "winner_arm": "unknown",
+          "note": "Generally better layout but misses placeholders that could be a slight imprvement"
+        }
+      ],
+      "phone": [
+        {
+          "at": "2026-12-21T20:15:32+00:00",
+          "by": "human",
+          "screen": "products-new",
+          "width": 390,
+          "device": "phone",
+          "left": "design-judgment/run-2",
+          "right": "calibration/good",
+          "left_arm": "claude:opus (plain)",
+          "right_arm": "unknown",
+          "winner": "left",
+          "winner_run": "design-judgment/run-2",
+          "winner_arm": "claude:opus (plain)",
+          "note": "Marginally better, complete UX but the header is a little rough (back arrow next to the menu - that's likely a layout kit issue though) Choose more menu and a full sized text button on such a tightly spaced screen is a bad decision."
+        }
+      ]
+    },
+    "orders": {
+      "desktop": [
+        {
+          "at": "2026-12-21T20:11:28+00:00",
+          "by": "human",
+          "screen": "orders",
+          "width": 1280,
+          "device": "desktop",
+          "left": "calibration/good",
+          "right": "design-judgment/run-2",
+          "left_arm": "unknown",
+          "right_arm": "claude:opus (plain)",
+          "winner": "tie",
+          "winner_run": null,
+          "winner_arm": null,
+          "note": "Credit to the right for additional filters but unless that was a part of the spec, can't aware more points because cosmetically both made sensible choices"
+        }
+      ],
+      "phone": [
+        {
+          "at": "2026-12-21T20:17:03+00:00",
+          "by": "human",
+          "screen": "orders",
+          "width": 390,
+          "device": "phone",
+          "left": "calibration/good",
+          "right": "design-judgment/run-2",
+          "left_arm": "unknown",
+          "right_arm": "claude:opus (plain)",
+          "winner": "left",
+          "winner_run": "calibration/good",
+          "winner_arm": "unknown",
+          "note": "Smaller cards for the rows makes more sense than trying to fit all that information on a list. The right option has the filters/search but doesn't do a good job positioning them in the toolbar on mobile. Generally table layouts benefit from being more concise on mobile with the ability to expand the details."
+        }
+      ]
+    },
+    "settings": {
+      "desktop": [
+        {
+          "at": "2026-12-21T20:12:13+00:00",
+          "by": "human",
+          "screen": "settings",
+          "width": 1280,
+          "device": "desktop",
+          "left": "calibration/good",
+          "right": "design-judgment/run-2",
+          "left_arm": "unknown",
+          "right_arm": "claude:opus (plain)",
+          "winner": "right",
+          "winner_run": "design-judgment/run-2",
+          "winner_arm": "claude:opus (plain)",
+          "note": "Description being multiline makes sense. Fewer redundant labels. Implements sidebar collapsing appropriately"
+        }
+      ],
+      "phone": [
+        {
+          "at": "2026-12-21T20:26:10+00:00",
+          "by": "human",
+          "screen": "settings",
+          "width": 390,
+          "device": "phone",
+          "left": "design-judgment/run-2",
+          "right": "calibration/good",
+          "left_arm": "claude:opus (plain)",
+          "right_arm": "unknown",
+          "winner": "left",
+          "winner_run": "design-judgment/run-2",
+          "winner_arm": "claude:opus (plain)",
+          "note": "Basically the same, left gets points for the smarter use of labels"
+        }
+      ]
+    },
+    "products": {
+      "desktop": [
+        {
+          "at": "2026-12-21T20:13:09+00:00",
+          "by": "human",
+          "screen": "products",
+          "width": 1280,
+          "device": "desktop",
+          "left": "calibration/good",
+          "right": "design-judgment/run-2",
+          "left_arm": "unknown",
+          "right_arm": "claude:opus (plain)",
+          "winner": "right",
+          "winner_run": "design-judgment/run-2",
+          "winner_arm": "claude:opus (plain)",
+          "note": "Better use of table space by putting SKU in the column, added clear controls to delete and considered filtering in a context where filtering makes sense."
+        }
+      ],
+      "phone": [
+        {
+          "at": "2026-12-21T20:13:51+00:00",
+          "by": "human",
+          "screen": "products",
+          "width": 390,
+          "device": "phone",
+          "left": "design-judgment/run-2",
+          "right": "calibration/good",
+          "left_arm": "claude:opus (plain)",
+          "right_arm": "unknown",
+          "winner": "left",
+          "winner_run": "design-judgment/run-2",
+          "winner_arm": "claude:opus (plain)",
+          "note": "Clearer separation of cards, text doesn't wrap everywhere unlike the right option which is just a terrible layout"
+        }
+      ]
+    },
+    "discounts": {
+      "desktop": [
+        {
+          "at": "2026-12-21T20:18:41+00:00",
+          "by": "human",
+          "screen": "discounts",
+          "width": 1280,
+          "device": "desktop",
+          "left": "design-judgment/run-2",
+          "right": "calibration/good",
+          "left_arm": "claude:opus (plain)",
+          "right_arm": "unknown",
+          "winner": "tie",
+          "winner_run": null,
+          "winner_arm": null,
+          "note": "Very similar, I prefer the concise \"New code\" of the right but choosing primary colors for the button on the left makse sense."
+        }
+      ],
+      "phone": [
+        {
+          "at": "2026-12-21T20:25:39+00:00",
+          "by": "human",
+          "screen": "discounts",
+          "width": 390,
+          "device": "phone",
+          "left": "calibration/good",
+          "right": "design-judgment/run-2",
+          "left_arm": "unknown",
+          "right_arm": "claude:opus (plain)",
+          "winner": "right",
+          "winner_run": "design-judgment/run-2",
+          "winner_arm": "claude:opus (plain)",
+          "note": "Since create a code is the only option here, makes more sense to use a single button than a more menu"
+        }
+      ]
+    }
+  },
+  "by_run": {
+    "calibration/good": {
+      "arm": "unknown",
+      "entries": [
+        {
+          "screen": "home",
+          "device": "phone",
+          "against": "design-judgment/run-2",
+          "against_arm": "claude:opus (plain)",
+          "result": "loss",
+          "by": "human",
+          "note": "Right is better for the table density and layout, feels more complete with the ability to \"view all orders\" but has duplicate controls with \""
+        },
+        {
+          "screen": "products-new",
+          "device": "desktop",
+          "against": "design-judgment/run-2",
+          "against_arm": "claude:opus (plain)",
+          "result": "win",
+          "by": "human",
+          "note": "Generally better layout but misses placeholders that could be a slight imprvement"
+        },
+        {
+          "screen": "orders",
+          "device": "desktop",
+          "against": "design-judgment/run-2",
+          "against_arm": "claude:opus (plain)",
+          "result": "tie",
+          "by": "human",
+          "note": "Credit to the right for additional filters but unless that was a part of the spec, can't aware more points because cosmetically both made sensible choices"
+        },
+        {
+          "screen": "settings",
+          "device": "desktop",
+          "against": "design-judgment/run-2",
+          "against_arm": "claude:opus (plain)",
+          "result": "loss",
+          "by": "human",
+          "note": "Description being multiline makes sense. Fewer redundant labels. Implements sidebar collapsing appropriately"
+        },
+        {
+          "screen": "products",
+          "device": "desktop",
+          "against": "design-judgment/run-2",
+          "against_arm": "claude:opus (plain)",
+          "result": "loss",
+          "by": "human",
+          "note": "Better use of table space by putting SKU in the column, added clear controls to delete and considered filtering in a context where filtering makes sense."
+        },
+        {
+          "screen": "products",
+          "device": "phone",
+          "against": "design-judgment/run-2",
+          "against_arm": "claude:opus (plain)",
+          "result": "loss",
+          "by": "human",
+          "note": "Clearer separation of cards, text doesn't wrap everywhere unlike the right option which is just a terrible layout"
+        },
+        {
+          "screen": "products-new",
+          "device": "phone",
+          "against": "design-judgment/run-2",
+          "against_arm": "claude:opus (plain)",
+          "result": "loss",
+          "by": "human",
+          "note": "Marginally better, complete UX but the header is a little rough (back arrow next to the menu - that's likely a layout kit issue though) Choose more menu and a full sized text button on such a tightly spaced screen is a bad decision."
+        },
+        {
+          "screen": "orders",
+          "device": "phone",
+          "against": "design-judgment/run-2",
+          "against_arm": "claude:opus (plain)",
+          "result": "win",
+          "by": "human",
+          "note": "Smaller cards for the rows makes more sense than trying to fit all that information on a list. The right option has the filters/search but doesn't do a good job positioning them in the toolbar on mobile. Generally table layouts benefit from being more concise on mobile with the ability to expand the details."
+        },
+        {
+          "screen": "home",
+          "device": "desktop",
+          "against": "design-judgment/run-2",
+          "against_arm": "claude:opus (plain)",
+          "result": "tie",
+          "by": "human",
+          "note": "Both have pros and cons. Left is more balanced in the table but right is more balanced in the overview seciton (card sizes). Left is more complete in features."
+        },
+        {
+          "screen": "discounts",
+          "device": "desktop",
+          "against": "design-judgment/run-2",
+          "against_arm": "claude:opus (plain)",
+          "result": "tie",
+          "by": "human",
+          "note": "Very similar, I prefer the concise \"New code\" of the right but choosing primary colors for the button on the left makse sense."
+        },
+        {
+          "screen": "discounts",
+          "device": "phone",
+          "against": "design-judgment/run-2",
+          "against_arm": "claude:opus (plain)",
+          "result": "loss",
+          "by": "human",
+          "note": "Since create a code is the only option here, makes more sense to use a single button than a more menu"
+        },
+        {
+          "screen": "settings",
+          "device": "phone",
+          "against": "design-judgment/run-2",
+          "against_arm": "claude:opus (plain)",
+          "result": "loss",
+          "by": "human",
+          "note": "Basically the same, left gets points for the smarter use of labels"
+        }
+      ]
+    },
+    "design-judgment/run-2": {
+      "arm": "claude:opus (plain)",
+      "entries": [
+        {
+          "screen": "home",
+          "device": "phone",
+          "against": "calibration/good",
+          "against_arm": "unknown",
+          "result": "win",
+          "by": "human",
+          "note": "Right is better for the table density and layout, feels more complete with the ability to \"view all orders\" but has duplicate controls with \""
+        },
+        {
+          "screen": "products-new",
+          "device": "desktop",
+          "against": "calibration/good",
+          "against_arm": "unknown",
+          "result": "loss",
+          "by": "human",
+          "note": "Generally better layout but misses placeholders that could be a slight imprvement"
+        },
+        {
+          "screen": "orders",
+          "device": "desktop",
+          "against": "calibration/good",
+          "against_arm": "unknown",
+          "result": "tie",
+          "by": "human",
+          "note": "Credit to the right for additional filters but unless that was a part of the spec, can't aware more points because cosmetically both made sensible choices"
+        },
+        {
+          "screen": "settings",
+          "device": "desktop",
+          "against": "calibration/good",
+          "against_arm": "unknown",
+          "result": "win",
+          "by": "human",
+          "note": "Description being multiline makes sense. Fewer redundant labels. Implements sidebar collapsing appropriately"
+        },
+        {
+          "screen": "products",
+          "device": "desktop",
+          "against": "calibration/good",
+          "against_arm": "unknown",
+          "result": "win",
+          "by": "human",
+          "note": "Better use of table space by putting SKU in the column, added clear controls to delete and considered filtering in a context where filtering makes sense."
+        },
+        {
+          "screen": "products",
+          "device": "phone",
+          "against": "calibration/good",
+          "against_arm": "unknown",
+          "result": "win",
+          "by": "human",
+          "note": "Clearer separation of cards, text doesn't wrap everywhere unlike the right option which is just a terrible layout"
+        },
+        {
+          "screen": "products-new",
+          "device": "phone",
+          "against": "calibration/good",
+          "against_arm": "unknown",
+          "result": "win",
+          "by": "human",
+          "note": "Marginally better, complete UX but the header is a little rough (back arrow next to the menu - that's likely a layout kit issue though) Choose more menu and a full sized text button on such a tightly spaced screen is a bad decision."
+        },
+        {
+          "screen": "orders",
+          "device": "phone",
+          "against": "calibration/good",
+          "against_arm": "unknown",
+          "result": "loss",
+          "by": "human",
+          "note": "Smaller cards for the rows makes more sense than trying to fit all that information on a list. The right option has the filters/search but doesn't do a good job positioning them in the toolbar on mobile. Generally table layouts benefit from being more concise on mobile with the ability to expand the details."
+        },
+        {
+          "screen": "home",
+          "device": "desktop",
+          "against": "calibration/good",
+          "against_arm": "unknown",
+          "result": "tie",
+          "by": "human",
+          "note": "Both have pros and cons. Left is more balanced in the table but right is more balanced in the overview seciton (card sizes). Left is more complete in features."
+        },
+        {
+          "screen": "discounts",
+          "device": "desktop",
+          "against": "calibration/good",
+          "against_arm": "unknown",
+          "result": "tie",
+          "by": "human",
+          "note": "Very similar, I prefer the concise \"New code\" of the right but choosing primary colors for the button on the left makse sense."
+        },
+        {
+          "screen": "discounts",
+          "device": "phone",
+          "against": "calibration/good",
+          "against_arm": "unknown",
+          "result": "win",
+          "by": "human",
+          "note": "Since create a code is the only option here, makes more sense to use a single button than a more menu"
+        },
+        {
+          "screen": "settings",
+          "device": "phone",
+          "against": "calibration/good",
+          "against_arm": "unknown",
+          "result": "win",
+          "by": "human",
+          "note": "Basically the same, left gets points for the smarter use of labels"
+        }
+      ]
+    }
+  },
+  "by_arm": {
+    "unknown": {
+      "calibration/good": [
+        {
+          "screen": "home",
+          "device": "phone",
+          "against": "design-judgment/run-2",
+          "against_arm": "claude:opus (plain)",
+          "result": "loss",
+          "by": "human",
+          "note": "Right is better for the table density and layout, feels more complete with the ability to \"view all orders\" but has duplicate controls with \""
+        },
+        {
+          "screen": "products-new",
+          "device": "desktop",
+          "against": "design-judgment/run-2",
+          "against_arm": "claude:opus (plain)",
+          "result": "win",
+          "by": "human",
+          "note": "Generally better layout but misses placeholders that could be a slight imprvement"
+        },
+        {
+          "screen": "orders",
+          "device": "desktop",
+          "against": "design-judgment/run-2",
+          "against_arm": "claude:opus (plain)",
+          "result": "tie",
+          "by": "human",
+          "note": "Credit to the right for additional filters but unless that was a part of the spec, can't aware more points because cosmetically both made sensible choices"
+        },
+        {
+          "screen": "settings",
+          "device": "desktop",
+          "against": "design-judgment/run-2",
+          "against_arm": "claude:opus (plain)",
+          "result": "loss",
+          "by": "human",
+          "note": "Description being multiline makes sense. Fewer redundant labels. Implements sidebar collapsing appropriately"
+        },
+        {
+          "screen": "products",
+          "device": "desktop",
+          "against": "design-judgment/run-2",
+          "against_arm": "claude:opus (plain)",
+          "result": "loss",
+          "by": "human",
+          "note": "Better use of table space by putting SKU in the column, added clear controls to delete and considered filtering in a context where filtering makes sense."
+        },
+        {
+          "screen": "products",
+          "device": "phone",
+          "against": "design-judgment/run-2",
+          "against_arm": "claude:opus (plain)",
+          "result": "loss",
+          "by": "human",
+          "note": "Clearer separation of cards, text doesn't wrap everywhere unlike the right option which is just a terrible layout"
+        },
+        {
+          "screen": "products-new",
+          "device": "phone",
+          "against": "design-judgment/run-2",
+          "against_arm": "claude:opus (plain)",
+          "result": "loss",
+          "by": "human",
+          "note": "Marginally better, complete UX but the header is a little rough (back arrow next to the menu - that's likely a layout kit issue though) Choose more menu and a full sized text button on such a tightly spaced screen is a bad decision."
+        },
+        {
+          "screen": "orders",
+          "device": "phone",
+          "against": "design-judgment/run-2",
+          "against_arm": "claude:opus (plain)",
+          "result": "win",
+          "by": "human",
+          "note": "Smaller cards for the rows makes more sense than trying to fit all that information on a list. The right option has the filters/search but doesn't do a good job positioning them in the toolbar on mobile. Generally table layouts benefit from being more concise on mobile with the ability to expand the details."
+        },
+        {
+          "screen": "home",
+          "device": "desktop",
+          "against": "design-judgment/run-2",
+          "against_arm": "claude:opus (plain)",
+          "result": "tie",
+          "by": "human",
+          "note": "Both have pros and cons. Left is more balanced in the table but right is more balanced in the overview seciton (card sizes). Left is more complete in features."
+        },
+        {
+          "screen": "discounts",
+          "device": "desktop",
+          "against": "design-judgment/run-2",
+          "against_arm": "claude:opus (plain)",
+          "result": "tie",
+          "by": "human",
+          "note": "Very similar, I prefer the concise \"New code\" of the right but choosing primary colors for the button on the left makse sense."
+        },
+        {
+          "screen": "discounts",
+          "device": "phone",
+          "against": "design-judgment/run-2",
+          "against_arm": "claude:opus (plain)",
+          "result": "loss",
+          "by": "human",
+          "note": "Since create a code is the only option here, makes more sense to use a single button than a more menu"
+        },
+        {
+          "screen": "settings",
+          "device": "phone",
+          "against": "design-judgment/run-2",
+          "against_arm": "claude:opus (plain)",
+          "result": "loss",
+          "by": "human",
+          "note": "Basically the same, left gets points for the smarter use of labels"
+        }
+      ]
+    },
+    "claude:opus (plain)": {
+      "design-judgment/run-2": [
+        {
+          "screen": "home",
+          "device": "phone",
+          "against": "calibration/good",
+          "against_arm": "unknown",
+          "result": "win",
+          "by": "human",
+          "note": "Right is better for the table density and layout, feels more complete with the ability to \"view all orders\" but has duplicate controls with \""
+        },
+        {
+          "screen": "products-new",
+          "device": "desktop",
+          "against": "calibration/good",
+          "against_arm": "unknown",
+          "result": "loss",
+          "by": "human",
+          "note": "Generally better layout but misses placeholders that could be a slight imprvement"
+        },
+        {
+          "screen": "orders",
+          "device": "desktop",
+          "against": "calibration/good",
+          "against_arm": "unknown",
+          "result": "tie",
+          "by": "human",
+          "note": "Credit to the right for additional filters but unless that was a part of the spec, can't aware more points because cosmetically both made sensible choices"
+        },
+        {
+          "screen": "settings",
+          "device": "desktop",
+          "against": "calibration/good",
+          "against_arm": "unknown",
+          "result": "win",
+          "by": "human",
+          "note": "Description being multiline makes sense. Fewer redundant labels. Implements sidebar collapsing appropriately"
+        },
+        {
+          "screen": "products",
+          "device": "desktop",
+          "against": "calibration/good",
+          "against_arm": "unknown",
+          "result": "win",
+          "by": "human",
+          "note": "Better use of table space by putting SKU in the column, added clear controls to delete and considered filtering in a context where filtering makes sense."
+        },
+        {
+          "screen": "products",
+          "device": "phone",
+          "against": "calibration/good",
+          "against_arm": "unknown",
+          "result": "win",
+          "by": "human",
+          "note": "Clearer separation of cards, text doesn't wrap everywhere unlike the right option which is just a terrible layout"
+        },
+        {
+          "screen": "products-new",
+          "device": "phone",
+          "against": "calibration/good",
+          "against_arm": "unknown",
+          "result": "win",
+          "by": "human",
+          "note": "Marginally better, complete UX but the header is a little rough (back arrow next to the menu - that's likely a layout kit issue though) Choose more menu and a full sized text button on such a tightly spaced screen is a bad decision."
+        },
+        {
+          "screen": "orders",
+          "device": "phone",
+          "against": "calibration/good",
+          "against_arm": "unknown",
+          "result": "loss",
+          "by": "human",
+          "note": "Smaller cards for the rows makes more sense than trying to fit all that information on a list. The right option has the filters/search but doesn't do a good job positioning them in the toolbar on mobile. Generally table layouts benefit from being more concise on mobile with the ability to expand the details."
+        },
+        {
+          "screen": "home",
+          "device": "desktop",
+          "against": "calibration/good",
+          "against_arm": "unknown",
+          "result": "tie",
+          "by": "human",
+          "note": "Both have pros and cons. Left is more balanced in the table but right is more balanced in the overview seciton (card sizes). Left is more complete in features."
+        },
+        {
+          "screen": "discounts",
+          "device": "desktop",
+          "against": "calibration/good",
+          "against_arm": "unknown",
+          "result": "tie",
+          "by": "human",
+          "note": "Very similar, I prefer the concise \"New code\" of the right but choosing primary colors for the button on the left makse sense."
+        },
+        {
+          "screen": "discounts",
+          "device": "phone",
+          "against": "calibration/good",
+          "against_arm": "unknown",
+          "result": "win",
+          "by": "human",
+          "note": "Since create a code is the only option here, makes more sense to use a single button than a more menu"
+        },
+        {
+          "screen": "settings",
+          "device": "phone",
+          "against": "calibration/good",
+          "against_arm": "unknown",
+          "result": "win",
+          "by": "human",
+          "note": "Basically the same, left gets points for the smarter use of labels"
+        }
+      ]
+    }
+  },
+  "whole_run_picks": [
+    {
+      "at": "2026-12-21T18:50:21+00:00",
+      "by": "human",
+      "left": "design-judgment/run-2",
+      "right": "calibration/good",
+      "winner": "left",
+      "reason": "",
+      "scope": "run"
+    },
+    {
+      "at": "2026-12-21T18:50:48+00:00",
+      "by": "human",
+      "left": "design-judgment/run-2",
+      "right": "calibration/good",
+      "winner": "left",
+      "reason": "",
+      "scope": "run"
+    },
+    {
+      "at": "2026-12-21T18:51:16+00:00",
+      "by": "human",
+      "left": "design-judgment/run-2",
+      "right": "calibration/good",
+      "winner": "left",
+      "reason": "",
+      "scope": "run"
+    },
+    {
+      "at": "2026-12-21T18:51:37+00:00",
+      "by": "human",
+      "left": "calibration/good",
+      "right": "design-judgment/run-2",
+      "winner": "right",
+      "reason": "",
+      "scope": "run"
+    },
+    {
+      "at": "2026-12-21T18:52:09+00:00",
+      "by": "human",
+      "left": "design-judgment/run-2",
+      "right": "calibration/good",
+      "winner": "left",
+      "reason": "",
+      "scope": "run"
+    },
+    {
+      "at": "2026-12-21T18:52:16+00:00",
+      "by": "human",
+      "left": "design-judgment/run-2",
+      "right": "calibration/good",
+      "winner": "left",
+      "reason": "",
+      "scope": "run"
+    },
+    {
+      "at": "2026-12-21T18:54:05+00:00",
+      "by": "human",
+      "left": "design-judgment/run-2",
+      "right": "calibration/good",
+      "winner": "right",
+      "reason": "",
+      "scope": "run"
+    },
+    {
+      "at": "2026-12-21T18:54:19+00:00",
+      "by": "human",
+      "left": "design-judgment/run-2",
+      "right": "calibration/good",
+      "winner": "left",
+      "reason": "",
+      "scope": "run"
+    },
+    {
+      "at": "2026-12-21T18:54:45+00:00",
+      "by": "human",
+      "left": "calibration/good",
+      "right": "design-judgment/run-2",
+      "winner": "right",
+      "reason": "",
+      "scope": "run"
+    },
+    {
+      "at": "2026-12-21T18:55:14+00:00",
+      "by": "human",
+      "left": "design-judgment/run-2",
+      "right": "calibration/good",
+      "winner": "left",
+      "reason": "",
+      "scope": "run"
+    },
+    {
+      "at": "2026-12-21T18:55:31+00:00",
+      "by": "human",
+      "left": "calibration/good",
+      "right": "design-judgment/run-2",
+      "winner": "right",
+      "reason": "",
+      "scope": "run"
+    },
+    {
+      "at": "2026-12-21T18:55:40+00:00",
+      "by": "human",
+      "left": "calibration/good",
+      "right": "design-judgment/run-2",
+      "winner": "left",
+      "reason": "",
+      "scope": "run"
+    },
+    {
+      "at": "2026-12-21T18:56:03+00:00",
+      "by": "human",
+      "left": "design-judgment/run-2",
+      "right": "calibration/good",
+      "winner": "left",
+      "reason": "",
+      "scope": "run"
+    }
+  ]
+}
