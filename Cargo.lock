@@ -1623,7 +1623,7 @@ dependencies = [
 
 [[package]]
 name = "backend-ssr"
-version = "16.0.0"
+version = "16.0.1"
 dependencies = [
  "axum",
  "css",
@@ -1651,7 +1651,7 @@ dependencies = [
 
 [[package]]
 name = "backend-web"
-version = "19.2.0"
+version = "19.3.0"
 dependencies = [
  "css",
  "dev-client",
@@ -3698,7 +3698,7 @@ dependencies = [
 
 [[package]]
 name = "design-mcp"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -3722,7 +3722,7 @@ dependencies = [
 
 [[package]]
 name = "design-model"
-version = "4.1.0"
+version = "4.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6215,7 +6215,7 @@ dependencies = [
 
 [[package]]
 name = "host-web"
-version = "21.0.1"
+version = "21.1.0"
 dependencies = [
  "backend-web",
  "js-sys",
@@ -6291,7 +6291,7 @@ dependencies = [
 
 [[package]]
 name = "host-winit"
-version = "21.1.1"
+version = "21.2.0"
 dependencies = [
  "host-wgpu-accesskit",
  "log",
@@ -8128,7 +8128,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-catalog"
-version = "3.5.0"
+version = "3.5.1"
 dependencies = [
  "catalog-scan",
  "inventory",
@@ -11055,7 +11055,7 @@ dependencies = [
 
 [[package]]
 name = "render-wgpu"
-version = "21.3.0"
+version = "21.4.0"
 dependencies = [
  "backend-image-source",
  "bytemuck",
@@ -11488,7 +11488,7 @@ dependencies = [
 
 [[package]]
 name = "runtime-shared"
-version = "10.3.0"
+version = "10.4.0"
 dependencies = [
  "base64",
  "bitflags 2.11.1",
@@ -11525,7 +11525,7 @@ version = "0.1.1"
 
 [[package]]
 name = "runtime-vocabulary"
-version = "17.3.0"
+version = "17.4.0"
 dependencies = [
  "cancel",
  "dev-hot",
@@ -15926,7 +15926,7 @@ checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
 
 [[package]]
 name = "window"
-version = "3.0.0"
+version = "4.0.0"
 dependencies = [
  "gtk4",
  "host-mock",

@@ -11,6 +11,16 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **`window` 4.0.0: `DragRegionProps.style` is a `RegionStyle`, and
+  `system_button_insets()` reads zero in full screen** (`window` major).
+  `DragRegion(style = ..)` calls under `ui!` keep compiling, `Some(rules)`
+  included: the prop takes anything a view's style takes, through
+  `.into()`. Code that reads `props.style` or writes a `DragRegionProps`
+  literal by hand needs a `RegionStyle` (`rules.into()`). In full screen
+  the macOS traffic lights sit in the system's slide-down bar, so the
+  insets read zero there and a custom header needs no room for them.
+  [window](crates/sdk/client/window/README.md).
+
 - **Toasts have their own styles, an Inverse look and a host-level
   renderer** (`idea-ui` minor; #3649). A standard toast is now drawn by
   `StandardToast` through `ToastStyles`' own slots (`banner`, `main`,
@@ -2148,7 +2158,7 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
-- **`DragRegion` takes the style a view takes** (`window` minor,
+- **`DragRegion` takes the style a view takes** (`window` major,
   `runtime-vocabulary` minor). `DragRegion(style = ..)` accepts resolved
   rules, a `stylesheet!` entry or a bare sheet, or a `move ||` closure
   over signals and style tokens, and a closure re-applies when they
@@ -2160,7 +2170,7 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   too. The `window-bars` example styles its regions directly.
 
 - **Custom window bars: close, window state, traffic-light placement,
-  a tinted title bar** (`window` minor). `window::close()` closes the
+  a tinted title bar** (`window` major, with the `DragRegion` change). `window::close()` closes the
   main window through the system's should-close path, with any frame
   (`performClose:` on macOS, `WM_CLOSE` on Windows, `close-request` on
   GTK). `is_maximized()`, `is_fullscreen()` and `is_active()` are
@@ -6703,6 +6713,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   nested expressions stay rust-analyzer's.
 
 ### Fixed
+
+- **design-mcp** — The live preview's studio keeps a design file that
+  stops parsing in its sidebar, marked "can't read", and clears the mark
+  when the file is fixed, without a reload. A deleted file says
+  "<path> no longer exists" and following moves to the first app or
+  design. Each render fills the window's height in a bordered frame, a
+  caption shows the scale when the renders are shrunk to fit, and the
+  browser's ResizeObserver loop warning no longer shows as a failed
+  render. [Live preview](crates/design/README.md#live-preview).
 
 - **render-wgpu** — The GPU engine closes four more gaps with the native
   backends. Icon and link refs work: `IconHandle::set_stroke_progress` /
