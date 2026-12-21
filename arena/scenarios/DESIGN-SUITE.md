@@ -207,23 +207,41 @@ and an opinion in the score would make model comparisons depend on whose
 opinion it was. So it is collected, not scored:
 
 - `arena measure --screens` photographs each page at both widths, and
-  `arena/taste/taste.py` shows two runs side by side, anonymised, to a
-  person, records each pick in `arena/results/taste-<scenario>.json`, and
-  ranks runs with Bradley–Terry (`rank`).
-- The page has an end. Every pair of runs in the pool is shown until it
-  has `--per-pair K` picks (default 1); the header counts progress ("pair 3
-  of 10"), and once every pair is there the page says it is done and how
-  many picks were made. "Keep going" (`/?more=1`) is the only way past the
-  target. Each served page takes one pick: it carries a one-time token, the
-  server refuses a repeat POST or a page another pick has already advanced
-  (HTTP 409), and the buttons disable on the first click.
+  `arena/taste/taste.py` shows them to a person, anonymised, one matchup at
+  a time. A matchup is one screen at one width (phone 390 or desktop 1280)
+  from run A against the same screen at the same width from run B, always
+  one against one, both sides at the same size with the screen and width
+  named and the run names hidden. Matchups are screen × width × run pair
+  (a screen only one run has is skipped). Taste differs by screen (one
+  agent's settings page, another's orders page), and that is what the
+  picks measure.
+- Picking: click a side (or ← / → / space), optionally type a note on what
+  is liked or disliked (a tie takes one too), press Enter. Each pick goes
+  to `arena/results/taste-<scenario>.json` as `scope: "matchup"` with
+  `screen`, `width` and `note`. Older picks made on whole runs carry
+  `scope: "run"`; they stay in the file and are left out of the
+  per-screen rankings (`rank --scope run` and `agree --scope run` still
+  read them).
+- The page has an end. Every matchup is shown until it has `--per-pair K`
+  picks (default 1); the header counts progress ("matchup 3 of 12"), and
+  once every matchup is there the page says it is done and how many picks
+  were made. "Keep going" (`/?more=1`) is the only way past the target.
+  Each served page takes one pick: it carries a one-time token, the server
+  refuses a repeat POST or a page another pick has already advanced (HTTP
+  409), and the controls disable on submit.
+- `rank` prints Bradley–Terry ratings overall, per width and per screen.
+  `export [--out PREFIX]` writes every matchup pick with its note, grouped
+  by screen and by run and arm, as `PREFIX.json` and `PREFIX.md` (default
+  `arena/results/taste-<scenario>-export.*`), so the notes can be mined for
+  each agent's gaps.
 - The quality judge has a `visual-design` dimension (anchored 0–4, from
   the screenshots), kept out of the score and out of the CSV ledger.
-  `taste.py judge-prompts` asks the judge the same pairwise question the
-  person answered, `judge-record` stores its answers, and `agree` reports
-  how often the judge picked what the person picked, with a 95% interval.
-  If that agreement holds up over enough pairs, the judge can stand in for
-  the person on routine runs.
+  `taste.py judge-prompts` asks the judge the same question per matchup the
+  person answered (one screenshot each side), `judge-record` stores its
+  answer under the prompt's `pair_id`, and `agree` reports how often the
+  judge picked what the person picked, with a 95% interval, overall and
+  per screen and per width. If that agreement holds up over enough
+  matchups, the judge can stand in for the person on routine runs.
 
 ### Calibration
 
@@ -295,6 +313,7 @@ runs:
 python3 -I arena/taste/taste.py collect ~/Development/arena-runs/design-judgment/taste <run_dir>...
 python3 -I arena/taste/taste.py serve ~/Development/arena-runs/design-judgment/taste [--per-pair K]
 python3 -I arena/taste/taste.py rank
+python3 -I arena/taste/taste.py export
 python3 -I arena/taste/taste.py judge-prompts ~/Development/arena-runs/design-judgment/taste > prompts.json
 # one arena-quality subagent per prompt; save each reply, then:
 python3 -I arena/taste/taste.py judge-record ~/Development/arena-runs/design-judgment/taste <pair_id> < reply.json
