@@ -77,6 +77,14 @@ pub enum Role {
     Menu,
     MenuBar,
     Toolbar,
+    /// A landmark holding the links that move between an app's pages or
+    /// screens: a sidebar, a top bar's links, a pagination row (web
+    /// `role="navigation"`, the `<nav>` landmark). Screen readers list
+    /// landmarks so a user can jump straight to one. Give it a `label`
+    /// when a screen has more than one ("Main", "Pages"); the label names
+    /// the landmark, it does not replace what the landmark holds (see
+    /// [`Role::labels_a_container`]).
+    Navigation,
 
     // Feedback
     Alert,
@@ -148,6 +156,14 @@ bitflags::bitflags! {
         /// Toggle button is off. The pair is set like `EXPANDED` /
         /// `COLLAPSED`: neither means the button doesn't toggle.
         const UNPRESSED  = 1 << 12;
+        /// The item that stands for where the user is, in a set of
+        /// navigation items: the sidebar row of the open screen, a
+        /// pagination row's current page (web `aria-current="page"`).
+        /// Not `SELECTED`, which ARIA defines only on a tab, a row and a
+        /// column header, so a link or button carrying it says nothing.
+        /// Native platforms have no "current" attribute; they announce
+        /// it as selected (see `docs/accessibility-design.md` §2).
+        const CURRENT    = 1 << 13;
     }
 }
 
@@ -258,6 +274,7 @@ impl Role {
             Role::Menu => "menu",
             Role::MenuBar => "menubar",
             Role::Toolbar => "toolbar",
+            Role::Navigation => "navigation",
             Role::Alert => "alert",
             Role::Status => "status",
             Role::ProgressBar | Role::Spinner => "progressbar",
@@ -269,15 +286,18 @@ impl Role {
         })
     }
 
-    /// Whether an element of this role is an overlay that holds other
-    /// elements (a dialog, a drawer, a popover), whose label NAMES it
-    /// rather than replacing what it holds. iOS and Android read a
-    /// labelled view as one element and stop walking into it, so a
-    /// labelled dialog would hide its own content from VoiceOver and
-    /// TalkBack; for these roles they keep the view a container and use
-    /// the label as its name (Android: the pane title).
+    /// Whether an element of this role holds other elements whose label
+    /// NAMES it rather than replacing what it holds: an overlay (a dialog,
+    /// a drawer, a popover) or a navigation landmark. iOS and Android read
+    /// a labelled view as one element and stop walking into it, so a
+    /// labelled dialog or sidebar would hide its own content from
+    /// VoiceOver and TalkBack; for these roles they keep the view a
+    /// container and use the label as its name (Android: the pane title).
     pub fn labels_a_container(self) -> bool {
-        matches!(self, Role::Dialog | Role::AlertDialog | Role::Drawer | Role::Popover)
+        matches!(
+            self,
+            Role::Dialog | Role::AlertDialog | Role::Drawer | Role::Popover | Role::Navigation
+        )
     }
 }
 
@@ -412,7 +432,7 @@ impl AccessibilityProps {
     pub fn dom_attributes(
         &self,
         inferred_role: Option<Role>,
-    ) -> [(&'static str, Option<&str>); 16] {
+    ) -> [(&'static str, Option<&str>); 17] {
         let flag = |trait_: AccessibilityTraits| self.traits.contains(trait_).then_some("true");
         let t = self.traits;
         let role = self.role.or(inferred_role);
@@ -448,6 +468,10 @@ impl AccessibilityProps {
                     None
                 },
             ),
+            // Every current item in this kit is a page or screen (a
+            // sidebar row, a pagination page), so the token is `page`,
+            // which screen readers announce as "current page".
+            ("aria-current", t.contains(AccessibilityTraits::CURRENT).then_some("page")),
             ("aria-disabled", flag(AccessibilityTraits::DISABLED)),
             (
                 "aria-expanded",
@@ -745,9 +769,26 @@ mod tests {
         assert_eq!(attr(&AccessibilityProps::default(), "aria-modal"), None);
     }
 
+    /// LumiTask #3782: a sidebar had no landmark role and its open row no
+    /// current state, so a screen reader could neither jump to the
+    /// navigation nor tell which page was open.
     #[test]
-    fn only_overlay_roles_are_named_containers() {
-        for role in [Role::Dialog, Role::AlertDialog, Role::Drawer, Role::Popover] {
+    fn regression_navigation_landmark_and_current_page() {
+        let nav = AccessibilityProps { role: Some(Role::Navigation), label: Some("Main".into()), ..Default::default() };
+        assert_eq!(attr(&nav, "role").as_deref(), Some("navigation"));
+        assert_eq!(attr(&nav, "aria-label").as_deref(), Some("Main"));
+        assert_eq!(attr(&nav, "aria-modal"), None, "a landmark doesn't block the page");
+        let current = AccessibilityProps { traits: AccessibilityTraits::CURRENT, ..Default::default() };
+        assert_eq!(attr(&current, "aria-current").as_deref(), Some("page"));
+        assert_eq!(attr(&current, "aria-selected"), None, "current is not selected");
+        assert_eq!(attr(&AccessibilityProps::default(), "aria-current"), None);
+        // The wire carries traits as raw bits, so the flag keeps its bit.
+        assert_eq!(AccessibilityTraits::CURRENT.bits(), 1 << 13);
+    }
+
+    #[test]
+    fn only_overlay_and_landmark_roles_are_named_containers() {
+        for role in [Role::Dialog, Role::AlertDialog, Role::Drawer, Role::Popover, Role::Navigation] {
             assert!(role.labels_a_container(), "{role:?}");
         }
         for role in [Role::Group, Role::Button, Role::Region, Role::Text] {

@@ -69,7 +69,7 @@ use runtime_shared::accessibility::{
 };
 use objc2::msg_send;
 use objc2_app_kit::NSView;
-use objc2_foundation::NSString;
+use objc2_foundation::{ns_string, NSString};
 
 use crate::imp::MacosNode;
 
@@ -143,10 +143,16 @@ pub(crate) fn apply(node: &MacosNode, props: &AccessibilityProps, inferred_role:
             setAccessibilityEnabled: !props.traits.contains(AccessibilityTraits::DISABLED)
         ]
     };
+    // AppKit has no "current" attribute (WebKit's `AXARIACurrent` is a
+    // private attribute of its own elements). Selected is how AppKit's own
+    // navigation shows the open destination (a source list's row, a
+    // segmented tab), so `CURRENT` reads as selected.
     let _: () = unsafe {
         msg_send![
             view,
-            setAccessibilitySelected: props.traits.contains(AccessibilityTraits::SELECTED)
+            setAccessibilitySelected: props
+                .traits
+                .intersects(AccessibilityTraits::SELECTED | AccessibilityTraits::CURRENT)
         ]
     };
     let _: () = unsafe {
@@ -213,7 +219,8 @@ fn role_to_ns_accessibility_role(role: Role) -> Option<&'static NSString> {
             Role::Header => NSAccessibilityStaticTextRole,
             Role::List => NSAccessibilityListRole,
             Role::ListItem => NSAccessibilityRowRole,
-            Role::Group | Role::TabPanel | Role::Region => NSAccessibilityGroupRole,
+            // A navigation landmark is a group with the landmark subrole.
+            Role::Group | Role::TabPanel | Role::Region | Role::Navigation => NSAccessibilityGroupRole,
             Role::Separator => NSAccessibilitySplitterRole,
             Role::Table => NSAccessibilityTableRole,
             Role::Row => NSAccessibilityRowRole,
@@ -276,6 +283,12 @@ fn role_to_ns_accessibility_subrole(role: Role) -> Option<&'static NSString> {
             // still announces the label, just without the "heading"
             // framing.
             Role::AlertDialog => NSAccessibilitySystemDialogSubrole,
+            // AppKit declares no landmark subrole constants, but VoiceOver
+            // lists `AXLandmarkNavigation` groups in its Landmarks rotor and
+            // announces them as "navigation": it is the subrole WebKit gives
+            // `<nav>` / `role="navigation"`. The string is that public AX
+            // vocabulary, written as a literal for want of a constant.
+            Role::Navigation => ns_string!("AXLandmarkNavigation"),
             // `Role` is `#[non_exhaustive]`; a future variant with no
             // mapped subrole falls back to no subrole (caller writes nil).
             _ => return None,
@@ -510,6 +523,16 @@ mod tests {
         // A plain role needs no subrole — caller writes nil.
         assert!(role_to_ns_accessibility_subrole(Role::Button).is_none());
         assert!(role_to_ns_accessibility_subrole(Role::Text).is_none());
+    }
+
+    /// LumiTask #3782: a navigation landmark is a group VoiceOver lists as
+    /// a landmark.
+    #[test]
+    fn regression_navigation_is_a_landmark_group() {
+        use objc2_app_kit::NSAccessibilityGroupRole;
+        assert!(same(role_to_ns_accessibility_role(Role::Navigation), unsafe { NSAccessibilityGroupRole }));
+        let subrole = role_to_ns_accessibility_subrole(Role::Navigation).expect("a landmark subrole");
+        assert_eq!(subrole.to_string(), "AXLandmarkNavigation");
     }
 
 }

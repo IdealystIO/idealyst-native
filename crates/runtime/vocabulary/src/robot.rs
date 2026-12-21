@@ -4534,7 +4534,7 @@ pub mod bridge {
         Role::ColumnHeader, Role::TextField, Role::TextArea, Role::Switch, Role::Slider,
         Role::Checkbox, Role::RadioButton, Role::RadioGroup, Role::ComboBox, Role::SearchField,
         Role::Tab, Role::TabList, Role::TabPanel, Role::NavigationLink, Role::MenuItem,
-        Role::Menu, Role::MenuBar, Role::Toolbar, Role::Alert, Role::Status, Role::ProgressBar,
+        Role::Menu, Role::MenuBar, Role::Toolbar, Role::Navigation, Role::Alert, Role::Status, Role::ProgressBar,
         Role::Spinner, Role::Dialog, Role::AlertDialog, Role::Drawer, Role::Popover,
         Role::Tooltip, Role::Region,
     ];

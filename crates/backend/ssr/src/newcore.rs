@@ -493,10 +493,18 @@ impl caps::LifecycleOps for SsrBackend {
 // ===========================================================================
 
 impl caps::ViewOps for SsrBackend {
-    fn create_view(&mut self, _a11y: &AccessibilityProps) -> Self::Node {
+    fn create_view(&mut self, a11y: &AccessibilityProps) -> Self::Node {
         // The marker that makes it a flex column, as on native
         // (`css::VIEW_FLEX_RESET`, which `base_reset_css` puts in `<head>`).
         let mut node = HtmlNode::new("div");
+        // The ARIA attributes the web view writes (`web::a11y::apply` with
+        // no inferred role), so a landmark (`role="navigation"`) or a
+        // labelled group is in the first paint, not only after hydration.
+        for (attr, value) in a11y.dom_attributes(None) {
+            if let Some(value) = value {
+                node.attrs.push((attr, value.to_string()));
+            }
+        }
         node.attrs.push((css::VIEW_MARKER_ATTR, String::new()));
         nref(node)
     }

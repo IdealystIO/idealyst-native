@@ -12,6 +12,7 @@ use idea_ui::{
 };
 use idea_ui_nav::{AppShell, SIDEBAR_SLIDE_MS};
 use runtime_core::{
+    accessibility::{AccessibilityTraits, Role},
     component, derived, pressable, rx, signal, stylesheet, ui, AlignItems, Breakpoint, ChildList, Easing, Element,
     FlexDirection, IconData, IdealystSchema, IntoElement, JustifyContent, Length, Overflow, Position, Reactive, Shadow,
     Signal, SlotOverride, StyleRules, Tokenized, Transition,
@@ -160,7 +161,8 @@ pub struct AppFrameProps {
     #[prop(static)]
     pub test_id: Option<&'static str>,
     /// The sidebar's content: the app's destinations. Built once; the
-    /// same nodes serve the pinned column and the drawer.
+    /// same nodes serve the pinned column and the drawer. They sit in the
+    /// app's navigation landmark (`Role::Navigation`).
     pub sidebar: Vec<Element>,
     /// The sidebar's state: the same one its [`SidebarItem`]s and the
     /// headers' [`SidebarToggle`]s hold.
@@ -268,7 +270,11 @@ pub fn AppFrame(props: AppFrameProps) -> Element {
         view(style = FrameGround().surface(ground)) {
             AppShell(
                 test_id = test_id,
-                sidebar = vec![ui! { view(style = FrameSidebar().surface(side)) { destinations } }],
+                // The app's destinations are its navigation landmark, so a
+                // screen reader can jump to them (web `role="navigation"`).
+                sidebar = vec![ui! {
+                    view(style = FrameSidebar().surface(side), a11y_role = Role::Navigation) { destinations }
+                }],
                 is_open = state.drawer,
                 pin_at = PIN_AT,
                 width = width,
@@ -449,7 +455,9 @@ pub struct SidebarItemProps {
     /// tooltip and accessible name.
     #[prop(static)]
     pub label: String,
-    /// This is the destination on show.
+    /// This is the destination on show: the row takes the active wash and
+    /// tells assistive tech it is the current page (`CURRENT`, web
+    /// `aria-current="page"`).
     pub active: bool,
     /// What waits there: the number at the row's end while the sidebar
     /// is open or a drawer, a dot on the glyph in the icon rail. Nothing
@@ -524,7 +532,7 @@ pub fn SidebarItem(props: &SidebarItemProps) -> Element {
     // idea-ui's list row (so an app's restyle of it reaches the sidebar),
     // with the kit's side padding, clipped to the row's own box.
     let row_style = ListItemStyles::root()
-        .set(active.map(ListItemActive::from))
+        .set(active.clone().map(ListItemActive::from))
         .set(ListItemInteractive::from(true))
         .overridden(Some(&SlotOverride::from(StyleRules {
             padding_left: px(SIDEBAR_ITEM_PAD),
@@ -567,6 +575,19 @@ pub fn SidebarItem(props: &SidebarItemProps) -> Element {
     // `pressable` takes its children by value: `ui!` owns no pressable
     // tag, so the vec is the primitive's signature.
     let row = pressable(vec![seat, trail], press).with_style(row_style);
+    // The active row is the open screen: `CURRENT` (web
+    // `aria-current="page"`, selected natively), so assistive tech says
+    // which destination is open as well as the wash shows it. A live
+    // `active` writes it in place, keeping focus; a `Static(false)` row
+    // carries no binding.
+    let row = match active {
+        Reactive::Static(false) => row,
+        Reactive::Static(true) => row.a11y_traits(AccessibilityTraits::CURRENT),
+        live => row.a11y_state(move || match live.get() {
+            true => AccessibilityTraits::CURRENT,
+            false => AccessibilityTraits::empty(),
+        }),
+    };
     let row = match test_id {
         Some(id) => row.test_id(id),
         None => row,

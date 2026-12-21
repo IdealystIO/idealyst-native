@@ -71,6 +71,7 @@ pub fn role_to_accesskit(role: Role) -> accesskit::Role {
         Role::Menu => A::Menu,
         Role::MenuBar => A::MenuBar,
         Role::Toolbar => A::Toolbar,
+        Role::Navigation => A::Navigation,
         // Feedback.
         Role::Alert => A::Alert,
         Role::Status => A::Status,
@@ -148,6 +149,11 @@ fn apply_props(node: &mut Node, props: &AccessibilityProps) {
     let t = props.traits;
     if t.contains(AccessibilityTraits::SELECTED) {
         node.set_selected(true);
+    }
+    if t.contains(AccessibilityTraits::CURRENT) {
+        // `Page`, matching the web's `aria-current="page"`: every current
+        // item the kit marks is a page or screen.
+        node.set_aria_current(accesskit::AriaCurrent::Page);
     }
     if t.contains(AccessibilityTraits::DISABLED) {
         node.set_disabled();
@@ -401,6 +407,33 @@ mod tests {
         assert_eq!(text_node.role(), accesskit::Role::Paragraph);
         assert_eq!(text_node.label().as_deref(), Some("Hello"));
         assert!(text_node.children().is_empty());
+    }
+
+    /// LumiTask #3782: a sidebar is a navigation landmark and its open row
+    /// the current page.
+    #[test]
+    fn regression_navigation_landmark_and_current_page() {
+        let row = node(
+            11,
+            Role::Button,
+            rect(0.0, 0.0, 200.0, 44.0),
+            AccessibilityProps { label: Some("Inbox".into()), traits: AccessibilityTraits::CURRENT, ..Default::default() },
+            vec![],
+        );
+        let nav = node(
+            10,
+            Role::Navigation,
+            rect(0.0, 0.0, 200.0, 600.0),
+            AccessibilityProps { label: Some("Main".into()), ..Default::default() },
+            vec![row],
+        );
+        let update = build_tree(&AccessibilityTree { root: nav });
+        let get = |id| &update.nodes.iter().find(|(n, _)| *n == NodeId(id)).unwrap().1;
+        assert_eq!(get(10).role(), accesskit::Role::Navigation);
+        assert_eq!(get(10).label().as_deref(), Some("Main"));
+        assert_eq!(get(11).aria_current(), Some(accesskit::AriaCurrent::Page));
+        assert_eq!(get(11).is_selected(), None, "current is not selected");
+        assert_eq!(get(10).aria_current(), None);
     }
 
     /// `traits` bits map to the matching AccessKit setters.

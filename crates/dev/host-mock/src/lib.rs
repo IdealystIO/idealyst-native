@@ -277,7 +277,8 @@ pub struct Shared {
     /// Per-node scroll offsets served by `ScrollOps::node_scroll`.
     pub scroll_offsets: RefCell<BTreeMap<Node, (f32, f32)>>,
     /// Each pressable's accessibility bag and inferred role: the one it was
-    /// created with, or the latest `update_accessibility`.
+    /// created with, or the latest `update_accessibility`. A view's, when
+    /// it carries one (a landmark role, a label).
     pub a11y: RefCell<BTreeMap<Node, (AccessibilityProps, Option<Role>)>>,
     pub a11y_updates: Cell<usize>,
     /// Frames served by `IntrospectionOps::{frame,absolute_frame,device_frame}`.
@@ -1040,8 +1041,15 @@ impl caps::LifecycleOps for HostMock {
 // ---------------------------------------------------------------------------
 
 impl caps::ViewOps for HostMock {
-    fn create_view(&mut self, _a11y: &AccessibilityProps) -> Node {
-        self.mint("view".into())
+    fn create_view(&mut self, a11y: &AccessibilityProps) -> Node {
+        let node = self.mint("view".into());
+        // Only a view that says something (a landmark role, a label): most
+        // views carry nothing, and tests that read `a11y` as "the
+        // pressables and fields" would see every plain container.
+        if !a11y.is_default() {
+            self.s.a11y.borrow_mut().insert(node, (a11y.clone(), None));
+        }
+        node
     }
 
     fn make_view_handle(&self, node: &Node) -> runtime_shared::ViewHandle {

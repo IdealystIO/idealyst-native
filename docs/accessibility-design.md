@@ -72,6 +72,7 @@ pub enum Role {
 
     // Disclosure / navigation
     Tab, TabList, TabPanel, NavigationLink, MenuItem, Menu, MenuBar, Toolbar,
+    Navigation,
 
     // Feedback
     Alert, Status, ProgressBar, Spinner,
@@ -125,6 +126,7 @@ uses the underlying NSString constants
 | `Menu`           | (none — container)                     | (no first-class role)                              | `menu`            | `.menu`                         |
 | `MenuBar`        | (none)                                 | (no first-class role)                              | `menubar`         | `.menuBar`                      |
 | `Toolbar`        | (none)                                 | `setRoleDescription("toolbar")`                    | `toolbar`         | `.toolbar`                      |
+| `Navigation`     | `accessibilityContainerType = .landmark` | label → `setAccessibilityPaneTitle` (no landmarks) | `navigation`      | `.group` + `subrole=AXLandmarkNavigation` |
 | `Alert`          | (post `announcement` notification)     | `setLiveRegion(POLITE\|ASSERTIVE)`                 | `alert`           | `.staticText` + announce        |
 | `Status`         | (announce on update)                   | `setLiveRegion(POLITE)`                            | `status`          | `.staticText` + announce        |
 | `ProgressBar`    | `.updatesFrequently` + value          | `android.widget.ProgressBar`                       | `progressbar`     | `.progressIndicator`            |
@@ -152,10 +154,23 @@ uses the underlying NSString constants
 - **`Drawer` / `Popover`** — macOS has a first-class `drawer` role.
   Other platforms map to `Dialog` semantics; the visual chrome diverges
   but the AX behavior is the same (modal-ish, has a label, dismissable).
-- **A labelled overlay stays a container** (`Role::labels_a_container`:
-  `Dialog`, `AlertDialog`, `Drawer`, `Popover`). iOS and Android read a
-  labelled view as one element and stop there, so a labelled dialog would
-  hide its own content. For these roles iOS doesn't make the label force
+- **`Navigation`** — a landmark: the links that move between an app's
+  pages (idea-ui's `AppFrame` sidebar). Web writes `role="navigation"` on
+  the view (the `<nav>` landmark as an attribute, so hydration adopts the
+  server's `<div>`). iOS sets the view's
+  `accessibilityContainerType` to `.landmark`, what WebKit gives `<nav>`,
+  so VoiceOver's Landmarks rotor lists it. macOS sets `.group` with the
+  `AXLandmarkNavigation` subrole (WebKit's; AppKit declares no constant
+  for it, so it is written as a string). Android has no landmarks: the
+  view stays a container and its label, if any, is the pane title.
+  AccessKit has `Role::Navigation`. It does not cross the dev wire
+  (`WireRole` has no variant, like `Table`), so a dev-mode client sees
+  the view's inferred role.
+- **A labelled overlay or landmark stays a container**
+  (`Role::labels_a_container`: `Dialog`, `AlertDialog`, `Drawer`,
+  `Popover`, `Navigation`). iOS and Android read a labelled view as one
+  element and stop there, so a labelled dialog or sidebar would hide its
+  own content. For these roles iOS doesn't make the label force
   `isAccessibilityElement`, and Android puts the label in the pane title,
   not `contentDescription`. idea-ui's `Modal` surface is a `Dialog` named
   by `ModalProps::accessibility_label` (`Dialog` passes its title).
@@ -212,6 +227,9 @@ bitflags::bitflags! {
         // Toggle button on / off (set one or neither, like EXPANDED / COLLAPSED)
         const PRESSED    = 1 << 11;
         const UNPRESSED  = 1 << 12;
+
+        // The item standing for where the user is (aria-current="page")
+        const CURRENT    = 1 << 13;
     }
 }
 ```
@@ -243,11 +261,23 @@ Excluded from the public bitfield (folded into `Role` instead):
 | `PRESSED`             | accessibilityValue="on"                  | contentDescription tail "on"     | `aria-pressed="true"`   | accessibilityValue="on"           |
 | `UNPRESSED`           | accessibilityValue="off"                 | contentDescription tail "off"    | `aria-pressed="false"`  | accessibilityValue="off"          |
 | `UPDATES_FREQUENTLY`  | `.updatesFrequently`                     | `setLiveRegion(POLITE)`          | `aria-live="polite"`    | post `AXAnnouncementRequested`     |
+| `CURRENT`             | `.selected`                              | `setSelected(true)`              | `aria-current="page"`   | `setAccessibilitySelected(true)`  |
 
 A toggle button (idea-ui `IconButton(selected)`, a PageHeader toggle verb)
 carries `PRESSED` or `UNPRESSED`, never `SELECTED`: a button has no selected
 state in ARIA, and "off" must be said as well as "on". The GPU host sets
 AccessKit's `toggled`; GTK gets `State::Pressed` on a `ToggleButton` role.
+
+`CURRENT` marks the item that stands for where the user is in a set of
+navigation items: a sidebar row whose screen is open, a pagination row's
+current page. Web says `aria-current="page"` ("current page" to a screen
+reader) and AccessKit `AriaCurrent::Page`. No native toolkit has a
+"current" attribute (WebKit's `AXARIACurrent` is private to its own
+elements), and each one's own navigation controls mark the open
+destination selected (UIKit's tab bar and sidebar lists, AppKit's source
+lists, Android's `BottomNavigationView`), so iOS, macOS and Android
+report it as selected. It is not `SELECTED` itself, because the web writes
+`aria-selected` only on a tab, a row and a column header.
 
 Where a platform has no first-class flag (e.g. `INVALID` on iOS/macOS),
 the backend folds the state into a derived label/hint string — the

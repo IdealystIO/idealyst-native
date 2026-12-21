@@ -1567,6 +1567,29 @@ mod tests {
         assert!(!html.contains("aria-label"), "no name when none given, got: {html}");
     }
 
+    /// LumiTask #3782: a server-rendered view dropped its accessibility
+    /// props, so a sidebar's navigation landmark (and any labelled view)
+    /// was missing from the first paint. A view writes the web view's ARIA
+    /// attributes; a pressable writes `aria-current` for the current page.
+    #[test]
+    fn regression_ssr_view_carries_navigation_landmark_and_current_page() {
+        use runtime_shared::accessibility::{AccessibilityTraits, Role};
+        let mut b = SsrBackend::new();
+        let html_of = |node: &NodeRef| { let mut s = String::new(); serialize(node, &mut s); s };
+        let nav = AccessibilityProps { role: Some(Role::Navigation), label: Some("Main".into()), ..Default::default() };
+        let html = html_of(&b.create_view(&nav));
+        assert!(html.contains(r#"role="navigation""#), "landmark role, got: {html}");
+        assert!(html.contains(r#"aria-label="Main""#), "landmark name, got: {html}");
+        assert!(!html.contains("tabindex"), "a landmark isn't focusable, got: {html}");
+
+        let plain = html_of(&b.create_view(&AccessibilityProps::default()));
+        assert!(!plain.contains("role=") && !plain.contains("aria-"), "a plain view stays bare, got: {plain}");
+
+        let current = AccessibilityProps { traits: AccessibilityTraits::CURRENT, ..Default::default() };
+        let html = html_of(&b.create_pressable(Rc::new(|| {}), &current));
+        assert!(html.contains(r#"aria-current="page""#), "current page, got: {html}");
+    }
+
     /// A reactive `when`/`switch`/`each` anchor is `display: contents`
     /// (layout-transparent), matching web — so a `position: sticky` child
     /// keeps the real parent as its containing block and keeps sticking.

@@ -8031,3 +8031,39 @@ fn font_metrics_match_laid_out_text() {
     .unwrap();
     assert!(mono.monospace, "FontFamily::Monospace resolves fixed-pitch: {mono:?}");
 }
+
+/// REGRESSION TEST (LumiTask #3782).
+///
+/// A sidebar had no landmark role and its open row no current state, so a
+/// screen reader could neither jump to the navigation nor tell which page
+/// was open. A view with the `Navigation` role writes `role="navigation"`
+/// (the `<nav>` landmark, as an attribute so hydration adopts the server's
+/// `<div>`), and `CURRENT` writes `aria-current="page"`, cleared on update.
+#[wasm_bindgen_test]
+fn regression_web_navigation_landmark_and_aria_current() {
+    use runtime_shared::accessibility::{AccessibilityProps, AccessibilityTraits, Role};
+    use std::rc::Rc;
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let attr = |node: &web_glue::dom::Node, name: &str| {
+        node.dyn_ref::<web_glue::dom::Element>().unwrap().get_attribute(name)
+    };
+
+    let nav = backend.create_view_impl(&AccessibilityProps {
+        role: Some(Role::Navigation),
+        label: Some("Main".into()),
+        ..Default::default()
+    });
+    assert_eq!(attr(&nav, "role").as_deref(), Some("navigation"));
+    assert_eq!(attr(&nav, "aria-label").as_deref(), Some("Main"));
+
+    let inferred = Some(Role::Button);
+    let row = backend.create_pressable_impl(
+        Rc::new(|| {}),
+        &AccessibilityProps { traits: AccessibilityTraits::CURRENT, ..Default::default() },
+    );
+    assert_eq!(attr(&row, "aria-current").as_deref(), Some("page"));
+    assert_eq!(attr(&row, "aria-selected"), None);
+    backend.update_accessibility_impl(&row, &AccessibilityProps::default(), inferred);
+    assert_eq!(attr(&row, "aria-current"), None, "leaving the page clears it");
+}

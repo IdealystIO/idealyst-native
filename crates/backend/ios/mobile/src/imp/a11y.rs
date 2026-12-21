@@ -110,6 +110,25 @@ pub(crate) fn apply(node: &IosNode, props: &AccessibilityProps, inferred_role: O
     // string; clear when the flag isn't set.
     let value = derive_accessibility_value(props);
     set_string_or_clear(view, sel_set_accessibility_value(), value);
+
+    // A navigation landmark is a container type, not a trait: UIKit has no
+    // navigation role, and `UIAccessibilityContainerTypeLandmark` (iOS 11)
+    // is what WebKit gives `<nav>`, so VoiceOver's Landmarks rotor lists
+    // it. Written every time so a role change clears it.
+    let container_type = container_type_for(resolved_role);
+    let _: () = unsafe { msg_send![view, setAccessibilityContainerType: container_type] };
+}
+
+/// `UIAccessibilityContainerType` for a role: `Landmark` (3) for a
+/// navigation landmark, `None` (0) otherwise. The raw values are the
+/// documented `NS_ENUM(NSInteger)` constants in `UIAccessibilityConstants.h`.
+fn container_type_for(role: Option<Role>) -> isize {
+    const NONE: isize = 0;
+    const LANDMARK: isize = 3;
+    match role {
+        Some(Role::Navigation) => LANDMARK,
+        _ => NONE,
+    }
 }
 
 /// `setAccessibilityViewIsModal:` — used by the portal/dialog code
@@ -181,6 +200,8 @@ fn role_to_traits_bits(role: Role) -> u64 {
         | Role::Menu
         | Role::MenuBar
         | Role::Toolbar
+        // A landmark, carried by the container type (see `apply`).
+        | Role::Navigation
         | Role::Alert
         | Role::Status
         | Role::Dialog
@@ -231,7 +252,10 @@ fn traits_to_uikit_bits(role: Option<Role>, traits: AccessibilityTraits) -> u64 
     if traits.contains(AccessibilityTraits::DISABLED) {
         bits |= NOT_ENABLED;
     }
-    if traits.contains(AccessibilityTraits::SELECTED) {
+    // UIKit has no "current" trait. Its own navigation controls mark the
+    // open destination selected (a tab bar's tab, a sidebar list's row),
+    // so VoiceOver says "selected" for `CURRENT` too.
+    if traits.intersects(AccessibilityTraits::SELECTED | AccessibilityTraits::CURRENT) {
         bits |= SELECTED;
     }
     if traits.contains(AccessibilityTraits::BUSY)
@@ -492,9 +516,21 @@ mod tests {
     #[test]
     fn forces_accessibility_element_for_focusable_roles() {
         assert!(role_forces_accessibility_element(Role::Button));
+        assert!(!role_forces_accessibility_element(Role::Navigation), "a landmark is walked into");
         assert!(role_forces_accessibility_element(Role::Slider));
         assert!(!role_forces_accessibility_element(Role::Group));
         assert!(!role_forces_accessibility_element(Role::Text));
+    }
+
+    /// LumiTask #3782: a navigation landmark is a landmark container, and a
+    /// current item reads as selected.
+    #[test]
+    fn regression_navigation_is_a_landmark_and_current_reads_selected() {
+        assert_eq!(container_type_for(Some(Role::Navigation)), 3);
+        assert_eq!(container_type_for(Some(Role::Group)), 0);
+        assert_eq!(container_type_for(None), 0);
+        assert_eq!(role_to_traits_bits(Role::Navigation), 0);
+        assert_eq!(traits_to_uikit_bits(Some(Role::Button), AccessibilityTraits::CURRENT), 1 << 0 | 1 << 3);
     }
 
 }

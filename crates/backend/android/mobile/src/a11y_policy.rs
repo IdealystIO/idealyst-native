@@ -95,7 +95,12 @@ impl A11yWrites {
             important,
             live_region,
             heading: matches!(role, Some(Role::Header)),
-            selected: props.traits.contains(AccessibilityTraits::SELECTED),
+            // Android has no "current" attribute. Its own navigation marks
+            // the open destination selected (a BottomNavigationView item, a
+            // NavigationView row), which TalkBack reads as "selected".
+            selected: props
+                .traits
+                .intersects(AccessibilityTraits::SELECTED | AccessibilityTraits::CURRENT),
             disabled: props.traits.contains(AccessibilityTraits::DISABLED),
         }
     }
@@ -314,6 +319,22 @@ mod tests {
         let w = A11yWrites::of(&group, None);
         assert_eq!(w.content_description.as_deref(), Some("Card"));
         assert_eq!(w.important, IMPORTANT_YES);
+    }
+
+    /// LumiTask #3782: a labelled navigation landmark (a sidebar) keeps its
+    /// links readable, named by its pane title, and the current item reads
+    /// as selected.
+    #[test]
+    fn regression_navigation_is_a_named_container_and_current_reads_selected() {
+        let nav = AccessibilityProps { role: Some(Role::Navigation), label: Some("Main".into()), ..Default::default() };
+        let w = A11yWrites::of(&nav, None);
+        assert_eq!(w.content_description, None, "a description would hide the links");
+        assert_eq!(w.pane_title.as_deref(), Some("Main"));
+        assert_eq!(w.important, IMPORTANT_AUTO);
+        let current = AccessibilityProps { traits: AccessibilityTraits::CURRENT, ..Default::default() };
+        let w = A11yWrites::of(&current, Some(Role::Button));
+        assert!(w.selected);
+        assert!(!w.is_fresh_view_state());
     }
 
     #[test]

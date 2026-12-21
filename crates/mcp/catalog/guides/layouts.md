@@ -115,6 +115,12 @@ color an icon takes. In the drawer (on a phone) each item is at least a
 44 pt tap target tall. Sidebar content of your own (a logo, a
 footer) can read `sidebar.is_rail()` to adapt.
 
+The sidebar is the app's navigation landmark (`Role::Navigation`, web
+`role="navigation"`), so a screen reader can jump to it. The item whose
+`active` is on is the current page to assistive tech (`CURRENT`, web
+`aria-current="page"`): drive `active` from the route, as above, and
+the mark follows it.
+
 The frame does not avoid the soft keyboard; the app viewport never shrinks
 for it. An app with text fields wraps the frame in a
 `keyboard_avoiding_view`: `keyboard_avoiding_view { AppFrame(...) { ... } }`.

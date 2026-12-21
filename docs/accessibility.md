@@ -85,7 +85,12 @@ semantics independent of how it looks:
 - **Input** — `TextField`, `TextArea`, `Switch`, `Slider`, `Checkbox`,
   `RadioButton`, `RadioGroup`, `ComboBox`, `SearchField`.
 - **Disclosure / navigation** — `Tab`, `TabList`, `TabPanel`,
-  `NavigationLink`, `MenuItem`, `Menu`, `MenuBar`, `Toolbar`.
+  `NavigationLink`, `MenuItem`, `Menu`, `MenuBar`, `Toolbar`, and
+  `Navigation`: the landmark holding an app's page links (web
+  `role="navigation"`), which screen readers let a user jump to. idea-ui's
+  `AppFrame` gives its sidebar this role. Label it when a screen has more
+  than one; the label names the landmark and the links inside stay
+  readable.
 - **Feedback** — `Alert`, `Status`, `ProgressBar`, `Spinner`.
 - **Container / overlay** — `Dialog`, `AlertDialog`, `Drawer`,
   `Popover`, `Tooltip`, `Region`.
@@ -101,13 +106,20 @@ compose freely with `|`:
 
 `SELECTED`, `DISABLED`, `EXPANDED`, `COLLAPSED`, `CHECKED`, `MIXED`
 (tri-state), `BUSY`, `REQUIRED`, `READONLY`, `INVALID`,
-`UPDATES_FREQUENTLY`, `PRESSED`, `UNPRESSED`.
+`UPDATES_FREQUENTLY`, `PRESSED`, `UNPRESSED`, `CURRENT`.
 
 A button that toggles carries `PRESSED` while on and `UNPRESSED` while off
 (web `aria-pressed`; "on" / "off" to native screen readers), the way a
 disclosure carries `EXPANDED` or `COLLAPSED`. `SELECTED` is for a tab, a
 table row or a column header: web writes `aria-selected` only on those
 roles, since ARIA defines it nowhere else.
+
+`CURRENT` marks where the user is in a set of navigation items: the
+sidebar row of the open screen, a pagination row's current page. Web
+writes `aria-current="page"`; iOS, macOS and Android have no "current"
+attribute and announce it as selected, the way their own tab bars and
+sidebars mark the open destination. idea-ui sets it on an active
+`SidebarItem` and on `Pagination`'s current page.
 
 ```rust
 let traits = AccessibilityTraits::SELECTED | AccessibilityTraits::EXPANDED;

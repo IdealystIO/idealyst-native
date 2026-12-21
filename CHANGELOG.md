@@ -2197,6 +2197,29 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Accessibility: a `Navigation` landmark role and a `CURRENT` state,
+  used by idea-ui's sidebar and pagination** (`runtime-shared` minor;
+  `backend-ssr`, `backend-ios-mobile`, `backend-macos`,
+  `backend-android-mobile`, `host-wgpu-accesskit`, `host-mock`,
+  `idea-ui`, `idea-ui-layout` patch; #3782). `Role::Navigation` is the
+  landmark holding an app's page links: web and SSR write
+  `role="navigation"`, iOS makes the view a landmark container
+  (`accessibilityContainerType = .landmark`), macOS a group with the
+  `AXLandmarkNavigation` subrole, AccessKit `Role::Navigation`; Android
+  has no landmarks and keeps it a container named by its pane title.
+  `AccessibilityTraits::CURRENT` marks where the user is in a set of
+  navigation items: web and SSR write `aria-current="page"`, AccessKit
+  `AriaCurrent::Page`, and iOS, macOS and Android, which have no
+  "current" attribute, report it as selected, as their own tab bars and
+  sidebars do. idea-ui-layout's `AppFrame` sidebar is a `Navigation`
+  landmark and an active `SidebarItem` is `CURRENT`, following a live
+  `active`; idea-ui's `Pagination` marks its current page `CURRENT`.
+  An SSR view now writes its accessibility attributes (it dropped them,
+  so a labelled or landmark view was bare until hydration).
+  `AccessibilityProps::dom_attributes` returns 17 entries (it was 16).
+  `Navigation` does not cross the dev wire (no `WireRole` variant, like
+  `Table`). [accessibility](docs/accessibility.md).
+
 - **`DragRegion` takes the style a view takes** (`window` major,
   `runtime-vocabulary` minor). `DragRegion(style = ..)` accepts resolved
   rules, a `stylesheet!` entry or a bare sheet, or a `move ||` closure

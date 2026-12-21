@@ -874,10 +874,11 @@ pub fn role_to_wire(r: Role) -> WireRole {
         Role::Popover => WireRole::Popover,
         Role::Tooltip => WireRole::Tooltip,
         Role::Region => WireRole::Region,
-        // `Table` / `Row` / `Cell` / `ColumnHeader` have no wire variant:
-        // adding one to `WireRole` (not `#[non_exhaustive]`) would break
-        // every published `dev-client` that matches it. They cross as
-        // `Unknown`, which the client reads as no role override.
+        // `Table` / `Row` / `Cell` / `ColumnHeader` / `Navigation` have no
+        // wire variant: adding one to `WireRole` (not `#[non_exhaustive]`)
+        // would break every published `dev-client` that matches it. They
+        // cross as `Unknown`, which the client reads as no role override.
+        // Traits cross as raw bits, so `CURRENT` arrives intact.
         //
         // `Role` is `#[non_exhaustive]`; future runtime-core variants
         // that this conversion module hasn't been taught about decode

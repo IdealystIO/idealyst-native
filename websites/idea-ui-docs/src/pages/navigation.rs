@@ -301,7 +301,9 @@ pub fn pagination() -> Element {
                     stepper is a 44pt tap target and the cells touch, so the window narrows to the \
                     current page alone between first and last (‹ 1 … 10 … 20 ›, all pages up to five) \
                     and the row fits a 360pt phone. From `Md` up the cells are 32pt with a gap and \
-                    the window shows a page either side of the current one.".to_string())
+                    the window shows a page either side of the current one. The current page tells \
+                    assistive tech it is the current page (`aria-current=\"page\"` on the web, \
+                    selected on native platforms), not only by its fill.".to_string())
                 DemoSurface {
                     Pagination(page = page, total = 20usize, on_change = on_page)
                 }

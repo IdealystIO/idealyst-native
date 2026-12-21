@@ -18,7 +18,9 @@
 //!
 //! The ‹ › steppers are glyph-only, so they carry accessible names
 //! (`previous_label` / `next_label`, defaulting to the installed
-//! [`UiLabels`](crate::UiLabels)).
+//! [`UiLabels`](crate::UiLabels)). The current page's cell carries
+//! `AccessibilityTraits::CURRENT` (web `aria-current="page"`), so assistive
+//! tech hears which page is open.
 //!
 //! On phones every page number and stepper is at least
 //! [`MIN_TOUCH_TARGET_PX`](crate::touch::MIN_TOUCH_TARGET_PX) square (the
@@ -308,7 +310,15 @@ fn page_cell(cell: Option<usize>, current: usize, on_change: Rc<dyn Fn(usize)>, 
                 .with_style(PaginationStyles::label().set(active).overridden(styles.label.as_ref()))
                 .into_element();
             let style = PaginationStyles::button().set(active).overridden(styles.button.as_ref());
-            runtime_core::pressable(vec![label], move || (on_change)(n)).with_style(style).into_element()
+            let cell = runtime_core::pressable(vec![label], move || (on_change)(n)).with_style(style);
+            // The current page is `CURRENT` (web `aria-current="page"`,
+            // selected natively), so assistive tech hears which page is
+            // open, not only sees the fill.
+            let cell = match current == n {
+                true => cell.a11y_traits(runtime_core::accessibility::AccessibilityTraits::CURRENT),
+                false => cell,
+            };
+            cell.into_element()
         }
         // The ellipsis takes a cell's box and a label's ink, as a page
         // number does: a bare text can't center its glyph in the floored
