@@ -1,0 +1,242 @@
+//! The studio page's real layout: mounted on `host-mock`, every node's
+//! applied style mirrored into `runtime_layout` (the Taffy wrapper the
+//! native backends lay out with) and computed in a window-sized pane.
+//! Text gets a fixed advance per character in place of a platform
+//! measurer.
+//!
+//! It checks the page's contract at a narrow (900), wide (1440) and short
+//! (480 high) window: no header row, so the file list and the stage start
+//! at the top; the footer at the window's foot with the view mode at its
+//! start and **Follow edits** at its end; and a problem banner that lays
+//! over the renders without moving them. The renders' `<iframe>`s never
+//! mount here (the event streams are inert off wasm), so the stage holds
+//! its "Waiting for the design" message, which takes the renders' seat.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use idea_ui::{install_idea_theme, light_theme};
+use runtime_core::{ui, viewport_size, Length, StyleRules, Tokenized, ViewportSize};
+use runtime_layout::{AvailableSpace, Frame, LayoutNode, LayoutTree, Size};
+
+use super::{Studio, StudioPage};
+use crate::logic::Entry;
+
+const CHAR_ADVANCE: f32 = 8.0;
+const LINE_HEIGHT: f32 = 20.0;
+
+/// The windows the layout must hold in: narrow, wide and short.
+const NARROW: (f32, f32) = (900.0, 700.0);
+const WIDE: (f32, f32) = (1440.0, 900.0);
+const SHORT: (f32, f32) = (1280.0, 480.0);
+
+/// The most the footer may take of the window's height: one compact row.
+const FOOTER_MAX_HEIGHT: f32 = 56.0;
+/// How near the window's top the file list's first row starts with no
+/// header above it (the sidebar's own padding and the row's).
+const TOP_SLACK: f32 = 40.0;
+
+const FILE: &str = "design/hello.screen.json";
+
+struct Laid {
+    h: host_mock::Harness,
+    root: u32,
+    frames: HashMap<u32, Frame>,
+}
+
+impl Laid {
+    /// The frame of the first text node reading exactly `content`.
+    fn text(&self, content: &str) -> Option<Frame> {
+        find(&self.h, self.root, content).map(|n| self.frames[&n])
+    }
+
+    fn must_text(&self, content: &str) -> Frame {
+        self.text(content).unwrap_or_else(|| {
+            let mut all = Vec::new();
+            texts(&self.h, self.root, &mut all);
+            panic!("no text {content:?} among {all:?}")
+        })
+    }
+}
+
+/// What text node `node` reads now, or `None` for any other node. A live
+/// text is created with its first content and updated in place, so its
+/// kind keeps the first; the latest is in host-mock's `live_text`.
+fn text_of(h: &host_mock::Harness, node: u32) -> Option<String> {
+    let kind = h.kind_of(node)?;
+    let created = kind.strip_prefix("text ")?;
+    let live = h.shared.live_text.borrow().get(&node).cloned();
+    Some(live.unwrap_or_else(|| created.trim_matches('"').to_string()))
+}
+
+/// The first text node (pre-order) reading exactly `content`.
+fn find(h: &host_mock::Harness, node: u32, content: &str) -> Option<u32> {
+    if text_of(h, node).as_deref() == Some(content) {
+        return Some(node);
+    }
+    h.children_of(node).into_iter().find_map(|c| find(h, c, content))
+}
+
+/// Every text the tree reads now, for a failure message.
+fn texts(h: &host_mock::Harness, node: u32, out: &mut Vec<String>) {
+    out.extend(text_of(h, node));
+    for c in h.children_of(node) {
+        texts(h, c, out);
+    }
+}
+
+fn text_measure(content: String) -> runtime_layout::MeasureFn {
+    Rc::new(move |known: Size<Option<f32>>, avail: Size<AvailableSpace>| {
+        let full = content.chars().count() as f32 * CHAR_ADVANCE;
+        let width = match (known.width, avail.width) {
+            (Some(w), _) => w,
+            (None, AvailableSpace::Definite(w)) => full.min(w),
+            (None, AvailableSpace::MinContent) => {
+                content.split_whitespace().map(|w| w.chars().count()).max().unwrap_or(0) as f32 * CHAR_ADVANCE
+            }
+            (None, AvailableSpace::MaxContent) => full,
+        };
+        Size { width, height: known.height.unwrap_or(LINE_HEIGHT) }
+    })
+}
+
+/// A studio open on [`FILE`] with it listed, before its first revision.
+fn studio() -> Studio {
+    let s = Studio::new(FILE.to_string());
+    s.models.set(vec![Entry { path: FILE.to_string(), kind: "screen".to_string() }]);
+    s.listed.set(true);
+    s
+}
+
+/// Mount the page for `s` in a `width` × `height` window, apply `change`
+/// to the live studio, and lay the result out.
+fn lay_out((width, height): (f32, f32), change: impl FnOnce(Studio)) -> Laid {
+    let h = host_mock::Harness::new();
+    let styles: Rc<RefCell<HashMap<u32, StyleRules>>> = Rc::default();
+    {
+        let styles = styles.clone();
+        h.set_style_line(move |n, rules| {
+            styles.borrow_mut().insert(n, rules.clone());
+            format!("apply_style n{n}")
+        });
+    }
+    let (tree, s) = h.world.enter(|| {
+        install_idea_theme(light_theme());
+        viewport_size().set(ViewportSize::new(width, height));
+        let s = studio();
+        (ui! { StudioPage(s = s) }, s)
+    });
+    h.flush();
+    let _realized = h.mount(tree);
+    h.flush();
+    h.world.enter(|| change(s));
+    h.flush();
+    let roots = h.live_roots();
+    assert_eq!(roots.len(), 1, "one mounted root:\n{}", h.ops().join("\n"));
+    let root = roots[0];
+
+    let mut layout = LayoutTree::new();
+    let mut ids: HashMap<u32, LayoutNode> = HashMap::new();
+    let mut parent: HashMap<u32, u32> = HashMap::new();
+    fn mirror(
+        h: &host_mock::Harness,
+        styles: &HashMap<u32, StyleRules>,
+        layout: &mut LayoutTree,
+        ids: &mut HashMap<u32, LayoutNode>,
+        parent: &mut HashMap<u32, u32>,
+        node: u32,
+    ) -> LayoutNode {
+        let kind = h.kind_of(node).unwrap_or_default();
+        // A reactive hole's anchor is layout-transparent on every backend
+        // (`display: contents` on web).
+        let ln = if kind == "anchor" { layout.new_contents_node() } else { layout.new_node() };
+        let mut rules = styles.get(&node).cloned().unwrap_or_default();
+        // The browser's `min-width: auto`, which the studio runs under.
+        if rules.min_width.is_none() {
+            rules.min_width = Some(Tokenized::Literal(Length::Auto));
+        }
+        layout.set_style(ln, &rules);
+        if let Some(axis) = h.shared.scroll_axes.borrow().get(&node) {
+            layout.set_overflow_scroll_axis(ln, *axis);
+        }
+        if let Some(content) = text_of(h, node) {
+            layout.set_measure_fn(ln, text_measure(content));
+        }
+        ids.insert(node, ln);
+        for child in h.children_of(node) {
+            parent.insert(child, node);
+            let c = mirror(h, styles, layout, ids, parent, child);
+            layout.add_child(ln, c);
+        }
+        ln
+    }
+    let root_ln = mirror(&h, &styles.borrow(), &mut layout, &mut ids, &mut parent, root);
+    layout.compute(root_ln, width, height);
+
+    let local: HashMap<u32, Frame> = ids.iter().map(|(n, ln)| (*n, layout.frame_of(*ln))).collect();
+    let frames = local
+        .iter()
+        .map(|(n, f)| {
+            let mut abs = *f;
+            let mut cur = *n;
+            while let Some(p) = parent.get(&cur) {
+                abs.x += local[p].x;
+                abs.y += local[p].y;
+                cur = *p;
+            }
+            (*n, abs)
+        })
+        .collect();
+    Laid { h, root, frames }
+}
+
+/// The page has no title and no revision line: the stage and the file
+/// list start at the window's top.
+#[test]
+fn no_header_row_so_the_list_and_stage_start_at_the_top() {
+    for window in [NARROW, WIDE, SHORT] {
+        let laid = lay_out(window, |_| {});
+        let mut all = Vec::new();
+        texts(&laid.h, laid.root, &mut all);
+        assert!(!all.iter().any(|t| t.contains("Design Studio")), "no title at {window:?}: {all:?}");
+        assert!(!all.iter().any(|t| t.contains("Revision")), "no revision line at {window:?}: {all:?}");
+        let row = laid.must_text("hello.screen.json");
+        assert!(row.y < TOP_SLACK, "the file list starts at the top at {window:?}: {row:?}");
+        let waiting = laid.must_text("Waiting for the design");
+        let follow = laid.must_text("Follow edits");
+        assert!(waiting.y < follow.y, "the stage sits above the footer at {window:?}");
+    }
+}
+
+/// The view mode sits at the footer's start and **Follow edits** at its
+/// end, in one compact band along the window's foot.
+#[test]
+fn footer_holds_the_view_mode_at_its_start_and_follow_edits_at_its_end() {
+    for window @ (width, height) in [NARROW, WIDE, SHORT] {
+        let laid = lay_out(window, |_| {});
+        let both = laid.must_text("Both");
+        let custom = laid.must_text("Custom");
+        let follow = laid.must_text("Follow edits");
+        for (name, f) in [("Both", both), ("Follow edits", follow)] {
+            assert!(f.y + f.height <= height + 0.5, "{name} inside the window at {window:?}: {f:?}");
+            assert!(f.y >= height - FOOTER_MAX_HEIGHT, "{name} in the footer band at {window:?}: {f:?}");
+        }
+        assert!(custom.x + custom.width < follow.x, "the mode control ends before Follow edits at {window:?}");
+        assert!(follow.x > width / 2.0, "Follow edits at the far end at {window:?}: {follow:?}");
+    }
+}
+
+/// A problem banner lays over the renders: the stage's content and the
+/// footer keep their places when it comes.
+#[test]
+fn problem_banner_lays_over_the_renders_without_moving_them() {
+    for window in [NARROW, WIDE, SHORT] {
+        let calm = lay_out(window, |_| {});
+        let broken = lay_out(window, |s| s.problem.set(Some("The model doesn't parse".to_string())));
+        broken.must_text("The model doesn't parse");
+        for name in ["Waiting for the design", "Both", "Follow edits"] {
+            assert_eq!(calm.must_text(name), broken.must_text(name), "{name} moved under the banner at {window:?}");
+        }
+    }
+}

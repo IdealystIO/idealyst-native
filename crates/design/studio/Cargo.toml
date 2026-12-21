@@ -39,3 +39,9 @@ serde_json = { workspace = true }
 # The page's browser APIs (EventSource, fetch, location.hash, the hooks the
 # render frames call on their parent).
 web-glue = { workspace = true }
+
+[dev-dependencies]
+# The page's layout tests: the recording scene host the page mounts on, and
+# the layout engine its nodes are laid out with (src/shell/layout_tests.rs).
+host-mock = { workspace = true }
+runtime-layout = { workspace = true }

@@ -20,15 +20,25 @@ a browser. Nothing else to run.
   as long as the session that started it. When it goes, the next result
   from any session starts a new one on the same port, and an open tab
   reconnects by itself.
+- **Layout.** The file list runs down the left; the renders take the
+  rest of the window, top to bottom, with no title or header row. A
+  one-line footer under the renders holds the view mode (Both, Phone,
+  Desktop, Fit, Custom and Custom's width) and, for an app, the route
+  picker at its left, and **Follow edits** at its right. While the
+  server is unreachable the footer also says "Disconnected · retrying".
+  Below 768 pixels wide the list and the renders take turns, as the
+  kit's split view does.
 - **Live.** The page redraws within about half a second of each save,
   from `design_edit` or any editor. The open render takes each revision
   in place, keeping its state, scroll and in-app route where the model
   still declares them. Changing an app's routes, navigator or theme
   draws it fresh.
 - **Never blank.** A save that can't be drawn (JSON that doesn't parse, a
-  missing screen, a failed stock check) shows why in a banner and leaves
-  the last good drawing up, dimmed. A design file that stops parsing
-  stays in the sidebar, marked "can't read", and the mark follows the live
+  missing screen, a failed stock check) shows why in a banner laid over
+  the foot of the renders, just above the footer, and leaves the last
+  good drawing up, dimmed. The banner covers the renders rather than
+  taking a row, so they don't move or resize as it comes and goes. A
+  design file that stops parsing stays in the sidebar, marked "can't read", and the mark follows the live
   push both ways: it appears when a save breaks the file and clears when
   the file parses again or is deleted. The renders' browser-only
   ResizeObserver warnings (a window resize) never raise the banner; real
@@ -39,10 +49,11 @@ a browser. Nothing else to run.
   under the project (four levels deep, skipping `target`, `node_modules`
   and hidden directories). By default the page opens each design file as
   it is written. When the open app's own screen changes, it shows that
-  route instead. Turn off **Follow edits** to stay on one file. The URL
+  route instead. Turn off the **Follow edits** switch at the right of the
+  footer to stay on one file (hover it for what it does). The URL
   hash names the open file, so back, reload and a shared link agree.
-- **Widths.** Both (the default) puts phone (390) and desktop (1280) side
-  by side, framed and filling the window's height, scaled down together
+- **Widths.** The footer's view mode picks them. Both (the default)
+  puts phone (390) and desktop (1280) side by side, framed and filling the window's height, scaled down together
   when the window is narrower than both (each caption shows the scale). Phone, Desktop, Fit and Custom show one render. Every render lays
   out at its real width and is clickable, like the drop page.
 - **Apps.** Point it at an `*.app.json` and it assembles the route

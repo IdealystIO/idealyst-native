@@ -3761,10 +3761,12 @@ dependencies = [
 name = "design-studio"
 version = "1.5.2"
 dependencies = [
+ "host-mock",
  "idea-ui",
  "idea-ui-layout",
  "idealyst",
  "runtime-core",
+ "runtime-layout",
  "runtime-scene",
  "runtime-shared",
  "runtime-vocabulary",

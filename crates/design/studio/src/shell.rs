@@ -1,17 +1,22 @@
-//! The studio's one screen: the design files beside the stage, the
-//! viewport and route controls above it.
+//! The studio's one screen: the design files beside the stage, and the
+//! stage's footer under the renders (the view mode and route at the
+//! start, the connection and **Follow edits** at the end). No header: the
+//! renders take the window's full height, which is what lets the page
+//! stand in a narrow preview pane.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use idea_ui::{
-    install_idea_theme, light_theme, tone, Alert, Field, List, ListItem, SegmentOption, SegmentedControl, Select,
-    SelectOption, Stack, StackGap, StackPadding, Switch, Typography, TypographyKind,
+    install_idea_theme, light_theme, tone, Alert, ControlSize, ElementAlign, Field, FieldSize, List, ListItem, SegmentOption,
+    SegmentedControl, Select, SelectOption, SelectSize, Stack, StackAlign, StackAxis, StackGap, StackPadding, Switch, Tooltip,
+    Typography, TypographyKind,
 };
-use idea_ui_layout::{Blank, ListPhase, ListStates, Page, PageHeader, PageVariant, SplitMode, SplitView, StateMessage, Toolbar};
+use idea_ui_layout::{Blank, ListPhase, ListStates, Page, PageVariant, SplitMode, SplitView, StateMessage, Toolbar};
 use runtime_core::{
     after_animation_frame, component, effect, on_scope_drop, rx, signal, stylesheet, ui, untrack, Element,
-    AlignItems, FlexDirection, JustifyContent, LayoutSubscription, Length, Overflow, Ref, Signal, StyleRules, Transform, ViewHandle,
+    AlignItems, FlexDirection, JustifyContent, LayoutSubscription, Length, Overflow, Position, Ref, Signal, StyleRules,
+    Transform, ViewHandle,
 };
 
 use crate::bridge;
@@ -35,7 +40,9 @@ pub(crate) struct Studio {
     route: Signal<String>,
     /// Why the latest revision isn't drawn, if it isn't.
     problem: Signal<Option<String>>,
-    status: Signal<String>,
+    /// The open file's event stream dropped and is retrying: its edits
+    /// aren't arriving, so the footer says so.
+    lost: Signal<bool>,
     /// Bumped to mount fresh renders.
     epoch: Signal<u64>,
     vocabulary_ready: Signal<bool>,
@@ -57,25 +64,32 @@ pub fn app() -> Element {
     ui! { StudioScreen() }
 }
 
+impl Studio {
+    /// A studio with nothing listed or drawn yet, open on `current`.
+    fn new(current: String) -> Self {
+        Studio {
+            models: signal(Vec::new()),
+            listed: signal(false),
+            current: signal(current),
+            follow: signal(true),
+            mode: signal(Mode::Both.id().to_string()),
+            custom: signal(String::from("768")),
+            routes: signal(Vec::new()),
+            route: signal(String::new()),
+            problem: signal(None),
+            lost: signal(false),
+            epoch: signal(0),
+            vocabulary_ready: signal(false),
+            has_source: signal(false),
+            drawn: signal(false),
+        }
+    }
+}
+
 #[component]
 fn StudioScreen() -> Element {
     install_idea_theme(light_theme());
-    let s = Studio {
-        models: signal(Vec::new()),
-        listed: signal(false),
-        current: signal(logic::path_from_hash(&bridge::hash()).unwrap_or_default()),
-        follow: signal(true),
-        mode: signal(Mode::Both.id().to_string()),
-        custom: signal(String::from("768")),
-        routes: signal(Vec::new()),
-        route: signal(String::new()),
-        problem: signal(None),
-        status: signal(String::new()),
-        epoch: signal(0),
-        vocabulary_ready: signal(false),
-        has_source: signal(false),
-        drawn: signal(false),
-    };
+    let s = Studio::new(logic::path_from_hash(&bridge::hash()).unwrap_or_default());
     bridge::install(move |metadata| {
         on_ready(s, &metadata);
         runtime_shared::host::request_flush();
@@ -103,13 +117,20 @@ fn StudioScreen() -> Element {
         let path = s.current.get();
         untrack(|| connect(s, path));
     });
+    ui! { StudioPage(s = s) }
+}
+
+/// The page: the file list beside the stage, edge to edge and the
+/// window's full height. It has no header and no toolbar: every row above
+/// the renders is height a preview pane can't spare. A narrow toolbar, if
+/// one comes, goes in the page's `toolbar` slot.
+#[component]
+fn StudioPage(#[prop(required, static)] s: Studio) -> Element {
     let open = rx!(!s.current.get().is_empty());
     let close: Rc<dyn Fn()> = Rc::new(move || open_file(s, String::new()));
     ui! {
         Page(
             variant = PageVariant::Blank,
-            header = ui! { PageHeader(title = "Design Studio".to_string()) },
-            toolbar = ui! { Controls(s = s) },
             body = ui! {
                 SplitView(
                     mode = SplitMode::Nav,
@@ -147,13 +168,12 @@ fn connect(s: Studio, path: String) {
     s.routes.set(Vec::new());
     s.route.set(String::new());
     s.problem.set(None);
+    s.lost.set(false);
     s.has_source.set(false);
     remount(s);
     if path.is_empty() {
-        s.status.set(String::new());
         return;
     }
-    s.status.set("Connecting…".into());
     let url = format!("/live/events?path={}", logic::query_escape(&path));
     let stream = bridge::Stream::open(&url, &["revision", "problem"], move |name, data| {
         on_design(s, name, &data);
@@ -164,13 +184,13 @@ fn connect(s: Studio, path: String) {
 
 fn on_design(s: Studio, name: &str, data: &str) {
     match DesignEvent::parse(name, data) {
-        Some(DesignEvent::Revision { revision, source }) => {
+        Some(DesignEvent::Revision { source, .. }) => {
             let routes = logic::routes(&source);
             if !routes.iter().any(|r| r.id == s.route.peek()) {
                 s.route.set(routes.first().map(|r| r.id.clone()).unwrap_or_default());
             }
             s.routes.set(routes);
-            s.status.set(format!("Revision {revision}"));
+            s.lost.set(false);
             bridge::set_request(logic::request(&source, chosen_route(s).as_deref()));
             s.has_source.set(true);
             if !s.drawn.peek() || bridge::frame_count() == 0 {
@@ -187,13 +207,13 @@ fn on_design(s: Studio, name: &str, data: &str) {
                 None => s.problem.set(None),
             }
         }
-        Some(DesignEvent::Problem { revision, error }) => {
-            s.status.set(format!("Revision {revision} · not drawn"));
+        Some(DesignEvent::Problem { error, .. }) => {
+            s.lost.set(false);
             s.problem.set(Some(error));
         }
         None => match name {
-            "lost" => s.status.set("Disconnected · retrying".into()),
-            "open" if s.status.peek() == "Disconnected · retrying" => s.status.set("Reconnected".into()),
+            "lost" => s.lost.set(true),
+            "open" => s.lost.set(false),
             _ => {}
         },
     }
@@ -248,9 +268,13 @@ fn bridge_source() -> Option<String> {
     request["source"].as_str().map(str::to_owned)
 }
 
-/// The viewport modes, the custom width, the route and the status line.
+/// The stage's footer: the view mode, Custom's width and an app's route at
+/// the start; the connection, when it drops, and **Follow edits** at the
+/// end, away from the controls that change what is drawn. A
+/// [`Toolbar`] row, so on a narrow stage the end wraps under the start
+/// rather than squeezing the mode control.
 #[component]
-fn Controls(#[prop(required, static)] s: Studio) -> Element {
+fn StageFooter(#[prop(required, static)] s: Studio) -> Element {
     let options: Vec<SegmentOption> = Mode::ALL
         .into_iter()
         .map(|m| {
@@ -273,25 +297,46 @@ fn Controls(#[prop(required, static)] s: Studio) -> Element {
         }
     });
     let width: Rc<dyn Fn(String)> = Rc::new(move |text: String| s.custom.set(text));
+    let follow: Rc<dyn Fn(bool)> = Rc::new(move |on: bool| s.follow.set(on));
     ui! {
-        Toolbar(
-            start = ui! {
-                Stack(axis = idea_ui::StackAxis::Row, gap = StackGap::Sm, align = idea_ui::StackAlign::Center) {
-                    SegmentedControl(value = rx!(s.mode.get()), on_change = pick, options = options)
-                    if s.mode.get() == Mode::Custom.id() {
-                        Field(value = s.custom, on_change = width.clone(), placeholder = Some("Width".to_string()), accessibility_label = Some("Custom width in pixels".to_string()))
+        view(style = FooterBar(), test_id = "studio-footer") {
+            Toolbar(
+                start = ui! {
+                    Stack(axis = StackAxis::Row, gap = StackGap::Sm, align = StackAlign::Center) {
+                        SegmentedControl(value = rx!(s.mode.get()), on_change = pick, options = options, size = ControlSize::Sm)
+                        if s.mode.get() == Mode::Custom.id() {
+                            Field(
+                                value = s.custom,
+                                on_change = width.clone(),
+                                placeholder = Some("Width".to_string()),
+                                accessibility_label = Some("Custom width in pixels".to_string()),
+                                size = FieldSize::Sm,
+                                width = Some(CUSTOM_WIDTH_FIELD),
+                            )
+                        }
+                        match s.routes.get() {
+                            routes => { RoutePicker(s = s, routes = routes.clone()) }
+                        }
                     }
-                }
-            },
-            end = ui! {
-                Stack(axis = idea_ui::StackAxis::Row, gap = StackGap::Sm, align = idea_ui::StackAlign::Center) {
-                    match s.routes.get() {
-                        routes => { RoutePicker(s = s, routes = routes.clone()) }
+                },
+                end = ui! {
+                    Stack(axis = StackAxis::Row, gap = StackGap::Md, align = StackAlign::Center) {
+                        if s.lost.get() {
+                            Typography(content = "Disconnected · retrying", kind = TypographyKind::BodySm, muted = true)
+                        }
+                        Tooltip(text = "Open each design file as it's written, so the preview follows the agent's edits", align = ElementAlign::End) {
+                            Switch(
+                                label = Some("Follow edits".to_string()),
+                                value = s.follow,
+                                on_change = follow,
+                                size = ControlSize::Sm,
+                                test_id = Some("studio-follow"),
+                            )
+                        }
                     }
-                    Typography(content = rx!(s.status.get()), kind = TypographyKind::BodySm, muted = true)
-                }
-            },
-        )
+                },
+            )
+        }
     }
 }
 
@@ -308,19 +353,17 @@ fn RoutePicker(#[prop(required, static)] s: Studio, #[prop(static)] routes: Vec<
     });
     ui! {
         if !routes.is_empty() {
-            Select(value = s.route, on_change = choose.clone(), options = options.clone())
+            Select(value = s.route, on_change = choose.clone(), options = options.clone(), size = SelectSize::Sm)
         }
     }
 }
 
-/// The project's design files and the follow switch.
+/// The project's design files.
 #[component]
 fn Sidebar(#[prop(required, static)] s: Studio) -> Element {
     let models = s.models;
-    let follow: Rc<dyn Fn(bool)> = Rc::new(move |on: bool| s.follow.set(on));
     ui! {
         Stack(gap = StackGap::Md, padding = StackPadding::Sm) {
-            Switch(label = Some("Follow edits".to_string()), value = s.follow, on_change = follow)
             ListStates(
                 phase = rx!(if s.listed.get() { ListPhase::Ready } else { ListPhase::Loading }),
                 is_empty = rx!(models.get().is_empty()),
@@ -363,31 +406,51 @@ fn ModelRow(#[prop(required, static)] s: Studio, #[prop(required, static)] entry
     }
 }
 
-/// The problem banner over the renders.
+/// The renders, with the problem banner laid over their foot, and the
+/// footer under them.
 #[component]
 fn Stage(#[prop(required, static)] s: Studio) -> Element {
     let body = rx!(s.problem.get());
     ui! {
         view(style = StageColumn()) {
-            if s.problem.get().is_some() {
-                Alert(
-                    title = rx!(if s.drawn.get() { "Showing the last good revision".to_string() } else { "Not drawn".to_string() }),
-                    body = body.clone(),
-                    tone = tone::Danger,
-                )
+            view(style = StageArea(), test_id = "studio-stage") {
+                StageContent(s = s)
+                // Over the renders, not above them: a banner that took
+                // a row would shrink every render each time a save broke
+                // and grow them back on the next good one. At the foot,
+                // beside the footer, so it never covers the scale
+                // captions or the top of the design, where most edits land.
+                if s.problem.get().is_some() {
+                    view(style = BannerSeat(), test_id = "studio-banner") {
+                        Alert(
+                            title = rx!(if s.drawn.get() { "Showing the last good revision".to_string() } else { "Not drawn".to_string() }),
+                            body = body.clone(),
+                            tone = tone::Danger,
+                        )
+                    }
+                }
             }
-            match (s.epoch.get(), s.vocabulary_ready.get() && s.has_source.get(), s.current.get().is_empty()) {
-                (_, _, true) => {
-                    // idealyst-lint-disable-next-line prefer-list-states -- the stage holds renders, not a list's rows
-                    StateMessage(title = "Pick a design", body = Some("Choose a screen or app from the list. It redraws as the file changes.".to_string()), test_id = "studio-empty")
-                }
-                (_, false, false) => {
-                    // idealyst-lint-disable-next-line prefer-list-states -- the stage holds renders, not a list's rows
-                    StateMessage(title = "Waiting for the design", body = Some("The first revision draws here.".to_string()), test_id = "studio-waiting")
-                }
-                (epoch, true, false) => {
-                    Renders(s = s, epoch = *epoch)
-                }
+            StageFooter(s = s)
+        }
+    }
+}
+
+/// What the stage shows: a prompt, the wait for the first revision, or
+/// the renders.
+#[component]
+fn StageContent(#[prop(required, static)] s: Studio) -> Element {
+    ui! {
+        match (s.epoch.get(), s.vocabulary_ready.get() && s.has_source.get(), s.current.get().is_empty()) {
+            (_, _, true) => {
+                // idealyst-lint-disable-next-line prefer-list-states -- the stage holds renders, not a list's rows
+                StateMessage(title = "Pick a design", body = Some("Choose a screen or app from the list. It redraws as the file changes.".to_string()), test_id = "studio-empty")
+            }
+            (_, false, false) => {
+                // idealyst-lint-disable-next-line prefer-list-states -- the stage holds renders, not a list's rows
+                StateMessage(title = "Waiting for the design", body = Some("The first revision draws here.".to_string()), test_id = "studio-waiting")
+            }
+            (epoch, true, false) => {
+                Renders(s = s, epoch = *epoch)
             }
         }
     }
@@ -501,6 +564,13 @@ fn Render(#[prop(required, static)] s: Studio, #[prop(required, static)] width: 
 const MIN_SCALE: f32 = 0.1;
 /// How faint a drawing is while the newest revision can't be drawn.
 const STALE_OPACITY: f32 = 0.45;
+/// The Custom width field's width: four digits and room to edit them.
+const CUSTOM_WIDTH_FIELD: f32 = 96.0;
+/// The widest the problem banner gets over a wide stage, so a long error
+/// wraps into a readable column instead of one line across the renders.
+const BANNER_MAX_WIDTH: f32 = 720.0;
+/// The banner over the renders.
+const BANNER_Z: i32 = 10;
 /// A width change smaller than this is layout noise, not a resize.
 const WIDTH_EPSILON: f32 = 0.5;
 
@@ -531,14 +601,62 @@ fn watch_width(view: Ref<ViewHandle>, into: Signal<f32>) {
 }
 
 stylesheet! {
-    /// The stage: the banner, then the renders filling the rest.
+    /// The stage: the renders filling the height, the footer under them.
     StageColumn<idea_ui::IdeaThemeRef> {
+        base(_t) {
+            flex_direction: FlexDirection::Column,
+            flex_grow: 1.0,
+            min_height: Length::Px(0.0),
+            min_width: Length::Px(0.0),
+        }
+    }
+}
+
+stylesheet! {
+    /// Where the renders draw: everything the footer leaves. Relative, so
+    /// the banner lays over it.
+    StageArea<idea_ui::IdeaThemeRef> {
         base(t) {
             flex_direction: FlexDirection::Column,
             flex_grow: 1.0,
-            gap: t.spacing.md(),
-            padding: t.spacing.md(),
+            flex_shrink: 1.0,
             min_height: Length::Px(0.0),
+            position: Position::Relative,
+            padding: t.spacing.md(),
+        }
+    }
+}
+
+stylesheet! {
+    /// The problem banner, laid over the foot of the renders and centred,
+    /// so it moves nothing when it comes and goes.
+    BannerSeat<idea_ui::IdeaThemeRef> {
+        base(t) {
+            position: Position::Absolute,
+            left: t.spacing.md(),
+            right: t.spacing.md(),
+            bottom: t.spacing.md(),
+            max_width: Length::Px(BANNER_MAX_WIDTH),
+            margin_left: Length::Auto,
+            margin_right: Length::Auto,
+            z_index: BANNER_Z,
+        }
+    }
+}
+
+stylesheet! {
+    /// The footer: a compact band under the renders, ruled off from them.
+    FooterBar<idea_ui::IdeaThemeRef> {
+        base(t) {
+            flex_direction: FlexDirection::Column,
+            flex_shrink: 0.0,
+            padding_left: t.spacing.md(),
+            padding_right: t.spacing.md(),
+            padding_top: t.spacing.xs(),
+            padding_bottom: t.spacing.xs(),
+            border_top_width: 1.0,
+            border_top_color: t.color.border(),
+            background: t.color.surface(),
         }
     }
 }
@@ -573,3 +691,6 @@ stylesheet! {
         }
     }
 }
+
+#[cfg(test)]
+mod layout_tests;
