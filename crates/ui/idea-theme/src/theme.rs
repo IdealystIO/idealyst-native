@@ -1497,7 +1497,10 @@ pub fn light_theme() -> IdeaThemeDefaults {
             control: tok("color-control", "#ffffff"),
 
             text: tok("color-text", "#1a1a19"),
-            text_muted: tok("color-text-muted", "#737370"),
+            // As light as WCAG AA (4.5:1) allows on every surface muted
+            // text sits on; the darkest of them, the table's hovered
+            // highlight row, sets it. Same gray hue as the neutrals.
+            text_muted: tok("color-text-muted", "#686866"),
             text_inverse: tok("color-text-inverse", "#ffffff"),
 
             border: tok("color-border", "#e8e8e6"),
@@ -1599,7 +1602,10 @@ pub fn dark_theme() -> IdeaThemeDefaults {
             control: tok("color-control", "#1e1e1d"),
 
             text: tok("color-text", "#f2f2f0"),
-            text_muted: tok("color-text-muted", "#a1a19e"),
+            // As dark as WCAG AA (4.5:1) allows on every surface muted
+            // text sits on; the lightest of them, the table's hovered
+            // warning row, sets it.
+            text_muted: tok("color-text-muted", "#a4a4a1"),
             text_inverse: tok("color-text-inverse", "#0e0e0e"),
 
             border: tok("color-border", "#2a2a29"),
@@ -2225,6 +2231,7 @@ mod tests {
                     // system stack, so flag if that changes silently.
                     panic!("default theme font is a Typeface; update this test if intentional");
                 }
+                FontFamily::Monospace => panic!("default theme font is the monospace face"),
             }
         }
     }
@@ -2461,6 +2468,40 @@ mod tests {
                 let (ratio, delta) = contrast_over(&soft, ground);
                 assert!(ratio >= 1.15, "{intent} soft {soft} on {ground}: {ratio:.3}:1");
                 assert!(delta < 0.0, "{intent} soft {soft} must darken {ground}");
+            }
+        }
+    }
+
+    /// Regression (LumiTask #3783): light muted text `#737370` measured
+    /// 4.21:1 on the page background and 4.36:1 on the hover / active wash
+    /// (`surface_alt`), under WCAG AA's 4.5:1 for body text. Muted text
+    /// must meet AA on every surface it sits on, in both stock themes: the
+    /// three surfaces and the control fill, the wash a hovered, active or
+    /// selected row takes, a table's header and body, and the row tones a
+    /// table's muted cells can sit in.
+    #[test]
+    fn regression_3783_muted_text_meets_wcag_aa_on_every_surface() {
+        const WCAG_AA_TEXT: f64 = 4.5;
+        for (name, t) in [("light", light_theme()), ("dark", dark_theme())] {
+            let c = &t.colors;
+            let muted = c.text_muted.value().0.clone();
+            let grounds = [
+                ("background", &c.background),
+                ("surface", &c.surface),
+                ("surface_alt (hover / active wash)", &c.surface_alt),
+                ("control", &c.control),
+                ("table_header", &c.table_header),
+                ("table_surface", &c.table_surface),
+                ("table_row_highlight", &c.table_row_highlight),
+                ("table_row_highlight_hover", &c.table_row_highlight_hover),
+                ("table_row_warning", &c.table_row_warning),
+                ("table_row_warning_hover", &c.table_row_warning_hover),
+                ("table_row_danger", &c.table_row_danger),
+                ("table_row_danger_hover", &c.table_row_danger_hover),
+            ];
+            for (ground, color) in grounds {
+                let (ratio, _) = contrast_over(&muted, &color.value().0);
+                assert!(ratio >= WCAG_AA_TEXT, "{name}: muted {muted} is {ratio:.2}:1 on {ground}");
             }
         }
     }

@@ -28,7 +28,7 @@ pub fn colors() -> Element {
         ("Surface alt", "color-surface-alt", "#f5f5f4"),
         ("Control", "color-control", "#ffffff"),
         ("Text", "color-text", "#1a1a19"),
-        ("Text muted", "color-text-muted", "#737370"),
+        ("Text muted", "color-text-muted", "#686866"),
         ("Text inverse", "color-text-inverse", "#ffffff"),
         ("Border", "color-border", "#e8e8e6"),
         ("Border hover", "color-border-hover", "#d6d6d3"),

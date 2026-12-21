@@ -11,6 +11,16 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **idea-theme: muted text gets darker in the light theme** (`idea-theme`
+  patch; #3783). `color-text-muted` moves from `#737370` to `#686866`
+  in the light theme, same gray: the old value was 4.21:1 on the page
+  background and 4.36:1 on the hover and active wash, under WCAG AA's
+  4.5:1. It now meets 4.5:1 on every surface muted text sits on,
+  including a table's highlight, warning and danger rows and their hover
+  steps. In the dark theme it moves a step lighter, `#a1a19e` to
+  `#a4a4a1`, which it needed to reach 4.5:1 on a hovered warning row.
+  An app that sets its own `text_muted` is unaffected.
+
 - **idea-ui: phone apps get 44 pt tap targets on Field, Select, Switch,
   SegmentedControl, Pagination and pressable list rows, and ActionBar's
   focus order follows what it draws** (`idea-ui` minor, `idea-ui-layout`
