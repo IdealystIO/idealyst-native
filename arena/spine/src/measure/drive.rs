@@ -35,6 +35,9 @@ const ACTION_LIMIT: Duration = Duration::from_secs(8);
 const STATIC_PAGE_MS: f64 = 1500.0;
 /// Most tabs and disclosures the grouping check opens on one page.
 const MAX_REVEALERS: usize = 20;
+/// A button that opens a list's search field: its accessible name starts
+/// with one of these words ("Search", "Filter products").
+const SEARCH_OPENER: &str = r"^\s*(search|find|filter)\b";
 
 /// One measure-tier item to collect.
 pub struct Item<'a> {
@@ -306,7 +309,16 @@ impl Collector<'_> {
                     Ok(p.eval(&format!("__arena.countRendered({})", js(&pat)))?.as_u64().unwrap_or(0) as usize)
                 };
                 let count = count_rows(&mut p, pattern)?;
-                let field = p.eval("__arena.findSearch()")?;
+                let mut field = p.eval("__arena.findSearch()")?;
+                if field.is_null() {
+                    // A search that is a glyph until pressed (the kit's
+                    // ToolbarSearch when it isn't inline): open it.
+                    let glyph = p.eval(&format!("__arena.findControl({}, null)", js(&SEARCH_OPENER)))?;
+                    if !glyph.is_null() && click_ref(&mut p, &glyph).is_ok() {
+                        settle_after(&mut p, 400)?;
+                        field = p.eval("__arena.findSearch()")?;
+                    }
+                }
                 if field.is_null() {
                     return Ok(Facts { count, ..Default::default() });
                 }

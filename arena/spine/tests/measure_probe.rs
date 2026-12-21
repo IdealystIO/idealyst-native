@@ -117,6 +117,11 @@ impl Drop for Kill {
 /// Serve `fixture` as the app's index.html, measure every check, return
 /// each check's id, verdict and evidence.
 fn measure(fixture: &str) -> Option<Vec<(String, bool, String)>> {
+    measure_checks(fixture, CHECKS)
+}
+
+/// [`measure`] with a check list of the caller's own.
+fn measure_checks(fixture: &str, checks: &str) -> Option<Vec<(String, bool, String)>> {
     let Some(chrome) = robot_web::chrome_path() else {
         eprintln!("SKIP: no Chromium found (set ARENA_CHROME)");
         return None;
@@ -135,7 +140,7 @@ fn measure(fixture: &str) -> Option<Vec<(String, bool, String)>> {
         std::thread::sleep(Duration::from_millis(100));
     }
 
-    let checks: Checks = toml::from_str(CHECKS).unwrap();
+    let checks: Checks = toml::from_str(checks).unwrap();
     let items: Vec<drive::Item> = checks.c.iter().map(|c| drive::Item { id: &c.id, spec: &c.spec }).collect();
     let out = root.join("measure");
     let shots = root.join("screens");
@@ -186,6 +191,47 @@ fn every_check_fails_on_the_bad_fixture() {
         "the bad fixture's bulk delete should fail for deleting at once, not for rows the probe can't tick: {}",
         bulk.2
     );
+}
+
+/// The idea-ui-layout page shape (design-judgment run-4): the window never
+/// scrolls, each screen scrolls inside a rounded panel that clips its
+/// overflow, and the list's search is a magnifier that opens its field.
+/// Content below the panel's edge can be scrolled to, so it counts; a
+/// probe that tested it against the clipping panel's box lost the
+/// settings below the fold and the Delete store button, and one that only
+/// looked for a field never opened the search.
+const PANEL_CHECKS: &str = r#"
+[[c]]
+id = "grouped"
+[c.spec]
+check = "grouped"
+page = "/settings"
+fields = [
+  { id = "email", value = "^hello@" }, { id = "phone", value = "555-0142" },
+  { id = "standard", value = "^4\\.95$" }, { id = "express", value = "^12\\.95$" },
+  { id = "threshold", value = "^7$" },
+]
+together = [["email", "phone"], ["standard", "express"]]
+apart = [["email", "threshold"]]
+[[c]]
+id = "store_guard"
+spec = { check = "destructive_guarded", page = "/settings", action = "delete store" }
+[[c]]
+id = "store_distinct"
+spec = { check = "destructive_distinct", page = "/settings", action = "delete store", primary = "^save" }
+[[c]]
+id = "search"
+spec = { check = "search_narrows", page = "/products", query = "velvet moon", pattern = "FF-\\d{4}", target = "FF-0337" }
+"#;
+
+#[test]
+fn content_below_a_clipping_panel_and_a_search_behind_a_glyph_still_count() {
+    let Some(verdicts) = measure_checks("panel", PANEL_CHECKS) else { return };
+    let failed: Vec<String> = verdicts.iter().filter(|v| !v.1).map(|v| format!("{}: {}", v.0, v.2)).collect();
+    for v in &verdicts {
+        println!("panel {} {} — {}", v.0, v.1, v.2);
+    }
+    assert!(failed.is_empty(), "checks failing on the panel fixture:\n{}", failed.join("\n"));
 }
 
 #[test]

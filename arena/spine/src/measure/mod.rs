@@ -244,7 +244,9 @@ pub enum MeasureSpec {
         max: usize,
     },
     /// Typing `query` into the page's search or filter field leaves at most
-    /// `max_after` rows matching `pattern`, `target` among them.
+    /// `max_after` rows matching `pattern`, `target` among them. When no
+    /// field shows, a button named Search, Find or Filter is pressed
+    /// first (a glyph that opens the field, as the kit's ToolbarSearch).
     SearchNarrows {
         page: String,
         #[serde(default = "desktop")]

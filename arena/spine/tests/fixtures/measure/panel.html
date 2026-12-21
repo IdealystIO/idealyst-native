@@ -1,0 +1,60 @@
+<!doctype html>
+<!-- measure_probe.rs fixture: the idea-ui-layout page shape. The window
+     never scrolls; each screen scrolls inside a rounded panel that clips
+     its overflow, so half of every long page sits below the panel's edge.
+     The products search is a magnifier button that opens its field, as
+     the kit's ToolbarSearch does when it isn't inline. -->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; font: 16px/1.4 sans-serif; color: #111; background: #f4f4f4; }
+.panel { position: absolute; inset: 8px; border-radius: 12px; overflow: hidden; background: #fff; }
+.scroll { height: 100%; overflow-y: auto; padding: 16px; box-sizing: border-box; }
+button { min-height: 44px; min-width: 44px; padding: 0 16px; border: 1px solid #888; background: #fff; color: #111; font: inherit; border-radius: 8px; }
+button.primary { background: #2563eb; color: #fff; border-color: #2563eb; }
+button.danger { color: #b91c1c; border-color: #b91c1c; }
+label { display: block; margin-top: 12px; }
+input { display: block; height: 44px; width: 100%; max-width: 320px; box-sizing: border-box; font: inherit; }
+.tall { height: 1200px; }
+.row { display: flex; gap: 12px; align-items: center; min-height: 44px; }
+</style></head>
+<body><div class="panel"><div class="scroll" id="app"></div></div>
+<script>
+const path = location.pathname;
+const app = document.getElementById('app');
+const products = Array.from({ length: 600 }, (_, i) => {
+  const id = String(i + 1).padStart(4, '0');
+  return { sku: 'FF-' + id, name: i + 1 === 337 ? 'Velvet Moon Philodendron' : 'Plant ' + id };
+});
+if (path === '/settings') {
+  // Everything after the spacer is below the panel's clipped edge until
+  // the panel's own scroller brings it up.
+  app.innerHTML = '<h1>Settings</h1><button class="primary">Save changes</button>' +
+    '<h2>Contact</h2><label>Support email<input value="hello@fernandfig.shop"></label><label>Phone<input value="(503) 555-0142"></label>' +
+    '<h2>Shipping</h2><label>Standard<input value="4.95"></label><label>Express<input value="12.95"></label>' +
+    '<div class="tall"></div>' +
+    '<h2>Inventory</h2><label>Low-stock threshold<input value="7"></label>' +
+    '<h2>Close the shop</h2><button class="danger" id="del">Delete store</button>';
+  document.getElementById('del').addEventListener('click', () => {
+    const d = document.createElement('div');
+    d.setAttribute('role', 'dialog');
+    d.innerHTML = '<p>Delete Fern &amp; Fig for good?</p><button>Cancel</button> <button class="danger">Delete</button>';
+    app.appendChild(d);
+  });
+} else if (path === '/products') {
+  app.innerHTML = '<h1>Products</h1><div class="row" id="bar"><button aria-label="Search" id="open">&#x1F50D;</button></div><div id="list"></div>';
+  const draw = (q) => {
+    document.getElementById('list').innerHTML = products.filter(p => p.name.toLowerCase().includes(q)).slice(0, 50)
+      .map(p => `<div class="row"><span>${p.sku}</span><span>${p.name}</span></div>`).join('');
+  };
+  draw('');
+  document.getElementById('open').addEventListener('click', () => {
+    if (document.getElementById('q')) return;
+    const input = document.createElement('input');
+    input.id = 'q';
+    input.setAttribute('aria-label', 'Search products');
+    input.addEventListener('input', (e) => draw(e.target.value.toLowerCase()));
+    document.getElementById('bar').appendChild(input);
+    input.focus();
+  });
+}
+</script></body></html>

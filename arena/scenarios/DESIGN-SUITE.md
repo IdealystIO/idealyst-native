@@ -202,6 +202,12 @@ and accepts any reasonable design:
 | money and dates in the orders | `$128.50`, not `12850` or `128.5`; a date, not the raw ISO timestamp; totals aligned on their right edge at desktop width |
 | deleting several products at once | ticking two and pressing delete asks first or offers an undo |
 
+The probe looks for what a person can reach. A page that scrolls inside
+a panel with clipped corners (the idea-ui-layout page) counts in full,
+including what sits below the panel's edge. A search counts whether its
+field is always shown or opens from a button named Search, Find or
+Filter, as the kit's `ToolbarSearch` magnifier does.
+
 **3. Taste (not scored).** Taste has no rule a measurement can check,
 and an opinion in the score would make model comparisons depend on whose
 opinion it was. So it is collected, not scored:

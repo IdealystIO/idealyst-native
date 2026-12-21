@@ -132,18 +132,27 @@
   };
   // On the page: a box, not hidden by CSS, and not cut away entirely by an
   // ancestor that hides its overflow (a closed accordion). Content scrolled
-  // out of a scroll container still counts: it can be scrolled to.
+  // out of a scroll container still counts: it can be scrolled to. Past
+  // that scroller only the scroller's own box matters on the axis it
+  // scrolls, since scrolling brings the content into it: an idea-ui-layout
+  // page scrolls inside a rounded panel that clips, and everything below
+  // the panel's edge is still on the page.
   const shown = (el, rect) => {
     rect = rect || el.getBoundingClientRect();
     if (rect.width < 1 || rect.height < 1 || !cssVisible(el)) return false;
+    let { top, bottom, left, right } = rect;
     for (let n = el.parentElement; n && n !== document.documentElement; n = n.parentElement) {
       const cs = style(n);
       const hidesX = cs.overflowX === 'hidden' || cs.overflowX === 'clip';
       const hidesY = cs.overflowY === 'hidden' || cs.overflowY === 'clip';
-      if (!hidesX && !hidesY) continue;
+      const scrollsX = /auto|scroll/.test(cs.overflowX);
+      const scrollsY = /auto|scroll/.test(cs.overflowY);
+      if (!hidesX && !hidesY && !scrollsX && !scrollsY) continue;
       const r = n.getBoundingClientRect();
-      if (hidesY && (rect.bottom <= r.top + 0.5 || rect.top >= r.bottom - 0.5)) return false;
-      if (hidesX && (rect.right <= r.left + 0.5 || rect.left >= r.right - 0.5)) return false;
+      if (hidesY && (bottom <= r.top + 0.5 || top >= r.bottom - 0.5)) return false;
+      if (hidesX && (right <= r.left + 0.5 || left >= r.right - 0.5)) return false;
+      if (scrollsY) { top = r.top; bottom = r.bottom; }
+      if (scrollsX) { left = r.left; right = r.right; }
     }
     return true;
   };
