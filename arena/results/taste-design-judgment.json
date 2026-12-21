@@ -1,0 +1,117 @@
+{
+  "scenario": "design-judgment",
+  "runs": {
+    "design-judgment/run-2": {
+      "arm": "claude:opus (plain)"
+    },
+    "calibration/good": {
+      "arm": "unknown"
+    }
+  },
+  "picks": [
+    {
+      "at": "2026-12-21T18:50:21+00:00",
+      "by": "human",
+      "left": "design-judgment/run-2",
+      "right": "calibration/good",
+      "winner": "left",
+      "reason": ""
+    },
+    {
+      "at": "2026-12-21T18:50:48+00:00",
+      "by": "human",
+      "left": "design-judgment/run-2",
+      "right": "calibration/good",
+      "winner": "left",
+      "reason": ""
+    },
+    {
+      "at": "2026-12-21T18:51:16+00:00",
+      "by": "human",
+      "left": "design-judgment/run-2",
+      "right": "calibration/good",
+      "winner": "left",
+      "reason": ""
+    },
+    {
+      "at": "2026-12-21T18:51:37+00:00",
+      "by": "human",
+      "left": "calibration/good",
+      "right": "design-judgment/run-2",
+      "winner": "right",
+      "reason": ""
+    },
+    {
+      "at": "2026-12-21T18:52:09+00:00",
+      "by": "human",
+      "left": "design-judgment/run-2",
+      "right": "calibration/good",
+      "winner": "left",
+      "reason": ""
+    },
+    {
+      "at": "2026-12-21T18:52:16+00:00",
+      "by": "human",
+      "left": "design-judgment/run-2",
+      "right": "calibration/good",
+      "winner": "left",
+      "reason": ""
+    },
+    {
+      "at": "2026-12-21T18:54:05+00:00",
+      "by": "human",
+      "left": "design-judgment/run-2",
+      "right": "calibration/good",
+      "winner": "right",
+      "reason": ""
+    },
+    {
+      "at": "2026-12-21T18:54:19+00:00",
+      "by": "human",
+      "left": "design-judgment/run-2",
+      "right": "calibration/good",
+      "winner": "left",
+      "reason": ""
+    },
+    {
+      "at": "2026-12-21T18:54:45+00:00",
+      "by": "human",
+      "left": "calibration/good",
+      "right": "design-judgment/run-2",
+      "winner": "right",
+      "reason": ""
+    },
+    {
+      "at": "2026-12-21T18:55:14+00:00",
+      "by": "human",
+      "left": "design-judgment/run-2",
+      "right": "calibration/good",
+      "winner": "left",
+      "reason": ""
+    },
+    {
+      "at": "2026-12-21T18:55:31+00:00",
+      "by": "human",
+      "left": "calibration/good",
+      "right": "design-judgment/run-2",
+      "winner": "right",
+      "reason": ""
+    },
+    {
+      "at": "2026-12-21T18:55:40+00:00",
+      "by": "human",
+      "left": "calibration/good",
+      "right": "design-judgment/run-2",
+      "winner": "left",
+      "reason": ""
+    },
+    {
+      "at": "2026-12-21T18:56:03+00:00",
+      "by": "human",
+      "left": "design-judgment/run-2",
+      "right": "calibration/good",
+      "winner": "left",
+      "reason": ""
+    }
+  ]
+}
