@@ -210,6 +210,13 @@ opinion it was. So it is collected, not scored:
   `arena/taste/taste.py` shows two runs side by side, anonymised, to a
   person, records each pick in `arena/results/taste-<scenario>.json`, and
   ranks runs with Bradley–Terry (`rank`).
+- The page has an end. Every pair of runs in the pool is shown until it
+  has `--per-pair K` picks (default 1); the header counts progress ("pair 3
+  of 10"), and once every pair is there the page says it is done and how
+  many picks were made. "Keep going" (`/?more=1`) is the only way past the
+  target. Each served page takes one pick: it carries a one-time token, the
+  server refuses a repeat POST or a page another pick has already advanced
+  (HTTP 409), and the buttons disable on the first click.
 - The quality judge has a `visual-design` dimension (anchored 0–4, from
   the screenshots), kept out of the score and out of the CSV ledger.
   `taste.py judge-prompts` asks the judge the same pairwise question the
@@ -286,7 +293,7 @@ runs:
 
 ```bash
 python3 -I arena/taste/taste.py collect ~/Development/arena-runs/design-judgment/taste <run_dir>...
-python3 -I arena/taste/taste.py serve ~/Development/arena-runs/design-judgment/taste
+python3 -I arena/taste/taste.py serve ~/Development/arena-runs/design-judgment/taste [--per-pair K]
 python3 -I arena/taste/taste.py rank
 python3 -I arena/taste/taste.py judge-prompts ~/Development/arena-runs/design-judgment/taste > prompts.json
 # one arena-quality subagent per prompt; save each reply, then:

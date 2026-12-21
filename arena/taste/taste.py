@@ -8,9 +8,13 @@ collects it instead, from a person, blind:
                                     desktop screenshots from `arena measure
                                     --screens`) into the pool under a random
                                     name; pool/key.json maps names to runs
-  serve <pool> [--port N]           a local page showing two anonymous runs
+  serve <pool> [--port N] [--per-pair K]
+                                    a local page showing two anonymous runs
                                     side by side; each pick is appended to the
-                                    results file
+                                    results file. Every pair is shown until it
+                                    has K picks (default 1), then the page says
+                                    it is done; /?more=1 ("keep going") goes on
+                                    past K. One pick per served page.
   rank [--by human|judge]           Bradley–Terry ranking from the picks
   judge-prompts <pool>              one pairwise prompt per pair a person has
                                     picked, for the arena-quality judge
@@ -37,6 +41,8 @@ import re
 import secrets
 import shutil
 import sys
+import threading
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -137,16 +143,41 @@ def pair_counts(picks, by):
     return counts
 
 
-def next_pair(key, picks, rng=random):
-    """The least-compared pair of runs (by the person), in random order."""
+def pool_pairs(key):
+    """Every pair of pool runs, as sorted (anon, anon) tuples."""
+    return list(itertools.combinations(sorted(key["runs"]), 2))
+
+
+def progress(key, picks, per_pair):
+    """How far the person is through the pool.
+
+    Returns ``(reached, total, toward, picks)``: pairs at the target, pairs in
+    the pool, picks counted toward the target (each pair capped at it) and all
+    the person's picks on the pool's pairs.
+    """
+    counts = pair_counts(picks, "human")
+    label = {a: v["label"] for a, v in key["runs"].items()}
+    per = [counts.get(frozenset((label[a], label[b])), 0) for a, b in pool_pairs(key)]
+    return (sum(1 for c in per if c >= per_pair), len(per), sum(min(c, per_pair) for c in per), sum(per))
+
+
+def next_pair(key, picks, rng=random, per_pair=None):
+    """The least-compared pair of runs (by the person), in random order.
+
+    With ``per_pair``, pairs that reached it are skipped and None means every
+    pair has. Without it the pool never runs out.
+    """
     anons = sorted(key["runs"])
     if len(anons) < 2:
         return None
     counts = pair_counts(picks, "human")
     label = {a: key["runs"][a]["label"] for a in anons}
-    pairs = list(itertools.combinations(anons, 2))
-    least = min(counts.get(frozenset((label[a], label[b])), 0) for a, b in pairs)
-    pair = list(rng.choice([p for p in pairs if counts.get(frozenset((label[p[0]], label[p[1]])), 0) == least]))
+    count = lambda p: counts.get(frozenset((label[p[0]], label[p[1]])), 0)
+    pairs = [p for p in pool_pairs(key) if per_pair is None or count(p) < per_pair]
+    if not pairs:
+        return None
+    least = min(count(p) for p in pairs)
+    pair = list(rng.choice([p for p in pairs if count(p) == least]))
     rng.shuffle(pair)
     return pair
 
@@ -292,6 +323,7 @@ body {{ font: 15px system-ui, sans-serif; margin: 0; background: #f4f4f5; color:
 header {{ position: sticky; top: 0; background: #fff; padding: 10px 16px; display: flex; gap: 12px;
   align-items: center; border-bottom: 1px solid #e4e4e7; z-index: 1; }}
 button {{ font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid #a1a1aa; background: #fff; cursor: pointer; }}
+button:disabled {{ opacity: .5; cursor: default; }}
 .cols {{ display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 16px; }}
 .col h2 {{ margin: 0 0 8px; font-size: 16px; }}
 .shot {{ display: flex; gap: 8px; align-items: flex-start; margin-bottom: 16px; }}
@@ -300,13 +332,18 @@ button {{ font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px sol
 small {{ color: #52525b; }}
 </style></head><body>
 <header><strong>Which app looks better?</strong>
-<button onclick="pick('left')">← Left</button><button onclick="pick('tie')">About the same</button>
-<button onclick="pick('right')">Right →</button><small>Keys: ← / → / space. {done} picks so far.</small></header>
+<button class="pick" onclick="pick('left')">← Left</button><button class="pick" onclick="pick('tie')">About the same</button>
+<button class="pick" onclick="pick('right')">Right →</button>
+<small>{progress} Keys: ← / → / space.</small></header>
 <div class="cols">{left}{right}</div>
 <script>
+let sent = false;
 function pick(w) {{
+  if (sent) return;  // one pick per page; the server refuses a second anyway
+  sent = true;
+  document.querySelectorAll('button.pick').forEach(b => b.disabled = true);
   fetch('/pick', {{method: 'POST', headers: {{'Content-Type': 'application/json'}},
-    body: JSON.stringify({{left: '{a}', right: '{b}', winner: w}})}}).then(() => location.reload());
+    body: JSON.stringify({{token: '{token}', winner: w}})}}).then(() => location.reload());
 }}
 addEventListener('keydown', e => {{
   if (e.key === 'ArrowLeft') pick('left');
@@ -314,6 +351,14 @@ addEventListener('keydown', e => {{
   if (e.key === ' ') {{ e.preventDefault(); pick('tie'); }}
 }});
 </script></body></html>"""
+
+DONE_PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Done</title>
+<style>
+body {{ font: 16px system-ui, sans-serif; background: #f4f4f5; color: #18181b; }}
+.done {{ max-width: 520px; margin: 15vh auto; text-align: center; }}
+</style></head><body><div class="done"><h1>Done</h1>
+<p>Every one of the {total} pair(s) has {per_pair} pick(s). {picks} pick(s) made in all.</p>
+<p><a href="/?more=1">Keep going</a> to pick on the same pairs again.</p></div></body></html>"""
 
 
 def column(pool, anon, side):
@@ -329,11 +374,62 @@ def column(pool, anon, side):
     return f'<div class="col"><h2>{side}</h2>{"".join(rows)}</div>'
 
 
-def serve(pool, path, port):
-    pool = Path(pool).resolve()
-    key = read_json(pool / "key.json", None)
-    if not key or len(key["runs"]) < 2:
-        raise SystemExit("collect at least two runs into the pool first")
+class Taste:
+    """The page and pick logic, apart from the HTTP plumbing.
+
+    Each served page carries a one-time token bound to its pair and to how
+    many picks existed when it was served. A pick is taken only for a live
+    token whose count still matches, so a double click, a second tab on the
+    same pair or a replayed request records nothing.
+    """
+
+    def __init__(self, pool, path, key, per_pair=1):
+        self.pool, self.path, self.key, self.per_pair = Path(pool), path, key, per_pair
+        self.lock = threading.Lock()
+        self.tokens = {}
+
+    def human_picks(self, data):
+        return sum(1 for p in data["picks"] if p["by"] == "human")
+
+    def page(self, more=False):
+        with self.lock:
+            data = load_picks(self.path, self.key["scenario"])
+            reached, total, toward, picks = progress(self.key, data["picks"], self.per_pair)
+            pair = next_pair(self.key, data["picks"], per_pair=None if more else self.per_pair)
+            if pair is None:
+                return DONE_PAGE.format(total=total, per_pair=self.per_pair, picks=picks)
+            token = secrets.token_hex(16)
+            self.tokens[token] = (pair[0], pair[1], self.human_picks(data))
+            if more:
+                text = f"Extra pick {picks - toward + 1} past the target ({picks} so far). <a href='/'>Finish</a>"
+            elif self.per_pair == 1:
+                text = f"Pair {toward + 1} of {total}."
+            else:
+                text = f"Pick {toward + 1} of {total * self.per_pair} ({self.per_pair} per pair)."
+            return PAGE.format(left=column(self.pool, pair[0], "Left"), right=column(self.pool, pair[1], "Right"),
+                               token=token, progress=text)
+
+    def submit(self, token, winner):
+        """Record one pick for a page's token; returns (status, message)."""
+        with self.lock:
+            served = self.tokens.pop(token, None)
+            if served is None:
+                return 409, b"page already used or unknown"
+            left, right, seen = served
+            data = load_picks(self.path, self.key["scenario"])
+            if self.human_picks(data) != seen:
+                self.tokens.clear()
+                return 409, b"page out of date"
+            try:
+                record(self.path, self.key["scenario"], self.key, left, right, winner, "human")
+            except ValueError:
+                return 400, b"bad winner"
+            self.tokens.clear()  # every other page is now behind the pick
+            return 204, b""
+
+
+def make_handler(state):
+    pool, key = state.pool.resolve(), state.key
 
     class Handler(BaseHTTPRequestHandler):
         def send(self, code, body, ctype="text/html; charset=utf-8"):
@@ -351,30 +447,38 @@ def serve(pool, path, port):
                     if f.is_file():
                         return self.send(200, f.read_bytes(), "image/png")
                 return self.send(404, b"not found", "text/plain")
-            data = load_picks(path, key["scenario"])
-            a, b = next_pair(key, data["picks"])
-            page = PAGE.format(left=column(pool, a, "Left"), right=column(pool, b, "Right"), a=a, b=b,
-                               done=sum(1 for p in data["picks"] if p["by"] == "human"))
-            self.send(200, page.encode())
+            more = urllib.parse.urlsplit(self.path).query == "more=1"
+            self.send(200, state.page(more).encode())
 
         def do_POST(self):
             if self.path != "/pick":
                 return self.send(404, b"not found", "text/plain")
-            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
-            left, right, winner = body.get("left"), body.get("right"), body.get("winner")
-            if left not in key["runs"] or right not in key["runs"] or left == right:
-                return self.send(400, b"unknown runs", "text/plain")
             try:
-                record(path, key["scenario"], key, left, right, winner, "human")
-            except ValueError:
-                return self.send(400, b"bad winner", "text/plain")
-            self.send(204, b"")
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+                token, winner = str(body["token"]), body["winner"]
+            except (ValueError, KeyError, TypeError):
+                return self.send(400, b"bad request", "text/plain")
+            code, msg = state.submit(token, winner)
+            self.send(code, msg, "text/plain")
 
         def log_message(self, *a):
             pass
 
-    print(f"http://127.0.0.1:{port}  (picks → {path})")
-    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    return Handler
+
+
+def serve(pool, path, port, per_pair=1):
+    pool = Path(pool).resolve()
+    key = read_json(pool / "key.json", None)
+    if not key or len(key["runs"]) < 2:
+        raise SystemExit("collect at least two runs into the pool first")
+    if per_pair < 1:
+        raise SystemExit("--per-pair must be at least 1")
+    state = Taste(pool, path, key, per_pair)
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(state))
+    print(f"http://127.0.0.1:{port}  (picks → {path}, {per_pair} per pair)", flush=True)
+    server.serve_forever()
 
 
 def main(argv=None):
@@ -388,6 +492,7 @@ def main(argv=None):
     s = sub.add_parser("serve")
     s.add_argument("pool")
     s.add_argument("--port", type=int, default=8765)
+    s.add_argument("--per-pair", type=int, default=1, help="picks wanted on each pair before the page says done")
     r = sub.add_parser("rank")
     r.add_argument("--by", choices=["human", "judge"], default="human")
     jp = sub.add_parser("judge-prompts")
@@ -403,7 +508,7 @@ def main(argv=None):
         added = collect(args.pool, args.runs, args.scenario)
         print(f"added {len(added)} run(s) to {args.pool}")
     elif args.cmd == "serve":
-        serve(args.pool, path, args.port)
+        serve(args.pool, path, args.port, args.per_pair)
     elif args.cmd == "rank":
         print(rank_table(load_picks(path, args.scenario), args.by))
     elif args.cmd == "judge-prompts":
