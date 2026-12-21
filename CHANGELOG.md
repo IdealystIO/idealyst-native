@@ -11,6 +11,45 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **idea-ui: phone apps get 44 pt tap targets on Field, Select, Switch,
+  SegmentedControl, Pagination and pressable list rows, and ActionBar's
+  focus order follows what it draws** (`idea-ui` minor, `idea-ui-layout`
+  patch; #3778). This changes how apps look on a
+  phone: below `Md` (or wherever `touch::set_touch_target_release` puts
+  the release) these controls grow to the kit's 44 pt floor, as Button,
+  IconButton, Radio and Checkbox rows, and Select and Menu rows already
+  did. Sizes from `Md` up are unchanged.
+  - `Field` and `Textarea`: the input is at least 44 tall (a default field
+    was 35). In an adorned field the input inside the row takes the floor,
+    so the row is that input plus its border, 2 pt taller than a plain
+    field. `FieldAppearance::Inline` is not floored.
+  - `Select` and the date pickers' trigger: at least 44 tall, as a Field
+    is. `SegmentedControl`'s track: at least 44 tall, so it keeps the
+    height of a Select beside it; its segments stretch to fill it.
+  - `Switch`: a tap on its label now flips it, as on `Checkbox` and
+    `Radio`, and the labelled row is at least 44 square. The track keeps
+    its size. A switch with no `label` is still its bare 38 × 22 track.
+  - `Pagination`: page numbers are 44 square like the steppers, the cells
+    touch, and the window narrows to `‹ 1 … 10 … 20 ›` (every page up to
+    five) so the row fits a 360 pt phone.
+  - `ListItem` with an `on_press`, and so idea-ui-layout's `SidebarItem`
+    in the drawer, is at least 44 tall. A plain row is unchanged.
+  - idea-ui-layout's `ActionBar`: keyboard focus follows the drawing at
+    every width (WCAG 2.4.3). Tab went Save, then Cancel, right to left
+    along the row; it now goes left to right, ending on the primary, and
+    top to bottom down the phone's stack. The bar builds its verbs in the
+    order each form draws them, so crossing `Sm` rebuilds it in the other
+    order. It looks the same.
+  - `SidebarItem`'s initial letter (drawn when an item has no `icon`) is
+    in the text color an icon takes, not muted: muted text measured
+    4.36:1 on the active row, under WCAG AA.
+
+  Opt one control out with its slot override: `no_touch_target()` for
+  Pagination's `button` / `nav` and Switch's `row`, and the new
+  `touch::no_touch_target_height()` for `FieldSlotStyles::input`,
+  `SelectSlotStyles::trigger`, `SegmentedControlSlotStyles::track` and
+  `ListItemSlotStyles::root`. [touch](crates/ui/idea-ui/src/touch.rs).
+
 - **`window` 4.0.0: `DragRegionProps.style` is a `RegionStyle`, and
   `system_button_insets()` reads zero in full screen** (`window` major).
   `DragRegion(style = ..)` calls under `ui!` keep compiling, `Some(rules)`

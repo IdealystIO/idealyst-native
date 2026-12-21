@@ -1059,10 +1059,11 @@ mod action_bar {
         assert!(!stacked.contains("grow=2"), "a stack shares no width:\n{stacked}");
 
         let row = walk(PHONE, PhoneActions::Row);
-        assert!(bar_line(&row).contains("dir=Some(RowReverse)"), "row:\n{row}");
-        // The primary's seat takes two shares, each other verb's one.
+        assert!(bar_line(&row).contains("dir=Some(Row)"), "row:\n{row}");
+        // The primary's seat takes two shares, each other verb's one, of
+        // the verbs' group, which fills the row.
         assert_eq!(row.matches("grow=2").count(), 1, "{row}");
-        assert_eq!(row.matches("grow=1").count(), 2, "{row}");
+        assert_eq!(row.matches("grow=1").count(), 3, "two seats and the group:\n{row}");
     }
 
     /// A pinned bar stays at the screen's foot under the keyboard: it
@@ -1113,7 +1114,7 @@ mod action_bar {
     fn a_wide_bar_is_one_unshared_row_either_way() {
         for phone in [PhoneActions::Stacked, PhoneActions::Row] {
             let log = walk(TABLET, phone);
-            assert!(bar_line(&log).contains("dir=Some(RowReverse)"), "{phone:?}:\n{log}");
+            assert!(bar_line(&log).contains("dir=Some(Row)"), "{phone:?}:\n{log}");
             assert!(!log.contains("grow=2") && !log.contains("grow=1"), "{phone:?}:\n{log}");
         }
     }

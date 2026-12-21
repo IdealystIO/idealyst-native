@@ -51,6 +51,16 @@
 //! any slot app-wide at boot with `FieldStyles::restyle`, or one field
 //! through its `styles` prop. `Textarea` draws the same slots.
 //!
+//! On phones the input box is at least
+//! [`MIN_TOUCH_TARGET_PX`](crate::touch::MIN_TOUCH_TARGET_PX) tall (the
+//! kit's tap-target floor, [`crate::touch`]) and keeps its natural height
+//! from `touch::touch_target_release()` up, `Md` by default. An adorned
+//! field floors the input inside its row, so on a phone it is that input
+//! plus the row's border, two border widths taller than a plain field.
+//! `FieldAppearance::Inline` is not floored, since it stands in a line of
+//! text. Opt one field out with
+//! `styles = FieldSlotStyles::default().input(touch::no_touch_target_height())`.
+//!
 //! The input style is always reactive (it carries the focus ring and
 //! reads `tone`/`error` live — see the `INVARIANT (D9)` note in
 //! [`Field`]), so a live `error` turns the border Danger in place. The
@@ -370,9 +380,10 @@ component_styles! {
 
         /// The input box. `tone` arms (one per registered tone, added by the
         /// `extend` hook) paint the border in the tone's stroke color;
-        /// `default` is the neutral border.
+        /// `default` is the neutral border. On phones the box is at least
+        /// `MIN_TOUCH_TARGET_PX` tall (`input_touch_target`).
         slot input {
-            extend(input_tone_arms)
+            extend(input_arms)
             base(t) {
                 // The theme's control fill, not the surface it stands
                 // on: a field reads as a control on any surface.
@@ -428,6 +439,11 @@ component_styles! {
                     background: Color("transparent".into()),
                     border_width: 0.0,
                     border_radius: t.radius.sm(),
+                    // Not floored on phones: an inline field takes the
+                    // place of a line of text and must stay that line's
+                    // height (WCAG 2.5.8 exempts targets set inline in
+                    // text). An arm, so it outranks the floor at every width.
+                    min_height: Length::Auto,
                 }
             }
             variant tone {
@@ -478,6 +494,11 @@ component_styles! {
                     align_items: AlignItems::Center,
                     width: Length::Percent(100.0),
                     padding_vertical: Length::Px(0.0),
+                    // The phone floor is on the input inside, the node a
+                    // tap has to land on; the shell is that input plus its
+                    // own border. An arm, so it outranks the floor at
+                    // every width.
+                    min_height: Length::Auto,
                 }
             }
             // The adorned shell's focus ring: a plain view never receives
@@ -613,6 +634,35 @@ fn adornment_touch_target(s: &mut SlotRestyle<'_, FieldStyles>) {
         margin_bottom: outset(0.0),
         ..Default::default()
     });
+}
+
+/// The input slot's `extend` hook: the tone arms and the phone floor.
+fn input_arms(s: &mut SlotRestyle<'_, FieldStyles>) {
+    input_tone_arms(s);
+    input_touch_target(s);
+}
+
+/// The input box's phone tap target: [`touch_target_height`]
+/// (`MIN_TOUCH_TARGET_PX` tall through the `Sm` band, its natural height
+/// from `touch::touch_target_release()` up). The height alone: a field's
+/// width is its layout's, and the floor's `auto` width release would
+/// replace the `min_width: 0` an adorned field's inner input carries.
+///
+/// It floors the node that takes the typing: the plain input, and the
+/// input inside an adorned field's row shell. Two arms opt out, since an
+/// arm outranks the floor at every width: `adorned: on` (the shell is the
+/// floored input plus the shell's border, so an adorned field is two
+/// border widths taller than a plain one on a phone) and `appearance:
+/// inline` (text that can be typed into keeps its line's height).
+///
+/// The inner input carries the floor, not the shell, because a tap that
+/// misses the input (on the shell's border or an icon) does nothing: a
+/// floored shell would leave the input inside it two border widths short
+/// of the floor.
+///
+/// [`touch_target_height`]: crate::touch::touch_target_height
+fn input_touch_target(s: &mut SlotRestyle<'_, FieldStyles>) {
+    crate::touch::touch_target_height(s);
 }
 
 /// The input's tone arms: each registered tone paints the border its stroke
@@ -1178,6 +1228,50 @@ mod tests {
         });
     }
     use crate::test_support::{classify, P, TStyle};
+
+    /// LumiTask #3778: at 390 a Field's input measured 35 px tall, under the
+    /// 44 pt phone floor every other kit control meets. The input (plain,
+    /// or inside an adorned field's row shell) is floored through the `Sm`
+    /// band at every size and boxed appearance, and released at `Md`. The
+    /// shell takes no floor of its own; an inline field keeps its line's
+    /// height at every width.
+    #[test]
+    fn regression_3778_field_input_meets_the_touch_floor_on_phones_only() {
+        use crate::touch::MIN_TOUCH_TARGET_PX;
+        fn at(app: &runtime_core::StyleApplication, overlays: &[&'static str]) -> Rc<StyleRules> {
+            runtime_core::resolve_style(&overlays.iter().fold(app.clone(), |a, axis| a.with(*axis, "on")))
+        }
+        let min_h = |r: &StyleRules| r.min_height.as_ref().map(|t| t.resolve());
+        idea_theme::testing::with_test_world(|| {
+            idea_theme::theme::install_idea_theme(idea_theme::theme::light_theme());
+            let floor = Some(Length::Px(MIN_TOUCH_TARGET_PX));
+            let phones: [&[&'static str]; 2] = [&[], &["__bp_sm"]];
+            let wide: &[&'static str] = &["__bp_sm", "__bp_md"];
+            for size in [FieldSize::Sm, FieldSize::Md, FieldSize::Lg] {
+                for look in [FieldAppearance::Outline, FieldAppearance::Contained, FieldAppearance::Bare] {
+                    for (what, app) in [
+                        ("input", FieldStyles::input().set(size).set(look).into_style_application()),
+                        ("shell's input", FieldStyles::input().set(size).set(look).set(FieldPlacement::Shell).into_style_application()),
+                    ] {
+                        for phone in phones {
+                            let rules = at(&app, phone);
+                            assert_eq!(min_h(&rules), floor, "{what} {size:?} {look:?} at {phone:?}");
+                            assert_eq!(rules.min_width, at(&app, wide).min_width, "{what}: the height alone");
+                        }
+                        assert_eq!(min_h(&at(&app, wide)), Some(Length::Auto), "{what} {size:?} {look:?} releases at Md");
+                    }
+                    let shell = FieldStyles::input().set(size).set(look).set(FieldAdorned::On).into_style_application();
+                    for overlays in [&[][..], wide] {
+                        assert_eq!(min_h(&at(&shell, overlays)), Some(Length::Auto), "the shell is not floored ({size:?} {look:?})");
+                    }
+                }
+                let inline = FieldStyles::input().set(size).set(FieldAppearance::Inline).into_style_application();
+                for overlays in [&[][..], &["__bp_sm"], wide] {
+                    assert_eq!(min_h(&at(&inline, overlays)), Some(Length::Auto), "inline {size:?} at {overlays:?}");
+                }
+            }
+        });
+    }
     use idea_theme::testing::with_test_world;
     use idea_theme::theme::install_idea_theme;
     use idea_theme::theme::light_theme;

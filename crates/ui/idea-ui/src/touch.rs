@@ -34,7 +34,9 @@
 //!
 //! - One instance: pass [`no_touch_target`] as the slot override, e.g.
 //!   `styles = ButtonSlotStyles::default().root(no_touch_target())` — the
-//!   override layer wins over the base at every width.
+//!   override layer wins over the base at every width. A slot floored by
+//!   height alone ([`touch_target_height`]: list and menu rows, `Field`'s
+//!   input) takes [`no_touch_target_height`] instead.
 //! - App-wide, one component: restyle its base,
 //!   `ButtonStyles::restyle(|s| { s.root().base(|_| no_touch_target()); })`.
 //! - A different floor (48 dp): restyle the base with your own
@@ -134,8 +136,16 @@ pub fn touch_target_height<S: ComponentStyles>(slot: &mut SlotRestyle<'_, S>) {
         min_height: Some(Tokenized::Literal(Length::Px(MIN_TOUCH_TARGET_PX))),
         ..Default::default()
     });
-    slot.breakpoint(touch_target_release(), |_| StyleRules {
+    slot.breakpoint(touch_target_release(), |_| no_touch_target_height());
+}
+
+/// `min_height` back to `auto`: the release of [`touch_target_height`], and
+/// the opt-out for a slot floored with it. It leaves `min_width` alone,
+/// which a height-floored slot may set for itself (an adorned `Field`'s
+/// inner input keeps its `min_width: 0`).
+pub fn no_touch_target_height() -> StyleRules {
+    StyleRules {
         min_height: Some(Tokenized::Literal(Length::Auto)),
         ..Default::default()
-    });
+    }
 }

@@ -67,9 +67,12 @@ component_styles! {
     /// is a `trigger`, so restyling these slots restyles every dropdown.
     pub Select<IdeaThemeRef> {
         /// The always-visible button. Mirrors Field's shape (background,
-        /// border, size arms) so a Select sits next to a Field without
+        /// border, size arms, and Field's phone floor: at least
+        /// `MIN_TOUCH_TARGET_PX` tall through the `Sm` band,
+        /// `trigger_touch_target`) so a Select sits next to a Field without
         /// juddering.
         slot trigger {
+            extend(trigger_touch_target)
             base(t) {
                 background: t.color.control(),
                 color: t.color.text(),
@@ -311,6 +314,12 @@ component_styles! {
             }
         }
     }
+}
+
+/// The trigger's phone tap target: the height half of the shared floor,
+/// as on Field's input. The trigger keeps its own `min_width`.
+fn trigger_touch_target(s: &mut runtime_core::SlotRestyle<'_, SelectStyles>) {
+    crate::touch::touch_target_height(s);
 }
 
 /// An option row's phone tap target: the height half of the shared floor,
@@ -1408,6 +1417,35 @@ mod tests {
             );
     });
     }
+    /// LumiTask #3778: at 390 a Select's trigger measured 35 px tall beside
+    /// Field inputs of the same height, both under the 44 pt phone floor.
+    /// Field's input now takes the floor, and the trigger, which mirrors
+    /// Field's shape, takes it too: at every size through the `Sm` band,
+    /// height alone (it keeps its own `min_width`), released at `Md`.
+    #[test]
+    fn regression_3778_select_trigger_meets_the_touch_floor_on_phones_only() {
+        use crate::touch::MIN_TOUCH_TARGET_PX;
+        use runtime_core::StyleApplication;
+        fn at(app: &StyleApplication, overlays: &[&'static str]) -> Rc<runtime_core::StyleRules> {
+            resolve_style(&overlays.iter().fold(app.clone(), |a, axis| a.with(*axis, "on")))
+        }
+        let min_h = |r: &runtime_core::StyleRules| r.min_height.as_ref().map(|t| t.resolve());
+        with_test_world(|| {
+            install_idea_theme(light_theme());
+            let floor = Some(Length::Px(MIN_TOUCH_TARGET_PX));
+            for size in [SelectSize::Sm, SelectSize::Md, SelectSize::Lg] {
+                let trigger = SelectStyles::trigger().set(size).into_style_application();
+                let wide = at(&trigger, &["__bp_sm", "__bp_md"]);
+                for phone in [&[][..], &["__bp_sm"]] {
+                    let rules = at(&trigger, phone);
+                    assert_eq!(min_h(&rules), floor, "{size:?} at {phone:?}");
+                    assert_eq!(rules.min_width, wide.min_width, "{size:?}: the height alone");
+                }
+                assert_eq!(min_h(&wide), Some(Length::Auto), "{size:?} releases at Md");
+            }
+        });
+    }
+
     /// CrewForge #3612: at 390 wide a Select's and an Autocomplete's option
     /// rows were shorter than a Menu's. Menu floored its `item` slot at the
     /// phone tap target and the shared `option` slot (Select, Autocomplete

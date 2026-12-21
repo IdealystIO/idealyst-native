@@ -297,9 +297,11 @@ pub fn pagination() -> Element {
                 P(content = "Controlled — `page` (1-based) is the source of truth; the chevrons \
                     and page buttons fire `on_change` with the requested page. For a large \
                     `total` the middle collapses to ellipses around the current page, with the \
-                    first and last always shown. On a phone (below `Md`) the ‹ › steppers take a \
-                    44pt tap target (the `nav` slot); the page numbers keep their compact width so \
-                    the row still fits.".to_string())
+                    first and last always shown. On a phone (below `Md`) every page number and \
+                    stepper is a 44pt tap target and the cells touch, so the window narrows to the \
+                    current page alone between first and last (‹ 1 … 10 … 20 ›, all pages up to five) \
+                    and the row fits a 360pt phone. From `Md` up the cells are 32pt with a gap and \
+                    the window shows a page either side of the current one.".to_string())
                 DemoSurface {
                     Pagination(page = page, total = 20usize, on_change = on_page)
                 }
@@ -647,7 +649,8 @@ pub fn list() -> Element {
                 P(content = "`List` draws the bordered surface and a hairline divider between \
                     consecutive rows. Each `ListItem` is a row with optional leading and \
                     trailing content; passing `on_press` makes the whole row clickable with a \
-                    hover highlight.".to_string())
+                    hover highlight, and on a phone (below `Md`) at least a 44pt tap target tall. \
+                    A row without `on_press` keeps its natural height.".to_string())
                 DemoSurface {
                     List {
                         person_row("Ada Lovelace", "ada@idealyst.dev", "AL", tone::Indigo.into(), noop.clone())
@@ -672,7 +675,7 @@ pub fn list() -> Element {
                     when `on_press` is Some.".to_string())
                 PropsTable(rows = vec![
                     Prop { name: "label",    ty: "Reactive<String>",     desc: "ListItem: row label. Static or live." },
-                    Prop { name: "on_press", ty: "Option<Rc<dyn Fn()>>", desc: "ListItem: when Some, the row is clickable (hover highlight + handler)." },
+                    Prop { name: "on_press", ty: "Option<Rc<dyn Fn()>>", desc: "ListItem: when Some, the row is clickable (hover highlight + handler) and at least 44pt tall on a phone." },
                     Prop { name: "leading",  ty: "Option<Element>",      desc: "ListItem: optional leading element (icon, avatar)." },
                     Prop { name: "trailing", ty: "Option<Element>",      desc: "ListItem: optional trailing element (badge, chevron), pushed right." },
                     Prop { name: "active",   ty: "bool",                 desc: "ListItem: render the row in its highlighted/selected state." },

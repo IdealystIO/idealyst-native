@@ -357,6 +357,11 @@ fn date_family_popups_exist_only_while_open() {
 // `switch` — see the component).
 // ---------------------------------------------------------------------------
 
+/// A desktop width: the wide window (a page either side of the current
+/// one). Below `Md` the phone window shows the current page alone.
+const DESKTOP: runtime_core::ViewportSize = runtime_core::ViewportSize { width: 1280.0, height: 800.0 };
+const PHONE: runtime_core::ViewportSize = runtime_core::ViewportSize { width: 390.0, height: 844.0 };
+
 fn page_labels(h: &host_mock::Harness) -> Vec<String> {
     shape(h)
         .lines()
@@ -368,6 +373,7 @@ fn page_labels(h: &host_mock::Harness) -> Vec<String> {
 fn pagination_window_slides_with_page() {
     let page_cell = std::cell::Cell::new(None::<Signal<usize>>);
     let (h, _r) = boot(|| {
+        runtime_core::viewport_size().set(DESKTOP);
         let page = signal(1usize);
         page_cell.set(Some(page));
         ui! { Pagination(page = page, total = 20usize, on_change = Rc::new(move |n| page.set(n)) as Rc<dyn Fn(usize)>) }
@@ -379,6 +385,24 @@ fn pagination_window_slides_with_page() {
     assert_eq!(page_labels(&h), ["‹", "1", "…", "9", "10", "11", "…", "20", "›"]);
 }
 
+/// LumiTask #3778: on a phone every cell is a 44 pt tap target, so the
+/// window narrows to the current page between first and last; it follows
+/// the viewport live, rebuilding the row when the width crosses the
+/// floor's release.
+#[test]
+fn regression_3778_pagination_window_follows_the_viewport() {
+    let (h, _r) = boot(|| {
+        runtime_core::viewport_size().set(PHONE);
+        let page = signal(10usize);
+        ui! { Pagination(page = page, total = 20usize, on_change = Rc::new(move |n| page.set(n)) as Rc<dyn Fn(usize)>) }
+    });
+    assert_eq!(page_labels(&h), ["‹", "1", "…", "10", "…", "20", "›"]);
+    act(&h, || runtime_core::viewport_size().set(DESKTOP));
+    assert_eq!(page_labels(&h), ["‹", "1", "…", "9", "10", "11", "…", "20", "›"]);
+    act(&h, || runtime_core::viewport_size().set(PHONE));
+    assert_eq!(page_labels(&h), ["‹", "1", "…", "10", "…", "20", "›"]);
+}
+
 /// `total` was snapshotted at build (the row was keyed on `page` alone), so
 /// a live page count — a result set that grows as it loads — kept the
 /// original window: the last-page cell and the next-arrow target never
@@ -387,6 +411,7 @@ fn pagination_window_slides_with_page() {
 fn regression_pagination_live_total_resizes_the_window() {
     let cells = std::cell::Cell::new(None::<(Signal<usize>, Signal<usize>)>);
     let (h, _r) = boot(|| {
+        runtime_core::viewport_size().set(DESKTOP);
         let page = signal(1usize);
         let total = signal(3usize);
         cells.set(Some((page, total)));

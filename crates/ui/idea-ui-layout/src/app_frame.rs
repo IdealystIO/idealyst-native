@@ -488,6 +488,12 @@ impl Default for SidebarItemProps {
 /// the glyph stands in the middle of the rail when the sidebar's content
 /// is inset by [`SIDEBAR_INSET`] (idea-ui's `sm` step) on each side.
 ///
+/// The row is idea-ui's pressable `ListItem` row, so on phones (the
+/// drawer) it is at least `idea_ui::touch::MIN_TOUCH_TARGET_PX` tall, and
+/// its natural height from `touch::touch_target_release()` up. An item
+/// with no `icon` draws its label's first letter in the glyph's seat, in
+/// the text color an icon would take.
+///
 /// Pressing it in a drawer closes the drawer before going.
 ///
 /// ```ignore
@@ -510,7 +516,9 @@ pub fn SidebarItem(props: &SidebarItemProps) -> Element {
     let go = props.on_press.clone();
     // What stands in the glyph's seat for an item with no glyph of its
     // own, so every row's label starts on one line and the rail has
-    // something to draw.
+    // something to draw. Drawn in the glyph's ink (an `Icon` paints in the
+    // theme's text color), not muted: muted text on the active row's
+    // `surface_alt` wash measured 4.36:1, under WCAG AA's 4.5:1.
     let initial: String = label.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
     let px = |v: f32| Some(Tokenized::Literal(Length::Px(v)));
     // idea-ui's list row (so an app's restyle of it reaches the sidebar),
@@ -536,7 +544,7 @@ pub fn SidebarItem(props: &SidebarItemProps) -> Element {
             if let Some(data) = glyph {
                 Icon(data = data, size = ITEM_ICON_PX)
             } else {
-                Typography(content = initial, kind = typography_kind::BodySm, muted = true)
+                Typography(content = initial, kind = typography_kind::BodySm)
             }
             if let Some(count) = dot {
                 RailDot(sidebar = sidebar, count = count)
@@ -669,13 +677,13 @@ stylesheet! {
 stylesheet! {
     // On the glyph's top-right corner; presses pass through to the row.
     RailDotStyle<idea_ui::IdeaThemeRef> {
-        base(_t) {
+        base(t) {
             position: Position::Absolute,
             top: Length::Px(-RAIL_DOT_PX / 2.0),
             right: Length::Px(-RAIL_DOT_PX / 2.0),
             width: Length::Px(RAIL_DOT_PX),
             height: Length::Px(RAIL_DOT_PX),
-            border_radius: RAIL_DOT_PX / 2.0,
+            border_radius: t.radius.pill(),
             pointer_events: runtime_core::PointerEvents::None,
             opacity_transition: Transition::new(SIDEBAR_SLIDE_MS, Easing::EaseOut),
         }

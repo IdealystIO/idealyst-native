@@ -253,7 +253,10 @@ pub fn switch() -> Element {
     }, ui! {
         Section(title = "In context".to_string()) {
             P(content = "Switch carries an optional inline label rendered to the left of \
-                the track — the common settings-row shape.".to_string())
+                the track — the common settings-row shape. A tap on the label flips the switch \
+                too, so on a phone (below `Md`) the labelled row is a 44pt tap target; the track \
+                keeps its size. A switch with no label is its bare track, with no floor: give a \
+                settings-row switch a `label`.".to_string())
             DemoSurface {
                 Stack(gap = StackGap::Md) {
                     Switch(label = Some("Wi-Fi".to_string()), value = wifi, on_change = on_wifi.clone(), tone = tone::Success)
@@ -282,7 +285,7 @@ pub fn switch() -> Element {
     }, ui! {
         Section(title = "Props".to_string()) {
             PropsTable(rows = vec![
-                Prop { name: "label",     ty: "Reactive<Option<String>>", desc: "Optional label rendered to the left of the toggle." },
+                Prop { name: "label",     ty: "Reactive<Option<String>>", desc: "Optional label rendered to the left of the toggle. Tapping it flips the switch, and on a phone the labelled row is a 44pt tap target." },
                 Prop { name: "accessibility_label", ty: "Option<String>", desc: "The accessible name. Defaults to `label`; set it when the visible title is outside the Switch." },
                 Prop { name: "value",     ty: "Signal<bool>",             desc: "Controlled on/off state. The host owns the signal." },
                 Prop { name: "on_change", ty: "Rc<dyn Fn(bool)>",         desc: "Fires with the new value when the user flips the toggle." },
@@ -644,7 +647,12 @@ Field(
     }, ui! {
         Section(title = "Sizes".to_string()) {
             P(content = "`size = FieldSize::Sm | Md | Lg` scales padding + font; a leading \
-                `Adornment::Icon` auto-sizes to match.".to_string())
+                `Adornment::Icon` auto-sizes to match. On a phone (below `Md`) every size is at \
+                least a 44pt tap target (`idea_ui::touch::MIN_TOUCH_TARGET_PX`), the input itself even \
+                inside an adorned field's row, which is then that input plus the row's border. From \
+                `Md` up each size is its natural height. An `Inline` field is not floored, since it stands in a \
+                line of text. Opt one field out with \
+                `styles = FieldSlotStyles::default().input(idea_ui::touch::no_touch_target_height())`.".to_string())
             // Fields go DIRECTLY in DemoSurface (not a Stack): DemoSurface
             // centers its children (`align_items: center`), which collapses a
             // wrapping Stack to its content width. A Field fills the surface on
@@ -726,7 +734,7 @@ ui! {
                 Prop { name: "help",        ty: "Reactive<Option<String>>",  desc: "Helper text below the input." },
                 Prop { name: "error",       ty: "Reactive<Option<String>>",  desc: "Error text below the input. Takes precedence over help; auto-applies the Danger tone." },
                 Prop { name: "tone",        ty: "Option<ToneRef>",           desc: "Optional border + help-text color overlay." },
-                Prop { name: "size",        ty: "FieldSize",                 desc: "Sm / Md / Lg density." },
+                Prop { name: "size",        ty: "FieldSize",                 desc: "Sm / Md / Lg density. On a phone every size is at least 44pt tall." },
                 Prop { name: "variant",     ty: "FieldAppearance",           desc: "Outline (default) / Contained / Bare, or an app value (`FieldAppearance::define`)." },
                 Prop { name: "styles",      ty: "FieldSlotStyles",           desc: "Per-instance overrides of the group / label / input / help / adornment slots." },
                 Prop { name: "secure",      ty: "bool",                      desc: "Mask the entered text (password entry)." },
@@ -854,7 +862,7 @@ pub fn textarea() -> Element {
                 Prop { name: "help",        ty: "Reactive<Option<String>>",  desc: "Helper text below the input." },
                 Prop { name: "error",       ty: "Reactive<Option<String>>",  desc: "Error text; takes precedence over help and auto-applies the Danger tone." },
                 Prop { name: "tone",        ty: "Option<ToneRef>",           desc: "Optional border + help-text color overlay." },
-                Prop { name: "size",        ty: "FieldSize",                 desc: "Sm / Md / Lg density." },
+                Prop { name: "size",        ty: "FieldSize",                 desc: "Sm / Md / Lg density. On a phone every size is at least 44pt tall." },
                 Prop { name: "variant",     ty: "FieldAppearance",           desc: "Outline (default) / Contained / Bare." },
                 Prop { name: "rows",        ty: "u32",                       desc: "Resting height in lines — the floor the box grows from. Default: 3." },
                 Prop { name: "max_rows",    ty: "u32",                       desc: "Ceiling in lines before it stops growing and scrolls. 0 (default) = uncapped." },
@@ -912,8 +920,9 @@ pub fn select() -> Element {
                 optional muted description line under the label in the menu (the trigger \
                 shows only the label); the bound `Signal<String>` holds the active id. The value type is a string so it \
                 round-trips through URL params, persisted state, and analytics events \
-                without a generic. On a phone each menu row is at least a 44 pt tap target \
-                tall, as a Menu row is; Autocomplete's rows share the style.".to_string())
+                without a generic. On a phone the trigger is at least a 44 pt tap target tall, \
+                as a Field is, and each menu row is too, as a Menu row is; Autocomplete's rows \
+                share the style.".to_string())
             Demo(preview = Some(preview), controls = Some(controls))
         }
     }, ui! {
@@ -1161,7 +1170,9 @@ ui! {
         Section(title = "Sizes".to_string()) {
             P(content = "`size` takes `ControlSize::Sm`, `Md` (default) or `Lg`. Each size is the \
                 same height as a Select, a Field or an outlined Button at that size, with the same \
-                font, so a segmented control lines up beside them in a toolbar.".to_string())
+                font, so a segmented control lines up beside them in a toolbar. On a phone \
+                (below `Md`) all of them are at least 44pt tall, and the segments stretch to \
+                fill the track.".to_string())
             DemoSurface {
                 Stack(gap = StackGap::Md) {
                     { size_row(ControlSize::Sm, idea_ui::SelectSize::Sm, idea_ui::ButtonSize::Sm, "Small") }

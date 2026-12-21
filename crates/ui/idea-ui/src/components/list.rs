@@ -13,13 +13,18 @@
 //! `List` draws the surrounding surface + border and inserts a hairline
 //! divider between consecutive items (none before the first). Each
 //! `ListItem` is a row with optional leading/trailing content; passing
-//! `on_press` makes the whole row clickable with a hover highlight.
+//! `on_press` makes the whole row clickable with a hover highlight, and
+//! on phones at least
+//! [`MIN_TOUCH_TARGET_PX`](crate::touch::MIN_TOUCH_TARGET_PX) tall (the
+//! kit's tap-target floor, [`crate::touch`]), its natural height from
+//! `touch::touch_target_release()` up. A row without `on_press` keeps its
+//! natural height at every width.
 
 use std::rc::Rc;
 
 use runtime_core::{
     component, component_styles, ui, AlignItems, ChildList, Color, Cursor, Element, FlexDirection,
-    IdealystSchema, IntoElement, Reactive, SlotRestyle, StateBits, StyleRules, TextAlign,
+    IdealystSchema, IntoElement, Length, Reactive, SlotRestyle, StateBits, StyleRules, TextAlign,
 };
 
 use crate::components::divider::DividerStyles;
@@ -104,8 +109,10 @@ pub fn List(props: ListProps) -> Element {
 component_styles! {
     /// The styled sections of [`ListItem`].
     pub ListItem<IdeaThemeRef> {
+        /// The row. A pressable row (one with an `on_press`) is at least
+        /// `MIN_TOUCH_TARGET_PX` tall on phones (`root_arms`).
         slot root {
-            extend(interactive_wash)
+            extend(root_arms)
             base(t) {
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
@@ -126,9 +133,12 @@ component_styles! {
             // shows a pointer" rule). A variant arm rather than a computed layer
             // so the rule premints — a constant closure defeats premint for the
             // whole sheet without expressing anything a variant can't.
+            //
+            // A plain row is no tap target, so it opts out of the phone
+            // floor: an arm outranks the floor at every width.
             variant interactive {
                 #[default]
-                off(_t) {}
+                off(_t) { min_height: Length::Auto }
                 on(_t) { cursor: Cursor::Pointer }
             }
             // The hover and focus wash live in `interactive_wash`: only a
@@ -144,6 +154,19 @@ component_styles! {
             }
         }
     }
+}
+
+/// The root slot's `extend` hook: the pressable row's wash and its phone
+/// tap target, [`touch_target_height`](crate::touch::touch_target_height)
+/// (`MIN_TOUCH_TARGET_PX` tall through the `Sm` band, its natural height
+/// from `touch::touch_target_release()` up). The height alone: a row spans
+/// its list. The floor goes on the base and the plain row's
+/// `interactive: off` arm takes it back off, because a breakpoint overlay
+/// can't be scoped to an arm. An app restyle that gives every row a
+/// `min_height` gives it to that arm too.
+fn root_arms(s: &mut SlotRestyle<'_, ListItemStyles>) {
+    interactive_wash(s);
+    crate::touch::touch_target_height(s);
 }
 
 /// The row wash on hover and on focus, for a pressable row only: a plain
@@ -245,6 +268,38 @@ pub fn ListItem(props: ListItemProps) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// LumiTask #3778: at 390 idea-ui-layout's `SidebarItem`, which is a
+    /// pressable ListItem row, measured 34 px tall, under the 44 pt phone
+    /// floor. A pressable row is floored through the `Sm` band (height
+    /// alone, active or not) and released at `Md`; a plain row is no tap
+    /// target and keeps its natural height at every width.
+    #[test]
+    fn regression_3778_pressable_list_rows_meet_the_touch_floor_on_phones_only() {
+        use crate::touch::MIN_TOUCH_TARGET_PX;
+        use runtime_core::{resolve_style, Length, StyleApplication};
+        fn at(app: &StyleApplication, overlays: &[&'static str]) -> Rc<StyleRules> {
+            resolve_style(&overlays.iter().fold(app.clone(), |a, axis| a.with(*axis, "on")))
+        }
+        let min_h = |r: &StyleRules| r.min_height.as_ref().map(|t| t.resolve());
+        with_test_world(|| {
+            install();
+            let floor = Some(Length::Px(MIN_TOUCH_TARGET_PX));
+            for active in [ListItemActive::Off, ListItemActive::On] {
+                let pressable = ListItemStyles::root().set(ListItemInteractive::On).set(active).into_style_application();
+                for phone in [&[][..], &["__bp_sm"]] {
+                    let rules = at(&pressable, phone);
+                    assert_eq!(min_h(&rules), floor, "pressable {active:?} at {phone:?}");
+                    assert_eq!(rules.min_width, None, "the height alone: a row spans its list");
+                }
+                assert_eq!(min_h(&at(&pressable, &["__bp_sm", "__bp_md"])), Some(Length::Auto), "released at Md");
+                let plain = ListItemStyles::root().set(active).into_style_application();
+                for overlays in [&[][..], &["__bp_sm"], &["__bp_sm", "__bp_md"]] {
+                    assert_eq!(min_h(&at(&plain, overlays)), Some(Length::Auto), "plain {active:?} at {overlays:?}");
+                }
+            }
+        });
+    }
 
     /// Regression: the label was a bare `text` relying on the row's ink and
     /// type, which native text does not inherit (system black on a dark

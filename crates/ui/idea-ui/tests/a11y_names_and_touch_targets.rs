@@ -27,8 +27,8 @@ use idea_ui::components::date_input::DateInput;
 use idea_ui::date::CivilDate;
 use idea_ui::touch::MIN_TOUCH_TARGET_PX;
 use idea_ui::{
-    install_idea_theme, light_theme, Adornment, Autocomplete, Calendar, Checkbox, ControlSize, Field, Pagination,
-    Radio, RadioGroup, RadioOption, SelectOption, Switch, TablePager,
+    install_idea_theme, light_theme, Adornment, Autocomplete, Calendar, Checkbox, ControlSize, Field, FieldAppearance,
+    Pagination, Radio, RadioGroup, RadioOption, SelectOption, Switch, TablePager,
 };
 use runtime_core::{signal, ui, Element, Length, Signal, StyleRules, Tokenized};
 use runtime_layout::{AvailableSpace, LayoutNode, LayoutTree, Size};
@@ -304,8 +304,8 @@ fn pagination() -> Element {
 }
 
 /// A5: the ‹ › steppers are 44 square on a phone and keep the compact 32
-/// square on desktop; the page numbers keep their compact size on both,
-/// so a windowed row still fits a phone.
+/// square on desktop. (The page numbers between them are
+/// `regression_3778_pagination_page_numbers_meet_the_phone_tap_target_and_fit`.)
 #[test]
 fn regression_pagination_steppers_meet_the_phone_tap_target() {
     let phone = lay_out(PHONE, pagination);
@@ -315,8 +315,6 @@ fn regression_pagination_steppers_meet_the_phone_tap_target() {
         let (w, h) = phone.size(n);
         assert!(w >= MIN_TOUCH_TARGET_PX && h >= MIN_TOUCH_TARGET_PX, "stepper is {w}×{h} at 390:\n{}", phone.h.tree(phone.root));
     }
-    let (_, page_h) = phone.size(presses[1]);
-    assert_eq!(page_h, 32.0, "page numbers keep their compact height");
 
     let desktop = lay_out(DESKTOP, pagination);
     let presses = desktop.pressables();
@@ -331,8 +329,9 @@ fn adorned_field() -> Element {
 }
 
 /// A4: the DateInput's ✕ and calendar buttons are 44 square on a phone,
-/// side by side without overlapping, and the field box is the same height
-/// on a phone as on desktop — the hit area grows, the field does not.
+/// side by side without overlapping, and they add no height to the field:
+/// the field box is its input (floored on a phone, #3778) plus the box's
+/// border, on a phone as on desktop.
 #[test]
 fn regression_field_adornment_buttons_meet_the_phone_tap_target_without_growing_the_field() {
     let phone = lay_out(PHONE, adorned_field);
@@ -362,11 +361,145 @@ fn regression_field_adornment_buttons_meet_the_phone_tap_target_without_growing_
     let desktop_buttons = desktop.pressables();
     let (dw, dh) = desktop.size(desktop_buttons[0]);
     assert!(dw < MIN_TOUCH_TARGET_PX && dh < MIN_TOUCH_TARGET_PX, "desktop keeps the icon-sized button ({dw}×{dh})");
-    assert_eq!(
-        shell_height(&phone, buttons[0]),
-        shell_height(&desktop, desktop_buttons[0]),
-        "the field box is the same height on a phone"
-    );
+    let input_height = |laid: &Laid| laid.size(nodes(laid, "text_input")[0]).1;
+    for (laid, button) in [(&phone, buttons[0]), (&desktop, desktop_buttons[0])] {
+        assert_eq!(
+            shell_height(laid, button),
+            input_height(laid) + 2.0 * FIELD_BORDER,
+            "the adornments add nothing to the field box beyond its input and border"
+        );
+    }
+}
+
+/// The field box's border width (Field's `input` slot), each side.
+const FIELD_BORDER: f32 = 1.0;
+
+// --- LumiTask #3778 ----------------------------------------------------------
+//
+// The arena's design-judgment calibration measured, in headless Chromium at
+// 390: Field inputs 35 tall, Switch 22, Pagination page numbers 32 and
+// SidebarItem 34 (idea-ui-layout's `sidebar_item_meets_the_phone_tap_target`),
+// all under the 44 phone floor.
+
+/// Every node whose host kind starts with `prefix`, pre-order.
+fn nodes(laid: &Laid, prefix: &str) -> Vec<u32> {
+    fn walk(h: &host_mock::Harness, n: u32, prefix: &str, out: &mut Vec<u32>) {
+        if h.kind_of(n).is_some_and(|k| k.starts_with(prefix)) {
+            out.push(n);
+        }
+        for c in h.children_of(n) {
+            walk(h, c, prefix, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(&laid.h, laid.root, prefix, &mut out);
+    out
+}
+
+/// A plain field, an adorned one and an inline one, in that order.
+fn three_fields() -> Element {
+    let text = signal(String::new());
+    ui! {
+        view {
+            Field(value = text, label = Some("Store name".to_string()))
+            Field(value = text, label = Some("Search".to_string()), leading = Adornment::Icon(GLYPH))
+            Field(value = text, variant = FieldAppearance::Inline)
+        }
+    }
+}
+
+/// A Field's input is at least 44 tall on a phone and its natural height
+/// on desktop, plain or inside an adorned field's row (which is then the
+/// input plus its border). An inline field keeps its line's height on a
+/// phone.
+#[test]
+fn regression_3778_field_inputs_meet_the_phone_tap_target() {
+    let phone = lay_out(PHONE, three_fields);
+    let desktop = lay_out(DESKTOP, three_fields);
+    let inputs = |laid: &Laid| {
+        let found = nodes(laid, "text_input");
+        assert_eq!(found.len(), 3, "three inputs:\n{}", laid.h.tree(laid.root));
+        found
+    };
+    let (p, d) = (inputs(&phone), inputs(&desktop));
+
+    let (_, plain) = phone.size(p[0]);
+    assert!(plain >= MIN_TOUCH_TARGET_PX, "plain input is {plain} tall at 390:\n{}", phone.h.tree(phone.root));
+    let (_, plain_desktop) = desktop.size(d[0]);
+    assert!(plain_desktop < MIN_TOUCH_TARGET_PX, "desktop keeps the natural {plain_desktop}");
+
+    let (_, inner) = phone.size(p[1]);
+    assert!(inner >= MIN_TOUCH_TARGET_PX, "adorned input is {inner} tall at 390:\n{}", phone.h.tree(phone.root));
+    assert_eq!(phone.size(phone.parent_of(p[1])).1, inner + 2.0 * FIELD_BORDER, "the row is the input plus its border");
+    assert_eq!(desktop.size(desktop.parent_of(d[1])).1, plain_desktop, "desktop: as tall as the plain field");
+
+    assert_eq!(phone.size(p[2]).1, desktop.size(d[2]).1, "an inline field keeps its line's height on a phone");
+    assert!(phone.size(p[2]).1 < MIN_TOUCH_TARGET_PX);
+}
+
+fn labelled_switch() -> Element {
+    let on = signal(false);
+    ui! {
+        view {
+            Switch(
+                value = on,
+                on_change = Rc::new(move |v| on.set(v)) as Rc<dyn Fn(bool)>,
+                label = Some("Ship internationally".to_string()),
+            )
+        }
+    }
+}
+
+/// A labelled Switch's row (which flips it on a tap) is at least 44 square
+/// on a phone; the track stays 38 × 22 at every width.
+#[test]
+fn regression_3778_switch_row_meets_the_phone_tap_target() {
+    let phone = lay_out(PHONE, labelled_switch);
+    let track = phone.pressables()[0];
+    assert_eq!(phone.size(track), (38.0, 22.0), "the track is unchanged");
+    let (w, h) = phone.size(phone.parent_of(track));
+    assert!(w >= MIN_TOUCH_TARGET_PX && h >= MIN_TOUCH_TARGET_PX, "row is {w}×{h} at 390:\n{}", phone.h.tree(phone.root));
+
+    let desktop = lay_out(DESKTOP, labelled_switch);
+    let track = desktop.pressables()[0];
+    assert_eq!(desktop.size(track), (38.0, 22.0));
+    assert!(desktop.size(desktop.parent_of(track)).1 < MIN_TOUCH_TARGET_PX, "the floor is released at Lg");
+}
+
+fn long_pagination() -> Element {
+    let page = signal(10usize);
+    ui! {
+        view {
+            Pagination(page = page, total = 20usize, on_change = Rc::new(move |n| page.set(n)) as Rc<dyn Fn(usize)>)
+        }
+    }
+}
+
+/// Every page number and stepper is at least 44 square on a phone, and the
+/// phone window (‹ 1 … 10 … 20 ›) keeps the row inside a 390 phone's
+/// content width. Desktop keeps the 32 cells and the wider window
+/// (‹ 1 … 9 10 11 … 20 ›).
+#[test]
+fn regression_3778_pagination_page_numbers_meet_the_phone_tap_target_and_fit() {
+    /// A 390 phone less a 16 px page margin each side.
+    const CONTENT_WIDTH: f32 = 390.0 - 2.0 * 16.0;
+    let phone = lay_out(PHONE, long_pagination);
+    let presses = phone.pressables();
+    assert_eq!(presses.len(), 5, "‹ 1 10 20 ›:\n{}", phone.h.tree(phone.root));
+    for &n in &presses {
+        let (w, h) = phone.size(n);
+        assert!(w >= MIN_TOUCH_TARGET_PX && h >= MIN_TOUCH_TARGET_PX, "cell is {w}×{h} at 390:\n{}", phone.h.tree(phone.root));
+    }
+    let (x, _, _, _) = phone.abs[&presses[0]];
+    let (x_end, _, w_end, _) = phone.abs[presses.last().unwrap()];
+    assert!(x_end + w_end - x <= CONTENT_WIDTH, "row spans {} px", x_end + w_end - x);
+
+    let desktop = lay_out(DESKTOP, long_pagination);
+    let presses = desktop.pressables();
+    assert_eq!(presses.len(), 7, "‹ 1 9 10 11 20 ›");
+    for &n in &presses {
+        assert_eq!(desktop.size(n).1, 32.0, "desktop cells stay compact");
+    }
 }
 
 fn radio_group() -> Element {

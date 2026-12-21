@@ -109,7 +109,10 @@ with something waiting: `count = Some(SidebarCount::new(open_tasks,
 tone::Neutral))` (a signal, an `rx!` or a plain number) draws the number
 at the row's end and a dot on the glyph in the rail, and nothing at zero.
 The number is a soft `Tag`; `.variant(variant::Solid).size(TagSize::Sm)` on
-the count makes it a small filled notification count. Sidebar content of your own (a logo, a
+the count makes it a small filled notification count. An item with no
+`icon` draws its label's first letter in the glyph's seat, in the text
+color an icon takes. In the drawer (on a phone) each item is at least a
+44 pt tap target tall. Sidebar content of your own (a logo, a
 footer) can read `sidebar.is_rail()` to adapt.
 
 The frame does not avoid the soft keyboard; the app viewport never shrinks
@@ -195,7 +198,7 @@ What the blocks do for you:
 | `FieldGrid(columns = 1..=3)` | that many columns | one column |
 | `LabelValue` | label beside value; `hint` puts a `?` with a tooltip beside the label | label above value |
 | `StatGrid` | four across | two across |
-| `ActionBar` | right-aligned row | full-width, stacked, primary first |
+| `ActionBar` | right-aligned row, primary last; Tab goes left to right | full-width, stacked, primary first; Tab goes top to bottom |
 | `Section` | a heading and its body, spaced; `hint` is a `?` with a tooltip beside the title, `action` a verb at the heading's right end | the same |
 
 Add no side padding of your own: `Page` applies the gutter. A body that

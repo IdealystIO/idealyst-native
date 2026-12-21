@@ -62,6 +62,14 @@ pub struct ActionBarProps {
 /// stacked with the primary first, where the thumb starts — or, with
 /// `phone = PhoneActions::Row`, one row with the primary last and widest.
 ///
+/// Keyboard focus follows what is drawn at every width (WCAG 2.4.3): the
+/// verbs are built in the order they appear, so Tab goes down the phone's
+/// stack from the primary, and left to right along a row, ending on the
+/// primary. The stack and the row draw the verbs in opposite orders, so
+/// crossing `Sm` rebuilds the bar in the other order rather than
+/// reversing it with the layout (`row-reverse` moves the drawing and
+/// leaves focus in the old order).
+///
 /// ```ignore
 /// ActionBar(
 ///     primary = Some(Action::new("Approve", approve).busy(busy)),
@@ -124,24 +132,70 @@ pub fn ActionBar(props: &ActionBarProps) -> Element {
                 .into_style_application()
         }
     };
+    // The phone's stack (primary on top) and the row (primary on the
+    // right) draw the verbs in opposite orders, and focus follows the
+    // source, so each form is built in its own order.
+    let stack_form = {
+        let (primary, secondary) = (primary.clone(), secondary.clone());
+        move || {
+            ui! {
+                view(style = bar_style) {
+                    if let Some(a) = primary.clone() {
+                        view(style = share(ActionBarSlotShare::Primary)) {
+                            VerbTrigger(action = a.clone(), trigger = bar_verb(a.clone(), true))
+                        }
+                    }
+                    for a in secondary.iter(), key = a.label.clone() {
+                        view(style = share(ActionBarSlotShare::Other)) {
+                            VerbTrigger(action = a.clone(), trigger = bar_verb(a.clone(), false))
+                        }
+                    }
+                }
+            }
+        }
+    };
+    // The verbs' group fills a phone's row, where the verbs share its
+    // width; elsewhere it is the verbs' own width. Read live, like `share`.
+    let verbs_style = move || {
+        ActionBarVerbs()
+            .fill(if in_row && is_phone() { ActionBarVerbsFill::On } else { ActionBarVerbsFill::Off })
+            .into_style_application()
+    };
+    let row_form = move || {
+        ui! {
+            view(style = bar_style) {
+                // The note leads the row: drawn at its start, read first.
+                if let Some(note) = note.clone() {
+                    view(style = ActionBarNote()) {
+                        Typography(content = note, kind = typography_kind::BodySm, muted = true)
+                    }
+                }
+                // One group, so a bar too narrow for the note beside the
+                // verbs wraps them onto the next line together.
+                view(style = verbs_style) {
+                    // The first secondary stands next to the primary, so
+                    // the others come in reverse ahead of it.
+                    for a in secondary.iter().rev(), key = a.label.clone() {
+                        view(style = share(ActionBarSlotShare::Other)) {
+                            VerbTrigger(action = a.clone(), trigger = bar_verb(a.clone(), false))
+                        }
+                    }
+                    if let Some(a) = primary.clone() {
+                        view(style = share(ActionBarSlotShare::Primary)) {
+                            VerbTrigger(action = a.clone(), trigger = bar_verb(a.clone(), true))
+                        }
+                    }
+                }
+            }
+        }
+    };
+    // Tracked: crossing `Sm` swaps the form. A row asked for on a phone is
+    // the row form at every width.
     let row = ui! {
-        view(style = bar_style) {
-            if let Some(a) = primary {
-                view(style = share(ActionBarSlotShare::Primary)) {
-                    VerbTrigger(action = a.clone(), trigger = bar_verb(a.clone(), true))
-                }
-            }
-            for a in secondary.iter(), key = a.label.clone() {
-                view(style = share(ActionBarSlotShare::Other)) {
-                    VerbTrigger(action = a.clone(), trigger = bar_verb(a.clone(), false))
-                }
-            }
-            // Last in the source, so the reversed row puts it first.
-            if let Some(note) = note {
-                view(style = ActionBarNote()) {
-                    Typography(content = note, kind = typography_kind::BodySm, muted = true)
-                }
-            }
+        if !in_row && is_phone() {
+            stack_form()
+        } else {
+            row_form()
         }
     };
     if props.pinned {
@@ -175,9 +229,10 @@ pub fn ActionBar(props: &ActionBarProps) -> Element {
 
 stylesheet! {
     // A stretched column on a phone, the primary first. From `sm` a row
-    // laid out from the trailing edge, so the primary (first in the
-    // source) sits rightmost and the others step left of it. `sm`
-    // apart: two forms of one decision.
+    // packed to the trailing edge, the primary last in the source and so
+    // rightmost, the others stepping left of it. A plain `Row`, never
+    // `RowReverse`: focus follows the source, so the source is in the
+    // order drawn (see `ActionBar`). `sm` apart: two forms of one decision.
     ActionBarRow<idea_ui::IdeaThemeRef> {
         base(t) {
             flex_direction: FlexDirection::Column,
@@ -190,20 +245,45 @@ stylesheet! {
             #[default]
             stacked(_t) {}
             row(_t) {
-                flex_direction: FlexDirection::RowReverse,
-                flex_wrap: FlexWrap::WrapReverse,
+                flex_direction: FlexDirection::Row,
+                flex_wrap: FlexWrap::Wrap,
                 align_items: AlignItems::Center,
-                justify_content: JustifyContent::FlexStart,
+                justify_content: JustifyContent::FlexEnd,
             }
         }
-        // A bar too narrow for the note beside the verbs wraps it onto
-        // a line of its own ABOVE them (`WrapReverse` stacks later lines
-        // upward) rather than squeezing it into a sliver.
+        // A bar too narrow for the note beside the verbs wraps the verbs'
+        // group onto a line of its own BELOW the note (first in the
+        // source) rather than squeezing the note into a sliver.
         breakpoint sm(_t) {
-            flex_direction: FlexDirection::RowReverse,
-            flex_wrap: FlexWrap::WrapReverse,
+            flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::Wrap,
             align_items: AlignItems::Center,
-            justify_content: JustifyContent::FlexStart,
+            justify_content: JustifyContent::FlexEnd,
+        }
+    }
+}
+
+stylesheet! {
+    // The row form's verbs, in reading order, the primary last. Never
+    // shrinks: a bar too narrow for it and the note wraps it whole.
+    ActionBarVerbs<idea_ui::IdeaThemeRef> {
+        base(t) {
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::FlexEnd,
+            gap: t.spacing.sm(),
+            flex_shrink: 0.0,
+        }
+        // A phone's row: the group takes the whole width for the verbs'
+        // shares to divide.
+        variant fill {
+            #[default]
+            off(_t) {}
+            on(_t) {
+                flex_grow: 1.0,
+                flex_shrink: 1.0,
+                min_width: Length::Px(0.0),
+            }
         }
     }
 }

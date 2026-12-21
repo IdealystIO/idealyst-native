@@ -120,6 +120,14 @@ fn segment_pad_v(control_pad: runtime_core::Tokenized<Length>) -> f32 {
     }
 }
 
+/// The track's phone tap target: the height half of the shared floor, as
+/// on Select's trigger and Field's input, so the control keeps their height
+/// on a phone too. The track stretches its segments, so each one is the
+/// floor less the track's border and inset.
+fn track_touch_target(s: &mut runtime_core::SlotRestyle<'_, SegmentedControlStyles>) {
+    crate::touch::touch_target_height(s);
+}
+
 component_styles! {
     /// The styled sections of [`SegmentedControl`].
     pub SegmentedControl<IdeaThemeRef> {
@@ -130,8 +138,11 @@ component_styles! {
         /// The track. Hugs its segments on both axes, so a control inside a
         /// stretching column stays the width of its options and the parent's
         /// alignment places it — unless `block`, which fills the container like
-        /// Button's `block`.
+        /// Button's `block`. On phones it is at least `MIN_TOUCH_TARGET_PX`
+        /// tall (`track_touch_target`), as Select and Field are, and the
+        /// segments stretch to fill it.
         slot track {
+            extend(track_touch_target)
             base(t) {
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Stretch,
@@ -983,6 +994,36 @@ mod tests {
 
     fn width(w: &Option<Tokenized<f32>>) -> f32 {
         w.as_ref().map_or(0.0, |w| w.resolve())
+    }
+
+    /// LumiTask #3778: Select's trigger and Field's input take the 44 pt
+    /// phone floor, so the track, which matches their height at every
+    /// size, takes it too: through the `Sm` band, height alone, released at
+    /// `Md`, the same floor as Select's trigger.
+    #[test]
+    fn regression_3778_track_takes_selects_phone_floor() {
+        use crate::touch::MIN_TOUCH_TARGET_PX;
+        fn at(app: &runtime_core::StyleApplication, overlays: &[&'static str]) -> Rc<StyleRules> {
+            resolve_style(&overlays.iter().fold(app.clone(), |a, axis| a.with(*axis, "on")))
+        }
+        let min = |r: &StyleRules| (r.min_width.clone(), r.min_height.as_ref().map(|t| t.resolve()));
+        with_test_world(|| {
+            reset();
+            install_idea_theme(light_theme());
+            let track = SegmentedControlStyles::track().into_style_application();
+            let trigger = crate::SelectStyles::trigger().into_style_application();
+            let floor = Some(Length::Px(MIN_TOUCH_TARGET_PX));
+            for phone in [&[][..], &["__bp_sm"]] {
+                assert_eq!(min(&at(&track, phone)), (None, floor), "the track at {phone:?}");
+            }
+            for overlays in [&[][..], &["__bp_sm"], &["__bp_sm", "__bp_md"]] {
+                assert_eq!(
+                    at(&track, overlays).min_height,
+                    at(&trigger, overlays).min_height,
+                    "the track and Select's trigger floor alike at {overlays:?}"
+                );
+            }
+        });
     }
 
     /// `size` makes the control the SAME HEIGHT as a Select at every size:
