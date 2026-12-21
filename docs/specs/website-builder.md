@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Draft |
-| Version | 0.2.0 |
+| Version | 0.3.0 |
 | Author | Website builder scoping session (Opus), 2026-12-21 |
 | LumiTask | None yet. No item found in the `idealyst` workspace; create a feature project on approval and rename this file `NNNN-website-builder.md`. Track B is LumiTask #3833 |
 | Design | Pending design (the studio panels in section 5) |
@@ -112,7 +112,11 @@ App chrome (AppFrame sidebar and tabs) is never drawn for a site.
 - or from framework primitives styled by **model sheets** (DB-7).
 
 idea-ui-layout gains the one thing a site needs that it lacks: `Band`, a
-full-width section with a centred, capped column (WP-5). idea-ui gains
+full-width section with a centred, capped column. A Band can also carry a
+background image with fit and position, a scrim, and its content layered
+on top: the standard hero (WP-5, D-15). Primitives get the same through
+model sheets (position, offsets, z-index, opacity, object fit and
+position), so a hero works with no idea-ui. idea-ui gains
 small additions: responsive Grid columns, link-shaped buttons, same-tab
 internal links (D-12), and image fit and aspect. Hero, nav bar, footer,
 pricing and the rest are recipes. Each recipe comes as a kit composition
@@ -241,6 +245,11 @@ would be frozen at desktop on a phone. Two parts:
   the preview server's per-run token. It MUST store files under the
   project's `assets/` with the same type sniffing, size limit and dedupe
   rules as `design_asset`.
+- **BR-16** A model MUST be able to style primitives with no project Rust,
+  through its own model sheets (DB-7). The stock preview, the live studio,
+  the static publish path and codegen MUST all apply the same model sheet
+  the same way. Codegen emits it as a `stylesheet!`; the walker builds it
+  as a runtime `StyleSheet`.
 
 ### 2.2 Use cases
 
@@ -392,6 +401,26 @@ would be frozen at desktop on a phone. Two parts:
       stored;
     - the server restarted and the token is stale: the studio refetches
       the token and retries once.
+
+- **UC-12 A hero with a background image**
+  - Actor: agent.
+  - Starts with: a site page and an image (imported, uploaded or
+    `https://`).
+  - Steps: either of these.
+    - Kit: insert a Band with `background_image`,
+      `background_fit: cover`, `background_position: center`,
+      `scrim: dark` and `tone: inverse`. The heading, text and buttons go
+      inside it.
+    - Without idea-ui: a `view` with a `relative` model sheet holding an
+      `image` (sheet: `absolute`, all offsets `0`, fit cover), a scrim
+      `view` (sheet: `absolute`, offsets `0`, `color.overlay`, opacity)
+      and a content `view` (sheet: `relative`, z-index 1).
+  - Result: at 390 and 1280 the image fills the section behind the text,
+    the scrim keeps the text readable, and the content sets the section's
+    height. The published page draws the same, with CSS only.
+  - Fails when: the image is missing (`site-alt` and the broken-link
+    check apply as for any image), or a sheet property has the wrong kind
+    (DB-7 errors).
 
 ### 2.3 Componentification: the layout component now, the rest later
 
@@ -568,6 +597,14 @@ any model ── sdks[] ────▶ the SDK set (DB-5)
     one `Element` prop per outlet (WP-12).
   - Serves: UC-1, BR-4, BR-13, BR-14, section 2.3.
 - **DB-7 Model sheets**
+  - Why: in Nicho's live test, building the image hero from `view`,
+    `image` and `text` with `{"sheet": …}` styles got "unknown project
+    sheet", and all three nodes were listed as outside the kit. A sheet is
+    a Rust `stylesheet!` in the project, so without a project host a
+    design file can place primitives but cannot style them. Model sheets
+    let a model carry its own styles, in the framework's style vocabulary
+    and tokens. The preview and publish read them, and codegen emits one
+    `stylesheet!` each.
   - Changes: `Model` gains
     `sheets: BTreeMap<String, ModelSheet>`, omitted when empty.
     `ModelSheet{base: Rules, hovered?: Rules, pressed?: Rules,
@@ -582,13 +619,17 @@ any model ── sdks[] ────▶ the SDK set (DB-5)
     - `{"token": path}` for colours, spacing, radius, type sizes and the
       content widths (WP-5's tokens);
     - `{"choice": key}` for enumerated properties (direction, alignment,
-      justify, wrap, text align, font weight, object fit, display flex or
-      grid);
+      justify, wrap, text align, font weight, object fit, object position
+      (WP-25), position `relative|absolute`, display flex or grid);
     - `{"number": n}` for unitless values (flex grow and shrink, opacity,
-      aspect ratio, grid column count, which lowers to `repeat(n, 1fr)`);
-    - `{"percent": n}` for widths and heights.
+      z-index, aspect ratio, grid column count, which lowers to
+      `repeat(n, 1fr)`);
+    - `{"percent": n}` for widths, heights and the `top`/`right`/`bottom`/`left`
+      offsets (`0` lets a layer fill its parent);
+    - `{"vh": n}` for `height` and `min_height` only, 1–100, for
+      screen-tall heroes.
     - No raw pixel or colour values, keeping the model's rule that
-      designs stay on the theme.
+      designs stay on the theme (D-16, Q-14).
   - Use: a primitive's `style` accepts `{"model_sheet": name}` beside
     today's `{"sheet": path}`. A node may not use both.
   - Tokens: the token vocabularies registered in the stock package
@@ -646,7 +687,8 @@ any model ── sdks[] ────▶ the SDK set (DB-5)
       - `landing_site`: an app plus home, pricing and about pages, the
         layout component and a 404.
       - `site_layout`: a layout component on its own.
-      - `hero_section`, `feature_grid`, `pricing_section`,
+      - `hero_section` (a background-image Band and a centred-text
+        variant), `feature_grid`, `pricing_section`,
         `testimonial_section`, `cta_band` and `faq_section`: screens on
         the `site` layout, for copying sections out of.
   - Output: the paths written and their node ids, as today.
@@ -1108,6 +1150,19 @@ and WP-23 does not start until this section is filled.
     `:hover` rule and an `@media (min-width: 768px)` rule, all with
     token-resolved values.
 
+- **T-25** Background-image hero.
+  - Proves: UC-12, D-15, BR-3. Level: SSR snapshot + integration
+    (Chromium), kit and primitives.
+  - Passes when, for a Band with a background image, a dark scrim and a
+    heading, and for its primitives twin:
+    - the published HTML holds an `<img>` before the scrim and the
+      content, with the image and scrim absolutely positioned;
+    - at 390 and 1280 the heading's box lies inside the image's box;
+    - the image's box equals the section's box;
+    - the scrim colour is the overlay token's value;
+    - `background_position: top` gives `object-position: top` (after
+      WP-25).
+
 Unit-test suggestions:
 - Path → file mapping for `/`, `/a`, `/a/b`, and trailing slashes.
 - `title_template` with and without `{page}`, and `title_exact`.
@@ -1136,6 +1191,7 @@ one implementer.
 | Full-width band with a capped column | `Page` has no width prop (`crates/ui/idea-ui-layout/src/page/page.rs:60-91`); verified: content runs 32→1248 at 1280; `bleed` is page-wide only | idea-ui-layout `Band` and content-width tokens | S–M | 1 |
 | Responsive per breakpoint | Stylesheet `breakpoint` blocks → `@media` (SSR head CSS, `lib.rs:473-487`); container queries (`crates/runtime/shared/src/container_query.rs`); runtime `StyleSheet` builder with breakpoint arms (`component_styles.rs:257`) | `Grid.columns` is one number (verified: three columns crush text on a phone). No per-breakpoint values on kit props; no hide/show (`DisplayKind` is Flex/Grid only, `style.rs:580-588`); no `order` | S (Grid) / L (prop values + hide/show) | 1 / 2 |
 | Models without idea-ui | Primitives opt-in: view, scroll_view, text, image, icon (`crates/design/model/src/check.rs:415-466`); style only via project Rust sheets (`check.rs:446-457`), omitted by the stock preview (`stock.rs:320`); scaffolds always add Page + PageHeader | Model sheets; `link` primitive; primitives scaffold; codegen with no idea-ui import; idea-ui-free recipes and an end-to-end test | L | 1 |
+| Background image sections (hero) | `position`, offsets, `z_index` and `opacity` styles (`crates/runtime/shared/src/style.rs:1679-1765`); `color.overlay` token (`crates/ui/idea-theme/src/theme.rs:250`); `background_gradient` (`style.rs:1311-1400`) | Found in Nicho's live test (Moran Group page): no background image on any kit container (Surface, Card, Stack take theme colours only); idea-ui `Image` has no overlay; no `object_position` style anywhere; primitives can't style at all in stock mode | M (Band) + M (framework `object_position`) | 1 |
 | Links and CTAs | `Link(url)` always `target=_blank` (`crates/ui/idea-ui/src/components/link.rs:11-13`); `link(route)` primitive | Same-tab internal links (D-12); Button as a link; in-page `#anchors` | S / M (anchors) | 1 / 2 |
 | Icons in the stock tier | Lucide icons in the stock vocabulary (`vocabulary kind:icon`) | **Bug:** `Icon.data` and `Button.leading_icon` have no choices, so `{"icon":…}` fails with "this prop does not take icons" (`crates/design/model/src/lower.rs:47-52`) | S | 1 |
 | Images in preview | `Image(src, alt, width, height, rounded)` | CSP `img-src data: blob:` (`crates/design/preview/stage.py:13`); the stock walker swaps the `image` primitive for "Image unavailable" (`stock.rs:302-308`); no `fit`/`aspect` | S | 1 |
@@ -1161,7 +1217,7 @@ one implementer.
 
 **Phase 1: publish a static site, from the kit or without it, with the
 SDK set in the preview.** Three tracks:
-- **Track A, the site (WP-1 to WP-12, WP-18, WP-23).** A multi-page
+- **Track A, the site (WP-1 to WP-12, WP-18, WP-23, WP-25).** A multi-page
   marketing site with a layout component, sections, metadata, images
   (imported, remote and uploaded) and links, published as static HTML.
   The Rust path compiles and exports.
@@ -1255,7 +1311,8 @@ Order. WPs that run at the same time own disjoint files.
 - **design-model chain.** These all edit `crates/design/model`'s
   `model.rs` and `check.rs`, so they run one after another: WP-1 →
   WP-18 → WP-19 → WP-21 → WP-13.
-- **Free to start any time:** WP-2, WP-3, WP-4, WP-5, WP-7 and WP-14.
+- **Free to start any time:** WP-2, WP-3, WP-4, WP-5, WP-7, WP-14 and
+  WP-25. WP-5's `background_position` waits for WP-25.
 - **WP-20** needs WP-19.
 - **WP-6** needs WP-1, WP-2, WP-5, WP-7, WP-18 and WP-20.
 - **WP-8** needs WP-6 and WP-21.
@@ -1347,9 +1404,11 @@ under the shared-tree build rules.
     - `Image` gains `fit` (`cover|contain|fill`) and `aspect`
       (`Option<f32>`), lowered to `object_fit` and `aspect_ratio`
       (`crates/runtime/shared/src/style.rs:1117,1632`).
-- **WP-5 idea-ui-layout `Band` and content-width tokens**. Size S–M,
-  1.5–2 days. (0.2.0: this was the idea-ui-site crate, removed by D-10.)
-  - Implements: UC-2's band, BR-3, BR-8.
+- **WP-5 idea-ui-layout `Band`, background images and content-width
+  tokens**. Size M, 3–4 days. (0.2.0: this was the idea-ui-site crate,
+  removed by D-10. 0.3.0: background images added by D-15.)
+  - Implements: UC-2's band, UC-12's kit form, BR-3, BR-8, T-25's kit
+    half.
   - Owns:
     - new `crates/ui/idea-ui-layout/src/blocks/band.rs` plus its
       export, previews, tests and RULES.md entry (copied to
@@ -1360,6 +1419,7 @@ under the shared-tree build rules.
   - Done when:
     - SSR snapshots at 390 and 1280 show a full-width background with a
       centred capped column, from CSS only;
+    - T-25's kit half passes;
     - the tokens appear in the stock vocabulary;
     - idea-ui-layout tests and lint pass;
     - §§9.1–9.7 are met.
@@ -1374,6 +1434,26 @@ under the shared-tree build rules.
       idea-theme group, so Band and model sheets read the same tokens.
     - `primary_solid` flips text to `text_inverse` through the theme, not
       per child.
+    - Background image props:
+      - `background_image: Option<ImageSource>`;
+      - `background_fit` (`cover|contain`, default cover);
+      - `background_position` (`center|top|bottom|left|right` and the
+        four corners; needs WP-25, and until it lands only `center` is
+        accepted);
+      - `background_alt: Option<String>`. Empty means decorative:
+        `alt=""` and hidden from assistive tech.
+      - `scrim` (`none|light|dark|primary`), drawn from the `color.overlay`
+        and intent tokens with an opacity token;
+      - `tone` (`default|inverse`) for the text over it.
+    - Draw it as three layers, in this order:
+      1. the image primitive, absolutely positioned with all offsets 0
+         and object-fit;
+      2. the scrim view, absolutely positioned;
+      3. the content column, relative, above both.
+      The content sets the height, plus an optional `min_height`
+      (`none|sm|md|lg|screen`, tokens).
+    - Use no `background-image` CSS. A real image node keeps alt text and
+      lazy loading (P3-3) possible, and it renders on every backend.
 - **WP-6 Stock site host and `export_site`**. Size L, 4–5 days.
   - Implements: API-3, API-7's use, BR-1, BR-2, BR-7, BR-13 (static
     side), BR-14, and the rendering side of UC-3, UC-5 and UC-10.
@@ -1606,22 +1686,44 @@ under the shared-tree build rules.
 **Track C: no idea-ui required (D-14)**
 
 - **WP-19 Model sheets in the model**. Size S–M, 2 days.
-  - Implements: DB-7 (format and checks), API-12's `kind:"style"`.
+  - Implements: DB-7 (format and checks), BR-16 (model side), and
+    API-12's `kind:"style"`.
   - Owns: `crates/design/model/src/{model.rs,check.rs,value.rs}`, new
     `crates/design/model/src/sheets.rs`, and the vocabulary handler in
     `crates/design/mcp/src/service.rs` for `kind:"style"`.
   - Depends on: WP-18 (same files).
-  - Done when: unit tests cover every DB-7 error and warning, a sheet
-    round-trips byte-equal, and existing fixtures save byte-identical.
+  - Done when:
+    - unit tests cover every DB-7 error and warning;
+    - a sheet round-trips byte-equal;
+    - existing fixtures save byte-identical;
+    - a regression test named `regression_stock_primitive_sheet_unknown_project_sheet`
+      reproduces the live-test model (view, image, text with
+      `{"sheet": …}` in stock mode), shows the old message before the
+      fix, and shows the new message and no "outside kit" listing after.
+  - Size check: model sheets as a whole are WP-19 (2 days), WP-20 (3
+    days) and WP-22 (2–3 days), about 7–8 implementer-days.
   - Notes:
     - Value kinds per property come from the vocabulary's
       `style_properties` table (`vocab.rs:151`). If that table lacks the
       kind, extend the host's vocabulary build to record it, and say so
       in the report.
-    - `{"percent": n}` is a new `Value` variant, valid only inside model
-      sheets.
+    - `{"percent": n}` and `{"vh": n}` are new `Value` variants, valid
+      only inside model sheets.
+    - Fix the live-test errors:
+      - In stock mode, a `{"sheet": …}` style on a primitive answers
+        "project sheets need --project-host; declare the style in this
+        model's `sheets` and use {"model_sheet": name}". It no longer
+        answers "unknown project sheet".
+      - `design_check`'s list of nodes outside the kit no longer lists
+        primitives styled by model sheets, or unstyled primitives: they
+        are their own tier, reported as "primitives". Only `code` nodes
+        and project components stay "outside the kit".
+    - The property set must include what UC-12's primitives hero needs:
+      `position`, `top`/`right`/`bottom`/`left`, `z_index`, `opacity`,
+      `object_fit` and `object_position` (the last once WP-25 lands).
 - **WP-20 Model-sheet rendering**. Size M, 3 days.
-  - Implements: DB-7's lowering, T-24, and BR-3 for primitives.
+  - Implements: DB-7's lowering, BR-16 (render side), T-24, and BR-3 for
+    primitives.
   - Owns: new `crates/design/live/src/sheets.rs`, and the style handling
     for primitives in `crates/design/live/src/walk.rs`.
   - Depends on: WP-19.
@@ -1655,8 +1757,8 @@ under the shared-tree build rules.
     - `design_new layout:"primitives"` writes a screen that checks clean.
 - **WP-22 Codegen for model sheets and kit-free models**. Size M, 2–3
   days.
-  - Implements: DB-7's generated form, BR-12's codegen half, API-10's "no
-    idea-ui import" rule.
+  - Implements: DB-7's generated form, BR-16 (codegen side), BR-12's
+    codegen half, and API-10's "no idea-ui import" rule.
   - Owns: new `crates/design/codegen/src/sheets.rs`, and the import
     collection in `crates/design/codegen/src/lib.rs` (sequence with WP-21
     and WP-17, which touch the same file).
@@ -1671,16 +1773,44 @@ under the shared-tree build rules.
       names no idea-ui crate.
     - The theme check (`theme-only`) must pass on the emitted sheets.
 - **WP-24 A site without idea-ui, end to end**. Size S, 1–1.5 days.
-  - Implements: T-20, UC-10, and BR-12's acceptance.
+  - Implements: T-20, UC-10, UC-12's primitives form, BR-12's
+    acceptance, and T-25's primitives half.
   - Owns: the `landing_site_primitives` fixture under
     `crates/design/fixture/design/site_primitives/` (new) and its test
     file.
   - Depends on: WP-6, WP-12, WP-20 and WP-15 (the chart; if WP-15 isn't
     in, drop the chart and add it when it lands).
-  - Done when: T-20 (a)–(d) pass.
+  - Done when: T-20 (a)–(d) and T-25's primitives half pass. The fixture
+    home page opens with a background-image hero.
 
-**Phase 1 size.** Track A is about 30–37 implementer-days, track B about
-7–10 and track C about 10–12. With three implementers on the tracks in
+- **WP-25 Framework `object_position` style**. Size M, 2–3 days.
+  - Implements: the position half of UC-12 on every backend (§7), and
+    T-25's framework half.
+  - Owns:
+    - `crates/runtime/shared/src/style.rs` (an `object_position:
+      Option<ObjectPosition>` field and its enum: center, top, bottom,
+      left, right, and the four corners);
+    - its CSS lowering in the shared CSS path (web and SSR);
+    - each native backend's image content alignment;
+    - `docs/image-src.md`.
+  - Depends on: none.
+  - Done when:
+    - unit tests on the CSS lowering pass;
+    - per-backend unit tests map each value to the platform's alignment
+      (UIImageView content mode or a layer `contentsRect`, Android
+      `ImageView` matrix, AppKit, GPU);
+    - existing style tests pass.
+  - Notes:
+    - It must look the same everywhere: cover with `top` keeps the top
+      edge on every backend (§7, §5).
+    - Platform runs (simulators, emulators) need Nicho's go per the house
+      rules. Without it, cover each backend with the closest unit or
+      snapshot test, and say so in the report (§8).
+    - Add `object_position` to the vocabulary's `style_properties` so
+      model sheets get it (DB-7).
+
+**Phase 1 size.** Track A is about 34–42 implementer-days (including
+WP-25 and the larger WP-5), track B about 7–10 and track C about 10–12. With three implementers on the tracks in
 parallel, the design-model chain (WP-1 → WP-18 → WP-19 → WP-21 → WP-13,
 about 10–11 days) and WP-6 are the critical path.
 
@@ -1762,6 +1892,19 @@ about 10–11 days) and WP-6 are the critical path.
   publish and codegen (BR-12, track C).
   - By: Nicho: "We don't want to force idea-ui, but we should support the
     underlying crates so people can make their own implementations."
+- **D-15** Phase 1 supports a section with a background image (fit and
+  position), a scrim, and content layered on top:
+  - on idea-ui-layout's Band (WP-5);
+  - for primitives through model sheets (WP-19, WP-24);
+  - with a framework `object_position` style (WP-25).
+  There is no new crate.
+  - By: Nicho, from his live test of a real marketing page (Moran
+    Group), relayed by the manager on 2026-12-21.
+- **D-16** Model sheets take theme tokens, choices, unitless numbers,
+  percentages and (for heights only) `vh`. They take no raw pixels or
+  colours.
+  - Why: the model's standing rule that a design stays on the theme.
+  - By: author, pending Q-14.
 - ~~**Q-1** Publish path.~~ Answered by D-7.
 - ~~**Q-2** Script on published pages.~~ Answered by D-8.
 - ~~**Q-3** Site chrome shape.~~ Answered by D-9.
@@ -1798,6 +1941,16 @@ about 10–11 days) and WP-6 are the critical path.
   later be able to declare its own token set?
   - Owner: Nicho. Blocks: nothing in phase 1. The answer shapes a later
     `theme.tokens` extension.
+
+- **Q-14** Raw values in model sheets. Should a model sheet accept raw
+  pixel lengths or colours in some cases? For example, a hero
+  `min_height` of 640 px, or a brand colour the theme doesn't have.
+  - Recommendation: no. Add theme tokens instead: a site can set any
+    catalog token in its `theme`, and `vh` covers screen-tall sections.
+  - If yes, allow `{"px": n}` only for sizes, behind a check warning
+    (`raw-value`), so `design_check` can list every escape.
+  - Owner: Nicho. Blocks: nothing. WP-19 builds the no-raw form; a yes
+    adds one value variant later.
 
 **Overlap with artifact-tool phase 2** (`design-playground/ARTIFACT-TOOL.md`):
 - **Item 6, comments and references.** This is how a person points at a
@@ -1859,3 +2012,12 @@ about 10–11 days) and WP-6 are the critical path.
     supported Rust path.
   - Removed: DB-3 and D-4 (header and footer references). The SDK set
     drops menu, datetime and toolbar.
+- 0.3.0 2026-12-21: background-image sections from Nicho's live test
+  (D-15):
+  - Band gains a background image, scrim and layering (WP-5 grows to
+    3–4 days);
+  - new WP-25 (framework `object_position`), UC-12 and T-25;
+  - model-sheet properties for layering.
+  - From the live test: DB-7 now records why model sheets exist, the `vh`
+    value, and the fixed stock-mode error and outside-kit listing
+    (WP-19, with a regression test); D-16 and Q-14 cover raw values.
