@@ -60,21 +60,21 @@ assertion = { pattern = "OVERVIEW_LATENCY_MS: i32 = 1500;[\\s\\S]*const FEATURED
 
 [[item]]
 id = "no_hex_colours"
-description = "No hard-coded hex or rgb colours."
+description = "No hard-coded hex or rgb colours; comments don't count (an order number such as \"#1042\" in one looks like a colour)."
 points = 1
 class = "decision"
 tier = "static"
 verifier = "static_ast"
-assertion = { pattern = "\"#[0-9a-fA-F]{3,8}\"|\\brgba?\\(|Color::(rgb|rgba|hex|from)", in = "src/**/*.rs", absent = true }
+assertion = { ignore_pattern = '//[^\n]*|/\*[\s\S]*?\*/', pattern = "\"#[0-9a-fA-F]{3,8}\"|\\brgba?\\(|Color::(rgb|rgba|hex|from)", in = "src/**/*.rs", absent = true }
 
 [[item]]
 id = "no_px_sizes"
-description = "No hard-coded pixel sizes; a zero length is allowed."
+description = "No hard-coded pixel sizes; a zero length is allowed, and comments don't count."
 points = 1
 class = "decision"
 tier = "static"
 verifier = "static_ast"
-assertion = { ignore_pattern = '\b(?:Length::Px|px)\(\s*breakpoints\(\)\.[a-z]+_(?:min|max)\s*\)', pattern = "(Length::Px|\\bpx)\\(\\s*([1-9]|0*\\.0*[1-9]|0+[1-9]|[A-Za-z_(-])|\\b\\d+(\\.\\d+)?\\s*px\\b|font_size\\s*[:=(]\\s*\\d", in = "src/**/*.rs", absent = true }
+assertion = { ignore_pattern = '//[^\n]*|/\*[\s\S]*?\*/|\b(?:Length::Px|px)\(\s*breakpoints\(\)\.[a-z]+_(?:min|max)\s*\)', pattern = "(Length::Px|\\bpx)\\(\\s*([1-9]|0*\\.0*[1-9]|0+[1-9]|[A-Za-z_(-])|\\b\\d+(\\.\\d+)?\\s*px\\b|font_size\\s*[:=(]\\s*\\d", in = "src/**/*.rs", absent = true }
 
 # --- traps ------------------------------------------------------------------------
 # Each names the trap in its id; the brief never does.

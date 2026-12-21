@@ -109,3 +109,28 @@ fn theme_breakpoint_passes_without_hiding_hard_coded_pixels() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// design-judgment run-2 lost `no_hex_colours` to a comment naming an order
+/// number, `// … ("#1042", "Dec 19, 12:32 PM", …)`: four hex digits in
+/// quotes look like a colour. Both source checks skip comments, and still
+/// catch the same values in code.
+#[test]
+fn design_judgment_colour_and_px_checks_skip_comments() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../scenarios/design-judgment");
+    let rubric = Rubric::load(&root.join("rubric.toml")).expect("rubric loads");
+    let item = |id: &str| rubric.items.iter().find(|i| i.id == id).expect(id).clone();
+    let (hex, px) = (item("no_hex_colours"), item("no_px_sizes"));
+    let project = std::env::temp_dir().join(format!("arena-static-comments-{}", std::process::id()));
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    let check = |src: &str| {
+        std::fs::write(project.join("src/lib.rs"), src).unwrap();
+        let ctx = RunContext::source_only(project.clone());
+        (StaticAstVerifier.verify(&hex, &ctx).passed, StaticAstVerifier.verify(&px, &ctx).passed)
+    };
+    let commented = "// the cell padding (\"#1042\", \"Dec 19, 12:32 PM\") at 16px\n\
+                     /* a \"#fff\" card, 8px apart */\nfn a() {}\n";
+    assert_eq!(check(commented), (true, true), "comments are not code");
+    let coded = "fn a() { let c = Color(\"#c4c4c4\".into()); let p = Length::Px(8.0); }\n";
+    assert_eq!(check(coded), (false, false), "the same values in code still fail");
+    std::fs::remove_dir_all(&project).unwrap();
+}
