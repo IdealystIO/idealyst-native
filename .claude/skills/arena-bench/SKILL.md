@@ -174,6 +174,16 @@ and teardown is `docker rm`.
    unparseable reply becomes a deterministic FAIL verdict — never re-ask the
    locator to "fix" its answer.
 
+7b. **Measure pass** (measure tier + taste screenshots — no model). For a
+   scenario with `measure` items or a `screens` list (e.g.
+   `design-judgment`), in-container while `live` is up:
+   ```
+   arena measure $SCEN --base-url http://127.0.0.1:8095 --out $RUN_DIR/measure --screens $RUN_DIR/screens
+   ```
+   and add `--measure-dir $RUN_DIR/measure` to the score command below.
+   Other scenarios measure nothing (the command prints so). The arm
+   runner (`arena/runner/arm.py`) does both itself.
+
 8. **Score** (in-container — NEVER host-side: the project path-deps container
    paths, so a host score fails the compile tier and mis-counts doc-bypass):
    ```

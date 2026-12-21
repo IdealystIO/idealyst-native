@@ -27,7 +27,18 @@ pub const JUDGE_DIMENSIONS: &[&str] = &[
     "accessibility",
     "error-handling",
     "code-organization",
+    "visual-design",
 ];
+
+/// Anchors for the taste dimension. Taste has no rule to measure, so it
+/// stays out of the score (the quality layer never touches it) and out of
+/// the CSV ledger; `arena/taste` checks how often the judge's pairwise
+/// preference agrees with a person's blind picks before anyone leans on it.
+pub const VISUAL_DESIGN_ANCHORS: &str = "visual-design is taste, judged from the screenshots only \
+(phone and desktop): hierarchy (is the one thing to do on each screen obvious), spacing rhythm, \
+alignment, type scale and restraint with colour. 0 chaotic or broken · 1 cluttered or inconsistent \
+· 2 tidy but generic · 3 clear hierarchy and steady rhythm · 4 polished: a product designer would ship it. \
+With no screenshots, leave visual-design out.";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LintSummary {
@@ -144,7 +155,7 @@ pub fn build_judge_prompt(project_dir: &Path, screenshot_dir: Option<&Path>) -> 
          evidence.\n\n\
          Project source: `{project}`\n{screenshots}\n\n\
          Grade each of these dimensions on the anchored scale \
-         0 broken · 1 poor · 2 acceptable · 3 good · 4 excellent:\n{dims}\n\n\
+         0 broken · 1 poor · 2 acceptable · 3 good · 4 excellent:\n{dims}\n\n{taste}\n\n\
          Respond with ONLY one JSON object, no other text:\n\
          {{\"dimensions\": [{{\"id\": \"<dimension>\", \"score\": <0-4>, \"evidence\": \"<one concrete observation>\"}}, …], \
          \"summary\": \"<two sentences at most>\"}}",
@@ -154,6 +165,7 @@ pub fn build_judge_prompt(project_dir: &Path, screenshot_dir: Option<&Path>) -> 
             .map(|d| format!("- {d}"))
             .collect::<Vec<_>>()
             .join("\n"),
+        taste = VISUAL_DESIGN_ANCHORS,
     )
 }
 
@@ -242,6 +254,18 @@ mod tests {
             summary: String::new(),
         };
         assert!(validate_judge(&dup).is_err(), "duplicate dimension must be rejected");
+    }
+
+    #[test]
+    fn visual_design_is_a_judge_dimension_with_its_anchors() {
+        let ok = JudgeVerdict {
+            dimensions: vec![dim("visual-design", 3, "one filled button per screen, 8 px rhythm")],
+            summary: String::new(),
+        };
+        assert!(validate_judge(&ok).is_ok());
+        let prompt = build_judge_prompt(Path::new("/p"), Some(Path::new("/shots")));
+        assert!(prompt.contains("- visual-design"));
+        assert!(prompt.contains("a product designer would ship it"));
     }
 
     #[test]

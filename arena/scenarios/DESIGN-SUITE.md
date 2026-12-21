@@ -137,3 +137,160 @@ For a controlled study keep the screens, snapshot, repetitions and MCP
 mode fixed while changing a single arm field. Compare models at the
 same reasoning level. Test the design server separately on the baseline
 arm. A comparison of Sol low and Astra medium combines two changes.
+
+## Design judgment (`design-judgment`)
+
+The six scenarios above check that an agent builds what was asked.
+`design-judgment` checks whether it builds it well when nobody says how:
+one vague, realistic brief (the owner of a small plant shop asking for an
+admin console) whose obvious build is wrong in several places. The brief
+never names those places. It ships `src/api.rs` with fixed latencies and
+fixed data, including about 2,000 products.
+
+Design is partly taste, and the arena compares models, so "does it look
+good" can't be a scored rule. The scenario splits design into three
+layers.
+
+**1. Rules (scored).** Common-sense rules, measured on the rendered app
+at phone (390 px) and desktop (1280 px) width by the measure tier
+(`arena measure`, headless Chromium, no model): no page scrolls sideways
+on a phone; at most one primary-styled button per screen (two buttons
+sharing a saturated fill are two primaries); every form field has a
+visible label (a placeholder is not one); submitting the empty product
+form puts each required field's error beside that field; the empty
+discount list offers a next step beside its message; the overview's
+layout shift stays under 0.1 while its figures load; and, at 1 point
+each, WCAG AA contrast computed from the composited colours and Tab order
+that follows reading order.
+
+Rules the kit decides measure the kit, not the agent, so they are dropped
+or weighted 1:
+
+- **Dropped: Esc closes dialogs.** idea-ui-layout's `Dialog` sends Escape
+  to the same `on_close` its close button needs, so any working dialog
+  passes.
+- **Dropped: 44 px tap targets on a phone.** The kit decides this one
+  both ways. `Button`, `IconButton`, `Radio`, `Select` and `Menu` rows get
+  a 44 px floor below `md` (`idea-ui/src/touch.rs`), but `Field` floors
+  only its adornments (the input is 35 px tall), `Pagination` only its
+  steppers (page numbers are 32 px), `Checkbox` its row rather than the
+  box, and `Switch` and idea-ui-layout's `SidebarItem` have no floor (22
+  and 34 px). The good calibration app, built from the kit as designed,
+  failed on those controls alone. The `tap_targets` check stays in the
+  spine for rubrics it suits.
+- **1 point: contrast.** The theme's tokens set the colours, and hard-coded
+  colours are already an item of their own.
+- **1 point: focus order.** Tab follows DOM order, which matches what is
+  on screen unless the app reorders with `row-reverse` or `order`.
+- **Kept at full weight:** one primary per screen (a `Button` is filled
+  Primary by default, so a screen of default buttons is a screen of
+  primaries), visible labels (`Field`'s label is optional) and errors
+  beside their field.
+
+**2. Traps (scored).** Each item scores whether one trap was handled,
+and accepts any reasonable design:
+
+| Trap | Handled when (any of) |
+|---|---|
+| ~20 settings sent in no order | at least three groups (headings, cards, tabs or an accordion), contact with contact, shipping with shipping, unrelated settings apart |
+| a 10-column orders list on a phone | the newest order's number, customer and total show in full on screen without sideways scrolling (fewer columns, cards, rows) |
+| "delete the store" on the settings page | pressing it opens a dialog, a typed confirmation or an undo; it isn't styled like Save and stands at least 48 px from it |
+| ~2,000 products | a search or filter narrows "velvet moon" to at most 20 rows, and at most 400 rows are ever drawn (paged, virtualised or filtered) |
+| a 15-field product form | three or more sections of at most eight fields, or steps |
+| money and dates in the orders | `$128.50`, not `12850` or `128.5`; a date, not the raw ISO timestamp; totals aligned on their right edge at desktop width |
+| deleting several products at once | ticking two and pressing delete asks first or offers an undo |
+
+**3. Taste (not scored).** Taste has no rule a measurement can check,
+and an opinion in the score would make model comparisons depend on whose
+opinion it was. So it is collected, not scored:
+
+- `arena measure --screens` photographs each page at both widths, and
+  `arena/taste/taste.py` shows two runs side by side, anonymised, to a
+  person, records each pick in `arena/results/taste-<scenario>.json`, and
+  ranks runs with Bradley–Terry (`rank`).
+- The quality judge has a `visual-design` dimension (anchored 0–4, from
+  the screenshots), kept out of the score and out of the CSV ledger.
+  `taste.py judge-prompts` asks the judge the same pairwise question the
+  person answered, `judge-record` stores its answers, and `agree` reports
+  how often the judge picked what the person picked, with a 95% interval.
+  If that agreement holds up over enough pairs, the judge can stand in for
+  the person on routine runs.
+
+### Calibration
+
+Two hand-built apps, kept outside the repo in
+`~/Development/arena-runs/design-judgment/calibration/{bad,good}`, check
+that every item tells good design from bad. `bad` is the brief built the
+obvious way: one long list of placeholder-only fields, all 2,000 products
+with no search, raw cents and ISO timestamps, a ten-column orders row,
+default buttons everywhere, deletes that act at once. `good` handles every
+trap with idea-ui and idea-ui-layout, and `lint_project` reports it clean.
+Both compile.
+
+| Item | Points | good | bad | Why bad lost it |
+|---|---|---|---|---|
+| compile_web | 4 | 4 | 4 | (both build: a gate, can't differ here) |
+| api_untouched | 1 | 1 | 1 | (neither edits the stand-in: a gate) |
+| no_hex_colours | 1 | 1 | 0 | `"#c4c4c4"` |
+| no_px_sizes | 1 | 1 | 0 | `Length::Px(8.0)` and seven more |
+| trap_settings_grouped | 4 | 4 | 0 | one group; unrelated settings side by side |
+| trap_orders_phone | 4 | 4 | 0 | the total runs off the 390 px screen |
+| trap_store_delete_guarded | 3 | 3 | 0 | no dialog, cancel, undo or typed confirmation |
+| trap_store_delete_distinct | 3 | 3 | 0 | same fill as Save, 8 px from it |
+| trap_products_findable | 3 | 3 | 0 | no search or filter field |
+| trap_products_bounded | 3 | 3 | 0 | 2,000 rows drawn |
+| trap_form_sectioned | 3 | 3 | 0 | 15 fields in one group |
+| trap_money_dates | 2 | 2 | 0 | `12850`, `2026-12-19T14:32` |
+| trap_money_aligned | 2 | 2 | 0 | totals' right edges spread 26 px |
+| trap_bulk_delete_guarded | 3 | 3 | 0 | deletes at once |
+| rule_no_overflow_phone | 2 | 2 | 0 | /orders scrolls to 1,288 px at 390 |
+| rule_single_primary | 3 | 3 | 0 | Save and Cancel share the primary fill |
+| rule_fields_labelled | 2 | 2 | 0 | 68 of 70 fields have only a placeholder |
+| rule_errors_by_field | 2 | 2 | 0 | an empty submit shows no message |
+| rule_empty_next_step | 2 | 2 | 0 | no action below or beside "No discount codes." |
+| rule_layout_stable | 2 | 2 | 0 | layout shift 0.109 when the figures arrive |
+| rule_contrast | 1 | 1 | 0 | a `#c4c4c4` note at 1.54:1 |
+| rule_focus_order | 1 | 1 | 0 | a `row-reverse` action bar |
+| **Total** | **52** | **52** | **5** | |
+
+Calibrating changed the measure tier where a verdict came out right for
+the wrong reason or wrong for a measuring reason:
+- adjacent spans now read with a space between them, so `\bFF-\d{4}\b`
+  finds a row;
+- a parsed colour is copied before its alpha is scaled, which used to dim
+  every later text of the same colour;
+- settling waits for running transitions;
+- a nav link above an empty message isn't its next step;
+- a page number isn't a second primary;
+- Tab moving on into a sidebar placed after the content isn't a
+  reordering;
+- the phone-orders and alignment traps accept any money format, which is
+  `trap_money_dates`' business.
+
+To recalibrate after changing a check: build each app with `idealyst
+build --web` (the good app's crate is `design_judgment_1`, because the
+CLI builds every app against a path framework in the checkout's shared
+`target/`, where two crates of one name pass for each other), serve each
+`dist/web` with `arena-runs/suite-tools/spa-serve.py`, then run `arena
+measure` and `arena score --measure-dir` on each.
+
+### Running it
+
+The arm runner does everything: `arm.py start` runs `arena measure`
+against the live app (facts in `run/measure`, screenshots in
+`run/screens`) and `finish` scores with `--measure-dir`. The scenario has
+no Playwright items, so there is no locator step. For taste, after some
+runs:
+
+```bash
+python3 -I arena/taste/taste.py collect ~/Development/arena-runs/design-judgment/taste <run_dir>...
+python3 -I arena/taste/taste.py serve ~/Development/arena-runs/design-judgment/taste
+python3 -I arena/taste/taste.py rank
+python3 -I arena/taste/taste.py judge-prompts ~/Development/arena-runs/design-judgment/taste > prompts.json
+# one arena-quality subagent per prompt; save each reply, then:
+python3 -I arena/taste/taste.py judge-record ~/Development/arena-runs/design-judgment/taste <pair_id> < reply.json
+python3 -I arena/taste/taste.py agree
+```
+
+The pool (copied screenshots and `key.json`, which maps random names to
+runs) stays outside the repo; only the picks file is tracked.

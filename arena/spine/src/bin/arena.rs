@@ -8,6 +8,8 @@
 //!   arena build    <project_dir> [--robot]          best-effort `idealyst build --web`
 //!   arena score    <scenario_dir> <project_dir> --run-dir <dir> [--impl-transcript <jsonl>]
 //!                                                   verify every tier, score, write report.md + scored.json
+//!   arena measure  <scenario_dir> --base-url <url> --out <dir> [--screens <dir>]
+//!                                                   collect measure-tier facts (and screenshots) from the served app
 //!
 //! The agent roles are subagents the orchestrating session runs (see
 //! `.claude/skills/arena-bench`); this binary never spawns `claude`.
@@ -126,6 +128,7 @@ fn run() -> anyhow::Result<()> {
             };
 
             let locate_dir = opt(&args, "--locate-dir").map(PathBuf::from);
+            let measure_dir = opt(&args, "--measure-dir").map(PathBuf::from);
             let transcript_path_str = transcript_path
                 .as_ref()
                 .map(|p| p.display().to_string());
@@ -133,6 +136,7 @@ fn run() -> anyhow::Result<()> {
                 project_dir: project_dir.clone(),
                 transcript_path,
                 locate_dir,
+                measure_dir,
             };
             let mut scored = score_run(&rubric, &ctx, total_tokens, mcp_payload, scenario.token_budget);
             scored.reasoning = agent_run.as_ref().and_then(|a| a.reasoning.clone());
@@ -224,6 +228,48 @@ fn run() -> anyhow::Result<()> {
                 let _ = &host;
                 let _ = &server;
             }
+        }
+        "measure" => {
+            // Drive every measure-tier item (and the scenario's screens
+            // pages) in headless Chromium against the served app; write one
+            // facts file per item. `arena score --measure-dir` judges them.
+            let scenario_dir = PathBuf::from(pos(&args, 0, "scenario_dir")?);
+            let base_url = opt(&args, "--base-url")
+                .ok_or_else(|| anyhow::anyhow!("missing --base-url"))?;
+            let out = PathBuf::from(opt(&args, "--out").ok_or_else(|| anyhow::anyhow!("missing --out"))?);
+            let (scenario, rubric) = load(&scenario_dir)?;
+            let items: Vec<arena_spine::measure::drive::Item> = rubric
+                .items
+                .iter()
+                .filter(|i| i.tier == Tier::Measure)
+                .filter_map(|i| {
+                    i.assertion
+                        .measure
+                        .as_ref()
+                        .map(|spec| arena_spine::measure::drive::Item { id: &i.id, spec })
+                })
+                .collect();
+            let screens_dir = opt(&args, "--screens").map(PathBuf::from);
+            let screens = screens_dir.as_deref().map(|dir| arena_spine::measure::drive::Screens {
+                dir,
+                pages: &scenario.screens,
+            });
+            if items.is_empty() && screens.as_ref().map_or(true, |s| s.pages.is_empty()) {
+                println!("{}: nothing to measure", scenario.id);
+                return Ok(());
+            }
+            let chrome = robot_web::chrome_path()
+                .ok_or_else(|| anyhow::anyhow!("no headless browser (set ARENA_CHROME)"))?;
+            arena_spine::measure::drive::run(
+                &chrome,
+                &base_url,
+                &items,
+                &out,
+                screens.as_ref(),
+                arena_spine::measure::drive::DEFAULT_SETTLE_MS,
+            )?;
+            println!("{} measure item(s) → {}", items.len(), out.display());
+            Ok(())
         }
         "locate-prompts" => {
             // Per playwright-tier item: the exact prompt for the arena-locator

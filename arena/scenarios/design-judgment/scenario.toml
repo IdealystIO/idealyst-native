@@ -1,0 +1,53 @@
+# PUBLIC — design judgment (arena/scenarios/DESIGN-SUITE.md, "Design
+# judgment"). One vague, realistic client brief whose obvious build is
+# wrong in several places. The brief never names those places; the secret
+# rubric scores whether each was handled, by measuring the rendered app
+# (`arena measure`), not by asking a model. Ships `src/api.rs`, a stand-in
+# backend with fixed latencies and fixed data (about 2,000 products).
+id = "design-judgment"
+
+prompt = """
+Build the admin console for Fern & Fig, my small online plant shop, with
+the idea-ui component kit (idea-ui and idea-ui-layout are already
+dependencies). Its data comes from `src/api.rs`, a stand-in backend that
+ships with the project: declare it with `mod api;`, use its functions,
+and don't edit it.
+
+A bit about us: it's me and a part-time helper. I mostly check the shop
+on my phone between deliveries; my helper works on a laptop. We'd like:
+
+- An overview at `/`: today's sales, how many orders are waiting to ship,
+  how many products are running low, and the latest orders
+  (`api::overview`, `api::list_orders`).
+- The orders at `/orders`, with everything the API has on each one
+  (`api::list_orders`).
+- Our products at `/products`. There are about 2,000 plants, pots and care
+  products; each shows its name, SKU, price and stock
+  (`api::list_products`). Every season we clear out a batch of
+  discontinued ones, so I need to pick several and delete them together
+  (`api::delete_products`).
+- A page to add a product at `/products/new`, with every field
+  `api::NewProduct` has. Name, SKU and price are required. It saves with
+  `api::create_product`.
+- Discount codes at `/discounts` (`api::list_discounts`). We haven't made
+  any yet, but I'll want to add some: a code and a percentage off
+  (`api::create_discount`).
+- The shop settings at `/settings`: everything in `api::Settings`
+  (`api::get_settings`, `api::save_settings`). If we ever close the shop
+  I'll need to delete the store from there too (`api::delete_store`).
+
+And a way to get between the pages, of course. It has to work on my phone
+and on the laptop, and stay on the app's theme: no hard-coded colours or
+sizes.
+
+Target the web platform.
+"""
+
+platforms = ["web"]
+token_budget = 4_000_000
+runs = 3
+
+# Pages `arena measure --screens` photographs at phone (390×844) and
+# desktop (1280×800) width, for the blind pairwise taste tool
+# (arena/taste) and the quality judge. Not scored.
+screens = ["/", "/orders", "/products", "/products/new", "/discounts", "/settings"]

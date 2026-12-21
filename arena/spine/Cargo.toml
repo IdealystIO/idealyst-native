@@ -20,3 +20,8 @@ anyhow.workspace = true
 # verifier tier can introspect a web build. Path-deps into the framework tree
 # (the arena is its own workspace).
 robot-relay = { path = "../../crates/dev/robot-relay" }
+# The measure tier's DevTools client (`measure::cdp`): a sync WebSocket to
+# headless Chromium and the screenshot decoder. Same versions robot-relay
+# already pins, so the lockfile gains no new crate.
+tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
+base64 = "0.22"

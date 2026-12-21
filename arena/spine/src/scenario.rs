@@ -56,6 +56,11 @@ pub struct Scenario {
     /// orchestrating session already lives inside the container.
     #[serde(default)]
     pub services: Vec<String>,
+    /// Pages `arena measure --screens` photographs at phone and desktop
+    /// width for the blind pairwise taste tool (`arena/taste`) and the
+    /// quality judge. Never scored.
+    #[serde(default)]
+    pub screens: Vec<String>,
 }
 
 impl Scenario {

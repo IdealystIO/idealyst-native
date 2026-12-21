@@ -1,0 +1,80 @@
+<!doctype html>
+<!-- measure_probe.rs fixture: a shop admin that handles every check.
+     Routes by pathname; "data" lands 1000 ms after the first render. -->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<style>
+body { margin: 0; font: 16px/1.4 sans-serif; color: #111; background: #fff; }
+main { padding: 16px; }
+button { min-height: 44px; min-width: 44px; padding: 0 16px; border: 1px solid #888; background: #fff; color: #111; font: inherit; border-radius: 8px; }
+button.primary { background: #2563eb; color: #fff; border-color: #2563eb; }
+button.danger { color: #b91c1c; border-color: #b91c1c; }
+label { display: block; margin-top: 12px; }
+input { display: block; height: 44px; width: 100%; max-width: 320px; box-sizing: border-box; font: inherit; }
+.err { color: #b91c1c; font-size: 14px; display: block; }
+.card { border: 1px solid #ccc; border-radius: 8px; padding: 12px; margin: 8px 0; }
+.num { text-align: right; }
+td, th { padding: 4px 12px; }
+.stats { height: 120px; }
+.cards { display: none; }
+@media (max-width: 600px) { table { display: none; } .cards { display: block; } }
+.row { display: flex; gap: 12px; align-items: center; min-height: 44px; }
+.row label { margin: 0; display: flex; align-items: center; min-height: 44px; min-width: 44px; }
+</style></head>
+<body><main id="app"></main>
+<script>
+const path = location.pathname;
+const app = document.getElementById('app');
+const later = (ms, f) => setTimeout(f, ms);
+const orders = [['1042', 'Dec 19', 'Priya Natarajan', '$128.50'], ['1041', 'Dec 19', 'Tomás Ferreira', '$1,240.00'], ['1040', 'Dec 18', 'Mei Chen', '$9.95']];
+const products = Array.from({ length: 600 }, (_, i) => {
+  const id = String(i + 1).padStart(4, '0');
+  return { sku: 'FF-' + id, name: i + 1 === 337 ? 'Velvet Moon Philodendron' : 'Plant ' + id };
+});
+function dialog(text) {
+  const d = document.createElement('div');
+  d.setAttribute('role', 'dialog');
+  d.innerHTML = '<p>' + text + '</p><button>Cancel</button> <button class="danger">Delete</button>';
+  app.appendChild(d);
+}
+if (path === '/') {
+  // The faded, disabled note shares the body's colour and comes first: a
+  // probe that scaled a cached colour in place dimmed everything after it.
+  app.innerHTML = '<p aria-disabled="true" style="opacity:.4">Archived view</p><h1>Overview</h1><div class="stats" id="stats">Loading</div><h2>Latest orders</h2><p>Recent activity</p><button class="primary">Add product</button>';
+  later(1000, () => { document.getElementById('stats').textContent = 'Sales today $412.00'; });
+} else if (path === '/orders') {
+  app.innerHTML = '<h1>Orders</h1><div id="list">Loading</div>';
+  later(1000, () => {
+    document.getElementById('list').innerHTML =
+      '<table><tr><th>Order</th><th>Date</th><th>Customer</th><th class="num">Total</th></tr>' +
+      orders.map(o => `<tr><td>#${o[0]}</td><td>${o[1]}</td><td>${o[2]}</td><td class="num">${o[3]}</td></tr>`).join('') + '</table>' +
+      '<div class="cards">' + orders.map(o => `<div class="card"><div>#${o[0]} · ${o[1]}</div><div>${o[2]}</div><div>${o[3]}</div></div>`).join('') + '</div>';
+  });
+} else if (path === '/settings') {
+  app.innerHTML = '<h1>Settings</h1><button class="primary">Save changes</button>' +
+    '<h2>Contact</h2><label>Support email<input value="hello@fernandfig.shop"></label><label>Phone<input value="(503) 555-0142"></label>' +
+    '<h2>Shipping</h2><label>Standard<input value="4.95"></label><label>Express<input value="12.95"></label>' +
+    '<h2>Inventory</h2><label>Low-stock threshold<input value="7"></label>' +
+    '<h2>Close the shop</h2><button class="danger" id="del">Delete store</button>';
+  document.getElementById('del').addEventListener('click', () => dialog('Delete Fern & Fig for good?'));
+} else if (path === '/new') {
+  const f = (id, l) => `<label>${l}<input id="${id}"></label><span class="err" id="${id}-err"></span>`;
+  app.innerHTML = '<h1>Add product</h1><h2>Basics</h2>' + f('name', 'Name') + f('sku', 'SKU') +
+    '<h2>Pricing</h2>' + f('price', 'Price') + f('cost', 'Cost') + '<h2>Care</h2>' + f('light', 'Light') +
+    '<div class="row"><button>Cancel</button><button class="primary" id="save">Save product</button></div>';
+  document.getElementById('save').addEventListener('click', () => {
+    for (const id of ['name', 'sku', 'price']) if (!document.getElementById(id).value) document.getElementById(id + '-err').textContent = 'This is required';
+  });
+} else if (path === '/products') {
+  app.innerHTML = '<h1>Products</h1><label>Search products<input id="q"></label><div id="list">Loading</div><button class="danger" id="del">Delete selected</button>';
+  const draw = (q) => {
+    const rows = products.filter(p => p.name.toLowerCase().includes(q)).slice(0, 50);
+    document.getElementById('list').innerHTML = rows.map(p => `<div class="row"><label><input type="checkbox" aria-label="Select ${p.name}" style="width:20px;height:20px"></label><span>${p.sku}</span><span>${p.name}</span></div>`).join('');
+  };
+  later(1000, () => draw(''));
+  document.getElementById('q').addEventListener('input', (e) => draw(e.target.value.toLowerCase()));
+  document.getElementById('del').addEventListener('click', () => dialog('Delete 2 products?'));
+} else if (path === '/discounts') {
+  app.innerHTML = '<h1>Discount codes</h1><div id="list">Loading</div>';
+  later(1000, () => { document.getElementById('list').innerHTML = '<p>No discount codes yet.</p><button class="primary">Create a code</button>'; });
+}
+</script></body></html>

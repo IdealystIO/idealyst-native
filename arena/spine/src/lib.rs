@@ -26,6 +26,7 @@
 pub mod harness;
 pub mod metrics;
 pub mod adversary;
+pub mod measure;
 pub mod quality;
 pub mod record;
 pub mod report;

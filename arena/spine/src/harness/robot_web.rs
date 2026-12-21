@@ -49,7 +49,9 @@ impl Drop for RobotWebHost {
     }
 }
 
-fn chrome_path() -> Option<String> {
+/// The Chromium `arena live` and `arena measure` launch: `ARENA_CHROME`,
+/// else the first installed candidate, else a Playwright-managed one.
+pub fn chrome_path() -> Option<String> {
     resolve_browser(std::env::var("ARENA_CHROME").ok(), BROWSER_CANDIDATES)
 }
 

@@ -96,6 +96,20 @@ def bindgen_repair_version(log):
     return None
 
 
+def measure_command(scenario, port, run):
+    """`arena measure` against the live app: measure-tier facts into
+    run/measure and the taste screenshots into run/screens."""
+    return ["arena", "measure", scenario, "--base-url", f"http://127.0.0.1:{port}",
+            "--out", run / "measure", "--screens", run / "screens"]
+
+
+def measure_score_args(host, run):
+    """`--measure-dir` for `arena score` when start measured; without it
+    (a failed build) measure items skip, like Playwright items without
+    verdicts."""
+    return ["--measure-dir", run / "measure"] if (host / "measure").is_dir() else []
+
+
 def output(*args):
     return sp.check_output(args, text=True).strip()
 
@@ -202,7 +216,8 @@ def main():
         elif not (host / "build-failed").exists():
             parser.error("missing locator prompts")
         sp.run(execute("arena", "score", scenario, project, "--run-dir", run,
-                       "--impl-transcript", run / transcript.name, "--locate-dir", run / "locate"), check=True)
+                       "--impl-transcript", run / transcript.name, "--locate-dir", run / "locate",
+                       *measure_score_args(host, run)), check=True)
         sp.run(execute("arena", "quality", project, "--run-dir", run), check=True)
         if reasoning or args.lint_gate:
             for artifact in ("scored.json", "process.json"):
@@ -399,6 +414,13 @@ def main():
         wait_for(lambda: log.read_text() if log.exists() else "", "LIVE ")
         prompts = output(*execute("arena", "locate-prompts", scenario, "--base-url", f"http://127.0.0.1:{port}"))
         (host / "locate-prompts.json").write_text(prompts)
+        # Deterministic design checks and the taste screenshots: headless
+        # Chromium in the runner against the live app, no model involved.
+        # A scenario with neither measure items nor screens is a no-op.
+        stage = "measure tier collection"
+        with (host / "measure.log").open("w") as measure_log:
+            sp.run(execute(*measure_command(scenario, port, run)), stdout=measure_log, stderr=sp.STDOUT, check=True)
+        stage = None
         print(host / "locate-prompts.json")
     except (sp.CalledProcessError, RuntimeError):
         stderr = host / "impl-stderr.log"

@@ -56,8 +56,9 @@ finding.
 | `static` | regex/AST assertion over produced source | lowest |
 | `robot` | a Robot verb against the app's self-report | mid |
 | `playwright` | platform truth via the `arena-locate` skill | high |
+| `measure` | platform truth without a model: `arena measure` reads geometry and computed styles from headless Chromium | mid |
 
-All four tiers are wired. `robot` + `playwright` need a live app: `arena
+All five tiers are wired. `robot` + `playwright` need a live app: `arena
 build <proj> --robot`, then `arena live <proj>` (serve + relay + headless
 client) stays up while `arena score --locate-dir …` verifies. `live` serves
 deep links: a path with no file extension that isn't a file gets
@@ -65,6 +66,19 @@ deep links: a path with no file extension that isn't a file gets
 still a 404. The locator is
 the `arena-locator` subagent; its `{passed, evidence}` replies persist via
 `arena verdict`. Items with no live app or verdict `skip` (never for/against).
+
+`measure` items hold a deterministic design check in
+`[item.assertion.measure]` (`check = "tap_targets"`, `"contrast"`,
+`"grouped"`, … — the full list is `MeasureSpec` in
+`spine/src/measure/mod.rs`). `arena measure <scenario> --base-url <url>
+--out <run>/measure [--screens <run>/screens]` loads each item's pages in
+a fresh headless Chromium page, does the clicks and key presses its check
+needs, and writes the raw facts (boxes, composited colours, accessible
+names, text) to `<item_id>.json`; `arena score --measure-dir` judges them.
+The verdict is a pure function of the facts, so re-scoring never changes
+it. `--screens` also photographs the scenario's `screens` pages at 390
+and 1280 px for the taste tool (`arena/taste`). The arm runner measures
+right after `arena live` comes up and passes `--measure-dir` on finish.
 
 ## Item classes
 

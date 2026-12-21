@@ -5,6 +5,7 @@
 //! mechanically-true assertion plus evidence.
 
 pub mod compile;
+pub mod measure;
 pub mod playwright;
 pub mod robot;
 pub mod static_ast;
@@ -22,6 +23,10 @@ pub struct RunContext {
     /// by the `arena-locate` agent for the Playwright tier. `None` when no
     /// locator pass ran (the Playwright tier then skips).
     pub locate_dir: Option<PathBuf>,
+    /// Directory holding per-item measure facts (`<item_id>.json`) written
+    /// by `arena measure`. `None` when no measure pass ran (the Measure
+    /// tier then skips).
+    pub measure_dir: Option<PathBuf>,
 }
 
 impl RunContext {
@@ -32,6 +37,7 @@ impl RunContext {
             project_dir,
             transcript_path: None,
             locate_dir: None,
+            measure_dir: None,
         }
     }
 }
@@ -81,5 +87,6 @@ pub fn verifier_for(tier: Tier) -> Box<dyn Verifier> {
         Tier::Static => Box::new(static_ast::StaticAstVerifier),
         Tier::Robot => Box::new(robot::RobotVerifier),
         Tier::Playwright => Box::new(playwright::PlaywrightVerifier),
+        Tier::Measure => Box::new(measure::MeasureVerifier),
     }
 }

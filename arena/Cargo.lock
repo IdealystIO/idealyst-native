@@ -22,12 +22,14 @@ name = "arena-spine"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64",
  "glob",
  "regex",
  "robot-relay",
  "serde",
  "serde_json",
  "toml",
+ "tungstenite",
 ]
 
 [[package]]

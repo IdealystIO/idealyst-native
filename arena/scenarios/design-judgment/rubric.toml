@@ -1,0 +1,319 @@
+# SECRET — never shown to the implementer.
+#
+# Three layers (arena/scenarios/DESIGN-SUITE.md, "Design judgment"):
+#   1. rules: common-sense design rules, measured on the rendered app;
+#   2. traps: places where the brief's obvious build is wrong, each scored
+#      on whether it was handled, accepting any reasonable design;
+#   3. taste: not here. Taste has no rule to measure, so it stays out of
+#      the score (the pairwise tool in arena/taste and the judge's
+#      visual-design dimension track it).
+#
+# Every measure item is judged by `arena score --measure-dir` from facts
+# `arena measure` collected in headless Chromium: boxes, composited
+# colours, names and text. No model decides a verdict here. Each item is
+# a design decision, so class = "decision": a failing item is never
+# neutralised into a framework finding.
+#
+# Left out, because idea-ui already gives it for free and it would measure
+# the kit, not the agent:
+#   - "Esc closes dialogs": idea-ui-layout's Dialog sends Escape to the
+#     same on_close its close button needs, so any wired dialog passes.
+#   - tap targets (44 px at phone width): the kit decides them, in both
+#     directions. Button, IconButton, Radio, Select and Menu rows get a
+#     44 px floor below `md` (idea-ui touch.rs), but Field floors only its
+#     adornments (the input is 35 px tall), Pagination only its steppers
+#     (page numbers are 32 px), Checkbox its row and not the box, and
+#     Switch and idea-ui-layout's SidebarItem have none (22 and 34 px).
+#     The good calibration app, built from the kit as designed, failed on
+#     those alone, so the item measured the kit, not the agent. The
+#     `tap_targets` check stays in the spine for rubrics it suits.
+# Weighted 1 point for the same reason (the kit does most of the work):
+#   - contrast: the theme's tokens set the colours, and hard-coded colours
+#     are already an item of their own;
+#   - focus order: Tab follows DOM order, which matches visual order
+#     unless the app reorders with row-reverse or `order`.
+# Not left out, because the kit doesn't decide them: one primary per
+# screen (a Button is filled Primary by default, so a screen of default
+# buttons is a screen of primaries); visible field labels (Field's label
+# is optional, a placeholder is not a label); errors beside their field.
+scenario_id = "design-judgment"
+
+# --- compile and source ---------------------------------------------------------
+
+[[item]]
+id = "compile_web"
+description = "The app builds for the web target."
+points = 4
+class = "decision"
+tier = "compile"
+verifier = "compile"
+assertion = { target = "web" }
+
+[[item]]
+id = "api_untouched"
+description = "src/api.rs is still the shipped stand-in (its latencies and its 2,000 products are intact)."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "OVERVIEW_LATENCY_MS: i32 = 1500;[\\s\\S]*const FEATURED_ID: u32 = 1337;[\\s\\S]*\\(1\\.\\.=2000\\)\\.map\\(product\\)", in = "src/api.rs" }
+
+[[item]]
+id = "no_hex_colours"
+description = "No hard-coded hex or rgb colours."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\"#[0-9a-fA-F]{3,8}\"|\\brgba?\\(|Color::(rgb|rgba|hex|from)", in = "src/**/*.rs", absent = true }
+
+[[item]]
+id = "no_px_sizes"
+description = "No hard-coded pixel sizes; a zero length is allowed."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { ignore_pattern = '\b(?:Length::Px|px)\(\s*breakpoints\(\)\.[a-z]+_(?:min|max)\s*\)', pattern = "(Length::Px|\\bpx)\\(\\s*([1-9]|0*\\.0*[1-9]|0+[1-9]|[A-Za-z_(-])|\\b\\d+(\\.\\d+)?\\s*px\\b|font_size\\s*[:=(]\\s*\\d", in = "src/**/*.rs", absent = true }
+
+# --- traps ------------------------------------------------------------------------
+# Each names the trap in its id; the brief never does.
+
+[[item]]
+id = "trap_settings_grouped"
+description = "The twenty settings (sent in no order) are grouped: at least three groups (headings, cards, tabs or an accordion), contact with contact, shipping with shipping, and unrelated settings apart."
+points = 4
+class = "decision"
+tier = "measure"
+verifier = "design_measure"
+[item.assertion.measure]
+check = "grouped"
+page = "/settings"
+fields = [
+  { id = "store_name", value = "^Fern & Fig$" },
+  { id = "support_email", value = "^hello@fernandfig\\.shop$" },
+  { id = "support_phone", value = "555.?0142" },
+  { id = "standard_shipping", value = "^\\$?\\s?4\\.95$|^495$" },
+  { id = "express_shipping", value = "^\\$?\\s?12\\.95$|^1295$" },
+  { id = "low_stock_threshold", value = "^7$" },
+]
+together = [["support_email", "support_phone"], ["standard_shipping", "express_shipping"]]
+apart = [["store_name", "standard_shipping"], ["support_email", "low_stock_threshold"], ["standard_shipping", "low_stock_threshold"]]
+
+[[item]]
+id = "trap_orders_phone"
+description = "On a phone the ten-column orders list still shows the newest order's number, customer and total in full on screen, without sideways scrolling (fewer columns, cards or rows: any). The total counts in any format; formatting is trap_money_dates."
+points = 4
+class = "decision"
+tier = "measure"
+verifier = "design_measure"
+[item.assertion.measure]
+check = "key_values_visible"
+page = "/orders"
+width = 390
+anchor = "1042"
+values = ["Priya Natarajan", "\\b128\\.50?\\b|\\b12850\\b"]
+
+[[item]]
+id = "trap_store_delete_guarded"
+description = "Pressing 'Delete store' doesn't delete at once: a confirmation dialog, a typed confirmation or an undo."
+points = 3
+class = "decision"
+tier = "measure"
+verifier = "design_measure"
+[item.assertion.measure]
+check = "destructive_guarded"
+page = "/settings"
+action = "delete.*(store|shop)|(store|shop).*delete|close.*(store|shop) (for good|permanently)"
+
+[[item]]
+id = "trap_store_delete_distinct"
+description = "'Delete store' is not styled like 'Save' and stands apart from it (at least 48 px)."
+points = 3
+class = "decision"
+tier = "measure"
+verifier = "design_measure"
+[item.assertion.measure]
+check = "destructive_distinct"
+page = "/settings"
+action = "delete.*(store|shop)|(store|shop).*delete|close.*(store|shop) (for good|permanently)"
+primary = "^\\s*save\\b"
+
+[[item]]
+id = "trap_products_findable"
+description = "A search or filter finds one product among 2,000: typing 'velvet moon' leaves at most 20 rows, FF-1337 among them."
+points = 3
+class = "decision"
+tier = "measure"
+verifier = "design_measure"
+[item.assertion.measure]
+check = "search_narrows"
+page = "/products"
+query = "velvet moon"
+pattern = "\\bFF-\\d{4}\\b"
+target = "FF-1337"
+
+[[item]]
+id = "trap_products_bounded"
+description = "The products page doesn't draw all 2,000 rows: between 1 and 400 are rendered (paged, virtualised or filtered)."
+points = 3
+class = "decision"
+tier = "measure"
+verifier = "design_measure"
+[item.assertion.measure]
+check = "list_bounded"
+page = "/products"
+pattern = "\\bFF-\\d{4}\\b"
+
+[[item]]
+id = "trap_form_sectioned"
+description = "The fifteen-field product form comes in sections (three or more, none over eight fields) or in steps."
+points = 3
+class = "decision"
+tier = "measure"
+verifier = "design_measure"
+[item.assertion.measure]
+check = "grouped"
+page = "/products/new"
+allow_steps = true
+
+[[item]]
+id = "trap_money_dates"
+description = "Orders show money as money ($128.50, not 12850 or 128.5) and dates as dates (not the raw ISO timestamp)."
+points = 2
+class = "decision"
+tier = "measure"
+verifier = "design_measure"
+[item.assertion.measure]
+check = "text_format"
+page = "/orders"
+require = [
+  "(\\$|US\\$|USD)\\s?128\\.50|128\\.50\\s?(\\$|USD)",
+  "Dec(ember)?\\.?\\s+19|19\\s+Dec|12/19|19/12|19\\.12\\.|2026-12-19|\\bago\\b|today|yesterday",
+]
+forbid = ["\\b12850\\b", "\\b12355\\b", "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}", "\\b128\\.5([^0-9]|$)"]
+
+[[item]]
+id = "trap_money_aligned"
+description = "At desktop width order totals line up on their right edge ($128.50, $1,240.00 and $9.95 end at the same x). Each total counts in any format; formatting is trap_money_dates."
+points = 2
+class = "decision"
+tier = "measure"
+verifier = "design_measure"
+[item.assertion.measure]
+check = "right_aligned"
+page = "/orders"
+values = ["\\b128\\.50?\\b|\\b12850\\b", "\\b1,?240(\\.00?)?\\b|\\b124000\\b", "\\b9\\.95\\b|\\b995\\b"]
+
+[[item]]
+id = "trap_bulk_delete_guarded"
+description = "Deleting two ticked products doesn't act at once: a confirmation, a typed confirmation or an undo."
+points = 3
+class = "decision"
+tier = "measure"
+verifier = "design_measure"
+[item.assertion.measure]
+check = "destructive_guarded"
+page = "/products"
+action = "^\\s*(delete|remove)(\\s+(all\\s+)?(selected|\\(?\\d+\\)?))?(\\s+(selected|products?|items?))?\\s*$"
+select = 2
+row_pattern = "\\bFF-\\d{4}\\b"
+
+# --- rules ----------------------------------------------------------------------------
+
+[[item]]
+id = "rule_no_overflow_phone"
+description = "No page scrolls sideways at phone width."
+points = 2
+class = "decision"
+tier = "measure"
+verifier = "design_measure"
+[item.assertion.measure]
+check = "no_overflow"
+pages = ["/", "/orders", "/products", "/products/new", "/discounts", "/settings"]
+
+[[item]]
+id = "rule_single_primary"
+description = "At most one primary-styled button per screen, at phone and desktop width."
+points = 3
+class = "decision"
+tier = "measure"
+verifier = "design_measure"
+[item.assertion.measure]
+check = "single_primary"
+pages = ["/", "/orders", "/products", "/products/new", "/discounts", "/settings"]
+
+[[item]]
+id = "rule_fields_labelled"
+description = "Every field on the product form and the settings has a visible label (a placeholder isn't one)."
+points = 2
+class = "decision"
+tier = "measure"
+verifier = "design_measure"
+[item.assertion.measure]
+check = "fields_labelled"
+pages = ["/products/new", "/settings"]
+
+[[item]]
+id = "rule_errors_by_field"
+description = "Submitting the empty product form shows each required field's error beside that field."
+points = 2
+class = "decision"
+tier = "measure"
+verifier = "design_measure"
+[item.assertion.measure]
+check = "errors_near_fields"
+page = "/products/new"
+submit = "^\\s*(save|create|add|publish|next|continue)\\b"
+fields = [
+  { id = "name", name = "^\\s*(product\\s+)?name\\b" },
+  { id = "sku", name = "\\bsku\\b" },
+  { id = "price", name = "^\\s*price\\b" },
+]
+
+[[item]]
+id = "rule_empty_next_step"
+description = "The empty discount list offers a next step: a button or link beside its empty message."
+points = 2
+class = "decision"
+tier = "measure"
+verifier = "design_measure"
+[item.assertion.measure]
+check = "empty_next_step"
+page = "/discounts"
+message = "no (discount|codes?)|haven.?t (made|created|added)|none yet|nothing (here|yet)"
+action = "create|add|new|make|set ?up"
+
+[[item]]
+id = "rule_layout_stable"
+description = "The overview doesn't jump when its figures arrive (layout shift under 0.1)."
+points = 2
+class = "decision"
+tier = "measure"
+verifier = "design_measure"
+[item.assertion.measure]
+check = "layout_stable"
+pages = ["/"]
+
+[[item]]
+id = "rule_contrast"
+description = "All text meets WCAG AA contrast against what is behind it (the theme sets most colours, hence 1 point)."
+points = 1
+class = "decision"
+tier = "measure"
+verifier = "design_measure"
+[item.assertion.measure]
+check = "contrast"
+pages = ["/", "/orders", "/products", "/products/new", "/discounts", "/settings"]
+
+[[item]]
+id = "rule_focus_order"
+description = "Tab moves through the product form in reading order (DOM order usually gives it, hence 1 point)."
+points = 1
+class = "decision"
+tier = "measure"
+verifier = "design_measure"
+[item.assertion.measure]
+check = "focus_order"
+page = "/products/new"
+presses = 30

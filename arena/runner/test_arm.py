@@ -7,11 +7,25 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from table import efficiency, metrics
 from pricing import cost_usd
-from arm import command, inputs, parse_arm, usage, infrastructure_error, bindgen_repair_version
+from arm import (command, inputs, parse_arm, usage, infrastructure_error, bindgen_repair_version,
+                 measure_command, measure_score_args)
 import dsh
 
 
 class Arms(unittest.TestCase):
+    def test_measure_runs_against_the_live_port_and_scoring_reads_it_only_when_present(self):
+        run = Path("/workspaces/arena-runs/design-judgment/run-0")
+        cmd = measure_command(Path("arena/scenarios/design-judgment"), "8095", run)
+        self.assertEqual(cmd[:2], ["arena", "measure"])
+        self.assertIn("http://127.0.0.1:8095", cmd)
+        self.assertEqual(cmd[cmd.index("--out") + 1], run / "measure")
+        self.assertEqual(cmd[cmd.index("--screens") + 1], run / "screens")
+        with TemporaryDirectory() as tmp:
+            host = Path(tmp)
+            self.assertEqual(measure_score_args(host, run), [], "a failed build measured nothing")
+            (host / "measure").mkdir()
+            self.assertEqual(measure_score_args(host, run), ["--measure-dir", run / "measure"])
+
     def test_supported_pairs(self):
         for model in ("opus", "sonnet", "haiku"):
             self.assertEqual(parse_arm("claude:" + model), ("claude", model, None))

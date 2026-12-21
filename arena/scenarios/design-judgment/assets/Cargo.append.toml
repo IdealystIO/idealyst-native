@@ -1,0 +1,4 @@
+# The kit the scenario names, so neither arm spends turns finding it.
+[dependencies]
+idea-ui = { path = "__IDEALYST_FRAMEWORK__/crates/ui/idea-ui" }
+idea-ui-layout = { path = "__IDEALYST_FRAMEWORK__/crates/ui/idea-ui-layout" }

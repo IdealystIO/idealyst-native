@@ -33,6 +33,11 @@ pub enum Tier {
     /// Platform truth via a locator skill driving Playwright. The skill may
     /// use an LLM to *locate and act*, but returns a binary observable.
     Playwright,
+    /// Platform truth measured without an LLM: `arena measure` reads
+    /// geometry and computed styles from headless Chromium into a facts
+    /// file, and [`crate::measure::evaluate`] judges it
+    /// (`assertion.measure` holds the check).
+    Measure,
 }
 
 /// Tier-specific check parameters. All fields optional; each verifier reads
@@ -67,6 +72,11 @@ pub struct Assertion {
     pub expect_name: Option<String>,
     /// Robot verb to invoke (arena/signals/nav/…).
     pub verb: Option<String>,
+
+    // --- measure ---
+    /// The deterministic design check (`[item.assertion.measure]`, `check`
+    /// names the variant).
+    pub measure: Option<crate::measure::MeasureSpec>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -113,6 +123,9 @@ impl Rubric {
         for (i, item) in self.items.iter().enumerate() {
             if self.items[..i].iter().any(|p| p.id == item.id) {
                 anyhow::bail!("duplicate rubric item id '{}'", item.id);
+            }
+            if item.tier == Tier::Measure && item.assertion.measure.is_none() {
+                anyhow::bail!("measure item '{}' has no [item.assertion.measure] check", item.id);
             }
             if let Some(dep) = &item.depends_on {
                 if !self.items.iter().any(|p| &p.id == dep) {

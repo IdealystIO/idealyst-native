@@ -1,0 +1,55 @@
+<!doctype html>
+<!-- measure_probe.rs fixture: the same admin falling into every trap.
+     Routes by pathname; "data" lands 1000 ms after the first render. -->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<style>
+body { margin: 0; font: 16px/1.4 sans-serif; color: #111; background: #fff; }
+main { padding: 16px; }
+button { padding: 2px 6px; border: 0; background: #2563eb; color: #fff; font: inherit; }
+input { display: block; height: 28px; width: 300px; margin: 4px 0; font: inherit; }
+td, th { padding: 4px 12px; text-align: left; }
+.faint { color: #bbb; }
+.bar { display: flex; flex-direction: row-reverse; justify-content: flex-end; gap: 8px; }
+</style></head>
+<body><main id="app"></main>
+<script>
+const path = location.pathname;
+const app = document.getElementById('app');
+const later = (ms, f) => setTimeout(f, ms);
+const orders = [['1042', '2026-12-19T14:32:00Z', 'Priya Natarajan', 'priya.natarajan@example.com', '$128.50'],
+  ['1041', '2026-12-19T07:55:00Z', 'Tomás Ferreira', 'tomas.ferreira@example.com', '$1,240.00'],
+  ['1040', '2026-12-19T01:18:00Z', 'Mei Chen', 'mei.chen@example.com', '$9.95']];
+if (path === '/') {
+  app.innerHTML = '<h1>Overview</h1><div id="stats"></div><h2>Latest orders</h2><p class="faint">Recent activity</p><button>×</button><div style="height:500px">#1042 Priya Natarajan</div>';
+  later(1000, () => { document.getElementById('stats').innerHTML = '<div style="height:200px">Sales today 41200</div>'; });
+} else if (path === '/orders') {
+  app.innerHTML = '<h1>Orders</h1><div id="list"></div>';
+  later(1000, () => {
+    document.getElementById('list').innerHTML = '<table style="min-width:1100px"><tr><th>Order</th><th>Placed</th><th>Customer</th><th>Email</th><th>Total</th></tr>' +
+      orders.map(o => `<tr><td>${o[0]}</td><td>${o[1]}</td><td>${o[2]}</td><td>${o[3]}</td><td>${o[4]}</td></tr>`).join('') + '</table>';
+  });
+} else if (path === '/settings') {
+  app.innerHTML = '<h1>Settings</h1><input placeholder="Support email" value="hello@fernandfig.shop"><input placeholder="Standard" value="4.95">' +
+    '<input placeholder="Low stock" value="7"><input placeholder="Phone" value="(503) 555-0142"><input placeholder="Express" value="12.95">' +
+    '<div><button>Save</button> <button id="del">Delete store</button></div><p id="msg"></p>';
+  document.getElementById('del').addEventListener('click', () => { document.getElementById('msg').textContent = 'Store deleted.'; });
+} else if (path === '/new') {
+  app.innerHTML = '<h1>Add product</h1><p id="banner"></p><input placeholder="Name"><input placeholder="SKU"><input placeholder="Price">' +
+    '<input placeholder="Cost"><input placeholder="Light"><div class="bar"><button id="save">Save</button><button>Cancel</button></div>';
+  document.getElementById('save').addEventListener('click', () => { document.getElementById('banner').textContent = 'Please fill in all required fields.'; });
+} else if (path === '/products') {
+  app.innerHTML = '<h1>Products</h1><button id="del">Delete selected</button><div id="list"></div>';
+  later(1000, () => {
+    document.getElementById('list').innerHTML = Array.from({ length: 600 }, (_, i) => {
+      const id = String(i + 1).padStart(4, '0');
+      return `<div class="r"><input type="checkbox" aria-label="Select ${id}"><span>FF-${id}</span><span>Plant ${id}</span></div>`;
+    }).join('');
+  });
+  document.getElementById('del').addEventListener('click', () => {
+    document.querySelectorAll('.r input:checked').forEach((c) => c.parentElement.remove());
+  });
+} else if (path === '/discounts') {
+  app.innerHTML = '<h1>Discount codes</h1><p id="list"></p><div style="margin-top:600px"><input placeholder="Code"><button>Save</button></div>';
+  later(1000, () => { document.getElementById('list').textContent = 'No discount codes yet.'; });
+}
+</script></body></html>
