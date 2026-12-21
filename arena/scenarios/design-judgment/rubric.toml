@@ -234,7 +234,7 @@ pages = ["/", "/orders", "/products", "/products/new", "/discounts", "/settings"
 
 [[item]]
 id = "rule_single_primary"
-description = "At most one primary-styled button per screen, at phone and desktop width."
+description = "At most one primary-styled button per screen, at phone and desktop width. The same action filled in two places (a header Save and an end-of-form Save) is two; an empty state's next step may repeat the header's action."
 points = 3
 class = "decision"
 tier = "measure"
@@ -242,6 +242,7 @@ verifier = "design_measure"
 [item.assertion.measure]
 check = "single_primary"
 pages = ["/", "/orders", "/products", "/products/new", "/discounts", "/settings"]
+empty_message = "no (discount|codes?)|haven.?t (made|created|added)|none yet|nothing (here|yet)"
 
 [[item]]
 id = "rule_fields_labelled"

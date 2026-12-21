@@ -273,7 +273,7 @@ impl Collector<'_> {
         match spec {
             TapTargets { pages, width, .. } | NoOverflow { pages, width } => self.views(pages, &[*width]),
             Contrast { pages, widths, .. }
-            | SinglePrimary { pages, widths }
+            | SinglePrimary { pages, widths, .. }
             | FieldsLabelled { pages, widths }
             | LayoutStable { pages, widths, .. } => self.views(pages, widths),
             FocusOrder { page, width, presses, .. } => {

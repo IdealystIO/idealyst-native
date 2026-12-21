@@ -155,7 +155,9 @@ layers.
 at phone (390 px) and desktop (1280 px) width by the measure tier
 (`arena measure`, headless Chromium, no model): no page scrolls sideways
 on a phone; at most one primary-styled button per screen (two buttons
-sharing a saturated fill are two primaries); every form field has a
+sharing a saturated fill are two primaries, even for the same action, as
+a header Save and an end-of-form Save; only an empty state's next step
+may repeat the header's action); every form field has a
 visible label (a placeholder is not one); submitting the empty product
 form puts each required field's error beside that field; the empty
 discount list offers a next step beside its message; the overview's

@@ -152,10 +152,20 @@ pub enum MeasureSpec {
     /// no letter (a page number such as idea-ui Pagination's current page,
     /// which carries no ARIA state) mark where you are, not an action.
     /// Navigation doesn't count either.
+    ///
+    /// The same action as a filled button in two places (a header Save and
+    /// an end-of-form Save) is still two primaries. With `empty_message`,
+    /// one exception: a button below or beside a text matching it, within
+    /// `max_gap` (the placement [`MeasureSpec::EmptyNextStep`] accepts), is
+    /// an empty state's next step and may repeat the header's action.
     SinglePrimary {
         pages: Vec<String>,
         #[serde(default = "both_widths")]
         widths: Vec<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        empty_message: Option<String>,
+        #[serde(default = "next_step_gap")]
+        max_gap: f64,
     },
     /// Every field has a visible label beside or above it. A search or
     /// filter box may rely on its accessible name.
@@ -592,6 +602,18 @@ fn at(v: &View) -> String {
     format!("{}@{}", v.page, v.width)
 }
 
+/// `c` ends above where the message `m` starts: the page's header or
+/// navigation, not something that follows the message.
+fn wholly_above(c: &Control, m: &TextRun) -> bool {
+    c.rect.y + c.rect.h <= m.rect.y
+}
+
+/// `c` is the next step an empty state's message `m` offers: below or
+/// beside it, within `max_gap`.
+fn next_step_of(m: &TextRun, c: &Control, max_gap: f64) -> bool {
+    !wholly_above(c, m) && m.rect.gap(&c.rect) <= max_gap
+}
+
 /// Judge one item's facts against its spec. Pure: same inputs, same verdict.
 pub fn evaluate(spec: &MeasureSpec, facts: &Facts) -> Verdict {
     if let Some(e) = &facts.error {
@@ -681,18 +703,24 @@ fn evaluate_inner(spec: &MeasureSpec, f: &Facts) -> Result<Verdict, Verdict> {
                 fail(sample(&bad))
             }
         }
-        MeasureSpec::SinglePrimary { .. } => {
+        MeasureSpec::SinglePrimary { empty_message, max_gap, .. } => {
             if f.views.is_empty() {
                 return Err(fail("no pages measured"));
             }
+            let empty = empty_message.as_deref().map(regex).transpose()?;
             let mut bad = Vec::new();
             for v in &f.views {
+                let messages: Vec<&TextRun> = match &empty {
+                    Some(re) => v.snapshot.texts.iter().filter(|t| !t.nav && re.is_match(&t.text)).collect(),
+                    None => Vec::new(),
+                };
                 let accents: Vec<&Control> = v
                     .snapshot
                     .controls
                     .iter()
                     .filter(|c| c.role == "button" && !c.nav && !c.state && !c.field && is_accent_fill(c))
                     .filter(|c| c.name.chars().any(char::is_alphabetic))
+                    .filter(|c| !messages.iter().any(|m| next_step_of(m, c, *max_gap)))
                     .collect();
                 // Cluster by fill: same-looking accent buttons.
                 let mut clusters: Vec<(Rgba, Vec<&str>)> = Vec::new();
@@ -1005,7 +1033,7 @@ fn evaluate_inner(spec: &MeasureSpec, f: &Facts) -> Result<Verdict, Verdict> {
                 .flat_map(|m| {
                     actions
                         .iter()
-                        .filter(move |c| c.rect.y + c.rect.h > m.rect.y)
+                        .filter(move |c| !wholly_above(c, m))
                         .map(move |c| (m, c, m.rect.gap(&c.rect)))
                 })
                 .min_by(|a, b| a.2.total_cmp(&b.2));

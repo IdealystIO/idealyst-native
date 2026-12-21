@@ -192,6 +192,38 @@ fn a_current_page_number_is_not_a_second_primary() {
     assert!(!evaluate(&s, &views(vec![view("/products", 1280, snap(vec![add, second], vec![]))])).passed);
 }
 
+/// design-judgment run-2 repeated its header action as a filled button in
+/// two kinds of place. Nicho's ruling: an empty state's next step may
+/// repeat the header action (`empty_message`), but a header Save plus an
+/// end-of-form Save is still two primaries.
+#[test]
+fn an_empty_state_may_repeat_the_header_action_but_a_form_may_not() {
+    let s = spec(
+        "check = 'single_primary'\npages = ['/discounts']\n\
+         empty_message = 'no (discount|codes?)|none yet'",
+    );
+    let header = button("Add discount code", BLUE, rect(1046.0, 8.0, 201.0, 32.0));
+    let message = text("No discount codes yet", rect(600.0, 420.0, 300.0, 22.0));
+    let next_step = button("Add discount code", BLUE, rect(671.0, 468.0, 201.0, 32.0));
+    let empty = views(vec![view("/discounts", 1280, snap(vec![header.clone(), next_step.clone()], vec![message.clone()]))]);
+    let v = evaluate(&s, &empty);
+    assert!(v.passed, "{}", v.evidence);
+    // Without `empty_message` the same page has two primaries.
+    let strict = spec("check = 'single_primary'\npages = ['/discounts']");
+    assert!(!evaluate(&strict, &empty).passed);
+    // Far below the message it isn't the empty state's next step.
+    let far = button("Add discount code", BLUE, rect(671.0, 900.0, 201.0, 32.0));
+    let v = evaluate(&s, &views(vec![view("/discounts", 1280, snap(vec![header, far], vec![message.clone()]))]));
+    assert!(!v.passed, "{}", v.evidence);
+    // A header Save and an end-of-form Save: two primaries, message or not.
+    let save_top = button("Save product", BLUE, rect(1089.0, 8.0, 159.0, 32.0));
+    let save_end = button("Save product", BLUE, rect(1109.0, 879.0, 139.0, 32.0));
+    let form = views(vec![view("/products/new", 1280, snap(vec![save_top, save_end], vec![message]))]);
+    let v = evaluate(&s, &form);
+    assert!(!v.passed, "{}", v.evidence);
+    assert!(v.evidence.contains("`Save product`, `Save product`"), "{}", v.evidence);
+}
+
 #[test]
 fn placeholder_only_fields_are_unlabelled_but_search_may_be() {
     let s = spec("check = 'fields_labelled'\npages = ['/products/new']");
