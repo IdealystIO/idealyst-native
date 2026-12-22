@@ -84,6 +84,30 @@ enter fade's first frame. Its portal root is placed as the browser's is
 `data-ssr-portal`), so it covers the page instead of sitting in document
 flow. Tests: `crates/backend/ssr/tests/open_overlay.rs`.
 
+## `on_mount` runs on the client only
+
+A view's `on_mount` means "realized on a live host", as React's
+`useEffect` runs only in the browser: the server render (`render_*`,
+`export_site`, `axum::router`) never runs it, and neither does the email
+backend. The hydrating client runs it when it adopts the view. So a flag
+`on_mount` sets gates content that should appear only once the page is
+live, with no `cfg!(target_arch = "wasm32")`:
+
+```rust
+let live = signal(false);
+ui! {
+    view {
+        if live.get() { LiveChart() } else { image(src = "/assets/chart.png") }
+    }.on_mount(move |_| live.set(true))
+}
+```
+
+The static HTML has the image; the client swaps in the chart after it
+hydrates. `bind(ref)` and `on_handle` still receive the handle on the
+server (the server's handle answers no geometry). A backend reports this
+with `caps::ViewOps::runs_mount_hooks` (default `true`; SSR and email
+return `false`). Tests: `crates/backend/ssr/tests/on_mount.rs`.
+
 ## Accessibility in the static HTML
 
 Every primitive writes the role and ARIA attributes the web backend writes

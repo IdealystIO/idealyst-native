@@ -230,6 +230,12 @@ impl caps::ViewOps for EmailBackend {
     fn create_view(&mut self, _a11y: &AccessibilityProps) -> Self::Node {
         nref(HtmlNode::new("div"))
     }
+
+    /// An email is serialized once and never runs, so no view is ever
+    /// mounted live.
+    fn runs_mount_hooks(&self) -> bool {
+        false
+    }
 }
 
 impl caps::InputOps for EmailBackend {}

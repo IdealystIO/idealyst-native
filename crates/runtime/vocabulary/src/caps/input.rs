@@ -23,6 +23,18 @@ pub trait ViewOps: Host {
     fn make_view_handle(&self, node: &Self::Node) -> ViewHandle {
         ViewHandle::new(Rc::new(()), &noop::NoopViewOps)
     }
+
+    /// Whether a view's `on_mount` hooks run on this host. "Mounted"
+    /// means realized on a live host, where the node will be shown and
+    /// its handle acted on, as React's `useEffect` runs only in the
+    /// browser. A host that only serializes the tree and drops it (SSR,
+    /// static email) returns `false`, so a hook that starts work, or sets
+    /// a flag that gates client-only content, runs once the page is live
+    /// and never in the static HTML. `bind(ref)` and `on_handle` still
+    /// receive the handle everywhere. Default `true`.
+    fn runs_mount_hooks(&self) -> bool {
+        true
+    }
 }
 
 /// Raw input channels installed on already-created nodes: touch, wheel,

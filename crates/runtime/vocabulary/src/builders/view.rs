@@ -38,6 +38,7 @@ pub fn view() -> ViewBuilder {
             keyboard_avoid: None,
             a11y: AccessibilityProps::default(),
             ref_fill: None,
+            on_mount: None,
         },
         children: Vec::new(),
     }
@@ -186,6 +187,22 @@ impl ViewBuilder {
     /// get the handle, in the order they were chained.
     pub fn on_handle(mut self, fill: impl FnOnce(ViewHandle) + 'static) -> Self {
         self.prim.ref_fill = Some(match self.prim.ref_fill.take() {
+            None => Box::new(fill),
+            Some(first) => Box::new(move |h: ViewHandle| {
+                first(h.clone());
+                fill(h);
+            }),
+        });
+        self
+    }
+
+    /// Run `fill` with the handle when the view mounts on a live host —
+    /// synchronously in the mount handler, after the
+    /// [`on_handle`](Self::on_handle) receivers, and never on a host that
+    /// only serializes the tree (`caps::ViewOps::runs_mount_hooks`: SSR,
+    /// static email). Each call adds a hook, run in chain order.
+    pub fn on_mount(mut self, fill: impl FnOnce(ViewHandle) + 'static) -> Self {
+        self.prim.on_mount = Some(match self.prim.on_mount.take() {
             None => Box::new(fill),
             Some(first) => Box::new(move |h: ViewHandle| {
                 first(h.clone());

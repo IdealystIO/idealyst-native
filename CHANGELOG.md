@@ -6862,6 +6862,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A server render never runs `on_mount`** (`runtime-vocabulary` minor,
+  `backend-ssr` minor, `backend-email` patch; #3854). A view's `on_mount`
+  means "realized on a live host", as React's `useEffect` runs only in
+  the browser: SSR, SSG and the email backend skip it, and the hydrating
+  client runs it. A flag it sets now gates client-only content, which was
+  already in the exported HTML because the hook ran on the server.
+  `bind(ref)` and `on_handle` still receive the handle everywhere. A
+  backend reports it with the new `caps::ViewOps::runs_mount_hooks`
+  (default `true`). The remote codec carries `on_mount` apart from the
+  handle fill (part of version 29).
+  [SSR](docs/ssr.md#on_mount-runs-on-the-client-only).
+
 - **backend-ssr** — Server-rendered and exported pages carry the role and
   ARIA attributes the web backend writes, on every primitive (#3852). A
   `text` with `Role::Header` was a bare `<span>`, so an SSG page had no

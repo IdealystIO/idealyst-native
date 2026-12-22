@@ -376,6 +376,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
             on_text,
             on_focus_change,
             on_file_drop,
+            on_mount,
             children,
         } => {
             let (test_id, style, a11y, fill) = self::common(conn, common);
@@ -411,6 +412,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                     keyboard_avoid,
                     a11y,
                     ref_fill: fill_handle(conn, fill, Held::View),
+                    on_mount: fill_handle(conn, on_mount, Held::View),
                 }),
                 build_all(conn, children)?,
             )

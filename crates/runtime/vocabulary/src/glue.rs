@@ -4537,9 +4537,16 @@ impl GlueView {
     /// mount handler, so before its first paint. For a write the node must
     /// show from its first frame, which a value bound through a `Ref` (that
     /// reaches the node on its next change, or after mount) can miss.
-    /// Composes with [`bind`](Self::bind): both receive the handle.
+    /// Composes with [`bind`](Self::bind): both receive the handle, `bind`
+    /// first.
+    ///
+    /// "Mounts" means realized on a live host, as React's `useEffect`:
+    /// a server render (SSR, SSG) or a static email never runs it
+    /// (`caps::ViewOps::runs_mount_hooks`). A flag it sets gates content
+    /// that should appear only once the page is live, and work it starts
+    /// never runs on the server. See `docs/ssr.md`.
     pub fn on_mount(mut self, f: impl FnOnce(&ViewHandle) + 'static) -> Self {
-        self.b = self.b.on_handle(move |h| f(&h));
+        self.b = self.b.on_mount(move |h| f(&h));
         self
     }
 }

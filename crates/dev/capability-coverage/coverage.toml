@@ -319,6 +319,12 @@ status = "na"
 reason = "trait docs: SSR marks outlets for hydration; live backends have nothing to annotate"
 
 [[allow]]
+method = "ViewOps::runs_mount_hooks"
+backends = ["web", "macos", "ios", "android", "linux", "windows", "gpu", "terminal", "cpu"]
+status = "na"
+reason = "trait docs: live hosts run mount hooks (the default); only SSR and email, which serialize the tree, return false"
+
+[[allow]]
 method = "LifecycleOps::renders_lazy_chunks"
 backends = ["web"]
 status = "na"
@@ -393,12 +399,6 @@ method = "*"
 backends = ["ssr"]
 status = "na"
 reason = "static HTML render: no input, no updates after render, no handles or introspection. Exceptions are listed by exact method"
-
-[[allow]]
-method = "A11yOps::update_accessibility"
-backends = ["ssr"]
-status = "gap"
-reason = "server HTML should carry the ARIA attributes the web backend sets"
 
 [[allow]]
 method = "*"

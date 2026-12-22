@@ -450,6 +450,7 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
             on_text: p.on_text.map(|f| handler(move |e| f(e))),
             on_focus_change: p.on_focus_change.map(|f| handler(move |h: &bool| f(*h))),
             on_file_drop: p.on_file_drop.map(|f| handler(move |e: &WireFileDrop| f(&file_drop(e)))),
+            on_mount: super::handles::fill(p.on_mount, |n| runtime_shared::handles::ViewHandle::new(n, &super::handles::REMOTE_OPS)),
             children: encode_all(children),
         };
     }

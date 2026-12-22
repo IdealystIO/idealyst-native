@@ -136,7 +136,8 @@ pub mod wasm;
 ///   component props (`Button(activation)`, `Field(trailing_when)`,
 ///   `Field(on_paste)`): a field of one of those types, which a bundle used
 ///   to send as nothing, now carries its value.
-/// - 29: [`A11y`] carries `heading_level`.
+/// - 29: [`A11y`] carries `heading_level`; [`Node::View`] carries
+///   `on_mount`.
 pub const CODEC_VERSION: u32 = 29;
 
 /// A bundle-side callback id. Local to one bundle: a host serving several
@@ -204,6 +205,10 @@ pub enum Node {
         on_focus_change: Option<Cb>,
         /// Takes a [`WireFileDrop`].
         on_file_drop: Option<Cb>,
+        /// The view's `on_mount` hooks, called like `Common::fill` with
+        /// the app's handle id, and only where the app's host runs mount
+        /// hooks (CODEC_VERSION 29).
+        on_mount: Option<Cb>,
         children: Vec<Node>,
     },
     Pressable {

@@ -149,6 +149,15 @@ where
         let handle = backend.borrow().make_view_handle(&node);
         fill(handle);
     }
+    // Skipped on a host that only serializes the tree (SSR): "mounted"
+    // means realized where it will be shown (`ViewOps::runs_mount_hooks`).
+    if let Some(on_mount) = prim.on_mount {
+        let live = backend.borrow().runs_mount_hooks();
+        if live {
+            let handle = backend.borrow().make_view_handle(&node);
+            on_mount(handle);
+        }
+    }
     node
 }
 
