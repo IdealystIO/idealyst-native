@@ -1,0 +1,28 @@
+{
+  "format": 3, "kind": "component", "name": "Card",
+  "doc": "A surface with a title, content and an optional footer.",
+  "props": [
+    { "name": "title", "type": "text", "default": {"text": ""}, "label": true },
+    { "name": "elevated", "type": "bool", "default": {"bool": false} },
+    { "name": "footer", "type": "slot", "optional": true },
+    { "name": "children", "type": "children" }
+  ],
+  "sheets": {
+    "root": { "base": { "flex_direction": {"choice": "Column"}, "gap": {"token": "spacing-sm"},
+                        "padding": {"token": "spacing-md"}, "border_radius": {"token": "radius-md"},
+                        "background": {"token": "color-surface"} },
+              "axes": { "elevated": { "default": "off", "arms": {
+                "off": { "border_width": {"number": 1}, "border_color": {"token": "color-border"} },
+                "on":  { "opacity": {"number": 1} } } } } },
+    "title": { "base": { "font_size": {"token": "font-heading-size"}, "color": {"token": "color-text"} } }
+  },
+  "body": [
+    { "id": "root", "c": "view", "props": { "style": {"sheet": "root", "axes": {"elevated": {"prop": "elevated"}}} },
+      "children": [
+        { "id": "title", "c": "text", "props": { "style": {"sheet": "title"}, "content": {"prop": "title"} } },
+        { "id": "content", "slot": "children" },
+        { "id": "footer_if", "if": {"is_set": {"prop": "footer"}}, "then": [
+          { "id": "footer", "c": "view", "children": [ { "id": "footer_slot", "slot": "footer" } ] } ] }
+      ] }
+  ]
+}

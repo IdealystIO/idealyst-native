@@ -2,10 +2,10 @@
 //! (docs/specs/3868-design-primitives.md): `design_new`, `design_get`,
 //! `design_edit`, `design_check` and `vocabulary` read and write format-3
 //! token sets, themes, definitions and apps (`design_mcp::format3`).
-//! `design_preview` and `design_generate` still draw and generate format 2
-//! until the format-3 interpreter (WP-E) and codegen (WP-H) land; they
-//! refuse a format-3 file by name. Format-2 files are refused by the
-//! format-3 tools (D-5: no migration).
+//! `design_generate` writes their Rust (`format3::generate`, through
+//! `design_codegen::v3`). `design_preview` refuses a format-3 file by name
+//! for now. Format-2 files are refused by the format-3 tools (D-5: no
+//! migration).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -14,9 +14,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use base64::Engine as _;
 use design_model::{app::App, stock};
 use crate::browser::{self,Browser};
-use design_model::spell::{SpellItem, Spelled};
 use design_model::v3::{self, AppOp, DefKind, NodeKind, ThemeOp, TokenSetOp};
-use design_model::{check, outside_kit, snake_case, Diagnostic, Model, Severity, Vocabulary};
+use design_model::{snake_case, Model, Vocabulary};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::*;
@@ -514,84 +513,6 @@ impl DesignService {
         }
         Ok(())
     }
-
-    /// Layers 1–5 and the escape list, as text an agent reads.
-    fn report(root: &Path, model: &Model, vocab: &Vocabulary) -> (String, bool) {
-        let mut found = check(model, vocab);
-        found.extend(design_rules::rules(model, vocab));
-        found.extend(Self::theme_only(root, model, vocab));
-        if let Some(gap) = project::theme_install_gap(root) {
-            found.push(Diagnostic::warning("theme-install", None, None, gap));
-        }
-        let escapes = outside_kit(model, vocab);
-        let errors = found.iter().filter(|d| d.severity == Severity::Error).count();
-        let mut out = if found.is_empty() {
-            "No errors or warnings.".to_string()
-        } else {
-            format!("{errors} error(s), {} warning(s):\n{}", found.len() - errors, lines(&found))
-        };
-        let total = model.tree.walk().len();
-        if !escapes.is_empty() {
-            let list: Vec<String> = escapes.iter().map(|(id, tier)| format!("{id} ({})", tier.as_str())).collect();
-            out += &format!("\n{} of {total} nodes are outside the kit: {}", escapes.len(), list.join(", "));
-        }
-        (out, errors > 0)
-    }
-
-    /// `theme-only` over the code a model's escape nodes reach: its project
-    /// component files, sheet files and slot module. Errors under `strict_theme`.
-    fn theme_only(root: &Path, model: &Model, vocab: &Vocabulary) -> Vec<Diagnostic> {
-        let mut files: Vec<PathBuf> = outside_kit(model, vocab)
-            .into_iter()
-            .filter_map(|(id, _)| model.tree.find(&id).and_then(|n| n.c.clone()))
-            .filter_map(|c| vocab.component(&c).map(|s| PathBuf::from(&s.file)))
-            .chain(model.tree.walk().into_iter().filter_map(|n| {
-                let design_model::Value::Sheet(path) = n.props.get("style")? else {
-                    return None;
-                };
-                vocab.sheets.get(path).map(|s| PathBuf::from(&s.file))
-            }))
-            .map(|f| {
-                if f.is_absolute() {
-                    f
-                } else {
-                    root.ancestors().map(|a| a.join(&f)).find(|p| p.is_file()).unwrap_or(f)
-                }
-            })
-            .collect();
-        let slots = root.join(model.slots_path());
-        files.push(slots.clone());
-        files.sort();
-        files.dedup();
-        let mut out = Vec::new();
-        for file in files {
-            let path = file.strip_prefix(root).unwrap_or(&file).display();
-            if file != slots && !file.is_file() {
-                continue;
-            }
-            let result = lint::lint_file(&file, &lint::Config::default())
-                .map(|parsed| parsed.map_err(|e| format!("cannot parse slot file: {e}")))
-                .unwrap_or_else(|e| Err(format!("cannot read slot file: {e}")));
-            let found = match result {
-                Ok(found) => found,
-                Err(reason) => {
-                    if file == slots {
-                        out.push(Diagnostic::warning("theme-check-skipped", None, None, format!("{path}: {reason}")));
-                    }
-                    continue;
-                }
-            };
-            for d in found.into_iter().filter(|d| d.rule == "theme-only") {
-                let message = format!("{path}:{}: {}", d.line_start, d.message);
-                out.push(if model.strict_theme {
-                    Diagnostic::error("theme-only", None, None, message)
-                } else {
-                    Diagnostic::warning("theme-only", None, None, message)
-                });
-            }
-        }
-        out
-    }
 }
 
 /// The named type a style value is (or holds), for `vocabulary`.
@@ -620,33 +541,6 @@ fn shape_summary(s: &design_manifest::Shape) -> String {
         Shape::Tuple { items } => format!("({})", items.iter().map(shape_summary).collect::<Vec<_>>().join(", ")),
         Shape::Map { value, .. } => format!("map of {}", shape_summary(value)),
         Shape::Named { name } => name.clone(),
-    }
-}
-
-fn lines(found: &[Diagnostic]) -> String {
-    found
-        .iter()
-        .map(|d| {
-            let sev = if d.severity == Severity::Error { "error" } else { "warning" };
-            let at = match (&d.node, &d.at) {
-                (Some(n), Some(a)) => format!(" {n}.{a}"),
-                (Some(n), None) => format!(" {n}"),
-                (None, Some(a)) => format!(" {a}"),
-                (None, None) => String::new(),
-            };
-            format!("- {sev} [{}]{at}: {}", d.code, d.message)
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// The host's speller, over the protocol.
-struct HostSpeller<'a>(&'a DesignService);
-
-impl design_codegen::Speller for HostSpeller<'_> {
-    fn spell(&self, items: &[SpellItem]) -> Result<Vec<Spelled>, String> {
-        let (json, _) = self.0.host_request(json!({"op": "spell", "items": items})).map_err(|e| format!("{e:#}"))?;
-        serde_json::from_value(json).map_err(|e| e.to_string())
     }
 }
 
@@ -1101,83 +995,61 @@ impl DesignService {
         Ok(CallToolResult::success(content))
     }
 
-    #[tool(description = "Format 2 only until format-3 codegen lands. Generate the model's #[component] + ui! module (and, the first time, its slot stub: the hand-written functions it calls). write=true writes them into the crate; check=true then runs cargo check and returns its errors.")]
+    #[tool(description = "Generate Rust from a format-3 design file. A definition gives its #[component(declarative)] + component_styles! module and the modules of the project components it places; every generate also writes the token module (#[derive(Tokens)] and a constructor per theme mode, derived values as literals). A definition that calls navigate or hand-written fns gets, the first time, a slot stub (the functions, yours from then on). A token set or theme file generates the token module alone; an app generates its screens. write=true writes them under src/design/; check=true then runs cargo check and returns its errors.")]
     async fn design_generate(&self, Parameters(req): Parameters<GenerateRequest>) -> Result<CallToolResult, McpError> {
-        if let Some(why) = self.format3_pending(&req.path, "design_generate", "is generated once format-3 codegen lands (WP-H in docs/specs/3868-design-primitives.md)") {
-            return fail(why);
+        // Format 2 is refused by name here.
+        tri!(self.read3(&req.path));
+        let design = tri!(self.design());
+        let (report, errors) = self.report3(&design, &req.path);
+        if errors {
+            return fail(format!("{}: {report}", req.path));
         }
-        // Export always uses the real project vocabulary and source checks.
-        let mut project = self.clone();
-        project.project_host = true;
-        if !self.project_host {
-            project.vocab = Arc::default();
-        }
-        let root = tri!(project.root());
-        let vocab = tri!(project.vocab());
-        let app = tri!(project.app(&req.path));
-        let screens = match &app {
-            Some(app) => tri!(project.screens(app)),
-            None => vec![tri!(project.load(&req.path)).1],
-        };
-        let mut outputs = Vec::new();
-        for (i, model) in screens.iter().enumerate() {
-            let path = app.as_ref().map_or(&req.path, |a| &a.routes[i].screen);
-            let (report, errors) = Self::report(&root, model, &vocab);
-            if errors {
-                return fail(format!("{path}: {report}"));
-            }
-            outputs.push(tri!(design_codegen::generate(model, &vocab, &HostSpeller(self), path)));
-        }
-        if let Some(app) = app {
-            outputs.push(design_codegen::Output {
-                module: design_codegen::generate_app(&app, &screens, &vocab, &req.path),
-                module_path: format!("src/design/{}.rs", snake_case(&app.name)),
-                slots_path: String::new(),
-                slots_stub: String::new(),
-                slot_fns: vec![],
-            });
-        }
+        let mut options = design_codegen::v3::Options::default();
         let mut text = String::new();
-        for out in outputs {
-            if !req.write.unwrap_or(false) {
-                text += &format!("// {}\n{}\n", out.module_path, out.module);
-                if !out.slots_path.is_empty() {
-                    text += &format!("// {} (written once, then yours)\n{}", out.slots_path, out.slots_stub);
-                }
-                continue;
-            }
-            let module_file = root.join(&out.module_path);
-            let slots_file = root.join(&out.slots_path);
-            tri!(std::fs::create_dir_all(module_file.parent().expect("a file in a directory")));
-            tri!(std::fs::write(&module_file, &out.module));
-            text += &format!("Wrote {}.\n", out.module_path);
-            if out.slots_path.is_empty() {
-                text += &register_modules(&root, &module_file, None);
-                continue;
-            }
-            match std::fs::read_to_string(&slots_file) {
-                Ok(existing) => {
-                    let missing: Vec<&design_codegen::SlotFn> = out
-                        .slot_fns
-                        .iter()
-                        .filter(|s| !existing.contains(&format!("fn {}(", s.item)))
-                        .collect();
-                    if !missing.is_empty() {
-                        text += &format!("{} is missing these slot functions; add them:\n", out.slots_path);
-                        for s in missing {
-                            text += &format!("{}\n", s.stub);
-                        }
-                    }
-                }
-                Err(_) => {
-                    tri!(std::fs::write(&slots_file, &out.slots_stub));
-                    text += &format!("Wrote the slot stub {}: fill in each todo!() (it is yours from now on).\n", out.slots_path);
-                }
-            }
-            text += &register_modules(&root, &module_file, Some(&slots_file));
+        match self.host() {
+            Ok(host) => options.surface = host.lock().unwrap().project().surface.clone(),
+            Err(e) => text += &format!("Generated against runtime_core (the project couldn't be read: {e:#}).\n"),
+        }
+        let (files, notes) = match format3::generate(&design, &req.path, &options) {
+            Ok(out) => out,
+            Err(e) => return fail(e),
+        };
+        for note in notes {
+            text += &format!("{note}\n");
         }
         if !req.write.unwrap_or(false) {
+            for f in &files {
+                let once = if f.once { " (written once, then yours)" } else { "" };
+                text += &format!("// {}{once}\n{}\n", f.path, f.text);
+            }
             return ok(text);
+        }
+        let root = tri!(self.root());
+        for f in &files {
+            let file = root.join(&f.path);
+            tri!(std::fs::create_dir_all(file.parent().expect("a file in a directory")));
+            if f.once {
+                if let Ok(existing) = std::fs::read_to_string(&file) {
+                    let missing: Vec<&str> = f
+                        .text
+                        .lines()
+                        .filter(|l| l.starts_with("pub fn "))
+                        .filter(|l| {
+                            let name = l["pub fn ".len()..].split('(').next().unwrap_or_default();
+                            !existing.contains(&format!("fn {name}("))
+                        })
+                        .collect();
+                    if !missing.is_empty() {
+                        text += &format!("{} is missing these functions; add them:\n{}\n", f.path, missing.join("\n"));
+                    }
+                    continue;
+                }
+                text += &format!("Wrote the slot stub {}: fill in each todo!() (it is yours from now on).\n", f.path);
+            } else {
+                text += &format!("Wrote {}.\n", f.path);
+            }
+            tri!(std::fs::write(&file, &f.text));
+            text += &register_modules(&root, &file, None);
         }
         if let Some(gap) = project::theme_install_gap(&root) {
             text += &format!("{gap}\n");
@@ -1325,8 +1197,8 @@ own vocabulary: vocabulary lists primitives, style properties, types, tokens and
 are allowed; the check warns on them (theme-only), as it does for hand-written Rust. Pass 1 has no local state: a \
 component is a pure function of its props, and an event emits to the caller ({\"emit\": \"on_change\"}). Workflow: \
 design_new (a screen or component scaffold; the first one also writes a starter token set and theme) -> vocabulary -> \
-design_edit (ops, all or none) -> design_check. design_preview and design_generate still take format 2 only, until the \
-format-3 interpreter and codegen land. Format-2 files (with a kit or a tree) are retired with no migration. \
+design_edit (ops, all or none) -> design_check -> design_generate (write=true: the Rust under src/design/). \
+design_preview takes format 2 only for now. Format-2 files (with a kit or a tree) are retired with no migration. \
 design_guide reads the Rust design advice (skills, recipes, layout rules) for hand-written apps. Results that write \
 or show a file end with `Preview: <url>`: the project's live preview; give the person that URL once. Images: an \
 image primitive's src is a project image, /assets/<name> (design_asset list shows them with their sizes), or any \
@@ -1335,75 +1207,6 @@ https:// address.";
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn strict_theme_blocks_a_referenced_fixed_sheet() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fixture");
-        let mut model = Model::load(&std::fs::read_to_string(root.join("design/tile.screen.json")).unwrap()).unwrap();
-        let mut vocab = Vocabulary::default();
-        model.output = Some("src/design/settings_screen.rs".into());
-        let key = "crate::fixed_tile::FixedTile";
-        vocab.sheets.insert(
-            key.into(),
-            design_model::vocab::SheetSpec {
-                module_path: "design_fixture::fixed_tile".into(),
-                name: "FixedTile".into(),
-                vocabulary: "IdeaThemeRef".into(),
-                file: "src/fixed_tile.rs".into(),
-            },
-        );
-        assert!(DesignService::theme_only(&root, &model, &vocab).is_empty());
-        model.tree.props.insert("style".into(), design_model::Value::Sheet(key.into()));
-        let found = DesignService::theme_only(&root, &model, &vocab);
-        assert_eq!(found[0].severity, Severity::Warning);
-        assert!(found[0].message.contains("fixed_tile.rs"));
-        model.strict_theme = true;
-        assert!(design_model::has_errors(&DesignService::theme_only(&root, &model, &vocab)));
-    }
-
-    #[test]
-    fn regression_design_check_flags_hex_and_px_in_filled_slots() {
-        let root = std::env::temp_dir().join(format!("design-mcp-slot-lint-{}", std::process::id()));
-        std::fs::create_dir(&root).unwrap();
-        let mut model = Model::load(r#"{
-            "format":1, "kind":"screen", "name":"SlotScreen", "palette":["kit","code"],
-            "output":"slot_screen.rs", "tree":{"id":"chart","code":"chart"}
-        }"#).unwrap();
-        let vocab = Vocabulary::default();
-        let slots = root.join(model.slots_path());
-        let missing = DesignService::report(&root, &model, &vocab);
-        std::fs::write(&slots, r##"
-#[component]
-pub fn Chart() -> Element {
-    ui! {
-        view(style = StyleRules {
-            background: Some(Color::from("#ff6a00").into()),
-            padding: Some(Length::Px(12.0).into()),
-            min_width: Some(Length::Px(breakpoints().md_min).into()),
-            margin: Some(Length::Px(breakpoints().md_min).into()),
-            ..Default::default()
-        })
-    }
-}
-"##).unwrap();
-        let warnings = DesignService::report(&root, &model, &vocab);
-        model.strict_theme = true;
-        let errors = DesignService::report(&root, &model, &vocab);
-        std::fs::write(&slots, "fn {").unwrap();
-        let unparseable = DesignService::report(&root, &model, &vocab);
-        std::fs::remove_dir_all(root).unwrap();
-
-        assert_eq!(warnings.0.matches("warning [theme-only]").count(), 2, "{}", warnings.0);
-        assert!(warnings.0.contains("hard-coded colour") && warnings.0.contains("hard-coded size on `padding`"), "{}", warnings.0);
-        assert!(warnings.0.contains("slot_screen_slots.rs:"));
-        assert!(!warnings.1, "{}", warnings.0);
-        assert_eq!(errors.0.matches("error [theme-only]").count(), 2, "{}", errors.0);
-        assert!(errors.1, "{}", errors.0);
-        for skipped in [missing, unparseable] {
-            assert!(skipped.0.contains("warning [theme-check-skipped]") && skipped.0.contains("slot_screen_slots.rs"), "{}", skipped.0);
-            assert!(!skipped.1, "{}", skipped.0);
-        }
-    }
 
     #[test]
     fn edit_notes_a_file_changed_on_disk_since_this_session_saw_it() {

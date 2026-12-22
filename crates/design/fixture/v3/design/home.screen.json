@@ -1,0 +1,9 @@
+{
+  "format": 3, "kind": "screen", "name": "Home",
+  "doc": "The home screen.",
+  "props": [],
+  "body": [
+    { "id": "panel", "c": "app::Panel", "props": { "title": {"text": "Home"}, "count": {"number": 3} },
+      "children": [ { "id": "welcome", "c": "text", "props": { "content": {"text": "Welcome"} } } ] }
+  ]
+}

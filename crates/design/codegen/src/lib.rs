@@ -1,6 +1,11 @@
 //! A design model as Rust: one `#[component]` + `ui!` module, and once, a
 //! slot module the developer owns (`docs/proposals/design-mcp.md` §4.2).
 //!
+//! This crate root is format 2, which the design host's frame and the
+//! format-2 previews still use. Format 3 (definitions, token sets and
+//! themes, docs/specs/3868-design-primitives.md §9.3) is [`v3`], which
+//! `design_generate` writes with.
+//!
 //! The generator never spells a prop value from a table of its own. Every
 //! literal goes to the preview host as the preview layer's control value
 //! and comes back as the prop type's own `ui!` code with its imports
@@ -14,6 +19,7 @@
 //! `.into_element()`.
 
 mod app;
+pub mod v3;
 pub use app::generate_app;
 
 use std::collections::{BTreeMap, BTreeSet};

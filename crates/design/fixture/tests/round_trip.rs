@@ -1,0 +1,437 @@
+//! Format-3 codegen against the lowering (docs/specs/3868-design-primitives.md
+//! T-4, and the round-trip half of T-9): every definition under
+//! `v3/design/`, generated as Rust (`design_mcp::format3::generate`, the
+//! path `design_generate` takes) and lowered again by
+//! `runtime-macros-declarative`, is the definition: `lower(codegen(D)) == D`.
+//!
+//! The lowering sees one fn and one `component_styles!`, as the macros do,
+//! so this test does what the catalog does with their output: resolves
+//! the choice and record placeholders from the generated enums, structs
+//! and axes, names component nodes by path (`app::Badge`, or a native
+//! component's `use` path with `"native": true`) and attaches the sheets.
+//! What it normalises on both sides, each a difference of spelling with
+//! no meaning: node ids (the lowering numbers nodes `n0…` in preorder; the
+//! format's ids are per file), nested `and`/`or` (Rust's `a && b && c` is
+//! two binary `&&`s), an empty `_` match arm (codegen adds one when the
+//! arms don't cover every key, which Rust requires), the order of `uses`,
+//! and a screen's kind (a screen generates as a component, routes being
+//! the app's).
+//!
+//! The generated modules are committed under `v3/src/design/`;
+//! `generated_modules_are_the_committed_ones` fails when codegen's output
+//! changes. Rerun it with `UPDATE_GENERATED=1` to rewrite them.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use design_mcp::format3::{self, Generated, Project};
+use design_model::v3::Definition;
+use runtime_macros_declarative::sheet::{attach, lower_sheets, SheetLowering};
+use serde_json::{json, Value as Json};
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v3")
+}
+
+fn natives() -> BTreeMap<String, Vec<String>> {
+    BTreeMap::from([("idea_ui::Button".to_string(), vec!["label".into(), "tone".into(), "on_click".into()])])
+}
+
+/// Every file `design_generate` writes for the fixture, by path.
+fn generate_all(project: &Project) -> BTreeMap<String, Generated> {
+    let mut out = BTreeMap::new();
+    for (path, _) in project.definitions() {
+        let (files, _) = format3::generate(project, path, &Default::default()).unwrap_or_else(|e| panic!("{path}: {e}"));
+        for f in files {
+            out.insert(f.path.clone(), f);
+        }
+    }
+    out
+}
+
+#[test]
+fn fixture_design_files_check_clean() {
+    let project = Project::load(&root());
+    assert!(project.unreadable.is_empty(), "{:?}", project.unreadable);
+    for path in project.files.keys() {
+        let (text, errors) = format3::report(&project, path, &natives());
+        assert!(!errors, "{path}: {text}");
+    }
+}
+
+#[test]
+fn generated_modules_are_the_committed_ones() {
+    let project = Project::load(&root());
+    let files = generate_all(&project);
+    let update = std::env::var_os("UPDATE_GENERATED").is_some();
+    let mut stale = Vec::new();
+    for (path, f) in &files {
+        let on_disk = root().join(path);
+        if update {
+            std::fs::create_dir_all(on_disk.parent().unwrap()).unwrap();
+            std::fs::write(&on_disk, &f.text).unwrap();
+        } else if std::fs::read_to_string(&on_disk).ok().as_deref() != Some(f.text.as_str()) {
+            stale.push(path.clone());
+        }
+    }
+    assert!(stale.is_empty(), "stale generated modules (rerun with UPDATE_GENERATED=1): {stale:?}");
+    // Every module the fixture's design files make, and no other file.
+    let mut committed: Vec<String> = std::fs::read_dir(root().join(format3::GENERATED_DIR))
+        .unwrap()
+        .map(|e| format!("{}/{}", format3::GENERATED_DIR, e.unwrap().file_name().to_string_lossy()))
+        .collect();
+    committed.sort();
+    assert_eq!(committed, files.keys().cloned().collect::<Vec<_>>());
+}
+
+/// T-4: lowering each generated module gives its definition back.
+#[test]
+fn lowering_generated_rust_gives_each_definition_back() {
+    let project = Project::load(&root());
+    let files = generate_all(&project);
+    let mut seen = 0;
+    for (path, def) in project.definitions() {
+        let module = &files[&format!("{}/{}.rs", format3::GENERATED_DIR, design_model::snake_case(&def.name))];
+        let lowered = lower(&module.text, &project);
+        let want = normalize(serde_json::to_value(def).unwrap(), true);
+        let got = normalize(serde_json::to_value(Definition::load(&lowered.to_string()).unwrap()).unwrap(), false);
+        assert!(
+            got == want,
+            "{path}: lower(codegen(D)) != D\n--- D\n{}\n--- lowered\n{}\n--- generated\n{}",
+            serde_json::to_string_pretty(&want).unwrap(),
+            serde_json::to_string_pretty(&got).unwrap(),
+            module.text
+        );
+        seen += 1;
+    }
+    assert_eq!(seen, 5, "every fixture definition round-trips");
+}
+
+/// A registered action (which the project scope can't list yet, so no
+/// fixture file holds one) round-trips from Rust and back, with `uses`.
+#[test]
+fn a_registered_action_round_trips() {
+    let source = r#"
+        #[component(declarative)]
+        pub fn Saver(#[prop(default = "Saved")] message: String) -> Element {
+            ui! { pressable(on_click = move || action::toast::show(message)) { text { "Save" } } }
+        }
+    "#;
+    round_trip(source, &["action::toast::show(message)"]);
+}
+
+/// T-9's round-trip half: a pure `let` lowers to its value, substituted
+/// where it's read; codegen writes that value back inline, and lowering
+/// the result gives the same definition.
+#[test]
+fn a_let_select_is_written_back_inline() {
+    let source = r#"
+        /// Says hello.
+        #[component(declarative)]
+        pub fn Greeting(#[prop(default = "")] name: String, #[prop(default = false)] loud: bool) -> Element {
+            let shown = if loud { "HELLO" } else { "hello" };
+            ui! { view { text { shown } text { name } } }
+        }
+    "#;
+    round_trip(source, &[r#"if loud { "HELLO" } else { "hello" }"#]);
+}
+
+/// Lower `source`, generate the definition, check the module holds each
+/// of `spelled` and no `let`, and lower it again: the same definition.
+fn round_trip(source: &str, spelled: &[&str]) {
+    let project = Project::default();
+    let first = lower(source, &project);
+    let def = Definition::load(&first.to_string()).unwrap();
+    let defs = BTreeMap::from([(def.name.clone(), &def)]);
+    let cg = design_codegen::v3::Project {
+        manifest: format3::manifest(),
+        tokens: None,
+        themes: &[],
+        definitions: defs,
+        options: Default::default(),
+    };
+    let module = design_codegen::v3::generate_definition(&def, &cg, &["source.component.json"]).unwrap().module;
+    assert!(!module.text.contains("let "), "{}", module.text);
+    for s in spelled {
+        assert!(module.text.contains(s), "`{s}` in\n{}", module.text);
+    }
+    let second = lower(&module.text, &project);
+    assert_eq!(normalize(second, false), normalize(first, false), "{}", module.text);
+}
+
+// ---- lowering a generated module, as the macros and the catalog do -----
+
+/// The definition `text`'s `#[component]` fn lowers to, its placeholders
+/// resolved and its `component_styles!` attached.
+fn lower(text: &str, project: &Project) -> Json {
+    let file = syn::parse_file(text).unwrap_or_else(|e| panic!("the generated module doesn't parse: {e}\n{text}"));
+    let mut def = None;
+    let mut sheets = None;
+    let mut enums: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut structs: BTreeMap<String, Vec<(String, syn::Type)>> = BTreeMap::new();
+    let mut uses: BTreeMap<String, String> = BTreeMap::new();
+    for item in &file.items {
+        match item {
+            syn::Item::Fn(f) if f.attrs.iter().any(|a| a.path().is_ident("component")) => {
+                let l = runtime_macros_declarative::lower_component(f, &[]).unwrap_or_else(|reasons| {
+                    panic!("the generated fn doesn't lower: {:?}\n{text}", reasons.iter().map(|r| (&r.at, &r.message)).collect::<Vec<_>>())
+                });
+                def = Some(l.definition);
+            }
+            syn::Item::Macro(m) if m.mac.path.is_ident("component_styles") => {
+                for (axis, keys) in axis_decls(m.mac.tokens.clone()) {
+                    enums.insert(axis, keys);
+                }
+                match lower_sheets(m.mac.tokens.clone()) {
+                    SheetLowering::Sheets(s) => sheets = Some(s.to_json()),
+                    SheetLowering::Refused(r) => {
+                        panic!("the generated sheets don't lower: {:?}\n{text}", r.iter().map(|r| (&r.at, &r.message)).collect::<Vec<_>>())
+                    }
+                }
+            }
+            syn::Item::Enum(e) => {
+                let keys = e.variants.iter().map(|v| design_manifest::choice_key(&v.ident.to_string()).unwrap()).collect();
+                enums.insert(e.ident.to_string(), keys);
+            }
+            syn::Item::Struct(s) => {
+                let fields = s.fields.iter().map(|f| (f.ident.as_ref().unwrap().to_string(), f.ty.clone())).collect();
+                structs.insert(s.ident.to_string(), fields);
+            }
+            syn::Item::Use(u) => use_paths(&u.tree, String::new(), &mut uses),
+            _ => {}
+        }
+    }
+    let mut def = def.expect("a #[component] fn");
+    if let Some(s) = &sheets {
+        assert!(attach(&mut def, s), "the sheets attach");
+    }
+    let types = Types { enums, structs };
+    for p in def.get_mut("props").and_then(Json::as_array_mut).into_iter().flatten() {
+        types.resolve(&mut p["type"]);
+    }
+    let names: Vec<String> = project.definitions().map(|(_, d)| d.name.clone()).collect();
+    visit_nodes(&mut def["body"], &mut |n| {
+        let Some(c) = n.get("c").and_then(Json::as_str).map(str::to_string) else { return };
+        if design_model::v3::def::is_primitive_name(&c) {
+            return;
+        }
+        if names.contains(&c) {
+            n["c"] = json!(format!("{}{c}", format3::PROJECT_PREFIX));
+        } else {
+            n["c"] = json!(uses.get(&c).unwrap_or_else(|| panic!("`{c}` is neither a definition nor imported")));
+            n["native"] = json!(true);
+        }
+    });
+    def
+}
+
+/// The `axis name { #[default] a, b }` declarations of a
+/// `component_styles!`, as `(axis type, keys)`: what the catalog reads an
+/// axis type's keys from.
+fn axis_decls(tokens: proc_macro2::TokenStream) -> Vec<(String, Vec<String>)> {
+    use proc_macro2::TokenTree;
+    let top: Vec<TokenTree> = tokens.into_iter().collect();
+    let name = top.iter().find_map(|t| match t {
+        TokenTree::Ident(i) if i != "pub" => Some(i.to_string()),
+        _ => None,
+    });
+    let name = name.expect("a declared name");
+    let Some(TokenTree::Group(body)) = top.last() else { return Vec::new() };
+    let items: Vec<TokenTree> = body.stream().into_iter().collect();
+    let mut out = Vec::new();
+    for w in items.windows(3) {
+        if let [TokenTree::Ident(kw), TokenTree::Ident(axis), TokenTree::Group(values)] = w {
+            if kw == "axis" {
+                let keys = values
+                    .stream()
+                    .into_iter()
+                    .filter_map(|t| match t {
+                        TokenTree::Ident(i) => Some(i.to_string()),
+                        _ => None,
+                    })
+                    .filter(|k| k != "default")
+                    .collect();
+                out.push((format!("{name}{}", design_manifest::pascal_case(&axis.to_string())), keys));
+            }
+        }
+    }
+    out
+}
+
+fn use_paths(tree: &syn::UseTree, prefix: String, out: &mut BTreeMap<String, String>) {
+    match tree {
+        syn::UseTree::Path(p) => use_paths(&p.tree, format!("{prefix}{}::", p.ident), out),
+        syn::UseTree::Name(n) => {
+            out.insert(n.ident.to_string(), format!("{prefix}{}", n.ident));
+        }
+        syn::UseTree::Group(g) => g.items.iter().for_each(|t| use_paths(t, prefix.clone(), out)),
+        _ => {}
+    }
+}
+
+struct Types {
+    enums: BTreeMap<String, Vec<String>>,
+    structs: BTreeMap<String, Vec<(String, syn::Type)>>,
+}
+
+impl Types {
+    /// `{"choice_type": T}` / `{"record_type": T}` → the type's keys or
+    /// fields, as the catalog resolves them.
+    fn resolve(&self, ty: &mut Json) {
+        let Json::Object(o) = ty else { return };
+        if let Some(name) = o.get("choice_type").or_else(|| o.get("record_type")).and_then(Json::as_str).map(str::to_string) {
+            *ty = self.named(&name);
+            return;
+        }
+        o.values_mut().for_each(|v| self.resolve(v));
+    }
+
+    fn named(&self, name: &str) -> Json {
+        if let Some(keys) = self.enums.get(name) {
+            return json!({ "choice": keys });
+        }
+        let fields = self.structs.get(name).unwrap_or_else(|| panic!("no type `{name}` in the module"));
+        let record: serde_json::Map<String, Json> = fields.iter().map(|(n, t)| (n.clone(), self.rust(t))).collect();
+        json!({ "record": record })
+    }
+
+    /// A record field's Rust type as a prop type.
+    fn rust(&self, ty: &syn::Type) -> Json {
+        let syn::Type::Path(p) = ty else { panic!("a field type") };
+        let seg = p.path.segments.last().unwrap();
+        match seg.ident.to_string().as_str() {
+            "String" => json!("text"),
+            "bool" => json!("bool"),
+            "f32" => json!("number"),
+            "IconData" => json!("icon"),
+            "ImageSource" => json!("image"),
+            "ToneRef" => json!({ "tone": "intent" }),
+            "Vec" => {
+                let syn::PathArguments::AngleBracketed(a) = &seg.arguments else { panic!("Vec<T>") };
+                let Some(syn::GenericArgument::Type(inner)) = a.args.first() else { panic!("Vec<T>") };
+                json!({ "list": self.rust(inner) })
+            }
+            other => self.named(other),
+        }
+    }
+}
+
+// ---- normalising ---------------------------------------------------------
+
+/// The spelling differences that carry no meaning (the module docs).
+/// `design` is the design file's side.
+fn normalize(mut def: Json, design: bool) -> Json {
+    if design && def["kind"] == "screen" {
+        def["kind"] = json!("component");
+    }
+    if let Some(uses) = def.get_mut("uses").and_then(Json::as_array_mut) {
+        uses.sort_by_key(|u| u.to_string());
+    }
+    let mut next = 0;
+    renumber(&mut def["body"], &mut next);
+    flatten(&mut def);
+    def
+}
+
+/// Node ids by one preorder walk, in the model's child-list order.
+fn renumber(list: &mut Json, next: &mut usize) {
+    for n in list.as_array_mut().into_iter().flatten() {
+        n["id"] = json!(format!("n{next}"));
+        *next += 1;
+        if let Some(arms) = n.get_mut("arms").and_then(Json::as_object_mut) {
+            if arms.get("_").is_some_and(|a| a.as_array().is_some_and(Vec::is_empty)) {
+                arms.remove("_");
+            }
+        }
+        for key in ["children", "slots", "then", "else", "arms", "body"] {
+            match n.get_mut(key) {
+                Some(Json::Array(_)) => renumber(&mut n[key], next),
+                Some(Json::Object(map)) => {
+                    for v in map.values_mut() {
+                        renumber(v, next);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// `{"and": [{"and": [a, b]}, c]}` → `{"and": [a, b, c]}`, likewise `or`.
+fn flatten(v: &mut Json) {
+    match v {
+        Json::Object(o) => {
+            o.values_mut().for_each(flatten);
+            for op in ["and", "or"] {
+                if o.len() == 1 {
+                    if let Some(Json::Array(items)) = o.get_mut(op) {
+                        let mut flat = Vec::new();
+                        for item in items.drain(..) {
+                            match item {
+                                Json::Object(inner) if inner.len() == 1 && inner.contains_key(op) => {
+                                    flat.extend(inner[op].as_array().cloned().unwrap_or_default());
+                                }
+                                other => flat.push(other),
+                            }
+                        }
+                        *items = flat;
+                    }
+                }
+            }
+        }
+        Json::Array(a) => a.iter_mut().for_each(flatten),
+        _ => {}
+    }
+}
+
+fn visit_nodes(list: &mut Json, f: &mut dyn FnMut(&mut Json)) {
+    for n in list.as_array_mut().into_iter().flatten() {
+        f(n);
+        for key in ["children", "slots", "then", "else", "arms", "body"] {
+            match n.get_mut(key) {
+                Some(Json::Array(_)) => visit_nodes(&mut n[key], f),
+                Some(Json::Object(map)) => {
+                    for v in map.values_mut() {
+                        visit_nodes(v, f);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// The generated token module compiles in this crate, and its constructors
+/// hold the resolved theme's values, derived ones computed at generation
+/// (`color-border` is `mix(color-text, color-surface, 85%)`).
+#[test]
+fn generated_theme_constructors_hold_the_resolved_values() {
+    use design_fixture::v3_app_tokens::{brand_dark, brand_light};
+    let project = Project::load(&root());
+    let (theme, _) = design_model::v3::resolve("brand", &project.library(), format3::manifest());
+    let theme = theme.expect("brand resolves");
+    let value = |mode: &str, token: &str| {
+        let m = theme.modes.iter().find(|m| m.name == mode).unwrap();
+        m.values[token]["color"].as_str().unwrap().to_string()
+    };
+    for (mode, tokens) in [("light", brand_light()), ("dark", brand_dark())] {
+        assert_eq!(tokens.color.border.0, value(mode, "color-border"), "{mode}");
+        assert_eq!(tokens.color.surface.0, value(mode, "color-surface"), "{mode}");
+    }
+    assert_eq!(brand_light().color.border.0, "#DCDCDD");
+}
+
+/// The generated definition modules compile. They don't yet: inline props
+/// are `Reactive<T>`, so the simple subset (`!checked`, `if let`, `match`
+/// and `==` on props, a prop read twice, `.set` on a bool) needs
+/// `#[component(declarative)]` to emit the reactive Rust from its lowered
+/// form.
+#[test]
+#[ignore = "waits on #[component(declarative)] emitting reactive Rust for the generated subset"]
+fn generated_definition_modules_compile() {
+    let out = std::process::Command::new(env!("CARGO"))
+        .args(["check", "-p", "design-fixture", "--features", "generated-v3", "--message-format", "short"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}

@@ -14,6 +14,8 @@ runtime-core = { workspace = true, features = ["async-driver"] }
 runtime-vocabulary = { workspace = true }
 idea-ui = { workspace = true }
 idea-ui-layout = { workspace = true }
+# Generated format-3 modules name icons by their pack constant (`icons_lucide::X`).
+icons-lucide = { workspace = true }
 
 [dev-dependencies]
 mcp-design-server = { workspace = true }
@@ -30,10 +32,20 @@ lint = { workspace = true }
 # Drives the generated screen's controls (typing, pressing) in process.
 host-mock = { path = "../../dev/host-mock" }
 serde_json = { workspace = true }
+# The format-3 round trip (tests/round_trip.rs): generate, parse, lower.
+design-manifest = { workspace = true, features = ["generate"] }
+runtime-macros-declarative = { workspace = true }
+syn = { workspace = true }
+proc-macro2 = { workspace = true }
 
 [features]
 # Run the annotated functions in process in the fixture.
 default = ["server"]
+# Compile the generated format-3 definition modules (`v3/src/design/`).
+# They don't compile until `#[component(declarative)]` emits reactive Rust
+# for the generated subset; `tests/round_trip.rs`'s ignored
+# `generated_definition_modules_compile` runs this check.
+generated-v3 = []
 server = ["server/server"]
 
 [dependencies.server]

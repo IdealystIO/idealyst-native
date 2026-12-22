@@ -7,3 +7,9 @@ description = "Writes a design model as a #[component] + ui! module and its hand
 
 [dependencies]
 design-model = { workspace = true }
+# Format 3 (`v3`): the manifest's style shapes spell sheet values.
+design-manifest = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+design-manifest = { workspace = true, features = ["generate"] }

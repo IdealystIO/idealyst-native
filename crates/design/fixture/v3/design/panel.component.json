@@ -1,0 +1,59 @@
+{
+  "format": 3, "kind": "component", "name": "Panel",
+  "doc": "A titled panel listing files and tags, with actions.\n\nEvery body form pass 1 has, in one definition.",
+  "props": [
+    { "name": "title", "type": "text", "default": {"text": "Panel"}, "label": true },
+    { "name": "subtitle", "type": "text", "optional": true },
+    { "name": "count", "type": "number", "integer": true, "default": {"number": 0} },
+    { "name": "tags", "type": {"list": "text"}, "default": {"list": []} },
+    { "name": "items", "type": {"list": {"record": {"id": "text", "label": "text", "kind": {"choice": ["file", "folder"]}}}}, "default": {"list": []} },
+    { "name": "mode", "type": {"choice": ["compact", "full"]}, "default": {"choice": "compact"}, "doc": "How much the panel shows." },
+    { "name": "tone", "type": {"tone": "intent"}, "default": {"tone": "primary"} },
+    { "name": "leading", "type": "icon", "default": {"icon": "lucide::folder"} },
+    { "name": "help_url", "type": "text", "default": {"text": "https://example.com/help"} },
+    { "name": "on_select", "type": {"event": ["text"]}, "optional": true },
+    { "name": "header", "type": "slot", "optional": true },
+    { "name": "children", "type": "children" }
+  ],
+  "sheets": {
+    "root": { "base": { "flex_direction": {"choice": "Column"}, "background": {"token": "intent-primary-hover-bg"} },
+              "axes": { "density": { "default": "tight", "arms": {
+                "tight": { "gap": {"token": "spacing-xs"} },
+                "loose": { "gap": {"token": "spacing-lg"} } } } } }
+  },
+  "body": [
+    { "id": "root", "c": "view",
+      "props": { "style": {"sheet": "root", "axes": {"density": {"select": [{"eq": [{"prop": "mode"}, {"choice": "compact"}]}, {"choice": "tight"}, {"choice": "loose"}]}}} },
+      "children": [
+        { "id": "header_if", "if": {"is_set": {"prop": "header"}}, "then": [ { "id": "header", "slot": "header" } ] },
+        { "id": "heading", "c": "text", "props": { "content": {"template": ["Title: ", {"prop": "title"}, " ({x})"]} } },
+        { "id": "subtitle_if", "if": {"is_set": {"prop": "subtitle"}}, "then": [
+          { "id": "subtitle", "c": "text", "props": { "content": {"prop": "subtitle"} } } ],
+          "else": [ { "id": "no_subtitle", "c": "text", "props": { "content": {"text": "No {subtitle}"} } } ] },
+        { "id": "lead", "c": "icon", "props": { "data": {"prop": "leading"}, "size": {"number": 16.5} } },
+        { "id": "tags_if", "if": {"and": [{"not": {"is_empty": {"prop": "tags"}}}, {"or": [{"eq": [{"prop": "mode"}, {"choice": "full"}]}, {"not": {"is_set": {"prop": "subtitle"}}}]}]},
+          "then": [ { "id": "tags", "for": {"prop": "tags"}, "as": "tag", "key": {"item": "tag"}, "body": [
+            { "id": "tag", "c": "text", "props": { "content": {"item": "tag"} } } ] } ] },
+        { "id": "mode_match", "match": {"prop": "mode"}, "arms": {
+          "compact": [ { "id": "small", "c": "text", "props": { "content": {"text": "small"} } } ],
+          "full": [ { "id": "big", "c": "text", "props": { "content": {"select": [{"is_set": {"prop": "subtitle"}}, {"text": "x"}, {"text": "y"}]} } } ] } },
+        { "id": "items", "for": {"prop": "items"}, "as": "item", "key": {"item": "item", "field": "id"}, "body": [
+          { "id": "row", "c": "pressable", "props": { "on_click": {"emit": "on_select", "args": [{"item": "item", "field": "id"}]} },
+            "children": [
+              { "id": "kind_match", "match": {"item": "item", "field": "kind"}, "arms": {
+                "file": [ { "id": "file_icon", "c": "icon", "props": { "data": {"icon": "lucide::file"} } } ],
+                "_": [ { "id": "other_icon", "c": "icon", "props": { "data": {"icon": "lucide::folder"} } } ] } },
+              { "id": "item_label", "c": "text", "props": { "content": {"item": "item", "field": "label"} } } ] } ] },
+        { "id": "go", "c": "pressable", "props": { "on_click": {"navigate": "settings"} } },
+        { "id": "help", "c": "pressable", "props": { "on_click": {"open_url": {"prop": "help_url"}} } },
+        { "id": "export", "c": "pressable", "props": { "on_click": {"slot_fn": "export_csv", "args": [{"prop": "title"}, {"prop": "count"}]} } },
+        { "id": "nothing", "c": "pressable", "props": { "on_click": [] } },
+        { "id": "badge", "c": "app::Badge", "props": { "label": {"prop": "title"}, "tone": {"choice": "danger"}, "size": {"select": [{"is_set": {"prop": "subtitle"}}, {"choice": "md"}, {"choice": "sm"}]} } },
+        { "id": "card", "c": "app::Card", "props": { "title": {"text": "Inside"}, "elevated": {"not": {"is_set": {"prop": "subtitle"}}} },
+          "slots": { "footer": [ { "id": "footer", "c": "text", "props": { "content": {"text": "Footer"} } } ] },
+          "children": [ { "id": "content", "slot": "children" } ] },
+        { "id": "ok", "c": "idea_ui::Button", "native": true,
+          "props": { "label": {"text": "OK"}, "tone": {"prop": "tone"}, "on_click": {"emit": "on_select", "args": [{"text": "ok"}]} } }
+      ] }
+  ]
+}

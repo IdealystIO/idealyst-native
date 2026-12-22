@@ -538,6 +538,115 @@ pub fn component_list(project: &Project) -> Vec<String> {
         .collect()
 }
 
+/// Where generated modules go, relative to the project root.
+pub const GENERATED_DIR: &str = "src/design";
+
+/// One file [`generate`] makes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Generated {
+    /// Project-relative (`src/design/badge.rs`).
+    pub path: String,
+    pub text: String,
+    /// A slot module: written only when the file doesn't exist, since the
+    /// developer owns it after that.
+    pub once: bool,
+}
+
+/// The Rust for the design file at `path` (§9.3): a definition's module
+/// and the modules of the project components it places (transitively);
+/// for an app, every routed screen's; and the token module (the token set
+/// and every theme, as `#[derive(Tokens)]` and theme constructors) for
+/// any of them, and for a token set or theme file on its own. `notes`
+/// says what wasn't generated and why. The caller checks the files first:
+/// this reports codegen's own refusals only.
+pub fn generate(project: &Project, path: &str, options: &design_codegen::v3::Options) -> Result<(Vec<Generated>, Vec<String>), String> {
+    let mut notes = Vec::new();
+    let defs: BTreeMap<String, (&str, &Definition)> = project.definitions().map(|(p, d)| (d.name.clone(), (p, d))).collect();
+    let mut roots: Vec<String> = match project.files.get(path) {
+        Some(File::Definition(d)) => vec![d.name.clone()],
+        Some(File::App(app)) => {
+            notes.push(format!(
+                "The app `{}` itself (its navigator and routes) has no format-3 codegen yet; its screens are generated as components.",
+                app.name
+            ));
+            app.routes
+                .iter()
+                .filter_map(|r| match project.files.get(&r.screen) {
+                    Some(File::Definition(d)) => Some(d.name.clone()),
+                    _ => None,
+                })
+                .collect()
+        }
+        Some(File::Tokens(_) | File::Theme(_)) => Vec::new(),
+        None => return Err(project.unreadable.get(path).cloned().unwrap_or_else(|| format!("{path}: not a design file under design/"))),
+    };
+    // Every project component the roots place, transitively.
+    let mut wanted = BTreeSet::new();
+    while let Some(name) = roots.pop() {
+        if !wanted.insert(name.clone()) {
+            continue;
+        }
+        let Some((_, d)) = defs.get(&name) else { return Err(format!("no definition named `{name}`")) };
+        fn placed(nodes: &[design_model::v3::Node], out: &mut Vec<String>) {
+            for n in nodes {
+                if let Some(c) = n.c.as_deref().filter(|_| !n.native).and_then(|c| c.strip_prefix(PROJECT_PREFIX)) {
+                    out.push(c.to_string());
+                }
+                n.child_lists().into_iter().for_each(|l| placed(l, out));
+            }
+        }
+        placed(&d.body, &mut roots);
+    }
+
+    let lib = project.library();
+    let mut themes: Vec<ResolvedTheme> = Vec::new();
+    for (tpath, theme) in project.themes() {
+        let (resolved, diags) = v3::resolve(&theme.name, &lib, manifest());
+        match resolved {
+            Some(t) if !diags.iter().any(|d| d.severity == Severity::Error) => themes.push(t),
+            _ => return Err(format!("{tpath}: the theme `{}` doesn't resolve; run design_check on it", theme.name)),
+        }
+    }
+    let set = project.token_set();
+    let mut out = Vec::new();
+    let mut errors = Vec::new();
+    match set {
+        Some((set_path, set)) if !themes.is_empty() => {
+            let mut sources = vec![set_path];
+            sources.extend(project.themes().map(|(p, _)| p));
+            match design_codegen::v3::generate_tokens(set, &themes, manifest(), options, &sources) {
+                Ok(f) => out.push(Generated { path: format!("{GENERATED_DIR}/{}", f.path), text: f.text, once: false }),
+                Err(e) => errors.push(format!("{set_path}: {e}")),
+            }
+        }
+        Some(_) => notes.push("No theme: the token module needs one to give its tokens values; add one with design_new.".into()),
+        None => {}
+    }
+    let cg = design_codegen::v3::Project {
+        manifest: manifest(),
+        tokens: set.map(|(_, t)| t),
+        themes: &themes,
+        definitions: defs.iter().map(|(n, (_, d))| (n.clone(), *d)).collect(),
+        options: options.clone(),
+    };
+    for name in &wanted {
+        let (dpath, d) = defs[name];
+        match design_codegen::v3::generate_definition(d, &cg, &[dpath]) {
+            Ok(files) => {
+                out.push(Generated { path: format!("{GENERATED_DIR}/{}", files.module.path), text: files.module.text, once: false });
+                if let Some(s) = files.slots {
+                    out.push(Generated { path: format!("{GENERATED_DIR}/{}", s.path), text: s.text, once: true });
+                }
+            }
+            Err(e) => errors.push(format!("{dpath}: {e}")),
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors.join("\n"));
+    }
+    Ok((out, notes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

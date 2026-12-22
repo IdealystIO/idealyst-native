@@ -3613,7 +3613,9 @@ dependencies = [
 name = "design-codegen"
 version = "4.0.0"
 dependencies = [
+ "design-manifest",
  "design-model",
+ "serde_json",
 ]
 
 [[package]]
@@ -3623,19 +3625,24 @@ dependencies = [
  "backend-ssr",
  "design-codegen",
  "design-host",
+ "design-manifest",
  "design-mcp",
  "design-model",
  "design-rules",
  "host-mock",
+ "icons-lucide",
  "idea-ui",
  "idea-ui-layout",
  "lint",
  "mcp-design-server",
+ "proc-macro2",
  "runtime-core",
+ "runtime-macros-declarative",
  "runtime-shared",
  "runtime-vocabulary",
  "serde_json",
  "server",
+ "syn 2.0.117",
 ]
 
 [[package]]

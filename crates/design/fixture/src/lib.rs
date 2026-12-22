@@ -10,3 +10,31 @@ pub mod tiles;
 pub mod design;
 pub mod fixed_tile;
 pub mod directory;
+
+/// The format-3 token module design-mcp generates from `v3/design/`
+/// (`tests/round_trip.rs` keeps it current and checks its values). The
+/// definition modules beside it round-trip but don't compile yet: the
+/// generated subset needs `#[component(declarative)]` to emit reactive
+/// Rust.
+#[path = "../v3/src/design/app_tokens.rs"]
+pub mod v3_app_tokens;
+
+/// The generated format-3 definition modules, behind `generated-v3` until
+/// they compile (see that feature).
+#[cfg(feature = "generated-v3")]
+#[path = "../v3/src/design"]
+pub mod v3_design {
+    pub use super::v3_app_tokens as app_tokens;
+    #[path = "badge.rs"]
+    pub mod badge;
+    #[path = "card.rs"]
+    pub mod card;
+    #[path = "home.rs"]
+    pub mod home;
+    #[path = "panel.rs"]
+    pub mod panel;
+    #[path = "panel_slots.rs"]
+    pub mod panel_slots;
+    #[path = "tabs.rs"]
+    pub mod tabs;
+}

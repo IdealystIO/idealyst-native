@@ -11,10 +11,8 @@ themes and apps as data, in the framework's own vocabulary
 (docs/specs/3868-design-primitives.md). Format 2 and its kit tier are
 retired with no migration (D-5). `design_new`, `design_get`,
 `design_edit` and `design_check` refuse a format-2 file by name. The
-format-2 sections below describe what `design_preview` and
-`design_generate` still do until the format-3 interpreter (WP-E) and
-codegen (WP-H) land. Until then both tools refuse a format-3 file and
-name the work package it waits on.
+format-2 sections below describe what `design_preview` still does; it
+refuses a format-3 file for now. `design_generate` takes format 3 only.
 
 The files live under `design/`. Each file's kind comes from its `kind`
 field, not its name.
@@ -89,6 +87,41 @@ literal text in a body gets a `hard-coded-text` warning.
 - `icon`: icon names.
 `skill`, `recipe` and `rule` read the Rust design advice, as
 `design_guide` does.
+
+**`design_generate`** writes a format-3 design as Rust under
+`src/design/` (`design_codegen::v3`), after the file checks clean:
+- A definition gives one module (`badge.rs`): a `#[component(declarative)]`
+  fn in the simple subset the lowering reads back, with inline props,
+  one `ui!` body, `if let Some(x) = x`, `match`, `for … , key = …`,
+  f-strings in `text` and every `select` written inline as `if … else …`.
+  Its sheets become one `component_styles!` (each sheet a slot, each axis
+  declared once with its keys). A choice prop takes the axis type it
+  drives (`BadgeTone`) or its own `#[derive(PropControl)]` enum
+  (`BadgeSize`); a list of records takes a `#[derive(IdealystSchema)]`
+  struct (`TabsTabsItem`). The project components it places are
+  generated too.
+- Every generate also writes the token module (`app_tokens.rs`): a
+  `#[derive(Tokens)]` struct per group and per tone group, the set's
+  struct with `#[tokens(tones)] ToneGroup` fields, a constructor per theme
+  mode (`brand_light()`) with every value a literal (derived values
+  computed now) and `install_<theme>()`. A token set or theme file on its
+  own generates only this module.
+- `navigate` and hand-written fns are imported from the definition's
+  slot module (`badge_slots.rs`), written once as stubs and yours from
+  then on; registered actions are called as `crate::action::<area>::<name>`.
+- An app generates its routed screens as components; the app's own
+  navigator has no format-3 codegen yet, and the result says so.
+- What has no Rust spelling that reads back the same is refused with the
+  node or prop named: local state, a token-typed prop, a number prop's
+  `min`/`max`, a single record prop, literal images, colours and tokens
+  in a body, a `{tone}` template in a sheet, a per-instance restyle, more
+  than one action on an event.
+- The generated definition modules don't compile yet: inline props are
+  reactive, and the simple subset needs `#[component(declarative)]` to
+  emit the reactive Rust itself. The token module compiles, so
+  `check=true` reports the definition modules' errors until then. The
+  round trip, `lower(codegen(D)) == D`, is tested on
+  `crates/design/fixture/v3/` (`tests/round_trip.rs`).
 
 ## Live preview
 
@@ -200,7 +233,7 @@ in [`mcp/src/live.rs`](mcp/src/live.rs).
 ## Format 2 (retired, D-5): Stock web preview
 
 The sections headed Format 2 describe format-2 models, which
-`design_preview` and `design_generate` still take. `design_new` and
+`design_preview` still takes. `design_new` and
 `design_edit` no longer write them.
 
 Open the hosted kit page. Choose or drop a single JSON file and select
@@ -371,14 +404,6 @@ sheet reference. Primitive nodes cannot use kit restyles or raw styles.
 The host renders the real sheets and supports Lucide icons. A minimal
 live build without `previews` omits the sheet registry and reports a
 note when a sheet cannot be applied.
-
-`design_check` applies `theme-only` to referenced project components,
-sheets and the screen’s slot module. It reports hard-coded colors and
-scale sizes such as pixel padding, including in inline `StyleRules`
-inside `ui!`. Theme-derived lengths such as
-`Length::Px(breakpoints().md_min)` pass. Set `strict_theme` to turn these
-findings into errors that block generation. A missing, unreadable or
-unparseable slot file produces a `theme-check-skipped` warning.
 
 See the [tile model](fixture/design/tile.screen.json) and its
 [sheets](fixture/src/tiles.rs). Run `cargo test -p design-fixture --test

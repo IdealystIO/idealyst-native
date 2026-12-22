@@ -2292,6 +2292,27 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **design_generate writes format 3 as Rust** (`design-codegen` minor,
+  `design-mcp` minor; #3882). `design_codegen::v3` generates a
+  definition as a `#[component(declarative)]` fn in the subset the
+  lowering reads back, plus one `component_styles!` for its sheets, a
+  `#[derive(PropControl)]` enum per choice prop that no sheet axis types,
+  and a struct per list-of-records prop. It also generates the token set
+  and themes as one `#[derive(Tokens)]` module, with a constructor per
+  theme mode whose derived values are literals and an `install_<theme>()`.
+  `design_mcp::format3::generate` collects what a file needs: the
+  definition, the project components it places, the token module, and a
+  slot stub written once. `design_generate` now takes format 3 only,
+  after `design_check` passes; its format-2 `theme-only` precheck is gone.
+  - Values with no spelling that lowers back the same are refused by
+    name (local state, token props, `min`/`max`, a single record prop,
+    literal images/colours/tokens in a body, `{tone}` sheet templates,
+    restyles, multi-action handlers).
+  - The definition modules round-trip (`lower(codegen(D)) == D`, tested
+    on `crates/design/fixture/v3/`) but don't compile yet: the subset
+    needs `#[component(declarative)]` to emit reactive Rust. The token
+    module compiles.
+
 - **design-host draws format 3** (`design-host` minor; #3910). The host's
   `render` op takes a format-3 upload as `source`, with the stock
   renderer's `route`, `mode`, `theme` and `props` controls, and draws it
