@@ -1,17 +1,30 @@
-//! Exercise the installed command's protocol against an actual app crate.
-//! These tools read local content and do not launch a nested host build.
+//! Exercise the installed command's protocol on format-3 projects in
+//! temporary directories. These tools read local content and do not launch
+//! a nested host build.
 use anyhow::{Context, Result};
 use rmcp::{model::CallToolRequestParams, transport::TokioChildProcess, ServiceExt};
 use serde_json::json;
 
-#[tokio::test]
-async fn design_stdio_serves_the_fixture_and_advice() -> Result<()> {
+/// A design-mcp on stdio over `dir`, with the live preview off (it writes
+/// .idealyst/ beside the designs).
+async fn serve(dir: &std::path::Path) -> Result<rmcp::service::RunningService<rmcp::RoleClient, ()>> {
     let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_design-mcp"));
-    // Tests never start the live preview (it writes .idealyst/ beside the models).
     cmd.env("DESIGN_MCP_PREVIEW", "off");
-    cmd.arg("--project")
-        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../fixture"));
-    let client = ().serve(TokioChildProcess::new(cmd)?).await.context("design-mcp handshake")?;
+    cmd.arg("--project").arg(dir);
+    ().serve(TokioChildProcess::new(cmd)?).await.context("design-mcp handshake")
+}
+
+/// Call `tool`, returning its text and whether it was an error.
+async fn call(client: &rmcp::service::RunningService<rmcp::RoleClient, ()>, tool: &'static str, args: serde_json::Value) -> Result<(String, bool)> {
+    let result = client.call_tool(CallToolRequestParams::new(tool).with_arguments(args.as_object().unwrap().clone())).await?;
+    let text = result.content.iter().filter_map(|c| c.as_text().map(|t| t.text.as_str())).collect::<String>();
+    Ok((text, result.is_error == Some(true)))
+}
+
+#[tokio::test]
+async fn design_stdio_lists_its_tools_and_serves_advice() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let client = serve(dir.path()).await?;
     let tools = client.list_all_tools().await?;
     for name in [
         "vocabulary",
@@ -27,41 +40,150 @@ async fn design_stdio_serves_the_fixture_and_advice() -> Result<()> {
         assert!(tools.iter().any(|t| t.name == name), "{name}");
     }
     for (tool, args, want) in [
-        (
-            "design_get",
-            json!({"path":"design/members.screen.json"}),
-            "fetch_members",
-        ),
-        (
-            "design_guide",
-            json!({"kind":"skill","name":"states"}),
-            "ListStates",
-        ),
-        (
-            "vocabulary",
-            json!({"kind":"recipe","filter":"settings"}),
-            "settings_form",
-        ),
-        (
-            "design_guide",
-            json!({"kind":"rule","name":"failed-state"}),
-            "retry",
-        ),
+        ("design_guide", json!({"kind":"skill","name":"states"}), "ListStates"),
+        ("vocabulary", json!({"kind":"recipe","filter":"settings"}), "settings_form"),
+        ("design_guide", json!({"kind":"rule","name":"failed-state"}), "retry"),
     ] {
-        let result = client
-            .call_tool(
-                CallToolRequestParams::new(tool).with_arguments(args.as_object().unwrap().clone()),
-            )
-            .await?;
-        let text = result
-            .content
-            .iter()
-            .filter_map(|c| c.as_text().map(|t| t.text.as_str()))
-            .collect::<String>();
-        assert!(
-            text.to_lowercase().contains(want.to_lowercase().as_str()),
-            "{tool} {text}"
-        );
+        let (text, error) = call(&client, tool, args).await?;
+        assert!(!error && text.to_lowercase().contains(&want.to_lowercase()), "{tool} {text}");
+    }
+    client.cancel().await?;
+    Ok(())
+}
+
+/// WP-G (docs/specs/3868-design-primitives.md, Q5 answer): the first
+/// design_new in an empty project also writes a starter token set and
+/// theme, and every file it wrote checks clean.
+#[tokio::test]
+async fn design_new_on_an_empty_project_then_design_check_reports_clean() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let client = serve(dir.path()).await?;
+    let (text, error) = call(&client, "design_new", json!({"name": "Home"})).await?;
+    assert!(!error, "{text}");
+    assert!(text.contains("design/tokens.json") && text.contains("design/themes/default.theme.json"), "{text}");
+    for path in ["design/home.screen.json", "design/tokens.json", "design/themes/default.theme.json"] {
+        assert!(dir.path().join(path).is_file(), "{path}");
+        let (text, error) = call(&client, "design_check", json!({"path": path})).await?;
+        assert!(!error && text.starts_with("No errors or warnings."), "{path}: {text}");
+    }
+    let (text, error) = call(&client, "design_new", json!({"kind": "component", "name": "Panel"})).await?;
+    assert!(!error && text.contains("Check: No errors or warnings."), "{text}");
+    assert!(!text.contains("starter"), "a second file writes no starters: {text}");
+    let (text, error) = call(&client, "design_new", json!({"name": "Home"})).await?;
+    assert!(error && text.contains("already exists"), "{text}");
+    client.cancel().await?;
+    Ok(())
+}
+
+/// The format-3 loop an agent runs: new, vocabulary, edit (definition,
+/// token set, theme, app), check, get.
+#[tokio::test]
+async fn format_3_new_vocabulary_edit_check_and_get() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let client = serve(dir.path()).await?;
+    let (text, error) = call(&client, "design_new", json!({"kind": "component", "name": "Badge"})).await?;
+    assert!(!error, "{text}");
+
+    for (args, want) in [
+        (json!({}), "pressable"),
+        (json!({"name": "pressable"}), "on_click"),
+        (json!({"kind": "style", "name": "padding_top"}), "length"),
+        (json!({"kind": "style"}), "flex_direction"),
+        (json!({"kind": "type", "name": "FlexDirection"}), "Column"),
+        (json!({"kind": "token"}), "color-primary (color)"),
+        (json!({"kind": "component"}), "app::Badge (declarative"),
+        (json!({"kind": "component", "name": "app::Badge"}), "children"),
+    ] {
+        let (text, error) = call(&client, "vocabulary", args.clone()).await?;
+        assert!(!error && text.contains(want), "{args}: {want}: {text}");
+    }
+    let (text, error) = call(&client, "vocabulary", json!({"name": "graphics"})).await?;
+    assert!(!error && text.contains("\"placeable\": \"no"), "graphics isn't placeable: {text}");
+
+    let label = json!({"id": "label", "c": "text", "props": {"content": {"prop": "label"}}});
+    let (text, error) = call(&client, "design_edit", json!({"path": "design/badge.component.json", "ops": [
+        {"op": "set_prop_decl", "decl": {"name": "label", "type": "text", "default": {"text": ""}, "label": true}},
+        {"op": "insert", "parent": "root", "index": 0, "node": label},
+        {"op": "set", "id": "root", "prop": "style", "value": {"sheet": "root"}}
+    ]})).await?;
+    assert!(!error && text.contains("Applied 3 op(s).") && text.contains("No errors or warnings."), "{text}");
+    let (text, error) = call(&client, "design_get", json!({"path": "design/badge.component.json", "node": "label"})).await?;
+    assert!(!error && text.contains("\"prop\": \"label\""), "{text}");
+
+    let (text, error) = call(&client, "design_edit", json!({"path": "design/badge.component.json", "ops": [
+        {"op": "set_sheet", "name": "root", "sheet": {"base": {"background": {"token": "color-accent"}}}}
+    ]})).await?;
+    assert!(!error && text.contains("error") && text.contains("color-accent"), "unknown token: {text}");
+    let (text, error) = call(&client, "design_edit", json!({"path": "design/tokens.json", "ops": [
+        {"op": "set_token", "group": "color", "token": "accent", "kind": "color"}
+    ]})).await?;
+    assert!(!error && text.contains("color-accent"), "the theme now lacks a value: {text}");
+    let (text, error) = call(&client, "design_edit", json!({"path": "design/themes/default.theme.json", "ops": [
+        {"op": "set_token", "mode": "light", "token": "color-accent", "value": {"color": "#FF8800"}},
+        {"op": "set_token", "mode": "dark", "token": "color-accent", "value": {"color": "#FFAA44"}}
+    ]})).await?;
+    assert!(!error && text.contains("No errors or warnings."), "{text}");
+    let (text, error) = call(&client, "design_check", json!({"path": "design/badge.component.json"})).await?;
+    assert!(!error && text.starts_with("No errors or warnings."), "{text}");
+
+    let (text, error) = call(&client, "design_edit", json!({"path": "design/badge.component.json", "ops": [
+        {"op": "remove", "id": "label"}, {"op": "remove", "id": "nope"}
+    ]})).await?;
+    assert!(error && text.contains("op 1 failed, nothing applied"), "{text}");
+    let (text, _) = call(&client, "design_get", json!({"path": "design/badge.component.json"})).await?;
+    assert!(text.contains("\"id\": \"label\""), "all or nothing: {text}");
+    let (text, error) = call(&client, "design_edit", json!({"path": "design/badge.component.json", "ops": [{"op": "set", "id": "label"}]})).await?;
+    assert!(error && text.contains("op 0") && text.contains("Example definition op"), "{text}");
+
+    let (text, error) = call(&client, "design_new", json!({"name": "Home"})).await?;
+    assert!(!error, "{text}");
+    let (text, error) = call(&client, "design_new", json!({"kind": "app", "name": "Site",
+        "routes": [{"id": "home", "path": "/", "label": "Home", "screen": "design/home.screen.json"}]})).await?;
+    assert!(!error && text.contains("Check: No errors or warnings.") && text.contains("design/themes/default.theme.json"), "{text}");
+    let (text, error) = call(&client, "design_edit", json!({"path": "design/site.app.json", "ops": [
+        {"op": "set_route", "route": {"id": "about", "path": "/about", "label": "About", "screen": "design/about.screen.json"}}
+    ]})).await?;
+    assert!(!error && text.contains("about.screen.json: no such design file"), "{text}");
+    let (text, error) = call(&client, "design_new", json!({"kind": "theme", "name": "night"})).await?;
+    assert!(!error && text.contains("extends `default`") && text.contains("Check: No errors or warnings."), "{text}");
+    client.cancel().await?;
+    Ok(())
+}
+
+/// D-5: format-2 designs are retired with no migration; the format-3
+/// tools refuse one by name and leave it untouched.
+#[tokio::test]
+async fn regression_format_2_files_are_refused_by_new_edit_check_and_get() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    // Inline, not the fixture: the format-2 fixture goes with format 2.
+    let before = r#"{"format": 2, "kit": "32.2.0", "kind": "screen", "name": "Settings", "tree": {"id": "page", "c": "idea_ui_layout::Page"}}"#;
+    std::fs::write(dir.path().join("settings.json"), before)?;
+    let client = serve(dir.path()).await?;
+    for (tool, args) in [
+        ("design_check", json!({"path": "settings.json"})),
+        ("design_get", json!({"path": "settings.json"})),
+        ("design_edit", json!({"path": "settings.json", "ops": [{"op": "set_field", "field": "doc", "value": "x"}]})),
+        ("design_new", json!({"name": "Copy", "from": "settings.json"})),
+    ] {
+        let (text, error) = call(&client, tool, args).await?;
+        assert!(error && text.contains("format-2 design") && text.contains("D-5"), "{tool}: {text}");
+    }
+    assert_eq!(std::fs::read_to_string(dir.path().join("settings.json"))?, before);
+    client.cancel().await?;
+    Ok(())
+}
+
+/// Until the format-3 interpreter and codegen land, design_preview and
+/// design_generate say so instead of failing on the file's shape.
+#[tokio::test]
+async fn design_preview_and_generate_refuse_format_3_by_name() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let client = serve(dir.path()).await?;
+    let (text, error) = call(&client, "design_new", json!({"name": "Home"})).await?;
+    assert!(!error, "{text}");
+    for (tool, want) in [("design_preview", "WP-E"), ("design_generate", "WP-H")] {
+        let (text, error) = call(&client, tool, json!({"path": "design/home.screen.json"})).await?;
+        assert!(error && text.contains("format 3") && text.contains(want), "{tool}: {text}");
     }
     client.cancel().await?;
     Ok(())
@@ -183,7 +305,7 @@ async fn design_asset_lists_project_images_and_their_uses() -> Result<()> {
         .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")?;
     std::fs::write(dir.path().join("assets/hero.png"), &pixel)?;
     std::fs::write(dir.path().join("assets/notes.txt"), "not an image")?;
-    let screen = json!({"kind":"screen","tree":{"id":"root","children":[{"id":"photo","c":"idea_ui::Image","props":{"src":{"text":"/assets/hero.png"}}}]}});
+    let screen = json!({"format":3,"kind":"screen","name":"Home","body":[{"id":"root","c":"view","children":[{"id":"photo","c":"image","props":{"src":{"text":"/assets/hero.png"}}}]}]});
     std::fs::write(dir.path().join("design/home.screen.json"), screen.to_string())?;
     let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_design-mcp"));
     cmd.env("DESIGN_MCP_PREVIEW", "off");
@@ -214,7 +336,7 @@ async fn regression_quoted_ops_array_or_entry_explains_shape_without_writing() -
     let dir = std::env::temp_dir().join(format!("quoted-ops-{}", std::process::id()));
     std::fs::create_dir(&dir)?;
     let file = dir.join("screen.json");
-    let before = include_str!("../../fixture/design/settings.screen.json");
+    let before = "{\"format\": 3, \"kind\": \"screen\", \"name\": \"S\", \"body\": [{\"id\": \"sw1\", \"c\": \"view\"}]}\n";
     std::fs::write(&file, before)?;
     let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_design-mcp"));
     // Tests never start the live preview (it writes .idealyst/ beside the models).
@@ -227,7 +349,7 @@ async fn regression_quoted_ops_array_or_entry_explains_shape_without_writing() -
             "ops must be an array",
         ),
         (
-            json!([{"op":"set_file","field":"doc","value":"changed"}, r#"{"op":"remove","id":"sw1"}"#]),
+            json!([{"op":"set_field","field":"doc","value":"changed"}, r#"{"op":"remove","id":"sw1"}"#]),
             "ops[1]",
         ),
     ] {
@@ -248,84 +370,5 @@ async fn regression_quoted_ops_array_or_entry_explains_shape_without_writing() -
     }
     client.cancel().await?;
     std::fs::remove_dir_all(dir)?;
-    Ok(())
-}
-
-#[tokio::test]
-#[ignore = "requires packaged sibling assets and headless Chromium"]
-async fn stock_edit_and_render_without_cargo() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    std::fs::write(dir.path().join("Cargo.toml"), "broken [")?;
-    let source = include_str!("../../fixture/design/settings.screen.json");
-    let file = dir.path().join("settings.json");
-    std::fs::write(&file, source)?;
-    let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_design-mcp"));
-    // Tests never start the live preview (it writes .idealyst/ beside the models).
-    cmd.env("DESIGN_MCP_PREVIEW", "off");
-    cmd.arg("--project").arg(dir.path()).env("PATH", dir.path());
-    let client = ().serve(TokioChildProcess::new(cmd)?).await?;
-    let call = |name: &'static str, args: serde_json::Value| {
-        client.call_tool(
-            CallToolRequestParams::new(name).with_arguments(args.as_object().unwrap().clone()),
-        )
-    };
-    let r = call("design_preview", json!({"path":"settings.json"})).await?;
-    assert!(r.content[0].as_text().unwrap().text.contains("try_legacy"));
-    assert_eq!(std::fs::read_to_string(&file)?, source);
-    for run in 0..2 {
-        let r=call("design_edit",json!({"path":"settings.json","ops":[{"op":"set_file","field":"doc","value":format!("revision {run}")}]})).await?;
-        assert_ne!(r.is_error, Some(true), "{r:?}");
-        assert!(std::fs::read_to_string(&file)?.contains(&format!("revision {run}")));
-        let start = std::time::Instant::now();
-        let r=call("design_preview",json!({"path":"settings.json","try_legacy":true,"state":{"confirm_delete":{"bool":true}}})).await?;
-        eprintln!("stock preview {run}: {:?}", start.elapsed());
-        let text = &r.content[0].as_text().unwrap().text;
-        assert_ne!(r.is_error, Some(true), "{text}");
-        assert_eq!(r.content.len(), 3, "{text}");
-        for label in [
-            "390px",
-            "1280px",
-            "UsageChart",
-            "name_note",
-            "Delete this workspace?",
-        ] {
-            assert!(text.contains(label), "{label}: {text}");
-        }
-    }
-    let probe = call(
-        "design_preview",
-        json!({
-            "path":"settings.json","try_legacy":true,"theme":"probe","widths":[390],"image":false
-        }),
-    )
-    .await?;
-    assert_eq!(probe.content.len(), 1);
-    let text = &probe.content[0].as_text().unwrap().text;
-    assert!(
-        text.contains("Probe compared ") && !text.contains("Probe compared 0 "),
-        "{text}"
-    );
-    let before = std::fs::read_to_string(&file)?;
-    let pin = json!({"op":"set_file","field":"kit","value":design_model::stock::KIT});
-    let rejected = call("design_edit", json!({"path":"settings.json","ops":[pin]})).await?;
-    assert_eq!(
-        rejected.is_error,
-        Some(true),
-        "the chart still needs a project declaration"
-    );
-    assert_eq!(std::fs::read_to_string(&file)?, before);
-    let upgraded = call(
-        "design_edit",
-        json!({"path":"settings.json","ops":[pin,
-            {"op":"set_file","field":"project_components","value":["design_fixture::UsageChart"]}
-        ]}),
-    )
-    .await?;
-    assert_ne!(upgraded.is_error, Some(true), "{upgraded:?}");
-    let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file)?)?;
-    assert_eq!(saved["format"], 2);
-    assert_eq!(saved["kit"], design_model::stock::KIT);
-    assert_eq!(std::fs::read_dir(dir.path())?.count(), 2);
-    client.cancel().await?;
     Ok(())
 }

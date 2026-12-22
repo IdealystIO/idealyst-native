@@ -12,12 +12,15 @@
 //! - [`theme`]: the token set and themes (§4): modes, `extends`, tone
 //!   groups and `derive`. [`theme::resolve`] checks a theme and gives the
 //!   [`ResolvedTheme`] the definition check reads tokens from.
+//! - [`app`]: the format-3 app file: routes, navigator, the token set and
+//!   the themes the app names, its check and edit ops.
 //! - [`derive`]: the closed formula language (`mix`, `alpha`, `lighten`,
 //!   `darken`) and its sRGB byte arithmetic, defined once here.
 //!
 //! Format 2 (the parent module) stays until the format-3 interpreter
 //! replaces it (§11.3).
 
+pub mod app;
 pub mod check;
 pub mod def;
 pub mod derive;
@@ -28,6 +31,7 @@ pub mod theme;
 pub mod theme_only;
 pub mod value;
 
+pub use app::{apply_app, App, AppFiles, AppOp, Route};
 pub use check::{check, used_actions, Scope, ToneGroup, NEEDS_SIGNALS};
 pub use def::{
     Arm, Axis, Compound, DefKind, Definition, Literal, Node, NodeKind, PropDecl, PropType, Restyle, Rules, Sheet,

@@ -3716,6 +3716,7 @@ dependencies = [
  "anyhow",
  "base64",
  "design-codegen",
+ "design-manifest",
  "design-model",
  "design-rules",
  "getrandom 0.3.4",

@@ -2,8 +2,14 @@
 //! `design-mcp` server uses it, and so does `idealyst design vocabulary`,
 //! which writes a project's vocabulary for a live design palette
 //! (`design-live`) and for anything that checks models against it.
+//!
+//! [`format3`] is the format-3 side (docs/specs/3868-design-primitives.md):
+//! a project's token set, themes, definitions and apps, and their check.
+//! [`starters`] builds format-2 recipe copies; the server no longer offers
+//! them (format 2 is retired, D-5) and it goes with the format-2 fixture.
 
 pub mod assets;
+pub mod format3;
 pub mod starters;
 pub mod guide;
 pub mod host;

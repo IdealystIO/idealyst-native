@@ -11,6 +11,30 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **design-mcp designs in format 3; format 2 and the kit tier are
+  retired** (`design-mcp` major, `design-model` minor; #3879).
+  `design_new`, `design_get`, `design_edit`, `design_check` and
+  `vocabulary` now work on format-3 files under `design/`: the token set
+  (`design/tokens.json`), themes (`design/themes/*.theme.json`),
+  declarative components and screens (`*.component.json`,
+  `*.screen.json`) and apps (`*.app.json`, routes plus the token set and
+  themes, now `design_model::v3::app`).
+  - The first `design_new` in a project also writes a starter token set
+    and a light and dark theme.
+  - A new screen or component starts from the primitives scaffold.
+  - `design_edit` takes each file kind's ops, all or none.
+  - `design_check` checks against the framework manifest and the theme
+    the definition runs under.
+  - `vocabulary` lists primitives, style properties, types, tokens, and
+    declarative and native components.
+  - Format-2 files (with a `kit` or `tree`) are refused by name, with no
+    migration.
+  - The Page layouts, recipe starters and the `kit` palette are gone.
+  - `design_preview` and `design_generate` still take format 2 only, and
+    refuse a format-3 file until the format-3 interpreter and codegen
+    land.
+  [Design README](crates/design/README.md#format-3).
+
 - **Links: `mailto:`, `tel:` and `sms:` open in the same tab on web, and
   every link takes a `target`** (`runtime-shared`, `runtime-vocabulary`,
   `runtime-macros-expand`, `idea-ui`, `wire` minor; `backend-web`,

@@ -1,15 +1,22 @@
-//! The tools (`docs/proposals/design-mcp.md` §3).
+//! The tools (`docs/proposals/design-mcp.md` §3), on format 3
+//! (docs/specs/3868-design-primitives.md): `design_new`, `design_get`,
+//! `design_edit`, `design_check` and `vocabulary` read and write format-3
+//! token sets, themes, definitions and apps (`design_mcp::format3`).
+//! `design_preview` and `design_generate` still draw and generate format 2
+//! until the format-3 interpreter (WP-E) and codegen (WP-H) land; they
+//! refuse a format-3 file by name. Format-2 files are refused by the
+//! format-3 tools (D-5: no migration).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use base64::Engine as _;
 use design_model::{app::App, stock};
 use crate::browser::{self,Browser};
-use design_model::lower::from_control_value;
 use design_model::spell::{SpellItem, Spelled};
-use design_model::vocab::{binding_of, Binding, Tier};
-use design_model::{apply, check, outside_kit, scaffold, snake_case, Diagnostic, Layout, Model, ModelKind, Op, Severity, Vocabulary};
+use design_model::v3::{self, AppOp, DefKind, NodeKind, ThemeOp, TokenSetOp};
+use design_model::{check, outside_kit, snake_case, Diagnostic, Model, Severity, Vocabulary};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::*;
@@ -17,6 +24,7 @@ use rmcp::{schemars, tool, tool_handler, tool_router, ErrorData as McpError, Ser
 use serde::Deserialize;
 use serde_json::{json, Value as Json};
 
+use design_mcp::format3::{self, File, PROJECT_PREFIX};
 use design_mcp::{host::Host, project};
 
 #[derive(Clone)]
@@ -61,54 +69,48 @@ pub struct GuideRequest {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct VocabularyRequest {
-    /// `component` (default), `server_fn`, `layout`, `primitive`, `sheet`, `token` or `icon`.
+    /// `primitive` (default), `style`, `type`, `token`, `component` or
+    /// `icon`; `skill`, `recipe` and `rule` read the Rust design advice.
     pub kind: Option<String>,
-    /// One entry in full (`idea_ui::Button`, `spacing.md`).
+    /// One entry in full (`pressable`, `padding_top`, `FlexDirection`, `app::Badge`).
     pub name: Option<String>,
     /// Only entries whose name contains this.
     pub filter: Option<String>,
-    /// Tiers to list: `kit` (default), `project`.
-    pub palette: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct NewRequest {
-    /// Recipe slug or existing model .json path. App copies retain screen references.
-    pub from: Option<String>,
-    /// `screen` (default), `component` or `app`.
+    /// `screen` (default), `component`, `app`, `tokens` or `theme`.
     pub kind: Option<String>,
-    /// PascalCase name (`SettingsScreen`).
+    /// PascalCase for a screen, component, app or token set (`SettingsScreen`);
+    /// a theme's name is what `extends` and an app's `default_theme` use (`brand`).
     pub name: String,
-    /// `content` (a scrolling page of sections and forms; default), `table`
-    /// (one scrolling table), `blank`, `split_nav`, `split_detail`, `inspector` or `flow`.
-    pub layout: Option<String>,
+    /// An existing format-3 file of the same kind to copy under the new name.
+    pub from: Option<String>,
     /// For an app, swap (default) or stack.
     pub navigator: Option<String>,
-    /// App destinations in order, root first. Each has id, path, label and project-relative screen file.
+    /// App destinations in order, root first: each {id, path, label, screen}
+    /// with screen a project-relative screen definition file.
     pub routes: Option<Vec<Json>>,
-    /// Where to write it; default `design/<snake name>.json`.
+    /// Where to write it; default `design/<snake name>.<kind>.json`,
+    /// `design/tokens.json` or `design/themes/<snake name>.theme.json`.
     pub path: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct GetRequest {
-    /// The model file, relative to the project.
+    /// The design file, relative to the project.
     pub path: String,
-    /// One node's subtree.
+    /// One node's subtree (definitions).
     pub node: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct EditRequest {
     pub path: String,
-    /// Applied in order, all or none. Each is `{"op": …}`: insert {parent,
-    /// region?, index?, else?, node}, remove {id}, move {id, parent, region?,
-    /// index?}, wrap {ids, node}, set {id, prop, value}, unset {id, prop},
-    /// restyle {id, slot, property, value?}, add_state {state: {id, type,
-    /// init}}, remove_state {id}, add_derived {derived: {id, type, slot}},
-    /// remove_derived {id}, add_handler {handler: {id, do | slot}},
-    /// remove_handler {id}, rename {id, to}, set_file {field, value}. An
-    /// op that doesn't parse is answered with a whole example of it.
+    /// Applied in order, all or none; the file's kind picks the op set (see
+    /// the tool description). An op that doesn't parse is answered with a
+    /// whole example of that kind's ops.
     #[schemars(with = "Vec<serde_json::Value>")]
     pub ops: Json,
 }
@@ -163,6 +165,38 @@ fn content_hash(text: &str) -> u64 {
 
 /// What `design_edit` says when the file changed under this session.
 const CHANGED_ON_DISK: &str = "Note: the file changed on disk since this session last read or wrote it (another agent or an editor); the ops were applied to the newer file. Re-read it with design_get before more edits.\n";
+
+/// The array-shape example every `design_edit` shape error carries.
+const OPS_EXAMPLE: &str = r#""ops":[{"op":"remove","id":"s1"}]"#;
+
+/// A whole example of each file kind's ops, for an op that doesn't parse.
+fn op_example(kind: &str) -> &'static str {
+    match kind {
+        "tokens" => r#"{"op":"set_token","group":"color","token":"accent","kind":"color"}; also remove_token {group, token}, set_name {name}"#,
+        "theme" => r##"{"op":"set_token","mode":"dark","token":"color-accent","value":{"color":"#7B93FF"}}; also unset_token, set_mode {mode, scheme}, remove_mode, set_tone_group {group, tokens}, remove_tone_group, set_tone {mode?, group, member, token, value}, unset_tone, remove_tone_member, set_derive {key, formula}, unset_derive, set_field {field: name|extends|default_mode, value?}"##,
+        "app" => r#"{"op":"set_route","route":{"id":"home","path":"/","label":"Home","screen":"design/home.screen.json"}}; also remove_route {id}, move_route {id, index}, add_theme {path}, remove_theme {path}, set_field {field: name|navigator|tokens|default_theme, value?}"#,
+        _ => r#"{"op":"insert","parent":"body","node":{"id":"title","c":"text","props":{"content":{"text":"Hello"}}}}; also remove {id}, move {id, parent?, list?, index?}, wrap {ids, node}, set {id, prop, value}, unset {id, prop}, rename {id, to}, set_field {field: name|doc|uses, value}, set_prop_decl {decl}, remove_prop_decl {name}, set_sheet {name, sheet}, remove_sheet {name}, set_restyle {id, slot, restyle}"#,
+    }
+}
+
+/// Parse each op of a batch as `T`, naming the first that doesn't parse.
+fn parse_ops<T: serde::de::DeserializeOwned>(batch: Vec<Json>, kind: &str) -> Result<Vec<T>, String> {
+    batch
+        .into_iter()
+        .enumerate()
+        .map(|(i, raw)| serde_json::from_value(raw).map_err(|e| format!("op {i}: {e}. Example {kind} op: {}", op_example(kind))))
+        .collect()
+}
+
+/// Whether a definition places something only the catalog knows: a
+/// native node, or a component path that isn't this project's.
+fn places_catalogued(def: &v3::Definition) -> bool {
+    def.nodes().iter().any(|n| match n.kind() {
+        Some(NodeKind::Native(_)) => true,
+        Some(NodeKind::Component(path)) => !path.starts_with(PROJECT_PREFIX),
+        _ => false,
+    })
+}
 
 fn ok(text: impl Into<String>) -> Result<CallToolResult, McpError> {
     Ok(CallToolResult::success(vec![Content::text(text.into())]))
@@ -407,36 +441,78 @@ impl DesignService {
         service
     }
 
-    fn checked(&self, root: &Path, model: &Model, vocab: &Vocabulary) -> String {
-        if self.project_host {
-            return Self::report(root, model, vocab).0;
-        }
-        let mut lines_out = vec![format!("Stock kit {}. Project signatures and source theme checks deferred.", stock::KIT)];
-        match stock::check(model, vocab, true, &Default::default()) {
-            Ok(checked) => lines_out.extend(checked.notes),
-            Err(e) => lines_out.push(format!("error: {e}")),
-        }
-        for node in model.tree.walk() {
-            if let Some(path) = &node.c {
-                if stock::is_project_path(path) {
-                    lines_out.push(format!("{}: project component {path}, prop types deferred", node.id));
-                }
-            }
-        }
-        for (id, tier) in outside_kit(model, vocab) {
-            lines_out.push(format!("{id}: outside kit ({})", tier.as_str()));
-        }
-        lines_out.push(lines(&design_rules::rules(model, vocab)));
-        lines_out.join("\n")
+    /// The project's format-3 design files, read now.
+    fn design(&self) -> anyhow::Result<format3::Project> {
+        Ok(format3::Project::load(&self.root()?))
     }
 
-    fn app_report(&self, root: &Path, app: &App, screens: &[Model], vocab: &Vocabulary) -> String {
-        if !self.project_host {
-            if let Err(e) = stock::app_theme(app, screens, vocab, true) {
-                return format!("error: {e}");
+    /// A format-3 design file; a format-2 one is refused by name.
+    fn read3(&self, path: &str) -> anyhow::Result<(PathBuf, String, File)> {
+        let file = self.file(path)?;
+        let text = std::fs::read_to_string(&file).map_err(|e| anyhow::anyhow!("read {}: {e}", file.display()))?;
+        let parsed = format3::parse(&text).map_err(|e| {
+            if e == format3::FORMAT_2_RETIRED {
+                anyhow::anyhow!("{path} {e}")
+            } else {
+                anyhow::anyhow!("{path}: {e}")
             }
+        })?;
+        Ok((file, text, parsed))
+    }
+
+    /// The catalogued components a definition may place with
+    /// `"native": true` (the project's in project-host mode, the stock
+    /// catalog's otherwise), by path with their prop names. Empty, with a
+    /// note, when the catalog can't be read.
+    fn natives(&self) -> (BTreeMap<String, Vec<String>>, Option<String>) {
+        match self.vocab() {
+            Ok(v) => (v.components.iter().map(|c| (c.path.clone(), c.fields.iter().map(|f| f.name.clone()).collect())).collect(), None),
+            Err(e) => (BTreeMap::new(), Some(format!("Catalogued (native) components unavailable: {e:#}"))),
         }
-        app.routes.iter().zip(screens).map(|(r, m)| format!("{}: {}", r.screen, self.checked(root, m, vocab))).collect::<Vec<_>>().join("\n")
+    }
+
+    /// The check of `path` as text, and whether it has errors. The catalog
+    /// is read only when a definition places something from it.
+    fn report3(&self, project: &format3::Project, path: &str) -> (String, bool) {
+        let needs = match project.files.get(path) {
+            Some(File::Definition(d)) => places_catalogued(d),
+            Some(File::App(a)) => {
+                a.routes.iter().any(|r| matches!(project.files.get(&r.screen), Some(File::Definition(d)) if places_catalogued(d)))
+            }
+            _ => false,
+        };
+        let (natives, note) = if needs { self.natives() } else { (BTreeMap::new(), None) };
+        let (mut text, errors) = format3::report(project, path, &natives);
+        if let Some(note) = note {
+            text += &format!("\n{note}");
+        }
+        (text, errors)
+    }
+
+    /// Why `tool` can't take `path` yet, when it is a format-3 file.
+    fn format3_pending(&self, path: &str, tool: &str, lands_with: &str) -> Option<String> {
+        let text = std::fs::read_to_string(self.file(path).ok()?).ok()?;
+        let raw: Json = serde_json::from_str(&text).ok()?;
+        (raw.get("format").and_then(Json::as_u64) == Some(3))
+            .then(|| format!("{tool} doesn't take format 3 yet: {path} {lands_with}. design_check checks it meanwhile."))
+    }
+
+    /// Write `files` (each new) and note them as seen; nothing is written
+    /// when any destination exists or leaves the project.
+    fn write_new(&self, files: &[(String, String)]) -> anyhow::Result<()> {
+        let mut targets = Vec::new();
+        for (path, _) in files {
+            let file = self.file(path)?;
+            anyhow::ensure!(!file.exists(), "{path} already exists");
+            targets.push(file);
+        }
+        for (file, (_, body)) in targets.iter().zip(files) {
+            std::fs::create_dir_all(file.parent().expect("a file in a directory"))?;
+            use std::io::Write;
+            std::fs::File::create_new(file)?.write_all(body.as_bytes())?;
+            self.saw(file, body);
+        }
+        Ok(())
     }
 
     /// Layers 1–5 and the escape list, as text an agent reads.
@@ -518,47 +594,33 @@ impl DesignService {
     }
 }
 
-/// A record type in model terms: its parts and what each accepts, its
-/// callback, the props that take it, and an example value.
-fn describe_record(record: &design_model::vocab::RecordSpec) -> String {
-    let parts: Vec<Json> = record
-        .parts
-        .iter()
-        .map(|(name, control)| {
-            let field = design_model::FieldSpec {
-                name: name.clone(),
-                type_name: String::new(),
-                control: control.clone(),
-                initial: control.zero(),
-                default: control.zero(),
-                children: false,
-            };
-            json!({
-                "name": name,
-                // Bindings and slots go on the prop, never inside a record.
-                "accepts": design_model::check::accepts(&field).into_iter().filter(|a| !matches!(*a, "read" | "bind" | "slot")).collect::<Vec<_>>(),
-                "default": from_control_value(&control.zero()).to_json(),
-            })
-        })
-        .collect();
-    let mut example = serde_json::Map::new();
-    example.insert("record".into(), json!(record.path));
-    if let Some((name, control)) = record.parts.first() {
-        let sample = match control {
-            design_model::Control::Text => json!({"text": "Save"}),
-            other => from_control_value(&other.zero()).to_json(),
-        };
-        example.insert(name.clone(), sample);
+/// The named type a style value is (or holds), for `vocabulary`.
+fn shape_name(s: &design_manifest::Shape) -> Option<&str> {
+    use design_manifest::Shape;
+    match s {
+        Shape::Named { name } => Some(name),
+        Shape::Tokenized { of } | Shape::Option { of } | Shape::List { of } => shape_name(of),
+        _ => None,
     }
-    let out = json!({
-        "record": record.path,
-        "parts": parts,
-        "callback": "a handler id under a key that is not a part (\"on_press\": {\"handler\": id}) is the record's callback, for a record whose type takes one",
-        "left_out": "a part the record leaves out takes its default",
-        "used_by": record.used_by,
-        "example": example,
-    });
-    serde_json::to_string_pretty(&out).unwrap()
+}
+
+/// A style value's shape in a few words, for `vocabulary`.
+fn shape_summary(s: &design_manifest::Shape) -> String {
+    use design_manifest::Shape;
+    match s {
+        Shape::Unit => "true".into(),
+        Shape::Bool => "bool".into(),
+        Shape::Number { integer: true } => "whole number".into(),
+        Shape::Number { .. } => "number".into(),
+        Shape::Text => "text".into(),
+        Shape::Color => "colour".into(),
+        Shape::Tokenized { of } => format!("{} token or {}", v3::value::token_kind_of(of), shape_summary(of)),
+        Shape::Option { of } => shape_summary(of),
+        Shape::List { of } => format!("list of {}", shape_summary(of)),
+        Shape::Tuple { items } => format!("({})", items.iter().map(shape_summary).collect::<Vec<_>>().join(", ")),
+        Shape::Map { value, .. } => format!("map of {}", shape_summary(value)),
+        Shape::Named { name } => name.clone(),
+    }
 }
 
 fn lines(found: &[Diagnostic]) -> String {
@@ -590,213 +652,280 @@ impl design_codegen::Speller for HostSpeller<'_> {
 
 #[tool_router]
 impl DesignService {
-    #[tool(description = "List or read design skills, recipe source and named layout rules. Use kind search with query to find all three.")]
+    #[tool(description = "Read the Rust design advice: skills, recipe source (whole idea-ui app modules) and the layout kit's named rules. Use kind search with query to find all three. Advice for hand-written Rust apps; a format-3 design's vocabulary comes from the vocabulary tool.")]
     async fn design_guide(&self, Parameters(req): Parameters<GuideRequest>) -> Result<CallToolResult, McpError> {
         ok(tri!(design_mcp::guide::read(&req.kind, req.name.as_deref(), req.query.as_deref())))
     }
 
-    #[tool(description = "Discover recipe, skill, rule and server_fn entries. What a design model can use, in model terms: components (default: the kit, idea-ui + idea-ui-layout), layouts, tokens or icons. With `name`, one component's props: what values each accepts (text, choice keys, read/bind, handler…), its default, its regions and restyle slots.")]
+    #[tool(description = "What a format-3 design can use, read from the framework and the project. kind primitive (default): the builtin primitives a node's c names; with name, one primitive's props (each with its value kind), events and what isn't data. style: every style property a sheet's rules set, the states and breakpoints; with name, one property's value shape. type: an enum's variants or a struct's fields (name required). token: the project's token set (design/tokens.json) and tone groups, as the {\"token\": name} a value takes. component: the project's declarative components (c: app::<Name>) and catalogued Rust components (placed with \"native\": true); with name, its props. icon: icon names. skill, recipe, rule: the Rust design advice.")]
     async fn vocabulary(&self, Parameters(req): Parameters<VocabularyRequest>) -> Result<CallToolResult, McpError> {
-        if let Some(kind @ ("recipe" | "skill" | "rule")) = req.kind.as_deref() {
+        let kind = req.kind.as_deref().unwrap_or("primitive");
+        if let "recipe" | "skill" | "rule" = kind {
             return ok(tri!(design_mcp::guide::read(kind, req.name.as_deref(), req.filter.as_deref())));
         }
-        if req.kind.as_deref() == Some("primitive") {
-            return ok(design_model::PRIMITIVES.join(", ") + " (opt in with primitives. view and scroll_view take children, text takes content, image takes src and alt, icon takes data. style accepts {\"sheet\": path})");
-        }
-        let vocab = tri!(self.vocab());
+        let m = format3::manifest();
         let filter = req.filter.unwrap_or_default().to_lowercase();
-        let kind = req.kind.as_deref().unwrap_or("component");
+        let keep = |name: &str| name.to_lowercase().contains(&filter);
         match kind {
-            "server_fn" => {
-                let entries:Vec<_>=vocab.server_fns.iter().filter(|(path,_)| path.to_lowercase().contains(&filter) &&
-                    req.name.as_ref().is_none_or(|name|name==*path))
-                    .map(|(path,f)|json!({"path":path,"args":f.args,"collection":f.collection})).collect();
-                if entries.is_empty() && req.name.is_some() {return fail("unknown server function");}
-                return ok(json!(entries).to_string());
-            }
-            "sheet" => {
-                return ok(vocab
-                    .sheets
+            "primitive" => {
+                if let Some(name) = &req.name {
+                    let Some(p) = m.primitive(name) else {
+                        let names: Vec<&str> = m.primitives.iter().filter(|p| p.allowed()).map(|p| p.name.as_str()).collect();
+                        return fail(format!("no primitive `{name}`: {}", names.join(", ")));
+                    };
+                    let prop = |p: &design_manifest::Prop| json!({"name": p.name, "value": p.kind, "doc": p.doc.lines().next().unwrap_or("")});
+                    let (events, props): (Vec<_>, Vec<_>) = p
+                        .props
+                        .iter()
+                        .filter(|p| p.data.is_yes() && p.kind != design_manifest::PropKind::Accessibility)
+                        .partition(|p| matches!(p.kind, design_manifest::PropKind::Event { .. }));
+                    let out = json!({
+                        "primitive": p.name,
+                        "placeable": p.refused.clone().map_or(json!(true), |why| json!(format!("no: {why}"))),
+                        "doc": p.doc.lines().take(4).collect::<Vec<_>>().join("\n"),
+                        "props": props.into_iter().map(prop).collect::<Vec<_>>(),
+                        "events": events.into_iter().map(prop).collect::<Vec<_>>(),
+                        "common_props": m.common_props.iter().filter(|p| p.data.is_yes()).map(|p| &p.name).collect::<Vec<_>>(),
+                        "not_data": p.props.iter().chain(&m.common_props).filter_map(|p| match &p.data {
+                            design_manifest::Data::Yes => None,
+                            design_manifest::Data::Generated { message } | design_manifest::Data::No { message, .. } => Some(json!({"name": p.name, "why": message})),
+                        }).collect::<Vec<_>>(),
+                        "style": "{\"sheet\": name, \"axes\": {axis: expression}} names a sheet of the definition",
+                    });
+                    return ok(serde_json::to_string_pretty(&out).unwrap());
+                }
+                let mut lines: Vec<String> = m
+                    .primitives
                     .iter()
-                    .filter(|(path, _)| path.to_lowercase().contains(&filter))
-                    .map(|(path, s)| format!("{path} ({})", s.vocabulary))
-                    .collect::<Vec<_>>()
-                    .join("\n"))
+                    .filter(|p| p.allowed() && keep(&p.name))
+                    .map(|p| {
+                        let (events, props): (Vec<_>, Vec<_>) = p
+                            .props
+                            .iter()
+                            // The accessibility bag is spelled as the common props.
+                            .filter(|p| p.data.is_yes() && p.kind != design_manifest::PropKind::Accessibility)
+                            .partition(|p| matches!(p.kind, design_manifest::PropKind::Event { .. }));
+                        let names = |list: Vec<&design_manifest::Prop>| list.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ");
+                        let events = if events.is_empty() { String::new() } else { format!("; events {}", names(events)) };
+                        format!("{}: {}{events}", p.name, names(props))
+                    })
+                    .collect();
+                let refused: Vec<String> =
+                    m.primitives.iter().filter(|p| !p.allowed() && keep(&p.name)).map(|p| format!("{} ({})", p.name, p.refused.as_deref().unwrap_or(""))).collect();
+                if !refused.is_empty() {
+                    lines.push(format!("Not placeable: {}", refused.join("; ")));
+                }
+                lines.push(format!(
+                    "Every primitive also takes {}. Give a name for one primitive's value kinds.",
+                    m.common_props.iter().filter(|p| p.data.is_yes()).map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")
+                ));
+                ok(lines.join("\n"))
+            }
+            "style" => {
+                if let Some(name) = &req.name {
+                    let Some(p) = m.style_property(name) else { return fail(format!("no style property `{name}`")) };
+                    let mut out = json!({"property": p.name, "value": p.value});
+                    if let design_manifest::Shape::Tokenized { of } = &p.value {
+                        out["token_kind"] = json!(v3::value::token_kind_of(of));
+                    }
+                    if let Some(named) = shape_name(&p.value) {
+                        out["type"] = json!(m.types.get(named));
+                    }
+                    return ok(serde_json::to_string_pretty(&out).unwrap());
+                }
+                let mut lines: Vec<String> = m.style.properties.iter().filter(|p| keep(&p.name)).map(|p| format!("{}: {}", p.name, shape_summary(&p.value))).collect();
+                lines.push(format!(
+                    "A sheet: {{\"base\": rules, \"breakpoints\": {{{}: rules}}, \"axes\": {{axis: {{\"default\", \"arms\": {{key: rules}}}}}}, \"states\": {{{}: rules}}, \"compounds\": [{{\"when\", \"rules\"}}], \"containers\": {{min_width: rules}}}}. Values: {{\"token\": name}}, {{\"color\": \"#RRGGBB\"}}, {{\"px\": n}}, {{\"percent\": n}}, {{\"number\": n}}, {{\"choice\": Variant}}. padding, margin, border_radius, border_width and border_color expand per side.",
+                    m.style.breakpoints.join("|"),
+                    m.style.states.join("|")
+                ));
+                ok(lines.join("\n"))
+            }
+            "type" => {
+                let Some(name) = &req.name else {
+                    return ok(m.types.keys().filter(|k| keep(k)).cloned().collect::<Vec<_>>().join("\n"));
+                };
+                match m.types.get(name) {
+                    Some(t) => ok(serde_json::to_string_pretty(&json!({"type": name, "schema": t})).unwrap()),
+                    None => fail(format!("no type `{name}`; kind type with no name lists them")),
+                }
             }
             "token" => {
-                let list: Vec<String> = vocab
-                    .tokens
-                    .iter()
-                    .filter(|t| t.path.to_lowercase().contains(&filter))
-                    .filter(|t| req.name.as_ref().is_none_or(|n| &t.path == n))
-                    .map(|t| format!("{} ({})", t.path, t.value_type))
+                let project = tri!(self.design());
+                let Some((path, set)) = project.token_set() else {
+                    return ok("No token set yet. design_new with kind tokens writes a starter design/tokens.json (design_new for a screen or component writes one too).");
+                };
+                let mut lines: Vec<String> = set
+                    .tokens()
+                    .into_iter()
+                    .filter(|(n, _)| keep(n) && req.name.as_ref().is_none_or(|want| want == n))
+                    .map(|(n, k)| format!("{n} ({k})"))
                     .collect();
-                return ok(list.join("\n"));
+                let view = project.theme_view(path);
+                for (group, g) in &view.groups {
+                    if keep(group) {
+                        lines.push(format!(
+                            "tone group {group}: members {}; each defines {} (token `{group}-<member>-<token>`, or a template `{group}-{{tone}}-<token>` over a tone prop)",
+                            g.members.join(", "),
+                            g.tokens.join(", ")
+                        ));
+                    }
+                }
+                lines.push(format!("From {path}; tone groups from {}.", view.note));
+                ok(lines.join("\n"))
+            }
+            "component" => {
+                let project = tri!(self.design());
+                if let Some(name) = &req.name {
+                    if let Some(def) = name.strip_prefix(PROJECT_PREFIX).and_then(|n| project.definitions().find(|(_, d)| d.name == n)) {
+                        let out = json!({
+                            "component": name,
+                            "declarative": true,
+                            "file": def.0,
+                            "doc": def.1.doc,
+                            "props": def.1.props,
+                            "restyle_slots": def.1.sheets.keys().collect::<Vec<_>>(),
+                        });
+                        return ok(serde_json::to_string_pretty(&out).unwrap());
+                    }
+                    let (natives, note) = self.natives();
+                    return match natives.get(name) {
+                        Some(props) => ok(serde_json::to_string_pretty(&json!({"component": name, "declarative": false, "placement": "native: {\"c\": path, \"native\": true, \"props\": …}", "props": props})).unwrap()),
+                        None => fail(format!("no component `{name}`{}", note.map(|n| format!(" ({n})")).unwrap_or_default())),
+                    };
+                }
+                let mut lines: Vec<String> = format3::component_list(&project).into_iter().filter(|l| keep(l)).collect();
+                let (natives, note) = self.natives();
+                let native: Vec<&str> = natives.keys().map(String::as_str).filter(|p| keep(p)).collect();
+                if !native.is_empty() {
+                    lines.push(format!("Native (catalogued Rust, placed with \"native\": true): {}", native.join(", ")));
+                }
+                if let Some(note) = note {
+                    lines.push(note);
+                }
+                if lines.is_empty() {
+                    lines.push("No components yet. design_new with kind component starts one.".into());
+                }
+                ok(lines.join("\n"))
             }
             "icon" => {
+                let vocab = tri!(self.vocab());
                 let list: Vec<&str> = vocab.icons.iter().map(|i| i.path.as_str()).filter(|p| p.contains(&filter)).take(200).collect();
-                return ok(if list.is_empty() { "No icon sets in this project's catalog.".to_string() } else { list.join("\n") });
+                ok(if list.is_empty() { "No icon sets in this project's catalog.".to_string() } else { list.join("\n") })
             }
-            "component" | "layout" => {}
-            other => return fail(format!("unknown kind `{other}`: component, layout, primitive, sheet, token or icon")),
+            other => fail(format!("unknown kind `{other}`: primitive, style, type, token, component, icon, skill, recipe or rule")),
         }
-        if let Some(name) = &req.name {
-            let Some(c) = vocab.component(name) else {
-                if let Some(record) = vocab.record(name) {
-                    return ok(describe_record(&record));
-                }
-                return fail(format!("no component `{name}`; did you mean {}?", vocab.suggest(name).join(" or ")));
-            };
-            let mut props = Vec::new();
-            let mut regions = Vec::new();
-            for f in &c.fields {
-                if f.control.is_region() {
-                    let optional = matches!(f.control, design_model::Control::Optional { .. });
-                    regions.push(json!({"name": f.name, "optional": optional}));
-                    continue;
-                }
-                if f.children {
-                    continue;
-                }
-                let (binding, carries) = binding_of(&f.type_name);
-                let binding = match binding {
-                    Binding::TwoWay if c.edits_through(&f.name).is_some() => {
-                        "bind (two-way state: the generated code writes the state from `on_change`; set `on_change` only for work beyond that, and it runs after the write)"
-                    }
-                    Binding::TwoWay => "bind (two-way state)",
-                    Binding::Read => "read (follows state)",
-                    Binding::Reactive => "value or read",
-                    Binding::Plain => "value",
-                };
-                let choices = match &f.control {
-                    design_model::Control::Choice(k) => Some(k.clone()),
-                    design_model::Control::Optional { inner, .. } => match &**inner {
-                        design_model::Control::Choice(k) => Some(k.clone()),
-                        _ => None,
-                    },
-                    _ => None,
-                };
-                let mut p = json!({
-                    "name": f.name,
-                    "accepts": design_model::check::accepts(f),
-                    "binding": binding,
-                    "carries": carries,
-                    "default": from_control_value(&f.default).to_json(),
-                });
-                if let Some(choices) = choices {
-                    p["choices"] = json!(choices);
-                }
-                if let design_model::Control::List { item } = &f.control {
-                    if let design_model::Control::Group(parts) = &**item {
-                        p["record_parts"] = json!(parts.iter().map(|(n, _)| n).collect::<Vec<_>>());
-                    }
-                }
-                if let Some(record) = design_model::vocab::record_name(&f.type_name).and_then(|n| vocab.record(&n)) {
-                    p["record"] = json!(format!("{} (vocabulary with this name shows its parts)", record.path));
-                }
-                props.push(p);
-            }
-            let out = json!({
-                "component": c.path,
-                "tier": c.tier,
-                "doc": c.doc.lines().take(6).collect::<Vec<_>>().join("\n"),
-                "props": props,
-                "regions": regions,
-                "children": c.children_field().is_some(),
-                "restyle_slots": c.styles.as_ref().map(|s| s.slots.iter().map(|s| s.name.clone()).collect::<Vec<_>>()),
-            });
-            return ok(serde_json::to_string_pretty(&out).unwrap());
-        }
-        let tiers: Vec<Tier> = match req.palette {
-            Some(p) => p.iter().filter_map(|t| serde_json::from_value(json!(t)).ok()).collect(),
-            None => vec![Tier::Kit],
-        };
-        let list: Vec<String> = vocab
-            .components
-            .iter()
-            .filter(|c| tiers.contains(&c.tier))
-            .filter(|c| kind != "layout" || c.path.starts_with("idea_ui_layout::"))
-            .filter(|c| c.path.to_lowercase().contains(&filter))
-            .map(|c| format!("{}: {}", c.path, c.doc.lines().next().unwrap_or("")))
-            .collect();
-        ok(list.join("\n"))
     }
 
     #[tool(
-        description = "Pass from with a recipe slug or a model .json path to start from it. Start an app with routes or a new model on a kit layout: a Page with a PageHeader and a content, table, blank, split_nav, split_detail, inspector or flow body, written to design/<name>.json."
+        description = "Start a format-3 design file. kind screen (default) or component: the primitives scaffold, a view with one sheet (a component's places its children), at design/<name>.screen.json or .component.json. kind app: routes [{id, path, label, screen}] and navigator swap or stack, naming the project's token set and themes. kind tokens: the token set design/tokens.json. kind theme: a theme extending the project's theme (the first theme is the starter, light and dark). A project with no token set and no theme gets the starter design/tokens.json and design/themes/default.theme.json too. from copies an existing format-3 file of the same kind under the new name."
     )]
     async fn design_new(&self, Parameters(req): Parameters<NewRequest>) -> Result<CallToolResult, McpError> {
-        let path = req.path.unwrap_or_else(|| format!("design/{}.json", snake_case(&req.name)));
-        let root = tri!(self.root());
+        let kind = req.kind.as_deref().unwrap_or("screen");
+        if !matches!(kind, "screen" | "component" | "app" | "tokens" | "theme") {
+            return fail(format!("unknown kind `{kind}`: screen, component, app, tokens or theme"));
+        }
+        let path = req.path.clone().unwrap_or_else(|| format3::default_path(kind, &req.name));
         let file = tri!(self.file(&path));
         if file.exists() {
             return fail(format!("{path} already exists"));
         }
-        if let Some(from) = &req.from {
-            if from.ends_with(".json") {
-                tri!(self.file(from));
-                if !self.project_host {
-                    if let Some(app) = tri!(self.app(from)) {
-                        let screens = tri!(self.screens(&app));
-                        let vocab = tri!(self.vocab());
-                        tri!(stock::app_theme(&app, &screens, &vocab, false));
+        let mut project = tri!(self.design());
+        let mut writes: Vec<(String, String)> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        let bare = project.token_set().is_none() && project.themes().next().is_none();
+        if bare && req.from.is_none() && kind != "tokens" {
+            let tokens = format3::starter_tokens();
+            writes.push((format3::TOKENS_FILE.into(), tokens.save()));
+            project = project.with(format3::TOKENS_FILE, File::Tokens(tokens));
+            if kind != "theme" {
+                let theme = format3::starter_theme();
+                let theme_path = format3::default_path("theme", &theme.name);
+                writes.push((theme_path.clone(), theme.save()));
+                project = project.with(&theme_path, File::Theme(theme));
+                notes.push(format!("The project had no token set or theme: wrote the starter {} and {theme_path} (light and dark, following the OS).", format3::TOKENS_FILE));
+            } else {
+                notes.push(format!("The project had no token set: wrote the starter {}.", format3::TOKENS_FILE));
+            }
+        }
+        let created: File = if let Some(from) = &req.from {
+            let (_, _, source) = tri!(self.read3(from));
+            if source.kind() != kind {
+                return fail(format!("{from} is a {} file; from copies a file of the kind being made ({kind})", source.kind()));
+            }
+            match source {
+                File::Definition(mut d) => {
+                    d.name = req.name.clone();
+                    File::Definition(d)
+                }
+                File::App(mut a) => {
+                    a.name = req.name.clone();
+                    File::App(a)
+                }
+                File::Theme(mut t) => {
+                    t.name = req.name.clone();
+                    File::Theme(t)
+                }
+                File::Tokens(_) => return fail("a project has one token set; edit it with design_edit"),
+            }
+        } else {
+            match kind {
+                "screen" | "component" => {
+                    let def_kind = if kind == "screen" { DefKind::Screen } else { DefKind::Component };
+                    File::Definition(tri!(format3::scaffold(def_kind, &req.name, &project.theme_view(&path).kinds).map_err(anyhow::Error::msg)))
+                }
+                "app" => {
+                    let routes: Vec<v3::Route> = tri!(serde_json::from_value(json!(req.routes.clone().unwrap_or_default()))
+                        .map_err(|e| anyhow::anyhow!("routes: {e}; each is {{id, path, label, screen}}")));
+                    let navigator = tri!(serde_json::from_value(json!(req.navigator.as_deref().unwrap_or("swap")))
+                        .map_err(|_| anyhow::anyhow!("navigator is swap or stack")));
+                    let mut app = v3::App::new(&req.name, navigator, routes);
+                    app.tokens = project.token_set().map(|(p, _)| p.to_owned());
+                    app.themes = project.themes().map(|(p, _)| p.to_owned()).collect();
+                    File::App(app)
+                }
+                "tokens" => {
+                    if let Some((existing, _)) = project.token_set() {
+                        return fail(format!("the project's token set is {existing} (one per project); edit it with design_edit"));
+                    }
+                    let mut set = format3::starter_tokens();
+                    set.name = req.name.clone();
+                    File::Tokens(set)
+                }
+                _ => {
+                    let base = project.apps().next().and_then(|(_, a)| a.starting_theme(&project)).or_else(|| project.themes().next().map(|(_, t)| t.name.clone()));
+                    match base {
+                        Some(base) => {
+                            notes.push(format!("{} extends `{base}`: set the values that differ with design_edit.", req.name));
+                            File::Theme(tri!(v3::Theme::load(&json!({"format": 3, "kind": "theme", "name": req.name, "extends": base}).to_string()).map_err(anyhow::Error::msg)))
+                        }
+                        None => {
+                            let mut t = format3::starter_theme();
+                            t.name = req.name.clone();
+                            File::Theme(t)
+                        }
                     }
                 }
             }
-            let files = tri!(design_mcp::starters::create(&root, from, &req.name, &path));
-            for dest in files.keys() {
-                tri!(self.file(dest));
-            }
-            if !self.project_host && from.ends_with(".json") {
-                let copy: Json = tri!(serde_json::from_str(&files[&path]));
-                if copy["kind"] != "app" {
-                    let model = tri!(Model::load(&files[&path]));
-                    tri!(stock::check(&model, &tri!(self.vocab()), false, &Default::default()));
-                }
-            }
-            for (dest, body) in &files {
-                let output = root.join(dest);
-                tri!(std::fs::create_dir_all(output.parent().unwrap()));
-                use std::io::Write;
-                tri!(tri!(std::fs::File::create_new(&output)).write_all(body.as_bytes()));
-                self.saw(&output, body);
-            }
-            let note = match from.as_str() {
-                "brand_module" => " Edit the inline theme and mirror it in brand.rs for export. See design_guide recipe brand_module.",
-                "collection_states" => " Fill each load_customers slot for the corresponding demo route.",
-                _ => "",
-            };
-            return ok(format!("Wrote {}.{note}\n{}{}", files.keys().cloned().collect::<Vec<_>>().join(", "), files[&path], self.preview_line(&path)));
-        }
-        if req.kind.as_deref() == Some("app") {
-            let app: App = tri!(serde_json::from_value(
-                json!({"format":design_model::FORMAT,"kit":stock::KIT,"kind":"app","name":req.name,"navigator":req.navigator.as_deref().unwrap_or("swap"),"routes":req.routes})
-            ));
-            let screens = tri!(self.screens(&app));
-            if !self.project_host {
-                tri!(stock::app_theme(&app, &screens, &tri!(self.vocab()), false));
-            }
-            tri!(std::fs::create_dir_all(file.parent().unwrap()));
-            tri!(std::fs::write(&file, app.save()));
-            self.saw(&file, &app.save());
-            return ok(format!("Wrote {path}.\n{}{}", app.save(), self.preview_line(&path)));
-        }
-        let kind = match req.kind.as_deref().unwrap_or("screen") {
-            "screen" => ModelKind::Screen,
-            "component" => ModelKind::Component,
-            other => return fail(format!("unknown kind `{other}`: screen, component or app")),
         };
-        let layout = tri!(Layout::parse(req.layout.as_deref().unwrap_or("content")));
-        let model = tri!(scaffold(kind, &req.name, layout));
-        tri!(std::fs::create_dir_all(file.parent().unwrap()));
-        tri!(std::fs::write(&file, model.save()));
-        self.saw(&file, &model.save());
-        let regions = match layout {
-            Layout::SplitNav | Layout::SplitDetail | Layout::Inspector => "split (SplitView), first and second (Stacks)",
-            Layout::Flow => "flow (Flow), body and actions (Stacks)",
-            _ => "body (Stack; insert sections here)",
-        };
-        ok(format!("Wrote {path}. Node ids: page (Page), header (PageHeader), {regions}.\n\n{}{}", model.save(), self.preview_line(&path)))
+        if let File::Definition(d) = &created {
+            if let Some((other, _)) = project.definitions().find(|(_, o)| o.name == d.name) {
+                return fail(format!("{other} already defines {}{}; choose another name", PROJECT_PREFIX, d.name));
+            }
+        }
+        if let File::Theme(t) = &created {
+            if let Some((other, _)) = project.themes().find(|(_, o)| o.name == t.name) {
+                return fail(format!("{other} is already theme `{}`; choose another name", t.name));
+            }
+        }
+        let body = created.save();
+        writes.push((path.clone(), body.clone()));
+        project = project.with(&path, created);
+        tri!(self.write_new(&writes));
+        let (report, _) = self.report3(&project, &path);
+        let wrote: Vec<&str> = writes.iter().map(|(p, _)| p.as_str()).collect();
+        let notes = if notes.is_empty() { String::new() } else { format!("\n{}", notes.join("\n")) };
+        ok(format!("Wrote {}.{notes}\n{body}\nCheck: {report}{}", wrote.join(", "), self.preview_line(&path)))
     }
 
     #[tool(description = "The project's images. op list: every image under assets/ (uploaded in the live preview's Images panel, or copied in) with its path (/assets/<name>, what an Image's or image primitive's src takes), pixel size, bytes, format and the nodes that already use it. A src may also be any https:// address.")]
@@ -809,100 +938,87 @@ impl DesignService {
         let hint = if assets.is_empty() {
             "No images under assets/ yet. The person can drop one on the live preview's Images panel; any https:// address works as a src too."
         } else {
-            "Set an Image's src (or an image primitive's src) to a path, as {\"text\": \"/assets/<name>\"}."
+            "Set an image primitive's src to a path, as {\"text\": \"/assets/<name>\"}."
         };
         ok(format!("{}\n{hint}", serde_json::to_string_pretty(&json!({"assets": assets})).unwrap()))
     }
 
-    #[tool(description = "Read a model, or one node's subtree, with its ids.")]
+    #[tool(description = "Read a format-3 design file (token set, theme, definition or app), or one node's subtree of a definition, with its ids.")]
     async fn design_get(&self, Parameters(req): Parameters<GetRequest>) -> Result<CallToolResult, McpError> {
-        let file = tri!(self.file(&req.path));
-        if let Ok(text) = std::fs::read_to_string(&file) {
-            self.saw(&file, &text);
-        }
+        let (file, text, parsed) = tri!(self.read3(&req.path));
+        self.saw(&file, &text);
         let preview = self.preview_line(&req.path);
-        if let Some(app) = tri!(self.app(&req.path)) {
-            if req.node.is_some() {
-                return ok(serde_json::to_string_pretty(tri!(app.route(req.node.as_deref()))).unwrap() + &preview);
-            }
-            return ok(app.save() + &preview);
-        }
-        let (_, model) = tri!(self.load(&req.path));
-        match req.node {
-            Some(id) => match model.tree.find(&id) {
+        match (req.node, parsed) {
+            (None, parsed) => ok(parsed.save() + &preview),
+            (Some(id), File::Definition(def)) => match def.find(&id) {
                 Some(n) => ok(serde_json::to_string_pretty(n).unwrap() + &preview),
                 None => fail(format!("no node `{id}`")),
             },
-            None => ok(model.save() + &preview),
+            (Some(_), other) => fail(format!("{} is a {} file; node reads a definition's subtree", req.path, other.kind())),
         }
     }
 
     #[tool(
-        description = "Use set_file for kit, theme, project_components or app routes, navigator and name. Set resources via set_file with [{id,query,fetch,preview,blank,failed_title,retry_label,no_match}]. Bind ListStates with node.resource and iterate its id in regions.rows using key self. Use vocabulary server_fn paths for fetch or a handler action {call, args: {name: value}, busy: bool_state, error: string_state, refresh?: resource}. Screen handlers may navigate by route id or back. Edit a model with ops (all or none) and save it; returns the check result. Values: {\"text\"}, {\"bool\"}, {\"number\"}, {\"choice\": key}, {\"some\"}, {\"none\": true}, {\"list\": […]}, {\"record\": type, part: value…}, {\"token\": path}, {\"icon\": set::name}, {\"read\": state}, {\"bind\": state}, {\"handler\": id}, {\"slot\": fn}. Nodes: {\"id\", \"c\": component path, \"props\", \"regions\": {name: node}, \"children\": […]}, or {\"id\", \"if\": {\"read\": s}, \"children\", \"else\"}, {\"id\", \"for\": list_state, \"as\", \"key\", \"children\"}, {\"id\", \"code\": slot}. Handlers: {\"id\", \"do\": [{\"set\": state, \"to\": value}, {\"toggle\": state}, {\"toast\": message}]} or {\"id\", \"slot\": fn}."
+        description = "Edit a format-3 file with ops (all or none), save it and return its check. Definitions (screen, component): insert {parent?, list?, index?, node} (list: children, then, else, body, arm:<key>, slot:<name>), remove {id}, move {id, parent?, list?, index?}, wrap {ids, node}, set {id, prop, value}, unset {id, prop}, rename {id, to}, set_field {field: name|doc|uses, value}, set_prop_decl {decl}, remove_prop_decl {name}, set_sheet {name, sheet}, remove_sheet {name}, set_restyle {id, slot, restyle}. Nodes: {\"id\", \"c\": primitive or app::<Name>, \"props\", \"children\"}, {\"id\", \"c\": path, \"native\": true}, {\"id\", \"slot\": name}, {\"id\", \"if\": expr, \"then\", \"else\"}, {\"id\", \"match\": expr, \"arms\"}, {\"id\", \"for\": expr, \"as\", \"key\", \"body\"}. Values: {\"text\"}, {\"number\"}, {\"bool\"}, {\"choice\"}, {\"icon\"}, {\"token\"}, {\"prop\": name}, {\"item\": as, \"field\"}, {\"template\": [...]}, {\"not\"}, {\"and\"}, {\"or\"}, {\"eq\"}, {\"ne\"}, {\"is_set\"}, {\"is_empty\"}, {\"select\": [c, a, b]}; style {\"sheet\", \"axes\"}; events {\"emit\", \"args\"}, {\"navigate\": route_id|back}, {\"open_url\"}. Token set: set_token {group, token, kind}, remove_token, set_name. Theme: set_token {mode?, token, value}, unset_token, set_mode {mode, scheme}, remove_mode, set_tone_group, remove_tone_group, set_tone {mode?, group, member, token, value}, unset_tone, remove_tone_member, set_derive {key, formula}, unset_derive, set_field {field: name|extends|default_mode, value?}. App: set_route {route, index?}, remove_route, move_route {id, index}, add_theme {path}, remove_theme, set_field {field: name|navigator|tokens|default_theme, value?}."
     )]
     async fn design_edit(&self, Parameters(req): Parameters<EditRequest>) -> Result<CallToolResult, McpError> {
-        const EXAMPLE: &str = r#""ops":[{"op":"remove","id":"s1"}]"#;
         let Json::Array(batch) = req.ops else {
-            return fail(format!("ops must be an array of objects. Remove quotes around the array. Example: {EXAMPLE}"));
+            return fail(format!("ops must be an array of objects. Remove quotes around the array. Example: {OPS_EXAMPLE}"));
         };
         if let Some(i) = batch.iter().position(|o| !o.is_object()) {
-            return fail(format!("ops[{i}] must be an object. Remove quotes around the entry. Example: {EXAMPLE}"));
+            return fail(format!("ops[{i}] must be an object. Remove quotes around the entry. Example: {OPS_EXAMPLE}"));
         }
-        let root = tri!(self.root());
         let changed = if self.changed_since_seen(&tri!(self.file(&req.path))) { CHANGED_ON_DISK } else { "" };
-        if let Some(app) = tri!(self.app(&req.path)) {
-            let next = tri!(app.edit(batch));
-            let screens = tri!(self.screens(&next));
-            let vocab = tri!(self.vocab());
-            if !self.project_host && (app.kit != next.kit || app.format != next.format) {
-                tri!(stock::app_theme(&next, &screens, &vocab, false));
-                for screen in &screens {
-                    tri!(stock::check(screen, &vocab, false, &Default::default()));
-                }
+        let (file, _, parsed) = tri!(self.read3(&req.path));
+        let count = batch.len();
+        let next = match parsed {
+            File::Definition(def) => {
+                let ops: Vec<v3::Op> = tri!(parse_ops(batch, "definition").map_err(anyhow::Error::msg));
+                let mut next = match v3::apply(&def, &ops) {
+                    Ok(d) => d,
+                    Err((i, e)) => return fail(format!("op {i} failed, nothing applied: {e}")),
+                };
+                // The check verifies `uses`; the edit keeps it filled.
+                next.uses = v3::used_actions(&next);
+                File::Definition(next)
             }
-            let file = tri!(self.file(&req.path));
-            tri!(std::fs::write(&file, next.save()));
-            self.saw(&file, &next.save());
-            return ok(format!("{changed}{}{}", self.app_report(&root, &next, &screens, &vocab), self.preview_line(&req.path)));
-        }
-        let (file, model) = tri!(self.load(&req.path));
-        let mut ops = Vec::new();
-        for (i, raw) in batch.into_iter().enumerate() {
-            match serde_json::from_value::<Op>(raw.clone()) {
-                Ok(op) => ops.push(op),
-                Err(e) => return fail(format!("op {i}: {}", design_model::op_parse_error(&raw, &e))),
+            File::Tokens(mut set) => {
+                let ops: Vec<TokenSetOp> = tri!(parse_ops(batch, "tokens").map_err(anyhow::Error::msg));
+                tri!(v3::apply_token_set(&mut set, &ops).map_err(|e| anyhow::anyhow!("{e}; nothing applied")));
+                File::Tokens(set)
             }
-        }
-        let next = match apply(&model, &ops) {
-            Ok(m) => m,
-            Err((i, e)) => return fail(format!("op {i} failed, nothing applied: {e}")),
+            File::Theme(mut theme) => {
+                let ops: Vec<ThemeOp> = tri!(parse_ops(batch, "theme").map_err(anyhow::Error::msg));
+                tri!(v3::apply_theme(&mut theme, &ops).map_err(|e| anyhow::anyhow!("{e}; nothing applied")));
+                File::Theme(theme)
+            }
+            File::App(mut app) => {
+                let ops: Vec<AppOp> = tri!(parse_ops(batch, "app").map_err(anyhow::Error::msg));
+                tri!(v3::apply_app(&mut app, &ops).map_err(|e| anyhow::anyhow!("{e}; nothing applied")));
+                File::App(app)
+            }
         };
-        let vocab = tri!(self.vocab());
-        // An explicit upgrade promises that this release can open the file.
-        // Ordinary edits may still save intermediate work with diagnostics.
-        if !self.project_host && (model.kit != next.kit || model.format != next.format) {
-            tri!(stock::check(&next, &vocab, false, &Default::default()));
-        }
-        tri!(std::fs::write(&file, next.save()));
-        self.saw(&file, &next.save());
-        let report = self.checked(&root, &next, &vocab);
-        ok(format!("{changed}Applied {} op(s).\n{report}{}", ops.len(), self.preview_line(&req.path)))
+        let body = next.save();
+        tri!(std::fs::write(&file, &body));
+        self.saw(&file, &body);
+        let project = tri!(self.design()).with(&req.path, next);
+        let (report, _) = self.report3(&project, &req.path);
+        ok(format!("{changed}Applied {count} op(s).\n{report}{}", self.preview_line(&req.path)))
     }
 
-    #[tool(description = "Check a model: errors (won't generate: unknown props, wrong values, bad bindings, off-theme restyles), warnings (the kit's RULES.md rules and house rules, by name), theme-only findings in escape code, skipped slot checks, and the nodes outside the kit.")]
+    #[tool(description = "Check a format-3 file against the framework manifest and the project. A definition: every primitive, prop, value, expression, token, sheet, slot, action and route; pass-1 limits (no state); theme-only and hard-coded-text warnings. A token set: names and kinds, and every theme that fills it. A theme: values for every token in every mode, extends, tone groups, derive formulas. An app: routes, screens, token set, themes, and each screen's check. Errors block generation; warnings don't.")]
     async fn design_check(&self, Parameters(req): Parameters<PathRequest>) -> Result<CallToolResult, McpError> {
-        let root = tri!(self.root());
-        if let Some(app) = tri!(self.app(&req.path)) {
-            return ok(self.app_report(&root, &app, &tri!(self.screens(&app)), &tri!(self.vocab())) + &self.preview_line(&req.path));
-        }
-        let (_, model) = tri!(self.load(&req.path));
-        let vocab = tri!(self.vocab());
-        let report = self.checked(&root, &model, &vocab);
+        let (_, _, parsed) = tri!(self.read3(&req.path));
+        let project = tri!(self.design()).with(&req.path, parsed);
+        let (report, _) = self.report3(&project, &req.path);
         ok(report + &self.preview_line(&req.path))
     }
 
-    #[tool(description = "Preview with the stock kit in Chromium (or native with --project-host) at phone and desktop width: an outline of which nodes' text rendered, notes on what only runs in the app, and a PNG per width, for you to read. theme=probe lists escape nodes whose look didn't follow the theme. The person watches the live preview URL instead.")]
+    #[tool(description = "Format 2 only until the format-3 interpreter lands. Preview with the stock kit in Chromium (or native with --project-host) at phone and desktop width: an outline of which nodes' text rendered, notes on what only runs in the app, and a PNG per width, for you to read. theme=probe lists escape nodes whose look didn't follow the theme. The person watches the live preview URL instead.")]
     async fn design_preview(&self, Parameters(req): Parameters<PreviewRequest>) -> Result<CallToolResult, McpError> {
+        if let Some(why) = self.format3_pending(&req.path, "design_preview", "is drawn once the format-3 interpreter lands (WP-E in docs/specs/3868-design-primitives.md)") {
+            return fail(why);
+        }
         if !self.project_host {
             let source = tri!(self.stock_source(&req.path, req.try_legacy.unwrap_or(false)));
             let probe = req.theme.as_deref() == Some("probe");
@@ -985,8 +1101,11 @@ impl DesignService {
         Ok(CallToolResult::success(content))
     }
 
-    #[tool(description = "Generate the model's #[component] + ui! module (and, the first time, its slot stub: the hand-written functions it calls). write=true writes them into the crate; check=true then runs cargo check and returns its errors.")]
+    #[tool(description = "Format 2 only until format-3 codegen lands. Generate the model's #[component] + ui! module (and, the first time, its slot stub: the hand-written functions it calls). write=true writes them into the crate; check=true then runs cargo check and returns its errors.")]
     async fn design_generate(&self, Parameters(req): Parameters<GenerateRequest>) -> Result<CallToolResult, McpError> {
+        if let Some(why) = self.format3_pending(&req.path, "design_generate", "is generated once format-3 codegen lands (WP-H in docs/specs/3868-design-primitives.md)") {
+            return fail(why);
+        }
         // Export always uses the real project vocabulary and source checks.
         let mut project = self.clone();
         project.project_host = true;
@@ -1195,20 +1314,23 @@ impl ServerHandler for DesignService {
     }
 }
 
-const INSTRUCTIONS: &str = "design-mcp: design idealyst screens and apps as data, then generate their code.\n\
-Use design_guide to search skills, recipes and layout rules. Use kind app to connect screens by route id with swap or stack. Each route has id, label, path and screen (file). Use navigate with a route id or back. A screen model (design/<name>.json) is a tree of idea-ui and idea-ui-layout components with stable node ids, \
-in the framework's own vocabulary; it holds no Rust and no raw colours or sizes, so a screen built from \
-it stays on the app's theme. Workflow: design_new (pick a layout) → vocabulary (props of a component) → \
-design_edit (ops) → design_check → design_preview (stock kit in Chromium, --project-host for native project previews) → design_generate \
-(write=true, check=true), then fill in the slot functions it names. Results that write or show a model end with \
-`Preview: <url>`: the project's live preview, phone and desktop side by side, redrawn on every change and \
-following the file just written; give the person that URL once. Logic the model can't hold (a \
-validation, a save) is a slot: a named hand-written function taking the screen's `&State`. A code \
-node's slot is a `#[component]` instead (slot `note_list` → `#[component] pub fn NoteList(#[prop(required)] \
-state: State) -> Element`, built with `ui!`), which the generated module imports and calls in its `ui!` as `NoteList(state = \
-state)`; keep that shape, since a plain `fn(&State) -> Element` trips `idealyst lint`. Opt into primitives for lowercase nodes styled with {\"sheet\": path}. Project components \
-and code nodes are off until the model's palette lists \"project\" / \"code\". Images: an Image's (or image primitive's) src is a project \
-image, /assets/<name> (design_asset list shows those the person uploaded in the preview, with their sizes), or any https:// address.";
+const INSTRUCTIONS: &str = "design-mcp: design idealyst components, screens and apps as format-3 data, primitives first \
+(docs/specs/3868-design-primitives.md).\n\
+A project's design files live under design/: one token set (design/tokens.json: groups of color, length and number \
+tokens, read as {\"token\": \"<group>-<token>\"}), themes (design/themes/*.theme.json: values per mode, light and dark \
+sharing the theme's tokens, extends, tone groups, derive formulas), definitions (*.component.json and *.screen.json: \
+typed props, sheets in the framework's own style properties, and a body of primitives, app::<Name> components, slots, \
+if, match and for) and apps (*.app.json: routes to screens, navigator, token set, themes). Everything is the framework's \
+own vocabulary: vocabulary lists primitives, style properties, types, tokens and components. Raw lengths and colours \
+are allowed; the check warns on them (theme-only), as it does for hand-written Rust. Pass 1 has no local state: a \
+component is a pure function of its props, and an event emits to the caller ({\"emit\": \"on_change\"}). Workflow: \
+design_new (a screen or component scaffold; the first one also writes a starter token set and theme) -> vocabulary -> \
+design_edit (ops, all or none) -> design_check. design_preview and design_generate still take format 2 only, until the \
+format-3 interpreter and codegen land. Format-2 files (with a kit or a tree) are retired with no migration. \
+design_guide reads the Rust design advice (skills, recipes, layout rules) for hand-written apps. Results that write \
+or show a file end with `Preview: <url>`: the project's live preview; give the person that URL once. Images: an \
+image primitive's src is a project image, /assets/<name> (design_asset list shows them with their sizes), or any \
+https:// address.";
 
 #[cfg(test)]
 mod tests {
@@ -1298,22 +1420,35 @@ pub fn Chart() -> Element {
         assert!(!service.changed_since_seen(&file));
     }
 
-    /// `vocabulary` answered "no component" for `idea_ui_layout::Action`,
-    /// so an agent had no way to learn the record's parts in model terms.
+    /// The service's own ops parsing: an op of the wrong shape names its
+    /// index and carries a whole example of the file kind's ops.
     #[test]
-    fn regression_vocabulary_describes_a_record_in_model_terms() {
-        let record = design_model::vocab::RecordSpec {
-            path: "idea_ui_layout::Action".into(),
-            parts: vec![("label".into(), design_model::Control::Text), ("primary".into(), design_model::Control::Bool)],
-            used_by: vec!["idea_ui_layout::PageHeader.actions".into()],
+    fn a_bad_op_names_its_index_and_shows_the_kinds_ops() {
+        for (kind, op, want) in [
+            ("definition", json!({"op": "set", "id": "x"}), "\"op\":\"insert\""),
+            ("tokens", json!({"op": "set_token", "group": "color"}), "set_token"),
+            ("theme", json!({"op": "set_mode"}), "set_tone"),
+            ("app", json!({"op": "set_route"}), "set_route"),
+        ] {
+            let e = match kind {
+                "definition" => parse_ops::<v3::Op>(vec![json!({"op": "remove", "id": "a"}), op], kind).unwrap_err(),
+                "tokens" => parse_ops::<TokenSetOp>(vec![json!({"op": "set_name", "name": "T"}), op], kind).unwrap_err(),
+                "theme" => parse_ops::<ThemeOp>(vec![json!({"op": "remove_mode", "mode": "dark"}), op], kind).unwrap_err(),
+                _ => parse_ops::<AppOp>(vec![json!({"op": "remove_route", "id": "a"}), op], kind).unwrap_err(),
+            };
+            assert!(e.starts_with("op 1:") && e.contains(want), "{kind}: {e}");
+        }
+    }
+
+    #[test]
+    fn only_a_catalogued_placement_reads_the_catalog() {
+        let def = |c: &str, native: bool| {
+            v3::Definition::load(&json!({"format": 3, "kind": "screen", "name": "S",
+                "body": [{"id": "a", "c": c, "native": native}]}).to_string()).unwrap()
         };
-        let out: Json = serde_json::from_str(&describe_record(&record)).unwrap();
-        assert_eq!(out["record"], "idea_ui_layout::Action");
-        assert_eq!(out["parts"][0]["name"], "label");
-        assert_eq!(out["parts"][0]["accepts"], json!(["text"]));
-        assert_eq!(out["parts"][1]["accepts"], json!(["bool"]));
-        assert_eq!(out["used_by"], json!(["idea_ui_layout::PageHeader.actions"]));
-        assert_eq!(out["example"], json!({"record": "idea_ui_layout::Action", "label": {"text": "Save"}}));
-        assert!(out["callback"].as_str().unwrap().contains("handler"));
+        assert!(!places_catalogued(&def("view", false)));
+        assert!(!places_catalogued(&def("app::Badge", false)));
+        assert!(places_catalogued(&def("idea_ui::Tooltip", true)));
+        assert!(places_catalogued(&def("idea_ui::Tooltip", false)));
     }
 }

@@ -4,6 +4,92 @@ Install `design-mcp` on PATH and register it with `idealyst mcp install --design
 in the project. Use `design-mcp --project DIR` to select another app.
 For one release `idealyst mcp design` forwards to the same binary.
 
+## Format 3
+
+design-mcp writes and checks format 3: components, screens, token sets,
+themes and apps as data, in the framework's own vocabulary
+(docs/specs/3868-design-primitives.md). Format 2 and its kit tier are
+retired with no migration (D-5). `design_new`, `design_get`,
+`design_edit` and `design_check` refuse a format-2 file by name. The
+format-2 sections below describe what `design_preview` and
+`design_generate` still do until the format-3 interpreter (WP-E) and
+codegen (WP-H) land. Until then both tools refuse a format-3 file and
+name the work package it waits on.
+
+The files live under `design/`. Each file's kind comes from its `kind`
+field, not its name.
+
+| File | Kind | Holds |
+| --- | --- | --- |
+| `design/tokens.json` | `tokens` | The project's one token set: groups of `color`, `length` and `number` tokens. A style reads `{"token": "<group>-<token>"}` (`color-text-muted`). |
+| `design/themes/<name>.theme.json` | `theme` | Values for the token set: shared `tokens`, `modes` (light and dark override what differs), `extends`, tone `tones` and `derive` formulas. |
+| `design/<name>.component.json` | `component` | A declarative component: typed `props`, `sheets`, and a `body` of primitives, `app::<Name>` components, slots, `if`, `match` and `for` nodes. |
+| `design/<name>.screen.json` | `screen` | A definition with no props that a route mounts. |
+| `design/<name>.app.json` | `app` | `routes` (`id`, `path`, `label`, `screen`), `navigator` (`swap` or `stack`), `tokens` (the token set file), `themes` (theme files) and `default_theme` (a theme's name; the first theme when absent). |
+
+**`design_new`** takes `kind` `screen` (default), `component`, `app`,
+`tokens` or `theme`.
+- A screen or component starts from the primitives scaffold: one `view`
+  with one sheet (`body` for a screen, `root` for a component), and a
+  component's `view` places its `children`. The scaffold uses only tokens
+  the token set has with the right kind, so it checks clean on any token
+  set.
+- The first file in a project with no token set and no theme also writes
+  the starter `design/tokens.json` and `design/themes/default.theme.json`
+  (light and dark modes, following the OS).
+- A new theme extends the app's starting theme, or the project's first.
+- `from` copies an existing format-3 file of the same kind under the new
+  name.
+- Nothing replaces an existing file.
+
+**`design_edit`** applies ops all or none. The file's kind picks the op
+set:
+- Definitions mirror format 2's node ops: `insert`, `remove`, `move`,
+  `wrap`, `set`, `unset`, `rename`, `set_field`. Whole parts change with
+  `set_prop_decl`, `remove_prop_decl`, `set_sheet`, `remove_sheet` and
+  `set_restyle`. The edit keeps `uses` filled with the registered actions
+  the body calls.
+- Token sets: `set_token`, `remove_token`, `set_name`.
+- Themes: `set_token` and `unset_token` (shared, or with `mode`),
+  `set_mode`, `remove_mode`, `set_tone_group`, `remove_tone_group`,
+  `set_tone`, `unset_tone`, `remove_tone_member`, `set_derive`,
+  `unset_derive`, and `set_field` (`name`, `extends`, `default_mode`).
+- Apps: `set_route`, `remove_route`, `move_route`, `add_theme`,
+  `remove_theme`, and `set_field` (`name`, `navigator`, `tokens`,
+  `default_theme`).
+An op that doesn't parse is answered with an example of that kind's ops.
+
+**`design_check`** checks a definition against the framework manifest
+and the project. It covers primitives, props, values, expressions,
+tokens, sheets, slots, actions and routes, plus pass 1's limits: no
+local state. Raw colours and sizes pass with a `theme-only` warning;
+literal text in a body gets a `hard-coded-text` warning.
+- Tokens and tone groups come from the theme the definition runs under:
+  - the starting theme of the app that mounts it, or of the project's
+    only app;
+  - with no app and one theme, that theme;
+  - with several themes and no app, only the tone groups and members
+    every theme defines. The report says which.
+- A token set's check also resolves every theme that fills it.
+- A theme's check covers every token in every mode, `extends`, tone
+  completeness and `derive`.
+- An app's check covers its routes, screens, token set and themes, and
+  checks each screen.
+
+**`vocabulary`** reads the framework manifest and the project:
+- `primitive` (default): the placeable primitives, and with `name` one
+  primitive's props, events and what isn't data;
+- `style`: style properties, states and breakpoints, and with `name` one
+  property's value shape;
+- `type`: an enum's variants or a struct's fields;
+- `token`: the token set and the tone groups;
+- `component`: the project's declarative components (`app::<Name>`) and
+  the catalogued Rust components a definition places with
+  `"native": true`;
+- `icon`: icon names.
+`skill`, `recipe` and `rule` read the Rust design advice, as
+`design_guide` does.
+
 ## Live preview
 
 The first tool result that writes or shows a model (`design_new`,
@@ -111,7 +197,11 @@ must not recolour the page, and on web a component panic ends only the
 frame it happens in. Its server routes and event formats are documented
 in [`mcp/src/live.rs`](mcp/src/live.rs).
 
-## Stock web preview
+## Format 2 (retired, D-5): Stock web preview
+
+The sections headed Format 2 describe format-2 models, which
+`design_preview` and `design_generate` still take. `design_new` and
+`design_edit` no longer write them.
 
 Open the hosted kit page. Choose or drop a single JSON file and select
 Phone (390), Desktop (1280) or Fit. The browser reads the file locally.
@@ -179,7 +269,7 @@ Pass an array of objects to `design_edit`, for example
 `"ops":[{"op":"remove","id":"s1"}]`. Quoting the array or an entry
 rejects the entire request before any file changes.
 
-## Project mode
+## Format 2 (retired, D-5): Project mode
 
 Use `design-mcp --project-host --project DIR` for the real app components,
 sheets, source checks, theme and native SSR previews. Export always uses
@@ -190,7 +280,7 @@ set `CARGO_HOME` and `RUSTUP_HOME` to your toolchain directories in the
 client's MCP server `env` and ensure its `PATH` includes Cargo. Restart the
 server after correcting the project path or environment.
 
-## Screen layouts
+## Format 2 (retired, D-5): Screen layouts
 
 Use `design_new` with `kind: "screen"`, a PascalCase name and a layout.
 Each screen starts with a Page and a PageHeader. Use the stable node ids
@@ -214,7 +304,7 @@ Run `cargo test -p design-fixture --test records` to check the layout
 models and generated screens. Set `DESIGN_FIXTURE_WRITE=1` to regenerate
 these files from the test cases, then rerun without it to check the result.
 
-## Apps
+## Format 2 (retired, D-5): Apps
 
 Create each screen first. Pass `kind: "app"`, a PascalCase name, a
 `navigator` and `routes` to `design_new`. For example, the fixture's
@@ -253,7 +343,7 @@ for navigator builders alongside the kit and framework author surface.
 Run `cargo test -p design-fixture --test apps --test input` to exercise
 deep links, preview parity, invalid references and Back.
 
-## Themed primitives
+## Format 2 (retired, D-5): Themed primitives
 
 Opt in with `"palette":["kit","primitives"]`. Use `vocabulary` with
 `kind: "sheet"` for project paths and their token vocabularies. Declare
@@ -294,7 +384,7 @@ See the [tile model](fixture/design/tile.screen.json) and its
 [sheets](fixture/src/tiles.rs). Run `cargo test -p design-fixture --test
 primitives` for preview and generation checks.
 
-## Collections
+## Format 2 (retired, D-5): Collections
 
 Use `set_file` on `resources` to declare a collection as in
 [members](fixture/design/members.screen.json). Its `query` names String
@@ -311,7 +401,7 @@ and refetches on retry. Previews use only the declaration's `preview`
 results use empty rows and force a nonempty query. The fixture tests
 `resources` and `retry` cover previews, SSR and mounted input.
 
-## Server calls
+## Format 2 (retired, D-5): Server calls
 
 `vocabulary(kind: "server_fn")` discovers public and crate-visible
 `#[server]` async functions in the app library's ordinary module tree.
@@ -344,7 +434,7 @@ uses the server feature for local tests (`server` and `invite`).
 
 ## Design guidance
 
-Use `design_guide` with `kind: "search"` and a query such as
+The guidance is Rust design advice for hand-written idea-ui apps. Use `design_guide` with `kind: "search"` and a query such as
 `"ListStates"`. For `skill`, `recipe` or `rule`, omit `name` to list
 entries or supply a slug to read one. Try the `states` skill,
 `settings_form` and `collection_states` recipes, and the `failed-state`
@@ -355,7 +445,7 @@ When changing the kit rules, copy `crates/ui/idea-ui-layout/RULES.md`
 to `crates/design/mcp/RULES.md` for packaging. The fixture's `guide`
 test checks the files match.
 
-## Starting from a recipe or model
+## Format 2 (retired, D-5): Starting from a recipe or model
 
 Pass `from` and a fresh PascalCase `name` to `design_new`. For example,
 `{"from":"settings_form","name":"TeamSettings"}` creates an editable
