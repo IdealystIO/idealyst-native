@@ -4035,14 +4035,17 @@ impl IosBackend {
             }
         }
 
-        // Image content-fit. `object_fit` maps to the image view's
-        // `contentMode`; `None` ⇒ the framework default `Contain`. A no-op on
+        // Image content-fit and position. `object_fit` maps to the image
+        // view's `contentMode`; `None` ⇒ the framework default `Contain`. An
+        // off-centre `object_position` draws through a content subview
+        // (`image_position_policy`). A no-op on
         // non-image views (the helper guards). Kept out of
         // `apply_style_to_view` because that runs on every UIView and this is
         // image-only.
-        image::apply_object_fit(
+        image::apply_fit_and_position(
             view,
             style.object_fit.unwrap_or(runtime_shared::ObjectFit::Contain),
+            style.object_position.unwrap_or_default(),
         );
 
         // Position::Sticky → register against the enclosing

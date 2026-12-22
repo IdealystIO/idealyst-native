@@ -64,10 +64,10 @@ use jni::objects::{GlobalRef, JObject, JValue};
 use jni::JNIEnv;
 use runtime_shared::{
     AssetId, AssetSource, AssetTag, ImageErrorHandler, ImageLoadEvent, ImageLoadHandler, LogLevel,
-    ObjectFit,
+    ObjectFit, ObjectPosition,
 };
 
-use crate::image_policy::{self, AssetPlan, DecodedData, LoadPlan};
+use crate::image_policy::{self, AssetPlan, DecodedData, ImagePlacement, LoadPlan};
 use crate::imp::{with_env, AndroidBackend};
 
 /// Decoded registered assets, keyed by [`AssetId`]. Filled by
@@ -113,6 +113,12 @@ pub(crate) struct ImageState {
     svg: RefCell<Option<Rc<SvgImage>>>,
     /// Pixels per intrinsic dp of the current SVG raster (0 = none).
     svg_raster_scale: Cell<f64>,
+    /// The fit and position `apply_style` last set, and the laid-out
+    /// content size in dp the layout pass last saw: what an off-centre
+    /// image's matrix is computed from (`sync_placement`).
+    fit: Cell<ObjectFit>,
+    position: Cell<ObjectPosition>,
+    frame_dp: Cell<Option<(f32, f32)>>,
     /// Bumped on every `src` change. A remote load captures it and drops
     /// its result if the view has moved on to another `src` meanwhile —
     /// otherwise a slow first fetch could overwrite a newer image.
@@ -195,6 +201,9 @@ pub(crate) fn create(b: &mut AndroidBackend, src: &str, _alt: Option<&str>) -> G
         natural: Cell::new(None),
         svg: RefCell::new(None),
         svg_raster_scale: Cell::new(0.0),
+        fit: Cell::new(ObjectFit::Contain),
+        position: Cell::new(ObjectPosition::Center),
+        frame_dp: Cell::new(None),
         generation: Cell::new(0),
     });
     b.image_states.insert(state.key(), state.clone());
@@ -309,6 +318,7 @@ fn show_bitmap(env: &mut JNIEnv, state: &ImageState, bitmap: &JObject) {
     state.svg.borrow_mut().take();
     state.svg_raster_scale.set(0.0);
     set_image_bitmap(env, &state.view, bitmap);
+    sync_placement(env, state);
 }
 
 /// Display `svg`: rasterize at the view's current size × density, keep the
@@ -322,6 +332,7 @@ fn show_svg(state: &ImageState, svg: Rc<SvgImage>) {
             Some(bitmap) => {
                 set_image_bitmap(env, &state.view, bitmap.as_obj());
                 state.svg_raster_scale.set(scale);
+                sync_placement(env, state);
                 true
             }
             None => false,
@@ -409,6 +420,18 @@ pub(crate) fn sync_svg_raster(env: &mut JNIEnv, state: &ImageState, frame_dp: (f
     if let Some(bitmap) = raster_bitmap(env, &svg, scale) {
         set_image_bitmap(env, &state.view, bitmap.as_obj());
         state.svg_raster_scale.set(scale);
+        // A new raster is a new intrinsic pixel size: re-place it.
+        sync_placement(env, state);
+    }
+}
+
+/// Layout-pass hook: record the view's laid-out size (dp) and re-place an
+/// off-centre image for it. Uses the frame the pass computed, since
+/// `getWidth` still reports the previous size until Android lays the view
+/// out.
+pub(crate) fn sync_layout(env: &mut JNIEnv, state: &ImageState, frame_dp: (f32, f32)) {
+    if state.frame_dp.replace(Some(frame_dp)) != Some(frame_dp) {
+        sync_placement(env, state);
     }
 }
 
@@ -847,14 +870,6 @@ fn view_size_dp(env: &mut JNIEnv, view: &GlobalRef, density: f32) -> (f32, f32) 
 // object_fit
 // ---------------------------------------------------------------------------
 
-/// The `ImageView.ScaleType` static-field name for an [`ObjectFit`].
-fn scale_type_field(fit: ObjectFit) -> &'static str {
-    match fit {
-        ObjectFit::Fill => "FIT_XY",        // stretch to fill, ignore aspect
-        ObjectFit::Contain => "FIT_CENTER", // aspect-fit, letterbox
-        ObjectFit::Cover => "CENTER_CROP",  // aspect-fill, center-crop
-    }
-}
 
 /// Return `true` if `view` is an `android.widget.ImageView` — lets the
 /// generic `apply_style` path apply `object_fit` only to images.
@@ -880,15 +895,102 @@ pub(crate) fn apply_object_fit(env: &mut JNIEnv, view: &JObject, fit: ObjectFit)
     if !is_image_view(env, view) {
         return;
     }
+    set_scale_type(env, view, image_policy::scale_type_field(fit));
+}
+
+/// Apply an [`ObjectFit`] and [`ObjectPosition`] to an image view. A centred
+/// image takes [`apply_object_fit`] (its `ScaleType`), exactly as before;
+/// an off-centre one is placed by a matrix ([`sync_placement`]), which the
+/// layout pass and each new bitmap keep current. `state` is the view's load
+/// state (`None` for any view that isn't one of our images).
+pub(crate) fn apply_fit_and_position(
+    env: &mut JNIEnv,
+    state: Option<&ImageState>,
+    view: &JObject,
+    fit: ObjectFit,
+    position: ObjectPosition,
+) {
+    let Some(state) = state else {
+        apply_object_fit(env, view, fit);
+        return;
+    };
+    state.fit.set(fit);
+    state.position.set(position);
+    if position == ObjectPosition::Center {
+        apply_object_fit(env, view, fit);
+    } else {
+        sync_placement(env, state);
+    }
+}
+
+/// Place an off-centre image by `ScaleType.MATRIX`, from
+/// [`image_policy::placement`] over the view's content box and the
+/// drawable's intrinsic pixel size. A no-op for a centred image (its
+/// `ScaleType` needs no upkeep) and until there is both a bitmap and a
+/// laid-out size.
+fn sync_placement(env: &mut JNIEnv, state: &ImageState) {
+    let position = state.position.get();
+    if position == ObjectPosition::Center {
+        return;
+    }
+    let view = state.view.as_obj();
+    let box_px = content_box_px(env, state);
+    let drawable_px = drawable_size_px(env, view);
+    let Some(ImagePlacement::Matrix { sx, sy, tx, ty }) =
+        image_policy::placement(state.fit.get(), position, box_px, drawable_px)
+    else {
+        return;
+    };
+    set_scale_type(env, view, "MATRIX");
+    let Ok(matrix) = env.new_object("android/graphics/Matrix", "()V", &[]) else {
+        return;
+    };
+    let _ = env.call_method(&matrix, "setScale", "(FF)V", &[JValue::Float(sx), JValue::Float(sy)]);
+    let _ = env.call_method(&matrix, "postTranslate", "(FF)Z", &[JValue::Float(tx), JValue::Float(ty)]);
+    let _ = env.call_method(view, "setImageMatrix", "(Landroid/graphics/Matrix;)V", &[JValue::Object(&matrix)]);
+}
+
+/// The view's content box in pixels: the last laid-out frame (or the
+/// current size before the first pass) less its padding. The matrix maps
+/// the drawable into this box.
+fn content_box_px(env: &mut JNIEnv, state: &ImageState) -> (f32, f32) {
+    let view = state.view.as_obj();
+    let density = super::super::cached_density(env, &view);
+    let (w, h) = match state.frame_dp.get() {
+        Some((w, h)) => (w * density, h * density),
+        None => {
+            let (w, h) = view_size_dp(env, &state.view, density);
+            (w * density, h * density)
+        }
+    };
+    let mut int = |name: &str| env.call_method(&view, name, "()I", &[]).and_then(|v| v.i()).unwrap_or(0) as f32;
+    let (l, r, t, b) = (int("getPaddingLeft"), int("getPaddingRight"), int("getPaddingTop"), int("getPaddingBottom"));
+    (w - l - r, h - t - b)
+}
+
+/// The drawable's intrinsic size in pixels, or `(-1, -1)` with no drawable
+/// (`Drawable.getIntrinsicWidth`'s own "none").
+fn drawable_size_px(env: &mut JNIEnv, view: &JObject) -> (f32, f32) {
+    let drawable = env
+        .call_method(view, "getDrawable", "()Landroid/graphics/drawable/Drawable;", &[])
+        .and_then(|v| v.l());
+    let Ok(drawable) = drawable else {
+        return (-1.0, -1.0);
+    };
+    if drawable.is_null() {
+        return (-1.0, -1.0);
+    }
+    let mut int = |name: &str| env.call_method(&drawable, name, "()I", &[]).and_then(|v| v.i()).unwrap_or(-1) as f32;
+    (int("getIntrinsicWidth"), int("getIntrinsicHeight"))
+}
+
+/// `setScaleType(ImageView.ScaleType.<field>)`.
+fn set_scale_type(env: &mut JNIEnv, view: &JObject, field: &str) {
     let Ok(scale_type_class) = env.find_class("android/widget/ImageView$ScaleType") else {
         return;
     };
     let st = env
-        .get_static_field(
-            &scale_type_class,
-            scale_type_field(fit),
-            "Landroid/widget/ImageView$ScaleType;",
-        )
+        .get_static_field(&scale_type_class, field, "Landroid/widget/ImageView$ScaleType;")
         .and_then(|v| v.l());
     if let Ok(st) = st {
         let _ = env.call_method(

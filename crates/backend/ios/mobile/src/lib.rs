@@ -92,6 +92,11 @@ mod user_activity_policy;
 // is ios-only. See the module docs.
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 mod hit_reach_policy;
+// `object_fit` / `object_position` for the image view: the centred
+// `contentMode`, the off-centre content subview's frame, and the intrinsic
+// size the measure reads. Un-gated so the tests run from any host.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+mod image_position_policy;
 
 // `runtime_scene::Host` + the `runtime_vocabulary::caps` traits on
 // `IosBackend`, the mount path (`newcore::run_in_view`), and its

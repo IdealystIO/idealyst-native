@@ -3101,7 +3101,8 @@ impl LinuxBackend {
                 if let Some(st) = self.nodes.get(&id) {
                     if let Some(pic) = st.widget.downcast_ref::<gtk4::Picture>() {
                         let fit = style.object_fit.unwrap_or_default();
-                        pic.set_content_fit(image::map_fit(fit));
+                        let position = style.object_position.unwrap_or_default();
+                        image::apply_fit_and_position(pic, fit, position);
                     }
                 }
             }

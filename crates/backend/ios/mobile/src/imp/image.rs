@@ -54,6 +54,7 @@ use objc2_foundation::{CGFloat, CGPoint, CGRect, CGSize, MainThreadMarker, NSObj
 use objc2_ui_kit::{UIImageView, UIView};
 
 use super::IosNode;
+use crate::image_position_policy as policy_pos;
 
 /// Decoded-asset cache keyed by [`AssetId`]. Filled by
 /// `register_asset`; queried by `create_image` when the `src` is an
@@ -101,6 +102,16 @@ pub struct ImageViewIvars {
     /// whose ticket is no longer current is dropped; a late-installed
     /// handler is replayed from the outcome only (see
     /// `image_load_policy::ImageLoadState`).
+    /// The fit and position `apply_style` last set.
+    fit: Cell<runtime_shared::ObjectFit>,
+    position: Cell<runtime_shared::ObjectPosition>,
+    /// Off centre: the `UIImage` the view shows through `content`, held
+    /// here while the image view itself has none (see
+    /// `image_position_policy`). `None` while centred or empty.
+    held: RefCell<Option<Retained<NSObject>>>,
+    /// Off centre: the plain `UIImageView` subview drawing `held`, framed
+    /// to the shared fit rect. `None` while centred.
+    content: RefCell<Option<Retained<UIView>>>,
     load: ImageLoadState,
 }
 
@@ -133,9 +144,47 @@ declare_class!(
         // Re-rasterize a displayed SVG when the bounds or screen scale
         // changed since the last raster (Taffy assigns the real frame after
         // `create_image`, so the first raster is usually at 0×0 → 1 pt/pt).
+        // Every image assignment (a load, an SVG re-raster, a failure's
+        // nil) comes through here. Off centre the image is held aside and
+        // drawn by the content subview; centred it is UIKit's as always.
+        #[method(setImage:)]
+        fn set_image(&self, image: *mut AnyObject) {
+            if self.ivars().content.borrow().is_none() {
+                let _: () = unsafe { msg_send![super(self), setImage: image] };
+                return;
+            }
+            let held: Option<Retained<NSObject>> =
+                unsafe { Retained::retain(image.cast::<NSObject>()) };
+            let before = held_size(self);
+            *self.ivars().held.borrow_mut() = held.clone();
+            // UIKit's own image stays empty off centre: the subview draws it.
+            let _: () = unsafe { msg_send![super(self), setImage: std::ptr::null_mut::<AnyObject>()] };
+            if let Some(content) = self.ivars().content.borrow().as_ref() {
+                let _: () = unsafe { msg_send![content, setImage: image] };
+            }
+            if held_size(self) != before {
+                let _: () = unsafe { msg_send![self, invalidateIntrinsicContentSize] };
+                let _: () = unsafe { msg_send![self, setNeedsLayout] };
+            }
+        }
+
+        // The Taffy measure reads this. Off centre the image view holds no
+        // image, so the held one's size stands in (same measured size).
+        #[method(intrinsicContentSize)]
+        fn intrinsic_content_size(&self) -> CGSize {
+            let uikit: CGSize = unsafe { msg_send![super(self), intrinsicContentSize] };
+            let (w, h) = policy_pos::intrinsic_size(
+                self.ivars().position.get(),
+                held_size(self),
+                (uikit.width, uikit.height),
+            );
+            CGSize::new(w, h)
+        }
+
         #[method(layoutSubviews)]
         fn layout_subviews(&self) {
             let _: () = unsafe { msg_send![super(self), layoutSubviews] };
+            layout_content_view(self);
             super::ffi_guard::guard_ffi("IdealystImageView layoutSubviews", || {
                 let svg = self.ivars().svg.borrow().clone();
                 if let Some(svg) = svg {
@@ -163,6 +212,10 @@ impl ImageView {
             current_src: RefCell::new(String::new()),
             svg: RefCell::new(None),
             svg_raster_scale: Cell::new(0.0),
+            fit: Cell::new(runtime_shared::ObjectFit::Contain),
+            position: Cell::new(runtime_shared::ObjectPosition::Center),
+            held: RefCell::new(None),
+            content: RefCell::new(None),
             load: ImageLoadState::new(),
         });
         // `initWithFrame:CGRectZero` — Taffy assigns the real frame in the
@@ -367,17 +420,96 @@ pub(crate) fn apply_object_fit(view: &UIView, fit: runtime_shared::ObjectFit) {
         return;
     }
     use runtime_shared::ObjectFit;
-    // UIViewContentMode: scaleToFill = 0, scaleAspectFit = 1, scaleAspectFill = 2.
-    let mode: i64 = match fit {
-        ObjectFit::Fill => 0,
-        ObjectFit::Contain => 1,
-        ObjectFit::Cover => 2,
-    };
+    let mode = policy_pos::content_mode(fit);
     let _: () = unsafe { msg_send![view, setContentMode: mode] };
     // Crop the overflow of an aspect-fill (cover) bitmap to the frame.
     if matches!(fit, ObjectFit::Cover) {
         let _: () = unsafe { msg_send![view, setClipsToBounds: true] };
     }
+}
+
+/// Apply an [`ObjectFit`](runtime_shared::ObjectFit) and
+/// [`ObjectPosition`](runtime_shared::ObjectPosition) to an image view. The
+/// fit always goes on `contentMode` ([`apply_object_fit`], the centred
+/// path); an off-centre position moves the image onto the content subview
+/// (`image_position_policy`), and back when centred again. Called from
+/// `apply_style`; a stock `UIImageView` only takes the fit.
+pub(crate) fn apply_fit_and_position(
+    view: &UIView,
+    fit: runtime_shared::ObjectFit,
+    position: runtime_shared::ObjectPosition,
+) {
+    apply_object_fit(view, fit);
+    if !is_our_image_view(view) {
+        return;
+    }
+    let iv: &ImageView = unsafe { &*(view as *const UIView as *const ImageView) };
+    iv.ivars().fit.set(fit);
+    iv.ivars().position.set(position);
+    let has_content = iv.ivars().content.borrow().is_some();
+    match (policy_pos::uses_content_view(position), has_content) {
+        (true, false) => {
+            // Take UIKit's image, then route images to the subview.
+            let image: *mut AnyObject = unsafe { msg_send![view, image] };
+            let held: Option<Retained<NSObject>> = unsafe { Retained::retain(image.cast::<NSObject>()) };
+            let content: Retained<UIView> = Retained::into_super(unsafe { UIImageView::new(MainThreadMarker::from(iv)) });
+            // scaleToFill: the subview's frame is already the fitted rect.
+            let _: () = unsafe { msg_send![&content, setContentMode: 0i64] };
+            let _: () = unsafe { msg_send![&content, setUserInteractionEnabled: false] };
+            let _: () = unsafe { msg_send![&content, setTintAdjustmentMode: 1i64] };
+            let _: () = unsafe { msg_send![view, addSubview: &*content] };
+            let _: () = unsafe { msg_send![view, setClipsToBounds: true] };
+            *iv.ivars().content.borrow_mut() = Some(content);
+            // Through the override: holds the image and empties UIKit's.
+            let ptr = held.as_ref().map_or(std::ptr::null_mut(), |h| Retained::as_ptr(h) as *mut AnyObject);
+            let _: () = unsafe { msg_send![iv, setImage: ptr] };
+            let _: () = unsafe { msg_send![view, invalidateIntrinsicContentSize] };
+        }
+        (false, true) => {
+            let content = iv.ivars().content.borrow_mut().take();
+            let held = iv.ivars().held.borrow_mut().take();
+            if let Some(content) = content {
+                let _: () = unsafe { msg_send![&content, removeFromSuperview] };
+            }
+            // `content` is gone, so this reaches UIKit.
+            let ptr = held.as_ref().map_or(std::ptr::null_mut(), |h| Retained::as_ptr(h) as *mut AnyObject);
+            let _: () = unsafe { msg_send![iv, setImage: ptr] };
+            let _: () = unsafe { msg_send![view, invalidateIntrinsicContentSize] };
+        }
+        _ => {}
+    }
+    layout_content_view(iv);
+}
+
+/// The held image's size in points, if any.
+fn held_size(iv: &ImageView) -> Option<(f64, f64)> {
+    let held = iv.ivars().held.borrow();
+    let image = held.as_ref()?;
+    let size: CGSize = unsafe { msg_send![image, size] };
+    Some((size.width, size.height))
+}
+
+/// Frame the content subview (if any) to the shared fit rect for the
+/// view's bounds and the held image's size.
+fn layout_content_view(iv: &ImageView) {
+    let Some(content) = iv.ivars().content.borrow().clone() else {
+        return;
+    };
+    let Some(natural) = held_size(iv) else {
+        return;
+    };
+    let bounds: CGRect = unsafe { msg_send![iv, bounds] };
+    let r = policy_pos::content_frame(
+        iv.ivars().fit.get(),
+        iv.ivars().position.get(),
+        (bounds.size.width, bounds.size.height),
+        natural,
+    );
+    let frame = CGRect::new(
+        CGPoint::new(r.x as CGFloat, r.y as CGFloat),
+        CGSize::new(r.width as CGFloat, r.height as CGFloat),
+    );
+    let _: () = unsafe { msg_send![&content, setFrame: frame] };
 }
 
 /// Update a `UIImageView`'s image when its `src` changes reactively.

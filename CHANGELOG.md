@@ -2207,6 +2207,21 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`object_position` places an image's fitted bitmap, on every backend**
+  (`runtime-shared` minor, `runtime-vocabulary` minor, `css` minor,
+  `wire` minor, `dev-server` minor, `dev-client` minor, `render-wgpu`
+  minor, `backend-macos` minor, `backend-ios-mobile` minor,
+  `backend-android-mobile` minor, `backend-linux` minor,
+  `backend-windows` minor). `object_position: ObjectPosition::Top` (or
+  `Bottom`, `Left`, `Right`, a corner, or `Center`, the default) moves the
+  bitmap `object_fit` sized: under `Cover` it picks the edge kept (`Top`
+  keeps a hero photo's top), under `Contain` where the gap goes. Web and
+  SSR write CSS `object-position`; every other backend draws the shared
+  `runtime_shared::object_fit_rect`, so all of them crop the same pixels. A
+  centred image keeps each platform's own fit unchanged, and an image
+  measures the same with or without a position. The vocabulary's
+  `style_properties` lists it. [Fit and position](docs/image-src.md#fit-and-position).
+
 - **Page metadata: share and indexing tags, and the document `lang`**
   (`runtime-shared` minor, `backend-ssr` minor, `backend-web` minor,
   `wire` minor, `dev-server` minor, `dev-client` minor). `PageMetadata`

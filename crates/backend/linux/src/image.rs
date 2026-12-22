@@ -18,6 +18,17 @@
 //! | `Contain` (default) | `Contain`         |
 //! | `Cover`             | `Cover`           |
 //!
+//! ## Position
+//!
+//! `content-fit` always centres, and `gtk::Picture` has no alignment for its
+//! content. A centred image (the default) keeps the table above. An
+//! off-centre `object_position` wraps the paintable in a
+//! [`PositionedPaintable`] and sets `content-fit: Fill`, so the picture
+//! hands the wrapper its whole box; the wrapper draws the real paintable at
+//! [`runtime_shared::object_fit_rect`] (the rect every backend draws),
+//! clipped to the box. It reports the inner paintable's intrinsic size, so
+//! the picture measures the same either way.
+//!
 //! ## Sources
 //!
 //! `src` follows the cross-backend contract in `docs/image-src.md`; the
@@ -63,7 +74,7 @@ use gtk4::subclass::prelude::*;
 use gtk4::{gdk, glib, graphene};
 
 use backend_image_source::SvgImage;
-use runtime_shared::ObjectFit;
+use runtime_shared::{ObjectFit, ObjectPosition};
 
 use crate::image_load::Decoded;
 
@@ -93,7 +104,7 @@ pub(crate) fn build_picture(alt: Option<&str>) -> gtk4::Picture {
     // An SVG is rasterized for the display it is on; moving the window to a
     // display with a different scale must re-rasterize, not upscale.
     pic.connect_scale_factor_notify(|p| {
-        if let Some(svg) = p.paintable().and_downcast::<SvgPaintable>() {
+        if let Some(svg) = inner_paintable(p).and_downcast::<SvgPaintable>() {
             svg.set_screen_scale(p.scale_factor() as f64);
         }
     });
@@ -113,6 +124,59 @@ pub(crate) enum ImageOutcome {
     Pending,
 }
 
+/// Where an off-centre image draws inside a `box_size` box, or `None` for a
+/// centred one (which keeps `content-fit`). The shared fit rect.
+pub(crate) fn positioned_rect(
+    fit: ObjectFit,
+    position: ObjectPosition,
+    box_size: (f32, f32),
+    natural: (f32, f32),
+) -> Option<runtime_shared::FitRect> {
+    (position != ObjectPosition::Center)
+        .then(|| runtime_shared::object_fit_rect(fit, position, box_size, natural))
+}
+
+/// The paintable the image shows, looking through a [`PositionedPaintable`].
+fn inner_paintable(pic: &gtk4::Picture) -> Option<gdk::Paintable> {
+    let p = pic.paintable()?;
+    match p.downcast_ref::<PositionedPaintable>() {
+        Some(w) => w.inner(),
+        None => Some(p),
+    }
+}
+
+/// Show `inner` (or nothing) with the picture's current fit and position:
+/// wrapped while off centre, bare while centred.
+fn set_inner(pic: &gtk4::Picture, inner: Option<gdk::Paintable>) {
+    let wrapper = pic.paintable().and_downcast::<PositionedPaintable>();
+    match wrapper {
+        Some(w) => pic.set_paintable(Some(&PositionedPaintable::new(inner, w.fit(), w.position()))),
+        None => pic.set_paintable(inner.as_ref()),
+    }
+}
+
+/// Apply an [`ObjectFit`] and [`ObjectPosition`] to an image's picture. A
+/// centred image takes `content-fit` exactly as before; an off-centre one
+/// is wrapped in a [`PositionedPaintable`] over `content-fit: Fill`.
+pub(crate) fn apply_fit_and_position(pic: &gtk4::Picture, fit: ObjectFit, position: ObjectPosition) {
+    let inner = inner_paintable(pic);
+    if position == ObjectPosition::Center {
+        pic.set_content_fit(map_fit(fit));
+        if pic.paintable().and_downcast::<PositionedPaintable>().is_some() {
+            pic.set_paintable(inner.as_ref());
+        }
+    } else {
+        pic.set_content_fit(gtk4::ContentFit::Fill);
+        let same = pic
+            .paintable()
+            .and_downcast::<PositionedPaintable>()
+            .is_some_and(|w| w.fit() == fit && w.position() == position);
+        if !same {
+            pic.set_paintable(Some(&PositionedPaintable::new(inner, fit, position)));
+        }
+    }
+}
+
 /// Put `decoded` on screen and report its natural size.
 pub(crate) fn show(pic: &gtk4::Picture, decoded: Decoded) -> ImageOutcome {
     let (width, height) = decoded.natural_size();
@@ -129,11 +193,11 @@ pub(crate) fn show(pic: &gtk4::Picture, decoded: Decoded) -> ImageOutcome {
                 &glib::Bytes::from_owned(r.rgba),
                 stride,
             );
-            pic.set_paintable(Some(&tex));
+            set_inner(pic, Some(tex.upcast()));
         }
         Decoded::Svg(svg) => {
             let paintable = SvgPaintable::new(svg, pic.scale_factor() as f64);
-            pic.set_paintable(Some(&paintable));
+            set_inner(pic, Some(paintable.upcast()));
         }
     }
     ImageOutcome::Loaded { width, height }
@@ -142,8 +206,117 @@ pub(crate) fn show(pic: &gtk4::Picture, decoded: Decoded) -> ImageOutcome {
 /// Blank the picture: a failed load must not keep showing the previous
 /// `src`'s bitmap.
 pub(crate) fn clear(pic: &gtk4::Picture) -> ImageOutcome {
-    pic.set_paintable(gdk::Paintable::NONE);
+    set_inner(pic, None);
     ImageOutcome::Failed
+}
+
+// =========================================================================
+// PositionedPaintable — an off-centre image (see the module doc).
+// =========================================================================
+
+mod positioned {
+    use super::*;
+
+    pub struct PositionedPaintable {
+        pub inner: RefCell<Option<gdk::Paintable>>,
+        pub fit: Cell<ObjectFit>,
+        pub position: Cell<ObjectPosition>,
+    }
+
+    impl Default for PositionedPaintable {
+        fn default() -> Self {
+            PositionedPaintable {
+                inner: RefCell::new(None),
+                fit: Cell::new(ObjectFit::Contain),
+                position: Cell::new(ObjectPosition::Center),
+            }
+        }
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for PositionedPaintable {
+        const NAME: &'static str = "IdealystPositionedPaintable";
+        type Type = super::PositionedPaintable;
+        type ParentType = glib::Object;
+        type Interfaces = (gdk::Paintable,);
+    }
+
+    impl ObjectImpl for PositionedPaintable {}
+
+    impl PaintableImpl for PositionedPaintable {
+        fn intrinsic_width(&self) -> i32 {
+            self.inner.borrow().as_ref().map_or(0, |p| p.intrinsic_width())
+        }
+
+        fn intrinsic_height(&self) -> i32 {
+            self.inner.borrow().as_ref().map_or(0, |p| p.intrinsic_height())
+        }
+
+        fn intrinsic_aspect_ratio(&self) -> f64 {
+            self.inner.borrow().as_ref().map_or(0.0, |p| p.intrinsic_aspect_ratio())
+        }
+
+        fn snapshot(&self, snapshot: &gdk::Snapshot, width: f64, height: f64) {
+            let inner = self.inner.borrow().clone();
+            let Some(inner) = inner else { return };
+            let Some(snap) = snapshot.downcast_ref::<gtk4::Snapshot>() else { return };
+            let natural = (inner.intrinsic_width() as f32, inner.intrinsic_height() as f32);
+            let (fit, position, size) = (self.fit.get(), self.position.get(), (width as f32, height as f32));
+            let r = super::positioned_rect(fit, position, size, natural)
+                .unwrap_or_else(|| runtime_shared::object_fit_rect(fit, position, size, natural));
+            if r.width <= 0.0 || r.height <= 0.0 {
+                return;
+            }
+            snap.push_clip(&graphene::Rect::new(0.0, 0.0, width as f32, height as f32));
+            snap.save();
+            snap.translate(&graphene::Point::new(r.x, r.y));
+            inner.snapshot(snapshot, r.width as f64, r.height as f64);
+            snap.restore();
+            snap.pop();
+        }
+    }
+}
+
+glib::wrapper! {
+    pub struct PositionedPaintable(ObjectSubclass<positioned::PositionedPaintable>)
+        @implements gdk::Paintable;
+}
+
+impl PositionedPaintable {
+    fn new(inner: Option<gdk::Paintable>, fit: ObjectFit, position: ObjectPosition) -> Self {
+        let obj: Self = glib::Object::new();
+        if let Some(inner) = &inner {
+            // The inner paintable's redraws (an SVG re-raster) are ours.
+            let weak = obj.downgrade();
+            inner.connect_invalidate_contents(move |_| {
+                if let Some(w) = weak.upgrade() {
+                    w.invalidate_contents();
+                }
+            });
+            let weak = obj.downgrade();
+            inner.connect_invalidate_size(move |_| {
+                if let Some(w) = weak.upgrade() {
+                    w.invalidate_size();
+                }
+            });
+        }
+        *obj.imp().inner.borrow_mut() = inner;
+        obj.imp().fit.set(fit);
+        obj.imp().position.set(position);
+        obj
+    }
+
+    fn inner(&self) -> Option<gdk::Paintable> {
+        self.imp().inner.borrow().clone()
+    }
+
+    fn fit(&self) -> ObjectFit {
+        self.imp().fit.get()
+    }
+
+    fn position(&self) -> ObjectPosition {
+        self.imp().position.get()
+    }
 }
 
 // =========================================================================
@@ -282,6 +455,19 @@ mod tests {
     //! Pure-logic tests — no GTK context, so they run under
     //! `cargo test -p backend-linux --lib` without a display.
     use super::*;
+
+    /// A centred image keeps `content-fit` (no wrapper rect); an
+    /// off-centre one draws at the shared fit rect.
+    #[test]
+    fn positioned_rect_is_none_for_centred_and_the_fit_rect_otherwise() {
+        for fit in [ObjectFit::Fill, ObjectFit::Contain, ObjectFit::Cover] {
+            assert_eq!(positioned_rect(fit, ObjectPosition::Center, (200.0, 100.0), (50.0, 50.0)), None);
+        }
+        let r = positioned_rect(ObjectFit::Cover, ObjectPosition::Top, (200.0, 100.0), (50.0, 50.0)).unwrap();
+        assert_eq!((r.x, r.y, r.width, r.height), (0.0, 0.0, 200.0, 200.0), "cover+top keeps the top edge");
+        let r = positioned_rect(ObjectFit::Contain, ObjectPosition::Right, (200.0, 100.0), (50.0, 50.0)).unwrap();
+        assert_eq!((r.x, r.y, r.width, r.height), (100.0, 0.0, 100.0, 100.0));
+    }
 
     #[test]
     fn object_fit_maps_one_to_one() {

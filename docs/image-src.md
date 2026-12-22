@@ -154,6 +154,44 @@ so a link can't pull a file from outside the folder into an app.
 `embed_asset!` needs none of this — the bytes are in the binary — so it is the
 right choice for small images, and `asset!` for large ones.
 
+## Fit and position
+
+Two style properties place the bitmap in the image's box, the same on every
+backend:
+
+- `object_fit` (`Fill`, `Contain` default, `Cover`) scales it: stretched,
+  fitted inside with a letterbox gap, or filling the box and cropped.
+- `object_position` (`Center` default, `Top`, `Bottom`, `Left`, `Right`,
+  `TopLeft`, `TopRight`, `BottomLeft`, `BottomRight`) moves the scaled
+  bitmap. Under `Cover` it picks the edge that is kept (`Top` keeps the top
+  of a hero photo and crops the bottom); under `Contain` it picks where the
+  gap goes; `Fill` ignores it. A one-edge value centres the other axis, as
+  CSS `object-position: top` does.
+
+```rust
+stylesheet! {
+    pub HeroPhoto<()> {
+        base(_t) {
+            width: Length::pct(100.0),
+            height: 320.0,
+            object_fit: ObjectFit::Cover,
+            object_position: ObjectPosition::Top,
+        }
+    }
+}
+```
+
+The rect the bitmap draws into is one shared computation,
+`runtime_shared::object_fit_rect`, so every backend crops the same pixels.
+Web and SSR write CSS `object-fit` / `object-position`. GPU and Windows
+draw into the rect. A centred image keeps each platform's own fit (iOS
+`contentMode`, macOS layer `contentsGravity`, Android `ScaleType`, GTK
+`content-fit`). Those can scale or align but not both, and a layer's
+`contentsRect` can only crop (outside the unit square it smears the edge
+pixels), so an off-centre image draws at the rect instead: a content subview
+on iOS, a content sublayer on macOS, a `ScaleType.MATRIX` matrix on Android,
+and a wrapping paintable on GTK. The image measures the same either way.
+
 ## Not a `src`
 
 Per-image headers: `image()` takes none. For an API behind sign-in, set the

@@ -263,6 +263,13 @@ harness = false
 name = "image_src"
 harness = false
 
+# `object_position` pixels from `renderInContext:` on an image view's layer
+# tree, no window: the off-centre content sublayer against the centred
+# `contentsGravity` path. Main thread, so no libtest harness.
+[[test]]
+name = "object_position"
+harness = false
+
 # Real-AppKit test of a click-through overlay (`ToastHost`): the portal's
 # `pointer_events: None` style keeps the target's placement and passes
 # clicks in the empty band through, except on `Auto` children. Main-thread

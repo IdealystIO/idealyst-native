@@ -36,6 +36,9 @@ pub struct RenderStyle {
     /// against the image's natural size; `Fill` stretches to the box. The
     /// framework-wide default is `Contain`.
     pub object_fit: ObjectFit,
+    /// Where the fitted bitmap sits in its box (CSS `object-position`).
+    /// Default centred.
+    pub object_position: runtime_shared::ObjectPosition,
 
     /// Resolved drop shadow, if the author set `shadow: ...` on the
     /// node. The renderer emits a shadow rect instance underneath
@@ -167,6 +170,7 @@ impl Default for RenderStyle {
             font_size: UNSTYLED_FONT_SIZE,
             opacity: 1.0,
             object_fit: ObjectFit::Contain,
+            object_position: runtime_shared::ObjectPosition::Center,
             shadow: None,
             gradient: None,
             static_translate: Default::default(),
@@ -224,6 +228,9 @@ impl RenderStyle {
         }
         if let Some(fit) = rules.object_fit {
             self.object_fit = fit;
+        }
+        if let Some(pos) = rules.object_position {
+            self.object_position = pos;
         }
         // `Left` is the renderer's natural, not a stated left
         // (`text::text_align_to_buffer`), so right-to-left text keeps its start.

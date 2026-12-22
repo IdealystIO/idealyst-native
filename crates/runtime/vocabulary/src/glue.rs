@@ -325,7 +325,7 @@ pub use runtime_shared::premint;
 pub use runtime_shared::{
     AlignContent, AlignItems, AlignSelf, BorderStyle, Cursor, Derive, DisplayKind, FlexDirection, FlexWrap,
     FontFamily, FontStyle, FontWeight, Gradient, GradientKind, GradientStop, GridPlacement,
-    JustifyContent, ObjectFit, Overflow, OverscrollBehavior, PointerEvents, Position,
+    JustifyContent, ObjectFit, ObjectPosition, Overflow, OverscrollBehavior, PointerEvents, Position,
     RadialExtent, ScrollbarVisibility, Shadow, TextAlign, TextTransform, TrackSize, Transform,
     UserSelect, VariantAxis, VariantValue,
 };

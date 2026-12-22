@@ -4148,6 +4148,7 @@ impl WindowsBackend {
                 }
                 NodeKind::Image(p) => {
                     p.object_fit = style.object_fit.unwrap_or_default();
+                    p.object_position = style.object_position.unwrap_or_default();
                 }
                 // Code runs carry their own tokenizer colors + mono
                 // font; author style contributes box/layout only.
@@ -5714,6 +5715,17 @@ mod capability_tests {
         assert!(matches!(fit(&b), ObjectFit::Cover));
         b.apply_style(&image, &Rc::new(StyleRules::default()));
         assert!(matches!(fit(&b), ObjectFit::Contain), "object_fit");
+        let pos = |b: &WindowsBackend| match &b.nodes[&image.id].kind {
+            NodeKind::Image(p) => p.object_position,
+            _ => panic!("an image node"),
+        };
+        b.apply_style(
+            &image,
+            &Rc::new(StyleRules { object_position: Some(runtime_shared::ObjectPosition::Top), ..Default::default() }),
+        );
+        assert_eq!(pos(&b), runtime_shared::ObjectPosition::Top);
+        b.apply_style(&image, &Rc::new(StyleRules::default()));
+        assert_eq!(pos(&b), runtime_shared::ObjectPosition::Center, "object_position");
     }
 
     /// A `text_area` is a multi-line EDIT, so it takes the same alignment bits, the

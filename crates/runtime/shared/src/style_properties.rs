@@ -138,6 +138,7 @@ style_properties! {
     overscroll_behavior,
     scrollbar,
     object_fit,
+    object_position,
     shadow,
     text_shadow,
     background_gradient,

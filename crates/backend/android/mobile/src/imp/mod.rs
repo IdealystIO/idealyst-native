@@ -2062,6 +2062,8 @@ impl AndroidBackend {
                         (frame.width, frame.height),
                         density,
                     );
+                    // An off-centre image's matrix follows its box.
+                    primitives::image::sync_layout(env, image, (frame.width, frame.height));
                 }
                 if let Some(state) = self.anim_state.get(&key) {
                     {
@@ -4232,18 +4234,23 @@ impl AndroidBackend {
         // edge. Mirrors the iOS/macOS external-scroller divert.
         let is_external_scroller = self.external_scrollers.contains(&key);
         // Lazy-create per-node state on first apply.
+        let image_state = self.image_states.get(&key).cloned();
         let state = self.anim_state.entry(key).or_default();
         let font_registry = &self.font_registry;
         with_env(|env| {
             style::apply_rules(env, node, state, style, font_registry, is_external_scroller);
-            // Image content-fit. `object_fit` maps to the ImageView's
-            // `ScaleType`; `None` ⇒ the framework default `Contain`. A no-op
+            // Image content-fit and position. `object_fit` maps to the
+            // ImageView's `ScaleType`; `None` ⇒ the framework default
+            // `Contain`. An off-centre `object_position` places the bitmap
+            // with a `ScaleType.MATRIX` matrix (`image_policy::placement`). A no-op
             // on non-image views (the helper guards). Kept out of `apply_rules`
             // because that runs on every View and this is image-only.
-            primitives::image::apply_object_fit(
+            primitives::image::apply_fit_and_position(
                 env,
+                image_state.as_deref(),
                 &node.as_obj(),
                 style.object_fit.unwrap_or(runtime_shared::ObjectFit::Contain),
+                style.object_position.unwrap_or_default(),
             );
         });
         // Mirror the style into Taffy so flex direction, gaps,

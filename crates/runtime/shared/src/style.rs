@@ -1126,6 +1126,151 @@ pub enum ObjectFit {
     Cover,
 }
 
+/// Where a replaced element's content (an `image`'s bitmap) sits in its
+/// box once [`ObjectFit`] has sized it. Mirrors CSS `object-position` with
+/// keywords only. Only meaningful on the `image` primitive.
+///
+/// Position moves the image along an axis where it and the box differ:
+/// under `Contain` it picks where the letterbox gap goes, under `Cover` it
+/// picks which part of the image is cropped away (`Top` keeps the top
+/// edge). Under `Fill` the image fills the box and position does nothing.
+/// A single-edge value centres the other axis (`Top` = CSS `center top`).
+///
+/// Every backend draws the rect [`object_fit_rect`] computes, so the same
+/// style crops the same pixels everywhere (CLAUDE.md §7). The default (a
+/// `None` field) is [`ObjectPosition::Center`], and every backend keeps its
+/// platform-native centred fit path for it.
+///
+/// Per-backend mapping:
+/// - Web / SSR: CSS `object-position` (`top`, `left top`, …).
+/// - GPU, Windows: the destination rect (and the GPU's UVs).
+/// - iOS, macOS: off-centre, a content sublayer framed to the rect.
+/// - Android: off-centre, `ScaleType.MATRIX` built from the rect.
+/// - Linux: off-centre, a paintable that draws at the rect.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "remote-serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum ObjectPosition {
+    /// Centred on both axes (CSS `center`). The framework default.
+    #[default]
+    Center,
+    /// Top edge, centred horizontally (CSS `top`).
+    Top,
+    /// Bottom edge, centred horizontally (CSS `bottom`).
+    Bottom,
+    /// Left edge, centred vertically (CSS `left`).
+    Left,
+    /// Right edge, centred vertically (CSS `right`).
+    Right,
+    /// Top-left corner (CSS `left top`).
+    TopLeft,
+    /// Top-right corner (CSS `right top`).
+    TopRight,
+    /// Bottom-left corner (CSS `left bottom`).
+    BottomLeft,
+    /// Bottom-right corner (CSS `right bottom`).
+    BottomRight,
+}
+
+impl ObjectPosition {
+    /// Every value, in declaration order.
+    pub const ALL: [ObjectPosition; 9] = [
+        ObjectPosition::Center,
+        ObjectPosition::Top,
+        ObjectPosition::Bottom,
+        ObjectPosition::Left,
+        ObjectPosition::Right,
+        ObjectPosition::TopLeft,
+        ObjectPosition::TopRight,
+        ObjectPosition::BottomLeft,
+        ObjectPosition::BottomRight,
+    ];
+
+    /// Where the content sits on each axis, as a fraction of the free
+    /// space: `0.0` = left / top, `0.5` = centre, `1.0` = right / bottom.
+    /// CSS resolves keyword `object-position` the same way.
+    pub fn anchor(self) -> (f32, f32) {
+        use ObjectPosition::*;
+        let x = match self {
+            Left | TopLeft | BottomLeft => 0.0,
+            Right | TopRight | BottomRight => 1.0,
+            Center | Top | Bottom => 0.5,
+        };
+        let y = match self {
+            Top | TopLeft | TopRight => 0.0,
+            Bottom | BottomLeft | BottomRight => 1.0,
+            Center | Left | Right => 0.5,
+        };
+        (x, y)
+    }
+}
+
+/// A rectangle in a box's own coordinates: origin top-left, y down.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FitRect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Where an image of `natural` size draws inside a box of size `bounds`
+/// (both `(width, height)`) under `fit` and `position`: the rect in the
+/// box's coordinates (origin top-left, y down). Under `Cover` the rect is
+/// larger than the box and the backend clips to the box.
+///
+/// This is CSS `object-fit` + `object-position` (keywords), and every
+/// backend that draws the rect itself uses it, so they agree to the pixel.
+/// A zero or negative size on either side gives the whole box (nothing
+/// sensible to fit; `Fill` behaviour).
+pub fn object_fit_rect(
+    fit: ObjectFit,
+    position: ObjectPosition,
+    bounds: (f32, f32),
+    natural: (f32, f32),
+) -> FitRect {
+    let (bw, bh) = bounds;
+    let (iw, ih) = natural;
+    let whole = FitRect { x: 0.0, y: 0.0, width: bw, height: bh };
+    if matches!(fit, ObjectFit::Fill) || !(iw > 0.0 && ih > 0.0 && bw > 0.0 && bh > 0.0) {
+        return whole;
+    }
+    let (sx, sy) = (bw / iw, bh / ih);
+    let scale = match fit {
+        ObjectFit::Cover => sx.max(sy),
+        _ => sx.min(sy),
+    };
+    let (w, h) = (iw * scale, ih * scale);
+    let (ax, ay) = position.anchor();
+    FitRect { x: (bw - w) * ax, y: (bh - h) * ay, width: w, height: h }
+}
+
+/// The part of the image that shows inside the box, in the image's unit
+/// coordinates (origin top-left, y down, `0..=1`): [`object_fit_rect`]
+/// clipped to the box and divided by its size. `Cover` gives the crop;
+/// `Contain` and `Fill` give the whole image. For backends that sample a
+/// sub-rect of the bitmap (GPU UVs, a layer's `contentsRect`).
+pub fn object_fit_source_rect(
+    fit: ObjectFit,
+    position: ObjectPosition,
+    bounds: (f32, f32),
+    natural: (f32, f32),
+) -> FitRect {
+    let r = object_fit_rect(fit, position, bounds, natural);
+    if r.width <= 0.0 || r.height <= 0.0 {
+        return FitRect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 };
+    }
+    let x0 = (0.0f32).max(r.x);
+    let y0 = (0.0f32).max(r.y);
+    let x1 = bounds.0.min(r.x + r.width);
+    let y1 = bounds.1.min(r.y + r.height);
+    FitRect {
+        x: (x0 - r.x) / r.width,
+        y: (y0 - r.y) / r.height,
+        width: ((x1 - x0) / r.width).max(0.0),
+        height: ((y1 - y0) / r.height).max(0.0),
+    }
+}
+
 /// Pointer affordance for a node — the shape the OS pointer takes when
 /// hovering it. A **desktop / web** concern: it has no meaning on touch
 /// backends (there is no pointer), so iOS and Android silently ignore
@@ -1775,6 +1920,10 @@ pub struct StyleRules {
     /// Ignored by every primitive except `image` (no replaced content to
     /// fit). See [`ObjectFit`].
     pub object_fit: Option<ObjectFit>,
+    /// Where an `image`'s bitmap sits in its box once fitted (CSS
+    /// `object-position`, keywords only). `None` ⇒ centred. Ignored by
+    /// every primitive except `image`. See [`ObjectPosition`].
+    pub object_position: Option<ObjectPosition>,
     /// Drop shadow on the element's BOX (web `box-shadow`; native layer
     /// shadows). Always the box on every node kind — a glyph shadow on
     /// text is [`Self::text_shadow`]. The split is what makes shadowed
@@ -1946,6 +2095,7 @@ impl Clone for StyleRules {
             overscroll_behavior: self.overscroll_behavior.clone(),
             scrollbar: self.scrollbar.clone(),
             object_fit: self.object_fit.clone(),
+            object_position: self.object_position.clone(),
             shadow: self.shadow.clone(),
             text_shadow: self.text_shadow.clone(),
             background_gradient: self.background_gradient.clone(),
@@ -2019,7 +2169,7 @@ macro_rules! with_style_rule_fields {
                 position, top, right, bottom, left, z_index,
                 font_family, font_weight, font_style, line_height, letter_spacing, font_scale,
                 text_align, underline, strikethrough, text_transform, max_lines,
-                opacity, overflow, overscroll_behavior, scrollbar, object_fit, shadow, text_shadow,
+                opacity, overflow, overscroll_behavior, scrollbar, object_fit, object_position, shadow, text_shadow,
                 background_gradient,
                 transform, transform_origin,
                 cursor, user_select, pointer_events,
@@ -2388,6 +2538,7 @@ impl StyleRules {
         write_enum(&mut s, "osb", self.overscroll_behavior.map(|x| x as u8));
         write_enum(&mut s, "sbv", self.scrollbar.map(|x| x as u8));
         write_enum(&mut s, "objf", self.object_fit.map(|x| x as u8));
+        write_enum(&mut s, "objp", self.object_position.map(|x| x as u8));
         if let Some(sh) = &self.shadow {
             s.push_str("sh=");
             push_u32_hex(&mut s, sh.x.to_bits());

@@ -192,6 +192,123 @@ pub(crate) fn svg_reraster_scale(
     (scale != current_scale).then_some(scale)
 }
 
+/// How an `ImageView` shows its bitmap for a fit and position: the
+/// `ScaleType` field for a centred image, or a `ScaleType.MATRIX` matrix
+/// for an off-centre one.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum ImagePlacement {
+    /// `setScaleType(<field>)`: the platform's centred fit.
+    ScaleType(&'static str),
+    /// `setScaleType(MATRIX)` + `setImageMatrix(scale(sx, sy) then
+    /// translate(tx, ty))`, in pixels of the view's content box.
+    Matrix { sx: f32, sy: f32, tx: f32, ty: f32 },
+}
+
+/// The `ImageView.ScaleType` field for a centred [`ObjectFit`].
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn scale_type_field(fit: runtime_shared::ObjectFit) -> &'static str {
+    use runtime_shared::ObjectFit;
+    match fit {
+        ObjectFit::Fill => "FIT_XY",        // stretch to fill, ignore aspect
+        ObjectFit::Contain => "FIT_CENTER", // aspect-fit, letterbox
+        ObjectFit::Cover => "CENTER_CROP",  // aspect-fill, center-crop
+    }
+}
+
+/// Where a bitmap of `drawable_px` (its intrinsic size, pixels) goes in a
+/// content box of `box_px`. `Center` keeps the `ScaleType` path every
+/// Android image has always used. An off-centre position has no
+/// `ScaleType` (`FIT_START`/`FIT_END` only align a contained image to the
+/// start or end of both axes, and nothing aligns a crop), so it maps the
+/// shared [`runtime_shared::object_fit_rect`] onto a matrix. `None` when an
+/// off-centre image can't be placed yet (no bitmap, or not laid out): the
+/// caller leaves the view as it is and retries on the next layout pass or
+/// bitmap.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn placement(
+    fit: runtime_shared::ObjectFit,
+    position: runtime_shared::ObjectPosition,
+    box_px: (f32, f32),
+    drawable_px: (f32, f32),
+) -> Option<ImagePlacement> {
+    if position == runtime_shared::ObjectPosition::Center {
+        return Some(ImagePlacement::ScaleType(scale_type_field(fit)));
+    }
+    let (dw, dh) = drawable_px;
+    if !(dw > 0.0 && dh > 0.0 && box_px.0 > 0.0 && box_px.1 > 0.0) {
+        return None;
+    }
+    let r = runtime_shared::object_fit_rect(fit, position, box_px, drawable_px);
+    Some(ImagePlacement::Matrix { sx: r.width / dw, sy: r.height / dh, tx: r.x, ty: r.y })
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+    use runtime_shared::{ObjectFit, ObjectPosition};
+
+    /// A centred image keeps the platform `ScaleType`, as before.
+    #[test]
+    fn centred_images_keep_the_scale_type_path() {
+        for (fit, field) in
+            [(ObjectFit::Fill, "FIT_XY"), (ObjectFit::Contain, "FIT_CENTER"), (ObjectFit::Cover, "CENTER_CROP")]
+        {
+            assert_eq!(
+                placement(fit, ObjectPosition::Center, (200.0, 100.0), (50.0, 50.0)),
+                Some(ImagePlacement::ScaleType(field))
+            );
+            // Even before layout or a bitmap.
+            assert_eq!(
+                placement(fit, ObjectPosition::Center, (0.0, 0.0), (0.0, 0.0)),
+                Some(ImagePlacement::ScaleType(field))
+            );
+        }
+    }
+
+    /// Cover + Top: scaled to the box width, the top edge at y 0.
+    #[test]
+    fn cover_top_matrix_keeps_the_top_edge() {
+        assert_eq!(
+            placement(ObjectFit::Cover, ObjectPosition::Top, (400.0, 200.0), (100.0, 100.0)),
+            Some(ImagePlacement::Matrix { sx: 4.0, sy: 4.0, tx: 0.0, ty: 0.0 })
+        );
+        assert_eq!(
+            placement(ObjectFit::Cover, ObjectPosition::Bottom, (400.0, 200.0), (100.0, 100.0)),
+            Some(ImagePlacement::Matrix { sx: 4.0, sy: 4.0, tx: 0.0, ty: -200.0 })
+        );
+    }
+
+    /// Contain + Right: scaled to the box height, flush right.
+    #[test]
+    fn contain_right_matrix_is_flush_right() {
+        assert_eq!(
+            placement(ObjectFit::Contain, ObjectPosition::Right, (400.0, 200.0), (100.0, 100.0)),
+            Some(ImagePlacement::Matrix { sx: 2.0, sy: 2.0, tx: 200.0, ty: 0.0 })
+        );
+    }
+
+    /// Fill + any position stretches (non-uniform scale, no offset).
+    #[test]
+    fn fill_off_centre_stretches() {
+        assert_eq!(
+            placement(ObjectFit::Fill, ObjectPosition::TopLeft, (400.0, 200.0), (100.0, 50.0)),
+            Some(ImagePlacement::Matrix { sx: 4.0, sy: 4.0, tx: 0.0, ty: 0.0 })
+        );
+        assert_eq!(
+            placement(ObjectFit::Fill, ObjectPosition::TopLeft, (400.0, 200.0), (100.0, 100.0)),
+            Some(ImagePlacement::Matrix { sx: 4.0, sy: 2.0, tx: 0.0, ty: 0.0 })
+        );
+    }
+
+    /// No bitmap or no layout yet: nothing to place off centre.
+    #[test]
+    fn off_centre_waits_for_a_bitmap_and_a_layout() {
+        assert_eq!(placement(ObjectFit::Cover, ObjectPosition::Top, (0.0, 100.0), (10.0, 10.0)), None);
+        assert_eq!(placement(ObjectFit::Cover, ObjectPosition::Top, (100.0, 100.0), (-1.0, -1.0)), None);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

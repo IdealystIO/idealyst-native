@@ -183,6 +183,113 @@ fn content_key_distinguishes_object_fit() {
     assert_eq!(cover.content_key(), cover.clone().content_key());
 }
 
+// ----- object_position: default, merge, content_key, the fit rect --------
+
+#[test]
+fn object_position_defaults_to_unset_and_center() {
+    assert_eq!(StyleRules::default().object_position, None);
+    assert_eq!(ObjectPosition::default(), ObjectPosition::Center);
+}
+
+#[test]
+fn merge_overlays_object_position() {
+    let base = StyleRules { object_position: Some(ObjectPosition::Top), ..Default::default() };
+    assert_eq!(base.clone().merge(&StyleRules::default()).object_position, Some(ObjectPosition::Top));
+    let over = StyleRules { object_position: Some(ObjectPosition::BottomRight), ..Default::default() };
+    assert_eq!(base.merge(&over).object_position, Some(ObjectPosition::BottomRight));
+}
+
+#[test]
+fn content_key_distinguishes_every_object_position() {
+    let keys: Vec<String> = ObjectPosition::ALL
+        .iter()
+        .map(|p| StyleRules { object_position: Some(*p), ..Default::default() }.content_key())
+        .collect();
+    for (i, a) in keys.iter().enumerate() {
+        assert_ne!(*a, StyleRules::default().content_key());
+        for b in &keys[i + 1..] {
+            assert_ne!(a, b);
+        }
+    }
+}
+
+fn rect(x: f32, y: f32, width: f32, height: f32) -> FitRect {
+    FitRect { x, y, width, height }
+}
+
+/// Cover keeps the named edge: a square image in a wide box overflows
+/// vertically, and `Top` pins its top edge to the box's (the spec's
+/// "cover with top keeps the top edge on every backend").
+#[test]
+fn cover_top_keeps_the_top_edge() {
+    let r = object_fit_rect(ObjectFit::Cover, ObjectPosition::Top, (200.0, 100.0), (100.0, 100.0));
+    assert_eq!(r, rect(0.0, 0.0, 200.0, 200.0));
+    let r = object_fit_rect(ObjectFit::Cover, ObjectPosition::Bottom, (200.0, 100.0), (100.0, 100.0));
+    assert_eq!(r, rect(0.0, -100.0, 200.0, 200.0));
+    let r = object_fit_rect(ObjectFit::Cover, ObjectPosition::Center, (200.0, 100.0), (100.0, 100.0));
+    assert_eq!(r, rect(0.0, -50.0, 200.0, 200.0));
+}
+
+/// Contain puts the letterbox gap opposite the named edge; the axis with
+/// no gap is unaffected.
+#[test]
+fn contain_moves_the_letterbox() {
+    let wide = (200.0, 100.0);
+    let sq = (100.0, 100.0);
+    assert_eq!(object_fit_rect(ObjectFit::Contain, ObjectPosition::Left, wide, sq), rect(0.0, 0.0, 100.0, 100.0));
+    assert_eq!(object_fit_rect(ObjectFit::Contain, ObjectPosition::Right, wide, sq), rect(100.0, 0.0, 100.0, 100.0));
+    assert_eq!(object_fit_rect(ObjectFit::Contain, ObjectPosition::Center, wide, sq), rect(50.0, 0.0, 100.0, 100.0));
+    // Top on a horizontal gap: centred horizontally (CSS `center top`).
+    assert_eq!(object_fit_rect(ObjectFit::Contain, ObjectPosition::Top, wide, sq), rect(50.0, 0.0, 100.0, 100.0));
+    assert_eq!(
+        object_fit_rect(ObjectFit::Contain, ObjectPosition::BottomRight, (100.0, 200.0), sq),
+        rect(0.0, 100.0, 100.0, 100.0)
+    );
+}
+
+/// Fill ignores position; degenerate sizes give the whole box.
+#[test]
+fn fill_and_degenerate_sizes_give_the_whole_box() {
+    for p in ObjectPosition::ALL {
+        assert_eq!(object_fit_rect(ObjectFit::Fill, p, (200.0, 100.0), (10.0, 50.0)), rect(0.0, 0.0, 200.0, 100.0));
+    }
+    assert_eq!(object_fit_rect(ObjectFit::Cover, ObjectPosition::Top, (200.0, 100.0), (0.0, 0.0)), rect(0.0, 0.0, 200.0, 100.0));
+    assert_eq!(object_fit_rect(ObjectFit::Contain, ObjectPosition::Top, (0.0, 100.0), (10.0, 10.0)), rect(0.0, 0.0, 0.0, 100.0));
+}
+
+/// Each keyword's anchor matches CSS: one-edge keywords centre the other axis.
+#[test]
+fn object_position_anchors_match_css_keywords() {
+    use ObjectPosition::*;
+    let want = [
+        (Center, (0.5, 0.5)),
+        (Top, (0.5, 0.0)),
+        (Bottom, (0.5, 1.0)),
+        (Left, (0.0, 0.5)),
+        (Right, (1.0, 0.5)),
+        (TopLeft, (0.0, 0.0)),
+        (TopRight, (1.0, 0.0)),
+        (BottomLeft, (0.0, 1.0)),
+        (BottomRight, (1.0, 1.0)),
+    ];
+    for (p, a) in want {
+        assert_eq!(p.anchor(), a, "{p:?}");
+    }
+}
+
+/// The visible source rect: the crop under Cover, the whole image otherwise.
+#[test]
+fn source_rect_is_the_visible_part_of_the_image() {
+    let s = object_fit_source_rect(ObjectFit::Cover, ObjectPosition::Top, (200.0, 100.0), (100.0, 100.0));
+    assert_eq!(s, rect(0.0, 0.0, 1.0, 0.5));
+    let s = object_fit_source_rect(ObjectFit::Cover, ObjectPosition::Bottom, (200.0, 100.0), (100.0, 100.0));
+    assert_eq!(s, rect(0.0, 0.5, 1.0, 0.5));
+    let s = object_fit_source_rect(ObjectFit::Cover, ObjectPosition::Right, (100.0, 200.0), (100.0, 100.0));
+    assert_eq!(s, rect(0.5, 0.0, 0.5, 1.0));
+    let s = object_fit_source_rect(ObjectFit::Contain, ObjectPosition::TopLeft, (200.0, 100.0), (100.0, 100.0));
+    assert_eq!(s, rect(0.0, 0.0, 1.0, 1.0));
+}
+
 /// Helper: assert a `Tokenized<Color>` resolves to a particular
 /// fallback string. Tests express the visible color, not whether
 /// the rule used a token vs literal.
@@ -1770,6 +1877,7 @@ fn clone_round_trips_a_fully_populated_struct() {
         overscroll_behavior: Some(crate::OverscrollBehavior::Contain),
         scrollbar: Some(crate::ScrollbarVisibility::Hidden),
         object_fit: Some(ObjectFit::Cover),
+        object_position: Some(ObjectPosition::BottomLeft),
         shadow: Some(Shadow { x: 1.0, y: 2.0, blur: 3.0, color: Color("#s".into()).into() }),
         text_shadow: Some(Shadow { x: 4.0, y: 5.0, blur: 6.0, color: Color("#ts".into()).into() }),
         background_gradient: Some(Gradient {

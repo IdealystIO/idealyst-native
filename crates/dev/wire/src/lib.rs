@@ -1680,6 +1680,10 @@ pub struct WireStyleRules {
     pub border_left_color_transition: Option<WireTransition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shadow_transition: Option<WireTransition>,
+    /// Where an `image`'s bitmap sits once fitted
+    /// (`StyleRules::object_position`). Unset = centred.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object_position: Option<WireObjectPosition>,
 }
 
 /// Wire mirror of `runtime_shared::style::Transition`.
@@ -1917,6 +1921,21 @@ pub enum WireObjectFit {
     Fill,
     Contain,
     Cover,
+}
+
+/// Wire mirror of `runtime_core::ObjectPosition` — where an `image`'s
+/// bitmap sits in its box once fitted. A missing field decodes as centred.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub enum WireObjectPosition {
+    Center,
+    Top,
+    Bottom,
+    Left,
+    Right,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
 }
 
 /// Wire mirror of `runtime_core::Transform`. The stack of transform

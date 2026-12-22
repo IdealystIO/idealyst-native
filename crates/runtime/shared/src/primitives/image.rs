@@ -4,8 +4,9 @@
 //! Android, and a layer-backed image view on macOS. How the bitmap
 //! fits its box is controlled by the `object_fit` style property
 //! ([`ObjectFit`](crate::ObjectFit)) — `Fill` / `Contain` / `Cover`,
-//! defaulting to `Contain` (aspect-fit) on every backend. Two
-//! construction paths:
+//! defaulting to `Contain` (aspect-fit) on every backend. Where the fitted
+//! bitmap sits is `object_position` ([`ObjectPosition`](crate::ObjectPosition)),
+//! centred by default. Two construction paths:
 //!
 //! - **URL-based**: [`image`] takes a free-form `&str`/`String` or a
 //!   closure returning `String`. Every backend applies the same `src`

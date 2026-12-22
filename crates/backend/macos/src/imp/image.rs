@@ -18,7 +18,20 @@
 //! | `Cover`              | `resizeAspectFill`  |
 //!
 //! `masksToBounds` is pinned on so a `Cover` image crops to its box (and
-//! any author corner-radius clips the bitmap too). This mirrors CSS
+//! any author corner-radius clips the bitmap too).
+//!
+//! ## Position
+//!
+//! `contentsGravity` can align (`top`, `bottomLeft`, …) or scale, never
+//! both, and `contentsRect` can only crop (a rect past the unit square
+//! smears the edge pixels instead of leaving a gap), so neither expresses
+//! `contain` + `top`. A centred image (the default) keeps the path above.
+//! An off-centre `object_position` moves the bitmap onto a content
+//! sublayer with gravity `resize`, framed to
+//! [`runtime_shared::object_fit_rect`] (the rect every backend draws) and
+//! clipped by the view's `masksToBounds`. The frame follows every resize
+//! and every new bitmap, and moving back to centre puts the bitmap back on
+//! the view's own layer. This mirrors CSS
 //! `object-fit`, UIKit `contentMode`, and Android `ScaleType` on the other
 //! backends — one author style, uniform output (CLAUDE.md §7).
 //!
@@ -71,6 +84,7 @@ use backend_image_source::{self as image_source, DecodedSource, SvgImage};
 
 use runtime_shared::{
     AssetId, AssetSource, AssetTag, ImageErrorHandler, ImageLoadEvent, ImageLoadHandler, ObjectFit,
+    ObjectPosition,
 };
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -139,6 +153,13 @@ pub struct ImageViewIvars {
     svg: RefCell<Option<Rc<SvgImage>>>,
     /// Pixels per intrinsic point of the current SVG raster (0 = none yet).
     svg_raster_scale: Cell<f64>,
+    /// The fit and position `apply_style` last set: what the content
+    /// sublayer's frame is computed from.
+    fit: Cell<ObjectFit>,
+    position: Cell<ObjectPosition>,
+    /// The content sublayer holding the bitmap while `position` is off
+    /// centre (see the module doc); `None` while centred.
+    content: RefCell<Option<Retained<NSObject>>>,
     /// Load generation + the current load's outcome. A fetch completion
     /// whose ticket is no longer current is dropped; a late-installed
     /// handler is replayed from the outcome only (see
@@ -186,6 +207,7 @@ declare_class!(
         fn set_frame_size(&self, size: CGSize) {
             let _: () = unsafe { msg_send![super(self), setFrameSize: size] };
             rerasterize_svg(self);
+            layout_content_layer(self);
         }
 
         // Moving between a 1× and a 2× display changes the backing scale.
@@ -207,6 +229,9 @@ impl ImageView {
             current_src: RefCell::new(String::new()),
             svg: RefCell::new(None),
             svg_raster_scale: Cell::new(0.0),
+            fit: Cell::new(ObjectFit::Contain),
+            position: Cell::new(ObjectPosition::Center),
+            content: RefCell::new(None),
             load: ImageLoadState::new(),
         });
         let this: Retained<Self> = unsafe { msg_send_id![super(this), init] };
@@ -232,15 +257,119 @@ pub(crate) fn is_image_view(view: &NSView) -> bool {
     unsafe { msg_send![view, respondsToSelector: objc2::sel!(setImageFromNSImage:)] }
 }
 
-/// Apply an [`ObjectFit`] to an image view's layer (its `contentsGravity`).
-/// Called from `apply_style`; no-op if `view` isn't an image view (the
-/// caller guards, but double-checking keeps this safe to call broadly).
+/// Apply an [`ObjectFit`] to a centred image view's layer (its
+/// `contentsGravity`). No-op if `view` isn't an image view.
+#[cfg(test)]
 pub(crate) fn apply_object_fit(view: &NSView, fit: ObjectFit) {
+    apply_fit_and_position(view, fit, ObjectPosition::Center);
+}
+
+/// Apply an [`ObjectFit`] and [`ObjectPosition`] to an image view. The fit
+/// always goes on the view's layer gravity (the centred path); an off-centre
+/// position also moves the bitmap onto the content sublayer (module doc).
+/// Called from `apply_style`; no-op on any other view.
+pub(crate) fn apply_fit_and_position(view: &NSView, fit: ObjectFit, position: ObjectPosition) {
     if !is_image_view(view) {
         return;
     }
     let layer: Retained<NSObject> = unsafe { msg_send_id![view, layer] };
     set_gravity(&layer, fit);
+    let iv: &ImageView = unsafe { &*(view as *const NSView as *const ImageView) };
+    iv.ivars().fit.set(fit);
+    iv.ivars().position.set(position);
+    sync_content_layer(iv);
+}
+
+/// Run `f` with Core Animation's implicit actions off: the content layer is
+/// a standalone `CALayer`, which would otherwise animate every frame and
+/// contents change over 0.25 s.
+fn without_implicit_animation(f: impl FnOnce()) {
+    let ca = objc2::class!(CATransaction);
+    let _: () = unsafe { msg_send![ca, begin] };
+    let _: () = unsafe { msg_send![ca, setDisableActions: true] };
+    f();
+    let _: () = unsafe { msg_send![ca, commit] };
+}
+
+/// Make the content sublayer match the view's position: create it and move
+/// the bitmap onto it when off centre, remove it and move the bitmap back
+/// when centred.
+fn sync_content_layer(iv: &ImageView) {
+    let view: &NSView = iv;
+    let layer: Retained<NSObject> = unsafe { msg_send_id![view, layer] };
+    let centred = iv.ivars().position.get() == ObjectPosition::Center;
+    let existing = iv.ivars().content.borrow().clone();
+    without_implicit_animation(|| match (centred, existing) {
+        (true, None) => {}
+        (true, Some(content)) => {
+            let contents: *mut AnyObject = unsafe { msg_send![&content, contents] };
+            let _: () = unsafe { msg_send![&layer, setContents: contents] };
+            let _: () = unsafe { msg_send![&content, removeFromSuperlayer] };
+            iv.ivars().content.borrow_mut().take();
+        }
+        (false, Some(_)) => {}
+        (false, None) => {
+            let content: Retained<NSObject> = unsafe { msg_send_id![objc2::class!(CALayer), layer] };
+            let gravity = NSString::from_str(GRAVITY_FILL);
+            let _: () = unsafe { msg_send![&content, setContentsGravity: &*gravity] };
+            let contents: *mut AnyObject = unsafe { msg_send![&layer, contents] };
+            let _: () = unsafe { msg_send![&content, setContents: contents] };
+            let _: () = unsafe { msg_send![&layer, setContents: std::ptr::null_mut::<AnyObject>()] };
+            let _: () = unsafe { msg_send![&layer, insertSublayer: &*content, atIndex: 0u32] };
+            *iv.ivars().content.borrow_mut() = Some(content);
+        }
+    });
+    layout_content_layer(iv);
+}
+
+/// Frame the content sublayer (if any) to the shared fit rect for the
+/// view's bounds and the bitmap's natural size. The rect is top-down; a
+/// non-flipped view's layer is bottom-up, so y is mirrored there.
+fn layout_content_layer(iv: &ImageView) {
+    let Some(content) = iv.ivars().content.borrow().clone() else {
+        return;
+    };
+    let view: &NSView = iv;
+    let bounds: CGRect = unsafe { msg_send![view, bounds] };
+    let natural = iv.ivars().natural_size.get();
+    let r = runtime_shared::object_fit_rect(
+        iv.ivars().fit.get(),
+        iv.ivars().position.get(),
+        (bounds.size.width as f32, bounds.size.height as f32),
+        (natural.width as f32, natural.height as f32),
+    );
+    let flipped: bool = unsafe { msg_send![view, isFlipped] };
+    let frame = content_frame(r, bounds.size.height, flipped);
+    without_implicit_animation(|| {
+        let _: () = unsafe { msg_send![&content, setFrame: frame] };
+    });
+}
+
+/// The content layer's frame for fit rect `r` in a view `height` tall.
+fn content_frame(r: runtime_shared::FitRect, height: f64, flipped: bool) -> CGRect {
+    let (x, w, h) = (r.x as f64, r.width as f64, r.height as f64);
+    let y = if flipped { r.y as f64 } else { height - r.y as f64 - h };
+    CGRect::new(objc2_foundation::CGPoint::new(x, y), CGSize::new(w, h))
+}
+
+/// The layer the bitmap is on: the content sublayer while off centre, else
+/// the view's own.
+fn contents_layer(view: &NSView) -> Retained<NSObject> {
+    if is_image_view(view) {
+        let iv: &ImageView = unsafe { &*(view as *const NSView as *const ImageView) };
+        if let Some(content) = iv.ivars().content.borrow().clone() {
+            return content;
+        }
+    }
+    unsafe { msg_send_id![view, layer] }
+}
+
+/// Put `contents` (a `CGImageRef` as `id`, or null) on the bitmap's layer.
+fn set_contents(view: &NSView, contents: *mut AnyObject) {
+    let layer = contents_layer(view);
+    without_implicit_animation(|| {
+        let _: () = unsafe { msg_send![&layer, setContents: contents] };
+    });
 }
 
 fn set_gravity(layer: &NSObject, fit: ObjectFit) {
@@ -356,8 +485,7 @@ fn set_layer_image(view: &NSView, image: &NSObject) -> bool {
 /// Put `cg` (a `CGImageRef`, passed as the `id` `layer.contents` takes) on
 /// `view`'s layer with `size` as the natural point size, and fire `on_load`.
 fn set_layer_contents(view: &NSView, cg: *mut AnyObject, size: CGSize) {
-    let layer: Retained<NSObject> = unsafe { msg_send_id![view, layer] };
-    let _: () = unsafe { msg_send![&layer, setContents: cg] };
+    set_contents(view, cg);
 
     // Record the natural (point) size so `intrinsicContentSize` reports it,
     // and fire the framework `on_load` observer (if any) with it — the
@@ -368,6 +496,7 @@ fn set_layer_contents(view: &NSView, cg: *mut AnyObject, size: CGSize) {
     if is_image_view(view) {
         let iv: &ImageView = unsafe { &*(view as *const NSView as *const ImageView) };
         iv.ivars().natural_size.set(size);
+        layout_content_layer(iv);
         let (width, height) = (size.width as f32, size.height as f32);
         iv.ivars().load.loaded(width, height);
         // Clone out before calling: the handler may re-enter this view.
@@ -517,8 +646,7 @@ fn fail_load(view: &NSView, src: &str, failure: SrcFailure) {
         iv.ivars().svg.borrow_mut().take();
         iv.ivars().svg_raster_scale.set(0.0);
         iv.ivars().natural_size.set(CGSize::new(-1.0, -1.0));
-        let layer: Retained<NSObject> = unsafe { msg_send_id![view, layer] };
-        let _: () = unsafe { msg_send![&layer, setContents: std::ptr::null_mut::<AnyObject>()] };
+        set_contents(view, std::ptr::null_mut::<AnyObject>());
         let _: () = unsafe { msg_send![view, invalidateIntrinsicContentSize] };
         report_load_failed(iv);
     }
@@ -570,9 +698,7 @@ fn rerasterize_svg(iv: &ImageView) {
     }
     if let Some(cg) = svg.rasterize(scale).and_then(|r| apple_image::cg_image_from_raster(&r)) {
         iv.ivars().svg_raster_scale.set(scale);
-        let layer: Retained<NSObject> = unsafe { msg_send_id![iv, layer] };
-        let contents = cg.as_cg_ref().0 as *mut AnyObject;
-        let _: () = unsafe { msg_send![&layer, setContents: contents] };
+        set_contents(iv, cg.as_cg_ref().0 as *mut AnyObject);
     }
 }
 

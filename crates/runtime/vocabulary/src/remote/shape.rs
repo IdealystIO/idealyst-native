@@ -175,6 +175,7 @@ named_shape!(
     runtime_shared::style::TextTransform => "TextTransform",
     runtime_shared::style::Overflow => "Overflow",
     runtime_shared::style::ObjectFit => "ObjectFit",
+    runtime_shared::style::ObjectPosition => "ObjectPosition",
     runtime_shared::style::Cursor => "Cursor",
     runtime_shared::style::Easing => "Easing",
     runtime_shared::accessibility::Role => "Role",

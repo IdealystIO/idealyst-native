@@ -1309,6 +1309,7 @@ remote_value!(
     runtime_shared::style::TextTransform,
     runtime_shared::style::Overflow,
     runtime_shared::style::ObjectFit,
+    runtime_shared::style::ObjectPosition,
     runtime_shared::style::Cursor,
     runtime_shared::style::Easing,
     runtime_shared::accessibility::Role,

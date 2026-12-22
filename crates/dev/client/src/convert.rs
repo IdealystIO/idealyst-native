@@ -329,6 +329,7 @@ pub fn wire_style_to_rules(w: WireStyleRules) -> StyleRules {
         transform,
         background_gradient,
         object_fit,
+        object_position,
         border_top_width,
         border_right_width,
         border_bottom_width,
@@ -491,6 +492,7 @@ pub fn wire_style_to_rules(w: WireStyleRules) -> StyleRules {
         overscroll_behavior: overscroll_behavior.map(wire_overscroll_behavior),
         scrollbar: scrollbar.map(wire_scrollbar),
         object_fit: object_fit.map(wire_object_fit),
+        object_position: object_position.map(wire_object_position),
         shadow: shadow.map(wire_shadow),
         text_shadow: text_shadow.map(wire_shadow),
         background_gradient: background_gradient.map(wire_gradient),
@@ -715,6 +717,22 @@ pub fn wire_page_metadata(meta: wire::WirePageMetadata) -> runtime_shared::PageM
         twitter_card: twitter_card.as_deref().and_then(runtime_shared::TwitterCard::parse),
         noindex,
         ..Default::default()
+    }
+}
+
+pub fn wire_object_position(p: wire::WireObjectPosition) -> runtime_shared::ObjectPosition {
+    use runtime_shared::ObjectPosition as P;
+    use wire::WireObjectPosition as W;
+    match p {
+        W::Center => P::Center,
+        W::Top => P::Top,
+        W::Bottom => P::Bottom,
+        W::Left => P::Left,
+        W::Right => P::Right,
+        W::TopLeft => P::TopLeft,
+        W::TopRight => P::TopRight,
+        W::BottomLeft => P::BottomLeft,
+        W::BottomRight => P::BottomRight,
     }
 }
 

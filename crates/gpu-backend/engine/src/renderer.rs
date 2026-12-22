@@ -254,6 +254,8 @@ pub struct ImageRequest {
     /// loaded texture's natural size (adjusts the quad rect for Contain, the
     /// UVs for Cover; Fill stretches).
     pub fit: runtime_shared::ObjectFit,
+    /// Where the fitted bitmap sits in `rect` (`object_position`).
+    pub position: runtime_shared::ObjectPosition,
     /// The rounded clip in force where the image sits:
     /// `([x, y, w, h], [tl, tr, br, bl])`.
     pub clip: ([f32; 4], [f32; 4]),
@@ -943,7 +945,7 @@ impl Renderer {
             for (req, key) in reqs.iter().zip(keys) {
                 match (&req.state, key.and_then(|k| cache.get(&k).map(|e| (k, e)))) {
                     (ImageDrawState::Loaded(_), Some((key, entry))) => {
-                        let (rect, uv_rect) = fit_image(req.fit, req.rect, entry.size);
+                        let (rect, uv_rect) = fit_image(req.fit, req.position, req.rect, entry.size);
                         out.push((
                             req.slot,
                             Ok((
@@ -2204,6 +2206,7 @@ fn walk<'a>(
                     rect: (x, y, w, h),
                     opacity: node_opacity,
                     fit: r.object_fit,
+                    position: r.object_position,
                     clip: ([clip.0, clip.1, clip.2, clip.3], clip_radii),
                     rotation: 0.0,
                     slot: crate::draw_plan::PaintSlot {
@@ -3355,12 +3358,23 @@ const PLACEHOLDER_ACCENT: [f32; 4] = [0.55, 0.55, 0.58, 1.0];
 ///
 /// `natural` is the texture's `(w, h)` in pixels. Degenerate sizes (a 0-px
 /// dimension) fall back to `Fill` to avoid a divide-by-zero.
+///
+/// An off-centre `position` takes the shared
+/// [`runtime_shared::object_fit_rect`] / [`runtime_shared::object_fit_source_rect`]
+/// math every native backend uses: the quad is the fitted rect for
+/// `Contain`, the UVs the visible crop for `Cover`. `Center` keeps the
+/// branches below; `fit_image_center_matches_the_shared_rect` pins that
+/// both agree, so the two can't drift.
 fn fit_image(
     fit: runtime_shared::ObjectFit,
+    position: runtime_shared::ObjectPosition,
     box_rect: (f32, f32, f32, f32),
     natural: (u32, u32),
 ) -> ([f32; 4], [f32; 4]) {
-    use runtime_shared::ObjectFit;
+    use runtime_shared::{ObjectFit, ObjectPosition};
+    if position != ObjectPosition::Center {
+        return fit_image_positioned(fit, position, box_rect, natural);
+    }
     let (bx, by, bw, bh) = box_rect;
     let full_rect = [bx, by, bw, bh];
     let full_uv = [0.0, 0.0, 1.0, 1.0];
@@ -3394,6 +3408,28 @@ fn fit_image(
                 let v0 = (1.0 - vis) * 0.5;
                 (full_rect, [0.0, v0, 1.0, vis])
             }
+        }
+    }
+}
+
+/// [`fit_image`] for an off-centre `position`, from the shared fit math.
+fn fit_image_positioned(
+    fit: runtime_shared::ObjectFit,
+    position: runtime_shared::ObjectPosition,
+    box_rect: (f32, f32, f32, f32),
+    natural: (u32, u32),
+) -> ([f32; 4], [f32; 4]) {
+    use runtime_shared::ObjectFit;
+    let (bx, by, bw, bh) = box_rect;
+    let nat = (natural.0 as f32, natural.1 as f32);
+    match fit {
+        ObjectFit::Cover => {
+            let s = runtime_shared::object_fit_source_rect(fit, position, (bw, bh), nat);
+            ([bx, by, bw, bh], [s.x, s.y, s.width, s.height])
+        }
+        _ => {
+            let r = runtime_shared::object_fit_rect(fit, position, (bw, bh), nat);
+            ([bx + r.x, by + r.y, r.width, r.height], [0.0, 0.0, 1.0, 1.0])
         }
     }
 }
@@ -4584,12 +4620,55 @@ mod place_anchored_tests {
 #[cfg(test)]
 mod fit_image_tests {
     use super::fit_image;
-    use runtime_shared::ObjectFit;
+    use runtime_shared::{ObjectFit, ObjectPosition};
+
+    // Cover + Top keeps the image's top edge: the UVs start at v = 0 and
+    // show the top half of a square image in a 2:1 box (T-25's
+    // "background_position: top" on the GPU backend).
+    #[test]
+    fn cover_top_keeps_the_top_edge() {
+        let (rect, uv) = fit_image(ObjectFit::Cover, ObjectPosition::Top, (5.0, 5.0, 100.0, 50.0), (200, 200));
+        assert_eq!(rect, [5.0, 5.0, 100.0, 50.0]);
+        assert_eq!(uv, [0.0, 0.0, 1.0, 0.5]);
+        let (_, uv) = fit_image(ObjectFit::Cover, ObjectPosition::BottomRight, (0.0, 0.0, 100.0, 50.0), (200, 200));
+        assert_eq!(uv, [0.0, 0.5, 1.0, 0.5]);
+    }
+
+    // Contain + Left puts the quad at the box's left edge (offset by the
+    // box origin); Right at its right edge.
+    #[test]
+    fn contain_left_and_right_move_the_quad() {
+        let (rect, uv) = fit_image(ObjectFit::Contain, ObjectPosition::Left, (10.0, 0.0, 100.0, 50.0), (200, 200));
+        assert_eq!(rect, [10.0, 0.0, 50.0, 50.0]);
+        assert_eq!(uv, [0.0, 0.0, 1.0, 1.0]);
+        let (rect, _) = fit_image(ObjectFit::Contain, ObjectPosition::Right, (10.0, 0.0, 100.0, 50.0), (200, 200));
+        assert_eq!(rect, [60.0, 0.0, 50.0, 50.0]);
+    }
+
+    // The centred branches give what the shared math gives for Center, so
+    // the old path and the positioned path can't drift apart.
+    #[test]
+    fn fit_image_center_matches_the_shared_rect() {
+        let boxes = [(0.0, 0.0, 100.0, 50.0), (3.0, 7.0, 50.0, 100.0), (0.0, 0.0, 64.0, 64.0)];
+        let naturals = [(200, 200), (200, 100), (30, 90)];
+        for fit in [ObjectFit::Fill, ObjectFit::Contain, ObjectFit::Cover] {
+            for b in boxes {
+                for n in naturals {
+                    let old = fit_image(fit, ObjectPosition::Center, b, n);
+                    let shared = super::fit_image_positioned(fit, ObjectPosition::Center, b, n);
+                    for i in 0..4 {
+                        assert!((old.0[i] - shared.0[i]).abs() < 1e-4, "{fit:?} {b:?} {n:?} rect");
+                        assert!((old.1[i] - shared.1[i]).abs() < 1e-4, "{fit:?} {b:?} {n:?} uv");
+                    }
+                }
+            }
+        }
+    }
 
     // Fill stretches: quad = box, UVs full — regardless of aspect mismatch.
     #[test]
     fn fill_stretches_to_box() {
-        let (rect, uv) = fit_image(ObjectFit::Fill, (10.0, 20.0, 100.0, 50.0), (200, 200));
+        let (rect, uv) = fit_image(ObjectFit::Fill, ObjectPosition::Center, (10.0, 20.0, 100.0, 50.0), (200, 200));
         assert_eq!(rect, [10.0, 20.0, 100.0, 50.0]);
         assert_eq!(uv, [0.0, 0.0, 1.0, 1.0]);
     }
@@ -4598,7 +4677,7 @@ mod fit_image_tests {
     // box height (the limiting axis) and centers horizontally; UVs stay full.
     #[test]
     fn contain_letterboxes_square_in_wide_box() {
-        let (rect, uv) = fit_image(ObjectFit::Contain, (0.0, 0.0, 100.0, 50.0), (200, 200));
+        let (rect, uv) = fit_image(ObjectFit::Contain, ObjectPosition::Center, (0.0, 0.0, 100.0, 50.0), (200, 200));
         // scale = min(100/200, 50/200) = 0.25 → 50×50 quad, centered in 100 wide.
         assert_eq!(rect, [25.0, 0.0, 50.0, 50.0]);
         assert_eq!(uv, [0.0, 0.0, 1.0, 1.0]);
@@ -4608,7 +4687,7 @@ mod fit_image_tests {
     // quad = box, UV height shrinks to box_aspect/image_aspect, centered.
     #[test]
     fn cover_crops_square_into_wide_box() {
-        let (rect, uv) = fit_image(ObjectFit::Cover, (0.0, 0.0, 100.0, 50.0), (200, 200));
+        let (rect, uv) = fit_image(ObjectFit::Cover, ObjectPosition::Center, (0.0, 0.0, 100.0, 50.0), (200, 200));
         assert_eq!(rect, [0.0, 0.0, 100.0, 50.0]);
         // image_aspect = 1.0, box_aspect = 2.0 → image is taller → crop vertically.
         // vis = image_aspect/box_aspect = 0.5, v0 = 0.25.
@@ -4618,7 +4697,7 @@ mod fit_image_tests {
     // Cover with a wide image in a tall box crops left/right instead.
     #[test]
     fn cover_crops_wide_image_into_tall_box() {
-        let (rect, uv) = fit_image(ObjectFit::Cover, (0.0, 0.0, 50.0, 100.0), (200, 100));
+        let (rect, uv) = fit_image(ObjectFit::Cover, ObjectPosition::Center, (0.0, 0.0, 50.0, 100.0), (200, 100));
         assert_eq!(rect, [0.0, 0.0, 50.0, 100.0]);
         // image_aspect = 2.0, box_aspect = 0.5 → image wider → crop horizontally.
         // vis = box_aspect/image_aspect = 0.25, u0 = 0.375.
@@ -4628,7 +4707,7 @@ mod fit_image_tests {
     // A degenerate 0-px natural dimension falls back to Fill (no divide-by-zero).
     #[test]
     fn zero_natural_size_falls_back_to_fill() {
-        let (rect, uv) = fit_image(ObjectFit::Contain, (0.0, 0.0, 100.0, 50.0), (0, 0));
+        let (rect, uv) = fit_image(ObjectFit::Contain, ObjectPosition::Center, (0.0, 0.0, 100.0, 50.0), (0, 0));
         assert_eq!(rect, [0.0, 0.0, 100.0, 50.0]);
         assert_eq!(uv, [0.0, 0.0, 1.0, 1.0]);
     }

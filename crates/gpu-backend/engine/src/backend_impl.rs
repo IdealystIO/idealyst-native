@@ -4587,6 +4587,7 @@ mod a11y_tests {
             font_weight: Some(FontWeight::Bold),
             font_style: Some(FontStyle::Italic),
             object_fit: Some(ObjectFit::Cover),
+            object_position: Some(runtime_shared::ObjectPosition::Top),
             opacity: Some(Tokenized::Literal(0.5)),
             border_top_width: Some(Tokenized::Literal(2.0)),
             border_right_width: Some(Tokenized::Literal(2.0)),
@@ -4624,6 +4625,7 @@ mod a11y_tests {
         assert_eq!(r.font_weight, FontWeight::Normal, "font_weight");
         assert_eq!(r.font_style, FontStyle::Normal, "font_style");
         assert_eq!(r.object_fit, unstyled.object_fit, "object_fit");
+        assert_eq!(r.object_position, unstyled.object_position, "object_position");
         assert_eq!(r.opacity, 1.0, "opacity");
         assert_eq!(r.border_width, [0.0; 4], "border widths");
         assert_eq!(r.border_color, unstyled.border_color, "border colours");

@@ -153,6 +153,7 @@ fn every_property_set() -> StyleRules {
         overscroll_behavior: Some(OverscrollBehavior::Contain),
         scrollbar: Some(ScrollbarVisibility::Hidden),
         object_fit: Some(ObjectFit::Cover),
+        object_position: Some(runtime_shared::ObjectPosition::TopRight),
         shadow: Some(Shadow { x: 1.0, y: 2.0, blur: 3.0, color: Color("#111111".into()).into() }),
         text_shadow: Some(Shadow {
             x: 4.0,
@@ -311,6 +312,9 @@ fn every_enum_variant_maps_to_its_twin() {
         OverscrollBehavior::None,
     );
     sweep!(scrollbar: ScrollbarVisibility::Auto, ScrollbarVisibility::Hidden);
+    for p in runtime_shared::ObjectPosition::ALL {
+        sweep!(object_position: p);
+    }
     sweep!(user_select: UserSelect::Auto, UserSelect::None, UserSelect::Text, UserSelect::All);
     sweep!(pointer_events: PointerEvents::Auto, PointerEvents::None);
     sweep!(grid_row: GridPlacement::Line(-1), GridPlacement::Lines(1, 3));

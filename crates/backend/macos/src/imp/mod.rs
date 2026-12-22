@@ -5516,14 +5516,17 @@ impl MacosBackend {
         apply_style_to_view(view, style);
         animated::apply_static_opacity(view, style, &mut self.animated_states);
 
-        // Image content-fit. `object_fit` maps to the image view's layer
-        // `contentsGravity`; `None` ⇒ the framework default `Contain`. A no-op
+        // Image content-fit and position. `object_fit` maps to the image
+        // view's layer `contentsGravity`; `None` ⇒ the framework default
+        // `Contain`. An off-centre `object_position` draws through a content
+        // sublayer (`image` module doc). A no-op
         // on non-image views (the helper guards). Kept out of
         // `apply_style_to_view` because that runs on every NSView and this is
         // image-only.
-        image::apply_object_fit(
+        image::apply_fit_and_position(
             view,
             style.object_fit.unwrap_or(runtime_shared::ObjectFit::Contain),
+            style.object_position.unwrap_or_default(),
         );
 
         // Gradient install lives outside `apply_style_to_view` because

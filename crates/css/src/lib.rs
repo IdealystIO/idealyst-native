@@ -1549,6 +1549,25 @@ pub fn object_fit_css(v: runtime_shared::ObjectFit) -> &'static str {
     }
 }
 
+/// CSS `object-position` keywords for a [`runtime_shared::ObjectPosition`].
+/// Two-keyword values put the horizontal keyword first. A single keyword
+/// centres the other axis, as [`runtime_shared::ObjectPosition::anchor`]
+/// does for the native backends.
+pub fn object_position_css(v: runtime_shared::ObjectPosition) -> &'static str {
+    use runtime_shared::ObjectPosition as P;
+    match v {
+        P::Center => "center",
+        P::Top => "top",
+        P::Bottom => "bottom",
+        P::Left => "left",
+        P::Right => "right",
+        P::TopLeft => "left top",
+        P::TopRight => "right top",
+        P::BottomLeft => "left bottom",
+        P::BottomRight => "right bottom",
+    }
+}
+
 /// CSS `cursor` keyword for a [`runtime_shared::Cursor`].
 pub fn cursor_css(v: runtime_shared::Cursor) -> &'static str {
     use runtime_shared::Cursor;
@@ -1964,6 +1983,7 @@ fn rules_to_css_impl(rules: &StyleRules, pin_flex_direction: bool, promote_flex:
         ),
         ("scrollbar-width", V::Kw(rules.scrollbar.map(scrollbar_css))),
         ("object-fit", V::Kw(rules.object_fit.map(object_fit_css))),
+        ("object-position", V::Kw(rules.object_position.map(object_position_css))),
         ("box-shadow", V::Owned(rules.shadow.as_ref().map(|sh| {
             format!("{}px {}px {}px {}", css_num(sh.x), css_num(sh.y), css_num(sh.blur), tokenized_color_css(&sh.color))
         }))),
@@ -2569,6 +2589,29 @@ mod tests {
         assert!(rules_to_css(&fill).contains("object-fit: fill"));
         // Unset → nothing emitted (the base `:where(img)` reset supplies contain).
         assert!(!rules_to_css(&StyleRules::default()).contains("object-fit"));
+    }
+
+    // `object_position` emits CSS `object-position` keywords; unset emits
+    // nothing (the browser default is `center`, the framework's too).
+    #[test]
+    fn rules_to_css_emits_object_position() {
+        use runtime_shared::ObjectPosition as P;
+        let want = [
+            (P::Center, "object-position: center"),
+            (P::Top, "object-position: top"),
+            (P::Bottom, "object-position: bottom"),
+            (P::Left, "object-position: left"),
+            (P::Right, "object-position: right"),
+            (P::TopLeft, "object-position: left top"),
+            (P::TopRight, "object-position: right top"),
+            (P::BottomLeft, "object-position: left bottom"),
+            (P::BottomRight, "object-position: right bottom"),
+        ];
+        for (p, css) in want {
+            let r = StyleRules { object_position: Some(p), ..Default::default() };
+            assert!(rules_to_css(&r).contains(css), "{p:?}: {}", rules_to_css(&r));
+        }
+        assert!(!rules_to_css(&StyleRules::default()).contains("object-position"));
     }
 
     // A `display: grid` container with `grid_template_columns` emits a real CSS

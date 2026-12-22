@@ -3489,6 +3489,7 @@
     "min_width": "Length",
     "min_width_transition": "Transition",
     "object_fit": "ObjectFit",
+    "object_position": "ObjectPosition",
     "opacity": "Number",
     "opacity_transition": "Transition",
     "overflow": "Overflow",

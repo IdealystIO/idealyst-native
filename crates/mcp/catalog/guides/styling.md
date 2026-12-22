@@ -218,7 +218,7 @@ Every `stylesheet!` rule body sets fields of `idealyst::StyleRules`. All fields 
 
 **Typography**: `font_family` (`FontFamily::System(String)`, a CSS-style stack; `FontFamily::Monospace`, the platform's fixed-pitch face; or a registered `Typeface`; `"system-ui, sans-serif"` coerces), `font_weight`, `font_style`, `line_height`, `letter_spacing`, `text_align`, `underline` (bool), `strikethrough` (bool), `text_transform`.
 
-**Visual**: `opacity`, `overflow`, `overscroll_behavior`, `object_fit`, `shadow`, `background_gradient`, `transform` (`Vec<Transform>`), `transform_origin`.
+**Visual**: `opacity`, `overflow`, `overscroll_behavior`, `object_fit`, `object_position`, `shadow`, `background_gradient`, `transform` (`Vec<Transform>`), `transform_origin`.
 
 `overscroll_behavior` (`OverscrollBehavior::{Auto, Contain, None}`) governs what a scroll gesture does when it runs out of content, and only means anything on a scrolling surface. `Contain` stops the gesture chaining outward — the declarative fix for a horizontal scroller whose left-edge swipe becomes the browser's "back". `None` also suppresses the platform's edge effect (web: no chaining; iOS: `bounces = false`; macOS: no elasticity; Android: `OVER_SCROLL_NEVER`).
 
@@ -239,6 +239,7 @@ Key enums (defaults marked):
 - `TextTransform`: **None**, Uppercase, Lowercase, Capitalize.
 - `Overflow`: **Visible**, Hidden (no `Scroll` — scrolling needs the `scroll_view` primitive).
 - `ObjectFit`: Fill, **Contain**, Cover (image primitive only).
+- `ObjectPosition`: **Center**, Top, Bottom, Left, Right, TopLeft, TopRight, BottomLeft, BottomRight (image primitive only). Where the fitted image sits: under `Cover` it picks which edge is kept (`Top` keeps the top of a hero photo), under `Contain` where the letterbox gap goes; `Fill` ignores it. One-edge values centre the other axis, as CSS `object-position: top`. Every backend crops the same pixels.
 - `Cursor`: **Auto**, Default, Pointer, Text, Wait, Progress, Help, NotAllowed, Move, Grab, Grabbing, Crosshair, ColResize, RowResize, EwResize, NsResize.
 - `UserSelect`: **Auto**, None, Text, All.
 - `PointerEvents`: **Auto**, None.

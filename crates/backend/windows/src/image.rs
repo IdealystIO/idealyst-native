@@ -27,7 +27,7 @@
 use std::cell::RefCell;
 
 use backend_image_source::SvgImage;
-use runtime_shared::ObjectFit;
+use runtime_shared::{ObjectFit, ObjectPosition};
 
 use windows::Win32::Graphics::GdiPlus::{
     CombineModeIntersect, GdipCreateBitmapFromScan0, GdipDisposeImage, GdipDrawImageRectI,
@@ -149,11 +149,19 @@ pub(crate) struct ImagePaint {
     /// How the bitmap fits the box. Defaults to the framework default,
     /// `Contain` (aspect-fit, letterboxed).
     pub object_fit: ObjectFit,
+    /// Where the fitted bitmap sits in the box (`object_position`).
+    /// Defaults to centred.
+    pub object_position: ObjectPosition,
 }
 
 impl Default for ImagePaint {
     fn default() -> Self {
-        ImagePaint { source: None, src: None, object_fit: ObjectFit::Contain }
+        ImagePaint {
+            source: None,
+            src: None,
+            object_fit: ObjectFit::Contain,
+            object_position: ObjectPosition::Center,
+        }
     }
 }
 
@@ -235,7 +243,21 @@ fn from_bgra(px: BgraImage) -> Option<DecodedImage> {
 /// Compute the destination rect `(x, y, w, h)` for `natural` in a
 /// `cw × ch` box under `fit`. `Cover` returns a rect larger than the box
 /// (negative offsets); the painter clips the overflow to the node rect.
-fn dest_rect(natural: (f32, f32), cw: i32, ch: i32, fit: ObjectFit) -> (i32, i32, i32, i32) {
+///
+/// An off-centre `position` takes the shared
+/// [`runtime_shared::object_fit_rect`] every backend draws, rounded to
+/// whole pixels. `Center` keeps the arithmetic below;
+/// `dest_rect_center_matches_the_shared_rect` pins that both agree.
+fn dest_rect(
+    natural: (f32, f32),
+    cw: i32,
+    ch: i32,
+    fit: ObjectFit,
+    position: ObjectPosition,
+) -> (i32, i32, i32, i32) {
+    if position != ObjectPosition::Center {
+        return dest_rect_positioned(natural, cw, ch, fit, position);
+    }
     let (nw, nh) = (natural.0.max(1.0), natural.1.max(1.0));
     let (cwf, chf) = (cw as f32, ch as f32);
     match fit {
@@ -250,6 +272,37 @@ fn dest_rect(natural: (f32, f32), cw: i32, ch: i32, fit: ObjectFit) -> (i32, i32
             let dy = (ch - dh) / 2;
             (dx, dy, dw, dh)
         }
+    }
+}
+
+/// [`dest_rect`] for an off-centre `position`, from the shared fit math.
+fn dest_rect_positioned(
+    natural: (f32, f32),
+    cw: i32,
+    ch: i32,
+    fit: ObjectFit,
+    position: ObjectPosition,
+) -> (i32, i32, i32, i32) {
+    let nat = (natural.0.max(1.0), natural.1.max(1.0));
+    let r = runtime_shared::object_fit_rect(fit, position, (cw as f32, ch as f32), nat);
+    let (dw, dh) = (r.width.round() as i32, r.height.round() as i32);
+    // Offsets from the rounded size, so the drawn rect keeps its edge
+    // exactly on the named side; a centred axis halves with integer
+    // division, as the centred path does.
+    let place = |free: i32, anchor: f32| {
+        if anchor <= 0.0 {
+            0
+        } else if anchor >= 1.0 {
+            free
+        } else {
+            free / 2
+        }
+    };
+    let (ax, ay) = position.anchor();
+    let (dx, dy) = (place(cw - dw, ax), place(ch - dh, ay));
+    match fit {
+        ObjectFit::Fill => (0, 0, cw, ch),
+        _ => (dx, dy, dw, dh),
     }
 }
 
@@ -331,7 +384,7 @@ pub(crate) fn with_drawable(
     if cw <= 0 || ch <= 0 {
         return;
     }
-    let dest = dest_rect(source.natural(), cw, ch, p.object_fit);
+    let dest = dest_rect(source.natural(), cw, ch, p.object_fit, p.object_position);
     match source {
         ImageSource::Bitmap(d) => {
             if !d.image.is_null() {
@@ -359,7 +412,7 @@ mod tests {
     fn contain_letterboxes_centered() {
         // 100×100 image in a 200×100 box, Contain → 100×100 centered
         // (scale = min(2.0, 1.0) = 1.0), offset x = 50.
-        let (x, y, w, h) = dest_rect((100.0, 100.0), 200, 100, ObjectFit::Contain);
+        let (x, y, w, h) = dest_rect((100.0, 100.0), 200, 100, ObjectFit::Contain, ObjectPosition::Center);
         assert_eq!((x, y, w, h), (50, 0, 100, 100));
     }
 
@@ -367,13 +420,48 @@ mod tests {
     fn cover_fills_and_overflows() {
         // 100×100 in 200×100, Cover → scale = max(2.0,1.0)=2.0 → 200×200,
         // vertically overflowing (y = -50), horizontally exact.
-        let (x, y, w, h) = dest_rect((100.0, 100.0), 200, 100, ObjectFit::Cover);
+        let (x, y, w, h) = dest_rect((100.0, 100.0), 200, 100, ObjectFit::Cover, ObjectPosition::Center);
         assert_eq!((x, y, w, h), (0, -50, 200, 200));
     }
 
     #[test]
+    fn cover_top_keeps_the_top_edge() {
+        let r = dest_rect((100.0, 100.0), 200, 100, ObjectFit::Cover, ObjectPosition::Top);
+        assert_eq!(r, (0, 0, 200, 200));
+        let r = dest_rect((100.0, 100.0), 200, 100, ObjectFit::Cover, ObjectPosition::Bottom);
+        assert_eq!(r, (0, -100, 200, 200));
+    }
+
+    #[test]
+    fn contain_right_and_bottom_left_move_the_image() {
+        assert_eq!(dest_rect((100.0, 100.0), 200, 100, ObjectFit::Contain, ObjectPosition::Right), (100, 0, 100, 100));
+        assert_eq!(
+            dest_rect((100.0, 100.0), 100, 200, ObjectFit::Contain, ObjectPosition::BottomLeft),
+            (0, 100, 100, 100)
+        );
+        for p in ObjectPosition::ALL {
+            assert_eq!(dest_rect((100.0, 50.0), 200, 100, ObjectFit::Fill, p), (0, 0, 200, 100), "{p:?}");
+        }
+    }
+
+    /// The centred arithmetic and the shared rect agree, so the old path
+    /// and the positioned path can't drift apart.
+    #[test]
+    fn dest_rect_center_matches_the_shared_rect() {
+        for fit in [ObjectFit::Fill, ObjectFit::Contain, ObjectFit::Cover] {
+            for (n, cw, ch) in [((100.0, 100.0), 200, 100), ((30.0, 90.0), 64, 64), ((200.0, 100.0), 50, 100)] {
+                assert_eq!(
+                    dest_rect(n, cw, ch, fit, ObjectPosition::Center),
+                    dest_rect_positioned(n, cw, ch, fit, ObjectPosition::Center),
+                    "{fit:?} {n:?} {cw}x{ch}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn fill_ignores_aspect() {
-        let (x, y, w, h) = dest_rect((100.0, 50.0), 200, 100, ObjectFit::Fill);
+        let (x, y, w, h) = dest_rect((100.0, 50.0), 200, 100, ObjectFit::Fill, ObjectPosition::Center);
         assert_eq!((x, y, w, h), (0, 0, 200, 100));
     }
 
