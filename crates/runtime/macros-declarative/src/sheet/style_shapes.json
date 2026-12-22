@@ -1,0 +1,1864 @@
+{
+  "arm_breakpoints": true,
+  "breakpoints": [
+    "sm",
+    "md",
+    "lg",
+    "xl"
+  ],
+  "properties": {
+    "align_content": {
+      "kind": "named",
+      "name": "AlignContent"
+    },
+    "align_items": {
+      "kind": "named",
+      "name": "AlignItems"
+    },
+    "align_self": {
+      "kind": "named",
+      "name": "AlignSelf"
+    },
+    "aspect_ratio": {
+      "integer": false,
+      "kind": "number"
+    },
+    "background": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "color"
+      }
+    },
+    "background_gradient": {
+      "kind": "named",
+      "name": "Gradient"
+    },
+    "background_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "border_bottom_color": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "color"
+      }
+    },
+    "border_bottom_color_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "border_bottom_left_radius": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "border_bottom_left_radius_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "border_bottom_right_radius": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "border_bottom_right_radius_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "border_bottom_width": {
+      "kind": "tokenized",
+      "of": {
+        "integer": false,
+        "kind": "number"
+      }
+    },
+    "border_bottom_width_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "border_left_color": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "color"
+      }
+    },
+    "border_left_color_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "border_left_width": {
+      "kind": "tokenized",
+      "of": {
+        "integer": false,
+        "kind": "number"
+      }
+    },
+    "border_left_width_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "border_right_color": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "color"
+      }
+    },
+    "border_right_color_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "border_right_width": {
+      "kind": "tokenized",
+      "of": {
+        "integer": false,
+        "kind": "number"
+      }
+    },
+    "border_right_width_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "border_style": {
+      "kind": "named",
+      "name": "BorderStyle"
+    },
+    "border_top_color": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "color"
+      }
+    },
+    "border_top_color_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "border_top_left_radius": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "border_top_left_radius_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "border_top_right_radius": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "border_top_right_radius_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "border_top_width": {
+      "kind": "tokenized",
+      "of": {
+        "integer": false,
+        "kind": "number"
+      }
+    },
+    "border_top_width_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "bottom": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "bottom_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "caret_color": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "color"
+      }
+    },
+    "caret_color_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "color": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "color"
+      }
+    },
+    "color_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "column_gap": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "cursor": {
+      "kind": "named",
+      "name": "Cursor"
+    },
+    "display": {
+      "kind": "named",
+      "name": "DisplayKind"
+    },
+    "flex_basis": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "flex_direction": {
+      "kind": "named",
+      "name": "FlexDirection"
+    },
+    "flex_grow": {
+      "kind": "tokenized",
+      "of": {
+        "integer": false,
+        "kind": "number"
+      }
+    },
+    "flex_shrink": {
+      "kind": "tokenized",
+      "of": {
+        "integer": false,
+        "kind": "number"
+      }
+    },
+    "flex_wrap": {
+      "kind": "named",
+      "name": "FlexWrap"
+    },
+    "font_family": {
+      "kind": "text"
+    },
+    "font_scale": {
+      "kind": "named",
+      "name": "FontScale"
+    },
+    "font_size": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "font_style": {
+      "kind": "named",
+      "name": "FontStyle"
+    },
+    "font_weight": {
+      "kind": "named",
+      "name": "FontWeight"
+    },
+    "gap": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "grid_column": {
+      "kind": "named",
+      "name": "GridPlacement"
+    },
+    "grid_row": {
+      "kind": "named",
+      "name": "GridPlacement"
+    },
+    "grid_template_columns": {
+      "kind": "list",
+      "of": {
+        "kind": "named",
+        "name": "TrackSize"
+      }
+    },
+    "height": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "height_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "justify_content": {
+      "kind": "named",
+      "name": "JustifyContent"
+    },
+    "left": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "left_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "letter_spacing": {
+      "kind": "tokenized",
+      "of": {
+        "integer": false,
+        "kind": "number"
+      }
+    },
+    "line_height": {
+      "kind": "tokenized",
+      "of": {
+        "integer": false,
+        "kind": "number"
+      }
+    },
+    "margin_bottom": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "margin_bottom_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "margin_left": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "margin_left_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "margin_right": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "margin_right_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "margin_top": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "margin_top_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "max_height": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "max_height_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "max_lines": {
+      "integer": true,
+      "kind": "number"
+    },
+    "max_width": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "max_width_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "min_height": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "min_height_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "min_width": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "min_width_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "object_fit": {
+      "kind": "named",
+      "name": "ObjectFit"
+    },
+    "object_position": {
+      "kind": "named",
+      "name": "ObjectPosition"
+    },
+    "opacity": {
+      "kind": "tokenized",
+      "of": {
+        "integer": false,
+        "kind": "number"
+      }
+    },
+    "opacity_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "overflow": {
+      "kind": "named",
+      "name": "Overflow"
+    },
+    "overscroll_behavior": {
+      "kind": "named",
+      "name": "OverscrollBehavior"
+    },
+    "padding_bottom": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "padding_bottom_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "padding_left": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "padding_left_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "padding_right": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "padding_right_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "padding_top": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "padding_top_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "pointer_events": {
+      "kind": "named",
+      "name": "PointerEvents"
+    },
+    "position": {
+      "kind": "named",
+      "name": "Position"
+    },
+    "right": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "right_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "row_gap": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "scrollbar": {
+      "kind": "named",
+      "name": "ScrollbarVisibility"
+    },
+    "shadow": {
+      "kind": "named",
+      "name": "Shadow"
+    },
+    "shadow_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "strikethrough": {
+      "kind": "bool"
+    },
+    "text_align": {
+      "kind": "named",
+      "name": "TextAlign"
+    },
+    "text_shadow": {
+      "kind": "named",
+      "name": "Shadow"
+    },
+    "text_transform": {
+      "kind": "named",
+      "name": "TextTransform"
+    },
+    "top": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "top_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "transform": {
+      "kind": "list",
+      "of": {
+        "kind": "named",
+        "name": "Transform"
+      }
+    },
+    "transform_origin": {
+      "items": [
+        {
+          "kind": "named",
+          "name": "Length"
+        },
+        {
+          "kind": "named",
+          "name": "Length"
+        }
+      ],
+      "kind": "tuple"
+    },
+    "transform_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "underline": {
+      "kind": "bool"
+    },
+    "user_select": {
+      "kind": "named",
+      "name": "UserSelect"
+    },
+    "width": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "width_transition": {
+      "kind": "named",
+      "name": "Transition"
+    },
+    "z_index": {
+      "integer": true,
+      "kind": "number"
+    }
+  },
+  "states": [
+    "hovered",
+    "focused",
+    "pressed",
+    "disabled"
+  ],
+  "types": {
+    "AlignContent": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "FlexStart",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "FlexEnd",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Center",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Stretch",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "SpaceBetween",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "SpaceAround",
+          "payload": {
+            "kind": "unit"
+          }
+        }
+      ]
+    },
+    "AlignItems": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "FlexStart",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "FlexEnd",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Center",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Stretch",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Baseline",
+          "payload": {
+            "kind": "unit"
+          }
+        }
+      ]
+    },
+    "AlignSelf": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "Auto",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "FlexStart",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "FlexEnd",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Center",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Stretch",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Baseline",
+          "payload": {
+            "kind": "unit"
+          }
+        }
+      ]
+    },
+    "BorderStyle": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "Solid",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Dashed",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Dotted",
+          "payload": {
+            "kind": "unit"
+          }
+        }
+      ]
+    },
+    "Cursor": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "Auto",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Default",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Pointer",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Text",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Wait",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Progress",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Help",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "NotAllowed",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Move",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Grab",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Grabbing",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Crosshair",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "ColResize",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "RowResize",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "EwResize",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "NsResize",
+          "payload": {
+            "kind": "unit"
+          }
+        }
+      ]
+    },
+    "DisplayKind": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "Flex",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Grid",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "None",
+          "payload": {
+            "kind": "unit"
+          }
+        }
+      ]
+    },
+    "Easing": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "Linear",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Ease",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "EaseIn",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "EaseOut",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "EaseInOut",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "CubicBezier",
+          "payload": {
+            "items": [
+              {
+                "integer": false,
+                "kind": "number"
+              },
+              {
+                "integer": false,
+                "kind": "number"
+              },
+              {
+                "integer": false,
+                "kind": "number"
+              },
+              {
+                "integer": false,
+                "kind": "number"
+              }
+            ],
+            "kind": "tuple"
+          }
+        }
+      ]
+    },
+    "FlexDirection": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "Column",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Row",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "ColumnReverse",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "RowReverse",
+          "payload": {
+            "kind": "unit"
+          }
+        }
+      ]
+    },
+    "FlexWrap": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "NoWrap",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Wrap",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "WrapReverse",
+          "payload": {
+            "kind": "unit"
+          }
+        }
+      ]
+    },
+    "FontScale": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "Max",
+          "payload": {
+            "kind": "newtype",
+            "of": {
+              "integer": false,
+              "kind": "number"
+            }
+          }
+        },
+        {
+          "name": "Fixed",
+          "payload": {
+            "kind": "unit"
+          }
+        }
+      ]
+    },
+    "FontStyle": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "Normal",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Italic",
+          "payload": {
+            "kind": "unit"
+          }
+        }
+      ]
+    },
+    "FontWeight": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "Thin",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "ExtraLight",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Light",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Normal",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Medium",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "SemiBold",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Bold",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "ExtraBold",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Black",
+          "payload": {
+            "kind": "unit"
+          }
+        }
+      ]
+    },
+    "Gradient": {
+      "fields": [
+        {
+          "name": "kind",
+          "shape": {
+            "kind": "named",
+            "name": "GradientKind"
+          }
+        },
+        {
+          "name": "stops",
+          "shape": {
+            "kind": "list",
+            "of": {
+              "kind": "named",
+              "name": "GradientStop"
+            }
+          }
+        }
+      ],
+      "kind": "struct"
+    },
+    "GradientKind": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "Linear",
+          "payload": {
+            "fields": [
+              {
+                "name": "angle_deg",
+                "shape": {
+                  "integer": false,
+                  "kind": "number"
+                }
+              }
+            ],
+            "kind": "struct"
+          }
+        },
+        {
+          "name": "Radial",
+          "payload": {
+            "fields": [
+              {
+                "name": "center",
+                "shape": {
+                  "items": [
+                    {
+                      "integer": false,
+                      "kind": "number"
+                    },
+                    {
+                      "integer": false,
+                      "kind": "number"
+                    }
+                  ],
+                  "kind": "tuple"
+                }
+              },
+              {
+                "name": "radius",
+                "shape": {
+                  "integer": false,
+                  "kind": "number"
+                }
+              },
+              {
+                "name": "extent",
+                "shape": {
+                  "kind": "named",
+                  "name": "RadialExtent"
+                }
+              }
+            ],
+            "kind": "struct"
+          }
+        }
+      ]
+    },
+    "GradientStop": {
+      "fields": [
+        {
+          "name": "offset",
+          "shape": {
+            "integer": false,
+            "kind": "number"
+          }
+        },
+        {
+          "name": "color",
+          "shape": {
+            "kind": "tokenized",
+            "of": {
+              "kind": "color"
+            }
+          }
+        }
+      ],
+      "kind": "struct"
+    },
+    "GridPlacement": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "Line",
+          "payload": {
+            "kind": "newtype",
+            "of": {
+              "integer": true,
+              "kind": "number"
+            }
+          }
+        },
+        {
+          "name": "Lines",
+          "payload": {
+            "items": [
+              {
+                "integer": true,
+                "kind": "number"
+              },
+              {
+                "integer": true,
+                "kind": "number"
+              }
+            ],
+            "kind": "tuple"
+          }
+        }
+      ]
+    },
+    "JustifyContent": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "FlexStart",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "FlexEnd",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Center",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "SpaceBetween",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "SpaceAround",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "SpaceEvenly",
+          "payload": {
+            "kind": "unit"
+          }
+        }
+      ]
+    },
+    "Length": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "Px",
+          "payload": {
+            "kind": "newtype",
+            "of": {
+              "integer": false,
+              "kind": "number"
+            }
+          }
+        },
+        {
+          "name": "Percent",
+          "payload": {
+            "kind": "newtype",
+            "of": {
+              "integer": false,
+              "kind": "number"
+            }
+          }
+        },
+        {
+          "name": "Auto",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Full",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "FitContent",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Vw",
+          "payload": {
+            "kind": "newtype",
+            "of": {
+              "integer": false,
+              "kind": "number"
+            }
+          }
+        },
+        {
+          "name": "Vh",
+          "payload": {
+            "kind": "newtype",
+            "of": {
+              "integer": false,
+              "kind": "number"
+            }
+          }
+        },
+        {
+          "name": "Vmin",
+          "payload": {
+            "kind": "newtype",
+            "of": {
+              "integer": false,
+              "kind": "number"
+            }
+          }
+        },
+        {
+          "name": "Vmax",
+          "payload": {
+            "kind": "newtype",
+            "of": {
+              "integer": false,
+              "kind": "number"
+            }
+          }
+        },
+        {
+          "name": "Dvh",
+          "payload": {
+            "kind": "newtype",
+            "of": {
+              "integer": false,
+              "kind": "number"
+            }
+          }
+        },
+        {
+          "name": "Svh",
+          "payload": {
+            "kind": "newtype",
+            "of": {
+              "integer": false,
+              "kind": "number"
+            }
+          }
+        },
+        {
+          "name": "Lvh",
+          "payload": {
+            "kind": "newtype",
+            "of": {
+              "integer": false,
+              "kind": "number"
+            }
+          }
+        }
+      ]
+    },
+    "ObjectFit": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "Fill",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Contain",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Cover",
+          "payload": {
+            "kind": "unit"
+          }
+        }
+      ]
+    },
+    "ObjectPosition": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "Center",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Top",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Bottom",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Left",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Right",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "TopLeft",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "TopRight",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "BottomLeft",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "BottomRight",
+          "payload": {
+            "kind": "unit"
+          }
+        }
+      ]
+    },
+    "Overflow": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "Visible",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Hidden",
+          "payload": {
+            "kind": "unit"
+          }
+        }
+      ]
+    },
+    "OverscrollBehavior": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "Auto",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Contain",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "None",
+          "payload": {
+            "kind": "unit"
+          }
+        }
+      ]
+    },
+    "PointerEvents": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "Auto",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "None",
+          "payload": {
+            "kind": "unit"
+          }
+        }
+      ]
+    },
+    "Position": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "Relative",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Absolute",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Sticky",
+          "payload": {
+            "kind": "unit"
+          }
+        }
+      ]
+    },
+    "RadialExtent": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "ClosestSide",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "FarthestCorner",
+          "payload": {
+            "kind": "unit"
+          }
+        }
+      ]
+    },
+    "ScrollbarVisibility": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "Auto",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Hidden",
+          "payload": {
+            "kind": "unit"
+          }
+        }
+      ]
+    },
+    "Shadow": {
+      "fields": [
+        {
+          "name": "x",
+          "shape": {
+            "integer": false,
+            "kind": "number"
+          }
+        },
+        {
+          "name": "y",
+          "shape": {
+            "integer": false,
+            "kind": "number"
+          }
+        },
+        {
+          "name": "blur",
+          "shape": {
+            "integer": false,
+            "kind": "number"
+          }
+        },
+        {
+          "name": "color",
+          "shape": {
+            "kind": "tokenized",
+            "of": {
+              "kind": "color"
+            }
+          }
+        }
+      ],
+      "kind": "struct"
+    },
+    "TextAlign": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "Left",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Right",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Center",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Justify",
+          "payload": {
+            "kind": "unit"
+          }
+        }
+      ]
+    },
+    "TextTransform": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "None",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Uppercase",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Lowercase",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Capitalize",
+          "payload": {
+            "kind": "unit"
+          }
+        }
+      ]
+    },
+    "TrackSize": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "Auto",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "MinContent",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "MaxContent",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Fr",
+          "payload": {
+            "kind": "newtype",
+            "of": {
+              "integer": false,
+              "kind": "number"
+            }
+          }
+        },
+        {
+          "name": "Px",
+          "payload": {
+            "kind": "newtype",
+            "of": {
+              "integer": false,
+              "kind": "number"
+            }
+          }
+        },
+        {
+          "name": "Minmax",
+          "payload": {
+            "items": [
+              {
+                "kind": "named",
+                "name": "TrackSize"
+              },
+              {
+                "kind": "named",
+                "name": "TrackSize"
+              }
+            ],
+            "kind": "tuple"
+          }
+        },
+        {
+          "name": "FitContent",
+          "payload": {
+            "kind": "newtype",
+            "of": {
+              "integer": false,
+              "kind": "number"
+            }
+          }
+        }
+      ]
+    },
+    "Transform": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "TranslateX",
+          "payload": {
+            "kind": "newtype",
+            "of": {
+              "kind": "named",
+              "name": "Length"
+            }
+          }
+        },
+        {
+          "name": "TranslateY",
+          "payload": {
+            "kind": "newtype",
+            "of": {
+              "kind": "named",
+              "name": "Length"
+            }
+          }
+        },
+        {
+          "name": "Scale",
+          "payload": {
+            "kind": "newtype",
+            "of": {
+              "integer": false,
+              "kind": "number"
+            }
+          }
+        },
+        {
+          "name": "ScaleXY",
+          "payload": {
+            "fields": [
+              {
+                "name": "x",
+                "shape": {
+                  "integer": false,
+                  "kind": "number"
+                }
+              },
+              {
+                "name": "y",
+                "shape": {
+                  "integer": false,
+                  "kind": "number"
+                }
+              }
+            ],
+            "kind": "struct"
+          }
+        },
+        {
+          "name": "Rotate",
+          "payload": {
+            "kind": "newtype",
+            "of": {
+              "integer": false,
+              "kind": "number"
+            }
+          }
+        },
+        {
+          "name": "SkewX",
+          "payload": {
+            "kind": "newtype",
+            "of": {
+              "integer": false,
+              "kind": "number"
+            }
+          }
+        },
+        {
+          "name": "SkewY",
+          "payload": {
+            "kind": "newtype",
+            "of": {
+              "integer": false,
+              "kind": "number"
+            }
+          }
+        }
+      ]
+    },
+    "Transition": {
+      "fields": [
+        {
+          "name": "duration_ms",
+          "shape": {
+            "integer": true,
+            "kind": "number"
+          }
+        },
+        {
+          "name": "easing",
+          "shape": {
+            "kind": "named",
+            "name": "Easing"
+          }
+        }
+      ],
+      "kind": "struct"
+    },
+    "UserSelect": {
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "Auto",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "None",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "Text",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "name": "All",
+          "payload": {
+            "kind": "unit"
+          }
+        }
+      ]
+    }
+  }
+}

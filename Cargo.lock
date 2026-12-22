@@ -11470,6 +11470,7 @@ version = "0.1.0"
 dependencies = [
  "design-manifest",
  "design-model",
+ "mcp-catalog",
  "proc-macro2",
  "quote",
  "runtime-macros-parse",

@@ -134,6 +134,7 @@ pub(crate) const CATALOG_TYPES: &[&str] = &[
     "DeclarativeEntry",
     "DeclarativeVerdict",
     "ChoiceTypeEntry",
+    "DeclarativeSheetEntry",
     "StylePropertySetEntry",
     "GuideEntry",
     "SdkEntry",

@@ -2337,6 +2337,32 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `updates = prop` and `tone_group = "…"` for the definition.
   [Design primitives spec](docs/specs/3868-design-primitives.md#7-declarative-classification-as-a-catalog-feature).
 
+- **Sheets as data for declarative components** (`runtime-macros-declarative`,
+  `runtime-macros-expand`, `runtime-vocabulary`, `mcp-catalog`,
+  `catalog-scan`, `design-manifest` minor; #3881). `component_styles!` and
+  `stylesheet!` lower each slot to a format-3 sheet: base, breakpoints,
+  containers, axes with their arms (and arm breakpoints), states,
+  compounds and transitions, with token reads as token names
+  (`t.color.text_muted()` → `color-text-muted`, a tone read
+  `t.intent("brand").solid_bg()` → `intent-brand-solid-bg`). When every
+  slot lowers, the styles type implements the new
+  `runtime_vocabulary::declarative::DeclarativeSheets`, and
+  `#[component(declarative)]` requires it of every styles type it binds,
+  so binding a sheet whose rules are code (a computed value, an
+  `extend(fn)` hook, an `override` line, a computed tone key) is a
+  `sheet_not_data` compile error. A catalog build registers the sheets
+  (`DeclarativeSheetEntry`), and a declarative component's definition is
+  served with its own sheets attached and its token names prefixed by the
+  vocabulary's `#[tokens(prefix)]`. A style binding sets an axis with
+  `.set(value)` (the axis read from the value's type), `.raw("axis",
+  "key")` or a per-axis setter, all lowering to the same JSON. Choice keys
+  in the format-3 catalog and definitions are snake case (`Size::Md` →
+  `md`, the key a sheet axis uses), through
+  `design_manifest::{choice_key, pascal_case}`; a variant whose name
+  doesn't round-trip (`Two_Words`) has no key and is refused. Format-2
+  preview controls keep variant names.
+  [Design primitives spec](docs/specs/3868-design-primitives.md#94-rust-to-json-the-full-mapping).
+
 - **Tone groups in `#[derive(Tokens)]`** (`runtime-vocabulary`,
   `runtime-macros-expand` minor, `idea-theme` minor; #3874). A theme
   field `#[tokens(tones)] intent: ToneGroup<Intent>` holds one `Intent`

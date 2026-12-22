@@ -1675,6 +1675,9 @@ fn emitted_inventory_fingerprint() -> String {
     for c in cat.choice_types() {
         lines.push(format!("choice {}::{} keys=[{}]", c.module_path, c.name, c.keys.join(",")));
     }
+    for s in cat.declarative_sheets() {
+        lines.push(format!("sheets {}::{} json_bytes={}", s.module_path, s.name, s.json.len()));
+    }
 
     lines.sort();
     lines.join("\n")
@@ -1687,7 +1690,7 @@ fn emitted_inventory_fingerprint() -> String {
 const EXPECTED_EMITTED_INVENTORY: &[&str] = &[
     "animation registers_component::fader_demo::_opacity initial=0.0_f32",
     "animation registers_component::fader_demo::_scale initial=1.0_f32",
-    "choice registers_component::ChipTone keys=[Neutral,Danger]",
+    "choice registers_component::ChipTone keys=[neutral,danger]",
     "component registers_component::Ambiguousname params=[] composes=[] docs=0",
     "component registers_component::ChildA params=[] composes=[] docs=1",
     "component registers_component::ChildB params=[] composes=[] docs=1",
@@ -1731,6 +1734,7 @@ const EXPECTED_EMITTED_INVENTORY: &[&str] = &[
     "scope core title=\"Core\" order=0 module=idealyst",
     "scope demo title=\"Demo Feature\" order=5 module=registers_component::scoped",
     "scope inner-feature title=\"Inner Feature\" order=0 module=registers_component::scoped::inner",
+    "sheets registers_component::DemoChip json_bytes=435",
     "tool registers_component::darken params=[_hex:str,_amount:f32] -> String",
     "type registers_component::BadgeProps struct[label,count,color]",
     "type registers_component::DemoSize enum[Small(),Medium(),Custom(),Named(width,height)]",
@@ -1809,8 +1813,8 @@ fn a_declarative_component_registers_its_definition_and_verdict() {
     let def = cat.declarative_definition(find("Chip")).expect("Chip's definition");
     assert_eq!(def["name"], "Chip");
     let tone = def["props"].as_array().unwrap().iter().find(|p| p["name"] == "tone").unwrap();
-    assert_eq!(tone["type"]["choice"][0], "Neutral");
-    assert_eq!(tone["type"]["choice"][1], "Danger");
+    assert_eq!(tone["type"]["choice"][0], "neutral");
+    assert_eq!(tone["type"]["choice"][1], "danger");
 
     // A component that didn't opt in still has a verdict, and no definition.
     assert!(cat.declarative_verdict(find("ui_host")).is_some());

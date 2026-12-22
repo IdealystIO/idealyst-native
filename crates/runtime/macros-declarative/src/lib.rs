@@ -39,14 +39,17 @@
 //! of the closed [`ReasonKind`]s. See the module docs of [`body`],
 //! [`value`], [`action`] and [`props`] for each rule.
 //!
-//! Style sheets (`component_styles!`/`stylesheet!` bodies) are lowered by
-//! [`sheet`]; a node's use of a sheet (`Styles::root().tone(tone)`) is
-//! lowered here.
+//! Style sheets (`component_styles!`/`stylesheet!` bodies) and a node's
+//! use of a sheet (`Styles::root().tone(tone)`) are lowered by [`sheet`].
 
 #![forbid(unsafe_code)]
 
 use proc_macro2::Span;
 use serde_json::Value as Json;
+
+/// The shared names (`choice_key`, `snake_case`, `pascal_case`), for the
+/// macros that emit choice keys.
+pub use design_manifest;
 
 pub mod action;
 pub mod body;
@@ -180,6 +183,9 @@ pub struct Lowered {
     pub choice_types: Vec<ChoiceUse>,
     /// Every record type a list prop names (`TabItem`).
     pub record_types: Vec<String>,
+    /// Every styles type a style binding names (`BadgeStyles`), whose
+    /// sheets must be data.
+    pub style_types: Vec<syn::Path>,
 }
 
 /// Lower `item` (the fn as the author wrote it) to its definition.
@@ -212,7 +218,12 @@ pub fn lower_component(item: &syn::ItemFn, attr_defaults: &[(String, syn::Expr)]
     if !cx.uses.is_empty() {
         def.insert("uses".into(), Json::Array(cx.uses.iter().cloned().map(Json::from).collect()));
     }
-    Ok(Lowered { definition: Json::Object(def), choice_types: cx.choice_types, record_types: cx.record_types })
+    Ok(Lowered {
+        definition: Json::Object(def),
+        choice_types: cx.choice_types,
+        record_types: cx.record_types,
+        style_types: cx.style_types,
+    })
 }
 
 /// `///` lines joined by newlines, one leading space trimmed from each
@@ -235,23 +246,26 @@ pub fn doc_text(attrs: &[syn::Attribute]) -> String {
 
 /// What `#[component(declarative)]` adds to the component's expansion: one
 /// compile error per [`Reason`], spanned where the reason points, or, when
-/// the component lowers, a trait-bound check per choice prop type, so a
-/// type that can't list its keys fails with `choice type not enumerable:
-/// derive PropControl` (D-18; the message is the trait's
-/// `on_unimplemented`). The check names
-/// `::runtime_vocabulary::declarative::DeclarativeChoice`, which the
-/// macro's path retarget rewrites for a crate that reaches the runtime
-/// through the `idealyst` facade.
+/// the component lowers, a trait-bound check per choice prop type and per
+/// styles type its style bindings name:
+/// - a choice type that can't list its keys fails with `choice type not
+///   enumerable: derive PropControl` (D-18);
+/// - a styles type whose sheets aren't all data fails with
+///   `sheet_not_data` (the `component_styles!` implements
+///   `DeclarativeSheets` only when [`sheet::check`] passes).
+///
+/// Each message is the trait's `on_unimplemented`. The checks name
+/// `::runtime_vocabulary::declarative::…`, which the macro's path retarget
+/// rewrites for a crate that reaches the runtime through the `idealyst`
+/// facade.
 pub fn gate(component: &str, lowering: &Result<Lowered, Vec<Reason>>) -> proc_macro2::TokenStream {
     match lowering {
         Err(reasons) => reasons
             .iter()
             .map(|r| syn::Error::new(r.span, r.compile_message(component)).to_compile_error())
             .collect(),
-        Ok(lowered) => lowered
-            .choice_types
-            .iter()
-            .map(|c| {
+        Ok(lowered) => {
+            let choices = lowered.choice_types.iter().map(|c| {
                 let ty = &c.ty;
                 quote::quote_spanned! { syn::spanned::Spanned::span(ty) =>
                     const _: () = {
@@ -265,7 +279,22 @@ pub fn gate(component: &str, lowering: &Result<Lowered, Vec<Reason>>) -> proc_ma
                         }
                     };
                 }
-            })
-            .collect(),
+            });
+            let sheets = lowered.style_types.iter().map(|ty| {
+                quote::quote_spanned! { syn::spanned::Spanned::span(ty) =>
+                    const _: () = {
+                        fn __idealyst_declarative_sheets<
+                            T: ?::core::marker::Sized + ::runtime_vocabulary::declarative::DeclarativeSheets,
+                        >() {
+                        }
+                        #[allow(dead_code)]
+                        fn __idealyst_declarative_check() {
+                            __idealyst_declarative_sheets::<#ty>();
+                        }
+                    };
+                }
+            });
+            choices.chain(sheets).collect()
+        }
     }
 }

@@ -23,6 +23,15 @@ syn = { version = "2", features = ["full", "visit", "extra-traits"] }
 quote = "1"
 proc-macro2 = { version = "1", features = ["span-locations"] }
 serde_json = { workspace = true }
+# The shared names (`choice_key`, `snake_case`, `pascal_case`) and the
+# manifest's shape types, which the sheet lowering reads its checked-in
+# style-shape table into. Types only (the workspace entry has no default
+# features), so the macro doesn't link the runtime.
+design-manifest = { workspace = true }
+# `sheet::attach`: joining a component's own sheets into its definition is
+# the catalog's operation (it serves whole definitions), re-exported here
+# for codegen's round trip. Plain JSON, with no runtime dependency.
+mcp-catalog = { workspace = true }
 
 [dev-dependencies]
 # The output is checked against the format-3 model it targets.

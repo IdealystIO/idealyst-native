@@ -65,6 +65,8 @@ pub struct CatalogParts {
     pub declarative_verdicts: Vec<&'static crate::DeclarativeVerdict>,
     /// `#[derive(PropControl)]` enums' keys.
     pub choice_types: Vec<&'static crate::ChoiceTypeEntry>,
+    /// Lowered `component_styles!`/`stylesheet!` sheets.
+    pub declarative_sheets: Vec<&'static crate::DeclarativeSheetEntry>,
 }
 
 /// One component's preview controls ([`crate::PreviewControlsEntry`]), as
@@ -136,6 +138,7 @@ impl CatalogParts {
             declarative: crate::declarative_entries().collect(),
             declarative_verdicts: crate::declarative_verdicts().collect(),
             choice_types: crate::choice_types().collect(),
+            declarative_sheets: crate::declarative_sheets().collect(),
         }
     }
 
@@ -221,6 +224,7 @@ impl CatalogParts {
             declarative: read(value),
             declarative_verdicts: read(value),
             choice_types: read(value),
+            declarative_sheets: read(value),
         })
     }
 
@@ -254,6 +258,7 @@ impl CatalogParts {
             declarative,
             declarative_verdicts,
             choice_types,
+            declarative_sheets,
         } = other;
         self.components.extend(components);
         self.props_schemas.extend(props_schemas);
@@ -280,6 +285,7 @@ impl CatalogParts {
         self.declarative.extend(declarative);
         self.declarative_verdicts.extend(declarative_verdicts);
         self.choice_types.extend(choice_types);
+        self.declarative_sheets.extend(declarative_sheets);
     }
 
     /// [`extend`](Self::extend), but `other` wins: an entry of `self`
@@ -314,6 +320,7 @@ impl CatalogParts {
         drop_same(&mut self.declarative, &other.declarative, |e| (e.module_path, e.name));
         drop_same(&mut self.declarative_verdicts, &other.declarative_verdicts, |e| (e.module_path, e.name));
         drop_same(&mut self.choice_types, &other.choice_types, |e| (e.module_path, e.name));
+        drop_same(&mut self.declarative_sheets, &other.declarative_sheets, |e| (e.module_path, e.name));
         self.controls.retain(|c| !other.controls.iter().any(|o| o.module_path == c.module_path && o.name == c.name));
         self.extend(other);
     }
@@ -373,6 +380,7 @@ impl CatalogParts {
             "declarative": write(&self.declarative),
             "declarative_verdicts": write(&self.declarative_verdicts),
             "choice_types": write(&self.choice_types),
+            "declarative_sheets": write(&self.declarative_sheets),
         })
     }
 }

@@ -3,7 +3,7 @@
 //! | Rust | JSON |
 //! |---|---|
 //! | `"x"`, `12`, `0.5`, `true` | `{"text"}`, `{"number"}`, `{"bool"}` |
-//! | `Size::Md` | `{"choice": "Md"}` |
+//! | `Size::Md` | `{"choice": "md"}`: the variant's choice key ([`design_manifest::choice_key`]); `{"choice": "Md"}` on a primitive's own enum prop |
 //! | `tone::Danger` | `{"tone": "danger"}` |
 //! | `icons_lucide::ARROW_RIGHT` | `{"icon": "lucide::arrow-right"}` |
 //! | a prop | `{"prop": …}` |
@@ -196,19 +196,39 @@ pub fn lower(expr: &Expr, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) -> O
 
 /// A literal default or argument: the forms [`lower`] gives a literal,
 /// plus `String::new()`, `"x".to_string()`, `String::from("x")`,
-/// `vec![]` and `Vec::new()`. `None` when `expr` isn't a literal.
-pub fn literal(expr: &Expr) -> Option<Json> {
+/// `vec![]` and `Vec::new()`. `None` when `expr` isn't a literal;
+/// `Some(Err(message))` for an enum variant with no choice key.
+pub fn literal(expr: &Expr) -> Option<Result<Json, String>> {
+    match path_literal_of(expr) {
+        Some(r) => Some(r),
+        None => plain_literal(expr).map(Ok),
+    }
+}
+
+/// `expr` (through parens, `Some(…)` and conversions) when it's a path
+/// literal.
+fn path_literal_of(expr: &Expr) -> Option<Result<Json, String>> {
+    match expr {
+        Expr::Paren(p) => path_literal_of(&p.expr),
+        Expr::Group(g) => path_literal_of(&g.expr),
+        Expr::Path(p) if p.qself.is_none() && p.path.segments.len() >= 2 => path_literal(&p.path),
+        Expr::MethodCall(m) if m.args.is_empty() && m.method == "into" => path_literal_of(&m.receiver),
+        Expr::Call(c) if c.args.len() == 1 && tokens(&c.func) == "Some" => path_literal_of(&c.args[0]),
+        _ => None,
+    }
+}
+
+fn plain_literal(expr: &Expr) -> Option<Json> {
     match expr {
         Expr::Lit(l) => lit(&l.lit),
-        Expr::Paren(p) => literal(&p.expr),
-        Expr::Group(g) => literal(&g.expr),
+        Expr::Paren(p) => plain_literal(&p.expr),
+        Expr::Group(g) => plain_literal(&g.expr),
         Expr::Unary(u) if matches!(u.op, UnOp::Neg(_)) => {
-            let n = literal(&u.expr)?.get("number")?.as_f64()?;
+            let n = plain_literal(&u.expr)?.get("number")?.as_f64()?;
             Some(json!({ "number": number(-n) }))
         }
-        Expr::Path(p) if p.qself.is_none() && p.path.segments.len() >= 2 => path_literal(&p.path),
         Expr::MethodCall(m) if m.args.is_empty() && matches!(m.method.to_string().as_str(), "into" | "to_string" | "to_owned") => {
-            literal(&m.receiver)
+            plain_literal(&m.receiver)
         }
         Expr::Call(c) if c.args.is_empty() => match tokens(&c.func).as_str() {
             "String::new" => Some(json!({ "text": "" })),
@@ -216,7 +236,7 @@ pub fn literal(expr: &Expr) -> Option<Json> {
             _ => None,
         },
         Expr::Call(c) if c.args.len() == 1 => match tokens(&c.func).as_str() {
-            "String::from" | "Some" => literal(&c.args[0]),
+            "String::from" | "Some" => plain_literal(&c.args[0]),
             _ => None,
         },
         Expr::Macro(m) if m.mac.path.is_ident("vec") && m.mac.tokens.is_empty() => Some(json!({ "list": [] })),
@@ -278,35 +298,64 @@ fn path(p: &syn::Path, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) -> Opti
         );
         return None;
     }
-    path_literal(p).or_else(|| {
-        cx.refuse(
-            at,
-            mode.code_kind(),
-            format!("`{}` names a Rust item (a constant or static), which is code", tokens(p)),
-            p.span(),
-        );
-        None
-    })
+    match path_literal(p) {
+        Some(Ok(v)) => Some(v),
+        Some(Err(message)) => {
+            cx.refuse(at, ReasonKind::ChoiceNotEnumerable, message, p.span());
+            None
+        }
+        None => {
+            cx.refuse(
+                at,
+                mode.code_kind(),
+                format!("`{}` names a Rust item (a constant or static), which is code", tokens(p)),
+                p.span(),
+            );
+            None
+        }
+    }
 }
 
 /// A path that is a literal: an icon constant, a tone marker or an enum
-/// variant.
-fn path_literal(p: &syn::Path) -> Option<Json> {
+/// variant. A variant is a choice by its key (`Size::Md` → `"md"`,
+/// [`design_manifest::choice_key`]); `Err` when the variant has none. A
+/// primitive's own enum props take the variant name instead
+/// ([`pascal_choices`]).
+fn path_literal(p: &syn::Path) -> Option<Result<Json, String>> {
     let segs: Vec<String> = p.segments.iter().map(|s| s.ident.to_string()).collect();
     let last = segs.last()?;
     if let Some(set) = segs.first().and_then(|f| f.strip_prefix("icons_")) {
         if segs.len() == 2 {
-            return Some(json!({ "icon": format!("{set}::{}", last.to_lowercase().replace('_', "-")) }));
+            return Some(Ok(json!({ "icon": format!("{set}::{}", last.to_lowercase().replace('_', "-")) })));
         }
     }
     if segs.len() >= 2 && segs[segs.len() - 2] == "tone" {
-        return Some(json!({ "tone": snake(last) }));
+        return Some(Ok(json!({ "tone": design_manifest::snake_case(last) })));
     }
     let pascal = last.chars().next().is_some_and(|c| c.is_ascii_uppercase()) && last.chars().any(|c| c.is_ascii_lowercase());
     if segs.len() >= 2 && pascal {
-        return Some(json!({ "choice": last }));
+        return Some(design_manifest::choice_key(last).map(|key| json!({ "choice": key })));
     }
     None
+}
+
+/// Rewrite the choice literals `v` gives as its value to the variant
+/// names a primitive's enum prop takes (`{"choice": "tab"}` →
+/// `{"choice": "Tab"}`; the manifest lists primitive enums by variant
+/// name). Only the value itself and a `select`'s branches are rewritten:
+/// a choice compared inside an `eq` is a prop's key and stays one.
+pub fn pascal_choices(v: &mut Json) {
+    let Json::Object(o) = v else { return };
+    if let Some(Json::String(k)) = o.get("choice") {
+        if o.len() == 1 {
+            let name = design_manifest::pascal_case(k);
+            o.insert("choice".into(), Json::String(name));
+            return;
+        }
+    }
+    if let Some(Json::Array(branches)) = o.get_mut("select") {
+        branches.iter_mut().skip(1).for_each(pascal_choices);
+    }
 }
 
 fn field(f: &syn::ExprField, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) -> Option<Json> {
@@ -356,22 +405,6 @@ pub fn returns_elements(body: &Expr) -> bool {
         }),
         _ => false,
     }
-}
-
-/// `ArrowRight` → `arrow_right`.
-pub fn snake(name: &str) -> String {
-    let mut out = String::with_capacity(name.len() + 4);
-    for (i, c) in name.chars().enumerate() {
-        if c.is_ascii_uppercase() {
-            if i > 0 {
-                out.push('_');
-            }
-            out.push(c.to_ascii_lowercase());
-        } else {
-            out.push(c);
-        }
-    }
-    out
 }
 
 /// Tokens as text, for messages.

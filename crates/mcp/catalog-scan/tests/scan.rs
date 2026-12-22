@@ -393,5 +393,5 @@ fn records_a_declarative_verdict_per_refusal_kind() {
     assert_eq!(tone_prop["type"], serde_json::json!({"choice_type": "Tone"}));
 
     let tone = out.parts.choice_types.iter().find(|c| c.name == "Tone").expect("derive(PropControl) registers its keys");
-    assert_eq!((tone.module_path, tone.keys), ("app", &["Neutral", "Danger"][..]));
+    assert_eq!((tone.module_path, tone.keys), ("app", &["neutral", "danger"][..]));
 }

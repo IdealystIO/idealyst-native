@@ -9,7 +9,7 @@
 //! | `children`, a slot prop | `{"id", "slot": "children"}` |
 //! | `if c { … } else { … }` | `{"id", "if", "then", "else"}` |
 //! | `if let Some(x) = opt { … }` | `{"id", "if": {"is_set": opt}, "then"}`, `x` read as `opt` |
-//! | `match size { Size::Sm => … , _ => … }` | `{"id", "match", "arms": {"Sm": …, "_": …}}` |
+//! | `match size { Size::Sm => … , _ => … }` | `{"id", "match", "arms": {"sm": …, "_": …}}` (arms by choice key) |
 //! | `for tab in tabs, key = tab.id { … }` | `{"id", "for", "as", "key", "body"}` |
 //!
 //! A component prop given a `ui! { … }` value fills that named slot:
@@ -48,11 +48,16 @@ pub struct Cx {
     pub props: BTreeMap<String, PropRole>,
     /// Each pure `let`'s lowered value; `None` for one already refused.
     pub lets: HashMap<String, Option<Json>>,
+    /// The type name of a `let` whose source says it (`sheet::type_of`),
+    /// for `.set(v)` style bindings.
+    pub let_types: HashMap<String, String>,
     pub reasons: Vec<Reason>,
     /// Registered actions the body calls (`toast.show`), in first-use order.
     pub uses: Vec<String>,
     pub choice_types: Vec<ChoiceUse>,
     pub record_types: Vec<String>,
+    /// The styles types the body's style bindings name (`BadgeStyles`).
+    pub style_types: Vec<syn::Path>,
     next_id: u32,
 }
 
@@ -62,10 +67,12 @@ impl Cx {
             component: component.to_string(),
             props: BTreeMap::new(),
             lets: HashMap::new(),
+            let_types: HashMap::new(),
             reasons: Vec::new(),
             uses: Vec::new(),
             choice_types: Vec::new(),
             record_types: Vec::new(),
+            style_types: Vec::new(),
             next_id: 0,
         }
     }
@@ -201,6 +208,7 @@ fn builds_primitives(e: &Expr) -> bool {
 }
 
 fn let_binding(local: &syn::Local, cx: &mut Cx) {
+    let mut written: Option<String> = None;
     let (name, span) = match &local.pat {
         Pat::Ident(pi) if pi.by_ref.is_none() && pi.subpat.is_none() => {
             if pi.mutability.is_some() {
@@ -211,6 +219,9 @@ fn let_binding(local: &syn::Local, cx: &mut Cx) {
         }
         Pat::Type(pt) => match &*pt.pat {
             Pat::Ident(pi) if pi.mutability.is_none() && pi.by_ref.is_none() && pi.subpat.is_none() => {
+                if let syn::Type::Path(tp) = &*pt.ty {
+                    written = tp.path.segments.last().map(|s| s.ident.to_string());
+                }
                 (pi.ident.to_string(), pi.ident.span())
             }
             other => {
@@ -237,6 +248,9 @@ fn let_binding(local: &syn::Local, cx: &mut Cx) {
             cx.lets.insert(name, None);
             return;
         }
+    }
+    if let Some(ty) = written.or_else(|| sheet::type_of(&init.expr, cx)) {
+        cx.let_types.insert(name.clone(), ty);
     }
     let v = value::lower(&init.expr, &Scope::default(), cx, &name, Mode::Let);
     cx.lets.insert(name, v);
@@ -380,13 +394,24 @@ fn arm_key(arm: &MatchArm, cx: &mut Cx) -> Option<String> {
         cx.refuse("match", ReasonKind::CodeExpression, "a `match` guard; arms name choice keys only", g.span());
         return None;
     }
-    let key = match &arm.pat {
-        Pat::Wild(_) => Some("_".to_string()),
-        Pat::Path(p) => p.path.segments.last().map(|s| s.ident.to_string()),
+    let variant = match &arm.pat {
+        Pat::Wild(_) => return Some("_".to_string()),
+        Pat::Path(p) => p.path.segments.last().map(|s| (s.ident.to_string(), s.ident.span())),
         Pat::Ident(pi) if pi.subpat.is_none() && pi.ident.to_string().starts_with(|c: char| c.is_ascii_uppercase()) => {
-            Some(pi.ident.to_string())
+            Some((pi.ident.to_string(), pi.ident.span()))
         }
         _ => None,
+    };
+    // Arms are keyed by the variant's choice key (`Size::Sm` → `sm`).
+    let key = match variant {
+        Some((v, span)) => match design_manifest::choice_key(&v) {
+            Ok(k) => Some(k),
+            Err(message) => {
+                cx.refuse("match", ReasonKind::ChoiceNotEnumerable, message, span);
+                return None;
+            }
+        },
+        None => None,
     };
     if key.is_none() {
         cx.refuse(
@@ -417,7 +442,11 @@ fn primitive(prim: &str, name: &syn::Ident, props: &[Prop], children: Option<&[U
             cx.refuse(&at, kind, message, p.name.span());
             continue;
         }
-        if let Some(v) = prop_value(&pname, &p.value, scope, cx, &at) {
+        if let Some(mut v) = prop_value(&pname, &p.value, scope, cx, &at) {
+            if pname != "style" && !pname.starts_with("on_") {
+                // A primitive's enum prop takes the variant name.
+                value::pascal_choices(&mut v);
+            }
             out.insert(pname, v);
         }
     }

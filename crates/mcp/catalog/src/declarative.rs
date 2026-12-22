@@ -1,7 +1,7 @@
 //! Declarative components in the catalog (docs/specs/3868-design-primitives.md
 //! §7, §9.1).
 //!
-//! Three registrations, each its own entry type (the catalog's version
+//! Four registrations, each its own entry type (the catalog's version
 //! rule: new data is a new type, never a field on [`ComponentEntry`]):
 //!
 //! - [`DeclarativeVerdict`], for every `#[component]` in a catalog build:
@@ -10,7 +10,9 @@
 //! - [`DeclarativeEntry`], for a `#[component(declarative)]`: the lowered
 //!   definition as JSON;
 //! - [`ChoiceTypeEntry`], for a `#[derive(PropControl)]` enum: its keys,
-//!   which is how a choice prop's keys are known (D-18).
+//!   which is how a choice prop's keys are known (D-18);
+//! - [`DeclarativeSheetEntry`], for a `component_styles!` or `stylesheet!`
+//!   whose rules are all data: its sheets in the format's shape.
 //!
 //! The macro sees type names only, so a verdict and a definition carry
 //! placeholders that [`ResolvedCatalog::declarative_verdict`] and
@@ -18,16 +20,23 @@
 //! the catalog:
 //!
 //! - `{"choice_type": "Size"}` becomes `{"choice": [keys]}` from the
-//!   type's [`ChoiceTypeEntry`] or its `component_styles!` axis (arm keys
-//!   in PascalCase, as the axis type spells its values); a type that is
-//!   neither makes the verdict `choice_not_enumerable`;
+//!   type's [`ChoiceTypeEntry`] or its `component_styles!` axis; a type
+//!   that is neither makes the verdict `choice_not_enumerable`. Keys are
+//!   choice keys (`md`, `text_right`): an axis's arm names as written, an
+//!   enum's variants through `design_manifest::choice_key`;
 //! - `{"record_type": "TabItem"}` becomes `{"record": {field: type}}` from
 //!   the struct's `#[derive(IdealystSchema)]` [`TypeEntry`] (or a choice,
 //!   for a list of an enum); otherwise the verdict is `generic_type`;
 //! - a component node (`{"c": "Badge"}`) is resolved like a `composes`
 //!   edge and named by its full path; one whose own verdict is no gets
 //!   `"native": true`, a placement drawn through its compiled preview
-//!   (D-16).
+//!   (D-16);
+//! - the component's own sheets are attached ([`attach_sheets`]): its
+//!   bindings move from `"BadgeStyles.root"` to `"root"` and the
+//!   definition gains `"sheets"`, with every token named as the sheet's
+//!   vocabulary installs it (a `#[tokens(prefix = "layout")]` theme's
+//!   `space-md` is `layout-space-md`, read from the vocabulary's token
+//!   rows).
 
 use serde_json::{json, Map, Value};
 
@@ -77,13 +86,93 @@ pub struct ChoiceTypeEntry {
     pub module_path: &'static str,
     /// The enum's name (`Size`).
     pub name: &'static str,
-    /// Its variant names, in declaration order.
+    /// Its variants' choice keys (`Md` → `md`), in declaration order.
     pub keys: &'static [&'static str],
+}
+
+/// A `component_styles!` or `stylesheet!` whose rules are all data
+/// (docs/specs/3868-design-primitives.md §9.1).
+#[derive(Debug)]
+pub struct DeclarativeSheetEntry {
+    pub module_path: &'static str,
+    /// The declared name (`Badge`).
+    pub name: &'static str,
+    /// `{"name", "styles", "vocabulary", "sheets"}` as JSON text: the
+    /// type a binding names (`BadgeStyles`), the token vocabulary's type
+    /// name, and slot name → sheet in the format's shape, with token names
+    /// as their accessor paths spell them (no theme prefix).
+    pub json: &'static str,
 }
 
 inventory::collect!(DeclarativeEntry);
 inventory::collect!(DeclarativeVerdict);
 inventory::collect!(ChoiceTypeEntry);
+inventory::collect!(DeclarativeSheetEntry);
+
+/// Every registered [`DeclarativeSheetEntry`].
+pub fn declarative_sheets() -> impl Iterator<Item = &'static DeclarativeSheetEntry> {
+    inventory::iter::<DeclarativeSheetEntry>()
+}
+
+/// Join a definition and its component's own sheets: when `sheets` (a
+/// [`DeclarativeSheetEntry`]'s JSON) is the `component_styles!` named like
+/// the definition (`styles` is `<name>Styles`), every binding in the body
+/// that names one of its slots (`"sheet": "BadgeStyles.root"`) is renamed
+/// to the slot (`"root"`) and the definition gains `"sheets"`. Bindings to
+/// other components' sheets keep their path. Returns whether it attached.
+///
+/// The lowering can't do this itself: a component and its
+/// `component_styles!` are separate macro calls.
+pub fn attach_sheets(def: &mut Value, sheets: &Value) -> bool {
+    let (Some(name), Some(styles), Some(slots)) =
+        (def.get("name").and_then(Value::as_str), sheets.get("styles").and_then(Value::as_str), sheets.get("sheets").and_then(Value::as_object))
+    else {
+        return false;
+    };
+    if styles != format!("{name}Styles") {
+        return false;
+    }
+    let prefix = format!("{styles}.");
+    fn rename(v: &mut Value, prefix: &str, slots: &Map<String, Value>) {
+        match v {
+            Value::Object(o) => {
+                if let Some(Value::String(sheet)) = o.get_mut("sheet") {
+                    if let Some(slot) = sheet.strip_prefix(prefix).filter(|s| slots.contains_key(*s)) {
+                        *sheet = slot.to_string();
+                    }
+                }
+                o.values_mut().for_each(|x| rename(x, prefix, slots));
+            }
+            Value::Array(a) => a.iter_mut().for_each(|x| rename(x, prefix, slots)),
+            _ => {}
+        }
+    }
+    let slots = slots.clone();
+    if let Some(body) = def.get_mut("body") {
+        rename(body, &prefix, &slots);
+    }
+    if let Some(o) = def.as_object_mut() {
+        o.insert("sheets".into(), Value::Object(slots));
+    }
+    true
+}
+
+/// `{"token": name}` → `{"token": prefix + name}` everywhere in `v`.
+fn prefix_tokens(v: &mut Value, prefix: &str) {
+    match v {
+        Value::Object(o) => {
+            if o.len() == 1 {
+                if let Some(Value::String(name)) = o.get_mut("token") {
+                    name.insert_str(0, prefix);
+                    return;
+                }
+            }
+            o.values_mut().for_each(|x| prefix_tokens(x, prefix));
+        }
+        Value::Array(a) => a.iter_mut().for_each(|x| prefix_tokens(x, prefix)),
+        _ => {}
+    }
+}
 
 /// Every registered [`DeclarativeEntry`].
 pub fn declarative_entries() -> impl Iterator<Item = &'static DeclarativeEntry> {
@@ -186,7 +275,36 @@ impl ResolvedCatalog {
         if let Some(body) = def.get_mut("body") {
             self.resolve_nodes(body, entry);
         }
+        let own = crate::nearest_by_module(
+            self.declarative_sheets().iter().copied().filter(|s| {
+                s.name == entry.name
+                    && serde_json::from_str::<Value>(s.json).is_ok_and(|j| j["styles"] == format!("{}Styles", entry.name))
+            }),
+            |s| s.module_path,
+            entry.module_path,
+        );
+        if let Some(sheets) = own.and_then(|s| self.declarative_sheet_json(s)) {
+            attach_sheets(&mut def, &sheets);
+        }
         Some(def)
+    }
+
+    /// A sheet entry's JSON with every token named as its vocabulary
+    /// installs it: the theme's `#[tokens(prefix)]` (read from the
+    /// vocabulary's token rows, `name` = prefix + the kebab accessor
+    /// path) is put in front of each name. Unchanged when the catalog has
+    /// no rows for the vocabulary.
+    pub fn declarative_sheet_json(&self, entry: &DeclarativeSheetEntry) -> Option<Value> {
+        let mut v: Value = serde_json::from_str(entry.json).ok()?;
+        let vocabulary = v.get("vocabulary").and_then(Value::as_str).unwrap_or("").to_string();
+        let prefix = self.style_tokens().iter().find(|t| t.vocabulary == vocabulary).and_then(|t| {
+            let path = t.path.replace(['.', '_'], "-");
+            t.name.strip_suffix(path.as_str()).map(str::to_string)
+        });
+        if let (Some(prefix), Some(sheets)) = (prefix.filter(|p| !p.is_empty()), v.get_mut("sheets")) {
+            prefix_tokens(sheets, &prefix);
+        }
+        Some(v)
     }
 
     /// The keys of the choice type `name`, nearest `near`.
@@ -201,7 +319,7 @@ impl ResolvedCatalog {
         let styles = self.component_styles().iter().copied().filter(|s| s.axes.iter().any(|a| a.type_name == name));
         let s = crate::nearest_by_module(styles, |s| s.module_path, near)?;
         let axis = s.axes.iter().find(|a| a.type_name == name)?;
-        Some(axis.values.iter().map(|v| pascal(v)).collect())
+        Some(axis.values.iter().map(|v| v.to_string()).collect())
     }
 
     /// A struct's fields as a record type, from its `IdealystSchema`.
@@ -328,19 +446,6 @@ impl ResolvedCatalog {
     }
 }
 
-/// `small_text` → `SmallText`: an axis value as its key type spells it.
-fn pascal(s: &str) -> String {
-    s.split('_')
-        .map(|w| {
-            let mut c = w.chars();
-            match c.next() {
-                Some(f) => f.to_ascii_uppercase().to_string() + c.as_str(),
-                None => String::new(),
-            }
-        })
-        .collect()
-}
-
 // ---------------------------------------------------------------------
 // The document: one slice per type, written and read back here.
 // ---------------------------------------------------------------------
@@ -447,6 +552,35 @@ impl CatalogSlice for ChoiceTypeEntry {
     }
 }
 
+impl CatalogSlice for DeclarativeSheetEntry {
+    const KEY: &'static str = "declarative_sheets";
+
+    fn registered() -> Vec<&'static Self> {
+        declarative_sheets().collect()
+    }
+
+    fn sort(v: &mut [&'static Self]) {
+        v.sort_by_key(|e| (e.module_path, e.name));
+    }
+
+    /// The sheets are written as JSON, not as a string of it.
+    fn to_json(&self) -> Value {
+        let sheets: Value = serde_json::from_str(self.json).unwrap_or(Value::Null);
+        json!({ "module_path": self.module_path, "name": self.name, "sheets": sheets })
+    }
+}
+
+impl LeakFromJson for DeclarativeSheetEntry {
+    fn from_json(v: &Value) -> Option<&'static Self> {
+        let sheets = v.get("sheets").filter(|d| d.is_object())?;
+        Some(Box::leak(Box::new(DeclarativeSheetEntry {
+            module_path: leak(v["module_path"].as_str()?),
+            name: leak(v["name"].as_str()?),
+            json: leak(&sheets.to_string()),
+        })))
+    }
+}
+
 impl LeakFromJson for ChoiceTypeEntry {
     fn from_json(v: &Value) -> Option<&'static Self> {
         Some(Box::leak(Box::new(ChoiceTypeEntry {
@@ -514,7 +648,7 @@ mod tests {
         ];
         static TAB: TypeEntry =
             TypeEntry { short_name: "TabItem", module_path: "decl::ui", docs: "", shape: TypeShape::Struct { fields: &FIELDS } };
-        static SIZE: ChoiceTypeEntry = ChoiceTypeEntry { module_path: "decl::ui", name: "Size", keys: &["Small", "Large"] };
+        static SIZE: ChoiceTypeEntry = ChoiceTypeEntry { module_path: "decl::ui", name: "Size", keys: &["small", "large"] };
         static HOST_EDGES: [EdgeRef; 2] = [EdgeRef { name: "Pill", line: 3 }, EdgeRef { name: "Gauge", line: 4 }];
         let host_def = json!({
             "format": 3, "kind": "component", "name": "Host",
@@ -553,8 +687,8 @@ mod tests {
         let host = *cat.entries().iter().find(|e| e.name == "Host").unwrap();
         let def = cat.declarative_definition(host).expect("Host is declarative");
         let ty = |name: &str| def["props"].as_array().unwrap().iter().find(|p| p["name"] == name).unwrap()["type"].clone();
-        assert_eq!(ty("tone"), json!({ "choice": ["Neutral", "DangerZone"] }), "a component_styles! axis, keys PascalCased");
-        assert_eq!(ty("size"), json!({ "choice": ["Small", "Large"] }), "a derive(PropControl) enum");
+        assert_eq!(ty("tone"), json!({ "choice": ["neutral", "danger_zone"] }), "a component_styles! axis, keys as its arms");
+        assert_eq!(ty("size"), json!({ "choice": ["small", "large"] }), "a derive(PropControl) enum");
         assert_eq!(ty("tabs"), json!({ "list": { "record": { "id": "text", "count": "number" } } }));
         let kids = &def["body"][0]["children"];
         assert_eq!(kids[0], json!({ "id": "n1", "c": "decl::ui::Pill" }));
@@ -578,5 +712,67 @@ mod tests {
 
         let pill = cat.declarative_verdict(find("Pill")).unwrap();
         assert_eq!(pill.to_json(), json!({ "declarative": true, "placement": "declarative" }));
+    }
+
+    /// A definition is served with its own sheets attached (§9.1): its
+    /// bindings to `PanelStyles` slots move to the slot names, a binding
+    /// to another component's sheet keeps its path, and every token gets
+    /// the vocabulary's `#[tokens(prefix)]`, read from its token rows. The
+    /// sheet entry round-trips through the catalog document.
+    #[test]
+    fn a_definition_is_served_with_its_own_sheets_and_the_token_prefix() {
+        static TOKEN: crate::StyleTokenEntry = crate::StyleTokenEntry {
+            name: "layout-space-md",
+            path: "space.md",
+            namespace: "space",
+            value_type: "Length",
+            default_value: crate::TokenDefault::Value("12px"),
+            vocabulary: "LayoutTheme",
+        };
+        let sheets = json!({
+            "name": "Panel", "styles": "PanelStyles", "vocabulary": "LayoutTheme",
+            "sheets": {
+                "root": { "base": { "gap": {"token": "space-md"}, "opacity": {"number": 0.5} } },
+                "title": { "base": { "color": {"color": "#000"} } }
+            }
+        });
+        let def = json!({
+            "format": 3, "kind": "component", "name": "Panel",
+            "body": [ { "id": "n0", "c": "view", "props": { "style": {"sheet": "PanelStyles.root"} },
+                        "children": [ { "id": "n1", "c": "text", "props": { "style": {"sheet": "ButtonStyles.label"} } } ] } ]
+        });
+        let parts = CatalogParts {
+            components: vec![component("Panel", &[])],
+            style_tokens: vec![&TOKEN],
+            declarative_verdicts: vec![verdict("Panel", true, &[])],
+            declarative: vec![Box::leak(Box::new(DeclarativeEntry { module_path: "decl::ui", name: "Panel", json: leak(&def.to_string()) }))],
+            declarative_sheets: vec![Box::leak(Box::new(DeclarativeSheetEntry {
+                module_path: "decl::ui",
+                name: "Panel",
+                json: leak(&sheets.to_string()),
+            }))],
+            ..Default::default()
+        };
+        let doc = parts.to_json();
+        assert_eq!(CatalogParts::from_json(&doc).unwrap().to_json(), doc, "the slices round-trip");
+        let cat = ResolvedCatalog::build_from_json(&doc.to_string()).unwrap();
+        let panel = *cat.entries().iter().find(|e| e.name == "Panel").unwrap();
+        let served = cat.declarative_definition(panel).expect("Panel is declarative");
+        assert_eq!(served["body"][0]["props"]["style"], json!({"sheet": "root"}));
+        assert_eq!(served["body"][0]["children"][0]["props"]["style"], json!({"sheet": "ButtonStyles.label"}), "not its own");
+        assert_eq!(served["sheets"]["root"]["base"]["gap"], json!({"token": "layout-space-md"}));
+        assert_eq!(served["sheets"]["title"], sheets["sheets"]["title"]);
+    }
+
+    /// `attach_sheets` joins only the `component_styles!` named like the
+    /// definition.
+    #[test]
+    fn attach_sheets_only_joins_the_components_own_styles() {
+        let mut def = json!({ "name": "Panel", "body": [ { "props": { "style": {"sheet": "CardStyles.root"} } } ] });
+        let other = json!({ "styles": "CardStyles", "sheets": { "root": {} } });
+        assert!(!attach_sheets(&mut def, &other));
+        assert!(def.get("sheets").is_none());
+        let stylesheet = json!({ "styles": "Panel", "sheets": { "panel": {} } });
+        assert!(!attach_sheets(&mut def, &stylesheet), "a stylesheet! of the same name isn't the component's styles");
     }
 }

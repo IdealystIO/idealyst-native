@@ -456,7 +456,7 @@ mod emission_tests {
             .filter(|c| !c.is_whitespace())
             .collect();
         assert!(out.contains("declarative::DeclarativeChoiceforTone"), "{out}");
-        assert!(out.contains(r#"ChoiceTypeEntry{module_path:module_path!(),name:"Tone",keys:&["Neutral","Danger"]"#), "{out}");
+        assert!(out.contains(r#"ChoiceTypeEntry{module_path:module_path!(),name:"Tone",keys:&["neutral","danger"]"#), "{out}");
     }
 }
 
@@ -530,6 +530,31 @@ pub(crate) fn choice_type(name: &str, keys: &[String]) -> TokenStream2 {
                 module_path: module_path!(),
                 name: #name,
                 keys: &[ #(#keys),* ],
+            }
+        }
+    }
+}
+
+/// `stylesheet!`'s `DeclarativeSheetEntry` (`catalog` builds), when its
+/// rules are data.
+#[cfg(feature = "catalog")]
+pub(crate) fn declarative_sheets(raw: TokenStream2) -> TokenStream2 {
+    match runtime_macros_declarative::sheet::lower_sheets(raw) {
+        runtime_macros_declarative::sheet::SheetLowering::Sheets(l) => sheet_entry(&l),
+        runtime_macros_declarative::sheet::SheetLowering::Refused(_) => TokenStream2::new(),
+    }
+}
+
+#[cfg(feature = "catalog")]
+pub(crate) fn sheet_entry(l: &runtime_macros_declarative::sheet::LoweredSheets) -> TokenStream2 {
+    let name = &l.name;
+    let json = l.to_json().to_string();
+    quote! {
+        ::runtime_core::__mcp::inventory::submit! {
+            ::runtime_core::__mcp::DeclarativeSheetEntry {
+                module_path: module_path!(),
+                name: #name,
+                json: #json,
             }
         }
     }

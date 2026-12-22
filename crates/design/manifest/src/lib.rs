@@ -356,6 +356,50 @@ pub fn snake_case(name: &str) -> String {
     out
 }
 
+/// `text_right` → `TextRight`: the inverse of [`snake_case`], and the rule
+/// `stylesheet!`/`component_styles!` name an arm's Rust value by
+/// (`component_styles! { … variant side { text_right … } }` gives
+/// `…Side::TextRight`).
+pub fn pascal_case(key: &str) -> String {
+    let mut out = String::with_capacity(key.len());
+    let mut upper = true;
+    for c in key.chars() {
+        if c == '_' {
+            upper = true;
+        } else if upper {
+            out.push(c.to_ascii_uppercase());
+            upper = false;
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The format-3 key of an enum variant used as a choice
+/// (docs/specs/3868-design-primitives.md §5.2): `Md` → `md`,
+/// `TextRight` → `text_right`. Choice keys are the keys a
+/// `component_styles!` axis and the runtime's `define("…")` use, so a
+/// Rust enum and a sheet axis name one value the same way.
+///
+/// Codegen writes a key back as `pascal_case(key)`, so a variant whose
+/// name doesn't survive that trip (a leading lowercase letter or an
+/// underscore) has no key, and the error says why.
+/// The lowering (`runtime-macros-declarative`), the catalog's choice
+/// types and codegen all go through this one function.
+pub fn choice_key(variant: &str) -> Result<String, String> {
+    let key = snake_case(variant);
+    if pascal_case(&key) == variant {
+        Ok(key)
+    } else {
+        Err(format!(
+            "the variant `{variant}` has no choice key: its key `{key}` reads back as `{}`; \
+             name it in plain PascalCase (`TextRight`, `Md`, `H2`)",
+            pascal_case(&key)
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -365,5 +409,22 @@ mod tests {
         assert_eq!(snake_case("FitContent"), "fit_content");
         assert_eq!(snake_case("Px"), "px");
         assert_eq!(snake_case("Dvh"), "dvh");
+    }
+
+    #[test]
+    fn choice_keys_round_trip_through_pascal_case() {
+        for (variant, key) in [("Md", "md"), ("TextRight", "text_right"), ("H2", "h2"), ("XMLHttp", "x_m_l_http"), ("V2A", "v2_a")] {
+            assert_eq!(choice_key(variant).as_deref(), Ok(key));
+            assert_eq!(pascal_case(key), variant);
+        }
+        assert_eq!(pascal_case("small_text"), "SmallText");
+    }
+
+    #[test]
+    fn a_variant_that_does_not_round_trip_has_no_choice_key() {
+        for variant in ["Foo_Bar", "lower", "Two__Words"] {
+            let err = choice_key(variant).unwrap_err();
+            assert!(err.contains(variant) && err.contains("PascalCase"), "{err}");
+        }
     }
 }

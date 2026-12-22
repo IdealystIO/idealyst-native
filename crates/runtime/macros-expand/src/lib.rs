@@ -292,11 +292,24 @@ pub fn derive_prop_control(input: TokenStream) -> TokenStream {
     let ty = &input.ident;
     let ty_str = ty.to_string();
     let idents: Vec<&syn::Ident> = data.variants.iter().map(|v| &v.ident).collect();
+    // The format-2 preview control keys a choice by its variant name.
     let keys: Vec<String> = idents.iter().map(|i| i.to_string()).collect();
     // In every build: the enum is a choice a `#[component(declarative)]`
-    // prop may take (D-18), and a catalog build lists its keys.
+    // prop may take (D-18), and a catalog build lists its format-3 choice
+    // keys (`Md` → `md`, the keys a sheet axis uses). A variant with no
+    // key (`Two_Words`) is listed by its snake case; the lowering refuses
+    // its literals with the reason.
     #[cfg(feature = "catalog")]
-    let catalog = mcp_emit::choice_type(&ty_str, &keys);
+    let catalog = {
+        let choice_keys: Vec<String> = keys
+            .iter()
+            .map(|v| {
+                runtime_macros_declarative::design_manifest::choice_key(v)
+                    .unwrap_or_else(|_| runtime_macros_declarative::design_manifest::snake_case(v))
+            })
+            .collect();
+        mcp_emit::choice_type(&ty_str, &choice_keys)
+    };
     #[cfg(not(feature = "catalog"))]
     let catalog = TokenStream::new();
     let declarative = finish(quote! {
@@ -405,6 +418,10 @@ pub fn stylesheet(input: TokenStream) -> TokenStream {
     // the sheet mints (a stale cached `.css` can never mis-style a
     // fresh binary). See `stylesheet::content_hash`.
     let content_hash = stylesheet::content_hash(&input.to_string());
+    #[cfg(feature = "catalog")]
+    let sheets = mcp_emit::declarative_sheets(input.clone());
+    #[cfg(not(feature = "catalog"))]
+    let sheets = TokenStream::new();
     let parsed = parse_or_return!(input => stylesheet::StyleSheetDecl);
     // Through `finish`: the emission's absolute `::runtime_core::…` paths
     // retarget to `::runtime_vocabulary::glue::…` (which re-exports the
@@ -418,16 +435,27 @@ pub fn stylesheet(input: TokenStream) -> TokenStream {
     // always occurs, so `glue::premint` is a real re-export behind the
     // vocabulary's `style-dump` feature (which the facade forwards);
     // without it `idealyst build --web --premint` does not compile.
-    finish(stylesheet::emit(parsed, content_hash))
+    let out = stylesheet::emit(parsed, content_hash);
+    finish(quote! { #out #sheets })
 }
 
 /// `component_styles! { … }`. See `component_styles`. Hashes the raw input
 /// before parsing, like `stylesheet!`: every slot's premint class derives
 /// from it, so an edit to the declaration moves every class it mints.
+///
+/// The declaration's sheets are also checked as data
+/// (docs/specs/3868-design-primitives.md §9.1): when every slot lowers,
+/// the styles type implements `DeclarativeSheets`, which
+/// `#[component(declarative)]` requires of every styles type it binds,
+/// and a catalog build registers the sheets as a `DeclarativeSheetEntry`.
 pub fn component_styles(input: TokenStream) -> TokenStream {
     let content_hash = stylesheet::content_hash(&input.to_string());
+    let raw = input.clone();
     let parsed = parse_or_return!(input => component_styles::ComponentStylesDecl);
-    finish(component_styles::emit(parsed, content_hash))
+    let styles = quote::format_ident!("{}Styles", parsed.name());
+    let out = component_styles::emit(parsed, content_hash);
+    let sheets = component_styles::component_sheets(raw, &styles);
+    finish(quote! { #out #sheets })
 }
 
 /// `axis_values! { … }`. See `axis_values`: app-defined values of a

@@ -140,6 +140,7 @@ pub struct ResolvedCatalog {
     declarative: Vec<&'static crate::DeclarativeEntry>,
     declarative_verdicts: Vec<&'static crate::DeclarativeVerdict>,
     choice_types: Vec<&'static crate::ChoiceTypeEntry>,
+    declarative_sheets: Vec<&'static crate::DeclarativeSheetEntry>,
 }
 
 impl ResolvedCatalog {
@@ -170,6 +171,7 @@ impl ResolvedCatalog {
         cat.declarative = crate::declarative_entries().collect();
         cat.declarative_verdicts = crate::declarative_verdicts().collect();
         cat.choice_types = crate::choice_types().collect();
+        cat.declarative_sheets = crate::declarative_sheets().collect();
         cat
     }
 
@@ -229,6 +231,7 @@ impl ResolvedCatalog {
         cat.declarative = slice_vec::<crate::DeclarativeEntry>(&value);
         cat.declarative_verdicts = slice_vec::<crate::DeclarativeVerdict>(&value);
         cat.choice_types = slice_vec::<crate::ChoiceTypeEntry>(&value);
+        cat.declarative_sheets = slice_vec::<crate::DeclarativeSheetEntry>(&value);
         Ok(cat)
     }
 
@@ -361,6 +364,11 @@ impl ResolvedCatalog {
     /// Every `#[derive(PropControl)]` enum's keys.
     pub fn choice_types(&self) -> &[&'static crate::ChoiceTypeEntry] {
         &self.choice_types
+    }
+    /// Every lowered `component_styles!`/`stylesheet!`, as registered (see
+    /// [`ResolvedCatalog::declarative_sheet_json`] for the resolved one).
+    pub fn declarative_sheets(&self) -> &[&'static crate::DeclarativeSheetEntry] {
+        &self.declarative_sheets
     }
     pub fn values(&self) -> &[&'static crate::ValueEntry] {
         &self.values

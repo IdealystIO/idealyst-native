@@ -22,9 +22,14 @@ extension's completions, and AI-assisted authoring. Design:
   data, and if not the reasons), a `DeclarativeEntry` per
   `#[component(declarative)]` (`"declarative"`: its format-3 definition) and
   a `ChoiceTypeEntry` per `#[derive(PropControl)]` enum
-  (`"choice_types"`: its keys); `ResolvedCatalog::declarative_verdict` and
-  `declarative_definition` resolve choice and record types and mark native
-  children; and the locked
+  (`"choice_types"`: its snake choice keys, `Md` → `md`), a
+  `DeclarativeSheetEntry` per `component_styles!` / `stylesheet!` whose
+  rules are data (`"declarative_sheets"`: each slot's format-3 sheet and
+  its token vocabulary); `ResolvedCatalog::declarative_verdict` and
+  `declarative_definition` resolve choice and record types, mark native
+  children and attach the component's own sheets (`attach_sheets`), with
+  token names given the vocabulary's `#[tokens(prefix)]`
+  (`declarative_sheet_json`); and the locked
   framework tables (primitives, utilities, macros, states, guides, SDKs)
   only this crate can construct.
 - **`inventory` distributed slices** — the catalog macros (under the

@@ -1,0 +1,5 @@
+error: `Moded` is not declarative: mode: the variant `Two_Words` has no choice key: its key `two__words` reads back as `TwoWords`; name it in plain PascalCase (`TextRight`, `Md`, `H2`)
+  --> tests/declarative_ui/choice_key.rs:17:31
+   |
+17 | pub fn Moded(#[prop(default = Mode::Two_Words)] mode: Mode) -> Element {
+   |                               ^^^^

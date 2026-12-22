@@ -79,6 +79,13 @@ struct SlotDecl {
     sheet: StyleSheetDecl,
 }
 
+impl ComponentStylesDecl {
+    /// The declared name (`Field`, whose styles type is `FieldStyles`).
+    pub fn name(&self) -> &Ident {
+        &self.name
+    }
+}
+
 /// Names the generated `FieldStyles` impl already uses.
 const RESERVED_SLOT_NAMES: &[&str] = &["restyle", "values", "set_default", "slot_names"];
 
@@ -744,5 +751,36 @@ mod tests {
         assert!(err.contains("generated method"), "{err}");
         let err = parse_err(quote! { pub X<()> { axis a { b } } });
         assert!(err.contains("at least one `slot`"), "{err}");
+    }
+}
+
+/// `component_styles!`'s declarative part (docs/specs/3868-design-primitives.md
+/// §9.1, D-2): when every slot's rules are data, `DeclarativeSheets` for
+/// the styles type (in every build, so `#[component(declarative)]` can
+/// require it), and under `catalog` the sheets as a
+/// `DeclarativeSheetEntry`. A build without `catalog` runs the cheap check,
+/// which builds no JSON.
+pub(crate) fn component_sheets(raw: TokenStream2, styles: &syn::Ident) -> TokenStream2 {
+    let marker = quote! {
+        // Every slot's rules are data, so a `#[component(declarative)]`
+        // may bind these sheets.
+        impl ::runtime_vocabulary::declarative::DeclarativeSheets for #styles {}
+    };
+    #[cfg(feature = "catalog")]
+    {
+        match runtime_macros_declarative::sheet::lower_sheets(raw) {
+            runtime_macros_declarative::sheet::SheetLowering::Sheets(l) => {
+                let entry = crate::mcp_emit::sheet_entry(&l);
+                quote! { #marker #entry }
+            }
+            runtime_macros_declarative::sheet::SheetLowering::Refused(_) => TokenStream2::new(),
+        }
+    }
+    #[cfg(not(feature = "catalog"))]
+    {
+        match runtime_macros_declarative::sheet::check(raw) {
+            Ok(()) => marker,
+            Err(_) => TokenStream2::new(),
+        }
     }
 }

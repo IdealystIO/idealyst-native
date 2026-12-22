@@ -38,8 +38,8 @@ fn resolve_placeholders(v: &mut Json) {
         Json::Object(o) => {
             if let Some(Json::String(name)) = o.get("choice_type").cloned() {
                 let keys = match name.as_str() {
-                    "ChipSize" => json!(["Sm", "Md"]),
-                    "BadgeTone" => json!(["Neutral", "Primary", "Danger"]),
+                    "ChipSize" => json!(["sm", "md"]),
+                    "BadgeTone" => json!(["neutral", "primary", "danger"]),
                     _ => json!([]),
                 };
                 o.clear();
@@ -54,7 +54,7 @@ fn resolve_placeholders(v: &mut Json) {
 }
 
 /// §9.2's Badge lowers to §5.10's body and props (sheet names stay
-/// `<Type>.<slot>` until WP-J attaches the sheets).
+/// `<Type>.<slot>` until `sheet::attach` joins the component's sheets).
 #[test]
 fn badge_lowers_to_the_spec_shape() {
     let def = ok(quote! {
@@ -85,7 +85,7 @@ fn badge_lowers_to_the_spec_shape() {
     assert_eq!(def["name"], "Badge");
     assert_eq!(def["doc"], "A small status or count pill.");
     assert_eq!(prop(&def, "label"), &json!({"name": "label", "type": "text", "default": {"text": ""}, "label": true}));
-    assert_eq!(prop(&def, "tone"), &json!({"name": "tone", "type": {"choice_type": "BadgeTone"}, "default": {"choice": "Neutral"}}));
+    assert_eq!(prop(&def, "tone"), &json!({"name": "tone", "type": {"choice_type": "BadgeTone"}, "default": {"choice": "neutral"}}));
     assert_eq!(prop(&def, "icon"), &json!({"name": "icon", "type": "icon", "optional": true}));
     assert_eq!(prop(&def, "on_remove"), &json!({"name": "on_remove", "type": {"event": []}, "optional": true}));
     assert_eq!(prop(&def, "remove_label")["default"], json!({"text": "Remove"}));
@@ -140,7 +140,7 @@ fn t9_pure_lets_lower_by_substitution_and_select() {
             ui! { view(style = ChipStyles::root().size(size), gap = pad) { text { again } } }
         }
     });
-    let select = json!({"select": [{"prop": "compact"}, {"choice": "Sm"}, {"choice": "Md"}]});
+    let select = json!({"select": [{"prop": "compact"}, {"choice": "sm"}, {"choice": "md"}]});
     assert_eq!(def["body"][0]["props"]["style"], json!({"sheet": "ChipStyles.root", "axes": {"size": select}}));
     assert_eq!(def["body"][0]["props"]["gap"], json!({"select": [{"prop": "compact"}, {"number": 8}, {"number": 12.5}]}));
     assert_eq!(def["body"][0]["children"][0]["props"]["content"], json!({"prop": "label"}));
@@ -316,7 +316,7 @@ fn slots_matches_and_components() {
     assert_eq!(kids[0]["then"][0]["children"][0]["slot"], "leading");
     assert_eq!(kids[1]["slot"], "children");
     assert_eq!(kids[2]["match"], json!({"prop": "size"}));
-    assert_eq!(kids[2]["arms"]["Sm"][0]["props"]["content"], json!({"text": "small"}));
+    assert_eq!(kids[2]["arms"]["sm"][0]["props"]["content"], json!({"text": "small"}));
     assert_eq!(kids[2]["arms"]["_"], json!([]));
     assert_eq!(kids[3]["c"], "Panel");
     assert_eq!(kids[3]["slots"]["header"][0]["props"]["content"], json!({"text": "Head"}));
@@ -398,4 +398,58 @@ fn regression_quoted_code_renders_the_same_under_both_token_streams() {
         let relexed: proc_macro2::TokenStream = want.parse().unwrap();
         assert_eq!(crate::value::tokens(&relexed), *want);
     }
+}
+
+/// Choice keys are snake case wherever a choice is a prop or axis key (a
+/// default, a component node's prop, an axis binding, a match arm, an
+/// `eq` operand), and the variant name on a primitive's own enum prop,
+/// also through a `select`'s branches.
+#[test]
+fn choice_keys_are_snake_except_on_a_primitive_enum_prop() {
+    let def = ok(quote! {
+        fn Tabs(#[prop(default = TabSize::TextRight)] size: TabSize, active: TabKey, compact: bool) -> Element {
+            ui! {
+                pressable(
+                    a11y_role = Role::Tab,
+                    a11y_hidden = active == TabKey::Home,
+                    live_region = if compact { LiveRegion::Polite } else { LiveRegion::Assertive },
+                    style = TabsStyles::tab().size(TabSize::Md),
+                ) {
+                    Badge(tone = BadgeTone::DangerZone)
+                    match size { TabSize::TextRight => { text { "r" } } _ => {} }
+                }
+            }
+        }
+    });
+    let root = &def["body"][0];
+    assert_eq!(prop(&def, "size")["default"], json!({"choice": "text_right"}));
+    assert_eq!(root["props"]["a11y_role"], json!({"choice": "Tab"}));
+    assert_eq!(root["props"]["a11y_hidden"], json!({"eq": [{"prop": "active"}, {"choice": "home"}]}));
+    assert_eq!(root["props"]["live_region"], json!({"select": [{"prop": "compact"}, {"choice": "Polite"}, {"choice": "Assertive"}]}));
+    assert_eq!(root["props"]["style"]["axes"]["size"], json!({"choice": "md"}));
+    assert_eq!(root["children"][0]["props"]["tone"], json!({"choice": "danger_zone"}));
+    assert!(root["children"][1]["arms"].get("text_right").is_some(), "{}", root["children"][1]);
+}
+
+/// A variant whose key doesn't read back as the variant
+/// (`pascal_case(snake_case(v)) != v`) has no choice key: a default, a
+/// value and a match arm naming one are refused with the reason.
+#[test]
+fn a_variant_without_a_choice_key_is_refused() {
+    let r = refused(quote! {
+        fn Odd(#[prop(default = Mode::Two_Words)] mode: Mode) -> Element {
+            ui! {
+                view(style = OddStyles::root().mode(Mode::Three_Words)) {
+                    match mode { Mode::Four_Words => { text { "4" } } _ => {} }
+                }
+            }
+        }
+    });
+    let kinds: Vec<_> = r.iter().map(|(at, k, _)| (at.as_str(), *k)).collect();
+    assert_eq!(
+        kinds,
+        [("mode", ReasonKind::ChoiceNotEnumerable), ("view.style", ReasonKind::ChoiceNotEnumerable), ("match", ReasonKind::ChoiceNotEnumerable)],
+        "{r:?}"
+    );
+    assert!(r[0].2.contains("`Two_Words` has no choice key"), "{}", r[0].2);
 }

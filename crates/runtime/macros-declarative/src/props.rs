@@ -142,8 +142,12 @@ fn prop(name: &str, pt: &syn::PatType, attr_defaults: &[(String, syn::Expr)], cx
     o.insert("type".into(), mapped.ty);
     if let Some(d) = &default {
         match value::literal(d) {
-            Some(v) => {
+            Some(Ok(v)) => {
                 o.insert("default".into(), v);
+            }
+            Some(Err(message)) => {
+                cx.refuse(name, ReasonKind::ChoiceNotEnumerable, message, d.span());
+                return None;
             }
             None => {
                 cx.refuse(

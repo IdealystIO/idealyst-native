@@ -19,7 +19,7 @@ use mcp_catalog::{
     AnimationEntry, CatalogParts, ComponentEntry, EdgeRef, MethodEntry, ParamSpec, PropFieldSpec, PropsSchemaEntry,
     RecipeEntry, ScopeEntry, StyleAxisSpec, StyleOverrideSpec, StyleSlotSpec, StylesheetEntry, ToolEntry, TypeEntry,
     TypeShape, ValueEntry, VariantSpec, ComponentStylesEntry, ChoiceTypeEntry, DeclarativeEntry, DeclarativeReason,
-    DeclarativeVerdict,
+    DeclarativeSheetEntry, DeclarativeVerdict,
 };
 
 /// Where an entry's `module_path!()` / `file!()` / `line!()` point: the
@@ -60,6 +60,7 @@ const SCANNED: &[&str] = &[
     "DeclarativeEntry",
     "DeclarativeVerdict",
     "ChoiceTypeEntry",
+    "DeclarativeSheetEntry",
     "ExternalEntry",
 ];
 
@@ -227,6 +228,11 @@ pub fn add_submission(expr: &syn::Expr, site: &Site, parts: &mut CatalogParts) -
             module_path: f.str("module_path")?,
             name: f.str("name")?,
             keys: f.str_list("keys")?,
+        })),
+        "DeclarativeSheetEntry" => parts.declarative_sheets.push(leak(DeclarativeSheetEntry {
+            module_path: f.str("module_path")?,
+            name: f.str("name")?,
+            json: f.str("json")?,
         })),
         // `idealyst export`'s manifest, not part of the catalog document.
         "ExternalEntry" => {}

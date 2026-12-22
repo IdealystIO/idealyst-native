@@ -1,0 +1,19 @@
+error[E0277]: the sheets of `PanelStyles` are not all data, so a declarative component can't bind them (sheet_not_data)
+  --> tests/declarative_ui/sheet_rules_not_data.rs:19:24
+   |
+19 |     ui! { view(style = PanelStyles::root()) }
+   |                        ^^^^^^^^^^^ a styles type with rules that are code
+   |
+help: the trait `DeclarativeSheets` is not implemented for `PanelStyles`
+  --> tests/declarative_ui/sheet_rules_not_data.rs:11:1
+   |
+11 | / component_styles! {
+12 | |     pub Panel<()> {
+   | |_____________^
+   = note: a declarative component's sheets hold literal values and token reads (`t.group.token()`); no `extend(…)` hooks, no computed values, and every axis has a `#[default]`
+note: required by a bound in `__idealyst_declarative_sheets`
+  --> tests/declarative_ui/sheet_rules_not_data.rs:19:24
+   |
+19 |     ui! { view(style = PanelStyles::root()) }
+   |                        ^^^^^^^^^^^ required by this bound in `__idealyst_declarative_sheets`
+   = note: this error originates in the macro `component_styles` (in Nightly builds, run with -Z macro-backtrace for more info)
