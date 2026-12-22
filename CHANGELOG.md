@@ -6862,6 +6862,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **`build --ssg --release` precompresses every exported page**
+  (`idealyst-cli` patch, `build-web` minor; #3851). The web stage wrote
+  `index.html.br` from the empty shell, then the SSG export overwrote
+  `index.html` and wrote the other pages with no `.br`, so a host serving
+  precompressed files sent the shell for `/`. After the export the CLI now
+  calls the new `build_web::precompress_pages`: a fresh `.br` for every page
+  on release, a stale one removed when brotli is off, and `--gzip` applied
+  to the pages too (before, they stayed plain in a bundle served as gzip).
+  [SSR](docs/ssr.md#static-export).
+
 - **A server-rendered video hydrates in place** (`video` minor,
   `backend-ssr` patch; #3850). SSR and static export now write a real
   `<video>` with the clip's `src`, `autoplay`, `muted`, `controls`,

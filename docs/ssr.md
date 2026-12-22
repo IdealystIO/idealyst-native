@@ -143,6 +143,16 @@ skipped (listed in `ExportReport::skipped_parameterized`), and a route
 reachable only inside a lazily loaded screen is not found, because the crawl
 renders each page once and does not wait for lazy chunks.
 
+`idealyst build --ssg` runs the export after the web bundle is staged and
+compressed, then brings the pages' compressed forms up to date with
+`build_web::precompress_pages`: every exported page gets a fresh `<page>.br`
+on a release build (the same rule as the bundle: off with `--no-brotli`, off
+in debug, where a `.br` left from an earlier build is removed instead), and
+`--gzip` gzips each page in place. Without this, a host that serves
+precompressed files (nginx `brotli_static`, Caddy `precompressed`, a CDN
+edge) would send the staged shell for `/` and plain HTML for every other
+page.
+
 ## Head tags
 
 Each page's `<head>` comes from the `PageMetadata` its screens set with

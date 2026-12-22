@@ -2772,27 +2772,10 @@ fn brotli_precompress_bundle(bundle_dir: &Path) -> Result<()> {
     let emitted = std::sync::atomic::AtomicUsize::new(0);
     let saved = std::sync::atomic::AtomicU64::new(0);
     in_parallel_largest_first(files, BROTLI_JOBS, |path| {
-        let path = path.as_path();
-        let bytes =
-            fs::read(path).with_context(|| format!("read {} for brotli", path.display()))?;
-        let mut out = Vec::with_capacity(bytes.len() / 2);
-        {
-            // buffer_size 4096, quality 11, lg_window_size 22 — the encoder
-            // defaults brotli's own CLI uses at `-q 11`.
-            let mut enc = brotli::CompressorWriter::new(&mut out, 4096, 11, 22);
-            enc.write_all(&bytes)
-                .with_context(|| format!("brotli {}", path.display()))?;
+        if let Some(saving) = brotli_sibling(&path)? {
+            emitted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            saved.fetch_add(saving, std::sync::atomic::Ordering::Relaxed);
         }
-        if out.len() >= bytes.len() {
-            return Ok(());
-        }
-        let mut sibling = path.as_os_str().to_owned();
-        sibling.push(".br");
-        let sibling = PathBuf::from(sibling);
-        fs::write(&sibling, &out)
-            .with_context(|| format!("write {}", sibling.display()))?;
-        emitted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        saved.fetch_add((bytes.len() - out.len()) as u64, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     })?;
     let (emitted, saved) = (emitted.into_inner(), saved.into_inner());
@@ -2803,6 +2786,100 @@ fn brotli_precompress_bundle(bundle_dir: &Path) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// Write `<path>.br` (quality 11, window 22: the encoder defaults
+/// brotli's own CLI uses at `-q 11`) and return the bytes saved. When the
+/// encoding wins nothing, remove any `.br` left from an earlier build
+/// instead: a stale sibling would be served in place of the current
+/// file by hosts that prefer precompressed files.
+fn brotli_sibling(path: &Path) -> Result<Option<u64>> {
+    let bytes = fs::read(path).with_context(|| format!("read {} for brotli", path.display()))?;
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    {
+        let mut enc = brotli::CompressorWriter::new(&mut out, 4096, 11, 22);
+        enc.write_all(&bytes)
+            .with_context(|| format!("brotli {}", path.display()))?;
+    }
+    let sibling = br_sibling(path);
+    if out.len() >= bytes.len() {
+        remove_if_present(&sibling)?;
+        return Ok(None);
+    }
+    fs::write(&sibling, &out).with_context(|| format!("write {}", sibling.display()))?;
+    Ok(Some((bytes.len() - out.len()) as u64))
+}
+
+fn br_sibling(path: &Path) -> PathBuf {
+    let mut sibling = path.as_os_str().to_owned();
+    sibling.push(".br");
+    PathBuf::from(sibling)
+}
+
+fn remove_if_present(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).with_context(|| format!("remove {}", path.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// gzip's two magic bytes. A staged file that starts with them was
+/// already compressed in place by `--gzip`.
+const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
+
+/// Bring the precompressed forms of the `*.html` pages under `bundle_dir`
+/// up to date after something rewrote them once staging finished: the
+/// SSG export writes every crawled page, including `index.html`, after
+/// the web bundle was staged and compressed.
+///
+/// With `brotli`, each page gets a fresh `.br` sibling. Without it, any
+/// `.br` beside a page is removed, since it holds an older page. With
+/// `gzip`, each page is then gzipped in place like the rest of the
+/// bundle. A page that already starts with the gzip magic bytes was
+/// compressed by staging and is not touched again, so a page the export
+/// did not rewrite keeps its forms. Returns how many pages were updated.
+pub fn precompress_pages(bundle_dir: &Path, brotli: bool, gzip: bool) -> Result<usize> {
+    fn walk(dir: &Path, pages: &mut Vec<PathBuf>) -> Result<()> {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            let ft = entry.file_type()?;
+            if ft.is_dir() {
+                walk(&path, pages)?;
+            } else if ft.is_file() && path.extension().and_then(|s| s.to_str()) == Some("html") {
+                pages.push(path);
+            }
+        }
+        Ok(())
+    }
+    let mut pages = Vec::new();
+    walk(bundle_dir, &mut pages)
+        .with_context(|| format!("list pages under {}", bundle_dir.display()))?;
+    let mut updated = 0;
+    for page in pages {
+        let bytes = fs::read(&page).with_context(|| format!("read {}", page.display()))?;
+        if bytes.starts_with(&GZIP_MAGIC) {
+            continue;
+        }
+        if brotli {
+            brotli_sibling(&page)?;
+        } else {
+            remove_if_present(&br_sibling(&page))?;
+        }
+        if gzip {
+            let mut enc = GzEncoder::new(Vec::with_capacity(bytes.len()), Compression::best());
+            enc.write_all(&bytes)
+                .with_context(|| format!("gzip {}", page.display()))?;
+            let gz = enc
+                .finish()
+                .with_context(|| format!("finalize gzip {}", page.display()))?;
+            fs::write(&page, gz).with_context(|| format!("write gzipped {}", page.display()))?;
+        }
+        updated += 1;
+    }
+    Ok(updated)
 }
 
 fn is_already_compressed(path: &Path) -> bool {
@@ -5999,6 +6076,87 @@ mod regression_tests {
             !pkg.join("demo_bg.wasm.br.br").exists(),
             "re-running must skip existing .br siblings",
         );
+    }
+
+    /// Every `*.html.br` and gzipped page under `out`, decoded, must equal
+    /// the page it stands for.
+    fn assert_pages_match_their_br(out: &Path) -> usize {
+        let mut checked = 0;
+        let mut stack = vec![out.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().and_then(|e| e.to_str()) == Some("html") {
+                    let page = fs::read(&path).unwrap();
+                    let br = fs::read(br_sibling(&path))
+                        .unwrap_or_else(|_| panic!("{} has no .br", path.display()));
+                    let mut decoded = Vec::new();
+                    brotli::Decompressor::new(&br[..], 4096).read_to_end(&mut decoded).unwrap();
+                    assert_eq!(decoded, page, "{}.br holds another page", path.display());
+                    checked += 1;
+                }
+            }
+        }
+        checked
+    }
+
+    /// Regression (#3851): `idealyst build --web --ssg --release` wrote
+    /// `index.html.br` while staging, from the empty shell, then the SSG
+    /// export overwrote `index.html` and wrote the other pages with no
+    /// `.br`. A host serving precompressed files sent the shell for `/`.
+    /// The CLI now calls `precompress_pages` after the export; this runs
+    /// the same sequence on a staged bundle (a real SSG release build
+    /// compiles an app twice, which is too slow for a unit test).
+    #[test]
+    fn regression_ssg_release_writes_index_br_before_the_export() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = fake_project(tmp.path());
+        let out = tmp.path().join("dist");
+        stage_bundle(&project, &out, Some("<div id=\"app\"></div>"), &[]).expect("stage");
+        brotli_precompress_bundle(&out).expect("brotli at staging");
+
+        // The export: a long prerendered home page over the shell, and
+        // pages staging never saw.
+        let page = |title: &str| format!("<html><body><h1>{title}</h1>{}</body></html>", "<p>prerendered</p>".repeat(200));
+        fs::write(out.join("index.html"), page("home")).unwrap();
+        fs::create_dir_all(out.join("about")).unwrap();
+        fs::write(out.join("about/index.html"), page("about")).unwrap();
+
+        precompress_pages(&out, true, false).expect("precompress pages");
+        assert!(assert_pages_match_their_br(&out) >= 2);
+    }
+
+    /// A build without brotli removes a page's `.br` from an earlier one,
+    /// and `--gzip` gzips the exported pages without gzipping a page
+    /// staging already gzipped a second time.
+    #[test]
+    fn precompress_pages_drops_stale_br_and_gzips_each_page_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = tmp.path().join("dist");
+        fs::create_dir_all(out.join("about")).unwrap();
+        let home = "<html>home</html>".repeat(100);
+        fs::write(out.join("index.html"), &home).unwrap();
+        fs::write(out.join("index.html.br"), b"stale").unwrap();
+
+        precompress_pages(&out, false, false).unwrap();
+        assert!(!out.join("index.html.br").exists(), "a stale .br must go");
+        assert_eq!(fs::read_to_string(out.join("index.html")).unwrap(), home);
+
+        // Staging gzipped `about/index.html`; the export wrote `index.html`.
+        let mut enc = GzEncoder::new(Vec::new(), Compression::best());
+        enc.write_all(b"<html>about</html>").unwrap();
+        let about_gz = enc.finish().unwrap();
+        fs::write(out.join("about/index.html"), &about_gz).unwrap();
+
+        assert_eq!(precompress_pages(&out, false, true).unwrap(), 1);
+        assert_eq!(fs::read(out.join("about/index.html")).unwrap(), about_gz, "gzipped once");
+        let mut decoded = String::new();
+        flate2::read::GzDecoder::new(&fs::read(out.join("index.html")).unwrap()[..])
+            .read_to_string(&mut decoded)
+            .unwrap();
+        assert_eq!(decoded, home);
     }
 
     /// Universal links / App Links are verified against files the web build

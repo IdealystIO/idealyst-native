@@ -166,7 +166,8 @@ pub struct Args {
     /// smaller than gzip -9 on wasm) so hosts with nginx
     /// `brotli_static` / Caddy `precompressed` / a CDN edge serve
     /// max-quality brotli at zero per-request cost. Originals are
-    /// kept — hosts without brotli support are unaffected.
+    /// kept — hosts without brotli support are unaffected. With `--ssg`
+    /// the exported pages get theirs after the export writes them.
     #[arg(long)]
     pub no_brotli: bool,
 
@@ -694,7 +695,7 @@ fn build_web(dir: &std::path::Path, args: &Args) -> Result<Option<String>> {
             // `.br` siblings ride release builds only — the deploy
             // artifact. Debug bundles skip the q11 encode (seconds of
             // build tail for a bundle nobody ships).
-            brotli: !args.no_brotli && (args.release || args.strip_panics),
+            brotli: writes_brotli(args),
             strip_panics: args.strip_panics,
             // Compile in hydration when SSG/SSR is also being built —
             // the emitted HTML expects the wasm to adopt it on boot.
@@ -909,6 +910,13 @@ fn build_ssr_binary(dir: &std::path::Path, args: &Args, web_built: bool) -> Resu
     Ok(())
 }
 
+/// Whether this build writes `.br` siblings. One rule for the web
+/// bundle and the SSG pages written after it, so a page never keeps a
+/// `.br` from another build.
+fn writes_brotli(args: &Args) -> bool {
+    !args.no_brotli && (args.release || args.strip_panics)
+}
+
 fn build_ssg_export(
     dir: &std::path::Path,
     args: &Args,
@@ -963,6 +971,15 @@ fn build_ssg_export(
         .with_context(|| format!("spawn SSG wrapper {}", artifact.binary.display()))?;
     if !status.success() {
         anyhow::bail!("SSG export failed (wrapper exit {})", status);
+    }
+    // The export rewrote `index.html` and wrote every other page after
+    // the web stage compressed the bundle, so the pages' precompressed
+    // forms are stale or missing. Redo them under the web build's own
+    // rules: `.br` on release, gzip in place with `--gzip`.
+    let pages = build_web::precompress_pages(&out_dir, writes_brotli(args), args.gzip)
+        .with_context(|| format!("precompress the SSG pages in {}", out_dir.display()))?;
+    if writes_brotli(args) || args.gzip {
+        eprintln!("[build ssg] precompressed {pages} page(s)");
     }
     if !web_built && !args.ssg_static {
         eprintln!(
