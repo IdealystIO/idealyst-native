@@ -2265,6 +2265,23 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   unchanged.
   [Design primitives spec](docs/specs/3868-design-primitives.md#5-the-declarative-component-format).
 
+- **Format 3 token sets and themes** (`design-model` minor; #3873).
+  `design_model::v3::theme` reads a project's token set (`tokens.json`:
+  groups of `color`, `length` and `number` tokens, named
+  `<group>-<token>` at run time) and its themes. A theme sets shared
+  values once and per-mode overrides (`light`, `dark`, or a mode only an
+  explicit switch reaches). It can extend another theme and inherit its
+  values, modes, tone groups and formulas. Tone groups name the tokens
+  every tone must define (`intent-brand-solid-bg`), and `derive` computes
+  colours with `mix`, `alpha`, `lighten` and `darken`, in sRGB bytes with
+  round-half-up (`v3::derive`). `resolve()` checks a theme and gives each
+  mode's values, formulas computed. It refuses a token with no value in a
+  mode, a value of the wrong kind, an `extends` cycle and an unknown
+  function. The resolved theme is what the definition check reads tokens
+  and tone groups from. `apply_theme` and `apply_token_set` edit them
+  all-or-nothing.
+  [Design primitives spec](docs/specs/3868-design-primitives.md#4-tokens-themes-and-modes).
+
 - **`display: none`** (`runtime-shared` minor, `runtime-layout` minor,
   `css` minor, `wire` minor, `dev-client` / `dev-server` patch,
   `backend-ios-core` / `backend-ios-mobile` / `backend-macos` /

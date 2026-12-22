@@ -16,7 +16,8 @@
 //!
 //! [`v3`] is format 3, declarative components and screens built from
 //! the framework's primitives and checked against `design-manifest`
-//! (`docs/specs/3868-design-primitives.md` §5). It sits beside format 2
+//! (`docs/specs/3868-design-primitives.md` §5), with the token sets and
+//! themes they read (§4). It sits beside format 2
 //! until the format-3 interpreter replaces it.
 //!
 //! Data only (serde): the crate builds for wasm32.

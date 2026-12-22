@@ -9,15 +9,22 @@
 //! - [`check()`]: the definition against the framework manifest
 //!   (`design-manifest`) and the project ([`Scope`]).
 //! - [`ops`]: edit operations, all-or-nothing.
+//! - [`theme`]: the token set and themes (§4): modes, `extends`, tone
+//!   groups and `derive`. [`theme::resolve`] checks a theme and gives the
+//!   [`ResolvedTheme`] the definition check reads tokens from.
+//! - [`derive`]: the closed formula language (`mix`, `alpha`, `lighten`,
+//!   `darken`) and its sRGB byte arithmetic, defined once here.
 //!
 //! Format 2 (the parent module) stays until the format-3 interpreter
 //! replaces it (§11.3).
 
 pub mod check;
 pub mod def;
+pub mod derive;
 pub mod expr;
 pub mod omap;
 pub mod ops;
+pub mod theme;
 pub mod theme_only;
 pub mod value;
 
@@ -29,6 +36,11 @@ pub use def::{
 pub use expr::{Action, Expr, TemplatePart};
 pub use omap::OrderedMap;
 pub use ops::{apply, Op, Place};
+pub use derive::{Formula, Percent, Srgb8};
+pub use theme::{
+    apply_theme, apply_token_set, resolve, DefaultMode, Library, Mode, ResolvedMode, ResolvedTheme, Theme, ThemeLibrary,
+    ThemeOp, ToneGroupDecl, TokenSet, TokenSetOp,
+};
 
 #[cfg(test)]
 mod tests;
