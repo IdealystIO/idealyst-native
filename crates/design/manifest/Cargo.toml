@@ -1,0 +1,28 @@
+[package]
+name = "design-manifest"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "The framework manifest for the design model: every builtin primitive with typed props, every style property with its value schema, the token kinds, and which optional framework features exist, generated from the framework's own code."
+
+[features]
+default = ["generate"]
+# `generate()`: builds the manifest from the framework itself (the catalog's
+# primitive table, the `ui!` tag table and the style types' serde shape).
+# Without it the crate is the data types only, so a wasm consumer that is
+# handed a manifest (design-model's check) doesn't link the runtime.
+generate = ["dep:runtime-shared", "dep:mcp-catalog", "dep:runtime-macros-parse"]
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+# `remote-serde` gives every type `StyleRules` reaches a serde shape; the
+# manifest reflects enum variants and struct fields from it, so a variant
+# the framework adds (a `Length` unit, `DisplayKind::None`) appears here
+# with no edit.
+runtime-shared = { workspace = true, features = ["remote-serde"], optional = true }
+# The primitive table (`PrimitiveEntry`), the source of primitives and
+# their props.
+mcp-catalog = { workspace = true, optional = true }
+# `canonical_primitive`: whether a primitive has a `ui!` tag.
+runtime-macros-parse = { workspace = true, optional = true }

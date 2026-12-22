@@ -3723,6 +3723,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "design-manifest"
+version = "0.1.0"
+dependencies = [
+ "mcp-catalog",
+ "runtime-macros-parse",
+ "runtime-shared",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "design-model"
 version = "4.2.0"
 dependencies = [

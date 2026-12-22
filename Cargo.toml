@@ -202,6 +202,7 @@ members = [
     "crates/mcp/design-server/recipes-check",
     # The design model MCP (`design-mcp`): screens as data, checked,
     # previewed and turned into `ui!` code.
+    "crates/design/manifest",
     "crates/design/model",
     "crates/design/host",
     "crates/design/live",
@@ -588,6 +589,9 @@ mcp-catalog = { path = "crates/mcp/catalog", version = "3.5.1", registry = "idea
 catalog-scan = { path = "crates/mcp/catalog-scan", version = "12.0.0", registry = "idealyst" }
 mcp-server = { path = "crates/mcp/server", version = "9.1.1", registry = "idealyst" }
 mcp-design-server = { path = "crates/mcp/design-server", version = "5.1.0", registry = "idealyst" }
+# `default-features = false`: the data types only. A crate that builds the
+# manifest from the framework asks for `features = ["generate"]`.
+design-manifest = { path = "crates/design/manifest", version = "0.1.0", registry = "idealyst", default-features = false }
 design-model = { path = "crates/design/model", version = "4.2.0", registry = "idealyst" }
 design-host = { path = "crates/design/host", version = "4.0.0", registry = "idealyst" }
 design-live = { path = "crates/design/live", version = "2.1.0", registry = "idealyst" }

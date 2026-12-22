@@ -2219,6 +2219,21 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A framework manifest for the design model** (`design-manifest` new;
+  #3871). The new crate lists the design model's vocabulary the way the
+  framework defines it. It covers every builtin primitive: whether it has
+  a `ui!` tag, whether a model may place it, and each prop's kind, plus
+  why it isn't data when it isn't. It also covers every `StyleRules`
+  property with the shape of its value; the variants of every enum and
+  the fields of every struct those shapes use; the style states,
+  breakpoints and token kinds; and flags for framework features that may
+  not exist yet (breakpoints inside a variant arm, viewport units,
+  `display: none`). `generate()` reads it all from the framework,
+  including the style types' serde form, so a variant the framework adds
+  shows up and a flag flips with no edit. Without its default `generate`
+  feature the crate is plain data types.
+  [Design primitives spec](docs/specs/3868-design-primitives.md#31-where-the-vocabulary-comes-from).
+
 - **`display: none`** (`runtime-shared` minor, `runtime-layout` minor,
   `css` minor, `wire` minor, `dev-client` / `dev-server` patch,
   `backend-ios-core` / `backend-ios-mobile` / `backend-macos` /
