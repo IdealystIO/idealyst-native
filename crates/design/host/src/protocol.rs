@@ -9,6 +9,8 @@
 //! → {"id": 3, "op": "probe", "model": {...}, "width": 1280}
 //! → {"id": 4, "op": "spell", "items": [{"component": "idea_ui::Button", "prop": "tone", "value": {...}}]}
 //! ← {"id": 4, "error": "…"}
+//! → {"id": 5, "op": "export_site", "app": {...}, "models": {"design/index.screen.json": {...}}, "out": "/abs/dist/site"}
+//! ← {"id": 5, "ok": {"pages": [{"path": "/", "file": "index.html", "bytes": 5120, "ms": 40}], "total_bytes": 5120, "ms": 41, "notes": []}}
 //! ```
 //!
 //! Every response carries the request's `id`. Nothing else is written to
@@ -39,6 +41,13 @@ enum Request {
     },
     Spell {
         items: Vec<SpellItem>,
+    },
+    /// `models` maps each route's screen path to its model JSON; `out` is
+    /// an absolute folder.
+    ExportSite {
+        app: design_model::app::App,
+        models: std::collections::BTreeMap<String, Json>,
+        out: std::path::PathBuf,
     },
 }
 
@@ -92,5 +101,12 @@ fn run(config: &HostConfig, vocab: &Vocabulary, req: Request) -> Result<Json, St
             serde_json::to_value(crate::probe::compare(&m, vocab, config.install_theme, width)?).expect("serializes")
         }
         Request::Spell { items } => serde_json::to_value(crate::spell::spell(vocab, &items)?).expect("serializes"),
+        Request::ExportSite { app, models, out } => {
+            let screens = crate::site::StillScreens::new(&app, &models, vocab.clone(), config.install_theme)?;
+            match crate::site::export_site(&app, std::sync::Arc::new(screens), config.install_theme, &out) {
+                Ok(report) => serde_json::to_value(report).expect("serializes"),
+                Err(e) => return Err(serde_json::to_string(&e).expect("serializes")),
+            }
+        }
     })
 }

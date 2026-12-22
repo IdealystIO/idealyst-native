@@ -2207,6 +2207,20 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **design-host renders an app's routes to a static site** (`design-host`
+  minor). The host's new `export_site` request takes an app, its screen
+  models and an absolute output folder. It writes one `index.html` per
+  route path (`/pricing` → `pricing/index.html`), each a whole document
+  titled with the route's label, with `lang="en"`, SSR's hydration
+  anchors and no script. It answers with each page's file, bytes and
+  time. Pages render into a sibling `<out>.tmp-<pid>` folder that
+  replaces `out` only after every page is written, so a failed export
+  leaves the previous output as it was and names the route and node that
+  broke. `design_host::site::PageSource` is where a page's element comes
+  from: today the still walker over format-2 screens. Site metadata,
+  site files, redirects and layouts come later with the app's site block.
+  [design-mcp](docs/proposals/design-mcp.md).
+
 - **`object_position` places an image's fitted bitmap, on every backend**
   (`runtime-shared` minor, `runtime-vocabulary` minor, `css` minor,
   `wire` minor, `dev-server` minor, `dev-client` minor, `render-wgpu`

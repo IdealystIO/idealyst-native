@@ -16,6 +16,9 @@
 //!   theme, and what didn't change ([`probe::compare`]).
 //! - `spell`: prop values as `ui!` code with the imports they need, from
 //!   the prop types themselves ([`spell::spell`]).
+//! - `export_site`: every route of an app rendered to a folder of static
+//!   HTML, replacing the folder only once every page is written
+//!   ([`site::export_site`]).
 //!
 //! A host's `main` is one call: `design_host::serve(HostConfig { project:
 //! "my_app", install_theme: my_app::brand::install, root: "/path/to/my_app" })`.
@@ -25,6 +28,7 @@ pub mod exports;
 pub mod probe;
 pub mod protocol;
 pub mod render;
+pub mod site;
 pub mod spell;
 pub mod vocabulary;
 

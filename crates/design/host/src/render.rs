@@ -180,7 +180,7 @@ pub(crate) fn ssr(
 
 /// The first component node that fails on its own: where a failed render
 /// most likely broke.
-fn culprit(model: &Model, vocab: &Vocabulary, install_theme: fn(), request: &RenderRequest) -> Option<String> {
+pub(crate) fn culprit(model: &Model, vocab: &Vocabulary, install_theme: fn(), request: &RenderRequest) -> Option<String> {
     let ids: Vec<String> = model
         .tree
         .walk()

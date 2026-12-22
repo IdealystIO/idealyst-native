@@ -557,7 +557,12 @@ native project host with `--project-host`.
 generate the host under `target/idealyst/<package>/design/host`.
 It links the app and kit with `previews` on and uses `brand::install`
 when detected in `src/brand.rs`, otherwise the kit's light theme. The
-protocol has four requests, `vocabulary`, `render`, `probe` and `spell`.
+protocol has five requests, `vocabulary`, `render`, `probe`, `spell` and
+`export_site`. `export_site` renders every route of an app to a folder of
+static HTML, one `index.html` per route path titled with the route's
+label, with no script. Pages render into a sibling `<out>.tmp-<pid>`
+folder that replaces `out` only once every page is written, so a failed
+export leaves the previous output as it was.
 The MCP takes PNGs from the SSR document with headless Chrome. Keep
 this path available for project vocabulary, source checks, real project
 components and export. An uploaded file cannot select it.
