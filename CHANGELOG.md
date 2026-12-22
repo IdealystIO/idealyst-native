@@ -2234,6 +2234,22 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   feature the crate is plain data types.
   [Design primitives spec](docs/specs/3868-design-primitives.md#31-where-the-vocabulary-comes-from).
 
+- **Format 3 design definitions** (`design-model` minor; #3872). The new
+  `design_model::v3` module holds a declarative component or screen as
+  data: typed props with defaults, named sheets in the framework's own
+  style vocabulary (base, breakpoints, container queries, axes with arms,
+  states, compounds and transitions), and a body of primitives,
+  components, slots, `if`, `match` and `for` nodes with stable ids.
+  `v3::check()` validates a definition against the framework manifest and
+  the project: every primitive, prop, style property and value shape
+  comes from `design-manifest`, and tokens, tone groups, components,
+  actions and routes come from a `Scope`. Expressions and actions are
+  type-checked against the props. The forms that need declarative
+  signals (state, derived values, operators) parse and are refused by
+  name. `v3::ops` edits a definition all-or-nothing. Format 2 is
+  unchanged.
+  [Design primitives spec](docs/specs/3868-design-primitives.md#5-the-declarative-component-format).
+
 - **`display: none`** (`runtime-shared` minor, `runtime-layout` minor,
   `css` minor, `wire` minor, `dev-client` / `dev-server` patch,
   `backend-ios-core` / `backend-ios-mobile` / `backend-macos` /

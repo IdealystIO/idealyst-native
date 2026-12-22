@@ -1,0 +1,34 @@
+//! Format 3: declarative components and screens, primitives first
+//! (docs/specs/3868-design-primitives.md §5).
+//!
+//! - [`Definition`]: one `*.component.json` (or screen) — typed props,
+//!   sheets in the framework's own style vocabulary, and a body of
+//!   primitives, components, slots, `if`, `match` and `for` nodes.
+//! - [`Expr`] and [`Action`]: the closed pass-1 expression and action
+//!   forms; pass 2's forms parse and are refused by the check by name.
+//! - [`check()`]: the definition against the framework manifest
+//!   (`design-manifest`) and the project ([`Scope`]).
+//! - [`ops`]: edit operations, all-or-nothing.
+//!
+//! Format 2 (the parent module) stays until the format-3 interpreter
+//! replaces it (§11.3).
+
+pub mod check;
+pub mod def;
+pub mod expr;
+pub mod omap;
+pub mod ops;
+pub mod theme_only;
+pub mod value;
+
+pub use check::{check, used_actions, Scope, ToneGroup, NEEDS_SIGNALS};
+pub use def::{
+    Arm, Axis, Compound, DefKind, Definition, Literal, Node, NodeKind, PropDecl, PropType, Restyle, Rules, Sheet,
+    StyleBinding, FORMAT_3,
+};
+pub use expr::{Action, Expr, TemplatePart};
+pub use omap::OrderedMap;
+pub use ops::{apply, Op, Place};
+
+#[cfg(test)]
+mod tests;

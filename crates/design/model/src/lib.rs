@@ -14,6 +14,11 @@
 //! - [`check()`]: validation layers 1–3 (schema, bindings, theme); errors
 //!   block generation.
 //!
+//! [`v3`] is format 3, declarative components and screens built from
+//! the framework's primitives and checked against `design-manifest`
+//! (`docs/specs/3868-design-primitives.md` §5). It sits beside format 2
+//! until the format-3 interpreter replaces it.
+//!
 //! Data only (serde): the crate builds for wasm32.
 
 /// Lowercase tags with checked props in the primitives palette.
@@ -28,6 +33,7 @@ pub mod ops;
 pub mod scaffold;
 pub mod spell;
 pub mod stock;
+pub mod v3;
 pub mod value;
 pub mod vocab;
 

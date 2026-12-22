@@ -10,3 +10,10 @@ description = "The design model: a screen or component as typed data in idealyst
 # the browser with this same code).
 serde = { workspace = true }
 serde_json = { workspace = true }
+# The framework manifest's data types (format 3's vocabulary), without the
+# generator, so this crate stays data only.
+design-manifest = { workspace = true }
+
+[dev-dependencies]
+# Format 3's check tests run against the manifest of this framework.
+design-manifest = { workspace = true, features = ["generate"] }

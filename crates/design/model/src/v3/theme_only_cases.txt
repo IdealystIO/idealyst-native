@@ -1,0 +1,29 @@
+# The theme-only predicates' shared table: `predicate|input|verdict`.
+# Read by the tests of both copies of the predicates:
+#   crates/tools/lint/src/rules/theme_only.rs
+#   crates/design/model/src/v3/theme_only.rs
+# Change a predicate in one place and the other copy's test fails here.
+colour_property|background|true
+colour_property|border_top_color|true
+colour_property|caret_color|true
+colour_property|shadow|true
+colour_property|tint|true
+colour_property|padding_top|false
+colour_property|width|false
+size_property|padding_left|true
+size_property|margin_top|true
+size_property|border_top_left_radius|true
+size_property|row_gap|true
+size_property|font_size|true
+size_property|width|false
+size_property|border_top_width|false
+size_property|line_height|false
+colour_literal|#fff|true
+colour_literal|#ff0000|true
+colour_literal|#ff000080|true
+colour_literal| rgba(0, 0, 0, 0.5)|true
+colour_literal|hsl(10, 50%, 50%)|true
+colour_literal|#ggg|false
+colour_literal|#12345|false
+colour_literal|red|false
+colour_literal|Inter|false

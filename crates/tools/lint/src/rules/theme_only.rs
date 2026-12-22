@@ -22,6 +22,12 @@ use crate::diagnostic::RawDiag;
 
 pub(crate) const RULE: &str = "theme-only";
 
+// The three predicates below are copied into the design model's
+// `crates/design/model/src/v3/theme_only.rs`, which gives the same advice
+// over JSON sheets and can't depend on this crate (it builds for wasm32).
+// Keep both in step: the table in
+// `crates/design/model/src/v3/theme_only_cases.txt` runs against each copy.
+
 /// Properties a theme's colours decide (`StyleRules` field names).
 fn colour_property(name: &str) -> bool {
     name.contains("color") || name.contains("background") || matches!(name, "fill" | "stroke" | "tint" | "shadow")
@@ -253,5 +259,25 @@ fn chart() -> StyleRules {
         let src = r##"fn install() { let _ = Color::from("#335"); }"##;
         assert_eq!(rules(src, "src/charts.rs").len(), 1);
         assert!(rules(src, "src/brand.rs").is_empty());
+    }
+
+    /// The design model's copy of the predicates runs the same table
+    /// (see the comment above `colour_property`).
+    #[test]
+    fn predicates_match_the_design_model_copy() {
+        let table = include_str!("../../../../design/model/src/v3/theme_only_cases.txt");
+        let mut n = 0;
+        for line in table.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            let [pred, input, verdict] = line.split('|').collect::<Vec<_>>()[..] else { panic!("bad line `{line}`") };
+            let got = match pred {
+                "colour_property" => super::colour_property(input),
+                "size_property" => super::size_property(input),
+                "colour_literal" => super::colour_literal(input),
+                other => panic!("unknown predicate `{other}`"),
+            };
+            assert_eq!(got.to_string(), verdict, "{line}");
+            n += 1;
+        }
+        assert!(n >= 10);
     }
 }
