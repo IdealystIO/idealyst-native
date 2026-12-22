@@ -25,8 +25,31 @@ extern "C" {
     fn vocabulary_input() -> String;
     #[wasm_bindgen(js_namespace=parent)]
     fn design_ready(child: &JsValue, metadata: String, inspect: JsValue, revise: JsValue);
+    /// The page's 5-argument form: a format-3 frame also hands over its
+    /// `control` (mode, theme, props).
+    #[wasm_bindgen(js_namespace=parent, js_name=design_ready)]
+    fn design_ready_v3(child: &JsValue, metadata: String, inspect: JsValue, revise: JsValue, control: JsValue);
+    /// A format-3 frame's root `emit`, `{"event","args"}`. Caught: a page
+    /// that doesn't listen (the drop page) leaves it undefined.
+    #[wasm_bindgen(catch, js_namespace=parent)]
+    fn design_event(child: &JsValue, event: String) -> Result<(), JsValue>;
     #[wasm_bindgen(thread_local_v2,js_name=window)]
     static CHILD: JsValue;
+    /// This frame's window and its address, read for the `mode` the page
+    /// put in it (`render.html?mode=dark`).
+    type FrameWindow;
+    #[wasm_bindgen(method, getter)]
+    fn location(this: &FrameWindow) -> FrameLocation;
+    type FrameLocation;
+    #[wasm_bindgen(method, getter)]
+    fn search(this: &FrameLocation) -> String;
+}
+
+/// The `mode` in this frame's address, if any: the studio mounts one frame
+/// per mode with **Both** and otherwise names the mode it shows.
+fn address_mode() -> Option<String> {
+    let search = CHILD.with(|w| w.unchecked_ref::<FrameWindow>().location().search());
+    search.trim_start_matches('?').split('&').find_map(|pair| pair.strip_prefix("mode=")).filter(|m| !m.is_empty()).map(str::to_owned)
 }
 
 #[derive(serde::Deserialize)]
@@ -135,7 +158,11 @@ fn palette() -> Result<Palette, String> {
 }
 
 fn load() -> Result<Element, String> {
-    let request: Request = serde_json::from_str(&design_input()).map_err(|e| e.to_string())?;
+    let input = design_input();
+    if crate::v3::is_format3(&serde_json::from_str::<serde_json::Value>(&input).ok().and_then(|r| r["source"].as_str().map(str::to_owned)).unwrap_or_default()) {
+        return load_v3(&input);
+    }
+    let request: Request = serde_json::from_str(&input).map_err(|e| e.to_string())?;
     let palette = palette()?;
     let v = palette.vocabulary();
     let (app, models) = stock::open(&request.source)?;
@@ -343,4 +370,59 @@ fn Routes(
             }
         }
     }
+}
+
+/// A format-3 upload's frame (`crate::v3`): the interpreter's drawing,
+/// with `revise` and `control` handed to the page and each root `emit`
+/// reported to it.
+fn load_v3(input: &str) -> Result<Element, String> {
+    let mut request: crate::v3::Request = serde_json::from_str(input).map_err(|e| e.to_string())?;
+    if let Some(mode) = address_mode() {
+        request.mode = Some(mode);
+    }
+    let on_emit: Rc<dyn Fn(serde_json::Value)> = Rc::new(|event| {
+        CHILD.with(|child| {
+            let _ = design_event(child, event.to_string());
+        })
+    });
+    let frame = crate::v3::Frame::new(&request, on_emit)?;
+    let body = frame.view();
+    let name = frame.name();
+    let title = match frame.showing() {
+        Some((theme, mode)) => format!("Format 3 · theme {theme} · {mode} · {name}"),
+        None => format!("Format 3 · no theme · {name}"),
+    };
+    let ids = frame.clone();
+    let inspect = Closure::once_into_js(move || {
+        let robot = Robot::new();
+        let nodes: Vec<String> = ids
+            .node_ids()
+            .into_iter()
+            .filter_map(|id| {
+                let el = robot.find(Query::test_id(&id))?;
+                Some(format!("{id}{}", el.label.as_ref().map_or_else(String::new, |s| format!(" · {s}"))))
+            })
+            .collect();
+        json!({"nodes": nodes, "styles": {}}).to_string()
+    });
+    let revising = frame.clone();
+    let revise = Closure::<dyn Fn(String) -> String>::new(move |source: String| {
+        let answer = revising.revise(&source).to_string();
+        runtime_shared::host::request_flush();
+        answer
+    })
+    .into_js_value();
+    let controlled = frame.clone();
+    let control = Closure::<dyn Fn(String) -> String>::new(move |message: String| {
+        let answer = match serde_json::from_str(&message) {
+            Ok(m) => controlled.control(&m),
+            Err(e) => json!({"error": e.to_string()}),
+        };
+        // A call from the page the backend never sees: commit its writes.
+        runtime_shared::host::request_flush();
+        answer.to_string()
+    })
+    .into_js_value();
+    CHILD.with(|child| design_ready_v3(child, json!({"title": title, "notes": [], "format": 3}).to_string(), inspect, revise, control));
+    Ok(body)
 }

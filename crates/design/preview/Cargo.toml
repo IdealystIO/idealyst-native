@@ -12,6 +12,8 @@ targets = ["web"]
 
 [dependencies]
 design-model.workspace = true
+# The format-3 path (`src/v3.rs`) reads the manifest an upload carries.
+design-manifest.workspace = true
 design-live = { workspace = true, features = ["previews"] }
 runtime-core = { workspace = true, features = ["previews", "robot", "async-driver"] }
 runtime-vocabulary.workspace = true
@@ -29,6 +31,13 @@ wasm-bindgen = "0.2"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 design-host.workspace = true
+
+[dev-dependencies]
+# `src/v3/tests.rs`: frames mounted on the recording scene host, found by
+# their test ids.
+host-mock = { workspace = true }
+runtime-vocabulary = { workspace = true, features = ["robot"] }
+runtime-scene.workspace = true
 
 [build-dependencies]
 design-codegen.workspace = true

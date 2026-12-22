@@ -12,6 +12,10 @@
 //! mount here (the event streams are inert off wasm), so the stage holds
 //! its "Waiting for the design" message, which takes the renders' seat.
 //!
+//! A format-3 design adds the mode switch and theme picker to the footer
+//! and, for a component, the props harness and event log to the sidebar
+//! above the Images panel (spec 3868 WP-F).
+//!
 //! The Images panel (website builder UI-4) sits in the sidebar under the
 //! file list: its empty state, a listed image with its path, size and copy
 //! controls, an upload in progress and a failed one.
@@ -26,7 +30,7 @@ use runtime_layout::{AvailableSpace, Frame, LayoutNode, LayoutTree, Size};
 
 use super::{Studio, StudioPage};
 use crate::assets::{Upload, Why};
-use crate::logic::Entry;
+use crate::logic::{Control, Design3, Entry, HarnessProp};
 
 const CHAR_ADVANCE: f32 = 8.0;
 const LINE_HEIGHT: f32 = 20.0;
@@ -293,4 +297,67 @@ fn images_panel_shows_an_upload_and_why_one_failed() {
     let failed = lay_out(WIDE, |s| s.images.upload.set(Upload::Failed { name: "notes.txt".into(), why: Why::NotImage }));
     failed.must_text("notes.txt wasn't added");
     failed.must_text("It isn't an image: use png, jpg, webp, gif, svg, avif or ico.");
+}
+
+/// A format-3 component with a light and a dark mode, two themes, a bool
+/// prop its `on_change` updates, a text prop, and one logged event.
+fn format3(s: Studio) {
+    let prop = |name: &str, control: Control, updates: Option<&str>| HarnessProp {
+        name: name.into(),
+        control,
+        default: None,
+        optional: false,
+        updates: updates.map(str::to_owned),
+        doc: String::new(),
+    };
+    s.d3.design.set(Some(Design3 {
+        kind: "component".into(),
+        props: vec![prop("checked", Control::Bool, None), prop("label", Control::Text, None), prop("on_change", Control::Event, Some("checked"))],
+        themes: vec!["brand".into(), "night".into()],
+        theme: Some("brand".into()),
+        light_and_dark: true,
+    }));
+    s.d3.theme.set("brand".into());
+    s.d3.events.set(vec![(0, "on_change(true) → checked".into())]);
+}
+
+/// The format-3 controls (spec 3868 WP-F): the mode switch and theme
+/// picker join the footer's start, **Follow edits** stays at its end;
+/// the props harness and the event log sit in the sidebar above the
+/// Images panel; and the stage doesn't move for any of them.
+#[test]
+fn format3_controls_join_the_footer_and_the_sidebar() {
+    for window @ (width, height) in [NARROW, WIDE] {
+        let plain = lay_out(window, |_| {});
+        let laid = lay_out(window, format3);
+        for name in ["Light", "Dark", "System", "Theme: brand"] {
+            let f = laid.must_text(name);
+            assert!(f.y >= height - FOOTER_MAX_HEIGHT * 2.0 && f.y + f.height <= height + 0.5, "{name} in the footer at {window:?}: {f:?}");
+        }
+        let follow = laid.must_text("Follow edits");
+        assert!(follow.x > width / 2.0, "Follow edits still at the far end at {window:?}: {follow:?}");
+        let props = laid.must_text("Props");
+        let checked = laid.must_text("checked");
+        laid.must_text("label");
+        let events = laid.must_text("Events");
+        let line = laid.must_text("on_change(true) → checked");
+        let images = laid.must_text("Images");
+        assert!(props.y < checked.y && checked.y < events.y && events.y < line.y && line.y < images.y, "props, then events, then images at {window:?}");
+        let waiting = laid.must_text("Waiting for the design");
+        assert!(props.x + props.width < waiting.x, "the harness in the sidebar, beside the stage, at {window:?}");
+        assert_eq!(plain.must_text("Waiting for the design").x, waiting.x, "the stage keeps its place at {window:?}");
+    }
+}
+
+/// A screen has no props: no harness, no log; and a design with one theme
+/// and no dark mode shows neither the mode switch nor the theme picker.
+#[test]
+fn a_screen_with_one_light_theme_shows_no_format3_controls() {
+    let laid = lay_out(WIDE, |s| {
+        s.d3.design.set(Some(Design3 { kind: "screen".into(), themes: vec!["brand".into()], theme: Some("brand".into()), ..Design3::default() }));
+        s.d3.theme.set("brand".into());
+    });
+    for name in ["Props", "Events", "Dark", "System", "Theme: brand"] {
+        assert!(laid.text(name).is_none(), "no {name:?} for a screen with one light theme");
+    }
 }

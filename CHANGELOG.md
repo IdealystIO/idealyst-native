@@ -2292,6 +2292,25 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **The live studio and `design_preview` draw format 3, with a mode
+  switch, theme picker, props harness and event log** (`design-studio`,
+  `design-preview`, `design-mcp`; unpublished; #3878). The live preview
+  pushes a format-3 upload for a format-3 file: the file, the project
+  components it places, its app, the token set, the themes and the
+  manifest. design-preview's renderer draws it with design-live's
+  interpreter (`design_preview::v3::Frame`). Each frame takes a mode,
+  theme or props from the page in place, and reports each root `emit`.
+  The studio's footer gains a mode switch (Light, Dark, Both side by
+  side, System) when the theme has a light and a dark mode, and a theme
+  picker when the design offers several themes. Its sidebar gains a props
+  harness and an event log for an opened component. An event whose prop
+  declares `updates` sets that prop in the harness, so placed controlled
+  components respond to clicks. `design_preview` draws a format-3 file
+  in headless Chromium (`theme` = light, dark or system; `state` = the
+  component's props), and natively with `--project-host` through
+  design-host's format-3 render op.
+  [Live preview](crates/design/README.md#live-preview).
+
 - **design_generate writes format 3 as Rust** (`design-codegen` minor,
   `design-mcp` minor; #3882). `design_codegen::v3` generates a
   definition as a `#[component(declarative)]` fn in the subset the

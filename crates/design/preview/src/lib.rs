@@ -1,4 +1,6 @@
 //! Stock kit renderer. The outer page owns the file picker and viewport.
+//! Format-3 uploads draw through [`v3`], with design-live's interpreter.
+pub mod v3;
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(target_arch = "wasm32")]

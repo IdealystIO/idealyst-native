@@ -3,8 +3,11 @@
 //! `design_edit`, `design_check` and `vocabulary` read and write format-3
 //! token sets, themes, definitions and apps (`design_mcp::format3`).
 //! `design_generate` writes their Rust (`format3::generate`, through
-//! `design_codegen::v3`). `design_preview` refuses a format-3 file by name
-//! for now. Format-2 files are refused by the format-3 tools (D-5: no
+//! `design_codegen::v3`). `design_preview` draws a format-3 file with the
+//! interpreter: in headless Chromium through the renderer's format-3 path,
+//! or natively through the project host's render op (`--project-host`),
+//! from the same upload the live preview draws (`live::source3`). It still
+//! draws a format-2 file as before; the other tools refuse one (D-5: no
 //! migration).
 
 use std::collections::BTreeMap;
@@ -488,12 +491,86 @@ impl DesignService {
         (text, errors)
     }
 
-    /// Why `tool` can't take `path` yet, when it is a format-3 file.
-    fn format3_pending(&self, path: &str, tool: &str, lands_with: &str) -> Option<String> {
-        let text = std::fs::read_to_string(self.file(path).ok()?).ok()?;
-        let raw: Json = serde_json::from_str(&text).ok()?;
-        (raw.get("format").and_then(Json::as_u64) == Some(3))
-            .then(|| format!("{tool} doesn't take format 3 yet: {path} {lands_with}. design_check checks it meanwhile."))
+    /// `design_preview` of a format-3 file: the upload the live preview
+    /// draws (`live::source3`), drawn by the renderer's format-3 path in
+    /// headless Chromium at each width. `theme` picks the mode (`light`,
+    /// `dark`, `system`); `state` sets the opened component's props, as
+    /// model literals. `--project-host` previews send the same upload to
+    /// design-host's render op, which draws it with the interpreter's still
+    /// mode over SSR.
+    fn preview3(&self, req: PreviewRequest) -> Result<CallToolResult, McpError> {
+        let mode = match req.theme.as_deref() {
+            Some("probe") => return fail("theme=probe is format 2's kit check; a format-3 design's tokens are its own (design_check reports raw values)."),
+            Some(mode @ ("light" | "dark" | "system")) => Some(mode),
+            Some(other) => return fail(format!("theme `{other}`: a format-3 preview takes light, dark or system")),
+            None => None,
+        };
+        let root = tri!(self.root());
+        let natives = self.natives().0;
+        let source = tri!(crate::live::source3(&root, &req.path, &natives).map_err(anyhow::Error::msg));
+        let props = req.state.clone().unwrap_or(json!({}));
+        let widths = req.widths.clone().unwrap_or_else(|| vec![390., 1280.]);
+        let mut content = Vec::new();
+        let mut text = String::new();
+        if self.project_host {
+            let name = std::path::Path::new(&req.path).file_name().map(|n| n.to_string_lossy().split('.').next().unwrap_or_default().to_owned()).unwrap_or_default();
+            let preview_dir = tri!(self.host()).lock().unwrap().project().preview_dir();
+            let _ = std::fs::create_dir_all(&preview_dir);
+            for w in widths {
+                let (rendered, note) = tri!(self.host_request(json!({
+                    "op": "render", "source": source, "route": req.route, "mode": mode, "props": props,
+                    "request": {"width": w, "height": 900.0},
+                })));
+                if let Some(note) = note {
+                    text += &format!("{note}\n");
+                }
+                let showing = match (rendered["showing"]["theme"].as_str(), rendered["showing"]["mode"].as_str()) {
+                    (Some(theme), Some(mode)) => format!(" · {theme} · {mode}"),
+                    _ => String::new(),
+                };
+                let outline: Vec<design_model_outline::Entry> = serde_json::from_value(rendered["outline"].clone()).unwrap_or_default();
+                text += &format!("== {w}px{showing}\n{}", design_model_outline::text(&outline));
+                for n in rendered["notes"].as_array().into_iter().flatten() {
+                    text += &format!("note: {}\n", n.as_str().unwrap_or_default());
+                }
+                if req.image.unwrap_or(true) {
+                    let html = preview_dir.join(format!("{}-{w}.html", snake_case(&name)));
+                    let png = html.with_extension("png");
+                    let _ = std::fs::write(&html, rendered["document"].as_str().unwrap_or_default());
+                    match screenshot(&html, &png, w as u32, 900) {
+                        Ok(bytes) => {
+                            text += &format!("image: {}\n", png.display());
+                            content.push(Content::image(base64::engine::general_purpose::STANDARD.encode(bytes), "image/png"));
+                        }
+                        Err(e) => text += &format!("no image: {e}\n"),
+                    }
+                }
+            }
+            text += self.preview_line(&req.path).trim_start();
+            content.insert(0, Content::text(text));
+            return Ok(CallToolResult::success(content));
+        }
+        let request = json!({"source": source, "route": req.route, "mode": mode, "props": props});
+        let mut browser = self.browser.lock().unwrap();
+        if browser.is_none() {
+            *browser = Some(tri!(Browser::launch(self.stock_root().ok())));
+        }
+        for w in widths {
+            let (outline, image) = match browser.as_mut().unwrap().render(&request, w as u32, req.image.unwrap_or(true)) {
+                Ok(data) => data,
+                Err(e) => {
+                    *browser = None;
+                    return fail(format!("{e:#}"));
+                }
+            };
+            text += &format!("== {w}px\n{outline}\n");
+            if let Some(png) = image {
+                content.push(Content::image(png, "image/png"));
+            }
+        }
+        text += self.preview_line(&req.path).trim_start();
+        content.insert(0, Content::text(text));
+        Ok(CallToolResult::success(content))
     }
 
     /// Write `files` (each new) and note them as seen; nothing is written
@@ -908,10 +985,10 @@ impl DesignService {
         ok(report + &self.preview_line(&req.path))
     }
 
-    #[tool(description = "Format 2 only until the format-3 interpreter lands. Preview with the stock kit in Chromium (or native with --project-host) at phone and desktop width: an outline of which nodes' text rendered, notes on what only runs in the app, and a PNG per width, for you to read. theme=probe lists escape nodes whose look didn't follow the theme. The person watches the live preview URL instead.")]
+    #[tool(description = "Preview with the stock kit in Chromium (or native with --project-host) at phone and desktop width: an outline of which nodes' text rendered, notes on what only runs in the app, and a PNG per width, for you to read. theme=probe lists escape nodes whose look didn't follow the theme. A format-3 file draws with the interpreter (stock, or natively with --project-host): theme=light|dark|system picks the mode, state sets a component's props as model literals. The person watches the live preview URL instead.")]
     async fn design_preview(&self, Parameters(req): Parameters<PreviewRequest>) -> Result<CallToolResult, McpError> {
-        if let Some(why) = self.format3_pending(&req.path, "design_preview", "is drawn once the format-3 interpreter lands (WP-E in docs/specs/3868-design-primitives.md)") {
-            return fail(why);
+        if crate::live::is_format3(&tri!(self.file(&req.path))) {
+            return self.preview3(req);
         }
         if !self.project_host {
             let source = tri!(self.stock_source(&req.path, req.try_legacy.unwrap_or(false)));
@@ -1198,7 +1275,7 @@ are allowed; the check warns on them (theme-only), as it does for hand-written R
 component is a pure function of its props, and an event emits to the caller ({\"emit\": \"on_change\"}). Workflow: \
 design_new (a screen or component scaffold; the first one also writes a starter token set and theme) -> vocabulary -> \
 design_edit (ops, all or none) -> design_check -> design_generate (write=true: the Rust under src/design/). \
-design_preview takes format 2 only for now. Format-2 files (with a kit or a tree) are retired with no migration. \
+design_preview draws a format-3 file (theme=light|dark|system picks the mode; state sets a component's props). Format-2 files (with a kit or a tree) are retired with no migration. \
 design_guide reads the Rust design advice (skills, recipes, layout rules) for hand-written apps. Results that write \
 or show a file end with `Preview: <url>`: the project's live preview; give the person that URL once. Images: an \
 image primitive's src is a project image, /assets/<name> (design_asset list shows them with their sizes), or any \

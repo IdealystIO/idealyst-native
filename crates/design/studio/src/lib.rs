@@ -22,15 +22,24 @@
 //! one to upload it, then copy its path or a reference for the agent
 //! ([`assets`]).
 //!
-//! The renders are still design-live's `DesignView`, so every node carries
-//! its model id as its test id: what a later node picker reads.
+//! A format-3 design draws through the renderer's format-3 path
+//! (design-live's interpreter) and gets its controls ([`design3`]): a mode
+//! switch (Light, Dark, Both side by side, System) and a theme picker in
+//! the footer, and in the sidebar a props harness for the opened component
+//! that holds the values its `updates` events report, and an event log.
+//!
+//! The renders are still design-live's (`DesignView` for format 2, the
+//! interpreter's `DefinitionView` for format 3), so every node carries its
+//! model id as its test id: what a later node picker reads.
 
 mod assets;
 mod bridge;
+mod design3;
 pub mod logic;
 mod shell;
 
 pub use assets::AssetsLabels;
+pub use design3::DesignLabels;
 pub use shell::app;
 
 /// The scene handlers the studio needs: the web view its renders sit in.

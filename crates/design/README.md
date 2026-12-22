@@ -10,9 +10,17 @@ design-mcp writes and checks format 3: components, screens, token sets,
 themes and apps as data, in the framework's own vocabulary
 (docs/specs/3868-design-primitives.md). Format 2 and its kit tier are
 retired with no migration (D-5). `design_new`, `design_get`,
-`design_edit` and `design_check` refuse a format-2 file by name. The
-format-2 sections below describe what `design_preview` still does; it
-refuses a format-3 file for now. `design_generate` takes format 3 only.
+`design_edit` and `design_check` refuse a format-2 file by name.
+`design_preview` and the live preview draw format 3 with design-live's
+interpreter (the renderer's format-3 path). For a format-3 file
+`design_preview`'s `theme` picks the mode (`light`, `dark` or `system`)
+and `state` sets a component's props as model literals
+(`{"checked": {"bool": true}}`). `design_preview --project-host` draws a
+format-3 file natively: the project host's render op takes the same
+upload and controls and draws it with the project's own components
+linked. The format-2 sections below describe what
+`design_preview` does for a format-2 file. `design_generate` takes format
+3 only.
 
 The files live under `design/`. Each file's kind comes from its `kind`
 field, not its name.
@@ -178,6 +186,27 @@ a browser. Nothing else to run.
 - **Apps.** Point it at an `*.app.json` and it assembles the route
   screens itself, exactly as `design_preview` does. The route picker
   chooses the first screen, and navigation inside the render works.
+- **Format 3.** A format-3 file draws with design-live's interpreter,
+  with the project's token set and themes. The upload the page gets holds
+  the file, every project component it places, the app it runs under,
+  the token set, the themes and the framework manifest, and the page
+  watches every file under `design/`. When the theme has a light and a
+  dark mode, the footer adds a mode switch: Light, Dark, Both and System
+  (the default, following the OS). Light, Dark and System re-tint every
+  render in place, so state and scroll stay. Both shows every width twice,
+  light beside dark, each captioned with its mode. When the design
+  offers several themes (the app's, or every theme in a project without
+  an app) a theme picker joins it, and also switches in place.
+- **Props harness and event log.** Open a component and the sidebar
+  shows its props above the Images panel: a field, switch or picker per
+  text, number, icon, image, bool, choice and tone prop (lists, records,
+  slots and tokens keep their defaults). A value set there goes to every
+  render; **Reset** puts every prop back to its default. Under the props,
+  **Events** lists each event the component sends from a render, newest
+  first, as `on_change(true)`. An event whose prop declares `updates`
+  (Checkbox's `on_change` reports `checked`) also sets that prop, so a
+  placed controlled component responds to clicks (`on_change(true) →
+  checked`). The harness and log start empty for each file opened.
 - **Images.** The renders draw images from the project's `assets/`
   folder, named `/assets/<name>` in a model, and from any `https://`
   address. Set either as an `Image`'s `src` or the `image` primitive's

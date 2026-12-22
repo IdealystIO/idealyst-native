@@ -5,9 +5,12 @@
 //! A render frame (`render.html`, design-preview's renderer) reads its
 //! request with `parent.design_input()` and the kit vocabulary with
 //! `parent.vocabulary_input()` while it builds, then reports with
-//! `parent.design_ready(window, metadata, inspect, revise)`. [`install`]
-//! defines those three on this page's window; `revise` is how a drawn frame
-//! takes a new revision in place, kept here until its frame goes away.
+//! `parent.design_ready(window, metadata, inspect, revise, control)`.
+//! A format-3 frame also calls `parent.design_event(window, event)` for
+//! each `emit` at its root (`{"event", "args"}`). [`install`] defines those
+//! four on this page's window; `revise` is how a drawn frame takes a new
+//! revision in place and `control` how it takes a mode, theme or props
+//! (format 3 only), both kept here until the frame goes away.
 //!
 //! Every callback here runs outside the framework's dispatch, so the
 //! caller's handlers end with `runtime_shared::host::request_flush()`.
@@ -23,8 +26,9 @@ mod web {
     std::thread_local! {
         static REQUEST: RefCell<String> = const { RefCell::new(String::new()) };
         static VOCABULARY: RefCell<String> = const { RefCell::new(String::new()) };
-        /// Each drawn frame's window and its `revise`.
-        static FRAMES: RefCell<Vec<(JsValue, JsValue)>> = const { RefCell::new(Vec::new()) };
+        /// Each drawn frame's window, its `revise`, and its `control` (a
+        /// format-3 frame's; `undefined` otherwise).
+        static FRAMES: RefCell<Vec<(JsValue, JsValue, JsValue)>> = const { RefCell::new(Vec::new()) };
     }
 
     fn window() -> JsValue {
@@ -32,8 +36,9 @@ mod web {
     }
 
     /// Define the frames' hooks on this window. `on_ready` gets each frame's
-    /// report (`{"title","notes"}` or `{"error"}`).
-    pub fn install(on_ready: impl Fn(String) + 'static) {
+    /// report (`{"title","notes"}` or `{"error"}`), `on_event` each root
+    /// `emit` a format-3 frame reports.
+    pub fn install(on_ready: impl Fn(String) + 'static, on_event: impl Fn(String) + 'static) {
         let w = window();
         let input = Closure::new_with_args(|_| REQUEST.with(|r| JsValue::from_str(&r.borrow())));
         let vocabulary = Closure::new_with_args(|_| VOCABULARY.with(|v| JsValue::from_str(&v.borrow())));
@@ -41,13 +46,21 @@ mod web {
             let metadata = args.get(1).and_then(JsValue::as_string).unwrap_or_default();
             if let (Some(child), Some(revise)) = (args.first(), args.get(3)) {
                 if revise.is_function() {
-                    FRAMES.with(|f| f.borrow_mut().push((child.clone(), revise.clone())));
+                    let control = args.get(4).cloned().unwrap_or_else(JsValue::undefined);
+                    FRAMES.with(|f| f.borrow_mut().push((child.clone(), revise.clone(), control)));
                 }
             }
             on_ready(metadata);
             JsValue::undefined()
         });
+        let event = Closure::new_with_args(move |args: &[JsValue]| {
+            if let Some(data) = args.get(1).and_then(JsValue::as_string) {
+                on_event(data);
+            }
+            JsValue::undefined()
+        });
         // The page's life: the window holds them.
+        let _ = w.set("design_event", &event.into_js_value());
         let _ = w.set("design_input", &input.into_js_value());
         let _ = w.set("vocabulary_input", &vocabulary.into_js_value());
         let _ = w.set("design_ready", &ready.into_js_value());
@@ -76,11 +89,11 @@ mod web {
     pub fn revise_all(source: &str) -> Vec<String> {
         FRAMES.with(|frames| {
             let mut frames = frames.borrow_mut();
-            frames.retain(|(child, _)| !child.get("closed").map(|c| c.truthy()).unwrap_or(true));
+            frames.retain(|(child, _, _)| !child.get("closed").map(|c| c.truthy()).unwrap_or(true));
             let arg = JsValue::from_str(source);
             frames
                 .iter()
-                .map(|(_, revise)| match revise.call(&JsValue::undefined(), &[&arg]) {
+                .map(|(_, revise, _)| match revise.call(&JsValue::undefined(), &[&arg]) {
                     Ok(answer) => answer.as_string().unwrap_or_default(),
                     Err(e) => serde_json::json!({"error": format!("{e:?}")}).to_string(),
                 })
@@ -90,6 +103,25 @@ mod web {
 
     pub fn frame_count() -> usize {
         FRAMES.with(|f| f.borrow().len())
+    }
+
+    /// Hand `message` (`{"mode"}`, `{"theme"}`, `{"props"}`) to each drawn
+    /// format-3 frame; each answer as the frame gave it (`{}` or
+    /// `{"error"}`). A frame with no `control` is skipped.
+    pub fn control_all(message: &str) -> Vec<String> {
+        FRAMES.with(|frames| {
+            let mut frames = frames.borrow_mut();
+            frames.retain(|(child, _, _)| !child.get("closed").map(|c| c.truthy()).unwrap_or(true));
+            let arg = JsValue::from_str(message);
+            frames
+                .iter()
+                .filter(|(_, _, control)| control.is_function())
+                .map(|(_, _, control)| match control.call(&JsValue::undefined(), &[&arg]) {
+                    Ok(answer) => answer.as_string().unwrap_or_default(),
+                    Err(e) => serde_json::json!({"error": format!("{e:?}")}).to_string(),
+                })
+                .collect()
+        })
     }
 
     /// GET `url` as text.
@@ -230,7 +262,7 @@ pub use web::*;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod inert {
-    pub fn install(_: impl Fn(String) + 'static) {}
+    pub fn install(_: impl Fn(String) + 'static, _: impl Fn(String) + 'static) {}
     pub fn set_request(_: String) {}
     pub fn request() -> String {
         String::new()
@@ -242,6 +274,9 @@ mod inert {
     }
     pub fn frame_count() -> usize {
         0
+    }
+    pub fn control_all(_: &str) -> Vec<String> {
+        Vec::new()
     }
     pub fn fetch_text(_: &str, _: impl FnOnce(Result<String, String>) + 'static) {}
     pub async fn get_text(_: &str) -> Result<String, String> {

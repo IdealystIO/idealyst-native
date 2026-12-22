@@ -173,18 +173,20 @@ async fn regression_format_2_files_are_refused_by_new_edit_check_and_get() -> Re
     Ok(())
 }
 
-/// Until the format-3 interpreter and codegen land, design_preview and
-/// design_generate say so instead of failing on the file's shape.
+/// design_preview draws a format-3 file (live::source3's upload, through
+/// the renderer's format-3 path); what it can't take is named.
 #[tokio::test]
-async fn design_preview_and_generate_refuse_format_3_by_name() -> Result<()> {
+async fn design_preview_takes_format_3_and_names_what_it_refuses() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let client = serve(dir.path()).await?;
     let (text, error) = call(&client, "design_new", json!({"name": "Home"})).await?;
     assert!(!error, "{text}");
-    for (tool, want) in [("design_preview", "WP-E"), ("design_generate", "WP-H")] {
-        let (text, error) = call(&client, tool, json!({"path": "design/home.screen.json"})).await?;
-        assert!(error && text.contains("format 3") && text.contains(want), "{tool}: {text}");
-    }
+    // The format-3 branch reads the mode from `theme`: format 2's probe and
+    // an unknown mode are refused by name, before any browser starts.
+    let (text, error) = call(&client, "design_preview", json!({"path": "design/home.screen.json", "theme": "probe"})).await?;
+    assert!(error && text.contains("format 2"), "{text}");
+    let (text, error) = call(&client, "design_preview", json!({"path": "design/home.screen.json", "theme": "sepia"})).await?;
+    assert!(error && text.contains("light, dark or system"), "{text}");
     client.cancel().await?;
     Ok(())
 }

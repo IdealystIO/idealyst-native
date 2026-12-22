@@ -37,7 +37,10 @@
 //!   `assets/`) are [`design_mcp::assets`]'s.
 //! - `/live/events?path=<file>`: a `text/event-stream`. A `revision` event's
 //!   data is `{"revision", "path", "source"}`, where `source` is the upload
-//!   [`DesignService::stock_source`] builds (what `design_preview` draws). A
+//!   [`DesignService::stock_source`] builds (what `design_preview` draws) for
+//!   a format-2 file, or [`source3`]'s format-3 upload for a format-3 one
+//!   (`"format": 3`: the definition, the components it places, the token
+//!   set, the themes and the manifest). A
 //!   `problem` event's data is `{"revision", "path", "error"}`: why the files
 //!   can't be drawn now (unreadable JSON, a missing screen, a failed check).
 //!   The first event describes the files as they are; each later one, a
@@ -54,7 +57,8 @@
 //! and retries once.
 //!
 //! Each event stream polls the modification time and length of the files
-//! its design reads ([`DesignService::source_files`]), so an edit is seen
+//! its design reads ([`DesignService::source_files`]; for format 3 every
+//! JSON file under `design/`, [`source_files3`]), so an edit is seen
 //! whether `design_edit` or another editor wrote it. Polling needs no
 //! platform watcher and costs one `stat` per file per [`POLL`]; a design
 //! is a handful of files.
@@ -360,7 +364,11 @@ impl Watch {
     pub(crate) fn poll(&mut self) -> Option<(&'static str, String)> {
         // Stamp before reading: a write that lands during the read changes
         // the stamp again, so the next poll reads it.
-        let now = stamp(&self.service.source_files(&self.path));
+        let files = match self.service.stock_root() {
+            Ok(root) if is_format3(&root.join(&self.path)) => source_files3(&root, &self.path),
+            _ => self.service.source_files(&self.path),
+        };
+        let now = stamp(&files);
         if self.sent.is_some() {
             if now == self.seen {
                 self.settling = None;
@@ -404,6 +412,11 @@ fn snapshot(service: &DesignService, path: &str) -> Result<String, String> {
     if service.file(path).is_ok_and(|f| !f.exists()) {
         return Err(format!("{path} no longer exists (deleted or moved)"));
     }
+    if let Ok(root) = service.stock_root() {
+        if is_format3(&root.join(path)) {
+            return source3(&root, path, &natives(service));
+        }
+    }
     let source = service.stock_source(path, false).map_err(|e| format!("{e:#}"))?;
     let vocab = service.stock_vocab().map_err(|e| format!("{e:#}"))?;
     let (app, models) = stock::open(&source)?;
@@ -414,6 +427,166 @@ fn snapshot(service: &DesignService, path: &str) -> Result<String, String> {
         }
     }
     Ok(source)
+}
+
+/// Whether `file` is a format-3 design (`"format": 3`). A file that doesn't
+/// read as JSON isn't: the format-2 path reports it as unreadable, and the
+/// next save that fixes it is read again.
+pub(crate) fn is_format3(file: &Path) -> bool {
+    std::fs::read_to_string(file)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Json>(&t).ok())
+        .is_some_and(|v| v.get("format").and_then(Json::as_u64) == Some(u64::from(design_model::v3::FORMAT_3)))
+}
+
+/// The catalogued components a format-3 definition may place with
+/// `"native": true`, by path with their prop names: the stock catalog's.
+/// Empty when it can't be read; the check then names each placement.
+fn natives(service: &DesignService) -> std::collections::BTreeMap<String, Vec<String>> {
+    service
+        .stock_vocab()
+        .map(|v| v.components.iter().map(|c| (c.path.clone(), c.fields.iter().map(|f| f.name.clone()).collect())).collect())
+        .unwrap_or_default()
+}
+
+/// The files a format-3 upload reads: every JSON file under `design/`
+/// (a definition reads the components it places, the token set and the
+/// themes, wherever they are under it), and `path` itself, listed even
+/// while it is missing so its arrival is noticed.
+pub(crate) fn source_files3(root: &Path, path: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    json_files(root, &root.join(design_mcp::format3::DESIGN_DIR), 0, &mut found);
+    let mut files: Vec<PathBuf> = found.into_iter().map(|(_, file, _)| file).collect();
+    let own = root.join(path);
+    if !files.contains(&own) {
+        files.push(own);
+    }
+    files
+}
+
+/// The format-3 upload for `path`, what the renderer (design-preview's
+/// `v3` path) draws, checked as `design_check` checks it; or why it can't
+/// be drawn. `natives` are the catalogued components definitions may place.
+///
+/// The upload is one JSON object:
+/// - `"format": 3`, `"path"` (the file opened) and `"kind"` (`component`,
+///   `screen` or `app`);
+/// - `"root"`: the key of the definition to draw (an app's first route's
+///   screen; the renderer picks the route it is asked for);
+/// - `"definitions"`: the opened definition and every project component it
+///   places, directly or through another (an app: every route's screen and
+///   theirs), keyed as the interpreter names them: a screen by its file
+///   path, a component by `app::<Name>`;
+/// - `"app"`: the app file the definition runs under (its routes, for
+///   `navigate` and links, and its themes), or `null`;
+/// - `"tokens"`: the token set, or `null`; `"themes"`: the theme files
+///   (the app's, else every theme in the project), each with its `extends`
+///   bases; `"theme"`: the one to start in (the app's starting theme, else
+///   the first);
+/// - `"manifest"`: the framework manifest the check ran against. The
+///   renderer is handed it because a wasm build doesn't generate one.
+pub(crate) fn source3(root: &Path, path: &str, natives: &std::collections::BTreeMap<String, Vec<String>>) -> Result<String, String> {
+    use design_mcp::format3::{self, File, PROJECT_PREFIX};
+    use design_model::v3::{DefKind, Definition, NodeKind};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let project = format3::Project::load(root);
+    let (app, roots): (Option<&design_model::v3::App>, Vec<&str>) = match project.files.get(path) {
+        Some(File::Definition(_)) => (project.app_for(path), vec![path]),
+        Some(File::App(a)) => (Some(a), a.routes.iter().map(|r| r.screen.as_str()).collect()),
+        Some(other) => return Err(format!("{path} is a {} file: open a screen, component or app to see it drawn", other.kind())),
+        None => return Err(format!("{path}: {}", project.unreadable.get(path).cloned().unwrap_or_else(|| "not a design file under design/".into()))),
+    };
+    // The opened file's check first, then each definition the drawing
+    // reaches, so a broken component it places is named.
+    let mut problems = Vec::new();
+    let (report, errors) = format3::report(&project, path, natives);
+    if errors {
+        problems.push(report);
+    }
+    let by_path: BTreeMap<String, (&str, &Definition)> =
+        project.definitions().map(|(p, d)| (format!("{PROJECT_PREFIX}{}", d.name), (p, d))).collect();
+    let key = |file: &str, d: &Definition| if d.kind == DefKind::Screen { file.to_owned() } else { format!("{PROJECT_PREFIX}{}", d.name) };
+    let mut definitions = BTreeMap::new();
+    let mut checked = BTreeSet::from([path.to_owned()]);
+    let mut queue: Vec<(String, &Definition)> = Vec::new();
+    for file in &roots {
+        match project.files.get(*file) {
+            Some(File::Definition(d)) => queue.push((file.to_string(), d)),
+            // The app's own check names a route whose screen is missing.
+            _ if errors => {}
+            _ => return Err(format!("{file}: not a definition under design/")),
+        }
+    }
+    while let Some((file, def)) = queue.pop() {
+        let name = key(&file, def);
+        if definitions.contains_key(&name) {
+            continue;
+        }
+        if checked.insert(file.clone()) {
+            let (report, errors) = format3::report(&project, &file, natives);
+            if errors {
+                problems.push(format!("{file} (used by {path}): {report}"));
+            }
+        }
+        for node in def.nodes() {
+            if let Some(NodeKind::Component(c)) = node.kind() {
+                if let Some((p, d)) = by_path.get(c) {
+                    queue.push((p.to_string(), d));
+                }
+            }
+        }
+        definitions.insert(name, serde_json::to_value(def).map_err(|e| e.to_string())?);
+    }
+    if !problems.is_empty() {
+        return Err(problems.join("\n"));
+    }
+    let root_key = match project.files.get(roots[0]) {
+        Some(File::Definition(d)) => key(roots[0], d),
+        _ => return Err(format!("{}: not a definition under design/", roots[0])),
+    };
+    // The app's themes, else every theme; each with the bases it extends,
+    // so the renderer resolves them alone.
+    let all: BTreeMap<&str, &design_model::v3::Theme> = project.themes().map(|(_, t)| (t.name.as_str(), t)).collect();
+    let mut names: Vec<String> = match app {
+        Some(a) => a.themes.iter().filter_map(|p| match project.files.get(p) {
+            Some(File::Theme(t)) => Some(t.name.clone()),
+            _ => None,
+        }).collect(),
+        None => all.keys().map(|n| n.to_string()).collect(),
+    };
+    let start = app.and_then(|a| a.starting_theme(&project)).or_else(|| names.first().cloned());
+    // Only these are offered in the theme picker: an `extends` base added
+    // below is there for resolving.
+    let offered = names.clone();
+    let mut i = 0;
+    while i < names.len() {
+        if let Some(base) = all.get(names[i].as_str()).and_then(|t| t.extends.clone()) {
+            if !names.contains(&base) {
+                names.push(base);
+            }
+        }
+        i += 1;
+    }
+    let themes: Vec<Json> = names.iter().filter_map(|n| all.get(n.as_str())).map(|t| serde_json::to_value(t).expect("a theme serializes")).collect();
+    let body = json!({
+        "format": design_model::v3::FORMAT_3,
+        "path": path,
+        "kind": project.files.get(path).map(|f| f.kind()),
+        "root": root_key,
+        "definitions": definitions,
+        "app": app,
+        "tokens": project.token_set().map(|(_, t)| t),
+        "themes": themes,
+        "offered": offered,
+        "theme": start,
+        "manifest": format3::manifest(),
+    })
+    .to_string();
+    if body.len() > stock::MAX_BYTES {
+        return Err(format!("{path}: the design and what it uses exceed {} bytes", stock::MAX_BYTES));
+    }
+    Ok(body)
 }
 
 /// The JSON files under `dir` a design could be (`target`, `node_modules`
@@ -856,6 +1029,214 @@ pub(crate) mod tests {
         assert_eq!(name, "revision");
         assert_eq!(second["revision"], 2);
         assert!(saved_models(&second)[0].contains("\"Preferences\""));
+        Ok(())
+    }
+
+    /// design-live's showcase (an app, two screens, three components, a
+    /// token set and a theme) as a format-3 project.
+    fn showcase() -> Vec<(&'static str, String)> {
+        let f = |name: &str| std::fs::read_to_string(format!("{}/../live/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        vec![
+            ("design/tokens.json", f("tokens.json")),
+            ("design/themes/brand.theme.json", f("brand.theme.json")),
+            ("design/badge.component.json", f("badge.component.json")),
+            ("design/card.component.json", f("showcase/card.component.json")),
+            ("design/tabs.component.json", f("showcase/tabs.component.json")),
+            ("design/home.screen.json", f("showcase/home.screen.json")),
+            ("design/about.screen.json", f("showcase/about.screen.json")),
+            ("design/showcase.app.json", f("showcase/showcase.app.json")),
+        ]
+    }
+
+    fn upload(event: &Json) -> Json {
+        serde_json::from_str(event["source"].as_str().expect("a revision's source")).unwrap()
+    }
+
+    /// The live preview's format-3 upload: an app brings every screen and
+    /// the components they place, keyed as the interpreter names them, with
+    /// its token set, theme and the manifest.
+    #[test]
+    fn serve_pushes_a_format3_app_with_what_it_uses() -> Result<()> {
+        let project = Project::new(&showcase());
+        let mut events = project.events("design/showcase.app.json");
+        let (name, event) = read_event(&mut events)?;
+        assert_eq!(name, "revision", "{event}");
+        let u = upload(&event);
+        assert_eq!(u["format"], 3);
+        assert_eq!(u["kind"], "app");
+        assert_eq!(u["root"], "design/home.screen.json");
+        let keys: Vec<&str> = u["definitions"].as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(keys, ["app::Badge", "app::Card", "app::Tabs", "design/about.screen.json", "design/home.screen.json"]);
+        assert_eq!(u["offered"], json!(["brand"]));
+        assert_eq!(u["theme"], "brand");
+        assert_eq!(u["themes"][0]["name"], "brand");
+        assert_eq!(u["tokens"]["name"], "AppTokens");
+        assert!(u["manifest"]["primitives"].is_array());
+        Ok(())
+    }
+
+    /// A component draws alone, with only what it places; an edit to the
+    /// theme it reads pushes a revision; a component that fails its check
+    /// is a problem naming it.
+    #[test]
+    fn serve_follows_a_format3_component_and_the_files_it_reads() -> Result<()> {
+        let project = Project::new(&showcase());
+        let mut events = project.events("design/card.component.json");
+        let (_, first) = read_event(&mut events)?;
+        let u = upload(&first);
+        assert_eq!(u["kind"], "component");
+        assert_eq!(u["root"], "app::Card");
+        assert_eq!(u["definitions"].as_object().unwrap().keys().collect::<Vec<_>>(), ["app::Card"]);
+
+        let theme = showcase()[1].1.replace("#FFFFFF", "#FAFAFA");
+        project.write("design/themes/brand.theme.json", &theme);
+        let (name, second) = read_event(&mut events)?;
+        assert_eq!(name, "revision");
+        assert!(upload(&second)["themes"][0].to_string().contains("#FAFAFA"));
+
+        let card = showcase()[3].1.replace("color-surface", "color-nowhere");
+        project.write("design/card.component.json", &card);
+        let (name, third) = read_event(&mut events)?;
+        assert_eq!(name, "problem", "{third}");
+        assert!(third["error"].as_str().unwrap().contains("color-nowhere"), "{third}");
+        Ok(())
+    }
+
+    /// A screen that places a broken component is refused, naming the
+    /// component's file.
+    #[test]
+    fn a_format3_screen_names_the_broken_component_it_places() {
+        let files = showcase();
+        let dir = tempfile::tempdir().unwrap();
+        for (path, body) in &files {
+            let body = if *path == "design/tabs.component.json" { body.replace("color-primary", "color-nowhere") } else { body.clone() };
+            let file = dir.path().join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, body).unwrap();
+        }
+        let error = source3(dir.path(), "design/home.screen.json", &Default::default()).unwrap_err();
+        assert!(error.contains("design/tabs.component.json"), "{error}");
+        let theme = source3(dir.path(), "design/themes/brand.theme.json", &Default::default()).unwrap_err();
+        assert!(theme.contains("theme file"), "{theme}");
+    }
+
+    /// A controlled component for the studio's harness: `checked` with an
+    /// `on_change` that `updates` it, and a sheet that reads a colour token.
+    fn check_component() -> String {
+        json!({
+            "format": 3, "kind": "component", "name": "Check",
+            "props": [
+                {"name": "checked", "type": "bool", "default": {"bool": false}},
+                {"name": "label", "type": "text", "default": {"text": "Accept"}, "label": true},
+                {"name": "on_change", "type": {"event": ["bool"]}, "optional": true, "updates": "checked"}
+            ],
+            "sheets": {"row": {"base": {"background": {"token": "color-surface"}, "padding": {"token": "spacing-sm"}}}},
+            "body": [
+                {"id": "row", "c": "pressable",
+                 "props": {"style": {"sheet": "row"}, "on_click": {"emit": "on_change", "args": [{"not": {"prop": "checked"}}]}},
+                 "children": [
+                    {"id": "state", "if": {"prop": "checked"},
+                     "then": [{"id": "on", "c": "text", "props": {"content": {"text": "Checked"}}}],
+                     "else": [{"id": "off", "c": "text", "props": {"content": {"text": "Unchecked"}}}]},
+                    {"id": "label", "c": "text", "props": {"content": {"prop": "label"}}}
+                 ]}
+            ]
+        })
+        .to_string()
+    }
+
+    /// Poll `test` (a JS expression) in the page until it is true.
+    fn wait_for(b: &mut crate::browser::Browser, test: &str, what: &str) -> Result<()> {
+        let start = Instant::now();
+        while b.evaluate(&format!("(()=>{{try{{return !!({test})}}catch(e){{return false}}}})()"))? != true {
+            if start.elapsed() > Duration::from_secs(30) {
+                anyhow::bail!("timed out waiting for {what}: {}", b.evaluate("document.body.innerText")?)
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Ok(())
+    }
+
+    /// Press at the centre of `find` (a JS expression giving an element and
+    /// the iframe it is in, or `null` for the page), with real mouse events.
+    fn press(b: &mut crate::browser::Browser, frame: Option<usize>, label: &str) -> Result<()> {
+        let doc = match frame {
+            Some(i) => format!("document.querySelectorAll('iframe')[{i}]"),
+            None => "null".into(),
+        };
+        let xy = b.evaluate(&format!(
+            r#"(()=>{{
+            const f={doc}, d=f?f.contentDocument:document
+            const e=[...d.querySelectorAll('*')].reverse().find(e=>e.textContent.trim()==={label:?})
+            if(!e)throw Error(d.body.innerText)
+            const r=e.getBoundingClientRect()
+            if(!f)return [r.x+r.width/2,r.y+r.height/2]
+            const outer=f.getBoundingClientRect(), k=outer.width/f.offsetWidth
+            return [outer.left+(r.x+r.width/2)*k, outer.top+(r.y+r.height/2)*k]
+        }})()"#
+        ))?;
+        for kind in ["mousePressed", "mouseReleased"] {
+            b.call("Input.dispatchMouseEvent", json!({"type":kind,"button":"left","clickCount":1,"x":xy[0],"y":xy[1]}))?;
+        }
+        Ok(())
+    }
+
+    /// The format-3 studio in Chromium (spec 3868 WP-F, T-7's format-3
+    /// half): a component draws with its theme; a click in a render
+    /// reports `on_change(true)`, which the harness holds as `checked` and
+    /// every render redraws with (the `updates` pairing); the mode switch
+    /// re-tints the renders in place; Both shows light and dark side by
+    /// side; and `design_preview`'s format-3 path draws the same upload.
+    #[test]
+    #[ignore = "requires packaged release and headless Chromium"]
+    fn studio_drives_a_format3_component_with_the_harness_and_modes() -> Result<()> {
+        let mut files = showcase();
+        files.push(("design/check.component.json", check_component()));
+        let project = Project::new(&files);
+        // The packaged studio and renderer, served as `design-mcp serve` does.
+        let live = Live::start(DesignService::new(project.dir.path().to_owned(), false), Live::assets()?, Some(0), false)?;
+        let mut b = crate::browser::Browser::launch_at(Some(&live.url(Some("design/check.component.json"))))?;
+        b.call("Emulation.setDeviceMetricsOverride", json!({"width":1600,"height":1000,"deviceScaleFactor":1,"mobile":false}))?;
+        let frames_say = |n: usize, text: &str| {
+            format!("(()=>{{const f=[...document.querySelectorAll('iframe')];return f.length==={n}&&f.every(f=>f.contentDocument.body.innerText.includes({text:?}))}})()")
+        };
+        wait_for(&mut b, &frames_say(2, "Unchecked"), "phone and desktop renders")?;
+        wait_for(&mut b, "document.body.innerText.includes('No events yet')", "the props harness and event log")?;
+        let page = b.evaluate("document.body.innerText")?.as_str().unwrap_or_default().to_owned();
+        for text in ["Props", "checked", "label", "Events", "Light", "Dark", "Both", "System"] {
+            assert!(page.contains(text), "{text:?} in {page}");
+        }
+
+        // The updates pairing: the render reports, the harness holds, every
+        // render redraws.
+        press(&mut b, Some(0), "Accept")?;
+        wait_for(&mut b, "document.body.innerText.includes('on_change(true) → checked')", "the event in the log")?;
+        wait_for(&mut b, &frames_say(2, "Checked"), "both renders checked")?;
+
+        // Dark re-tints in place: same frames, a new surface colour.
+        let surface = |i: usize| {
+            format!("getComputedStyle(document.querySelectorAll('iframe')[{i}].contentDocument.documentElement).getPropertyValue('--color-surface').trim().toLowerCase()")
+        };
+        b.evaluate("document.querySelectorAll('iframe').forEach(f=>f.contentWindow.__kept=1)")?;
+        press(&mut b, None, "Dark")?;
+        wait_for(&mut b, &format!("{}==='#171a20'", surface(0)), "the dark surface")?;
+        assert_eq!(b.evaluate("[...document.querySelectorAll('iframe')].every(f=>f.contentWindow.__kept===1)")?, true, "switched in place");
+        assert_eq!(b.evaluate(&frames_say(2, "Checked"))?, true, "the harness's value stays");
+
+        // Both: every width twice, light beside dark.
+        press(&mut b, None, "Both")?;
+        wait_for(&mut b, &frames_say(4, "Checked"), "four renders")?;
+        assert_eq!(b.evaluate(&surface(0))?, "#ffffff");
+        assert_eq!(b.evaluate(&surface(1))?, "#171a20");
+        wait_for(&mut b, "document.body.innerText.includes('Phone · dark')", "the captions name the mode")?;
+
+        // design_preview's format-3 path: the same upload, still.
+        let source = source3(project.dir.path(), "design/check.component.json", &Default::default()).map_err(anyhow::Error::msg)?;
+        let mut still = crate::browser::Browser::launch(Some(project.dir.path().to_owned()))?;
+        let request = json!({"source": source, "mode": "dark", "props": {"checked": {"bool": true}}});
+        let (outline, _) = still.render(&request, 390, false)?;
+        assert!(outline.contains("Checked") && outline.contains("Accept"), "{outline}");
+        assert!(outline.contains("Format 3 · theme brand · dark · Check"), "{outline}");
         Ok(())
     }
 

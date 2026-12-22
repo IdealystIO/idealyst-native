@@ -240,7 +240,7 @@ impl Browser {
         Ok(client)
     }
 
-    fn call(&mut self, method: &str, params: Json) -> Result<Json> {
+    pub(crate) fn call(&mut self, method: &str, params: Json) -> Result<Json> {
         self.id += 1;
         let mut msg = json!({"id":self.id,"method":method,"params":params});
         if let Some(id) = &self.session {

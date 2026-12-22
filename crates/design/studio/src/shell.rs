@@ -21,6 +21,7 @@ use runtime_core::{
 
 use crate::assets::{AssetsPanel, Images};
 use crate::bridge;
+use crate::design3::{Format3, HarnessPanel, LookSwitch, ThemePicker};
 use crate::logic::{self, DesignEvent, Entry, Follow, Mode, Revised, Route, Width};
 
 /// The page's state. Every field is a signal, so the struct is a copy of
@@ -53,6 +54,8 @@ pub(crate) struct Studio {
     drawn: Signal<bool>,
     /// The project's images and their panel's upload state.
     images: Images,
+    /// A format-3 design's mode, theme, props harness and event log.
+    d3: Format3,
 }
 
 std::thread_local! {
@@ -86,6 +89,7 @@ impl Studio {
             has_source: signal(false),
             drawn: signal(false),
             images: Images::new(),
+            d3: Format3::new(),
         }
     }
 }
@@ -94,10 +98,16 @@ impl Studio {
 fn StudioScreen() -> Element {
     install_idea_theme(light_theme());
     let s = Studio::new(logic::path_from_hash(&bridge::hash()).unwrap_or_default());
-    bridge::install(move |metadata| {
-        on_ready(s, &metadata);
-        runtime_shared::host::request_flush();
-    });
+    bridge::install(
+        move |metadata| {
+            on_ready(s, &metadata);
+            runtime_shared::host::request_flush();
+        },
+        move |event| {
+            s.d3.on_event(&event);
+            runtime_shared::host::request_flush();
+        },
+    );
     bridge::fetch_text("/vocabulary.json", move |result| {
         match result {
             Ok(text) => {
@@ -174,6 +184,7 @@ fn connect(s: Studio, path: String) {
     s.problem.set(None);
     s.lost.set(false);
     s.has_source.set(false);
+    s.d3.reset();
     remount(s);
     if path.is_empty() {
         return;
@@ -195,9 +206,11 @@ fn on_design(s: Studio, name: &str, data: &str) {
             }
             s.routes.set(routes);
             s.lost.set(false);
-            bridge::set_request(logic::request(&source, chosen_route(s).as_deref()));
+            // A design that changed format can't be taken in place.
+            let flipped = s.d3.on_source(&source);
+            bridge::set_request(s.d3.request(&source, chosen_route(s).as_deref()));
             s.has_source.set(true);
-            if !s.drawn.peek() || bridge::frame_count() == 0 {
+            if flipped || !s.drawn.peek() || bridge::frame_count() == 0 {
                 return remount(s);
             }
             // Each drawn render takes the revision in place, keeping the
@@ -261,7 +274,7 @@ fn on_project(s: Studio, name: &str, data: &str) {
         Follow::Route(id) => {
             s.route.set(id);
             if let Some(source) = bridge_source() {
-                bridge::set_request(logic::request(&source, chosen_route(s).as_deref()));
+                bridge::set_request(s.d3.request(&source, chosen_route(s).as_deref()));
             }
             remount(s);
         }
@@ -305,6 +318,11 @@ fn StageFooter(#[prop(required, static)] s: Studio) -> Element {
     });
     let width: Rc<dyn Fn(String)> = Rc::new(move |text: String| s.custom.set(text));
     let follow: Rc<dyn Fn(bool)> = Rc::new(move |on: bool| s.follow.set(on));
+    let look: Rc<dyn Fn(String)> = Rc::new(move |id: String| {
+        if s.d3.pick_look(id) {
+            remount(s);
+        }
+    });
     ui! {
         view(style = FooterBar(), test_id = "studio-footer") {
             Toolbar(
@@ -324,6 +342,8 @@ fn StageFooter(#[prop(required, static)] s: Studio) -> Element {
                         match s.routes.get() {
                             routes => { RoutePicker(s = s, routes = routes.clone()) }
                         }
+                        LookSwitch(f = s.d3, on_pick = look.clone())
+                        ThemePicker(f = s.d3)
                     }
                 },
                 end = ui! {
@@ -354,7 +374,7 @@ fn RoutePicker(#[prop(required, static)] s: Studio, #[prop(static)] routes: Vec<
     let choose: Rc<dyn Fn(String)> = Rc::new(move |id: String| {
         s.route.set(id);
         if let Some(source) = bridge_source() {
-            bridge::set_request(logic::request(&source, chosen_route(s).as_deref()));
+            bridge::set_request(s.d3.request(&source, chosen_route(s).as_deref()));
         }
         remount(s);
     });
@@ -383,6 +403,7 @@ fn Sidebar(#[prop(required, static)] s: Studio) -> Element {
                     }
                 },
             )
+            HarnessPanel(f = s.d3)
             AssetsPanel(images = s.images)
         }
     }
@@ -471,11 +492,14 @@ fn Renders(#[prop(required, static)] s: Studio, #[prop(static)] epoch: u64) -> E
     let _ = epoch;
     let mode = Mode::from_id(&s.mode.peek());
     let widths = logic::widths(mode, &s.custom.peek());
-    let captioned = widths.len() > 1;
+    // Format 3 with a light and a dark mode: each frame in the look's
+    // mode, every width twice for Both.
+    let frames = logic::frames(&widths, untrack(|| s.d3.look()));
+    let captioned = frames.len() > 1;
     ui! {
         view(style = RenderRow()) {
-            for width in widths {
-                Render(s = s, width = width, captioned = captioned)
+            for frame in frames {
+                Render(s = s, width = frame.0, look = frame.1, captioned = captioned)
             }
         }
     }
@@ -486,7 +510,12 @@ fn Renders(#[prop(required, static)] s: Studio, #[prop(static)] epoch: u64) -> E
 /// width itself) and the frame inside keeps the full width, scaled down to
 /// the box, so the design always lays out at its real viewport width.
 #[component]
-fn Render(#[prop(required, static)] s: Studio, #[prop(required, static)] width: Width, #[prop(static)] captioned: bool) -> Element {
+fn Render(
+    #[prop(required, static)] s: Studio,
+    #[prop(required, static)] width: Width,
+    #[prop(static)] look: Option<&'static str>,
+    #[prop(static)] captioned: bool,
+) -> Element {
     let box_width = signal(0.0_f32);
     let seat: Ref<ViewHandle> = Ref::new();
     watch_width(seat.clone(), box_width);
@@ -503,9 +532,14 @@ fn Render(#[prop(required, static)] s: Studio, #[prop(required, static)] width: 
         Width::Px(px) if px == logic::PHONE_WIDTH => "Phone",
         _ => "Desktop",
     };
+    // Side by side with its other mode (Both): the caption says which.
+    let name = match look {
+        Some(mode) if untrack(|| s.d3.look()) == Some(logic::Look::Both) => format!("{name} · {mode}"),
+        _ => name.to_string(),
+    };
     // The width and, when shrunk to fit, how far.
     let caption = rx!(match want() {
-        Some(px) => logic::caption(name, px, scale()),
+        Some(px) => logic::caption(&name, px, scale()),
         None => String::new(),
     });
     // The column takes a share of the row in proportion to its width,
@@ -551,7 +585,7 @@ fn Render(#[prop(required, static)] s: Studio, #[prop(required, static)] width: 
         }
     };
     let frame = Element::from(
-        webview::WebView(webview::WebViewProps { url: webview::url("/render.html"), ..Default::default() }).with_style(frame_style),
+        webview::WebView(webview::WebViewProps { url: webview::url(logic::render_url(look)), ..Default::default() }).with_style(frame_style),
     );
     ui! {
         view(style = column_style, bind = seat) {

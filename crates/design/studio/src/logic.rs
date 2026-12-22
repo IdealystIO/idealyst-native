@@ -2,7 +2,11 @@
 //! read into values, which file to follow after a write, an app's routes,
 //! the frame widths of each viewport mode and the request a frame reads,
 //! and the project's images: the server's list, what the panel shows of
-//! each, and how an upload's answer reads.
+//! each, and how an upload's answer reads. For a format-3 design also the
+//! controls around the renders ([`Design3`]): the mode switch's frames
+//! ([`Look`], [`frames`]), the theme picker's themes, the props harness's
+//! controls and the `updates` pairing ([`paired`]), and the event log's
+//! lines ([`Emitted`]).
 //! Plain functions, so they are tested natively.
 
 use serde::Deserialize;
@@ -57,10 +61,14 @@ pub struct Route {
     pub screen: String,
 }
 
-/// The routes of an app upload (`{"app": …, "screens": …}`); empty for a
-/// screen or component.
+/// The routes of an app upload (`{"app": …, "screens": …}`, or a format-3
+/// upload of an app); empty for a screen or component, also a format-3 one
+/// that runs under an app.
 pub fn routes(source: &str) -> Vec<Route> {
     let Ok(value) = serde_json::from_str::<Json>(source) else { return Vec::new() };
+    if value["format"].as_u64() == Some(3) && value["kind"] != "app" {
+        return Vec::new();
+    }
     serde_json::from_value(value["app"]["routes"].clone()).unwrap_or_default()
 }
 
@@ -376,6 +384,294 @@ pub fn query_escape(text: &str) -> String {
         .collect()
 }
 
+/// What the studio reads from a format-3 upload (design-mcp's
+/// `live::source3`, `"format": 3`): the controls it offers around the
+/// renders. A format-2 upload reads as `None`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Design3 {
+    /// `component`, `screen` or `app`.
+    pub kind: String,
+    /// The opened component's props, for the harness; empty for a screen
+    /// or an app (they have none, §5.1).
+    pub props: Vec<HarnessProp>,
+    /// The themes the theme picker offers, and the one a fresh frame
+    /// starts in.
+    pub themes: Vec<String>,
+    pub theme: Option<String>,
+    /// Whether the starting theme has a light and a dark mode, so the
+    /// mode switch is worth showing.
+    pub light_and_dark: bool,
+}
+
+impl Design3 {
+    /// Read `source`, or `None` when it isn't a format-3 upload.
+    pub fn read(source: &str) -> Option<Design3> {
+        let v: Json = serde_json::from_str(source).ok()?;
+        if v["format"].as_u64() != Some(3) {
+            return None;
+        }
+        let themes: Vec<String> = v["offered"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(str::to_owned)).collect();
+        let theme = v["theme"].as_str().map(str::to_owned);
+        let files: Vec<&Json> = v["themes"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+        let chain = |name: &str| -> Vec<&Json> {
+            let mut out = Vec::new();
+            let mut next = Some(name.to_owned());
+            while let Some(n) = next.take() {
+                let Some(t) = files.iter().find(|t| t["name"] == n.as_str()) else { break };
+                if out.iter().any(|o: &&Json| o["name"] == n.as_str()) {
+                    break;
+                }
+                out.push(*t);
+                next = t["extends"].as_str().map(str::to_owned);
+            }
+            out
+        };
+        let started = theme.as_deref().map(chain).unwrap_or_default();
+        let schemes: Vec<&str> = started
+            .iter()
+            .flat_map(|t| t["modes"].as_object().into_iter().flatten().filter_map(|(_, m)| m["scheme"].as_str()))
+            .collect();
+        let light_and_dark = schemes.contains(&"light") && schemes.contains(&"dark");
+        let kind = v["kind"].as_str().unwrap_or_default().to_owned();
+        let root = v["definitions"][v["root"].as_str().unwrap_or_default()].clone();
+        // A tone prop offers the members its group has in the starting
+        // theme and the themes it extends.
+        let members = |group: &str| -> Vec<String> {
+            let mut out: Vec<String> = Vec::new();
+            for t in started.iter().rev() {
+                for key in t["tones"][group]["members"].as_object().into_iter().flatten().map(|(k, _)| k) {
+                    if !out.contains(key) {
+                        out.push(key.clone());
+                    }
+                }
+            }
+            out
+        };
+        let props = if kind == "component" {
+            root["props"].as_array().into_iter().flatten().filter_map(|p| HarnessProp::read(p, &members)).collect()
+        } else {
+            Vec::new()
+        };
+        Some(Design3 { kind, props, themes, theme, light_and_dark })
+    }
+
+    /// The prop event `event` reports a new value for (its `updates`).
+    pub fn updates(&self, event: &str) -> Option<&str> {
+        self.props.iter().find(|p| p.name == event).and_then(|p| p.updates.as_deref())
+    }
+}
+
+/// One prop of the opened component, as the harness shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HarnessProp {
+    pub name: String,
+    pub control: Control,
+    /// The default as a model literal (`{"text": "Remove"}`), or `None`
+    /// (required, optional or an event).
+    pub default: Option<Json>,
+    pub optional: bool,
+    /// On an event: the prop it reports a new value for (§5.2, D-15).
+    pub updates: Option<String>,
+    pub doc: String,
+}
+
+/// How the harness sets a prop.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Control {
+    Text,
+    Bool,
+    Number,
+    /// One of these keys (a `choice`, or a `tone` group's members).
+    Choice(Vec<String>),
+    Tone(Vec<String>),
+    /// A catalog icon name (`lucide::x`).
+    Icon,
+    /// An image path or URL.
+    Image,
+    /// An event: its calls show in the event log.
+    Event,
+    /// Not set from the harness (lists, records, slots, tokens): the
+    /// default stands.
+    Fixed,
+}
+
+impl HarnessProp {
+    fn read(p: &Json, members: &dyn Fn(&str) -> Vec<String>) -> Option<HarnessProp> {
+        let ty = &p["type"];
+        let control = match ty.as_str() {
+            Some("text") => Control::Text,
+            Some("bool") => Control::Bool,
+            Some("number") => Control::Number,
+            Some("icon") => Control::Icon,
+            Some("image") => Control::Image,
+            Some(_) => Control::Fixed,
+            None if ty.get("choice").is_some() => {
+                Control::Choice(ty["choice"].as_array()?.iter().filter_map(|k| k.as_str().map(str::to_owned)).collect())
+            }
+            None if ty.get("tone").is_some() => Control::Tone(members(ty["tone"].as_str()?)),
+            None if ty.get("event").is_some() => Control::Event,
+            None => Control::Fixed,
+        };
+        Some(HarnessProp {
+            name: p["name"].as_str()?.to_owned(),
+            control,
+            default: p.get("default").cloned(),
+            optional: p["optional"].as_bool().unwrap_or(false),
+            updates: p["updates"].as_str().map(str::to_owned),
+            doc: p["doc"].as_str().unwrap_or_default().to_owned(),
+        })
+    }
+
+    /// The literal the harness's text for this prop sets (a number field's
+    /// text, a choice key), or `None` when it doesn't read as one: the
+    /// prop then goes back to its default.
+    pub fn literal(&self, text: &str) -> Option<Json> {
+        match &self.control {
+            Control::Text => Some(json!({"text": text})),
+            Control::Bool => Some(json!({"bool": text == "true"})),
+            Control::Number => text.trim().parse::<f64>().ok().filter(|n| n.is_finite()).map(|n| json!({"number": n})),
+            Control::Choice(keys) => keys.iter().any(|k| k == text).then(|| json!({"choice": text})),
+            Control::Tone(keys) => keys.iter().any(|k| k == text).then(|| json!({"tone": text})),
+            Control::Icon => Some(text.trim()).filter(|t| !t.is_empty()).map(|t| json!({"icon": t})),
+            Control::Image => Some(text.trim()).filter(|t| !t.is_empty()).map(|t| json!({"image": t})),
+            Control::Event | Control::Fixed => None,
+        }
+    }
+}
+
+/// A literal's value as the harness's controls hold it: a field's text, a
+/// switch's `true`/`false`, a choice key; `""` for anything else.
+pub fn literal_text(value: &Json) -> String {
+    let Some((_, inner)) = value.as_object().and_then(|o| o.iter().next()) else { return String::new() };
+    match inner {
+        Json::String(s) => s.clone(),
+        Json::Bool(b) => b.to_string(),
+        Json::Number(n) => n.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// A literal as the event log shows it: text quoted, others bare
+/// (`"usage"`, `true`, `12`, `md`), lists and records as `[…]` and `{…}`.
+pub fn literal_shown(value: &Json) -> String {
+    let Some((kind, inner)) = value.as_object().and_then(|o| o.iter().next()) else { return "unset".into() };
+    match (kind.as_str(), inner) {
+        ("text", Json::String(s)) => format!("{s:?}"),
+        ("list", Json::Array(items)) => format!("[{}]", items.iter().map(literal_shown).collect::<Vec<_>>().join(", ")),
+        ("record", Json::Object(fields)) => {
+            format!("{{{}}}", fields.iter().map(|(k, v)| format!("{k}: {}", literal_shown(v))).collect::<Vec<_>>().join(", "))
+        }
+        _ => literal_text(value),
+    }
+}
+
+/// A frame's root `emit`, as the page hears it (`{"event", "args"}`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Emitted {
+    pub event: String,
+    pub args: Vec<Json>,
+}
+
+impl Emitted {
+    pub fn parse(data: &str) -> Option<Emitted> {
+        let v: Json = serde_json::from_str(data).ok()?;
+        Some(Emitted { event: v["event"].as_str()?.to_owned(), args: v["args"].as_array().cloned().unwrap_or_default() })
+    }
+
+    /// The event log's line: `on_change("usage")`, and the prop it
+    /// updated (`→ active`).
+    pub fn line(&self, updated: Option<&str>) -> String {
+        let args = self.args.iter().map(literal_shown).collect::<Vec<_>>().join(", ");
+        match updated {
+            Some(prop) => format!("{}({args}) → {prop}", self.event),
+            None => format!("{}({args})", self.event),
+        }
+    }
+}
+
+/// The `updates` pairing (§5.2, D-15): after `emitted`, the harness's
+/// values with the reported prop set to the event's first argument.
+/// `None` when the event updates no prop (or reports no value).
+pub fn paired(design: &Design3, values: &std::collections::BTreeMap<String, Json>, emitted: &Emitted) -> Option<(String, std::collections::BTreeMap<String, Json>)> {
+    let prop = design.updates(&emitted.event)?;
+    let value = emitted.args.first().filter(|a| !a.is_null())?;
+    let mut next = values.clone();
+    next.insert(prop.to_owned(), value.clone());
+    Some((prop.to_owned(), next))
+}
+
+/// The most lines the event log keeps: the newest, enough to follow a
+/// session of clicking without the sidebar growing without end.
+pub const EVENT_LOG_LINES: usize = 100;
+
+/// The log with `line` added first, trimmed to [`EVENT_LOG_LINES`].
+pub fn logged<T: Clone>(log: &[T], line: T) -> Vec<T> {
+    std::iter::once(line).chain(log.iter().take(EVENT_LOG_LINES - 1).cloned()).collect()
+}
+
+/// The footer's mode switch (§4.2 Preview): which of the theme's modes
+/// the renders show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look {
+    Light,
+    Dark,
+    /// Light and dark side by side: every width twice.
+    Both,
+    /// Whatever the OS prefers, followed live.
+    System,
+}
+
+impl Look {
+    pub const ALL: [Look; 4] = [Look::Light, Look::Dark, Look::Both, Look::System];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Look::Light => "light",
+            Look::Dark => "dark",
+            Look::Both => "both",
+            Look::System => "system",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Look {
+        Look::ALL.into_iter().find(|l| l.id() == id).unwrap_or(Look::System)
+    }
+
+    /// The modes of the frames at one width: one, or light then dark.
+    pub fn modes(self) -> Vec<&'static str> {
+        match self {
+            Look::Both => vec![Look::Light.id(), Look::Dark.id()],
+            other => vec![other.id()],
+        }
+    }
+}
+
+/// The renders to mount: each width of the view mode, once per mode of the
+/// look (twice for **Both**), as (width, the frame's mode). A format-2
+/// design has no modes: one frame per width, `None`.
+pub fn frames(widths: &[Width], look: Option<Look>) -> Vec<(Width, Option<&'static str>)> {
+    match look {
+        None => widths.iter().map(|w| (*w, None)).collect(),
+        Some(look) => widths.iter().flat_map(|w| look.modes().into_iter().map(move |m| (*w, Some(m)))).collect(),
+    }
+}
+
+/// The renderer's address for a frame drawn in `mode` (`?mode=dark`): the
+/// one thing frames of one request differ in.
+pub fn render_url(mode: Option<&str>) -> String {
+    match mode {
+        Some(mode) => format!("/render.html?mode={}", query_escape(mode)),
+        None => "/render.html".to_owned(),
+    }
+}
+
+/// The request a format-3 frame reads at load: the upload, the route, the
+/// theme picked and the harness's props. The mode comes from the frame's
+/// own address ([`render_url`]).
+pub fn request3(source: &str, route: Option<&str>, theme: Option<&str>, props: &std::collections::BTreeMap<String, Json>) -> String {
+    json!({"source": source, "route": route, "theme": theme, "props": props}).to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -410,6 +706,13 @@ mod tests {
         let found = routes(&app_source());
         assert_eq!(found.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["home", "setup"]);
         assert!(routes(r#"{"kind":"screen"}"#).is_empty());
+        // A format-3 component that runs under an app draws itself, with no route.
+        let mut component: Json = serde_json::from_str(&app_source()).unwrap();
+        component["format"] = json!(3);
+        component["kind"] = json!("component");
+        assert!(routes(&component.to_string()).is_empty());
+        component["kind"] = json!("app");
+        assert_eq!(routes(&component.to_string()).len(), 2);
     }
 
     #[test]
@@ -501,5 +804,114 @@ mod tests {
         assert_eq!(path_from_hash("#"), None);
         assert_eq!(query_escape("design/a b&c.json"), "design/a%20b%26c.json");
         assert_eq!(serde_json::from_str::<Json>(&request("{}", Some("home"))).unwrap(), json!({"route":"home","source":"{}"}));
+    }
+
+    fn upload3(kind: &str, props: Json) -> String {
+        json!({
+            "format": 3, "kind": kind, "path": "design/x.component.json", "root": "app::X",
+            "definitions": {"app::X": {"props": props}},
+            "themes": [
+                {"name": "base", "modes": {"light": {"scheme": "light"}}, "tones": {"intent": {"members": {"primary": {}}}}},
+                {"name": "brand", "extends": "base", "modes": {"dark": {"scheme": "dark"}}, "tones": {"intent": {"members": {"brand": {}}}}}
+            ],
+            "offered": ["brand"], "theme": "brand",
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn a_format3_upload_reads_its_props_themes_and_modes() {
+        let props = json!([
+            {"name": "label", "type": "text", "default": {"text": ""}},
+            {"name": "size", "type": {"choice": ["sm", "md"]}, "default": {"choice": "md"}},
+            {"name": "tone", "type": {"tone": "intent"}},
+            {"name": "checked", "type": "bool", "default": {"bool": false}},
+            {"name": "on_change", "type": {"event": ["bool"]}, "optional": true, "updates": "checked"},
+            {"name": "items", "type": {"list": "text"}},
+        ]);
+        let d = Design3::read(&upload3("component", props.clone())).unwrap();
+        assert_eq!(d.themes, ["brand"]);
+        assert!(d.light_and_dark, "dark from brand, light from the base it extends");
+        let controls: Vec<&Control> = d.props.iter().map(|p| &p.control).collect();
+        assert_eq!(
+            controls,
+            [
+                &Control::Text,
+                &Control::Choice(vec!["sm".into(), "md".into()]),
+                &Control::Tone(vec!["primary".into(), "brand".into()]),
+                &Control::Bool,
+                &Control::Event,
+                &Control::Fixed
+            ]
+        );
+        assert_eq!(d.updates("on_change"), Some("checked"));
+        assert!(Design3::read(&upload3("screen", props)).unwrap().props.is_empty(), "a screen has no harness");
+        assert_eq!(Design3::read(r#"{"format":2}"#), None);
+    }
+
+    #[test]
+    fn harness_text_reads_as_the_props_literal() {
+        let prop = |control| HarnessProp { name: "p".into(), control, default: None, optional: false, updates: None, doc: String::new() };
+        assert_eq!(prop(Control::Number).literal("12.5"), Some(json!({"number": 12.5})));
+        assert_eq!(prop(Control::Number).literal("twelve"), None);
+        assert_eq!(prop(Control::Choice(vec!["sm".into()])).literal("sm"), Some(json!({"choice": "sm"})));
+        assert_eq!(prop(Control::Choice(vec!["sm".into()])).literal("xl"), None);
+        assert_eq!(prop(Control::Bool).literal("true"), Some(json!({"bool": true})));
+        assert_eq!(prop(Control::Image).literal(" /assets/a.png "), Some(json!({"image": "/assets/a.png"})));
+        assert_eq!(literal_text(&json!({"number": 12})), "12");
+        assert_eq!(literal_text(&json!({"choice": "md"})), "md");
+    }
+
+    /// The `updates` pairing: an event that reports a prop sets it in the
+    /// harness; one that doesn't leaves the values alone. Each call is a
+    /// log line, newest first.
+    #[test]
+    fn an_emit_updates_its_paired_prop_and_is_logged() {
+        let props = json!([
+            {"name": "checked", "type": "bool", "default": {"bool": false}},
+            {"name": "on_change", "type": {"event": ["bool"]}, "updates": "checked"},
+            {"name": "on_remove", "type": {"event": []}},
+        ]);
+        let d = Design3::read(&upload3("component", props)).unwrap();
+        let values = std::collections::BTreeMap::new();
+        let change = Emitted::parse(r#"{"event":"on_change","args":[{"bool":true}]}"#).unwrap();
+        let (prop, next) = paired(&d, &values, &change).unwrap();
+        assert_eq!(prop, "checked");
+        assert_eq!(next["checked"], json!({"bool": true}));
+        assert_eq!(change.line(Some(&prop)), "on_change(true) → checked");
+        let remove = Emitted::parse(r#"{"event":"on_remove","args":[]}"#).unwrap();
+        assert_eq!(paired(&d, &values, &remove), None);
+        assert_eq!(remove.line(None), "on_remove()");
+        let tab = Emitted { event: "on_change".into(), args: vec![json!({"text": "usage"}), json!({"list": [{"number": 1}]})] };
+        assert_eq!(tab.line(None), r#"on_change("usage", [1])"#);
+        let log = logged(&["older".to_string()], "newer".to_string());
+        assert_eq!(log, ["newer", "older"]);
+        let full: Vec<String> = (0..EVENT_LOG_LINES).map(|i| i.to_string()).collect();
+        assert_eq!(logged(&full, "x".to_string()).len(), EVENT_LOG_LINES);
+    }
+
+    #[test]
+    fn both_doubles_the_frames_and_each_frame_names_its_mode() {
+        let widths = widths(Mode::Both, "");
+        assert_eq!(frames(&widths, None).len(), 2);
+        let both = frames(&widths, Some(Look::Both));
+        assert_eq!(
+            both,
+            [
+                (Width::Px(PHONE_WIDTH), Some("light")),
+                (Width::Px(PHONE_WIDTH), Some("dark")),
+                (Width::Px(DESKTOP_WIDTH), Some("light")),
+                (Width::Px(DESKTOP_WIDTH), Some("dark"))
+            ]
+        );
+        assert_eq!(frames(&[Width::Fill], Some(Look::Dark)), [(Width::Fill, Some("dark"))]);
+        assert_eq!(render_url(Some("dark")), "/render.html?mode=dark");
+        assert_eq!(render_url(None), "/render.html");
+        assert_eq!(Look::from_id("nope"), Look::System);
+        let props = std::collections::BTreeMap::from([("checked".to_string(), json!({"bool": true}))]);
+        assert_eq!(
+            serde_json::from_str::<Json>(&request3("{}", None, Some("brand"), &props)).unwrap(),
+            json!({"source": "{}", "route": null, "theme": "brand", "props": {"checked": {"bool": true}}})
+        );
     }
 }
