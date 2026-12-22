@@ -60,7 +60,12 @@
 //!   through `Deref`), the embedding set adds its own. One per struct.
 //!   A name or accessor shared with the embedded set is a compile error;
 //! - `app_background` — this `Color` leaf themes the host surface; one per
-//!   theme, on the theme's own fields.
+//!   theme, on the theme's own fields;
+//! - `tones` — a tone group: the field is a `ToneGroup<Shape>` (one `Shape`
+//!   per open tone key), its accessor takes a tone —
+//!   `t.intent(tone).solid_bg()` names `intent-<key>-solid-bg` — and its
+//!   members install under those names. `Shape` is a set with no tone
+//!   group of its own. Takes `rename`, nothing else.
 
 use proc_macro2::{Span, TokenStream as TokenStream2};
 use quote::{format_ident, quote, quote_spanned};
@@ -100,6 +105,7 @@ struct FieldAttrs {
     skip: bool,
     app_background: bool,
     flatten: bool,
+    tones: bool,
     rename: Option<LitStr>,
     as_kind: Option<syn::Type>,
 }
@@ -165,6 +171,9 @@ fn field_attrs(field: &syn::Field) -> syn::Result<FieldAttrs> {
             } else if meta.path.is_ident("flatten") {
                 out.flatten = true;
                 Ok(())
+            } else if meta.path.is_ident("tones") {
+                out.tones = true;
+                Ok(())
             } else if meta.path.is_ident("rename") {
                 let lit: LitStr = meta.value()?.parse()?;
                 if syn::parse_str::<syn::Ident>(&lit.value()).is_err() || lit.value().starts_with("r#") {
@@ -178,19 +187,25 @@ fn field_attrs(field: &syn::Field) -> syn::Result<FieldAttrs> {
             } else {
                 Err(meta.error(
                     "unknown `tokens` attribute on a field; expected `skip`, `rename = \"…\"`, `as = Kind`, \
-                     `flatten` or `app_background`",
+                     `flatten`, `tones` or `app_background`",
                 ))
             }
         })?;
     }
     let span = field.span();
-    if out.skip && (out.app_background || out.flatten || out.rename.is_some() || out.as_kind.is_some()) {
+    if out.skip && (out.app_background || out.flatten || out.tones || out.rename.is_some() || out.as_kind.is_some()) {
         return Err(syn::Error::new(span, "a `skip`ped field is not a token; it takes no other `tokens` attribute"));
     }
     if out.flatten && (out.rename.is_some() || out.as_kind.is_some() || out.app_background) {
         return Err(syn::Error::new(
             span,
             "a `flatten`ed field contributes the embedded set's own names — it takes no `rename`, `as` or `app_background`",
+        ));
+    }
+    if out.tones && (out.flatten || out.as_kind.is_some() || out.app_background) {
+        return Err(syn::Error::new(
+            span,
+            "a `tones` field is a tone group (a `ToneGroup<Shape>`) — it takes no `flatten`, `as` or `app_background`",
         ));
     }
     Ok(out)
@@ -210,6 +225,8 @@ enum Source<'a> {
     As(&'a syn::Field, syn::Type),
     /// A flattened set.
     Flatten(&'a syn::Field),
+    /// A tone group (`ToneGroup<Shape>`).
+    Tones(&'a syn::Field),
     /// A computed token.
     Computed(&'a Computed),
 }
@@ -220,6 +237,8 @@ struct Entry<'a> {
     accessor: syn::Ident,
     vis: syn::Visibility,
     offset: TokenStream2,
+    /// How many tone groups precede this entry in the set.
+    tone_offset: TokenStream2,
     docs: Vec<&'a syn::Attribute>,
     app_background: bool,
 }
@@ -261,6 +280,7 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
     // preceding entries' leaf counts.
     let mut entries: Vec<Entry> = Vec::new();
     let mut running = quote!(0usize);
+    let mut tones_running = quote!(0usize);
     let mut flatten_seen: Option<&syn::Field> = None;
     for field in fields {
         let fa = field_attrs(field)?;
@@ -282,24 +302,29 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
             }
             flatten_seen = Some(field);
             Source::Flatten(field)
+        } else if fa.tones {
+            Source::Tones(field)
         } else if let Some(kind) = fa.as_kind.clone().or_else(|| attrs.as_kind.clone()) {
             Source::As(field, kind)
         } else {
             Source::Field(field)
         };
-        let count = match &source {
-            Source::As(..) => quote!(1usize),
-            _ => quote!(<#ty as #rv::TokenField>::LEAF_COUNT),
+        let (count, tone_count) = match &source {
+            Source::As(..) => (quote!(1usize), quote!(0usize)),
+            Source::Tones(_) => (quote!(0usize), quote!(1usize)),
+            _ => (quote!(<#ty as #rv::TokenField>::LEAF_COUNT), quote!(<#ty as #rv::TokenField>::TONE_GROUPS)),
         };
         entries.push(Entry {
             source,
             accessor,
             vis: field.vis.clone(),
             offset: running.clone(),
+            tone_offset: tones_running.clone(),
             docs: field.attrs.iter().filter(|a| a.path().is_ident("doc")).collect(),
             app_background: fa.app_background,
         });
         running = quote!(#running + #count);
+        tones_running = quote!(#tones_running + #tone_count);
     }
     for c in &attrs.computed {
         entries.push(Entry {
@@ -307,12 +332,14 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
             accessor: c.name.clone(),
             vis: syn::parse_quote!(pub),
             offset: running.clone(),
+            tone_offset: tones_running.clone(),
             docs: Vec::new(),
             app_background: false,
         });
         running = quote!(#running + 1usize);
     }
     let leaf_count = running;
+    let tone_groups = tones_running;
 
     // Accessor names are unique among this struct's own entries (a rename
     // or a computed token can collide with a field).
@@ -341,11 +368,13 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
     let mut slot_inits = Vec::new();
     let mut methods = Vec::new();
     let mut collects = Vec::new();
+    let mut tone_collects = Vec::new();
     let mut checks = Vec::new();
+    let mut tone_shape_checks = Vec::new();
     let mut deref = TokenStream2::new();
     let mut embeds = TokenStream2::new();
     for e in &entries {
-        let (acc, fvis, docs, offset) = (&e.accessor, &e.vis, &e.docs, &e.offset);
+        let (acc, fvis, docs, offset, tone_offset) = (&e.accessor, &e.vis, &e.docs, &e.offset, &e.tone_offset);
         let (kebab, path) = segments(&acc.to_string());
         match &e.source {
             Source::Field(field) | Source::Flatten(field) => {
@@ -359,18 +388,20 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
                         kind: <#ty as #rv::TokenField>::KIND,
                         children: <#ty as #rv::TokenField>::NODES,
                         flatten: #flatten,
+                        tones: false,
                     }
                 });
                 slot_fields.push(quote! { #(#docs)* #fvis #acc: <#ty as #rv::TokenField>::Slot<R>, });
-                slot_inits.push(quote! { #acc: <#ty as #rv::TokenField>::slot::<R>(index + #offset), });
+                slot_inits.push(quote! { #acc: <#ty as #rv::TokenField>::slot::<R>(base.nested(#offset, #tone_offset)), });
                 methods.push(quote! {
                     #(#docs)*
                     #[inline]
                     #fvis fn #acc(&self) -> <#ty as #rv::TokenField>::Read<R> {
-                        <#ty as #rv::TokenField>::read::<R>(self.__index + #offset)
+                        <#ty as #rv::TokenField>::read::<R>(self.__base.nested(#offset, #tone_offset))
                     }
                 });
                 collects.push(quote! { #rv::TokenField::collect_values(&self.#ident, out); });
+                tone_collects.push(quote! { #rv::TokenField::collect_tone_members(&self.#ident, out); });
                 // A type that is neither a leaf nor a set fails here,
                 // spanned on the field, with `TokenField`'s explanation.
                 checks.push(quote_spanned! {ty.span()=> __is_token_field::<#ty>(); });
@@ -399,6 +430,7 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
                         kind: ::core::option::Option::Some(<#kind as #rv::TokenPrimitive>::KIND),
                         children: &[],
                         flatten: false,
+                        tones: false,
                     }
                 });
                 slot_fields.push(quote! { #(#docs)* #fvis #acc: #rv::LeafSlot, });
@@ -407,7 +439,7 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
                     #(#docs)*
                     #[inline]
                     #fvis fn #acc(&self) -> ::runtime_vocabulary::glue::Tokenized<#kind> {
-                        #rv::__read_leaf::<R, #kind>(self.__index + #offset)
+                        #rv::__read_leaf_at::<R, #kind>(self.__base.nested(#offset, 0))
                     }
                 });
                 collects.push(quote_spanned! {ty.span()=>
@@ -425,6 +457,7 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
                         kind: <#ty as #rv::TokenField>::KIND,
                         children: &[],
                         flatten: false,
+                        tones: false,
                     }
                 });
                 let doc = format!("Computed token: `{}(&self)`.", quote!(#func).to_string().replace(' ', ""));
@@ -434,7 +467,7 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
                     #[doc = #doc]
                     #[inline]
                     pub fn #acc(&self) -> ::runtime_vocabulary::glue::Tokenized<<#ty as #rv::TokenLeaf>::Value> {
-                        #rv::__read_leaf::<R, <#ty as #rv::TokenLeaf>::Value>(self.__index + #offset)
+                        #rv::__read_leaf_at::<R, <#ty as #rv::TokenLeaf>::Value>(self.__base.nested(#offset, 0))
                     }
                 });
                 collects.push(quote_spanned! {func.span()=>
@@ -444,6 +477,44 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
                     }
                 });
                 checks.push(quote_spanned! {ty.span()=> __is_token_leaf::<#ty>(); });
+            }
+            Source::Tones(field) => {
+                let (ident, ty) = (field.ident.as_ref().unwrap(), &field.ty);
+                let shape = quote_spanned! {ty.span()=> <#ty as #rv::ToneGroupField>::Shape };
+                nodes.push(quote_spanned! {ty.span()=>
+                    #rv::TokenNode {
+                        name: #kebab,
+                        path: #path,
+                        kind: ::core::option::Option::None,
+                        children: <#shape as #rv::TokenField>::NODES,
+                        flatten: false,
+                        tones: true,
+                    }
+                });
+                slot_fields.push(quote! { #(#docs)* #fvis #acc: #rv::LeafSlot, });
+                slot_inits.push(quote! { #acc: #rv::LeafSlot, });
+                methods.push(quote! {
+                    #(#docs)*
+                    #[inline]
+                    #fvis fn #acc(&self, tone: impl #rv::ToneKey) -> <#shape as #rv::TokenField>::Slot<R> {
+                        #rv::__tone::<R, #shape>(self.__base, #tone_offset, #rv::ToneKey::tone_key(&tone))
+                    }
+                });
+                tone_collects.push(quote! { #rv::ToneGroupField::collect_members(&self.#ident, out); });
+                // The shape must be a SET with no tone group of its own: a
+                // tone member's accessors carry one member, not a nested
+                // group.
+                checks.push(quote_spanned! {ty.span()=> __is_tone_group::<#ty>(); });
+                tone_shape_checks.push(quote_spanned! {ty.span()=>
+                    const _: () = {
+                        if <#shape as #rv::TokenField>::KIND.is_some() {
+                            panic!("a `tones` group's shape is a token SET (a `#[derive(Tokens)]` struct), not a leaf");
+                        }
+                        if <#shape as #rv::TokenField>::TONE_GROUPS != 0 {
+                            panic!("a `tones` group's shape cannot hold a tone group of its own");
+                        }
+                    };
+                });
             }
         }
     }
@@ -478,7 +549,7 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
         #[doc = #accessor_doc]
         #vis struct #accessor_ty<R: #rv::TokenTheme> {
             #[doc(hidden)]
-            __index: usize,
+            __base: #rv::TokenBase,
             #[doc(hidden)]
             __root: ::core::marker::PhantomData<fn() -> R>,
             #(#slot_fields)*
@@ -507,7 +578,7 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
         impl<R: #rv::TokenTheme> ::core::default::Default for #accessor_ty<R> {
             /// The accessors of a theme ROOT (its tokens start at index 0).
             fn default() -> Self {
-                <#name as #rv::TokenField>::slot::<R>(0)
+                <#name as #rv::TokenField>::slot::<R>(#rv::TokenBase::ROOT)
             }
         }
 
@@ -515,16 +586,17 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
             const LEAF_COUNT: usize = #leaf_count;
             const KIND: ::core::option::Option<&'static str> = ::core::option::Option::None;
             const NODES: &'static [#rv::TokenNode] = &[#(#nodes),*];
+            const TONE_GROUPS: usize = #tone_groups;
             type Read<R: #rv::TokenTheme> = #accessor_ty<R>;
             type Slot<R: #rv::TokenTheme> = #accessor_ty<R>;
 
-            fn read<R: #rv::TokenTheme>(index: usize) -> #accessor_ty<R> {
-                <Self as #rv::TokenField>::slot::<R>(index)
+            fn read<R: #rv::TokenTheme>(base: #rv::TokenBase) -> #accessor_ty<R> {
+                <Self as #rv::TokenField>::slot::<R>(base)
             }
 
-            fn slot<R: #rv::TokenTheme>(index: usize) -> #accessor_ty<R> {
+            fn slot<R: #rv::TokenTheme>(base: #rv::TokenBase) -> #accessor_ty<R> {
                 #accessor_ty {
-                    __index: index,
+                    __base: base,
                     __root: ::core::marker::PhantomData,
                     #(#slot_inits)*
                 }
@@ -538,6 +610,11 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
                 let _ = &out;
                 #embeds
             }
+
+            fn collect_tone_members(&self, out: &mut ::std::vec::Vec<#rv::ToneMembers>) {
+                let _ = &out;
+                #(#tone_collects)*
+            }
         }
 
         impl #rv::Tokens for #name {}
@@ -548,12 +625,16 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
             #[allow(dead_code)]
             fn __is_token_leaf<T: #rv::TokenLeaf>() {}
             #[allow(dead_code)]
+            fn __is_tone_group<T: #rv::ToneGroupField>() {}
+            #[allow(dead_code)]
             fn __check() {
                 #(#checks)*
             }
         };
 
         #flatten_checks
+
+        #(#tone_shape_checks)*
     };
 
     if let Some(default) = &attrs.default {
@@ -573,7 +654,7 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
                     (quote!(<#ty as #rv::TokenLeaf>::Value), ty.span())
                 }
                 Source::As(_, kind) => (quote!(#kind), kind.span()),
-                Source::Flatten(_) | Source::Computed(_) => unreachable!("rejected by field_attrs"),
+                Source::Flatten(_) | Source::Computed(_) | Source::Tones(_) => unreachable!("rejected by field_attrs"),
             };
             quote_spanned! {span=>
                 const _: () = {
@@ -601,6 +682,7 @@ pub(crate) fn derive(input: DeriveInput) -> syn::Result<TokenStream2> {
                 const PATHS: &'static [&'static str] = #paths;
                 const APP_BACKGROUND: ::core::option::Option<usize> = #app_background;
                 const NAME: &'static str = #vocabulary;
+                const PREFIX: &'static str = #prefix;
                 fn default_theme() -> Self {
                     #default()
                 }
@@ -714,6 +796,27 @@ mod tests {
         assert!(!out.contains("FontFamily as"), "{out}");
     }
 
+    /// A `tones` field is a tone group: no static node leaves, an accessor
+    /// that takes a tone key, and its members collected for install.
+    #[test]
+    fn tones_makes_a_keyed_accessor_and_collects_members() {
+        let out = expand("struct T { a: Color, #[tokens(tones)] intent: ToneGroup<Intent> }").unwrap();
+        assert!(out.contains("tones : true"), "{out}");
+        assert!(out.contains("fn intent (& self , tone : impl :: runtime_vocabulary :: tokens :: ToneKey)"), "{out}");
+        assert!(out.contains("__tone :: < R , < ToneGroup < Intent > as :: runtime_vocabulary :: tokens :: ToneGroupField > :: Shape >"), "{out}");
+        assert!(out.contains("ToneGroupField :: collect_members (& self . intent , out)"), "{out}");
+        assert!(out.contains("TONE_GROUPS != 0"), "a shape holding a group is refused: {out}");
+    }
+
+    /// The tone-group count after a group shifts later accessors' group
+    /// offset, not their leaf offset.
+    #[test]
+    fn a_tone_group_counts_groups_not_leaves() {
+        let out = expand("struct T { #[tokens(tones)] intent: ToneGroup<Intent>, b: Color }").unwrap();
+        assert!(out.contains("const TONE_GROUPS : usize = 0usize + 1usize + < Color"), "{out}");
+        assert!(out.contains("const LEAF_COUNT : usize = 0usize + 0usize + < Color"), "{out}");
+    }
+
     #[test]
     fn rejects_what_cannot_be_a_token_set() {
         for (src, msg) in [
@@ -736,6 +839,9 @@ mod tests {
             ("struct T { #[tokens(rename = \"b\")] a: Color, b: Color }", "both named `b`"),
             ("#[tokens(computed(a: Length = f))] struct T { a: Color }", "both named `a`"),
             ("struct T { #[tokens(skip, as = Length)] a: f32 }", "no other `tokens` attribute"),
+            ("struct T { #[tokens(skip, tones)] a: ToneGroup<I> }", "no other `tokens` attribute"),
+            ("struct T { #[tokens(tones, flatten)] a: ToneGroup<I> }", "takes no `flatten`"),
+            ("struct T { #[tokens(tones, as = Color)] a: ToneGroup<I> }", "takes no `flatten`, `as`"),
         ] {
             let err = expand(src).expect_err(src);
             assert!(err.contains(msg), "`{src}` → {err}");

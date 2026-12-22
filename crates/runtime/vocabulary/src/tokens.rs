@@ -90,6 +90,27 @@
 //! - `#[tokens(computed(pill: Length = Radius::pill))]` declares a token
 //!   with no stored field, valued by `fn(&Self)`.
 //!
+//! # Tone groups
+//!
+//! `#[tokens(tones)] intent: ToneGroup<Intent>` declares a group whose
+//! tokens (the shape `Intent`'s) every tone defines, over an OPEN set of
+//! tone keys: a theme may add a tone its default lacks. Each member
+//! installs `<prefix-><group>-<key>-<token>` (`intent-brand-solid-bg`),
+//! and a sheet reads one with `t.intent(tone).solid_bg()`, where `tone` is
+//! any [`ToneKey`] (a `&str`, or idea-theme's `ToneRef`).
+//!
+//! The keys are only known at run time, so tone tokens sit outside the
+//! const name table: the derive counts groups (`TONE_GROUPS`) the way it
+//! counts leaves, every accessor carries a [`TokenBase`] (leaf index plus
+//! group count), and `t.intent(key)` builds that member's names once per
+//! (theme, group, key) through a process-wide interner — so a theme switch
+//! or re-install allocates no new names. A tone leaf's fallback is the
+//! default theme's member for the key, else the group's FIRST member (an
+//! app tone the default theme lacks); a debug build warns once per group
+//! and key when the key is in neither the default theme nor the installed
+//! tokens, so a misspelled key doesn't silently paint the first tone. The
+//! one-owner claim below covers the static names only.
+//!
 //! # Ownership
 //!
 //! Every token name belongs to ONE set per world. `install` / `set` claim
@@ -257,10 +278,15 @@ pub struct TokenNode {
     /// A `#[tokens(flatten)]` field: its children join the PARENT's level —
     /// no segment of their own in either the name or the path.
     pub flatten: bool,
+    /// A `#[tokens(tones)]` field (a [`ToneGroup`]): `children` is the
+    /// group's shape. It has no static leaves, so the name tables skip it;
+    /// its members' names are built at install (see "Tone groups").
+    pub tones: bool,
 }
 
-/// What a leaf field holds in an accessor struct. A leaf is read by
-/// calling its accessor — `t.surface()` — so this slot exists only
+/// What a leaf field (or a tone group field) holds in an accessor struct.
+/// A leaf is read by calling its accessor — `t.surface()`, a tone group
+/// by calling it with a tone — `t.intent(tone)` — so this slot exists only
 /// because an accessor's fields and methods share names (a nested set is
 /// reached through the field: `t.accent.soft_bg()`).
 #[derive(Default, Clone, Copy, Debug)]
@@ -283,19 +309,26 @@ pub trait TokenField: 'static {
     const KIND: Option<&'static str>;
     /// A set's fields; empty for a leaf.
     const NODES: &'static [TokenNode];
+    /// How many `#[tokens(tones)]` groups this field contains (0 for a
+    /// leaf), counted like `LEAF_COUNT` so an accessor knows which of the
+    /// root's groups it reaches.
+    const TONE_GROUPS: usize = 0;
     /// What the field's accessor METHOD returns under root `R`: the
     /// `Tokenized` reference for a leaf, the nested accessors for a set.
     type Read<R: TokenTheme>;
     /// What the field's accessor FIELD holds under root `R`: [`LeafSlot`]
     /// for a leaf, the nested accessors for a set.
     type Slot<R: TokenTheme>: Copy;
-    /// The accessor-method value for the token(s) starting at `index` in
-    /// `R`'s name table.
-    fn read<R: TokenTheme>(index: usize) -> Self::Read<R>;
-    /// The accessor-field value for the token(s) starting at `index`.
-    fn slot<R: TokenTheme>(index: usize) -> Self::Slot<R>;
+    /// The accessor-method value for the token(s) starting at `base`.
+    fn read<R: TokenTheme>(base: TokenBase) -> Self::Read<R>;
+    /// The accessor-field value for the token(s) starting at `base`.
+    fn slot<R: TokenTheme>(base: TokenBase) -> Self::Slot<R>;
     /// Append this field's values, in name-table order.
     fn collect_values(&self, out: &mut Vec<TokenValue>);
+
+    /// Append the members of every tone group this field contains, in
+    /// group order (the order `TONE_GROUPS` counts).
+    fn collect_tone_members(&self, _out: &mut Vec<ToneMembers>) {}
 
     /// Append the `TypeId` of every set this one embeds with
     /// `#[tokens(flatten)]`, transitively. A set may install names a set it
@@ -310,11 +343,11 @@ impl<T: TokenLeaf + 'static> TokenField for T {
     type Read<R: TokenTheme> = Tokenized<T::Value>;
     type Slot<R: TokenTheme> = LeafSlot;
 
-    fn read<R: TokenTheme>(index: usize) -> Tokenized<T::Value> {
-        __read_leaf::<R, T::Value>(index)
+    fn read<R: TokenTheme>(base: TokenBase) -> Tokenized<T::Value> {
+        __read_leaf_at::<R, T::Value>(base)
     }
 
-    fn slot<R: TokenTheme>(_index: usize) -> LeafSlot {
+    fn slot<R: TokenTheme>(_base: TokenBase) -> LeafSlot {
         LeafSlot
     }
 
@@ -347,11 +380,12 @@ pub trait Tokens: TokenField + Clone {
         let mut values = Vec::with_capacity(Self::LEAF_COUNT);
         self.collect_values(&mut values);
         debug_assert_eq!(values.len(), Self::NAMES.len(), "derive emitted mismatched name/value tables");
-        Self::NAMES
-            .iter()
-            .zip(values)
-            .map(|(name, value)| TokenEntry { name, value })
-            .collect()
+        let mut entries: Vec<TokenEntry> =
+            Self::NAMES.iter().zip(values).map(|(name, value)| TokenEntry { name, value }).collect();
+        if Self::TONE_GROUPS > 0 {
+            tone_entries::<Self>(self, &mut entries);
+        }
+        entries
     }
 
     /// The token accessors outside a `stylesheet!` block — for a computed
@@ -361,7 +395,7 @@ pub trait Tokens: TokenField + Clone {
     where
         Self: TokenTheme,
     {
-        Self::slot::<Self>(0)
+        Self::slot::<Self>(TokenBase::ROOT)
     }
 
     /// Describe this theme as one switchable palette for a static render
@@ -510,6 +544,8 @@ pub trait TokenTheme: Tokens {
     const APP_BACKGROUND: Option<usize>;
     /// The theme type's name, as the catalog lists the vocabulary.
     const NAME: &'static str;
+    /// The `#[tokens(prefix = "…")]` every name starts with (`""` for none).
+    const PREFIX: &'static str = "";
     /// The theme every fallback is read from.
     fn default_theme() -> Self;
 }
@@ -571,6 +607,24 @@ fn default_values<R: TokenTheme>() -> Rc<[TokenValue]> {
 #[doc(hidden)]
 pub fn __read_leaf<R: TokenTheme, V: TokenPrimitive>(index: usize) -> Tokenized<V> {
     Tokenized::token(R::NAMES[index], __fallback::<R, V>(index))
+}
+
+/// The token reference for the leaf at `base`: a static leaf of `R`, or a
+/// leaf of the tone member `base` was entered through (`t.intent(tone)`).
+#[doc(hidden)]
+pub fn __read_leaf_at<R: TokenTheme, V: TokenPrimitive>(base: TokenBase) -> Tokenized<V> {
+    let Some(member) = base.member else { return __read_leaf::<R, V>(base.index) };
+    let value = &member.fallbacks[base.index];
+    let fallback = V::from_token_value(value).unwrap_or_else(|| {
+        panic!(
+            "token `{}` of `{}`: the tone member's fallback is a {:?}, the accessor reads a {}",
+            member.names[base.index],
+            R::NAME,
+            value,
+            V::KIND
+        )
+    });
+    Tokenized::token(member.names[base.index], fallback)
 }
 
 /// The fallback for token `index` of theme `R`: its value in
@@ -731,6 +785,406 @@ where
     drop(previous);
 }
 
+
+// ---------------------------------------------------------------------------
+// Tone groups
+// ---------------------------------------------------------------------------
+
+/// Where an accessor's tokens start: an index into the root's name table
+/// and a count of the root's tone groups before it — or, once a sheet has
+/// entered a tone group (`t.intent(tone)`), an index into that tone
+/// member's own names. The derive threads one through every accessor;
+/// authors never build one.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug)]
+pub struct TokenBase {
+    /// The leaf index (into `R::NAMES`, or into `member`'s names).
+    pub index: usize,
+    /// How many of the root's tone groups precede this point.
+    pub tones: usize,
+    /// The tone member this accessor reads, if any.
+    pub member: Option<&'static ToneMember>,
+}
+
+impl TokenBase {
+    /// A theme root's accessors.
+    pub const ROOT: TokenBase = TokenBase { index: 0, tones: 0, member: None };
+
+    /// The base of a field `leaves` leaves and `tones` groups further on.
+    #[inline]
+    pub const fn nested(self, leaves: usize, tones: usize) -> TokenBase {
+        TokenBase { index: self.index + leaves, tones: self.tones + tones, member: self.member }
+    }
+}
+
+/// A value that names a tone: the key a tone group's accessor takes
+/// (`t.intent(tone)`). Implemented for string keys here and for
+/// idea-theme's `ToneRef` (its `key()`), so a sheet iterating the
+/// registered tones passes each tone as it is.
+pub trait ToneKey {
+    /// The tone's key: the `<key>` in `<group>-<key>-<token>`.
+    fn tone_key(&self) -> &str;
+}
+
+impl ToneKey for str {
+    fn tone_key(&self) -> &str {
+        self
+    }
+}
+
+impl ToneKey for String {
+    fn tone_key(&self) -> &str {
+        self
+    }
+}
+
+impl<T: ToneKey + ?Sized> ToneKey for &T {
+    fn tone_key(&self) -> &str {
+        (**self).tone_key()
+    }
+}
+
+/// A theme's tone group: one value of shape `S` per tone key, in order.
+/// The field type of `#[tokens(tones)]`:
+///
+/// ```ignore
+/// #[derive(Tokens, Clone)]
+/// pub struct Intent { pub solid_bg: Color, pub solid_fg: Color }
+///
+/// #[derive(Tokens, Clone)]
+/// #[tokens(default = light)]
+/// pub struct AppTheme {
+///     #[tokens(tones)]
+///     pub intent: ToneGroup<Intent>,
+/// }
+///
+/// fn light() -> AppTheme {
+///     AppTheme { intent: ToneGroup::new().tone("primary", Intent { … }).tone("danger", Intent { … }) }
+/// }
+///
+/// // in a sheet, for any tone key:
+/// background: t.intent(tone).solid_bg(),   // token `intent-<key>-solid-bg`
+/// ```
+///
+/// Every member installs `<prefix-><group>-<key>-<token>` for every token
+/// of `S`. Keys are open: a theme may add tones the default theme lacks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToneGroup<S> {
+    members: Vec<(std::borrow::Cow<'static, str>, S)>,
+}
+
+impl<S> Default for ToneGroup<S> {
+    fn default() -> Self {
+        ToneGroup { members: Vec::new() }
+    }
+}
+
+impl<S> ToneGroup<S> {
+    /// An empty group.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The group with tone `key` set to `value` (added at the end, or
+    /// replaced in place).
+    ///
+    /// # Panics
+    ///
+    /// When `key` is not lowercase kebab case (`primary`, `brand-2`): it
+    /// is part of a token name.
+    pub fn tone(mut self, key: impl Into<std::borrow::Cow<'static, str>>, value: S) -> Self {
+        self.set(key, value);
+        self
+    }
+
+    /// Set tone `key` to `value` in place. Panics like [`tone`](Self::tone).
+    pub fn set(&mut self, key: impl Into<std::borrow::Cow<'static, str>>, value: S) {
+        let key = key.into();
+        assert!(
+            !key.is_empty() && key.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+            "a tone key is lowercase kebab case (`primary`, `brand-2`), not `{key}`"
+        );
+        match self.members.iter_mut().find(|(k, _)| *k == key) {
+            Some(slot) => slot.1 = value,
+            None => self.members.push((key, value)),
+        }
+    }
+
+    /// Tone `key`'s value.
+    pub fn get(&self, key: &str) -> Option<&S> {
+        self.members.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+    }
+
+    /// Tone `key`'s value, to edit (`light().with(|t| …)`).
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut S> {
+        self.members.iter_mut().find(|(k, _)| k == key).map(|(_, v)| v)
+    }
+
+    /// The tone keys, in order.
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        self.members.iter().map(|(k, _)| &**k)
+    }
+}
+
+/// One tone group's members as installable values: `(key, values)` with
+/// the values in the shape's leaf order.
+#[doc(hidden)]
+pub type ToneMembers = Vec<(String, Vec<TokenValue>)>;
+
+/// The field type a `#[tokens(tones)]` field must have: a [`ToneGroup`].
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "a `#[tokens(tones)]` field is a `ToneGroup<Shape>`, not `{Self}`",
+    label = "not a `ToneGroup`",
+    note = "the shape is a `#[derive(Tokens)]` struct naming the tokens every tone defines"
+)]
+pub trait ToneGroupField {
+    /// The group's shape.
+    type Shape: TokenField;
+    /// Append this group's members.
+    fn collect_members(&self, out: &mut Vec<ToneMembers>);
+}
+
+impl<S: TokenField> ToneGroupField for ToneGroup<S> {
+    type Shape = S;
+    fn collect_members(&self, out: &mut Vec<ToneMembers>) {
+        out.push(
+            self.members
+                .iter()
+                .map(|(key, value)| {
+                    let mut values = Vec::with_capacity(S::LEAF_COUNT);
+                    value.collect_values(&mut values);
+                    (key.to_string(), values)
+                })
+                .collect(),
+        );
+    }
+}
+
+/// One tone of one group as accessors read it: its token names and the
+/// fallback per token. Built once per (theme, group, key) and kept.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct ToneMember {
+    names: Box<[&'static str]>,
+    fallbacks: Box<[TokenValue]>,
+}
+
+/// One tone group of a theme root, found by walking its field tree.
+struct GroupInfo {
+    /// `<prefix-><path-to-group>`, kebab (`app-intent`).
+    name: String,
+    /// The accessor path (`intent`).
+    path: String,
+    /// The shape's leaves, relative names (`solid-bg`) and paths (`solid_bg`).
+    leaves: Vec<(String, String)>,
+}
+
+fn join(parent: &str, seg: &str, sep: char) -> String {
+    if parent.is_empty() {
+        seg.to_string()
+    } else {
+        format!("{parent}{sep}{seg}")
+    }
+}
+
+fn shape_leaves(nodes: &[TokenNode], name: &str, path: &str, out: &mut Vec<(String, String)>) {
+    for node in nodes {
+        if node.tones {
+            continue;
+        }
+        if node.flatten {
+            shape_leaves(node.children, name, path, out);
+        } else if node.kind.is_some() {
+            out.push((join(name, node.name, '-'), join(path, node.path, '.')));
+        } else {
+            shape_leaves(node.children, &join(name, node.name, '-'), &join(path, node.path, '.'), out);
+        }
+    }
+}
+
+/// The tone groups under `nodes`, in the order `TONE_GROUPS` counts them.
+fn walk_groups(nodes: &[TokenNode], name: &str, path: &str, out: &mut Vec<GroupInfo>) {
+    for node in nodes {
+        if node.flatten {
+            walk_groups(node.children, name, path, out);
+        } else if node.tones {
+            let mut leaves = Vec::new();
+            shape_leaves(node.children, "", "", &mut leaves);
+            out.push(GroupInfo { name: join(name, node.name, '-'), path: join(path, node.path, '.'), leaves });
+        } else if node.kind.is_none() {
+            walk_groups(node.children, &join(name, node.name, '-'), &join(path, node.path, '.'), out);
+        }
+    }
+}
+
+runtime_tls::thread_local! {
+    /// Each theme type's tone groups (see [`walk_groups`]).
+    static GROUPS: RefCell<HashMap<TypeId, Rc<[GroupInfo]>>> = RefCell::new(HashMap::new());
+    /// Each theme type's default tone members, like `DEFAULT_VALUES`.
+    static DEFAULT_TONES: RefCell<HashMap<TypeId, Rc<[ToneMembers]>>> = RefCell::new(HashMap::new());
+    /// (theme, group, key) → the member accessors read.
+    static MEMBERS: RefCell<HashMap<(TypeId, usize, String), &'static ToneMember>> = RefCell::new(HashMap::new());
+    /// (group name, key) pairs already warned about (debug builds).
+    static WARNED: RefCell<std::collections::HashSet<(String, String)>> =
+        RefCell::new(std::collections::HashSet::new());
+    /// (group path, key) per warning emitted, for [`__take_tone_warnings`].
+    static TONE_WARNINGS: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Drain the unresolved-tone warnings this thread has emitted, as
+/// (group path, key). For tests; always empty in a release build.
+#[doc(hidden)]
+pub fn __take_tone_warnings() -> Vec<(String, String)> {
+    TONE_WARNINGS.with(|w| std::mem::take(&mut *w.borrow_mut()))
+}
+
+fn groups<R: TokenTheme>() -> Rc<[GroupInfo]> {
+    let key = TypeId::of::<R>();
+    if let Some(g) = GROUPS.with(|m| m.borrow().get(&key).cloned()) {
+        return g;
+    }
+    let mut out = Vec::new();
+    walk_groups(R::NODES, R::PREFIX, "", &mut out);
+    debug_assert_eq!(out.len(), R::TONE_GROUPS, "derive counted tone groups differently");
+    let g: Rc<[GroupInfo]> = out.into();
+    GROUPS.with(|m| m.borrow_mut().insert(key, g.clone()));
+    g
+}
+
+fn default_tones<R: TokenTheme>() -> Rc<[ToneMembers]> {
+    let key = TypeId::of::<R>();
+    if let Some(t) = DEFAULT_TONES.with(|m| m.borrow().get(&key).cloned()) {
+        return t;
+    }
+    // Built outside the borrow: `default_theme` is author code.
+    let mut out = Vec::new();
+    R::default_theme().collect_tone_members(&mut out);
+    let t: Rc<[ToneMembers]> = out.into();
+    DEFAULT_TONES.with(|m| m.borrow_mut().insert(key, t.clone()));
+    t
+}
+
+/// The process-wide set of tone token names and paths. A tone token's name
+/// is built from a run-time key, but `Tokenized` and `TokenEntry` hold
+/// `&'static str`; interning leaks each DISTINCT string once, so the set is
+/// bounded by the tones the app defines — re-installing or switching
+/// themes finds every name already here.
+static INTERNED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<&'static str>>> =
+    std::sync::OnceLock::new();
+
+fn intern(s: String) -> &'static str {
+    let mut set = INTERNED.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(found) = set.get(s.as_str()) {
+        return found;
+    }
+    let leaked: &'static str = Box::leak(s.into_boxed_str());
+    set.insert(leaked);
+    leaked
+}
+
+/// How many strings the tone-name interner holds. For the test that pins
+/// "a theme switch interns nothing new".
+#[doc(hidden)]
+pub fn __interned_count() -> usize {
+    INTERNED.get().map_or(0, |set| set.lock().unwrap_or_else(|p| p.into_inner()).len())
+}
+
+/// `<group>-<key>-<token>`.
+fn tone_name(group: &str, key: &str, leaf: &str) -> &'static str {
+    intern(format!("{group}-{key}-{leaf}"))
+}
+
+/// The accessors of tone `key` in tone group `group` (counted from `base`)
+/// of theme `R`: what `t.intent(tone)` returns. Each leaf names
+/// `<prefix-><group>-<key>-<token>`.
+///
+/// The FALLBACK of each leaf (see "Fallbacks" in the module docs) is the
+/// default theme's member for `key`, or, for a key the default theme
+/// lacks (an app's own tone), the group's FIRST member. An installed value
+/// always wins, so an app tone whose tokens are installed paints its own
+/// colours. A debug build warns once per group and key when the key is in
+/// neither the default theme nor the installed tokens: a misspelled key
+/// would otherwise quietly paint the first tone.
+#[doc(hidden)]
+pub fn __tone<R: TokenTheme, S: TokenField>(base: TokenBase, group: usize, key: &str) -> S::Slot<R> {
+    debug_assert!(base.member.is_none(), "a tone group inside a tone group (refused by the derive)");
+    let index = base.tones + group;
+    let cache = (TypeId::of::<R>(), index, key.to_string());
+    let member = match MEMBERS.with(|m| m.borrow().get(&cache).copied()) {
+        Some(m) => m,
+        None => {
+            let groups = groups::<R>();
+            let info = &groups[index];
+            let defaults = default_tones::<R>();
+            let members = &defaults[index];
+            let values = match members.iter().find(|(k, _)| k == key).or_else(|| members.first()) {
+                Some((_, values)) => values,
+                None => panic!(
+                    "tone group `{}` of `{}` has no members in the default theme; a fallback needs one",
+                    info.path,
+                    R::NAME
+                ),
+            };
+            let names: Box<[&'static str]> =
+                info.leaves.iter().map(|(leaf, _)| tone_name(&info.name, key, leaf)).collect();
+            let member: &'static ToneMember =
+                Box::leak(Box::new(ToneMember { names, fallbacks: values.clone().into_boxed_slice() }));
+            MEMBERS.with(|m| m.borrow_mut().insert(cache, member));
+            member
+        }
+    };
+    #[cfg(debug_assertions)]
+    warn_unresolved_tone::<R>(index, key, member);
+    S::slot::<R>(TokenBase { index: 0, tones: 0, member: Some(member) })
+}
+
+/// The debug warning [`__tone`] documents. Checked on every call (not only
+/// the first) because the app may install the tone's tokens after a sheet
+/// first named it; warned at most once per group and key.
+#[cfg(debug_assertions)]
+fn warn_unresolved_tone<R: TokenTheme>(index: usize, key: &str, member: &ToneMember) {
+    let defaults = default_tones::<R>();
+    let members = &defaults[index];
+    if members.iter().any(|(k, _)| k == key) {
+        return;
+    }
+    // Outside a world there is no installed table to consult.
+    let Some(first) = member.names.first() else { return };
+    if !runtime_world::is_entered() || crate::theme::token_value(first).is_some() {
+        return;
+    }
+    let groups = groups::<R>();
+    let group = &groups[index];
+    if !WARNED.with(|w| w.borrow_mut().insert((group.name.clone(), key.to_string()))) {
+        return;
+    }
+    TONE_WARNINGS.with(|w| w.borrow_mut().push((group.path.clone(), key.to_string())));
+    let fallback = members.first().map_or("", |(k, _)| k.as_str());
+    runtime_shared::log_warn!(
+        "tone `{key}` of group `{}` ({}) is not in the default theme and its tokens are not installed \
+         (`{first}` has no value); it falls back to the group's first tone `{fallback}`. Check the key's \
+         spelling, or install a theme that defines it.",
+        group.path,
+        R::NAME
+    );
+}
+
+/// Append `theme`'s tone tokens to its static entries.
+fn tone_entries<R: TokenTheme>(theme: &R, entries: &mut Vec<TokenEntry>) {
+    let groups = groups::<R>();
+    let mut members = Vec::with_capacity(R::TONE_GROUPS);
+    theme.collect_tone_members(&mut members);
+    for (info, group) in groups.iter().zip(members) {
+        for (key, values) in group {
+            debug_assert_eq!(values.len(), info.leaves.len(), "tone shape and values disagree");
+            for ((leaf, _), value) in info.leaves.iter().zip(values) {
+                entries.push(TokenEntry { name: tone_name(&info.name, &key, leaf), value });
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Compile-time name tables
 //
@@ -758,6 +1212,11 @@ const fn walk_len(nodes: &[TokenNode], parent_len: usize, path: bool) -> usize {
     let mut i = 0;
     while i < nodes.len() {
         let node = &nodes[i];
+        if node.tones {
+            // No static leaves: a tone group's names are built at install.
+            i += 1;
+            continue;
+        }
         if node.flatten {
             total += walk_len(node.children, parent_len, path);
             i += 1;
@@ -798,6 +1257,10 @@ const fn write_nodes(
     let mut i = 0;
     while i < nodes.len() {
         let node = &nodes[i];
+        if node.tones {
+            i += 1;
+            continue;
+        }
         if node.flatten {
             write_nodes(node.children, parent, parent_len, path, cur);
             i += 1;
@@ -998,23 +1461,34 @@ fn kind_of(value: &TokenValue) -> &'static str {
 /// One catalog row per token of `R`: name, accessor path, first path
 /// segment, kind, and the default theme's value. Ungated so the shape of
 /// the rows is testable without the catalog; [`__catalog_tokens`] maps
-/// them onto the catalog's entry type.
+/// them onto the catalog's entry type. A tone group lists the default
+/// theme's members (`intent.primary.solid_bg`); tones an app adds at run
+/// time are not known here.
 #[doc(hidden)]
 pub fn __catalog_rows<R: TokenTheme>() -> Vec<CatalogRow> {
     let values = default_values::<R>();
-    R::NAMES
-        .iter()
-        .zip(R::PATHS)
-        .zip(values.iter())
-        .map(|((name, path), value)| CatalogRow {
-            name,
-            path,
-            namespace: path.split('.').next().unwrap_or(path),
-            kind: kind_of(value),
-            default_value: display_value(value),
-            vocabulary: R::NAME,
-        })
-        .collect()
+    let row = |name: &'static str, path: &'static str, value: &TokenValue| CatalogRow {
+        name,
+        path,
+        namespace: path.split('.').next().unwrap_or(path),
+        kind: kind_of(value),
+        default_value: display_value(value),
+        vocabulary: R::NAME,
+    };
+    let mut rows: Vec<CatalogRow> =
+        R::NAMES.iter().zip(R::PATHS).zip(values.iter()).map(|((name, path), value)| row(name, path, value)).collect();
+    if R::TONE_GROUPS > 0 {
+        let defaults = default_tones::<R>();
+        for (info, members) in groups::<R>().iter().zip(defaults.iter()) {
+            for (key, values) in members {
+                for ((leaf, leaf_path), value) in info.leaves.iter().zip(values) {
+                    let path = intern(format!("{}.{key}.{leaf_path}", info.path));
+                    rows.push(row(tone_name(&info.name, key, leaf), path, value));
+                }
+            }
+        }
+    }
+    rows
 }
 
 /// A token as the catalog lists it — see [`__catalog_rows`].
@@ -1050,7 +1524,8 @@ pub fn __catalog_tokens<R: TokenTheme>() -> Vec<mcp_catalog::StyleTokenEntry> {
 mod tests {
     use super::*;
 
-    const LEAF_COLOR: TokenNode = TokenNode { name: "", path: "", kind: Some("Color"), children: &[], flatten: false };
+    const LEAF_COLOR: TokenNode =
+        TokenNode { name: "", path: "", kind: Some("Color"), children: &[], flatten: false, tones: false };
 
     const fn leaf(name: &'static str, path: &'static str) -> TokenNode {
         TokenNode { name, path, ..LEAF_COLOR }
@@ -1059,12 +1534,13 @@ mod tests {
     const SWATCH: &[TokenNode] = &[leaf("solid-bg", "solid_bg"), leaf("soft-bg", "soft_bg")];
     const TREE: &[TokenNode] = &[
         leaf("surface", "surface"),
-        TokenNode { name: "accent", path: "accent", kind: None, children: SWATCH, flatten: false },
-        TokenNode { name: "danger", path: "danger", kind: None, children: SWATCH, flatten: false },
+        TokenNode { name: "accent", path: "accent", kind: None, children: SWATCH, flatten: false, tones: false },
+        TokenNode { name: "danger", path: "danger", kind: None, children: SWATCH, flatten: false, tones: false },
+        TokenNode { name: "intent", path: "intent", kind: None, children: SWATCH, flatten: false, tones: true },
     ];
     const FLAT: &[TokenNode] = &[
         leaf("own", "own"),
-        TokenNode { name: "", path: "", kind: None, children: TREE, flatten: true },
+        TokenNode { name: "", path: "", kind: None, children: TREE, flatten: true, tones: false },
     ];
     const FLAT_LEN: usize = __table_len(FLAT, "", false);
     const FLAT_TABLE: ([u8; FLAT_LEN], [usize; 6]) = __table(FLAT, "", false);

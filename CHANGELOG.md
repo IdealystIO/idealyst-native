@@ -2219,6 +2219,22 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Tone groups in `#[derive(Tokens)]`** (`runtime-vocabulary`,
+  `runtime-macros-expand` minor, `idea-theme` minor; #3874). A theme
+  field `#[tokens(tones)] intent: ToneGroup<Intent>` holds one `Intent`
+  per tone key, with the keys open (a theme can add a tone its default
+  lacks). Each member installs `<prefix-><group>-<key>-<token>`
+  (`intent-brand-solid-bg`), and a sheet reads one with
+  `t.intent(tone).solid_bg()`, where `tone` is a `&str` or idea-theme's
+  `ToneRef` (now a `ToneKey`). A key the default theme lacks falls back
+  to the group's first tone until a theme defining it is installed; a
+  debug build warns once when a key is in neither, so a misspelled key
+  doesn't quietly paint the first tone. Tone names are interned once per
+  name, so switching themes allocates none. `TokenField::read`/`slot`
+  now take a `TokenBase` and `TokenNode` has a `tones` field: derive
+  plumbing, written only by the derive.
+  [Tone groups](docs/styling.md#tone-groups-tokenstones).
+
 - **Viewport units** (`runtime-shared`, `css`, `runtime-vocabulary`, every
   backend; #3866). `Length::Vw`, `Vh`, `Vmin`, `Vmax`, `Dvh`, `Svh` and
   `Lvh` (constructors `Length::vw(…)` …) size against the window:

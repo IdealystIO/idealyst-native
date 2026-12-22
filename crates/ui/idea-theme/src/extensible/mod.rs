@@ -138,6 +138,14 @@ impl std::ops::Deref for ToneRef {
     }
 }
 
+/// A tone names its members in a `#[tokens(tones)]` group by its key:
+/// `t.intent(tone).solid_bg()` reads `intent-<key>-solid-bg`.
+impl runtime_vocabulary::tokens::ToneKey for ToneRef {
+    fn tone_key(&self) -> &str {
+        self.key()
+    }
+}
+
 impl Default for ToneRef {
     fn default() -> Self {
         ToneRef(Rc::new(tone::Primary))

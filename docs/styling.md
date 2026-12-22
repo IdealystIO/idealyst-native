@@ -601,6 +601,75 @@ Three more attributes shape how a struct maps onto tokens:
 
 The derive's contract is documented in `runtime_vocabulary::tokens`.
 
+#### Tone groups: `#[tokens(tones)]`
+
+A tone group is a set of tokens that every tone defines (solid
+background, text on it, tinted background…), with the tones themselves
+left open: a theme can add a tone the default theme doesn't have. The
+field is a `ToneGroup<Shape>`, where `Shape` is an ordinary token set
+naming the group's tokens:
+
+```rust
+use idealyst::{stylesheet, Color, Tokens};
+use runtime_vocabulary::tokens::ToneGroup;
+
+#[derive(Tokens, Clone)]
+pub struct Intent { pub solid_bg: Color, pub solid_fg: Color, pub soft_bg: Color }
+
+#[derive(Tokens, Clone)]
+#[tokens(default = light)]
+pub struct AppTheme {
+    pub surface: Color,
+    #[tokens(tones)]
+    pub intent: ToneGroup<Intent>,
+}
+
+fn light() -> AppTheme {
+    AppTheme {
+        surface: "#ffffff".into(),
+        intent: ToneGroup::new()
+            .tone("primary", Intent { solid_bg: "#3355ff".into(), solid_fg: "#ffffff".into(), soft_bg: "#e8ecff".into() })
+            .tone("danger", Intent { solid_bg: "#d12c3c".into(), solid_fg: "#ffffff".into(), soft_bg: "#fdeaec".into() }),
+    }
+}
+
+// A theme that adds a tone:
+fn branded() -> AppTheme {
+    light().with(|t| t.intent.set("brand", Intent { solid_bg: "#7a3cff".into(), solid_fg: "#ffffff".into(), soft_bg: "#f0e8ff".into() }))
+}
+
+stylesheet! {
+    pub Badge<AppTheme> {
+        base(t) { background: t.intent("brand").soft_bg(), color: t.intent("brand").solid_fg() }
+    }
+}
+```
+
+- **Names.** Each member installs `<prefix-><group>-<key>-<token>`:
+  `intent-primary-solid-bg`, `intent-brand-soft-bg` (with a nested
+  group, the path to it: `color-intent-…`). Keys are lowercase kebab
+  case; `ToneGroup::tone` / `set` panic on anything else.
+- **Reading.** `t.intent(tone)` takes anything implementing `ToneKey`: a
+  `&str`, a `String`, or idea-theme's `ToneRef` (its key). It returns
+  the shape's usual accessors, so `.solid_bg()` is the same method a
+  nested set has. A sheet that renders an arm per registered tone passes
+  each tone as it is.
+- **Fallbacks.** A tone token's fallback is the default theme's member
+  for that key; for a key the default theme lacks (an app's own tone) it
+  is the group's FIRST member. The installed value wins as soon as a
+  theme defining the tone is installed. In a debug build, naming a key
+  that is in neither the default theme nor the installed tokens logs one
+  warning per group and key, so a misspelled key doesn't quietly paint
+  the first tone.
+- Tone tokens are not in the compile-time `NAMES` table: their names are
+  built when the theme installs and interned once per distinct name, so
+  switching themes allocates no new names. `token_entries`, `palette`,
+  `install`, `set` and `follow_system` all carry them; the catalog lists
+  the default theme's members (`intent.primary.solid_bg`). The one-owner
+  check covers the static names only.
+- A group's shape is a token set without a tone group of its own. A
+  `tones` field takes `rename`, nothing else.
+
 ### Declaring every palette (static rendering)
 
 `install_tokens` publishes the palette that is active *right now*, which
