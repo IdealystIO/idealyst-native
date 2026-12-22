@@ -1,0 +1,30 @@
+{
+  "format": 3, "kind": "screen", "name": "Home",
+  "doc": "Every component of the library in a few states.",
+  "sheets": {
+    "page": { "base": { "flex_direction": {"choice": "Column"}, "gap": {"token": "spacing-lg"},
+                        "padding": {"token": "spacing-xl"}, "background": {"token": "color-background"} },
+              "breakpoints": { "md": { "flex_direction": {"choice": "Row"} } } },
+    "muted": { "base": { "color": {"token": "color-text-muted"} } }
+  },
+  "body": [
+    { "id": "page", "c": "view", "props": { "style": {"sheet": "page"} }, "children": [
+      { "id": "badges", "c": "app::Card", "props": { "title": {"text": "Badges"}, "elevated": {"bool": true} }, "children": [
+        { "id": "b_new", "c": "app::Badge", "props": { "label": {"text": "New"}, "tone": {"choice": "primary"} } },
+        { "id": "b_err", "c": "app::Badge", "props": { "label": {"text": "Failed"}, "tone": {"choice": "danger"} } },
+        { "id": "b_tag", "c": "app::Badge", "props": { "label": {"text": "Draft"}, "on_remove": {"navigate": "about"}, "remove_label": {"text": "Remove draft"} } }
+      ] },
+      { "id": "tabs_card", "c": "app::Card", "props": { "title": {"text": "Tabs"} },
+        "slots": { "footer": [ { "id": "about_link", "c": "link", "props": { "route": {"text": "about"} },
+                                 "children": [ { "id": "about_text", "c": "text", "props": { "content": {"text": "About this library"} } } ] } ] },
+        "children": [
+          { "id": "tabs", "c": "app::Tabs", "props": {
+              "tabs": {"list": [ {"record": {"id": {"text": "overview"}, "label": {"text": "Overview"}}},
+                                 {"record": {"id": {"text": "usage"}, "label": {"text": "Usage"}}} ]},
+              "active": {"text": "usage"} } },
+          { "id": "note", "c": "text", "props": { "style": {"sheet": "muted"},
+              "content": {"template": ["Showing ", {"select": [{"bool": true}, {"text": "usage"}, {"text": "overview"}]}, " notes"]} } }
+        ] }
+    ] }
+  ]
+}

@@ -110,8 +110,73 @@ in the build. A host that boots without `entry!` (a test) installs one with
 A crate nothing in the app names is not linked, so its components can't
 be drawn, on web or natively. An app links its kit by using it.
 
+## Format 3
+
+`design_live::v3` draws format-3 definitions (declarative components and
+screens, [spec 3868](specs/3868-design-primitives.md)) with no generated
+Rust. A `Revision` holds every definition by path, the one to draw, the
+resolved theme and the app's routes.
+
+```rust
+use design_live::v3::{DefinitionView, Host, Revision};
+
+let revision = signal(Revision { definitions, root: "app::Badge".into(), theme: Some(theme), routes });
+let props = signal(BTreeMap::new());                 // the root's props, by name
+ui! { DefinitionView(revision = revision.read_only(), manifest = manifest, props = props.read_only(), host = Host::default()) }
+```
+
+- **Primitives** build through the same glue builders `ui!` emits, one
+  builder per primitive the framework manifest allows.
+- **Declarative components** build their body in a new scope. A prop
+  bound to an expression gets one memo; a literal or default gets no
+  signal. Slots and `children` build in the caller's scope.
+- **Native components** (`"native": true`) build through their compiled
+  preview. A host that doesn't link one draws a placeholder with its path.
+- **Expressions** compile once per revision. A template rewrites its
+  text, an `if` swaps through `when`, a `match` through `switch`, and a
+  `for` diffs its rows by key.
+- **Actions**: `emit` calls the caller's handler, or `Host::on_emit` at
+  the root. `navigate` and route links call an injected
+  `Rc<dyn Fn(&str)>`; with none, a click is noted. `open_url` opens the
+  address. A registered action runs from `Host::actions`. A slot function
+  only notes its name.
+- **Sheets** build per revision with the theme's starting mode as token
+  fallbacks. An axis bound to an expression re-resolves only when its arm
+  changes.
+
+A root prop change updates in place. A new revision rebuilds only the
+drawn definition's nodes whose own content changed, plus the instances
+of any definition that changed directly or through a component it uses.
+A revision that fails `design_model::v3::check` shows its problems
+(`test_id = "design-live-problems"`) and builds nothing. In a live
+drawing each instance's first element has its node id as its `test_id`,
+and the elements inside it have the instance's id as a prefix
+(`b_tag/remove`).
+
+`Interpreter::still` builds once, for previews and static pages.
+`v3::Pages` holds a format-3 app's pages, and
+`design_host::site::export_site_v3` publishes them through the same
+export loop as format 2. Each page carries its text and the theme's mode
+palettes, so it follows the OS mode with no script.
+
+A `flat_list` draws empty with a note: the format gives it no row
+template. Use a `for` node for lists.
+
+Mounting costs about 1.7× the same screens written as Rust. The
+measurement mounted the showcase fixture's home screen 50 times on the
+test host, in a release build with no instrumentation:
+
+| | 50 screens |
+|---|---|
+| Rust (the glue builders `ui!` emits, same sheets) | 6.5 ms |
+| Interpreted, compiling the revision on the first | 10.8 ms (1.67×) |
+| Interpreted, revision already compiled | 9.9 ms (1.52×) |
+
+A fresh revision's first screen, compile included, takes 1.2 ms. Rerun
+with `cargo test -p design-live --release --test mount_bench -- --ignored --nocapture`.
+
 ## Where it is used
 
 design-host's SSR previews use the same walker
 (`design_live::walk::Walker::still`), so a preview and a live design
-can't disagree.
+can't disagree. Format-3 pages publish through `export_site_v3`.

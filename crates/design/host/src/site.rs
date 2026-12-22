@@ -15,10 +15,12 @@
 //! output as it was.
 //!
 //! What the export loop needs from a model is one call: [`PageSource::page`],
-//! a route to its element. Today's source is [`StillScreens`], format-2
-//! screen models built by design-live's still walker. That source is
-//! temporary: format-3 models and the interpreter's still mode replace it
-//! behind the same trait, and the loop, the file layout and the swap stay.
+//! a route to its element. Two sources implement it: format-3 apps
+//! ([`design_live::v3::Pages`], through [`export_site_v3`]), drawn by the
+//! interpreter's still mode with the app's theme installed per page, and
+//! format-2 screens ([`StillScreens`], design-live's still walker) until
+//! format 2 is removed. Both go through the same loop, file layout and
+//! swap.
 //!
 //! A page's metadata is its route's label as the title. Site-wide metadata
 //! (title template, description, share image, canonical links, `lang`,
@@ -148,6 +150,32 @@ impl ExportError {
 /// an absolute folder path. `install_theme` runs first in every page's
 /// world.
 pub fn export_site(app: &App, source: Arc<dyn PageSource>, install_theme: fn(), out: &Path) -> Result<ExportReport, ExportError> {
+    export_routes(&app.routes, source, install_theme, out)
+}
+
+/// A format-3 app's pages: [`PageSource`] over the interpreter's still
+/// mode. Each page installs the app's starting theme itself (its modes as
+/// palettes, so a page follows the reader's OS with no script).
+impl PageSource for design_live::v3::Pages {
+    fn page(&self, route: &Route, notes: Rc<RefCell<Vec<String>>>) -> Element {
+        design_live::v3::Pages::page(self, &route.id, notes)
+    }
+}
+
+/// [`export_site`] for a format-3 app: the same loop, layout and
+/// all-or-nothing swap, with `pages` (built from that app) as the source.
+pub fn export_site_v3(pages: Arc<design_live::v3::Pages>, out: &Path) -> Result<ExportReport, ExportError> {
+    // A format-3 route has the fields the loop reads, under the same names.
+    let routes: Vec<Route> = pages
+        .app()
+        .routes
+        .iter()
+        .map(|r| Route { id: r.id.clone(), path: r.path.clone(), label: r.label.clone(), screen: r.screen.clone() })
+        .collect();
+    export_routes(&routes, pages, || {}, out)
+}
+
+fn export_routes(routes: &[Route], source: Arc<dyn PageSource>, install_theme: fn(), out: &Path) -> Result<ExportReport, ExportError> {
     let plain = |message: String| ExportError { route: None, node: None, path: None, message };
     if !out.is_absolute() {
         return Err(plain(format!("the output folder must be an absolute path: {}", out.display())));
@@ -161,7 +189,7 @@ pub fn export_site(app: &App, source: Arc<dyn PageSource>, install_theme: fn(), 
         std::fs::remove_dir_all(&staging).map_err(|e| ExportError::io(&staging, e))?;
     }
     std::fs::create_dir(&staging).map_err(|e| ExportError::io(&staging, e))?;
-    let written = write_pages(app, source, install_theme, &staging);
+    let written = write_pages(routes, source, install_theme, &staging);
     let report = match written {
         Ok(report) => report,
         Err(e) => {
@@ -173,11 +201,11 @@ pub fn export_site(app: &App, source: Arc<dyn PageSource>, install_theme: fn(), 
     Ok(report)
 }
 
-fn write_pages(app: &App, source: Arc<dyn PageSource>, install_theme: fn(), dir: &Path) -> Result<ExportReport, ExportError> {
+fn write_pages(routes: &[Route], source: Arc<dyn PageSource>, install_theme: fn(), dir: &Path) -> Result<ExportReport, ExportError> {
     let start = Instant::now();
-    let mut pages = Vec::with_capacity(app.routes.len());
+    let mut pages = Vec::with_capacity(routes.len());
     let mut notes = Vec::new();
-    for route in &app.routes {
+    for route in routes {
         let page_start = Instant::now();
         let (page, page_notes) = render_page(route, source.clone(), install_theme)?;
         let document = backend_ssr::render_document_with(&page, &backend_ssr::DocumentOptions::default());

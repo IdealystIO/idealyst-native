@@ -1,0 +1,10 @@
+{
+  "format": 3, "kind": "app", "name": "Showcase", "navigator": "swap",
+  "routes": [
+    { "id": "home", "path": "/", "label": "Components", "screen": "design/home.screen.json" },
+    { "id": "about", "path": "/about", "label": "About", "screen": "design/about.screen.json" }
+  ],
+  "tokens": "design/tokens.json",
+  "themes": ["design/themes/brand.theme.json"],
+  "default_theme": "brand"
+}

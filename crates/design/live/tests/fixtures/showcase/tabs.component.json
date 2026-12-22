@@ -1,0 +1,27 @@
+{
+  "format": 3, "kind": "component", "name": "Tabs",
+  "doc": "A row of tabs; the caller holds which one is active.",
+  "props": [
+    { "name": "tabs", "type": {"list": {"record": {"id": "text", "label": "text"}}}, "default": {"list": []} },
+    { "name": "active", "type": "text", "default": {"text": ""} },
+    { "name": "on_change", "type": {"event": ["text"]}, "optional": true, "updates": "active" }
+  ],
+  "sheets": {
+    "row": { "base": { "flex_direction": {"choice": "Row"}, "gap": {"token": "spacing-xs"} } },
+    "tab": { "base": { "padding": {"token": "spacing-sm"}, "color": {"token": "color-text-muted"} },
+             "axes": { "active": { "default": "off", "arms": {
+               "off": {},
+               "on": { "color": {"token": "color-primary"}, "border_bottom_width": {"number": 2}, "border_bottom_color": {"token": "color-primary"} } } } } }
+  },
+  "body": [
+    { "id": "row", "c": "view", "props": { "style": {"sheet": "row"}, "a11y_role": {"choice": "TabList"} },
+      "children": [
+        { "id": "each", "for": {"prop": "tabs"}, "as": "tab", "key": {"item": "tab", "field": "id"}, "body": [
+          { "id": "tab", "c": "pressable",
+            "props": { "a11y_role": {"choice": "Tab"},
+                       "style": {"sheet": "tab", "axes": {"active": {"eq": [{"prop": "active"}, {"item": "tab", "field": "id"}]}}},
+                       "on_click": {"emit": "on_change", "args": [{"item": "tab", "field": "id"}]} },
+            "children": [ { "id": "tab_label", "c": "text", "props": { "content": {"template": [{"item": "tab", "field": "label"}]} } } ] } ] }
+      ] }
+  ]
+}

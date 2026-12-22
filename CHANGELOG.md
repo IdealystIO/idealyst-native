@@ -2292,6 +2292,23 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **The format-3 interpreter draws definitions live and publishes them**
+  (`design-live` minor, `design-host` minor, `design-model` patch;
+  #3877). `design_live::v3` draws declarative components and screens with
+  no generated Rust:
+  - one builder per primitive the manifest allows;
+  - instances with a memo per bound prop;
+  - compiled expressions, including `select`;
+  - `emit`, `navigate`, `open_url` and registered actions;
+  - native components through their previews.
+
+  `DefinitionView` updates a root prop in place, and patches a revision
+  by node and by changed definition. `Interpreter::still` draws once.
+  `design_host::site::export_site_v3` publishes a format-3 app through
+  the same export loop as format 2, with each page's text and both mode
+  palettes in the HTML and no script. Mounting measures about 1.7× the
+  same screens as Rust. [Live design models](docs/design-live.md#format-3).
+
 - **`#[component(declarative)]` and declarative verdicts in the catalog**
   (`runtime-macros`, `runtime-macros-expand` minor, new
   `runtime-macros-declarative`, `runtime-vocabulary` minor, `mcp-catalog`

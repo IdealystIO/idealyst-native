@@ -212,7 +212,9 @@ pub struct Sheet {
     /// Container min width (px) → rules.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub containers: BTreeMap<String, Rules>,
-    /// Variant axes in declaration order (the order they layer in).
+    /// Variant axes, kept in declaration order for a stable file. They
+    /// layer as `StyleSheet` merges axes: alphabetically by axis name, so
+    /// the later name wins a property two axes both set.
     #[serde(default, skip_serializing_if = "OrderedMap::is_empty")]
     pub axes: OrderedMap<Axis>,
     /// `hovered`, `focused`, `pressed`, `disabled`.

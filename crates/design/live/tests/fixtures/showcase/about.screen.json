@@ -1,0 +1,10 @@
+{
+  "format": 3, "kind": "screen", "name": "About",
+  "body": [
+    { "id": "about", "c": "view", "children": [
+      { "id": "about_title", "c": "text", "props": { "content": {"text": "About the demo library"} } },
+      { "id": "back", "c": "link", "props": { "route": {"text": "home"} }, "children": [
+        { "id": "back_text", "c": "text", "props": { "content": {"text": "Back to the components"} } } ] }
+    ] }
+  ]
+}

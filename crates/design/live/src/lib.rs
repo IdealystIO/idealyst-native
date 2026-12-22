@@ -47,6 +47,7 @@ use runtime_vocabulary::ComponentSet;
 pub mod sheet;
 pub mod theme;
 mod state;
+pub mod v3;
 pub mod walk;
 
 /// The most nodes a revision may have. A model is a screen: Lumicode caps
