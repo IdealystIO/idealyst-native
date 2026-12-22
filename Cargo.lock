@@ -3661,7 +3661,9 @@ dependencies = [
 name = "design-live"
 version = "2.1.0"
 dependencies = [
+ "backend-ssr",
  "design-host",
+ "design-manifest",
  "design-model",
  "host-mock",
  "icons-lucide",

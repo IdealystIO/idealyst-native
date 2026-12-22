@@ -1,0 +1,24 @@
+{
+  "format": 3,
+  "kind": "theme",
+  "name": "brand",
+  "tokens": {
+    "spacing-xs": {"px": 4}, "spacing-sm": {"px": 8}, "spacing-md": {"px": 12},
+    "spacing-lg": {"px": 16}, "spacing-xl": {"px": 24},
+    "radius-sm": {"px": 4}, "radius-md": {"px": 8}, "radius-pill": {"full": true},
+    "type-body-size": {"px": 15}, "type-heading-size": {"px": 28}, "type-body-line": {"number": 1.45}
+  },
+  "modes": {
+    "light": { "scheme": "light", "tokens": {
+      "color-background": {"color": "#F7F8FA"}, "color-surface": {"color": "#FFFFFF"},
+      "color-text": {"color": "#14161A"}, "color-text-muted": {"color": "#5B6270"},
+      "color-border": {"color": "#DADDE3"}, "color-primary": {"color": "#3355FF"},
+      "color-on-primary": {"color": "#FFFFFF"}, "color-danger": {"color": "#D12C3C"} } },
+    "dark": { "scheme": "dark", "tokens": {
+      "color-background": {"color": "#0F1115"}, "color-surface": {"color": "#171A20"},
+      "color-text": {"color": "#ECEEF2"}, "color-text-muted": {"color": "#9AA1AE"},
+      "color-border": {"color": "#2A2F38"}, "color-primary": {"color": "#7B93FF"},
+      "color-on-primary": {"color": "#0F1115"}, "color-danger": {"color": "#FF6B78"} } }
+  },
+  "default_mode": "system"
+}

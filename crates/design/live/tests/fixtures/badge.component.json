@@ -1,0 +1,38 @@
+{
+  "format": 3, "kind": "component", "name": "Badge",
+  "doc": "A small status or count pill.",
+  "props": [
+    { "name": "label", "type": "text", "default": {"text": ""}, "label": true },
+    { "name": "tone", "type": {"choice": ["neutral", "primary", "danger"]}, "default": {"choice": "neutral"} },
+    { "name": "icon", "type": "icon", "optional": true },
+    { "name": "on_remove", "type": {"event": []}, "optional": true },
+    { "name": "remove_label", "type": "text", "default": {"text": "Remove"}, "label": true }
+  ],
+  "sheets": {
+    "root":  { "base": { "flex_direction": {"choice": "Row"}, "align_items": {"choice": "Center"},
+                         "gap": {"token": "spacing-xs"}, "padding_left": {"token": "spacing-sm"},
+                         "padding_right": {"token": "spacing-sm"},
+                         "border_top_left_radius": {"token": "radius-pill"}, "border_top_right_radius": {"token": "radius-pill"},
+                         "border_bottom_left_radius": {"token": "radius-pill"}, "border_bottom_right_radius": {"token": "radius-pill"} },
+               "axes": { "tone": { "default": "neutral", "arms": {
+                 "neutral": { "background": {"token": "color-surface"}, "color": {"token": "color-text"} },
+                 "primary": { "background": {"token": "color-primary"}, "color": {"token": "color-on-primary"} },
+                 "danger":  { "background": {"token": "color-danger"},  "color": {"token": "color-on-primary"} } } } } },
+    "label": { "base": { "font_size": {"token": "type-body-size"}, "font_weight": {"choice": "SemiBold"} } },
+    "close": { "base": { "opacity": {"number": 0.65}, "cursor": {"choice": "Pointer"} },
+               "states": { "hovered": { "opacity": {"number": 1} } } }
+  },
+  "body": [
+    { "id": "root", "c": "view", "props": { "style": {"sheet": "root", "axes": {"tone": {"prop": "tone"}}} },
+      "children": [
+        { "id": "icon_if", "if": {"is_set": {"prop": "icon"}}, "then": [
+          { "id": "icon", "c": "icon", "props": { "data": {"prop": "icon"}, "size": {"number": 14} } } ] },
+        { "id": "label", "c": "text", "props": { "style": {"sheet": "label"}, "content": {"prop": "label"} } },
+        { "id": "remove_if", "if": {"is_set": {"prop": "on_remove"}}, "then": [
+          { "id": "remove", "c": "pressable",
+            "props": { "style": {"sheet": "close"}, "a11y_label": {"prop": "remove_label"},
+                       "on_click": {"emit": "on_remove"} },
+            "children": [ { "id": "remove_icon", "c": "icon", "props": { "data": {"icon": "lucide::x"}, "size": {"number": 12} } } ] } ] }
+      ] }
+  ]
+}

@@ -2298,6 +2298,20 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   all-or-nothing.
   [Design primitives spec](docs/specs/3868-design-primitives.md#4-tokens-themes-and-modes).
 
+- **Format 3 sheets at run time** (`design-live` minor; #3875).
+  `design_live::sheet` turns a format-3 model sheet into the runtime
+  `StyleSheet` a `stylesheet!` slot builds: base, breakpoints, container
+  blocks, variant axes with their defaults, breakpoints inside an arm
+  (#3861), states, compounds, transitions, and a node's `restyle` over
+  base and arms. Each model value converts through the shape the
+  framework manifest traced for its property, so every `StyleRules`
+  property converts, viewport units and `display: none` included. Tokens
+  keep their names, so web writes `var(--name, fallback)` with the
+  starting mode's value as the fallback. Each sheet's premint identity is
+  a hash of its content, and a server render writes its rules and
+  `@media` blocks into the page head.
+  [Design primitives spec](docs/specs/3868-design-primitives.md#54-sheets).
+
 - **`display: none`** (`runtime-shared` minor, `runtime-layout` minor,
   `css` minor, `wire` minor, `dev-client` / `dev-server` patch,
   `backend-ios-core` / `backend-ios-mobile` / `backend-macos` /

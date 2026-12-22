@@ -20,6 +20,13 @@ runtime-vocabulary = { workspace = true }
 runtime-scene = { workspace = true }
 runtime-world = { workspace = true }
 design-model = { workspace = true }
+# Format 3's style vocabulary as data: `sheet` converts model values by the
+# shapes it traced from the framework.
+design-manifest = { workspace = true }
+# `remote-serde`: `sheet` builds each block of model rules as one
+# `StyleRules` through its serde form, the same derives the manifest traced
+# its shapes from, so every property and variant converts with no table.
+runtime-shared = { workspace = true, features = ["remote-serde"] }
 # `toast` runs idea-ui's `push_toast`.
 idea-ui = { workspace = true }
 serde_json = { workspace = true }
@@ -28,7 +35,10 @@ idea-ui-layout = { workspace = true }
 
 [dev-dependencies]
 host-mock = { path = "../../dev/host-mock" }
-runtime-shared = { workspace = true }
+# The sheet tests run against this framework's manifest.
+design-manifest = { workspace = true, features = ["generate"] }
+# The sheet tests read the head CSS a server render writes.
+backend-ssr = { workspace = true }
 runtime-vocabulary = { workspace = true, features = ["robot"] }
 # Path-only: design-host depends on design-live, so a versioned dev-dep
 # would make a publish-order cycle; cargo strips path-only dev-deps.
