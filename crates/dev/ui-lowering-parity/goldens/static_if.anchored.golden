@@ -13,6 +13,7 @@ insert n0 <- n2
 -- mount --
 create n0 view
 create n1 text "shown"
+apply_default_text_font none
 insert n0 <- n1
 create n2 text "fallback"
 insert n0 <- n2

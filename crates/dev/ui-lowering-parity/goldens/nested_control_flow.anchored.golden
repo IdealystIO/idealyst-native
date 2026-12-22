@@ -25,6 +25,7 @@ create n1 anchor
 create n2 anchor
 create n3 view
 create n4 text "x"
+apply_default_text_font none
 insert n3 <- n4
 insert n2 <- n3
 insert n1 <- n2

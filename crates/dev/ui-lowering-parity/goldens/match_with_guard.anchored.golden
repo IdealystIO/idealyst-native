@@ -19,6 +19,7 @@ insert n1 <- n3
 create n0 view
 create n1 anchor
 create n2 text "small"
+apply_default_text_font none
 insert n1 <- n2
 insert n0 <- n1
 

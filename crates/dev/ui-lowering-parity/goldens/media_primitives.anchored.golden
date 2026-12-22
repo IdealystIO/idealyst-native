@@ -23,6 +23,7 @@ create n2 activity_indicator
 insert n0 <- n2
 create n3 link route="" url="https://example.test"
 create n4 text "out"
+apply_default_text_font none
 insert n3 <- n4
 insert n0 <- n3
 

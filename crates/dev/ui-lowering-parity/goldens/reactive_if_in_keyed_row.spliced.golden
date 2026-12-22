@@ -37,6 +37,7 @@ remove_child n7 -x n9
 create n0 view
 create n1 view
 create n2 text "one"
+apply_default_text_font none
 insert n1 <- n2
 create n3 view
 create n4 text "two"

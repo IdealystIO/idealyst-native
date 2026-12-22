@@ -33,6 +33,7 @@ create n0 view
 create n1 anchor
 create n2 text ""
 update_text n2 "r0"
+apply_default_text_font none
 insert n1 <- n2
 create n3 text ""
 update_text n3 "r1"

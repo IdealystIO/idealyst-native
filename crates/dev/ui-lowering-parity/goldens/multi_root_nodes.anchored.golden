@@ -15,6 +15,7 @@ insert n0 <- n3
 -- mount --
 create n0 anchor
 create n1 text "one"
+apply_default_text_font none
 insert n0 <- n1
 create n2 text "two"
 insert n0 <- n2

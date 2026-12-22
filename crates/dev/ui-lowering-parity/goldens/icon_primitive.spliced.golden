@@ -25,6 +25,7 @@ create n0 view
 create n1 icon
 insert n0 <- n1
 create n2 icon
+create_icon_color n2 #ff0000
 update_icon_color n2 #ff0000
 update_icon_stroke n2 0.5
 update_icon_stroke n2 0.5

@@ -20,6 +20,7 @@ create n0 view
 create n1 portal
 create n2 view
 create n3 text "passthrough"
+apply_default_text_font none
 insert n2 <- n3
 apply_style n2 width=none
 insert n1 <- n2

@@ -12,6 +12,7 @@ create n0 text ""
 -- mount --
 create n0 text ""
 update_text n0 "0.50 done"
+apply_default_text_font none
 
 -- ratio=0.25 --
 update_text n0 "0.25 done"

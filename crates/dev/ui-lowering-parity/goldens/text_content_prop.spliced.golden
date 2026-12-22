@@ -8,6 +8,7 @@ create n0 text "via-prop"
 === full ===
 -- mount --
 create n0 text "via-prop"
+apply_default_text_font none
 
 -- unmount --
 (none)

@@ -38,6 +38,7 @@ insert n1 <- n8
 create n0 view
 create n1 anchor
 create n2 text "idle"
+apply_default_text_font none
 insert n1 <- n2
 insert n0 <- n1
 

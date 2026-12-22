@@ -11,6 +11,7 @@ insert n0 <- n1
 -- mount --
 create n0 scroll_view
 create n1 text "scrolled"
+apply_default_text_font none
 insert n0 <- n1
 bounces n0 false
 

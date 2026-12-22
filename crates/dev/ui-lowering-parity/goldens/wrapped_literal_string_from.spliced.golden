@@ -17,6 +17,7 @@ insert n0 <- n4
 -- mount --
 create n0 view
 create n1 button "Go"
+apply_default_text_font none
 insert n0 <- n1
 create n2 view
 create n3 text ""

@@ -18,6 +18,7 @@ insert n0 <- n1
 create n0 view
 create n1 text ""
 update_text n1 "n=0"
+apply_default_text_font none
 insert n0 <- n1
 
 -- count=1 --

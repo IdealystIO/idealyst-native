@@ -11,8 +11,8 @@ insert n0 <- n1
 -- mount --
 create n0 view
 create n1 text "styled"
-insert n0 <- n1
 apply_default_text_font none
+insert n0 <- n1
 register_stylesheet rules=3
 apply_style n0 width=none
 

@@ -12,6 +12,7 @@ create n0 text ""
 -- mount --
 create n0 text ""
 update_text n0 "d=2"
+apply_default_text_font none
 
 -- count=4 --
 update_text n0 "d=8"

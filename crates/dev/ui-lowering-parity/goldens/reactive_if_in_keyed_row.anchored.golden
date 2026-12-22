@@ -65,6 +65,7 @@ create n0 view
 create n1 anchor
 create n2 view
 create n3 text "one"
+apply_default_text_font none
 insert n2 <- n3
 create n4 anchor
 insert n2 <- n4

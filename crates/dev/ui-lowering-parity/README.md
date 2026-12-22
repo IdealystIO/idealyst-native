@@ -216,6 +216,19 @@ recorded in the goldens:
   Pinned by `runtime-vocabulary`
   `subtree_release.rs::regression_spliced_keyed_removal_releases_the_rows_it_discards`.
 
+- **The default text font and an icon's create-time colour are logged**
+  (`862770c04` and `1d83e85c3`; recording-only). `862770c04` (#3007)
+  publishes the theme's default text font, so every fixture's mount
+  gains one `apply_default_text_font none` line (the fixtures install no
+  typeface). In `static_style_sheet` and `style_sheet_variant` that line
+  lands between `create n1 text` and `insert n0 <- n1`, which a diff
+  shows as the insert moving; the op order is otherwise unchanged.
+  `1d83e85c3` makes the verbose `host-mock` tier log the colour an icon
+  is created with: `icon_primitive` (both modes) gains
+  `create_icon_color n2 #ff0000` before the `update_icon_color` it
+  already had. Both only add lines the recording host now writes; no
+  `ui!` lowering changed, and node ids and every other op are as before.
+
 ## One prop the emitter drops
 
 This suite is how `overlay(click_through = …)` surfaced: `emit_overlay`

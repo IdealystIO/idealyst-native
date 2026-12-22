@@ -36,6 +36,7 @@ insert_at n0 <- n7 @ 1
 -- mount --
 create n0 view
 create n1 text "idle"
+apply_default_text_font none
 insert_at n0 <- n1 @ 0
 
 -- to-Busy --

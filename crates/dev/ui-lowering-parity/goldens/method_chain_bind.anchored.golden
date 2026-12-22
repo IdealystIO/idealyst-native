@@ -11,6 +11,7 @@ insert n0 <- n1
 -- mount --
 create n0 view
 create n1 text "chained"
+apply_default_text_font none
 insert n0 <- n1
 
 -- unmount --

@@ -20,6 +20,7 @@ insert n0 <- n4
 create n0 view
 create n1 view
 create n2 text "a"
+apply_default_text_font none
 insert n1 <- n2
 create n3 text "b"
 insert n1 <- n3

@@ -61,6 +61,7 @@ insert n1 <- n4
 create n7 portal
 create n8 view
 create n9 text "modal"
+apply_default_text_font none
 insert n8 <- n9
 apply_style n8 width=none
 insert n7 <- n8

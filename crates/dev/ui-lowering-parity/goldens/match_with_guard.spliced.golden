@@ -16,6 +16,7 @@ insert_at n0 <- n2 @ 0
 -- mount --
 create n0 view
 create n1 text "small"
+apply_default_text_font none
 insert_at n0 <- n1 @ 0
 
 -- n=5 --

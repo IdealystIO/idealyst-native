@@ -17,6 +17,7 @@ insert n0 <- n2
 create n0 view
 create n1 text ""
 update_text n1 "2 items"
+apply_default_text_font none
 insert n0 <- n1
 create n2 text "static prose"
 insert n0 <- n2

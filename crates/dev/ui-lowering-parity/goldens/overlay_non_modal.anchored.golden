@@ -23,6 +23,7 @@ create n1 anchor
 create n2 portal
 create n3 view
 create n4 text "passthrough"
+apply_default_text_font none
 insert n3 <- n4
 apply_style n3 width=none
 insert n2 <- n3
