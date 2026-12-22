@@ -2253,6 +2253,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   the other tagged constructors.
   [Primitives](docs/primitives.md#pressable--a-tappable-container).
 
+- **`RunUnderline` and `UnderlineStyle` from `idealyst`**
+  (`runtime-vocabulary` minor; #3865). `TextRunStyle::underline`'s types
+  are re-exported next to `TextRunStyle`, at the root and in
+  `styled_text::`, so an app can underline a link run without depending
+  on `runtime-shared`.
+  [Styled runs](docs/primitives.md#styled-runs--inline-styled-ranges-in-one-paragraph).
+
 - **Heading levels** (`runtime-shared` minor, `runtime-vocabulary`
   minor, `runtime-macros-expand` / `runtime-macros-parse` minor,
   `backend-ssr` minor, `wire` minor, `host-wgpu-accesskit` minor,

@@ -426,9 +426,14 @@ across attributed-text engines).
 
 **Underlines.** `RunUnderline` carries a line style (`Solid` /
 `Dotted` / `Dashed`) and an optional colour of its own, so a
-diagnostic's red mark can sit under otherwise normally-coloured text:
+diagnostic's red mark can sit under otherwise normally-coloured text.
+Both types sit next to `TextRunStyle` at the root of `idealyst` (and
+`runtime_core`) and in its `styled_text` module, so an app needs no
+other crate to underline a link run:
 
 ```rust
+use idealyst::{Color, RunUnderline, TextRun, TextRunStyle, Tokenized, UnderlineStyle};
+
 TextRun::styled("x", TextRunStyle {
     color: Some(Tokenized::Literal(Color("#00f".into()))),
     underline: Some(RunUnderline {

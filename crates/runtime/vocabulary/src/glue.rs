@@ -596,7 +596,13 @@ pub use runtime_shared::{IntoTextSource, StyleSource, TextSource};
 
 // Styled-run data types at the root, with the link-handler types
 // `styled_text(…).on_link(…)` and `Markdown(on_link = …)` take.
-pub use runtime_shared::{LinkAction, LinkHandler, TextRun, TextRunStyle};
+// `RunUnderline` / `UnderlineStyle` are `TextRunStyle::underline`'s
+// types: without them an app (which depends on `idealyst`, not
+// `runtime-shared`) could not name the field's value, so it could not
+// underline a link run.
+pub use runtime_shared::{
+    LinkAction, LinkHandler, RunUnderline, TextRun, TextRunStyle, UnderlineStyle,
+};
 
 // `flat_list` / `fixed_size` / `FlatListItemSize` at the ROOT too. They
 // also live at `primitives::flat_list::…`, but the documented spelling — taught in `websites/docs`'s lists page — is the root one, so
@@ -607,7 +613,10 @@ pub use primitives::flat_list::{fixed_size, flat_list, FlatListItemSize, ListAnc
 /// (`styled_text::plain_text_of`). The same-named CONSTRUCTOR fn below
 /// lives in the value namespace, so the module and fn coexist.
 pub mod styled_text {
-    pub use runtime_shared::styled_text::{plain_text_of, LinkAction, LinkHandler, TextRun, TextRunStyle};
+    pub use runtime_shared::styled_text::{
+        plain_text_of, LinkAction, LinkHandler, RunUnderline, TextRun, TextRunStyle,
+        UnderlineStyle,
+    };
 }
 
 pub use crate::builders::IntoTextRuns;
