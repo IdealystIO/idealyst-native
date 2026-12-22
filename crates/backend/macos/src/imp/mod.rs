@@ -13,6 +13,7 @@ pub(crate) mod animated;
 pub(crate) mod border;
 pub(crate) mod callbacks;
 pub(crate) mod focus_view;
+pub(crate) mod glyph_tint;
 pub(crate) mod gradient;
 pub(crate) mod graphics;
 pub(crate) mod handles;
@@ -197,6 +198,10 @@ pub struct MacosBackend {
     /// `runtime_shared::display_none`: only these are ever un-hidden, so a
     /// portal container hidden behind another screen stays hidden.
     pub(crate) display_none: runtime_shared::DisplayNoneTracker<usize>,
+    /// Icons and spinners, keyed by view pointer: whether each one's tint
+    /// is its `color` prop or its own style's `color`
+    /// (`runtime_shared::glyph_tint`), painted by `glyph_tint::paint`.
+    pub(crate) glyph_tints: runtime_shared::GlyphTints<usize>,
     /// Styled-text labels (`create_styled_text_impl`), keyed by view
     /// pointer. Holds the run list + last paragraph style so `apply_style`
     /// and `update_styled_text` can re-realize the attributed string with
@@ -764,6 +769,7 @@ impl MacosBackend {
             virtual_grid_registry: HashMap::new(),
             gradient_states: HashMap::new(),
             display_none: runtime_shared::DisplayNoneTracker::new(),
+            glyph_tints: runtime_shared::GlyphTints::new(),
             styled_texts: HashMap::new(),
             external_content_measures: HashMap::new(),
             external_content_fonts: HashMap::new(),
@@ -4928,10 +4934,9 @@ impl MacosBackend {
     pub(crate) fn create_activity_indicator_impl(
         &mut self,
         size: runtime_shared::primitives::activity_indicator::ActivityIndicatorSize,
-        _color: Option<&Color>,
+        color: Option<&Color>,
         a11y: &runtime_shared::accessibility::AccessibilityProps,
     ) -> MacosNode {
-        use runtime_shared::primitives::activity_indicator::ActivityIndicatorSize;
         // NSProgressIndicator in spinning style — same shape as
         // UIActivityIndicatorView. `setStyle: 1` =
         // NSProgressIndicatorStyleSpinning. `setIndeterminate: true`
@@ -4960,6 +4965,11 @@ impl MacosBackend {
             Retained::retain(Retained::as_ptr(&spinner) as *mut NSView)
                 .expect("retain NSProgressIndicator as NSView")
         };
+        // The `color` prop, through a Core Image filter (`glyph_tint`).
+        self.glyph_tints.register(&*view as *const NSView as usize, color);
+        if color.is_some() {
+            glyph_tint::set_spinner_tint(&view, color);
+        }
         let layout = self.layout_for_view(&view);
         let spinner_for_measure = spinner.clone();
         self.set_timed_measure_fn(
@@ -5404,6 +5414,7 @@ impl MacosBackend {
             self.animated_states.remove(&k);
             self.gradient_states.remove(&k);
             self.display_none.forget(&k);
+            self.glyph_tints.forget(&k);
             // A portal container, an overlay window root, a virtualizer or a
             // grid inside the subtree has an ordered teardown of its own
             // (`release_portal`, `release_private_layer_window`, the
@@ -5537,6 +5548,14 @@ impl MacosBackend {
         // the accessibility tree too, which a zero-size view is not.
         if let Some(hidden) = self.display_none.update(view as *const NSView as usize, style) {
             let _: () = unsafe { msg_send![view, setHidden: hidden] };
+        }
+
+        // An icon's or spinner's tint from its own style's `color`, unless
+        // its `color` prop owns it (`runtime_shared::glyph_tint`).
+        match self.glyph_tints.update(&(view as *const NSView as usize), style) {
+            Some(runtime_shared::TintChange::Paint(c)) => glyph_tint::paint(node, Some(&c)),
+            Some(runtime_shared::TintChange::Default) => glyph_tint::paint(node, None),
+            None => {}
         }
 
         // Image content-fit and position. `object_fit` maps to the image
@@ -6550,6 +6569,7 @@ impl MacosBackend {
         // a Lucide icon looks the same on iOS and macOS without
         // duplicated path-handling code.
         let view = icon::create_icon(self.mtm, data, color);
+        self.glyph_tints.register(&*view as *const NSView as usize, color);
 
         // Pin a 24×24 default intrinsic size so flex layout gives
         // the icon a stable footprint matching iOS. Style-driven
@@ -6580,6 +6600,7 @@ impl MacosBackend {
     }
 
     pub(crate) fn update_icon_color_impl(&mut self, node: &MacosNode, color: &Color) {
+        self.glyph_tints.set_explicit(node.as_view() as *const NSView as usize);
         icon::update_icon_color(node, color);
     }
 

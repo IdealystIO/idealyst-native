@@ -102,6 +102,11 @@ pub(crate) struct NodeData {
     pub animated_bg: Option<Rgba>,
     /// Animated foreground override. When `Some`, wins over `fg`.
     pub animated_fg: Option<Rgba>,
+    /// A glyph primitive's `color` prop (the spinner's). Wins over the
+    /// style's `color` when `apply_style` writes `fg`
+    /// (`runtime_shared::glyph_tint`: prop, then the node's own style,
+    /// then the default), so a restyle can't erase it.
+    pub prop_fg: Option<Rgba>,
     /// Static translate from `style.transform: [translate(...)]`.
     /// Resolved at paint time because `Length::Percent` is relative
     /// to the node's own laid-out size (which we only know post-

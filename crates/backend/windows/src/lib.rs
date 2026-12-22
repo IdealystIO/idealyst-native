@@ -222,6 +222,11 @@ const TBM_SETRANGE: u32 = 0x0406; // WM_USER+6; lParam = MAKELONG(min, max)
 const SLIDER_RESOLUTION: i32 = 1000;
 const PBS_MARQUEE: u32 = 0x08;
 const PBM_SETMARQUEE: u32 = 0x040A; // WM_USER+10
+const PBM_SETBARCOLOR: u32 = 0x0409; // WM_USER+9; lParam = COLORREF
+#[cfg(test)]
+const PBM_GETBARCOLOR: u32 = 0x040F; // WM_USER+15
+/// `CLR_DEFAULT`: the bar's own colour (`PBM_SETBARCOLOR`).
+const CLR_DEFAULT: isize = 0xFF00_0000u32 as i32 as isize;
 
 /// Make the process per-monitor DPI aware (v2, falling back to v1 on
 /// Windows 10 before 1703, then to system-aware on older systems).
@@ -888,6 +893,10 @@ struct EditEntry {
 // =========================================================================
 
 pub struct WindowsBackend {
+    /// Icons and spinners by node id: whether each one's tint is its
+    /// `color` prop or its own style's `color`
+    /// (`runtime_shared::glyph_tint`), painted by `paint_glyph_tint`.
+    glyph_tints: runtime_shared::GlyphTints<u64>,
     /// Host HWND every control hangs off of and whose client area the
     /// scene paints. Owned by the host shell.
     host_hwnd: HWND,
@@ -1087,6 +1096,37 @@ impl RendererKind {
 
 /// comctl32 has no spinner: the indeterminate affordance is a marquee bar, so a
 /// spinner is a bar of the other backends' spinner heights (16 / 32).
+/// Tint a marquee progress bar (the `activity_indicator`), or with `None`
+/// give it back its own look.
+///
+/// Under visual styles (comctl32 v6, which the framework enables) the bar is
+/// drawn by the theme and ignores `PBM_SETBARCOLOR`. So while a colour is set
+/// the bar's theme is switched off for this HWND (`SetWindowTheme(hwnd, "",
+/// "")`) and the classic bar draws the colour: a FLATTER look than the themed
+/// bar (square blocks, no gloss), traded for honouring the app's colour as
+/// every other backend does. With no colour the theme comes back
+/// (`SetWindowTheme(hwnd, NULL, NULL)`) along with `CLR_DEFAULT`. The marquee
+/// is re-armed after each switch because a theme change restarts the
+/// control's drawing state.
+fn set_bar_tint(hwnd: HWND, color: Option<&Color>) {
+    use windows::Win32::UI::Controls::SetWindowTheme;
+    unsafe {
+        match color {
+            Some(c) => {
+                let rgba = runtime_shared::color::parse_or(&c.0, Rgba::BLACK);
+                let colorref = rgba.r as isize | (rgba.g as isize) << 8 | (rgba.b as isize) << 16;
+                let _ = SetWindowTheme(hwnd, windows::core::w!(""), windows::core::w!(""));
+                SendMessageW(hwnd, PBM_SETBARCOLOR, Some(WPARAM(0)), Some(LPARAM(colorref)));
+            }
+            None => {
+                SendMessageW(hwnd, PBM_SETBARCOLOR, Some(WPARAM(0)), Some(LPARAM(CLR_DEFAULT)));
+                let _ = SetWindowTheme(hwnd, PCWSTR::null(), PCWSTR::null());
+            }
+        }
+        SendMessageW(hwnd, PBM_SETMARQUEE, Some(WPARAM(1)), Some(LPARAM(30)));
+    }
+}
+
 fn activity_indicator_size(
     size: runtime_shared::primitives::activity_indicator::ActivityIndicatorSize,
 ) -> (i32, i32) {
@@ -1132,6 +1172,7 @@ impl WindowsBackend {
             host_hwnd,
             self_ref: Weak::new(),
             transform_tweens: HashSet::new(),
+            glyph_tints: runtime_shared::GlyphTints::new(),
             transform_tween_frame: None,
             next_id: 1,
             nodes: HashMap::new(),
@@ -1397,6 +1438,21 @@ impl WindowsBackend {
 
     /// Request a repaint of the scene. Cheap — Windows coalesces
     /// invalidations into one `WM_PAINT` per message-loop pass.
+    /// Paint a glyph's tint (`runtime_shared::glyph_tint`): an icon's paint
+    /// colour (opaque black by default, as at creation) or a spinner's bar
+    /// (`set_bar_tint`).
+    fn paint_glyph_tint(&mut self, id: u64, color: Option<&Color>) {
+        let Some(meta) = self.nodes.get_mut(&id) else { return };
+        match &mut meta.kind {
+            NodeKind::Icon(p) => {
+                p.color = color.map(|c| runtime_shared::color::parse_or(&c.0, Rgba::BLACK)).unwrap_or(Rgba::BLACK);
+            }
+            NodeKind::Control { hwnd } => set_bar_tint(*hwnd, color),
+            _ => {}
+        }
+        self.invalidate();
+    }
+
     pub(crate) fn invalidate(&self) {
         unsafe {
             let _ = InvalidateRect(Some(self.host_hwnd), None, false);
@@ -1999,6 +2055,7 @@ impl WindowsBackend {
         self.virtualizers.remove(&id);
         self.text_area_rows.remove(&id);
         self.detached.remove(&id);
+        self.glyph_tints.forget(&id);
         if let Some(meta) = self.nodes.remove(&id) {
             if let Some(cid) = meta.control_id {
                 self.command_handlers.remove(&cid);
@@ -3199,6 +3256,7 @@ impl WindowsBackend {
         let paint = icon::IconPaint::from_data(data, rgba);
         let (vw, vh) = paint.view_box;
         let node = self.add_node(NodeKind::Icon(paint));
+        self.glyph_tints.register(node.id, color);
         // Icons have no intrinsic content size; default to the view-box
         // so a bare `icon(X)` is visible under flex (`.size(n)` overrides).
         self.set_intrinsic(&node, vw as i32, vh as i32);
@@ -3210,6 +3268,7 @@ impl WindowsBackend {
     }
 
     fn update_icon_color(&mut self, node: &WindowsNode, color: &Color) {
+        self.glyph_tints.set_explicit(node.id);
         if let Some(meta) = self.nodes.get_mut(&node.id) {
             if let NodeKind::Icon(p) = &mut meta.kind {
                 p.color = runtime_shared::color::parse_or(&color.0, Rgba::BLACK);
@@ -3575,7 +3634,7 @@ impl WindowsBackend {
     fn create_activity_indicator(
         &mut self,
         size: runtime_shared::primitives::activity_indicator::ActivityIndicatorSize,
-        _color: Option<&Color>,
+        color: Option<&Color>,
         _a11y: &AccessibilityProps,
     ) -> WindowsNode {
         // A marquee progress bar is the native indeterminate-activity
@@ -3585,7 +3644,11 @@ impl WindowsBackend {
         unsafe {
             SendMessageW(hwnd, PBM_SETMARQUEE, Some(WPARAM(1)), Some(LPARAM(30)));
         }
+        if color.is_some() {
+            set_bar_tint(hwnd, color);
+        }
         let node = self.add_node(NodeKind::Control { hwnd });
+        self.glyph_tints.register(node.id, color);
         let (width, height) = activity_indicator_size(size);
         self.set_intrinsic(&node, width, height);
         node
@@ -4110,6 +4173,16 @@ impl WindowsBackend {
             .is_some_and(|meta| std::mem::replace(&mut meta.display_none, display_none) != display_none);
         if toggled {
             self.sync_control_visibility(node.id);
+        }
+
+        // An icon's or spinner's tint from its own style's `color`, unless
+        // its `color` prop owns it (`runtime_shared::glyph_tint`).
+        if let Some(change) = self.glyph_tints.update(&node.id, style) {
+            let tint = match change {
+                runtime_shared::TintChange::Paint(c) => Some(c),
+                runtime_shared::TintChange::Default => None,
+            };
+            self.paint_glyph_tint(node.id, tint.as_ref());
         }
 
         // Typography resolution needs `&mut self` (font cache) — do it
@@ -5374,6 +5447,44 @@ mod capability_tests {
         );
         let cid = b.nodes[&node.id].control_id.expect("control id");
         (node, cid)
+    }
+
+    /// An icon and a spinner took no colour from their own sheet: `apply_style`
+    /// never looked at a glyph's `color`, and the spinner ignored even its
+    /// prop. Read back from the paint and the bar (`PBM_GETBARCOLOR`).
+    #[test]
+    fn regression_windows_glyph_ignored_its_own_sheet_color() {
+        use runtime_shared::primitives::activity_indicator::ActivityIndicatorSize;
+        use runtime_shared::primitives::icon::{FillRule, IconData};
+        use runtime_shared::Tokenized;
+        use runtime_vocabulary::caps::{ActivityIndicatorOps, IconOps, StyleOps};
+        const ICON: IconData = IconData { view_box: (24, 24), paths: &["M2 2 L22 22"], fill_rule: FillRule::NonZero, filled: false };
+        let sheet = |c: Option<&str>| {
+            Rc::new(StyleRules { color: c.map(|c| Tokenized::Literal(Color(c.into()))), ..Default::default() })
+        };
+
+        let mut b = WindowsBackend::new(host());
+        let a11y = AccessibilityProps::default();
+        let icon = IconOps::create_icon(&mut b, &ICON, None, &a11y);
+        let paint = |b: &WindowsBackend| match &b.nodes[&icon.id].kind {
+            NodeKind::Icon(p) => p.color,
+            _ => panic!("not an icon"),
+        };
+        StyleOps::apply_style(&mut b, &icon, &sheet(Some("#ff0000")));
+        assert_eq!(paint(&b), Rgba::new(255, 0, 0, 255), "the sheet's colour tints the icon");
+        StyleOps::apply_style(&mut b, &icon, &sheet(None));
+        assert_eq!(paint(&b), Rgba::BLACK, "a style without a colour restores the default");
+        IconOps::update_icon_color(&mut b, &icon, &Color("#00ff00".into()));
+        StyleOps::apply_style(&mut b, &icon, &sheet(Some("#ff0000")));
+        assert_eq!(paint(&b), Rgba::new(0, 255, 0, 255), "the prop beats the sheet");
+
+        let spinner = ActivityIndicatorOps::create_activity_indicator(&mut b, ActivityIndicatorSize::Small, None, &a11y);
+        let bar = |b: &WindowsBackend| unsafe { SendMessageW(b.nodes[&spinner.id].hwnd().expect("a bar"), PBM_GETBARCOLOR, None, None).0 };
+        assert_eq!(bar(&b), CLR_DEFAULT, "the bar's own colour");
+        StyleOps::apply_style(&mut b, &spinner, &sheet(Some("#ff0000")));
+        assert_eq!(bar(&b), 0x0000ff, "the sheet's colour tints the bar (COLORREF 0x00BBGGRR)");
+        StyleOps::apply_style(&mut b, &spinner, &sheet(None));
+        assert_eq!(bar(&b), CLR_DEFAULT, "a style without a colour restores it");
     }
 
     /// `update_activity_indicator_size` was the trait default, and the create

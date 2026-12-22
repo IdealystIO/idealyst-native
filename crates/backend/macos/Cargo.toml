@@ -169,6 +169,13 @@ harness = false
 name = "style_reset"
 harness = false
 
+# Real-AppKit test of an icon's and a spinner's tint from their own style's
+# `color` (`src/imp/glyph_tint.rs`): the icon's shape layer read back, the
+# spinner's Core Image tint in `CARenderer` pixels. Main-thread only.
+[[test]]
+name = "glyph_tint"
+harness = false
+
 # Real Core Animation pixels of `border_radius` and `overflow`: a rounded view
 # draws a child past its corner unless it states `overflow: Hidden`.
 [[test]]

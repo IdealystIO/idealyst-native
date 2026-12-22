@@ -349,6 +349,7 @@ impl TerminalBackend {
                 translate_y: 0.0,
                 animated_bg: None,
                 animated_fg: None,
+                prop_fg: None,
                 static_translate_x: None,
                 static_translate_y: None,
                 toggle_value: false,
@@ -2278,6 +2279,7 @@ mod user_activity_tests {
 #[cfg(test)]
 mod activity_indicator_tests {
     use super::*;
+    use runtime_shared::color::Rgba;
     use runtime_scene::Host;
     use runtime_shared::accessibility::AccessibilityProps;
     use runtime_shared::primitives::activity_indicator::ActivityIndicatorSize;
@@ -2311,6 +2313,55 @@ mod activity_indicator_tests {
         be.update_activity_indicator_size(&spinner, ActivityIndicatorSize::Large);
         let large = width(&mut be);
         assert!(large > small, "Small {small}, Large {large}");
+    }
+
+    fn colored(color: Option<&str>) -> std::rc::Rc<runtime_shared::StyleRules> {
+        std::rc::Rc::new(runtime_shared::StyleRules {
+            color: color.map(|c| runtime_shared::Tokenized::Literal(runtime_shared::Color(c.into()))),
+            ..Default::default()
+        })
+    }
+
+    /// The spinner's painted cell: its glyph's foreground.
+    fn spinner_fg(be: &mut TerminalBackend) -> Option<Rgba> {
+        let grid = be.render_to_grid();
+        grid.cells.iter().find(|c| ('\u{2800}'..='\u{28FF}').contains(&c.glyph)).expect("the spinner paints a braille cell").fg
+    }
+
+    fn spinner(color: Option<&str>) -> (TerminalBackend, TermNode) {
+        let mut be = TerminalBackend::new();
+        be.set_viewport(20, 5);
+        let a11y = AccessibilityProps::default();
+        let mut root = be.create_view(&a11y);
+        let color = color.map(|c| runtime_shared::Color(c.into()));
+        let spinner = be.create_activity_indicator(ActivityIndicatorSize::Small, color.as_ref(), &a11y);
+        be.insert(&mut root, spinner.clone());
+        be.finish(root);
+        (be, spinner)
+    }
+
+    /// Regression: `apply_style` wrote the style's `color` over the spinner's
+    /// foreground, and a style with no `color` wrote `None`, so any restyle
+    /// erased the `color` prop and a sheet's colour beat it.
+    #[test]
+    fn regression_terminal_restyle_erased_the_spinner_color_prop() {
+        let (mut be, spinner) = spinner(Some("#ff0000"));
+        be.apply_style(&spinner, &colored(None));
+        assert_eq!(spinner_fg(&mut be), Some(Rgba::new(255, 0, 0, 255)), "a restyle keeps the prop");
+        be.apply_style(&spinner, &colored(Some("#0000ff")));
+        assert_eq!(spinner_fg(&mut be), Some(Rgba::new(255, 0, 0, 255)), "the prop beats the sheet");
+    }
+
+    /// The spinner's own sheet tints it; dropping the colour restores the
+    /// renderer's default.
+    #[test]
+    fn terminal_spinner_takes_its_own_sheet_color() {
+        let (mut be, spinner) = spinner(None);
+        let default = spinner_fg(&mut be);
+        be.apply_style(&spinner, &colored(Some("#0000ff")));
+        assert_eq!(spinner_fg(&mut be), Some(Rgba::new(0, 0, 255, 255)));
+        be.apply_style(&spinner, &colored(None));
+        assert_eq!(spinner_fg(&mut be), default);
     }
 }
 

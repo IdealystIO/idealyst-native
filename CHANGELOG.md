@@ -7219,6 +7219,25 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Icons and spinners take `color` from their own style on every
+  backend** (`runtime-shared` minor; `backend-macos`,
+  `backend-ios-mobile`, `backend-android-mobile`, `backend-windows`,
+  `backend-linux`, `backend-terminal`, `render-wgpu` patch; #3870). Web
+  paints an icon's SVG and a spinner's ring in `currentColor`, so a
+  sheet's `color` tinted them there; the native backends never read
+  `color` on an icon or spinner, so idea-ui resolved its styles in Rust
+  and passed the colour as a prop. Now every backend follows one rule
+  (`runtime_shared::glyph_tint`): the `color` prop, else the node's own
+  style `color` (state and variant arms and theme tokens included), else
+  the backend's default, which a style that drops its colour brings
+  back. Linux icons used the parent's text colour ahead of their own;
+  the terminal spinner lost its `color` prop on any restyle. Spinners
+  that ignored even the prop now take it: macOS through a Core Image
+  `CIFalseColor` filter on the native indicator, Windows by switching the
+  marquee bar's visual-styles theme off while a colour is set (a flatter
+  bar), GTK through CSS `color`.
+  [Glyph colour](docs/primitives.md#glyph-colour-icon-and-activity_indicator).
+
 - **An image's `on_load` / `on_error` no longer panic when the load
   lands after the image's component is gone** (`runtime-vocabulary`
   minor; #3806). A component rebuilt or dropped while its image was still

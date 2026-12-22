@@ -976,9 +976,11 @@ impl caps::ActivityIndicatorOps for TerminalBackend {
     ) -> Self::Node {
         let node = self.alloc_node(NodeKind::ActivityIndicator, String::new());
         if let Some(d) = self.nodes.get_mut(&node.id) {
-            // Color seed: optional explicit color, otherwise muted.
+            // The `color` prop owns the tint; without one the style's
+            // `color`, else the renderer's default (`apply_style`).
             if let Some(c) = color {
-                d.fg = Some(parse_or(&c.0, Rgba::new(180, 180, 180, 255)));
+                d.prop_fg = Some(parse_or(&c.0, Rgba::new(180, 180, 180, 255)));
+                d.fg = d.prop_fg;
             }
             let (w, h) = terminal_spinner_size(size, self.cell_size);
             self.layout.set_intrinsic_size(d.layout, w, h);
@@ -1246,7 +1248,8 @@ impl caps::StyleOps for TerminalBackend {
 
         if let Some(d) = self.nodes.get_mut(&node.id) {
             d.style = Some(style.clone());
-            d.fg = fg;
+            // A glyph's `color` prop beats its style's (`prop_fg`).
+            d.fg = d.prop_fg.or(fg);
             d.bg = bg;
             d.static_translate_x = static_tx;
             d.static_translate_y = static_ty;

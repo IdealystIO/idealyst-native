@@ -269,6 +269,10 @@ pub struct IosBackend {
     /// `runtime_shared::display_none`: only these are ever un-hidden, so a
     /// portal container hidden behind another screen stays hidden.
     pub(crate) display_none: runtime_shared::DisplayNoneTracker<usize>,
+    /// Icons and spinners, keyed by view pointer: whether each one's tint
+    /// is its `color` prop or its own style's `color`
+    /// (`runtime_shared::glyph_tint`), painted by `paint_glyph_tint`.
+    pub(crate) glyph_tints: runtime_shared::GlyphTints<usize>,
     /// Per-view cached key over only the *layout-affecting* style
     /// fields (see `style_diff::layout_affecting_key`). `apply_style`
     /// compares the incoming style's key against this; if it's
@@ -383,6 +387,21 @@ pub struct IosBackend {
 // =========================================================================
 // IosNode
 // =========================================================================
+
+/// Paint a glyph's tint after a style apply (`runtime_shared::glyph_tint`):
+/// a spinner's `color` (`nil` brings back UIKit's own), an icon's shape
+/// layer (the label colour by default, as at creation).
+fn paint_glyph_tint(node: &IosNode, change: runtime_shared::TintChange) {
+    use runtime_shared::TintChange;
+    match (node, change) {
+        (IosNode::ActivityIndicator(indicator), TintChange::Paint(c)) => {
+            unsafe { indicator.setColor(Some(&color_to_uicolor(&c))) };
+        }
+        (IosNode::ActivityIndicator(indicator), TintChange::Default) => unsafe { indicator.setColor(None) },
+        (_, TintChange::Paint(c)) => icon::update_icon_color(node, &c),
+        (_, TintChange::Default) => icon::paint_default_color(node),
+    }
+}
 
 fn activity_indicator_style(size: ActivityIndicatorSize) -> UIActivityIndicatorViewStyle {
     match size {
@@ -838,6 +857,7 @@ impl IosBackend {
             applied_frames: HashMap::new(),
             frame_transitions: HashMap::new(),
             display_none: runtime_shared::DisplayNoneTracker::new(),
+            glyph_tints: runtime_shared::GlyphTints::new(),
             layout_style_keys: HashMap::new(),
             root_boxes: HashMap::new(),
             keyboard_overlap: 0.0,
@@ -2753,6 +2773,7 @@ impl IosBackend {
         );
 
         let node = IosNode::ActivityIndicator(indicator);
+        self.glyph_tints.register(node.view_key(), color);
         a11y::apply(
             &node,
             a11y,
@@ -2779,6 +2800,7 @@ impl IosBackend {
         a11y: &runtime_shared::accessibility::AccessibilityProps,
     ) -> IosNode {
         let node = icon::create_icon(self.mtm, data, color);
+        self.glyph_tints.register(node.view_key(), color);
         // Give the icon a Taffy intrinsic size so flex layout reserves
         // its box (otherwise the glyph collapses to 0 width and row
         // siblings overlap it — see `install_icon_measure`).
@@ -3057,6 +3079,7 @@ impl IosBackend {
     }
 
     pub(crate) fn update_icon_color_impl(&mut self, node: &IosNode, color: &Color) {
+        self.glyph_tints.set_explicit(node.view_key());
         icon::update_icon_color(node, color)
     }
 
@@ -4002,6 +4025,11 @@ impl IosBackend {
         // VoiceOver too, which a zero-size view is not.
         if let Some(hidden) = self.display_none.update(node.view_key(), style) {
             let _: () = unsafe { msg_send![view, setHidden: hidden] };
+        }
+        // An icon's or spinner's tint from its own style's `color`, unless
+        // its `color` prop owns it (`runtime_shared::glyph_tint`).
+        if let Some(change) = self.glyph_tints.update(&node.view_key(), style) {
+            paint_glyph_tint(node, change);
         }
         // A layout transition is a standing declaration, as in CSS: the
         // frame pass animates this view's frame changes until a style
@@ -5641,6 +5669,7 @@ impl IosBackend {
         self.frame_transitions.retain(|k, _| still_present.contains(k));
         // A recycled view pointer must start visible.
         self.display_none.retain(|k| still_present.contains(k));
+        self.glyph_tints.retain(|k| still_present.contains(k));
         // Same lifecycle for the layout-affecting style-key cache: a
         // recycled view-pointer must not inherit a previous view's key
         // (which would make the first `apply_style` on the new view

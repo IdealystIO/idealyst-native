@@ -253,9 +253,20 @@ pub(crate) fn create_icon(
 /// `fillColor` (set at create time) so we update `fillColor`; an outlined
 /// icon has a clear fill so we update `strokeColor`.
 pub(crate) fn update_icon_color(node: &IosNode, color: &Color) {
+    paint(node, &color_to_uicolor(color));
+}
+
+/// Paint the icon in its default colour, the label colour it was created
+/// with when it had no `color` prop: what a style that stops setting
+/// `color` returns to (`runtime_shared::glyph_tint`).
+pub(crate) fn paint_default_color(node: &IosNode) {
+    let label: Retained<UIColor> = unsafe { msg_send_id![objc2::class!(UIColor), labelColor] };
+    paint(node, &label);
+}
+
+fn paint(node: &IosNode, ui_color: &UIColor) {
     if let Some(shape) = get_shape_layer(node) {
-        let ui_color = color_to_uicolor(color);
-        let cg_color: CGColorRef = unsafe { msg_send![&ui_color, CGColor] };
+        let cg_color: CGColorRef = unsafe { msg_send![ui_color, CGColor] };
         if shape_layer_is_filled(&shape) {
             let _: () = unsafe { msg_send![&shape, setFillColor: cg_color] };
         } else {

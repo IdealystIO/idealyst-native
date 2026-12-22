@@ -281,3 +281,9 @@ harness = false
 [[test]]
 name = "activity_indicator_size"
 harness = false
+
+# An icon's and a spinner's tint from their own style's `color`, read back
+# from the UIKit views. Main-thread only; runs on the simulator.
+[[test]]
+name = "glyph_tint"
+harness = false

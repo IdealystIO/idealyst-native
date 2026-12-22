@@ -90,6 +90,31 @@ pub(crate) fn update_color(node: &GlobalRef, color: &Color) {
     });
 }
 
+/// Paint the icon in a style's tint, or with `None` drop the tint so the
+/// drawable's own paint shows again: the black (or create-time prop) colour
+/// `build_icon_drawable` gave it. `runtime_shared::glyph_tint` decides when.
+pub(crate) fn paint_tint(node: &GlobalRef, color: Option<&Color>) {
+    match color {
+        Some(c) => update_color(node, c),
+        None => with_env(|env| {
+            let drawable: Result<JObject, _> = env
+                .call_method(node.as_obj(), "getDrawable", "()Landroid/graphics/drawable/Drawable;", &[])
+                .and_then(|v| v.l());
+            if let Ok(d) = drawable {
+                let none = JObject::null();
+                let _ = env.call_method(
+                    &d,
+                    "setTintList",
+                    "(Landroid/content/res/ColorStateList;)V",
+                    &[JValue::Object(&none)],
+                );
+                let _ = env.call_method(node.as_obj(), "invalidate", "()V", &[]);
+            }
+            let _ = env.exception_clear();
+        }),
+    }
+}
+
 /// Set stroke progress (0.0–1.0) by adjusting the drawable's trim.
 pub(crate) fn update_stroke(node: &GlobalRef, progress: f32) {
     with_env(|env| {

@@ -2059,7 +2059,12 @@ fn walk<'a>(
                 skin.paint_slider(x, y, w, h, *value, *min, *max, tint, rects);
             }
             NodeKind::ActivityIndicator { color, .. } => {
-                skin.paint_activity_indicator(x, y, w, h, spinner_phase, *color, rects);
+                // The tint (`runtime_shared::glyph_tint`): the `color` prop,
+                // else the spinner's own style's `color` (already resolved
+                // into `r.color`), else the skin's own. `r.color` defaults to
+                // black, so it counts only when the style sets one.
+                let own = data.style.as_ref().filter(|s| s.color.is_some()).map(|_| r.color);
+                skin.paint_activity_indicator(x, y, w, h, spinner_phase, color.or(own), rects);
             }
             NodeKind::TextInput { value, edit, placeholder_color, .. }
             | NodeKind::TextArea { value, edit, placeholder_color, .. } => {

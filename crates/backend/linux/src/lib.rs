@@ -153,6 +153,10 @@ mod view;
 
 use transform::NodeTransform;
 pub use view::IdealystView;
+/// The `icon` primitive's widget, for tests that read its paint colour back
+/// (`tests/glyph_tint.rs`).
+#[doc(hidden)]
+pub use icon::IdealystIcon;
 use view::{BorderPaint, PaintModel};
 
 /// Re-exported so downstream crates (`host-gtk`, integration tests) can
@@ -782,6 +786,13 @@ pub struct LinuxBackend {
     /// Per-node CSS providers for widgets GTK paints ITSELF (`GtkEntry`,
     /// `GtkTextView`). See `apply_native_widget_css`.
     native_css: HashMap<u64, gtk4::CssProvider>,
+    /// Spinners by node id: whether each one's tint is its `color` prop or
+    /// its own style's `color` (`runtime_shared::glyph_tint`), painted by
+    /// `set_spinner_tint`. Icons keep the same rule through
+    /// `IdealystIcon::has_explicit_color` and `own_text.color`, because
+    /// their default is the ambient text colour, which changes without a
+    /// style apply of their own.
+    glyph_tints: runtime_shared::GlyphTints<u64>,
     /// Per-control re-entrancy guards (`text_input`, `text_area`, `toggle`,
     /// `slider`): set while the backend writes the widget's value, so the
     /// widget's change signal does not call the author back with the value
@@ -913,6 +924,7 @@ impl LinuxBackend {
             parent_of: HashMap::new(),
             input_controllers: HashMap::new(),
             native_css: HashMap::new(),
+            glyph_tints: runtime_shared::GlyphTints::new(),
             echo_guards: HashMap::new(),
             native_styles: HashMap::new(),
             text_areas: HashMap::new(),
@@ -2062,6 +2074,7 @@ impl LinuxBackend {
         self.children.remove(&id);
         self.parent_of.remove(&id);
         self.native_css.remove(&id);
+        self.glyph_tints.forget(&id);
         self.echo_guards.remove(&id);
         self.native_styles.remove(&id);
         // Its `layout` is the slot just freed; `flush_text_area_dirty`
@@ -2329,6 +2342,32 @@ impl LinuxBackend {
         }
     }
 
+    /// Tint a `GtkSpinner`, or with `None` give it back the theme's colour.
+    /// GTK draws the spinner as a symbolic icon recoloured by CSS `color`, so
+    /// the tint is a per-node class on the node's own provider (the one
+    /// `apply_native_widget_css` keeps for self-painted widgets).
+    fn set_spinner_tint(&mut self, id: u64, color: Option<&Color>) {
+        let Some(widget) = self.nodes.get(&id).map(|st| st.widget.clone()) else { return };
+        let class = format!("idealyst-native-{id}");
+        let css = match color {
+            Some(c) => format!(".{class} {{ color: {}; }}", css_rgba(color::to_srgb(c))),
+            None => String::new(),
+        };
+        let provider = self.native_css.entry(id).or_insert_with(|| {
+            let p = gtk4::CssProvider::new();
+            gtk4::style_context_add_provider_for_display(
+                &gtk4::prelude::WidgetExt::display(&widget),
+                &p,
+                gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+            );
+            p
+        });
+        provider.load_from_data(&css);
+        if !widget.has_css_class(&class) {
+            widget.add_css_class(&class);
+        }
+    }
+
     /// Re-run [`Self::apply_native_widget_css`] with the node's last style —
     /// after it gains ancestors (`insert`) or an ancestor's inheritable text
     /// properties change (`refresh_inherited_text`).
@@ -2437,7 +2476,8 @@ impl LinuxBackend {
                 _ => {
                     if let Some(ic) = widget.downcast_ref::<icon::IdealystIcon>() {
                         if !ic.has_explicit_color() {
-                            ic.set_color(inherited.color);
+                            let own = self.nodes.get(&kid).and_then(|st| st.own_text.color);
+                            ic.set_color(own.unwrap_or(inherited.color));
                         }
                     }
                     self.reapply_native_widget_css(kid);
@@ -3093,18 +3133,29 @@ impl LinuxBackend {
                         }
                     }
                 }
-                // An icon with no colour of its own follows the ambient text
-                // colour — the primitive's documented contract and what web's
-                // `currentColor` gives for free. Without this it painted the
-                // hardcoded `DEFAULT_ICON_COLOR` (opaque black), which reads as
-                // correct under a light theme and is invisible under a dark one.
+                // An icon's tint (`runtime_shared::glyph_tint`): its `color`
+                // prop, else its OWN style's `color`, else the ambient text
+                // colour, which is what web's `currentColor` gives for free.
+                // Without the ambient fallback it painted the hardcoded
+                // `DEFAULT_ICON_COLOR` (opaque black), invisible under a dark
+                // theme; without its own colour first, a sheet could not tint
+                // its icon at all.
                 if let Some(st) = self.nodes.get(&id) {
                     if let Some(ic) = st.widget.downcast_ref::<icon::IdealystIcon>() {
                         if !ic.has_explicit_color() {
-                            let inherited = self.ambient_text(id);
-                            ic.set_color(inherited.color);
+                            let color = st.own_text.color.unwrap_or_else(|| self.ambient_text(id).color);
+                            ic.set_color(color);
                         }
                     }
+                }
+                // A spinner's tint from its own style's `color`, unless its
+                // prop owns it.
+                if let Some(change) = self.glyph_tints.update(&id, style) {
+                    let tint = match change {
+                        runtime_shared::TintChange::Paint(c) => Some(c),
+                        runtime_shared::TintChange::Default => None,
+                    };
+                    self.set_spinner_tint(id, tint.as_ref());
                 }
                 // Image nodes are `gtk::Picture` (NodeKind::Other). Honor
                 // `object_fit` → `content-fit` here — the framework calls
@@ -4094,14 +4145,19 @@ impl LinuxBackend {
     fn create_activity_indicator(
         &mut self,
         size: runtime_shared::primitives::activity_indicator::ActivityIndicatorSize,
-        _color: Option<&Color>,
+        color: Option<&Color>,
         _a11y: &AccessibilityProps,
     ) -> LinuxNode {
         let spinner = gtk4::Spinner::new();
         let side = activity_indicator_side(size);
         spinner.set_size_request(side, side);
         spinner.start();
-        self.wrap_measured(spinner.upcast::<gtk4::Widget>(), NodeKind::Other)
+        let node = self.wrap_measured(spinner.upcast::<gtk4::Widget>(), NodeKind::Other);
+        self.glyph_tints.register(node.id, color);
+        if color.is_some() {
+            self.set_spinner_tint(node.id, color);
+        }
+        node
     }
 
     /// The measurer asks the widget, so a new request is all it needs to see;

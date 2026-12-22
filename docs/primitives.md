@@ -1071,6 +1071,42 @@ pub fn activity_indicator() -> GlueActivityIndicator
 An indeterminate loading spinner. Size and color are style/builder
 concerns; it exposes no methods.
 
+### Glyph colour: `icon` and `activity_indicator`
+
+An icon and a spinner take their colour by one rule on every backend
+(`runtime_shared::glyph_tint`):
+
+1. their own `color` prop (`icon(X).color(..)`, `.color_dyn(..)`,
+   `activity_indicator().color(..)`), else
+2. the `color` their **own** style sets: a sheet, a state or variant arm,
+   a theme token, else
+3. the backend's default: on web and in SSR/email HTML `currentColor`
+   (the inherited text colour), on Linux the ambient text colour, on
+   macOS and iOS the theme or label text colour for an icon, and the
+   toolkit's own spinner colour.
+
+So a component tints its icon or spinner by putting `color` in that
+node's sheet; it never has to resolve a style in Rust and pass the result
+as a prop. A style flip that drops the colour (a hover arm ending) brings
+the default back. Per backend, the tint lands on: the SVG's
+`currentColor` and the spinner ring's `border-top-color` (web, SSR,
+email), the icon's `CAShapeLayer` (iOS, macOS), `UIActivityIndicatorView.color`
+(iOS), the drawable's tint and `setIndeterminateTintList` (Android), the
+icon widget's paint and the spinner's CSS `color` (GTK), the icon paint
+and the progress bar's `PBM_SETBARCOLOR` (Windows), the painted glyph
+(GPU, terminal spinner).
+
+Two spinners need care to tint:
+
+- **macOS** `NSProgressIndicator` has no tint API. The tint is a Core
+  Image `CIFalseColor` content filter on its layer: every spoke takes
+  the tint's hue and keeps its own alpha and animation.
+- **Windows** draws its marquee bar through the visual-styles theme,
+  which ignores a bar colour. While a colour is set the bar's theme is
+  switched off for that control, so it draws **flatter** (classic square
+  blocks, no gloss) than an untinted bar; with no colour the theme comes
+  back.
+
 ### Video and WebView are SDKs, not primitives
 
 `video` and `WebView` embed platform functionality — a native player

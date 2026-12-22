@@ -85,6 +85,8 @@ pub mod batch;
 pub mod derive;
 pub mod display_none;
 pub use display_none::DisplayNoneTracker;
+pub mod glyph_tint;
+pub use glyph_tint::{GlyphTints, TintChange};
 #[doc(hidden)]
 pub mod handles;
 #[doc(hidden)]

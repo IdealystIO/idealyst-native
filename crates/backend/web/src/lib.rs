@@ -77,6 +77,8 @@ mod text_link_tests;
 mod header_layout_tests;
 #[cfg(test)]
 mod label_value_wrap_tests;
+#[cfg(test)]
+mod glyph_tint_tests;
 #[cfg(feature = "async-driver")]
 pub mod async_executor;
 mod assets;

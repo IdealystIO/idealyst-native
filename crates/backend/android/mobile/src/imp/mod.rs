@@ -417,6 +417,11 @@ pub struct AndroidBackend {
     /// ever made visible again, so a portal hidden behind another screen
     /// (`overlay::set_hidden`) stays hidden.
     pub(crate) display_none: runtime_shared::DisplayNoneTracker<usize>,
+    /// Icons and spinners, keyed like `anim_state`: whether each one's tint
+    /// is its `color` prop or its own style's `color`
+    /// (`runtime_shared::glyph_tint`), painted by
+    /// `primitives::icon::paint_tint` / `activity_indicator::paint_tint`.
+    pub(crate) glyph_tints: runtime_shared::GlyphTints<usize>,
     /// External single-axis scrollers (SDK leaves like `codeblock`) by node
     /// key. `apply_style` diverts the author's `padding_*` on these to the
     /// view's own `setPadding` (the widget sets `clipToPadding = false`, so
@@ -1226,6 +1231,7 @@ impl AndroidBackend {
             root,
             anim_state: HashMap::new(),
             display_none: runtime_shared::DisplayNoneTracker::new(),
+            glyph_tints: runtime_shared::GlyphTints::new(),
             external_scrollers: std::collections::HashSet::new(),
             external_content_fonts: HashMap::new(),
             scroll_view_inner: HashMap::new(),
@@ -3318,6 +3324,7 @@ impl AndroidBackend {
         a11y: &runtime_shared::accessibility::AccessibilityProps,
     ) -> GlobalRef {
         let node = primitives::icon::create(self, data, color);
+        self.glyph_tints.register(Self::node_key(&node), color);
         // Give the icon a Taffy intrinsic size. The ImageView's drawable
         // has a 24dp intrinsic size and `FIT_CENTER` scaling, but Taffy
         // overwrites the create-time LayoutParams during apply_frames, so
@@ -3333,6 +3340,7 @@ impl AndroidBackend {
     }
 
     pub(crate) fn update_icon_color_impl(&mut self, node: &GlobalRef, color: &runtime_shared::Color) {
+        self.glyph_tints.set_explicit(Self::node_key(node));
         primitives::icon::update_color(node, color)
     }
 
@@ -3848,6 +3856,7 @@ impl AndroidBackend {
         a11y: &runtime_shared::accessibility::AccessibilityProps,
     ) -> GlobalRef {
         let node = primitives::activity_indicator::create(self, size, color);
+        self.glyph_tints.register(Self::node_key(&node), color);
         a11y::apply(&node, a11y, Some(runtime_shared::accessibility::Role::Spinner));
         node
     }
@@ -4258,6 +4267,19 @@ impl AndroidBackend {
                 );
                 let _ = env.exception_clear();
             });
+        }
+        // An icon's or spinner's tint from its own style's `color`, unless
+        // its `color` prop owns it (`runtime_shared::glyph_tint`).
+        if let Some(change) = self.glyph_tints.update(&key, style) {
+            let tint = match change {
+                runtime_shared::TintChange::Paint(c) => Some(c),
+                runtime_shared::TintChange::Default => None,
+            };
+            if primitives::activity_indicator::is_spinner(node) {
+                primitives::activity_indicator::paint_tint(node, tint.as_ref());
+            } else {
+                primitives::icon::paint_tint(node, tint.as_ref());
+            }
         }
         // Lazy-create per-node state on first apply.
         let image_state = self.image_states.get(&key).cloned();
@@ -4825,6 +4847,7 @@ impl AndroidBackend {
         self.text_input_modes.remove(&node_key);
         self.natural_hint_colors.remove(&node_key);
         self.display_none.forget(&node_key);
+        self.glyph_tints.forget(&node_key);
         // If this node is a ScrollView outer, drop our held inner
         // GlobalRef so the JVM can GC the inner LinearLayout once
         // the outer is released.
