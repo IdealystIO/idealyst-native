@@ -477,6 +477,30 @@ where
     node
 }
 
+/// Served-document handler (SSR/SSG, `HostOutput::Document`): the
+/// `<iframe>` the hydrating web leg adopts, so the page keeps its layout
+/// and later siblings are adopted too. It carries no `src`: the client
+/// sets it after wiring `on_load`/`on_error`, so those fire for the first
+/// load, which an iframe that loaded before the bundle ran would miss.
+fn mount_webview_document<H>(
+    cx: &mut MountCx<'_, H>,
+    prim: &Rc<WebViewPrim>,
+    _children: Vec<Element>,
+) -> H::Node
+where
+    H: ExternalOps + StyleServices,
+{
+    let backend = cx.backend().clone();
+    let node = backend.borrow_mut().create_element("iframe");
+    {
+        let b = backend.borrow();
+        b.attach_html_style(&node, "border", "0");
+        b.attach_html_attribute(&node, "data-external-kind", "webview::WebViewProps");
+    }
+    finish_mount(&backend, &node, prim, None);
+    node
+}
+
 /// The platform view a GPU backend built for `props` through this crate's
 /// native-view factory, when it built one. One cfg block per target that
 /// has a factory.
@@ -583,6 +607,10 @@ where
             reg.register::<WebViewPrim, _>(web_leg::mount_webview_web);
             return;
         }
+    }
+    if H::OUTPUT == runtime_vocabulary::caps::HostOutput::Document {
+        registry.register::<WebViewPrim, _>(mount_webview_document::<H>);
+        return;
     }
     #[cfg(all(target_os = "linux", feature = "linux-webkit", not(target_arch = "wasm32")))]
     {
@@ -748,14 +776,17 @@ mod web_leg {
         prim: &Rc<WebViewPrim>,
         _children: Vec<Element>,
     ) -> web_glue::dom::Node {
+        use runtime_vocabulary::caps::DocumentOps;
+        use web_glue::JsCast;
         let backend = cx.backend().clone();
-        let document = web_glue::dom::window()
-            .expect("no window")
-            .document()
-            .expect("no document");
-        let iframe = document
-            .create_element("iframe")
-            .expect("create_element(iframe) failed");
+        // Through the backend's cursor-aware `create_element`: while
+        // hydrating it hands back the server's `<iframe>`
+        // (`mount_webview_document`, no `src`) and moves the cursor past
+        // it. Built straight from `document`, the server node stayed at
+        // the cursor and every later sibling diverged and remounted
+        // (#3850).
+        let iframe: web_glue::dom::Element =
+            backend.borrow_mut().create_element("iframe").unchecked_into();
         // Only `border: 0` set inline — keeping size/positioning to the
         // author's stylesheet (inline `style` would override class
         // rules).

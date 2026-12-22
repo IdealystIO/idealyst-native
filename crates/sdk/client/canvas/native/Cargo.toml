@@ -63,6 +63,10 @@ backend-ssr = { workspace = true }
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"
 media-stream = { workspace = true }
+# tests/hydration_web.rs: render the page with the SSR backend in the
+# browser, then adopt it with the web backend's hydrate boot.
+backend-web = { workspace = true, features = ["hydrate"] }
+backend-ssr = { workspace = true }
 
 [target.'cfg(all(target_os = "ios", not(target_arch = "wasm32")))'.dependencies]
 backend-ios-mobile = { workspace = true }

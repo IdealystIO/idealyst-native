@@ -47,6 +47,14 @@ web-glue = { workspace = true }
 # supplies web-glue's JS; `wasm-pack test` cannot load it).
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"
+# tests/hydration.rs: render the page with the SSR backend in the
+# browser, then adopt it with the web backend's hydrate boot.
+backend-web = { workspace = true, features = ["hydrate"] }
+backend-ssr = { workspace = true }
+
+# tests/hydration.rs: the server-rendered node the web leg adopts.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+backend-ssr = { workspace = true }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 maps-ios = { workspace = true }

@@ -17,9 +17,12 @@
 use maps_core::MapViewProps;
 
 /// The attributes every map iframe carries, `src` first.
+/// The iframe's attributes, `src` LAST: on an iframe already in the
+/// document (one adopted from server-rendered HTML) setting `src` starts
+/// the navigation at once, so `referrerpolicy` and `loading` must be in
+/// place first.
 fn iframe_attributes(props: &MapViewProps) -> [(&'static str, String); 5] {
     [
-        ("src", embed_src(props)),
         ("loading", "lazy".to_string()),
         ("referrerpolicy", "no-referrer".to_string()),
         // Only `border: 0` inline: an inline `width`/`height` beats the
@@ -28,6 +31,7 @@ fn iframe_attributes(props: &MapViewProps) -> [(&'static str, String); 5] {
         // with the webview SDK's iframe and the native map views.
         ("style", "border: 0".to_string()),
         ("data-external-kind", "maps_core::MapViewProps".to_string()),
+        ("src", embed_src(props)),
     ]
 }
 
@@ -73,10 +77,18 @@ pub fn build_map_element(props: &std::rc::Rc<MapViewProps>) -> web_glue::dom::El
     let iframe = document
         .create_element("iframe")
         .expect("create_element(iframe) failed");
+    configure_map_element(&iframe, props);
+    iframe
+}
+
+/// Turn `iframe` into the map embed: the attributes [`build_map_element`]
+/// writes. For an iframe the caller already has, such as the one the web
+/// backend's cursor-aware `create_element` adopts from server-rendered
+/// HTML while hydrating.
+pub fn configure_map_element(iframe: &web_glue::dom::Element, props: &MapViewProps) {
     for (name, value) in iframe_attributes(props) {
         let _ = iframe.set_attribute(name, &value);
     }
-    iframe
 }
 
 #[cfg(test)]
@@ -96,8 +108,8 @@ mod tests {
     fn the_iframe_attribute_list() {
         let attrs = iframe_attributes(&MapViewProps { lat: 0.0, lon: 0.0, zoom: 3.0 });
         let names: Vec<_> = attrs.iter().map(|(n, _)| *n).collect();
-        assert_eq!(names, ["src", "loading", "referrerpolicy", "style", "data-external-kind"]);
-        assert_eq!(attrs[3].1, "border: 0", "no inline size: it would beat the author's style");
-        assert_eq!(attrs[4].1, "maps_core::MapViewProps");
+        assert_eq!(names, ["loading", "referrerpolicy", "style", "data-external-kind", "src"], "src last");
+        assert_eq!(attrs[2].1, "border: 0", "no inline size: it would beat the author's style");
+        assert_eq!(attrs[3].1, "maps_core::MapViewProps");
     }
 }

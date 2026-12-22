@@ -68,7 +68,8 @@ The *mechanism* differs per platform:
 | Windows, GPU host (`--gpu`, host-winit) | the same WebView2 host window, a child of the GPU window placed through `render_api::native_view` (`windows.rs`): at the part of the node its scrollers leave visible, the page at its whole frame inside, and what the engine painted over the page cut out of the window region so the surface shows and takes the clicks there. Same callbacks, ops and per-origin headers as the Win32 backend |
 | Web, GPU canvas host (`host-web`, the in-page simulator) | the web leaf's `<iframe>` (same listeners and ops), laid over the canvas through `render_api::native_view` (`web_canvas.rs`): a `position: fixed` clip `<div>` at the part its scrollers leave visible, re-placed after every frame and on page scroll and resize, with what the engine painted over it cut out by a `clip-path`. The host must pass `webview::register` (`host_web::mount_with`) |
 | Linux, GPU host (`--gpu`, host-winit) | the "not supported" placeholder, by design: WebKitGTK is a GTK widget, and a GTK widget cannot be placed inside another client's Wayland surface; on X11 it would take reparenting a GTK4 window into winit's window and running GLib's main loop inside winit's. The native GTK backend (`linux-webkit`) has the real web view |
-| Other (terminal, SSR, …) | the backend's "not supported" placeholder (`ExternalOps::create_external`) |
+| SSR / static export | an `<iframe>` with no `src`, which the web leg adopts on hydration and then points at the URL, after wiring `on_load`/`on_error` so they fire for the first load (`tests/hydration.rs`) |
+| Other (terminal, …) | the backend's "not supported" placeholder (`ExternalOps::create_external`) |
 
 ### Backend caveats
 

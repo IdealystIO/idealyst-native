@@ -54,6 +54,7 @@ leaves). The *mechanism* differs per platform:
 | --- | --- |
 | Web (wasm32) | OpenStreetMap embed `<iframe>` (POC, built with web-glue; sized by the author's style; a production leaf would bind Leaflet/MapLibre through web-glue `import!` bindings) |
 | iOS | native `MKMapView` via raw `msg_send`; `zoom` → camera altitude |
+| SSR / static export | the embed `<iframe>` without its `src`, which the web leg adopts on hydration and points at the map (`tests/hydration.rs`) |
 | Other (Android, macOS, wgpu desktop, terminal, …) | umbrella `register` installs the External-placeholder handler; the host's "not supported" box renders at mount |
 
 ## Adding a backend leaf

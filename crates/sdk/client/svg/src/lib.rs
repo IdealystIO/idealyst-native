@@ -462,6 +462,28 @@ where
     node
 }
 
+/// Served-document handler (SSR/SSG, `HostOutput::Document`): the empty
+/// host `<div>` the hydrating web leg adopts, with the attributes it sets.
+/// It holds no markup: the cursor walks into an adopted node's children,
+/// and the web leg writes the markup with `innerHTML`, outside the
+/// backend, so server-rendered children would put the cursor out of step
+/// with every later sibling. The image appears when the bundle runs.
+fn mount_svg_document<H>(cx: &mut MountCx<'_, H>, prim: &Rc<SvgPrim>, _children: Vec<Element>) -> H::Node
+where
+    H: ExternalOps + StyleServices,
+{
+    let backend = cx.backend().clone();
+    let node = backend.borrow_mut().create_element("div");
+    {
+        let b = backend.borrow();
+        b.attach_html_attribute(&node, "data-external-kind", "svg::SvgProps");
+        b.attach_html_style(&node, "display", "inline-block");
+        b.attach_html_style(&node, "line-height", "0");
+    }
+    finish_mount(&backend, &node, prim);
+    node
+}
+
 /// iOS mount handler — `Registry<IosBackend>`-concrete (the UIKit view
 /// subclass + `usvg` walk have no caps-trait expression). Wraps the
 /// native builder in `ios.rs` and runs the standard mount tail.
@@ -577,6 +599,10 @@ where
             reg.register::<SvgPrim, _>(web_leg::mount_svg_web);
             return;
         }
+    }
+    if H::OUTPUT == runtime_vocabulary::caps::HostOutput::Document {
+        registry.register::<SvgPrim, _>(mount_svg_document::<H>);
+        return;
     }
     #[cfg(target_os = "ios")]
     {
@@ -702,18 +728,23 @@ mod web_leg {
         prim: &Rc<SvgPrim>,
         _children: Vec<Element>,
     ) -> web_glue::dom::Node {
+        use runtime_vocabulary::caps::DocumentOps;
+        use web_glue::JsCast;
         let backend = cx.backend().clone();
-        let document = web_glue::dom::window()
-            .expect("no window")
-            .document()
-            .expect("no document");
         // A bare wrapper — author-provided style classes drive size. The
         // wrapper's purpose is to give the framework a stable element to
         // attach frames + classes to while we swap `innerHTML` freely
         // for reactive markup updates.
-        let wrapper = document
-            .create_element("div")
-            .expect("create_element(div) failed");
+        //
+        // Through the backend's cursor-aware `create_element`: while
+        // hydrating it hands back the server's empty host `<div>`
+        // (`mount_svg_document`) and moves the cursor past it. Built straight from `document`, the server
+        // node stayed at the cursor and every later sibling diverged and
+        // remounted (#3850). The server's `<div>` must stay childless: the
+        // cursor walks into an adopted node's children, and the markup set
+        // below is not built through the backend.
+        let wrapper: web_glue::dom::Element =
+            backend.borrow_mut().create_element("div").unchecked_into();
         let _ = wrapper.set_attribute("data-external-kind", "svg::SvgProps");
         let _ = wrapper.set_attribute("style", "display: inline-block; line-height: 0");
 

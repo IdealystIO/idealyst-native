@@ -30,14 +30,14 @@ pub(crate) fn mount_canvas(
     prim: &Rc<CanvasPrim>,
     _children: Vec<Element>,
 ) -> web_glue::dom::Node {
+    use runtime_vocabulary::caps::DocumentOps;
     let backend = cx.backend().clone();
-    let document = web_glue::dom::window()
-        .expect("no window")
-        .document()
-        .expect("no document");
-    let el = document
-        .create_element("canvas")
-        .expect("create_element(canvas) failed");
+    // Through the backend's cursor-aware `create_element`: while hydrating
+    // it hands back the server's `<canvas>` (`canvas_core::register_ssr`)
+    // and moves the cursor past it. Built straight from `document`, the
+    // server node stayed at the cursor and every later sibling diverged
+    // and remounted (#3850).
+    let el: web_glue::dom::Element = backend.borrow_mut().create_element("canvas").unchecked_into();
     let _ = el.set_attribute("data-external-kind", "canvas_core::CanvasProps");
 
     let canvas: HtmlCanvasElement = el.clone().dyn_into().expect("canvas element cast");

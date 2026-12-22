@@ -1136,6 +1136,10 @@ impl caps::DocumentOps for SsrBackend {
             // The video SDK's server-rendered `<video>`, which its web leg
             // adopts from the hydration cursor (#3850).
             "video" => "video",
+            // The form SDK's `<form>` and the webview and maps SDKs'
+            // `<iframe>`, which their web legs adopt the same way.
+            "form" => "form",
+            "iframe" => "iframe",
             _ => "div",
         };
         nref(HtmlNode::new(tag))
@@ -1178,6 +1182,9 @@ impl caps::DocumentOps for SsrBackend {
             "loop" => "loop",
             "playsinline" => "playsinline",
             "data-external-kind" => "data-external-kind",
+            // The maps SDK's `<iframe>` (`mount_map_document`).
+            "loading" => "loading",
+            "referrerpolicy" => "referrerpolicy",
             other => {
                 runtime_shared::unsupported::warn_once(
                     "ssr.attach_html_attribute",

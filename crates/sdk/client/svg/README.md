@@ -52,7 +52,8 @@ output. The *mechanism* differs per platform:
 | Linux (GTK4) | `resvg` raster into a `gtk::Picture` texture, supersampled 2× |
 | Windows | one `image()` node whose `src` is the markup as a `data:image/svg+xml,` URI — the backend's own `resvg` path, re-rasterized at the displayed size and DPI. SVG `<text>` is not drawn (the native image decoder carries no fonts) |
 | GPU backend (`render-wgpu`, with the `gpu` feature) | one `image()` node fed the markup as a `data:` URI, as on Windows — the engine's `resvg` path at the surface's pixel scale (`src/gpu.rs` says why not a vector path) |
-| Other (SSR, terminal, the GPU backend without `gpu`, …) | the frozen External "not supported" placeholder |
+| SSR / static export | the wrapper `<div>`, empty: the web leg adopts it on hydration and fills it with the markup, so the image appears when the bundle runs (`tests/hydration.rs`) |
+| Other (terminal, the GPU backend without `gpu`, …) | the frozen External "not supported" placeholder |
 
 An app on the GPU backend opts in with `svg = { …, features = ["gpu"] }`.
 

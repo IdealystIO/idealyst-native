@@ -4780,6 +4780,7 @@ dependencies = [
  "backend-android-mobile",
  "backend-ios-mobile",
  "backend-linux",
+ "backend-ssr",
  "backend-web",
  "gtk4",
  "host-mock",
@@ -8021,6 +8022,7 @@ name = "maps"
 version = "19.0.0"
 dependencies = [
  "backend-ios-mobile",
+ "backend-ssr",
  "backend-web",
  "host-mock",
  "maps-core",
@@ -13164,6 +13166,7 @@ dependencies = [
  "backend-ios-mobile",
  "backend-linux",
  "backend-macos",
+ "backend-ssr",
  "backend-web",
  "backend-windows",
  "fontdb 0.18.0",
@@ -15607,6 +15610,7 @@ dependencies = [
  "backend-ios-mobile",
  "backend-linux",
  "backend-macos",
+ "backend-ssr",
  "backend-web",
  "backend-windows",
  "gtk4",

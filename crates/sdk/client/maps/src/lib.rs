@@ -184,8 +184,9 @@ where
 /// Generic over the host, so one call site works on every target. It
 /// type-dispatches on the registry (`H: 'static` makes it `Any`): the web
 /// backend gets the OpenStreetMap iframe (the `maps-web` leaf's DOM), the
-/// iOS backend a real `MKMapView` (the `maps-ios` leaf), and every other
-/// host the External placeholder.
+/// iOS backend a real `MKMapView` (the `maps-ios` leaf), a served document
+/// (SSR/SSG) the `<iframe>` the web leg adopts on hydration, and every
+/// other host the External placeholder.
 pub fn register<H>(registry: &mut Registry<H>)
 where
     H: ExternalOps + StyleServices + 'static,
@@ -197,6 +198,10 @@ where
             reg.register::<MapsPrim, _>(mount_map_web);
             return;
         }
+    }
+    if H::OUTPUT == runtime_vocabulary::caps::HostOutput::Document {
+        registry.register::<MapsPrim, _>(mount_map_document::<H>);
+        return;
     }
     #[cfg(target_os = "ios")]
     {
@@ -217,8 +222,37 @@ fn mount_map_web(
     prim: &Rc<MapsPrim>,
     _children: Vec<Element>,
 ) -> web_glue::dom::Node {
+    use runtime_vocabulary::caps::DocumentOps;
+    use web_glue::JsCast;
     let backend = cx.backend().clone();
-    let node: web_glue::dom::Node = maps_web::build_map_element(&prim.props).into();
+    // Through the backend's cursor-aware `create_element`: while hydrating
+    // it hands back the server's `<iframe>` (`mount_map_document`) and moves
+    // the cursor past it. Built straight from `document`, the server node
+    // stayed at the cursor and every later sibling diverged and remounted
+    // (#3850).
+    let node: web_glue::dom::Node = backend.borrow_mut().create_element("iframe");
+    maps_web::configure_map_element(node.unchecked_ref(), &prim.props);
+    finish_mount(&backend, &node, prim);
+    node
+}
+
+/// Served-document handler (SSR/SSG, `HostOutput::Document`): the
+/// `<iframe>` the hydrating web leg adopts, so the page keeps its layout
+/// and later siblings are adopted too. It carries no `src` (the embed URL
+/// is built by the web leaf); the client sets it on hydration.
+fn mount_map_document<H>(cx: &mut MountCx<'_, H>, prim: &Rc<MapsPrim>, _children: Vec<Element>) -> H::Node
+where
+    H: ExternalOps + StyleServices,
+{
+    let backend = cx.backend().clone();
+    let node = backend.borrow_mut().create_element("iframe");
+    {
+        let b = backend.borrow();
+        b.attach_html_attribute(&node, "loading", "lazy");
+        b.attach_html_attribute(&node, "referrerpolicy", "no-referrer");
+        b.attach_html_style(&node, "border", "0");
+        b.attach_html_attribute(&node, "data-external-kind", "maps_core::MapViewProps");
+    }
     finish_mount(&backend, &node, prim);
     node
 }

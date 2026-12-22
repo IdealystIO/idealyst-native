@@ -379,6 +379,26 @@ where
     node
 }
 
+/// Served-document handler (SSR/SSG, `HostOutput::Document`): a real
+/// `<form>` holding the children, which the hydrating web leg adopts with
+/// them. The placeholder's `<div>` would not match the client's `<form>`,
+/// so hydration would rebuild the whole form and everything in it.
+fn mount_form_document<H>(
+    cx: &mut MountCx<'_, H>,
+    prim: &Rc<FormPrim>,
+    children: Vec<Element>,
+) -> H::Node
+where
+    H: ExternalOps + StyleServices,
+{
+    let backend = cx.backend().clone();
+    let mut node = backend.borrow_mut().create_element("form");
+    backend.borrow().attach_html_attribute(&node, "data-external-kind", "form::FormProps");
+    cx.realize_children_into(&mut node, children);
+    finish_mount(&backend, &node, prim);
+    node
+}
+
 /// Linux (GTK4) mount handler — `Registry<LinuxBackend>`-concrete.
 ///
 /// A `<form>` element only means something on web; natively a form is a
@@ -417,6 +437,10 @@ where
             reg.register::<FormPrim, _>(web_leg::mount_form_web);
             return;
         }
+    }
+    if H::OUTPUT == runtime_vocabulary::caps::HostOutput::Document {
+        registry.register::<FormPrim, _>(mount_form_document::<H>);
+        return;
     }
     #[cfg(all(target_os = "linux", not(target_arch = "wasm32")))]
     {
@@ -500,14 +524,16 @@ mod web_leg {
         prim: &Rc<FormPrim>,
         children: Vec<Element>,
     ) -> web_glue::dom::Node {
+        use runtime_vocabulary::caps::DocumentOps;
+        use web_glue::JsCast;
         let backend = cx.backend().clone();
-        let document = web_glue::dom::window()
-            .expect("no window")
-            .document()
-            .expect("no document");
-        let form = document
-            .create_element("form")
-            .expect("create_element(form) failed");
+        // Through the backend's cursor-aware `create_element`: while
+        // hydrating it hands back the server's `<form>`
+        // (`mount_form_document`) and moves the cursor onto its first
+        // child, so the children realized below are adopted too. Built
+        // straight from `document`, the server node stayed at the cursor
+        // and every later sibling diverged and remounted (#3850).
+        let form: web_glue::dom::Element = backend.borrow_mut().create_element("form").unchecked_into();
         let _ = form.set_attribute("data-external-kind", "form::FormProps");
 
         if let Some(cb) = prim.on_submit.clone() {

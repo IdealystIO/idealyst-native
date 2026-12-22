@@ -6915,6 +6915,21 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Server-rendered canvas, form, svg, webview and maps hydrate in place**
+  (`canvas-native`, `form`, `svg`, `webview`, `maps` minor, `maps-web`
+  minor, `backend-ssr` patch; #3850). Each web leg built its top node
+  straight from `document`, so hydration never claimed the server's node:
+  the cursor stalled on it and every later sibling was rebuilt, as with
+  the video player. They now create it through `DocumentOps::create_element`
+  and adopt the server's node. SSR and static export write the node each
+  web leg builds: a `<form>` holding its children, svg's empty host
+  `<div>` (the markup arrives with the bundle), and an `<iframe>` without
+  its `src` for webview and maps (the client sets it, after wiring
+  `on_load` for webview). The canvas already rendered its `<canvas>`. New
+  `maps_web::configure_map_element`, which sets `src` after
+  `referrerpolicy` and `loading`.
+  [Extending the scene vocabulary](docs/runtime-extensions.md#render-on-the-server-and-hydrate).
+
 - **Server-rendered pages honor `preload_fonts`** (`backend-ssr` minor,
   `build-ssr` patch; #3858). With
   `[package.metadata.idealyst.app.web].preload_fonts` set, every page

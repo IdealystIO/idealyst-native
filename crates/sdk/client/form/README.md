@@ -39,6 +39,7 @@ ui! {
 | --- | --- |
 | Web (wasm32) | A real `<form>` wrapping the inputs as DOM descendants. The native `submit` event is wired to `on_submit` after `preventDefault()` (idealyst apps don't POST form-encoded data — the browser must not navigate). Enter-to-submit and autofill work because the inputs are real DOM children. The listener is owned by the mount and detached at unmount. |
 | iOS / Android | A plain passthrough container. There is no form `submit` event, so submission is fired by the author's submit button calling `on_submit`. (Return-key / IME-action submit is a *field-level* affordance and belongs on the input.) |
+| SSR / static export | A real `<form>` holding its children, which the web leg adopts with them on hydration (`tests/hydration.rs`). |
 | Other targets | No-op `register`; the framework's `External` placeholder renders, making the missing binding obvious. |
 
 ## Why `on_submit` translates across platforms
