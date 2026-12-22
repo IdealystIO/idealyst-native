@@ -6934,6 +6934,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **An image's `on_load` / `on_error` no longer panic when the load
+  lands after the image's component is gone** (`runtime-vocabulary`
+  minor; #3806). A component rebuilt or dropped while its image was still
+  loading left the web `<img>`'s `load` listener in place; the handler
+  then wrote a signal the dropped scope owned and panicked with
+  `stale-signal-handle`, leaving the screen half-updated. Both handlers
+  are now guarded by the mounting scope, like every other author callback
+  handed to a backend, so a late load runs nothing. New
+  `ScopeAlive::wrap_ref` guards a callback that borrows its argument.
+  An app's own `Signal::is_alive` guard in `on_load` can go.
+  [Primitives](docs/primitives.md#image--raster-image-content).
+
 - **Server-rendered canvas, form, svg, webview and maps hydrate in place**
   (`canvas-native`, `form`, `svg`, `webview`, `maps` minor, `maps-web`
   minor, `backend-ssr` patch; #3850). Each web leg built its top node

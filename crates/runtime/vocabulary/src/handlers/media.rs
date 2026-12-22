@@ -15,11 +15,13 @@ use super::{bind_dyn, bind_value, initial_of};
 
 /// Mount an `image`.
 ///
-/// Sequence: (`register_asset`) → `create_image(initial src, static
-/// alt)` → attach_style → load/error handler installs (before the src
-/// binding, so a cached decode can't race the handler) → src binding
-/// (one `update_image_src` at mount for Const AND Dyn — an
-/// unconditional effect) → `Dyn` alt binding → ref-fill.
+/// Sequence: guard `on_load`/`on_error` with the mounting scope
+/// (`ScopeAlive`; a late load after unmount is a no-op) →
+/// (`register_asset`) → `create_image(initial src, static alt)` →
+/// attach_style → load/error handler installs (before the src binding,
+/// so a cached decode can't race the handler) → src binding (one
+/// `update_image_src` at mount for Const AND Dyn — an unconditional
+/// effect) → `Dyn` alt binding → ref-fill.
 ///
 /// A bytes image (`ImagePrim::bytes`) swaps the two src steps for
 /// `create_image_bytes(initial bytes)` and a binding that calls
@@ -39,6 +41,15 @@ where
             .register_asset(asset.id, asset.tag, &asset.source);
     }
     let mut prim = prim;
+    // A load or decode finishes whenever the network says, often after the
+    // mounting scope has been rebuilt or dropped (the web `<img>` keeps its
+    // `load` listener until the element is collected). Guard both
+    // callbacks so a late event is a no-op instead of a write through a
+    // freed signal (#3806, `stale-signal-handle`). Done first, so the
+    // sandbox's deferred `on_error` below gets the guarded one too.
+    let alive = crate::callback_guard::ScopeAlive::current();
+    prim.on_load = prim.on_load.map(|f| alive.wrap_ref(f));
+    prim.on_error = alive.wrap0_opt(prim.on_error);
     // Bytes are already local, so a sandbox has nothing to deny (it allows
     // `data:` srcs for the same reason).
     let bytes = prim.bytes.take().map(|v| {

@@ -521,6 +521,19 @@ impl ScopeAlive {
         })
     }
 
+    /// Wrap a callback that borrows its argument (`Fn(&A)`, the image
+    /// `on_load` shape). [`wrap1`](Self::wrap1) can't take it: its `A` is
+    /// one fixed type, and `&A` here is a different type per call.
+    pub fn wrap_ref<A: ?Sized + 'static>(&self, f: Rc<dyn Fn(&A)>) -> Rc<dyn Fn(&A)> {
+        let anchor = self.clone();
+        Rc::new(move |a: &A| {
+            if anchor.get() {
+                let _g = push_active(&anchor);
+                f(a);
+            }
+        })
+    }
+
     /// Wrap a two-argument callback (`on_scroll`).
     pub fn wrap2<A: 'static, B: 'static>(&self, f: Rc<dyn Fn(A, B)>) -> Rc<dyn Fn(A, B)> {
         let anchor = self.clone();

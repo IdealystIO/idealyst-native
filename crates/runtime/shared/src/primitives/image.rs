@@ -88,6 +88,11 @@ pub struct ImageLoadEvent {
 /// new bitmap loads. Born batched — one reactive cycle per call, like the
 /// touch / hover handlers.
 ///
+/// The mount guards it with the mounting scope: a load that lands after
+/// that scope was rebuilt or dropped is a no-op, so the handler may write
+/// signals the component owns (`ScopeAlive`, the guard every author
+/// callback crossing the backend seam gets). Same for [`ImageErrorHandler`].
+///
 /// Delivered on web (`<img>` `load`), Apple, Android, Windows, Linux and
 /// the wgpu renderer (async URL completion + synchronous asset / `data:`
 /// assignment). A no-op on

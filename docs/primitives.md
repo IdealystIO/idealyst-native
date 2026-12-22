@@ -1042,7 +1042,10 @@ convert text to outlines. An unsized image measures at
 its natural size. Changing `src` supersedes the previous load, so a slow
 earlier response never replaces a newer image; setting the same `src` again
 does nothing. `on_load` / `on_error` fire once per outcome, and a handler
-installed after the outcome still gets it. The parser is
+installed after the outcome still gets it. Both handlers belong to the scope
+that mounted the image: a load that finishes after that scope was rebuilt or
+dropped (the component re-rendered while the image was still downloading)
+runs nothing, so the handler can't write a freed signal. The parser is
 `runtime_shared::image_src`; native decoding lives in
 `backend-image-source`.
 

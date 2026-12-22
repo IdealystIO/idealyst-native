@@ -346,3 +346,57 @@ fn callbacks_survive_a_keyed_reconcile() {
         "a removed row's retained callback must be inert",
     );
 }
+
+/// #3806: an image's load finishes whenever the network says. When the
+/// component holding it was rebuilt or dropped while the image was still
+/// loading, the web `<img>` still fired `load`, and `on_load` wrote a
+/// signal owned by the dropped scope (`stale-signal-handle`, leaving the
+/// screen half-updated). The retained handlers must be no-ops after
+/// unmount, while still firing during the scope's life.
+#[test]
+fn regression_image_on_load_after_owner_drops_is_a_no_op() {
+    use runtime_shared::ImageLoadEvent;
+    use runtime_vocabulary::builders::image;
+
+    let h = Harness::new();
+    let hits = Rc::new(RefCell::new(Vec::<&'static str>::new()));
+    let hits_for_build = hits.clone();
+
+    let mounted = mount_in_hole(&h, move || {
+        let size = signal(None::<(f32, f32)>);
+        let failed = signal(false);
+        let hl = hits_for_build.clone();
+        let he = hits_for_build.clone();
+        image()
+            .src("https://example.test/photo.jpg")
+            .on_load(Rc::new(move |e: &ImageLoadEvent| {
+                hl.borrow_mut().push("load");
+                size.set(Some((e.width, e.height)));
+            }))
+            .on_error(Rc::new(move || {
+                he.borrow_mut().push("error");
+                failed.set(true);
+            }))
+            .build()
+    });
+    h.world.flush();
+
+    let load = h.shared.image_load_handlers.borrow()[0].1.clone();
+    let error = h.shared.image_error_handlers.borrow()[0].1.clone();
+    let event = ImageLoadEvent { width: 640.0, height: 480.0 };
+
+    load(&event);
+    error();
+    h.world.flush();
+    assert_eq!(*hits.borrow(), ["load", "error"], "handlers must fire while mounted");
+
+    mounted.shown.set(false);
+    h.world.flush();
+    hits.borrow_mut().clear();
+
+    // Under the bug both of these panicked with `stale-signal-handle`.
+    load(&event);
+    error();
+    h.world.flush();
+    assert!(hits.borrow().is_empty(), "a load that lands after unmount must not run the author's handler");
+}
