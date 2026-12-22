@@ -191,6 +191,18 @@ pub enum ObjectFit {
     Cover,
 }
 
+impl ObjectFit {
+    /// The CSS `object-fit` keyword, which the web leg and the
+    /// server-rendered `<video>` both write.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    fn css(self) -> &'static str {
+        match self {
+            ObjectFit::Contain => "contain",
+            ObjectFit::Cover => "cover",
+        }
+    }
+}
+
 // ============================================================================
 // Media source — one extensible abstraction for "what a Video displays".
 // ============================================================================
@@ -581,6 +593,51 @@ where
     node
 }
 
+/// Document-host handler (`HostOutput::Document`: backend-ssr, email):
+/// the `<video>` element the web leg adopts when it hydrates, with the
+/// attributes `web_util::configure_video_element` writes and the `src` of
+/// a URL source, so the static page shows the clip (an autoplaying muted
+/// hero starts before the bundle loads) and the hydrating client takes
+/// this node from its cursor instead of building a second one (#3850). A
+/// stream has no server form; the client attaches it after adoption.
+fn mount_video_document<H>(
+    cx: &mut MountCx<'_, H>,
+    prim: &Rc<VideoPrim>,
+    _children: Vec<Element>,
+) -> H::Node
+where
+    H: ExternalOps + StyleServices,
+{
+    let backend = cx.backend().clone();
+    let props = &prim.props;
+    let node = backend.borrow_mut().create_element("video");
+    {
+        let b = backend.borrow();
+        let flags = [
+            ("autoplay", props.autoplay),
+            // Muted whenever autoplaying, as on the client.
+            ("muted", props.muted || props.autoplay),
+            ("controls", props.controls),
+            ("loop", props.loop_playback),
+            ("playsinline", true),
+        ];
+        for (name, on) in flags {
+            if on {
+                b.attach_html_attribute(&node, name, "");
+            }
+        }
+        b.attach_html_attribute(&node, "data-external-kind", "video::VideoProps");
+        b.attach_html_style(&node, "object-fit", props.object_fit.css());
+        if let MediaContent::Url(url) = props.source.resolve() {
+            if !url.is_empty() {
+                b.attach_html_attribute(&node, "src", &url);
+            }
+        }
+    }
+    finish_mount(&backend, &node, prim);
+    node
+}
+
 /// macOS mount handler — `Registry<MacosBackend>`-concrete (AVPlayer +
 /// CALayer have no caps-trait expression). Wraps the native builder in
 /// `macos.rs` and runs the standard mount tail.
@@ -664,6 +721,13 @@ pub fn register<H>(registry: &mut Registry<H>)
 where
     H: ExternalOps + StyleServices + 'static,
 {
+    // A served document (SSR/SSG on any OS) first: a macOS SSG build would
+    // otherwise match nothing below and emit the placeholder `<div>`,
+    // which the hydrating `<video>` cannot adopt.
+    if H::OUTPUT == runtime_vocabulary::caps::HostOutput::Document {
+        registry.register::<VideoPrim, _>(mount_video_document::<H>);
+        return;
+    }
     #[cfg(target_os = "macos")]
     {
         let any: &mut dyn Any = registry;
@@ -728,9 +792,13 @@ where
         reg.register::<VideoPrim, _>(web_leg::mount_video_web);
         return;
     }
-    // A non-web registry on a wasm build is the SSR/dump path, which has
-    // no `<video>` element to drive — same placeholder the native arm
-    // installs for an unrecognized backend.
+    if H::OUTPUT == runtime_vocabulary::caps::HostOutput::Document {
+        registry.register::<VideoPrim, _>(mount_video_document::<H>);
+        return;
+    }
+    // Any other non-web registry on a wasm build (the style-dump path)
+    // has no `<video>` to drive — the placeholder the native arm installs
+    // for an unrecognized backend.
     registry.register::<VideoPrim, _>(mount_placeholder::<H>);
 }
 
@@ -815,19 +883,28 @@ mod web_leg {
         prim: &Rc<VideoPrim>,
         _children: Vec<Element>,
     ) -> web_glue::dom::Node {
+        use runtime_vocabulary::caps::DocumentOps;
+        use web_glue::JsCast;
+
         let backend = cx.backend().clone();
-        let fit = match prim.props.object_fit {
-            ObjectFit::Contain => "contain",
-            ObjectFit::Cover => "cover",
-        };
+        // Through the backend's cursor-aware `create_element`: while
+        // hydrating it hands back the server-rendered `<video>` at the
+        // cursor and advances past it, like every built-in primitive.
+        // Building the element straight from `document` left the cursor
+        // on the SSR node, so every later sibling mismatched and remounted
+        // under the wrong parent (#3850). Off the hydrate path it is a
+        // plain `document.createElement("video")`.
+        let node: web_glue::dom::Node = backend.borrow_mut().create_element("video");
+        let video: web_glue::dom::Element = node.clone().unchecked_into();
         // Static attribute setup (autoplay/muted/controls/loop +
-        // object-fit) — see `web_util`.
-        let video = web_util::create_video_element(
+        // object-fit) — see `web_util`. Idempotent on an adopted element.
+        web_util::configure_video_element(
+            &video,
             prim.props.autoplay,
             prim.props.muted,
             prim.props.controls,
             prim.props.loop_playback,
-            fit,
+            prim.props.object_fit.css(),
         );
 
         // `on_first_frame`: `loadeddata` fires once per load, when the
@@ -847,6 +924,7 @@ mod web_leg {
             );
             on_teardown(move || drop(listener));
         }
+        let first_for_adopted = first.clone();
 
         // One reactive populate effect: resolve the source each run, then
         // set `src` (URL) or `srcObject` (stream) / clear. World effect:
@@ -872,8 +950,14 @@ mod web_leg {
                 _ => web_util::apply_none(&video_for_effect),
             }
         });
+        // An adopted server `<video>` may have loaded its first frame
+        // before this listener existed, and `loadeddata` fires once per
+        // load. `frame_painted` reports once per source, so a duplicate
+        // from a still-queued event is harmless.
+        if prim.props.on_first_frame.is_some() && web_util::has_current_frame(&video) {
+            first_for_adopted.frame_painted();
+        }
 
-        let node: web_glue::dom::Node = video.into();
         finish_mount(&backend, &node, prim);
         node
     }

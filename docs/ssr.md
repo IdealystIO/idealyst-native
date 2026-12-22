@@ -18,6 +18,10 @@ same calls; nothing below needs the CLI.
 - **Register what the client registers.** Pass the app's
   `register_scene_extensions` (the same hook the web build calls), so every
   extension renders on the server as it does in the browser.
+- **Scene extensions adopt the server's node.** An SDK's web handler must
+  create its top element through `DocumentOps::create_element`, or hydration
+  stalls on the server's copy and rebuilds every later sibling. See
+  [Render on the server and hydrate](runtime-extensions.md#render-on-the-server-and-hydrate).
 - **Build the client with `idealyst/hydrate`** (`idealyst = { features =
   ["hydrate"] }` on the web build), so the bundle adopts the server's DOM
   instead of replacing it.

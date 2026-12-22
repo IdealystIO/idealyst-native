@@ -21,3 +21,12 @@ runtime_scene::defer_registration::<backend_web::WebBackend, _>(|registry| {
 ```
 
 Choose eager registration or deferral at boot. Late registration without a declaration panics for an unknown type. A many-node payload cannot reserve a fixed slot while waiting. See the [registry contract](../crates/runtime/scene/src/registry.rs) and [lazy split fixture](../tests/lazy-payload-split/heavy/src/lib.rs). Compare the eager and lazy `main.wasm` sizes to check that the heavy handler and its data stayed out of the initial bundle.
+
+## Render on the server and hydrate
+
+A server render (`H::OUTPUT == HostOutput::Document`) has no live widget, so the handler writes the static node the browser should show. Hydration then walks the server's DOM with a cursor and adopts each element by tag. A web handler that builds its top node straight from `document` skips the cursor: the server's node stays unclaimed, the cursor stalls on it, and every later sibling fails to match and is rebuilt.
+
+- On the server, create the same top element the web leg builds, through `DocumentOps::create_element`, and write the attributes the first frame needs (for example `src`, `autoplay`, `muted`).
+- On the web, create that node with `backend.borrow_mut().create_element(tag)` (the cursor-aware `DocumentOps` path), then configure it. While hydrating this returns the server's node; otherwise it makes a fresh one. Configure it idempotently: an adopted node already carries the server's attributes, so don't reset a `src` that already matches.
+
+The [video SDK](../crates/sdk/client/video/src/lib.rs) is the reference: `mount_video_document` for the server, the web leg for the browser, and `tests/hydration_web.rs` for the check.

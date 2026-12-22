@@ -6862,6 +6862,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A server-rendered video hydrates in place** (`video` minor,
+  `backend-ssr` patch; #3850). SSR and static export now write a real
+  `<video>` with the clip's `src`, `autoplay`, `muted`, `controls`,
+  `loop`, `playsinline` and `object-fit`, and the web leg creates its
+  element through `DocumentOps::create_element`, so hydration adopts the
+  server's node. Before, the server wrote a placeholder the browser leg
+  never claimed: the hydration cursor stalled on it and every later
+  sibling was rebuilt, and the page showed no video until the bundle ran.
+  `on_first_frame` fires for a clip that painted before hydration.
+  [Extending the scene vocabulary](docs/runtime-extensions.md#render-on-the-server-and-hydrate).
+
 - **A server render never runs `on_mount`** (`runtime-vocabulary` minor,
   `backend-ssr` minor, `backend-email` patch; #3854). A view's `on_mount`
   means "realized on a live host", as React's `useEffect` runs only in

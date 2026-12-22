@@ -14900,6 +14900,7 @@ dependencies = [
  "backend-ios-mobile",
  "backend-linux",
  "backend-macos",
+ "backend-ssr",
  "backend-web",
  "backend-windows",
  "block2 0.5.1",

@@ -26,6 +26,8 @@ web_glue::import! {
     fn js_set_muted(v: u32, m: u32) = "(v, m) => { G.get(v).muted = m !== 0; }";
     // `srcObject = s` (handle 1 is `null`, which clears it).
     fn js_set_src_object(v: u32, s: u32) = "(v, s) => { G.get(v).srcObject = G.get(s); }";
+    // `readyState`: 2 (`HAVE_CURRENT_DATA`) and up means a frame is decoded.
+    fn js_ready_state(v: u32) -> u32 = "(v) => G.get(v).readyState";
     // 1 when `v` is an `HTMLMediaElement` (`<video>` / `<audio>`).
     fn js_is_media(v: u32) -> u32 = "(v) => G.get(v) instanceof HTMLMediaElement ? 1 : 0";
 }
@@ -34,29 +36,23 @@ fn raw(el: &Element) -> u32 {
     el.as_js().raw()
 }
 
-/// Build the `<video>` element with the static (construction-time)
-/// props applied: autoplay/muted/controls/loop attributes, `playsinline`,
-/// the `data-external-kind` marker, and the aspect-preserving
-/// `object-fit`.
+/// Apply the static (construction-time) props to the `<video>` element
+/// the backend created or adopted from the server render:
+/// autoplay/muted/controls/loop attributes, `playsinline`, the
+/// `data-external-kind` marker, and the aspect-preserving `object-fit`.
+/// Idempotent, so an adopted element that already carries them is
+/// unchanged. The server writes the same set (`mount_video_document`).
 ///
 /// `object_fit_css` is the already-lowered CSS keyword (`"contain"` /
-/// `"cover"`) — each leg matches its own `ObjectFit` enum before
-/// calling.
-pub(crate) fn create_video_element(
+/// `"cover"`).
+pub(crate) fn configure_video_element(
+    video: &Element,
     autoplay: bool,
     muted: bool,
     controls: bool,
     loop_playback: bool,
     object_fit_css: &str,
-) -> Element {
-    let document = web_glue::dom::window()
-        .expect("no window")
-        .document()
-        .expect("no document");
-    let video = document
-        .create_element("video")
-        .expect("create_element(video) failed");
-
+) {
     if autoplay {
         let _ = video.set_attribute("autoplay", "");
     }
@@ -90,13 +86,26 @@ pub(crate) fn create_video_element(
     if let Some(html) = video.dyn_ref::<web_glue::dom::HtmlElement>() {
         let _ = html.style().set_property("object-fit", object_fit_css);
     }
+}
 
-    video
+/// Whether the element has decoded a frame at its current position
+/// (`readyState >= HAVE_CURRENT_DATA`): true for an adopted server
+/// `<video>` that loaded before the bundle attached its listeners.
+pub(crate) fn has_current_frame(video: &Element) -> bool {
+    // SAFETY: a live `<video>` handle.
+    unsafe { js_ready_state(raw(video)) >= 2 }
 }
 
 /// Populate the element from a URL source: clear any live `srcObject`,
-/// then point `src` at the clip.
+/// then point `src` at the clip. An element already pointing at `url`
+/// (a server-rendered `<video>` the client adopted) is left alone:
+/// setting the same `src` again restarts the load and blanks the frame.
+/// A `src` attribute means no `srcObject` is set ([`apply_stream`]
+/// removes it), so there is nothing to clear either.
 pub(crate) fn apply_url(video: &Element, url: &str) {
+    if video.get_attribute("src").as_deref() == Some(url) {
+        return;
+    }
     // SAFETY: a live `<video>` handle; slot 1 is `null`.
     unsafe { js_set_src_object(raw(video), JsValue::NULL.raw()) };
     let _ = video.set_attribute("src", url);

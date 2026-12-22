@@ -64,7 +64,8 @@ fetches it) or a live `Stream`. The *mechanism* differs per platform:
 | macOS | `AVPlayer` + `AVPlayerLayer` (an AVKit `AVPlayerView` when `controls`) | per-frame `CGImage` / `IOSurface` layer contents |
 | Linux | `gtk::Video` over GTK's GStreamer media backend | RGBA frames into a `gdk::MemoryTexture` paintable |
 | Windows | Media Foundation's Media Engine (frame server) → a composition swapchain on a graphics node, sized and fit per `object_fit`; software decode where the adapter has no video decode. `controls` paints a play/pause + seek + time bar with Direct2D. Plays what Windows has codecs for (MP4/H.264/HEVC, WebM/VP9, …); no HLS/DASH | RGBA frames drawn into the same swapchain with Direct2D |
-| Other (SSR, wgpu desktop, terminal, …) | the frozen External "not supported" placeholder | — |
+| SSR / static export | a `<video>` with the same `src`, `autoplay`, `muted`, `controls`, `loop`, `playsinline` and `object-fit` the web leg sets; the web leg adopts it on hydration | an empty `<video>` (the stream binds on the client) |
+| Other (wgpu desktop, terminal, …) | the frozen External "not supported" placeholder | — |
 
 ### Backend caveats
 
@@ -127,7 +128,7 @@ unmounts. Each backend reports what it already knows:
 | Linux | the `GtkMediaStream`'s first `invalidate-contents` | first texture on the live paintable |
 | Windows | first presented frame | first presented frame |
 
-The placeholder host (SSR, terminal, …) shows no video and never calls it.
+A server render and the placeholder host (terminal, …) never call it. After hydration the web leg calls it once the adopted `<video>` has a frame, even when that frame arrived before the bundle loaded.
 
 On iOS the stream's `AVSampleBufferDisplayLayer` stays hidden until its first
 sample is enqueued: an empty one is opaque black and would cover the views
@@ -151,7 +152,8 @@ exercise a `Video` in a running app).
 - [ ] **iOS** — ⚠️ not yet device-confirmed: a `url(..)` source plays via `AVPlayer`/`AVPlayerLayer`; reactive `src` swap, `controls`, `loop_playback`, and imperative `play`/`pause`/`seek` work; live `stream` source is the GPU/compositing phase (unwired).
 - [ ] **Android** — ⚠️ not yet device-confirmed: a `url(..)` source plays via `VideoView`; reactive `src`, `play`/`pause`/`seek` work. Note `controls` and `loop_playback` are **not yet wired** (need a `MediaController`/`OnCompletionListener` shim). A camera `stream` shows through a `TextureView` (upright and unmirrored in all four display rotations, cover and contain, clipped by a rounded parent, no CPU frames made); any other stream through an `ImageView`.
 - [x] **Windows** — `tests/windows_video.rs` on a Windows 11 VM (the Media Engine opens the URL: duration reaches the handle, `seek` moves `position`), and by hand in `examples/sdk-gallery`: plays, letterboxes, painted controls play/pause/seek, `play`/`pause`/`seek`/`position` ops.
-- [ ] **Other (SSR / wgpu desktop / terminal)** — renders the frozen External "not supported" placeholder.
+- [x] **SSR** — `tests/ssr.rs` renders the `<video>`; `tests/hydration_web.rs` (wasm, browser) checks the web leg adopts it and later siblings keep their nodes.
+- [ ] **Other (wgpu desktop / terminal)** — renders the frozen External "not supported" placeholder.
 
 No OS permission of its own — playback uses the platform's native player.
 

@@ -1133,6 +1133,9 @@ impl caps::DocumentOps for SsrBackend {
             // lets an SSR external handler emit the real `<canvas>` the web
             // graphics primitive adopts, instead of the `div` fallback.
             "canvas" => "canvas",
+            // The video SDK's server-rendered `<video>`, which its web leg
+            // adopts from the hydration cursor (#3850).
+            "video" => "video",
             _ => "div",
         };
         nref(HtmlNode::new(tag))
@@ -1165,6 +1168,16 @@ impl caps::DocumentOps for SsrBackend {
             // `<tbody>`) and its column-sizing rows (`aria-hidden`).
             "aria-label" => "aria-label",
             "aria-hidden" => "aria-hidden",
+            // The video SDK's `<video>` (`mount_video_document`): the
+            // attributes its web leg writes, so the adopted element
+            // already carries them.
+            "src" => "src",
+            "autoplay" => "autoplay",
+            "muted" => "muted",
+            "controls" => "controls",
+            "loop" => "loop",
+            "playsinline" => "playsinline",
+            "data-external-kind" => "data-external-kind",
             other => {
                 runtime_shared::unsupported::warn_once(
                     "ssr.attach_html_attribute",

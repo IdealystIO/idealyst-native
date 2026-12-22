@@ -48,6 +48,8 @@ runtime-shared = { workspace = true }
 # tests/scene.rs mounts `Video(...)` through the scene registry
 # end-to-end on the shared host-mock recording substrate.
 host-mock = { path = "../../../dev/host-mock" }
+# tests/ssr.rs: the server-rendered `<video>` the web leg adopts.
+backend-ssr = { workspace = true }
 
 # The wasm32 handler is `WebBackend`-concrete (`<video>` DOM has no
 # caps-trait expression), so `Registry<WebBackend>` needs the backend's
@@ -66,6 +68,10 @@ web-glue = { workspace = true }
 # supplies web-glue's JS; `wasm-pack test` cannot load it).
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"
+# `tests/hydration_web.rs`: render the page with the SSR backend in-test,
+# then adopt it with the web backend's hydrate boot.
+backend-web = { workspace = true, features = ["hydrate"] }
+backend-ssr = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 backend-android-mobile = { workspace = true }
