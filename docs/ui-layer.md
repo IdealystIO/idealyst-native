@@ -328,6 +328,15 @@ emitter read a hand-picked handful of props and dropped the rest —
 `view(on_touch = …)` and `image(on_load = …)` compiled and never
 installed their handlers.
 
+The tag set is `canonical_primitive` in
+`runtime-macros-parse/src/primitives.rs`. Three tests chain it to
+everything that must agree with it: `every_canonical_primitive_has_a_prop_surface`
+(each tag has a `prim_surface`), `setter_tables_cover_every_glue_setter`
+(below), and the MCP catalog's `catalog_primitives_match_the_ui_tag_table`
+(each catalogued primitive is a tag, or is listed with what authors write
+instead: `portal`, `switch`, `repeat`), so no primitive the catalog
+advertises is missing from `ui!`.
+
 What each primitive accepts is one table in `ui.rs` (`prim_surface`):
 the COMMON props `emit_component` lowers for every primitive (`style`,
 `test_id`, the a11y attrs; `disabled` on `button`), the primitive's OWN

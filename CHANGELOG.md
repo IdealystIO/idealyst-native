@@ -2207,6 +2207,25 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`pressable` and `text_area` are `ui!` tags** (`runtime-macros-parse`
+  minor, `runtime-macros-expand` minor, `mcp-catalog` minor, `lint` minor;
+  #3857). `pressable(on_click = f, disabled = busy) { … }` writes a
+  clickable box around any children (a menu row, an image tile, an icon
+  button) inside `ui!`. `on_click` takes the same shapes as on `button`,
+  and the props are `disabled`, `activation` (`PressActivation::Down`
+  fires on the press), `a11y_state`, `preserves_focus`, `on_hover`,
+  `on_focus`, `bind` and the common style, test-id and a11y props.
+  `text_area(value = v, on_change = f, placeholder = "Notes", min_rows = 3,
+  max_rows = 8, wrap = false)` is the multi-line field, with
+  `text_input`'s shape. Before, `pressable(on_click = f) { … }` failed
+  with "missing angle brackets in associated item path", and both needed
+  the builder inside a `{ … }` splat; the builders still compile. A test
+  ties the MCP catalog's primitive table to the tag table, so a catalogued
+  primitive without a tag fails. `idealyst lint`'s `prefer-ui-macro` now
+  reports hand calls to `pressable(…)` and `text_area(…)`, as it does for
+  the other tagged constructors.
+  [Primitives](docs/primitives.md#pressable--a-tappable-container).
+
 - **Heading levels** (`runtime-shared` minor, `runtime-vocabulary`
   minor, `runtime-macros-expand` / `runtime-macros-parse` minor,
   `backend-ssr` minor, `wire` minor, `host-wgpu-accesskit` minor,

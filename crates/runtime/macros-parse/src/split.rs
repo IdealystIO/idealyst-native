@@ -479,9 +479,9 @@ fn prop_stays_put(kind: Option<&str>, name: &str) -> bool {
         // Shape-inspected: `emit_text` decides literal / f-string /
         // closure / reactive-call from the tokens themselves.
         (Some("text"), "content") => true,
-        // Shape-inspected: `emit_button` rewrites the reactive-call
-        // shape into a fire closure.
-        (Some("button"), "on_click") => true,
+        // Shape-inspected: `emit_button` / `emit_pressable` rewrite the
+        // reactive-call shape into a fire closure.
+        (Some("button") | Some("pressable"), "on_click") => true,
         _ => false,
     }
 }
@@ -548,7 +548,7 @@ pub fn children_kind(canonical: Option<&str>, is_primitive: bool) -> ChildrenKin
     }
     match canonical {
         Some("view") | Some("keyboard_avoiding_view") | Some("scroll_view") | Some("link")
-        | Some("overlay") | Some("anchored_overlay") => ChildrenKind::List,
+        | Some("pressable") | Some("overlay") | Some("anchored_overlay") => ChildrenKind::List,
         Some("text") => ChildrenKind::Content,
         // `emit_presence` wraps the block in `move || …`.
         Some("presence") => ChildrenKind::NestedScope,

@@ -1,0 +1,5 @@
+error: `text_area(code_mode = …)` is not an inline prop: `code_mode` takes no value — write `wrap = false`
+ --> tests/ui/text_area_builder_only.rs:7:19
+  |
+7 |         text_area(code_mode = true)
+  |                   ^^^^^^^^^

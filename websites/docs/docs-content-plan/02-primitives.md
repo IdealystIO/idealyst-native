@@ -81,15 +81,18 @@ content can pass under the status bar while headers respect the inset.
 ### pressable
 
 A View that's also tappable. No native chrome — the visual is whatever
-its children and style say it is. It is a function, not a `ui!` tag:
-`pressable(children, on_click)`.
+its children and style say it is. `on_click` takes the same shapes as on
+`button`; `disabled` makes it inert, and
+`activation = PressActivation::Down` fires on the press instead of the
+release (what a menu button wants).
 
 ```rust
-use runtime_core::{pressable, ui};
+use runtime_core::{ui, Role};
 
-let row = ui! { text { "Open" } };
 ui! {
-    { pressable(vec![row], move || open_sheet()) }
+    pressable(on_click = move || open_sheet(), a11y_role = Role::MenuItem) {
+        text { "Open" }
+    }
 }
 ```
 

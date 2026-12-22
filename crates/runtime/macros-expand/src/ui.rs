@@ -202,9 +202,10 @@ fn emit_component(
     //
     // For primitives, two props attach as method calls rather than
     // constructor args: `style = …` → `.with_style(…)`, and
-    // `disabled = …` → `.disabled(…)` (button only). `Pressable` is
-    // deliberately omitted: that tag is owned by idea-ui's styled
-    // component; bare-primitive users call `runtime_core::pressable(...)`.
+    // `disabled = …` → `.disabled(…)` (button only; `pressable` and
+    // `text_area` lower `disabled` through their setter tables). The
+    // PascalCase `Pressable` stays component dispatch, so idea-ui's
+    // styled component keeps that name.
     let name_str = name.to_string();
     let canonical = crate::primitives::canonical_primitive(&name_str);
     let is_primitive = canonical.is_some();
@@ -283,12 +284,14 @@ fn emit_component(
     let inner = match (canonical, name_str.as_str()) {
         (Some("text"), _) => emit_text(&other_props, children),
         (Some("button"), _) => emit_button(&other_props, children),
+        (Some("pressable"), _) => emit_pressable(&other_props, children),
         (Some("view"), _) => emit_view(&other_props, children),
         (Some("keyboard_avoiding_view"), _) => emit_keyboard_avoiding_view(&other_props, children),
         (Some("when"), _) => emit_when(&other_props, children),
         (Some("icon"), _) => emit_icon(&other_props, children),
         (Some("image"), _) => emit_image(&other_props, children),
         (Some("text_input"), _) => emit_text_input(&other_props, children),
+        (Some("text_area"), _) => emit_text_area(&other_props, children),
         (Some("toggle"), _) => emit_toggle(&other_props, children),
         (Some("scroll_view"), _) => emit_scroll_view(&other_props, children),
         (Some("slider"), _) => emit_slider(&other_props, children),
@@ -858,6 +861,21 @@ pub(crate) fn button_on_click(props: &[Prop]) -> TokenStream2 {
     }
 }
 
+/// `pressable(on_click = f, disabled = …, activation = …) { children }` —
+/// a tappable box around arbitrary children, the shape a menu row, an
+/// image tile or an icon button needs (`button` takes only a label).
+/// `on_click` takes the same three shapes as `button`'s.
+fn emit_pressable(props: &[Prop], children: Option<&[UiNode]>) -> TokenStream2 {
+    let kids = children.unwrap_or(&[]);
+    let parts = kids.iter().map(|n| emit_node(n, Ctx::Child));
+    let on_click = button_on_click(props);
+    let setters = builder_calls(props, PRESSABLE_BUILDER_PROPS);
+    quote! {
+        ::runtime_core::pressable(::runtime_core::__children() #( .child(#parts) )* .done(), #on_click)
+        #setters
+    }
+}
+
 fn emit_view(props: &[Prop], children: Option<&[UiNode]>) -> TokenStream2 {
     let kids = children.unwrap_or(&[]);
     let parts = kids.iter().map(|n| emit_node(n, Ctx::Child));
@@ -1009,6 +1027,34 @@ fn emit_text_input(props: &[Prop], _children: Option<&[UiNode]>) -> TokenStream2
     let setters = builder_calls(props, TEXT_INPUT_BUILDER_PROPS);
     quote! {
         ::runtime_core::primitives::text_input::text_input(#value, #on_change) #placeholder_call #setters
+    }
+}
+
+/// `text_area(value = signal, on_change = closure, placeholder = …,
+/// min_rows = n, …)` — the multi-line field, with the same constructor
+/// shape as `text_input`.
+fn emit_text_area(props: &[Prop], _children: Option<&[UiNode]>) -> TokenStream2 {
+    let value = props
+        .iter()
+        .find(|p| p.name == "value")
+        .map(|p| p.value.to_token_stream())
+        .unwrap_or_else(|| {
+            quote! { ::runtime_vocabulary::glue::fresh_signal(::std::string::String::new()) }
+        });
+    let on_change = props
+        .iter()
+        .find(|p| p.name == "on_change")
+        .map(|p| p.value.to_token_stream())
+        .unwrap_or_else(|| quote! { |_| {} });
+    let placeholder_call = if let Some(p) = props.iter().find(|p| p.name == "placeholder") {
+        let v = emit_attr_value(&p.value);
+        quote! { .placeholder(#v) }
+    } else {
+        quote! {}
+    };
+    let setters = builder_calls(props, TEXT_AREA_BUILDER_PROPS);
+    quote! {
+        ::runtime_core::primitives::text_area::text_area(#value, #on_change) #placeholder_call #setters
     }
 }
 
@@ -1171,6 +1217,38 @@ const TEXT_INPUT_BUILDER_PROPS: &[&str] = &[
     "disabled",
 ];
 
+/// `text_area`'s inline setters. `placeholder` is the emitter's own
+/// (literal `.into()`), as on `text_input`.
+const TEXT_AREA_BUILDER_PROPS: &[&str] = &[
+    "on_key_down",
+    "on_paste",
+    "on_selection_change",
+    "placeholder_color",
+    "min_rows",
+    "max_rows",
+    "return_key",
+    "wrap",
+    "autofocus",
+    "disabled",
+    "bind",
+];
+
+const TEXT_AREA_BUILDER_ONLY: &[(&str, &str)] =
+    &[("code_mode", "`code_mode` takes no value — write `wrap = false`")];
+
+/// `pressable`'s inline setters. `on_click` is the emitter's own (the
+/// constructor's second argument, with `button`'s structured-call
+/// rewrite).
+const PRESSABLE_BUILDER_PROPS: &[&str] = &[
+    "disabled",
+    "activation",
+    "a11y_state",
+    "preserves_focus",
+    "on_hover",
+    "on_focus",
+    "bind",
+];
+
 /// `toggle`'s inline setters.
 const TOGGLE_BUILDER_PROPS: &[&str] = &["disabled"];
 
@@ -1260,6 +1338,7 @@ pub(crate) fn prim_surface(canonical: &str) -> PrimSurface {
         "button" => {
             s(BUTTON_COMMON_PROPS, &["label", "on_click"], BUTTON_BUILDER_PROPS, &[], false)
         }
+        "pressable" => s(COMMON_PROPS, &["on_click"], PRESSABLE_BUILDER_PROPS, &[], true),
         "when" => s(&[], &["cond", "then", "otherwise"], &[], &[], false),
         "icon" => s(COMMON_PROPS, &["data", "draw_in"], ICON_BUILDER_PROPS, &[], false),
         "image" => s(COMMON_PROPS, &["src", "asset", "bytes", "alt"], IMAGE_BUILDER_PROPS, &[], false),
@@ -1268,6 +1347,13 @@ pub(crate) fn prim_surface(canonical: &str) -> PrimSurface {
             &["value", "on_change", "placeholder"],
             TEXT_INPUT_BUILDER_PROPS,
             &[],
+            false,
+        ),
+        "text_area" => s(
+            COMMON_PROPS,
+            &["value", "on_change", "placeholder"],
+            TEXT_AREA_BUILDER_PROPS,
+            TEXT_AREA_BUILDER_ONLY,
             false,
         ),
         "toggle" => s(COMMON_PROPS, &["value", "on_change"], TOGGLE_BUILDER_PROPS, &[], false),
@@ -3141,10 +3227,12 @@ mod tests {
         ("keyboard_avoiding_view", Some("GlueKeyboardAvoidingView")),
         ("text", Some("GlueText")),
         ("button", Some("GlueButton")),
+        ("pressable", Some("GluePressable")),
         ("when", None),
         ("icon", Some("GlueIcon")),
         ("image", Some("GlueImage")),
         ("text_input", Some("GlueTextInput")),
+        ("text_area", Some("GlueTextArea")),
         ("toggle", Some("GlueToggle")),
         ("slider", Some("GlueSlider")),
         ("scroll_view", Some("GlueScrollView")),

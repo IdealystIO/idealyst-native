@@ -1,0 +1,7 @@
+error: `pressable` has no prop `on_clik` — did you mean `on_click`?
+       `pressable` accepts: `on_click`, `disabled`, `activation`, `a11y_state`, `preserves_focus`, `on_hover`, `on_focus`, `bind`, `style`, `test_id`, `accessibility`, `a11y_label`, `a11y_hint`, `a11y_role`, `a11y_heading_level`, `a11y_hidden`, `a11y_traits`, `live_region`
+       (for a builder method with no inline spelling, chain `.method(…)` after the call)
+ --> tests/ui/pressable_unknown_prop.rs:8:19
+  |
+8 |         pressable(on_clik = || {}) {}
+  |                   ^^^^^^^

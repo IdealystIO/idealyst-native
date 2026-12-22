@@ -332,7 +332,7 @@ scroll_view(bind = scroll_ref) { /* ... */ }
 // Components with #[method] fns: the injected `bind_to` prop.
 Counter(initial = 0, bind_to = counter_ref)
 
-// Builders outside ui! (navigators, `pressable`): `.bind(r)`.
+// Builders outside ui! (navigators): `.bind(r)`.
 StackNavigator::new(&HOME).screen(DETAIL, detail_screen).bind(nav_ref)
 ```
 

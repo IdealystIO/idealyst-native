@@ -297,12 +297,12 @@ ui! {
         size = fixed_size(56.0),
         render = |_, t| {
             let done = t.done;
-            let row = ui! {
-                text { t.title.clone() }
-                text { if done.get() { "✔" } else { "" } }
-            };
-            // `pressable` is a function, not a `ui!` tag.
-            pressable(vec![row], move || done.update(|v| !v)).into_element()
+            ui! {
+                pressable(on_click = move || done.update(|v| !v)) {
+                    text { t.title.clone() }
+                    text { if done.get() { "✔" } else { "" } }
+                }
+            }
         },
     )
 }

@@ -10,9 +10,11 @@
 //! `canonical_primitive` in `crates/runtime/macros-parse/src/primitives.rs`),
 //! not by the primitive. So it also carries COMPOSITIONS that are real tags
 //! yet have no primitive of their own — `overlay` / `anchored_overlay` lower
-//! to a portal item. Conversely, some primitives (`portal`, `pressable`) are
-//! NOT author tags; they're catalogued with a caveat steering to the tag
-//! that is (`overlay`, the `idea-ui` wrapper).
+//! to a portal item. Conversely, a few entries are NOT author tags
+//! (`portal`, `switch`, `repeat`); they're catalogued with a caveat steering
+//! to the tag that is. `catalog_primitives_match_the_ui_tag_table` pins
+//! both directions, so a primitive cannot be catalogued without a tag (or
+//! a stated reason it has none).
 //!
 //! Drift between this table and the framework is caught by the
 //! `.claude/audits/mcp-catalog-drift.md` audit. The emission/round-trip
@@ -225,7 +227,7 @@ inventory::submit! {
     PrimitiveEntry {
         name: "pressable",
         pascal_name: "Pressable",
-        docs: "Tappable region with no native chrome — for building custom-looking interactive surfaces. Use `button` if you want the platform's native button. CAVEAT: `pressable` is NOT an author `ui!`/`jsx!` tag — it's absent from the macro's primitive tag table, so `ui! { pressable() { … } }` will NOT compile. It's the function `pressable(children, on_click)` (in `idealyst`), called as an expression — inside `ui!`, `{ pressable(vec![row], move || open()) }`. The framework builds `overlay`'s dismiss backdrop with it.",
+        docs: "Tappable region with no native chrome, around arbitrary children — a menu row, an image tile, an icon button. Use `button` if you want the platform's native button (it takes only a label). In `ui!`: `pressable(on_click = move || open(), disabled = busy, a11y_role = Role::MenuItem) { icon(data = lucide::menu) text { \"Menu\" } }`. `on_click` takes the same shapes as `button`'s (a closure, or `method(sig) => out`). Outside `ui!` the builder is `pressable(children, on_click)`. The lowercase tag is the primitive; a PascalCase `Pressable` is whatever component is in scope (idea-ui's styled one). The framework builds `overlay`'s dismiss backdrop with it.",
         props: &[
             PropFieldSpec {
                 name: "children",
@@ -242,22 +244,40 @@ inventory::submit! {
             COMMON_STYLE_FIELD,
             COMMON_REF_FILL_FIELD,
             PropFieldSpec {
+                name: "disabled",
+                type_str: "impl IntoValue<bool>",
+                doc: "Inert: presses never reach `on_click` on any backend, and the `state disabled` overlay applies. A live source toggles in place.",
+                constraint: "inline prop or builder method `.disabled(..)`",
+            },
+            PropFieldSpec {
+                name: "activation",
+                type_str: "PressActivation",
+                doc: "Which moment of a pointer press fires `on_click`: `Release` (the default, a platform click) or `Down` (a menu button, so its menu is open before release). Keyboard and assistive-tech activation fire once either way.",
+                constraint: "inline prop or builder method `.activation(..)`",
+            },
+            PropFieldSpec {
+                name: "a11y_state",
+                type_str: "impl IntoValue<AccessibilityTraits>",
+                doc: "Live accessibility state ORed onto `a11y_traits` (`AccessibilityTraits::checked_if(on.get())` on a checkbox-role pressable). Re-applies in place, keeping focus.",
+                constraint: "inline prop or builder method `.a11y_state(..)`",
+            },
+            PropFieldSpec {
                 name: "preserves_focus",
                 type_str: "bool",
                 doc: "Pressing this pressable does not blur the focused text input (see `view.preserves_focus`). Set on controls that adorn an input — a combobox's disclosure chevron, a clear-text button — so activating them keeps the field focused.",
-                constraint: "builder method `.preserves_focus(true)`",
+                constraint: "inline prop or builder method `.preserves_focus(true)`",
             },
             PropFieldSpec {
                 name: "on_hover",
                 type_str: "Fn(bool)",
                 doc: "Pointer enter (`true`) / leave (`false`), as on `view`.",
-                constraint: "builder method `.on_hover(..)`",
+                constraint: "inline prop or builder method `.on_hover(..)`",
             },
             PropFieldSpec {
                 name: "on_focus",
                 type_str: "Fn(bool)",
                 doc: "Keyboard focus entered (`true`) / left (`false`) this pressable — Tab or programmatic focus, not a click. Same contract as `view.on_focus`.",
-                constraint: "builder method `.on_focus(..)`",
+                constraint: "inline prop or builder method `.on_focus(..)`",
             },
             COMMON_ACCESSIBILITY_FIELD,
         ],
@@ -463,7 +483,7 @@ inventory::submit! {
     PrimitiveEntry {
         name: "text_area",
         pascal_name: "TextArea",
-        docs: "Multi-line text input. Same model as `TextInput` (value signal + on_change) but with native multi-line widgets (`UITextView`, `EditText` with `inputType=textMultiLine`, `<textarea>`, `NSTextView`). Takes `on_key_down` (Enter-to-send: claim Enter without Shift/Alt and not `composing`, as idea-ui's `Textarea(on_submit = ..)` does) and `return_key`; no blur hook. **Not a `ui!` tag**: call the builder `text_area(value, on_change)` (positional) — inside `ui!` that is a plain expression — and chain its setters (`.min_rows(n)`, `.max_rows(n)`, `.code_mode()`).",
+        docs: "Multi-line text input. Same model as `TextInput` (value signal + on_change) but with native multi-line widgets (`UITextView`, `EditText` with `inputType=textMultiLine`, `<textarea>`, `NSTextView`). Takes `on_key_down` (Enter-to-send: claim Enter without Shift/Alt and not `composing`, as idea-ui's `Textarea(on_submit = ..)` does) and `return_key`; no blur hook. In `ui!`: `text_area(value = notes, on_change = move |s| notes.set(s), placeholder = \"Notes\", min_rows = 3, max_rows = 8)`; `wrap = false` is the code-editor shape (the builder's `.code_mode()`). Outside `ui!` the builder is `text_area(value, on_change)`.",
         props: &[
             PropFieldSpec {
                 name: "value",
@@ -481,30 +501,42 @@ inventory::submit! {
                 name: "on_key_down",
                 type_str: "Fn(&KeyEvent) -> KeyOutcome",
                 doc: "Keydown hook while focused, with modifiers, `composing` (an IME composition is open: leave Enter to it) and `source` (Keyboard or SoftKeyboard). Return KeyOutcome::PreventDefault to keep the key out of the text: Enter-to-send claims Enter without Shift/Alt.",
-                constraint: "builder method `.on_key_down(..)`",
+                constraint: "inline prop or builder method `.on_key_down(..)`",
             },
             PropFieldSpec {
                 name: "return_key",
                 type_str: "impl Into<Reactive<ReturnKey>>",
                 doc: "The soft keyboard's return key. Default keeps the newline key; any other value (ReturnKey::Send on a chat box) labels it and makes it report Enter to `on_key_down`. Desktop backends ignore it.",
-                constraint: "builder method `.return_key(..)`",
+                constraint: "inline prop or builder method `.return_key(..)`",
             },
             PropFieldSpec {
                 name: "on_selection_change",
                 type_str: "Fn(Range<usize>)",
                 doc: "The caret or selection moved: a byte range into the value (start == end for a bare caret). Fires for moves that change no text too (arrow keys, a click), so a typeahead can follow the caret.",
-                constraint: "builder method `.on_selection_change(..)`",
+                constraint: "inline prop or builder method `.on_selection_change(..)`",
             },
             PropFieldSpec {
                 name: "on_paste",
                 type_str: "Fn(&PasteEvent)",
                 doc: "Images and files pasted into the area — same contract as text_input's `on_paste`.",
-                constraint: "builder method `.on_paste(..)`",
+                constraint: "inline prop or builder method `.on_paste(..)`",
             },
             PropFieldSpec {
                 name: "placeholder",
                 type_str: "String",
                 doc: "Static placeholder shown when the value is empty.",
+                constraint: "",
+            },
+            PropFieldSpec {
+                name: "min_rows",
+                type_str: "u32",
+                doc: "The fewest rows the area shows before it grows with its content.",
+                constraint: "",
+            },
+            PropFieldSpec {
+                name: "max_rows",
+                type_str: "u32",
+                doc: "The most rows it grows to; past that it scrolls.",
                 constraint: "",
             },
             PropFieldSpec {
@@ -517,13 +549,13 @@ inventory::submit! {
                 name: "autofocus",
                 type_str: "bool",
                 doc: "Focus once, right after mount (HTML autofocus). Mount-time only; the last autofocus field mounted wins.",
-                constraint: "builder method `.autofocus(bool)`",
+                constraint: "inline prop or builder method `.autofocus(bool)`",
             },
             PropFieldSpec {
                 name: "disabled",
                 type_str: "impl IntoValue<bool>",
                 doc: "Make the area inert — same contract as `text_input`'s `disabled`: not editable, not keyboard-focusable, on_change never fires, `state disabled` overlay applies; live sources toggle in place. Native: `<textarea disabled>` (web), non-editable + non-selectable `NSTextView` (macOS), `View.setEnabled` (Android).",
-                constraint: "builder method `.disabled(..)`",
+                constraint: "inline prop or builder method `.disabled(..)`",
             },
             PropFieldSpec {
                 name: "ref",
@@ -1248,5 +1280,69 @@ inventory::submit! {
         category: PrimitiveCategory::Composition,
         backends: ALL_BACKENDS,
         _seal: (),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::PrimitiveEntry;
+
+    /// Catalogued entries that are deliberately NOT `ui!` tags, each with
+    /// what an author writes instead. Anything else in the catalog must be
+    /// a tag.
+    const NOT_TAGS: &[(&str, &str)] = &[
+        ("portal", "the low-level teleport `overlay` / `anchored_overlay` lower to"),
+        ("switch", "what a reactive `match` in `ui!` lowers to; authors write `match`"),
+        ("repeat", "what a keyed `for` lowers to; authors write `for`"),
+    ];
+
+    /// The tag table: the match arms of `canonical_primitive`, read as
+    /// text because the macro-parse crate is not a dependency of the
+    /// catalog. Fails loudly if the shape drifts.
+    fn ui_tags() -> Vec<String> {
+        let src = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../runtime/macros-parse/src/primitives.rs"
+        ))
+        .expect("read runtime-macros-parse/src/primitives.rs");
+        let tags: Vec<String> = src
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix('"'))
+            .filter_map(|l| l.split_once("\" => Some(").map(|(n, _)| n.to_string()))
+            .collect();
+        assert!(tags.len() >= 15, "parser drifted from canonical_primitive: {tags:?}");
+        tags
+    }
+
+    /// F-1 of docs/specs/3868-design-primitives.md: `pressable` and
+    /// `text_area` were catalogued primitives with no `ui!` tag, so no
+    /// tool writing `ui!` (the design export among them) could emit them,
+    /// and `pressable(on_click = f) { … }` failed with a parse error about
+    /// angle brackets. This pins the two tables together both ways.
+    #[test]
+    fn catalog_primitives_match_the_ui_tag_table() {
+        let tags = ui_tags();
+        let catalog: Vec<&str> = inventory::iter::<PrimitiveEntry>().map(|e| e.name).collect();
+
+        for name in &catalog {
+            let exempt = NOT_TAGS.iter().any(|(n, _)| n == name);
+            let tagged = tags.iter().any(|t| t == name);
+            assert!(
+                tagged || exempt,
+                "catalog primitive `{name}` has no `ui!` tag: add it to `canonical_primitive` \
+                 (with a prop surface in macros-expand's `prim_surface`), or list it in NOT_TAGS \
+                 with what authors write instead"
+            );
+            assert!(!(tagged && exempt), "`{name}` is a `ui!` tag now; drop it from NOT_TAGS");
+        }
+        for tag in &tags {
+            assert!(
+                catalog.contains(&tag.as_str()),
+                "`ui!` tag `{tag}` has no catalog entry in mcp-catalog/src/primitives.rs"
+            );
+        }
+        for (name, _) in NOT_TAGS {
+            assert!(catalog.contains(name), "NOT_TAGS names `{name}`, which is not catalogued");
+        }
     }
 }

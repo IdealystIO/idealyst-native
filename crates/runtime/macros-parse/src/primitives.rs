@@ -25,12 +25,17 @@ pub fn canonical_primitive(name: &str) -> Option<&'static str> {
     match name {
         "text" => Some("text"),
         "button" => Some("button"),
+        // A tappable box around arbitrary children (a menu row, an image
+        // tile, an icon button). Lowercase only: the PascalCase
+        // `Pressable` stays free for a component library's styled one.
+        "pressable" => Some("pressable"),
         "view" => Some("view"),
         "keyboard_avoiding_view" => Some("keyboard_avoiding_view"),
         "when" => Some("when"),
         "image" => Some("image"),
         "icon" => Some("icon"),
         "text_input" => Some("text_input"),
+        "text_area" => Some("text_area"),
         "toggle" => Some("toggle"),
         "scroll_view" => Some("scroll_view"),
         "slider" => Some("slider"),
@@ -59,6 +64,8 @@ mod tests {
         assert_eq!(canonical_primitive("view"), Some("view"));
         assert_eq!(canonical_primitive("text_input"), Some("text_input"));
         assert_eq!(canonical_primitive("anchored_overlay"), Some("anchored_overlay"));
+        assert_eq!(canonical_primitive("pressable"), Some("pressable"));
+        assert_eq!(canonical_primitive("text_area"), Some("text_area"));
     }
 
     #[test]
@@ -74,12 +81,13 @@ mod tests {
         assert_eq!(canonical_primitive("Toggle"), None);
         assert_eq!(canonical_primitive("TextInput"), None);
         assert_eq!(canonical_primitive("Button"), None);
+        assert_eq!(canonical_primitive("Pressable"), None);
+        assert_eq!(canonical_primitive("TextArea"), None);
     }
 
     #[test]
     fn canonical_rejects_unknown() {
         assert_eq!(canonical_primitive("MyComponent"), None);
-        assert_eq!(canonical_primitive("Pressable"), None);
         assert_eq!(canonical_primitive("DrawerNavigator"), None);
     }
 }

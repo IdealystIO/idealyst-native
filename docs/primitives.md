@@ -520,15 +520,27 @@ widget, which gives all of that for free. Building it from a View
 ### `pressable` — a tappable container
 
 ```rust
-pub fn pressable<F: Fn() + 'static>(children: Vec<Element>, on_click: F) -> GluePressable
+ui! {
+    pressable(on_click = move || open.set(true), a11y_role = Role::MenuItem) {
+        icon(data = lucide::settings)
+        text { "Settings" }
+    }
+}
+// builder: pub fn pressable(children: Vec<Element>, on_click: impl Fn()) -> GluePressable
 ```
 
 A container with a press callback and no chrome of its own: everything
-visual comes from its style and children. It takes `disabled`,
-`preserves_focus`, `bind`, the accessibility setters, `on_hover`
-(pointer enter/leave, as on a `view`), so a hoverable row is one
-pressable rather than a pressable wrapped in a listening view, and
-`on_focus` (keyboard focus, as on a `view` — see above).
+visual comes from its style and children, so it is the shape for a menu
+row, an image tile or an icon button (`button` takes only a label).
+`on_click` takes the same shapes as on `button` (a closure, or
+`method(sig) => out`). It takes `disabled`, `activation`
+(`PressActivation::Down` fires on the press, what a menu button wants),
+`a11y_state`, `preserves_focus`, `bind`, the common style and
+accessibility props, `on_hover` (pointer enter/leave, as on a `view`),
+so a hoverable row is one pressable rather than a pressable wrapped in a
+listening view, and `on_focus` (keyboard focus, as on a `view` — see
+above). The lowercase tag is the primitive; a PascalCase `Pressable` is
+whatever component is in scope.
 
 **One press, innermost target.** A press inside a press (a button in a
 clickable row, a pressable in a pressable card) fires only the innermost
@@ -561,6 +573,18 @@ ui! {
 
 Cyclic but stable — backends are required to no-op when set to
 their current value, so the round-trip terminates.
+
+`text_area` is the multi-line sibling with the same controlled model
+and constructor shape. It adds `min_rows` / `max_rows` (it grows with
+its content between them, then scrolls), `wrap` (`false` keeps long
+lines unwrapped and scrolling: the code-editor shape) and
+`on_selection_change`, and has no `on_blur`:
+
+```rust
+ui! {
+    text_area(value = notes, on_change = move |s| notes.set(s), placeholder = "Notes", min_rows = 3, max_rows = 8)
+}
+```
 
 **The soft keyboard covers a field unless something avoids it.** The app
 viewport never shrinks for the keyboard on any backend; only a
@@ -661,13 +685,18 @@ they make a typeahead:
 ```rust
 let menu_open = signal(false);
 let editor: Ref<TextAreaHandle> = Ref::new();
-text_area(formula, move |v| formula.set(v))
-    .on_selection_change(move |caret| {
-        // Open the picker while the caret sits after an unclosed `{`.
-        let text = formula.get();
-        menu_open.set(text[..caret.start].rfind('{').is_some_and(|i| !text[i..caret.start].contains('}')));
-    })
-    .bind(editor);
+ui! {
+    text_area(
+        value = formula,
+        on_change = move |v| formula.set(v),
+        on_selection_change = move |caret: std::ops::Range<usize>| {
+            // Open the picker while the caret sits after an unclosed `{`.
+            let text = formula.get();
+            menu_open.set(text[..caret.start].rfind('{').is_some_and(|i| !text[i..caret.start].contains('}')));
+        },
+        bind = editor,
+    )
+}
 // The picker, anchored at `editor.get().unwrap().caret_anchor()`, on pick:
 // handle.replace_range(open_brace..caret, "{project.rock_density}");
 ```

@@ -100,14 +100,17 @@ docs! {
 
     section(heading = "pressable") {
         p("A View that's also tappable. No native chrome — the visual is whatever \
-           its children and style say it is. It is a function, not a ",
-          code("ui!"), " tag: ", code("pressable(children, on_click)"), "."),
+           its children and style say it is. ", code("on_click"), " takes the same \
+           shapes as on ", code("button"), "; ", code("disabled"), " makes it inert, and ",
+          code("activation = PressActivation::Down"), " fires on the press instead of \
+           the release (what a menu button wants)."),
         code(rust, r##"
-            use idealyst::{pressable, ui};
+            use idealyst::{ui, Role};
 
-            let row = ui! { text { "Open" } };
             ui! {
-                { pressable(vec![row], move || open_sheet()) }
+                pressable(on_click = move || open_sheet(), a11y_role = Role::MenuItem) {
+                    text { "Open" }
+                }
             }
         "##),
         p("Use pressable when you want button behavior without button visuals: \

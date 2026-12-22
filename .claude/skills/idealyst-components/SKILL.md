@@ -28,7 +28,7 @@ pub fn Badge(label: String, #[prop(default = 3)] count: i32) -> Element {
 
 Use one syntax throughout a component. Keep consistent `jsx!` files in that style. Explain departures in teaching examples or document the technical limitation and link its issue. Both macros produce an `Element`. Omit redundant `.into_element()` even in examples. A standalone builder can still need conversion.
 
-Use lowercase primitive tags such as `view`, `text_input` and `keyboard_avoiding_view`. See the [canonical list](../../../crates/runtime/macros-parse/src/primitives.rs). PascalCase tags such as `Image` and `Link` dispatch to components via `BuildElement`. Convert stray primitive spellings as you edit.
+Use lowercase primitive tags such as `view`, `pressable`, `text_input`, `text_area` and `keyboard_avoiding_view`. See the [canonical list](../../../crates/runtime/macros-parse/src/primitives.rs). PascalCase tags such as `Image` and `Link` dispatch to components via `BuildElement`. Convert stray primitive spellings as you edit. A clickable box with children is `pressable(on_click = …, disabled = …) { … }`, not `{ pressable(vec![…], f) }`; convert that builder form in files you touch.
 
 Pass reactive props directly to compatible sinks (see `divider.rs`). When splitting a static fast path from a live one, match `Reactive::Static(v)` and read the dynamic source with `.get()` inside the tracked closure. See `button.rs` for slot overrides.
 

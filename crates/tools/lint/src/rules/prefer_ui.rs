@@ -72,16 +72,14 @@ const EXEMPT_VARIANTS: &[&str] = &["External", "Component"];
 /// `runtime_core::primitives::<name>::<name>`).
 ///
 /// The rule's advice is "write it as a tag inside `ui!`", so a name
-/// belongs here ONLY if `ui!` has a tag for it. `pressable` and
-/// `text_area` were listed and are deliberately gone: neither has a `ui!`
-/// lowering (the macro leaves the `Pressable` tag to idea-ui, and a bare
-/// pressable / text area is reachable only through the fn), so the
-/// finding could only be suppressed, never fixed.
+/// belongs here ONLY if `ui!` has a tag for it: a finding on a
+/// constructor with no tag could only be suppressed, never fixed.
 const PRIMITIVE_CONSTRUCTORS: &[&str] = &[
     "view",
     "keyboard_avoiding_view",
     "text",
     "button",
+    "pressable",
     "icon",
     "image",
     "image_asset",
@@ -94,6 +92,7 @@ const PRIMITIVE_CONSTRUCTORS: &[&str] = &[
     "presence",
     "scroll_view",
     "text_input",
+    "text_area",
     "flat_list",
     "toggle",
     "slider",
@@ -118,18 +117,9 @@ const FRAMEWORK_ROOTS: &[&str] = &[
     "primitives",
 ];
 
-/// Element constructors with NO `ui!` tag — never reported by this rule,
-/// but still evidence that a fn builds a tree (`prefer-component`).
-const TAGLESS_CONSTRUCTORS: &[&str] = &["pressable", "text_area"];
-
 /// The canonical constructor `name` spells, if it is one.
 pub(crate) fn constructor(name: &str) -> Option<&'static str> {
     PRIMITIVE_CONSTRUCTORS.iter().copied().find(|c| *c == name)
-}
-
-/// Whether a call to `name` builds an element, `ui!` tag or not.
-pub(crate) fn builds_element(name: &str) -> bool {
-    constructor(name).is_some() || TAGLESS_CONSTRUCTORS.contains(&name)
 }
 
 /// A framework name this module tracks through imports: a constructor or
@@ -167,7 +157,7 @@ fn has_framework_root(path: &syn::Path) -> bool {
 /// Only a builder that HAS a `ui!` tag is reported (see
 /// [`PRIMITIVE_CONSTRUCTORS`]): `builders::swap_navigator(&ROUTE)`,
 /// `stack_navigator`, `navigator_outlet`, `portal`, `virtualizer`,
-/// `virtual_grid`, `pressable`, `text_area` are the author surface for
+/// `virtual_grid` are the author surface for
 /// things the macro cannot spell, and a finding there could only be
 /// suppressed.
 ///
@@ -490,29 +480,41 @@ mod tests {
         assert_eq!(out.len(), 3, "{out:?}");
     }
 
-    /// The reported bug: `pressable(…)` and `builders::swap_navigator(…)`
-    /// were told to "compose inside `ui!`", but `ui!` has no tag for
-    /// either (and idea-ui ships no `Pressable`), so the finding could
-    /// only be suppressed. Constructors and builders with no `ui!`
-    /// spelling are not this rule's business.
+    /// The reported bug: `builders::swap_navigator(…)` was told to
+    /// "compose inside `ui!`", but `ui!` has no tag for it, so the
+    /// finding could only be suppressed. Constructors and builders with
+    /// no `ui!` spelling are not this rule's business.
     #[test]
     fn regression_constructors_without_a_ui_tag_are_clean() {
         let out = diags(quote! {
             use runtime_core::*;
             fn f() {
-                runtime_core::pressable(vec![], || {});
-                pressable(vec![], || {});
-                runtime_core::text_area(value, |_| {});
                 runtime_vocabulary::builders::swap_navigator(&HOME).screen(&A, a);
                 runtime_vocabulary::builders::stack_navigator(&HOME);
                 builders::navigator_outlet();
                 builders::virtual_grid();
                 builders::virtualizer();
                 builders::portal();
-                builders::pressable(|| {});
             }
         });
         assert!(out.is_empty(), "{out:?}");
+    }
+
+    /// #3857 gave `pressable` and `text_area` `ui!` tags, so a hand call
+    /// now has a fix to point at, and is reported like any other
+    /// tagged constructor.
+    #[test]
+    fn pressable_and_text_area_are_flagged_once_they_have_tags() {
+        let out = diags(quote! {
+            use runtime_core::*;
+            fn f() {
+                runtime_core::pressable(vec![], || {});
+                pressable(vec![], || {});
+                runtime_core::primitives::text_area::text_area(value, |_| {});
+                builders::pressable(|| {});
+            }
+        });
+        assert_eq!(out.len(), 4, "{out:?}");
     }
 
     /// The reported bug (#26 / #105): the builder arm matched a `builder`

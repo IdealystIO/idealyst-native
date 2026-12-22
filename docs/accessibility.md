@@ -206,9 +206,15 @@ through `A11yOps::update_accessibility`, on the same node, so keyboard focus
 stays where it is:
 
 ```rust
-pressable(vec![glyph], toggle)
-    .a11y_role(Role::Checkbox)
-    .a11y_state(move || AccessibilityTraits::checked_if(value.get()))
+ui! {
+    pressable(
+        on_click = toggle,
+        a11y_role = Role::Checkbox,
+        a11y_state = move || AccessibilityTraits::checked_if(value.get()),
+    ) {
+        icon(data = check_glyph)
+    }
+}
 ```
 
 With an authored `Checkbox`, `RadioButton` or `Switch` role, no `CHECKED` trait
