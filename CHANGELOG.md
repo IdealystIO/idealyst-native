@@ -2292,6 +2292,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`idealyst catalog gaps` and the declarative gap list** (`idealyst-cli`
+  minor; #3886). `idealyst catalog gaps --crate <name>` lists a crate's
+  components whose catalog verdict is "not declarative", grouped by
+  reason kind, as Markdown. It reads the catalog `idealyst mcp` serves, so
+  it matches `describe`'s `declarative_reasons`. `--doc FILE` rewrites the
+  part of FILE between its `catalog gaps` markers. The new
+  `docs/declarative-gaps.md` lists every idea-ui component that stays
+  Rust, why, and the model extension that would move it, with idea-ui's
+  verdicts generated below. [Declarative gap list](docs/declarative-gaps.md).
+
 - **The format-3 interpreter draws definitions live and publishes them**
   (`design-live` minor, `design-host` minor, `design-model` patch;
   #3877). `design_live::v3` draws declarative components and screens with
