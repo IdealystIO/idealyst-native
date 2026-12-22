@@ -41,6 +41,13 @@ pub fn wire_length(l: WireLength) -> Length {
         WireLength::Auto => Length::Auto,
         WireLength::Full => Length::Full,
         WireLength::FitContent => Length::FitContent,
+        WireLength::Vw(v) => Length::Vw(v),
+        WireLength::Vh(v) => Length::Vh(v),
+        WireLength::Vmin(v) => Length::Vmin(v),
+        WireLength::Vmax(v) => Length::Vmax(v),
+        WireLength::Dvh(v) => Length::Dvh(v),
+        WireLength::Svh(v) => Length::Svh(v),
+        WireLength::Lvh(v) => Length::Lvh(v),
     }
 }
 

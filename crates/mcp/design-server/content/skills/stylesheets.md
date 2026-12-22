@@ -62,6 +62,10 @@ ui! { view(style = TopBar().elevated(rx!(if scrolled.get() { TopBarElevated::On 
 
 - **Tokens only** — no hex, no font sizes. Fixed `Length::Px` only for
   layout constraints (pane widths, icon boxes), never for spacing.
+  Viewport units (`Length::vh(100.0)` for a full-screen hero, `vw`,
+  `vmin`, `vmax`, `dvh`/`svh`/`lvh`) are relative, not magic; for "the
+  screen minus a bar" use a `min_height: vh(100)` column with a
+  `flex_grow: 1` body, since there is no `calc()`.
 - **Name sheets after what they are** (`ListPane`, `TopBar`), not what they
   look like (`GrayBox`).
 - **No `StyleApplication::with_computed(…)` / per-render `StyleRules`** in

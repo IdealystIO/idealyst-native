@@ -97,6 +97,10 @@ pub fn format_length(l: Length) -> String {
         Length::Auto => "auto".to_string(),
         Length::Full => "full".to_string(),
         Length::FitContent => "fit-content".to_string(),
+        Length::Vw(_) | Length::Vh(_) | Length::Vmin(_) | Length::Vmax(_) | Length::Dvh(_) | Length::Svh(_) | Length::Lvh(_) => {
+            let (v, unit) = l.viewport_unit().expect("a viewport unit");
+            format!("{v}{unit}")
+        }
     }
 }
 
@@ -126,6 +130,14 @@ pub fn parse_length(text: &str) -> Result<Length, ParseError> {
     }
     if lower == "fit-content" {
         return Ok(Length::FitContent);
+    }
+    // Viewport units (`50vh`, `100dvh`): longest suffix first, so `dvh`
+    // is never read as `d` + `vh`.
+    for unit in Length::VIEWPORT_UNITS {
+        if let Some(n) = lower.strip_suffix(unit) {
+            let v = n.trim().parse::<f32>().map_err(|_| ParseError::BadLength(t.into()))?;
+            return Ok(Length::from_viewport_unit(v, unit).expect("a listed viewport unit"));
+        }
     }
     if let Some(n) = lower.strip_suffix("px") {
         return n.trim().parse::<f32>().map(Length::Px).map_err(|_| ParseError::BadLength(t.into()));
@@ -199,6 +211,13 @@ pub fn rust_token_value(v: &TokenValue) -> String {
         TokenValue::Length(Length::Auto) => "TokenValue::Length(Length::Auto)".to_string(),
         TokenValue::Length(Length::Full) => "TokenValue::Length(Length::Full)".to_string(),
         TokenValue::Length(Length::FitContent) => "TokenValue::Length(Length::FitContent)".to_string(),
+        TokenValue::Length(l) => {
+            // Every other length is a viewport unit; its variant is the
+            // suffix with a capital (`vh` → `Vh`).
+            let (v, unit) = l.viewport_unit().expect("only viewport units remain");
+            let variant = format!("{}{}", unit[..1].to_ascii_uppercase(), &unit[1..]);
+            format!("TokenValue::Length(Length::{variant}({}))", rust_f32(v))
+        }
         TokenValue::Number(n) => format!("TokenValue::Number({})", rust_f32(*n)),
     }
 }
@@ -385,10 +404,29 @@ mod tests {
 
     #[test]
     fn length_round_trips_every_variant() {
-        for l in [Length::Px(12.0), Length::Percent(50.0), Length::Auto, Length::Full] {
+        for l in [
+            Length::Px(12.0),
+            Length::Percent(50.0),
+            Length::Auto,
+            Length::Full,
+            Length::FitContent,
+            Length::Vw(50.0),
+            Length::Vh(100.0),
+            Length::Vmin(10.0),
+            Length::Vmax(20.0),
+            Length::Dvh(100.0),
+            Length::Svh(90.0),
+            Length::Lvh(80.0),
+        ] {
             let text = format_length(l);
             assert_eq!(parse_length(&text), Ok(l), "`{text}` must round trip");
         }
+    }
+
+    /// A viewport-unit token saves as Rust that names its own variant.
+    #[test]
+    fn viewport_unit_token_writes_its_variant() {
+        assert_eq!(rust_token_value(&TokenValue::Length(Length::Dvh(100.0))), "TokenValue::Length(Length::Dvh(100.0))");
     }
 
     /// `radius-pill` is `Length::Full`. Printing it as a number is

@@ -100,6 +100,10 @@ fn token_value(v: &TokenValue) -> String {
             // it stays a pill at any box size.
             Length::Full => "9999px".into(),
             Length::FitContent => "fit-content".into(),
+            Length::Vw(_) | Length::Vh(_) | Length::Vmin(_) | Length::Vmax(_) | Length::Dvh(_) | Length::Svh(_) | Length::Lvh(_) => {
+                let (v, unit) = l.viewport_unit().expect("a viewport unit");
+                format!("{}{unit}", trim(v))
+            }
         },
         TokenValue::Number(n) => trim(*n),
     }

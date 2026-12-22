@@ -278,6 +278,22 @@ fn every_enum_variant_maps_to_its_twin() {
         )+};
     }
     sweep!(display: DisplayKind::Flex, DisplayKind::Grid, DisplayKind::None);
+    // Every length form crosses as itself, the viewport units included
+    // (a CSS client lowers them; a native one never receives them).
+    sweep!(
+        width: Tokenized::Literal(Length::Px(1.0)),
+        Tokenized::Literal(Length::Percent(2.0)),
+        Tokenized::Literal(Length::Auto),
+        Tokenized::Literal(Length::Full),
+        Tokenized::Literal(Length::FitContent),
+        Tokenized::Literal(Length::Vw(3.0)),
+        Tokenized::Literal(Length::Vh(4.0)),
+        Tokenized::Literal(Length::Vmin(5.0)),
+        Tokenized::Literal(Length::Vmax(6.0)),
+        Tokenized::Literal(Length::Dvh(7.0)),
+        Tokenized::Literal(Length::Svh(8.0)),
+        Tokenized::Literal(Length::Lvh(9.0)),
+    );
     sweep!(flex_wrap: FlexWrap::NoWrap, FlexWrap::Wrap, FlexWrap::WrapReverse);
     sweep!(
         align_content: AlignContent::FlexStart,

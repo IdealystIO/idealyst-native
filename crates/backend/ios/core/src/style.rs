@@ -44,7 +44,8 @@ pub fn length_to_px(len: &Length) -> CGFloat {
         // Neither resolves to a px length here: `Auto` defers to layout,
         // and `Full` is the corner-radius pill, which
         // `requested_corner_radius_px` handles on its own path.
-        Length::Auto | Length::Full | Length::FitContent => 0.0,
+        // Viewport units arrive resolved to `Px` (`runtime_vocabulary::viewport_units`).
+        Length::Auto | Length::Full | Length::FitContent | Length::Vw(_) | Length::Vh(_) | Length::Vmin(_) | Length::Vmax(_) | Length::Dvh(_) | Length::Svh(_) | Length::Lvh(_) => 0.0,
     }
 }
 

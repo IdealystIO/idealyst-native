@@ -116,6 +116,17 @@ pub trait StyleOps: Host {
         false
     }
 
+    /// `true` when this backend keeps viewport units (`Length::Vw`, `Vh`,
+    /// `Vmin`, `Vmax`, `Dvh`, `Svh`, `Lvh`) in its own rendering: the CSS
+    /// backends lower them to `vw`/`vh`/… and the browser follows the
+    /// window. `false` (the default): the vocabulary resolves each to `Px`
+    /// against the world's viewport before [`Self::apply_style`] and
+    /// re-applies on resize and rotation (`crate::viewport_units`), so the
+    /// backend never receives one.
+    fn resolves_viewport_units_itself(&self) -> bool {
+        false
+    }
+
     /// The size, in px, this backend draws text whose style sets no
     /// `font_size` (iOS 17, Android 14). A style with a line height or
     /// letter spacing but no size scales them by the ratio at this size,

@@ -929,6 +929,14 @@ impl caps::StyleOps for WireRecordingBackend {
         crate::session_native_style_states()
     }
 
+    /// The same split as [`Self::handles_states_natively`]: a CSS client
+    /// keeps viewport units and lowers them itself; for a native client
+    /// the server resolves them against the session's viewport, which the
+    /// client reports on resize, as the native backends do locally.
+    fn resolves_viewport_units_itself(&self) -> bool {
+        crate::session_native_style_states()
+    }
+
     fn apply_styled_variants(
         &mut self,
         node: &Self::Node,

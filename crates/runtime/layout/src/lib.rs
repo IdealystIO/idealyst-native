@@ -3839,6 +3839,17 @@ fn length_to_lp(l: FwLength) -> LengthPercentage {
         // it describes a shape, not a layout size, so it has no meaning to
         // Taffy. Treated as the same "not a layout length" as `Auto`.
         FwLength::Auto | FwLength::Full | FwLength::FitContent => LengthPercentage::length(0.0),
+        // Viewport units never reach layout: the style layer resolves them
+        // to `Px` against the world's viewport before `apply_style`
+        // (`runtime_vocabulary::viewport_units`). One that slips through
+        // has no viewport here to resolve against, so it counts as unset.
+        FwLength::Vw(_)
+        | FwLength::Vh(_)
+        | FwLength::Vmin(_)
+        | FwLength::Vmax(_)
+        | FwLength::Dvh(_)
+        | FwLength::Svh(_)
+        | FwLength::Lvh(_) => LengthPercentage::length(0.0),
     }
 }
 
@@ -3967,7 +3978,8 @@ fn length_to_lpa(l: Option<FwLength>) -> LengthPercentageAuto {
     match l {
         Some(FwLength::Px(v)) => LengthPercentageAuto::length(v),
         Some(FwLength::Percent(v)) => LengthPercentageAuto::percent(v / 100.0),
-        Some(FwLength::Auto) | Some(FwLength::Full) | Some(FwLength::FitContent) | None => LengthPercentageAuto::auto(),
+        // Viewport units: resolved upstream (see `length_to_lp`).
+        Some(_) | None => LengthPercentageAuto::auto(),
     }
 }
 
@@ -3975,8 +3987,9 @@ fn length_to_dim(l: FwLength) -> Dimension {
     match l {
         FwLength::Px(v) => Dimension::length(v),
         FwLength::Percent(v) => Dimension::percent(v / 100.0),
-        FwLength::Auto | FwLength::Full => Dimension::auto(),
         FwLength::FitContent => Dimension::fit_content(),
+        // `Full` and viewport units (resolved upstream, see `length_to_lp`).
+        _ => Dimension::auto(),
     }
 }
 

@@ -174,6 +174,13 @@ fn length_to_wire(l: Length) -> WireLength {
         // box taller than 1998px.
         Length::Full => WireLength::Full,
         Length::FitContent => WireLength::FitContent,
+        Length::Vw(v) => WireLength::Vw(v),
+        Length::Vh(v) => WireLength::Vh(v),
+        Length::Vmin(v) => WireLength::Vmin(v),
+        Length::Vmax(v) => WireLength::Vmax(v),
+        Length::Dvh(v) => WireLength::Dvh(v),
+        Length::Svh(v) => WireLength::Svh(v),
+        Length::Lvh(v) => WireLength::Lvh(v),
     }
 }
 

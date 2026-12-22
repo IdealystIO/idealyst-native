@@ -417,6 +417,16 @@ docs! {
            out of layout, input and the accessibility tree, while it stays \
            mounted, so it works in a ", code("breakpoint"), " block and a \
            server-rendered page hides it at that width before any script runs."),
+        p("Lengths are px (", code("Length::Px"), "), percent of the parent (",
+          code("Length::pct"), "), ", code("Auto"), ", ", code("FitContent"),
+          ", the pill radius ", code("Full"), ", and the viewport units ",
+          code("Length::vw"), ", ", code("vh"), ", ", code("vmin"), ", ",
+          code("vmax"), ", ", code("dvh"), ", ", code("svh"), " and ",
+          code("lvh"), ", a percent of the window. ",
+          code("min_height: Length::vh(100.0)"), " gives a full-screen hero on \
+           every backend: web and server-rendered pages emit ", code("100vh"),
+          ", and native backends resolve it against the window and follow \
+           resizes and rotation."),
     },
 
     // The "Building your own theme system" section moved to a

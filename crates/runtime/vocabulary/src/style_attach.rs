@@ -77,6 +77,7 @@ use runtime_world::{effect, Signal};
 
 use crate::caps::{AppEnvOps, AssetOps, DocumentOps, StyleOps};
 use crate::text_scaling;
+use crate::viewport_units;
 use crate::theme;
 
 /// The capability bundle the style service needs. `StyleOps` for the
@@ -595,6 +596,14 @@ pub fn attach_style<H: StyleServices>(
             } else {
                 rules
             };
+            // Viewport units on a backend without them: the rules must
+            // re-resolve on every resize, which takes an effect. The
+            // dynamic-rules path owns one (`crate::viewport_units`). A
+            // premint-only build is CSS-only, whose backends keep the units.
+            #[cfg(not(idealyst_premint_only))]
+            if viewport_units::ViewportHost::of(backend).needs(&rules) {
+                return attach_rules_dynamic(backend, node, Box::new(move || rules.clone()));
+            }
             let host = text_scaling::TextHost::of(backend);
             let applied = text_scaling::scale_rules_untracked(rules.clone(), host);
             backend.borrow_mut().apply_style(node, &applied);
@@ -1140,10 +1149,12 @@ fn attach_rules_dynamic<H: StyleServices>(
     let n = node.clone();
     let style_rec = style_mirror::current();
     let host = text_scaling::TextHost::of(backend);
+    let vp = viewport_units::ViewportHost::of(backend);
     let _binding = effect(move || {
         let _ = states.get(); // subscribe: state flips re-apply
-        // Tracked: a text-size change re-runs this effect.
-        let rules = text_scaling::scale_rules(f(), host);
+        // Tracked: a text-size change, and a viewport change for rules
+        // with viewport units, re-run this effect.
+        let rules = viewport_units::resolve(text_scaling::scale_rules(f(), host), vp);
         b.borrow_mut().apply_style(&n, &rules);
         style_rec.record(&rules);
     });
@@ -1418,6 +1429,7 @@ fn attach_sheet_dynamic<H: StyleServices>(
     };
 
     let text_host = text_scaling::TextHost::of(backend);
+    let vp_host = viewport_units::ViewportHost::of(backend);
     let backend_for_effect = backend.clone();
     let node_for_effect = node.clone();
     let style_rec = style_mirror::current();
@@ -1601,8 +1613,9 @@ fn attach_sheet_dynamic<H: StyleServices>(
             // once (see `with_active_responsive`). Container width 0: no
             // container-signal source yet (module docs).
             let resolved = resolve_style(&with_active_responsive(app, 0.0));
-            // Tracked: a text-size change re-runs this effect.
-            let resolved = text_scaling::scale_rules(resolved, text_host);
+            // Tracked: a text-size change re-runs this effect, and so does
+            // a viewport change when the rules carry viewport units.
+            let resolved = viewport_units::resolve(text_scaling::scale_rules(resolved, text_host), vp_host);
             // No default-font fill (see the natively-handled branch
             // above).
             backend_for_effect
@@ -1692,14 +1705,27 @@ pub(crate) fn apply_sheet<H: StyleServices>(
             text_scaling::scale_rules(resolved, host)
         };
 
-        if app.sheet.breakpoint_axes().is_empty() || !follow_viewport {
-            // No breakpoint blocks (or a cohort re-apply) — resolve once
-            // and subscribe to nothing, keeping the common node off the
-            // reactive graph entirely. Untracked: the cohort runs this
-            // inside its driver, and a tracked viewport read there would
-            // subscribe the driver, re-applying the whole cohort on every
-            // breakpoint change on top of each node's own effect.
-            let resolved = runtime_world::untrack(|| resolve_now(app, default_font));
+        let vp = viewport_units::ViewportHost::of(backend);
+        // No breakpoint blocks (or a cohort re-apply) — resolve once and
+        // subscribe to nothing, keeping the common node off the reactive
+        // graph entirely. Untracked: the cohort runs this inside its
+        // driver, and a tracked viewport read there would subscribe the
+        // driver, re-applying the whole cohort on every breakpoint change
+        // on top of each node's own effect.
+        let once = if app.sheet.breakpoint_axes().is_empty() || !follow_viewport {
+            let resolved = runtime_world::untrack(|| resolve_now(app, default_font.clone()));
+            // Rules with viewport units follow the viewport like a
+            // responsive sheet does (below); a cohort re-apply resolves
+            // them against the current size once.
+            if follow_viewport && vp.needs(&resolved) {
+                None
+            } else {
+                Some(viewport_units::resolve_untracked(resolved, vp))
+            }
+        } else {
+            None
+        };
+        if let Some(resolved) = once {
             backend.borrow_mut().apply_style(node, &resolved);
             style_rec.record(&resolved);
         } else {
@@ -1721,9 +1747,10 @@ pub(crate) fn apply_sheet<H: StyleServices>(
             let app = app.clone();
             let style_rec = style_rec.clone();
             effect(move || {
-                // Subscribes: `with_active_responsive` reads the bucket, so
-                // this re-runs whenever it changes.
-                let resolved = resolve_now(&app, default_font.clone());
+                // Subscribes: `with_active_responsive` reads the bucket, and
+                // `viewport_units::resolve` the size when the rules carry
+                // viewport units, so this re-runs whenever either changes.
+                let resolved = viewport_units::resolve(resolve_now(&app, default_font.clone()), vp);
                 backend.borrow_mut().apply_style(&node, &resolved);
                 style_rec.record(&resolved);
             });

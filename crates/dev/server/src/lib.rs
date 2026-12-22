@@ -3107,6 +3107,13 @@ fn length_to_wire_token(l: runtime_shared::Length) -> wire::WireLength {
         // crosses as the pill and the client resolves it per box.
         runtime_shared::Length::Full => wire::WireLength::Full,
         runtime_shared::Length::FitContent => wire::WireLength::FitContent,
+        runtime_shared::Length::Vw(v) => wire::WireLength::Vw(v),
+        runtime_shared::Length::Vh(v) => wire::WireLength::Vh(v),
+        runtime_shared::Length::Vmin(v) => wire::WireLength::Vmin(v),
+        runtime_shared::Length::Vmax(v) => wire::WireLength::Vmax(v),
+        runtime_shared::Length::Dvh(v) => wire::WireLength::Dvh(v),
+        runtime_shared::Length::Svh(v) => wire::WireLength::Svh(v),
+        runtime_shared::Length::Lvh(v) => wire::WireLength::Lvh(v),
     }
 }
 

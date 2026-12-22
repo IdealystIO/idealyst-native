@@ -1148,6 +1148,15 @@ pub fn length_css(l: runtime_shared::Length) -> String {
         // size, with no magic number on this side either.
         Length::Full => "calc(infinity * 1px)".to_string(),
         Length::FitContent => "fit-content".to_string(),
+        // The viewport units go out as themselves, so a server-rendered
+        // page sizes against the screen before any script runs.
+        Length::Vw(v) => format!("{}vw", css_num(v)),
+        Length::Vh(v) => format!("{}vh", css_num(v)),
+        Length::Vmin(v) => format!("{}vmin", css_num(v)),
+        Length::Vmax(v) => format!("{}vmax", css_num(v)),
+        Length::Dvh(v) => format!("{}dvh", css_num(v)),
+        Length::Svh(v) => format!("{}svh", css_num(v)),
+        Length::Lvh(v) => format!("{}lvh", css_num(v)),
     }
 }
 
@@ -2656,6 +2665,37 @@ mod tests {
         });
         assert!(css.contains("display: none"), "{css}");
         assert!(!css.contains("display: flex"), "{css}");
+    }
+
+    /// #3866: every viewport unit lowers to its own CSS unit, so the
+    /// browser (live or server-rendered) sizes it against the window.
+    #[test]
+    fn regression_viewport_units_lower_to_css_units_3866() {
+        use runtime_shared::{Length, Tokenized};
+        let l = |v| Some(Tokenized::Literal(v));
+        let css = rules_to_css(&StyleRules {
+            min_height: l(Length::Vh(100.0)),
+            width: l(Length::Vw(50.0)),
+            max_width: l(Length::Vmin(80.0)),
+            max_height: l(Length::Vmax(90.0)),
+            height: l(Length::Dvh(100.0)),
+            min_width: l(Length::Svh(10.0)),
+            padding_top: l(Length::Lvh(5.0)),
+            font_size: l(Length::Vw(4.0)),
+            ..Default::default()
+        });
+        for want in [
+            "min-height: 100vh",
+            "width: 50vw",
+            "max-width: 80vmin",
+            "max-height: 90vmax",
+            "height: 100dvh",
+            "min-width: 10svh",
+            "padding-top: 5lvh",
+            "font-size: 4vw",
+        ] {
+            assert!(css.contains(want), "missing `{want}` in {css}");
+        }
     }
 
     // A stack screen's flow-fill overlay must make the screen root a flex

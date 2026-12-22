@@ -18,7 +18,8 @@ pub(crate) fn resolve_length_against(l: &Length, basis: f32) -> f32 {
         Length::Percent(v) => basis * v / 100.0,
         // `Full` describes a corner radius, not a layout length — nothing to
         // resolve against a linear basis.
-        Length::Auto | Length::Full | Length::FitContent => 0.0,
+        // Viewport units arrive resolved to `Px` (`runtime_vocabulary::viewport_units`).
+        Length::Auto | Length::Full | Length::FitContent | Length::Vw(_) | Length::Vh(_) | Length::Vmin(_) | Length::Vmax(_) | Length::Dvh(_) | Length::Svh(_) | Length::Lvh(_) => 0.0,
     }
 }
 

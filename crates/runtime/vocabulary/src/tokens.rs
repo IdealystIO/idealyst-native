@@ -971,6 +971,18 @@ fn display_value(value: &TokenValue) -> String {
         TokenValue::Length(Length::Auto) => "auto".to_string(),
         TokenValue::Length(Length::Full) => "full".to_string(),
         TokenValue::Length(Length::FitContent) => "fit-content".to_string(),
+        TokenValue::Length(
+            l @ (Length::Vw(_)
+            | Length::Vh(_)
+            | Length::Vmin(_)
+            | Length::Vmax(_)
+            | Length::Dvh(_)
+            | Length::Svh(_)
+            | Length::Lvh(_)),
+        ) => {
+            let (v, unit) = l.viewport_unit().expect("a viewport unit");
+            format!("{v}{unit}")
+        }
         TokenValue::Number(n) => format!("{n}"),
     }
 }

@@ -1368,6 +1368,12 @@ impl caps::StyleOps for SsrBackend {
         true
     }
 
+    // Viewport units ship as CSS `vw`/`vh`/…: the server has no viewport
+    // to resolve them against, and the browser sizes the first paint.
+    fn resolves_viewport_units_itself(&self) -> bool {
+        true
+    }
+
     fn install_tokens(&mut self, tokens: &[runtime_shared::TokenEntry]) {
         // Merge, never replace: the web backend `setProperty`s each token
         // onto its existing `:root` rule, so a second install (a base

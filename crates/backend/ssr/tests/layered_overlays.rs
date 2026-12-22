@@ -110,6 +110,25 @@ fn regression_variant_arm_outranks_every_breakpoint_3861_ssr_head() {
 /// #3860: `display: none` in a breakpoint block reaches the static page as
 /// a media rule, so an SSG page hides the element at that width before any
 /// script runs (no hydration jump), and a later breakpoint shows it again.
+/// #3866: viewport units reach the server-rendered head as CSS units, in
+/// the base rule and inside a breakpoint's media query: the server has no
+/// viewport, and the browser sizes the first paint.
+#[test]
+fn regression_viewport_units_in_the_ssr_head_3866() {
+    use runtime_shared::{Length, Tokenized};
+    let sheet = Rc::new(
+        StyleSheet::new(|_| StyleRules { min_height: Some(Tokenized::Literal(Length::Dvh(100.0))), ..Default::default() })
+            .variant("__bp_lg", "on", |_| StyleRules { min_height: Some(Tokenized::Literal(Length::Vh(60.0))), ..Default::default() }),
+    );
+    let (class, head) = render(StyleApplication::new(sheet));
+    let open = format!(".{class}{{");
+    let at = head.find(&open).unwrap_or_else(|| panic!("no base rule in {head}")) + open.len();
+    let base = &head[at..at + head[at..].find('}').expect("rule end")];
+    assert!(base.contains("min-height: 100dvh"), "{head}");
+    let lg = rule_body(&head, &format!("(min-width: 1024px) {{ .{class} "));
+    assert!(lg.contains("min-height: 60vh"), "{head}");
+}
+
 #[test]
 fn regression_display_none_per_breakpoint_3860_ssr_head() {
     use runtime_shared::DisplayKind;

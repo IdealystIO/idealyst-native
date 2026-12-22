@@ -195,13 +195,24 @@ fn check_value(property: &str, value: TokenStream, out: &mut Vec<RawDiag>) {
     if size_property(property) {
         // Any token read (`t.…`, `Tokenized::token`) makes it themed.
         let themed = flat.iter().any(|t| matches!(t, TokenTree::Ident(i) if i == "t" || i == "token" || i == "Tokenized"));
-        let percent = flat.iter().any(|t| matches!(t, TokenTree::Ident(i) if i == "pct" || i == "Percent"));
-        if !themed && !percent {
+        // A percent or a viewport unit (`Length::Vh(100.0)`, `vh(100.0)`)
+        // is relative to its container or the screen, never a magic size.
+        let relative = flat.iter().any(|t| matches!(t, TokenTree::Ident(i) if relative_unit(&i.to_string())));
+        if !themed && !relative {
             if let Some(t) = flat.iter().find(|t| nonzero_number(t)) {
                 out.push(size_diag(property, t.span()));
             }
         }
     }
+}
+
+/// A `Length` constructor or variant for a relative size: a percent or a
+/// viewport unit.
+fn relative_unit(ident: &str) -> bool {
+    matches!(
+        ident,
+        "pct" | "Percent" | "Vw" | "Vh" | "Vmin" | "Vmax" | "Dvh" | "Svh" | "Lvh" | "vw" | "vh" | "vmin" | "vmax" | "dvh" | "svh" | "lvh"
+    )
 }
 
 /// Every token, groups opened.
@@ -252,6 +263,27 @@ fn chart() -> StyleRules {
 "##;
         let found: Vec<usize> = rules(src, "src/charts.rs").into_iter().map(|(l, _)| l).collect();
         assert_eq!(found, [5, 6, 15, 16], "colour, padding, a Color::rgb call, a radius; width, height, 0 and tokens pass");
+    }
+
+    /// A viewport unit sizes against the screen, like a percent against
+    /// the parent: neither is a magic number the theme should own.
+    #[test]
+    fn viewport_units_are_not_magic_sizes() {
+        let src = r##"
+stylesheet! {
+    Hero<IdeaThemeRef> {
+        base(_t) {
+            padding_top: Length::Vh(10.0),
+            gap: Length::vw(2.0),
+            font_size: Length::Vmin(4.0),
+            margin_bottom: Length::Dvh(5.0),
+            padding_left: Length::Px(64.0),
+        }
+    }
+}
+"##;
+        let found: Vec<usize> = rules(src, "src/hero.rs").into_iter().map(|(l, _)| l).collect();
+        assert_eq!(found, [9], "only the px padding is flagged");
     }
 
     #[test]

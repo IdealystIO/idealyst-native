@@ -538,7 +538,8 @@ fn resolve_length(length: &Length, basis: f32) -> f32 {
         Length::Px(v) => *v,
         Length::Percent(p) => basis * (p / 100.0),
         // `Full` is a corner-radius shape, not a linear length.
-        Length::Auto | Length::Full | Length::FitContent => 0.0,
+        // Viewport units arrive resolved to `Px` (`runtime_vocabulary::viewport_units`).
+        Length::Auto | Length::Full | Length::FitContent | Length::Vw(_) | Length::Vh(_) | Length::Vmin(_) | Length::Vmax(_) | Length::Dvh(_) | Length::Svh(_) | Length::Lvh(_) => 0.0,
     }
 }
 

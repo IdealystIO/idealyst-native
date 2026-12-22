@@ -32,6 +32,41 @@ pub struct StyleRules {
 }
 ```
 
+### Lengths and viewport units
+
+A `Length` is px (`Length::Px`), a percent of the parent
+(`Length::pct`), `Auto`, `FitContent`, the pill radius `Full`, or a
+viewport unit: `Length::vw`, `vh`, `vmin`, `vmax`, `dvh`, `svh`, `lvh`,
+each a percent of the window (`vmin`/`vmax` of its shorter/longer side).
+
+```rust
+stylesheet! {
+    pub Hero<IdeaThemeRef> {
+        base(_t) { min_height: Length::vh(100.0) }       // full screen
+        breakpoint lg(_t) { min_height: Length::vh(70.0) }
+    }
+}
+```
+
+They work in every length property, in tokens and in breakpoint blocks.
+Web, SSR and email emit the CSS unit (`100vh`), so a server-rendered page
+is the right height before any script runs. A backend without viewport
+units (iOS, Android, macOS, GTK, Win32, the GPU engine, terminal, CPU)
+never sees one: `runtime_vocabulary::viewport_units` resolves each to
+`Px` against the world's viewport (`viewport_ctx()`, which every backend
+feeds from its window on resize and rotation) and re-applies from the
+node's own effect when it changes. `StyleOps::resolves_viewport_units_itself`
+says which kind a backend is. A native window has one height, so `dvh`,
+`svh` and `lvh` all resolve like `vh` there. Rules without a viewport unit
+don't subscribe to the viewport.
+
+There is no `calc()`. For "the screen minus a bar", make the screen a
+column with `min_height: Length::vh(100.0)`, keep the bar its own height,
+and give the body `flex_grow: 1`.
+
+The theme-only lint treats viewport units like percents: relative sizes,
+never magic numbers.
+
 The style binding hands this to `StyleOps::apply_style(node, rules)` as
 `Rc<StyleRules>`. The backend's job is to translate it into the
 platform's native style format. Caching strategy is the backend's

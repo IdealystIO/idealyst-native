@@ -2219,6 +2219,21 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Viewport units** (`runtime-shared`, `css`, `runtime-vocabulary`, every
+  backend; #3866). `Length::Vw`, `Vh`, `Vmin`, `Vmax`, `Dvh`, `Svh` and
+  `Lvh` (constructors `Length::vw(…)` …) size against the window:
+  `min_height: Length::vh(100.0)` is a full-screen hero. They work in
+  every length property, in tokens and in breakpoint blocks. Web, SSR and
+  email emit the CSS unit, so a server-rendered page is right before any
+  script runs. Native and GPU backends get `Px`: the style layer resolves
+  each unit against the world's viewport and re-applies when the window
+  resizes or rotates (`StyleOps::resolves_viewport_units_itself` says
+  which kind a backend is). On native, `dvh`, `svh` and `lvh` equal `vh`.
+  The theme-only lint treats them as relative sizes, never magic numbers;
+  the theme editor reads and writes them. There is no `calc()`: for "the
+  screen minus a bar", use a `min_height: vh(100)` column with a
+  `flex_grow: 1` body. Dev wire protocol 34.
+
 - **A framework manifest for the design model** (`design-manifest` new;
   #3871). The new crate lists the design model's vocabulary the way the
   framework defines it. It covers every builtin primitive: whether it has

@@ -183,7 +183,18 @@ pub(crate) fn non_px_layout_param(length: &runtime_shared::Length) -> Option<i32
     match length {
         runtime_shared::Length::Px(_) => None,
         runtime_shared::Length::Percent(_) => Some(MATCH_PARENT),
-        runtime_shared::Length::Auto | runtime_shared::Length::Full | runtime_shared::Length::FitContent => Some(WRAP_CONTENT),
+        // Viewport units arrive resolved to `Px` (`runtime_vocabulary::viewport_units`);
+        // one that slips through hugs like `Auto`.
+        runtime_shared::Length::Auto
+        | runtime_shared::Length::Full
+        | runtime_shared::Length::FitContent
+        | runtime_shared::Length::Vw(_)
+        | runtime_shared::Length::Vh(_)
+        | runtime_shared::Length::Vmin(_)
+        | runtime_shared::Length::Vmax(_)
+        | runtime_shared::Length::Dvh(_)
+        | runtime_shared::Length::Svh(_)
+        | runtime_shared::Length::Lvh(_) => Some(WRAP_CONTENT),
     }
 }
 

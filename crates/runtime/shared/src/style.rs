@@ -105,11 +105,118 @@ pub enum Length {
     /// parent's alignment still places it. An `align_self` would size it too,
     /// but override that placement.
     FitContent,
+    /// Percent of the viewport's width: CSS `vw`. `Vw(100.0)` is the
+    /// window's (or root view's) full width.
+    ///
+    /// The viewport units size a box against the screen rather than its
+    /// parent, which is what `Percent` can't do inside a scroll view (no
+    /// ancestor has a definite height there). Web and SSR emit the CSS
+    /// unit, so a server-rendered page is right before it hydrates. Native
+    /// and GPU backends never see them: the style layer resolves them to
+    /// `Px` against the window/root viewport before a style reaches the
+    /// backend, and re-applies the style when the viewport is resized or
+    /// rotated (see [`StyleRules::resolve_viewport_units`]).
+    Vw(f32),
+    /// Percent of the viewport's height: CSS `vh`. On a phone browser
+    /// whose URL bar collapses, `vh` is the height with the bar hidden,
+    /// so `Vh(100.0)` can run under the bar; use [`Length::Dvh`] or
+    /// [`Length::Svh`] there.
+    Vh(f32),
+    /// Percent of the viewport's smaller side: CSS `vmin`.
+    Vmin(f32),
+    /// Percent of the viewport's larger side: CSS `vmax`.
+    Vmax(f32),
+    /// Percent of the viewport's height as it is now, browser bars
+    /// included: CSS `dvh` (dynamic). Changes as a phone's URL bar
+    /// collapses and expands.
+    Dvh(f32),
+    /// Percent of the smallest viewport height, with every collapsible
+    /// browser bar shown: CSS `svh`. A `Svh(100.0)` hero always fits.
+    Svh(f32),
+    /// Percent of the largest viewport height, with every collapsible
+    /// browser bar hidden: CSS `lvh`.
+    Lvh(f32),
 }
 
 impl Length {
     /// Shorthand for `Length::Percent(value)`.
     pub fn pct(value: f32) -> Self { Length::Percent(value) }
+    /// Shorthand for `Length::Vw(value)`.
+    pub fn vw(value: f32) -> Self { Length::Vw(value) }
+    /// Shorthand for `Length::Vh(value)`.
+    pub fn vh(value: f32) -> Self { Length::Vh(value) }
+    /// Shorthand for `Length::Vmin(value)`.
+    pub fn vmin(value: f32) -> Self { Length::Vmin(value) }
+    /// Shorthand for `Length::Vmax(value)`.
+    pub fn vmax(value: f32) -> Self { Length::Vmax(value) }
+    /// Shorthand for `Length::Dvh(value)`.
+    pub fn dvh(value: f32) -> Self { Length::Dvh(value) }
+    /// Shorthand for `Length::Svh(value)`.
+    pub fn svh(value: f32) -> Self { Length::Svh(value) }
+    /// Shorthand for `Length::Lvh(value)`.
+    pub fn lvh(value: f32) -> Self { Length::Lvh(value) }
+
+    /// Whether this length is relative to the viewport (`Vw` … `Lvh`).
+    pub fn is_viewport_relative(self) -> bool {
+        matches!(
+            self,
+            Length::Vw(_) | Length::Vh(_) | Length::Vmin(_) | Length::Vmax(_) | Length::Dvh(_) | Length::Svh(_) | Length::Lvh(_)
+        )
+    }
+
+    /// The CSS suffixes of the viewport units, in [`Length::viewport_unit`]
+    /// order. Longest first where one ends another (`dvh` before `vh`), so
+    /// a parser can strip the first suffix that matches.
+    pub const VIEWPORT_UNITS: [&'static str; 7] = ["vmin", "vmax", "dvh", "svh", "lvh", "vw", "vh"];
+
+    /// A viewport unit's number and CSS suffix (`Vh(50.0)` → `(50.0,
+    /// "vh")`); `None` for any other length. The one spelling the CSS
+    /// lowering, the token catalog and the theme editor share.
+    pub fn viewport_unit(self) -> Option<(f32, &'static str)> {
+        match self {
+            Length::Vw(v) => Some((v, "vw")),
+            Length::Vh(v) => Some((v, "vh")),
+            Length::Vmin(v) => Some((v, "vmin")),
+            Length::Vmax(v) => Some((v, "vmax")),
+            Length::Dvh(v) => Some((v, "dvh")),
+            Length::Svh(v) => Some((v, "svh")),
+            Length::Lvh(v) => Some((v, "lvh")),
+            _ => None,
+        }
+    }
+
+    /// The viewport unit spelled `suffix` (one of [`Self::VIEWPORT_UNITS`])
+    /// at `value`; `None` for any other suffix. The inverse of
+    /// [`Self::viewport_unit`].
+    pub fn from_viewport_unit(value: f32, suffix: &str) -> Option<Length> {
+        Some(match suffix {
+            "vw" => Length::Vw(value),
+            "vh" => Length::Vh(value),
+            "vmin" => Length::Vmin(value),
+            "vmax" => Length::Vmax(value),
+            "dvh" => Length::Dvh(value),
+            "svh" => Length::Svh(value),
+            "lvh" => Length::Lvh(value),
+            _ => return None,
+        })
+    }
+
+    /// This length with a viewport unit turned into `Px` against a
+    /// `width` × `height` viewport (logical px); any other length as is.
+    ///
+    /// A native window has no collapsing browser bar, so its dynamic,
+    /// small and large viewport heights are all its height: `Dvh`, `Svh`
+    /// and `Lvh` resolve like `Vh`.
+    pub fn resolve_viewport(self, width: f32, height: f32) -> Length {
+        let of = |pct: f32, side: f32| Length::Px(side * pct / 100.0);
+        match self {
+            Length::Vw(v) => of(v, width),
+            Length::Vh(v) | Length::Dvh(v) | Length::Svh(v) | Length::Lvh(v) => of(v, height),
+            Length::Vmin(v) => of(v, width.min(height)),
+            Length::Vmax(v) => of(v, width.max(height)),
+            other => other,
+        }
+    }
 
     /// The px value a backend should use for [`Length::Full`] when it has to
     /// produce a number BEFORE it knows the box.
@@ -140,6 +247,9 @@ impl Length {
             Length::Full => max,
             // A radius has no layout to defer to; `Auto` means "no radius".
             Length::Auto | Length::FitContent => 0.0,
+            // Resolved to `Px` before a style reaches a backend that
+            // paints radii itself (`StyleRules::resolve_viewport_units`).
+            Length::Vw(_) | Length::Vh(_) | Length::Vmin(_) | Length::Vmax(_) | Length::Dvh(_) | Length::Svh(_) | Length::Lvh(_) => 0.0,
         }
     }
 }
@@ -161,6 +271,13 @@ fn length_bits(l: Length) -> u64 {
         Length::Auto => 3u64 << 32,
         Length::Full => 4u64 << 32,
         Length::FitContent => 5u64 << 32,
+        Length::Vw(v) => (6u64 << 32) | v.to_bits() as u64,
+        Length::Vh(v) => (7u64 << 32) | v.to_bits() as u64,
+        Length::Vmin(v) => (8u64 << 32) | v.to_bits() as u64,
+        Length::Vmax(v) => (9u64 << 32) | v.to_bits() as u64,
+        Length::Dvh(v) => (10u64 << 32) | v.to_bits() as u64,
+        Length::Svh(v) => (11u64 << 32) | v.to_bits() as u64,
+        Length::Lvh(v) => (12u64 << 32) | v.to_bits() as u64,
     }
 }
 
@@ -1613,6 +1730,9 @@ impl StaticTranslate {
                 Length::Px(v) => axis.get_or_insert_with(Default::default).px += v,
                 Length::Percent(v) => axis.get_or_insert_with(Default::default).percent += v,
                 Length::Auto | Length::Full | Length::FitContent => {}
+                // Resolved to `Px` before a style reaches a backend that
+                // reads this (`StyleRules::resolve_viewport_units`).
+                Length::Vw(_) | Length::Vh(_) | Length::Vmin(_) | Length::Vmax(_) | Length::Dvh(_) | Length::Svh(_) | Length::Lvh(_) => {}
             }
         }
         let mut out = Self::default();
@@ -2241,7 +2361,74 @@ pub fn z_paint_order(zs: &[f32]) -> Vec<usize> {
     order
 }
 
+/// Calls `$m!(field)` for every `Option<Tokenized<Length>>` field of
+/// `StyleRules`, the set a viewport unit can appear in (with the
+/// `transform` translates and `transform_origin`, handled apart).
+macro_rules! for_each_length_field {
+    ($m:ident) => {
+        $m!(font_size); $m!(gap); $m!(row_gap); $m!(column_gap); $m!(flex_basis);
+        $m!(width); $m!(height); $m!(min_width); $m!(min_height); $m!(max_width); $m!(max_height);
+        $m!(padding_top); $m!(padding_right); $m!(padding_bottom); $m!(padding_left);
+        $m!(margin_top); $m!(margin_right); $m!(margin_bottom); $m!(margin_left);
+        $m!(border_top_left_radius); $m!(border_top_right_radius);
+        $m!(border_bottom_left_radius); $m!(border_bottom_right_radius);
+        $m!(top); $m!(right); $m!(bottom); $m!(left);
+    };
+}
+
 impl StyleRules {
+    /// Whether any length in these rules is a viewport unit
+    /// ([`Length::is_viewport_relative`]), a token's current value
+    /// included. A reactive read for tokens, like every `resolve`.
+    pub fn has_viewport_units(&self) -> bool {
+        macro_rules! check {
+            ($f:ident) => {
+                if self.$f.as_ref().is_some_and(|t| t.resolve().is_viewport_relative()) {
+                    return true;
+                }
+            };
+        }
+        for_each_length_field!(check);
+        let translate = self.transform.iter().flatten().any(|t| {
+            matches!(t, Transform::TranslateX(l) | Transform::TranslateY(l) if l.is_viewport_relative())
+        });
+        let origin = self.transform_origin.is_some_and(|(x, y)| x.is_viewport_relative() || y.is_viewport_relative());
+        translate || origin
+    }
+
+    /// These rules with every viewport unit turned into `Px` against a
+    /// `width` × `height` viewport ([`Length::resolve_viewport`]). What
+    /// the style layer hands a backend that has no viewport units of its
+    /// own (native, GPU), re-run when the viewport changes. A token field
+    /// whose current value is viewport-relative becomes the literal `Px`:
+    /// such a backend reads token values, never names.
+    pub fn resolve_viewport_units(&self, width: f32, height: f32) -> StyleRules {
+        let mut out = self.clone();
+        macro_rules! fix {
+            ($f:ident) => {
+                if let Some(t) = &self.$f {
+                    let l = t.resolve();
+                    if l.is_viewport_relative() {
+                        out.$f = Some(Tokenized::Literal(l.resolve_viewport(width, height)));
+                    }
+                }
+            };
+        }
+        for_each_length_field!(fix);
+        if let Some(ops) = &mut out.transform {
+            for op in ops.iter_mut() {
+                if let Transform::TranslateX(l) | Transform::TranslateY(l) = op {
+                    *l = l.resolve_viewport(width, height);
+                }
+            }
+        }
+        if let Some((x, y)) = &mut out.transform_origin {
+            *x = x.resolve_viewport(width, height);
+            *y = y.resolve_viewport(width, height);
+        }
+        out
+    }
+
     /// Whether these rules take the node out of the page: `display: none`
     /// ([`DisplayKind::None`]). Backends hide the native view (drawing,
     /// hit-testing and accessibility) when this is true; layout drops the

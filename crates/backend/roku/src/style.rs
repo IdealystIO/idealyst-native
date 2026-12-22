@@ -91,6 +91,12 @@ pub(crate) fn length(l: &Length) -> WireLength {
         Length::Full => WireLength::Px(Length::FULL_RADIUS_FALLBACK_PX),
         // The client's own layout has no fit-content; auto hugs there.
         Length::FitContent => WireLength::Auto,
+        // Roku takes the natively-handled style path, whose rules reach
+        // here unresolved, and has no viewport model of its own: a viewport
+        // unit falls back to `auto` like a fit-content.
+        Length::Vw(_) | Length::Vh(_) | Length::Vmin(_) | Length::Vmax(_) | Length::Dvh(_) | Length::Svh(_) | Length::Lvh(_) => {
+            WireLength::Auto
+        }
     }
 }
 
@@ -104,7 +110,7 @@ fn length_px(l: &Length) -> f32 {
         // Only ever authored on a corner radius, and resolved here before the
         // box is known. See `Length::FULL_RADIUS_FALLBACK_PX`.
         Length::Full => Length::FULL_RADIUS_FALLBACK_PX,
-        Length::Percent(_) | Length::Auto | Length::FitContent => 0.0,
+        Length::Percent(_) | Length::Auto | Length::FitContent | Length::Vw(_) | Length::Vh(_) | Length::Vmin(_) | Length::Vmax(_) | Length::Dvh(_) | Length::Svh(_) | Length::Lvh(_) => 0.0,
     }
 }
 

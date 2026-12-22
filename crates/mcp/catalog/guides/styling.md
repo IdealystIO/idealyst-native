@@ -206,6 +206,8 @@ Every `stylesheet!` rule body sets fields of `idealyst::StyleRules`. All fields 
 
 **Sizing**: `width`, `height`, `min_width`, `min_height`, `max_width`, `max_height`, `aspect_ratio`.
 
+**Lengths**: `Length::Px`, `Length::pct` (of the parent), `Auto`, `FitContent`, `Full` (pill radius), and the viewport units `Length::vw/vh/vmin/vmax/dvh/svh/lvh(f32)` (a percent of the window; `min_height: Length::vh(100.0)` is a full-screen hero). They work in every length property, in tokens and in breakpoint blocks. Web and SSR emit the CSS unit; native backends resolve it against the window and re-resolve on resize and rotation, where `dvh`/`svh`/`lvh` all equal `vh`. There is no `calc()`: for "the screen minus a bar", give the column `min_height: Length::vh(100.0)` and the content under the bar `flex_grow: 1`. The theme-only lint never flags a viewport unit as a magic size.
+
 **Padding / margin** (per-side; shorthands `padding`, `padding_horizontal`, `padding_vertical` etc. fan out in the macro): `padding_top`, `padding_right`, `padding_bottom`, `padding_left`; `margin_top`, `margin_right`, `margin_bottom`, `margin_left`.
 
 **Border** (shorthands `border_radius`, `border_width`, `border_color`): `border_top_left_radius`, `border_top_right_radius`, `border_bottom_left_radius`, `border_bottom_right_radius`; `border_top_width`/`_right_`/`_bottom_`/`_left_` (f32); `border_top_color`/`_right_`/`_bottom_`/`_left_`; `border_style` (`BorderStyle`, one value for all four sides — widths and colours stay per-side).

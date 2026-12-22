@@ -2038,6 +2038,11 @@ impl caps::StyleOps for WebBackend {
         WebBackend::handles_states_natively_impl(self)
     }
 
+    // CSS keeps `vw`/`vh`/… live against the window itself.
+    fn resolves_viewport_units_itself(&self) -> bool {
+        true
+    }
+
     fn token_updates_propagate_via_cascade(&self) -> bool {
         WebBackend::token_updates_propagate_via_cascade_impl(self)
     }

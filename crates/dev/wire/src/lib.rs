@@ -68,7 +68,7 @@ pub use payload_serde::{
 /// [`WireStyleRules`] carries every `StyleRules` property; the
 /// conversions on both ends are exhaustive destructures, so a new
 /// property cannot compile until it crosses (see `WireStyleRules`).
-pub const PROTOCOL_VERSION: u32 = 33;
+pub const PROTOCOL_VERSION: u32 = 34;
 
 
 /// Alias retained for code/docs that reference `WIRE_VERSION` rather
@@ -2040,6 +2040,18 @@ pub enum WireLength {
     /// `Length::FitContent` — hug the content, up to the available space.
     /// The client lays it out with its own layout engine.
     FitContent,
+    /// The viewport units (`Length::Vw` … `Length::Lvh`). Only a CSS
+    /// client ever receives one: for a native client the server resolves
+    /// them to `Px` against the session's viewport before they cross
+    /// (`StyleOps::resolves_viewport_units_itself`). Tokens cross as
+    /// themselves either way.
+    Vw(f32),
+    Vh(f32),
+    Vmin(f32),
+    Vmax(f32),
+    Dvh(f32),
+    Svh(f32),
+    Lvh(f32),
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]

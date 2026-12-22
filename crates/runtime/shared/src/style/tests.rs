@@ -3045,3 +3045,53 @@ fn monospace_family_is_the_monospace_stack() {
     #[cfg(feature = "remote-serde")]
     assert_eq!(serde_json::to_string(&FontFamily::Monospace).unwrap(), "\"monospace\"");
 }
+
+/// #3866: each viewport unit resolves against its side of the viewport;
+/// `dvh`/`svh`/`lvh` are the window's one height on a native backend.
+#[test]
+fn regression_viewport_units_resolve_against_the_viewport_3866() {
+    let (w, h) = (400.0, 1000.0);
+    for (l, px) in [
+        (Length::Vw(50.0), 200.0),
+        (Length::Vh(50.0), 500.0),
+        (Length::Vmin(10.0), 40.0),
+        (Length::Vmax(10.0), 100.0),
+        (Length::Dvh(100.0), 1000.0),
+        (Length::Svh(100.0), 1000.0),
+        (Length::Lvh(100.0), 1000.0),
+    ] {
+        assert!(l.is_viewport_relative());
+        assert_eq!(l.resolve_viewport(w, h), Length::Px(px), "{l:?}");
+        let (v, unit) = l.viewport_unit().expect("a viewport unit");
+        assert_eq!(Length::from_viewport_unit(v, unit), Some(l), "{unit} round trips");
+    }
+    for l in [Length::Px(3.0), Length::Percent(50.0), Length::Auto, Length::Full, Length::FitContent] {
+        assert!(!l.is_viewport_relative());
+        assert_eq!(l.resolve_viewport(w, h), l, "{l:?} is left alone");
+    }
+}
+
+/// The rules-level resolver reaches every length field, the translates
+/// and the transform origin, and a token whose value is a viewport unit.
+#[test]
+fn resolve_viewport_units_covers_fields_transforms_and_tokens() {
+    // Unregistered, so it resolves to its fallback: a viewport unit.
+    let token = Tokenized::Token { name: "test-hero-height-3866", fallback: Length::Vh(80.0) };
+    let rules = StyleRules {
+        min_height: Some(token),
+        padding_top: Some(Tokenized::Literal(Length::Vw(5.0))),
+        width: Some(Tokenized::Literal(Length::Px(10.0))),
+        transform: Some(vec![Transform::TranslateY(Length::Vh(10.0))]),
+        transform_origin: Some((Length::Vw(50.0), Length::Percent(50.0))),
+        ..Default::default()
+    };
+    assert!(rules.has_viewport_units());
+    let out = rules.resolve_viewport_units(200.0, 1000.0);
+    assert!(!out.has_viewport_units());
+    assert_eq!(out.min_height, Some(Tokenized::Literal(Length::Px(800.0))));
+    assert_eq!(out.padding_top, Some(Tokenized::Literal(Length::Px(10.0))));
+    assert_eq!(out.width, rules.width, "a px length is untouched");
+    assert_eq!(out.transform, Some(vec![Transform::TranslateY(Length::Px(100.0))]));
+    assert_eq!(out.transform_origin, Some((Length::Px(100.0), Length::Percent(50.0))));
+    assert!(!StyleRules::default().has_viewport_units());
+}

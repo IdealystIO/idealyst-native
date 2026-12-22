@@ -167,7 +167,8 @@ pub fn requested_corner_radius_px(style: &StyleRules) -> f64 {
             // whole point of `Full` over a baked 999.
             Length::Full => f64::INFINITY,
             // Resolve at layout time; no useful value at this point.
-            Length::Percent(_) | Length::Auto | Length::FitContent => 0.0,
+            // Viewport units arrive resolved to `Px` (`runtime_vocabulary::viewport_units`).
+            Length::Percent(_) | Length::Auto | Length::FitContent | Length::Vw(_) | Length::Vh(_) | Length::Vmin(_) | Length::Vmax(_) | Length::Dvh(_) | Length::Svh(_) | Length::Lvh(_) => 0.0,
         })
     })
     .fold(0.0_f64, f64::max)
@@ -210,6 +211,10 @@ pub fn layout_affecting_key(style: &StyleRules) -> String {
                 }
                 Some(Length::FitContent) => {
                     let _ = write!(s, "c");
+                }
+                // Resolved upstream to `Px`; keyed by value all the same.
+                Some(l @ (Length::Vw(_) | Length::Vh(_) | Length::Vmin(_) | Length::Vmax(_) | Length::Dvh(_) | Length::Svh(_) | Length::Lvh(_))) => {
+                    let _ = write!(s, "v{:?}", l);
                 }
                 None => {
                     let _ = write!(s, "_");
@@ -361,6 +366,10 @@ pub fn transform_axes(ops: Option<&[runtime_shared::Transform]>) -> u8 {
             // corner-radius pill. Both leave the identity.
             Transform::TranslateX(Length::Auto | Length::Full | Length::FitContent)
             | Transform::TranslateY(Length::Auto | Length::Full | Length::FitContent) => 0,
+            // Resolved to `Px` upstream (`runtime_vocabulary::viewport_units`);
+            // a translate by one is still a translate on its axis.
+            Transform::TranslateX(_) => AXIS_TRANSLATE_X,
+            Transform::TranslateY(_) => AXIS_TRANSLATE_Y,
             Transform::Scale(_) | Transform::ScaleXY { .. } => AXIS_SCALE_X | AXIS_SCALE_Y,
             Transform::Rotate(_) => AXIS_ROTATE,
             Transform::SkewX(_) | Transform::SkewY(_) => 0,

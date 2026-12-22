@@ -670,6 +670,11 @@ impl caps::StyleOps for EmailBackend {
         true
     }
 
+    // Emitted as CSS units; the mail client sizes them (or ignores them).
+    fn resolves_viewport_units_itself(&self) -> bool {
+        true
+    }
+
     fn install_tokens(&mut self, tokens: &[runtime_shared::TokenEntry]) {
         // Merge, never replace: the web backend `setProperty`s each token
         // onto its existing `:root` rule, so a second install (a base

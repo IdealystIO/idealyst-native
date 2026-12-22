@@ -406,7 +406,14 @@ pub(crate) fn length_to_px(len: &runtime_shared::Length) -> CGFloat {
         runtime_shared::Length::Full
         | runtime_shared::Length::Percent(_)
         | runtime_shared::Length::Auto
-        | runtime_shared::Length::FitContent => 0.0,
+        | runtime_shared::Length::FitContent
+        | runtime_shared::Length::Vw(_)
+        | runtime_shared::Length::Vh(_)
+        | runtime_shared::Length::Vmin(_)
+        | runtime_shared::Length::Vmax(_)
+        | runtime_shared::Length::Dvh(_)
+        | runtime_shared::Length::Svh(_)
+        | runtime_shared::Length::Lvh(_) => 0.0,
     }
 }
 
