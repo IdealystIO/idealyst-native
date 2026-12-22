@@ -236,26 +236,21 @@ fn dump_sheet_parts(
             {
                 push_rule(out, rule);
             }
-            // A full (merged) rule set pins `flex-direction: column`
-            // itself when it promotes to flex, as the base rule does. A
-            // delta can't make that merged-set decision (a promoting delta would stomp a
-            // sibling layer's explicit `row` from later source order —
-            // the "Stack rows collapse to columns" bug), so the pin
-            // rides a specificity-(0,0,0) `:where()` companion SCOPED to
-            // the promoting layer's own condition: it applies exactly
-            // when the layer does, and loses to every explicit
-            // direction from any layer. Same pattern for containers,
+            // A full (merged) rule set emits `display: flex` and pins
+            // `flex-direction: column` itself when it promotes to flex, as
+            // the base rule does. A delta can't make that merged-set
+            // decision (a promoting delta would stomp a sibling layer's
+            // explicit `row` from later source order — the "Stack rows
+            // collapse to columns" bug — or its `display: none`), so both
+            // ride a specificity-(0,0,0) `:where()` companion SCOPED to
+            // the promoting layer's own condition (`css::layer_companion`):
+            // it applies exactly when the layer does, and loses to every
+            // explicit display or direction from any layer. Same pattern for containers,
             // states, and axis arms below, and the live engine's overlay
             // layers (`css::class_rule_group`) do the same.
-            if css::layer_needs_column_pin(&delta, display_locked) {
-                if let Some(pin) = css::breakpoint_media_rule(
-                    &format!(":where(.{base_class})"),
-                    *bp,
-                    "flex-direction: column",
-                ) {
-                    // breakpoint_media_rule prepends `.` to its class
-                    // argument; splice the :where form in directly.
-                    push_rule(out, pin.replace(&format!(".:where(.{base_class})"), &format!(":where(.{base_class})")));
+            if let Some(companion) = css::layer_companion(&delta, display_locked) {
+                if let Some(query) = css::breakpoint_media_query(*bp) {
+                    push_rule(out, format!("{query} {{ :where(.{base_class}) {{ {companion} }} }}"));
                 }
             }
         }
@@ -271,9 +266,8 @@ fn dump_sheet_parts(
                 out,
                 css::container_query_rule(base_class, *threshold, &lower_delta(&delta)),
             );
-            if css::layer_needs_column_pin(&delta, display_locked) {
-                let pin =
-                    css::container_query_rule(base_class, *threshold, "flex-direction: column");
+            if let Some(companion) = css::layer_companion(&delta, display_locked) {
+                let pin = css::container_query_rule(base_class, *threshold, &companion);
                 push_rule(out, pin.replace(&format!(".{base_class} {{"), &format!(":where(.{base_class}) {{")));
             }
         }
@@ -302,11 +296,8 @@ fn dump_sheet_parts(
                     &lower_delta(&delta),
                 ),
             );
-            if css::layer_needs_column_pin(&delta, display_locked) {
-                push_rule(
-                    out,
-                    format!(":where(.{base_class}-{axis}-{value}) {{ flex-direction: column }}"),
-                );
+            if let Some(companion) = css::layer_companion(&delta, display_locked) {
+                push_rule(out, format!(":where(.{base_class}-{axis}-{value}) {{ {companion} }}"));
             }
             let arm_class = format!("{base_class}-{axis}-{value}");
             for (_, _, bp, delta) in
@@ -316,12 +307,9 @@ fn dump_sheet_parts(
                 if let Some(rule) = css::breakpoint_media_rule(&arm_class, *bp, &lower_delta(delta)) {
                     push_rule(out, rule);
                 }
-                if css::layer_needs_column_pin(delta, display_locked) {
+                if let Some(companion) = css::layer_companion(delta, display_locked) {
                     if let Some(query) = css::breakpoint_media_query(*bp) {
-                        push_rule(
-                            out,
-                            format!("{query} {{ :where(.{arm_class}) {{ flex-direction: column }} }}"),
-                        );
+                        push_rule(out, format!("{query} {{ :where(.{arm_class}) {{ {companion} }} }}"));
                     }
                 }
             }
@@ -350,11 +338,8 @@ fn dump_sheet_parts(
             out,
             css::class_rule(&format!("{base_class}:where({pseudo})"), &body),
         );
-        if css::layer_needs_column_pin(&delta, display_locked) {
-            push_rule(
-                out,
-                format!(":where(.{base_class}{pseudo}) {{ flex-direction: column }}"),
-            );
+        if let Some(companion) = css::layer_companion(&delta, display_locked) {
+            push_rule(out, format!(":where(.{base_class}{pseudo}) {{ {companion} }}"));
         }
     }
 
@@ -458,11 +443,8 @@ fn dump_sheet_parts(
         // `class_rule` prepends the leading `.`; the selector already carries
         // its own, so emit the rule directly.
         push_rule(out, wrap(format!("{selector} {{ {body} }}")));
-        if !display_locked && css::flex_promoted(&rules) && rules.flex_direction.is_none() {
-            push_rule(
-                out,
-                wrap(format!(":where({selector}) {{ flex-direction: column }}")),
-            );
+        if let Some(companion) = css::layer_companion(&rules, display_locked) {
+            push_rule(out, wrap(format!(":where({selector}) {{ {companion} }}")));
         }
     }
 }
@@ -770,6 +752,33 @@ mod tests {
         assert!(nested_at < at(":hover"), "before the states");
     }
 
+    /// #3860, premint half: an arm that hides the node keeps it hidden when
+    /// a later axis's arm sets only `gap`. The later arm's inferred
+    /// `display: flex` sat in its own (0,1,0) rule after the hide and won;
+    /// native merges the arms and keeps the explicit `display: none`.
+    #[test]
+    fn regression_higher_layer_gap_reshows_hidden_node_3860_premint() {
+        use runtime_core::{DisplayKind, Length, StyleRules, StyleSheet, Tokenized};
+        let sheet = StyleSheet::new(|_vs: &runtime_core::VariantSet| StyleRules::default())
+            .variant("a_vis", "hidden", |_vs| StyleRules { display: Some(DisplayKind::None), ..Default::default() })
+            .variant("b_space", "wide", |_vs| StyleRules {
+                gap: Some(Tokenized::Literal(Length::Px(8.0))),
+                ..Default::default()
+            })
+            .premint_as("dumptest.v1.hidegap");
+        let mut out = String::new();
+        let mut fonts = FontCollector::default();
+        let base = sheet.premint_class().unwrap();
+        dump_sheet_parts(base, &sheet, &mut out, &mut fonts);
+        let wide = out
+            .lines()
+            .find(|l| l.starts_with(&format!(".{base}-b_space-wide {{")))
+            .unwrap_or_else(|| panic!("no gap arm in:\n{out}"));
+        assert!(!wide.contains("display"), "the gap arm must not re-show the node: {wide}");
+        assert!(out.contains(&format!(":where(.{base}-b_space-wide) {{ display: flex")), "{out}");
+        assert!(out.contains(&format!(".{base}-a_vis-hidden {{ display: none }}")), "{out}");
+    }
+
     /// A compound with a `__bp_*` leg must lower that leg to an `@media`
     /// PRELUDE, not a class leg: breakpoint axes are never stamped as
     /// classes (their single arms ride `@media` on the base class), so a
@@ -1066,8 +1075,8 @@ mod tests {
     fn regression_flex_pin_rides_where_rule_not_deltas() {
         let out = dump_all_css();
         assert!(
-            out.contains(":where(.iy-rack-gap-md) { flex-direction: column }"),
-            "the promoting ARM gets a scoped zero-specificity pin; got:\n{out}"
+            out.contains(":where(.iy-rack-gap-md) { display: flex; flex-direction: column }"),
+            "the promoting ARM gets a scoped zero-specificity companion; got:\n{out}"
         );
         assert!(
             !out
@@ -1085,8 +1094,8 @@ mod tests {
             .find(|l| l.starts_with(".iy-rack-gap-md"))
             .expect("gap delta present");
         assert!(
-            gap.contains("display: flex") && !gap.contains("flex-direction"),
-            "a promoting delta must not pin a direction; got:\n{gap}"
+            !gap.contains("display") && !gap.contains("flex-direction"),
+            "a promoting delta must not infer a display or pin a direction in its own rule; got:\n{gap}"
         );
         let row = out
             .lines()
@@ -1099,7 +1108,7 @@ mod tests {
         // A promoting BREAKPOINT overlay (align_items, no direction) gets
         // its pin inside the same media query, :where-scoped.
         assert!(
-            out.contains("{ :where(.iy-rack) { flex-direction: column } }"),
+            out.contains("{ :where(.iy-rack) { display: flex; flex-direction: column } }"),
             "promoting bp overlay needs a media-scoped zero-specificity pin; got:\n{out}"
         );
         // Order sanity: row's rule precedes gap's (alphabetical axes), and

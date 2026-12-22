@@ -1081,13 +1081,16 @@ The equivalence rests on two facts, both load-bearing:
   made to merge last, so on a premint build a variant beat a state
   that set the same property.
 
-A sheet whose base declares a non-flex `display` (a `display: grid`
-container) is **display-locked**: its arm/overlay deltas lower with the
-`display: flex` auto-promotion suppressed and emit no
-`flex-direction: column` pin companions, because the merged set's
-explicit display wins and the live engine never pins a grid. (A
-gap-only arm of a grid sheet used to stomp the base's `grid` back to
-`flex` from later source order.)
+An arm or overlay delta never infers `display: flex` in its own rule.
+A delta that makes the element a flex container (a `gap`-only arm, say)
+gets `display: flex` (unless it names a display) and the
+`flex-direction: column` default from a zero-specificity `:where()`
+companion scoped to the delta's own class or condition
+(`css::layer_companion`). Every explicit `display` from any layer
+(`none`, `grid`) beats it, which is the merged-set result native
+computes. A sheet whose base declares a non-flex `display` (a
+`display: grid` container) is **display-locked** and gets no
+companions at all, since the live engine never pins a grid.
 
 Compound variants premint as CSS compound selectors
 (`.iy-abc-appearance-solid.iy-abc-size-md`, specificity (0,2,0) —
@@ -1691,11 +1694,12 @@ Windows, GPU, terminal and CPU painters skip the subtree in paint, hit
 testing and their accessibility trees. A portal hidden behind another
 screen stays hidden when its style changes.
 
-A later layer that sets a flex-container property (`gap`, `align_items`,
-…) without a `display` lowers to `display: flex` on web, the same
-auto-promotion a grid gets. So when a lower layer hides a node, a higher
-layer that should keep it hidden must say `display: DisplayKind::None`
-again.
+A hidden node stays hidden when a higher layer sets only a flex-container
+property (`gap`, `align_items`, …), on every backend. Native merges the
+layers, and the explicit `display` wins. On web the layer's inferred
+`display: flex` rides a zero-specificity `:where()` rule
+(`css::layer_companion`), which loses to any explicit `display` from any
+layer.
 
 ### Layer order
 

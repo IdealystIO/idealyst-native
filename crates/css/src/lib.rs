@@ -581,10 +581,11 @@ pub fn class_rule(class_name: &str, body: &str) -> String {
 /// reset an `sm` rule's properties.
 ///
 /// A layer that turns the element into a flex container (a `gap`-only
-/// breakpoint) gets the framework's `flex-direction: column` default from a
-/// specificity-(0,0,0) `:where()` companion scoped to the same condition,
-/// as in the premint dump: inside the layer's own rule it would stomp an
-/// explicit `row` from another layer.
+/// breakpoint) gets its inferred `display: flex` and the framework's
+/// `flex-direction: column` default from a specificity-(0,0,0) `:where()`
+/// companion scoped to the same condition ([`layer_companion`]), as in the
+/// premint dump: inside the layer's own rule they would stomp an explicit
+/// `display: none` or `row` from another layer.
 ///
 /// ORDER IS LOAD-BEARING: the base's physical index must sit below every
 /// overlay's and the responsive overlays must stack ascending, because
@@ -607,22 +608,22 @@ pub fn class_rule_group(
         // which style attach never emits as an overlay.
         let Some(query) = breakpoint_media_query(*bp) else { continue };
         group_rules.push(format!("{query} {{ .{class_name} {{ {} }} }}", layer_css(overlay, locked)));
-        if layer_needs_column_pin(overlay, locked) {
-            group_rules.push(format!("{query} {{ :where(.{class_name}) {{ {COLUMN_PIN} }} }}"));
+        if let Some(companion) = layer_companion(overlay, locked) {
+            group_rules.push(format!("{query} {{ :where(.{class_name}) {{ {companion} }} }}"));
         }
     }
     for (threshold, overlay) in container_overlays {
         let query = container_query_prelude(*threshold);
         group_rules.push(format!("{query} {{ .{class_name} {{ {} }} }}", layer_css(overlay, locked)));
-        if layer_needs_column_pin(overlay, locked) {
-            group_rules.push(format!("{query} {{ :where(.{class_name}) {{ {COLUMN_PIN} }} }}"));
+        if let Some(companion) = layer_companion(overlay, locked) {
+            group_rules.push(format!("{query} {{ :where(.{class_name}) {{ {companion} }} }}"));
         }
     }
     for (bit, overlay) in state_overlays {
         let Some(pseudo) = state_pseudo(*bit) else { continue };
         group_rules.push(class_rule(&format!("{class_name}{pseudo}"), &state_layer_css(*bit, overlay, locked)));
-        if layer_needs_column_pin(overlay, locked) {
-            group_rules.push(format!(":where(.{class_name}{pseudo}) {{ {COLUMN_PIN} }}"));
+        if let Some(companion) = layer_companion(overlay, locked) {
+            group_rules.push(format!(":where(.{class_name}{pseudo}) {{ {companion} }}"));
         }
     }
     group_rules
@@ -641,16 +642,46 @@ pub fn display_locked(base: &StyleRules) -> bool {
     matches!(base.display, Some(d) if d != runtime_shared::DisplayKind::Flex)
 }
 
-/// One overlay LAYER's rule body — only what the layer sets, lowered
-/// without the flex-direction pin (that rides [`layer_needs_column_pin`]'s
-/// companion rule instead). Shared by the live engine and the premint dump
-/// so the two lower a layer identically.
-pub fn layer_css(layer: &StyleRules, display_locked: bool) -> String {
-    if display_locked {
-        rules_to_css_delta_unpromoted(layer)
-    } else {
-        rules_to_css_delta(layer)
+/// One overlay LAYER's rule body — only what the layer sets. An explicit
+/// `display` is emitted; the inferred `display: flex` and the
+/// flex-direction pin are not: they ride the layer's [`layer_companion`]
+/// rule. Shared by the live engine, SSR and the premint dump so all three
+/// lower a layer identically.
+///
+/// The promotion stays out of the layer rule because it sits at the
+/// layer's own specificity and source position: a `gap`-only `breakpoint
+/// md` would stomp `display: none` from `breakpoint sm` (or from a variant
+/// arm, a state) and show a node every native backend keeps hidden, since
+/// native merges the layers and an explicit display wins there (#3860).
+///
+/// `_display_locked` is kept for the callers' symmetry with
+/// [`layer_companion`]; the layer rule is the same either way.
+pub fn layer_css(layer: &StyleRules, _display_locked: bool) -> String {
+    rules_to_css_delta_unpromoted(layer)
+}
+
+/// The body of an overlay layer's `:where()` companion rule, scoped to the
+/// layer's own condition, or `None` when the layer needs none: for a layer
+/// that makes the element a flex container ([`flex_promoted`]),
+/// `display: flex` when the layer only infers it, plus the framework's
+/// [`COLUMN_PIN`] when it names no direction. At specificity (0,0,0) both
+/// lose to every explicit value from any layer — a `display: none` or
+/// `grid` anywhere in the cascade, a `row` direction — and still beat the
+/// browser's default `display: block`: the merged-set decision native
+/// makes, expressed in CSS. Nothing when the base locks `display`
+/// ([`display_locked`]).
+pub fn layer_companion(layer: &StyleRules, display_locked: bool) -> Option<String> {
+    if display_locked || !flex_promoted(layer) {
+        return None;
     }
+    let mut body = String::new();
+    if layer.display.is_none() {
+        push_decl(&mut body, "display", "flex");
+    }
+    if layer.flex_direction.is_none() {
+        push_decl(&mut body, "flex-direction", "column");
+    }
+    (!body.is_empty()).then_some(body)
 }
 
 /// A STATE layer's body: [`layer_css`], plus `outline:none` on a focus
@@ -666,8 +697,9 @@ pub fn state_layer_css(bit: runtime_shared::StateBits, layer: &StyleRules, displ
     }
 }
 
-/// Whether an overlay layer needs the `:where()` [`COLUMN_PIN`] companion:
-/// it makes the element a flex container and names no direction.
+/// Whether an overlay layer needs the `:where()` [`COLUMN_PIN`]: it makes
+/// the element a flex container and names no direction. The pin is one
+/// half of [`layer_companion`], which is what the lowerings emit.
 pub fn layer_needs_column_pin(layer: &StyleRules, display_locked: bool) -> bool {
     !display_locked && flex_promoted(layer) && layer.flex_direction.is_none()
 }
@@ -3423,12 +3455,42 @@ mod tests {
             &[],
         );
         let md = breakpoint_media_query(Breakpoint::Md).unwrap();
-        assert!(group.contains(&format!("{md} {{ :where(.ui-x) {{ flex-direction: column }} }}")), "{group:#?}");
         assert!(
-            group.contains(&":where(.ui-x:hover:not([disabled])) { flex-direction: column }".to_string()),
+            group.contains(&format!("{md} {{ :where(.ui-x) {{ display: flex; flex-direction: column }} }}")),
+            "{group:#?}"
+        );
+        assert!(
+            group.contains(&":where(.ui-x:hover:not([disabled])) { display: flex; flex-direction: column }".to_string()),
             "{group:#?}"
         );
         assert!(group.iter().filter(|r| !r.contains(":where(")).all(|r| !r.contains("flex-direction")), "{group:#?}");
+    }
+
+    /// #3860, web half: a node hidden by a lower layer stays hidden when a
+    /// higher layer sets only a flex-container property. The higher layer's
+    /// inferred `display: flex` sat in its own (0,1,0) rule, later in source
+    /// order, and showed a node native keeps hidden (native merges the
+    /// layers, and the explicit `display: none` wins). It now rides the
+    /// layer's `:where()` companion, which every explicit display beats.
+    #[test]
+    fn regression_higher_layer_gap_reshows_hidden_node_3860() {
+        use runtime_shared::{Breakpoint, DisplayKind, Tokenized};
+        use std::rc::Rc;
+        let hide = Rc::new(StyleRules { display: Some(DisplayKind::None), ..Default::default() });
+        let gap = Rc::new(StyleRules { gap: Some(Tokenized::Literal(Length::Px(8.0))), ..Default::default() });
+        let group = class_rule_group("ui-h", &StyleRules::default(), &[], &[(Breakpoint::Sm, hide), (Breakpoint::Md, gap)], &[]);
+        let md = breakpoint_media_query(Breakpoint::Md).unwrap();
+        let md_rule = group
+            .iter()
+            .find(|r| r.starts_with(&format!("{md} {{ .ui-h ")))
+            .unwrap_or_else(|| panic!("no md rule in {group:#?}"));
+        assert!(!md_rule.contains("display"), "the gap layer's own rule must not set display: {md_rule}");
+        assert!(md_rule.contains("gap: 8px"), "{md_rule}");
+        // The promotion is still there, at zero specificity.
+        assert!(group.iter().any(|r| r.contains(":where(.ui-h) { display: flex")), "{group:#?}");
+        // And an explicit display in a layer still emits in its own rule.
+        let sm = breakpoint_media_query(Breakpoint::Sm).unwrap();
+        assert!(group.contains(&format!("{sm} {{ .ui-h {{ display: none }} }}")), "{group:#?}");
     }
 
     /// A document-relative `assets/x.png` resolved against the page URL, so

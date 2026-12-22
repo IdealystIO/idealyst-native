@@ -552,6 +552,38 @@ fn regression_state_overlay_erases_breakpoint_arm_live_sheet() {
     );
 }
 
+/// #3860, in the browser: `breakpoint sm { display: None }` then
+/// `breakpoint md { gap }`. Native merges the layers and keeps the node
+/// hidden at md and up; web used to put the md layer's inferred
+/// `display: flex` in its own `@media` rule, later than the hide, so the
+/// node showed again. The computed style is the real cascade.
+#[wasm_bindgen_test]
+fn regression_higher_layer_gap_reshows_hidden_node_3860() {
+    use runtime_shared::{Breakpoint, DisplayKind, Length, StyleRules, Tokenized};
+    use std::rc::Rc;
+
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let win = web_glue::dom::window().unwrap();
+    let md_min = runtime_shared::breakpoints().min_width(Breakpoint::Md).unwrap();
+    let width = win.inner_width().unwrap().as_f64().unwrap() as f32;
+    assert!(width >= md_min, "the test window ({width}px) must be at md or wider for both layers to match");
+
+    let doc = win.document().unwrap();
+    let element = doc.create_element("div").unwrap();
+    doc.body().unwrap().append_child(&element).unwrap();
+    let node: web_glue::dom::Node = element.clone().unchecked_into();
+
+    let base = Rc::new(StyleRules { padding_top: Some(Tokenized::Literal(Length::Px(4.0))), ..Default::default() });
+    let hide = Rc::new(StyleRules { display: Some(DisplayKind::None), ..Default::default() });
+    let gap = Rc::new(StyleRules { gap: Some(Tokenized::Literal(Length::Px(8.0))), ..Default::default() });
+    backend.apply_styled_variants_impl(&node, &base, &[], &[(Breakpoint::Sm, hide), (Breakpoint::Md, gap)], &[]);
+
+    let cs = win.get_computed_style(&element).unwrap().unwrap();
+    assert_eq!(cs.get_property_value("display").unwrap(), "none", "a gap-only md layer must not re-show the node");
+    assert_eq!(cs.get_property_value("row-gap").unwrap(), "8px", "the md layer still applies");
+}
+
 /// `apply_styled_variants` emits an `@container (min-width: …)` rule per
 /// container overlay, and `mark_container` sets `container-type: inline-size`
 /// on the containment node — the web realization of `container (min_width: N)`.

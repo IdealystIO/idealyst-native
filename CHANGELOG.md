@@ -2308,7 +2308,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   take no input and leave the accessibility tree, on every backend. It
   works in any layer, so `breakpoint md { display: DisplayKind::Flex }`
   over a hidden base shows a bar only on wide screens, and SSR emits it
-  in the `@media` rule so a static page is right at every width. Native
+  in the `@media` rule so a static page is right at every width. A
+  higher layer that sets only a flex-container property (`gap`,
+  `align_items`) keeps a hidden node hidden on web and in premint CSS
+  too: an overlay's or arm's inferred `display: flex` now rides its
+  zero-specificity `:where()` companion (`css::layer_companion`), which
+  every explicit `display` beats, as native's merge does. Native
   backends hide the view (UIKit/AppKit `hidden`, Android `INVISIBLE`,
   GTK unmapped) and never show one they didn't hide, so a portal behind
   another screen stays hidden; Windows, GPU, terminal and CPU skip the

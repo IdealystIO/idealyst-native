@@ -129,6 +129,23 @@ fn regression_viewport_units_in_the_ssr_head_3866() {
     assert!(lg.contains("min-height: 60vh"), "{head}");
 }
 
+/// #3860: a higher breakpoint that sets only `gap` keeps a node hidden by
+/// a lower one, as native does. Its inferred `display: flex` used to sit in
+/// its own `@media` rule, later than the `display: none`, and won.
+#[test]
+fn regression_higher_layer_gap_reshows_hidden_node_3860_ssr_head() {
+    use runtime_shared::{DisplayKind, Length, Tokenized};
+    let sheet = Rc::new(
+        StyleSheet::new(|_| StyleRules { padding_top: px(4.0), ..Default::default() })
+            .variant("__bp_sm", "on", |_| StyleRules { display: Some(DisplayKind::None), ..Default::default() })
+            .variant("__bp_md", "on", |_| StyleRules { gap: Some(Tokenized::Literal(Length::Px(8.0))), ..Default::default() }),
+    );
+    let (class, head) = render(StyleApplication::new(sheet));
+    let md = rule_body(&head, &format!("(min-width: 768px) {{ .{class} "));
+    assert!(md.contains("gap") && !md.contains("display"), "the md rule must not re-show the node: {head}");
+    assert!(head.contains(&format!(":where(.{class}) {{ display: flex")), "promotion at zero specificity: {head}");
+}
+
 #[test]
 fn regression_display_none_per_breakpoint_3860_ssr_head() {
     use runtime_shared::DisplayKind;

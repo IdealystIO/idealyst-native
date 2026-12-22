@@ -1292,7 +1292,8 @@ impl caps::StyleOps for SsrBackend {
         // Each overlay is a LAYER SHARE (only what its own block sets) and
         // lowers exactly as the web backend's `css::class_rule_group` does:
         // `css::layer_css` / `css::state_layer_css`, plus a `:where()`
-        // column-pin companion for a layer that flex-promotes. Pins carry
+        // companion (`css::layer_companion`: the inferred `display: flex`
+        // and the column pin) for a layer that flex-promotes. Pins carry
         // no specificity, so their position in `<head>` is free; they ride
         // `media_rules` because that map holds whole rule strings.
         let locked = css::display_locked(base);
@@ -1307,10 +1308,10 @@ impl caps::StyleOps for SsrBackend {
                 self.state_rules
                     .entry((class.clone(), rank))
                     .or_insert_with(|| (pseudo, css::state_layer_css(*state, overlay, locked)));
-                if css::layer_needs_column_pin(overlay, locked) {
+                if let Some(companion) = css::layer_companion(overlay, locked) {
                     self.media_rules
                         .entry(format!("{class}{pseudo}~pin"))
-                        .or_insert_with(|| format!(":where(.{class}{pseudo}) {{ {} }}", css::COLUMN_PIN));
+                        .or_insert_with(|| format!(":where(.{class}{pseudo}) {{ {companion} }}"));
                 }
             }
         }
@@ -1323,10 +1324,10 @@ impl caps::StyleOps for SsrBackend {
             self.media_rules
                 .entry(format!("{class}@{}", bp.rank()))
                 .or_insert_with(|| format!("{query} {{ .{class} {{ {} }} }}", css::layer_css(overlay, locked)));
-            if css::layer_needs_column_pin(overlay, locked) {
+            if let Some(companion) = css::layer_companion(overlay, locked) {
                 self.media_rules
                     .entry(format!("{class}@{}~pin", bp.rank()))
-                    .or_insert_with(|| format!("{query} {{ :where(.{class}) {{ {} }} }}", css::COLUMN_PIN));
+                    .or_insert_with(|| format!("{query} {{ :where(.{class}) {{ {companion} }} }}"));
             }
         }
         // Container overlays → `@container (min-width: …) { .ui-<hash> { … } }`.
@@ -1339,10 +1340,10 @@ impl caps::StyleOps for SsrBackend {
             self.media_rules
                 .entry(format!("{class}@cq{:08x}", threshold.to_bits()))
                 .or_insert_with(|| format!("{query} {{ .{class} {{ {} }} }}", css::layer_css(overlay, locked)));
-            if css::layer_needs_column_pin(overlay, locked) {
+            if let Some(companion) = css::layer_companion(overlay, locked) {
                 self.media_rules
                     .entry(format!("{class}@cq{:08x}~pin", threshold.to_bits()))
-                    .or_insert_with(|| format!("{query} {{ :where(.{class}) {{ {} }} }}", css::COLUMN_PIN));
+                    .or_insert_with(|| format!("{query} {{ :where(.{class}) {{ {companion} }} }}"));
             }
         }
         let change = set_styled_class(node, &class);
