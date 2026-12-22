@@ -6,12 +6,19 @@
 //! ← {"id": 1, "ok": {"format": 1, "components": [...], ...}}
 //! → {"id": 2, "op": "render", "model": {...}, "request": {"width": 390}}
 //! ← {"id": 2, "ok": {"html": "...", "outline": [...], ...}}
+//! → {"id": 6, "op": "render", "source": "{\"format\": 3, ...}", "route": "home", "mode": "dark", "props": {}, "request": {"width": 390}}
+//! ← {"id": 6, "ok": {"html": "...", "outline": [...], "showing": {"theme": "brand", "mode": "dark"}, ...}}
 //! → {"id": 3, "op": "probe", "model": {...}, "width": 1280}
 //! → {"id": 4, "op": "spell", "items": [{"component": "idea_ui::Button", "prop": "tone", "value": {...}}]}
 //! ← {"id": 4, "error": "…"}
 //! → {"id": 5, "op": "export_site", "app": {...}, "models": {"design/index.screen.json": {...}}, "out": "/abs/dist/site"}
 //! ← {"id": 5, "ok": {"pages": [{"path": "/", "file": "index.html", "bytes": 5120, "ms": 40}], "total_bytes": 5120, "ms": 41, "notes": []}}
 //! ```
+//!
+//! A `render` with a `source` is format 3 ([`crate::v3`]): `source` is
+//! design-mcp's format-3 upload as text, and `route`, `mode`, `theme` and
+//! `props` are the stock renderer's frame controls. A `render` with a
+//! `model` is format 2. Exactly one of the two is given.
 //!
 //! Every response carries the request's `id`. Nothing else is written to
 //! stdout; the host's own diagnostics go to stderr.
@@ -31,8 +38,22 @@ use crate::HostConfig;
 enum Request {
     Vocabulary,
     Render {
-        model: Json,
+        /// A format-2 model.
+        #[serde(default)]
+        model: Option<Json>,
+        /// A format-3 upload, as text, and its frame controls.
+        #[serde(default)]
+        source: Option<String>,
+        #[serde(default)]
+        route: Option<String>,
+        #[serde(default)]
+        mode: Option<String>,
+        #[serde(default)]
+        theme: Option<String>,
+        #[serde(default)]
+        props: std::collections::BTreeMap<String, Json>,
         request: RenderRequest,
+        /// Format 2's app frame: the app and the active route id.
         frame: Option<(design_model::app::App, String)>,
     },
     Probe {
@@ -89,9 +110,23 @@ fn model(json: Json) -> Result<Model, String> {
 fn run(config: &HostConfig, vocab: &Vocabulary, req: Request) -> Result<Json, String> {
     Ok(match req {
         Request::Vocabulary => serde_json::to_value(vocab).expect("serializes"),
-        Request::Render { model: m, request, frame } => {
-            let m = model(m)?;
-            match crate::render::render_route(&m, vocab, config.install_theme, &request, frame) {
+        Request::Render { model: m, source, route, mode, theme, props, request, frame } => {
+            let v3 = source.map(|source| crate::v3::Request { source, route, mode, theme, props });
+            let rendered = match (m, v3) {
+                (Some(_), Some(_)) => return Err("a render takes a format-2 `model` or a format-3 `source`, not both".into()),
+                (None, None) => return Err("a render takes a format-2 `model` or a format-3 `source`".into()),
+                (None, Some(v3)) => {
+                    if frame.is_some() {
+                        return Err("a format-3 render draws an app's route by `route`, not `frame`".into());
+                    }
+                    if !crate::v3::is_format3(&v3.source) {
+                        return Err("`source` isn't a format-3 upload (\"format\": 3)".into());
+                    }
+                    crate::v3::render(&v3, &request, config.install_theme)
+                }
+                (Some(m), None) => crate::render::render_route(&model(m)?, vocab, config.install_theme, &request, frame),
+            };
+            match rendered {
                 Ok(r) => serde_json::to_value(r).expect("serializes"),
                 Err(e) => return Err(serde_json::to_string(&e).expect("serializes")),
             }

@@ -558,7 +558,11 @@ generate the host under `target/idealyst/<package>/design/host`.
 It links the app and kit with `previews` on and uses `brand::install`
 when detected in `src/brand.rs`, otherwise the kit's light theme. The
 protocol has five requests, `vocabulary`, `render`, `probe`, `spell` and
-`export_site`. `export_site` renders every route of an app to a folder of
+`export_site`. A `render` carrying a format-3 `source` (design-mcp's
+upload) with `route`, `mode`, `theme` and `props` draws it with
+design-live's interpreter in still mode. Its result names the theme and
+mode it drew in (`showing`). A `render` carrying a format-2 `model` draws
+that model. `export_site` renders every route of an app to a folder of
 static HTML, one `index.html` per route path titled with the route's
 label, with no script. Pages render into a sibling `<out>.tmp-<pid>`
 folder that replaces `out` only once every page is written, so a failed

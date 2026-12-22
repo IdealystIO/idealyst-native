@@ -11,7 +11,10 @@
 //!   same build the previews run.
 //! - `render`: a model at one width and theme over SSR: the HTML, a whole
 //!   document for a screenshot, the visible text and an outline of which
-//!   node's text reached the page ([`render::render`]).
+//!   node's text reached the page ([`render::render`]). A format-3 design
+//!   (design-mcp's upload, with the stock renderer's mode, theme and prop
+//!   controls) draws with design-live's interpreter in still mode
+//!   ([`v3::render`]).
 //! - `probe`: each node rendered alone under the app theme and the probe
 //!   theme, and what didn't change ([`probe::compare`]).
 //! - `spell`: prop values as `ui!` code with the imports they need, from
@@ -30,6 +33,7 @@ pub mod protocol;
 pub mod render;
 pub mod site;
 pub mod spell;
+pub mod v3;
 pub mod vocabulary;
 
 pub use protocol::serve;

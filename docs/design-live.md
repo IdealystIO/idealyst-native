@@ -154,6 +154,12 @@ and the elements inside it have the instance's id as a prefix
 (`b_tag/remove`).
 
 `Interpreter::still` builds once, for previews and static pages.
+design-host's `render` op draws a format-3 design this way for
+`design_preview --project-host` (`design_host::v3::render`). It takes the
+same upload and the same `route`, `mode`, `theme` and `props` controls as
+the stock renderer, and draws with the project's own components linked.
+It runs the app's theme install first and then installs the design's
+theme over it. A still render runs no handlers, so it reports no events.
 `v3::Pages` holds a format-3 app's pages, and
 `design_host::site::export_site_v3` publishes them through the same
 export loop as format 2. Each page carries its text and the theme's mode

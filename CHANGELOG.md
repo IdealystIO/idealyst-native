@@ -2292,6 +2292,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **design-host draws format 3** (`design-host` minor; #3910). The host's
+  `render` op takes a format-3 upload as `source`, with the stock
+  renderer's `route`, `mode`, `theme` and `props` controls, and draws it
+  with design-live's interpreter in still mode over SSR, with the
+  project's own components linked (`design_host::v3::render`). The result
+  is the format-2 `Rendered` plus `showing` (the theme and mode drawn).
+  A `render` with a format-2 `model` is unchanged.
+
 - **`idealyst catalog gaps` and the declarative gap list** (`idealyst-cli`
   minor; #3886). `idealyst catalog gaps --crate <name>` lists a crate's
   components whose catalog verdict is "not declarative", grouped by

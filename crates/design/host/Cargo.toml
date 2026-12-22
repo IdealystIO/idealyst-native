@@ -18,6 +18,8 @@ backend-ssr = { workspace = true }
 design-model = { workspace = true }
 # The walker that builds a model's nodes, shared with live designs in apps.
 design-live = { workspace = true, features = ["previews"] }
+# A format-3 render (`src/v3.rs`) reads the manifest its upload carries.
+design-manifest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 # The docs app's public-name resolver (`exports`) parses crate sources.
@@ -27,6 +29,10 @@ proc-macro2 = { version = "1", features = ["span-locations"] }
 
 idea-ui = { workspace = true }
 idea-ui-layout = { workspace = true, features = ["previews"] }
+
+[dev-dependencies]
+# `tests/format3.rs` builds the manifest a format-3 upload carries.
+design-manifest = { workspace = true, features = ["generate"] }
 
 [build-dependencies]
 design-codegen = { workspace = true }

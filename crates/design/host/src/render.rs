@@ -66,6 +66,10 @@ pub struct Rendered {
     /// What the preview couldn't show as the app will (a slot's value, a
     /// `code` node).
     pub notes: Vec<String>,
+    /// The theme and mode a format-3 render drew in ([`crate::v3`]);
+    /// `None` for format 2, which draws in the app's own theme.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub showing: Option<crate::v3::Showing>,
 }
 
 /// One node in a render's outline.
@@ -73,7 +77,8 @@ pub struct Rendered {
 pub struct OutlineEntry {
     pub depth: usize,
     pub id: String,
-    /// The component's name, or `if` / `for` / `code`.
+    /// The component's name, or `if` / `for` / `code` (format 3: the
+    /// primitive, `match`, `slot <name>`, `native <Name>`).
     pub what: String,
     /// The node's literal text props.
     pub texts: Vec<String>,
@@ -117,7 +122,7 @@ pub fn render_route(
     let text = rendered_text(&page.html, &page.head_css);
     let outline = outline(model, &text);
     let document = backend_ssr::render_document(&page, None, None, None);
-    Ok(Rendered { html: page.html, head_css: page.head_css, document, text, outline, notes })
+    Ok(Rendered { html: page.html, head_css: page.head_css, document, text, outline, notes, showing: None })
 }
 
 /// Render only the node `only` (its regions and children left out) when

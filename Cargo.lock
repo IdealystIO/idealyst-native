@@ -3645,6 +3645,7 @@ dependencies = [
  "backend-ssr",
  "design-codegen",
  "design-live",
+ "design-manifest",
  "design-model",
  "idea-ui",
  "idea-ui-layout",
