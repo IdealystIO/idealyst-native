@@ -84,6 +84,21 @@ enter fade's first frame. Its portal root is placed as the browser's is
 `data-ssr-portal`), so it covers the page instead of sitting in document
 flow. Tests: `crates/backend/ssr/tests/open_overlay.rs`.
 
+## Accessibility in the static HTML
+
+Every primitive writes the role and ARIA attributes the web backend writes
+on its live element, from the same table
+(`AccessibilityProps::dom_attributes`): a `text` with `a11y_role =
+Role::Header` is `<span role="heading">`, a view with `Role::List` and a
+label is `<div role="list" aria-label="…">`, `a11y_hidden` is
+`aria-hidden="true"`, and a primitive with an inferred role (toggle
+`switch`, spinner `progressbar`, icon `img`, virtualizer `list`) carries it
+with no authored role. Crawlers and readers without JavaScript get the
+page's headings and landmarks, and hydration (which adopts by tag) finds
+the attributes already in place. A bag replaced during the render (a
+pressable's `a11y_state`) is written as it stands when the page is
+serialized. Tests: `crates/backend/ssr/tests/a11y_attributes.rs`.
+
 ## Static export
 
 `export_site` crawls every literal route the app's navigators declare and

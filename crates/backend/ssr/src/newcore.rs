@@ -574,11 +574,15 @@ fn run_children(runs: &[runtime_shared::TextRun]) -> Vec<NodeRef> {
 }
 
 impl caps::TextOps for SsrBackend {
-    fn create_text(&mut self, content: &str, _a11y: &AccessibilityProps) -> Self::Node {
+    fn create_text(&mut self, content: &str, a11y: &AccessibilityProps) -> Self::Node {
         let mut node = HtmlNode::new("span");
         node.text = Some(content.to_string());
         node.is_text = true;
-        nref(node)
+        // No inferred role, as on web: a text span is announced by its
+        // content; an authored role (a heading) or label still prints.
+        let node = nref(node);
+        crate::apply_a11y_attrs(&node, a11y, None);
+        node
     }
 
     // The web backend's `mark_selectable`, so a hydrated selectable text
@@ -602,7 +606,7 @@ impl caps::TextOps for SsrBackend {
     fn create_styled_text(
         &mut self,
         runs: &[runtime_shared::TextRun],
-        _a11y: &AccessibilityProps,
+        a11y: &AccessibilityProps,
     ) -> Self::Node {
         // Same structure the web backend builds live (outer <span>,
         // one child per run — a `<span>`, or an `<a href>` for a link —
@@ -614,7 +618,9 @@ impl caps::TextOps for SsrBackend {
         let mut outer = HtmlNode::new("span");
         outer.is_text = true;
         outer.children = run_children(runs);
-        nref(outer)
+        let outer = nref(outer);
+        crate::apply_a11y_attrs(&outer, a11y, None);
+        outer
     }
 
     // Styled runs re-realize from the theme cohort, which can run during
@@ -640,11 +646,14 @@ impl caps::ButtonOps for SsrBackend {
         _on_click: &runtime_shared::Action,
         _leading_icon: Option<&runtime_shared::primitives::icon::IconData>,
         _trailing_icon: Option<&runtime_shared::primitives::icon::IconData>,
-        _a11y: &AccessibilityProps,
+        a11y: &AccessibilityProps,
     ) -> Self::Node {
         let mut node = HtmlNode::new("button");
         node.text = Some(label.to_string());
-        nref(node)
+        // `<button>` carries its role; only an authored one prints.
+        let node = nref(node);
+        crate::apply_a11y_attrs(&node, a11y, None);
+        node
     }
 
     fn update_button_label(&mut self, node: &Self::Node, label: &str) {
@@ -661,14 +670,16 @@ impl caps::ImageOps for SsrBackend {
         &mut self,
         src: &str,
         alt: Option<&str>,
-        _a11y: &AccessibilityProps,
+        a11y: &AccessibilityProps,
     ) -> Self::Node {
         let mut node = HtmlNode::new("img");
         if let Some(url) = self.resolve_image_src(src) {
             node.attrs.push(("src", url));
         }
         node.attrs.push(("alt", alt.unwrap_or("").to_string()));
-        nref(node)
+        let node = nref(node);
+        crate::apply_a11y_attrs(&node, a11y, None);
+        node
     }
 
     fn update_image_src(&mut self, node: &Self::Node, src: &str) {
@@ -712,7 +723,7 @@ impl caps::IconOps for SsrBackend {
         &mut self,
         data: &runtime_shared::primitives::icon::IconData,
         color: Option<&runtime_shared::Color>,
-        _a11y: &AccessibilityProps,
+        a11y: &AccessibilityProps,
     ) -> Self::Node {
         // Emit the same `<svg>` structure the web backend produces so
         // `WebBackend::hydrate` can adopt the SSR node by tag-matching
@@ -755,7 +766,10 @@ impl caps::IconOps for SsrBackend {
             path.attrs.push(("stroke-dashoffset", "0".to_string()));
             svg.children.push(nref(path));
         }
-        nref(svg)
+        // `role="img"` unless authored otherwise, as the web icon writes.
+        let svg = nref(svg);
+        crate::apply_a11y_attrs(&svg, a11y, Some(Role::Image));
+        svg
     }
 }
 
@@ -763,7 +777,7 @@ impl caps::LinkOps for SsrBackend {
     fn create_link(
         &mut self,
         config: runtime_shared::primitives::link::LinkConfig,
-        _a11y: &AccessibilityProps,
+        a11y: &AccessibilityProps,
     ) -> Self::Node {
         let mut node = HtmlNode::new("a");
         // Same de-defaulting reset as the web link primitive (strip the
@@ -775,7 +789,9 @@ impl caps::LinkOps for SsrBackend {
             node.attrs.push(("target", "_blank".to_string()));
             node.attrs.push(("rel", "noopener noreferrer".to_string()));
         }
-        nref(node)
+        let node = nref(node);
+        crate::apply_a11y_attrs(&node, a11y, None);
+        node
     }
 }
 
@@ -792,7 +808,7 @@ impl caps::TextInputOps for SsrBackend {
         _on_key_down: Option<runtime_shared::primitives::key::KeyDownHandler>,
         _on_blur: Option<runtime_shared::primitives::text_input::BlurHandler>,
         secure: bool,
-        _a11y: &AccessibilityProps,
+        a11y: &AccessibilityProps,
     ) -> Self::Node {
         let mut node = HtmlNode::new("input");
         node.attrs
@@ -801,7 +817,9 @@ impl caps::TextInputOps for SsrBackend {
         if let Some(p) = placeholder {
             node.attrs.push(("placeholder", p.to_string()));
         }
-        nref(node)
+        let node = nref(node);
+        crate::apply_a11y_attrs(&node, a11y, None);
+        node
     }
 
     fn update_text_input_value(&mut self, node: &Self::Node, value: &str) {
@@ -851,7 +869,7 @@ impl caps::TextInputOps for SsrBackend {
         _max_rows: Option<u32>,
         _on_change: Rc<dyn Fn(String)>,
         _on_key_down: Option<runtime_shared::primitives::key::KeyDownHandler>,
-        _a11y: &AccessibilityProps,
+        a11y: &AccessibilityProps,
     ) -> Self::Node {
         let mut node = HtmlNode::new("textarea");
         node.text = Some(initial_value.to_string());
@@ -861,7 +879,9 @@ impl caps::TextInputOps for SsrBackend {
         if !wrap {
             node.attrs.push(("wrap", "off".to_string()));
         }
-        nref(node)
+        let node = nref(node);
+        crate::apply_a11y_attrs(&node, a11y, None);
+        node
     }
 
     fn update_text_area_value(&mut self, node: &Self::Node, value: &str) {
@@ -874,14 +894,17 @@ impl caps::ToggleOps for SsrBackend {
         &mut self,
         initial_value: bool,
         _on_change: Rc<dyn Fn(bool)>,
-        _a11y: &AccessibilityProps,
+        a11y: &AccessibilityProps,
     ) -> Self::Node {
         let mut node = HtmlNode::new("input");
         node.attrs.push(("type", "checkbox".to_string()));
         if initial_value {
             node.attrs.push(("checked", String::new()));
         }
-        nref(node)
+        // `role="switch"`, as the web toggle writes.
+        let node = nref(node);
+        crate::apply_a11y_attrs(&node, a11y, Some(Role::Switch));
+        node
     }
 
     fn update_toggle_value(&mut self, node: &Self::Node, value: bool) {
@@ -901,7 +924,7 @@ impl caps::SliderOps for SsrBackend {
         max: f32,
         step: Option<f32>,
         _on_change: Rc<dyn Fn(f32)>,
-        _a11y: &AccessibilityProps,
+        a11y: &AccessibilityProps,
     ) -> Self::Node {
         let mut node = HtmlNode::new("input");
         node.attrs.push(("type", "range".to_string()));
@@ -911,7 +934,9 @@ impl caps::SliderOps for SsrBackend {
             node.attrs.push(("step", s.to_string()));
         }
         node.attrs.push(("value", initial_value.to_string()));
-        nref(node)
+        let node = nref(node);
+        crate::apply_a11y_attrs(&node, a11y, None);
+        node
     }
 
     fn update_slider_value(&mut self, node: &Self::Node, value: f32) {
@@ -924,10 +949,13 @@ impl caps::ActivityIndicatorOps for SsrBackend {
         &mut self,
         _size: runtime_shared::primitives::activity_indicator::ActivityIndicatorSize,
         _color: Option<&runtime_shared::Color>,
-        _a11y: &AccessibilityProps,
+        a11y: &AccessibilityProps,
     ) -> Self::Node {
-        // Spinner animation is the live bundle's job; reserve a slot.
-        nref(HtmlNode::new("div"))
+        // Spinner animation is the live bundle's job; reserve a slot that
+        // already says `role="progressbar"`, as the web spinner does.
+        let node = nref(HtmlNode::new("div"));
+        crate::apply_a11y_attrs(&node, a11y, Some(Role::Spinner));
+        node
     }
 }
 
@@ -940,7 +968,7 @@ impl caps::ScrollOps for SsrBackend {
         &mut self,
         axis: runtime_shared::ScrollAxis,
         _on_scroll: Option<Rc<dyn Fn(f32, f32)>>,
-        _a11y: &AccessibilityProps,
+        a11y: &AccessibilityProps,
     ) -> Self::Node {
         let mut node = HtmlNode::new("div");
         node.scroll = true;
@@ -950,7 +978,9 @@ impl caps::ScrollOps for SsrBackend {
         if axis.scrolls_x() {
             node.attrs.push((css::HSCROLL_MARKER_ATTR, String::new()));
         }
-        nref(node)
+        let node = nref(node);
+        crate::apply_a11y_attrs(&node, a11y, None);
+        node
     }
 }
 
@@ -967,12 +997,15 @@ impl caps::VirtualizerOps for SsrBackend {
         _callbacks: runtime_shared::VirtualizerCallbacks<Self::Node>,
         _overscan: f32,
         _layout: runtime_shared::VirtualLayout,
-        _a11y: &AccessibilityProps,
+        a11y: &AccessibilityProps,
     ) -> Self::Node {
         // First paint emits the scroll container only; the live bundle
         // mounts visible rows on boot. (Row pre-rendering for SEO of
-        // virtualized content is a later enhancement.)
-        nref(HtmlNode::new("div"))
+        // virtualized content is a later enhancement.) `role="list"`, as
+        // the web virtualizer writes.
+        let node = nref(HtmlNode::new("div"));
+        crate::apply_a11y_attrs(&node, a11y, Some(Role::List));
+        node
     }
 }
 
@@ -986,9 +1019,11 @@ impl caps::GraphicsOps for SsrBackend {
         _on_ready: runtime_shared::primitives::graphics::OnReady,
         _on_resize: runtime_shared::primitives::graphics::OnResize,
         _on_lost: runtime_shared::primitives::graphics::OnLost,
-        _a11y: &AccessibilityProps,
+        a11y: &AccessibilityProps,
     ) -> Self::Node {
-        nref(HtmlNode::new("canvas"))
+        let node = nref(HtmlNode::new("canvas"));
+        crate::apply_a11y_attrs(&node, a11y, None);
+        node
     }
 }
 
@@ -1008,19 +1043,25 @@ impl caps::PortalOps for SsrBackend {
         target: runtime_shared::primitives::portal::PortalTarget,
         _on_dismiss: Option<Rc<dyn Fn()>>,
         _trap_focus: bool,
-        _a11y: &AccessibilityProps,
+        a11y: &AccessibilityProps,
     ) -> Self::Node {
         use runtime_shared::primitives::portal::PortalTarget;
         let placement = match &target {
             PortalTarget::Viewport(p) => css::portal_viewport_placement_css(*p),
             PortalTarget::Anchor { .. } => css::PORTAL_CENTER_CSS,
-            PortalTarget::Named(_) => return nref(HtmlNode::new("div")),
+            PortalTarget::Named(_) => {
+                let node = nref(HtmlNode::new("div"));
+                crate::apply_a11y_attrs(&node, a11y, None);
+                return node;
+            }
         };
         let mut node = HtmlNode::new("div");
         node.attrs.push((css::SSR_PORTAL_ATTR, String::new()));
         node.style = Some(format!("{} {}", css::PORTAL_ROOT_BASE_STYLE, placement));
         self.has_portal = true;
-        nref(node)
+        let node = nref(node);
+        crate::apply_a11y_attrs(&node, a11y, None);
+        node
     }
 }
 
@@ -1042,15 +1083,18 @@ impl caps::ExternalOps for SsrBackend {
         _type_id: std::any::TypeId,
         _type_name: &'static str,
         _payload: &Rc<dyn std::any::Any>,
-        _a11y: &AccessibilityProps,
+        a11y: &AccessibilityProps,
     ) -> Self::Node {
         // Third-party primitives register a scene-`Registry` handler
         // (`codeblock::register`, `table::register`, …) and never
         // reach this method — the registry realizes their real DOM so
         // hydration adopts it. `create_external` therefore only serves
         // `missing_primitive_placeholder`: an empty host `<div>` the
-        // client bundle fills in.
-        nref(HtmlNode::new("div"))
+        // client bundle fills in, with the attributes the web external
+        // host writes.
+        let node = nref(HtmlNode::new("div"));
+        crate::apply_a11y_attrs(&node, a11y, None);
+        node
     }
 }
 
@@ -1393,7 +1437,16 @@ impl caps::AssetOps for SsrBackend {
 // A11y + animation + introspection
 // ===========================================================================
 
-impl caps::A11yOps for SsrBackend {}
+impl caps::A11yOps for SsrBackend {
+    /// A bag replaced during the render (a pressable's `a11y_state`
+    /// binding settling, a presence placeholder) rewrites the node's
+    /// attributes as the web backend's `update_accessibility` does, so the
+    /// HTML carries the state at serialization time rather than the
+    /// state at creation.
+    fn update_accessibility(&mut self, node: &Self::Node, a11y: &AccessibilityProps, inferred_role: Option<Role>) {
+        crate::apply_a11y_attrs(node, a11y, inferred_role);
+    }
+}
 
 impl caps::AnimationOps for SsrBackend {}
 

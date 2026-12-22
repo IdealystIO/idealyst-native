@@ -6847,6 +6847,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **backend-ssr** — Server-rendered and exported pages carry the role and
+  ARIA attributes the web backend writes, on every primitive (#3852). A
+  `text` with `Role::Header` was a bare `<span>`, so an SSG page had no
+  headings, and forms, icons, links, images and spinners dropped their
+  labels, hints and roles until the bundle hydrated. Each `create_*` now
+  writes the web backend's table (`AccessibilityProps::dom_attributes`,
+  same inferred role per primitive: toggle `switch`, spinner
+  `progressbar`, icon `img`, virtualizer `list`), and
+  `update_accessibility` rewrites them. Hydration adopts by tag, so it is
+  unaffected. [SSR](docs/ssr.md#accessibility-in-the-static-html).
+
 - **design-mcp** — The live preview's studio keeps a design file that
   stops parsing in its sidebar, marked "can't read", and clears the mark
   when the file is fixed, without a reload. A deleted file says

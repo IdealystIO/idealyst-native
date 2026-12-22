@@ -143,6 +143,18 @@ core's testimony with no way to recover it. So:
   (backend-ssr) and backend-web's
   `regression_unstyled_view_is_a_flex_column_like_native`.
 
+- **2026-12-22, inferred a11y roles** — `static_kitchen_sink.html`: the
+  icon's `<svg>` gained ` role="img"`, the toggle's `<input>` gained
+  ` role="switch"` and the activity indicator's `<div>` gained
+  ` role="progressbar"`. The old core ignored the a11y bag on every
+  primitive but the pressable, so the static HTML had none of the roles
+  the web backend writes on the same elements (LumiTask #3852: SSG pages
+  had no headings until hydration). Hydration adopts by tag, so the
+  cursor is unaffected; those three attributes are the only bytes that
+  moved and no minted class hash moved. Pinned by
+  `regression_ssr_drops_a11y_attributes_on_text_and_views`
+  (`tests/a11y_attributes.rs`).
+
 **Amended 2026-10-23** (`<pre>` margin reset): every `.head.css` gained
 exactly one rule, `:where(pre) { margin: 0; }`, appended to the base reset
 (`css::PRE_MARGIN_RESET`, right after `VIEW_FLEX_RESET`). The UA stylesheet's

@@ -241,6 +241,29 @@ fn remove_attr(node: &NodeRef, name: &'static str) {
     node.borrow_mut().attrs.retain(|(k, _)| *k != name);
 }
 
+/// Write the accessibility attributes `web::a11y::apply` writes for the
+/// same bag and inferred role (one table,
+/// [`AccessibilityProps::dom_attributes`]): each present attribute is set,
+/// each absent one removed. Every `create_*` calls it with the inferred
+/// role the web backend's matching `create_*` passes, so a heading, list or
+/// `aria-hidden` decoration is in the static HTML that crawlers and no-JS
+/// readers see, and the hydrated element keeps what the server sent
+/// (hydration adopts by tag; the client rewrites the same values).
+///
+/// [`AccessibilityProps::dom_attributes`]: runtime_shared::accessibility::AccessibilityProps::dom_attributes
+pub(crate) fn apply_a11y_attrs(
+    node: &NodeRef,
+    a11y: &runtime_shared::accessibility::AccessibilityProps,
+    inferred_role: Option<runtime_shared::accessibility::Role>,
+) {
+    for (attr, value) in a11y.dom_attributes(inferred_role) {
+        match value {
+            Some(value) => set_attr(node, attr, value.to_string()),
+            None => remove_attr(node, attr),
+        }
+    }
+}
+
 /// Set a kind's keyboard attributes on `node` and remove the rest.
 pub(crate) fn apply_keyboard_attrs(
     node: &NodeRef,
