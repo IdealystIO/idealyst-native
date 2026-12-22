@@ -268,8 +268,10 @@ pub fn prop_control(attr: TokenStream, item: TokenStream) -> TokenStream {
 
 /// `#[derive(PropControl)]` on a unit-only enum: a choice control with
 /// one key per variant (its name), spelled `Enum::Variant` in a Usage
-/// snippet and imported from the enum's own module. Expands to nothing
-/// without `previews`, like [`prop_control`].
+/// snippet and imported from the enum's own module. The control exists
+/// only under `design-live`, like [`prop_control`]; every build gets the
+/// `DeclarativeChoice` marker `#[component(declarative)]` checks a choice
+/// prop against, and a `catalog` build the enum's `ChoiceTypeEntry`.
 pub fn derive_prop_control(input: TokenStream) -> TokenStream {
     let input = parse_or_return!(input => syn::DeriveInput);
     let syn::Data::Enum(data) = &input.data else {
@@ -287,15 +289,27 @@ pub fn derive_prop_control(input: TokenStream) -> TokenStream {
         )
         .to_compile_error();
     }
-    if !cfg!(feature = "design-live") {
-        return TokenStream::new();
-    }
     let ty = &input.ident;
     let ty_str = ty.to_string();
     let idents: Vec<&syn::Ident> = data.variants.iter().map(|v| &v.ident).collect();
     let keys: Vec<String> = idents.iter().map(|i| i.to_string()).collect();
+    // In every build: the enum is a choice a `#[component(declarative)]`
+    // prop may take (D-18), and a catalog build lists its keys.
+    #[cfg(feature = "catalog")]
+    let catalog = mcp_emit::choice_type(&ty_str, &keys);
+    #[cfg(not(feature = "catalog"))]
+    let catalog = TokenStream::new();
+    let declarative = finish(quote! {
+        #[automatically_derived]
+        impl ::runtime_vocabulary::declarative::DeclarativeChoice for #ty {}
+        #catalog
+    });
+    if !cfg!(feature = "design-live") {
+        return declarative;
+    }
     let codes: Vec<String> = keys.iter().map(|k| format!("{ty_str}::{k}")).collect();
     quote! {
+        #declarative
         #[automatically_derived]
         impl ::runtime_core::previews::PropControl for #ty {
             fn control() -> ::runtime_core::previews::Control {
@@ -511,6 +525,10 @@ fn emit_component_fn(
     hot_split: bool,
     authored: Option<syn::Block>,
 ) -> proc_macro2::TokenStream {
+    // `#[component(declarative)]`'s gate and the catalog's declarative
+    // registrations, read off the fn as authored, once: the remote split
+    // below re-enters with `authored` set.
+    let declarative = if authored.is_none() { declarative_tokens(&attr, &item_fn) } else { proc_macro2::TokenStream::new() };
     #[cfg_attr(not(feature = "catalog"), allow(unused_variables))]
     let authored = authored.unwrap_or_else(|| (*item_fn.block).clone());
     // `#[component(remote)]`: split the body off by build kind, then run the
@@ -522,7 +540,7 @@ fn emit_component_fn(
         };
         let attr = component_attr::ComponentAttr { remote: false, no_import: true, ..attr };
         let emitted = emit_component_fn(attr, component, hot_split, Some(authored));
-        return quote::quote! { #emitted #extra };
+        return quote::quote! { #emitted #extra #declarative };
     }
     // Unmigrated-shape rejection — loud, named, never silent (repo
     // rule: an unmigrated feature must fail with its migration status).
@@ -795,7 +813,28 @@ fn emit_component_fn(
         #mcp_registration
         #external_registration
         #import_registration
+        #declarative
     })
+}
+
+/// `#[component(declarative)]`'s compile errors (or choice-type checks),
+/// and under `catalog` the component's `DeclarativeVerdict` (plus its
+/// `DeclarativeEntry` when opted in). Nothing at all for a plain component
+/// outside a catalog build: the lowering doesn't run.
+fn declarative_tokens(attr: &component_attr::ComponentAttr, item_fn: &ItemFn) -> proc_macro2::TokenStream {
+    if !attr.declarative && !cfg!(feature = "catalog") {
+        return proc_macro2::TokenStream::new();
+    }
+    let defaults: Vec<(String, syn::Expr)> = attr.defaults.iter().map(|d| (d.name.to_string(), d.expr.clone())).collect();
+    let lowering = runtime_macros_declarative::lower_component(item_fn, &defaults);
+    let name = item_fn.sig.ident.to_string();
+    let mut out = proc_macro2::TokenStream::new();
+    if attr.declarative {
+        out.extend(runtime_macros_declarative::gate(&name, &lowering));
+    }
+    #[cfg(feature = "catalog")]
+    out.extend(mcp_emit::declarative(&name, &lowering, attr.declarative));
+    out
 }
 
 /// Wrap a component fn's body in `component_scope(move || { … })` — the

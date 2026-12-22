@@ -1,0 +1,5 @@
+error: `Counted` is not declarative: n: calls the function `std::process::id`, which is code
+ --> tests/declarative_ui/impure_let.rs:9:13
+  |
+9 |     let n = std::process::id();
+  |             ^^^

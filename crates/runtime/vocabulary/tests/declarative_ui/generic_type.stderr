@@ -1,0 +1,5 @@
+error: `Any` is not declarative: Any: a generic component; the format names concrete prop types
+ --> tests/declarative_ui/generic_type.rs:8:11
+  |
+8 | pub fn Any<T: Clone + 'static>(x: T) -> Element {
+  |           ^

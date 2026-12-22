@@ -137,6 +137,9 @@ pub struct ResolvedCatalog {
     values: Vec<&'static crate::ValueEntry>,
     previews: Vec<&'static crate::PreviewEntry>,
     controls: Vec<crate::parts::ControlsDoc>,
+    declarative: Vec<&'static crate::DeclarativeEntry>,
+    declarative_verdicts: Vec<&'static crate::DeclarativeVerdict>,
+    choice_types: Vec<&'static crate::ChoiceTypeEntry>,
 }
 
 impl ResolvedCatalog {
@@ -164,6 +167,9 @@ impl ResolvedCatalog {
         cat.values = crate::values().collect();
         cat.previews = crate::previews().collect();
         cat.controls = crate::parts::ControlsDoc::registered();
+        cat.declarative = crate::declarative_entries().collect();
+        cat.declarative_verdicts = crate::declarative_verdicts().collect();
+        cat.choice_types = crate::choice_types().collect();
         cat
     }
 
@@ -220,6 +226,9 @@ impl ResolvedCatalog {
         cat.values = slice_vec::<ValueEntry>(&value);
         cat.previews = previews_from_json(&value);
         cat.controls = crate::parts::ControlsDoc::from_json(&value);
+        cat.declarative = slice_vec::<crate::DeclarativeEntry>(&value);
+        cat.declarative_verdicts = slice_vec::<crate::DeclarativeVerdict>(&value);
+        cat.choice_types = slice_vec::<crate::ChoiceTypeEntry>(&value);
         Ok(cat)
     }
 
@@ -338,6 +347,20 @@ impl ResolvedCatalog {
     }
     pub fn icon_sets(&self) -> &[&'static crate::IconSetEntry] {
         &self.icon_sets
+    }
+    /// The lowered definitions of `#[component(declarative)]`s, as
+    /// registered (see [`crate::declarative`]).
+    pub fn declarative_entries(&self) -> &[&'static crate::DeclarativeEntry] {
+        &self.declarative
+    }
+    /// Every component's declarative verdict, as registered (see
+    /// [`ResolvedCatalog::declarative_verdict`] for the resolved one).
+    pub fn declarative_verdicts(&self) -> &[&'static crate::DeclarativeVerdict] {
+        &self.declarative_verdicts
+    }
+    /// Every `#[derive(PropControl)]` enum's keys.
+    pub fn choice_types(&self) -> &[&'static crate::ChoiceTypeEntry] {
+        &self.choice_types
     }
     pub fn values(&self) -> &[&'static crate::ValueEntry] {
         &self.values

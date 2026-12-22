@@ -11465,12 +11465,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "runtime-macros-declarative"
+version = "0.1.0"
+dependencies = [
+ "design-manifest",
+ "design-model",
+ "proc-macro2",
+ "quote",
+ "runtime-macros-parse",
+ "serde_json",
+ "syn 2.0.117",
+]
+
+[[package]]
 name = "runtime-macros-expand"
 version = "10.0.0"
 dependencies = [
  "prettyplease",
  "proc-macro2",
  "quote",
+ "runtime-macros-declarative",
  "runtime-macros-parse",
  "runtime-template",
  "sha2 0.10.9",

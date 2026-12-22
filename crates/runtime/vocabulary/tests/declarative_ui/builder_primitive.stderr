@@ -1,0 +1,13 @@
+error: `Built` is not declarative: Built: builds primitives with builder calls; write the body as one `ui!` call
+ --> tests/declarative_ui/builder_primitive.rs:9:5
+  |
+9 |     view(Vec::new()).into_element()
+  |     ^^^^
+
+warning: unused import: `ui`
+ --> tests/declarative_ui/builder_primitive.rs:2:33
+  |
+2 | use runtime_macros::{component, ui};
+  |                                 ^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default

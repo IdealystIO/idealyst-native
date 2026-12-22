@@ -1,0 +1,5 @@
+error: `Keys` is not declarative: on_key: a handler that returns a value, which an action can't answer
+ --> tests/declarative_ui/event_returns_value.rs:8:66
+  |
+8 | pub fn Keys(#[prop(required)] on_key: std::rc::Rc<dyn Fn(u32) -> bool>) -> Element {
+  |                                                                  ^^^^

@@ -15,8 +15,9 @@
 //!    skipping everything `#[cfg]`'d off for a host dev build ([`Cfg`]).
 //! 2. **Expand** every item a catalog macro is attached to —
 //!    `#[component]`, `#[lazy_component]`, `#[props]`,
-//!    `#[derive(IdealystSchema)]`, `#[idealyst_tool]`, `recipe!`,
-//!    `doc_scope!`, `stylesheet!`, `component_styles!` — by calling the macro's own expansion in
+//!    `#[derive(IdealystSchema)]`, `#[derive(PropControl)]`,
+//!    `#[idealyst_tool]`, `recipe!`, `doc_scope!`, `stylesheet!`,
+//!    `component_styles!` — by calling the macro's own expansion in
 //!    `runtime-macros-expand`, then process the output again, just as
 //!    rustc would (a `#[props]` struct's output still carries its
 //!    `#[derive(IdealystSchema)]`). `macro_rules!` that expand to catalog
@@ -130,6 +131,9 @@ pub(crate) const CATALOG_TYPES: &[&str] = &[
     "StyleTokenSetEntry",
     "StylesheetEntry",
     "ComponentStylesEntry",
+    "DeclarativeEntry",
+    "DeclarativeVerdict",
+    "ChoiceTypeEntry",
     "StylePropertySetEntry",
     "GuideEntry",
     "SdkEntry",
@@ -503,7 +507,7 @@ fn rust_files(dir: &Path) -> Vec<PathBuf> {
 
 /// Whether `tokens` (a macro body) use a catalog macro: one of the
 /// [`ATTR_MACROS`] as an attribute, `#[tokens(…)]` (a `#[derive(Tokens)]`
-/// theme), `IdealystSchema`, `recipe!`, `doc_scope!`, `stylesheet!`,
+/// theme), `IdealystSchema`, `PropControl`, `recipe!`, `doc_scope!`, `stylesheet!`,
 /// `component_styles!`, a catalog type or
 /// the catalog crate (a registration by hand), or a macro in `triggers`.
 fn mentions_catalog(tokens: &TokenStream, triggers: &HashSet<String>) -> bool {
@@ -521,7 +525,7 @@ fn mentions_catalog(tokens: &TokenStream, triggers: &HashSet<String>) -> bool {
             }
             TokenTree::Ident(id) => {
                 let s = id.to_string();
-                if s == "IdealystSchema" || s == "__mcp" || s == "mcp_catalog" || CATALOG_TYPES.contains(&s.as_str()) {
+                if s == "IdealystSchema" || s == "PropControl" || s == "__mcp" || s == "mcp_catalog" || CATALOG_TYPES.contains(&s.as_str()) {
                     return true;
                 }
                 let bang = matches!(tts.get(i + 1), Some(TokenTree::Punct(p)) if p.as_char() == '!');
@@ -656,8 +660,18 @@ impl Scanner<'_> {
             };
             return self.expansion(out, &ctx.inside(line));
         }
-        if derives_schema(&item.attrs) {
-            let out = runtime_macros_expand::derive_idealyst_schema(item.tokens());
+        // A type may derive both; each derive sees the item as written.
+        let schema = derives(&item.attrs, "IdealystSchema");
+        let choice = derives(&item.attrs, "PropControl");
+        if schema || choice {
+            let mut out = TokenStream::new();
+            if schema {
+                out.extend(runtime_macros_expand::derive_idealyst_schema(item.tokens()));
+            }
+            // A unit-only enum's keys, as its `ChoiceTypeEntry`.
+            if choice {
+                out.extend(runtime_macros_expand::derive_prop_control(item.tokens()));
+            }
             return self.expansion(out, &ctx.inside(item.line));
         }
         if derives_token_theme(&item.attrs) {
@@ -733,10 +747,10 @@ fn derives_token_theme(attrs: &[Attribute]) -> bool {
         })
 }
 
-/// Whether `#[derive(…)]` among `attrs` names `IdealystSchema`.
-fn derives_schema(attrs: &[Attribute]) -> bool {
+/// Whether `#[derive(…)]` among `attrs` names the derive `name`.
+fn derives(attrs: &[Attribute], name: &str) -> bool {
     attrs.iter().filter(|a| a.path().is_ident("derive")).any(|a| {
         a.parse_args_with(syn::punctuated::Punctuated::<syn::Path, syn::Token![,]>::parse_terminated)
-            .is_ok_and(|paths| paths.iter().any(|p| last_ident(p).as_deref() == Some("IdealystSchema")))
+            .is_ok_and(|paths| paths.iter().any(|p| last_ident(p).as_deref() == Some(name)))
     })
 }

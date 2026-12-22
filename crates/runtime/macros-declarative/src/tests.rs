@@ -1,0 +1,401 @@
+use quote::quote;
+use serde_json::{json, Value as Json};
+
+use crate::{lower_component, Lowered, Reason, ReasonKind};
+
+fn lower(tokens: proc_macro2::TokenStream) -> Result<Lowered, Vec<Reason>> {
+    let item: syn::ItemFn = syn::parse2(tokens).expect("a fn");
+    lower_component(&item, &[])
+}
+
+fn ok(tokens: proc_macro2::TokenStream) -> Json {
+    match lower(tokens) {
+        Ok(l) => l.definition,
+        Err(r) => panic!("expected the component to lower, got {:?}", r.iter().map(|r| (&r.at, r.kind, &r.message)).collect::<Vec<_>>()),
+    }
+}
+
+fn refused(tokens: proc_macro2::TokenStream) -> Vec<(String, ReasonKind, String)> {
+    match lower(tokens) {
+        Ok(l) => panic!("expected a refusal, got {}", l.definition),
+        Err(r) => r.into_iter().map(|r| (r.at, r.kind, r.message)).collect(),
+    }
+}
+
+fn kinds(tokens: proc_macro2::TokenStream) -> Vec<ReasonKind> {
+    refused(tokens).into_iter().map(|(_, k, _)| k).collect()
+}
+
+/// The props of a definition, by name.
+fn prop<'a>(def: &'a Json, name: &str) -> &'a Json {
+    def["props"].as_array().unwrap().iter().find(|p| p["name"] == name).unwrap_or_else(|| panic!("no prop {name}"))
+}
+
+/// Replace the catalog-time placeholders the way the resolver does for
+/// these tests' types, so the result can be read by design-model.
+fn resolve_placeholders(v: &mut Json) {
+    match v {
+        Json::Object(o) => {
+            if let Some(Json::String(name)) = o.get("choice_type").cloned() {
+                let keys = match name.as_str() {
+                    "ChipSize" => json!(["Sm", "Md"]),
+                    "BadgeTone" => json!(["Neutral", "Primary", "Danger"]),
+                    _ => json!([]),
+                };
+                o.clear();
+                o.insert("choice".into(), keys);
+                return;
+            }
+            o.values_mut().for_each(resolve_placeholders);
+        }
+        Json::Array(a) => a.iter_mut().for_each(resolve_placeholders),
+        _ => {}
+    }
+}
+
+/// §9.2's Badge lowers to §5.10's body and props (sheet names stay
+/// `<Type>.<slot>` until WP-J attaches the sheets).
+#[test]
+fn badge_lowers_to_the_spec_shape() {
+    let def = ok(quote! {
+        /// A small status or count pill.
+        #[component(declarative)]
+        pub fn Badge(
+            #[prop(default = "")] #[prop(label)] label: String,
+            #[prop(default = BadgeTone::Neutral)] tone: BadgeTone,
+            icon: Option<IconData>,
+            on_remove: Option<Rc<dyn Fn()>>,
+            #[prop(default = "Remove", label)] remove_label: String,
+        ) -> Element {
+            ui! {
+                view(style = BadgeStyles::root().tone(tone)) {
+                    if icon.is_some() { icon(data = icon, size = 14.0) }
+                    text(style = BadgeStyles::label()) { label }
+                    if on_remove.is_some() {
+                        pressable(on_click = on_remove, a11y_label = remove_label, style = BadgeStyles::close()) {
+                            icon(data = icons_lucide::X, size = 12.0)
+                        }
+                    }
+                }
+            }
+        }
+    });
+    assert_eq!(def["format"], 3);
+    assert_eq!(def["kind"], "component");
+    assert_eq!(def["name"], "Badge");
+    assert_eq!(def["doc"], "A small status or count pill.");
+    assert_eq!(prop(&def, "label"), &json!({"name": "label", "type": "text", "default": {"text": ""}, "label": true}));
+    assert_eq!(prop(&def, "tone"), &json!({"name": "tone", "type": {"choice_type": "BadgeTone"}, "default": {"choice": "Neutral"}}));
+    assert_eq!(prop(&def, "icon"), &json!({"name": "icon", "type": "icon", "optional": true}));
+    assert_eq!(prop(&def, "on_remove"), &json!({"name": "on_remove", "type": {"event": []}, "optional": true}));
+    assert_eq!(prop(&def, "remove_label")["default"], json!({"text": "Remove"}));
+    assert_eq!(
+        def["body"],
+        json!([{ "id": "n0", "c": "view",
+            "props": { "style": {"sheet": "BadgeStyles.root", "axes": {"tone": {"prop": "tone"}}} },
+            "children": [
+                { "id": "n1", "if": {"is_set": {"prop": "icon"}}, "then": [
+                    { "id": "n2", "c": "icon", "props": { "data": {"prop": "icon"}, "size": {"number": 14} } } ] },
+                { "id": "n3", "c": "text", "props": { "style": {"sheet": "BadgeStyles.label"}, "content": {"prop": "label"} } },
+                { "id": "n4", "if": {"is_set": {"prop": "on_remove"}}, "then": [
+                    { "id": "n5", "c": "pressable",
+                      "props": { "style": {"sheet": "BadgeStyles.close"}, "a11y_label": {"prop": "remove_label"},
+                                 "on_click": {"emit": "on_remove"} },
+                      "children": [ { "id": "n6", "c": "icon", "props": { "data": {"icon": "lucide::x"}, "size": {"number": 12} } } ] } ] }
+            ] }])
+    );
+}
+
+/// The lowered Badge, placeholders resolved, is a format-3 definition
+/// design-model reads.
+#[test]
+fn a_lowered_definition_loads_as_format_3() {
+    let mut def = ok(quote! {
+        pub fn Badge(#[prop(default = BadgeTone::Neutral)] tone: BadgeTone, label: String,
+                     on_change: Option<Rc<dyn Fn(bool)>>, #[prop(default = false)] checked: bool) -> Element {
+            ui! {
+                pressable(on_click = move || on_change(!checked)) {
+                    text { "{label}!" }
+                    match tone { BadgeTone::Danger => { text { "!" } } _ => {} }
+                }
+            }
+        }
+    });
+    resolve_placeholders(&mut def);
+    let loaded = design_model::v3::Definition::load(&def.to_string()).expect("loads");
+    assert_eq!(loaded.name, "Badge");
+    assert_eq!(loaded.body.len(), 1);
+}
+
+/// T-9: a plain `let`, an `if` value and a `let` over another `let` lower
+/// by substitution, the `if` as `select`.
+#[test]
+fn t9_pure_lets_lower_by_substitution_and_select() {
+    let def = ok(quote! {
+        pub fn Chip(#[prop(default = false)] compact: bool, label: String) -> Element {
+            let size = if compact { ChipSize::Sm } else { ChipSize::Md };
+            let shown = label;
+            let again = shown;
+            let pad = if compact { 8.0 } else { 12.5 };
+            ui! { view(style = ChipStyles::root().size(size), gap = pad) { text { again } } }
+        }
+    });
+    let select = json!({"select": [{"prop": "compact"}, {"choice": "Sm"}, {"choice": "Md"}]});
+    assert_eq!(def["body"][0]["props"]["style"], json!({"sheet": "ChipStyles.root", "axes": {"size": select}}));
+    assert_eq!(def["body"][0]["props"]["gap"], json!({"select": [{"prop": "compact"}, {"number": 8}, {"number": 12.5}]}));
+    assert_eq!(def["body"][0]["children"][0]["props"]["content"], json!({"prop": "label"}));
+}
+
+/// T-9: `x.to_string()`, `theme()` and `let mut` in a `let` are refused
+/// with `impure_let`, each at the binding's name.
+#[test]
+fn t9_impure_lets_are_refused() {
+    let r = refused(quote! {
+        pub fn Chip(label: String) -> Element {
+            let a = label.to_string();
+            let b = theme();
+            let mut c = 1;
+            let d = 1 + 2;
+            let (e, f) = (1, 2);
+            ui! { text { label } }
+        }
+    });
+    let at: Vec<(&str, ReasonKind)> = r.iter().map(|(a, k, _)| (a.as_str(), *k)).collect();
+    assert_eq!(
+        at,
+        [
+            ("a", ReasonKind::ImpureLet),
+            ("b", ReasonKind::ImpureLet),
+            ("c", ReasonKind::ImpureLet),
+            ("d", ReasonKind::ImpureLet),
+            ("(e, f)", ReasonKind::ImpureLet),
+        ]
+    );
+    assert!(r[0].2.contains("`.to_string()`"), "{}", r[0].2);
+    assert!(r[1].2.contains("`theme`"), "{}", r[1].2);
+}
+
+/// §6.2's Tooltip: local state is `needs_signals` at the binding.
+#[test]
+fn local_state_needs_signals() {
+    let r = refused(quote! {
+        pub fn Tooltip(label: String) -> Element {
+            let open = signal(false);
+            ui! { text { label } }
+        }
+    });
+    assert_eq!(r, [("open".to_string(), ReasonKind::NeedsSignals, "local state: needs pass-2 declarative signals".to_string())]);
+}
+
+/// Every reason kind of §7 has a component that is refused with it (the
+/// compile-fail half lives in `tests/compile_fail.rs`; the catalog's
+/// verdict half in catalog-scan's tests).
+#[test]
+fn each_reason_kind_has_a_refusal() {
+    use ReasonKind::*;
+    let cases: Vec<(ReasonKind, proc_macro2::TokenStream)> = vec![
+        (Shape, quote! { fn A() -> Element { make() } }),
+        (Shape, quote! { fn A() -> Element { log(); ui! { view() } } }),
+        (NeedsSignals, quote! { fn A(value: Signal<bool>) -> Element { ui! { view() } } }),
+        (Handle, quote! { fn A(r: Ref<ViewHandle>) -> Element { ui! { view(bind = r) } } }),
+        (ClosureChild, quote! { fn A() -> Element { ui! { view { move || ui! { view() } } } } }),
+        (CodeExpression, quote! { fn A(n: f32) -> Element { ui! { view(gap = n * 2.0) } } }),
+        (EventReturnsValue, quote! { fn A(on_key: Rc<dyn Fn(u32) -> bool>) -> Element { ui! { view() } } }),
+        (BorrowedEvent, quote! { fn A(on_paste: Rc<dyn Fn()>) -> Element { ui! { text_input(on_paste = move |e: &PasteEvent| on_paste()) } } }),
+        (GenericType, quote! { fn A<T: Clone>(x: T) -> Element { ui! { view() } } }),
+        (BuilderPrimitive, quote! { fn A() -> Element { view().child(text("x")) } }),
+        (SheetNotData, quote! { fn A(s: StyleSource) -> Element { ui! { view(style = s) } } }),
+        (UnknownPrimitive, quote! { fn A() -> Element { ui! { view { portal(target) } } } }),
+        (ImpureLet, quote! { fn A(x: String) -> Element { let y = x.len(); ui! { view() } } }),
+        (Animation, quote! { fn A() -> Element { let a = animated!(0.0); ui! { view() } } }),
+    ];
+    for (want, tokens) in cases {
+        let got = kinds(tokens.clone());
+        assert!(got.contains(&want), "{want:?} expected for `{tokens}`, got {got:?}");
+    }
+    // `choice_not_enumerable` is decided where the type's keys are known:
+    // a compile error from the bound the macro emits per choice prop, and
+    // the catalog's resolver. Here the prop records its type for both.
+    let l = lower(quote! { fn A(size: Size) -> Element { ui! { view() } } }).unwrap();
+    assert_eq!(l.choice_types.iter().map(|c| (c.at.as_str(), c.name.as_str())).collect::<Vec<_>>(), [("size", "Size")]);
+    assert_eq!(ReasonKind::ALL.len(), 14);
+    for k in ReasonKind::ALL {
+        assert_eq!(ReasonKind::parse(k.as_str()), Some(k));
+    }
+}
+
+/// §6.2: Field's `on_key_down` is a primitive prop that isn't data.
+#[test]
+fn a_not_data_primitive_prop_is_refused_by_the_table() {
+    let r = refused(quote! {
+        fn Field(on_key: Rc<dyn Fn()>) -> Element { ui! { text_input(on_key_down = move |_| on_key()) } }
+    });
+    assert_eq!(r[0].0, "text_input.on_key_down");
+    assert_eq!(r[0].1, ReasonKind::EventReturnsValue);
+}
+
+#[test]
+fn graphics_and_when_are_refused_primitives() {
+    assert_eq!(kinds(quote! { fn A() -> Element { ui! { graphics() } } }), [ReasonKind::Handle]);
+}
+
+/// §5.7: emit with a computed argument, pass-through arguments, an event
+/// argument from a loop item, navigate, open_url, a registered action
+/// (listed in `uses`) and a slot fn.
+#[test]
+fn events_lower_to_actions() {
+    let def = ok(quote! {
+        fn Tabs(tabs: Vec<TabItem>, active: String, on_change: Rc<dyn Fn(String)>, on_toggle: Rc<dyn Fn(bool)>,
+                #[prop(default = false)] checked: bool, url: String) -> Element {
+            ui! {
+                view {
+                    for tab in tabs, key = tab.id {
+                        pressable(on_click = move || on_change(tab.id), a11y_role = Role::Tab,
+                                  style = TabsStyles::tab().active(active == tab.id)) {
+                            text { "{tab}" }
+                        }
+                    }
+                    toggle(value = checked, on_change = on_toggle)
+                    button(label = "Go", on_click = move || navigate("settings"))
+                    button(label = "Web", on_click = move || open_url(url))
+                    button(label = "Toast", on_click = move || action::toast_show("saved"))
+                    button(label = "Save", on_click = move || save_profile())
+                    button(label = "Flip", on_click = move || on_toggle(!checked))
+                }
+            }
+        }
+    });
+    let kids = &def["body"][0]["children"];
+    let each = &kids[0];
+    assert_eq!(each["for"], json!({"prop": "tabs"}));
+    assert_eq!(each["as"], "tab");
+    assert_eq!(each["key"], json!({"item": "tab", "field": "id"}));
+    let press = &each["body"][0]["props"];
+    assert_eq!(press["on_click"], json!({"emit": "on_change", "args": [{"item": "tab", "field": "id"}]}));
+    assert_eq!(press["a11y_role"], json!({"choice": "Tab"}));
+    assert_eq!(press["style"]["axes"]["active"], json!({"eq": [{"prop": "active"}, {"item": "tab", "field": "id"}]}));
+    assert_eq!(kids[1]["props"]["on_change"], json!({"emit": "on_toggle", "args": [{"arg": 0}]}));
+    assert_eq!(kids[2]["props"]["on_click"], json!({"navigate": "settings"}));
+    assert_eq!(kids[3]["props"]["on_click"], json!({"open_url": {"prop": "url"}}));
+    assert_eq!(kids[4]["props"]["on_click"], json!({"action": "toast.show", "args": [{"text": "saved"}]}));
+    assert_eq!(kids[5]["props"]["on_click"], json!({"slot_fn": "save_profile"}));
+    assert_eq!(kids[6]["props"]["on_click"], json!({"emit": "on_toggle", "args": [{"not": {"prop": "checked"}}]}));
+    assert_eq!(def["uses"], json!(["toast.show"]));
+    assert_eq!(prop(&def, "tabs")["type"], json!({"list": {"record_type": "TabItem"}}));
+    assert_eq!(prop(&def, "on_change")["type"], json!({"event": ["text"]}));
+}
+
+#[test]
+fn a_handler_doing_two_things_is_refused() {
+    let r = refused(quote! {
+        fn A(on_a: Rc<dyn Fn()>) -> Element { ui! { button(on_click = move || { on_a(); on_a() }) } }
+    });
+    assert_eq!(r[0].1, ReasonKind::CodeExpression);
+    assert!(r[0].2.contains("more than one call"), "{}", r[0].2);
+}
+
+/// §5.3: slots placed by name, `if let Some(x) = slot`, a component's
+/// named slot filled with a `ui!` value, `match` arms by key.
+#[test]
+fn slots_matches_and_components() {
+    let def = ok(quote! {
+        fn Card(children: Vec<Element>, leading: Option<Element>, #[prop(default = Size::Md)] size: Size,
+                #[prop(tone_group = "category", default = tone::Danger)] tone: ToneRef) -> Element {
+            ui! {
+                view {
+                    if let Some(l) = leading { view { l } }
+                    children
+                    match size { Size::Sm => { text { "small" } } _ => {} }
+                    Panel(header = ui! { text { "Head" } }, tone = tone) { Divider() }
+                }
+            }
+        }
+    });
+    let kids = &def["body"][0]["children"];
+    assert_eq!(kids[0]["if"], json!({"is_set": {"prop": "leading"}}));
+    assert_eq!(kids[0]["then"][0]["children"][0]["slot"], "leading");
+    assert_eq!(kids[1]["slot"], "children");
+    assert_eq!(kids[2]["match"], json!({"prop": "size"}));
+    assert_eq!(kids[2]["arms"]["Sm"][0]["props"]["content"], json!({"text": "small"}));
+    assert_eq!(kids[2]["arms"]["_"], json!([]));
+    assert_eq!(kids[3]["c"], "Panel");
+    assert_eq!(kids[3]["slots"]["header"][0]["props"]["content"], json!({"text": "Head"}));
+    assert_eq!(kids[3]["props"]["tone"], json!({"prop": "tone"}));
+    assert_eq!(kids[3]["children"][0]["c"], "Divider");
+    assert_eq!(prop(&def, "children")["type"], "children");
+    assert_eq!(prop(&def, "leading"), &json!({"name": "leading", "type": "slot", "optional": true}));
+    assert_eq!(prop(&def, "tone"), &json!({"name": "tone", "type": {"tone": "category"}, "default": {"tone": "danger"}}));
+}
+
+/// An f-string becomes a template with `{{`/`}}` escapes kept as text.
+#[test]
+fn text_templates() {
+    let def = ok(quote! {
+        fn Hello(name: String) -> Element { ui! { text { "Hi {name}, {{x}}" } } }
+    });
+    assert_eq!(def["body"][0]["props"]["content"], json!({"template": ["Hi ", {"prop": "name"}, ", {x}"]}));
+}
+
+/// `not_data::NOT_DATA` and the refused primitives are the manifest's
+/// not-data props and refused primitives, exactly.
+#[test]
+fn not_data_table_matches_the_manifest() {
+    use design_manifest::{Data, Reason as M};
+    let manifest = design_manifest::generate();
+    let kind = |r: M| match r {
+        M::Handle => ReasonKind::Handle,
+        M::ClosureChild => ReasonKind::ClosureChild,
+        M::CodeExpression => ReasonKind::CodeExpression,
+        M::EventReturnsValue => ReasonKind::EventReturnsValue,
+        M::BorrowedEvent => ReasonKind::BorrowedEvent,
+        M::GenericType => ReasonKind::GenericType,
+    };
+    let mut from_manifest = Vec::new();
+    for p in manifest.primitives.iter().filter(|p| p.tag && p.allowed()) {
+        for prop in &p.props {
+            if let Data::No { reason, .. } = &prop.data {
+                if prop.name != "ref" {
+                    from_manifest.push((p.name.clone(), prop.name.clone(), kind(*reason)));
+                }
+            }
+        }
+    }
+    let mut table: Vec<(String, String, ReasonKind)> =
+        crate::not_data::NOT_DATA.iter().map(|(p, n, k, _)| (p.to_string(), n.to_string(), *k)).collect();
+    from_manifest.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    table.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    assert_eq!(table, from_manifest, "update not_data::NOT_DATA from the manifest");
+
+    let mut refused: Vec<&str> = manifest.primitives.iter().filter(|p| p.tag && !p.allowed()).map(|p| p.name.as_str()).collect();
+    refused.sort();
+    let mut ours: Vec<&str> = crate::not_data::REFUSED_PRIMITIVES.iter().map(|(p, ..)| *p).collect();
+    ours.sort();
+    assert_eq!(ours, refused);
+    let mut untagged: Vec<&str> = manifest.primitives.iter().filter(|p| !p.tag).map(|p| p.name.as_str()).collect();
+    untagged.retain(|p| !crate::not_data::UNTAGGED_PRIMITIVES.contains(p));
+    assert!(untagged.is_empty(), "untagged primitives missing from UNTAGGED_PRIMITIVES: {untagged:?}");
+}
+
+/// Regression: reason messages quoted code with `TokenStream::to_string`,
+/// which spaces differently under rustc (`stub_view()`) and under
+/// proc_macro2's fallback (`stub_view ()`), so a scanned catalog never
+/// matched the compiled one. The rendering is now one fixed spacing.
+#[test]
+fn regression_quoted_code_renders_the_same_under_both_token_streams() {
+    let cases: &[(proc_macro2::TokenStream, &str)] = &[
+        (quote! { stub_view() }, "stub_view()"),
+        (quote! { String::new }, "String::new"),
+        (quote! { n * 2.0 }, "n * 2.0"),
+        (quote! { move || ui! { view() } }, "move || ui! { view() }"),
+        (quote! { a == !b && xs[0].len() > -1 }, "a == !b && xs[0].len() > -1"),
+        (quote! { (e, f) }, "(e, f)"),
+        (quote! { |e: &PasteEvent| f(e) }, "| e: &PasteEvent | f(e)"),
+        (quote! { vec![1, 2] }, "vec![1, 2]"),
+    ];
+    for (ts, want) in cases {
+        assert_eq!(crate::value::tokens(ts), *want);
+        // The same text, re-lexed by the fallback, renders the same.
+        let relexed: proc_macro2::TokenStream = want.parse().unwrap();
+        assert_eq!(crate::value::tokens(&relexed), *want);
+    }
+}

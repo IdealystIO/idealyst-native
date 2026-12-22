@@ -1,0 +1,5 @@
+error: `Paste` is not declarative: text_input.on_paste: takes a borrowed event payload, which is not data
+ --> tests/declarative_ui/borrowed_event.rs:9:22
+  |
+9 |     ui! { text_input(on_paste = move |_e: &PasteEvent| on_paste()) }
+  |                      ^^^^^^^^

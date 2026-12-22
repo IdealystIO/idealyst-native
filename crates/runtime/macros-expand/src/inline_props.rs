@@ -522,12 +522,29 @@ impl Parse for PropArgList {
                 "static" => PropArgEntry::Static,
                 "reactive" => PropArgEntry::Reactive,
                 "optional" | "into" => PropArgEntry::Noop,
+                // The declarative lowering's prop marks (docs/specs/3868 §9.4):
+                // `label` (replaceable text), `updates = prop` (the prop an
+                // event reports), `tone_group = "…"` (a `ToneRef`'s group).
+                // They change nothing in the Rust component; the lowering
+                // reads them off the authored signature.
+                "label" => PropArgEntry::Noop,
+                "updates" => {
+                    let _: Token![=] = input.parse()?;
+                    let _: Expr = input.parse()?;
+                    PropArgEntry::Noop
+                }
+                "tone_group" => {
+                    let _: Token![=] = input.parse()?;
+                    let _: syn::LitStr = input.parse()?;
+                    PropArgEntry::Noop
+                }
                 other => {
                     return Err(syn::Error::new(
                         ident.span(),
                         format!(
                             "unknown prop argument `{other}`; supported: `default = expr`, \
-                             `example = expr`, `required`, `static`, `reactive`, `optional`, `into`"
+                             `example = expr`, `required`, `static`, `reactive`, `optional`, `into`, \
+                             `label`, `updates = prop`, `tone_group = \"…\"`"
                         ),
                     ));
                 }

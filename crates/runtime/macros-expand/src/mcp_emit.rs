@@ -423,4 +423,114 @@ mod emission_tests {
             }
         }
     }
+
+    /// Every component registers a `DeclarativeVerdict`; only an opted-in
+    /// one that lowers registers its definition; the remote split doesn't
+    /// register either twice (docs/specs/3868-design-primitives.md §9.1).
+    #[test]
+    fn declarative_registrations() {
+        let src = quote! { pub fn Pill(label: String) -> Element { ui! { text { "{label}" } } } };
+        let plain = expand(quote!(), src.clone());
+        assert_eq!(plain.matches("DeclarativeVerdict{").count(), 1, "{plain}");
+        assert!(plain.contains("declarative:true"), "{plain}");
+        assert!(!plain.contains("DeclarativeEntry{"), "not opted in: {plain}");
+
+        let opted = expand(quote!(declarative), src.clone());
+        assert_eq!(opted.matches("DeclarativeEntry{").count(), 1, "{opted}");
+        assert!(opted.contains(r#"\"name\":\"Pill\""#), "the definition JSON: {opted}");
+
+        let remote = expand(quote!(remote), src);
+        assert_eq!(remote.matches("DeclarativeVerdict{").count(), 1, "once across the remote split: {remote}");
+
+        let native = expand(quote!(), quote! { pub fn Odd() -> Element { make() } });
+        assert!(native.contains("declarative:false") && native.contains(r#"kind:"shape""#), "{native}");
+    }
+
+    /// `derive(PropControl)` marks the enum as a choice in every build,
+    /// and under `catalog` registers its keys.
+    #[test]
+    fn prop_control_registers_its_choice_keys() {
+        let out: String = crate::derive_prop_control(quote! { pub enum Tone { Neutral, Danger } })
+            .to_string()
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        assert!(out.contains("declarative::DeclarativeChoiceforTone"), "{out}");
+        assert!(out.contains(r#"ChoiceTypeEntry{module_path:module_path!(),name:"Tone",keys:&["Neutral","Danger"]"#), "{out}");
+    }
+}
+
+/// The declarative registrations of one `#[component]`
+/// (docs/specs/3868-design-primitives.md §7, §9.1): a `DeclarativeVerdict`
+/// for every component, and for an `opted_in` one that lowers, its
+/// definition as a `DeclarativeEntry`. `lowering` is
+/// `runtime_macros_declarative::lower_component`'s answer for the fn as
+/// authored.
+#[cfg_attr(not(feature = "catalog"), allow(dead_code))]
+pub(crate) fn declarative(
+    name: &str,
+    lowering: &Result<runtime_macros_declarative::Lowered, Vec<runtime_macros_declarative::Reason>>,
+    opted_in: bool,
+) -> TokenStream2 {
+    let (declarative, reasons, choice_types, record_types) = match lowering {
+        Ok(l) => {
+            let mut choices: Vec<String> = Vec::new();
+            for c in &l.choice_types {
+                if !choices.contains(&c.name) {
+                    choices.push(c.name.clone());
+                }
+            }
+            (true, Vec::new(), choices, l.record_types.clone())
+        }
+        Err(r) => (false, r.clone(), Vec::new(), Vec::new()),
+    };
+    let reasons = reasons.iter().map(|r| {
+        let (at, kind, message) = (&r.at, r.kind.as_str(), &r.message);
+        quote! {
+            ::runtime_core::__mcp::DeclarativeReason { at: #at, kind: #kind, message: #message }
+        }
+    });
+    let verdict = quote! {
+        ::runtime_core::__mcp::inventory::submit! {
+            ::runtime_core::__mcp::DeclarativeVerdict {
+                module_path: module_path!(),
+                name: #name,
+                declarative: #declarative,
+                reasons: &[ #(#reasons),* ],
+                choice_types: &[ #(#choice_types),* ],
+                record_types: &[ #(#record_types),* ],
+            }
+        }
+    };
+    let entry = match lowering {
+        Ok(l) if opted_in => {
+            let json = l.definition.to_string();
+            quote! {
+                ::runtime_core::__mcp::inventory::submit! {
+                    ::runtime_core::__mcp::DeclarativeEntry {
+                        module_path: module_path!(),
+                        name: #name,
+                        json: #json,
+                    }
+                }
+            }
+        }
+        _ => TokenStream2::new(),
+    };
+    quote! { #verdict #entry }
+}
+
+/// A `#[derive(PropControl)]` enum's `ChoiceTypeEntry`: its keys, which is
+/// how the catalog lists a choice prop's keys (D-18).
+#[cfg_attr(not(feature = "catalog"), allow(dead_code))]
+pub(crate) fn choice_type(name: &str, keys: &[String]) -> TokenStream2 {
+    quote! {
+        ::runtime_core::__mcp::inventory::submit! {
+            ::runtime_core::__mcp::ChoiceTypeEntry {
+                module_path: module_path!(),
+                name: #name,
+                keys: &[ #(#keys),* ],
+            }
+        }
+    }
 }

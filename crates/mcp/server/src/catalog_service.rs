@@ -1067,6 +1067,12 @@ pub struct ListRequest {
     /// Restrict to one crate (`my-app` or `my_app`).
     #[serde(default)]
     pub app: Option<String>,
+    // Components only: `true` keeps those a design can hold as data
+    // (declarative), `false` the ones it places as native boxes. A `//`
+    // comment, so the schema carries no description: its long form is
+    // the `list` section of the catalog docs.
+    #[serde(default)]
+    pub declarative: Option<bool>,
 }
 
 /// A catalog slice whose entries `describe` returns in full. The plural
@@ -1559,8 +1565,11 @@ impl CatalogService {
         Parameters(req): Parameters<ListRequest>,
     ) -> Result<CallToolResult, McpError> {
         let args = Parameters(FilterRequest { filter: req.filter, app: req.app });
+        if req.declarative.is_some() && !matches!(req.kind, ListKind::Component) {
+            return Err(McpError::invalid_params("`declarative` filters components only (kind = \"component\")", None));
+        }
         match req.kind {
-            ListKind::Component => self.list_components(args).await,
+            ListKind::Component => self.list_components_where(args, req.declarative).await,
             ListKind::Primitive => self.list_primitives(args).await,
             ListKind::Macro => self.list_macros(args).await,
             ListKind::Utility => self.list_utilities(args).await,
@@ -1704,8 +1713,22 @@ impl CatalogService {
     /// List the project's components ({ app, name, fqn, summary }); narrow with `filter`, then `describe`.
     async fn list_components(
         &self,
-        Parameters(req): Parameters<FilterRequest>,
+        req: Parameters<FilterRequest>,
     ) -> Result<CallToolResult, McpError> {
+        self.list_components_where(req, None).await
+    }
+
+    /// [`Self::list_components`], each row with its declarative verdict
+    /// (`declarative`: `true`, `false`, or `null` from a catalog without
+    /// verdicts), keeping only rows whose verdict is `declarative` when
+    /// given (docs/specs/3868-design-primitives.md §7).
+    async fn list_components_where(
+        &self,
+        Parameters(req): Parameters<FilterRequest>,
+        declarative: Option<bool>,
+    ) -> Result<CallToolResult, McpError> {
+        let verdict = |cat: &ResolvedCatalog, e: &ComponentEntry| cat.declarative_verdict(e).map(|v| v.declarative);
+        let wanted = |v: Option<bool>| declarative.is_none() || v == declarative;
         let mut json: Vec<serde_json::Value> = Vec::new();
 
         let live = self.live_apps();
@@ -1735,7 +1758,8 @@ impl CatalogService {
             sorted.sort_by_key(|e| (e.module_path, e.name));
             for e in sorted {
                 let fqn = format!("{}::{}::{}", app.name, e.module_path, e.name);
-                if !matches_filter(&req.filter, &[e.name, &fqn]) {
+                let v = verdict(&cat, e);
+                if !matches_filter(&req.filter, &[e.name, &fqn]) || !wanted(v) {
                     continue;
                 }
                 json.push(serde_json::json!({
@@ -1743,6 +1767,7 @@ impl CatalogService {
                     "name": e.name,
                     "fqn": fqn,
                     "summary": doc_summary(e.docs),
+                    "declarative": v,
                 }));
             }
         }
@@ -1764,7 +1789,8 @@ impl CatalogService {
                 // them all), so this is what tells two apps' components
                 // apart.
                 let origin = mcp_catalog::origin_crate(e.module_path);
-                if !app_matches(req.app.as_deref(), origin) {
+                let v = verdict(&cat, e);
+                if !app_matches(req.app.as_deref(), origin) || !wanted(v) {
                     continue;
                 }
                 json.push(serde_json::json!({
@@ -1772,6 +1798,7 @@ impl CatalogService {
                     "name": e.name,
                     "fqn": fqn,
                     "summary": doc_summary(e.docs),
+                    "declarative": v,
                 }));
             }
         } else {
@@ -4996,7 +5023,7 @@ fn entry_to_json(
     // "how do I use it" context. A recipe is linked if it primarily
     // demonstrates this component OR merely uses it in its body.
     let recipes = recipes_json_for(cat, entry.name);
-    serde_json::json!({
+    let mut json = serde_json::json!({
         "name": entry.name,
         "module_path": entry.module_path,
         "fqn": format!("{}::{}", entry.module_path, entry.name),
@@ -5007,7 +5034,24 @@ fn entry_to_json(
         "params": params,
         "composes": composes,
         "recipes": recipes,
-    })
+    });
+    // Whether a design holds it as data, and if not, why
+    // (docs/specs/3868-design-primitives.md §7): `declarative` as on a
+    // `list` row, `placement` (`declarative`, or `native`: an opaque box
+    // drawn by its preview) and, on a no, `declarative_reasons`. `null`
+    // from a catalog built without verdicts.
+    match cat.declarative_verdict(entry) {
+        Some(v) => {
+            let v = v.to_json();
+            json["declarative"] = v["declarative"].clone();
+            json["placement"] = v["placement"].clone();
+            if let Some(reasons) = v.get("reasons") {
+                json["declarative_reasons"] = reasons.clone();
+            }
+        }
+        None => json["declarative"] = serde_json::Value::Null,
+    }
+    json
 }
 
 /// Resolve a component param's props struct to its per-field docs
@@ -5617,6 +5661,75 @@ mod tests {
     pub fn list_components_regression_canary() -> Element {
         // `view(..)` returns a builder, not an `Element` — coerce it.
         ::runtime_core::IntoElement::into_element(::runtime_core::view(::std::vec::Vec::new()))
+    }
+
+    /// A component a design can hold as data
+    /// (docs/specs/3868-design-primitives.md §7), beside the canary above,
+    /// whose builder body makes it native.
+    mod declarative_canary {
+        use runtime_core::{ui, Element};
+        use runtime_macros::component;
+
+        /// A labelled canary.
+        #[allow(dead_code)]
+        #[component(declarative)]
+        pub fn DeclarativeCanary(label: String) -> Element {
+            ui! { text { "{label}" } }
+        }
+    }
+
+    async fn list_with(svc: &CatalogService, declarative: Option<bool>) -> Result<CallToolResult, McpError> {
+        svc.list(Parameters(ListRequest { kind: ListKind::Component, filter: Some("canary".into()), app: None, declarative }))
+            .await
+    }
+
+    /// `list` rows carry the verdict, and `declarative=true`/`false` keeps
+    /// one side.
+    #[tokio::test]
+    async fn list_components_shows_and_filters_the_declarative_verdict() {
+        let svc = CatalogService::with_robot_mode(false, None);
+        let rows = parse_array(&list_with(&svc, None).await.unwrap());
+        let verdict = |name: &str| {
+            rows.as_array().unwrap().iter().find(|r| r["name"] == name).unwrap_or_else(|| panic!("no {name}: {rows}"))["declarative"].clone()
+        };
+        assert_eq!(verdict("DeclarativeCanary"), serde_json::json!(true));
+        assert_eq!(verdict("list_components_regression_canary"), serde_json::json!(false));
+
+        let yes = component_names(&list_with(&svc, Some(true)).await.unwrap());
+        assert!(yes.contains(&"DeclarativeCanary".to_string()) && !yes.contains(&"list_components_regression_canary".to_string()), "{yes:?}");
+        let no = component_names(&list_with(&svc, Some(false)).await.unwrap());
+        assert!(!no.contains(&"DeclarativeCanary".to_string()) && no.contains(&"list_components_regression_canary".to_string()), "{no:?}");
+
+        // The filter is about components; on another kind it is refused,
+        // not silently ignored.
+        let err = svc
+            .list(Parameters(ListRequest { kind: ListKind::Type, filter: None, app: None, declarative: Some(true) }))
+            .await
+            .unwrap_err();
+        assert!(err.message.contains("components only"), "{err:?}");
+    }
+
+    /// `describe` gives the verdict, the placement and, on a no, the
+    /// reasons.
+    #[tokio::test]
+    async fn describe_component_shows_the_declarative_verdict_and_reasons() {
+        let svc = CatalogService::with_robot_mode(false, None);
+        let describe = |name: &'static str| {
+            let svc = &svc;
+            async move {
+                let r = svc.describe_component(Parameters(NameRequest { name: name.into(), app: None })).await.unwrap();
+                let text = r.content.iter().filter_map(|c| c.as_text().map(|t| t.text.clone())).next_back().unwrap();
+                serde_json::from_str::<serde_json::Value>(&text).unwrap()
+            }
+        };
+        let yes = describe("DeclarativeCanary").await;
+        assert_eq!((&yes["declarative"], &yes["placement"]), (&serde_json::json!(true), &serde_json::json!("declarative")));
+        assert!(yes.get("declarative_reasons").is_none(), "{yes}");
+
+        let no = describe("list_components_regression_canary").await;
+        assert_eq!((&no["declarative"], &no["placement"]), (&serde_json::json!(false), &serde_json::json!("native")));
+        let kinds: Vec<&str> = no["declarative_reasons"].as_array().unwrap().iter().filter_map(|r| r["kind"].as_str()).collect();
+        assert!(kinds.contains(&"shape"), "{no}");
     }
 
     /// Parse a `list_*` tool result into `(name, has_summary, keys)`
@@ -8077,8 +8190,10 @@ mod tool_surface_tests {
     /// `kind` / `action` / `what` enum, and its long form is a docs section
     /// with a subsection per value. A new capability that fits a family is
     /// a new enum value, which costs its name; the headroom is for the ones
-    /// that don't.
-    const SURFACE_BUDGET_CHARS: usize = 19_000;
+    /// that don't. 19,000 grew to 19,050 for `list`'s `declarative`
+    /// filter (one argument, no schema description; its doc is the
+    /// catalog docs' `list` section), which no existing argument expresses.
+    const SURFACE_BUDGET_CHARS: usize = 19_050;
     const DESCRIPTION_MAX_CHARS: usize = 120;
     const PARAM_DOC_MAX_CHARS: usize = 100;
     const INSTRUCTIONS_MAX_CHARS: usize = 700;

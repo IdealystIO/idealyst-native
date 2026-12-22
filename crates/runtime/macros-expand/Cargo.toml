@@ -126,6 +126,10 @@ strict-naming = []
 # A plain library so the CLI can run the same code at build time — a
 # proc-macro crate cannot be depended on as one. See its manifest.
 runtime-macros-parse = { workspace = true }
+# `#[component(declarative)]`'s lowering (docs/specs/3868-design-primitives.md
+# §9): the gate runs it in every build of an opted-in component, and the
+# `catalog` emission runs it for every component's verdict.
+runtime-macros-declarative = { workspace = true }
 # Only for `site_key` — the fold of package/file/line/column that a
 # node's tag carries. Enabled by `ui-overlay`; absent otherwise, so the
 # default proc-macro build graph is untouched.

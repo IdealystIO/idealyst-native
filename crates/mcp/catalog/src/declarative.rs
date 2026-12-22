@@ -1,0 +1,582 @@
+//! Declarative components in the catalog (docs/specs/3868-design-primitives.md
+//! §7, §9.1).
+//!
+//! Three registrations, each its own entry type (the catalog's version
+//! rule: new data is a new type, never a field on [`ComponentEntry`]):
+//!
+//! - [`DeclarativeVerdict`], for every `#[component]` in a catalog build:
+//!   whether it lowers to a format-3 definition, and the reasons when it
+//!   doesn't (`runtime-macros-declarative`'s closed reason kinds);
+//! - [`DeclarativeEntry`], for a `#[component(declarative)]`: the lowered
+//!   definition as JSON;
+//! - [`ChoiceTypeEntry`], for a `#[derive(PropControl)]` enum: its keys,
+//!   which is how a choice prop's keys are known (D-18).
+//!
+//! The macro sees type names only, so a verdict and a definition carry
+//! placeholders that [`ResolvedCatalog::declarative_verdict`] and
+//! [`ResolvedCatalog::declarative_definition`] resolve against the rest of
+//! the catalog:
+//!
+//! - `{"choice_type": "Size"}` becomes `{"choice": [keys]}` from the
+//!   type's [`ChoiceTypeEntry`] or its `component_styles!` axis (arm keys
+//!   in PascalCase, as the axis type spells its values); a type that is
+//!   neither makes the verdict `choice_not_enumerable`;
+//! - `{"record_type": "TabItem"}` becomes `{"record": {field: type}}` from
+//!   the struct's `#[derive(IdealystSchema)]` [`TypeEntry`] (or a choice,
+//!   for a list of an enum); otherwise the verdict is `generic_type`;
+//! - a component node (`{"c": "Badge"}`) is resolved like a `composes`
+//!   edge and named by its full path; one whose own verdict is no gets
+//!   `"native": true`, a placement drawn through its compiled preview
+//!   (D-16).
+
+use serde_json::{json, Map, Value};
+
+use crate::resolve::{EdgeStatus, EntryRef, ResolvedCatalog};
+use crate::slice::{CatalogSlice, LeakFromJson};
+use crate::{ComponentEntry, TypeShape};
+
+/// The lowered definition of a `#[component(declarative)]`.
+#[derive(Debug)]
+pub struct DeclarativeEntry {
+    pub module_path: &'static str,
+    pub name: &'static str,
+    /// The format-3 definition as JSON text, with the placeholders the
+    /// module docs list.
+    pub json: &'static str,
+}
+
+/// Whether a component lowers to a definition, for every `#[component]`.
+#[derive(Debug)]
+pub struct DeclarativeVerdict {
+    pub module_path: &'static str,
+    pub name: &'static str,
+    /// What the macro found. The catalog may still say no
+    /// ([`ResolvedCatalog::declarative_verdict`]).
+    pub declarative: bool,
+    /// Empty when `declarative`.
+    pub reasons: &'static [DeclarativeReason],
+    /// Choice types the props name, to resolve.
+    pub choice_types: &'static [&'static str],
+    /// Record types list props name, to resolve.
+    pub record_types: &'static [&'static str],
+}
+
+/// One reason a component isn't declarative.
+#[derive(Debug)]
+pub struct DeclarativeReason {
+    /// A prop or `let` name, or `<tag>.<prop>` on a node.
+    pub at: &'static str,
+    /// One of §7's closed kinds (`needs_signals`, `handle`, …).
+    pub kind: &'static str,
+    pub message: &'static str,
+}
+
+/// A `#[derive(PropControl)]` enum: a choice type whose keys are known.
+#[derive(Debug)]
+pub struct ChoiceTypeEntry {
+    pub module_path: &'static str,
+    /// The enum's name (`Size`).
+    pub name: &'static str,
+    /// Its variant names, in declaration order.
+    pub keys: &'static [&'static str],
+}
+
+inventory::collect!(DeclarativeEntry);
+inventory::collect!(DeclarativeVerdict);
+inventory::collect!(ChoiceTypeEntry);
+
+/// Every registered [`DeclarativeEntry`].
+pub fn declarative_entries() -> impl Iterator<Item = &'static DeclarativeEntry> {
+    inventory::iter::<DeclarativeEntry>()
+}
+
+/// Every registered [`DeclarativeVerdict`].
+pub fn declarative_verdicts() -> impl Iterator<Item = &'static DeclarativeVerdict> {
+    inventory::iter::<DeclarativeVerdict>()
+}
+
+/// Every registered [`ChoiceTypeEntry`].
+pub fn choice_types() -> impl Iterator<Item = &'static ChoiceTypeEntry> {
+    inventory::iter::<ChoiceTypeEntry>()
+}
+
+/// A verdict with the catalog's resolution applied.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Verdict {
+    pub declarative: bool,
+    pub reasons: Vec<VerdictReason>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct VerdictReason {
+    pub at: String,
+    pub kind: String,
+    pub message: String,
+}
+
+impl Verdict {
+    /// How a design places the component: `declarative` (its definition is
+    /// interpreted) or `native` (an opaque box drawn by its compiled
+    /// preview, D-16).
+    pub fn placement(&self) -> &'static str {
+        if self.declarative {
+            "declarative"
+        } else {
+            "native"
+        }
+    }
+
+    /// The verdict as the catalog and MCP show it (§7).
+    pub fn to_json(&self) -> Value {
+        let mut o = Map::new();
+        o.insert("declarative".into(), self.declarative.into());
+        o.insert("placement".into(), self.placement().into());
+        if !self.reasons.is_empty() {
+            o.insert(
+                "reasons".into(),
+                self.reasons.iter().map(|r| json!({ "at": r.at, "kind": r.kind, "message": r.message })).collect(),
+            );
+        }
+        Value::Object(o)
+    }
+}
+
+/// How deep a record's fields may name other records.
+const MAX_RECORD_DEPTH: usize = 8;
+
+impl ResolvedCatalog {
+    /// `entry`'s verdict with choice and record types resolved; `None`
+    /// when the catalog has none for it (a build without the verdicts).
+    pub fn declarative_verdict(&self, entry: &ComponentEntry) -> Option<Verdict> {
+        let raw = self.declarative_verdicts().iter().find(|v| v.module_path == entry.module_path && v.name == entry.name)?;
+        let mut reasons: Vec<VerdictReason> = raw
+            .reasons
+            .iter()
+            .map(|r| VerdictReason { at: r.at.into(), kind: r.kind.into(), message: r.message.into() })
+            .collect();
+        if raw.declarative {
+            for name in raw.choice_types {
+                if self.choice_keys(name, entry.module_path).is_none() && self.record_fields(name, entry.module_path, 0).is_err() {
+                    reasons.push(VerdictReason {
+                        at: (*name).into(),
+                        kind: "choice_not_enumerable".into(),
+                        message: format!("choice type `{name}` not enumerable: derive PropControl"),
+                    });
+                }
+            }
+            for name in raw.record_types {
+                if let Err(message) = self.list_item(name, entry.module_path, 0) {
+                    reasons.push(VerdictReason { at: (*name).into(), kind: "generic_type".into(), message });
+                }
+            }
+        }
+        Some(Verdict { declarative: reasons.is_empty(), reasons })
+    }
+
+    /// The definition of a `#[component(declarative)]`, resolved; `None`
+    /// for a component that didn't opt in, or whose resolved verdict is
+    /// no.
+    pub fn declarative_definition(&self, entry: &ComponentEntry) -> Option<Value> {
+        if !self.declarative_verdict(entry)?.declarative {
+            return None;
+        }
+        let raw = self.declarative_entries().iter().find(|d| d.module_path == entry.module_path && d.name == entry.name)?;
+        let mut def: Value = serde_json::from_str(raw.json).ok()?;
+        self.resolve_types(&mut def, entry.module_path);
+        if let Some(body) = def.get_mut("body") {
+            self.resolve_nodes(body, entry);
+        }
+        Some(def)
+    }
+
+    /// The keys of the choice type `name`, nearest `near`.
+    pub fn choice_keys(&self, name: &str, near: &str) -> Option<Vec<String>> {
+        if let Some(c) = crate::nearest_by_module(
+            self.choice_types().iter().copied().filter(|c| c.name == name),
+            |c| c.module_path,
+            near,
+        ) {
+            return Some(c.keys.iter().map(|k| k.to_string()).collect());
+        }
+        let styles = self.component_styles().iter().copied().filter(|s| s.axes.iter().any(|a| a.type_name == name));
+        let s = crate::nearest_by_module(styles, |s| s.module_path, near)?;
+        let axis = s.axes.iter().find(|a| a.type_name == name)?;
+        Some(axis.values.iter().map(|v| pascal(v)).collect())
+    }
+
+    /// A struct's fields as a record type, from its `IdealystSchema`.
+    fn record_fields(&self, name: &str, near: &str, depth: usize) -> Result<Value, String> {
+        let no_schema = || format!("record type `{name}` has no catalog schema: derive IdealystSchema on it");
+        if depth > MAX_RECORD_DEPTH {
+            return Err(format!("record type `{name}` nests too deep"));
+        }
+        let t = crate::nearest_by_module(self.types().iter().copied().filter(|t| t.short_name == name), |t| t.module_path, near)
+            .ok_or_else(no_schema)?;
+        let TypeShape::Struct { fields } = &t.shape else { return Err(no_schema()) };
+        let mut out = Map::new();
+        for f in fields.iter() {
+            let ty = self
+                .field_type(f.type_str, near, depth + 1)
+                .map_err(|_| format!("record `{name}`'s field `{}: {}` has no model form", f.name, f.type_str))?;
+            out.insert(f.name.to_string(), ty);
+        }
+        Ok(json!({ "record": out }))
+    }
+
+    /// A list's item type: a record, or a choice.
+    fn list_item(&self, name: &str, near: &str, depth: usize) -> Result<Value, String> {
+        match self.record_fields(name, near, depth) {
+            Ok(r) => Ok(r),
+            Err(e) => match self.choice_keys(name, near) {
+                Some(keys) => Ok(json!({ "choice": keys })),
+                None => Err(e),
+            },
+        }
+    }
+
+    /// A record field's type, from its Rust type string.
+    fn field_type(&self, ty: &str, near: &str, depth: usize) -> Result<Value, ()> {
+        let ty = ty.trim();
+        if let Some(inner) = ty.strip_prefix("Option <").or_else(|| ty.strip_prefix("Option<")) {
+            return self.field_type(inner.trim_end_matches('>').trim(), near, depth);
+        }
+        Ok(match ty {
+            "String" | "& 'static str" | "&'static str" => json!("text"),
+            "bool" => json!("bool"),
+            "f32" | "f64" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "isize" => json!("number"),
+            "IconData" => json!("icon"),
+            "ImageSource" => json!("image"),
+            name if name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') => match self.choice_keys(name, near) {
+                Some(keys) => json!({ "choice": keys }),
+                None => self.record_fields(name, near, depth).map_err(|_| ())?,
+            },
+            _ => return Err(()),
+        })
+    }
+
+    /// Replace every `choice_type` / `record_type` placeholder in `v`.
+    fn resolve_types(&self, v: &mut Value, near: &str) {
+        match v {
+            Value::Object(o) => {
+                if let Some(Value::String(name)) = o.get("choice_type").cloned() {
+                    if o.len() == 1 {
+                        *v = match self.choice_keys(&name, near) {
+                            Some(keys) => json!({ "choice": keys }),
+                            None => self.record_fields(&name, near, 0).unwrap_or_else(|_| json!({ "choice_type": name })),
+                        };
+                        return;
+                    }
+                }
+                if let Some(Value::String(name)) = o.get("record_type").cloned() {
+                    if o.len() == 1 {
+                        *v = self.list_item(&name, near, 0).unwrap_or_else(|_| json!({ "record_type": name }));
+                        return;
+                    }
+                }
+                o.values_mut().for_each(|x| self.resolve_types(x, near));
+            }
+            Value::Array(a) => a.iter_mut().for_each(|x| self.resolve_types(x, near)),
+            _ => {}
+        }
+    }
+
+    /// Name every component node by its full path, and mark one that isn't
+    /// declarative itself as a native placement.
+    fn resolve_nodes(&self, v: &mut Value, host: &ComponentEntry) {
+        match v {
+            Value::Array(a) => a.iter_mut().for_each(|n| self.resolve_nodes(n, host)),
+            Value::Object(o) => {
+                if let Some(Value::String(c)) = o.get("c").cloned() {
+                    if c.starts_with(|ch: char| ch.is_ascii_uppercase()) || c.contains("::") {
+                        if let Some(target) = self.component_named(&c, host) {
+                            o.insert("c".into(), format!("{}::{}", target.module_path, target.name).into());
+                            let declarative = self
+                                .entries()
+                                .iter()
+                                .find(|e| e.module_path == target.module_path && e.name == target.name)
+                                .and_then(|e| self.declarative_verdict(e))
+                                .is_some_and(|v| v.declarative);
+                            if !declarative {
+                                o.insert("native".into(), true.into());
+                            }
+                        }
+                    }
+                }
+                for key in ["children", "then", "else", "body"] {
+                    if let Some(x) = o.get_mut(key) {
+                        self.resolve_nodes(x, host);
+                    }
+                }
+                for key in ["slots", "arms"] {
+                    if let Some(Value::Object(m)) = o.get_mut(key) {
+                        m.values_mut().for_each(|x| self.resolve_nodes(x, host));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The component a node's `c` names, resolved as the host's `composes`
+    /// edge of that name.
+    fn component_named(&self, c: &str, host: &ComponentEntry) -> Option<EntryRef> {
+        let last = c.rsplit("::").next().unwrap_or(c);
+        self.dependencies(&EntryRef::of(host)).iter().find_map(|e| match &e.status {
+            EdgeStatus::Resolved { target } if e.raw_name == last => Some(*target),
+            _ => None,
+        })
+    }
+}
+
+/// `small_text` → `SmallText`: an axis value as its key type spells it.
+fn pascal(s: &str) -> String {
+    s.split('_')
+        .map(|w| {
+            let mut c = w.chars();
+            match c.next() {
+                Some(f) => f.to_ascii_uppercase().to_string() + c.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------
+// The document: one slice per type, written and read back here.
+// ---------------------------------------------------------------------
+
+fn leak(s: &str) -> &'static str {
+    Box::leak(s.to_owned().into_boxed_str())
+}
+
+fn leak_strs(v: &Value) -> &'static [&'static str] {
+    let out: Vec<&'static str> = v.as_array().into_iter().flatten().filter_map(Value::as_str).map(leak).collect();
+    Box::leak(out.into_boxed_slice())
+}
+
+impl CatalogSlice for DeclarativeEntry {
+    const KEY: &'static str = "declarative";
+
+    fn registered() -> Vec<&'static Self> {
+        declarative_entries().collect()
+    }
+
+    fn sort(v: &mut [&'static Self]) {
+        v.sort_by_key(|e| (e.module_path, e.name));
+    }
+
+    /// The definition is written as JSON, not as a string of it.
+    fn to_json(&self) -> Value {
+        let definition: Value = serde_json::from_str(self.json).unwrap_or(Value::Null);
+        json!({ "module_path": self.module_path, "name": self.name, "definition": definition })
+    }
+}
+
+impl LeakFromJson for DeclarativeEntry {
+    fn from_json(v: &Value) -> Option<&'static Self> {
+        let definition = v.get("definition").filter(|d| d.is_object())?;
+        Some(Box::leak(Box::new(DeclarativeEntry {
+            module_path: leak(v["module_path"].as_str()?),
+            name: leak(v["name"].as_str()?),
+            json: leak(&definition.to_string()),
+        })))
+    }
+}
+
+impl CatalogSlice for DeclarativeVerdict {
+    const KEY: &'static str = "declarative_verdicts";
+
+    fn registered() -> Vec<&'static Self> {
+        declarative_verdicts().collect()
+    }
+
+    fn sort(v: &mut [&'static Self]) {
+        v.sort_by_key(|e| (e.module_path, e.name));
+    }
+
+    fn to_json(&self) -> Value {
+        json!({
+            "module_path": self.module_path,
+            "name": self.name,
+            "declarative": self.declarative,
+            "reasons": self.reasons.iter().map(|r| json!({ "at": r.at, "kind": r.kind, "message": r.message })).collect::<Vec<_>>(),
+            "choice_types": self.choice_types,
+            "record_types": self.record_types,
+        })
+    }
+}
+
+impl LeakFromJson for DeclarativeVerdict {
+    fn from_json(v: &Value) -> Option<&'static Self> {
+        let reasons: Vec<DeclarativeReason> = v["reasons"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|r| {
+                Some(DeclarativeReason {
+                    at: leak(r["at"].as_str()?),
+                    kind: leak(r["kind"].as_str()?),
+                    message: leak(r["message"].as_str().unwrap_or("")),
+                })
+            })
+            .collect();
+        Some(Box::leak(Box::new(DeclarativeVerdict {
+            module_path: leak(v["module_path"].as_str()?),
+            name: leak(v["name"].as_str()?),
+            declarative: v["declarative"].as_bool()?,
+            reasons: Box::leak(reasons.into_boxed_slice()),
+            choice_types: leak_strs(&v["choice_types"]),
+            record_types: leak_strs(&v["record_types"]),
+        })))
+    }
+}
+
+impl CatalogSlice for ChoiceTypeEntry {
+    const KEY: &'static str = "choice_types";
+
+    fn registered() -> Vec<&'static Self> {
+        choice_types().collect()
+    }
+
+    fn sort(v: &mut [&'static Self]) {
+        v.sort_by_key(|e| (e.module_path, e.name));
+    }
+
+    fn to_json(&self) -> Value {
+        json!({ "module_path": self.module_path, "name": self.name, "keys": self.keys })
+    }
+}
+
+impl LeakFromJson for ChoiceTypeEntry {
+    fn from_json(v: &Value) -> Option<&'static Self> {
+        Some(Box::leak(Box::new(ChoiceTypeEntry {
+            module_path: leak(v["module_path"].as_str()?),
+            name: leak(v["name"].as_str()?),
+            keys: leak_strs(&v["keys"]),
+        })))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CatalogParts, EdgeRef, PropFieldSpec, StyleAxisSpec, TypeEntry};
+
+    fn component(name: &'static str, composes: &'static [EdgeRef]) -> &'static ComponentEntry {
+        Box::leak(Box::new(ComponentEntry {
+            name,
+            module_path: "decl::ui",
+            file: "src/ui.rs",
+            line: 1,
+            docs: "",
+            composes,
+            params: &[],
+        }))
+    }
+
+    fn verdict(name: &'static str, declarative: bool, choices: &'static [&'static str]) -> &'static DeclarativeVerdict {
+        Box::leak(Box::new(DeclarativeVerdict {
+            module_path: "decl::ui",
+            name,
+            declarative,
+            reasons: if declarative {
+                &[]
+            } else {
+                &[DeclarativeReason { at: "open", kind: "needs_signals", message: "local state" }]
+            },
+            choice_types: choices,
+            record_types: if name == "Host" { &["TabItem"] } else { &[] },
+        }))
+    }
+
+    /// The catalog a design reads (§7, §9.1): a host using a choice from a
+    /// `component_styles!` axis, one from `derive(PropControl)`, a record
+    /// list, a declarative child and a native one; and a component whose
+    /// choice type the catalog can't enumerate.
+    fn catalog() -> ResolvedCatalog {
+        static AXES: [StyleAxisSpec; 1] =
+            [StyleAxisSpec { name: "tone", type_name: "HostTone", values: &["neutral", "danger_zone"], default: "neutral" }];
+        static STYLES: crate::ComponentStylesEntry = crate::ComponentStylesEntry {
+            name: "Host",
+            module_path: "decl::ui",
+            file: "src/ui.rs",
+            line: 1,
+            docs: "",
+            vocabulary: "()",
+            styles: "HostStyles",
+            slot_styles: "HostSlotStyles",
+            axes: &AXES,
+            slots: &[],
+        };
+        static FIELDS: [PropFieldSpec; 2] = [
+            PropFieldSpec { name: "id", type_str: "String", doc: "", constraint: "" },
+            PropFieldSpec { name: "count", type_str: "Option < u32 >", doc: "", constraint: "" },
+        ];
+        static TAB: TypeEntry =
+            TypeEntry { short_name: "TabItem", module_path: "decl::ui", docs: "", shape: TypeShape::Struct { fields: &FIELDS } };
+        static SIZE: ChoiceTypeEntry = ChoiceTypeEntry { module_path: "decl::ui", name: "Size", keys: &["Small", "Large"] };
+        static HOST_EDGES: [EdgeRef; 2] = [EdgeRef { name: "Pill", line: 3 }, EdgeRef { name: "Gauge", line: 4 }];
+        let host_def = json!({
+            "format": 3, "kind": "component", "name": "Host",
+            "props": [
+                { "name": "tone", "type": { "choice_type": "HostTone" } },
+                { "name": "size", "type": { "choice_type": "Size" } },
+                { "name": "tabs", "type": { "list": { "record_type": "TabItem" } } }
+            ],
+            "body": [ { "id": "n0", "c": "view", "children": [ { "id": "n1", "c": "Pill" }, { "id": "n2", "c": "Gauge" } ] } ]
+        });
+        let entry = |name: &'static str, def: Value| -> &'static DeclarativeEntry {
+            Box::leak(Box::new(DeclarativeEntry { module_path: "decl::ui", name, json: leak(&def.to_string()) }))
+        };
+        let parts = CatalogParts {
+            components: vec![component("Host", &HOST_EDGES), component("Pill", &[]), component("Gauge", &[]), component("Odd", &[])],
+            types: vec![&TAB],
+            component_styles: vec![&STYLES],
+            choice_types: vec![&SIZE],
+            declarative_verdicts: vec![
+                verdict("Host", true, &["HostTone", "Size"]),
+                verdict("Pill", true, &[]),
+                verdict("Gauge", false, &[]),
+                verdict("Odd", true, &["Mystery"]),
+            ],
+            declarative: vec![entry("Host", host_def), entry("Odd", json!({ "format": 3, "kind": "component", "name": "Odd", "body": [] }))],
+            ..Default::default()
+        };
+        let doc = parts.to_json();
+        assert_eq!(CatalogParts::from_json(&doc).unwrap().to_json(), doc, "the slices round-trip");
+        ResolvedCatalog::build_from_json(&doc.to_string()).unwrap()
+    }
+
+    #[test]
+    fn a_definition_resolves_its_choices_records_and_native_children() {
+        let cat = catalog();
+        let host = *cat.entries().iter().find(|e| e.name == "Host").unwrap();
+        let def = cat.declarative_definition(host).expect("Host is declarative");
+        let ty = |name: &str| def["props"].as_array().unwrap().iter().find(|p| p["name"] == name).unwrap()["type"].clone();
+        assert_eq!(ty("tone"), json!({ "choice": ["Neutral", "DangerZone"] }), "a component_styles! axis, keys PascalCased");
+        assert_eq!(ty("size"), json!({ "choice": ["Small", "Large"] }), "a derive(PropControl) enum");
+        assert_eq!(ty("tabs"), json!({ "list": { "record": { "id": "text", "count": "number" } } }));
+        let kids = &def["body"][0]["children"];
+        assert_eq!(kids[0], json!({ "id": "n1", "c": "decl::ui::Pill" }));
+        assert_eq!(kids[1], json!({ "id": "n2", "c": "decl::ui::Gauge", "native": true }), "a native child is marked");
+    }
+
+    #[test]
+    fn verdicts_carry_reasons_and_an_unenumerable_choice_turns_one_native() {
+        let cat = catalog();
+        let find = |name: &str| *cat.entries().iter().find(|e| e.name == name).unwrap();
+
+        let gauge = cat.declarative_verdict(find("Gauge")).unwrap();
+        assert_eq!(gauge.placement(), "native");
+        assert_eq!(gauge.to_json()["reasons"][0]["kind"], "needs_signals");
+        assert!(cat.declarative_definition(find("Gauge")).is_none());
+
+        let odd = cat.declarative_verdict(find("Odd")).unwrap();
+        assert!(!odd.declarative);
+        assert_eq!((odd.reasons[0].at.as_str(), odd.reasons[0].kind.as_str()), ("Mystery", "choice_not_enumerable"));
+        assert!(cat.declarative_definition(find("Odd")).is_none(), "a definition the catalog can't resolve isn't served");
+
+        let pill = cat.declarative_verdict(find("Pill")).unwrap();
+        assert_eq!(pill.to_json(), json!({ "declarative": true, "placement": "declarative" }));
+    }
+}

@@ -84,6 +84,9 @@ pub fn crate_json(plan: &ScanPlan, dir: &Path) -> Result<Value> {
         scopes: parts.scopes.into_iter().filter(|e| ours(e.module_path)).collect(),
         stylesheets: parts.stylesheets.into_iter().filter(|e| ours(e.module_path)).collect(),
         component_styles: parts.component_styles.into_iter().filter(|e| ours(e.module_path)).collect(),
+        declarative: parts.declarative.into_iter().filter(|e| ours(e.module_path)).collect(),
+        declarative_verdicts: parts.declarative_verdicts.into_iter().filter(|e| ours(e.module_path)).collect(),
+        choice_types: parts.choice_types.into_iter().filter(|e| ours(e.module_path)).collect(),
         ..Default::default()
     };
     let mut json = own.to_json();
@@ -291,6 +294,26 @@ pub struct CardProps {
         assert_eq!(json["stylesheets"][0]["name"], "Card");
         assert_eq!(json["stylesheets"][0]["properties"][0], "opacity");
         assert_eq!(json["component_styles"][0]["slots"][0]["name"], "root");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A crate's declarative verdicts, definitions and choice keys reach
+    /// its scanned document (docs/specs/3868-design-primitives.md §9.1).
+    #[test]
+    fn keeps_the_crates_declarative_entries() {
+        let (dir, plan) = fake_crate(
+            "declarative",
+            &[(
+                "src/lib.rs",
+                "#[derive(PropControl)]\npub enum Tone { Neutral, Danger }\n\
+                 #[component(declarative)]\npub fn Pill(tone: Tone) -> Element { ui! { view() } }\n",
+            )],
+        );
+        let json = crate_json(&plan, &dir).unwrap();
+        assert_eq!(json["declarative_verdicts"][0]["name"], "Pill");
+        assert_eq!(json["declarative_verdicts"][0]["declarative"], true);
+        assert_eq!(json["declarative"][0]["name"], "Pill");
+        assert_eq!(json["choice_types"][0]["keys"], serde_json::json!(["Neutral", "Danger"]));
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -1,0 +1,32 @@
+# runtime-macros-declarative — the `#[component(declarative)]` lowering, as a
+# plain library.
+#
+# It turns a `#[component]` fn into the format-3 definition
+# (docs/specs/3868-design-primitives.md §5, §9), or into the reasons it
+# can't be one. Two callers run the same function: the macro, which refuses
+# an opted-in component that doesn't lower, and the catalog (the scan and a
+# compiled extractor), which records a verdict for every component. A
+# proc-macro crate can't be a library, so this is its own crate, the way
+# `runtime-macros-parse` is.
+[package]
+name = "runtime-macros-declarative"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Lowering of an idealyst #[component] fn to the declarative format-3 definition, and the reasons when it can't be one."
+
+[dependencies]
+# The `ui!` parser and the primitive tag table: the body is read with the
+# same parser the macro expands it with.
+runtime-macros-parse = { workspace = true }
+syn = { version = "2", features = ["full", "visit", "extra-traits"] }
+quote = "1"
+proc-macro2 = { version = "1", features = ["span-locations"] }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+# The output is checked against the format-3 model it targets.
+design-model = { workspace = true }
+# `not_data_table_matches_the_manifest`: the table of primitive props that
+# are not data is pinned to the manifest generated from the framework.
+design-manifest = { workspace = true, features = ["generate"] }

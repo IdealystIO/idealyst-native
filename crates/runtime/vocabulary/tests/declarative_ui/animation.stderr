@@ -1,0 +1,5 @@
+error: `Faded` is not declarative: a: an `animated!` value: animations beyond style transitions and `presence` stay Rust (D-17)
+ --> tests/declarative_ui/animation.rs:9:13
+  |
+9 |     let a = runtime_vocabulary::animated!(0.0_f32);
+  |             ^^^^^^^^^^^^^^^^^^

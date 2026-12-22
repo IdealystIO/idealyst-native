@@ -34,6 +34,12 @@ mod guides;
 mod scopes;
 mod sdks;
 
+pub mod declarative;
+pub use declarative::{
+    choice_types, declarative_entries, declarative_verdicts, ChoiceTypeEntry, DeclarativeEntry, DeclarativeReason,
+    DeclarativeVerdict, Verdict, VerdictReason,
+};
+
 /// A single composition edge emitted by `#[component]` when it walked
 /// the function body. `name` is the bare ident as written at the call
 /// site — proc-macros run before name resolution, so the runtime is

@@ -2276,6 +2276,24 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`#[component(declarative)]` and declarative verdicts in the catalog**
+  (`runtime-macros`, `runtime-macros-expand` minor, new
+  `runtime-macros-declarative`, `runtime-vocabulary` minor, `mcp-catalog`
+  minor, `catalog-scan` minor, `mcp-server` minor; #3880). A component
+  made of pure `let`s and one `ui!` call over data props lowers to a
+  format-3 definition a design can hold as data. `#[component(declarative)]`
+  makes that a requirement: each reason it can't (a closure child, an
+  element handle, a `let` that runs code, a choice prop whose type isn't a
+  `#[derive(PropControl)]` enum or `component_styles!` axis, …) is a
+  compile error at its cause. A catalog build registers a verdict for
+  every component, the definition of each opted-in one, and the keys of
+  each `PropControl` enum, from the compiled macros and the source scan
+  alike. The idealyst MCP's `list` rows carry `declarative`, `list` takes
+  `declarative=true`/`false` for components, and `describe` adds
+  `placement` and `declarative_reasons`. `#[prop(…)]` accepts `label`,
+  `updates = prop` and `tone_group = "…"` for the definition.
+  [Design primitives spec](docs/specs/3868-design-primitives.md#7-declarative-classification-as-a-catalog-feature).
+
 - **Tone groups in `#[derive(Tokens)]`** (`runtime-vocabulary`,
   `runtime-macros-expand` minor, `idea-theme` minor; #3874). A theme
   field `#[tokens(tones)] intent: ToneGroup<Intent>` holds one `Intent`

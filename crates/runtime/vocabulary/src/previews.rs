@@ -173,6 +173,10 @@ pub enum ControlValue {
 ///     }
 /// }
 /// ```
+/// The choice marker `derive(PropControl)` implements beside
+/// [`PropControl`]; it lives in the always-on `declarative` module.
+pub use crate::declarative::DeclarativeChoice;
+
 pub trait PropControl: Sized {
     /// The control that edits this type.
     fn control() -> Control;

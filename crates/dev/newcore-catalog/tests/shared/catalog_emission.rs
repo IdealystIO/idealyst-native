@@ -1665,6 +1665,16 @@ fn emitted_inventory_fingerprint() -> String {
             r.source.len()
         ));
     }
+    for v in cat.declarative_verdicts() {
+        let kinds = v.reasons.iter().map(|r| r.kind).collect::<Vec<_>>().join(",");
+        lines.push(format!("verdict {}::{} declarative={} reasons=[{}]", v.module_path, v.name, v.declarative as u8, kinds));
+    }
+    for d in cat.declarative_entries() {
+        lines.push(format!("declarative {}::{} json_bytes={}", d.module_path, d.name, d.json.len()));
+    }
+    for c in cat.choice_types() {
+        lines.push(format!("choice {}::{} keys=[{}]", c.module_path, c.name, c.keys.join(",")));
+    }
 
     lines.sort();
     lines.join("\n")
@@ -1677,10 +1687,12 @@ fn emitted_inventory_fingerprint() -> String {
 const EXPECTED_EMITTED_INVENTORY: &[&str] = &[
     "animation registers_component::fader_demo::_opacity initial=0.0_f32",
     "animation registers_component::fader_demo::_scale initial=1.0_f32",
+    "choice registers_component::ChipTone keys=[Neutral,Danger]",
     "component registers_component::Ambiguousname params=[] composes=[] docs=0",
     "component registers_component::ChildA params=[] composes=[] docs=1",
     "component registers_component::ChildB params=[] composes=[] docs=1",
     "component registers_component::ChildC params=[] composes=[] docs=1",
+    "component registers_component::Chip params=[label:Reactive,tone:Reactive] composes=[text] docs=0",
     "component registers_component::Nest params=[props:NestProps] composes=[view] docs=1",
     "component registers_component::badge_host params=[_props:BadgeProps] composes=[] docs=0",
     "component registers_component::counter params=[initial:Reactive,bind_to:Option] composes=[] docs=0",
@@ -1703,6 +1715,7 @@ const EXPECTED_EMITTED_INVENTORY: &[&str] = &[
     "component registers_component::submodule::Ambiguousname params=[] composes=[] docs=1",
     "component registers_component::submodule::submodule_host params=[] composes=[Ambiguousname] docs=1",
     "component registers_component::ui_host params=[] composes=[ChildA,ChildB,ChildC] docs=0",
+    "declarative registers_component::Chip json_bytes=243",
     "method registers_component::counter::bump_by params=[n:i32]",
     "method registers_component::counter::reset params=[]",
     "recipe animated_toast target=presence uses=[button,text,view] source_bytes=2263",
@@ -1725,6 +1738,33 @@ const EXPECTED_EMITTED_INVENTORY: &[&str] = &[
     "value registers_component::Hype of=DemoToneRef via=\"demo_ui::tone\"",
     "value registers_component::Lg of=DemoChipSize via=\"DemoChipSize\"",
     "value registers_component::Sm of=DemoChipSize via=\"DemoChipSize\"",
+    "verdict registers_component::Ambiguousname declarative=0 reasons=[shape]",
+    "verdict registers_component::ChildA declarative=0 reasons=[shape]",
+    "verdict registers_component::ChildB declarative=0 reasons=[shape]",
+    "verdict registers_component::ChildC declarative=0 reasons=[shape]",
+    "verdict registers_component::Chip declarative=1 reasons=[]",
+    "verdict registers_component::Nest declarative=0 reasons=[impure_let,shape,code_expression]",
+    "verdict registers_component::badge_host declarative=0 reasons=[shape,shape]",
+    "verdict registers_component::counter declarative=0 reasons=[impure_let,needs_signals,handle,handle,shape]",
+    "verdict registers_component::democomponent declarative=0 reasons=[shape,shape]",
+    "verdict registers_component::docless declarative=0 reasons=[shape]",
+    "verdict registers_component::fader_demo declarative=0 reasons=[animation,animation,shape]",
+    "verdict registers_component::for_host declarative=0 reasons=[impure_let,shape]",
+    "verdict registers_component::jsx_fragmented declarative=0 reasons=[shape]",
+    "verdict registers_component::jsx_host declarative=0 reasons=[impure_let,shape]",
+    "verdict registers_component::jsx_inner declarative=0 reasons=[shape]",
+    "verdict registers_component::jsx_outer declarative=0 reasons=[impure_let,shape,code_expression]",
+    "verdict registers_component::multi_ui_host declarative=0 reasons=[impure_let,impure_let,shape]",
+    "verdict registers_component::multiline_docs declarative=0 reasons=[shape]",
+    "verdict registers_component::nested_host declarative=0 reasons=[impure_let,shape]",
+    "verdict registers_component::positional_host declarative=0 reasons=[impure_let,shape]",
+    "verdict registers_component::root_host_with_dupe declarative=0 reasons=[impure_let,shape]",
+    "verdict registers_component::scoped::DemoLeaf declarative=0 reasons=[shape]",
+    "verdict registers_component::scoped::inner::InnerLeaf declarative=0 reasons=[shape]",
+    "verdict registers_component::stmt_macro_host declarative=0 reasons=[shape,shape]",
+    "verdict registers_component::submodule::Ambiguousname declarative=0 reasons=[shape]",
+    "verdict registers_component::submodule::submodule_host declarative=0 reasons=[impure_let,shape]",
+    "verdict registers_component::ui_host declarative=0 reasons=[impure_let,impure_let,shape]",
 ];
 
 #[test]
@@ -1736,4 +1776,43 @@ fn catalog_inventory_is_identical_across_cores() {
         "\n--- catalog emission inventory drifted ---\nIf this fails on ONE core only, the \
          retarget lost/gained an emission — fix the lowering, not this literal.\nactual:\n{actual}\n"
     );
+}
+
+// ── `#[component(declarative)]` (docs/specs/3868-design-primitives.md §9.1)
+//
+// Every component registers a `DeclarativeVerdict`; `Chip` opts in, so it
+// also registers its definition, whose choice prop resolves to the keys
+// `ChipTone`'s `derive(PropControl)` registers.
+
+#[derive(Clone, Copy, PartialEq, Default, runtime_core::PropControl)]
+pub enum ChipTone {
+    #[default]
+    Neutral,
+    Danger,
+}
+
+/// A small label.
+#[component(declarative)]
+#[allow(unused_variables)]
+pub fn Chip(label: String, tone: ChipTone) -> Element {
+    ui! { text { "{label}" } }
+}
+
+#[test]
+fn a_declarative_component_registers_its_definition_and_verdict() {
+    let cat = catalog::ResolvedCatalog::build();
+    let find = |name: &str| *cat.entries().iter().find(|e| e.name == name).unwrap_or_else(|| panic!("no {name}"));
+
+    let chip = cat.declarative_verdict(find("Chip")).expect("a verdict for Chip");
+    assert!(chip.declarative && chip.reasons.is_empty(), "{:?}", chip.to_json());
+    assert_eq!(chip.placement(), "declarative");
+    let def = cat.declarative_definition(find("Chip")).expect("Chip's definition");
+    assert_eq!(def["name"], "Chip");
+    let tone = def["props"].as_array().unwrap().iter().find(|p| p["name"] == "tone").unwrap();
+    assert_eq!(tone["type"]["choice"][0], "Neutral");
+    assert_eq!(tone["type"]["choice"][1], "Danger");
+
+    // A component that didn't opt in still has a verdict, and no definition.
+    assert!(cat.declarative_verdict(find("ui_host")).is_some());
+    assert!(cat.declarative_definition(find("ui_host")).is_none());
 }

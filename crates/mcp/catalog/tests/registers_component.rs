@@ -84,6 +84,9 @@ fn source_scan_reads_exactly_what_the_compiled_macros_register() {
         scopes: all.scopes.iter().copied().filter(|e| ours(e.module_path)).collect(),
         stylesheets: all.stylesheets.iter().copied().filter(|e| ours(e.module_path)).collect(),
         component_styles: all.component_styles.iter().copied().filter(|e| ours(e.module_path)).collect(),
+        declarative: all.declarative.iter().copied().filter(|e| ours(e.module_path)).collect(),
+        declarative_verdicts: all.declarative_verdicts.iter().copied().filter(|e| ours(e.module_path)).collect(),
+        choice_types: all.choice_types.iter().copied().filter(|e| ours(e.module_path)).collect(),
         ..Default::default()
     };
     // Every slice the scan reads must actually be exercised here, or the
@@ -99,6 +102,9 @@ fn source_scan_reads_exactly_what_the_compiled_macros_register() {
         ("scopes", compiled.scopes.len()),
         ("stylesheets", compiled.stylesheets.len()),
         ("component_styles", compiled.component_styles.len()),
+        ("declarative", compiled.declarative.len()),
+        ("declarative_verdicts", compiled.declarative_verdicts.len()),
+        ("choice_types", compiled.choice_types.len()),
     ] {
         assert!(n > 0, "the fixture registers no {slice}");
     }

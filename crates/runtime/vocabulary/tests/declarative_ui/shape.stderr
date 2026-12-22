@@ -1,0 +1,5 @@
+error: `Logged` is not declarative: Logged: a `println!` statement; the body is pure `let`s and one `ui!` call
+ --> tests/declarative_ui/shape.rs:9:5
+  |
+9 |     println!("built");
+  |     ^^^^^^^

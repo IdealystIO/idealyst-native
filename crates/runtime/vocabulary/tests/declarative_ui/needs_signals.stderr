@@ -1,0 +1,5 @@
+error: `Switchy` is not declarative: value: two-way state: a pass-2 declarative signal
+ --> tests/declarative_ui/needs_signals.rs:8:23
+  |
+8 | pub fn Switchy(value: runtime_world::Signal<bool>) -> Element {
+  |                       ^^^^^^^^^^^^^

@@ -337,3 +337,61 @@ fn reads_a_component_styles_declaration() {
     let values: Vec<&str> = out.parts.values.iter().filter(|v| v.value_of == "FieldAppearance").map(|v| v.short_name).collect();
     assert_eq!(values, ["Contained", "Outlined"], "each axis value is a marker, as compiled");
 }
+
+/// T-3, scan half (docs/specs/3868-design-primitives.md §9.1): every
+/// component gets a `DeclarativeVerdict`, a refused one names its reason
+/// kind, an opted-in one that lowers registers its definition, and a
+/// `#[derive(PropControl)]` enum registers its keys, as compiled.
+#[test]
+fn records_a_declarative_verdict_per_refusal_kind() {
+    let cases: &[(&str, &str)] = &[
+        ("shape", "pub fn Shape() -> Element { log(); ui! { view() } }"),
+        ("needs_signals", "pub fn NeedsSignals(value: Signal<bool>) -> Element { ui! { view() } }"),
+        ("handle", "pub fn Handle(r: Ref<ViewHandle>) -> Element { ui! { view(bind = r) } }"),
+        ("closure_child", "pub fn ClosureChild() -> Element { ui! { view { move || ui! { view() } } } }"),
+        ("code_expression", "pub fn CodeExpression(n: f32) -> Element { ui! { view(gap = n * 2.0) } }"),
+        ("event_returns_value", "pub fn EventReturnsValue(on_key: Rc<dyn Fn(u32) -> bool>) -> Element { ui! { view() } }"),
+        (
+            "borrowed_event",
+            "pub fn BorrowedEvent(on_paste: Rc<dyn Fn()>) -> Element { ui! { text_input(on_paste = move |e: &PasteEvent| on_paste()) } }",
+        ),
+        ("generic_type", "pub fn GenericType<T: Clone>(x: T) -> Element { ui! { view() } }"),
+        ("builder_primitive", "pub fn BuilderPrimitive() -> Element { view().child(text(\"x\")) }"),
+        ("sheet_not_data", "pub fn SheetNotData(s: StyleSource) -> Element { ui! { view(style = s) } }"),
+        ("unknown_primitive", "pub fn UnknownPrimitive() -> Element { ui! { view { portal(target) } } }"),
+        ("impure_let", "pub fn ImpureLet(x: String) -> Element { let y = x.len(); ui! { view() } }"),
+        ("animation", "pub fn Animation() -> Element { let a = animated!(0.0); ui! { view() } }"),
+    ];
+    let mut src = String::from(
+        "#[derive(Clone, Copy, PartialEq, PropControl)]\npub enum Tone { Neutral, Danger }\n\n\
+         /// A label.\n#[component(declarative)]\npub fn Badge(label: String, tone: Tone) -> Element { ui! { text { \"{label}\" } } }\n",
+    );
+    for (_, f) in cases {
+        src.push_str(&format!("#[component]\n{f}\n"));
+    }
+    let root = tree("declarative", &[("src/lib.rs", &src)]);
+    let out = scan(&[krate("app", &root)], &[]);
+    assert!(out.refused.is_empty(), "{:?}", out.refused);
+
+    let verdicts = &out.parts.declarative_verdicts;
+    assert_eq!(verdicts.len(), cases.len() + 1, "one verdict per component");
+    for (kind, f) in cases {
+        let name = f.trim_start_matches("pub fn ").split(['(', '<']).next().unwrap();
+        let v = verdicts.iter().find(|v| v.name == name).unwrap_or_else(|| panic!("no verdict for {name}"));
+        assert!(!v.declarative, "{name}");
+        assert!(v.reasons.iter().any(|r| r.kind == *kind), "{name}: {:?}", v.reasons.iter().map(|r| r.kind).collect::<Vec<_>>());
+    }
+    let badge = verdicts.iter().find(|v| v.name == "Badge").unwrap();
+    assert!(badge.declarative && badge.reasons.is_empty());
+    assert_eq!(badge.choice_types, ["Tone"]);
+
+    assert_eq!(out.parts.declarative.len(), 1, "only the opted-in component registers a definition");
+    let def: serde_json::Value = serde_json::from_str(out.parts.declarative[0].json).unwrap();
+    assert_eq!(def["name"], "Badge");
+    assert_eq!(def["doc"], "A label.");
+    let tone_prop = def["props"].as_array().unwrap().iter().find(|p| p["name"] == "tone").unwrap();
+    assert_eq!(tone_prop["type"], serde_json::json!({"choice_type": "Tone"}));
+
+    let tone = out.parts.choice_types.iter().find(|c| c.name == "Tone").expect("derive(PropControl) registers its keys");
+    assert_eq!((tone.module_path, tone.keys), ("app", &["Neutral", "Danger"][..]));
+}

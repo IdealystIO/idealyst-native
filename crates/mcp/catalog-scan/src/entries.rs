@@ -18,7 +18,8 @@ use std::collections::HashMap;
 use mcp_catalog::{
     AnimationEntry, CatalogParts, ComponentEntry, EdgeRef, MethodEntry, ParamSpec, PropFieldSpec, PropsSchemaEntry,
     RecipeEntry, ScopeEntry, StyleAxisSpec, StyleOverrideSpec, StyleSlotSpec, StylesheetEntry, ToolEntry, TypeEntry,
-    TypeShape, ValueEntry, VariantSpec, ComponentStylesEntry,
+    TypeShape, ValueEntry, VariantSpec, ComponentStylesEntry, ChoiceTypeEntry, DeclarativeEntry, DeclarativeReason,
+    DeclarativeVerdict,
 };
 
 /// Where an entry's `module_path!()` / `file!()` / `line!()` point: the
@@ -34,6 +35,8 @@ pub struct Site {
 enum Val {
     Str(String),
     Int(u64),
+    /// `DeclarativeVerdict.declarative`.
+    Bool(bool),
     Arr(Vec<Val>),
     /// Last path segment(s) of the struct (`ComponentEntry`,
     /// `TypeShape::Struct`) and its fields.
@@ -54,6 +57,9 @@ const SCANNED: &[&str] = &[
     "ScopeEntry",
     "StylesheetEntry",
     "ComponentStylesEntry",
+    "DeclarativeEntry",
+    "DeclarativeVerdict",
+    "ChoiceTypeEntry",
     "ExternalEntry",
 ];
 
@@ -202,6 +208,26 @@ pub fn add_submission(expr: &syn::Expr, site: &Site, parts: &mut CatalogParts) -
                 })
             })?,
         })),
+        "DeclarativeEntry" => parts.declarative.push(leak(DeclarativeEntry {
+            module_path: f.str("module_path")?,
+            name: f.str("name")?,
+            json: f.str("json")?,
+        })),
+        "DeclarativeVerdict" => parts.declarative_verdicts.push(leak(DeclarativeVerdict {
+            module_path: f.str("module_path")?,
+            name: f.str("name")?,
+            declarative: f.bool("declarative")?,
+            reasons: f.list("reasons", |mut r| {
+                Ok(DeclarativeReason { at: r.str("at")?, kind: r.str("kind")?, message: r.str("message")? })
+            })?,
+            choice_types: f.str_list("choice_types")?,
+            record_types: f.str_list("record_types")?,
+        })),
+        "ChoiceTypeEntry" => parts.choice_types.push(leak(ChoiceTypeEntry {
+            module_path: f.str("module_path")?,
+            name: f.str("name")?,
+            keys: f.str_list("keys")?,
+        })),
         // `idealyst export`'s manifest, not part of the catalog document.
         "ExternalEntry" => {}
         other => unreachable!("`{other}` is not in SCANNED"),
@@ -254,6 +280,13 @@ impl Fields<'_> {
         }
     }
 
+    fn bool(&mut self, name: &str) -> Result<bool, String> {
+        match self.take(name)? {
+            Val::Bool(b) => Ok(b),
+            other => Err(format!("`{}.{name}` is not a bool: {other:?}", self.1)),
+        }
+    }
+
     fn int(&mut self, name: &str) -> Result<u32, String> {
         match self.take(name)? {
             Val::Int(n) => u32::try_from(n).map_err(|_| format!("`{}.{name}` overflows u32", self.1)),
@@ -296,6 +329,7 @@ fn eval(expr: &syn::Expr, site: &Site) -> Result<Val, String> {
         Expr::Lit(lit) => match &lit.lit {
             syn::Lit::Str(s) => Ok(Val::Str(s.value())),
             syn::Lit::Int(i) => i.base10_parse::<u64>().map(Val::Int).map_err(|e| e.to_string()),
+            syn::Lit::Bool(b) => Ok(Val::Bool(b.value)),
             other => Err(format!("unsupported literal `{}`", quote::quote!(#other))),
         },
         Expr::Macro(m) => {

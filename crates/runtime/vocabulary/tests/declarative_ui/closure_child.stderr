@@ -1,0 +1,5 @@
+error: `Lazy` is not declarative: child: a closure child (a reactive rebuild); use `if`, `match` or `for` in the `ui!` body
+ --> tests/declarative_ui/closure_child.rs:9:23
+  |
+9 |     ui! { view { move || ui! { view() } } }
+  |                       ^

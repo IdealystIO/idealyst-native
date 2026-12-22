@@ -58,6 +58,13 @@ pub struct CatalogParts {
     /// Components' preview controls (a `previews` build only), written as
     /// each component's `"controls"` key and read back from there.
     pub controls: Vec<ControlsDoc>,
+    /// Lowered `#[component(declarative)]` definitions (see
+    /// [`crate::declarative`]).
+    pub declarative: Vec<&'static crate::DeclarativeEntry>,
+    /// Every component's declarative verdict.
+    pub declarative_verdicts: Vec<&'static crate::DeclarativeVerdict>,
+    /// `#[derive(PropControl)]` enums' keys.
+    pub choice_types: Vec<&'static crate::ChoiceTypeEntry>,
 }
 
 /// One component's preview controls ([`crate::PreviewControlsEntry`]), as
@@ -126,6 +133,9 @@ impl CatalogParts {
             icon_sets: IconSetEntry::registered(),
             previews: crate::previews().collect(),
             controls: ControlsDoc::registered(),
+            declarative: crate::declarative_entries().collect(),
+            declarative_verdicts: crate::declarative_verdicts().collect(),
+            choice_types: crate::choice_types().collect(),
         }
     }
 
@@ -208,6 +218,9 @@ impl CatalogParts {
             scopes: read(value),
             sdks: read(value),
             icon_sets: read(value),
+            declarative: read(value),
+            declarative_verdicts: read(value),
+            choice_types: read(value),
         })
     }
 
@@ -238,6 +251,9 @@ impl CatalogParts {
             icon_sets,
             previews,
             controls,
+            declarative,
+            declarative_verdicts,
+            choice_types,
         } = other;
         self.components.extend(components);
         self.props_schemas.extend(props_schemas);
@@ -261,6 +277,9 @@ impl CatalogParts {
         self.icon_sets.extend(icon_sets);
         self.previews.extend(previews);
         self.controls.extend(controls);
+        self.declarative.extend(declarative);
+        self.declarative_verdicts.extend(declarative_verdicts);
+        self.choice_types.extend(choice_types);
     }
 
     /// [`extend`](Self::extend), but `other` wins: an entry of `self`
@@ -292,6 +311,9 @@ impl CatalogParts {
         drop_same(&mut self.recipes, &other.recipes, |e| (e.module_path, e.name));
         drop_same(&mut self.scopes, &other.scopes, |e| e.slug);
         drop_same(&mut self.previews, &other.previews, |e| (e.kind, e.module_path, e.name));
+        drop_same(&mut self.declarative, &other.declarative, |e| (e.module_path, e.name));
+        drop_same(&mut self.declarative_verdicts, &other.declarative_verdicts, |e| (e.module_path, e.name));
+        drop_same(&mut self.choice_types, &other.choice_types, |e| (e.module_path, e.name));
         self.controls.retain(|c| !other.controls.iter().any(|o| o.module_path == c.module_path && o.name == c.name));
         self.extend(other);
     }
@@ -348,6 +370,9 @@ impl CatalogParts {
             "scopes": write(&self.scopes),
             "sdks": write(&self.sdks),
             "icon_sets": write(&self.icon_sets),
+            "declarative": write(&self.declarative),
+            "declarative_verdicts": write(&self.declarative_verdicts),
+            "choice_types": write(&self.choice_types),
         })
     }
 }

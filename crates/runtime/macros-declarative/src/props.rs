@@ -1,0 +1,347 @@
+//! The fn signature to `"props"` (§5.2, §9.4 "Props").
+//!
+//! | Rust | JSON |
+//! |---|---|
+//! | `label: String` | `{"name": "label", "type": "text"}` |
+//! | `#[prop(default = "Remove")]` | `"default": {"text": "Remove"}` |
+//! | `checked: bool` | `"type": "bool"` |
+//! | `count: f32` / `i32` | `"type": "number"` (`"integer": true` for integer types) |
+//! | `Option<T>` | `"optional": true` |
+//! | `size: Size` | `"type": {"choice_type": "Size"}`, keys filled by the catalog |
+//! | `tone: ToneRef` | `"type": {"tone": "intent"}` (`#[prop(tone_group = "…")]` names another group) |
+//! | `IconData`, `ImageSource` | `"icon"`, `"image"` |
+//! | `Token<Color>` (`Length`, `f32`) | `{"token": "color"}` (`"length"`, `"number"`) |
+//! | `Vec<T>` | `{"list": T}`; a struct `T` is `{"record_type": "T"}`, fields filled by the catalog |
+//! | `Element`, `Option<Element>` | `"slot"` |
+//! | `Vec<Element>` / `Children` | `"children"` |
+//! | `Rc<dyn Fn(bool)>`, `Box<dyn Fn(…)>`, `impl Fn(…)` | `{"event": ["bool"]}` |
+//! | `#[prop(updates = checked)]` | `"updates": "checked"` |
+//! | `#[prop(label)]` | `"label": true` |
+//! | `///` on a parameter | `"doc"` |
+//!
+//! Refused: a generic component (`generic_type`), `Signal`-family props
+//! (`needs_signals`), `Ref` props (`handle`), handlers taking a borrowed
+//! payload or returning a value, an explicit props struct (`shape`), and
+//! any type the table doesn't name (`generic_type`).
+
+use serde_json::{json, Map, Value as Json};
+use syn::spanned::Spanned;
+use syn::{FnArg, GenericArgument, Pat, PathArguments, Type};
+
+use crate::body::{Cx, PropRole};
+use crate::value::{self, tokens};
+use crate::{ChoiceUse, ReasonKind};
+
+/// A prop type in the format, with what the body needs to know of it.
+struct Mapped {
+    ty: Json,
+    role: PropRole,
+    optional: bool,
+    integer: bool,
+}
+
+impl Mapped {
+    fn value(ty: Json) -> Mapped {
+        Mapped { ty, role: PropRole::Value, optional: false, integer: false }
+    }
+}
+
+type Refusal = (ReasonKind, String, proc_macro2::Span);
+
+const SIGNAL_TYPES: &[&str] = &["Signal", "ReadSignal", "WriteSignal", "RwSignal", "Memo", "SignalSetter"];
+const INTEGERS: &[&str] = &["i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize"];
+
+/// Lower the signature's parameters to prop declarations, recording each
+/// prop's role in `cx`.
+pub fn lower_signature(sig: &syn::Signature, attr_defaults: &[(String, syn::Expr)], cx: &mut Cx) -> Vec<Json> {
+    let component = sig.ident.to_string();
+    if !sig.generics.params.is_empty() {
+        cx.refuse(
+            &component,
+            ReasonKind::GenericType,
+            "a generic component; the format names concrete prop types",
+            sig.generics.span(),
+        );
+    }
+    let mut out = Vec::new();
+    for arg in &sig.inputs {
+        let FnArg::Typed(pt) = arg else {
+            cx.refuse(&component, ReasonKind::Shape, "a `self` parameter; a component is a free fn", arg.span());
+            continue;
+        };
+        let name = match &*pt.pat {
+            Pat::Ident(pi) if pi.subpat.is_none() && pi.by_ref.is_none() => pi.ident.to_string(),
+            other => {
+                cx.refuse(&tokens(other), ReasonKind::Shape, "a destructured parameter; name each prop", other.span());
+                continue;
+            }
+        };
+        if let Type::Reference(_) = &*pt.ty {
+            if !is_str_ref(&pt.ty) {
+                cx.refuse(
+                    &name,
+                    ReasonKind::Shape,
+                    "an explicit props struct; declare the props as fn parameters (inline props)",
+                    pt.ty.span(),
+                );
+                continue;
+            }
+        }
+        if let Some(p) = prop(&name, pt, attr_defaults, cx) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+fn prop(name: &str, pt: &syn::PatType, attr_defaults: &[(String, syn::Expr)], cx: &mut Cx) -> Option<Json> {
+    let mut default: Option<syn::Expr> = attr_defaults.iter().find(|(n, _)| n == name).map(|(_, e)| e.clone());
+    let mut updates = None;
+    let mut label = false;
+    let mut tone_group = "intent".to_string();
+    for attr in pt.attrs.iter().filter(|a| a.path().is_ident("prop")) {
+        let parsed = attr.parse_nested_meta(|meta| {
+            let key = meta.path.get_ident().map(|i| i.to_string()).unwrap_or_default();
+            match key.as_str() {
+                "default" => default = Some(meta.value()?.parse()?),
+                "updates" => {
+                    let v = meta.value()?;
+                    updates = Some(if v.peek(syn::LitStr) {
+                        v.parse::<syn::LitStr>()?.value()
+                    } else {
+                        v.parse::<syn::Ident>()?.to_string()
+                    });
+                }
+                "label" => label = true,
+                "tone_group" => tone_group = meta.value()?.parse::<syn::LitStr>()?.value(),
+                _ => {
+                    if meta.input.peek(syn::Token![=]) {
+                        let _: syn::Expr = meta.value()?.parse()?;
+                    }
+                }
+            }
+            Ok(())
+        });
+        if let Err(e) = parsed {
+            cx.refuse(name, ReasonKind::Shape, format!("`#[prop(…)]` doesn't parse: {e}"), e.span());
+            return None;
+        }
+    }
+
+    let mapped = match map_type(&pt.ty, name, &tone_group, cx) {
+        Ok(m) => m,
+        Err((kind, message, span)) => {
+            cx.refuse(name, kind, message, span);
+            return None;
+        }
+    };
+    cx.props.insert(name.to_string(), mapped.role.clone());
+
+    let mut o = Map::new();
+    o.insert("name".into(), name.into());
+    o.insert("type".into(), mapped.ty);
+    if let Some(d) = &default {
+        match value::literal(d) {
+            Some(v) => {
+                o.insert("default".into(), v);
+            }
+            None => {
+                cx.refuse(
+                    name,
+                    ReasonKind::CodeExpression,
+                    format!("the default `{}` is not a literal", tokens(d)),
+                    d.span(),
+                );
+                return None;
+            }
+        }
+    }
+    if mapped.optional {
+        o.insert("optional".into(), true.into());
+    }
+    if mapped.integer {
+        o.insert("integer".into(), true.into());
+    }
+    if let Some(u) = updates {
+        o.insert("updates".into(), u.into());
+    }
+    if label {
+        o.insert("label".into(), true.into());
+    }
+    let doc = crate::doc_text(&pt.attrs);
+    if !doc.is_empty() {
+        o.insert("doc".into(), doc.into());
+    }
+    Some(Json::Object(o))
+}
+
+fn is_str_ref(ty: &Type) -> bool {
+    matches!(ty, Type::Reference(r) if matches!(&*r.elem, Type::Path(p) if p.path.is_ident("str")))
+}
+
+/// The single type argument of `seg` (`Option<T>` → `T`).
+fn one_arg(seg: &syn::PathSegment) -> Option<&Type> {
+    let PathArguments::AngleBracketed(a) = &seg.arguments else { return None };
+    let mut types = a.args.iter().filter_map(|g| match g {
+        GenericArgument::Type(t) => Some(t),
+        _ => None,
+    });
+    let first = types.next()?;
+    types.next().is_none().then_some(first)
+}
+
+fn map_type(ty: &Type, at: &str, tone_group: &str, cx: &mut Cx) -> Result<Mapped, Refusal> {
+    let unnamed = |ty: &Type| -> Refusal {
+        (ReasonKind::GenericType, format!("the type `{}` has no model form", tokens(ty)), ty.span())
+    };
+    match ty {
+        Type::Paren(p) => map_type(&p.elem, at, tone_group, cx),
+        Type::Group(g) => map_type(&g.elem, at, tone_group, cx),
+        Type::Reference(_) if is_str_ref(ty) => Ok(Mapped::value(json!("text"))),
+        Type::ImplTrait(it) => {
+            for bound in &it.bounds {
+                if let syn::TypeParamBound::Trait(t) = bound {
+                    let last = t.path.segments.last().ok_or_else(|| unnamed(ty))?;
+                    if last.ident == "Fn" || last.ident == "FnMut" {
+                        return event(&last.arguments, at, cx);
+                    }
+                    if last.ident == "Into" {
+                        if let Some(inner) = one_arg(last) {
+                            return map_type(inner, at, tone_group, cx);
+                        }
+                    }
+                }
+            }
+            Err(unnamed(ty))
+        }
+        Type::Path(p) if p.qself.is_none() => {
+            let seg = p.path.segments.last().ok_or_else(|| unnamed(ty))?;
+            let id = seg.ident.to_string();
+            let arg = one_arg(seg);
+            match (id.as_str(), arg) {
+                ("Option", Some(inner)) => {
+                    let mut m = map_type(inner, at, tone_group, cx)?;
+                    if m.optional {
+                        return Err(unnamed(ty));
+                    }
+                    m.optional = true;
+                    Ok(m)
+                }
+                ("Reactive", Some(inner)) => map_type(inner, at, tone_group, cx),
+                ("String", None) => Ok(Mapped::value(json!("text"))),
+                ("bool", None) => Ok(Mapped::value(json!("bool"))),
+                ("f32" | "f64", None) => Ok(Mapped::value(json!("number"))),
+                (i, None) if INTEGERS.contains(&i) => Ok(Mapped { integer: true, ..Mapped::value(json!("number")) }),
+                ("IconData", None) => Ok(Mapped::value(json!("icon"))),
+                ("ImageSource", None) => Ok(Mapped::value(json!("image"))),
+                ("ToneRef", None) => Ok(Mapped::value(json!({ "tone": tone_group }))),
+                ("Element", None) => Ok(Mapped { role: PropRole::Slot, ..Mapped::value(json!("slot")) }),
+                ("Children", None) => Ok(Mapped { role: PropRole::Children, ..Mapped::value(json!("children")) }),
+                ("Vec", Some(inner)) if is_named(inner, "Element") => {
+                    Ok(Mapped { role: PropRole::Children, ..Mapped::value(json!("children")) })
+                }
+                ("Vec", Some(inner)) => {
+                    let item = match single_name(inner) {
+                        Some(n) if is_record_name(&n) => {
+                            if !cx.record_types.contains(&n) {
+                                cx.record_types.push(n.clone());
+                            }
+                            json!({ "record_type": n })
+                        }
+                        _ => {
+                            let m = map_type(inner, at, tone_group, cx)?;
+                            if m.role != PropRole::Value || m.optional {
+                                return Err(unnamed(ty));
+                            }
+                            m.ty
+                        }
+                    };
+                    Ok(Mapped::value(json!({ "list": item })))
+                }
+                ("Token", Some(inner)) => {
+                    let kind = match single_name(inner).as_deref() {
+                        Some("Color") => "color",
+                        Some("Length") => "length",
+                        Some("f32") => "number",
+                        _ => return Err(unnamed(ty)),
+                    };
+                    Ok(Mapped::value(json!({ "token": kind })))
+                }
+                ("Rc" | "Box" | "Arc", Some(Type::TraitObject(obj))) => {
+                    for bound in &obj.bounds {
+                        if let syn::TypeParamBound::Trait(t) = bound {
+                            if let Some(last) = t.path.segments.last() {
+                                if last.ident == "Fn" || last.ident == "FnMut" {
+                                    return event(&last.arguments, at, cx);
+                                }
+                            }
+                        }
+                    }
+                    Err(unnamed(ty))
+                }
+                (s, _) if SIGNAL_TYPES.contains(&s) => {
+                    Err((ReasonKind::NeedsSignals, "two-way state: a pass-2 declarative signal".into(), ty.span()))
+                }
+                ("Ref", _) => Err((ReasonKind::Handle, "an element handle, which is not data".into(), ty.span())),
+                (name, None) if seg.arguments.is_empty() && is_record_name(name) => {
+                    cx.choice_types.push(ChoiceUse { at: at.to_string(), ty: ty.clone(), name: name.to_string() });
+                    Ok(Mapped::value(json!({ "choice_type": name })))
+                }
+                _ => Err(unnamed(ty)),
+            }
+        }
+        _ => Err(unnamed(ty)),
+    }
+}
+
+/// `Fn(A, B)`'s arguments as event argument types.
+fn event(args: &PathArguments, at: &str, cx: &mut Cx) -> Result<Mapped, Refusal> {
+    let PathArguments::Parenthesized(p) = args else {
+        return Err((ReasonKind::GenericType, "an `Fn` without its argument list".into(), args.span()));
+    };
+    if let syn::ReturnType::Type(_, ret) = &p.output {
+        if !matches!(&**ret, Type::Tuple(t) if t.elems.is_empty()) {
+            return Err((
+                ReasonKind::EventReturnsValue,
+                "a handler that returns a value, which an action can't answer".into(),
+                ret.span(),
+            ));
+        }
+    }
+    let mut out = Vec::new();
+    for (i, input) in p.inputs.iter().enumerate() {
+        if let Type::Reference(r) = input {
+            if !is_str_ref(input) {
+                return Err((ReasonKind::BorrowedEvent, "takes a borrowed event payload, which is not data".into(), r.span()));
+            }
+        }
+        let m = map_type(input, &format!("{at}.arg{i}"), "intent", cx)?;
+        if m.role != PropRole::Value || m.optional {
+            return Err((ReasonKind::GenericType, format!("the event argument `{}` has no model form", tokens(input)), input.span()));
+        }
+        out.push(m.ty);
+    }
+    let arity = out.len();
+    Ok(Mapped { ty: json!({ "event": out }), role: PropRole::Event { arity }, optional: false, integer: false })
+}
+
+fn is_named(ty: &Type, name: &str) -> bool {
+    single_name(ty).as_deref() == Some(name)
+}
+
+/// The last segment of a plain path type with no generic arguments.
+fn single_name(ty: &Type) -> Option<String> {
+    match ty {
+        Type::Path(p) if p.qself.is_none() => {
+            let seg = p.path.segments.last()?;
+            seg.arguments.is_empty().then(|| seg.ident.to_string())
+        }
+        _ => None,
+    }
+}
+
+/// A user type name (PascalCase, not one the table maps).
+fn is_record_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_uppercase())
+        && !matches!(name, "String" | "IconData" | "ImageSource" | "ToneRef" | "Element" | "Children")
+}

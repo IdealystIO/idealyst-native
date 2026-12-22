@@ -94,6 +94,8 @@ pub mod backend;
 pub mod builders;
 pub mod callback_guard;
 pub mod caps;
+/// The choice-type marker `#[component(declarative)]` checks (always on).
+pub mod declarative;
 pub mod glue;
 // `glue::primitives::lazy` lives in its own file (re-exported into the
 // inline `glue::primitives` module — the canonical path) — the

@@ -1,0 +1,11 @@
+error: `Bound` is not declarative: r: an element handle, which is not data
+ --> tests/declarative_ui/handle.rs:8:17
+  |
+8 | pub fn Bound(r: Ref<ViewHandle>) -> Element {
+  |                 ^^^
+
+error: `Bound` is not declarative: view.bind: `bind` hands out an element handle, which is not data
+ --> tests/declarative_ui/handle.rs:9:16
+  |
+9 |     ui! { view(bind = r) }
+  |                ^^^^

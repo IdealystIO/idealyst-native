@@ -1,0 +1,5 @@
+error: `Portaled` is not declarative: portal: `portal` has no `ui!` tag, so a definition can't hold it
+ --> tests/declarative_ui/unknown_primitive.rs:9:18
+  |
+9 |     ui! { view { portal(ui! { view() }) } }
+  |                  ^^^^^^

@@ -1,0 +1,5 @@
+error: `Styled` is not declarative: view.style: the style `rules()` is not a sheet slot with axis bindings (`Styles::slot().axis(value)`)
+ --> tests/declarative_ui/sheet_not_data.rs:9:24
+  |
+9 |     ui! { view(style = rules()) }
+  |                        ^^^^^

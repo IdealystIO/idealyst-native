@@ -97,9 +97,11 @@ pub fn prop_control(attr: TokenStream, item: TokenStream) -> TokenStream {
 }
 
 /// `#[derive(PropControl)]` on a unit-only enum: how `idealyst docs`
-/// previews edit a prop of that type — a choice of its variants. Like
-/// `#[prop_control]`, it expands to nothing outside the `previews`
-/// feature, so dev and release builds compile none of it.
+/// previews edit a prop of that type — a choice of its variants. In every
+/// build it also marks the enum as a choice a `#[component(declarative)]`
+/// prop may take (an empty `DeclarativeChoice` impl), and a `catalog`
+/// build registers its keys; the preview control itself, like
+/// `#[prop_control]`, exists only under the `previews` feature.
 #[proc_macro_derive(PropControl)]
 pub fn derive_prop_control(input: TokenStream) -> TokenStream {
     expand::derive_prop_control(input.into()).into()
@@ -300,8 +302,10 @@ pub fn props(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// the same rules as `#[props]` (so the body sees `Reactive<String>` for
 /// a `label: String` param — call `.get()`). Per-arg `#[prop(...)]`
 /// accepts `default = expr`, `static`, `reactive` (plus `optional` /
-/// `into` as parity no-ops), and doc comments on a param become the
-/// prop's hover docs. See `inline_props`.
+/// `into` as parity no-ops, and `label`, `updates = prop` and
+/// `tone_group = "…"`, which only a declarative definition reads), and
+/// doc comments on a param become the prop's hover docs. See
+/// `inline_props`.
 ///
 /// ```ignore
 /// #[component]
@@ -325,6 +329,14 @@ pub fn props(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///   runs before each build of the component: `provide` the context it
 ///   injects, register `server::mock` replies for the calls it makes.
 ///   Other builds type-check it and emit nothing.
+/// - `declarative` — the component must lower to a declarative definition
+///   a design can hold as data (docs/specs/3868-design-primitives.md §9):
+///   pure `let`s and one `ui!` call over data props. When it can't, each
+///   reason is a compile error at the code that causes it; a choice prop
+///   whose type isn't a `#[derive(PropControl)]` enum or a
+///   `component_styles!` axis fails with `choice_not_enumerable`. A
+///   catalog build registers the definition; every component, opted in
+///   or not, registers its verdict.
 #[proc_macro_attribute]
 pub fn component(attr: TokenStream, item: TokenStream) -> TokenStream {
     expand::component(attr.into(), item.into()).into()

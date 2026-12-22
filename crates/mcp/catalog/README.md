@@ -16,7 +16,15 @@ extension's completions, and AI-assisted authoring. Design:
   per `component_styles!` (its restyle slots and the properties each sets,
   under `"component_styles"`; `ResolvedCatalog::component_styles_of` finds
   a component's), the `StyleRules` properties with the kind of value each
-  takes (`"style_properties"`), and the locked
+  takes (`"style_properties"`), the declarative entries
+  (docs/specs/3868-design-primitives.md §7, §9): a `DeclarativeVerdict` per
+  `#[component]` (`"declarative_verdicts"`: whether a design can hold it as
+  data, and if not the reasons), a `DeclarativeEntry` per
+  `#[component(declarative)]` (`"declarative"`: its format-3 definition) and
+  a `ChoiceTypeEntry` per `#[derive(PropControl)]` enum
+  (`"choice_types"`: its keys); `ResolvedCatalog::declarative_verdict` and
+  `declarative_definition` resolve choice and record types and mark native
+  children; and the locked
   framework tables (primitives, utilities, macros, states, guides, SDKs)
   only this crate can construct.
 - **`inventory` distributed slices** — the catalog macros (under the

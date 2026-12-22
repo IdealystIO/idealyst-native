@@ -546,6 +546,10 @@ pub fn emit(decl: ComponentStylesDecl, content_hash: u64) -> TokenStream2 {
                 const AXIS: &'static str = #axis_str;
             }
 
+            // A `#[component(declarative)]` prop of this type is a choice
+            // over its values (docs/specs/3868-design-primitives.md D-18).
+            impl ::runtime_vocabulary::declarative::DeclarativeChoice for #ty {}
+
             ::runtime_vocabulary::__remote_keyed!(#ty, |v| v.0);
             #(#remote_keys)*
             #catalog

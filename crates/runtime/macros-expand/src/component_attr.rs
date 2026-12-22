@@ -6,6 +6,9 @@
 //!                                                  treatment in future tooling
 //!   `external` / `external(tag = "...")`        — mark for `idealyst export`
 //!                                                  (Web Component generation)
+//!   `declarative`                               — the component must lower to a
+//!                                                  format-3 definition; it fails
+//!                                                  to compile when it doesn't
 //!   `preview_setup = expr`                      — a `Fn()` run before each
 //!                                                  docs preview builds the
 //!                                                  component (mock context,
@@ -72,6 +75,10 @@ pub(crate) struct ComponentAttr {
     /// where a component that needs context or server data gets stand-ins.
     /// Emitted only under `previews`, so it costs a normal build nothing.
     pub(crate) preview_setup: Option<Expr>,
+    /// `#[component(declarative)]` — the component must lower to a
+    /// format-3 definition (docs/specs/3868-design-primitives.md §9.2);
+    /// each reason it doesn't is a compile error.
+    pub(crate) declarative: bool,
 }
 
 impl ComponentAttr {
@@ -85,6 +92,7 @@ impl ComponentAttr {
             remote: false,
             no_import: false,
             preview_setup: None,
+            declarative: false,
         }
     }
 }
@@ -120,6 +128,7 @@ impl Parse for ComponentAttr {
         let mut retryable = false;
         let mut remote = false;
         let mut preview_setup = None;
+        let mut declarative = false;
         while !input.is_empty() {
             let ident: Ident = input.parse()?;
             match ident.to_string().as_str() {
@@ -137,6 +146,9 @@ impl Parse for ComponentAttr {
                 }
                 "remote" => {
                     remote = true;
+                }
+                "declarative" => {
+                    declarative = true;
                 }
                 "default" => {
                     let content;
@@ -186,7 +198,7 @@ impl Parse for ComponentAttr {
                     return Err(syn::Error::new(
                         ident.span(),
                         format!(
-                            "unexpected argument `{}`; only `default(...)`, `children`, `external`, `lazy`, `preview_setup = ...`, `remote`, and `retryable` are supported",
+                            "unexpected argument `{}`; only `default(...)`, `children`, `declarative`, `external`, `lazy`, `preview_setup = ...`, `remote`, and `retryable` are supported",
                             other
                         ),
                     ));
@@ -211,7 +223,17 @@ impl Parse for ComponentAttr {
                  through the remote emission",
             ));
         }
-        Ok(ComponentAttr { defaults, has_children, external, lazy, retryable, remote, no_import: false, preview_setup })
+        Ok(ComponentAttr {
+            defaults,
+            has_children,
+            external,
+            lazy,
+            retryable,
+            remote,
+            no_import: false,
+            preview_setup,
+            declarative,
+        })
     }
 }
 
@@ -306,6 +328,12 @@ mod tests {
     fn rejects_unknown_external_argument() {
         let err = parse_component_attr(quote! { external(name = "x") }).unwrap_err();
         assert!(err.to_string().contains("external"));
+    }
+
+    #[test]
+    fn parses_declarative() {
+        assert!(parse_component_attr(quote! { declarative }).unwrap().declarative);
+        assert!(!parse_component_attr(quote! { children }).unwrap().declarative);
     }
 
     #[test]
