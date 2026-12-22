@@ -52,7 +52,9 @@ ui! { view(style = TopBar().elevated(rx!(if scrolled.get() { TopBarElevated::On 
 - **State that changes the look is a `variant`**, driven by a signal at
   the call site (`.axis(rx!(…))`) — not a closure that rebuilds rules.
 - **Size changes are `breakpoint` blocks**, not `current_breakpoint()`
-  branches, when only style changes.
+  branches, when only style changes. Every variant arm beats a top-level
+  `breakpoint`, so an arm that changes with width nests its own:
+  `text_right(t) { …, breakpoint lg { … } }`.
 - **`state hovered` / `pressed` / `focused`** for interaction feedback on
   custom pressables — and remember hover never fires on touch.
 

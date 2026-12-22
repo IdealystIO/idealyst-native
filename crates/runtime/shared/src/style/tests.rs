@@ -2776,6 +2776,90 @@ fn layer_mask_includes_matching_compounds() {
     assert!(sheet.layer_mask(&VariantSet::default(), "__state_hovered").opacity.is_none(), "the compound only applies with size=big");
 }
 
+// #3861: every variant arm outranks every top-level breakpoint, so an arm
+// whose rules change with width (morangroup.global's shade gradient shows
+// only at `lg`, and only on the `text_right` arm) could not be written.
+// A breakpoint nested in the arm applies in the arm's place.
+fn side_sheet() -> StyleSheet {
+    StyleSheet::new(|_| StyleRules { padding_top: px(1.0), ..Default::default() })
+        .variant("__bp_lg", "on", |_| StyleRules { padding_top: px(2.0), ..Default::default() })
+        .variant("side", "text_left", |_| StyleRules::default())
+        .variant("side", "text_right", |_| StyleRules { padding_top: px(10.0), min_height: px(5.0), ..Default::default() })
+        .variant_default("side", "text_left")
+        .variant_breakpoint("side", "text_right", crate::Breakpoint::Lg, |_| StyleRules {
+            padding_top: px(30.0),
+            ..Default::default()
+        })
+        .variant_breakpoint("side", "text_right", crate::Breakpoint::Md, |_| StyleRules {
+            padding_top: px(20.0),
+            min_height: px(6.0),
+            ..Default::default()
+        })
+        .variant("__state_hovered", "on", |_| StyleRules { padding_top: px(77.0), ..Default::default() })
+}
+
+#[test]
+fn regression_variant_arm_outranks_every_breakpoint_3861() {
+    let sheet = side_sheet();
+    // Below md the arm alone.
+    let r = resolve_with(&sheet, &[("side", "text_right")]);
+    assert_eq!(r.padding_top, px(10.0));
+    // At md the arm's md block; at lg md then lg, mobile-first, even
+    // though lg was declared first.
+    let r = resolve_with(&sheet, &[("side", "text_right"), ("__bp_sm", "on"), ("__bp_md", "on")]);
+    assert_eq!((r.padding_top, r.min_height), (px(20.0), px(6.0)));
+    let r = resolve_with(&sheet, &[("side", "text_right"), ("__bp_md", "on"), ("__bp_lg", "on")]);
+    assert_eq!((r.padding_top, r.min_height), (px(30.0), px(6.0)), "lg over md, md's other property kept");
+    // Another arm never sees them.
+    let r = resolve_with(&sheet, &[("__bp_md", "on"), ("__bp_lg", "on")]);
+    assert_eq!(r.padding_top, px(2.0), "text_left (the default) keeps the top-level lg block");
+}
+
+// The existing precedence is unchanged: the arm still beats a top-level
+// breakpoint, and a state still beats the arm's nested breakpoint.
+#[test]
+fn arm_breakpoints_stay_in_the_arms_place() {
+    let sheet = StyleSheet::new(|_| StyleRules::default())
+        .variant("__bp_lg", "on", |_| StyleRules { padding_top: px(2.0), ..Default::default() })
+        .variant("side", "text_right", |_| StyleRules { padding_top: px(10.0), ..Default::default() });
+    let r = resolve_with(&sheet, &[("side", "text_right"), ("__bp_lg", "on")]);
+    assert_eq!(r.padding_top, px(10.0), "a top-level breakpoint still loses to the arm");
+
+    let sheet = side_sheet();
+    let r = resolve_with(&sheet, &[("side", "text_right"), ("__bp_lg", "on"), ("__state_hovered", "on")]);
+    assert_eq!(r.padding_top, px(77.0), "a state beats the arm's nested breakpoint");
+}
+
+// The `@media` layer of a breakpoint carries the active arm's nested
+// block, which is how CSS backends (web, SSR) draw it.
+#[test]
+fn layer_mask_carries_the_active_arms_breakpoint() {
+    let sheet = side_sheet();
+    let mut right = VariantSet::default();
+    right.0.insert("side".into(), "text_right".into());
+    let mask = sheet.layer_mask(&right, "__bp_md");
+    assert!(mask.padding_top.is_some() && mask.min_height.is_some());
+    let full = resolve_with(&sheet, &[("side", "text_right"), ("__bp_md", "on")]);
+    assert_eq!(full.restrict_to(&mask).padding_top, px(20.0));
+    assert!(sheet.layer_mask(&VariantSet::default(), "__bp_md").padding_top.is_none(), "text_left nests no md block");
+}
+
+// A nested breakpoint registers its axis even without a top-level block,
+// or native backends would never turn it on and CSS backends never emit
+// its `@media` layer.
+#[test]
+fn arm_breakpoint_registers_its_breakpoint_axis() {
+    let sheet = StyleSheet::new(|_| StyleRules::default())
+        .variant("side", "text_right", |_| StyleRules::default())
+        .variant_breakpoint("side", "text_right", crate::Breakpoint::Xl, |_| StyleRules {
+            padding_top: px(3.0),
+            ..Default::default()
+        });
+    assert!(sheet.breakpoint_axes().iter().any(|(bp, a)| *bp == crate::Breakpoint::Xl && a == "__bp_xl"));
+    let r = resolve_with(&sheet, &[("side", "text_right"), ("__bp_xl", "on")]);
+    assert_eq!(r.padding_top, px(3.0));
+}
+
 // A CSS backend lowers every `*_transition` into ONE `transition`
 // declaration, so a layer that sets one transition must carry the whole
 // merged set, or it would drop the base's transitions while it applies.

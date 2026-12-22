@@ -3043,6 +3043,11 @@ pub struct SheetShape {
     pub axes: Vec<(VariantAxis, Vec<VariantValue>, Option<VariantValue>)>,
     /// Each compound's `when`, by position.
     pub compounds: Vec<BTreeMap<VariantAxis, VariantValue>>,
+    /// Each arm breakpoint's `(axis, value, breakpoint axis name)`, by
+    /// position ([`StyleSheet::variant_breakpoint`]). Defaulted so a bundle
+    /// built before arm breakpoints existed still decodes.
+    #[serde(default)]
+    pub arm_breakpoints: Vec<(VariantAxis, VariantValue, VariantAxis)>,
 }
 
 /// One closure of a stylesheet (feature `remote-serde`).
@@ -3052,12 +3057,32 @@ pub enum SheetPart {
     Base,
     Axis(VariantAxis, VariantValue),
     Compound(u32),
+    /// The arm breakpoint at this position in [`SheetShape::arm_breakpoints`].
+    ArmBreakpoint(u32),
 }
 
 /// A compound variant: only applied when *all* of `when`'s
 /// axis=value pairs are active at apply time.
 pub struct CompoundVariant {
     pub when: BTreeMap<VariantAxis, VariantValue>,
+    pub rules: RulesFn,
+}
+
+/// A breakpoint block nested inside one variant arm: `rules` apply while
+/// the axis holds `value` AND the viewport is at `breakpoint` or wider.
+///
+/// Layered in the ARM's own place: [`StyleSheet::resolve`] merges the arm,
+/// then that arm's breakpoints in mobile-first order, before the next axis.
+/// So the arm's width-dependent rules beat the arm (and every top-level
+/// `breakpoint` block, which the arm already beats), and still lose to
+/// states, compounds and per-instance overrides — the same rank the arm
+/// itself has. A compound `(axis: value, __bp_lg: on)` would express the
+/// condition too, but outranks states: a `state hovered` colour would stop
+/// working at `lg` on exactly the arms that nest a breakpoint.
+pub struct ArmBreakpoint {
+    pub axis: VariantAxis,
+    pub value: VariantValue,
+    pub breakpoint: crate::Breakpoint,
     pub rules: RulesFn,
 }
 
@@ -3203,6 +3228,11 @@ pub struct StyleSheet {
     variants: BTreeMap<VariantAxis, VariantAxisDef>,
     /// Compound variants are stored as a list (order-preserving).
     compounds: Vec<CompoundVariant>,
+    /// Breakpoint blocks nested inside variant arms
+    /// ([`Self::variant_breakpoint`]), kept sorted by breakpoint rank so
+    /// `resolve` can merge an arm's matches in mobile-first order by
+    /// filtering. Empty for nearly every sheet.
+    arm_breakpoints: Vec<ArmBreakpoint>,
     /// Cached list of state-overlay axes the sheet declares. Populated
     /// in `.variant(...)` whenever an axis named `__state_*` is added.
     /// Empty for the very common case of sheets with no `state` blocks
@@ -3330,6 +3360,7 @@ impl StyleSheet {
             base: Box::new(f),
             variants: BTreeMap::new(),
             compounds: Vec::new(),
+            arm_breakpoints: Vec::new(),
             state_axes: Vec::new(),
             breakpoint_axes: Vec::new(),
             container_axes: Vec::new(),
@@ -3363,6 +3394,7 @@ impl StyleSheet {
             base: Box::new(move |_vs: &VariantSet| rules.clone()),
             variants: BTreeMap::new(),
             compounds: Vec::new(),
+            arm_breakpoints: Vec::new(),
             state_axes: Vec::new(),
             breakpoint_axes: Vec::new(),
             container_axes: Vec::new(),
@@ -3475,6 +3507,14 @@ impl StyleSheet {
                 .map(|(axis, def)| (axis.clone(), def.values.keys().cloned().collect(), def.default.clone()))
                 .collect(),
             compounds: self.compounds.iter().map(|c| c.when.clone()).collect(),
+            arm_breakpoints: self
+                .arm_breakpoints
+                .iter()
+                .map(|ab| {
+                    let bp_axis = ab.breakpoint.axis_name().expect("arm breakpoints are never xs");
+                    (ab.axis.clone(), ab.value.clone(), bp_axis.to_string())
+                })
+                .collect(),
         }
     }
 
@@ -3487,6 +3527,7 @@ impl StyleSheet {
             SheetPart::Base => Some((self.base)(variants)),
             SheetPart::Axis(axis, value) => Some((self.variants.get(axis)?.values.get(value)?)(variants)),
             SheetPart::Compound(i) => Some((self.compounds.get(*i as usize)?.rules)(variants)),
+            SheetPart::ArmBreakpoint(i) => Some((self.arm_breakpoints.get(*i as usize)?.rules)(variants)),
         }
     }
 
@@ -3513,6 +3554,14 @@ impl StyleSheet {
             let e = eval.clone();
             let part = SheetPart::Compound(i as u32);
             sheet = sheet.compound(when.clone().into_iter().collect::<Vec<_>>(), move |v| e(&part, v));
+        }
+        for (i, (axis, value, bp_axis)) in shape.arm_breakpoints.iter().enumerate() {
+            // An axis name this build doesn't know as a breakpoint can't be
+            // layered; skipping it drops that one block, never the sheet.
+            let Some(bp) = crate::Breakpoint::from_axis_name(bp_axis) else { continue };
+            let e = eval.clone();
+            let part = SheetPart::ArmBreakpoint(i as u32);
+            sheet = sheet.variant_breakpoint(axis.clone(), value.clone(), bp, move |v| e(&part, v));
         }
         sheet
     }
@@ -3796,6 +3845,65 @@ impl StyleSheet {
         self.variants.contains_key(axis)
     }
 
+    /// Adds a breakpoint block nested inside the `(axis, value)` arm: `f`'s
+    /// rules apply while the axis holds `value` and the viewport is at
+    /// `breakpoint` or wider. What `stylesheet!` emits for
+    ///
+    /// ```ignore
+    /// variant side { text_right(_t) { flex_direction: RowReverse, breakpoint lg { … } } }
+    /// ```
+    ///
+    /// Layered inside the arm's place in the precedence order (see
+    /// [`ArmBreakpoint`]): after the arm, before the next axis, below states
+    /// and compounds. The sheet's existing layer order is unchanged; this is
+    /// how an arm's rules change with width, which a top-level `breakpoint`
+    /// block cannot do because every arm outranks it.
+    ///
+    /// The breakpoint's `__bp_*` axis joins [`Self::breakpoint_axes`], so
+    /// native backends follow the viewport for this sheet and CSS backends
+    /// emit the `@media` layer, even when the sheet has no top-level block
+    /// for that breakpoint.
+    ///
+    /// # Panics
+    ///
+    /// On `Breakpoint::Xs`, the mobile-first base: rules for it belong in
+    /// the arm itself.
+    pub fn variant_breakpoint<F>(
+        mut self,
+        axis: impl Into<VariantAxis>,
+        value: impl Into<VariantValue>,
+        breakpoint: crate::Breakpoint,
+        f: F,
+    ) -> Self
+    where
+        F: Fn(&VariantSet) -> StyleRules + 'static,
+    {
+        let bp_axis = breakpoint
+            .axis_name()
+            .expect("`xs` is the mobile-first base: put its rules in the arm itself");
+        self.retract_auto_premint();
+        if !self.breakpoint_axes.iter().any(|(_, a)| a == bp_axis) {
+            self.breakpoint_axes.push((breakpoint, bp_axis.to_string()));
+        }
+        #[cfg(idealyst_premint_only)]
+        let rules: RulesFn = {
+            drop(f);
+            Box::new(premint_only_stripped_rules)
+        };
+        #[cfg(not(idealyst_premint_only))]
+        let rules: RulesFn = Box::new(f);
+        let at = self
+            .arm_breakpoints
+            .iter()
+            .position(|ab| ab.breakpoint.rank() > breakpoint.rank())
+            .unwrap_or(self.arm_breakpoints.len());
+        self.arm_breakpoints.insert(
+            at,
+            ArmBreakpoint { axis: axis.into(), value: value.into(), breakpoint, rules },
+        );
+        self
+    }
+
     /// Adds a compound variant: an overlay applied only when every
     /// `(axis, value)` pair in `when` is active at apply time.
     pub fn compound<F>(
@@ -3906,6 +4014,8 @@ impl StyleSheet {
         // The precedence this function defines is THE layering contract
         // for every backend and the premint dump:
         //   base < breakpoints < containers < author axes < states < compounds
+        // where each author arm is followed by its own nested breakpoint
+        // blocks (`variant_breakpoint`), mobile-first, before the next axis
         // (states among themselves: hovered < focused < pressed < disabled,
         // with disabled suppressing the rest — `StateBits::PRECEDENCE`)
         // and each layer contributes only the properties its own block sets.
@@ -3935,6 +4045,13 @@ impl StyleSheet {
             if let Some(value) = effective_variants.0.get(axis) {
                 if let Some(f) = def.values.get(value) {
                     effective = effective.merge(&f(&effective_variants));
+                }
+                // The arm's own breakpoint blocks, in the arm's place
+                // (`arm_breakpoints` is rank-sorted: mobile-first).
+                for ab in &self.arm_breakpoints {
+                    if &ab.axis == axis && &ab.value == value && arm_breakpoint_on(ab, &effective_variants) {
+                        effective = effective.merge(&(ab.rules)(&effective_variants));
+                    }
                 }
             }
         }
@@ -3983,6 +4100,16 @@ impl StyleSheet {
             .and_then(|def| def.values.get("on"))
             .map(|f| f(&effective_variants))
             .unwrap_or_default();
+        // Arm breakpoints on this breakpoint whose arm is active: the
+        // `@media` layer must carry their properties too, or the arm's base
+        // value would stand at every width.
+        for ab in &self.arm_breakpoints {
+            if ab.breakpoint.axis_name() == Some(axis)
+                && effective_variants.0.get(&ab.axis) == Some(&ab.value)
+            {
+                mask = mask.merge(&(ab.rules)(&effective_variants));
+            }
+        }
         for c in &self.compounds {
             let names_axis = c.when.get(axis).is_some_and(|v| v.as_str() == "on");
             let matches = c.when.iter().all(|(a, v)| effective_variants.0.get(a) == Some(v));
@@ -4083,6 +4210,19 @@ impl StyleSheet {
             .collect()
     }
 
+    /// Every arm breakpoint as `(axis, value, breakpoint, delta)`, in
+    /// mobile-first order. The dump emits each as an `@media` rule on the
+    /// arm's own class, right after that arm's rule, which is the arm's
+    /// place in the cascade (see [`ArmBreakpoint`]).
+    #[cfg(feature = "style-dump")]
+    pub fn premint_arm_breakpoints(&self) -> Vec<(String, String, crate::Breakpoint, StyleRules)> {
+        let vs = self.effective_variants(&VariantSet::default());
+        self.arm_breakpoints
+            .iter()
+            .map(|ab| (ab.axis.clone(), ab.value.clone(), ab.breakpoint, (ab.rules)(&vs)))
+            .collect()
+    }
+
     /// The REGULAR variant axes (author `variant` blocks — state /
     /// breakpoint / container axes excluded), in the same
     /// alphabetical-`BTreeMap` order [`resolve`](Self::resolve) merges
@@ -4173,6 +4313,13 @@ fn state_axis_bit(axis: &str) -> Option<crate::StateBits> {
 /// after the ordinary axes — see the two-pass note there.
 fn is_state_axis(axis: &str) -> bool {
     state_axis_bit(axis).is_some()
+}
+
+/// Whether an arm breakpoint's `__bp_*` axis is on in `variants`.
+fn arm_breakpoint_on(ab: &ArmBreakpoint, variants: &VariantSet) -> bool {
+    ab.breakpoint
+        .axis_name()
+        .is_some_and(|bp_axis| variants.0.get(bp_axis).is_some_and(|v| v.as_str() == "on"))
 }
 
 /// Whether `axis` is a reserved RESPONSIVE-overlay axis (`__bp_*` or

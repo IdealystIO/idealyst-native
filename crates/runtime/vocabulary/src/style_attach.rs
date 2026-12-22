@@ -1985,6 +1985,30 @@ mod overlay_merge_tests {
         assert_eq!(width_of(&resolve_at(1100.0)), Length::Px(900.0));
     }
 
+    /// #3861, native half: an arm's nested breakpoint resolves on width
+    /// change through the same fold every event-driven backend uses, with
+    /// no top-level breakpoint block on the sheet to turn the bucket on.
+    #[test]
+    fn regression_variant_arm_outranks_every_breakpoint_3861_native_fold() {
+        let sheet = Rc::new(
+            StyleSheet::new(|_vs| StyleRules { width: px(100.0), ..Default::default() })
+                .variant("side", "text_right", |_vs| StyleRules { width: px(200.0), ..Default::default() })
+                .variant_breakpoint("side", "text_right", Breakpoint::Lg, |_vs| StyleRules {
+                    width: px(900.0),
+                    ..Default::default()
+                }),
+        );
+        let app = StyleApplication::new(sheet).with("side", "text_right");
+        let world = World::new();
+        let resolve_at = |w: f32| {
+            at_width(&world, w);
+            world.enter(|| resolve_style(&with_active_responsive(app.clone(), 0.0)))
+        };
+        assert_eq!(width_of(&resolve_at(800.0)), Length::Px(200.0));
+        assert_eq!(width_of(&resolve_at(1100.0)), Length::Px(900.0));
+        assert_eq!(width_of(&resolve_at(390.0)), Length::Px(200.0), "and back on a narrower window");
+    }
+
     /// Base `width: 100`, `container (min_width: 600) { width: 900 }`,
     /// `container (min_width: 300) { width: 500 }` — larger threshold
     /// declared FIRST, again to prove sorting.

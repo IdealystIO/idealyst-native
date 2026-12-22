@@ -283,6 +283,12 @@ fn dump_sheet_parts(
     //    order `resolve` merges them in). Arms with empty bodies still
     //    emit — every class the runtime can stamp has a rule, which
     //    keeps DevTools honest about where a class comes from.
+    //    Each arm is followed by its own nested `breakpoint` blocks, as
+    //    `@media` rules on the arm's class: still one class (0,1,0), so
+    //    source order puts them over the arm and every earlier layer and
+    //    under the next axis, the states and the compounds, which is where
+    //    `resolve` merges them.
+    let arm_bps = sheet.premint_arm_breakpoints();
     for (axis, values, _default) in sheet.premint_variant_axes() {
         for value in &values {
             let delta = sheet
@@ -301,6 +307,23 @@ fn dump_sheet_parts(
                     out,
                     format!(":where(.{base_class}-{axis}-{value}) {{ flex-direction: column }}"),
                 );
+            }
+            let arm_class = format!("{base_class}-{axis}-{value}");
+            for (_, _, bp, delta) in
+                arm_bps.iter().filter(|(a, v, _, _)| a == &axis && v == value)
+            {
+                fonts.collect(delta);
+                if let Some(rule) = css::breakpoint_media_rule(&arm_class, *bp, &lower_delta(delta)) {
+                    push_rule(out, rule);
+                }
+                if css::layer_needs_column_pin(delta, display_locked) {
+                    if let Some(query) = css::breakpoint_media_query(*bp) {
+                        push_rule(
+                            out,
+                            format!("{query} {{ :where(.{arm_class}) {{ flex-direction: column }} }}"),
+                        );
+                    }
+                }
             }
         }
     }
@@ -707,6 +730,44 @@ mod tests {
         );
         assert_eq!(host_mock::pump::pending_tasks(), 0, "nothing was spawned for a ready load");
         drop(realized);
+    }
+
+    /// #3861: a breakpoint nested in a variant arm lowers to an `@media`
+    /// rule on the ARM's class, right after the arm's own rule and before
+    /// the next axis and the states: one class (0,1,0), so source order
+    /// gives it the arm's place, as `resolve` merges it.
+    #[test]
+    fn regression_variant_arm_outranks_every_breakpoint_3861_premint() {
+        use runtime_core::{Breakpoint, Length, StyleRules, StyleSheet, Tokenized};
+        let px = |v: f32| Some(Tokenized::Literal(Length::Px(v)));
+        let sheet = StyleSheet::new(|_vs: &runtime_core::VariantSet| StyleRules::default())
+            .variant("side", "text_right", move |_vs| StyleRules { padding_top: px(10.0), ..Default::default() })
+            .variant("tone", "loud", move |_vs| StyleRules { padding_top: px(40.0), ..Default::default() })
+            .variant_breakpoint("side", "text_right", Breakpoint::Lg, move |_vs| StyleRules {
+                padding_top: px(30.0),
+                ..Default::default()
+            })
+            .variant("__state_hovered", "on", move |_vs| StyleRules { padding_top: px(77.0), ..Default::default() })
+            .premint_as("dumptest.v1.armbp");
+
+        let mut out = String::new();
+        let mut fonts = FontCollector::default();
+        let base = sheet.premint_class().unwrap();
+        dump_sheet_parts(base, &sheet, &mut out, &mut fonts);
+
+        let nested = out
+            .lines()
+            .find(|l| l.starts_with("@media (min-width: 1024px)") && l.contains(&format!(".{base}-side-text_right {{")))
+            .unwrap_or_else(|| panic!("the arm's lg block rides @media on the arm class; got:
+{out}"));
+        assert!(nested.contains("padding-top: 30px"), "{nested}");
+        let at = |needle: &str| out.find(needle).unwrap_or_else(|| panic!("no `{needle}` in:
+{out}"));
+        let arm = at(&format!(".{base}-side-text_right {{"));
+        let nested_at = at(nested);
+        assert!(arm < nested_at, "after its arm");
+        assert!(nested_at < at(&format!(".{base}-tone-loud {{")), "before the next axis");
+        assert!(nested_at < at(":hover"), "before the states");
     }
 
     /// A compound with a `__bp_*` leg must lower that leg to an `@media`

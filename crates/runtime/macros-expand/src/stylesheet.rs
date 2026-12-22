@@ -15,7 +15,11 @@
 //!   first paint is already responsive without JS — while native
 //!   backends merge the active bucket reactively off
 //!   `runtime_core::current_breakpoint`. Both keyed off the installed
-//!   [`runtime_core::breakpoints`] thresholds.
+//!   [`runtime_core::breakpoints`] thresholds. Every variant arm
+//!   outranks every top-level breakpoint block, so an arm whose rules
+//!   change with width nests its own: `text_right(t) { flex_direction:
+//!   RowReverse, breakpoint lg { background: … } }`. Those apply in the
+//!   arm's place (after the arm, below states and compounds).
 //! - `transitions { … }` — per-property animation declarations.
 //!
 //! # Grammar
@@ -226,6 +230,11 @@ pub(crate) struct VariantArm {
     pub(crate) is_default: bool,
     pub(crate) theme_binding: Ident,
     pub(crate) rules: RulesBlock,
+    /// `breakpoint lg { … }` blocks nested in the arm's body: the arm's
+    /// rules at that width and up. Emitted as
+    /// `StyleSheet::variant_breakpoint`, which layers them in the arm's
+    /// own place (after the arm, before states and compounds).
+    pub(crate) breakpoints: Vec<BreakpointArm>,
 }
 
 pub(crate) struct OverrideDecl {
@@ -381,21 +390,7 @@ pub(crate) fn parse_sheet_body(
                 }
                 "breakpoint" => {
                     let name: Ident = body.parse()?;
-                    // Whitelist the overlay breakpoints. `xs` is the
-                    // mobile-first base (the `base { … }` block IS the
-                    // xs layout), so a `breakpoint xs` block is rejected
-                    // — it would otherwise silently shadow the base.
-                    let allowed = ["sm", "md", "lg", "xl"];
-                    if !allowed.contains(&name.to_string().as_str()) {
-                        return Err(syn::Error::new(
-                            name.span(),
-                            format!(
-                                "unknown breakpoint `{}`; expected one of: sm, md, lg, xl \
-                                 (`xs` is the mobile-first base — put those rules in `base`)",
-                                name
-                            ),
-                        ));
-                    }
+                    check_breakpoint_name(&name, "base")?;
                     let theme_args;
                     parenthesized!(theme_args in body);
                     let theme_binding: Ident = theme_args.parse()?;
@@ -614,6 +609,66 @@ fn parse_duration_ms(lit: &syn::LitInt) -> syn::Result<u32> {
     lit.base10_parse::<u32>()
 }
 
+/// Whitelist the overlay breakpoints. `xs` is the mobile-first base (the
+/// enclosing block IS the xs layout), so a `breakpoint xs` block is
+/// rejected: it would otherwise silently shadow that block. `home` names
+/// where xs rules go instead (`base`, or the arm).
+fn check_breakpoint_name(name: &Ident, home: &str) -> syn::Result<()> {
+    let allowed = ["sm", "md", "lg", "xl"];
+    if !allowed.contains(&name.to_string().as_str()) {
+        return Err(syn::Error::new(
+            name.span(),
+            format!(
+                "unknown breakpoint `{name}`; expected one of: sm, md, lg, xl \
+                 (`xs` is the mobile-first base — put those rules in {home})"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// The body of a variant arm: a rules block that may also hold
+/// `breakpoint <sm|md|lg|xl> { … }` (or `breakpoint lg(t) { … }`, naming
+/// its own token binding; without one it reuses the arm's). The nested
+/// block is a plain rules block, so a breakpoint inside a breakpoint is a
+/// parse error. `breakpoint` can't be mistaken for a property: no
+/// `StyleRules` field has that name, and a property is followed by `:`.
+fn parse_arm_body(input: ParseStream, arm_binding: &Ident) -> syn::Result<(RulesBlock, Vec<BreakpointArm>)> {
+    let block_content;
+    braced!(block_content in input);
+    let mut fields = Vec::new();
+    let mut breakpoints: Vec<BreakpointArm> = Vec::new();
+    while !block_content.is_empty() {
+        let field: Ident = block_content.parse()?;
+        if field == "breakpoint" && !block_content.peek(Token![:]) {
+            let name: Ident = block_content.parse()?;
+            check_breakpoint_name(&name, "the arm itself")?;
+            if breakpoints.iter().any(|b| b.name == name) {
+                return Err(syn::Error::new(
+                    name.span(),
+                    format!("breakpoint `{name}` declared twice in one arm; merge the two blocks"),
+                ));
+            }
+            let theme_binding = if block_content.peek(syn::token::Paren) {
+                let theme_args;
+                parenthesized!(theme_args in block_content);
+                theme_args.parse()?
+            } else {
+                arm_binding.clone()
+            };
+            let rules = parse_rules_block(&block_content)?;
+            breakpoints.push(BreakpointArm { name, theme_binding, rules });
+            let _ = block_content.parse::<Token![,]>();
+            continue;
+        }
+        let _colon: Token![:] = block_content.parse()?;
+        let value: Expr = block_content.parse()?;
+        fields.push((field, value));
+        let _ = block_content.parse::<Token![,]>();
+    }
+    Ok((RulesBlock { fields }, breakpoints))
+}
+
 fn parse_variant_arm(input: ParseStream) -> syn::Result<VariantArm> {
     // Optional `#[default]` marker on the arm.
     let is_default = if input.peek(Token![#]) {
@@ -635,8 +690,8 @@ fn parse_variant_arm(input: ParseStream) -> syn::Result<VariantArm> {
     let theme_args;
     parenthesized!(theme_args in input);
     let theme_binding: Ident = theme_args.parse()?;
-    let rules = parse_rules_block(input)?;
-    Ok(VariantArm { name, is_default, theme_binding, rules })
+    let (rules, breakpoints) = parse_arm_body(input, &theme_binding)?;
+    Ok(VariantArm { name, is_default, theme_binding, rules, breakpoints })
 }
 
 fn parse_rules_block(input: ParseStream) -> syn::Result<RulesBlock> {
@@ -804,6 +859,9 @@ pub(crate) fn vocabulary_name(ty: &Type) -> String {
 pub(crate) fn sheet_properties(decl: &StyleSheetDecl) -> Vec<String> {
     let mut blocks: Vec<&RulesBlock> = vec![&decl.base.rules];
     blocks.extend(decl.variants.iter().flat_map(|v| v.arms.iter().map(|a| &a.rules)));
+    blocks.extend(
+        decl.variants.iter().flat_map(|v| v.arms.iter().flat_map(|a| a.breakpoints.iter().map(|b| &b.rules))),
+    );
     blocks.extend(decl.states.iter().map(|s| &s.rules));
     blocks.extend(decl.breakpoints.iter().map(|b| &b.rules));
     blocks.extend(decl.containers.iter().map(|c| &c.rules));
@@ -900,7 +958,11 @@ pub(crate) fn sheet_has_dynamic_font(decl: &StyleSheetDecl) -> bool {
 /// Apply `pred` across every rules block on every layer of the sheet.
 fn any_rules_block(decl: &StyleSheetDecl, pred: impl Fn(&RulesBlock) -> bool) -> bool {
     pred(&decl.base.rules)
-        || decl.variants.iter().any(|axis| axis.arms.iter().any(|arm| pred(&arm.rules)))
+        || decl.variants.iter().any(|axis| {
+            axis.arms
+                .iter()
+                .any(|arm| pred(&arm.rules) || arm.breakpoints.iter().any(|b| pred(&b.rules)))
+        })
         || decl.states.iter().any(|s| pred(&s.rules))
         || decl.breakpoints.iter().any(|b| pred(&b.rules))
         || decl.containers.iter().any(|c| pred(&c.rules))
@@ -1108,11 +1170,28 @@ pub(crate) fn emit_sheet_expr(decl: &StyleSheetDecl) -> TokenStream2 {
             let arm_name = arm.name.to_string();
             let rules = emit_rules_struct(&arm.rules);
             let bind = bind_tokens(&arm.theme_binding, &arm.rules);
+            let nested = arm.breakpoints.iter().map(|bp| {
+                let variant = format_ident!("{}", pascal(&bp.name));
+                let rules = emit_rules_struct(&bp.rules);
+                let bind = bind_tokens(&bp.theme_binding, &bp.rules);
+                quote! {
+                    .variant_breakpoint(
+                        #axis_name,
+                        #arm_name,
+                        ::runtime_core::Breakpoint::#variant,
+                        |_vs: &::runtime_core::VariantSet| {
+                            #bind
+                            #rules
+                        },
+                    )
+                }
+            });
             quote! {
                 .variant(#axis_name, #arm_name, |_vs: &::runtime_core::VariantSet| {
                     #bind
                     #rules
                 })
+                #(#nested)*
             }
         }).collect::<Vec<_>>();
         let default_calls = axis.arms.iter().filter(|a| a.is_default).map(|arm| {

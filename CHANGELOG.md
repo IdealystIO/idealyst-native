@@ -2207,6 +2207,21 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Breakpoints inside a variant arm** (`runtime-shared` minor,
+  `runtime-macros-expand` minor, `premint-dump` minor; #3861). Every
+  variant arm outranks every top-level `breakpoint` block, so an arm's
+  rules could not change with width. An arm now nests its own:
+  `text_right(t) { flex_direction: FlexDirection::RowReverse, breakpoint
+  lg { … } }`, in `stylesheet!` and `component_styles!` slots, or
+  `StyleSheet::variant_breakpoint(axis, value, Breakpoint::Lg, …)`. The
+  nested block applies in the arm's own place: after the arm (its
+  breakpoints mobile-first), before the next axis, below states,
+  compounds and overrides. The existing layer order is unchanged. Web and
+  SSR emit it as `@media` on the arm's class, premint right after the
+  arm's rule; native resolves it on width change. The remote sheet shape
+  carries it (`SheetPart::ArmBreakpoint`; an older bundle still decodes).
+  [Styling: breakpoints inside a variant arm](docs/styling.md#breakpoints-inside-a-variant-arm).
+
 - **`pressable` and `text_area` are `ui!` tags** (`runtime-macros-parse`
   minor, `runtime-macros-expand` minor, `mcp-catalog` minor, `lint` minor;
   #3857). `pressable(on_click = f, disabled = busy) { … }` writes a

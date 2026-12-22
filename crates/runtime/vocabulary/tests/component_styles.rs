@@ -36,6 +36,18 @@ component_styles! {
     }
 }
 
+component_styles! {
+    pub Band<()> {
+        slot shade {
+            base(_t) { padding: 1 }
+            variant side {
+                #[default] text_left(_t) {}
+                text_right(_t) { padding: 10, breakpoint lg { padding: 30 } }
+            }
+        }
+    }
+}
+
 fn app_of(prop: StyleProp) -> runtime_vocabulary::glue::StyleApplication {
     match prop {
         StyleProp::Sheet(app) => *app,
@@ -62,6 +74,20 @@ fn pad(r: &StyleRules) -> f32 {
 fn reset() {
     cs::__reset::<SegStyles>();
     cs::__reset::<PillStyles>();
+    cs::__reset::<BandStyles>();
+}
+
+/// #3861: a `component_styles!` slot takes the same nested arm breakpoint
+/// as `stylesheet!` (the slot body is that grammar).
+#[test]
+fn regression_variant_arm_outranks_every_breakpoint_3861_component_styles() {
+    reset();
+    let app = app_of(BandStyles::shade().set(BandSide::TextRight).into_style_prop());
+    assert_eq!(pad(&app.sheet.resolve(&app.variants)), 10.0);
+    let lg = app.variants.clone().with("__bp_lg", "on");
+    assert_eq!(pad(&app.sheet.resolve(&lg)), 30.0);
+    let app = app_of(BandStyles::shade().into_style_prop());
+    assert_eq!(pad(&app.sheet.resolve(&app.variants.clone().with("__bp_lg", "on"))), 1.0);
 }
 
 #[test]

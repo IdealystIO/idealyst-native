@@ -79,3 +79,30 @@ fn regression_state_overlay_erases_breakpoint_arm_ssr_head() {
     assert!(md.contains("padding-top: 8px"), "{head}");
     assert!(!md.contains("min-height"), "md must not re-declare the base min-height over sm's: {head}");
 }
+
+/// #3861: a breakpoint nested in a variant arm reaches the static page as
+/// an `@media` rule carrying the arm's width-dependent value, so an SSG
+/// page is right at every width before hydration. The arm without a
+/// nested block emits no `lg` value of its own.
+#[test]
+fn regression_variant_arm_outranks_every_breakpoint_3861_ssr_head() {
+    let sheet = Rc::new(
+        StyleSheet::new(|_| StyleRules { padding_top: px(1.0), ..Default::default() })
+            .variant("side", "text_left", |_| StyleRules::default())
+            .variant("side", "text_right", |_| StyleRules { padding_top: px(10.0), ..Default::default() })
+            .variant_breakpoint("side", "text_right", runtime_shared::Breakpoint::Lg, |_| StyleRules {
+                padding_top: px(30.0),
+                ..Default::default()
+            }),
+    );
+    let (class, head) = render(StyleApplication::new(sheet.clone()).with("side", "text_right"));
+    let lg = rule_body(&head, &format!("(min-width: 1024px) {{ .{class} "));
+    assert!(lg.contains("padding-top: 30px"), "the arm's lg block rides the lg media rule: {head}");
+
+    let (class, head) = render(StyleApplication::new(sheet).with("side", "text_left"));
+    let lg = format!("(min-width: 1024px) {{ .{class} ");
+    assert!(
+        !head.contains(&lg) || !rule_body(&head, &lg).contains("padding-top"),
+        "text_left nests no lg block: {head}"
+    );
+}

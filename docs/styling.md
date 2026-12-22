@@ -1565,7 +1565,8 @@ Every backend and the premint asset follow one precedence, defined by
 `StyleSheet::resolve`:
 
 **base < breakpoints (`sm` → `xl`) < containers (narrow → wide) <
-variants < states < compounds**
+variants (each arm followed by its own nested breakpoints) < states <
+compounds**
 
 (Among the states, see [State precedence](#state-precedence).)
 
@@ -1577,6 +1578,43 @@ breakpoint, so a `size` variant's `padding` wins over a `breakpoint md`
 padding at every width. A state beats a variant, so
 `state pressed { background }` shows on top of any variant's
 background.
+
+### Breakpoints inside a variant arm
+
+Because every variant arm outranks every top-level `breakpoint` block, an
+arm whose own rules change with width nests its breakpoints in its body:
+
+```rust
+stylesheet! {
+    pub Shade<IdeaThemeRef> {
+        base(_t) { opacity: 0.0 }
+        variant side {
+            #[default]
+            text_left(_t) {}
+            text_right(t) {
+                flex_direction: FlexDirection::RowReverse,
+                breakpoint lg { opacity: 1.0, background: t.color.surface() }
+            }
+        }
+    }
+}
+```
+
+A nested block is `breakpoint <sm|md|lg|xl> { … }`. It reuses the arm's
+token binding, or names its own as `breakpoint lg(t) { … }`. It applies
+while the axis holds that arm *and* the viewport is at least that wide,
+in the arm's own place in the layer order: after the arm, with the arm's
+breakpoints stacked mobile-first, before the next axis, and below states,
+compounds and per-instance overrides. So a `state hovered` still wins
+over it. The order of the other layers doesn't change. `component_styles!`
+slots take the same syntax. A breakpoint can't nest inside a nested
+breakpoint, and `xs` rules go in the arm itself.
+
+Every backend draws it. Web and SSR emit an `@media (min-width: …)` rule
+on the arm's own class (premint emits it right after the arm's rule), so
+a static page is right at every width before hydration. Native backends
+resolve it when the viewport bucket changes, like any breakpoint. The
+runtime API is `StyleSheet::variant_breakpoint(axis, value, Breakpoint::Lg, …)`.
 
 Flipping a variant or entering a state re-resolves every layer, so an
 active breakpoint or container arm stays applied. This holds for every

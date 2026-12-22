@@ -83,6 +83,11 @@ fn bundle_sheet() -> StyleSheet {
         background: token("color.danger_hover", "#f00"),
         ..StyleRules::default()
     })
+    // #3861: an arm's own breakpoint block crosses as its own part.
+    .variant_breakpoint("tone", "danger", runtime_shared::Breakpoint::Lg, |_| StyleRules {
+        padding_top: Some(Tokenized::Literal(Length::Px(32.0))),
+        ..StyleRules::default()
+    })
 }
 
 /// The host's copy: shape and every evaluation round-trip through bytes.
@@ -108,6 +113,8 @@ fn proxied_sheet_resolves_exactly_like_the_bundles_sheet() {
         VariantSet::new().with("size", "wide").with("__bp_md", "on"),
         VariantSet::new().with("__cq_minw_400", "on").with("__state_hovered", "on"),
         VariantSet::new().with("tone", "nonexistent"),
+        VariantSet::new().with("tone", "danger").with("__bp_lg", "on"),
+        VariantSet::new().with("tone", "neutral").with("__bp_lg", "on"),
     ];
     for vs in &sets {
         assert_eq!(proxy.resolve(vs), original.resolve(vs), "variant set {vs:?}");
@@ -136,5 +143,7 @@ fn eval_part_refuses_parts_the_sheet_does_not_have() {
     assert!(sheet.eval_part(&SheetPart::Axis("tone".into(), "loud".into()), &vs).is_none());
     assert!(sheet.eval_part(&SheetPart::Axis("nope".into(), "on".into()), &vs).is_none());
     assert!(sheet.eval_part(&SheetPart::Compound(9), &vs).is_none());
+    assert!(sheet.eval_part(&SheetPart::ArmBreakpoint(9), &vs).is_none());
+    assert!(sheet.eval_part(&SheetPart::ArmBreakpoint(0), &vs).is_some());
     assert!(sheet.eval_part(&SheetPart::Base, &vs).is_some());
 }
