@@ -105,6 +105,10 @@ enum Command {
     /// `catalog-json`.
     #[command(name = "catalog-scan")]
     CatalogScan(cmd::catalog_scan::Args),
+    /// Catalog reports. `gaps --crate <name>`: the crate's components
+    /// that are not declarative, grouped by reason kind, as Markdown
+    /// (`--doc FILE` writes it between the file's markers).
+    Catalog(cmd::catalog_gaps::CatalogArgs),
     /// Configure a project aspect: `devcontainer` (a devcontainer and its
     /// idealyst-managed sidecar services) or `vscode` (workspace settings
     /// and extension recommendations).
@@ -229,6 +233,7 @@ fn main() -> anyhow::Result<()> {
         Command::Clean(args) => cmd::clean::run(args),
         Command::CatalogJson(args) => cmd::catalog_json::run(args),
         Command::CatalogScan(args) => cmd::catalog_scan::run(args),
+        Command::Catalog(args) => cmd::catalog_gaps::run(args),
         Command::Configure(args) => cmd::configure::run(args),
         Command::Doctor(args) => cmd::doctor::run(args),
         Command::Update(args) => cmd::update::run(args),
