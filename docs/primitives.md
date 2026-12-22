@@ -1399,6 +1399,23 @@ the outlet in it) `provide`s, as well as `SwapNav` / `StackNav`. A
 navigator inside the chrome, away from the outlet, doesn't see the
 launch path; it starts on its configured initial.
 
+**The outlet sizes itself by where it sits.** An outlet with no style
+of its own fills a bounded parent: `flex: 1 1 0` with `min-height: 0`,
+so it takes the space under a header or above a tab bar, and a tall
+screen scrolls inside it instead of pushing the bar off screen. An
+outlet in **scroll content** (inside a vertical or two-axis
+`scroll_view`, such as a site with one page scroller and a footer after
+the outlet) grows with its screen instead: `flex: 1 0 auto`, as tall as
+the screen, still filling the page when the screen is short, with the
+footer after it. Without that the outlet collapsed and the footer drew
+over the page. The screens' own fill follows the outlet. A navigator
+nested in a screen follows its parent's outlet. Any style you put on the
+outlet replaces both defaults (and its screens then get the bounded
+fill). Use that when the choice is wrong: a scroll view holding a
+fixed-height box holding the outlet still counts as scroll content, so
+style that outlet yourself (`outlet_fill_rules()` is the bounded
+default).
+
 Three properties follow from the handler design:
 
 - **Dispatch is handler-safe.** `on_select`, `pop`, and

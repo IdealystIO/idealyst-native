@@ -1725,9 +1725,24 @@ pub fn navigator_fill_rules() -> Rc<crate::style::StyleRules> {
 /// blowing the column open instead of scrolling; the explicit column
 /// direction makes the contract visible rather than inherited.
 ///
+/// This default is for an outlet that fills a BOUNDED parent (a column
+/// sized by the window or by a fixed box). In scroll content, a vertical
+/// scroller's children with a footer after the outlet, `flex: 1 1 0` with
+/// `min-height: 0` sizes the outlet to 0 (or to the space left in the
+/// viewport) and the page overflows it, so the footer draws over the
+/// screen. The navigator handler therefore uses
+/// [`outlet_scroll_content_rules`] instead when the outlet sits in scroll
+/// content: the innermost scroll context around it (`nav_scroll`) is a
+/// vertical or two-axis scroll view, or a navigator whose own outlet grows
+/// with its screens. Its screens' flow fill follows the same choice
+/// ([`screen_scroll_content_rules`]).
+///
 /// Opt out by styling the outlet itself: `ctx.outlet.with_style(...)` (the
-/// navigator handler uses the author style INSTEAD of this default when one
-/// is set).
+/// navigator handler uses the author style INSTEAD of either default when
+/// one is set, and its screens get the bounded flow fill). That is the
+/// escape hatch when the choice is wrong: a scroller holding a fixed-height
+/// box holding the outlet still reads as scroll content, so style that
+/// outlet as a bounded fill (this function's rules) yourself.
 pub fn outlet_fill_rules() -> crate::style::StyleRules {
     use crate::style::Length;
     crate::style::StyleRules {
@@ -1736,6 +1751,24 @@ pub fn outlet_fill_rules() -> crate::style::StyleRules {
         flex_shrink: Some(1.0.into()),
         flex_basis: Some(Length::Px(0.0).into()),
         min_height: Some(Length::Px(0.0).into()),
+        min_width: Some(Length::Px(0.0).into()),
+        ..Default::default()
+    }
+}
+
+/// The default sizing of an unstyled outlet in scroll content (see
+/// [`outlet_fill_rules`] for when the handler picks it): grow with the
+/// screen, `flex: 1 0 auto`, so the outlet is as tall as its screen, fills
+/// the space a short screen leaves (the scroll content's own minimum), and
+/// pushes the content after it down. No `min-height: 0`: shrinking below
+/// the screen is exactly the collapse this replaces.
+pub fn outlet_scroll_content_rules() -> crate::style::StyleRules {
+    use crate::style::Length;
+    crate::style::StyleRules {
+        flex_direction: Some(crate::style::FlexDirection::Column),
+        flex_grow: Some(1.0.into()),
+        flex_shrink: Some(0.0.into()),
+        flex_basis: Some(Length::Auto.into()),
         min_width: Some(Length::Px(0.0).into()),
         ..Default::default()
     }
@@ -1799,6 +1832,9 @@ pub fn stack_screen_fill_rules() -> Rc<crate::style::StyleRules> {
 /// board, a fill-the-viewport editor) collapses to content height inside the
 /// outlet. Applied through the screen root's style OVERRIDE layer, so it
 /// composes with the screen's own styles and wins deterministically.
+///
+/// In an outlet that grows with its screen ([`outlet_scroll_content_rules`])
+/// the handlers use [`screen_scroll_content_rules`] instead.
 pub fn screen_flow_fill_rules() -> Rc<crate::style::StyleRules> {
     use crate::style::Length;
     Rc::new(crate::style::StyleRules {
@@ -1808,6 +1844,23 @@ pub fn screen_flow_fill_rules() -> Rc<crate::style::StyleRules> {
         flex_shrink: Some(1.0.into()),
         flex_basis: Some(Length::Px(0.0).into()),
         min_height: Some(Length::Px(0.0).into()),
+        ..Default::default()
+    })
+}
+
+/// The flow fill of a screen in an outlet that grows with its screen
+/// ([`outlet_scroll_content_rules`]): as [`screen_flow_fill_rules`], but
+/// `flex: 1 0 auto` without `min-height: 0`, so the screen is as tall as
+/// its content and the outlet follows it. The bounded fill's
+/// `flex: 1 1 0` + `min-height: 0` would size it to 0 there.
+pub fn screen_scroll_content_rules() -> Rc<crate::style::StyleRules> {
+    use crate::style::Length;
+    Rc::new(crate::style::StyleRules {
+        display: Some(crate::DisplayKind::Flex),
+        width: Some(Length::Percent(100.0).into()),
+        flex_grow: Some(1.0.into()),
+        flex_shrink: Some(0.0.into()),
+        flex_basis: Some(Length::Auto.into()),
         ..Default::default()
     })
 }

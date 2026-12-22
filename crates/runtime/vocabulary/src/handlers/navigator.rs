@@ -139,8 +139,8 @@ use std::rc::Rc;
 
 use runtime_shared::primitives::navigator::{
     consumed_prefix, current_nav_base, join_path, match_pattern, match_prefix,
-    navigator_fill_rules, outlet_fill_rules, peek_initial_path, record_route_paths,
-    screen_flow_fill_rules, set_initial_path, split_query, NavBaseGuard, NavCommand, QueryParams,
+    navigator_fill_rules, outlet_fill_rules, outlet_scroll_content_rules, peek_initial_path, record_route_paths,
+    screen_flow_fill_rules, screen_scroll_content_rules, set_initial_path, split_query, NavBaseGuard, NavCommand, QueryParams,
     ScreenRouteGuard, ScreenStateGuard,
 };
 use runtime_shared::StyleRules;
@@ -237,8 +237,9 @@ runtime_tls::thread_local! {
     static OUTLET_ROBOT: RefCell<Vec<Rc<RefCell<Option<crate::robot::CapturedParent>>>>> =
         const { RefCell::new(Vec::new()) };
     /// Beside [`OUTLET_CAPTURE`], one slot per frame: the scroll surface
-    /// the outlet sat in (`nav_scroll`), so the navigator scrolls it.
-    static OUTLET_SCROLL: RefCell<Vec<Rc<RefCell<Option<ScrollTarget>>>>> =
+    /// the outlet sat in (`nav_scroll`), so the navigator scrolls it, and
+    /// whether the outlet took the scroll-content default.
+    static OUTLET_SCROLL: RefCell<Vec<Rc<RefCell<OutletScroll>>>> =
         const { RefCell::new(Vec::new()) };
     /// Beside [`OUTLET_CAPTURE`], one slot per frame: the context frame
     /// in force where the outlet was realized — the layout's own scope,
@@ -248,9 +249,19 @@ runtime_tls::thread_local! {
         const { RefCell::new(Vec::new()) };
 }
 
+/// What the outlet recorded about its scroll context ([`OUTLET_SCROLL`]).
+#[derive(Default)]
+struct OutletScroll {
+    around: Option<ScrollTarget>,
+    /// The outlet sits in scroll content and carries no author style, so
+    /// it took the scroll-content default and its screens are scroll
+    /// content too.
+    content: bool,
+}
+
 struct OutletCaptureGuard<N: Clone + 'static> {
     cell: Rc<RefCell<Option<N>>>,
-    scroll: Rc<RefCell<Option<ScrollTarget>>>,
+    scroll: Rc<RefCell<OutletScroll>>,
     frame: Rc<RefCell<Option<runtime_world::ContextFrame>>>,
     #[cfg(feature = "robot")]
     robot: Rc<RefCell<Option<crate::robot::CapturedParent>>>,
@@ -260,7 +271,7 @@ impl<N: Clone + 'static> OutletCaptureGuard<N> {
     fn push() -> Self {
         let cell: Rc<RefCell<Option<N>>> = Rc::new(RefCell::new(None));
         OUTLET_CAPTURE.with(|s| s.borrow_mut().push(Box::new(cell.clone())));
-        let scroll: Rc<RefCell<Option<ScrollTarget>>> = Rc::new(RefCell::new(None));
+        let scroll: Rc<RefCell<OutletScroll>> = Rc::default();
         OUTLET_SCROLL.with(|s| s.borrow_mut().push(scroll.clone()));
         let frame: Rc<RefCell<Option<runtime_world::ContextFrame>>> = Rc::new(RefCell::new(None));
         OUTLET_FRAME.with(|s| s.borrow_mut().push(frame.clone()));
@@ -287,7 +298,12 @@ impl<N: Clone + 'static> OutletCaptureGuard<N> {
 
     /// The scroll surface around the outlet, if one enclosed it.
     fn scroll_target(&self) -> Option<ScrollTarget> {
-        self.scroll.borrow().clone()
+        self.scroll.borrow().around.clone()
+    }
+
+    /// Whether the outlet took the scroll-content default.
+    fn scroll_content(&self) -> bool {
+        self.scroll.borrow().content
     }
 
     /// The context frame the outlet was realized in (the layout's).
@@ -650,7 +666,15 @@ fn realize_screen<H: NavCaps + 'static>(
     // `flex_grow` page in it to its header (a virtualized body 0 tall).
     if !has_node_root(&element) {
         element = crate::builders::view().child(element).build();
-        fold_style_overrides(&mut element, &screen_flow_fill_rules());
+        // In an outlet that grows with its screen (scroll content), the
+        // wrapper grows with its roots instead; the flow fill's
+        // `flex: 1 1 0` + `min-height: 0` would size it to 0 there.
+        let fill = if nav_scroll::in_scroll_content() {
+            screen_scroll_content_rules()
+        } else {
+            screen_flow_fill_rules()
+        };
+        fold_style_overrides(&mut element, &fill);
     }
     // Handler-requested screen placement (the stack's flow-fill) rides
     // the root element's style OVERRIDE layer, composing with the
@@ -1778,7 +1802,7 @@ impl<H: NavCaps + 'static> SwapShared<H> {
         let node = if let Some(n) = cached {
             n
         } else {
-            let _enclosing = nav_scroll::enclose(self.scroll.target());
+            let _enclosing = self.scroll.enclose_screen();
             let live = at_outlet(
                 #[cfg(feature = "robot")]
                 &self.robot_at,
@@ -2192,9 +2216,10 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
     #[cfg(feature = "robot")]
     let outlet_robot = guard.robot_position();
     let around_outlet = guard.scroll_target();
+    let outlet_content = guard.scroll_content();
     *shared.outlet_frame.borrow_mut() = guard.outlet_frame();
     let outlet = guard.take();
-    shared.scroll.seat(around_outlet, || outlet_surface(&backend, outlet.clone()));
+    shared.scroll.seat(around_outlet, outlet_content, || outlet_surface(&backend, outlet.clone()));
     debug_assert!(
         outlet.is_some(),
         "swap_navigator: the author layout must splat `navigator_outlet()` exactly once — \
@@ -2227,7 +2252,7 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
     // cursor into the outlet the layout reserved and back. See
     // `LifecycleOps::hydrate_nav_screen_begin`.
     backend.borrow_mut().hydrate_nav_screen_begin(&root, &base);
-    let enclosing_scroll = nav_scroll::enclose(shared.scroll.target());
+    let enclosing_scroll = shared.scroll.enclose_screen();
     let initial = at_outlet(
         #[cfg(feature = "robot")]
         &shared.robot_at,
@@ -2447,7 +2472,14 @@ impl<H: NavCaps + 'static> StackShared<H> {
     /// `realize_screen`), so it must be the URL the entry actually
     /// carries, never the registered pattern.
     fn mount(&self, name: &'static str, path: &str, params: Box<dyn Any>, query: QueryParams) -> LiveScreen<H::Node> {
-        let _enclosing = nav_scroll::enclose(self.scroll.target());
+        let _enclosing = self.scroll.enclose_screen();
+        // The flow fill follows the outlet: one that grows with its
+        // screen needs a screen that grows with its content.
+        let overlay = if self.scroll.screens_are_scroll_content() {
+            screen_scroll_content_rules()
+        } else {
+            self.screen_overlay.clone()
+        };
         at_outlet(
             #[cfg(feature = "robot")]
             &self.robot_at,
@@ -2465,7 +2497,7 @@ impl<H: NavCaps + 'static> StackShared<H> {
                     name,
                     params,
                     query,
-                    Some(&self.screen_overlay),
+                    Some(&overlay),
                     self.outlet_frame.borrow().clone(),
                 )
             },
@@ -3066,9 +3098,10 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
     #[cfg(feature = "robot")]
     let outlet_robot = guard.robot_position();
     let around_outlet = guard.scroll_target();
+    let outlet_content = guard.scroll_content();
     *shared.outlet_frame.borrow_mut() = guard.outlet_frame();
     let outlet = guard.take();
-    shared.scroll.seat(around_outlet, || outlet_surface(&backend, outlet.clone()));
+    shared.scroll.seat(around_outlet, outlet_content, || outlet_surface(&backend, outlet.clone()));
     debug_assert!(
         outlet.is_some(),
         "stack_navigator: the author layout must splat `navigator_outlet()`"
@@ -3263,6 +3296,12 @@ pub fn mount_navigator_outlet<H: NavCaps + 'static>(
     // As a plain constant sheet it premints, and the class it wears is
     // identical on SSR and on the client because both mint it from this
     // one definition.
+    //
+    // Two defaults, one per placement (`outlet_fill_rules`): filling a
+    // bounded parent, or, in scroll content (an outlet in a page
+    // scroller with a footer after it), growing with its screen. An
+    // author style replaces either and opts out of the choice.
+    let content = prim.style.is_none() && nav_scroll::in_scroll_content();
     let style = prim.style.unwrap_or_else(|| {
         fn outlet_sheet() -> Rc<runtime_shared::StyleSheet> {
             static KEY: u8 = 0;
@@ -3271,9 +3310,15 @@ pub fn mount_navigator_outlet<H: NavCaps + 'static>(
                     .premint_as("__navigator_outlet_fill")
             })
         }
-        crate::style_attach::IntoStyleProp::into_style_prop(
-            runtime_shared::StyleApplication::new(outlet_sheet()),
-        )
+        fn outlet_content_sheet() -> Rc<runtime_shared::StyleSheet> {
+            static KEY: u8 = 0;
+            runtime_shared::cached_stylesheet(&KEY as *const u8 as usize, || {
+                runtime_shared::StyleSheet::r#static(outlet_scroll_content_rules())
+                    .premint_as("__navigator_outlet_scroll_content")
+            })
+        }
+        let sheet = if content { outlet_content_sheet() } else { outlet_sheet() };
+        crate::style_attach::IntoStyleProp::into_style_prop(runtime_shared::StyleApplication::new(sheet))
     });
     attach_style(&backend, &node, style);
     // Record into the innermost active capture cell so the enclosing
@@ -3281,7 +3326,7 @@ pub fn mount_navigator_outlet<H: NavCaps + 'static>(
     outlet_capture_record::<H::Node>(&node);
     OUTLET_SCROLL.with(|s| {
         if let Some(top) = s.borrow().last() {
-            *top.borrow_mut() = nav_scroll::innermost();
+            *top.borrow_mut() = OutletScroll { around: nav_scroll::innermost(), content };
         }
     });
     OUTLET_FRAME.with(|s| {

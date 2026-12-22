@@ -21,6 +21,17 @@
 //!   ([`install_region_capture`]), so a navigator mounted after data
 //!   lands still finds the scroller around it.
 //!
+//! Each entry also says whether what realizes under it is SCROLL CONTENT:
+//! laid out along a vertical scroller's unbounded axis, where a box only
+//! has the height of what it holds ([`in_scroll_content`]). A vertical or
+//! two-axis scroll view publishes `true`; a navigator publishes what its
+//! outlet resolved to (an outlet that grows with its screen keeps its
+//! screens in scroll content; a bounded one doesn't). The navigator's
+//! outlet and screen defaults read it, so an outlet in a page scroller
+//! grows with its screen instead of filling a height of 0
+//! (`outlet_fill_rules`). This is the one ambient "where am I scrolling"
+//! context: the nearest scroll ancestor and whether this is its content.
+//!
 //! A stack rather than world `provide`: a component's body runs when its
 //! element is BUILT, before the scroll view's handler mounts, and the
 //! realize walk re-enters the frame the body ran in. A provision made from
@@ -90,10 +101,18 @@ impl ScrollTarget {
     }
 }
 
+/// One published scroll context: where a navigator's scroll goes, and
+/// whether what realizes under it is scroll content.
+#[derive(Clone)]
+pub(crate) struct Enclosing {
+    target: ScrollTarget,
+    content: bool,
+}
+
 runtime_tls::thread_local! {
     /// Innermost-last: the scrollers (and navigators) around the code
     /// realizing right now.
-    static ENCLOSING: RefCell<Vec<ScrollTarget>> = const { RefCell::new(Vec::new()) };
+    static ENCLOSING: RefCell<Vec<Enclosing>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Publishes a target to everything realized until it drops.
@@ -106,14 +125,29 @@ impl Drop for EncloseGuard {
 }
 
 /// Publish `target` as the innermost scroll surface until the guard drops.
-pub(crate) fn enclose(target: ScrollTarget) -> EncloseGuard {
-    ENCLOSING.with(|s| s.borrow_mut().push(target));
+/// `content`: what realizes under it lays out as scroll content (see the
+/// module docs).
+pub(crate) fn enclose(target: ScrollTarget, content: bool) -> EncloseGuard {
+    push(Enclosing { target, content })
+}
+
+fn push(entry: Enclosing) -> EncloseGuard {
+    ENCLOSING.with(|s| s.borrow_mut().push(entry));
     EncloseGuard(())
 }
 
 /// The innermost published target, if any.
 pub(crate) fn innermost() -> Option<ScrollTarget> {
-    ENCLOSING.with(|s| s.borrow().last().cloned())
+    ENCLOSING.with(|s| s.borrow().last().map(|e| e.target.clone()))
+}
+
+/// Whether the code realizing now lays out as scroll content: the
+/// innermost entry is a vertical scroller, or a navigator whose outlet
+/// grows with its screens. A box between the scroller and the reader
+/// (a fixed-height view) isn't seen; an author style on the outlet is
+/// the escape hatch for that case (`outlet_fill_rules`).
+pub(crate) fn in_scroll_content() -> bool {
+    ENCLOSING.with(|s| s.borrow().last().is_some_and(|e| e.content))
 }
 
 /// Carry the innermost target into every later rebuild of a reactive
@@ -121,9 +155,9 @@ pub(crate) fn innermost() -> Option<ScrollTarget> {
 /// handlers (the only readers).
 pub(crate) fn install_region_capture() {
     runtime_scene::install_region_context(|| {
-        let captured = innermost();
+        let captured = ENCLOSING.with(|s| s.borrow().last().cloned());
         Rc::new(move |f: &mut dyn FnMut()| {
-            let _guard = captured.clone().map(enclose);
+            let _guard = captured.clone().map(push);
             f();
         })
     });
@@ -134,22 +168,38 @@ pub(crate) fn install_region_capture() {
 pub(crate) struct NavScroll {
     enabled: bool,
     target: ScrollTarget,
+    /// Whether this navigator's screens lay out as scroll content: its
+    /// outlet took the scroll-content default. Set by [`Self::seat`].
+    content: Cell<bool>,
     pending: RefCell<Option<(Rc<ScrollSurface>, u64, (f32, f32))>>,
 }
 
 impl NavScroll {
     pub(crate) fn new(enabled: bool) -> Self {
-        Self { enabled, target: ScrollTarget::default(), pending: RefCell::new(None) }
+        Self { enabled, target: ScrollTarget::default(), content: Cell::new(false), pending: RefCell::new(None) }
     }
 
-    /// This navigator's target, published around each screen it realizes.
-    pub(crate) fn target(&self) -> ScrollTarget {
-        self.target.clone()
+    /// Publish this navigator's target, and whether its screens are scroll
+    /// content, around a screen it realizes.
+    pub(crate) fn enclose_screen(&self) -> EncloseGuard {
+        enclose(self.target.clone(), self.content.get())
+    }
+
+    /// Whether this navigator's screens lay out as scroll content.
+    pub(crate) fn screens_are_scroll_content(&self) -> bool {
+        self.content.get()
     }
 
     /// Fill the target once the layout is built: the scroller the outlet
-    /// sat in, else the outlet node itself.
-    pub(crate) fn seat(&self, around_outlet: Option<ScrollTarget>, outlet: impl FnOnce() -> ScrollSurface) {
+    /// sat in, else the outlet node itself. `content`: the outlet took the
+    /// scroll-content default.
+    pub(crate) fn seat(
+        &self,
+        around_outlet: Option<ScrollTarget>,
+        content: bool,
+        outlet: impl FnOnce() -> ScrollSurface,
+    ) {
+        self.content.set(content);
         match around_outlet {
             Some(t) => self.target.fill(Link::Via(t)),
             None => self.target.fill(Link::Surface(Rc::new(outlet()))),

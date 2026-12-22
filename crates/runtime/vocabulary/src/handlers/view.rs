@@ -530,7 +530,11 @@ where
         )
     };
     {
-        let _enclosing = super::nav_scroll::enclose(super::nav_scroll::ScrollTarget::surface(surface));
+        // A vertical (or two-axis) scroller's children lay out along its
+        // unbounded axis: scroll content, which an outlet in here reads
+        // to grow with its screen (`outlet_fill_rules`).
+        let content = prim.axis != runtime_shared::primitives::scroll_view::ScrollAxis::Horizontal;
+        let _enclosing = super::nav_scroll::enclose(super::nav_scroll::ScrollTarget::surface(surface), content);
         cx.realize_children_into(&mut node, children);
     }
     if let Some(style) = prim.style {

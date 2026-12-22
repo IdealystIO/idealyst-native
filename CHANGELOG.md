@@ -11,6 +11,22 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A navigator outlet in a scroll view grows with its screen**
+  (`runtime-vocabulary`, `runtime-shared` minor; #3855). An outlet with
+  no style of its own always took `flex: 1 1 0` with `min-height: 0`.
+  That fills a bounded parent, but inside a page scroller with a footer
+  after the outlet it sized the outlet to 0 (or to the viewport's
+  leftover), so the footer drew over the page, in SSR and on the client.
+  An unstyled outlet in scroll content (a vertical or two-axis
+  `scroll_view` around it, or a parent navigator whose outlet grows) now
+  takes `outlet_scroll_content_rules()` (`flex: 1 0 auto`): as tall as its
+  screen, filling the page when the screen is short. A stack screen's
+  flow fill and a multi-root screen's wrapper follow the outlet
+  (`screen_scroll_content_rules()`). An outlet in a bounded parent is
+  unchanged, and a style on the outlet still replaces the default; style
+  the outlet yourself when a fixed-height box sits between the scroller
+  and it. [Navigation](docs/primitives.md#navigation--swap--stack--the-outlet).
+
 - **Navigator screens see what their layout provides** (`runtime-vocabulary`
   minor; `backend-web` patch; #3856). A navigator built its first screen
   before its layout, and later screens in its own context, so a screen's
