@@ -1701,6 +1701,18 @@ macro_rules! glue_wrapper_common {
                 self
             }
 
+            /// `a11y_heading_level = 2`: the heading's place in the page
+            /// outline, `1` (the page title) to `6`. Makes the element a
+            /// heading (`Role::Header`) unless `a11y_role` names another
+            /// role. See `AccessibilityProps::heading_level`.
+            pub fn a11y_heading_level(mut self, level: u8) -> Self {
+                self.a11y.heading_level = Some(level);
+                if self.a11y.role.is_none() {
+                    self.a11y.role = Some(Role::Header);
+                }
+                self
+            }
+
             pub fn a11y_hidden(mut self, hidden: bool) -> Self {
                 self.a11y.hidden = hidden;
                 self
@@ -2812,6 +2824,18 @@ pub mod primitives {
 
             pub fn a11y_role(mut self, role: Role) -> Self {
                 self.a11y.role = Some(role);
+                self
+            }
+
+            /// `a11y_heading_level = 2`: the heading's place in the page
+            /// outline, `1` (the page title) to `6`. Makes the element a
+            /// heading (`Role::Header`) unless `a11y_role` names another
+            /// role. See `AccessibilityProps::heading_level`.
+            pub fn a11y_heading_level(mut self, level: u8) -> Self {
+                self.a11y.heading_level = Some(level);
+                if self.a11y.role.is_none() {
+                    self.a11y.role = Some(Role::Header);
+                }
                 self
             }
 

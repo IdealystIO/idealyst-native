@@ -121,6 +121,22 @@ impl TypographyKind {
     pub fn is_heading(self) -> bool {
         matches!(self.key(), "display" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6")
     }
+
+    /// The outline level an `h1`…`h6` kind reports to assistive tech
+    /// (`aria-level` on the web) unless `a11y_heading_level` says
+    /// otherwise. `display` is a heading with no level: it is a size,
+    /// and the page's outline is the app's call.
+    pub fn heading_level(self) -> Option<u8> {
+        match self.key() {
+            "h1" => Some(1),
+            "h2" => Some(2),
+            "h3" => Some(3),
+            "h4" => Some(4),
+            "h5" => Some(5),
+            "h6" => Some(6),
+            _ => None,
+        }
+    }
 }
 
 /// The built-in kinds by their short names, so `kind =
@@ -394,6 +410,13 @@ pub struct TypographyProps {
     /// kind OUT of the heading role (e.g. large text that isn't a section
     /// title).
     pub a11y_role: Option<Role>,
+    /// The heading's place in the page outline, `1` (the page title) to
+    /// `6`. Default `None` = AUTO: `h1`…`h6` report their own number,
+    /// other kinds no level. Set it when the visual size and the outline
+    /// differ: a page title drawn at `H3` is still `Some(1)`. Setting it
+    /// on a non-heading kind makes the text a heading. Read once at build,
+    /// like `a11y_role`.
+    pub a11y_heading_level: Option<u8>,
 }
 
 impl Default for TypographyProps {
@@ -410,6 +433,7 @@ impl Default for TypographyProps {
             align: Reactive::Static(TextAlign::Left),
             lines: Reactive::Static(None),
             a11y_role: Reactive::Static(None),
+            a11y_heading_level: Reactive::Static(None),
             styles: Default::default(),
         }
     }
@@ -428,6 +452,8 @@ impl Default for TypographyProps {
 /// role. A reactive `kind` that changes heading-ness after build does NOT
 /// re-derive the role (the role is resolved once at build) — pass an
 /// explicit `a11y_role` if you animate between heading and body kinds.
+/// `h1`…`h6` also report their outline level (`aria-level` on the web);
+/// `a11y_heading_level` sets it when the size and the outline differ.
 #[component]
 pub fn Typography(props: &TypographyProps) -> Element {
     let content = props.content.clone();
@@ -480,6 +506,7 @@ pub fn Typography(props: &TypographyProps) -> Element {
         None if props.kind.get().is_heading() => Some(Role::Header),
         None => None,
     };
+    let heading_level = props.a11y_heading_level.get().or_else(|| props.kind.get().heading_level());
 
     // Both branches produce the same wrapper type, so the role is folded
     // in after the style split (no `Bound<_>` type annotation — the
@@ -491,8 +518,14 @@ pub fn Typography(props: &TypographyProps) -> Element {
         Reactive::Dynamic(spans) => styled_text(move || spans_to_runs(&spans())),
     };
     let styled = with_test_id!(node.with_style(style), props.test_id);
-    match role {
-        Some(r) => styled.a11y_role(r).into_element(),
+    let styled = match role {
+        Some(r) => styled.a11y_role(r),
+        None => styled,
+    };
+    // After the role: the level makes a role-less text a heading, and is
+    // ignored under a non-heading role (`a11y_role = Some(Role::Text)`).
+    match heading_level {
+        Some(level) => styled.a11y_heading_level(level).into_element(),
         None => styled.into_element(),
     }
 }
@@ -609,6 +642,37 @@ mod tests {
                 other => panic!("expected the typeface font_family, got {other:?}"),
             }
     });
+    }
+
+    fn a11y_props(t: Element) -> runtime_core::accessibility::AccessibilityProps {
+        match classify(t) {
+            P::Text { accessibility, .. } => accessibility,
+            _ => panic!("Typography renders a text node"),
+        }
+    }
+
+    /// `h1`…`h6` carry their outline level, `a11y_heading_level` overrides
+    /// it (a page title drawn at H3 is level 1), and on a body kind it
+    /// makes the text a heading.
+    #[test]
+    fn heading_kinds_carry_their_outline_level() {
+        with_test_world(|| {
+            install_idea_theme(light_theme());
+            let props = |kind, level| TypographyProps {
+                content: Reactive::Static("Title".to_string()),
+                kind: Reactive::Static(kind),
+                a11y_heading_level: Reactive::Static(level),
+                ..Default::default()
+            };
+            let h2 = a11y_props(Typography(&props(typography_kind::H2, None)));
+            assert_eq!((h2.role, h2.heading_level), (Some(Role::Header), Some(2)));
+            let page_title = a11y_props(Typography(&props(typography_kind::H3, Some(1))));
+            assert_eq!(page_title.heading_level, Some(1));
+            let display = a11y_props(Typography(&props(typography_kind::Display, None)));
+            assert_eq!((display.role, display.heading_level), (Some(Role::Header), None));
+            let body = a11y_props(Typography(&props(typography_kind::Body, Some(2))));
+            assert_eq!((body.role, body.heading_level), (Some(Role::Header), Some(2)));
+        });
     }
 
     fn a11y_role(t: Element) -> Option<Role> {

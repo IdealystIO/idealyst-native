@@ -940,6 +940,7 @@ fn wire_a11y(a: AccessibilityProps) -> Option<A11y> {
         live_region: a.live_region,
         actions: a.actions.into_iter().map(|act| (act.name, register(Entry::Fire(act.handler)))).collect(),
         identifier: a.identifier,
+        heading_level: a.heading_level,
     })
 }
 

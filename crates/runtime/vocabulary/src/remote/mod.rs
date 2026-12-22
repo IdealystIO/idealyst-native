@@ -136,7 +136,8 @@ pub mod wasm;
 ///   component props (`Button(activation)`, `Field(trailing_when)`,
 ///   `Field(on_paste)`): a field of one of those types, which a bundle used
 ///   to send as nothing, now carries its value.
-pub const CODEC_VERSION: u32 = 28;
+/// - 29: [`A11y`] carries `heading_level`.
+pub const CODEC_VERSION: u32 = 29;
 
 /// A bundle-side callback id. Local to one bundle: a host serving several
 /// bundles holds one [`host::Link`] per bundle.
@@ -850,6 +851,7 @@ pub struct A11y {
     /// `(name, handler)`.
     pub actions: Vec<(String, Cb)>,
     pub identifier: Option<String>,
+    pub heading_level: Option<u8>,
 }
 
 /// A keyed row's `Key`.

@@ -2220,6 +2220,10 @@ pub struct WireAccessibilityProps {
     /// carries the action's localized `name` plus a [`HandlerId`]
     /// trampoline; see [`WireAccessibilityAction`].
     pub actions: Vec<WireAccessibilityAction>,
+    /// `AccessibilityProps::heading_level`. `#[serde(default)]`, so a
+    /// peer that predates it decodes as `None` (no protocol bump).
+    #[serde(default)]
+    pub heading_level: Option<u8>,
 }
 
 /// Wire mirror of `runtime_core::accessibility::AccessibilityAction`.

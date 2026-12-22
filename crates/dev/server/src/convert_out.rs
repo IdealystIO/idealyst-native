@@ -861,6 +861,7 @@ pub fn a11y_to_wire(p: &AccessibilityProps, handlers: &mut HandlerTable) -> Wire
         role: p.role.map(role_to_wire),
         traits: p.traits.bits(),
         live_region: p.live_region.map(live_region_to_wire),
+        heading_level: p.heading_level,
         actions: p
             .actions
             .iter()

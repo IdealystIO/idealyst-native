@@ -385,6 +385,21 @@ pub struct AccessibilityProps {
     /// tooling. The two serve different audiences and should not
     /// share a field.
     pub identifier: Option<String>,
+
+    /// Where a heading sits in the page outline: `1` for the page's
+    /// title, `2` for a section, `3` inside a section, down to `6`.
+    /// Read only when the element's role is [`Role::Header`] (authored or
+    /// inferred); `None` is a heading with no level. Values past 6 are
+    /// read as 6 and `0` as 1, the range HTML headings have.
+    ///
+    /// The level rides beside the role, as `aria-level` rides beside
+    /// `role="heading"` on the web and AccessKit's `level` beside
+    /// `Role::Header`, so `Role` stays a plain `Copy` tag every backend
+    /// matches on. Web and SSR write `aria-level`; the GPU engine sets
+    /// AccessKit's `level`. UIKit, Android and AppKit expose only a
+    /// heading flag, so there it is a heading with no level (see
+    /// `docs/accessibility-design.md`).
+    pub heading_level: Option<u8>,
 }
 
 impl AccessibilityProps {
@@ -400,6 +415,18 @@ impl AccessibilityProps {
             && self.live_region.is_none()
             && self.actions.is_empty()
             && self.identifier.is_none()
+            && self.heading_level.is_none()
+    }
+
+    /// The heading level every backend reports, in `1..=6`: `Some` only
+    /// when the resolved role (authored, else `inferred_role`) is
+    /// [`Role::Header`] and a [`heading_level`](Self::heading_level) is
+    /// set.
+    pub fn resolved_heading_level(&self, inferred_role: Option<Role>) -> Option<u8> {
+        match self.role.or(inferred_role) {
+            Some(Role::Header) => self.heading_level.map(|level| level.clamp(1, 6)),
+            _ => None,
+        }
     }
 
     /// The checked state every backend reports. `MIXED` wins over `CHECKED`.
@@ -432,12 +459,17 @@ impl AccessibilityProps {
     pub fn dom_attributes(
         &self,
         inferred_role: Option<Role>,
-    ) -> [(&'static str, Option<&str>); 17] {
+    ) -> [(&'static str, Option<&str>); 18] {
         let flag = |trait_: AccessibilityTraits| self.traits.contains(trait_).then_some("true");
         let t = self.traits;
         let role = self.role.or(inferred_role);
         [
             ("role", role.and_then(Role::aria)),
+            (
+                "aria-level",
+                self.resolved_heading_level(inferred_role)
+                    .map(|level| ["1", "2", "3", "4", "5", "6"][usize::from(level) - 1]),
+            ),
             // A dialog blocks the page under it. Drawer and popover share
             // the `dialog` role but needn't be modal.
             ("aria-modal", matches!(role, Some(Role::Dialog | Role::AlertDialog)).then_some("true")),
@@ -710,6 +742,19 @@ mod tests {
         for role in [Role::Button, Role::ListItem, Role::MenuItem, Role::Cell] {
             assert_eq!(attr(&selected(role), "aria-selected"), None, "{role:?}");
         }
+    }
+
+    #[test]
+    fn a_heading_level_writes_aria_level_beside_the_heading_role() {
+        let heading = |role, level| AccessibilityProps { role, heading_level: level, ..Default::default() };
+        assert_eq!(attr(&heading(Some(Role::Header), Some(2)), "aria-level").as_deref(), Some("2"));
+        assert_eq!(attr(&heading(Some(Role::Header), Some(2)), "role").as_deref(), Some("heading"));
+        assert_eq!(attr(&heading(Some(Role::Header), None), "aria-level"), None, "a heading with no level");
+        assert_eq!(attr(&heading(Some(Role::Header), Some(9)), "aria-level").as_deref(), Some("6"), "clamped");
+        assert_eq!(attr(&heading(Some(Role::Header), Some(0)), "aria-level").as_deref(), Some("1"), "clamped");
+        assert_eq!(attr(&heading(Some(Role::Button), Some(2)), "aria-level"), None, "only on a heading");
+        assert_eq!(attr(&heading(None, Some(2)), "aria-level"), None, "no role, no level");
+        assert!(!heading(None, Some(2)).is_default());
     }
 
     #[test]

@@ -246,6 +246,9 @@ pub fn PageHeader(props: PageHeaderProps) -> Element {
                         kind = typography_kind::H3,
                         lines = Some(1_u32),
                         a11y_role = Some(Role::Header),
+                        // The screen's title heads its outline, whatever
+                        // size it is drawn at.
+                        a11y_heading_level = Some(1_u8),
                     )
                 }
             }

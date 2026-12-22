@@ -288,13 +288,16 @@ inference. See `describe(kind: "primitive", name: "flat_list")` for its props.
 ## Accessibility
 
 Every primitive accepts a11y props (`a11y_label`, `a11y_role`, `a11y_hint`,
-`a11y_hidden`) and each primitive's builder exposes the same as methods
-(`.a11y_role(Role::Header)`). Highlights of `idealyst::accessibility::Role`:
-`Header`, `Link`, `List`, `ListItem`, `Button`.
+`a11y_hidden`, `a11y_heading_level`) and each primitive's builder exposes the
+same as methods (`.a11y_role(Role::Header)`). Highlights of
+`idealyst::accessibility::Role`: `Header`, `Link`, `List`, `ListItem`,
+`Button`. `a11y_heading_level = 2` makes an element a level-2 heading (web
+`aria-level`), for a page outline: one level 1 per page, 2 per section.
 
 The rule that trips people: **visual style does not imply semantics** — but
 the framework closes the common gap for you. idea-ui's `Typography` with a
-heading `kind` (`display`, `h1`…`h6`) auto-attaches `Role::Header`, so a
+heading `kind` (`display`, `h1`…`h6`) auto-attaches `Role::Header` (and
+`h1`…`h6` their level; override with `a11y_heading_level`), so a
 titled heading is a real heading to screen readers, locators, and the
 arena's platform-truth checks (override with `a11y_role = Some(Role::Text)`
 for large-but-not-a-heading text). For a bare `text()` primitive there's no

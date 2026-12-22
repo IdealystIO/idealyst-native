@@ -2207,6 +2207,21 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Heading levels** (`runtime-shared` minor, `runtime-vocabulary`
+  minor, `runtime-macros-expand` / `runtime-macros-parse` minor,
+  `backend-ssr` minor, `wire` minor, `host-wgpu-accesskit` minor,
+  `idea-ui` minor, `idea-ui-layout` patch; #3862).
+  `AccessibilityProps::heading_level` (1–6) places a heading in the page
+  outline, set with `a11y_heading_level = 2` on any primitive (it makes
+  the element a heading unless `a11y_role` names another role). Web and
+  SSR write `aria-level` beside `role="heading"`, the GPU engine sets
+  AccessKit's `level`, and the dev wire carries it; UIKit, Android and
+  AppKit have only a heading flag, so there it stays a plain heading.
+  idea-ui's `Typography` gives `h1`…`h6` their number and takes an
+  `a11y_heading_level` override; `PageHeader`'s title is level 1. The
+  remote codec moves to version 29 (bundles must be rebuilt).
+  [Accessibility](docs/accessibility.md#heading-levels).
+
 - **design-host renders an app's routes to a static site** (`design-host`
   minor). The host's new `export_site` request takes an app, its screen
   models and an absolute output folder. It writes one `index.html` per

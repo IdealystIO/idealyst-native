@@ -80,7 +80,8 @@ field. The `ui!` / `jsx!` `a11y_*` attributes lower to those setters.
 
 - [ ] **Every glue wrapper exposes the same a11y setter set**:
       `accessibility`, `a11y_label`, `a11y_hint`, `a11y_role`,
-      `a11y_hidden`, `a11y_traits`, `live_region` (check against the
+      `a11y_heading_level`, `a11y_hidden`, `a11y_traits`, `live_region`
+      (check against the
       writable `AccessibilityProps` fields). A wrapper missing one makes
       that attribute a compile error on that primitive only. A new
       author-writable field on `AccessibilityProps` needs a setter on

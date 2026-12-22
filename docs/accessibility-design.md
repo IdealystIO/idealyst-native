@@ -101,7 +101,7 @@ uses the underlying NSString constants
 | `Link`           | `.link`                                | `android.widget.TextView` + `RoleDescription`=link | `link` (or `<a>`) | `.link`                         |
 | `Image`          | `.image`                               | `android.widget.ImageView`                         | `img`             | `.image`                        |
 | `Text`           | `.staticText`                          | `android.widget.TextView`                          | (none; static)    | `.staticText`                   |
-| `Header`         | `.header`                              | `setHeading(true)`                                 | `heading` (`<h*>`)| `.staticText`+`subrole=AXHeading` |
+| `Header`         | `.header`                              | `setHeading(true)`                                 | `heading` + `aria-level` | `.staticText`+`subrole=AXHeading` |
 | `List`           | (none — container)                     | `android.widget.ListView` *(see note)*             | `list`            | `.list`                         |
 | `ListItem`       | (none — content inside list)           | (no first-class role; relies on parent)            | `listitem`        | `.row`                          |
 | `Group`          | (none)                                 | `android.view.ViewGroup`                           | `group`           | `.group`                        |
@@ -149,9 +149,17 @@ uses the underlying NSString constants
   parent `List` (Android `ListView` / iOS table-or-collection-view) does
   the announcement. The framework still emits the ARIA `listitem` role on
   web for screen-reader navigation.
-- **`Header`** — iOS has `.header`; web has `<h1>`-`<h6>`; macOS uses the
-  `AXHeading` subrole on `staticText`; Android sets `setHeading(true)`.
-  All converge on "screen reader treats this as a section landmark."
+- **`Header`** — iOS has `.header`; web writes `role="heading"`; macOS
+  uses the `AXHeading` subrole on `staticText`; Android sets
+  `setHeading(true)`. All converge on "screen reader treats this as a
+  section landmark." The outline level is `AccessibilityProps::heading_level`
+  beside the role (as ARIA puts `aria-level` beside `role="heading"` and
+  AccessKit `level` beside `Role::Header`), so `Role` stays a fieldless
+  tag. Web and SSR write `aria-level`, and the GPU engine sets AccessKit's
+  `level`. UIKit, Android and AppKit have only a heading flag, so there
+  the level is dropped. Web keeps the element a `<span>`/`<div>` with
+  `role="heading"` rather than an `<h2>`: hydration adopts by tag, and
+  the `h*` user-agent margins and font sizes would restyle the text.
 - **`Drawer` / `Popover`** — macOS has a first-class `drawer` role.
   Other platforms map to `Dialog` semantics; the visual chrome diverges
   but the AX behavior is the same (modal-ish, has a label, dismissable).

@@ -749,6 +749,7 @@ fn wire_accessibility_props_serde_round_trip() {
         role: Some(WireRole::Button),
         traits: (AccessibilityTraits::SELECTED | AccessibilityTraits::REQUIRED).bits(),
         live_region: Some(WireLiveRegionPriority::Polite),
+        heading_level: Some(2),
         actions: vec![
             WireAccessibilityAction {
                 name: "Delete".into(),
@@ -800,6 +801,7 @@ fn a11y_from_then_back_is_identity_modulo_actions() {
         role: Some(Role::Button),
         traits: AccessibilityTraits::SELECTED | AccessibilityTraits::DISABLED,
         live_region: Some(LiveRegionPriority::Assertive),
+        heading_level: Some(3),
         actions: vec![
             AccessibilityAction {
                 name: "Delete".into(),
@@ -828,6 +830,7 @@ fn a11y_from_then_back_is_identity_modulo_actions() {
     assert_eq!(decoded.hidden, original.hidden);
     assert_eq!(decoded.role, original.role);
     assert_eq!(decoded.traits, original.traits);
+    assert_eq!(decoded.heading_level, original.heading_level);
     assert_eq!(decoded.live_region, original.live_region);
     let original_names: Vec<_> = original.actions.iter().map(|a| a.name.clone()).collect();
     let decoded_names: Vec<_> = decoded.actions.iter().map(|a| a.name.clone()).collect();

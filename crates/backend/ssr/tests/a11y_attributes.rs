@@ -43,3 +43,21 @@ fn ssr_writes_inferred_roles_the_web_backend_writes() {
     assert!(html.contains(r#"role="switch""#), "toggle: {html}");
     assert!(html.contains(r#"role="progressbar""#), "spinner: {html}");
 }
+
+/// A heading level reaches the static HTML as `aria-level` beside
+/// `role="heading"` (LumiTask #3862), so the exported page has its outline
+/// before hydration. `a11y_heading_level` alone makes the text a heading.
+#[test]
+fn ssr_writes_the_heading_level_as_aria_level() {
+    let html = backend_ssr::newcore::render_to_string(|| {
+        view(vec![
+            text("Moran Group").a11y_heading_level(1).into_element(),
+            text("Services").a11y_role(Role::Header).a11y_heading_level(2).into_element(),
+            text("Not a heading").a11y_role(Role::Text).a11y_heading_level(3).into_element(),
+        ])
+        .into_element()
+    });
+    assert!(html.contains(r#"<span role="heading" aria-level="1">Moran Group</span>"#), "{html}");
+    assert!(html.contains(r#"<span role="heading" aria-level="2">Services</span>"#), "{html}");
+    assert!(html.contains("<span>Not a heading</span>"), "no level under a non-heading role: {html}");
+}

@@ -203,6 +203,12 @@ fn flatten(node: &AccessibilityNode, out: &mut Vec<(NodeId, Node)>) {
     let mut ak = Node::new(role_to_accesskit(node.role));
     ak.set_bounds(rect_to_accesskit(&node.bounds));
     apply_props(&mut ak, &node.props);
+    // A heading's outline level (`AccessibilityProps::heading_level`),
+    // AccessKit's `level` on a `Header` node. `node.role` is already the
+    // resolved role, so it doubles as the inferred one.
+    if let Some(level) = node.props.resolved_heading_level(Some(node.role)) {
+        ak.set_level(usize::from(level));
+    }
     for child in &node.children {
         ak.push_child(NodeId(child.id));
     }
@@ -575,6 +581,19 @@ mod tests {
             .expect("announcement node present");
         assert_eq!(ann.label().as_deref(), Some("Form submitted"));
         assert_eq!(ann.live(), Some(Live::Assertive));
+    }
+
+    /// A heading's outline level reaches AccessKit as `level`; a level on
+    /// a non-heading role does not.
+    #[test]
+    fn heading_level_sets_accesskit_level_on_a_header() {
+        let with_level = |role| {
+            let props = AccessibilityProps { heading_level: Some(2), ..Default::default() };
+            let update = build_tree(&AccessibilityTree { root: node(3, role, rect(0.0, 0.0, 10.0, 10.0), props, vec![]) });
+            update.nodes.iter().find(|(id, _)| *id == NodeId(3)).map(|(_, n)| n.level()).expect("node present")
+        };
+        assert_eq!(with_level(Role::Header), Some(2));
+        assert_eq!(with_level(Role::Text), None);
     }
 
     /// `role_to_accesskit` falls back to `GenericContainer` for any

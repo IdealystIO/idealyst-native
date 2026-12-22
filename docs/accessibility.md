@@ -99,6 +99,34 @@ Set `role` only when the visible primitive's shape differs from its a11y
 intent. A `Pressable` styled as a nav link sets
 `role: Some(Role::NavigationLink)`.
 
+### Heading levels
+
+A heading's place in the page outline is `heading_level` (`1` for the
+page title, `2` per section, `3` inside a section, down to `6`), set with
+`a11y_heading_level`. Screen-reader users jump between headings by level
+and search engines read the outline, so a content page wants one level-1
+heading and the rest nested under it.
+
+```rust
+ui! {
+    text(a11y_heading_level = 1) { "Our services" }
+    text(a11y_heading_level = 2) { "Drilling" }
+}
+```
+
+`a11y_heading_level` makes the element a heading (`Role::Header`) unless
+`a11y_role` names another role; a level under a non-heading role is
+ignored. idea-ui's `Typography` gives `h1`…`h6` their own number and takes
+`a11y_heading_level` when the size and the outline differ (a page title
+drawn at `H3` is still level 1, which `PageHeader` does).
+
+| Platform | What the level does |
+| --- | --- |
+| Web, SSR | `role="heading" aria-level="2"` on the element |
+| GPU engine | AccessKit's `level` on the `Header` node, which its platform adapters expose |
+| iOS, Android, macOS | A heading with no level: UIKit's `.header` trait, Android's `setHeading`, AppKit's `AXHeading` subrole have no level |
+| Linux (GTK), Windows (Direct2D) | Not carried: neither backend maps text roles yet |
+
 ### Traits
 
 `AccessibilityTraits` is a `u16` bitflag set, orthogonal to `Role` —
@@ -199,6 +227,7 @@ named-prop form) and as builder methods, the names are identical:
 | `a11y_label` | `label` | `impl Into<String>` |
 | `a11y_hint` | `hint` | `impl Into<String>` |
 | `a11y_role` | `role` | `Role` |
+| `a11y_heading_level` | `heading_level`, and `role` to `Header` when unset | `u8` (1–6) |
 | `a11y_hidden` | `hidden` | `bool` |
 | `a11y_traits` | `traits` | `AccessibilityTraits` |
 | `a11y_state` (pressable only) | ORed onto `traits`, live | `impl IntoValue<AccessibilityTraits>` |

@@ -1152,6 +1152,7 @@ fn a11y(conn: &Rc<Conn>, a: A11y) -> AccessibilityProps {
         live_region: a.live_region,
         actions: a.actions.into_iter().map(|(name, id)| AccessibilityAction { name, handler: fire(conn, id) }).collect(),
         identifier: a.identifier,
+        heading_level: a.heading_level,
     }
 }
 

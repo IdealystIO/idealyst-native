@@ -145,6 +145,7 @@ pub fn is_a11y_attr(name: &str) -> bool {
             | "a11y_label"
             | "a11y_hint"
             | "a11y_role"
+            | "a11y_heading_level"
             | "a11y_hidden"
             | "a11y_traits"
             | "live_region"

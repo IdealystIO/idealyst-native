@@ -954,6 +954,7 @@ pub fn wire_a11y_to_props(
         role: w.role.and_then(wire_role_to_role),
         traits: AccessibilityTraits::from_bits_truncate(w.traits),
         live_region: w.live_region.map(wire_live_region_to_priority),
+        heading_level: w.heading_level,
         actions: w
             .actions
             .into_iter()

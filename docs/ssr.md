@@ -89,7 +89,8 @@ flow. Tests: `crates/backend/ssr/tests/open_overlay.rs`.
 Every primitive writes the role and ARIA attributes the web backend writes
 on its live element, from the same table
 (`AccessibilityProps::dom_attributes`): a `text` with `a11y_role =
-Role::Header` is `<span role="heading">`, a view with `Role::List` and a
+Role::Header` is `<span role="heading">` (with `aria-level` when it has
+a `heading_level`), a view with `Role::List` and a
 label is `<div role="list" aria-label="…">`, `a11y_hidden` is
 `aria-hidden="true"`, and a primitive with an inferred role (toggle
 `switch`, spinner `progressbar`, icon `img`, virtualizer `list`) carries it
