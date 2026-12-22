@@ -4542,7 +4542,7 @@ impl GlueView {
     ///
     /// "Mounts" means realized on a live host, as React's `useEffect`:
     /// a server render (SSR, SSG) or a static email never runs it
-    /// (`caps::ViewOps::runs_mount_hooks`). A flag it sets gates content
+    /// (a host whose `caps::HostOutput` is `Document`). A flag it sets gates content
     /// that should appear only once the page is live, and work it starts
     /// never runs on the server. See `docs/ssr.md`.
     pub fn on_mount(mut self, f: impl FnOnce(&ViewHandle) + 'static) -> Self {

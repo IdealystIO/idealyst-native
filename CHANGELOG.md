@@ -6868,10 +6868,10 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   the browser: SSR, SSG and the email backend skip it, and the hydrating
   client runs it. A flag it sets now gates client-only content, which was
   already in the exported HTML because the hook ran on the server.
-  `bind(ref)` and `on_handle` still receive the handle everywhere. A
-  backend reports it with the new `caps::ViewOps::runs_mount_hooks`
-  (default `true`). The remote codec carries `on_mount` apart from the
-  handle fill (part of version 29).
+  `bind(ref)` and `on_handle` still receive the handle everywhere. The
+  rule follows the host's `caps::HostOutput`: a `Document` host skips the
+  hooks. The remote codec carries `on_mount` apart from the handle fill
+  (part of version 29).
   [SSR](docs/ssr.md#on_mount-runs-on-the-client-only).
 
 - **backend-ssr** — Server-rendered and exported pages carry the role and

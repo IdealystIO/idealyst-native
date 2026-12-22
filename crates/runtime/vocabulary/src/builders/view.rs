@@ -199,8 +199,8 @@ impl ViewBuilder {
     /// Run `fill` with the handle when the view mounts on a live host —
     /// synchronously in the mount handler, after the
     /// [`on_handle`](Self::on_handle) receivers, and never on a host that
-    /// only serializes the tree (`caps::ViewOps::runs_mount_hooks`: SSR,
-    /// static email). Each call adds a hook, run in chain order.
+    /// only serializes the tree (`caps::HostOutput::Document`: SSR, static
+    /// email). Each call adds a hook, run in chain order.
     pub fn on_mount(mut self, fill: impl FnOnce(ViewHandle) + 'static) -> Self {
         self.prim.on_mount = Some(match self.prim.on_mount.take() {
             None => Box::new(fill),

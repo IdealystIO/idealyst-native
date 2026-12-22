@@ -1,6 +1,6 @@
 //! A server render never runs a view's `on_mount`: "mounted" means realized
-//! on a live host, and SSR serializes the tree and drops it
-//! (`ViewOps::runs_mount_hooks`). Content gated on a flag `on_mount` sets
+//! on a live host, and SSR serializes the tree and drops it (its
+//! `HostOutput` is `Document`). Content gated on a flag `on_mount` sets
 //! is therefore absent from the static HTML and appears once the
 //! hydrating client mounts the view.
 //!

@@ -319,12 +319,6 @@ status = "na"
 reason = "trait docs: SSR marks outlets for hydration; live backends have nothing to annotate"
 
 [[allow]]
-method = "ViewOps::runs_mount_hooks"
-backends = ["web", "macos", "ios", "android", "linux", "windows", "gpu", "terminal", "cpu"]
-status = "na"
-reason = "trait docs: live hosts run mount hooks (the default); only SSR and email, which serialize the tree, return false"
-
-[[allow]]
 method = "LifecycleOps::renders_lazy_chunks"
 backends = ["web"]
 status = "na"

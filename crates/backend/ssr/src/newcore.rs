@@ -514,12 +514,6 @@ impl caps::ViewOps for SsrBackend {
     fn make_view_handle(&self, node: &Self::Node) -> runtime_shared::ViewHandle {
         crate::animated::view_handle(node)
     }
-
-    /// The render is serialized and dropped, never shown live, so a
-    /// view's `on_mount` hooks wait for the hydrating client (#3854).
-    fn runs_mount_hooks(&self) -> bool {
-        false
-    }
 }
 
 impl caps::InputOps for SsrBackend {}

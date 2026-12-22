@@ -104,9 +104,9 @@ ui! {
 
 The static HTML has the image; the client swaps in the chart after it
 hydrates. `bind(ref)` and `on_handle` still receive the handle on the
-server (the server's handle answers no geometry). A backend reports this
-with `caps::ViewOps::runs_mount_hooks` (default `true`; SSR and email
-return `false`). Tests: `crates/backend/ssr/tests/on_mount.rs`.
+server (the server's handle answers no geometry). The rule follows the
+host's `caps::HostOutput`: a `Document` host (SSR, email) skips the hooks,
+every other host runs them. Tests: `crates/backend/ssr/tests/on_mount.rs`.
 
 ## Accessibility in the static HTML
 

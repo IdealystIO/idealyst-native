@@ -149,11 +149,11 @@ where
         let handle = backend.borrow().make_view_handle(&node);
         fill(handle);
     }
-    // Skipped on a host that only serializes the tree (SSR): "mounted"
-    // means realized where it will be shown (`ViewOps::runs_mount_hooks`).
+    // "Mounted" means realized on a live host, as React's `useEffect`
+    // runs only in the browser: a `Document` host (SSR, email) serializes
+    // the tree and drops it, so its hooks wait for the hydrating client.
     if let Some(on_mount) = prim.on_mount {
-        let live = backend.borrow().runs_mount_hooks();
-        if live {
+        if H::OUTPUT != crate::caps::HostOutput::Document {
             let handle = backend.borrow().make_view_handle(&node);
             on_mount(handle);
         }

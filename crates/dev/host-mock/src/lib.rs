@@ -251,8 +251,6 @@ pub struct Shared {
     pub batched_repeat: Cell<bool>,
     /// `LifecycleOps::renders_lazy_chunks` (false = SSR posture).
     pub renders_lazy_chunks: Cell<bool>,
-    /// `ViewOps::runs_mount_hooks` (false = SSR posture).
-    pub runs_mount_hooks: Cell<bool>,
     /// `LifecycleOps::is_hydrating`.
     pub hydrating: Cell<bool>,
     /// `StyleOps::supports_preminted_styles`.
@@ -388,7 +386,6 @@ impl Default for Shared {
             splice: Cell::new(false),
             batched_repeat: Cell::new(false),
             renders_lazy_chunks: Cell::new(true),
-            runs_mount_hooks: Cell::new(true),
             hydrating: Cell::new(false),
             preminted: Cell::new(false),
             batched_text_ids: Cell::new(false),
@@ -1060,10 +1057,6 @@ impl caps::ViewOps for HostMock {
         // default — animated-bind regression tests assert writes reach
         // `ViewOps::set_animated_f32` (drain via `take_animated_log`).
         runtime_shared::ViewHandle::new(Rc::new(*node), &RECORDING_VIEW_OPS)
-    }
-
-    fn runs_mount_hooks(&self) -> bool {
-        self.s.runs_mount_hooks.get()
     }
 }
 

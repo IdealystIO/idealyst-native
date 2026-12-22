@@ -52,9 +52,8 @@ pub struct ViewPrim {
     pub keyboard_avoid: Option<runtime_shared::KeyboardAvoid>,
     pub a11y: AccessibilityProps,
     pub ref_fill: Option<Box<dyn FnOnce(ViewHandle)>>,
-    /// The `on_mount` hooks, run after `ref_fill` and only where
-    /// [`ViewOps::runs_mount_hooks`](crate::caps::ViewOps::runs_mount_hooks)
-    /// says the host is live.
+    /// The `on_mount` hooks, run after `ref_fill` and never on a host whose
+    /// [`HostOutput`](crate::caps::HostOutput) is `Document` (SSR, email).
     pub on_mount: Option<Box<dyn FnOnce(ViewHandle)>>,
 }
 
