@@ -238,6 +238,13 @@ pub fn layout_affecting_key(style: &StyleRules) -> String {
         };
     }
 
+    // --- Layout mode (`display: none` takes the box out; grid ↔ flex
+    // re-flows the children) ---
+    enom!("disp", style.display);
+    enom!("gtc", style.grid_template_columns);
+    enom!("grow", style.grid_row);
+    enom!("gcol", style.grid_column);
+
     // --- Sizing ---
     len!("w", style.width);
     len!("h", style.height);

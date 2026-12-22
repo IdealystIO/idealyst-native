@@ -412,7 +412,11 @@ docs! {
            available via ", code("display: DisplayKind::Grid"), " + ",
           code("grid_template_columns"),
           " (idea-ui's ", code("Grid"), " component rides it). There is no \
-           float; the browser (web) or Taffy (native) does the layout."),
+           float; the browser (web) or Taffy (native) does the layout. ",
+          code("display: DisplayKind::None"), " takes a node out of the page: \
+           out of layout, input and the accessibility tree, while it stays \
+           mounted, so it works in a ", code("breakpoint"), " block and a \
+           server-rendered page hides it at that width before any script runs."),
     },
 
     // The "Building your own theme system" section moved to a

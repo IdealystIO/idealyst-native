@@ -139,6 +139,11 @@ impl TerminalBackend {
         grid: &mut Grid,
     ) {
         let Some(data) = self.nodes.get(&id) else { return };
+        // `display: none`: layout zeroed the subtree; paint none of it
+        // (a zero-size cell box can still carry a border or overflow).
+        if data.style.as_ref().is_some_and(|s| s.is_display_none()) {
+            return;
+        }
         // Effective opacity composes multiplicatively down the tree —
         // a vignette wrapper at `opacity: 0.0` hides every band
         // beneath it without each band needing its own zero.

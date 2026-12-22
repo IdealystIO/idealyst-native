@@ -317,7 +317,7 @@ pub(crate) fn content_box(b: &WindowsBackend, root: u64) -> Option<PixelBox> {
     fn visit(b: &WindowsBackend, id: u64, ox: f32, oy: f32, clip: layers::Rect, acc: &mut Option<layers::Rect>) {
         let Some((nx, ny, w, h)) = scene::node_origin(b, id, ox, oy) else { return };
         let Some(meta) = b.nodes.get(&id) else { return };
-        if meta.hidden || meta.effective_opacity() <= 0.003 {
+        if meta.is_hidden() || meta.effective_opacity() <= 0.003 {
             return;
         }
         let s = b.dpi.factor();

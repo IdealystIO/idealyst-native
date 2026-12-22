@@ -193,6 +193,10 @@ pub struct MacosBackend {
     /// current sRGB stop colors so `AnimProp::GradientStopColor(idx)`
     /// can rewrite a single stop without rebuilding the sublayer.
     pub(crate) gradient_states: HashMap<usize, gradient::GradientState>,
+    /// Views hidden for `display: none`, keyed by view pointer. See
+    /// `runtime_shared::display_none`: only these are ever un-hidden, so a
+    /// portal container hidden behind another screen stays hidden.
+    pub(crate) display_none: runtime_shared::DisplayNoneTracker<usize>,
     /// Styled-text labels (`create_styled_text_impl`), keyed by view
     /// pointer. Holds the run list + last paragraph style so `apply_style`
     /// and `update_styled_text` can re-realize the attributed string with
@@ -759,6 +763,7 @@ impl MacosBackend {
             pending_sticky: HashMap::new(),
             virtual_grid_registry: HashMap::new(),
             gradient_states: HashMap::new(),
+            display_none: runtime_shared::DisplayNoneTracker::new(),
             styled_texts: HashMap::new(),
             external_content_measures: HashMap::new(),
             external_content_fonts: HashMap::new(),
@@ -5388,6 +5393,7 @@ impl MacosBackend {
             }
             self.animated_states.remove(&k);
             self.gradient_states.remove(&k);
+            self.display_none.forget(&k);
             // A portal container, an overlay window root, a virtualizer or a
             // grid inside the subtree has an ordered teardown of its own
             // (`release_portal`, `release_private_layer_window`, the
@@ -5515,6 +5521,13 @@ impl MacosBackend {
         let view = node.as_view();
         apply_style_to_view(view, style);
         animated::apply_static_opacity(view, style, &mut self.animated_states);
+
+        // `display: none`: layout already zeroes the subtree (Taffy
+        // `Display::None`); `setHidden:` takes it out of `hitTest:` and
+        // the accessibility tree too, which a zero-size view is not.
+        if let Some(hidden) = self.display_none.update(view as *const NSView as usize, style) {
+            let _: () = unsafe { msg_send![view, setHidden: hidden] };
+        }
 
         // Image content-fit and position. `object_fit` maps to the image
         // view's layer `contentsGravity`; `None` ⇒ the framework default

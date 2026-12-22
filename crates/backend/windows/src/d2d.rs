@@ -438,7 +438,7 @@ impl D2dRenderer {
         let Some(meta) = b.nodes.get(&id) else {
             return;
         };
-        if meta.hidden {
+        if meta.is_hidden() {
             return;
         }
         let alpha = alpha * meta.effective_opacity();

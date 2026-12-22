@@ -810,7 +810,11 @@ impl LayoutTree {
             .children(root)
             .unwrap_or_default()
             .into_iter()
-            .filter(|n| self.tree.style(*n).is_ok_and(|s| !s.position.is_out_of_flow()))
+            .filter(|n| {
+                self.tree
+                    .style(*n)
+                    .is_ok_and(|s| !s.position.is_out_of_flow() && s.display != Display::None)
+            })
             .count();
         let Ok(existing) = self.tree.style(root) else { return };
         let lone = in_flow == 1;
@@ -1592,6 +1596,11 @@ impl LayoutTree {
         // Grid.
         style.display = match rules.display {
             Some(FwDisplayKind::Grid) => Display::Grid,
+            // Taffy's `None` lays the node AND its subtree out at zero
+            // size, takes it out of its parent's flow (siblings close the
+            // gap, `gap` doesn't count it), and hands every descendant a
+            // zero layout, so no frame of the subtree can catch a hit.
+            Some(FwDisplayKind::None) => Display::None,
             _ => Display::Flex,
         };
         // Grid column tracks. Only meaningful under `Display::Grid`;
@@ -4083,6 +4092,45 @@ mod tests {
         assert_eq!((f.x, f.y), (88.0, 32.0), "a relative box is offset by its insets");
     }
 
+
+    /// #3860: `display: none` takes a node and its subtree out of layout,
+    /// so a sibling closes the gap (and `gap` doesn't count it), every
+    /// descendant gets a zero frame (nothing left to catch a hit), and
+    /// showing it again restores the layout. Every native and GPU backend
+    /// lays out through this tree, so this is their layout half; the
+    /// hiding half (input, accessibility) is per toolkit.
+    #[test]
+    fn regression_display_none_removes_the_node_from_layout_3860() {
+        let px = |v| Some(Tokenized::Literal(FwLength::Px(v)));
+        let mut t = LayoutTree::new();
+        let row = t.new_node();
+        t.set_style(row, &StyleRules { flex_direction: Some(FwFlexDirection::Row), gap: px(10.0), ..Default::default() });
+        let bar = t.new_node();
+        let bar_style = StyleRules { width: px(50.0), height: px(20.0), ..Default::default() };
+        t.set_style(bar, &bar_style);
+        t.add_child(row, bar);
+        let inner = t.new_node();
+        t.set_style(inner, &StyleRules { width: px(30.0), height: px(30.0), ..Default::default() });
+        t.add_child(bar, inner);
+        let next = t.new_node();
+        t.set_style(next, &StyleRules { width: px(40.0), height: px(20.0), ..Default::default() });
+        t.add_child(row, next);
+
+        t.compute(row, 390.0, 100.0);
+        assert_eq!(t.frame_of(next).x, 60.0, "visible: after the bar and the gap");
+
+        t.set_style(bar, &StyleRules { display: Some(FwDisplayKind::None), ..bar_style.clone() });
+        t.compute(row, 390.0, 100.0);
+        let (b, i, n) = (t.frame_of(bar), t.frame_of(inner), t.frame_of(next));
+        assert_eq!((b.width, b.height), (0.0, 0.0), "the hidden node takes no space");
+        assert_eq!((i.width, i.height), (0.0, 0.0), "nor does its subtree");
+        assert_eq!(n.x, 0.0, "the sibling closes the gap, with no gap counted for the hidden node");
+
+        t.set_style(bar, &bar_style);
+        t.compute(row, 390.0, 100.0);
+        assert_eq!(t.frame_of(next).x, 60.0, "shown again");
+        assert_eq!(t.frame_of(inner).width, 30.0);
+    }
 
     /// The content box is the frame less padding on each side, placed at
     /// the top-left inset.

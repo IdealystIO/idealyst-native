@@ -252,6 +252,10 @@ impl CpuBackend {
         clip: Rect,
     ) {
         let Some(data) = self.nodes.get(&id) else { return };
+        // `display: none`: layout zeroed the subtree; paint none of it.
+        if data.style.as_ref().is_some_and(|s| s.is_display_none()) {
+            return;
+        }
         let frame = self.layout.frame_of(data.layout);
         // Animated opacity, when set, replaces the static value
         // (NOT multiplied with it) — the AnimatedValue carries the
@@ -476,6 +480,10 @@ impl CpuBackend {
         out: &mut Option<Option<Rc<dyn Fn()>>>,
     ) {
         let Some(data) = self.nodes.get(&id) else { return };
+        // A `display: none` subtree isn't painted, so nothing in it is hit.
+        if data.style.as_ref().is_some_and(|s| s.is_display_none()) {
+            return;
+        }
         let frame = self.layout.frame_of(data.layout);
         let tx = data
             .static_translate

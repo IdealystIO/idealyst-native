@@ -78,7 +78,7 @@ impl WindowsBackend {
                     height: 0.0,
                 });
                 let mut n = NativeNode::leaf(painted_class(&meta.kind), frame);
-                n.set(keys::HIDDEN, Some(NativeValue::Flag(meta.hidden)));
+                n.set(keys::HIDDEN, Some(NativeValue::Flag(meta.is_hidden())));
                 // Radii/border are planned in the node's OWN space, against
                 // its frame size — not the transformed bounds.
                 let (_, _, w, h) = meta.frame;

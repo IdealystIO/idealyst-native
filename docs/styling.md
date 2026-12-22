@@ -1559,6 +1559,40 @@ and native in lockstep and survive SSR. The signal is the escape hatch.
 See [`breakpoint.rs`](../crates/runtime/shared/src/breakpoint.rs) for the
 bucket definitions and thresholds.
 
+### Hiding an element per width: `display: none`
+
+`display: DisplayKind::None` takes a node out of the page. It and its
+subtree leave layout (siblings close the gap, and `gap` doesn't count
+it), take no pointer or touch input, and leave the accessibility tree.
+The node stays mounted, so its state survives and it works in any layer:
+
+```rust
+stylesheet! {
+    pub CompanyBar<IdeaThemeRef> {
+        base(_t) { display: DisplayKind::None }        // phones: gone
+        breakpoint md(_t) { display: DisplayKind::Flex } // ≥ 768 dp: shown
+    }
+}
+```
+
+Compare `opacity: 0`, which keeps the box and still takes clicks, and an
+`if` on the viewport in `ui!`, which leaves the element out of a
+server-rendered page for the other widths and makes the layout jump at
+hydration. Web and SSR emit `display: none` inside the breakpoint's
+`@media` rule, so the static page is right at every width. On native and
+GPU backends, layout drops the node (Taffy `Display::None`), and the
+backend hides the native view so hit-testing and the screen reader skip
+it: UIKit and AppKit `hidden`, Android `INVISIBLE`, GTK unmapped, and the
+Windows, GPU, terminal and CPU painters skip the subtree in paint, hit
+testing and their accessibility trees. A portal hidden behind another
+screen stays hidden when its style changes.
+
+A later layer that sets a flex-container property (`gap`, `align_items`,
+…) without a `display` lowers to `display: flex` on web, the same
+auto-promotion a grid gets. So when a lower layer hides a node, a higher
+layer that should keep it hidden must say `display: DisplayKind::None`
+again.
+
 ### Layer order
 
 Every backend and the premint asset follow one precedence, defined by

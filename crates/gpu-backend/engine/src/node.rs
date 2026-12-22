@@ -1037,6 +1037,13 @@ pub(crate) fn is_hidden_portal(node: &WgpuNode) -> bool {
     matches!(&node.borrow().kind, NodeKind::Portal { hidden, .. } if hidden.get())
 }
 
+/// A node whose style says `display: none`: out of layout (Taffy), and
+/// neither drawn, hit-tested nor in the accessibility tree. The style the
+/// engine keeps on the node is the source, so there is no flag to drift.
+pub(crate) fn is_display_none(node: &WgpuNode) -> bool {
+    node.borrow().style.as_ref().is_some_and(|s| s.is_display_none())
+}
+
 /// A focusable view's handlers (`InputOps::install_key_handlers`,
 /// `install_text_handler`), already flush-wrapped.
 #[derive(Clone, Default)]

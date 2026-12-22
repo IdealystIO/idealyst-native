@@ -106,3 +106,25 @@ fn regression_variant_arm_outranks_every_breakpoint_3861_ssr_head() {
         "text_left nests no lg block: {head}"
     );
 }
+
+/// #3860: `display: none` in a breakpoint block reaches the static page as
+/// a media rule, so an SSG page hides the element at that width before any
+/// script runs (no hydration jump), and a later breakpoint shows it again.
+#[test]
+fn regression_display_none_per_breakpoint_3860_ssr_head() {
+    use runtime_shared::DisplayKind;
+    let sheet = Rc::new(
+        StyleSheet::new(|_| StyleRules { padding_top: px(4.0), ..Default::default() })
+            .variant("__bp_sm", "on", |_| StyleRules { display: Some(DisplayKind::None), ..Default::default() })
+            .variant("__bp_lg", "on", |_| StyleRules { display: Some(DisplayKind::Flex), ..Default::default() }),
+    );
+    let (class, head) = render(StyleApplication::new(sheet));
+    let sm = rule_body(&head, &format!("(min-width: 640px) {{ .{class} "));
+    assert!(sm.contains("display: none"), "{head}");
+    let lg = rule_body(&head, &format!("(min-width: 1024px) {{ .{class} "));
+    assert!(lg.contains("display: flex"), "{head}");
+    let open = format!(".{class}{{");
+    let at = head.find(&open).unwrap_or_else(|| panic!("no base rule in {head}")) + open.len();
+    let base = &head[at..at + head[at..].find('}').expect("rule end")];
+    assert!(base.contains("padding-top") && !base.contains("display: none"), "visible below sm: {head}");
+}

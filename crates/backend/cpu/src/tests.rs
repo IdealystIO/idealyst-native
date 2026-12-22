@@ -619,6 +619,20 @@ fn regression_cpu_static_z_index_raises_earlier_sibling_paint_and_hit() {
     assert_eq!(top_pixel_and_click(&mut backend, &log), (BLUE, "blue"));
 }
 
+/// #3860: a `display: none` node neither paints nor takes the click, even
+/// stacked on top; the sibling under it gets both, and showing it again
+/// restores it.
+#[test]
+fn regression_display_none_neither_paints_nor_hits_3860() {
+    let (mut backend, red, _blue, log) = overlapping_pressables(Some(1));
+    let mut hidden = (*overlap_style("rgb(255, 0, 0)", Some(1))).clone();
+    hidden.display = Some(runtime_shared::DisplayKind::None);
+    backend.apply_style(&red, &Rc::new(hidden));
+    assert_eq!(top_pixel_and_click(&mut backend, &log), (BLUE, "blue"));
+    backend.apply_style(&red, &overlap_style("rgb(255, 0, 0)", Some(1)));
+    assert_eq!(top_pixel_and_click(&mut backend, &log), (RED, "red"));
+}
+
 /// A static `z_index` and an animated `ZIndex` share units: animated
 /// `2.0` against a static `2` is a tie (tree order wins), `3.0` beats
 /// it; and a style re-apply doesn't clobber the animated value.

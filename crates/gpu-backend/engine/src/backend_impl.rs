@@ -3010,8 +3010,11 @@ fn build_a11y_node(layout: &LayoutTree, text: &TextStore, node: &WgpuNode) -> Ac
             width: frame.width,
             height: frame.height,
         },
+        // A `display: none` subtree leaves the accessibility tree, as it
+        // leaves the page (`node::is_display_none`).
         children: children
             .iter()
+            .filter(|child| !crate::node::is_display_none(child))
             .map(|child| build_a11y_node(layout, text, child))
             .chain(link_a11y_nodes(layout, text, node, id))
             .collect(),

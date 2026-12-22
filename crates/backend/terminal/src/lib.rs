@@ -532,6 +532,10 @@ impl TerminalBackend {
         out: &mut Option<HitTarget>,
     ) {
         let Some(data) = self.nodes.get(&id) else { return };
+        // A `display: none` subtree isn't painted, so nothing in it is hit.
+        if data.style.as_ref().is_some_and(|s| s.is_display_none()) {
+            return;
+        }
         // The innermost enabled focusable view this node is in (or is).
         let view = if data.focusable && !data.disabled { Some(id) } else { view };
         let frame = self.layout.frame_of(data.layout);
@@ -2390,6 +2394,19 @@ mod z_index_tests {
         // Re-applying the style without `z_index` restores tree order.
         be.apply_style(&red, &boxed("rgb(255, 0, 0)", None));
         assert_eq!(top_cell_and_click(&mut be, &log), (Some(BLUE), "blue"));
+    }
+
+    /// #3860: a `display: none` node neither paints its cell nor takes
+    /// the click, even stacked on top; showing it again restores it.
+    #[test]
+    fn regression_display_none_neither_paints_nor_hits_3860() {
+        let (mut be, red, _blue, log) = overlapping(Some(1));
+        let mut hidden = (*boxed("rgb(255, 0, 0)", Some(1))).clone();
+        hidden.display = Some(runtime_shared::DisplayKind::None);
+        be.apply_style(&red, &Rc::new(hidden));
+        assert_eq!(top_cell_and_click(&mut be, &log), (Some(BLUE), "blue"));
+        be.apply_style(&red, &boxed("rgb(255, 0, 0)", Some(1)));
+        assert_eq!(top_cell_and_click(&mut be, &log), (Some(RED), "red"));
     }
 
     /// Static `z_index` and animated `ZIndex` share units: animated

@@ -2219,6 +2219,25 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`display: none`** (`runtime-shared` minor, `runtime-layout` minor,
+  `css` minor, `wire` minor, `dev-client` / `dev-server` patch,
+  `backend-ios-core` / `backend-ios-mobile` / `backend-macos` /
+  `backend-android-mobile` / `backend-linux` / `backend-windows` /
+  `render-wgpu` / `backend-terminal` / `backend-cpu` minor; #3860).
+  `DisplayKind::None` takes a node out of the page while it stays
+  mounted: it and its subtree leave layout (siblings close the gap),
+  take no input and leave the accessibility tree, on every backend. It
+  works in any layer, so `breakpoint md { display: DisplayKind::Flex }`
+  over a hidden base shows a bar only on wide screens, and SSR emits it
+  in the `@media` rule so a static page is right at every width. Native
+  backends hide the view (UIKit/AppKit `hidden`, Android `INVISIBLE`,
+  GTK unmapped) and never show one they didn't hide, so a portal behind
+  another screen stays hidden; Windows, GPU, terminal and CPU skip the
+  subtree in paint, hit testing and their accessibility trees. iOS now
+  also relayouts when `display` or the grid placement changes. The dev
+  wire carries it (`PROTOCOL_VERSION` 33).
+  [Styling: hiding an element per width](docs/styling.md#hiding-an-element-per-width-display-none).
+
 - **Breakpoints inside a variant arm** (`runtime-shared` minor,
   `runtime-macros-expand` minor, `premint-dump` minor; #3861). Every
   variant arm outranks every top-level `breakpoint` block, so an arm's

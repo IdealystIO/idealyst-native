@@ -754,6 +754,11 @@ pub(crate) struct NodeMeta {
     /// Portal-hidden (navigation off a portal's screen without
     /// teardown): the painter and hit tester skip the whole subtree.
     pub hidden: bool,
+    /// `display: none` from the node's style. Kept apart from `hidden`
+    /// (which the portal owns) so a style re-apply never shows a portal
+    /// hidden behind another screen; every walk reads both through
+    /// [`NodeMeta::is_hidden`].
+    pub display_none: bool,
     /// The author's padding `[top, right, bottom, left]` on a painted LEAF
     /// (text / code / icon / image), which paints its own content inside
     /// it. Taffy already sizes the frame to content + padding, but a leaf
@@ -805,6 +810,7 @@ impl NodeMeta {
             overflow_hidden: false,
             control_id: None,
             hidden: false,
+            display_none: false,
             content_inset: [0.0; 4],
             pointer_events: None,
             cursor: None,
@@ -823,6 +829,12 @@ impl NodeMeta {
     pub(crate) fn placed_frame(&self) -> (f32, f32, f32, f32) {
         let (x, y, w, h) = self.frame;
         (x + self.sticky_offset.0, y + self.sticky_offset.1, w, h)
+    }
+
+    /// Whether the painter, the hit tester and every other walk skip this
+    /// node and its subtree: portal-hidden or `display: none`.
+    pub(crate) fn is_hidden(&self) -> bool {
+        self.hidden || self.display_none
     }
 
     pub(crate) fn effective_opacity(&self) -> f32 {
@@ -2096,7 +2108,7 @@ impl WindowsBackend {
             let Some(meta) = self.nodes.get(id) else {
                 continue;
             };
-            if meta.hidden {
+            if meta.is_hidden() {
                 continue;
             }
             // Surfaces are sized in PHYSICAL pixels: a DPI change with an
@@ -2154,7 +2166,7 @@ impl WindowsBackend {
         if !layout_subs::any() {
             return Vec::new();
         }
-        layout_subs::due(|id| self.nodes.get(&id).filter(|m| !m.hidden).map(|m| (m.frame.2, m.frame.3)))
+        layout_subs::due(|id| self.nodes.get(&id).filter(|m| !m.is_hidden()).map(|m| (m.frame.2, m.frame.3)))
     }
 
     /// Recompute window-relative origins and reposition + re-clip every
@@ -2198,7 +2210,7 @@ impl WindowsBackend {
             // are ShowWindow-hidden individually, but a graphics VISUAL
             // needs the aggregate flag to blank its clip + visibility
             // vote (see `dcomp::visual_placement`).
-            let hidden = hidden_above || meta.hidden;
+            let hidden = hidden_above || meta.is_hidden();
             let (fx, fy, w, h) = meta.placed_frame();
             let (ax, ay) = (ox + fx, oy + fy);
             meta.abs = (ax, ay);
@@ -3098,7 +3110,7 @@ impl WindowsBackend {
         let mut stack = vec![root];
         while let Some(id) = stack.pop() {
             let Some(meta) = self.nodes.get(&id) else { continue };
-            if shown && meta.hidden {
+            if shown && meta.is_hidden() {
                 continue;
             }
             if let Some(hwnd) = meta.hwnd().filter(|h| !h.is_invalid()) {
@@ -3530,7 +3542,7 @@ impl WindowsBackend {
         fn walk(b: &WindowsBackend, at: u64, target: u64, alpha: f32) -> bool {
             let Some(meta) = b.nodes.get(&at) else { return false };
             let alpha = alpha * meta.effective_opacity();
-            if meta.hidden || alpha <= TRANSPARENT_OPACITY {
+            if meta.is_hidden() || alpha <= TRANSPARENT_OPACITY {
                 return false;
             }
             if at == target {
@@ -3839,7 +3851,7 @@ impl WindowsBackend {
     /// The `on_dismiss` Escape should call: the topmost shown portal's.
     pub fn escape_dismiss(&self) -> Option<Rc<dyn Fn()>> {
         self.portals
-            .topmost_dismiss(|id| self.portals.placed(id) && self.nodes.get(&id).is_some_and(|m| !m.hidden))
+            .topmost_dismiss(|id| self.portals.placed(id) && self.nodes.get(&id).is_some_and(|m| !m.is_hidden()))
     }
 
     /// Move each placed anchored portal's content to its placement.
@@ -3857,6 +3869,48 @@ impl WindowsBackend {
                 }
             }
         }
+    }
+
+    /// Show or hide the native control HWNDs under `root` after its
+    /// `display: none` changed: hidden while any node from `root` down to
+    /// the control is hidden (portal or `display: none`), or an ancestor
+    /// above `root` is. Graphics visuals follow through the positioning
+    /// walk, which threads the same flag down.
+    fn sync_control_visibility(&mut self, root: u64) {
+        let hidden_above = {
+            let mut cur = root;
+            let mut hidden = false;
+            while let Some(parent) = self
+                .children
+                .iter()
+                .find_map(|(p, kids)| kids.contains(&cur).then_some(*p))
+            {
+                if self.nodes.get(&parent).is_some_and(|m| m.is_hidden()) {
+                    hidden = true;
+                    break;
+                }
+                cur = parent;
+            }
+            hidden
+        };
+        let mut stack = vec![(root, hidden_above)];
+        while let Some((id, above)) = stack.pop() {
+            let Some(meta) = self.nodes.get(&id) else { continue };
+            let hidden = above || meta.is_hidden();
+            if let Some(hwnd) = meta.hwnd() {
+                unsafe {
+                    let _ = ShowWindow(
+                        hwnd,
+                        if hidden { windows::Win32::UI::WindowsAndMessaging::SW_HIDE } else { SW_SHOW },
+                    );
+                }
+            }
+            if let Some(kids) = self.children.get(&id) {
+                stack.extend(kids.iter().map(|k| (*k, hidden)));
+            }
+        }
+        self.position_native_children();
+        self.invalidate();
     }
 
     fn set_portal_hidden(&mut self, node: &WindowsNode, hidden: bool) {
@@ -4043,6 +4097,20 @@ impl WindowsBackend {
             }
         }
         self.layout_dirty = true;
+
+        // `display: none`: layout zeroes the subtree (Taffy
+        // `Display::None`); the flag makes the painter, the hit tester and
+        // introspection skip it, and native control HWNDs inside it hide
+        // (they paint themselves, and a zero-size HWND is still a UIA
+        // element).
+        let display_none = style.is_display_none();
+        let toggled = self
+            .nodes
+            .get_mut(&node.id)
+            .is_some_and(|meta| std::mem::replace(&mut meta.display_none, display_none) != display_none);
+        if toggled {
+            self.sync_control_visibility(node.id);
+        }
 
         // Typography resolution needs `&mut self` (font cache) — do it
         // before borrowing the node meta.

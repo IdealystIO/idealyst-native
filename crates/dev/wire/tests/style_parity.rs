@@ -277,7 +277,7 @@ fn every_enum_variant_maps_to_its_twin() {
             assert_eq!(over_the_wire(&rules), rules, concat!(stringify!($field), " = ", stringify!($v)));
         )+};
     }
-    sweep!(display: DisplayKind::Flex, DisplayKind::Grid);
+    sweep!(display: DisplayKind::Flex, DisplayKind::Grid, DisplayKind::None);
     sweep!(flex_wrap: FlexWrap::NoWrap, FlexWrap::Wrap, FlexWrap::WrapReverse);
     sweep!(
         align_content: AlignContent::FlexStart,

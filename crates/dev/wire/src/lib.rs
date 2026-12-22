@@ -68,7 +68,7 @@ pub use payload_serde::{
 /// [`WireStyleRules`] carries every `StyleRules` property; the
 /// conversions on both ends are exhaustive destructures, so a new
 /// property cannot compile until it crosses (see `WireStyleRules`).
-pub const PROTOCOL_VERSION: u32 = 32;
+pub const PROTOCOL_VERSION: u32 = 33;
 
 
 /// Alias retained for code/docs that reference `WIRE_VERSION` rather
@@ -1698,6 +1698,8 @@ pub struct WireTransition {
 pub enum WireDisplay {
     Flex,
     Grid,
+    /// `display: none`: the node leaves layout, input and accessibility.
+    None,
 }
 
 /// Wire mirror of `runtime_shared::style::TrackSize`.

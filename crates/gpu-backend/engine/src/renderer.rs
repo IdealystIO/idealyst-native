@@ -1391,6 +1391,11 @@ fn walk<'a>(
     graphics_requests: &mut Vec<GraphicsRequest>,
     header_hits: &mut Vec<crate::host::HeaderHit>,
 ) {
+    // `display: none`: Taffy already zeroed the subtree, but a zero-size
+    // node can still stage a shadow or an overflowing child; draw none of it.
+    if crate::node::is_display_none(node) {
+        return;
+    }
     let data = node.borrow();
     let frame = backend.layout.frame_of(data.layout);
     // ---- Animated overrides ------------------------------------------

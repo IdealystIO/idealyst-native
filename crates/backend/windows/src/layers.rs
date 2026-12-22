@@ -86,7 +86,7 @@ impl<G: Fn(u64) -> bool> Walk<'_, G> {
         let b = self.b;
         let Some((nx, ny, w, h)) = scene::node_origin(b, id, ox, oy) else { return };
         let Some(meta) = b.nodes.get(&id) else { return };
-        if meta.hidden || meta.effective_opacity() <= 0.003 {
+        if meta.is_hidden() || meta.effective_opacity() <= 0.003 {
             return;
         }
         let s = self.scale;

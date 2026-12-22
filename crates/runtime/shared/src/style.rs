@@ -585,6 +585,15 @@ pub enum DisplayKind {
     /// [`StyleRules::grid_template_columns`] to declare the column
     /// tracks; cells become grid items placed by row-major auto-flow.
     Grid,
+    /// The node is not drawn and takes no space: CSS `display: none`. It
+    /// and its whole subtree leave layout (siblings close the gap), stop
+    /// receiving pointer and touch input, and leave the accessibility
+    /// tree, on every backend. Unlike `opacity: 0` it doesn't keep its
+    /// box, and unlike an `if` in `ui!` the node stays mounted, so it
+    /// works in a `breakpoint` block and a server-rendered page carries it
+    /// for every width (the CSS is a media query, not a missing element).
+    /// Set another `display` in a later layer to show it again.
+    None,
 }
 
 /// One grid column (or row) track's sizing function. A subset of CSS
@@ -2233,6 +2242,14 @@ pub fn z_paint_order(zs: &[f32]) -> Vec<usize> {
 }
 
 impl StyleRules {
+    /// Whether these rules take the node out of the page: `display: none`
+    /// ([`DisplayKind::None`]). Backends hide the native view (drawing,
+    /// hit-testing and accessibility) when this is true; layout drops the
+    /// node through `runtime-layout`.
+    pub fn is_display_none(&self) -> bool {
+        matches!(self.display, Some(DisplayKind::None))
+    }
+
     /// The width of each border side, `0` for an unset side.
     pub fn border_insets(&self) -> crate::EdgeInsets {
         let side = |w: &Option<Tokenized<f32>>| w.as_ref().map_or(0.0, |t| t.resolve().max(0.0));

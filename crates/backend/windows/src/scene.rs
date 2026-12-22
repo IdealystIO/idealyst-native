@@ -929,7 +929,7 @@ unsafe fn paint_node(b: &WindowsBackend, g: *mut GpGraphics, id: u64, alpha: f32
         return;
     };
     // Portal-hidden subtrees (navigated-away screens) don't paint.
-    if meta.hidden {
+    if meta.is_hidden() {
         return;
     }
     let alpha = alpha * meta.effective_opacity();
@@ -1249,7 +1249,7 @@ fn hit_walk(
     let Some(meta) = b.nodes.get(&id) else {
         return false;
     };
-    if meta.hidden {
+    if meta.is_hidden() {
         return false;
     }
     if meta.effective_opacity() <= 0.003 {
@@ -1298,7 +1298,7 @@ pub(crate) fn window_origin(b: &WindowsBackend, target: u64) -> Option<(f32, f32
     fn walk(b: &WindowsBackend, id: u64, target: u64, ox: f32, oy: f32) -> Option<(f32, f32)> {
         let (nx, ny, _, _) = node_origin(b, id, ox, oy)?;
         let meta = b.nodes.get(&id)?;
-        if meta.hidden {
+        if meta.is_hidden() {
             return None;
         }
         if id == target {
@@ -1412,7 +1412,7 @@ fn content_extent(b: &WindowsBackend, id: u64) -> (f32, f32) {
         let Some(m) = b.nodes.get(k) else {
             continue;
         };
-        if m.hidden {
+        if m.is_hidden() {
             continue;
         }
         let (fx, fy, w, h) = m.frame;
@@ -1482,7 +1482,7 @@ fn scroll_axis_of(b: &WindowsBackend, id: u64) -> Option<runtime_shared::ScrollA
 fn find_scroll_chain(b: &WindowsBackend, id: u64, px: f32, py: f32, ox: f32, oy: f32) -> Option<Vec<u64>> {
     let (nx, ny, w, h) = node_origin(b, id, ox, oy)?;
     let meta = b.nodes.get(&id)?;
-    if meta.hidden {
+    if meta.is_hidden() {
         return None;
     }
     let inside = px >= nx && px < nx + w && py >= ny && py < ny + h;

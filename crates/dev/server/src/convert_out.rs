@@ -518,6 +518,7 @@ fn display_to_wire(d: DisplayKind) -> wire::WireDisplay {
     match d {
         DisplayKind::Flex => wire::WireDisplay::Flex,
         DisplayKind::Grid => wire::WireDisplay::Grid,
+        DisplayKind::None => wire::WireDisplay::None,
     }
 }
 

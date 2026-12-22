@@ -265,6 +265,10 @@ pub struct IosBackend {
     /// left: … }`, `width`, …), keyed like `applied_frames`: their frame
     /// changes animate with it (`layout_transition_policy`).
     pub(crate) frame_transitions: HashMap<usize, runtime_shared::Transition>,
+    /// Views hidden for `display: none`, keyed like `applied_frames`. See
+    /// `runtime_shared::display_none`: only these are ever un-hidden, so a
+    /// portal container hidden behind another screen stays hidden.
+    pub(crate) display_none: runtime_shared::DisplayNoneTracker<usize>,
     /// Per-view cached key over only the *layout-affecting* style
     /// fields (see `style_diff::layout_affecting_key`). `apply_style`
     /// compares the incoming style's key against this; if it's
@@ -833,6 +837,7 @@ impl IosBackend {
             label_texts: HashMap::new(),
             applied_frames: HashMap::new(),
             frame_transitions: HashMap::new(),
+            display_none: runtime_shared::DisplayNoneTracker::new(),
             layout_style_keys: HashMap::new(),
             root_boxes: HashMap::new(),
             keyboard_overlap: 0.0,
@@ -3992,6 +3997,12 @@ impl IosBackend {
         // cells, out of Taffy's reach): see `virtualizer::sync_padding`.
         virtualizer::sync_padding(&self.virtualizer_instances, view, style);
         self.impl_apply_static_opacity(node, style);
+        // `display: none`: layout already zeroes the subtree (Taffy
+        // `Display::None`); `setHidden:` takes it out of `hitTest:` and
+        // VoiceOver too, which a zero-size view is not.
+        if let Some(hidden) = self.display_none.update(node.view_key(), style) {
+            let _: () = unsafe { msg_send![view, setHidden: hidden] };
+        }
         // A layout transition is a standing declaration, as in CSS: the
         // frame pass animates this view's frame changes until a style
         // without one lands.
@@ -5628,6 +5639,8 @@ impl IosBackend {
         // grow with view count; never more than `view_to_layout`).
         self.applied_frames.retain(|k, _| still_present.contains(k));
         self.frame_transitions.retain(|k, _| still_present.contains(k));
+        // A recycled view pointer must start visible.
+        self.display_none.retain(|k| still_present.contains(k));
         // Same lifecycle for the layout-affecting style-key cache: a
         // recycled view-pointer must not inherit a previous view's key
         // (which would make the first `apply_style` on the new view

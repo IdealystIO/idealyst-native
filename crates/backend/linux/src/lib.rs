@@ -846,6 +846,10 @@ pub struct LinuxBackend {
     /// already decoded. A `data:` URI decodes inside `create_image`, so
     /// without this the handler would arrive after the only event.
     image_nodes: HashMap<u64, ImageNodeState>,
+    /// Widgets hidden for `display: none`, by node id. See
+    /// `runtime_shared::display_none`: only these are ever shown again, so
+    /// a portal hidden behind another screen stays hidden.
+    display_none: runtime_shared::DisplayNoneTracker<u64>,
     /// Image assets by id (`register_asset(.., AssetTag::Image, ..)`), read
     /// when an `image()` `src` is `asset://<id>` (what `image_asset` sets).
     /// Fonts are consumed at registration and not kept here.
@@ -915,6 +919,7 @@ impl LinuxBackend {
             _font_files: Vec::new(),
             root_id: None,
             image_nodes: HashMap::new(),
+            display_none: runtime_shared::DisplayNoneTracker::new(),
             image_assets: HashMap::new(),
             self_ref: std::rc::Weak::new(),
             sticky_nodes: HashMap::new(),
@@ -2035,6 +2040,7 @@ impl LinuxBackend {
     /// drops), exactly as iOS leaves `virtualizer_instances` to
     /// `release_virtualizer_impl`.
     fn forget_node(&mut self, id: u64) {
+        self.display_none.forget(&id);
         let widget = self.nodes.remove(&id).map(|st| {
             self.layout.remove_node(st.layout);
             st.widget
@@ -2814,6 +2820,13 @@ impl LinuxBackend {
             None => {
                 self.layout.set_author_style(layout, style);
             }
+        }
+
+        // `display: none`: layout zeroes the subtree (Taffy
+        // `Display::None`); an unmapped GTK widget also stops drawing,
+        // picking and appearing to AT-SPI, which a zero-size one does not.
+        if let Some(hidden) = self.display_none.update(id, style) {
+            node.widget.set_visible(!hidden);
         }
 
         // 1-. Record what this node DECLARES for each inheritable property, so

@@ -412,6 +412,11 @@ pub struct AndroidBackend {
     /// Entries created lazily on first `apply_style`; removed on
     /// `on_node_unstyled` via the framework's lifecycle hook.
     pub(crate) anim_state: HashMap<usize, NodeAnim>,
+    /// Views made `INVISIBLE` for `display: none`, keyed like
+    /// `anim_state`. See `runtime_shared::display_none`: only these are
+    /// ever made visible again, so a portal hidden behind another screen
+    /// (`overlay::set_hidden`) stays hidden.
+    pub(crate) display_none: runtime_shared::DisplayNoneTracker<usize>,
     /// External single-axis scrollers (SDK leaves like `codeblock`) by node
     /// key. `apply_style` diverts the author's `padding_*` on these to the
     /// view's own `setPadding` (the widget sets `clipToPadding = false`, so
@@ -1220,6 +1225,7 @@ impl AndroidBackend {
             context,
             root,
             anim_state: HashMap::new(),
+            display_none: runtime_shared::DisplayNoneTracker::new(),
             external_scrollers: std::collections::HashSet::new(),
             external_content_fonts: HashMap::new(),
             scroll_view_inner: HashMap::new(),
@@ -4233,6 +4239,26 @@ impl AndroidBackend {
         // scrolls with the content and mid-scroll text reaches the node's
         // edge. Mirrors the iOS/macOS external-scroller divert.
         let is_external_scroller = self.external_scrollers.contains(&key);
+        // `display: none`: layout zeroes the subtree (Taffy
+        // `Display::None`); `INVISIBLE` takes it out of drawing, touch
+        // dispatch (a ViewGroup only dispatches to `VISIBLE` children) and
+        // TalkBack too, which a zero-size view is not. `INVISIBLE`, the
+        // flag `overlay::set_hidden` uses, not `GONE`: Taffy owns the
+        // frame, so what `GONE` adds (skipping Android's own layout) buys
+        // nothing here.
+        if let Some(hidden) = self.display_none.update(key, style) {
+            const VISIBLE: i32 = 0; // View.VISIBLE
+            const INVISIBLE: i32 = 4; // View.INVISIBLE
+            with_env(|env| {
+                let _ = env.call_method(
+                    node,
+                    "setVisibility",
+                    "(I)V",
+                    &[JValue::Int(if hidden { INVISIBLE } else { VISIBLE })],
+                );
+                let _ = env.exception_clear();
+            });
+        }
         // Lazy-create per-node state on first apply.
         let image_state = self.image_states.get(&key).cloned();
         let state = self.anim_state.entry(key).or_default();
@@ -4798,6 +4824,7 @@ impl AndroidBackend {
         self.pending_sticky.remove(&node_key);
         self.text_input_modes.remove(&node_key);
         self.natural_hint_colors.remove(&node_key);
+        self.display_none.forget(&node_key);
         // If this node is a ScrollView outer, drop our held inner
         // GlobalRef so the JVM can GC the inner LinearLayout once
         // the outer is released.

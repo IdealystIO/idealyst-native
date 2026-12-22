@@ -1838,6 +1838,9 @@ fn rules_to_css_impl(rules: &StyleRules, pin_flex_direction: bool, promote_flex:
         Some(runtime_shared::DisplayKind::Grid) => {
             push_decl(&mut out, "display", "grid");
         }
+        Some(runtime_shared::DisplayKind::None) => {
+            push_decl(&mut out, "display", "none");
+        }
         Some(runtime_shared::DisplayKind::Flex) => {
             push_decl(&mut out, "display", "flex");
             if pin_flex_direction && rules.flex_direction.is_none() {
@@ -2638,6 +2641,21 @@ mod tests {
         // The gap-driven flex heuristic must NOT fire — an explicit display wins.
         assert!(!css.contains("display: flex"), "no flex promotion: {css}");
         assert!(!css.contains("flex-direction"), "no flex-direction: {css}");
+    }
+
+    // #3860: `display: none` lowers to CSS `display: none`, and an explicit
+    // display wins over the gap-driven flex promotion, so a hidden row that
+    // also sets `gap` doesn't come back as `display: flex`.
+    #[test]
+    fn regression_display_none_lowers_to_css_3860() {
+        use runtime_shared::{DisplayKind, Length, Tokenized};
+        let css = rules_to_css(&StyleRules {
+            display: Some(DisplayKind::None),
+            gap: Some(Tokenized::Literal(Length::Px(8.0))),
+            ..Default::default()
+        });
+        assert!(css.contains("display: none"), "{css}");
+        assert!(!css.contains("display: flex"), "{css}");
     }
 
     // A stack screen's flow-fill overlay must make the screen root a flex

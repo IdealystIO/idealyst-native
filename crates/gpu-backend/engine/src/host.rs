@@ -4091,6 +4091,8 @@ pub(crate) fn visible_children_for_input(node: &WgpuNode) -> Vec<WgpuNode> {
     // A hidden portal (its screen is behind the one shown) is not painted,
     // so no pointer path, overlay layer or scroll chain may reach it.
     children.retain(|c| !crate::node::is_hidden_portal(c));
+    // A `display: none` subtree isn't painted either.
+    children.retain(|c| !crate::node::is_display_none(c));
     children
 }
 
@@ -5887,6 +5889,52 @@ mod tests {
         host.backend().borrow_mut().set_portal_hidden(&portal, false);
         click(&mut host);
         assert_eq!(log.borrow().last(), Some(&"modal"), "shown again: takes the press");
+    }
+
+    /// #3860: a `display: none` node takes no press and leaves the
+    /// accessibility tree (a zero-size box would still be an AccessKit
+    /// node); showing it again restores both.
+    #[test]
+    fn regression_display_none_takes_no_press_and_leaves_a11y_3860() {
+        use runtime_shared::{DisplayKind, Length, StyleRules, Tokenized};
+        let log: PressLog = Rc::default();
+        let kept: Rc<RefCell<Option<WgpuNode>>> = Rc::default();
+        let px = |v| Some(Tokenized::Literal(Length::Px(v)));
+        let shown = Rc::new(StyleRules { width: px(100.0), height: px(100.0), ..Default::default() });
+        let hidden = Rc::new(StyleRules { display: Some(DisplayKind::None), ..(*shown).clone() });
+        let (mut host, root) = press_host(|b| {
+            let mut root = b.create_view_impl(&Default::default());
+            let button = b.create_pressable_impl(logging(&log, "bar"), &Default::default());
+            b.apply_style_impl(&button, &shown);
+            *kept.borrow_mut() = Some(button.clone());
+            b.insert_impl(&mut root, button);
+            root
+        });
+        let button = kept.borrow().clone().unwrap();
+        let click = |host: &mut Host| {
+            host.pointer_down(press((50.0, 50.0)));
+            host.pointer_up(press((50.0, 50.0)));
+        };
+        let a11y_children = |host: &Host| {
+            host.backend().borrow().dump_accessibility_tree_impl().expect("mounted").root.children.len()
+        };
+
+        click(&mut host);
+        assert_eq!(log.borrow().as_slice(), &["bar"], "visible: takes the press");
+        assert_eq!(a11y_children(&host), 1);
+
+        host.backend().borrow_mut().apply_style_impl(&button, &hidden);
+        force_layout(host.backend(), &root, 100.0, 100.0);
+        log.borrow_mut().clear();
+        click(&mut host);
+        assert!(log.borrow().is_empty(), "display: none takes no press: {:?}", log.borrow());
+        assert_eq!(a11y_children(&host), 0, "and leaves the accessibility tree");
+
+        host.backend().borrow_mut().apply_style_impl(&button, &shown);
+        force_layout(host.backend(), &root, 100.0, 100.0);
+        click(&mut host);
+        assert_eq!(log.borrow().as_slice(), &["bar"], "shown again");
+        assert_eq!(a11y_children(&host), 1);
     }
 
     /// REGRESSION: the hit-test enlarged every interactive node to a

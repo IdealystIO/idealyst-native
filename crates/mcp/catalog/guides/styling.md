@@ -198,7 +198,7 @@ Every `stylesheet!` rule body sets fields of `idealyst::StyleRules`. All fields 
 
 **Color + text**: `background`, `color`, `caret_color`, `font_size`.
 
-**Display mode**: `display` (`DisplayKind::{Flex, Grid}` — Flex is the default), `grid_template_columns` (`Vec<TrackSize>`; `TrackSize::{Auto, MinContent, MaxContent, Fr(f32), Px(f32), Minmax(..)}`).
+**Display mode**: `display` (`DisplayKind::{Flex, Grid, None}` — Flex is the default; `None` removes the node from layout, input and the accessibility tree while it stays mounted, so `breakpoint sm { display: DisplayKind::None }` hides it per width, server-rendered pages included), `grid_template_columns` (`Vec<TrackSize>`; `TrackSize::{Auto, MinContent, MaxContent, Fr(f32), Px(f32), Minmax(..)}`).
 
 **Flex container**: `flex_direction`, `flex_wrap`, `justify_content`, `align_items`, `align_content`, `gap`, `row_gap`, `column_gap`.
 

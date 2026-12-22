@@ -550,6 +550,7 @@ pub fn wire_display(d: wire::WireDisplay) -> DisplayKind {
     match d {
         wire::WireDisplay::Flex => DisplayKind::Flex,
         wire::WireDisplay::Grid => DisplayKind::Grid,
+        wire::WireDisplay::None => DisplayKind::None,
     }
 }
 
