@@ -28,7 +28,7 @@
 //! by [`crate::primitives::canonical_primitive`], not here: the parser
 //! produces one node kind for both and the emission dispatches.
 
-use proc_macro2::TokenStream as TokenStream2;
+use proc_macro2::{Span, TokenStream as TokenStream2};
 use quote::quote;
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
@@ -275,9 +275,13 @@ fn parse_component(input: ParseStream) -> syn::Result<UiNode> {
     let name: Ident = input.parse()?;
 
     // Optional `(prop = expr, ...)` props list.
-    let props = if input.peek(syn::token::Paren) {
+    // Where the head (`name` or `name(…)`) ends, for the children check.
+    let mut head_end = name.span();
+    let has_parens = input.peek(syn::token::Paren);
+    let props = if has_parens {
         let content;
-        parenthesized!(content in input);
+        let paren = parenthesized!(content in input);
+        head_end = paren.span.close();
         let pairs: Punctuated<Prop, Token![,]> = content.parse_terminated(Prop::parse, Token![,])?;
         pairs.into_iter().collect()
     } else {
@@ -287,7 +291,8 @@ fn parse_component(input: ParseStream) -> syn::Result<UiNode> {
     // Optional `{ children }` block.
     let children = if input.peek(syn::token::Brace) {
         let content;
-        braced!(content in input);
+        let brace = braced!(content in input);
+        check_children_brace_placement(&name, has_parens, head_end, brace.span.open())?;
         Some(parse_ui_nodes(&content)?)
     } else {
         None
@@ -300,6 +305,43 @@ fn parse_component(input: ParseStream) -> syn::Result<UiNode> {
     let chain = parse_method_chain(input)?;
 
     Ok(UiNode::Component { name, props, children, chain, node: 0 })
+}
+
+/// Reject a children block that opens on a line below its element's head.
+///
+/// `view(…)` followed by `{ expr }` on the next line reads as a childless
+/// element and a sibling splat, but the grammar takes any following brace
+/// block as the element's children. The splat then rendered INSIDE the
+/// element: list text inside a 6px `a11y_hidden` bullet, one letter per
+/// line and hidden from screen readers, with no diagnostic. A component
+/// got a `children` prop it has no field for, and the error named the
+/// field, not the cause. Every children block in this repo opens on its
+/// element's line, so only the ambiguous shape is rejected.
+///
+/// Lines are compared only within one file: a block spliced in by a
+/// `macro_rules!` from somewhere else carries a span with unrelated line
+/// numbers. Tokens built without source positions (`quote!` in tests)
+/// all sit on one line, so they pass.
+fn check_children_brace_placement(
+    name: &Ident,
+    has_parens: bool,
+    head_end: Span,
+    brace_open: Span,
+) -> syn::Result<()> {
+    if brace_open.start().line <= head_end.end().line || brace_open.file() != head_end.file() {
+        return Ok(());
+    }
+    let head = if has_parens { format!("{name}(…)") } else { format!("{name}") };
+    Err(syn::Error::new(
+        brace_open,
+        format!(
+            "this `{{ … }}` opens on a line below `{head}`, so it would become `{name}`'s \
+             children, not a sibling.\n\
+             - for children, open the block on the same line: `{head} {{`\n\
+             - for a sibling, close the element first: `{head} {{}}`, then the `{{ … }}` on \
+             its own line"
+        ),
+    ))
 }
 
 /// Parses a sequence of trailing `.method(args)` calls. Stops at the
@@ -479,6 +521,48 @@ fn collect_from_nodes(nodes: &[UiNode], out: &mut Vec<(String, u32)>) {
                 }
             }
             UiNode::Expr(_) => {}
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(src: &str) -> syn::Result<Ui> {
+        syn::parse_str::<Ui>(src)
+    }
+
+    /// #3853: `view(…)` with a `{ … }` on the next line took the block as
+    /// its children. The ambiguous shape is now an error naming both fixes.
+    #[test]
+    fn regression_3853_brace_block_on_the_next_line_is_rejected() {
+        let err = match parse("view() {\n    view(a11y_hidden = true)\n    { label(item) }\n}") {
+            Ok(_) => panic!("the ambiguous shape must not parse"),
+            Err(e) => e.to_string(),
+        };
+        assert!(err.contains("opens on a line below `view(…)`"), "{err}");
+        assert!(err.contains("`view(…) {`"), "{err}");
+        assert!(err.contains("`view(…) {}`"), "{err}");
+
+        // A component, and a bare tag with no parens.
+        assert!(parse("view() {\n    Cta(label = x)\n    { press() }\n}").is_err());
+        let bare = parse("view\n{ x }").err().expect("bare tag too").to_string();
+        assert!(bare.contains("below `view`,"), "{bare}");
+    }
+
+    /// The forms the error points to, and the usual layouts, still parse.
+    #[test]
+    fn regression_3853_unambiguous_children_layouts_parse() {
+        for src in [
+            // Children opened on the element's line.
+            "view(a11y_hidden = true) { label(item) }",
+            "view() {\n    text { \"a\" }\n}",
+            // Props over several lines, `{` after the closing paren.
+            "view(\n    style = S(),\n    a11y_label = \"x\",\n) {\n    text { \"a\" }\n}",
+            // Closed with `{}`, then a sibling block.
+            "view() {\n    view(a11y_hidden = true) {}\n    { label(item) }\n}",
+        ] {
+            parse(src).unwrap_or_else(|e| panic!("`{src}` must parse: {e}"));
         }
     }
 }

@@ -1,0 +1,7 @@
+error: this `{ … }` opens on a line below `Cta(…)`, so it would become `Cta`'s children, not a sibling.
+       - for children, open the block on the same line: `Cta(…) {`
+       - for a sibling, close the element first: `Cta(…) {}`, then the `{ … }` on its own line
+  --> tests/brace_ui/component_brace_on_next_line.rs:15:13
+   |
+15 |             { runtime_core::text("after") }
+   |             ^

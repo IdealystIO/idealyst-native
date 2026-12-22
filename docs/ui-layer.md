@@ -328,6 +328,16 @@ emitter read a hand-picked handful of props and dropped the rest —
 `view(on_touch = …)` and `image(on_load = …)` compiled and never
 installed their handlers.
 
+A children block opens on its element's line: `view(…) {`. A `{ … }`
+that starts on a line below `view(…)` (or a component call) is a parse
+error, because the grammar would take it as that element's children
+while it reads as a childless element and a sibling splat (a list item's
+text would render inside its hidden bullet). The error names both
+fixes: move the `{` up for children, or close the element with
+`view(…) {}` and keep the `{ … }` as a sibling.
+Spans from different files (a block spliced in by a `macro_rules!`) are
+not compared.
+
 The tag set is `canonical_primitive` in
 `runtime-macros-parse/src/primitives.rs`. Three tests chain it to
 everything that must agree with it: `every_canonical_primitive_has_a_prop_surface`

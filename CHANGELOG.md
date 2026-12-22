@@ -11,6 +11,18 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **`ui!` rejects a `{ … }` block that opens on the line below an
+  element** (`runtime-macros-parse` minor; #3853). `view(…)` followed by
+  `{ expr }` on the next line took the block as the view's children: a
+  list item's text rendered inside its hidden bullet, with no diagnostic,
+  and a component got a `children` prop it has no field for. That shape
+  is now a compile error naming both fixes: open the block on the
+  element's line for children (`view(…) {`), or close the element with
+  `view(…) {}` to keep the block a sibling. No code in this repo used it.
+  A `ui!` parse error also no longer comes with two extra errors after it
+  ("missing angle brackets in associated item path" and "ambiguous
+  associated type"). [The `ui!` layer](docs/ui-layer.md).
+
 - **idea-theme: muted text gets darker in the light theme** (`idea-theme`
   patch; #3783). `color-text-muted` moves from `#737370` to `#686866`
   in the light theme, same gray: the old value was 4.21:1 on the page

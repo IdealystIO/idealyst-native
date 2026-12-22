@@ -14,6 +14,17 @@ fn regression_ui_primitive_unknown_prop_is_a_compile_error() {
     t.compile_fail("tests/ui/*.rs");
 }
 
+/// #3853: a childless element followed by a `{ … }` block on the next
+/// line silently took the block as its children (a list item's text
+/// rendered inside its hidden bullet). The ambiguous shape is now a parse
+/// error that names both fixes: `{` on the element's line for children,
+/// `name(…) {}` for a sibling.
+#[test]
+fn regression_3853_brace_block_below_a_childless_element_is_rejected() {
+    let t = trybuild::TestCases::new();
+    t.compile_fail("tests/brace_ui/*.rs");
+}
+
 /// `stylesheet!` sheets that MUST compile clean: a `///` doc comment and
 /// lint/cfg attributes on the declared sheet (Wave-42 / #2), and a
 /// `<ThemeType>` imported only to name the sheet's vocabulary counts as

@@ -1,0 +1,7 @@
+error: this `{ … }` opens on a line below `view(…)`, so it would become `view`'s children, not a sibling.
+       - for children, open the block on the same line: `view(…) {`
+       - for a sibling, close the element first: `view(…) {}`, then the `{ … }` on its own line
+  --> tests/brace_ui/view_brace_on_next_line.rs:11:13
+   |
+11 |             { runtime_core::text("item") }
+   |             ^

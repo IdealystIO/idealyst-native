@@ -44,6 +44,8 @@ ui! {
 }
 ```
 
+Open a children block on its element's line (`view(…) {`). A `{ … }` on the line below a childless element is a compile error; close the element with `view(…) {}` when the block is a sibling.
+
 Write new siblings where they render. A push loop or collected vector hides the iteration from macro scope and key handling. Splat received children by bare identifier. For owned containers, `card.rs` and `center.rs` use this pattern.
 
 ```rust

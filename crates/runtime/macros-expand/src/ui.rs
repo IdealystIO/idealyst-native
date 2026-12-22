@@ -4252,6 +4252,31 @@ mod tests {
         syn::parse2::<Expr>(ts).expect("recovery output must be a valid expression");
     }
 
+    /// The rustc path (tokens WITH source positions, so no IDE shell):
+    /// the diagnostic and the fallback view sat side by side in a call
+    /// argument, so rustc read `compile_error!{…} ::…::view(…)` as one
+    /// path and added "missing angle brackets in associated item path"
+    /// and "ambiguous associated type" to every `ui!` parse error.
+    #[test]
+    fn regression_recovery_under_rustc_adds_no_cascade_errors() {
+        let input: TokenStream2 = "view() {\n    pressable(on_click = f) { text { x. } }\n}"
+            .parse()
+            .expect("tokenize");
+        assert!(
+            !runtime_macros_parse::recovery::host_has_no_span_lines(&input),
+            "fixture must take the rustc path (real span lines)"
+        );
+        let err = parse_err(input.clone());
+        let ts = emit_recovery(input, &err);
+        let expr = syn::parse2::<Expr>(ts.clone())
+            .unwrap_or_else(|e| panic!("recovery output must be one expression ({e}): {ts}"));
+        let Expr::Call(call) = expr else { panic!("expected `into_element(…)`: {ts}") };
+        assert!(
+            matches!(call.args.first(), Some(Expr::Block(_))),
+            "the diagnostic and the fallback view must sit in their own block: {ts}"
+        );
+    }
+
     #[test]
     fn recovery_with_nothing_salvageable_is_still_valid() {
         // A broken child with no salvageable prop value: recovery still

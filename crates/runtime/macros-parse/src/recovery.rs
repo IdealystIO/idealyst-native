@@ -137,12 +137,19 @@ pub fn host_has_no_span_lines(input: &TokenStream2) -> bool {
 /// re-created) — that's what lets RA map completions back to the cursor.
 pub fn emit_recovery(input: TokenStream2, err: &syn::Error) -> TokenStream2 {
     let diag = err.to_compile_error();
+    // A block of its own: under rustc `emit_shell` puts `rest` straight
+    // into a call argument, and there `compile_error!{ … }` followed by
+    // `::runtime_core::view(…)` reads as ONE path continuing from the
+    // macro. Every parse error then came with two bogus ones after it
+    // ("missing angle brackets in associated item path" on the first
+    // token, "ambiguous associated type" on the whole `ui!`), and the
+    // first of those is what an author saw.
     emit_shell(
         &input,
-        quote! {
+        quote! {{
             #diag
             ::runtime_core::view(::std::vec::Vec::new())
-        },
+        }},
     )
 }
 
