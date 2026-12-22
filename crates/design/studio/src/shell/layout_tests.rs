@@ -11,6 +11,10 @@
 //! over the renders without moving them. The renders' `<iframe>`s never
 //! mount here (the event streams are inert off wasm), so the stage holds
 //! its "Waiting for the design" message, which takes the renders' seat.
+//!
+//! The Images panel (website builder UI-4) sits in the sidebar under the
+//! file list: its empty state, a listed image with its path, size and copy
+//! controls, an upload in progress and a failed one.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -21,6 +25,7 @@ use runtime_core::{ui, viewport_size, Length, StyleRules, Tokenized, ViewportSiz
 use runtime_layout::{AvailableSpace, Frame, LayoutNode, LayoutTree, Size};
 
 use super::{Studio, StudioPage};
+use crate::assets::{Upload, Why};
 use crate::logic::Entry;
 
 const CHAR_ADVANCE: f32 = 8.0;
@@ -239,4 +244,53 @@ fn problem_banner_lays_over_the_renders_without_moving_them() {
             assert_eq!(calm.must_text(name), broken.must_text(name), "{name} moved under the banner at {window:?}");
         }
     }
+}
+
+/// An `assets` event listing `/assets/hero.jpg` (1600×900, 245 KB).
+const ONE_IMAGE: &str = r#"{"assets":[{"path":"/assets/hero.jpg","width":1600,"height":900,"bytes":250880,"format":"jpg","references":[]}]}"#;
+
+/// The Images panel follows the file list in the sidebar, beside the
+/// stage, and says what to do while the project has no images.
+#[test]
+fn images_panel_sits_under_the_file_list_and_starts_empty() {
+    for window in [NARROW, WIDE, SHORT] {
+        let laid = lay_out(window, |s| s.images.on_event(r#"{"assets":[]}"#));
+        let file = laid.must_text("hello.screen.json");
+        let heading = laid.must_text("Images");
+        let waiting = laid.must_text("Waiting for the design");
+        assert!(heading.y > file.y, "the panel under the file list at {window:?}");
+        assert!(heading.x + heading.width < waiting.x, "the panel in the sidebar, beside the stage, at {window:?}");
+        laid.must_text("Add image");
+        laid.must_text("Drop images here to add them to the project");
+        laid.must_text("No images yet");
+    }
+}
+
+/// Each listed image shows its path, its size and both copy controls,
+/// and the stage and footer don't move for it.
+#[test]
+fn images_panel_lists_an_image_with_its_path_size_and_copy_controls() {
+    for window in [NARROW, WIDE] {
+        let empty = lay_out(window, |s| s.images.on_event(r#"{"assets":[]}"#));
+        let laid = lay_out(window, |s| s.images.on_event(ONE_IMAGE));
+        let path = laid.must_text("/assets/hero.jpg");
+        let details = laid.must_text("1600×900 · 245 KB");
+        assert!(details.y > path.y, "the size under the path at {window:?}");
+        laid.must_text("Copy path");
+        laid.must_text("Copy reference for your agent");
+        assert!(laid.text("No images yet").is_none());
+        for name in ["Waiting for the design", "Follow edits"] {
+            assert_eq!(empty.must_text(name), laid.must_text(name), "{name} moved for the list at {window:?}");
+        }
+    }
+}
+
+/// An upload shows its file while it goes, and says why when it fails.
+#[test]
+fn images_panel_shows_an_upload_and_why_one_failed() {
+    let sending = lay_out(WIDE, |s| s.images.upload.set(Upload::Sending { name: "hero.jpg".into(), share: 0.5 }));
+    sending.must_text("Adding hero.jpg");
+    let failed = lay_out(WIDE, |s| s.images.upload.set(Upload::Failed { name: "notes.txt".into(), why: Why::NotImage }));
+    failed.must_text("notes.txt wasn't added");
+    failed.must_text("It isn't an image: use png, jpg, webp, gif, svg, avif or ico.");
 }

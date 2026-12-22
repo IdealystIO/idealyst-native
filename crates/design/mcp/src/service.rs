@@ -139,6 +139,12 @@ pub struct PreviewRequest {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct AssetRequest {
+    /// `list`: the project's images under `assets/`.
+    pub op: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct GenerateRequest {
     pub path: String,
     /// Write the module (and the slot stub, if there is none) into the
@@ -793,6 +799,21 @@ impl DesignService {
         ok(format!("Wrote {path}. Node ids: page (Page), header (PageHeader), {regions}.\n\n{}{}", model.save(), self.preview_line(&path)))
     }
 
+    #[tool(description = "The project's images. op list: every image under assets/ (uploaded in the live preview's Images panel, or copied in) with its path (/assets/<name>, what an Image's or image primitive's src takes), pixel size, bytes, format and the nodes that already use it. A src may also be any https:// address.")]
+    async fn design_asset(&self, Parameters(req): Parameters<AssetRequest>) -> Result<CallToolResult, McpError> {
+        if req.op != "list" {
+            return fail(format!("unknown op {:?}: design_asset takes op list", req.op));
+        }
+        let root = tri!(self.root());
+        let assets = design_mcp::assets::list(&root, &crate::live::design_files(&root));
+        let hint = if assets.is_empty() {
+            "No images under assets/ yet. The person can drop one on the live preview's Images panel; any https:// address works as a src too."
+        } else {
+            "Set an Image's src (or an image primitive's src) to a path, as {\"text\": \"/assets/<name>\"}."
+        };
+        ok(format!("{}\n{hint}", serde_json::to_string_pretty(&json!({"assets": assets})).unwrap()))
+    }
+
     #[tool(description = "Read a model, or one node's subtree, with its ids.")]
     async fn design_get(&self, Parameters(req): Parameters<GetRequest>) -> Result<CallToolResult, McpError> {
         let file = tri!(self.file(&req.path));
@@ -890,7 +911,7 @@ impl DesignService {
             let mut text = String::new();
             let mut browser = self.browser.lock().unwrap();
             if browser.is_none() {
-                *browser = Some(tri!(Browser::launch()));
+                *browser = Some(tri!(Browser::launch(self.stock_root().ok())));
             }
             for w in req.widths.unwrap_or_else(|| vec![390., 1280.]) {
                 let (outline, image) = match browser.as_mut().unwrap().render(&request, w as u32, !probe && req.image.unwrap_or(true)) {
@@ -1186,7 +1207,8 @@ validation, a save) is a slot: a named hand-written function taking the screen's
 node's slot is a `#[component]` instead (slot `note_list` → `#[component] pub fn NoteList(#[prop(required)] \
 state: State) -> Element`, built with `ui!`), which the generated module imports and calls in its `ui!` as `NoteList(state = \
 state)`; keep that shape, since a plain `fn(&State) -> Element` trips `idealyst lint`. Opt into primitives for lowercase nodes styled with {\"sheet\": path}. Project components \
-and code nodes are off until the model's palette lists \"project\" / \"code\".";
+and code nodes are off until the model's palette lists \"project\" / \"code\". Images: an Image's (or image primitive's) src is a project \
+image, /assets/<name> (design_asset list shows those the person uploaded in the preview, with their sizes), or any https:// address.";
 
 #[cfg(test)]
 mod tests {

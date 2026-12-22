@@ -299,7 +299,11 @@ pub fn check(
                 Some(format!("Project component {path}"))
             }
             Some(NodeKind::Code(slot)) => Some(format!("Code slot {slot}")),
-            Some(NodeKind::Primitive("image")) => Some(format!(
+            // The stock page loads project images (`/assets/…`, served by
+            // the live preview and design_preview) and `https://` addresses
+            // (its policy allows both); any other source has nothing to load
+            // from there, so it keeps the labelled placeholder.
+            Some(NodeKind::Primitive("image")) if !n.props.get("src").is_some_and(drawable_src) => Some(format!(
                 "Image unavailable ({})",
                 match n.props.get("alt") {
                     Some(Value::Text(t)) => t,
@@ -338,6 +342,12 @@ pub fn check(
         notes,
         placeholders,
     })
+}
+
+/// Whether the stock page can load an `image` primitive's `src`: a project
+/// image (`/assets/<name>`) or an `https://` address.
+fn drawable_src(src: &Value) -> bool {
+    matches!(src, Value::Text(t) if t.starts_with("/assets/") || t.starts_with("https://"))
 }
 
 pub fn is_project_path(path: &str) -> bool {

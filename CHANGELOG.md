@@ -2266,6 +2266,22 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   title bar, a frameless bar with its own window buttons, and a tinted
   standard bar.
 
+- **Images in the design preview, and image upload in the live studio**
+  (`design-mcp` minor, `design-model` minor, `design-preview` and
+  `design-studio` unpublished). The live preview and `design_preview`
+  draw images from the project's `assets/` folder (`/assets/<name>` in an
+  `Image`'s or the `image` primitive's `src`) and from any `https://`
+  address. The `image` primitive no longer shows "Image unavailable" for
+  those. The studio's sidebar gains an Images panel: drop image files on
+  it or use Add image, and each stored image is listed with a thumbnail,
+  its path and size, Copy path and a Copy reference for your agent chip.
+  Uploads go to a token-guarded `POST /assets` on the 127.0.0.1 server
+  (png, jpg, webp, gif, svg, avif or ico by content, at most 20 MiB,
+  cleaned flat names, never overwriting). The new `design_asset` tool
+  (`{"op":"list"}`) lists the project's images, with their sizes and the
+  nodes that use them, so an agent can place what the person uploaded.
+  [Live preview](crates/design/README.md#live-preview).
+
 - **Stock kit 32.2.0; a design for an earlier minor opens silently**
   (`design-model` minor, `design-mcp` minor). The stock previewer is now
   labelled with the idea-ui release it is built from (32.2.0), and it

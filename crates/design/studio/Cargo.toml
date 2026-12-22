@@ -3,7 +3,7 @@ name = "design-studio"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "The live design preview page design-mcp serves: an idea-ui web app with the project's design files, phone and desktop renders side by side, a route picker and check errors, redrawn as the files change."
+description = "The live design preview page design-mcp serves: an idea-ui web app with the project's design files, phone and desktop renders side by side, a route picker and check errors, redrawn as the files change, and the project's images with upload."
 # Packaged beside design-mcp by crates/design/preview/package.sh, never
 # published: consumers run it through `design-mcp serve` or the
 # auto-started preview.
@@ -32,6 +32,10 @@ idea-ui = { workspace = true }
 idea-ui-layout = { workspace = true }
 # Each width's render is an `<iframe>` of the stock renderer.
 webview = { workspace = true }
+# The Images panel: drop or pick image files to upload into the project.
+file-picker = { workspace = true }
+# The Images panel's copy controls.
+clipboard = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

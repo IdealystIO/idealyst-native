@@ -59,6 +59,38 @@ a browser. Nothing else to run.
 - **Apps.** Point it at an `*.app.json` and it assembles the route
   screens itself, exactly as `design_preview` does. The route picker
   chooses the first screen, and navigation inside the render works.
+- **Images.** The renders draw images from the project's `assets/`
+  folder, named `/assets/<name>` in a model, and from any `https://`
+  address. Set either as an `Image`'s `src` or the `image` primitive's
+  `src`, for example `{"text": "/assets/hero.jpg"}`. Plain `http://`
+  images and other pages' scripts stay blocked. `design_preview` draws the
+  same images, and waits up to 5 seconds for them before taking its PNGs.
+- **Images panel.** Under the file list in the sidebar. Drop image files
+  on it, or use **Add image**, and the server stores them in the
+  project's `assets/` folder. Each image is listed with a thumbnail, its
+  path, its pixel size and file size, a **Copy path** button and a **Copy
+  reference for your agent** chip. The reference reads like
+  `assets › hero.jpg (1600×900 jpg, 245 KB) · set an Image or image src
+  to {"text": "/assets/hero.jpg"}`. Uploading only stores the image: the
+  agent places it, from the pasted reference or from `design_asset`
+  (`{"op":"list"}`), which lists every image under `assets/` with its
+  size and the nodes that already use it. The panel follows the folder,
+  so a file copied in by hand appears too. It sits in the sidebar, not
+  the footer, because a thumbnail list with a drop zone needs height and
+  the footer is one row of render controls.
+- **Upload rules.** png, jpg, webp, gif, svg, avif and ico only, told by
+  the file's content and not its name, at most 20 MiB. Names are
+  lowercased, with every character outside `a-z 0-9 . _ -` turned into
+  `-`, and get the real format's extension (a `.png` that holds a JPEG is
+  stored as `.jpg`). Files land only in `assets/` itself: a name can't
+  reach another folder, and an `assets` link that points outside the
+  project is refused. A name already holding the same bytes is reused;
+  different bytes get `-2`, `-3` and so on, so nothing is overwritten. A
+  refused file shows why in the panel and nothing is stored.
+- **Upload token.** Only the studio page can upload. Each server run
+  writes a fresh token into the page it serves; uploads without it, or
+  from another site's page, are refused. A page left open across a
+  server restart reloads the token and retries once.
 
 `design-mcp serve [--port N] [--project DIR]` runs the same preview in
 the foreground and prints its address, or prints the address of the one
@@ -116,7 +148,10 @@ or repeat the same theme. For example,
 The base defaults to light. Dark is also available. Use catalog token
 paths and typed `color` (#RRGGBB or #RRGGBBAA), `px` (0–10000) or
 `number` values. Install the corresponding brand in Rust for export.
-The player labels project components, code slots and unavailable images.
+The player labels project components, code slots and images it can't
+load: an `image` primitive draws `/assets/…` and `https://` sources, and
+any other source shows a labelled placeholder. The hosted drop page has no
+`assets/` folder behind it, so there only `https://` images draw.
 It lists deferred server and slot checks, omitted project sheets and
 unapplied restyles. Kit typos are errors. A handler slot reports its
 name on press. The player never invokes project Rust, writes output
@@ -237,7 +272,9 @@ The generated module calls the sheet's default builder.
 ```
 
 `view` and `scroll_view` accept children. `text` takes text in `content`,
-`image` takes a URL such as `/logo.png` in `src` and text in `alt`, and `icon` takes a catalog icon in
+`image` takes a URL in `src` (a project image `/assets/<name>`, or an
+`https://` address; see Live preview, Images) and text in `alt`, and
+`icon` takes a catalog icon in
 `data` (for example `{"icon":"icons-lucide::house"}`). Include the icon
 pack in the app's dependencies. Style is optional and accepts only a
 sheet reference. Primitive nodes cannot use kit restyles or raw styles.

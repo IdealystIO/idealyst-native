@@ -3705,6 +3705,8 @@ dependencies = [
  "design-codegen",
  "design-model",
  "design-rules",
+ "getrandom 0.3.4",
+ "imagesize 0.13.0",
  "lint",
  "mcp-design-server",
  "mcp-server",
@@ -3761,6 +3763,8 @@ dependencies = [
 name = "design-studio"
 version = "1.5.2"
 dependencies = [
+ "clipboard",
+ "file-picker",
  "host-mock",
  "idea-ui",
  "idea-ui-layout",

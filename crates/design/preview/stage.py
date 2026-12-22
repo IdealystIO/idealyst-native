@@ -8,9 +8,12 @@ out = Path(sys.argv[1])
 source = Path(__file__).parent
 index = out / "index.html"
 html = index.read_text().replace('<base href="/"', '<base href="./"').replace('"/pkg/', '"./pkg/')
-# A design may supply an image URL through a kit prop. Block the request
-# before the browser issues it, regardless of how deeply the prop nests.
-policy = "default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'unsafe-inline' 'self'; img-src data: blob:; font-src 'self' data:"
+# Images load from the page's own server (the live preview serves the
+# project's assets/ at /assets/), from data: and blob: URLs, and from any
+# https:// address a design names (website builder D-11). Nothing else is
+# fetched: no scripts, frames or connections beyond the page's own origin,
+# and no plain-http images, however deeply a prop nests the URL.
+policy = "default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'unsafe-inline' 'self'; img-src 'self' data: blob: https:; font-src 'self' data:"
 guard = f'<meta http-equiv="Content-Security-Policy" content="{policy}">'
 guard += """<script>
 function report(message) {

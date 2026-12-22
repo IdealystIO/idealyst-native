@@ -18,13 +18,19 @@
 //! - on web a panic in a component ends the app it runs in; a broken
 //!   design must not take the studio with it.
 //!
+//! The sidebar also holds the project's images (`assets/`): drop or pick
+//! one to upload it, then copy its path or a reference for the agent
+//! ([`assets`]).
+//!
 //! The renders are still design-live's `DesignView`, so every node carries
 //! its model id as its test id: what a later node picker reads.
 
+mod assets;
 mod bridge;
 pub mod logic;
 mod shell;
 
+pub use assets::AssetsLabels;
 pub use shell::app;
 
 /// The scene handlers the studio needs: the web view its renders sit in.

@@ -17,7 +17,24 @@
 //! - `/live/project`: a `text/event-stream` of `models` events, data
 //!   `{"models", "written"}`: the list (first event, and whenever it
 //!   changes) and the files written since the last event, which the studio
-//!   follows.
+//!   follows. An `assets` event, data `{"assets": [...]}` (the `GET
+//!   /assets?list` shape), comes after the first `models` event and again
+//!   whenever an image under `assets/` is added, changed or removed, by an
+//!   upload or anything else, so every open studio refreshes its panel.
+//! - `/assets/<path>`: the project's images (`assets/`), read-only
+//!   ([`browser::serve_asset`]: `..` and symlinks out of the folder are
+//!   404, the type comes from the content). Models name them
+//!   `/assets/<name>`.
+//! - `GET /assets?list`: `{"assets": [...]}`, every image under `assets/`
+//!   with `path`, `width`, `height`, `bytes`, `format` and the model nodes
+//!   (`references: [{"file","node"}]`) that name it, as `design_asset list`
+//!   reports them.
+//! - `POST /assets?name=<file name>`: the studio's upload. The body is the
+//!   file's bytes; the answer is the stored image (`{path, width, height,
+//!   bytes, format}`) or `{"error"}` with 403 (no or stale token, foreign
+//!   `Origin`), 413 (over 20 MiB), 415 (not an image) or 400 (no usable
+//!   name). The import rules (sniffing, names, dedupe, only under
+//!   `assets/`) are [`design_mcp::assets`]'s.
 //! - `/live/events?path=<file>`: a `text/event-stream`. A `revision` event's
 //!   data is `{"revision", "path", "source"}`, where `source` is the upload
 //!   [`DesignService::stock_source`] builds (what `design_preview` draws). A
@@ -25,6 +42,16 @@
 //!   can't be drawn now (unreadable JSON, a missing screen, a failed check).
 //!   The first event describes the files as they are; each later one, a
 //!   change. A problem never ends the stream, so the next good save draws.
+//!
+//! **The upload token.** Each server run makes a random token and writes it
+//! into the studio page it serves at `/` (`<meta name="design-token">`),
+//! and nowhere else. `POST /assets` needs it in `X-Design-Token`. A page
+//! from another site can send a request to 127.0.0.1 but can't read our
+//! page to learn the token, and can't make its own name look like ours to
+//! the Host check below. An upload whose `Origin` header is present and
+//! isn't this server's is refused too. A studio left open across a restart
+//! holds the old token: its upload gets 403, it reloads the token from `/`
+//! and retries once.
 //!
 //! Each event stream polls the modification time and length of the files
 //! its design reads ([`DesignService::source_files`]), so an edit is seen
@@ -96,7 +123,7 @@ impl Live {
         };
         let addr = server.server_addr().to_ip().context("a TCP listener")?;
         let stop = Arc::new(AtomicBool::new(false));
-        let site = Arc::new(Site { service, assets, port: addr.port(), stop: stop.clone() });
+        let site = Arc::new(Site { service, assets, port: addr.port(), stop: stop.clone(), token: new_token()? });
         std::thread::Builder::new().name("design-live".into()).spawn(move || {
             while !site.stop.load(Ordering::Relaxed) {
                 if let Ok(Some(request)) = server.recv_timeout(POLL) {
@@ -124,6 +151,17 @@ struct Site {
     assets: PathBuf,
     port: u16,
     stop: Arc<AtomicBool>,
+    /// This run's upload token (see the module docs).
+    token: String,
+}
+
+/// How many random bytes an upload token holds: 128 bits, hex-encoded.
+const TOKEN_BYTES: usize = 16;
+
+fn new_token() -> Result<String> {
+    let mut bytes = [0u8; TOKEN_BYTES];
+    getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("no OS randomness for the upload token: {e}"))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 impl Site {
@@ -149,7 +187,18 @@ impl Site {
                 let mut watch = ProjectWatch::new(site.service.stock_root().ok());
                 move || watch.poll()
             }),
-            "/" => browser::serve_file(&self.assets, &self.assets.join("studio/index.html"), request),
+            "/" => self.studio_page(request),
+            "/assets" if *request.method() == tiny_http::Method::Post => self.upload(request, query),
+            "/assets" if query.split('&').any(|p| p == "list") => {
+                let body = json!({"assets": self.images()}).to_string();
+                let _ = request.respond(Response::from_string(body).with_header(json_header()));
+            }
+            _ if route.starts_with(design_mcp::assets::URL_PREFIX) => match self.service.stock_root() {
+                Ok(root) => browser::serve_asset(&root, request),
+                Err(_) => {
+                    let _ = request.respond(Response::empty(404));
+                }
+            },
             "/live/events" => {
                 let path = query_param(query, "path").unwrap_or_default();
                 self.stream(request, |site| {
@@ -159,6 +208,66 @@ impl Site {
             }
             _ => browser::serve(&self.assets, request),
         }
+    }
+
+    /// The studio page with this run's upload token in its head. Never
+    /// cached: a reload after a restart must get the new token.
+    fn studio_page(&self, request: tiny_http::Request) {
+        let Ok(page) = std::fs::read_to_string(self.assets.join("studio/index.html")) else {
+            let _ = request.respond(Response::empty(404));
+            return;
+        };
+        let meta = format!("<head><meta name=\"{TOKEN_META}\" content=\"{}\">", self.token);
+        let page = page.replacen("<head>", &meta, 1);
+        let response = Response::from_string(page)
+            .with_header(Header::from_bytes("Content-Type", "text/html; charset=utf-8").expect("a valid header"))
+            .with_header(Header::from_bytes("Cache-Control", "no-store").expect("a valid header"));
+        let _ = request.respond(response);
+    }
+
+    /// `POST /assets?name=…`: store the body as a project image.
+    fn upload(&self, mut request: tiny_http::Request, query: &str) {
+        let refuse = |request: tiny_http::Request, status: u16, error: String| {
+            let body = json!({"error": error}).to_string();
+            let _ = request.respond(Response::from_string(body).with_status_code(status).with_header(json_header()));
+        };
+        let header = |request: &tiny_http::Request, name: &'static str| request.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str().to_owned());
+        if !header(&request, TOKEN_HEADER).is_some_and(|t| same_token(&t, &self.token)) {
+            return refuse(request, 403, "missing or stale upload token: reload the studio".into());
+        }
+        let own = [format!("http://127.0.0.1:{}", self.port), format!("http://localhost:{}", self.port)];
+        if header(&request, "Origin").is_some_and(|o| !own.contains(&o)) {
+            return refuse(request, 403, "uploads come from the studio page only".into());
+        }
+        let max = design_mcp::assets::MAX_BYTES;
+        let too_large = || design_mcp::assets::ImportError::TooLarge.to_string();
+        if request.body_length().is_some_and(|n| n > max) {
+            return refuse(request, 413, too_large());
+        }
+        let mut bytes = Vec::new();
+        if let Err(e) = std::io::Read::read_to_end(&mut std::io::Read::take(request.as_reader(), max as u64 + 1), &mut bytes) {
+            return refuse(request, 400, format!("reading the upload: {e}"));
+        }
+        if bytes.len() > max {
+            return refuse(request, 413, too_large());
+        }
+        let name = query_param(query, "name").unwrap_or_default();
+        let root = match self.service.stock_root() {
+            Ok(root) => root,
+            Err(e) => return refuse(request, 500, format!("{e:#}")),
+        };
+        match design_mcp::assets::store(&root, &name, &bytes) {
+            Ok(asset) => {
+                let _ = request.respond(Response::from_string(asset.to_json().to_string()).with_header(json_header()));
+            }
+            Err(e) => refuse(request, e.status(), e.to_string()),
+        }
+    }
+
+    /// The project's images, as `GET /assets?list` reports them.
+    fn images(&self) -> Vec<Json> {
+        let Ok(root) = self.service.stock_root() else { return Vec::new() };
+        design_mcp::assets::list(&root, &design_files(&root))
     }
 
     /// The design files under the project: JSON of kind screen, component
@@ -196,6 +305,17 @@ impl Site {
             quiet = Instant::now();
         }
     }
+}
+
+/// The studio page's meta tag that carries the upload token, and the
+/// request header an upload sends it back in.
+pub const TOKEN_META: &str = "design-token";
+pub const TOKEN_HEADER: &str = "X-Design-Token";
+
+/// Whether `given` is `token`, compared in time that doesn't depend on
+/// where they first differ.
+fn same_token(given: &str, token: &str) -> bool {
+    given.len() == token.len() && given.bytes().zip(token.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
 }
 
 /// The studio at `base`, opening `path` when given.
@@ -345,6 +465,14 @@ fn model_kind(file: &Path) -> Option<String> {
     }
 }
 
+/// The design files under `root`, as (relative path, file): what an image
+/// listing looks through for the nodes that use each image.
+pub(crate) fn design_files(root: &Path) -> Vec<(String, PathBuf)> {
+    let mut files = Vec::new();
+    json_files(root, root, 0, &mut files);
+    files.into_iter().filter(|(_, file, _)| model_kind(file).is_some()).map(|(relative, file, _)| (relative, file)).collect()
+}
+
 fn list_models(root: &Path, found: &mut Vec<Json>) {
     let mut files = Vec::new();
     json_files(root, root, 0, &mut files);
@@ -355,12 +483,17 @@ fn list_models(root: &Path, found: &mut Vec<Json>) {
     }
 }
 
-/// What one project stream has sent: each JSON file's stamp and kind.
+/// What one project stream has sent: each JSON file's stamp and kind, and
+/// each image's stamp.
 struct ProjectWatch {
     root: Option<PathBuf>,
     known: std::collections::BTreeMap<String, (Stamp, Option<String>)>,
+    images: Option<Vec<(PathBuf, Stamp)>>,
     started: bool,
     last_poll: Option<Instant>,
+    /// Events found by the last scan and not yet sent (a scan can find
+    /// both a design change and an image change).
+    pending: std::collections::VecDeque<(&'static str, String)>,
 }
 
 /// How often a project stream rescans the project: a directory walk costs
@@ -369,14 +502,41 @@ const PROJECT_POLL: Duration = Duration::from_millis(500);
 
 impl ProjectWatch {
     fn new(root: Option<PathBuf>) -> Self {
-        ProjectWatch { root, known: Default::default(), started: false, last_poll: None }
+        ProjectWatch { root, known: Default::default(), images: None, started: false, last_poll: None, pending: Default::default() }
     }
 
     fn poll(&mut self) -> Option<(&'static str, String)> {
+        if let Some(event) = self.pending.pop_front() {
+            return Some(event);
+        }
         if self.last_poll.is_some_and(|t| t.elapsed() < PROJECT_POLL) {
             return None;
         }
         self.last_poll = Some(Instant::now());
+        if let Some(event) = self.scan_models() {
+            self.pending.push_back(event);
+        }
+        if let Some(event) = self.scan_images() {
+            self.pending.push_back(event);
+        }
+        self.pending.pop_front()
+    }
+
+    /// An `assets` event when the images under `assets/` differ from the
+    /// last scan (always on the first).
+    fn scan_images(&mut self) -> Option<(&'static str, String)> {
+        let root = self.root.as_ref()?;
+        let files: Vec<PathBuf> = design_mcp::assets::files(root).into_iter().map(|(_, file)| file).collect();
+        let now = stamp(&files);
+        if self.images.as_ref() == Some(&now) {
+            return None;
+        }
+        self.images = Some(now);
+        let list = design_mcp::assets::list(root, &design_files(root));
+        Some(("assets", json!({"assets": list}).to_string()))
+    }
+
+    fn scan_models(&mut self) -> Option<(&'static str, String)> {
         let root = self.root.as_ref()?;
         let mut files = Vec::new();
         json_files(root, root, 0, &mut files);
@@ -491,7 +651,7 @@ fn query_param(query: &str, name: &str) -> Option<String> {
     })
 }
 
-fn percent_decode(text: &str) -> String {
+pub(crate) fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -546,7 +706,7 @@ fn read_event(reader: &mut impl std::io::BufRead) -> Result<(String, Json)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::{BufRead as _, BufReader, Read as _};
     use std::net::TcpStream;
@@ -582,6 +742,9 @@ mod tests {
                 std::fs::create_dir_all(file.parent().unwrap()).unwrap();
                 std::fs::write(file, body).unwrap();
             }
+            // The packaged studio page the server fills the token into.
+            std::fs::create_dir_all(dir.path().join("studio")).unwrap();
+            std::fs::write(dir.path().join("studio/index.html"), "<html><head><title>Studio</title></head></html>").unwrap();
             let service = DesignService::with_vocab(dir.path().to_owned(), kit_vocabulary());
             let live = Live::start(service, dir.path().to_owned(), Some(0), false).unwrap();
             Project { dir, live }
@@ -601,6 +764,63 @@ mod tests {
             let host = host.map_or_else(|| format!("127.0.0.1:{}", self.live.port()), str::to_owned);
             write!(&stream, "GET {target} HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
             stream
+        }
+
+        /// Send `method target` with `headers` and `body`; the answer's
+        /// status and body.
+        fn send(&self, method: &str, target: &str, headers: &[(&str, String)], body: &[u8]) -> (u16, String) {
+            let mut stream = TcpStream::connect(("127.0.0.1", self.live.port())).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            let mut head = format!("{method} {target} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n", self.live.port());
+            if !headers.iter().any(|(n, _)| n.eq_ignore_ascii_case("Content-Length") || n.eq_ignore_ascii_case("Transfer-Encoding")) {
+                head += &format!("Content-Length: {}\r\n", body.len());
+            }
+            for (name, value) in headers {
+                head += &format!("{name}: {value}\r\n");
+            }
+            head += "\r\n";
+            stream.write_all(head.as_bytes()).unwrap();
+            // The server may answer and close before reading it all (a body
+            // it refuses): a failed write is part of what's tested.
+            let _ = stream.write_all(body);
+            let mut answer = Vec::new();
+            let _ = stream.read_to_end(&mut answer);
+            let answer = String::from_utf8_lossy(&answer).into_owned();
+            let status = answer.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
+            let body = answer.split_once("\r\n\r\n").map(|(_, b)| b.to_owned()).unwrap_or_default();
+            (status, body)
+        }
+
+        /// This run's upload token, read from the studio page as the
+        /// studio reads it.
+        fn token(&self) -> String {
+            let (status, page) = self.send("GET", "/", &[], b"");
+            assert_eq!(status, 200, "{page}");
+            let needle = format!("name=\"{TOKEN_META}\" content=\"");
+            let at = page.find(&needle).expect("the token meta") + needle.len();
+            page[at..at + TOKEN_BYTES * 2].to_owned()
+        }
+
+        /// GET `target`, the whole answer (status line, headers, body).
+        fn raw(&self, target: &str) -> String {
+            let mut stream = TcpStream::connect(("127.0.0.1", self.live.port())).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            write!(&stream, "GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n", self.live.port()).unwrap();
+            let mut answer = Vec::new();
+            let _ = stream.read_to_end(&mut answer);
+            String::from_utf8_lossy(&answer).into_owned()
+        }
+
+        fn upload(&self, name: &str, body: &[u8], token: Option<&str>) -> (u16, String) {
+            let headers: Vec<(&str, String)> = token.map(|t| (TOKEN_HEADER, t.to_owned())).into_iter().collect();
+            self.send("POST", &format!("/assets?name={}", query_escape(name)), &headers, body)
+        }
+
+        fn stored(&self) -> Vec<String> {
+            let dir = self.dir.path().join("assets");
+            let mut names: Vec<String> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            names.sort();
+            names
         }
 
         fn events(&self, path: &str) -> BufReader<TcpStream> {
@@ -720,27 +940,37 @@ mod tests {
         Ok(())
     }
 
+    /// The next event named `name`, skipping others.
+    fn read_named(reader: &mut impl std::io::BufRead, name: &str) -> Result<Json> {
+        loop {
+            let (got, data) = read_event(reader)?;
+            if got == name {
+                return Ok(data);
+            }
+        }
+    }
+
     #[test]
     fn project_stream_lists_designs_and_names_the_file_just_written() -> Result<()> {
         let project = Project::new(&[("design/settings.screen.json", settings("Settings")), ("package.json", "{}".into())]);
         let mut events = project.events_at("/live/project");
         let (name, first) = read_event(&mut events)?;
-        assert_eq!(name, "models");
+        assert_eq!(name, "models", "the design list comes first");
         assert_eq!(first["models"], json!([{"path":"design/settings.screen.json","kind":"screen"}]), "JSON that isn't a design is left out");
         assert_eq!(first["written"], json!([]));
 
         project.write("design/profile.screen.json", &settings("Profile"));
-        let (_, second) = read_event(&mut events)?;
+        let second = read_named(&mut events, "models")?;
         assert_eq!(second["models"].as_array().unwrap().len(), 2);
         assert_eq!(second["written"], json!(["design/profile.screen.json"]));
 
         project.write("design/settings.screen.json", &settings("Changed"));
-        let (_, third) = read_event(&mut events)?;
+        let third = read_named(&mut events, "models")?;
         assert_eq!(third["written"], json!(["design/settings.screen.json"]));
 
         // A save that breaks a design keeps it in the list, marked.
         project.write("design/settings.screen.json", "{\"format\":2,");
-        let (_, broken) = read_event(&mut events)?;
+        let broken = read_named(&mut events, "models")?;
         assert!(broken["models"].as_array().unwrap().contains(&json!({"path":"design/settings.screen.json","kind":"unreadable"})), "{broken}");
         Ok(())
     }
@@ -775,6 +1005,118 @@ mod tests {
         assert!(!serves(&url, &dir.path().canonicalize()?));
         let (_, restarted) = ensure(&second, assets.path().to_owned(), None)?;
         assert!(restarted.is_some());
+        Ok(())
+    }
+
+    /// A 1×1 PNG a browser decodes.
+    pub(crate) const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+    pub(crate) fn pixel() -> Vec<u8> {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.decode(PIXEL).unwrap()
+    }
+
+    /// T-23 (website builder API-11, BR-15): an upload needs this run's
+    /// token, and only the studio page carries it.
+    #[test]
+    fn upload_without_the_token_is_refused_and_writes_nothing() -> Result<()> {
+        let project = Project::new(&[]);
+        let (status, body) = project.upload("hero.png", &pixel(), None);
+        assert_eq!(status, 403, "{body}");
+        let (status, _) = project.upload("hero.png", &pixel(), Some("0123456789abcdef0123456789abcdef"));
+        assert_eq!(status, 403, "a wrong token");
+        assert!(project.stored().is_empty());
+
+        // The page at / carries a fresh token per run, never cached.
+        let token = project.token();
+        assert_eq!(token.len(), TOKEN_BYTES * 2);
+        assert_ne!(token, Project::new(&[]).token(), "another run, another token");
+        let head = project.raw("/");
+        assert!(head.contains("Cache-Control: no-store"), "{head}");
+        Ok(())
+    }
+
+    #[test]
+    fn upload_with_the_token_stores_the_image_and_reports_it() -> Result<()> {
+        let project = Project::new(&[("design/settings.screen.json", settings("Settings"))]);
+        let mut events = project.events_at("/live/project");
+        assert_eq!(read_named(&mut events, "assets")?, json!({"assets": []}), "the first assets event lists what's there");
+
+        let (status, body) = project.upload("Hero Photo.PNG", &pixel(), Some(&project.token()));
+        assert_eq!(status, 200, "{body}");
+        let stored: Json = serde_json::from_str(&body)?;
+        assert_eq!(stored, json!({"path":"/assets/hero-photo.png","width":1,"height":1,"bytes":pixel().len(),"format":"png"}));
+        assert_eq!(std::fs::read(project.dir.path().join("assets/hero-photo.png"))?, pixel());
+
+        // Every open studio hears of it, and the list reports it.
+        let event = read_named(&mut events, "assets")?;
+        assert_eq!(event["assets"][0]["path"], "/assets/hero-photo.png", "{event}");
+        let (status, list) = project.send("GET", "/assets?list", &[], b"");
+        assert_eq!(status, 200);
+        let list: Json = serde_json::from_str(&list)?;
+        assert_eq!(list["assets"][0]["path"], "/assets/hero-photo.png");
+        assert_eq!(list["assets"][0]["references"], json!([]));
+
+        // It is served back at its path, typed by content.
+        let answer = project.raw("/assets/hero-photo.png");
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        assert!(answer.contains("Content-Type: image/png") && answer.contains("X-Content-Type-Options: nosniff"), "{answer}");
+        Ok(())
+    }
+
+    #[test]
+    fn upload_refuses_text_and_oversize_files() -> Result<()> {
+        let project = Project::new(&[]);
+        let token = project.token();
+        let (status, body) = project.upload("notes.png", b"just some text", Some(&token));
+        assert_eq!(status, 415, "{body}");
+        assert!(body.contains("not an image"), "{body}");
+
+        // Declared too large: refused before the body is read.
+        let max = design_mcp::assets::MAX_BYTES;
+        let headers = [(TOKEN_HEADER, token.clone()), ("Content-Length", (max + 1).to_string())];
+        let (status, body) = project.send("POST", "/assets?name=big.png", &headers, b"");
+        assert_eq!(status, 413, "{body}");
+
+        // Undeclared (chunked) and too large: refused once the limit passes.
+        let mut big = pixel();
+        big.resize(max + 1, 0);
+        let mut chunked = format!("{:x}\r\n", big.len()).into_bytes();
+        chunked.extend(&big);
+        chunked.extend(b"\r\n0\r\n\r\n");
+        let headers = [(TOKEN_HEADER, token.clone()), ("Transfer-Encoding", "chunked".into())];
+        let (status, body) = project.send("POST", "/assets?name=big.png", &headers, &chunked);
+        assert_eq!(status, 413, "{body}");
+        assert!(project.stored().is_empty(), "{:?}", project.stored());
+        Ok(())
+    }
+
+    #[test]
+    fn upload_from_another_origin_is_refused() -> Result<()> {
+        let project = Project::new(&[]);
+        let headers = [(TOKEN_HEADER, project.token()), ("Origin", "https://attacker.example".into())];
+        let (status, body) = project.send("POST", "/assets?name=x.png", &headers, &pixel());
+        assert_eq!(status, 403, "{body}");
+        assert!(project.stored().is_empty());
+        // The studio's own origin passes.
+        let headers = [(TOKEN_HEADER, project.token()), ("Origin", format!("http://127.0.0.1:{}", project.live.port()))];
+        assert_eq!(project.send("POST", "/assets?name=x.png", &headers, &pixel()).0, 200);
+        Ok(())
+    }
+
+    #[test]
+    fn upload_and_serving_stay_inside_assets() -> Result<()> {
+        let project = Project::new(&[("design/settings.screen.json", settings("Settings"))]);
+        let (status, body) = project.upload("../../design/evil.png", &pixel(), Some(&project.token()));
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(serde_json::from_str::<Json>(&body)?["path"], "/assets/design-evil.png");
+        assert_eq!(project.stored(), ["design-evil.png"]);
+        assert!(!project.dir.path().join("design/evil.png").exists());
+        // Reading out of the folder: 404, however it's spelled.
+        for target in ["/assets/../design/settings.screen.json", "/assets/%2e%2e/design/settings.screen.json", "/assets/..%2fdesign%2fsettings.screen.json", "/assets/"] {
+            let answer = project.raw(target);
+            assert!(answer.starts_with("HTTP/1.1 404"), "{target}: {answer}");
+        }
         Ok(())
     }
 

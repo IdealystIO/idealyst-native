@@ -128,15 +128,38 @@ fn uploaded_apps_use_only_embedded_screens_and_one_brand() {
 
 #[test]
 fn image_and_native_sheet_are_substituted_in_the_copy() {
+    // A source the stock page has nothing to load from (a bare relative
+    // path) keeps the labelled placeholder.
     let source = json!({
         "format":2,"kit":KIT,"name":"Picture","kind":"component","palette":["primitives"],
         "tree":{"id":"frame","c":"view","props":{"style":{"sheet":"crate::tiles::Title"}},"children":[
-            {"id":"photo","c":"image","props":{"src":{"text":"https://example.invalid/pic"},"alt":{"text":"Portrait"}}}
+            {"id":"photo","c":"image","props":{"src":{"text":"pictures/pic.png"},"alt":{"text":"Portrait"}}}
         ]}
     });
     let copy = checked(&source, false).unwrap();
     assert!(copy.notes.join(" ").contains("crate::tiles::Title"));
     assert!(copy.notes.join(" ").contains("Portrait"));
-    assert!(!copy.model.save().contains("https://"));
+    assert!(copy.placeholders.contains("photo"));
+    assert!(!copy.model.save().contains("pictures/pic.png"));
     assert!(!copy.model.save().contains("sheet"));
+}
+
+/// Website builder D-11 / API-5: the `image` primitive draws project
+/// images and web addresses in the stock preview instead of the "Image
+/// unavailable" label.
+#[test]
+fn image_primitive_draws_project_and_https_sources() {
+    for src in ["/assets/hero.png", "https://example.com/pic.jpg"] {
+        let source = json!({
+            "format":2,"kit":KIT,"name":"Picture","kind":"component","palette":["primitives"],
+            "tree":{"id":"frame","c":"view","children":[
+                {"id":"photo","c":"image","props":{"src":{"text":src},"alt":{"text":"Portrait"}}}
+            ]}
+        });
+        let copy = checked(&source, false).unwrap();
+        assert!(copy.placeholders.is_empty(), "{src}: {:?}", copy.notes);
+        assert_eq!(copy.model.tree.find("photo").unwrap().c.as_deref(), Some("image"), "{src}");
+        assert!(copy.model.save().contains(src));
+        assert!(!copy.notes.join(" ").contains("Image unavailable"), "{src}: {:?}", copy.notes);
+    }
 }

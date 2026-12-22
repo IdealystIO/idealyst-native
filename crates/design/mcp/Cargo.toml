@@ -26,6 +26,12 @@ base64 = "0.22"
 # window width, so a phone preview is rendered in a frame and cut out).
 png = "0.18"
 tiny_http = "0.12"
+# The live preview's per-run upload token (live.rs): from the OS's random
+# source, so another page can't guess it.
+getrandom = "0.3"
+# An imported image's format and pixel size from its header (assets.rs),
+# without decoding it.
+imagesize = "0.13"
 tempfile = "3"
 tungstenite = "0.24"
 # `schema_minify`: every idealyst server advertises its tool schemas the

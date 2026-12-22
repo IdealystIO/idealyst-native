@@ -1,5 +1,5 @@
-//! The studio's one screen: the design files beside the stage, and the
-//! stage's footer under the renders (the view mode and route at the
+//! The studio's one screen: the design files and the project's images
+//! beside the stage, and the stage's footer under the renders (the view mode and route at the
 //! start, the connection and **Follow edits** at the end). No header: the
 //! renders take the window's full height, which is what lets the page
 //! stand in a narrow preview pane.
@@ -19,6 +19,7 @@ use runtime_core::{
     Transform, ViewHandle,
 };
 
+use crate::assets::{AssetsPanel, Images};
 use crate::bridge;
 use crate::logic::{self, DesignEvent, Entry, Follow, Mode, Revised, Route, Width};
 
@@ -50,6 +51,8 @@ pub(crate) struct Studio {
     has_source: Signal<bool>,
     /// Whether the mounted renders have drawn (so they take revisions in place).
     drawn: Signal<bool>,
+    /// The project's images and their panel's upload state.
+    images: Images,
 }
 
 std::thread_local! {
@@ -82,6 +85,7 @@ impl Studio {
             vocabulary_ready: signal(false),
             has_source: signal(false),
             drawn: signal(false),
+            images: Images::new(),
         }
     }
 }
@@ -104,7 +108,7 @@ fn StudioScreen() -> Element {
         }
         runtime_shared::host::request_flush();
     });
-    let project = bridge::Stream::open("/live/project", &["models"], move |name, data| {
+    let project = bridge::Stream::open("/live/project", &["models", "assets"], move |name, data| {
         on_project(s, name, &data);
         runtime_shared::host::request_flush();
     });
@@ -232,6 +236,9 @@ fn on_ready(s: Studio, metadata: &str) {
 }
 
 fn on_project(s: Studio, name: &str, data: &str) {
+    if name == "assets" {
+        return s.images.on_event(data);
+    }
     if name != "models" {
         return;
     }
@@ -358,12 +365,12 @@ fn RoutePicker(#[prop(required, static)] s: Studio, #[prop(static)] routes: Vec<
     }
 }
 
-/// The project's design files.
+/// The project's design files, then its images.
 #[component]
 fn Sidebar(#[prop(required, static)] s: Studio) -> Element {
     let models = s.models;
     ui! {
-        Stack(gap = StackGap::Md, padding = StackPadding::Sm) {
+        Stack(gap = StackGap::Lg, padding = StackPadding::Sm) {
             ListStates(
                 phase = rx!(if s.listed.get() { ListPhase::Ready } else { ListPhase::Loading }),
                 is_empty = rx!(models.get().is_empty()),
@@ -376,6 +383,7 @@ fn Sidebar(#[prop(required, static)] s: Studio) -> Element {
                     }
                 },
             )
+            AssetsPanel(images = s.images)
         }
     }
 }

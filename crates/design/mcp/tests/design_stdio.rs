@@ -22,6 +22,7 @@ async fn design_stdio_serves_the_fixture_and_advice() -> Result<()> {
         "design_check",
         "design_preview",
         "design_generate",
+        "design_asset",
     ] {
         assert!(tools.iter().any(|t| t.name == name), "{name}");
     }
@@ -165,6 +166,45 @@ async fn regression_bundled_advice_works_without_a_project() -> Result<()> {
             .text;
         assert!(text.contains(expected), "expected {expected:?} in {text:?}");
     }
+    client.cancel().await?;
+    Ok(())
+}
+
+/// Website builder UC-11: an image uploaded in the studio (stored under
+/// `assets/`) is found by any agent through `design_asset list`, with the
+/// path a `src` takes and the nodes already using it.
+#[tokio::test]
+async fn design_asset_lists_project_images_and_their_uses() -> Result<()> {
+    use base64::Engine as _;
+    let dir = tempfile::tempdir()?;
+    std::fs::create_dir_all(dir.path().join("assets"))?;
+    std::fs::create_dir_all(dir.path().join("design"))?;
+    let pixel = base64::engine::general_purpose::STANDARD
+        .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")?;
+    std::fs::write(dir.path().join("assets/hero.png"), &pixel)?;
+    std::fs::write(dir.path().join("assets/notes.txt"), "not an image")?;
+    let screen = json!({"kind":"screen","tree":{"id":"root","children":[{"id":"photo","c":"idea_ui::Image","props":{"src":{"text":"/assets/hero.png"}}}]}});
+    std::fs::write(dir.path().join("design/home.screen.json"), screen.to_string())?;
+    let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_design-mcp"));
+    cmd.env("DESIGN_MCP_PREVIEW", "off");
+    cmd.arg("--project").arg(dir.path());
+    let client = ().serve(TokioChildProcess::new(cmd)?).await.context("design-mcp handshake")?;
+    let call = |args: serde_json::Value| {
+        client.call_tool(CallToolRequestParams::new("design_asset").with_arguments(args.as_object().unwrap().clone()))
+    };
+    let result = call(json!({"op":"list"})).await?;
+    assert_ne!(result.is_error, Some(true), "{result:?}");
+    let text = &result.content[0].as_text().context("text")?.text;
+    let (listing, hint) = text.rsplit_once("\n").context("a listing and a hint")?;
+    let listing: serde_json::Value = serde_json::from_str(listing)?;
+    assert_eq!(
+        listing,
+        json!({"assets":[{"path":"/assets/hero.png","width":1,"height":1,"bytes":pixel.len(),"format":"png",
+            "references":[{"file":"design/home.screen.json","node":"photo"}]}]})
+    );
+    assert!(hint.contains("src"), "{hint}");
+    let result = call(json!({"op":"delete"})).await?;
+    assert_eq!(result.is_error, Some(true), "{result:?}");
     client.cancel().await?;
     Ok(())
 }

@@ -1,6 +1,8 @@
 //! What the studio decides, apart from the browser: the server's events
 //! read into values, which file to follow after a write, an app's routes,
-//! the frame widths of each viewport mode and the request a frame reads.
+//! the frame widths of each viewport mode and the request a frame reads,
+//! and the project's images: the server's list, what the panel shows of
+//! each, and how an upload's answer reads.
 //! Plain functions, so they are tested natively.
 
 use serde::Deserialize;
@@ -256,6 +258,114 @@ pub fn path_from_hash(hash: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&out).into_owned())
 }
 
+/// One project image the server lists (`assets` events, `GET /assets?list`,
+/// an upload's answer).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Asset {
+    /// `/assets/<name>`: what a model's `src` takes, and where the server
+    /// serves it.
+    pub path: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub bytes: u64,
+    pub format: String,
+}
+
+/// The images in an `assets` event's data, or `None` when it doesn't read.
+pub fn assets(data: &str) -> Option<Vec<Asset>> {
+    #[derive(Deserialize)]
+    struct Event {
+        assets: Vec<Asset>,
+    }
+    serde_json::from_str::<Event>(data).ok().map(|e| e.assets)
+}
+
+/// The largest image the server takes (design-mcp's import rules): a
+/// bigger file is refused here, before it is read.
+pub const MAX_UPLOAD_BYTES: u64 = 20 * 1024 * 1024;
+
+/// An image's file name: its path after `/assets/`.
+pub fn asset_name(asset: &Asset) -> &str {
+    asset.path.strip_prefix("/assets/").unwrap_or(&asset.path)
+}
+
+/// An image's pixel size, when known (`1600×900`).
+pub fn pixel_size(asset: &Asset) -> Option<String> {
+    Some(format!("{}×{}", asset.width?, asset.height?))
+}
+
+/// A byte count in the units a person reads (`820 B`, `245 KB`, `3.2 MB`).
+pub fn byte_size(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    let b = bytes as f64;
+    if b < KB {
+        format!("{bytes} B")
+    } else if b < KB * KB {
+        format!("{} KB", (b / KB).round())
+    } else {
+        format!("{:.1} MB", b / (KB * KB))
+    }
+}
+
+/// The reference the panel copies for an agent, in the shape of the
+/// studio's node references (`file › node (component)`): the image's place
+/// and what it is, then the value to set. An agent reading it knows the
+/// path, the size and that it goes in a `src`.
+pub fn reference(asset: &Asset) -> String {
+    let what = match pixel_size(asset) {
+        Some(size) => format!("{size} {}", asset.format),
+        None => asset.format.clone(),
+    };
+    format!("assets › {} ({what}, {}) · set an Image or image src to {{\"text\": \"{}\"}}", asset_name(asset), byte_size(asset.bytes), asset.path)
+}
+
+/// The upload address for a file named `name`.
+pub fn upload_url(name: &str) -> String {
+    format!("/assets?name={}", query_escape(name))
+}
+
+/// The upload token in the studio page's HTML (`<meta name="design-token"
+/// content="…">`), as a reload after a server restart finds it.
+pub fn token_in_page(html: &str) -> Option<String> {
+    let needle = "name=\"design-token\" content=\"";
+    let start = html.find(needle)? + needle.len();
+    let end = start + html[start..].find('"')?;
+    Some(html[start..end].to_owned()).filter(|t| !t.is_empty())
+}
+
+/// How an upload ended, read from the server's status and body.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Uploaded {
+    Stored(Asset),
+    /// 403: the token is missing or from an earlier server run. The studio
+    /// reloads it and tries once more.
+    StaleToken,
+    /// 415: the content isn't an accepted image.
+    NotImage,
+    /// 413: over [`MAX_UPLOAD_BYTES`].
+    TooLarge,
+    /// Anything else, with the server's reason.
+    Failed(String),
+}
+
+impl Uploaded {
+    pub fn read(status: u16, body: &str) -> Uploaded {
+        let error = || {
+            serde_json::from_str::<Json>(body).ok().and_then(|v| v["error"].as_str().map(str::to_owned)).unwrap_or_else(|| match status {
+                0 => "the preview server isn't answering".to_owned(),
+                _ => format!("HTTP {status}"),
+            })
+        };
+        match status {
+            200 => serde_json::from_str(body).map_or_else(|e| Uploaded::Failed(format!("unreadable answer: {e}")), Uploaded::Stored),
+            403 => Uploaded::StaleToken,
+            413 => Uploaded::TooLarge,
+            415 => Uploaded::NotImage,
+            _ => Uploaded::Failed(error()),
+        }
+    }
+}
+
 /// `text` safe inside a URL query value.
 pub fn query_escape(text: &str) -> String {
     text.bytes()
@@ -345,6 +455,41 @@ mod tests {
         assert_eq!(scale(&widths(Mode::Both, ""), 4000.0, 24.0), 1.0);
         let s = scale(&widths(Mode::Both, ""), 1000.0, 24.0);
         assert!((s * (PHONE_WIDTH + DESKTOP_WIDTH) + 24.0 - 1000.0).abs() < 0.01, "{s}");
+    }
+
+    fn asset(path: &str, size: Option<(u32, u32)>, bytes: u64) -> Asset {
+        Asset { path: path.into(), width: size.map(|s| s.0), height: size.map(|s| s.1), bytes, format: "jpg".into() }
+    }
+
+    #[test]
+    fn assets_events_and_how_an_image_reads() {
+        let data = r#"{"assets":[{"path":"/assets/hero.jpg","width":1600,"height":900,"bytes":250880,"format":"jpg","references":[]}]}"#;
+        let list = assets(data).unwrap();
+        assert_eq!(list, [asset("/assets/hero.jpg", Some((1600, 900)), 250880)]);
+        assert_eq!(assets("nope"), None);
+        assert_eq!(asset_name(&list[0]), "hero.jpg");
+        assert_eq!(pixel_size(&list[0]).as_deref(), Some("1600×900"));
+        assert_eq!(pixel_size(&asset("/assets/x.svg", None, 1)), None);
+        assert_eq!(byte_size(820), "820 B");
+        assert_eq!(byte_size(250880), "245 KB");
+        assert_eq!(byte_size(3_355_443), "3.2 MB");
+        assert_eq!(reference(&list[0]), r#"assets › hero.jpg (1600×900 jpg, 245 KB) · set an Image or image src to {"text": "/assets/hero.jpg"}"#);
+        assert_eq!(upload_url("My Photo.png"), "/assets?name=My%20Photo.png");
+    }
+
+    #[test]
+    fn upload_answers_and_the_page_token() {
+        let stored = r#"{"path":"/assets/a.png","width":1,"height":1,"bytes":68,"format":"png"}"#;
+        assert!(matches!(Uploaded::read(200, stored), Uploaded::Stored(a) if a.path == "/assets/a.png"));
+        assert_eq!(Uploaded::read(403, r#"{"error":"missing or stale upload token"}"#), Uploaded::StaleToken);
+        assert_eq!(Uploaded::read(415, r#"{"error":"not an image"}"#), Uploaded::NotImage);
+        assert_eq!(Uploaded::read(413, ""), Uploaded::TooLarge);
+        assert_eq!(Uploaded::read(400, r#"{"error":"no usable file name"}"#), Uploaded::Failed("no usable file name".into()));
+        assert_eq!(Uploaded::read(500, ""), Uploaded::Failed("HTTP 500".into()));
+        assert_eq!(Uploaded::read(0, ""), Uploaded::Failed("the preview server isn't answering".into()));
+        let page = r#"<html><head><meta name="design-token" content="ab12"><title>x</title>"#;
+        assert_eq!(token_in_page(page).as_deref(), Some("ab12"));
+        assert_eq!(token_in_page("<html><head></head>"), None);
     }
 
     #[test]

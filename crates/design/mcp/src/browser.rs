@@ -61,6 +61,47 @@ pub(crate) fn serve_file(root: &Path, path: &Path, request: tiny_http::Request) 
     );
 }
 
+/// Answer a `GET /assets/<path>` `request` with the image under `project`'s
+/// `assets/` ([`design_mcp::assets::resolve`]: no `..`, no symlink out of
+/// the folder), or 404. The type comes from the file's content, with
+/// `nosniff`, and the response carries a sandboxing policy: an SVG opened
+/// on its own runs no script in the server's origin (where the studio page
+/// and its upload token live).
+pub(crate) fn serve_asset(project: &Path, request: tiny_http::Request) {
+    let url = request.url().split('?').next().unwrap_or("").to_owned();
+    let rest = url.strip_prefix(design_mcp::assets::URL_PREFIX).map(crate::live::percent_decode).unwrap_or_default();
+    let Some(file) = design_mcp::assets::resolve(project, &rest) else {
+        let _ = request.respond(Response::empty(404));
+        return;
+    };
+    let format = design_mcp::assets::sniff_file(&file)
+        .or_else(|| file.extension().and_then(|e| e.to_str()).and_then(design_mcp::assets::Format::from_ext));
+    let Ok(body) = std::fs::File::open(&file) else {
+        let _ = request.respond(Response::empty(404));
+        return;
+    };
+    let headers = [
+        ("Content-Type", format.map_or("application/octet-stream", |f| f.mime())),
+        ("X-Content-Type-Options", "nosniff"),
+        ("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox"),
+        // A person may replace a file by hand: always ask again.
+        ("Cache-Control", "no-cache"),
+    ];
+    let mut response = Response::from_file(body);
+    for (name, value) in headers {
+        response = response.with_header(Header::from_bytes(name, value).unwrap());
+    }
+    let _ = request.respond(response);
+}
+
+/// Tests: the first id of the stub's own CDP messages, far above any id
+/// `call` reaches and inside CDP's 32-bit signed range.
+#[cfg(test)]
+const STUB_IDS: u64 = 1_000_000_000;
+
+/// The longest a still waits for its render's images to load.
+const IMAGE_WAIT: Duration = Duration::from_secs(5);
+
 struct Process(Child);
 impl Drop for Process {
     fn drop(&mut self) {
@@ -75,16 +116,28 @@ pub struct Browser {
     _chrome: Process,
     _profile: tempfile::TempDir,
     _server: Option<std::sync::mpsc::Sender<()>>,
+    /// Tests: answer requests under this `https://` prefix with these PNG
+    /// bytes (CDP `Fetch`), so a remote image needs no network or TLS.
+    #[cfg(test)]
+    stub: Option<(String, Vec<u8>)>,
 }
 impl Browser {
-    /// Headless Chromium on the installed release, served privately.
-    pub fn launch() -> Result<Self> {
-        Self::launch_at(None)
+    /// Headless Chromium on the installed release, served privately, with
+    /// `project`'s images at `/assets/` as the live preview serves them.
+    pub fn launch(project: Option<PathBuf>) -> Result<Self> {
+        Self::launch_with(None, project)
+    }
+
+    /// Headless Chromium on `page`; waits for nothing.
+    #[cfg(test)]
+    pub fn launch_at(page: Option<&str>) -> Result<Self> {
+        Self::launch_with(page, None)
     }
 
     /// Headless Chromium on `page`, or on the installed release served
-    /// privately when `None`; waits for the release's `preview` hook.
-    pub fn launch_at(page: Option<&str>) -> Result<Self> {
+    /// privately when `None` (with `project`'s images at `/assets/`); waits
+    /// for the release's `preview` hook.
+    fn launch_with(page: Option<&str>, project: Option<PathBuf>) -> Result<Self> {
         let browser = std::env::var_os("IDEALYST_BROWSER")
             .map(PathBuf::from)
             .into_iter()
@@ -111,7 +164,10 @@ impl Browser {
                 std::thread::spawn(move || {
                     while matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)) {
                         if let Ok(Some(request)) = server.recv_timeout(Duration::from_millis(200)) {
-                            serve(&root, request)
+                            match &project {
+                                Some(project) if request.url().starts_with(design_mcp::assets::URL_PREFIX) => serve_asset(project, request),
+                                _ => serve(&root, request),
+                            }
                         }
                     }
                 });
@@ -160,6 +216,8 @@ impl Browser {
             _chrome: chrome,
             _profile: profile,
             _server: tx,
+            #[cfg(test)]
+            stub: None,
         };
         let t = client.call("Target.createTarget", json!({"url":"about:blank"}))?;
         let s = client.call(
@@ -194,6 +252,11 @@ impl Browser {
                 continue;
             };
             let reply: Json = serde_json::from_str(&data)?;
+            #[cfg(test)]
+            if reply["method"] == "Fetch.requestPaused" {
+                self.fulfill(&reply)?;
+                continue;
+            }
             if reply["id"] != self.id {
                 continue;
             }
@@ -202,6 +265,37 @@ impl Browser {
             }
             return Ok(reply["result"].clone());
         }
+    }
+
+    /// Tests: serve `png` for every request under `prefix` (an `https://`
+    /// address), as the web would.
+    #[cfg(test)]
+    fn stub_https(&mut self, prefix: &str, png: Vec<u8>) -> Result<()> {
+        self.call("Fetch.enable", json!({"patterns":[{"urlPattern":format!("{prefix}*"),"requestStage":"Request"}]}))?;
+        self.stub = Some((prefix.to_owned(), png));
+        Ok(())
+    }
+
+    /// Answer a paused request with the stub, without waiting for the reply.
+    #[cfg(test)]
+    fn fulfill(&mut self, paused: &Json) -> Result<()> {
+        use base64::Engine as _;
+        let Some((prefix, png)) = &self.stub else { return Ok(()) };
+        let url = paused["params"]["request"]["url"].as_str().unwrap_or_default();
+        let id = paused["params"]["requestId"].clone();
+        // Ids from a range `call` never reaches; CDP ids are 32-bit signed.
+        let (method, params) = if url.starts_with(prefix.as_str()) {
+            let body = base64::engine::general_purpose::STANDARD.encode(png);
+            ("Fetch.fulfillRequest", json!({"requestId":id,"responseCode":200,"responseHeaders":[{"name":"Content-Type","value":"image/png"}],"body":body}))
+        } else {
+            ("Fetch.continueRequest", json!({"requestId":id}))
+        };
+        let mut msg = json!({"id":STUB_IDS + self.id,"method":method,"params":params});
+        if let Some(session) = &paused["sessionId"].as_str() {
+            msg["sessionId"] = json!(session);
+        }
+        self.socket.send(Message::Text(msg.to_string()))?;
+        Ok(())
     }
 
     pub fn evaluate(&mut self, expression: &str) -> Result<Json> {
@@ -245,6 +339,14 @@ impl Browser {
             .context("no outline from preview")?
             .to_owned();
         let png = if image {
+            // Let the render's images arrive (or fail) first, so the still
+            // shows them; a slow host costs at most IMAGE_WAIT.
+            self.evaluate(&format!(
+                "(async()=>{{const d=document.querySelector('iframe')?.contentDocument;if(!d)return;\
+                 const waiting=[...d.images].filter(i=>!i.complete).map(i=>new Promise(r=>{{i.addEventListener('load',r,{{once:true}});i.addEventListener('error',r,{{once:true}})}}));\
+                 await Promise.race([Promise.all(waiting),new Promise(r=>setTimeout(r,{}))])}})()",
+                IMAGE_WAIT.as_millis()
+            ))?;
             let shot = self.call("Page.captureScreenshot", json!({"format":"png"}))?;
             Some(shot["data"].as_str().context("no screenshot")?.to_owned())
         } else {
@@ -407,10 +509,90 @@ mod tests {
         Ok(())
     }
 
+    /// A screen with a project image on idea-ui's `Image` and a web
+    /// address on the `image` primitive.
+    fn gallery(local: &str) -> String {
+        json!({"format":2,"kit":design_model::stock::KIT,"name":"GalleryScreen","kind":"screen","palette":["kit","primitives"],
+            "tree":{"id":"root","c":"idea_ui::Stack","children":[
+                {"id":"local","c":"idea_ui::Image","props":{"src":{"text":local},"alt":{"text":"Local pixel"}}},
+                {"id":"remote","c":"image","props":{"src":{"text":"https://images.test/pixel.png"},"alt":{"text":"Remote pixel"}}}
+            ]}})
+        .to_string()
+    }
+
+    /// The images in render frame `frame` (a querySelectorAll index): all
+    /// decoded with a size, none showing its alt instead.
+    fn images_drawn(frame: usize) -> String {
+        format!("(()=>{{const d=document.querySelectorAll('iframe')[{frame}].contentDocument,i=[...d.images];\
+            return i.length===2&&i.every(i=>i.complete&&i.naturalWidth>0)&&!d.body.innerText.includes('Image unavailable')}})()")
+    }
+
+    /// T-9 and T-23's last step (website builder UC-4, UC-11, API-5,
+    /// API-11): an image uploaded through the studio's route, and an
+    /// `https://` image, draw in the live preview at both widths and in
+    /// design_preview's renderer.
+    #[test]
+    #[ignore = "requires packaged release and headless Chromium"]
+    fn uploaded_and_remote_images_draw_in_the_live_preview_and_design_preview() -> Result<()> {
+        use std::io::{Read as _, Write as _};
+        let dir = tempfile::tempdir()?;
+        std::fs::create_dir(dir.path().join("design"))?;
+        let live = crate::live::Live::start(
+            crate::service::DesignService::new(dir.path().to_owned(), false),
+            crate::live::Live::assets()?,
+            Some(0),
+            false,
+        )?;
+        let port = live.port();
+        let http = |request: String, body: &[u8]| -> Result<String> {
+            let mut stream = TcpStream::connect(("127.0.0.1", port))?;
+            stream.write_all(request.as_bytes())?;
+            stream.write_all(body)?;
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer)?;
+            Ok(answer)
+        };
+        // Upload as the studio does: the token from the page, then POST.
+        let page = http(format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"), b"")?;
+        let needle = format!("name=\"{}\" content=\"", crate::live::TOKEN_META);
+        let token = &page[page.find(&needle).context("the token")? + needle.len()..];
+        let token = &token[..token.find('"').unwrap()];
+        let pixel = crate::live::tests::pixel();
+        let answer = http(
+            format!("POST /assets?name=pixel.png HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n{}: {token}\r\nContent-Length: {}\r\n\r\n", crate::live::TOKEN_HEADER, pixel.len()),
+            &pixel,
+        )?;
+        assert!(answer.starts_with("HTTP/1.1 200") && answer.contains("/assets/pixel.png"), "{answer}");
+        std::fs::write(dir.path().join("design/gallery.screen.json"), gallery("/assets/pixel.png"))?;
+
+        let mut b = Browser::launch_at(Some("about:blank"))?;
+        b.stub_https("https://images.test/", pixel.clone())?;
+        b.call("Page.navigate", json!({"url": live.url(Some("design/gallery.screen.json"))}))?;
+        b.call("Emulation.setDeviceMetricsOverride", json!({"width":1600,"height":1000,"deviceScaleFactor":1,"mobile":false}))?;
+        wait_for(&mut b, "document.querySelectorAll('iframe').length===2", "phone and desktop renders")?;
+        for frame in [0, 1] {
+            if let Err(e) = wait_for(&mut b, &images_drawn(frame), &format!("both images in render {frame}")) {
+                let images = b.evaluate(&format!("(()=>{{const d=document.querySelectorAll('iframe')[{frame}].contentDocument;return JSON.stringify({{images:[...d.images].map(i=>[i.src,i.complete,i.naturalWidth]),text:d.body.innerText}})}})()"))?;
+                bail!("{e}\nrender {frame}: {images}");
+            }
+        }
+
+        // design_preview's renderer, served privately with the project's assets.
+        let mut still = Browser::launch(Some(dir.path().canonicalize()?))?;
+        still.stub_https("https://images.test/", pixel)?;
+        let request = json!({"source": gallery("/assets/pixel.png"), "state": {}});
+        for width in [390, 1280] {
+            let (_, png) = still.render(&request, width, true)?;
+            assert!(png.is_some());
+            assert_eq!(still.evaluate(&images_drawn(0))?, true, "design_preview at {width}");
+        }
+        Ok(())
+    }
+
     #[test]
     #[ignore = "requires packaged release and headless Chromium"]
     fn web_upload_and_actions() -> Result<()> {
-        let mut b = Browser::launch()?;
+        let mut b = Browser::launch(None)?;
         let app = json!({"app":fixture("portfolio.app"),"screens":{"design/index.screen.json":fixture("index.screen"),"design/project.screen.json":fixture("project.screen")}});
         let request = |source: &Json| json!({"source":source.to_string(),"try_legacy":true});
         let mut settings = fixture("settings.screen");

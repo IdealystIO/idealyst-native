@@ -1,5 +1,6 @@
-//! The studio's browser edge: the server's event streams, one fetch, the
-//! URL hash, and the hooks the render frames call on their parent.
+//! The studio's browser edge: the server's event streams, fetches, the
+//! image upload, the URL hash, and the hooks the render frames call on
+//! their parent.
 //!
 //! A render frame (`render.html`, design-preview's renderer) reads its
 //! request with `parent.design_input()` and the kit vocabulary with
@@ -94,19 +95,80 @@ mod web {
     /// GET `url` as text.
     pub fn fetch_text(url: &str, done: impl FnOnce(Result<String, String>) + 'static) {
         let url = url.to_owned();
-        web_glue::spawn_local(async move {
-            let result = async {
-                let promise = window().call_method("fetch", &[&JsValue::from_str(&url)]).map_err(|e| format!("{e:?}"))?;
-                let response = JsFuture::new(&promise).await.map_err(|e| format!("{e:?}"))?;
-                if !response.get("ok").map(|v| v.truthy()).unwrap_or(false) {
-                    return Err(format!("{url}: HTTP {}", response.get("status").ok().and_then(|s| s.as_f64()).unwrap_or(0.0)));
-                }
-                let text = response.call_method("text", &[]).map_err(|e| format!("{e:?}"))?;
-                JsFuture::new(&text).await.map_err(|e| format!("{e:?}"))?.as_string().ok_or_else(|| "not text".to_string())
+        web_glue::spawn_local(async move { done(get_text(&url).await) });
+    }
+
+    /// GET `url` as text, awaited.
+    pub async fn get_text(url: &str) -> Result<String, String> {
+        // Never a cached copy: the studio page's token changes per server run.
+        let init = JsValue::global().get("Object").and_then(|o| o.construct(&[])).map_err(|e| format!("{e:?}"))?;
+        let _ = init.set("cache", &JsValue::from_str("no-store"));
+        let promise = window().call_method("fetch", &[&JsValue::from_str(url), &init]).map_err(|e| format!("{e:?}"))?;
+        let response = JsFuture::new(&promise).await.map_err(|e| format!("{e:?}"))?;
+        if !response.get("ok").map(|v| v.truthy()).unwrap_or(false) {
+            return Err(format!("{url}: HTTP {}", response.get("status").ok().and_then(|s| s.as_f64()).unwrap_or(0.0)));
+        }
+        let text = response.call_method("text", &[]).map_err(|e| format!("{e:?}"))?;
+        JsFuture::new(&text).await.map_err(|e| format!("{e:?}"))?.as_string().ok_or_else(|| "not text".to_string())
+    }
+
+    /// The upload token the server wrote into this page
+    /// (`<meta name="design-token">`), `""` when there is none.
+    pub fn token() -> String {
+        window()
+            .get("document")
+            .and_then(|d| d.call_method("querySelector", &[&JsValue::from_str("meta[name=\"design-token\"]")]))
+            .ok()
+            .filter(|m| !m.is_null() && !m.is_undefined())
+            .and_then(|m| m.get("content").ok())
+            .and_then(|c| c.as_string())
+            .unwrap_or_default()
+    }
+
+    /// POST `bytes` to `url` with the upload `token`; `progress` hears the
+    /// share sent (0 to 1) as it goes. The answer's status (0 when the
+    /// server didn't answer) and body. An `XMLHttpRequest`, since `fetch`
+    /// reports no upload progress.
+    pub async fn upload(url: &str, token: &str, bytes: &[u8], progress: impl Fn(f32) + 'static) -> (u16, String) {
+        let Ok(xhr) = window().get("XMLHttpRequest").and_then(|c| c.construct(&[])) else { return (0, String::new()) };
+        let on_progress = Closure::new(move |event: JsValue| {
+            let read = |k: &str| event.get(k).ok().and_then(|v| v.as_f64()).unwrap_or(0.0);
+            if read("total") > 0.0 {
+                progress((read("loaded") / read("total")) as f32);
             }
-            .await;
-            done(result);
         });
+        if let Ok(upload) = xhr.get("upload") {
+            let _ = upload.call_method("addEventListener", &[&JsValue::from_str("progress"), on_progress.as_js()]);
+        }
+        // The Promise constructor runs its executor at once: it hands over
+        // `resolve`, which the request's `loadend` (success, error or
+        // abort alike) calls.
+        let resolve: Rc<RefCell<Option<JsValue>>> = Rc::new(RefCell::new(None));
+        let slot = resolve.clone();
+        let executor = Closure::new_with_args(move |args: &[JsValue]| {
+            *slot.borrow_mut() = args.first().cloned();
+            JsValue::undefined()
+        });
+        let Ok(promise) = window().get("Promise").and_then(|p| p.construct(&[executor.as_js()])) else { return (0, String::new()) };
+        let Some(resolve) = resolve.borrow_mut().take() else { return (0, String::new()) };
+        let on_end = Closure::new(move |_| {
+            let _ = resolve.call(&JsValue::undefined(), &[]);
+        });
+        let sent = (|| {
+            xhr.call_method("addEventListener", &[&JsValue::from_str("loadend"), on_end.as_js()])?;
+            xhr.call_method("open", &[&JsValue::from_str("POST"), &JsValue::from_str(url)])?;
+            xhr.call_method("setRequestHeader", &[&JsValue::from_str("X-Design-Token"), &JsValue::from_str(token)])?;
+            let body = web_glue::js::Uint8Array::from(bytes);
+            xhr.call_method("send", &[body.as_ref()])
+        })();
+        if sent.is_err() {
+            return (0, String::new());
+        }
+        let _ = JsFuture::new(&promise).await;
+        let status = xhr.get("status").ok().and_then(|s| s.as_f64()).unwrap_or(0.0) as u16;
+        let body = xhr.get("responseText").ok().and_then(|t| t.as_string()).unwrap_or_default();
+        drop((on_progress, executor, on_end));
+        (status, body)
     }
 
     /// An open `EventSource`. Dropping it closes the stream first, then
@@ -182,6 +244,15 @@ mod inert {
         0
     }
     pub fn fetch_text(_: &str, _: impl FnOnce(Result<String, String>) + 'static) {}
+    pub async fn get_text(_: &str) -> Result<String, String> {
+        Err("no browser".into())
+    }
+    pub fn token() -> String {
+        String::new()
+    }
+    pub async fn upload(_: &str, _: &str, _: &[u8], _: impl Fn(f32) + 'static) -> (u16, String) {
+        (0, String::new())
+    }
     pub struct Stream;
     impl Stream {
         pub fn open(_: &str, _: &[&'static str], _: impl Fn(&str, String) + 'static) -> Option<Stream> {
