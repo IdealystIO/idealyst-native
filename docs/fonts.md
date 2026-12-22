@@ -341,11 +341,19 @@ preload_fonts = [
 ]
 ```
 
-Both the build path (`idealyst build --web`'s `stage_bundle`) and the
-dev server (`idealyst dev --web`'s `dev-http`) read this list and
-splice one `<link rel="preload" as="font" crossorigin>` tag per entry
-into the served HTML, so the dev loop and the deployed bundle preload
-the same set. The `crossorigin` attribute is required for the preload
+Every build path reads this list and writes one `<link rel="preload"
+as="font" crossorigin>` tag per entry, so the dev loop, the deployed
+bundle and server-rendered pages preload the same set:
+
+| Path | Where the list is read |
+| --- | --- |
+| `idealyst build --web` | `stage_bundle` splices it into the staged `index.html` |
+| `idealyst dev --web` | `dev-http` splices it into the served `index.html` |
+| `idealyst build --ssr`, `build --ssg`, `dev --ssr` | the generated SSR wrapper bakes it and calls `backend_ssr::install_preload_fonts` before the first render; every page then preloads exactly the list |
+| a hand-written `src/bin/ssr.rs` | call `backend_ssr::install_preload_fonts(list)` once at startup, or set `DocumentOptions::preload_fonts` per document |
+
+Without the list, a server-rendered page preloads every font its
+`@font-face` rules link. The `crossorigin` attribute is required for the preload
 to dedupe with the framework's later `@font-face` fetch — without it
 the browser issues two requests for the same font.
 

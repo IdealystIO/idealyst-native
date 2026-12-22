@@ -140,6 +140,24 @@ pub fn install_premint_classes(classes: Vec<String>) {
     let _ = PREMINT_CLASSES.set(classes);
 }
 
+/// The fonts every page preloads, when the app chose them: the build-ssr
+/// wrapper installs `[package.metadata.idealyst.app.web].preload_fonts`
+/// here at startup. Process-global for the same reason as
+/// [`PREMINT_CLASSES`]: serve mode renders each request on a fresh thread.
+static PRELOAD_FONTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+/// Preload exactly `paths` on every page this process renders, in place
+/// of every font the page's `@font-face` rules link. Each path is a
+/// project-relative file (`"fonts/Inter-Bold.woff2"`), written as the
+/// root-absolute URL the static bundle serves it at, the form the web
+/// bundle's `index.html` and the dev server use for the same list. First
+/// install wins. A server that never calls this keeps preloading every
+/// linked font. [`DocumentOptions::preload_fonts`] overrides it for one
+/// document.
+pub fn install_preload_fonts(paths: Vec<String>) {
+    let _ = PRELOAD_FONTS.set(paths);
+}
+
 /// Arm the thread-local minted-class guard from the process-global slot,
 /// if one was installed. Called at the top of every render: serve mode's
 /// fresh-thread-per-request means per-render install is the only correct
@@ -913,7 +931,7 @@ pub fn render_document(
 ) -> String {
     render_document_with(
         page,
-        &DocumentOptions { bundle_module, extra_head, premint_css, lang: "en" },
+        &DocumentOptions { bundle_module, extra_head, premint_css, ..Default::default() },
     )
 }
 
@@ -921,26 +939,40 @@ pub fn render_document(
 /// means what the same-named [`render_document`] argument does; `lang` is
 /// the `<html lang>` value (a BCP 47 tag such as `en` or `fr-CA`, written
 /// escaped as given).
+///
+/// `preload_fonts` picks the `<link rel="preload" as="font">` tags:
+/// `Some(paths)` preloads exactly those project-relative files (an empty
+/// slice preloads none); `None` uses the list [`install_preload_fonts`]
+/// installed, and without one preloads every font the page's
+/// `@font-face` rules link.
 #[derive(Clone, Copy, Debug)]
 pub struct DocumentOptions<'a> {
     pub bundle_module: Option<&'a str>,
     pub extra_head: Option<&'a str>,
     pub premint_css: Option<&'a PremintCss>,
     pub lang: &'a str,
+    pub preload_fonts: Option<&'a [String]>,
 }
 
 impl Default for DocumentOptions<'_> {
-    /// No bundle, no extra head, no premint sheet, `lang` `"en"`: what
-    /// `render_document(page, None, None, None)` writes.
+    /// No bundle, no extra head, no premint sheet, `lang` `"en"`, the
+    /// installed font preloads: what `render_document(page, None, None,
+    /// None)` writes.
     fn default() -> Self {
-        DocumentOptions { bundle_module: None, extra_head: None, premint_css: None, lang: "en" }
+        DocumentOptions {
+            bundle_module: None,
+            extra_head: None,
+            premint_css: None,
+            lang: "en",
+            preload_fonts: None,
+        }
     }
 }
 
 /// [`render_document`] with every input in one [`DocumentOptions`], so new
 /// inputs (the document `lang` first) don't change its signature.
 pub fn render_document_with(page: &RenderedPage, opts: &DocumentOptions<'_>) -> String {
-    let DocumentOptions { bundle_module, extra_head, premint_css, lang } = *opts;
+    let DocumentOptions { bundle_module, extra_head, premint_css, lang, preload_fonts } = *opts;
     let m = &page.metadata;
     let mut doc = String::from("<!DOCTYPE html>\n<html lang=\"");
     escape_attr(lang, &mut doc);
@@ -959,7 +991,21 @@ pub fn render_document_with(page: &RenderedPage, opts: &DocumentOptions<'_>) -> 
     // even same-origin, and the preload must match or it's ignored +
     // refetched (which is also why the bundle no longer re-injects its
     // own `@font-face` on hydration — see `backend-web` typeface dedup).
-    for url in font_src_urls(&page.head_css) {
+    // An app that chose its preloads (`preload_fonts`) gets exactly those:
+    // a page linking many faces would otherwise fetch every one at top
+    // priority, competing with the hero image.
+    let chosen: Vec<String>;
+    let urls: Vec<&str> = match preload_fonts.or_else(|| PRELOAD_FONTS.get().map(Vec::as_slice)) {
+        Some(paths) => {
+            chosen = paths
+                .iter()
+                .map(|p| if p.starts_with('/') { p.clone() } else { format!("/{p}") })
+                .collect();
+            chosen.iter().map(String::as_str).collect()
+        }
+        None => font_src_urls(&page.head_css),
+    };
+    for url in urls {
         doc.push_str("<link rel=\"preload\" as=\"font\" crossorigin");
         if let Some(ty) = font_mime_type(url) {
             doc.push_str(" type=\"");
@@ -1998,6 +2044,29 @@ mod tests {
         let with_none = render_document(&page, None, None, None);
         let with_empty = render_document(&page, None, Some(""), None);
         assert_eq!(with_none, with_empty);
+    }
+
+    /// `DocumentOptions::preload_fonts` preloads exactly the chosen files,
+    /// root-absolute, in place of every linked `@font-face` font; an empty
+    /// list preloads none.
+    #[test]
+    fn document_preload_fonts_replaces_the_linked_fonts() {
+        let page = RenderedPage {
+            html: String::new(),
+            metadata: Default::default(),
+            head_css: "@font-face{font-family:\"P\";src:url(\"/fonts/P-Regular.woff2\")}\
+                       @font-face{font-family:\"P\";src:url(\"/fonts/P-Italic.woff2\")}"
+                .into(),
+        };
+        let chosen = vec!["fonts/P-Regular.woff2".to_string()];
+        let doc = render_document_with(&page, &DocumentOptions { preload_fonts: Some(&chosen), ..Default::default() });
+        assert!(
+            doc.contains(r#"<link rel="preload" as="font" crossorigin type="font/woff2" href="/fonts/P-Regular.woff2">"#),
+            "{doc}"
+        );
+        assert_eq!(doc.matches("rel=\"preload\"").count(), 1, "{doc}");
+        let none = render_document_with(&page, &DocumentOptions { preload_fonts: Some(&[]), ..Default::default() });
+        assert!(!none.contains("rel=\"preload\""), "{none}");
     }
 
     /// `render_document` preloads each linked font (with `crossorigin` +

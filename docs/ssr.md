@@ -155,6 +155,12 @@ page.
 
 ## Head tags
 
+Each page preloads the fonts its `@font-face` rules link, or exactly the
+app's `[package.metadata.idealyst.app.web].preload_fonts` when it lists
+any: the CLI's SSR wrapper installs that list with
+`install_preload_fonts`, and a hand-written server calls it at startup
+(see [Fonts](fonts.md)).
+
 Each page's `<head>` comes from the `PageMetadata` its screens set with
 `set_page_metadata` (merged newest-first, field by field; see the
 navigation guide's "Page title and metadata"). `render_document` writes:

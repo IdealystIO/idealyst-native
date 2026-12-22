@@ -328,7 +328,9 @@ impl Default for MacosMetadata {
 pub struct WebMetadata {
     /// Project-relative paths to font files that should ship as
     /// `<link rel="preload" as="font" crossorigin>` tags in the
-    /// staged `index.html`. Declared in TOML as:
+    /// staged `index.html`, the dev server's `index.html`, and every
+    /// server-rendered page (the SSR wrapper installs it with
+    /// `backend_ssr::install_preload_fonts`). Declared in TOML as:
     /// ```toml
     /// [package.metadata.idealyst.app.web]
     /// preload_fonts = ["fonts/Inter-Regular.ttf", "fonts/Inter-Bold.ttf"]
@@ -344,8 +346,8 @@ pub struct WebMetadata {
     ///
     /// Paths are resolved relative to the project root; the build /
     /// dev paths prefix them with `/` to form the URL. Leave empty to
-    /// preload nothing (the default — keeps existing projects on
-    /// today's behavior).
+    /// preload nothing from `index.html`; server-rendered pages then
+    /// preload every font their `@font-face` rules link.
     pub preload_fonts: Vec<String>,
 
     /// Explicit allowlist of project-root entries (files or folders)

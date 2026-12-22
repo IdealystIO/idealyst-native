@@ -172,6 +172,9 @@ pub fn generate_wrapper(
         None => String::new(),
     };
     let extra_head_literal = format!("{extra_head_snippet:?}");
+    // `[package.metadata.idealyst.app.web].preload_fonts`, baked as a
+    // `&[&str]` literal (`{:?}` quotes and escapes each path).
+    let preload_fonts_literal = format!("&{:?}", manifest.app.web.preload_fonts);
 
     // User-crate dep line: the app's own defaults, plus `ssr` when the app
     // declares it (it gates a legacy hook, or the app's own SSR-only code).
@@ -255,7 +258,16 @@ const EXTRA_HEAD: &str = {extra_head_literal};
 /// document and arm the minted-class guard, below.
 const PREMINT: bool = {premint};
 
+/// `[package.metadata.idealyst.app.web].preload_fonts`, baked at
+/// wrapper-generation time. When the app lists any, every page preloads
+/// exactly these, as the web bundle's `index.html` does; empty keeps
+/// backend-ssr's default of preloading every font a page links.
+const PRELOAD_FONTS: &[&str] = {preload_fonts_literal};
+
 fn main() {{
+    if !PRELOAD_FONTS.is_empty() {{
+        backend_ssr::install_preload_fonts(PRELOAD_FONTS.iter().map(|p| p.to_string()).collect());
+    }}
     // Defaults match `idealyst dev`'s out-of-the-box ports + bundle path.
     let mut addr = "127.0.0.1:8081".to_string();
     let mut static_only = false;
@@ -394,6 +406,7 @@ fn main() {{
 "##,
         lib = manifest.lib_name,
         extra_head_literal = extra_head_literal,
+        preload_fonts_literal = preload_fonts_literal,
         entry_imports = entry_imports,
         register_arg = register_arg,
         premint = premint,
@@ -544,6 +557,32 @@ mod wrapper_template_tests {
             fs::read_to_string(wrapper_dir.join("Cargo.toml")).unwrap(),
             fs::read_to_string(wrapper_dir.join(".cargo/config.toml")).unwrap(),
         )
+    }
+
+    /// The wrapper bakes the app's `preload_fonts` and installs them before
+    /// any render, so `build --ssr`, `build --ssg` and `dev --ssr` all
+    /// preload the list the web bundle's `index.html` preloads (#3858).
+    #[test]
+    fn wrapper_installs_the_apps_preload_fonts() {
+        let (main_rs, _, _) = generated_wrapper_for(
+            false,
+            "[package]\nname = \"demo-app\"\nversion = \"0.0.1\"\n\n\
+             [package.metadata.idealyst.app.web]\n\
+             preload_fonts = [\"fonts/Prompt-Regular.woff2\", \"fonts/Prompt-ExtraBold.woff2\"]\n",
+            "pub fn register_scene_extensions<H>(_r: &mut R<H>) {}\n",
+        );
+        assert!(
+            main_rs.contains(
+                r#"const PRELOAD_FONTS: &[&str] = &["fonts/Prompt-Regular.woff2", "fonts/Prompt-ExtraBold.woff2"];"#
+            ),
+            "{main_rs}"
+        );
+        let install = main_rs.find("backend_ssr::install_preload_fonts(").expect("install call");
+        assert!(install < main_rs.find("export_site(").unwrap(), "install before any render");
+
+        // No list: an empty constant, and backend-ssr's default stands.
+        let (main_rs, _, _) = generated_wrapper_with(false);
+        assert!(main_rs.contains("const PRELOAD_FONTS: &[&str] = &[];"), "{main_rs}");
     }
 
     /// An unchanged regeneration must not touch the wrapper's files: cargo

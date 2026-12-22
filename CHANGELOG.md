@@ -6862,6 +6862,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Server-rendered pages honor `preload_fonts`** (`backend-ssr` minor,
+  `build-ssr` patch; #3858). With
+  `[package.metadata.idealyst.app.web].preload_fonts` set, every page
+  `build --ssr`, `build --ssg` and `dev --ssr` render now preloads exactly
+  that list, as the web bundle's `index.html` does. Before, SSR preloaded
+  every font a page's `@font-face` rules linked and only the web build and
+  the dev server read the setting. The generated wrapper calls the new
+  `backend_ssr::install_preload_fonts` at startup; a hand-written server
+  calls it too, or sets the new `DocumentOptions::preload_fonts` per
+  document. Without the list, pages keep preloading every linked font.
+  [Fonts](docs/fonts.md).
+
 - **`build --ssg --release` precompresses every exported page**
   (`idealyst-cli` patch, `build-web` minor; #3851). The web stage wrote
   `index.html.br` from the empty shell, then the SSG export overwrote
