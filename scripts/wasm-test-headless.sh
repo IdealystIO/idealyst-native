@@ -1,0 +1,144 @@
+#!/bin/bash
+# Run wasm32 browser tests in Playwright's headless Chrome without a
+# chromedriver.
+#
+# Usage:
+#   scripts/wasm-test-headless.sh <test.wasm>...
+#   scripts/wasm-test-headless.sh -p <package> [--test <name>]...
+#
+# With -p, the script builds the package's wasm32 tests first
+# (`cargo test --target wasm32-unknown-unknown --no-run`, plus any
+# `--test` filters) and runs every test binary that build lists. It exits
+# non-zero if any binary has a failing test or reports no result.
+#
+# Why: `cargo test --target wasm32-unknown-unknown` drives the browser
+# through chromedriver, which must match the browser's major version. The
+# chromedriver wasm-pack caches often lags the Chrome Playwright installs,
+# and the session is refused. This script uses no driver: it starts the
+# test runner (`scripts/wasm-glue-test-runner.sh`'s wrapper, so web-glue
+# crates load) in serve-only mode (`NO_HEADLESS=1`), loads the page in
+# `chrome-headless-shell --dump-dom`, and reads the runner's output from
+# the dumped page. Nothing is installed, and no window opens.
+#
+# Needs: Playwright's `chrome-headless-shell` under
+# ~/Library/Caches/ms-playwright (or $PLAYWRIGHT_BROWSERS_PATH), installed
+# by any Playwright setup. Override the binary with HEADLESS_SHELL.
+#
+# Limitation: `--dump-dom` uses a virtual-time budget, so the page's
+# timers run on virtual time and the DOM is dumped when the budget runs
+# out. Tests that wait on real frames or a ResizeObserver (the
+# canvas-native `web_canvas` pixel tests) can read a canvas before it is
+# painted and fail here although they pass under chromedriver. Treat a
+# failure in such a timer-driven test as unconfirmed, and check it against
+# the code before your change.
+
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+runner="$root/target/wasm-glue-test-runner/release/wasm-glue-test-runner"
+
+find_shell() {
+    if [ -n "${HEADLESS_SHELL:-}" ]; then
+        echo "$HEADLESS_SHELL"
+        return
+    fi
+    local cache="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/Library/Caches/ms-playwright}"
+    # Newest install first.
+    ls -d "$cache"/chromium_headless_shell-* 2>/dev/null | sort -t- -k2 -n -r | while read -r dir; do
+        found=$(find "$dir" -name chrome-headless-shell -type f -perm -u+x 2>/dev/null | head -1)
+        if [ -n "$found" ]; then
+            echo "$found"
+            break
+        fi
+    done
+}
+
+free_port() {
+    python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()'
+}
+
+usage() {
+    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+    exit 2
+}
+
+[ $# -gt 0 ] || usage
+
+wasms=()
+if [ "$1" = "-p" ]; then
+    shift
+    [ $# -gt 0 ] || usage
+    pkg=$1
+    shift
+    list=$(cd "$root" && cargo test -p "$pkg" --target wasm32-unknown-unknown --no-run "$@" 2>&1)
+    status=$?
+    if [ $status -ne 0 ]; then
+        echo "$list" | tail -30
+        exit $status
+    fi
+    while read -r path; do
+        wasms+=("$root/$path")
+    done < <(echo "$list" | sed -n 's/.*Executable .*(\(.*\.wasm\)).*/\1/p')
+    if [ ${#wasms[@]} -eq 0 ]; then
+        echo "no wasm32 test binaries built for $pkg" >&2
+        exit 1
+    fi
+else
+    wasms=("$@")
+fi
+
+shell=$(find_shell)
+if [ -z "$shell" ] || [ ! -x "$shell" ]; then
+    echo "no chrome-headless-shell found under Playwright's cache; set HEADLESS_SHELL" >&2
+    exit 1
+fi
+
+# The runner wrapper; building it is what scripts/wasm-glue-test-runner.sh does.
+env -u CARGO_BUILD_TARGET -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS \
+    cargo build -q --release --manifest-path "$root/Cargo.toml" \
+    -p wasm-carve --bin wasm-glue-test-runner --target-dir "$root/target/wasm-glue-test-runner" || exit 1
+
+work=$(mktemp -d /tmp/wasm-test-headless.XXXXXX)
+failed=0
+for wasm in "${wasms[@]}"; do
+    name=$(basename "$wasm" .wasm)
+    port=$(free_port)
+    echo "== $name"
+    NO_HEADLESS=1 WASM_BINDGEN_TEST_ADDRESS="127.0.0.1:$port" "$runner" "$wasm" >"$work/$name.serve.log" 2>&1 &
+    serve_pid=$!
+    up=0
+    for _ in $(seq 1 60); do
+        if curl -s -o /dev/null "http://127.0.0.1:$port/"; then
+            up=1
+            break
+        fi
+        if ! kill -0 "$serve_pid" 2>/dev/null; then
+            break
+        fi
+        sleep 1
+    done
+    if [ $up -eq 1 ]; then
+        "$shell" --headless=new --no-sandbox --disable-gpu --virtual-time-budget=60000 \
+            --timeout=90000 --dump-dom "http://127.0.0.1:$port/" >"$work/$name.html" 2>"$work/$name.shell.log"
+    fi
+    # The wrapper runs wasm-bindgen-test-runner as a child: stop both.
+    kill "$serve_pid" 2>/dev/null
+    pkill -f "wasm-bindgen-test-runner .*$name" 2>/dev/null
+    wait "$serve_pid" 2>/dev/null
+    if [ $up -ne 1 ]; then
+        echo "   the test server never came up:"
+        tail -20 "$work/$name.serve.log"
+        failed=1
+        continue
+    fi
+    python3 - "$work/$name.html" <<'PY'
+import html, re, sys
+page = open(sys.argv[1]).read()
+m = re.search(r'<pre id="output">(.*?)</pre>', page, re.S)
+out = html.unescape(m.group(1)).strip() if m else ""
+print(out or "   no test output in the dumped page")
+sys.exit(0 if re.search(r"^test result: ok\.", out, re.M) else 1)
+PY
+    [ $? -eq 0 ] || failed=1
+done
+rm -rf "$work"
+exit $failed

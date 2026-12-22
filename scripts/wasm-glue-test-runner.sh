@@ -6,6 +6,10 @@
 # `wasm-bindgen-test-runner`. Test binaries without web-glue pass straight
 # through.
 #
+# `cargo test` drives the browser through chromedriver, which must match
+# the browser's major version. scripts/wasm-test-headless.sh runs the same
+# test binaries in Playwright's headless shell without a driver.
+#
 # The wrapper is built into its OWN target dir: the outer `cargo test`
 # holds the lock on the caller's target dir while it runs tests.
 set -e

@@ -10,6 +10,8 @@ index = "sparse+https://crates.idealyst.io/index/"
 # passes test binaries without web-glue straight through. An explicit
 # CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER (as `wasm-pack test` sets)
 # bypasses it — and then a web-glue crate's tests cannot load. See
-# scripts/wasm-glue-test-runner.sh.
+# scripts/wasm-glue-test-runner.sh. When the cached chromedriver doesn't
+# match the installed Chrome, scripts/wasm-test-headless.sh -p <crate> runs
+# the same tests in Playwright's headless shell with no driver.
 [target.wasm32-unknown-unknown]
 runner = "scripts/wasm-glue-test-runner.sh"
