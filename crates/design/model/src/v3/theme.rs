@@ -1419,6 +1419,28 @@ mod tests {
         refused(&resolve("acme", &lib, manifest()).1, "derive", "`glow` is not one of the `intent` group's tokens");
     }
 
+    /// D-21: `over` composites per mode through the check and the
+    /// resolver, translucent bases included, and is refused malformed.
+    #[test]
+    fn an_over_formula_composites_per_mode() {
+        let lib = acme_lib(|j| {
+            j["derive"]["intent.*.hover-bg"] = json!("over(alpha(#7F7F8C, 14.118%), intent.*.soft-bg)");
+            j["modes"]["dark"]["tones"]["intent"]["brand"]["soft-bg"] = json!({"color": "#7A3CFF26"});
+        });
+        let (r, d) = resolve("acme", &lib, manifest());
+        assert_eq!(errors(&d), Vec::<&Diagnostic>::new());
+        let r = r.unwrap();
+        let scrim = Srgb8::new(0x7F, 0x7F, 0x8C, 36);
+        let want = |bottom: &str| json!({"color": scrim.over(Srgb8::parse(bottom).unwrap()).to_hex()});
+        assert_eq!(value(&r, "light", "intent-brand-hover-bg"), &want("#F0E8FF"));
+        assert_eq!(value(&r, "dark", "intent-brand-hover-bg"), &want("#7A3CFF26"));
+        // The inherited members get it too: the base's `primary`.
+        assert_eq!(value(&r, "light", "intent-primary-hover-bg"), &want("#EEF1FF"));
+
+        let lib = acme_lib(|j| j["derive"]["intent.*.hover-bg"] = json!("over(intent.*.soft-bg)"));
+        refused(&resolve("acme", &lib, manifest()).1, "derive", "expected `,`");
+    }
+
     #[test]
     fn a_direct_value_wins_over_a_formula_and_formulas_chain() {
         // `brand` sets its own hover shade; the pattern fills the others.

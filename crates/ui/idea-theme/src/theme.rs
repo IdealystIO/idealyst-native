@@ -856,7 +856,10 @@ fn intent_slot_token(intent: &str, slot: &str) -> &'static str {
 /// tooling/lints (and the regression test) that want to flag a token name
 /// the registry would otherwise ignore.
 pub fn is_canonical_token(name: &str) -> bool {
-    if CANONICAL_NEUTRAL_TOKENS.contains(&name) || CANONICAL_SOFT_STATE_TOKENS.contains(&name) {
+    if CANONICAL_NEUTRAL_TOKENS.contains(&name)
+        || CANONICAL_SOFT_STATE_TOKENS.contains(&name)
+        || CANONICAL_TONE_ALIAS_TOKENS.contains(&name)
+    {
         return true;
     }
     // intent-<intent>-<slot>
@@ -1028,6 +1031,13 @@ pub const fn is_canonical_color_token(name: &str) -> bool {
         }
         f += 1;
     }
+    let mut a = 0;
+    while a < CANONICAL_TONE_ALIAS_TOKENS.len() {
+        if const_str_eq(CANONICAL_TONE_ALIAS_TOKENS[a], name) {
+            return true;
+        }
+        a += 1;
+    }
     false
 }
 
@@ -1140,13 +1150,64 @@ impl ThemeTokens for IdeaThemeRef {
     /// Plus the soft fills' hover and press steps ([`soft_state_entries`]),
     /// computed from this theme's own values, so a theme swap recomputes
     /// them with everything else, and the theme's own
-    /// [`extension_tokens`](IdeaTheme::extension_tokens).
+    /// [`extension_tokens`](IdeaTheme::extension_tokens), and the tone
+    /// groups' extra members ([`tone_group_entries`]).
     fn tokens(&self) -> Vec<TokenEntry> {
         let mut entries = IdeaThemeDefaults::from_theme(self).token_entries();
         entries.extend(soft_state_entries(self));
         entries.extend(self.extension_tokens());
+        entries.extend(tone_group_entries(self));
         entries
     }
+}
+
+// =============================================================================
+// Tone groups: every tone under both groups' names
+// =============================================================================
+
+macro_rules! palette_alias_names {
+    ($($key:literal),+ $(,)?) => {
+        [$(
+            concat!("palette-", $key, "-solid-bg"), concat!("palette-", $key, "-solid-text"),
+            concat!("palette-", $key, "-soft-bg"), concat!("palette-", $key, "-soft-text"),
+            concat!("palette-", $key, "-fg"), concat!("palette-", $key, "-border"),
+        )+]
+    };
+}
+
+/// The seven intents under the `palette` tone group's names
+/// (`palette-primary-solid-bg` …), intents in [`INTENT_NAMES`] order, six
+/// slots each in [`INTENT_SLOTS`] order. Installed with the same values as
+/// the intent's own tokens ([`tone_group_entries`]); canonical, so
+/// [`canonical_color`] and the name predicates accept them.
+pub const CANONICAL_TONE_ALIAS_TOKENS: [&str; 42] =
+    palette_alias_names!("primary", "secondary", "neutral", "success", "danger", "warning", "info");
+
+/// The tokens that make the two tone groups complete, beyond idea's own
+/// fields: each intent's six colours again under the `palette` group's
+/// names (the same values), and every registered tone's group tokens
+/// ([`registered_tone_entries`](crate::extensible::registered_tone_entries)).
+///
+/// Categorization components (Tag, Chip, Avatar) draw the intents, the
+/// twelve hues and the app's tones, so a template over the `palette` group
+/// (`palette-{tone}-solid-bg`) must find every one of them there, and one
+/// over `intent` must find an app tone. New names only: no token idea
+/// installed before changes value (`tests/installed_tokens.rs`). The data
+/// form (`design/themes/idea.theme.json`) derives the aliases from the
+/// intents, so a theme that retints an intent moves its alias with it.
+pub(crate) fn tone_group_entries(theme: &dyn IdeaTheme) -> Vec<TokenEntry> {
+    let i = theme.intents();
+    let blocks = [&i.primary, &i.secondary, &i.neutral, &i.success, &i.danger, &i.warning, &i.info];
+    let mut out: Vec<TokenEntry> = CANONICAL_TONE_ALIAS_TOKENS
+        .chunks(INTENT_SLOTS.len())
+        .zip(blocks)
+        .flat_map(|(names, b)| {
+            let values = [&b.solid_bg, &b.solid_text, &b.soft_bg, &b.soft_text, &b.fg, &b.border];
+            names.iter().zip(values).map(|(name, v)| TokenEntry { name, value: TokenValue::Color(v.value().clone()) })
+        })
+        .collect();
+    out.extend(crate::extensible::registered_tone_entries(theme));
+    out
 }
 
 // =============================================================================
@@ -1230,7 +1291,7 @@ fn soft_state_entries(theme: &dyn IdeaTheme) -> Vec<TokenEntry> {
 
 /// `top` laid over `bottom` (source-over, straight alpha), as an `rgba()`
 /// string. Either may be translucent: the dark theme's soft fills are.
-fn composite_over(top: &str, bottom: &str) -> String {
+pub(crate) fn composite_over(top: &str, bottom: &str) -> String {
     use runtime_core::color::{parse_or, Rgba};
     let (t, b) = (parse_or(top, Rgba::TRANSPARENT), parse_or(bottom, Rgba::TRANSPARENT));
     let (ta, ba) = (f32::from(t.a) / 255.0, f32::from(b.a) / 255.0);
@@ -2658,6 +2719,9 @@ mod tests {
         // The soft fills' hover / pressed steps: no field holds them; a
         // sheet reads them through `Tone::soft_bg_state`.
         read_names.extend(CANONICAL_SOFT_STATE_TOKENS);
+        // The intents under the palette group's names: no field holds
+        // them; a template over the `palette` group reads them by name.
+        read_names.extend(CANONICAL_TONE_ALIAS_TOKENS);
         read_names.sort_unstable();
 
         // The install path's color keys, for comparison.
@@ -2698,6 +2762,8 @@ mod tests {
             "intent-info-border",
             "palette-blue-solid-bg",
             "palette-pink-border",
+            "palette-primary-solid-bg",
+            "palette-info-border",
             "spacing-md",
             "radius-pill",
             "typography-body-size",
@@ -2715,6 +2781,7 @@ mod tests {
             "intent-primary-glow",
             "palette-magenta-fg",
             "palette-blue-glow",
+            "palette-primary-glow",
         ] {
             assert!(!is_canonical_token(name), "'{name}' should NOT be canonical");
         }

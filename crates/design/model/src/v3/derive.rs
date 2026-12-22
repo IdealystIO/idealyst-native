@@ -7,6 +7,7 @@
 //! | `alpha(a, p%)` | `a` with its alpha set to `p` percent |
 //! | `lighten(a, p%)` | `mix(a, white, p%)` |
 //! | `darken(a, p%)` | `mix(a, black, p%)` |
+//! | `over(top, bottom)` | `top` laid over `bottom`: a straight-alpha source-over composite (D-21) |
 //!
 //! Arguments are token references (`color-surface`, or dotted
 //! `intent.*.solid-bg` inside a tone pattern, `*` standing for the member
@@ -14,17 +15,28 @@
 //! `white`) or a nested call. Nothing else parses: adding a function is a
 //! spec change.
 //!
-//! The arithmetic is defined here and nowhere else. The run time
-//! (design-live) converts a [`Srgb8`] to `runtime_shared::color::Rgba`
-//! field by field when it installs a theme, and codegen writes derived
-//! values out as plain colour literals, so the interpreter, generated
-//! code and the theme check agree to the byte. This crate stays data
-//! only, so it can't use `Rgba` itself.
+//! The arithmetic is defined here and nowhere else. [`super::theme::resolve`]
+//! stores each derived value as a `#RRGGBB[AA]` string
+//! ([`Srgb8::to_hex`]); the run time (design-live) installs that string
+//! as the token's colour, and codegen writes it out as a plain colour
+//! literal, so the interpreter, generated code and the theme check agree
+//! to the byte. This crate stays data only, so it can't use the
+//! runtime's `Rgba` itself.
 //!
 //! Every channel, alpha included, is mixed in sRGB bytes:
 //! `round_half_up(a × (100 − p)/100 + b × p/100)`. Percents keep three
 //! decimals and the sum is computed in integers, so `0 → 255` at 50 % is
 //! exactly 127.5 and rounds to 128 on every platform.
+//!
+//! `over` is the one function that is not a per-channel mix: a
+//! translucent `top` on a translucent `bottom` keeps the bottom's colour
+//! in proportion to how much of it shows. With alphas `T` and `B` as
+//! bytes, the result's alpha is `T + B·(255 − T)/255` and each channel is
+//! `(top·T·255 + bottom·B·(255 − T)) / (255·T + B·(255 − T))`, both
+//! computed exactly in integers and rounded half up. idea-theme's soft
+//! hover and pressed fills are this composite (its `composite_over`, in
+//! `f32`); idea-theme's `tests/theme_data.rs` pins all 28 of them
+//! byte-exact against this definition.
 
 use std::fmt;
 
@@ -105,6 +117,23 @@ impl Srgb8 {
     pub fn darken(self, p: Percent) -> Srgb8 {
         self.mix(Srgb8::BLACK, p)
     }
+
+    /// `self` laid over `bottom` (source-over, straight alpha). Fully
+    /// transparent when both are.
+    pub fn over(self, bottom: Srgb8) -> Srgb8 {
+        let (t, b) = (self.a as u64, bottom.a as u64);
+        // The result's alpha in 1/65025ths: 255·T + B·(255 − T).
+        let d = 255 * t + b * (255 - t);
+        if d == 0 {
+            return Srgb8::new(0, 0, 0, 0);
+        }
+        // Each channel is n / d exactly; round_half_up = floor((2n + d) / 2d).
+        let ch = |tc: u8, bc: u8| -> u8 {
+            let n = tc as u64 * t * 255 + bc as u64 * b * (255 - t);
+            ((2 * n + d) / (2 * d)) as u8
+        };
+        Srgb8::new(ch(self.r, bottom.r), ch(self.g, bottom.g), ch(self.b, bottom.b), ((2 * d + 255) / 510) as u8)
+    }
 }
 
 /// 100 % in thousandths of a percent.
@@ -135,6 +164,8 @@ pub enum Formula {
     Alpha(Box<Formula>, Percent),
     Lighten(Box<Formula>, Percent),
     Darken(Box<Formula>, Percent),
+    /// `over(top, bottom)`.
+    Over(Box<Formula>, Box<Formula>),
     Color(Srgb8),
     /// A token by its runtime name (`color-surface`).
     Token(String),
@@ -144,7 +175,7 @@ pub enum Formula {
 }
 
 /// The functions a formula may call.
-pub const FUNCTIONS: &[&str] = &["mix", "alpha", "lighten", "darken"];
+pub const FUNCTIONS: &[&str] = &["mix", "alpha", "lighten", "darken", "over"];
 
 impl Formula {
     /// Parse a formula. The error names what is wrong and where.
@@ -168,7 +199,7 @@ impl Formula {
 
     fn walk_refs(&self, member: Option<&str>, out: &mut Vec<String>) -> Result<(), String> {
         match self {
-            Formula::Mix(a, b, _) => {
+            Formula::Mix(a, b, _) | Formula::Over(a, b) => {
                 a.walk_refs(member, out)?;
                 b.walk_refs(member, out)
             }
@@ -193,7 +224,7 @@ impl Formula {
     /// The groups a `*` reference names.
     pub fn star_groups(&self) -> Vec<&str> {
         match self {
-            Formula::Mix(a, b, _) => {
+            Formula::Mix(a, b, _) | Formula::Over(a, b) => {
                 let mut v = a.star_groups();
                 v.extend(b.star_groups());
                 v
@@ -212,6 +243,7 @@ impl Formula {
             Formula::Alpha(a, p) => a.eval(member, lookup)?.alpha(*p),
             Formula::Lighten(a, p) => a.eval(member, lookup)?.lighten(*p),
             Formula::Darken(a, p) => a.eval(member, lookup)?.darken(*p),
+            Formula::Over(a, b) => a.eval(member, lookup)?.over(b.eval(member, lookup)?),
             Formula::Color(c) => *c,
             Formula::Token(t) => lookup(t)?,
             Formula::Tone { .. } => {
@@ -229,6 +261,7 @@ impl fmt::Display for Formula {
             Formula::Alpha(a, p) => write!(f, "alpha({a}, {p})"),
             Formula::Lighten(a, p) => write!(f, "lighten({a}, {p})"),
             Formula::Darken(a, p) => write!(f, "darken({a}, {p})"),
+            Formula::Over(a, b) => write!(f, "over({a}, {b})"),
             Formula::Color(c) if *c == Srgb8::BLACK => f.write_str("black"),
             Formula::Color(c) if *c == Srgb8::WHITE => f.write_str("white"),
             Formula::Color(c) => f.write_str(&c.to_hex()),
@@ -297,6 +330,11 @@ impl Parser<'_> {
                     let b = self.expr()?;
                     self.expect(b',')?;
                     Formula::Mix(Box::new(a), Box::new(b), self.percent()?)
+                }
+                "over" => {
+                    let a = self.expr()?;
+                    self.expect(b',')?;
+                    Formula::Over(Box::new(a), Box::new(self.expr()?))
                 }
                 "alpha" | "lighten" | "darken" => {
                     let a = Box::new(self.expr()?);
@@ -415,6 +453,24 @@ mod tests {
         assert_eq!(c("#3355FF").darken(pct(20)), Srgb8::new(41, 68, 204, 255));
     }
 
+    // D-21: `over` is a straight-alpha source-over composite.
+    #[test]
+    fn over_composites_straight_alpha() {
+        // Opaque bottom: the top's share is its alpha (36/255 here).
+        let scrim = c("#7F7F8C").alpha(Percent(14_118));
+        assert_eq!(scrim.a, 36);
+        assert_eq!(scrim.over(c("#EEF2FF")), Srgb8::new(222, 226, 239, 255));
+        // Translucent bottom: alpha 36 + 41·219/255 = 71.2 → 71, and the
+        // bottom keeps its colour in proportion to what shows of it.
+        assert_eq!(scrim.over(Srgb8::new(99, 102, 241, 41)), Srgb8::new(113, 115, 190, 71));
+        // An opaque top hides the bottom; a transparent one shows it as is.
+        assert_eq!(c("#102030").over(c("#FFFFFF80")), c("#102030"));
+        assert_eq!(c("#10203000").over(c("#40506080")), c("#40506080"));
+        assert_eq!(c("#10203000").over(c("#40506000")), Srgb8::new(0, 0, 0, 0));
+        // Halves round up: 255·50% over transparent → channel exactly 255, alpha 127.5 → 128.
+        assert_eq!(Srgb8::new(255, 0, 0, 128).over(Srgb8::new(0, 0, 0, 0)), Srgb8::new(255, 0, 0, 128));
+    }
+
     #[test]
     fn colours_parse_and_print() {
         assert_eq!(c("#abc"), Srgb8::new(0xAA, 0xBB, 0xCC, 255));
@@ -439,6 +495,11 @@ mod tests {
         let nested = Formula::parse(" alpha( lighten(color-primary, 12.5%) , 40% ) ").unwrap();
         assert_eq!(nested.to_string(), "alpha(lighten(color-primary, 12.5%), 40%)");
         assert_eq!(Formula::parse("#3355FF80").unwrap(), Formula::Color(c("#3355FF80")));
+        let over = Formula::parse("over(alpha(#7F7F8C, 14.118%), intent.*.soft-bg)").unwrap();
+        assert_eq!(over.to_string(), "over(alpha(#7F7F8C, 14.118%), intent.*.soft-bg)");
+        assert_eq!(over.refs(Some("primary")).unwrap(), ["intent-primary-soft-bg"]);
+        assert_eq!(over.star_groups(), ["intent"]);
+        assert_eq!(over.eval(Some("primary"), &mut |_| Ok(c("#EEF2FF"))), Ok(Srgb8::new(222, 226, 239, 255)));
         assert_eq!(
             Formula::parse("intent.primary.border").unwrap().refs(None).unwrap(),
             ["intent-primary-border"]
@@ -450,6 +511,8 @@ mod tests {
         let err = |s: &str| Formula::parse(s).unwrap_err();
         assert!(err("saturate(color-primary, 10%)").contains("unknown function `saturate`"));
         assert!(err("mix(color-primary, black)").contains("expected `,`"));
+        assert!(err("over(color-primary)").contains("expected `,`"));
+        assert!(err("over(color-primary, black, 10%)").contains("expected `)`"));
         assert!(err("darken(color-primary, 10)").contains("percent"));
         assert!(err("darken(color-primary, 101%)").contains("over 100%"));
         assert!(err("darken(color-primary, 1.2345%)").contains("three decimals"));

@@ -28,9 +28,14 @@ pub(crate) fn install_idea(theme: crate::theme::IdeaThemeRef) {
     let tokens = runtime_core::Tokens::token_entries(&data);
     let theme_ext = crate::theme::IdeaTheme::extension_tokens(&theme);
     crate::extensible::register_theme_tones(&theme);
+    // The tone groups' extra members (the intents' palette aliases,
+    // registered tones), valued for this theme. Installed beside the
+    // derived set, which keeps owning its own names.
+    let groups = crate::theme::tone_group_entries(&theme);
     runtime_core::stash_active_theme(Rc::new(theme));
     <crate::theme::IdeaThemeDefaults as runtime_core::Tokens>::install(data);
     install_extension_tokens(&theme_ext, false);
+    runtime_core::install_tokens(&groups);
     runtime_core::apply_host_surface_tokens(&tokens);
 }
 
@@ -41,9 +46,14 @@ pub(crate) fn set_idea(theme: crate::theme::IdeaThemeRef) {
     let tokens = runtime_core::Tokens::token_entries(&data);
     let theme_ext = crate::theme::IdeaTheme::extension_tokens(&theme);
     crate::extensible::register_theme_tones(&theme);
+    // The tone groups' extra members (the intents' palette aliases,
+    // registered tones), valued for this theme. Installed beside the
+    // derived set, which keeps owning its own names.
+    let groups = crate::theme::tone_group_entries(&theme);
     runtime_core::stash_active_theme(Rc::new(theme));
     <crate::theme::IdeaThemeDefaults as runtime_core::Tokens>::set(data);
     install_extension_tokens(&theme_ext, true);
+    runtime_core::update_tokens(&groups);
     runtime_core::apply_host_surface_tokens(&tokens);
 }
 

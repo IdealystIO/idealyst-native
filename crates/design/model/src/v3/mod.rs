@@ -15,7 +15,7 @@
 //! - [`app`]: the format-3 app file: routes, navigator, the token set and
 //!   the themes the app names, its check and edit ops.
 //! - [`derive`]: the closed formula language (`mix`, `alpha`, `lighten`,
-//!   `darken`) and its sRGB byte arithmetic, defined once here.
+//!   `darken`, `over`) and its sRGB byte arithmetic, defined once here.
 //!
 //! Format 2 (the parent module) stays until the format-3 interpreter
 //! replaces it (§11.3).

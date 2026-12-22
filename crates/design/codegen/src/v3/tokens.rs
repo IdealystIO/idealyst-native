@@ -287,3 +287,34 @@ fn install_fn(set_name: &str, theme: &ResolvedTheme, imports: &mut Imports, surf
     };
     Ok(format!("/// Install theme `{}`, {how}. Call it in `app()`, before the first render.\npub fn {fname}() {{\n{body}\n}}", theme.name))
 }
+
+#[cfg(test)]
+mod tests {
+    use design_model::v3::{resolve, Library, Theme, TokenSet};
+
+    /// D-21: an `over` formula reaches the generated constructor as the
+    /// composited literal, per mode.
+    #[test]
+    fn an_over_formula_is_written_as_its_literal() {
+        let set = TokenSet::load(r#"{"format": 3, "kind": "tokens", "name": "AppTokens",
+            "groups": {"color": {"surface": "color", "wash": "color"}}}"#)
+        .unwrap();
+        let theme = Theme::load(
+            r##"{"format": 3, "kind": "theme", "name": "brand",
+            "modes": {"light": {"scheme": "light", "tokens": {"color-surface": {"color": "#FFFFFF"}}},
+                      "dark": {"scheme": "dark", "tokens": {"color-surface": {"color": "#11111180"}}}},
+            "derive": {"color-wash": "over(alpha(#7F7F8C, 14.118%), color-surface)"}}"##,
+        )
+        .unwrap();
+        let manifest = design_manifest::generate();
+        let mut lib = Library::new();
+        lib.add(theme, set.clone());
+        let (resolved, diags) = resolve("brand", &lib, &manifest);
+        assert!(!design_model::has_errors(&diags), "{diags:?}");
+        let file = super::generate_tokens(&set, &[resolved.unwrap()], &manifest, &super::Options::default(), &[]).unwrap();
+        // Light: #7F7F8C at alpha 36 over white. Dark: over #111111 at
+        // alpha 128, which keeps the result translucent (alpha 146).
+        assert!(file.text.contains("#EDEDEF"), "{}", file.text);
+        assert!(file.text.contains("#2C2C2F92"), "{}", file.text);
+    }
+}

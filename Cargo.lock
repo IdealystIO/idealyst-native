@@ -6769,10 +6769,13 @@ dependencies = [
 name = "idea-theme"
 version = "22.0.0"
 dependencies = [
+ "design-manifest",
+ "design-model",
  "mcp-catalog",
  "runtime-core",
  "runtime-tls",
  "runtime-vocabulary",
+ "serde_json",
 ]
 
 [[package]]

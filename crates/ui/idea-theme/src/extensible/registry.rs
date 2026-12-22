@@ -11,19 +11,69 @@
 //! [`register_tone`] (or `app_theme! { …, tones: [Brand] }`, which
 //! installing the theme registers) adds the tone and recomposes every
 //! component's slots, in whatever order the app restyles and installs.
+//!
+//! A registered tone also installs its colours as tokens under the two
+//! tone groups' names, `intent-<key>-<slot>` and `palette-<key>-<slot>`
+//! ([`registered_tone_entries`]): the names a declarative component's
+//! token templates (`{"token": "intent-{tone}-solid-bg"}`) and a
+//! `#[tokens(tones)]` accessor (`t.intent(tone)`) read, so an app tone
+//! reaches those exactly as it reaches the Rust components.
 
 use std::cell::RefCell;
 
 use runtime_core::component_styles::{self, ComponentStyles, SlotRestyle};
-use runtime_core::StyleRules;
+use runtime_core::{Color, StyleRules, TokenEntry, TokenValue};
 
 use super::variant::{variant_state_overlay, InteractState};
 use super::{ResolutionCtx, ToneRef, Variant};
-use crate::theme::IdeaThemeRef;
+use crate::theme::{IdeaTheme, IdeaThemeRef};
+
+/// The token names one registered tone installs: the `intent` group's
+/// eight slots, then the `palette` group's six.
+type ToneNames = [&'static str; INTENT_GROUP_SLOTS.len() + PALETTE_GROUP_SLOTS.len()];
+
+/// The `intent` tone group's tokens, in the data form's order
+/// (`design/themes/idea.theme.json`): every intent defines these.
+pub(crate) const INTENT_GROUP_SLOTS: [&str; 8] =
+    ["solid-bg", "solid-text", "soft-bg", "soft-text", "fg", "border", "soft-bg-hover", "soft-bg-pressed"];
+
+/// The `palette` tone group's tokens: the six colour slots, no hover steps.
+pub(crate) const PALETTE_GROUP_SLOTS: [&str; 6] = ["solid-bg", "solid-text", "soft-bg", "soft-text", "fg", "border"];
 
 runtime_tls::thread_local! {
-    /// App-registered tones, in registration order (built-ins excluded).
-    static TONES: RefCell<Vec<ToneRef>> = const { RefCell::new(Vec::new()) };
+    /// App-registered tones, in registration order (built-ins excluded),
+    /// each with the token names it installs.
+    static TONES: RefCell<Vec<(ToneRef, &'static ToneNames)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Process-wide set of the token names registered tones install.
+/// `TokenEntry` names are `&'static str` and a tone's key is only known at
+/// run time, so each DISTINCT name is leaked once: the set is bounded by
+/// the tones the app declares, and registering a tone again (another
+/// thread, a test, a hot reload) finds its names already here.
+static INTERNED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<&'static str>>> =
+    std::sync::OnceLock::new();
+
+fn intern(s: String) -> &'static str {
+    let mut set = INTERNED.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(found) = set.get(s.as_str()) {
+        return found;
+    }
+    let leaked: &'static str = Box::leak(s.into_boxed_str());
+    set.insert(leaked);
+    leaked
+}
+
+/// The names tone `key` installs ([`ToneNames`]), interned. The array
+/// itself is leaked once per (thread, registration) — fresh registrations
+/// only, which [`register_tone`]'s idempotence bounds by the app's tones.
+fn tone_names(key: &str) -> &'static ToneNames {
+    let mut names: ToneNames = [""; INTENT_GROUP_SLOTS.len() + PALETTE_GROUP_SLOTS.len()];
+    let slots = INTENT_GROUP_SLOTS.iter().map(|s| ("intent", s)).chain(PALETTE_GROUP_SLOTS.iter().map(|s| ("palette", s)));
+    for (slot, (group, token)) in names.iter_mut().zip(slots) {
+        *slot = intern(format!("{group}-{key}-{token}"));
+    }
+    Box::leak(Box::new(names))
 }
 
 /// Make `tone` drawable by every tone-aware component. Idempotent by
@@ -48,24 +98,66 @@ pub fn register_tone(tone: impl Into<ToneRef>) {
     if is_builtin(key) {
         return;
     }
-    let fresh = TONES.with(|t| {
-        let mut t = t.borrow_mut();
-        if t.iter().any(|x| x.key() == key) {
-            false
-        } else {
-            t.push(tone);
-            true
-        }
-    });
-    if fresh {
-        component_styles::invalidate_all();
+    let fresh = TONES.with(|t| !t.borrow().iter().any(|(x, _)| x.key() == key));
+    if !fresh {
+        return;
     }
+    let names = tone_names(key);
+    TONES.with(|t| t.borrow_mut().push((tone.clone(), names)));
+    component_styles::invalidate_all();
+    // A tone registered after the theme installed brings its tokens now;
+    // one registered before is in the install's own entries. Additive, so
+    // the theme's other tokens are untouched.
+    if runtime_core::theme_installed() {
+        let entries = with_idea_theme(|theme| tone_entries(&tone, names, theme));
+        runtime_core::install_tokens(&entries);
+    }
+}
+
+/// The group tokens of every registered tone, valued for `theme`: for
+/// each, `intent-<key>-<slot>` for the `intent` group's eight slots and
+/// `palette-<key>-<slot>` for the `palette` group's six. Installed with
+/// the theme (and on every swap), so they follow it.
+pub(crate) fn registered_tone_entries(theme: &dyn IdeaTheme) -> Vec<TokenEntry> {
+    let tones = TONES.with(|t| t.borrow().clone());
+    tones.iter().flat_map(|(tone, names)| tone_entries(tone, names, theme)).collect()
+}
+
+/// One tone's group tokens. The trait's slots map onto the groups' as the
+/// built-in tones read them: `fill_bg` → `solid-bg`, `fill_fg` →
+/// `solid-text`, `soft_bg` → `soft-bg`, `soft_fg` → `soft-text`,
+/// `stroke_fg` → `fg`, `stroke_color` → `border`. The hover and pressed
+/// soft fills are the tone's own [`soft_bg_state`](super::Tone::soft_bg_state)
+/// when it gives one, else its `soft_bg` under the theme's overlays: the
+/// same composite the intents install and the data form derives with
+/// `over(…, intent.*.soft-bg)`.
+fn tone_entries(tone: &ToneRef, names: &ToneNames, theme: &dyn IdeaTheme) -> Vec<TokenEntry> {
+    let soft = tone.soft_bg(theme);
+    let state = |press: bool| -> Color {
+        match tone.soft_bg_state(theme, press) {
+            Some(c) => c.value().clone(),
+            None => {
+                let overlay = if press { theme.pressed_overlay() } else { theme.hover_overlay() };
+                Color(crate::theme::composite_over(&overlay.value().0, &soft.value().0))
+            }
+        }
+    };
+    let six = [
+        tone.fill_bg(theme).value().clone(),
+        tone.fill_fg(theme).value().clone(),
+        soft.value().clone(),
+        tone.soft_fg(theme).value().clone(),
+        tone.stroke_fg(theme).value().clone(),
+        tone.stroke_color(theme).value().clone(),
+    ];
+    let intent = six.iter().cloned().chain([state(false), state(true)]);
+    let values = intent.chain(six.iter().cloned());
+    names.iter().zip(values).map(|(name, c)| TokenEntry { name, value: TokenValue::Color(c) }).collect()
 }
 
 /// Register the tones an installed theme brings
 /// ([`IdeaTheme::extension_tones`](crate::theme::IdeaTheme::extension_tones)).
 pub(crate) fn register_theme_tones(theme: &IdeaThemeRef) {
-    use crate::theme::IdeaTheme;
     for t in theme.extension_tones() {
         register_tone(t);
     }
@@ -77,7 +169,7 @@ fn is_builtin(key: &str) -> bool {
 
 /// The app-registered tones (no built-ins), in registration order.
 pub fn registered_tones() -> Vec<ToneRef> {
-    TONES.with(|t| t.borrow().clone())
+    TONES.with(|t| t.borrow().iter().map(|(tone, _)| tone.clone()).collect())
 }
 
 /// The seven semantic tones plus every registered one — what interactive

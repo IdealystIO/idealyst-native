@@ -92,6 +92,21 @@ fn derived_tokens_install_as_plain_colours() {
     assert_ne!(border("light"), border("dark"), "computed per mode");
 }
 
+/// D-21: an `over` formula installs as the plain composited colour.
+#[test]
+fn an_over_formula_installs_as_a_plain_colour() {
+    let mut j = brand_json();
+    j["derive"] = json!({"color-border": "over(alpha(#7F7F8C, 14.118%), color-surface)"});
+    for mode in ["light", "dark"] {
+        j["modes"][mode]["tokens"].as_object_mut().unwrap().remove("color-border");
+    }
+    let t = LiveTheme::new(&resolve(serde_json::from_value(j).unwrap()), manifest()).unwrap();
+    let border = |mode: &str| t.mode(mode).unwrap().entries.iter().find(|e| e.name == "color-border").unwrap().value.clone();
+    // #7F7F8C at alpha 36 over #FFFFFF: 255 - (255 - 127)·36/255 = 236.9 → 237
+    // (and 238.8 → 239 for blue).
+    assert_eq!(Some(border("light")), color("#EDEDEF"));
+}
+
 #[test]
 fn a_switch_writes_only_what_differs() {
     let t = live();

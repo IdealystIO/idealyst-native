@@ -2292,6 +2292,25 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **idea's theme as design data, and its tones under both tone groups**
+  (`idea-theme` minor, `design-model` minor; #3885). idea's token set,
+  light and dark theme and its two tone groups (`intent`: the seven
+  intents; `palette`: the twelve hues, plus the intents) now exist as
+  format-3 files in `crates/ui/idea-theme/design/`, written from the Rust
+  themes by the new `idea_theme::design_data`; a design project extends
+  them with `"extends": "idea"`. Resolved through `extends` and `derive`,
+  every token equals what the Rust themes install, light and dark
+  (`tests/theme_data.rs`). The derive formulas gain a fifth function,
+  `over(top, bottom)`, a straight-alpha source-over composite (D-21),
+  which reproduces idea's soft-fill hover and pressed steps byte for
+  byte. idea also installs new token names, and no existing value
+  changes (`tests/installed_tokens.rs` pins all 180 per theme): each
+  intent's six colours under the palette group (`palette-primary-solid-bg`,
+  listed in `CANONICAL_TONE_ALIAS_TOKENS`), and for every tone registered
+  with `register_tone` its `intent-<key>-*` and `palette-<key>-*`
+  tokens, so a declarative component's tone template reaches an app tone.
+  [Styling](docs/styling.md#ideas-tone-groups-and-its-theme-as-design-data).
+
 - **The live studio and `design_preview` draw format 3, with a mode
   switch, theme picker, props harness and event log** (`design-studio`,
   `design-preview`, `design-mcp`; unpublished; #3878). The live preview

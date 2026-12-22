@@ -1,0 +1,180 @@
+color-background color #0e0e0e
+color-surface color #171716
+color-surface-alt color #252524
+color-control color #1e1e1d
+color-text color #f2f2f0
+color-text-muted color #a4a4a1
+color-text-inverse color #0e0e0e
+color-border color #2a2a29
+color-border-hover color #3a3a38
+color-border-strong color #525250
+color-focus-ring color #818cf8
+color-overlay color rgba(0, 0, 0, 0.62)
+color-table-header color #252524
+color-table-surface color #171716
+color-table-row-highlight color #232439
+color-table-row-highlight-hover color #2b2c4f
+color-table-row-warning color #382b14
+color-table-row-warning-hover color #4c3713
+color-table-row-danger color #371e1d
+color-table-row-danger-hover color #4b2221
+intent-primary-solid-bg color #6366f1
+intent-primary-solid-text color #ffffff
+intent-primary-soft-bg color rgba(99, 102, 241, 0.16)
+intent-primary-soft-text color #c7d2fe
+intent-primary-fg color #a5b4fc
+intent-primary-border color rgba(99, 102, 241, 0.42)
+intent-secondary-solid-bg color #737370
+intent-secondary-solid-text color #ffffff
+intent-secondary-soft-bg color rgba(163, 163, 160, 0.14)
+intent-secondary-soft-text color #d4d4d2
+intent-secondary-fg color #d4d4d2
+intent-secondary-border color rgba(163, 163, 160, 0.32)
+intent-neutral-solid-bg color #525250
+intent-neutral-solid-text color #ffffff
+intent-neutral-soft-bg color rgba(163, 163, 160, 0.12)
+intent-neutral-soft-text color #d4d4d2
+intent-neutral-fg color #d4d4d2
+intent-neutral-border color rgba(163, 163, 160, 0.26)
+intent-success-solid-bg color #22c55e
+intent-success-solid-text color #04210f
+intent-success-soft-bg color rgba(34, 197, 94, 0.15)
+intent-success-soft-text color #86efac
+intent-success-fg color #4ade80
+intent-success-border color rgba(34, 197, 94, 0.36)
+intent-danger-solid-bg color #ef4444
+intent-danger-solid-text color #ffffff
+intent-danger-soft-bg color rgba(239, 68, 68, 0.15)
+intent-danger-soft-text color #fca5a5
+intent-danger-fg color #f87171
+intent-danger-border color rgba(239, 68, 68, 0.36)
+intent-warning-solid-bg color #f59e0b
+intent-warning-solid-text color #231400
+intent-warning-soft-bg color rgba(245, 158, 11, 0.15)
+intent-warning-soft-text color #fcd34d
+intent-warning-fg color #fbbf24
+intent-warning-border color rgba(245, 158, 11, 0.36)
+intent-info-solid-bg color #06b6d4
+intent-info-solid-text color #04212a
+intent-info-soft-bg color rgba(6, 182, 212, 0.15)
+intent-info-soft-text color #67e8f9
+intent-info-fg color #22d3ee
+intent-info-border color rgba(6, 182, 212, 0.36)
+palette-red-solid-bg color #dc2626
+palette-red-solid-text color #ffffff
+palette-red-soft-bg color rgba(239, 68, 68, 0.16)
+palette-red-soft-text color #fca5a5
+palette-red-fg color #f87171
+palette-red-border color rgba(239, 68, 68, 0.36)
+palette-orange-solid-bg color #f97316
+palette-orange-solid-text color #431407
+palette-orange-soft-bg color rgba(249, 115, 22, 0.16)
+palette-orange-soft-text color #fdba74
+palette-orange-fg color #fb923c
+palette-orange-border color rgba(249, 115, 22, 0.36)
+palette-amber-solid-bg color #f59e0b
+palette-amber-solid-text color #451a03
+palette-amber-soft-bg color rgba(245, 158, 11, 0.16)
+palette-amber-soft-text color #fcd34d
+palette-amber-fg color #fbbf24
+palette-amber-border color rgba(245, 158, 11, 0.36)
+palette-yellow-solid-bg color #eab308
+palette-yellow-solid-text color #422006
+palette-yellow-soft-bg color rgba(234, 179, 8, 0.16)
+palette-yellow-soft-text color #fde047
+palette-yellow-fg color #facc15
+palette-yellow-border color rgba(234, 179, 8, 0.36)
+palette-lime-solid-bg color #84cc16
+palette-lime-solid-text color #1a2e05
+palette-lime-soft-bg color rgba(132, 204, 22, 0.16)
+palette-lime-soft-text color #bef264
+palette-lime-fg color #a3e635
+palette-lime-border color rgba(132, 204, 22, 0.36)
+palette-green-solid-bg color #22c55e
+palette-green-solid-text color #052e16
+palette-green-soft-bg color rgba(34, 197, 94, 0.16)
+palette-green-soft-text color #86efac
+palette-green-fg color #4ade80
+palette-green-border color rgba(34, 197, 94, 0.36)
+palette-teal-solid-bg color #14b8a6
+palette-teal-solid-text color #042f2e
+palette-teal-soft-bg color rgba(20, 184, 166, 0.16)
+palette-teal-soft-text color #5eead4
+palette-teal-fg color #2dd4bf
+palette-teal-border color rgba(20, 184, 166, 0.36)
+palette-cyan-solid-bg color #06b6d4
+palette-cyan-solid-text color #083344
+palette-cyan-soft-bg color rgba(6, 182, 212, 0.16)
+palette-cyan-soft-text color #67e8f9
+palette-cyan-fg color #22d3ee
+palette-cyan-border color rgba(6, 182, 212, 0.36)
+palette-blue-solid-bg color #2563eb
+palette-blue-solid-text color #ffffff
+palette-blue-soft-bg color rgba(59, 130, 246, 0.16)
+palette-blue-soft-text color #93c5fd
+palette-blue-fg color #60a5fa
+palette-blue-border color rgba(59, 130, 246, 0.36)
+palette-indigo-solid-bg color #4f46e5
+palette-indigo-solid-text color #ffffff
+palette-indigo-soft-bg color rgba(99, 102, 241, 0.16)
+palette-indigo-soft-text color #a5b4fc
+palette-indigo-fg color #818cf8
+palette-indigo-border color rgba(99, 102, 241, 0.36)
+palette-violet-solid-bg color #7c3aed
+palette-violet-solid-text color #ffffff
+palette-violet-soft-bg color rgba(139, 92, 246, 0.16)
+palette-violet-soft-text color #c4b5fd
+palette-violet-fg color #a78bfa
+palette-violet-border color rgba(139, 92, 246, 0.36)
+palette-pink-solid-bg color #db2777
+palette-pink-solid-text color #ffffff
+palette-pink-soft-bg color rgba(236, 72, 153, 0.16)
+palette-pink-soft-text color #f9a8d4
+palette-pink-fg color #f472b6
+palette-pink-border color rgba(236, 72, 153, 0.36)
+effect-shadow color rgba(23, 23, 23, 0.10)
+effect-glow-primary color rgba(0, 0, 0, 0)
+effect-glow-secondary color rgba(0, 0, 0, 0)
+effect-glow-neutral color rgba(0, 0, 0, 0)
+effect-glow-success color rgba(0, 0, 0, 0)
+effect-glow-danger color rgba(0, 0, 0, 0)
+effect-glow-warning color rgba(0, 0, 0, 0)
+effect-glow-info color rgba(0, 0, 0, 0)
+effect-gradient-start color #4f46e5
+effect-gradient-mid color #7c3aed
+effect-gradient-end color #db2777
+effect-gradient-text color #ffffff
+spacing-xs length Px(4.0)
+spacing-sm length Px(8.0)
+spacing-md length Px(12.0)
+spacing-lg length Px(16.0)
+spacing-xl length Px(24.0)
+spacing-xxl length Px(32.0)
+radius-sm length Px(4.0)
+radius-md length Px(8.0)
+radius-lg length Px(12.0)
+radius-pill length Full
+typography-display-size length Px(40.0)
+typography-h1-size length Px(32.0)
+typography-h2-size length Px(24.0)
+typography-h3-size length Px(19.0)
+typography-body-xl-size length Px(18.0)
+typography-body-lg-size length Px(16.0)
+typography-body-size length Px(14.0)
+typography-body-sm-size length Px(13.0)
+typography-caption-size length Px(12.0)
+typography-overline-size length Px(11.0)
+intent-primary-soft-bg-hover color rgba(113, 115, 190, 0.279)
+intent-primary-soft-bg-pressed color rgba(118, 119, 174, 0.362)
+intent-secondary-soft-bg-hover color rgba(144, 144, 149, 0.262)
+intent-secondary-soft-bg-pressed color rgba(138, 138, 146, 0.347)
+intent-neutral-soft-bg-hover color rgba(142, 142, 149, 0.246)
+intent-neutral-soft-bg-pressed color rgba(137, 137, 146, 0.332)
+intent-success-soft-bg-hover color rgba(83, 160, 118, 0.269)
+intent-success-soft-bg-pressed color rgba(97, 150, 125, 0.353)
+intent-danger-soft-bg-hover color rgba(180, 99, 106, 0.269)
+intent-danger-soft-bg-pressed color rgba(163, 108, 117, 0.353)
+intent-warning-soft-bg-hover color rgba(183, 142, 79, 0.269)
+intent-warning-soft-bg-pressed color rgba(165, 137, 99, 0.353)
+intent-info-soft-bg-hover color rgba(69, 153, 174, 0.269)
+intent-info-soft-bg-pressed color rgba(88, 145, 163, 0.353)

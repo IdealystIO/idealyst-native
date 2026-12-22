@@ -670,6 +670,43 @@ stylesheet! {
 - A group's shape is a token set without a tone group of its own. A
   `tones` field takes `rename`, nothing else.
 
+#### idea's tone groups, and its theme as design data
+
+idea's tones install under two groups' names, so a sheet (or a
+declarative component's token template, `{"token":
+"intent-{tone}-solid-bg"}`) reaches any tone by its key:
+
+- **`intent`**: `intent-<key>-<token>` for `solid-bg`, `solid-text`,
+  `soft-bg`, `soft-text`, `fg`, `border`, `soft-bg-hover` and
+  `soft-bg-pressed`. Members: the seven intents and every registered
+  tone.
+- **`palette`**: `palette-<key>-<token>` for the first six. Members: the
+  twelve hues, the seven intents (`palette-primary-solid-bg` has
+  `intent-primary-solid-bg`'s value) and every registered tone. This is
+  the categorization group: Tag, Chip and Avatar draw all of them.
+
+A tone registered with `register_tone` (or an `app_theme!`'s `tones`)
+installs both sets of names from its own slots: `fill_bg` → `solid-bg`,
+`fill_fg` → `solid-text`, `soft_bg` → `soft-bg`, `soft_fg` →
+`soft-text`, `stroke_fg` → `fg`, `stroke_color` → `border`, and the
+soft fill's hover and pressed steps from `soft_bg_state`, else its
+`soft_bg` under the theme's overlays. They install with the theme and
+follow every swap; a tone registered after the install brings its tokens
+at once. The key goes into the names as written (`register_tone` allows
+`_`).
+
+The same theme exists as format-3 design data in
+`crates/ui/idea-theme/design/` (`tokens.json`, `themes/idea.theme.json`),
+written from `light_theme()` and `dark_theme()` by
+`idea_theme::design_data`. A design project extends it (`"extends":
+"idea"`) to retint idea or add a tone. Its computed tokens are `derive`
+formulas: the soft fills' steps are `over(alpha(#7F7F8C, 14.118%),
+intent.*.soft-bg)` (pressed: `23.922%`), the intents' palette names read
+their intent tokens, and `color-table-surface` reads `color-surface`.
+idea-theme's `tests/theme_data.rs` proves the data resolves to exactly
+the values the Rust themes install, in both modes, and
+`tests/installed_tokens.rs` pins every token the stock themes install.
+
 ### Declaring every palette (static rendering)
 
 `install_tokens` publishes the palette that is active *right now*, which

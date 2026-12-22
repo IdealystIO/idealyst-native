@@ -26,7 +26,7 @@ pub use registry::{
     categorization_tones, register_tone, registered_tones, semantic_tones, tone_arms, tone_compounds,
     tone_variant_arms, tone_variant_state_overlays, with_idea_theme,
 };
-pub(crate) use registry::register_theme_tones;
+pub(crate) use registry::{register_theme_tones, registered_tone_entries};
 
 use std::rc::Rc;
 

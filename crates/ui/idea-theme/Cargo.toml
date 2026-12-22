@@ -45,3 +45,11 @@ runtime-vocabulary = { workspace = true }
 # No `default`: this crate has no core selector any more, so a plain
 # `idea-theme = "…"` dep is the whole surface.
 catalog = ["runtime-core/catalog", "dep:mcp-catalog"]
+
+[dev-dependencies]
+# `tests/theme_data.rs` (T-11 of docs/specs/3868-design-primitives.md):
+# resolves this crate's design data (`design/`) through the design
+# model's `extends` and `derive` and compares it with the Rust install.
+design-model = { workspace = true }
+design-manifest = { workspace = true, features = ["generate"] }
+serde_json = { workspace = true }

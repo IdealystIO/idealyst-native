@@ -45,6 +45,9 @@
 //!   (through the derived set) and the untyped [`install_theme`],
 //!   [`set_theme`], [`install_themes`], plus [`ThemeTokens`] /
 //!   [`TokenEntry`] / [`TokenValue`] for theme installation and live swap.
+//! - **Design data** — [`design_data`] writes idea's token set, theme and
+//!   tone groups as format-3 design files (`design/` in this crate), so a
+//!   design project can use idea-ui's look as data.
 
 pub mod extensible;
 
@@ -126,6 +129,9 @@ pub mod recipes;
 
 pub mod theme;
 
+// idea's theme as format-3 design data (`design/`).
+pub mod design_data;
+
 // The token vocabulary — how a `stylesheet!` names a theme token
 // (`t.spacing.md()`) instead of spelling a string literal nothing checks.
 pub mod tokens;
@@ -153,7 +159,7 @@ pub use theme::{
     is_canonical_color_token, is_canonical_length_token, is_canonical_token, light_theme,
     set_idea_theme, theme_color, theme_length, Colors, Effects, IdeaTheme, IdeaThemeDefaults,
     IdeaThemeRef, IntentColors, Intents, Palette, Radius, Spacing, Typography,
-    CANONICAL_EFFECT_TOKENS, CANONICAL_INTENT_TOKENS, CANONICAL_SOFT_STATE_TOKENS, CANONICAL_LENGTH_TOKENS, CANONICAL_NEUTRAL_TOKENS, CANONICAL_PALETTE_TOKENS,
+    CANONICAL_EFFECT_TOKENS, CANONICAL_INTENT_TOKENS, CANONICAL_SOFT_STATE_TOKENS, CANONICAL_TONE_ALIAS_TOKENS, CANONICAL_LENGTH_TOKENS, CANONICAL_NEUTRAL_TOKENS, CANONICAL_PALETTE_TOKENS,
     DEFAULT_FONT_STACK, INTENT_NAMES, INTENT_SLOTS, PALETTE_NAMES,
 };
 

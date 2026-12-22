@@ -416,11 +416,17 @@ mod tests {
         installed_sorted.sort_unstable();
 
         // The soft fills' hover / pressed steps are computed from each
-        // theme, not fields of it, so the vocabulary has no accessor for
-        // them; they are reached by name (`canonical_color`).
+        // theme, not fields of it, and the intents' palette aliases repeat
+        // the intent fields under the palette group's names, so the
+        // vocabulary has no accessor for either; they are reached by name
+        // (`canonical_color`, a tone template).
         let missing: Vec<_> = installed_sorted
             .iter()
-            .filter(|n| !declared.contains(n) && !crate::theme::CANONICAL_SOFT_STATE_TOKENS.contains(n))
+            .filter(|n| {
+                !declared.contains(n)
+                    && !crate::theme::CANONICAL_SOFT_STATE_TOKENS.contains(n)
+                    && !crate::theme::CANONICAL_TONE_ALIAS_TOKENS.contains(n)
+            })
             .collect();
         assert!(missing.is_empty(), "installed but not referenceable from IdeaTokens: {missing:?}");
         let unreachable: Vec<_> =
