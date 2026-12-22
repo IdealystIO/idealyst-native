@@ -2354,6 +2354,20 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `@media` blocks into the page head.
   [Design primitives spec](docs/specs/3868-design-primitives.md#54-sheets).
 
+- **Format 3 themes and modes at run time** (`design-live` minor;
+  #3876). `design_live::theme` installs a resolved format-3 theme through
+  core's own token calls, as a `#[derive(Tokens)]` theme's
+  `follow_system` does: every mode becomes a `ThemePalette` of plain
+  tokens (tone tokens and derived colours included), the starting mode
+  is installed (the OS's when the theme's default is `system`), and every
+  mode is declared, so a static render writes a `prefers-color-scheme`
+  block and a published page follows the reader's OS with no script. The
+  returned handle follows the OS scheme, selects a named mode, returns to
+  `System`, and swaps themes. A switch writes only the tokens whose value
+  changes, so mounted nodes re-tint in place and keep their state and
+  scroll.
+  [Design primitives spec](docs/specs/3868-design-primitives.md#42-the-model).
+
 - **`display: none`** (`runtime-shared` minor, `runtime-layout` minor,
   `css` minor, `wire` minor, `dev-client` / `dev-server` patch,
   `backend-ios-core` / `backend-ios-mobile` / `backend-macos` /

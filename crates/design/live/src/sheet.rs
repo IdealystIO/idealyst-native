@@ -191,6 +191,18 @@ pub fn rules(block: &Rules, m: &Manifest, fallbacks: &Fallbacks, at: &str) -> Re
     Cx { m, fallbacks, used: &mut used }.rules(block, at)
 }
 
+/// One whole model value (`{"px": 4}`, `{"full": true}`) as the serde
+/// form of `shape`: how [`crate::theme`] reads a token's value with the
+/// same conversion the sheets use. A token reference is refused here
+/// (a token's value is a literal).
+pub(crate) fn literal(v: &Json, shape: &Shape, m: &Manifest) -> Result<Json, String> {
+    if is_token(v) {
+        return Err(format!("expected a literal, got the token reference `{v}`"));
+    }
+    let mut used = Fallbacks::new();
+    Cx { m, fallbacks: &Fallbacks::new(), used: &mut used }.value(v, shape, true)
+}
+
 fn breakpoint(name: &str, at: &str) -> Result<Breakpoint, SheetError> {
     Breakpoint::from_axis_name(&format!("__bp_{name}"))
         .ok_or_else(|| err(at, format!("`{name}` is not a breakpoint (sm, md, lg, xl)")))

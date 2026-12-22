@@ -45,6 +45,7 @@ use runtime_core::{component, ui, Element, ReadSignal};
 use runtime_vocabulary::ComponentSet;
 
 pub mod sheet;
+pub mod theme;
 mod state;
 pub mod walk;
 
