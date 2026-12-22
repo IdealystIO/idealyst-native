@@ -1,0 +1,46 @@
+# scene-parity FULL-OP NEW-CORE override — scenario `nav_swap_select`, mode `spliced`
+#
+# Sanctioned divergences only (README + the FULL_NEWCORE_OVERRIDES
+# docs): teardown release interleaving (#5, old LIFO vs new
+# creation-order effect free — same release SET, only the order
+# within teardown windows); where noted, cross-effect firing order
+# across sibling effects (#3); and, for the presence pairs, the
+# Dyn-driver + retire-hook re-expression (#6 — hole structural
+# path, retire-owned detach; identical apply_presence sequence);
+# and post-freeze fixes to a SHARED runtime-shared rule constant
+# (#7 — apply_style payload fields only, op stream unchanged;
+# each instance is listed in the README).
+# Regenerate: UPDATE_NEWCORE_GOLDENS=1 cargo test -p scene-parity
+
+== mount ==
+create n0 view
+apply_style n0 {flex_direction: Some(Column), flex_grow: Some(Literal(1.0)), width: Some(Literal(Percent(100.0))), height: Some(Literal(Percent(100.0))), min_height: Some(Literal(Px(0.0)))}
+create n1 view
+create n2 text "chrome"
+insert n1 <- n2
+create n3 view
+mark_container n3
+apply_style n3 {flex_direction: Some(Column), flex_grow: Some(Literal(1.0)), flex_shrink: Some(Literal(1.0)), flex_basis: Some(Literal(Px(0.0))), min_width: Some(Literal(Px(0.0))), min_height: Some(Literal(Px(0.0)))}
+insert n1 <- n3
+insert n0 <- n1
+create n4 view
+create n5 text "home"
+insert n4 <- n5
+apply_style n4 {background: Some(Literal(Color("#111111"))), width: Some(Literal(Px(10.0)))}
+clear_children n3
+insert n3 <- n4
+
+== select about (fresh mount + outlet swap) ==
+create n6 view
+create n7 text "about"
+insert n6 <- n7
+apply_style n6 {background: Some(Literal(Color("#222222"))), width: Some(Literal(Px(20.0)))}
+clear_children n3
+insert n3 <- n6
+
+== select home (cached re-insert, no creates) ==
+clear_children n3
+insert n3 <- n4
+
+== select home again (no-op) ==
+(no structural ops)

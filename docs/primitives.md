@@ -1392,6 +1392,13 @@ SwapNavigator::new(&home)
     .bind(nav.clone());
 ```
 
+Screens build **inside the layout's context**: the navigator builds the
+layout first and then every screen in the context frame its outlet sits
+in. A screen can `inject` anything the layout (or a component wrapping
+the outlet in it) `provide`s, as well as `SwapNav` / `StackNav`. A
+navigator inside the chrome, away from the outlet, doesn't see the
+launch path; it starts on its configured initial.
+
 Three properties follow from the handler design:
 
 - **Dispatch is handler-safe.** `on_select`, `pop`, and

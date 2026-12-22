@@ -1547,19 +1547,20 @@ fn insert_at_removes_stale_ssr_node_on_divergence_remount() {
 /// subtree of a navigator app logged `[hydrate] SSR/client diverge` and
 /// remounted instead of adopting).
 ///
-/// The navigator handlers realize the initial SCREEN before the author
-/// layout builds the outlet, but the SSR document nests the screen
-/// INSIDE the outlet. Without cursor steering the screen build consumed
-/// the outlet's node and every later view adopted its parent's node —
-/// a whole-page one-level shift that cascaded into remounts at every
-/// span-vs-div boundary.
+/// The navigator handlers build the author layout (and its outlet)
+/// BEFORE the initial screen, but the SSR document nests the screen
+/// INSIDE the outlet, after which the layout's later chrome follows.
+/// Without steering, the layout build descended into the outlet and its
+/// post-outlet chrome adopted the screen's nodes, and the screen build
+/// then adopted whatever sat after the layout — a shift that cascaded
+/// into remounts at every span-vs-div boundary.
 ///
 /// This test replays the navigator's exact create order against an
 /// SSR-shaped document and asserts every node adopts its true
-/// counterpart: begin() steers the cursor to the marked outlet's first
-/// child for the screen build, end() restores it, the layout build
-/// adopts the outlet WITHOUT descending into its consumed subtree, and
-/// post-outlet chrome still adopts.
+/// counterpart: reserve() marks the outlet consumed so the layout build
+/// adopts it WITHOUT descending into its subtree and post-outlet chrome
+/// still adopts; begin() then steers the cursor to the outlet's first
+/// child for the screen build and end() restores it.
 #[cfg(feature = "hydrate")]
 #[wasm_bindgen_test]
 fn regression_nav_screen_cursor_steering_adopts_out_of_order_build() {
@@ -1567,7 +1568,7 @@ fn regression_nav_screen_cursor_steering_adopts_out_of_order_build() {
     let doc = web_glue::dom::window().unwrap().document().unwrap();
     let app = doc.get_element_by_id("app").unwrap();
 
-    // SSR document for a stack navigator whose layout is
+    // SSR document for a navigator whose layout is
     // [outlet, chrome-after]: the screen (with a text span) nests
     // inside the marked outlet.
     app.set_inner_html(
@@ -1579,30 +1580,9 @@ fn regression_nav_screen_cursor_steering_adopts_out_of_order_build() {
 
     let mut backend = WebBackend::hydrate("#app");
 
-    // Navigator mount order: root → (steered) screen → layout.
+    // Navigator mount order: root → reserve → layout → (steered) screen.
     let root = backend.create_view_impl(&Default::default());
-    backend.hydrate_nav_screen_begin_impl(&root, "");
-
-    // Screen build. Pre-fix this create adopted the OUTLET node (the
-    // one-level shift); it must adopt the screen root.
-    let screen = backend.create_view_impl(&Default::default());
-    assert!(
-        screen
-            .dyn_ref::<web_glue::dom::Element>()
-            .unwrap()
-            .is_same_node(Some(ssr_screen.as_ref())),
-        "the steered screen build must adopt the server's screen root, \
-         not the outlet (the one-level-shift bug)",
-    );
-    // The screen's text leaf adopts the span inside it.
-    let txt = crate::primitives::text::create(&mut backend, "hi");
-    assert_eq!(
-        txt.unchecked_ref::<web_glue::dom::Element>().tag_name().to_lowercase(),
-        "span",
-        "screen text adopts the SSR span",
-    );
-
-    backend.hydrate_nav_screen_end_impl();
+    backend.hydrate_nav_outlet_reserve_impl(&root, "");
 
     // Layout build: the outlet adopts its own node…
     let outlet = backend.create_view_impl(&Default::default());
@@ -1611,9 +1591,9 @@ fn regression_nav_screen_cursor_steering_adopts_out_of_order_build() {
             .dyn_ref::<web_glue::dom::Element>()
             .unwrap()
             .is_same_node(Some(ssr_outlet.as_ref())),
-        "the layout build must adopt the outlet node after the restore",
+        "the layout build must adopt the outlet node",
     );
-    // …and the cursor SKIPS the outlet's consumed subtree, so the
+    // …and the cursor SKIPS the outlet's reserved subtree, so the
     // chrome sibling adopts its own node instead of the screen's.
     let chrome = backend.create_view_impl(&Default::default());
     assert!(
@@ -1622,8 +1602,27 @@ fn regression_nav_screen_cursor_steering_adopts_out_of_order_build() {
             .unwrap()
             .is_same_node(Some(ssr_chrome.as_ref())),
         "post-outlet chrome must adopt its own node — descending into the \
-         consumed outlet subtree would re-shift everything after it",
+         reserved outlet subtree would shift everything after it",
     );
+
+    backend.hydrate_nav_screen_begin_impl(&root, "");
+    // Screen build: must adopt the screen root inside the outlet.
+    let screen = backend.create_view_impl(&Default::default());
+    assert!(
+        screen
+            .dyn_ref::<web_glue::dom::Element>()
+            .unwrap()
+            .is_same_node(Some(ssr_screen.as_ref())),
+        "the steered screen build must adopt the server's screen root",
+    );
+    // The screen's text leaf adopts the span inside it.
+    let txt = crate::primitives::text::create(&mut backend, "hi");
+    assert_eq!(
+        txt.unchecked_ref::<web_glue::dom::Element>().tag_name().to_lowercase(),
+        "span",
+        "screen text adopts the SSR span",
+    );
+    backend.hydrate_nav_screen_end_impl();
 
     // Clean adoption throughout: no remount armed anywhere.
     assert!(
@@ -1637,10 +1636,10 @@ fn regression_nav_screen_cursor_steering_adopts_out_of_order_build() {
 }
 
 /// Degraded-mode companion: a document WITHOUT the outlet marker (an
-/// SSR build predating it) must not shift-adopt. `begin` parks the
-/// cursor so the screen builds fresh, `end` restores it, and the layout
-/// build still adopts the outlet node — the screen is swapped in by the
-/// navigator's `show_in_outlet` (clear + insert), chrome still adopts.
+/// SSR build predating it) must not shift-adopt. Nothing is reserved,
+/// the layout build adopts the outlet node, `begin` parks the cursor so
+/// the screen builds fresh, and `end` restores it — the screen is
+/// swapped in by the navigator's `show_in_outlet` (clear + insert).
 #[cfg(feature = "hydrate")]
 #[wasm_bindgen_test]
 fn nav_screen_steering_without_marker_builds_screen_fresh_and_layout_adopts() {
@@ -1652,31 +1651,33 @@ fn nav_screen_steering_without_marker_builds_screen_fresh_and_layout_adopts() {
         r#"<div class="navroot"><div class="outlet"><div class="screen"></div></div></div>"#,
     );
     let ssr_outlet = doc.query_selector("#app .outlet").unwrap().unwrap();
+    let ssr_screen = doc.query_selector("#app .screen").unwrap().unwrap();
 
     let mut backend = WebBackend::hydrate("#app");
 
     let root = backend.create_view_impl(&Default::default());
-    backend.hydrate_nav_screen_begin_impl(&root, "");
-    // No marker → parked cursor → fresh build (NOT an adoption of the
-    // outlet, which is the shift this whole fix removes).
-    let screen = backend.create_view_impl(&Default::default());
-    assert!(
-        !screen
-            .dyn_ref::<web_glue::dom::Element>()
-            .unwrap()
-            .is_same_node(Some(ssr_outlet.as_ref())),
-        "without the marker the screen must build fresh, never consume the outlet",
-    );
-    backend.hydrate_nav_screen_end_impl();
-
+    backend.hydrate_nav_outlet_reserve_impl(&root, "");
     let outlet = backend.create_view_impl(&Default::default());
     assert!(
         outlet
             .dyn_ref::<web_glue::dom::Element>()
             .unwrap()
             .is_same_node(Some(ssr_outlet.as_ref())),
-        "the layout build adopts the outlet after the restore",
+        "the layout build adopts the outlet",
     );
+
+    backend.hydrate_nav_screen_begin_impl(&root, "");
+    // No marker → parked cursor → fresh build (never an adoption of a
+    // server node it can't place).
+    let screen = backend.create_view_impl(&Default::default());
+    assert!(
+        !screen
+            .dyn_ref::<web_glue::dom::Element>()
+            .unwrap()
+            .is_same_node(Some(ssr_screen.as_ref())),
+        "without the marker the screen must build fresh",
+    );
+    backend.hydrate_nav_screen_end_impl();
 
     crate::scheduler::end_hydration_buffering();
 }

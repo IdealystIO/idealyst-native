@@ -74,19 +74,18 @@
 //!
 //! # Navigator adoption (cursor steering)
 //!
-//! The vocabulary navigator handlers realize the initial SCREEN before
-//! the author layout builds the outlet (screens must resolve the launch
-//! URL before chrome), while the server document nests the screen
-//! INSIDE the outlet — an out-of-document-order build that would shift
-//! the adoption cursor one level for the whole page (every view adopts
-//! its parent's node until the first tag break, then the remount
-//! cascade). Closed by cursor steering: SSR stamps every outlet with
-//! `data-iy-nav-outlet="<base>"`
-//! (`LifecycleOps::annotate_nav_outlet`), and the handlers bracket the
-//! initial-screen realize with `hydrate_nav_screen_begin`/`_end` — the
-//! web impls jump the cursor to the marked outlet's first child for the
-//! screen build, restore it for the layout build, and skip the
-//! outlet's consumed subtree when the layout adopts it. Pinned by
+//! The vocabulary navigator handlers build the author layout (with the
+//! outlet) before the initial SCREEN, so the screen can see what the
+//! layout provides, while the server document nests the screen INSIDE
+//! the outlet — an out-of-document-order build that would shift the
+//! adoption cursor for the whole page (chrome after the outlet adopts
+//! screen nodes, then the remount cascade). Closed by cursor steering:
+//! SSR stamps every outlet with `data-iy-nav-outlet="<base>"`
+//! (`LifecycleOps::annotate_nav_outlet`); before the layout the
+//! handlers call `hydrate_nav_outlet_reserve`, so the layout adopts the
+//! outlet without descending into its subtree, and they bracket the
+//! initial-screen realize with `hydrate_nav_screen_begin`/`_end`, which
+//! jump the cursor to the marked outlet's first child and back. Pinned by
 //! `tests.rs::regression_nav_screen_cursor_steering_adopts_out_of_order_build`
 //! and backend-ssr's `newcore_nav_outlet_marker` suite. A document
 //! without the marker (from an SSR build predating it) degrades

@@ -248,28 +248,34 @@ pub trait LifecycleOps: Host {
     /// build captures the outlet node.
     fn annotate_nav_outlet(&mut self, _outlet: &Self::Node, _base: &str) {}
 
-    /// HYDRATION cursor steering, part 1 of 2. The navigator handlers
-    /// realize the initial screen BEFORE the author layout builds the
-    /// outlet (the mount-order contract: screens must resolve the launch
-    /// URL before chrome), but the server document nests the screen
-    /// INSIDE the outlet. Adoption walks in `create_*` order, so without
-    /// intervention the screen build would consume the outlet's node and
-    /// shift the whole subtree one level (the `[hydrate] diverge` remount
-    /// cascade). A hydrating backend implements this to (a) save the
-    /// adoption cursor, (b) move it to the server-rendered screen
-    /// position — the first element child of the outlet matching
-    /// `[NAV_OUTLET_HYDRATION_ATTR = base]` under `root` — and (c) mark
-    /// that outlet so the later layout-build adoption skips its
-    /// already-consumed subtree. Default no-op (non-hydrating backends,
-    /// and any backend outside its adoption pass).
+    /// HYDRATION, step 1 of 3: called before the author layout builds.
+    /// The navigator handlers build the layout FIRST and the initial
+    /// screen after it, inside the outlet's context (so a screen sees
+    /// what the layout's components `provide`). The server document
+    /// nests the screen inside the outlet, and adoption walks in
+    /// `create_*` order, so the layout build would otherwise descend
+    /// into the outlet's server children and try to adopt the screen's
+    /// nodes as whatever the layout creates next. A hydrating backend
+    /// implements this to find the outlet under `root`
+    /// (`[NAV_OUTLET_HYDRATION_ATTR = base]`) and mark it, so the layout
+    /// adopts the outlet node itself and skips past its subtree. Default
+    /// no-op (non-hydrating backends, and any backend outside its
+    /// adoption pass).
+    fn hydrate_nav_outlet_reserve(&mut self, _root: &Self::Node, _base: &str) {}
+
+    /// HYDRATION, step 2 of 3: called after the layout, around the initial
+    /// screen's build. A hydrating backend saves the adoption cursor and
+    /// moves it to the server-rendered screen position, the first element
+    /// child of the outlet [`Self::hydrate_nav_outlet_reserve`] marked.
+    /// Default no-op.
     ///
     /// Must be paired with [`Self::hydrate_nav_screen_end`]; calls nest
     /// (a navigator mounted inside a screen brackets its own pair).
     fn hydrate_nav_screen_begin(&mut self, _root: &Self::Node, _base: &str) {}
 
-    /// HYDRATION cursor steering, part 2 of 2: restore the adoption
-    /// cursor saved by the matching [`Self::hydrate_nav_screen_begin`],
-    /// so the author-layout build that follows adopts from where the
-    /// navigator's first layout node actually sits. Default no-op.
+    /// HYDRATION, step 3 of 3: restore the adoption cursor saved by the
+    /// matching [`Self::hydrate_nav_screen_begin`], so whatever mounts
+    /// after the navigator adopts from where it actually sits. Default
+    /// no-op.
     fn hydrate_nav_screen_end(&mut self) {}
 }

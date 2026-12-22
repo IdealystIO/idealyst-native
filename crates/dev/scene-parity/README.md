@@ -298,8 +298,8 @@ same override machinery). ONE new full-op divergence:
    effects in creation order and merges the absorbed component scope
    (which owns the marker probe) after them — marker and unstyle swap
    places WITHIN the release window, and nothing else moves. The third
-   navigator scenario (`nav_swap_select`) has no teardown window and
-   matches the shared golden byte-for-byte.
+   navigator scenario (`nav_swap_select`) has no teardown window; it is
+   an override only for the mount order (#11).
 
 6. **Presence re-expressed on the Dyn driver + retire hook.** The old
    walker's presence arm manages its child directly on the placeholder
@@ -399,6 +399,20 @@ same override machinery). ONE new full-op divergence:
     *Pinned by:* `goldens_full_newcore/full_prop_updates.spliced.golden`
     (one `text_input`) and `full_static_kitchen_sink.spliced.golden` (one
     `text_input`, one `text_area`).
+
+11. **A navigator builds its layout before its initial screen
+    (post-freeze behaviour).** The walker mounted root → initial screen
+    → layout with outlet → seat. The navigator handlers now mount root →
+    layout with outlet → initial screen → seat, so every screen builds
+    in the context frame its outlet sits in and can `inject` what the
+    layout provides (#3856). The op stream moves the layout's creates,
+    its `mark_container` / outlet `apply_style` and its `insert`s ahead
+    of the screen's, and node ids renumber to match. The same ops run,
+    and the seat (`clear_children` + `insert` into the outlet) still
+    comes last.
+    *Pinned by:* `goldens_full_newcore/nav_swap_select.spliced.golden`,
+    and the two navigator overrides already listed for #5
+    (`nav_swap_dispose_evict.spliced`, `nav_stack_push_pop.spliced`).
 
    All the pairs above are the closed `FULL_NEWCORE_OVERRIDES` set.
 

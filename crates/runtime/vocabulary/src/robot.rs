@@ -814,44 +814,6 @@ pub(crate) fn drawn_elsewhere<R>(f: impl FnOnce() -> R) -> R {
     out
 }
 
-/// The elements registered directly under `id`, in order.
-pub(crate) fn children_of(id: ElementId) -> Vec<ElementId> {
-    REGISTRY.with(|r| r.borrow().get(id).map(|e| e.children.clone()).unwrap_or_default())
-}
-
-/// Move `ids` (with their subtrees) to the captured position, after
-/// whatever is already registered there. For content mounted before the
-/// place it is shown in existed: a navigator's first screen is built
-/// before the layout holding its outlet.
-pub(crate) fn move_under(ids: &[ElementId], to: &CapturedParent) {
-    let Frame { id: new_parent, region, .. } = &to.0;
-    REGISTRY.with(|r| {
-        let mut reg = r.borrow_mut();
-        for &id in ids {
-            let Some(old) = reg.get(id).map(|e| e.parent) else { continue };
-            if let Some(Some(p)) = old.and_then(|p| reg.entries.get_mut(p.0 as usize)) {
-                p.children.retain(|c| *c != id);
-            }
-            let order = match region {
-                Some(region) => {
-                    let n = region.next.get();
-                    region.next.set(n + 1);
-                    (region.base, n)
-                }
-                None => (next_seq(), 0),
-            };
-            if let Some(Some(e)) = reg.entries.get_mut(id.0 as usize) {
-                e.parent = *new_parent;
-                e.order = order;
-            }
-            if let Some(pid) = new_parent {
-                reg.link_child(*pid, id, order);
-            }
-        }
-    });
-    bump_revision();
-}
-
 /// Run `f` registering at the captured position.
 pub fn with_captured_parent<R>(captured: &CapturedParent, f: impl FnOnce() -> R) -> R {
     PARENT_STACK.with(|s| s.borrow_mut().push(captured.0.clone()));

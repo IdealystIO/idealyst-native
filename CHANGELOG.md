@@ -11,6 +11,21 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **Navigator screens see what their layout provides** (`runtime-vocabulary`
+  minor; `backend-web` patch; #3856). A navigator built its first screen
+  before its layout, and later screens in its own context, so a screen's
+  `inject` of something the layout `provide`s (an app shell's state, a
+  theme override around the outlet) came back `None`, and the first
+  screen couldn't inject `SwapNav` / `StackNav` either. Now the layout
+  builds first and every screen builds in the context its outlet sits in.
+  If the layout provides a type that is also provided above the
+  navigator, screens now get the layout's value. Effects in the chrome are
+  created before those in the first screen. A root navigator still keeps
+  the launch path from a navigator in its chrome. `LifecycleOps` gains
+  `hydrate_nav_outlet_reserve` (no-op default), which the web backend uses
+  to keep hydration lined up with the new order.
+  [Navigation](docs/primitives.md#navigation--swap--stack--the-outlet).
+
 - **design-mcp designs in format 3; format 2 and the kit tier are
   retired** (`design-mcp` major, `design-model` minor; #3879).
   `design_new`, `design_get`, `design_edit`, `design_check` and

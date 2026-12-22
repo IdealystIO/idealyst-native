@@ -68,6 +68,10 @@ impl SwapNavigatorBuilder {
     /// Set the author layout — owns the chrome tree, splats
     /// [`navigator_outlet`] where the active screen renders, reads
     /// `inject::<SwapNav>()` for state + `on_select`.
+    ///
+    /// The layout builds before any screen, and screens build in the
+    /// outlet's context: a screen injects what the layout provides
+    /// around the outlet, and `SwapNav` itself.
     pub fn layout(mut self, f: impl Fn() -> Element + 'static) -> Self {
         self.prim.layout = Some(Rc::new(f));
         self
@@ -175,7 +179,10 @@ impl StackNavigatorBuilder {
         self
     }
 
-    /// Set the author layout (reads `inject::<StackNav>()`).
+    /// Set the author layout (reads `inject::<StackNav>()`). Screens
+    /// build in the outlet's context, so they inject what the layout
+    /// provides around it, and `StackNav` (see
+    /// [`SwapNavigatorBuilder::layout`]).
     pub fn layout(mut self, f: impl Fn() -> Element + 'static) -> Self {
         self.prim.layout = Some(Rc::new(f));
         self

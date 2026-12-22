@@ -1827,17 +1827,17 @@ pub const NAV_ROOT_HYDRATION_CLASS: &str = "idealyst-nav-root";
 /// (`""` for the root navigator, `"/settings"` for one nested under
 /// that prefix). Stamped server-side via
 /// `LifecycleOps::annotate_nav_outlet`; consumed client-side by
+/// `LifecycleOps::hydrate_nav_outlet_reserve` and
 /// `LifecycleOps::hydrate_nav_screen_begin`.
 ///
-/// Why it exists: the navigator handlers realize the initial SCREEN
-/// *before* the author layout builds the outlet (the mount-order
-/// contract — screens must peek the launch URL before chrome), but the
-/// server DOCUMENT nests the screen *inside* the outlet. Hydration
-/// adopts in `create_*` order, so without a cursor jump the screen
-/// build consumes the outlet's node and the whole subtree shifts one
-/// level — the `[hydrate] SSR/client diverge` remount cascade. The
-/// marker lets the hydrating client find where the server put the
-/// screen and steer the adoption cursor there for the screen build.
+/// Why it exists: the navigator handlers build the author layout (with
+/// the outlet) *before* the initial SCREEN, but the server DOCUMENT
+/// nests the screen *inside* the outlet. Hydration adopts in `create_*`
+/// order, so without help the layout's later chrome adopts the screen's
+/// nodes and the screen then adopts whatever follows — the
+/// `[hydrate] SSR/client diverge` remount cascade. The marker lets the
+/// hydrating client find the outlet, skip its subtree during the
+/// layout build and steer the cursor into it for the screen build.
 /// The base is the value so nested navigators resolve their OWN outlet
 /// (a nested navigator's base strictly extends its parent's, and
 /// `querySelector` under the navigator's adopted root sees only its

@@ -996,6 +996,13 @@ impl caps::LifecycleOps for WebBackend {
         WebBackend::is_hydrating_impl(self)
     }
 
+    fn hydrate_nav_outlet_reserve(&mut self, root: &Self::Node, base: &str) {
+        #[cfg(feature = "hydrate")]
+        WebBackend::hydrate_nav_outlet_reserve_impl(self, root, base);
+        #[cfg(not(feature = "hydrate"))]
+        let _ = (root, base);
+    }
+
     fn hydrate_nav_screen_begin(&mut self, root: &Self::Node, base: &str) {
         #[cfg(feature = "hydrate")]
         WebBackend::hydrate_nav_screen_begin_impl(self, root, base);

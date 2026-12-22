@@ -27,10 +27,11 @@
 //! inside the scroll view's handler would never reach an outlet inside a
 //! component under it; the synchronous stack does.
 //!
-//! Targets resolve LAZILY: a navigator's target is empty while its first
-//! screen realizes (the screen is built before the layout, per the mount
-//! order) and is filled when the outlet is captured, so a nested navigator
-//! holds the target, not what it resolved to at its own mount.
+//! Targets resolve LAZILY: a navigator's target is filled when its outlet
+//! is captured (the layout builds before any screen), and a nested
+//! navigator holds its parent's target, not what it resolved to at its own
+//! mount, so a target that changes hands later still reaches the right
+//! scroller.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

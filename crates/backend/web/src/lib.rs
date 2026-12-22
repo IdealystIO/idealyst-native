@@ -882,18 +882,40 @@ impl WebBackend {
         None
     }
 
-    /// NAVIGATOR cursor steering, part 1 (see
-    /// `runtime_vocabulary::caps::LifecycleOps::hydrate_nav_screen_begin`
-    /// for the contract): the navigator realizes its initial screen
-    /// BEFORE the layout builds the outlet, but the SSR document nests
-    /// the screen INSIDE the outlet. Save the cursor, move it to the
+    /// The navigator's server-rendered outlet under `root`: the element
+    /// stamped `data-iy-nav-outlet="<base>"`.
+    #[cfg(feature = "hydrate")]
+    fn hydration_nav_outlet(root: &Node, base: &str) -> Option<web_glue::dom::Element> {
+        let attr = runtime_shared::primitives::navigator::NAV_OUTLET_HYDRATION_ATTR;
+        root.dyn_ref::<web_glue::dom::Element>()
+            .and_then(|el| el.query_selector(&format!("[{attr}=\"{base}\"]")).ok().flatten())
+    }
+
+    /// NAVIGATOR steering, step 1 (contract:
+    /// `runtime_vocabulary::caps::LifecycleOps::hydrate_nav_outlet_reserve`):
+    /// the navigator builds its layout BEFORE the initial screen, but the
+    /// SSR document nests the screen INSIDE the outlet. Remember the
+    /// outlet so the layout's adoption of it skips the subtree the screen
+    /// build adopts afterwards (`hydrate_next`). Without the marker
+    /// (a document from an SSR build predating it) nothing is reserved.
+    #[cfg(feature = "hydrate")]
+    pub fn hydrate_nav_outlet_reserve_impl(&mut self, root: &Node, base: &str) {
+        if !self.hydrating || self.hydration_suppress {
+            return;
+        }
+        if let Some(outlet) = Self::hydration_nav_outlet(root, base) {
+            self.hydration_consumed_outlets.push(outlet.unchecked_into());
+        }
+    }
+
+    /// NAVIGATOR steering, step 2 (contract:
+    /// `runtime_vocabulary::caps::LifecycleOps::hydrate_nav_screen_begin`):
+    /// after the layout, save the cursor and move it to the
     /// server-rendered screen position (first element child of the
-    /// outlet stamped `data-iy-nav-outlet="<base>"` under `root`), and
-    /// remember the outlet so its later adoption skips the consumed
-    /// subtree. When the marker is missing (document from an SSR build
-    /// predating it), the cursor is parked instead — the screen builds
-    /// fresh and `show_in_outlet`'s clear-and-insert swaps it in for the
-    /// server's copy, while the chrome around it still adopts.
+    /// outlet step 1 reserved). When the marker is missing, the cursor is
+    /// parked instead — the screen builds fresh and `show_in_outlet`'s
+    /// clear-and-insert swaps it in for the server's copy, while the
+    /// chrome around it still adopted.
     #[cfg(feature = "hydrate")]
     pub fn hydrate_nav_screen_begin_impl(&mut self, root: &Node, base: &str) {
         if !self.hydrating {
@@ -906,31 +928,20 @@ impl WebBackend {
             self.hydration_nav_saved.push((false, None));
             return;
         }
-        let attr = runtime_shared::primitives::navigator::NAV_OUTLET_HYDRATION_ATTR;
-        let outlet = root
-            .dyn_ref::<web_glue::dom::Element>()
-            .and_then(|el| el.query_selector(&format!("[{attr}=\"{base}\"]")).ok().flatten());
-        match outlet {
-            Some(outlet) => {
-                self.hydration_nav_saved.push((true, self.hydration_cursor.take()));
-                self.hydration_cursor =
-                    outlet.first_element_child().map(|e| e.unchecked_into::<web_glue::dom::Node>());
-                self.hydration_consumed_outlets.push(outlet.unchecked_into());
-            }
-            None => {
-                // No marker — park the cursor for the screen build
-                // (fresh-build fallback), restore it for the layout.
-                self.hydration_nav_saved.push((true, self.hydration_cursor.take()));
-            }
+        self.hydration_nav_saved.push((true, self.hydration_cursor.take()));
+        // No marker — the cursor stays parked for a fresh screen build.
+        if let Some(outlet) = Self::hydration_nav_outlet(root, base) {
+            self.hydration_cursor =
+                outlet.first_element_child().map(|e| e.unchecked_into::<web_glue::dom::Node>());
         }
     }
 
-    /// NAVIGATOR cursor steering, part 2: restore the cursor saved by
-    /// the matching [`Self::hydrate_nav_screen_begin_impl`] so the
-    /// author-layout build adopts from the navigator's first layout
-    /// node. Any mismatch state armed inside the screen walk is cleared
-    /// with it — the screen subtree is done; a pending flag must not
-    /// leak into the layout build's first create.
+    /// NAVIGATOR steering, step 3: restore the cursor saved by the
+    /// matching [`Self::hydrate_nav_screen_begin_impl`], which sits past
+    /// the navigator's layout, so what mounts after the navigator adopts
+    /// from there. Any mismatch state armed inside the screen walk is
+    /// cleared with it — the screen subtree is done; a pending flag must
+    /// not leak into the next create.
     #[cfg(feature = "hydrate")]
     pub fn hydrate_nav_screen_end_impl(&mut self) {
         if !self.hydrating {

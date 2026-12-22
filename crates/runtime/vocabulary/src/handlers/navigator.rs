@@ -6,9 +6,17 @@
 //! Each navigator is one ordinary registry handler. Handlers hold
 //! `Rc<RefCell<H>>` and borrow per call, so the author layout builds
 //! **synchronously inside the mount handler** — no deferral is needed to
-//! escape a backend borrow. The mount ORDER is root → initial screen →
-//! author style → chrome/outlet → seat; `crates/dev/scene-parity`'s
+//! escape a backend borrow. The mount ORDER is root → author style →
+//! chrome/outlet → initial screen → seat; `crates/dev/scene-parity`'s
 //! goldens pin it.
+//!
+//! The screen builds after the layout so it can build in the outlet's
+//! context frame (`OUTLET_FRAME`): every screen, the first and each one
+//! the driver mounts later, sees what the layout `provide`s around the
+//! outlet, plus the navigator's own `SwapNav`/`StackNav`, as if it were
+//! built in place. A root navigator hides the launch path while the
+//! layout builds, so a navigator in the chrome keeps its configured
+//! initial; the screens' navigators read the path afterwards.
 //!
 //! # Dispatch runs on the world's flush (handler-safety invariant)
 //!
@@ -232,11 +240,18 @@ runtime_tls::thread_local! {
     /// the outlet sat in (`nav_scroll`), so the navigator scrolls it.
     static OUTLET_SCROLL: RefCell<Vec<Rc<RefCell<Option<ScrollTarget>>>>> =
         const { RefCell::new(Vec::new()) };
+    /// Beside [`OUTLET_CAPTURE`], one slot per frame: the context frame
+    /// in force where the outlet was realized — the layout's own scope,
+    /// with everything it `provide`s. The navigator builds its screens
+    /// in that frame so a screen can `inject` what its layout provides.
+    static OUTLET_FRAME: RefCell<Vec<Rc<RefCell<Option<runtime_world::ContextFrame>>>>> =
+        const { RefCell::new(Vec::new()) };
 }
 
 struct OutletCaptureGuard<N: Clone + 'static> {
     cell: Rc<RefCell<Option<N>>>,
     scroll: Rc<RefCell<Option<ScrollTarget>>>,
+    frame: Rc<RefCell<Option<runtime_world::ContextFrame>>>,
     #[cfg(feature = "robot")]
     robot: Rc<RefCell<Option<crate::robot::CapturedParent>>>,
 }
@@ -247,6 +262,8 @@ impl<N: Clone + 'static> OutletCaptureGuard<N> {
         OUTLET_CAPTURE.with(|s| s.borrow_mut().push(Box::new(cell.clone())));
         let scroll: Rc<RefCell<Option<ScrollTarget>>> = Rc::new(RefCell::new(None));
         OUTLET_SCROLL.with(|s| s.borrow_mut().push(scroll.clone()));
+        let frame: Rc<RefCell<Option<runtime_world::ContextFrame>>> = Rc::new(RefCell::new(None));
+        OUTLET_FRAME.with(|s| s.borrow_mut().push(frame.clone()));
         #[cfg(feature = "robot")]
         let robot = {
             let robot = Rc::new(RefCell::new(None));
@@ -256,6 +273,7 @@ impl<N: Clone + 'static> OutletCaptureGuard<N> {
         OutletCaptureGuard {
             cell,
             scroll,
+            frame,
             #[cfg(feature = "robot")]
             robot,
         }
@@ -272,6 +290,11 @@ impl<N: Clone + 'static> OutletCaptureGuard<N> {
         self.scroll.borrow().clone()
     }
 
+    /// The context frame the outlet was realized in (the layout's).
+    fn outlet_frame(&self) -> Option<runtime_world::ContextFrame> {
+        self.frame.borrow().clone()
+    }
+
     /// The captured outlet node, or `None` if the built layout contained
     /// no `navigator_outlet()` (author forgot to splat it).
     fn take(self) -> Option<N> {
@@ -286,6 +309,9 @@ impl<N: Clone + 'static> Drop for OutletCaptureGuard<N> {
             s.borrow_mut().pop();
         });
         OUTLET_SCROLL.with(|s| {
+            s.borrow_mut().pop();
+        });
+        OUTLET_FRAME.with(|s| {
             s.borrow_mut().pop();
         });
         #[cfg(feature = "robot")]
@@ -310,20 +336,6 @@ fn at_outlet<R>(
         return crate::robot::with_captured_parent(&at, f);
     }
     f()
-}
-
-/// After the layout is built: move the first screen's elements (mounted
-/// before the outlet existed, so registered under the navigator) to the
-/// outlet's position, and register later screens there.
-#[cfg(feature = "robot")]
-fn seat_robot_screens(
-    robot_at: &RefCell<Option<crate::robot::CapturedParent>>,
-    at: Option<crate::robot::CapturedParent>,
-    first_screen: &[crate::robot::ElementId],
-) {
-    let Some(at) = at else { return };
-    crate::robot::move_under(first_screen, &at);
-    *robot_at.borrow_mut() = Some(at);
 }
 
 /// The surface a navigator falls back to when no scroll view encloses its
@@ -557,13 +569,16 @@ fn realize_screen<H: NavCaps + 'static>(
     params: Box<dyn Any>,
     query: QueryParams,
     overlay: Option<&Rc<StyleRules>>,
+    frame: Option<runtime_world::ContextFrame>,
 ) -> LiveScreen<H::Node> {
     let entry = screens
         .get(name)
         .unwrap_or_else(|| panic!("navigator: route '{name}' is not registered"));
     // Declared first, so it restores the context frame after everything
-    // below: this screen's provisions stay in this screen.
-    let _context = runtime_world::context_frame().install();
+    // below: this screen's provisions stay in this screen. The frame is
+    // the outlet's (`OUTLET_FRAME`): the screen builds as if in place,
+    // inside the layout, and injects what the layout provides.
+    let _context = frame.unwrap_or_else(runtime_world::context_frame).install();
     // Publish the base prefix for any navigator nested in THIS screen
     // (`current_nav_base()` reads it).
     //
@@ -1640,6 +1655,10 @@ struct SwapShared<H: NavCaps + 'static> {
     registry: Rc<Registry<H>>,
     screens: Rc<HashMap<&'static str, NavScreenEntry>>,
     outlet: RefCell<Option<H::Node>>,
+    /// The context frame screens build in: the outlet's (see
+    /// [`OUTLET_FRAME`]). `None` until the layout is built, or when the
+    /// layout has no outlet.
+    outlet_frame: RefCell<Option<runtime_world::ContextFrame>>,
     /// Where screens register in the robot's tree: the outlet's position
     /// (see [`OUTLET_ROBOT`]). `None` until the layout is built.
     #[cfg(feature = "robot")]
@@ -1778,6 +1797,7 @@ impl<H: NavCaps + 'static> SwapShared<H> {
                         params,
                         query,
                         None,
+                        self.outlet_frame.borrow().clone(),
                     )
                 },
             );
@@ -1814,9 +1834,7 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
     backend.borrow_mut().apply_style(&root, &navigator_fill_rules());
     // Identity registration (robot builds): the navigator surfaces as an
     // `ElementKind::Navigator` element; its layout registers under it.
-    // Every screen registers where the layout put the outlet (`at_outlet`):
-    // the first one is built before the layout, so it registers here and
-    // moves there once the layout is built (`seat_robot_screens`).
+    // Every screen registers where the layout put the outlet (`at_outlet`).
     #[cfg(feature = "robot")]
     let robot_reg = crate::robot::register_mount(
         &backend,
@@ -1873,6 +1891,7 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
         registry,
         screens: Rc::new(prim.config.screens),
         outlet: RefCell::new(None),
+        outlet_frame: RefCell::new(None),
         #[cfg(feature = "robot")]
         robot_at: RefCell::new(None),
         mounted: RefCell::new(HashMap::new()),
@@ -2067,43 +2086,6 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
         });
     }
 
-    // Initial screen — mounted BEFORE the author layout builds (screen
-    // ops precede chrome; the scene-parity goldens pin the order).
-    // Under SSR hydration the server document nests this screen inside
-    // the outlet (built below) — the begin/end pair steers the adoption
-    // cursor there and back. See `LifecycleOps::hydrate_nav_screen_begin`.
-    backend.borrow_mut().hydrate_nav_screen_begin(&root, &base);
-    let enclosing_scroll = nav_scroll::enclose(shared.scroll.target());
-    let initial = realize_screen(
-        &shared.backend,
-        &shared.registry,
-        &shared.screens,
-        &initial_path,
-        active_route,
-        active_path,
-        active_query,
-        shared.enclosing.clone(),
-        &link_activator,
-        initial_route,
-        initial_params,
-        initial_query,
-        None,
-    );
-    drop(enclosing_scroll);
-    backend.borrow_mut().hydrate_nav_screen_end();
-    // The first screen's elements, registered under the navigator until
-    // the layout below gives them the outlet's position.
-    #[cfg(feature = "robot")]
-    let first_screen = crate::robot::children_of(robot_reg.id());
-    // Root navigator: the nested subtree mounted synchronously above, so
-    // every nested navigator already peeked the launch URL. Clear the
-    // slot so a later rebuild isn't poisoned — holding the path for the
-    // navigators that mount later where no address bar can serve them.
-    if base.is_empty() {
-        inbound::hold_unreached_launch(peek_initial_path());
-        set_initial_path(None);
-    }
-
     if let Some(style) = prim.style {
         attach_style(&backend, &root, style);
     }
@@ -2182,6 +2164,19 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
     // Chrome links target this navigator too (a nav bar of
     // `link(route = …)`s) — same ownership.
     provide(link_activator.clone());
+    // Root navigator: the launch path is for the screens' navigators, not
+    // for one in the chrome (which never sat on the path) — hide it while
+    // the layout builds.
+    let launch = base.is_empty().then(|| {
+        let launch = peek_initial_path();
+        set_initial_path(None);
+        launch
+    });
+    // Under SSR hydration the server document nests the initial screen
+    // inside the outlet, which the layout adopts first: reserve the
+    // outlet's subtree for the screen build below. See
+    // `LifecycleOps::hydrate_nav_outlet_reserve`.
+    backend.borrow_mut().hydrate_nav_outlet_reserve(&root, &base);
     let guard = OutletCaptureGuard::<H::Node>::push();
     // `unanchored` for the same reason `realize_screen`'s body build is
     // (module docs): the author's chrome closure is a BUILD, and its
@@ -2197,6 +2192,7 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
     #[cfg(feature = "robot")]
     let outlet_robot = guard.robot_position();
     let around_outlet = guard.scroll_target();
+    *shared.outlet_frame.borrow_mut() = guard.outlet_frame();
     let outlet = guard.take();
     shared.scroll.seat(around_outlet, || outlet_surface(&backend, outlet.clone()));
     debug_assert!(
@@ -2218,7 +2214,53 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
     }
     *shared.outlet.borrow_mut() = outlet;
     #[cfg(feature = "robot")]
-    seat_robot_screens(&shared.robot_at, outlet_robot, &first_screen);
+    {
+        *shared.robot_at.borrow_mut() = outlet_robot;
+    }
+    if let Some(launch) = launch {
+        set_initial_path(launch);
+    }
+
+    // Initial screen — built AFTER the layout, in the outlet's context
+    // frame, so it injects what the layout provides (and this
+    // navigator's `SwapNav`). The begin/end pair steers the hydration
+    // cursor into the outlet the layout reserved and back. See
+    // `LifecycleOps::hydrate_nav_screen_begin`.
+    backend.borrow_mut().hydrate_nav_screen_begin(&root, &base);
+    let enclosing_scroll = nav_scroll::enclose(shared.scroll.target());
+    let initial = at_outlet(
+        #[cfg(feature = "robot")]
+        &shared.robot_at,
+        || {
+            realize_screen(
+                &shared.backend,
+                &shared.registry,
+                &shared.screens,
+                &initial_path,
+                active_route,
+                active_path,
+                active_query,
+                shared.enclosing.clone(),
+                &link_activator,
+                initial_route,
+                initial_params,
+                initial_query,
+                None,
+                shared.outlet_frame.borrow().clone(),
+            )
+        },
+    );
+    drop(enclosing_scroll);
+    backend.borrow_mut().hydrate_nav_screen_end();
+    // Root navigator: the nested subtree mounted synchronously above, so
+    // every nested navigator already peeked the launch URL. Clear the
+    // slot so a later rebuild isn't poisoned — holding the path for the
+    // navigators that mount later where no address bar can serve them.
+    if base.is_empty() {
+        inbound::hold_unreached_launch(peek_initial_path());
+        set_initial_path(None);
+    }
+
     // Seat the initial screen: cache under the RESOLVED url (deep-link
     // aware) and show it.
     let key = url_key(&initial_path);
@@ -2344,6 +2386,8 @@ struct StackShared<H: NavCaps + 'static> {
     screens: Rc<HashMap<&'static str, NavScreenEntry>>,
     base: String,
     outlet: RefCell<Option<H::Node>>,
+    /// See `SwapShared::outlet_frame`.
+    outlet_frame: RefCell<Option<runtime_world::ContextFrame>>,
     /// See `SwapShared::robot_at`.
     #[cfg(feature = "robot")]
     robot_at: RefCell<Option<crate::robot::CapturedParent>>,
@@ -2422,6 +2466,7 @@ impl<H: NavCaps + 'static> StackShared<H> {
                     params,
                     query,
                     Some(&self.screen_overlay),
+                    self.outlet_frame.borrow().clone(),
                 )
             },
         )
@@ -2801,6 +2846,7 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
         screens: Rc::new(prim.config.screens),
         base: base.clone(),
         outlet: RefCell::new(None),
+        outlet_frame: RefCell::new(None),
         #[cfg(feature = "robot")]
         robot_at: RefCell::new(None),
         stack: RefCell::new(Vec::new()),
@@ -2976,23 +3022,6 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
         });
     }
 
-    // Initial screen before chrome (scene-parity order). Under SSR
-    // hydration the server document nests this screen inside the outlet
-    // (built below) — the begin/end pair steers the adoption cursor
-    // there and back so the out-of-document-order build still adopts.
-    // See `LifecycleOps::hydrate_nav_screen_begin`.
-    backend.borrow_mut().hydrate_nav_screen_begin(&root, &base);
-    let initial = shared.mount(initial_route, &initial_path, initial_params, initial_query.clone());
-    backend.borrow_mut().hydrate_nav_screen_end();
-    #[cfg(feature = "robot")]
-    let first_screen = crate::robot::children_of(robot_reg.id());
-    // Root: clear the launch slot, holding an unreached path for late
-    // navigators (see the swap mount).
-    if base.is_empty() {
-        inbound::hold_unreached_launch(peek_initial_path());
-        set_initial_path(None);
-    }
-
     if let Some(style) = prim.style {
         attach_style(&backend, &root, style);
     }
@@ -3017,6 +3046,14 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
     });
     // Chrome links target this navigator too — same ownership.
     provide(link_activator.clone());
+    // Root: hide the launch path from the chrome (see the swap mount).
+    let launch = base.is_empty().then(|| {
+        let launch = peek_initial_path();
+        set_initial_path(None);
+        launch
+    });
+    // See `LifecycleOps::hydrate_nav_outlet_reserve` and the swap mount.
+    backend.borrow_mut().hydrate_nav_outlet_reserve(&root, &base);
     let guard = OutletCaptureGuard::<H::Node>::push();
     // `unanchored` — the chrome closure is a build, so its teardowns
     // belong to the navigator's `Realized`, not to whatever effect mounted
@@ -3029,6 +3066,7 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
     #[cfg(feature = "robot")]
     let outlet_robot = guard.robot_position();
     let around_outlet = guard.scroll_target();
+    *shared.outlet_frame.borrow_mut() = guard.outlet_frame();
     let outlet = guard.take();
     shared.scroll.seat(around_outlet, || outlet_surface(&backend, outlet.clone()));
     debug_assert!(
@@ -3047,7 +3085,26 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
     }
     *shared.outlet.borrow_mut() = outlet;
     #[cfg(feature = "robot")]
-    seat_robot_screens(&shared.robot_at, outlet_robot, &first_screen);
+    {
+        *shared.robot_at.borrow_mut() = outlet_robot;
+    }
+    if let Some(launch) = launch {
+        set_initial_path(launch);
+    }
+
+    // Initial screen, after the layout and in the outlet's context frame
+    // (see the swap mount). The begin/end pair steers the hydration
+    // cursor into the reserved outlet and back. See
+    // `LifecycleOps::hydrate_nav_screen_begin`.
+    backend.borrow_mut().hydrate_nav_screen_begin(&root, &base);
+    let initial = shared.mount(initial_route, &initial_path, initial_params, initial_query.clone());
+    backend.borrow_mut().hydrate_nav_screen_end();
+    // Root: clear the launch slot, holding an unreached path for late
+    // navigators (see the swap mount).
+    if base.is_empty() {
+        inbound::hold_unreached_launch(peek_initial_path());
+        set_initial_path(None);
+    }
 
     // Native transitions, if a host installed a presenter AND it accepts
     // this outlet's node type. Must run BEFORE `seat_initial`: the seat
@@ -3225,6 +3282,11 @@ pub fn mount_navigator_outlet<H: NavCaps + 'static>(
     OUTLET_SCROLL.with(|s| {
         if let Some(top) = s.borrow().last() {
             *top.borrow_mut() = nav_scroll::innermost();
+        }
+    });
+    OUTLET_FRAME.with(|s| {
+        if let Some(top) = s.borrow().last() {
+            *top.borrow_mut() = Some(runtime_world::context_frame());
         }
     });
     #[cfg(feature = "robot")]

@@ -2,19 +2,18 @@
 //! of a navigator app warned `[hydrate] SSR/client diverge` and
 //! remounted instead of adopting).
 //!
-//! The navigator handlers realize the initial SCREEN before the author
-//! layout builds the outlet (screens must resolve the launch URL before
-//! chrome), but the emitted document nests the screen INSIDE the
-//! outlet. Hydration adopts in `create_*` order, so the client's
-//! out-of-document-order screen build consumed the outlet's node and
-//! shifted the whole subtree one level — every view adopted its
-//! parent's node until the first `<span>`-vs-`<div>` tag break
-//! remounted, repeating across the page.
+//! The navigator handlers realize the initial SCREEN out of document
+//! order (it builds after the author layout, the emitted document nests
+//! it INSIDE the outlet). Hydration adopts in `create_*` order, so an
+//! unsteered client build adopted the wrong nodes and shifted the
+//! subtree — every view adopted its neighbour's node until the first
+//! `<span>`-vs-`<div>` tag break remounted, repeating across the page.
 //!
 //! The fix stamps `data-iy-nav-outlet="<base>"` on every outlet
 //! (`LifecycleOps::annotate_nav_outlet`, SSR side) so the hydrating
-//! client can steer its adoption cursor into the outlet for the screen
-//! build (`hydrate_nav_screen_begin`/`_end`, web side). These tests pin
+//! client can steer its adoption cursor around the outlet
+//! (`hydrate_nav_outlet_reserve`, `hydrate_nav_screen_begin`/`_end`,
+//! web side). These tests pin
 //! the SSR half: the marker is present, carries the navigator's base,
 //! and wraps the screen content.
 

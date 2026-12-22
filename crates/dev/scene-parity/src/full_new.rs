@@ -175,6 +175,11 @@ pub const FULL_NEWCORE_OVERRIDES: &[(&str, Mode)] = &[
     // `text_entry_focused()` knows when a field holds focus.
     ("full_prop_updates", Mode::Spliced),
     ("full_static_kitchen_sink", Mode::Spliced),
+    // Divergence #11: a navigator builds its layout before its initial
+    // screen, so screens build in the outlet's context frame (#3856).
+    // The layout's ops come first and node ids renumber; the swap
+    // pairs above already carry #5.
+    ("nav_swap_select", Mode::Spliced),
 ];
 
 fn override_path(name: &str, mode: Mode) -> PathBuf {

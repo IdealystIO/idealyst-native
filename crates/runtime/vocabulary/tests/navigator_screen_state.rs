@@ -335,8 +335,8 @@ fn changing_only_the_query_updates_state_without_remounting() {
 
 /// The pattern for a screen that owns a Back entry: it reads the reactive query
 /// from inside its OWN build, and hears a query-only change without rebuilding.
-/// `SwapNav` is not provided yet when the first screen builds, so that screen had
-/// no way to read it.
+/// `ScreenNav` is the screen's own handle on its navigator: it carries the
+/// query for exactly the screen it was provided to.
 #[test]
 fn regression_a_mounted_swap_screen_hears_a_query_change_through_inject() {
     let h = harness();

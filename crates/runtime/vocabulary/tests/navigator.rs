@@ -766,13 +766,14 @@ fn regression_navigator_survives_a_deduped_re_run_of_the_effect_that_mounted_it(
         );
         let realized = realize(&h.backend, &h.registry, view().child(element).build());
         let ctx = world.enter(|| inject::<SwapNav>()).expect("SwapNav provided");
-        assert_eq!(claims.live(), vec!["1:home", "2:chrome"]);
+        // The layout builds before the first screen (module docs).
+        assert_eq!(claims.live(), vec!["1:chrome", "2:home"]);
 
         tick.set(1);
         world.flush();
         assert_eq!(
             claims.live(),
-            vec!["1:home", "2:chrome"],
+            vec!["1:chrome", "2:home"],
             "a deduped driver re-run must not retract what it mounted"
         );
 
@@ -782,7 +783,7 @@ fn regression_navigator_survives_a_deduped_re_run_of_the_effect_that_mounted_it(
         world.flush();
         assert_eq!(
             claims.live(),
-            vec!["1:home", "2:chrome", "3:about"],
+            vec!["1:chrome", "2:home", "3:about"],
             "still no retraction, with a persistent screen cached behind"
         );
 
@@ -1624,4 +1625,110 @@ fn regression_swap_screens_register_under_the_layout_scroller() {
 #[test]
 fn regression_stack_screens_register_under_the_layout_scroller() {
     screens_register_under_the_layout_scroller(true);
+}
+
+// ===========================================================================
+// Screens see the layout's context
+// ===========================================================================
+
+/// What a navigator layout provides to the screens in its outlet.
+#[derive(Clone)]
+struct ShellCtx(&'static str);
+
+/// A screen that records what it injects at build time.
+fn injecting_screen(
+    label: &'static str,
+    seen: Rc<RefCell<Vec<(&'static str, Option<&'static str>)>>>,
+) -> impl Fn(()) -> runtime_scene::Element + 'static {
+    move |_| {
+        seen.borrow_mut().push((label, inject::<ShellCtx>().map(|c| c.0)));
+        view().child(text().content(label)).build()
+    }
+}
+
+/// An author layout that provides `ShellCtx` inside a component scope
+/// around the outlet, as an app shell component does.
+fn providing_layout() -> runtime_scene::Element {
+    let outlet = navigator_outlet().build();
+    runtime_scene::component_scope(move || {
+        runtime_world::provide(ShellCtx("shell"));
+        view().child(text().content("chrome")).child(outlet).build()
+    })
+}
+
+/// REGRESSION (#3856): screens were built outside the layout's scope —
+/// the initial screen before the layout existed, later ones in the
+/// navigator's own frame — so a screen's `inject` of what its layout
+/// provides came back `None`. Both the first screen and one selected
+/// later must see it, and the navigator's own `SwapNav`.
+#[test]
+fn regression_screens_could_not_inject_what_the_layout_provides() {
+    let h = harness();
+    let world = h.world.clone();
+    world.enter(|| {
+        let seen: Rc<RefCell<Vec<(&'static str, Option<&'static str>)>>> = Rc::default();
+        let swap_seen: Rc<Cell<bool>> = Rc::default();
+        let handle_slot: Rc<RefCell<Option<NavHandle>>> = Rc::default();
+        let element = {
+            let handle_slot = handle_slot.clone();
+            let swap_seen = swap_seen.clone();
+            let seen_home = seen.clone();
+            swap_navigator(&HOME)
+                .screen(HOME, move |_| {
+                    swap_seen.set(inject::<SwapNav>().is_some());
+                    injecting_screen("home", seen_home.clone())(())
+                })
+                .screen(ABOUT, injecting_screen("about", seen.clone()))
+                .layout(providing_layout)
+                .on_handle(move |handle| *handle_slot.borrow_mut() = Some(handle))
+                .build()
+        };
+        let _realized = realize(&h.backend, &h.registry, element);
+        assert!(swap_seen.get(), "the initial screen sees its navigator's SwapNav");
+        handle_slot.borrow().as_ref().expect("on_handle filled").select(&ABOUT, ());
+        world.flush();
+        assert_eq!(
+            *seen.borrow(),
+            vec![("home", Some("shell")), ("about", Some("shell"))],
+            "every screen injects what the layout provides"
+        );
+    });
+}
+
+/// The stack twin of
+/// [`regression_screens_could_not_inject_what_the_layout_provides`]:
+/// the root screen and a pushed one both see the layout's provision and
+/// the navigator's `StackNav`.
+#[test]
+fn regression_stack_screens_could_not_inject_what_the_layout_provides() {
+    let h = harness();
+    let world = h.world.clone();
+    world.enter(|| {
+        let seen: Rc<RefCell<Vec<(&'static str, Option<&'static str>)>>> = Rc::default();
+        let stack_seen: Rc<Cell<bool>> = Rc::default();
+        let handle_slot: Rc<RefCell<Option<NavHandle>>> = Rc::default();
+        let element = {
+            let handle_slot = handle_slot.clone();
+            let stack_seen = stack_seen.clone();
+            let seen_home = seen.clone();
+            stack_navigator(&HOME)
+                .screen(HOME, move |_| {
+                    stack_seen.set(inject::<StackNav>().is_some());
+                    injecting_screen("home", seen_home.clone())(())
+                })
+                .screen(DETAIL, injecting_screen("detail", seen.clone()))
+                .layout(providing_layout)
+                .on_handle(move |handle| *handle_slot.borrow_mut() = Some(handle))
+                .build()
+        };
+        let _realized = realize(&h.backend, &h.registry, element);
+        assert!(stack_seen.get(), "the root screen sees its navigator's StackNav");
+        handle_slot.borrow().as_ref().expect("on_handle filled").push(&DETAIL, ());
+        world.flush();
+        assert_eq!(
+            *seen.borrow(),
+            vec![("home", Some("shell")), ("detail", Some("shell"))],
+            "every screen injects what the layout provides"
+        );
+    });
 }
