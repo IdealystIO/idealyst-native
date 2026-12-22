@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Draft (architecture with Nicho's answers folded in; no production code yet) |
-| Version | 0.2.0 |
+| Version | 0.2.1 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
@@ -185,11 +185,11 @@ the props every glue-wrapped primitive takes (3.3).
 | `keyboard_avoiding_view` | yes | children, `behavior`, `animated`, `safe_area`, common | none | `bind` |
 | `text` | yes | `content` (literal, prop read or template), `selectable`, styled runs (`TextRun` list, whose links open by default), common | none | `on_link` (returns a `LinkAction`), `bind` |
 | `button` | yes | `label`, `disabled`, `leading_icon`, `trailing_icon`, common | `on_click` | structured `=> output` actions, `bind` |
-| `pressable` | **no tag (F-1, #3857)** | children, `disabled`, `a11y_state`, `preserves_focus`, `activation`, common | `on_click`, `on_hover(bool)`, `on_focus(bool)` | `bind` |
+| `pressable` | yes (F-1, #3857, f285e4836) | children, `disabled`, `a11y_state`, `preserves_focus`, `activation`, common | `on_click`, `on_hover(bool)`, `on_focus(bool)` | `bind` |
 | `image` | yes | `src` (URL or `/assets/<name>`), `alt`, common | `on_load(width, height)`, `on_error` | `asset` (a static Rust item; the model names the asset path instead), `bytes`, `alt_reactive` closure, `bind` |
 | `icon` | yes | `data` (an icon by catalog name, `lucide::x`), `color`, `stroke`, `animate`, `draw_in`, `size`, common | none | `.data(closure)`, `bind` |
 | `text_input` | yes | `value`, `placeholder`, `placeholder_color`, `secure`, `keyboard`, `content_sensitivity`, `return_key`, `disabled`, `autofocus`, common | `on_change(text)`, `on_focus(bool)`, `on_blur` (always `Allow`) | `on_key_down`, `on_paste` (borrowed payloads), `bind` |
-| `text_area` | **no tag** | `value`, `placeholder`, `placeholder_color`, `min_rows`, `max_rows`, `wrap`, `return_key`, `autofocus`, `disabled`, common | `on_change(text)`, `on_selection_change(start, end)` | `on_key_down`, `on_paste`, `bind` |
+| `text_area` | yes (F-1, #3857, f285e4836) | `value`, `placeholder`, `placeholder_color`, `min_rows`, `max_rows`, `wrap`, `return_key`, `autofocus`, `disabled`, common | `on_change(text)`, `on_selection_change(start, end)` | `on_key_down`, `on_paste`, `bind` |
 | `toggle` | yes | `value`, `disabled` | `on_change(bool)` | none |
 | `slider` | yes | `value`, `min`, `max`, `step`, `disabled` | `on_change(number)` | none |
 | `scroll_view` | yes | children, `horizontal`/`axis`, `safe_area`, `bounces`, `always_bounce`, `end_reached_threshold`, common | `on_scroll(x, y)`, `on_end_reached` | `bind` |
@@ -207,9 +207,9 @@ the props every glue-wrapped primitive takes (3.3).
 | `lazy`, `repeat` | internal | none (a static `for` covers `repeat`) | | code-splitting futures |
 
 Decisions this table implies:
-- **Pass 1 allows all tagged primitives except `graphics`**, plus
-  `pressable` and `text_area` once they have tags (F-1: `pressable`
-  through #3857, `text_area` through WP-0a). A primitive
+- **Pass 1 allows all tagged primitives except `graphics`**, which
+  includes `pressable` and `text_area` (their tags landed in f285e4836,
+  #3857; F-1). A primitive
   without a `ui!` tag can't be in the model, because codegen must be
   able to write it back.
 - **Element refs become node ids**, and only inside one definition.
@@ -1002,14 +1002,14 @@ What the spike did **not** cover:
 
 ### 6.3 Findings
 
-- **F-1 `pressable` and `text_area` have no `ui!` tag.** Filed for
-  `pressable` as #3857 (being fixed in a separate batch); `text_area` is
-  WP-0a. They are
-  builtin payloads in the catalog's primitive table, but
-  `canonical_primitive` lacks them, so `ui!` can't write them and the
-  parser fails on `pressable(…) { … }`. Every interactive component
-  needs `pressable`. Fix in the framework: add both tags and their
-  emitters, and a test tying the catalog table to the tag table. Size S–M.
+- **F-1 `pressable` and `text_area` had no `ui!` tag. Fixed in
+  f285e4836 (#3857).** They were builtin payloads in the catalog's
+  primitive table, but `canonical_primitive` lacked them, so `ui!`
+  couldn't write them and the parser failed on `pressable(…) { … }`.
+  Both tags and their emitters landed together, with the test tying the
+  catalog table to the tag table (`catalog_primitives_match_the_ui_tag_table`
+  in `crates/mcp/catalog/src/primitives.rs`), which already covers
+  `text_area`. That leaves WP-0a nothing for its tag and test.
 - **F-2 idea-ui is mostly builder code.** Button, Switch, Checkbox,
   Tooltip and SubMenu build primitives in Rust, partly because `ui!`
   once dropped `on_hover`/`on_touch` on `view` (it accepts them now:
@@ -1937,3 +1937,5 @@ No open questions.
     since `pressable` is #3857.
   - Website-builder status: WP-7 and WP-25 done, WP-6's skeleton landed
     (D-19).
+- 0.2.1 (2026-12-22): the `pressable` and `text_area` `ui!` tags landed in
+  f285e4836 (#3857); 3.2 and F-1 (6.3) updated.
