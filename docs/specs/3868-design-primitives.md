@@ -2,17 +2,17 @@
 
 | | |
 |---|---|
-| Status | Draft (architecture proposal and spike; no production code) |
-| Version | 0.1.0 |
+| Status | Draft (architecture with Nicho's answers folded in; no production code yet) |
+| Version | 0.2.0 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
-| LumiTask | None given. Create a feature project on approval and rename this file `NNNN-design-primitives.md` |
-| Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.0 (section 11 says which work packages carry over) |
+| LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
+| Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
 | Design | Pending design (studio panels: token sets, themes and modes, component props) |
 
-This is an architecture proposal first and a spec second. It leads with
-the model and the spike evidence; the work breakdown (section 12) uses
-the tech-spec layout so the phases can become work packages once Nicho
-answers the questions in section 13.
+This is an architecture spec. It leads with the model and the spike
+evidence; the work breakdown (section 12) uses the tech-spec layout.
+Nicho answered the 0.1.0 questions on 2026-12-22 (D-10 to D-20,
+section 13); none are open.
 
 ## 1 Summary
 
@@ -24,7 +24,8 @@ using a declarative language that components can export to (another
 function of the `#[component]` macro) … interpreted by the runtime (for
 the preview app at least). This limits what a component can do, but that
 makes sense for design based components." Later notes, relayed by the
-manager on 2026-12-22, are recorded as D-1 to D-9 (section 13).
+manager on 2026-12-22, are recorded as D-1 to D-9, and his answers to
+the 0.1.0 questions as D-10 to D-20 (section 13).
 
 **The verdict from the spike.** The architecture holds for
 presentational and controlled components, and does not hold yet for
@@ -33,9 +34,12 @@ element, or runs timers.
 - Of 14 real idea-ui components, 3 fit pass 1 as they are, 8 fit with
   changes (one of them, Modal, unverified), and 3 don't fit until pass 2
   (declarative signals) or later (section 6).
-- Every "fits with changes" component becomes a **controlled** component
-  (the caller passes `checked` and gets `on_change(!checked)`), or swaps
-  an animator for a style transition.
+- Every "fits with changes" component would become a **controlled**
+  component (the caller passes `checked` and gets `on_change(!checked)`),
+  or swap an animator for a style transition. Nicho accepts neither for
+  idea-ui: migrated components keep their props and their look (D-13,
+  D-17), so those components stay Rust until the model can express them
+  as they are.
 - A scratch `#[component(declarative)]` built on the real `ui!` parser
   lowered Stack, Tag, Tabs, Checkbox, a controlled Collapsible and a
   controlled Field to the draft format. It refused today's Stack source,
@@ -45,8 +49,12 @@ element, or runs timers.
 - **The biggest finding is not about the format.** Almost none of
   today's idea-ui is written in `ui!`: Button is all builder code, and
   even Stack builds its style with `let` statements. So the macro export
-  can't pick up idea-ui as it is. The declarative library must be newly
-  authored (section 13, Q-4).
+  can't pick up idea-ui as it is. idea-ui's source is rewritten in the
+  subset, keeping each component's props (D-13); pure `let` bindings
+  over props are allowed so that rewrite stays close to today's code
+  (D-10). A component that can't be expressed without changing its
+  props or look stays Rust and goes on the declarative gap list
+  (section 10.3), which drives the next extensions of the model.
 
 **The proposal in five lines.**
 1. The design model's vocabulary is the framework's own: its builtin
@@ -54,9 +62,10 @@ element, or runs timers.
    read from the framework (the catalog's primitive table and
    `style_property_kinds`) and pinned to it by tests.
 2. A project declares its own **token set**, **themes** and **modes**
-   (light and dark share the theme's tokens) as data. They map onto
-   core's `install_tokens`, `ThemePalette` and `system_color_scheme`,
-   with no idea-theme.
+   (light and dark share the theme's tokens) as data. A theme can extend
+   another and carries **tone groups** with derived shades (D-14). They
+   map onto core's `install_tokens`, `ThemePalette` and
+   `system_color_scheme`, with no idea-theme.
 3. A **declarative component** is typed props, slots, sheets and a body
    of primitives and components with bindings, conditions, repeats and
    events as named actions. In pass 1 it is a pure function of its props.
@@ -79,6 +88,10 @@ element, or runs timers.
   (section 4).
 - The live studio layout (0b69941c4), images and upload (738040174) and
   the live preview keep working (section 11.2).
+- idea-ui's components migrate to the declarative model with their props
+  and look unchanged, except those the model can't express yet; those
+  stay Rust and are listed, with reasons, on the declarative gap list
+  (sections 10.2 and 10.3, D-13).
 
 **Non-goals.**
 - **Declarative signals in pass 1.** Nicho: "First pass no declarative
@@ -89,8 +102,12 @@ element, or runs timers.
 - **Migrating format-2 designs.** They are an unreleased prototype (D-5).
 - **SDK capabilities (camera, location).** Section 11.4 sketches the
   hooks only.
-- **Re-authoring all of idea-ui.** The demo library is the first set;
-  the rest moves when the catalog says it fits.
+- **Changing idea-ui's props or look to make a component fit.** A
+  component that would need either stays Rust (D-13, D-17). Checkbox,
+  Switch, Tabs and Collapsible stay Rust until pass 2.
+- **Migrating idea-ui-layout, idea-ui-nav and idea-ui-mail.** Their
+  components get catalog verdicts like everything else (section 7), but
+  their migration is not in this spec's work packages.
 - Visual drag-and-drop editing. The agent still edits; the person points
   and comments.
 
@@ -168,7 +185,7 @@ the props every glue-wrapped primitive takes (3.3).
 | `keyboard_avoiding_view` | yes | children, `behavior`, `animated`, `safe_area`, common | none | `bind` |
 | `text` | yes | `content` (literal, prop read or template), `selectable`, styled runs (`TextRun` list, whose links open by default), common | none | `on_link` (returns a `LinkAction`), `bind` |
 | `button` | yes | `label`, `disabled`, `leading_icon`, `trailing_icon`, common | `on_click` | structured `=> output` actions, `bind` |
-| `pressable` | **no tag (F-1)** | children, `disabled`, `a11y_state`, `preserves_focus`, `activation`, common | `on_click`, `on_hover(bool)`, `on_focus(bool)` | `bind` |
+| `pressable` | **no tag (F-1, #3857)** | children, `disabled`, `a11y_state`, `preserves_focus`, `activation`, common | `on_click`, `on_hover(bool)`, `on_focus(bool)` | `bind` |
 | `image` | yes | `src` (URL or `/assets/<name>`), `alt`, common | `on_load(width, height)`, `on_error` | `asset` (a static Rust item; the model names the asset path instead), `bytes`, `alt_reactive` closure, `bind` |
 | `icon` | yes | `data` (an icon by catalog name, `lucide::x`), `color`, `stroke`, `animate`, `draw_in`, `size`, common | none | `.data(closure)`, `bind` |
 | `text_input` | yes | `value`, `placeholder`, `placeholder_color`, `secure`, `keyboard`, `content_sensitivity`, `return_key`, `disabled`, `autofocus`, common | `on_change(text)`, `on_focus(bool)`, `on_blur` (always `Allow`) | `on_key_down`, `on_paste` (borrowed payloads), `bind` |
@@ -191,7 +208,8 @@ the props every glue-wrapped primitive takes (3.3).
 
 Decisions this table implies:
 - **Pass 1 allows all tagged primitives except `graphics`**, plus
-  `pressable` and `text_area` once they have tags (F-1). A primitive
+  `pressable` and `text_area` once they have tags (F-1: `pressable`
+  through #3857, `text_area` through WP-0a). A primitive
   without a `ui!` tag can't be in the model, because codegen must be
   able to write it back.
 - **Element refs become node ids**, and only inside one definition.
@@ -238,15 +256,22 @@ A model sheet is the data form of a `component_styles!` slot (or a
 | Framework type | Model value |
 |---|---|
 | `Tokenized<Color>` | `{"token": "color-surface"}` or `{"color": "#RRGGBB" \| "#RRGGBBAA" \| "rgba(…)" \| named}` |
-| `Tokenized<Length>` | `{"token": "spacing-md"}`, `{"px": 12}`, `{"percent": 50}`, `{"auto": true}`, `{"full": true}`, `{"fit_content": true}` |
+| `Tokenized<Length>` | `{"token": "spacing-md"}`, `{"px": 12}`, `{"percent": 50}`, `{"auto": true}`, `{"full": true}`, `{"fit_content": true}`, and the viewport units once #3866 adds them to `Length` (`{"vh": 100}`, `{"vw": 50}`, `{"dvh": 100}` and the rest of that issue's set, with the same names as the `Length` variants) |
 | `Tokenized<f32>` | `{"token": …}` or `{"number": 0.5}` |
 | plain `f32`/`i32`/`u32` (aspect ratio, z-index, max lines) | `{"number": n}` |
 | `bool` (underline, strikethrough) | `{"bool": b}` |
 | every enum (table below) | `{"choice": "Variant"}` |
 | `Shadow`, `Gradient`, `Transform` list, `TrackSize` list, `GridPlacement`, `Transition`, `FontScale`, `transform_origin`, `FontFamily::System`/`Monospace` | the struct as JSON, with token-or-literal colours inside |
 
-Whether literal pixels and colours are allowed at all is Q-1. The
-framework allows them; the prototype's D-16 refused them.
+**Raw values are allowed** (D-11): every literal the framework takes is
+a model value, as well as tokens. A token is a style variable, not the
+only legal value. The design check doesn't refuse raw lengths or
+colours. It runs the existing `theme-only` lint rule
+(`crates/tools/lint/src/rules/theme_only.rs`) over model sheets, which
+warns on a literal colour or a literal on a spacing or type-scale
+property, the same advice hand-written Rust gets. It is a warning
+only: format 3 has no `strict_theme` and no raw-value error. The
+website-builder's D-16 refusal and its Q-14 are superseded.
 
 **Properties.** All 116 `StyleRules` fields, by group. The model uses the
 framework's names; the macro's shorthands (`padding`, `padding_horizontal`,
@@ -270,10 +295,12 @@ on input and stored expanded, as `stylesheet!` does.
 | Transitions | 35 `*_transition` fields | `{"duration_ms": n, "easing": choice or cubic_bezier}` |
 
 Properties the framework doesn't have are not in the model either: no
-keyframe animation, filter, outline, `display: none`, grid rows or
-areas, background image, or white-space control. Website-builder WP-25
-(`object_position`) and P2-4 (`DisplayKind::None`) add two of these to
-the framework first, and the manifest picks them up.
+keyframe animation, filter, outline, grid rows or areas, background
+image, or white-space control. Three gaps are being closed in the
+framework first, and the manifest picks each up when it lands:
+`object_position` (website-builder WP-25, landed in 9a77992e6),
+`display: none` (#3860; it replaces website-builder P2-4's
+`DisplayKind::None`), and viewport lengths (#3866).
 
 **Layers**, in the framework's precedence order (lowest first):
 
@@ -282,7 +309,7 @@ the framework first, and the manifest picks them up.
 | base | `base (t) {…}` | `"base"` |
 | breakpoints | `breakpoint sm/md/lg/xl`, min-width, mobile-first | `"breakpoints": {"md": {…}}` |
 | container queries | `container (min_width: 400px)`, web only today | `"containers": {"400": {…}}` |
-| variant axes | `variant axis { #[default] a, b }` / `component_styles!` `axis` | `"axes": {"size": {"default": "md", "arms": {"sm": {…}}}}` |
+| variant axes | `variant axis { #[default] a, b }` / `component_styles!` `axis` | `"axes": {"size": {"default": "md", "arms": {"sm": {…}}}}`; an arm may hold its own `"breakpoints"` (below) |
 | states | `state hovered/focused/pressed/disabled` (fixed order; disabled suppresses the other three) | `"states": {"hovered": {…}}` |
 | compounds | `compound (a: x, b: y)` | `"compounds": [{"when": {"a": "x", "b": "y"}, "rules": {…}}]` |
 | per-instance overrides | `SlotOverride` / `styles` prop | the caller's `restyle` on a node (base and arms) |
@@ -292,6 +319,26 @@ native); `disabled` follows the primitive's `disabled` prop. "Selected",
 "active", "checked" and "invalid" are not states in the framework: they
 are author axes driven by props, and so in the model (Tabs' `active`
 axis in section 6).
+
+**Breakpoints inside an axis arm.** Once #3861 lands, a variant arm can
+carry its own breakpoint blocks in Rust (`text_right(_t) { …;
+breakpoint lg { … } }`), and SSR emits them as media-query CSS. The
+model sheet allows the same shape, so an arm's rules can change with
+width:
+
+```json
+"axes": { "side": { "default": "text_left", "arms": {
+  "text_right": { "flex_direction": {"choice": "RowReverse"},
+                  "breakpoints": { "lg": { "background_gradient": { … } } } } } } }
+```
+
+An arm's `"breakpoints"` key holds breakpoint name to rules, like the
+sheet's own; the arm's rules apply first, then its breakpoints in
+mobile-first order, all inside the arm's place in the layer order. The
+check refuses a nested `"breakpoints"` inside an arm's breakpoint, and
+refuses the key entirely until the framework has #3861 (the manifest
+records whether arm breakpoints exist), so the model never holds a
+shape the framework can't draw.
 
 Breakpoint thresholds (`install_breakpoints`) are app-wide; the model's
 app file may set them once.
@@ -304,14 +351,14 @@ app file may set them once.
 | Closures that return elements (`render`, `then`/`otherwise` thunks, navigator `.screen`) | `Element` is single-use; these are templates | the body tree is the template; `for` binds the item |
 | Generic values (`flat_list` `T`, link `params: P`) | type-erased Rust types | list props of records the definition declares; route ids |
 | Sheet parts as Rust expressions over `t` | arbitrary code | literal or token values only; the sheet lowering refuses expressions |
-| `extend(fn)` hooks and idea-theme's open tone registry | Rust that loops over app-registered tones | a choice axis over token groups with **token templates**: `{"token": "intent-{tone}-solid-bg"}` resolves per arm, and the check proves each arm names a real token (Q-5) |
+| `extend(fn)` hooks and idea-theme's open tone registry | Rust that loops over app-registered tones | a theme **tone group** (4.2) and a `tone` prop over it; sheets use **token templates** (`{"token": "intent-{tone}-solid-bg"}`), and the check proves every tone in the group defines every token the templates name (D-14) |
 | `ComputedLayer`, `inline_with`, `StyleProp::Dynamic` | per-instance closures | an axis or an override bound to a prop |
 | Reading a resolved style back (idea-ui tints native icons and spinners this way) | code that inspects a style | the icon's own sheet sets `color`; F-3 asks the framework to honour it on every backend |
-| `AnimatedValue` animators bound to handles | imperative animation | style transitions and `presence` enter/exit, both data |
+| `AnimatedValue` animators bound to handles | imperative animation | style transitions and `presence` enter/exit, both data. Anything else keeps the component in Rust (D-17); declarative animation is a later pass (5.9) |
 | Layout measurement (`on_layout`), timers, global key and pointer registries | imperative, stateful | pass 2 and later (section 12.3) |
 | `graphics`, `lazy`, image `bytes`, `asset` items | platform surfaces, futures, binary, static Rust items | none; images by path or URL |
 | Event handlers that return a value | an action can't answer | none in pass 1 |
-| Computed tokens (radius pill, soft-bg hover) | derived by code from other tokens | the theme gives the value; `{"full": true}` for pill radius |
+| Computed tokens (radius pill, soft-bg hover) | derived by code from other tokens | a theme `derive` formula over a closed function set (4.2), or a plain value; `{"full": true}` for pill radius |
 
 ## 4 Tokens, themes and modes
 
@@ -425,7 +472,11 @@ with modes.
 - no theme or mode names a token outside the set;
 - every `{"token": …}` in any sheet or prop names a token in the set,
   with the right kind for the property;
-- token templates (`intent-{tone}-solid-bg`) resolve for every arm.
+- token templates (`intent-{tone}-solid-bg`) resolve for every tone of
+  the group the prop names (4.3);
+- every `extends` chain ends, with no cycle, and every `derive` formula
+  parses, uses only the closed functions and refers to tokens that exist
+  (4.3).
 
 **Runtime (interpreter and generated code, the same calls):**
 1. Build `base ∪ mode` entries per mode as `ThemePalette`s and call
@@ -445,10 +496,94 @@ with it. A mode or theme switch is `update_tokens` in each frame, so it
 keeps state and scroll.
 
 **Relation to idea-theme.** None is required. A project that wants
-idea-ui's look can import idea-theme's token names as a token set
-(generated from `IdeaThemeDefaults`), but nothing in the tool assumes it.
-This replaces website-builder's D-16 and Q-13 assumption that model
-sheets use idea-theme's tokens (section 11.1).
+idea-ui's look uses idea-theme's token set, theme and tone groups as
+data (WP-S produces them from `IdeaThemeDefaults`), but nothing in the
+tool assumes it. This replaces website-builder's D-16 and Q-13
+assumption that model sheets use idea-theme's tokens (section 11.1).
+
+### 4.3 Theme extension, tone groups and derived tokens
+
+Decided by D-14. This is how idea-theme's open tones and Rust-computed
+shades become data, which migrated idea-ui components need (section
+10.2).
+
+**`extends`.** A theme may name one other theme. It inherits that
+theme's `tokens`, `modes`, `tones` and `derive`, and adds or overrides
+keys in each. This is the data form of idea-theme's `extend`. Resolution
+is base first, then each extension in order, key by key; a mode in the
+extension overrides only the keys it sets. The check refuses a cycle, an
+unknown base, and a token the base's token set doesn't have unless the
+extension's token set declares it.
+
+**Tone groups.** A theme's `tones` holds named groups. A group names the
+tokens every tone in it must define, then the tones:
+
+```json
+{
+  "format": 3, "kind": "theme", "name": "acme", "extends": "idea",
+  "tones": {
+    "intent": {
+      "tokens": ["solid-bg", "solid-fg", "soft-bg", "soft-fg", "border", "hover-bg", "ghost-fg"],
+      "members": {
+        "brand": { "solid-bg": {"color": "#7A3CFF"}, "solid-fg": {"color": "#FFFFFF"},
+                   "soft-bg": {"color": "#F0E8FF"}, "soft-fg": {"color": "#4B1FA8"},
+                   "border": {"color": "#C9B0FF"}, "ghost-fg": {"color": "#5A2BD0"} }
+      }
+    }
+  },
+  "modes": { "dark": { "tones": { "intent": { "brand": { "solid-bg": {"color": "#9C6BFF"} } } } } },
+  "derive": { "intent.*.hover-bg": "mix(intent.*.solid-bg, black, 10%)" }
+}
+```
+
+- A tone token's runtime name is `<group>-<tone>-<token>`
+  (`intent-brand-solid-bg`), installed like any other token, so sheets
+  read it with `{"token": …}` or a template.
+- Here `acme` extends `idea` (idea-theme as data), keeps its tones
+  (primary, danger, …) and adds `brand`. Modes override tone values like
+  any other token.
+- **A component prop typed `{"tone": "intent"}`** (Rust: see 9.4)
+  accepts any member of that group in the active theme, including tones
+  an extension adds. Its sheet arms use templates such as
+  `{"token": "intent-{tone}-solid-bg"}`, where `{tone}` is the prop's
+  value.
+- **The completeness check** proves that every member of every group
+  defines (directly, by `derive`, or by inheritance) every token in the
+  group's `tokens` list, and that every token a component's templates
+  name over that group is in the list. So any tone a theme defines works
+  in every component that takes the group, which is what idea-theme's
+  "all seven methods are required" rule enforces in Rust today.
+- App-registered Rust tones (`register_tone`, `app_theme! { tones: […]
+  }`) keep working with migrated components: a registered tone installs
+  its tokens under the same names, so the templates resolve (WP-S).
+
+**`derive`.** A token or a tone token may be computed from others by a
+formula, instead of Rust code. Keys name a token (`color-border-strong`)
+or a tone token pattern (`intent.*.hover-bg`, where `*` stands for each
+member of the group, also members an extension adds). Formulas are
+strings in a closed function set:
+
+| Function | Meaning |
+|---|---|
+| `mix(a, b, p%)` | `a` mixed with `b`, `p` percent of `b` |
+| `alpha(a, p%)` | `a` with its alpha set to `p` percent |
+| `lighten(a, p%)` | `mix(a, white, p%)` |
+| `darken(a, p%)` | `mix(a, black, p%)` |
+
+- Arguments are token references (`color-surface`, or dotted
+  `intent.*.solid-bg` inside a pattern), colour literals (`#RRGGBB`,
+  `#RRGGBBAA`, `black`, `white`) or a nested call.
+- The arithmetic is defined once, on `runtime_shared::color::Rgba` in
+  sRGB bytes with round-half-up, so the interpreter, generated Rust and
+  the theme check agree to the byte. WP-R pins it with unit tests.
+- A value set directly wins over a `derive` for the same key. Derived
+  values are computed per mode, after `extends` and mode overrides are
+  resolved, and installed as plain tokens: core and the backends never
+  see a formula.
+- No other functions in this spec. If idea-theme computes a shade the
+  four can't reproduce exactly, WP-S stops and asks: adding a function
+  is a spec change (a new D item), not an implementer's call.
+
 
 ## 5 The declarative component format
 
@@ -473,7 +608,8 @@ today (routes, navigator, site block) plus `tokens` and `themes`.
 ```
 
 `state` and `derived` are reserved for pass 2 and must be empty in
-pass 1 (5.9). `uses` lists registered actions and SDK capabilities the
+pass 1 (5.9). That includes screens: a screen has no state, set or
+toggle in pass 1 (D-12), though format-2 screens had them. `uses` lists registered actions and SDK capabilities the
 definition calls (5.7, 11.4); the check fills and verifies it.
 
 Node ids: every node has an `id`, stable within the file and never
@@ -487,7 +623,8 @@ stable for unchanged source.
 ```json
 "props": [
   { "name": "label",     "type": "text",                       "default": {"text": ""} },
-  { "name": "tone",      "type": {"choice": ["neutral", "primary", "danger"]}, "default": {"choice": "neutral"} },
+  { "name": "size",      "type": {"choice": ["sm", "md", "lg"]}, "default": {"choice": "md"} },
+  { "name": "tone",      "type": {"tone": "intent"},           "default": {"tone": "primary"} },
   { "name": "count",     "type": "number",   "optional": true },
   { "name": "icon",      "type": "icon",     "optional": true },
   { "name": "avatar",    "type": "image",    "optional": true },
@@ -501,13 +638,20 @@ stable for unchanged source.
 ```
 
 - **Types:** `text`, `bool`, `number` (optional `min`, `max`, `integer`),
-  `choice` (its keys), `icon`, `image` (path or URL), `token` (a token of
+  `choice` (its keys), `tone` (a theme tone group: any member of it, 4.3),
+  `icon`, `image` (path or URL), `token` (a token of
   a given kind, so a caller can pass `color-primary`), `list` of a value
   type or a record, `record`, `slot`, `children`, `event` (argument
   types). Every type is one the framework's props can take, and each
   maps to a Rust type in codegen (`String`, `bool`, `f32`, a generated
   enum, `IconData`, `ImageSource`, `Vec<…>`, `Element`, `Vec<Element>`,
-  `Rc<dyn Fn(…)>`).
+  `Rc<dyn Fn(…)>`, `ToneRef`).
+- **Choices must be enumerable** (D-18). A data definition lists its
+  keys inline. A Rust prop's choice type must be an enum that derives
+  `PropControl` (the existing derive, `crates/runtime/macros/src/lib.rs:103`,
+  already on most idea-ui enums) or a `component_styles!` axis type; the
+  catalog reads the keys from it. Any other enum prop is refused with
+  the reason `choice type not enumerable: derive PropControl`.
 - **Defaults** are literals. `required` props have none. `optional`
   props are `Option<T>` and read as unset.
 - **Every prop is reactive** at the call site, as `Reactive<T>` is in
@@ -521,7 +665,8 @@ stable for unchanged source.
   the component still never writes anything. The preview harness uses it
   to hold the value for a placed component, and codegen documents it.
   It mirrors the `edits_through` convention the format-2 model already
-  infers (`crates/design/model/src/vocab.rs:200`). Q-3.
+  infers (`crates/design/model/src/vocab.rs:200`). Accepted for pass 1
+  (D-15).
 
 ### 5.3 Slots
 
@@ -573,6 +718,7 @@ stable for unchanged source.
 |---|---|
 | primitive | `{"id", "c": "view", "props": {…}, "children": [...]}` |
 | component | `{"id", "c": "app::Badge", "props": {…}, "children": [...], "restyle": {…}}` |
+| native component | the same shape plus `"native": true`: a catalogued Rust component that isn't declarative, placed as an opaque box with typed props (D-16, 8.2) |
 | slot | `{"id", "slot": "leading"}` |
 | if | `{"id", "if": expr, "then": [...], "else": [...]}` |
 | match | `{"id", "match": expr, "arms": {"key": [...], "_": [...]}}` |
@@ -593,6 +739,11 @@ an action (5.7).
 | `{"not": e}`, `{"and": [a, b]}`, `{"or": [a, b]}` | logic |
 | `{"eq": [a, b]}`, `{"ne": [a, b]}` | equality of two values of one type |
 | `{"is_set": e}`, `{"is_empty": e}` | optional set, list or text empty |
+| `{"select": [cond, then, else]}` | a value chosen by a condition: the data form of an `if` expression, mostly from a `let` binding (9.2) |
+
+`select`'s condition is a bool expression; `then` and `else` have one
+type, which is the result's. It is reactive like every expression: it
+re-evaluates when a prop it reads changes.
 
 No arithmetic, comparison, formatting or function calls in pass 1. They
 belong to the expression language that pass 2 opens (5.9).
@@ -627,7 +778,8 @@ per value, writes from actions, re-render), and a half version would be
 rebuilt when pass 2 adds lists, derived values and the expression
 language.
 
-**Decision (D-6):** pass 1 has no local state, at any level. Components
+**Decision (D-6, confirmed for screens by D-12):** pass 1 has no local
+state, at any level. Components
 are pure functions of props and slots; style states (hover, pressed,
 focused, disabled) stay because they are style. Components that need
 state are classified "needs declarative signals (pass 2)". The cost is
@@ -651,6 +803,13 @@ harness holds the values of `updates` pairs for placed components
 - **The action registry is open the same way.** An SDK registers
   `{"action": "camera.capture"}` with its argument types and event
   results; a definition lists it in `uses`.
+- **Declarative animation** (a later pass, D-17). Pass 1 has style
+  transitions and `presence` enter and exit only. A component whose
+  animation needs more, such as Collapsible's measured-height tween,
+  stays Rust. A declarative animation structure (keyframes, or a tween
+  of a measured value bound to a prop) is a candidate for the pass after
+  signals; it is not designed here, and the format reserves no key for
+  it yet, because its shape depends on pass 2's state.
 
 In pass 1 the check rejects non-empty `state`/`derived`, the reserved
 read and action keys, and unregistered `op` or `action` names, each
@@ -712,7 +871,12 @@ Layered like today's `check` (schema, bindings, theme), plus:
 - every component path is a definition or a catalogued component
   (native, 11.4);
 - every expression type-checks against prop types (an `eq` of a choice
-  and a text is an error; an axis bound to a bool needs an on/off axis);
+  and a text is an error; an axis bound to a bool needs an on/off axis;
+  a `select`'s branches share one type);
+- every `tone` prop names a tone group the theme defines, and its
+  templates pass the completeness check (4.3);
+- raw lengths and colours pass; the `theme-only` lint rule reports them
+  as warnings (3.5, D-11);
 - every slot placed is declared; `children` placed at most once;
 - every token, sheet and action exists;
 - pass-1 limits: no `state`, `derived`, reserved reads or actions;
@@ -734,7 +898,7 @@ contract or look changes; the change is named.
 | **Card** | fits | The tone tint (`tint()` reads the theme in Rust) becomes token templates on a `tone` axis | no (same shape as Stack) |
 | **Avatar** | fits | Image `src` by path or URL only (no bytes or asset item). Gains an `alt`/`a11y_label` prop it lacks today | no |
 | **Badge** (idea-ui **Tag**; there is no Badge) | fits with changes | `leading: Adornment` (an enum holding closures) becomes a `leading` slot. The close button gains the accessible name it lacks (`remove_label`). Icon tint read-back becomes the icon sheet's `color` (F-3). Needs the `pressable` tag (F-1) | **yes** |
-| **Button** | fits with changes | Written entirely as builder code today. Drops `bind_to` (element handle). Tone × variant fills from `extend` become token templates (Q-5). Spinner and icon tint read-back become sheet colours (F-3). Needs `pressable` (F-1) | no (shape matches Tag) |
+| **Button** | fits with changes | Written entirely as builder code today. Drops `bind_to` (element handle). Tone × variant fills from `extend` become token templates over a tone group (D-14). Spinner and icon tint read-back become sheet colours (F-3). Needs `pressable` (F-1) | no (shape matches Tag) |
 | **Checkbox** | fits with changes | Controlled: `checked` + `on_change(!checked)`. Today's row tap via `on_touch(tap)` becomes a `pressable` around the row | **yes** |
 | **Switch** | fits with changes | Controlled like Checkbox. The thumb's `AnimatedValue` tween becomes a `checked` axis with a `transform` transition (native transform transitions exist in the framework). `travel_for` sizes become arm values | no (same shape as Checkbox) |
 | **Tabs** | fits with changes | Already controlled (`active` + `on_change(id)`). Needs list-of-record props, `eq` against the loop item, an event argument from the item, and the `active` axis instead of choosing a whole slot per state. The native label colour copy (`with_computed`) becomes the label sheet's own arms | **yes** |
@@ -748,6 +912,24 @@ contract or look changes; the change is named.
 **Counts:** 3 fit (Stack, Card, Avatar), 8 fit with changes (Badge,
 Button, Checkbox, Switch, Tabs, Collapsible, Field, and Modal, which is
 unverified), 3 don't fit (Accordion, Menu, Tooltip).
+
+**What the answers change (D-13, D-17).** For idea-ui's own migration,
+"with changes" is only allowed when the change is internal: the props
+callers pass and the pixels they see stay the same. So:
+- Checkbox, Switch, Tabs and Collapsible **stay Rust until pass 2**:
+  going controlled would break callers' props (decided by D-13).
+  Collapsible's Measured transition also keeps it Rust under D-17.
+- Badge (Tag) and Button migrate if the `leading` adornment and the tone
+  fills can keep their Rust prop types (the `Adornment` enum becomes a
+  slot only if callers' code still compiles; tones keep `ToneRef`, 9.4).
+  Their verdicts come from the migration WPs, not from this table.
+- Field loses `field_ref`, `on_key_down` and `on_paste` in the subset,
+  which are props callers use, so it stays Rust and goes on the gap list.
+- Modal is decided by its migration WP: it migrates only if its sheet
+  presentation keeps the same slide and sizing.
+- The demo library (section 10.1) is new code, so its own Checkbox,
+  Switch, Tabs and Collapsible are controlled and use transitions; they
+  are not idea-ui's.
 
 **What this says about the architecture.**
 - The format and the subset are sound for **presentational and
@@ -780,7 +962,8 @@ Results:
   (controlled), Field (controlled).
 - **Refused, with these messages:**
   - today's Stack source: `style: a let before ui! is code`, `the body
-    must be exactly one ui! call`;
+    must be exactly one ui! call` (0.1.0's rule; D-10 now allows pure
+    `let`s, so Stack's style builder lowers if its `let`s are pure);
   - Tooltip: `open: local state: needs pass-2 declarative signals`;
   - Collapsible's `value: Signal<bool>`: `two-way state: a pass-2
     declarative signal`;
@@ -810,7 +993,7 @@ What the spike did **not** cover:
   (literals and `t.token` paths only) is phase 1 work (WP-J).
 - **Choice keys.** At macro time `tone: Tone` is just a type name. The
   keys come from the type's catalog entry (axis types list their
-  `BUILTINS`; enums derive their controls) at catalog time (Q-7).
+  `BUILTINS`; enums derive their controls) at catalog time (D-18).
 - **The interpreter and codegen** for the new format, and any
   performance number.
 - **A shim:** `pressable` has no `ui!` tag, so the spike renamed it
@@ -819,7 +1002,9 @@ What the spike did **not** cover:
 
 ### 6.3 Findings
 
-- **F-1 `pressable` and `text_area` have no `ui!` tag.** They are
+- **F-1 `pressable` and `text_area` have no `ui!` tag.** Filed for
+  `pressable` as #3857 (being fixed in a separate batch); `text_area` is
+  WP-0a. They are
   builtin payloads in the catalog's primitive table, but
   `canonical_primitive` lacks them, so `ui!` can't write them and the
   parser fails on `pressable(…) { … }`. Every interactive component
@@ -867,7 +1052,13 @@ report, for every component, whether it is declarative and why not.
   `shape` (not one `ui!` call), `needs_signals`, `handle`,
   `closure_child`, `code_expression`, `event_returns_value`,
   `borrowed_event`, `generic_type`, `builder_primitive`,
-  `sheet_not_data`, `unknown_primitive`.
+  `sheet_not_data`, `unknown_primitive`, `impure_let` (a `let` that calls
+  a function or method, 9.2), `choice_not_enumerable` (D-18),
+  `animation` (an animation beyond transitions and presence, D-17).
+- **Native.** A component whose verdict is no is still placeable in a
+  design as a native component (D-16): an opaque node with its typed
+  props, drawn through its compiled preview. The verdict says so
+  (`"placement": "native"`).
 - **The idealyst MCP** shows it in `describe` and `list` (`declarative:
   yes`, or `no` with reasons) and gains a filter (`list
   declarative=true`). design-mcp's `vocabulary` lists declarative
@@ -905,9 +1096,11 @@ Replace: the component path and the primitive path.
   with a prop scope. Each instance gets one signal per bound prop
   (literal props take the constant path, no signal). Slots are fills
   built in the caller's scope, as `render_filled` does today.
-- **Native components** (SDK set, project Rust components): through the
-  existing previews registry and `render_filled`, unchanged. This is
-  also the seam for capabilities (11.4).
+- **Native components** (SDK set, project Rust components, and idea-ui
+  components that stay Rust): through the existing previews registry and
+  `render_filled`, unchanged (D-16). This is also the seam for
+  capabilities (11.4). A host without the component's crate linked
+  shows a labelled placeholder with its path.
 - **Expressions** compile once per definition revision into closures
   over the scope's signals (`Fn() -> Value`), so a read is a signal
   read, not a tree walk.
@@ -1051,15 +1244,44 @@ pub fn Badge(
 The rules, each a refusal reason when broken:
 - inline props only; types from 5.2; no `Signal`, `Ref` or handlers
   returning values or taking borrowed payloads;
-- the body is exactly one `ui!` call: no `let`, no builder code;
+- the body is pure `let` bindings followed by one `ui!` call, and no
+  builder code (D-10). A `let` is allowed when its value is built only
+  from props, literals, other pure `let`s, the closed operators and
+  `if`/`else` expressions; it lowers by substitution at each use, and an
+  `if` value becomes `{"select": [cond, then, else]}`. A `let` that
+  calls a function or a method (`x.to_string()`, `theme()`, `signal(…)`)
+  is refused (`impure_let`), as are `let mut`, patterns other than a
+  plain name, and arithmetic or comparison (pass 2);
 - nodes are manifest primitives with tags and declarative components;
 - prop values are literals, prop or item reads, the closed operators,
   f-string templates, sheet chains, or one-call closures (`move ||
   on_change(expr)`, `move |v| on_change(v)`, `move ||
   action::name(args)`);
-- no `.method()` chains on nodes, no `=>` outputs, no `bind`.
+- no `.method()` chains on nodes, no `=>` outputs, no `bind`;
+- enum props derive `PropControl` or are `component_styles!` axis types
+  (D-18).
 - The subset is also valid `ui!`, so the component still compiles and
   runs as ordinary Rust. The export is extra.
+
+A `let` example, and what it lowers to:
+
+```rust
+#[component(declarative)]
+pub fn Chip(#[prop(default = false)] compact: bool, label: String) -> Element {
+    let size = if compact { ChipSize::Sm } else { ChipSize::Md };
+    ui! { view(style = ChipStyles::root().size(size)) { text { label } } }
+}
+```
+
+```json
+{"c": "view", "props": {"style": {"sheet": "root", "axes": {"size":
+  {"select": [{"prop": "compact"}, {"choice": "Sm"}, {"choice": "Md"}]}}}},
+ "children": [{"c": "text", "props": {"content": {"prop": "label"}}}]}
+```
+
+Substitution means the JSON has no `let`: codegen writes the `select`
+back inline (`if compact { ChipSize::Sm } else { ChipSize::Md }`), so the
+round trip compares meaning, as rule 2 below already allows.
 
 ### 9.3 The reverse, and the round trip
 
@@ -1087,12 +1309,138 @@ an icon constant, a token accessor).
    edit that leaves the subset fails to compile instead of silently
    breaking the round trip.
 
-## 10 Phase 1 acceptance: the demo library
+### 9.4 Rust to JSON, the full mapping
+
+Approved by Nicho on 2026-12-22. Authors write normal Rust;
+`#[component(declarative)]` checks the subset and records the data form
+in the catalog. Nobody writes JSON in Rust.
+
+**Component.**
+
+| Rust | JSON |
+|---|---|
+| `///` doc comment | `"doc"` |
+| `#[component(declarative)]` | `"format": 3, "kind": "component"` |
+| fn name | `"name"` |
+| parameters | `"props"` |
+| the `ui!` body (after `let` substitution) | `"body"` |
+
+**Props.**
+
+| Rust | JSON |
+|---|---|
+| `label: String` | `{"name": "label", "type": "text"}` |
+| `#[prop(default = "Remove")] remove_label: String` | `"default": {"text": "Remove"}` |
+| `checked: bool` | `"type": "bool"` |
+| `count: f32` / `i32` | `"type": "number"` (`"integer": true` for integer types) |
+| `Option<T>` | `"optional": true` |
+| `size: Size` where `Size` derives `PropControl` | `"type": {"choice": ["Sm", "Md", "Lg"]}` |
+| `tone: ToneRef` (Rust spelling of the overview's `Tone<"intent">`, D-20) | `"type": {"tone": "intent"}`: any tone the theme's `intent` group defines |
+| `#[prop(tone_group = "category")] tone: ToneRef` | `"type": {"tone": "category"}` |
+| `IconData` | `"icon"` |
+| `ImageSource` | `"image"` |
+| `Token<Color>` | `{"token": "color"}` |
+| `Vec<TabItem>` (a plain struct of these types) | `{"list": {"record": {…}}}` |
+| `Option<Element>` | `"slot"`, optional |
+| `Children` | `"children"` |
+| `Option<Rc<dyn Fn(bool)>>` | `{"event": ["bool"]}`, optional |
+| `#[prop(updates = checked)]` | `"updates": "checked"` |
+| `#[prop(label)]` | `"label": true` |
+
+**Body.**
+
+| Rust (`ui!`) | JSON |
+|---|---|
+| `view(…) { … }` | `{"id", "c": "view", "props", "children"}` |
+| a declarative component | `{"c": "app::Badge", …}` |
+| a Rust component that isn't declarative | the same node with `"native": true` (opaque, D-16) |
+| `children` | `{"slot": "children"}` |
+| a slot prop | `{"slot": "leading"}` |
+| `if … { } else { }` | `{"if", "then", "else"}` |
+| `x.is_some()` | `{"is_set": …}` |
+| `match` on a choice | `{"match", "arms", "_"}` |
+| `for x in list, key = …` | `{"for", "as", "key", "body"}` |
+| adjacent nodes | a list |
+
+**Values.**
+
+| Rust | JSON |
+|---|---|
+| literals | `{"text"}` / `{"number"}` / `{"bool"}` |
+| `Size::Md` | `{"choice": "Md"}` |
+| `icons_lucide::X` | `{"icon": "lucide::x"}` |
+| a prop | `{"prop": …}` |
+| a loop item's field | `{"item": …, "field": …}` |
+| an f-string | `{"template": […]}` |
+| `!`, `&&`, `\|\|` | `not` / `and` / `or` |
+| `==`, `!=` | `eq` / `ne` |
+| `.is_some()`, `.is_empty()` | `is_set` / `is_empty` |
+| a pure `let` | substituted at each use |
+| `let pad = if compact { 8.0 } else { 12.0 };` | `{"select": [{"prop": "compact"}, {"number": 8}, {"number": 12}]}` at each use of `pad` |
+
+No arithmetic or comparison in pass 1.
+
+**Events.**
+
+| Rust | JSON |
+|---|---|
+| `on_click = on_remove` | `{"emit": "on_remove"}` |
+| `move \|\| on_change(!checked)` | `{"emit": "on_change", "args": [{"not": {"prop": "checked"}}]}` |
+| `move \|v\| on_change(v)` | `"args": [{"arg": 0}]` |
+| `navigate("x")` | `{"navigate": "x"}` |
+| `open_url(u)` | `{"open_url": …}` |
+| `action::toast_show(m)` | `{"action": "toast.show", …}` |
+| a hand-written fn | `{"slot_fn": …}` (a no-op in the preview) |
+
+**Styles** (`stylesheet!` and `component_styles!` become `"sheets"`).
+
+| Rust | JSON |
+|---|---|
+| `root(t) { … }` | `"root": {"base": {…}}` |
+| `t.space.md()` | `{"token": "space-md"}` (shorthands expanded) |
+| `12.px()` | `{"px": 12}` (raw values allowed, D-11) |
+| `rgb(…)` | `{"color": "#…"}` |
+| `pct`, `auto`, `full` | `{"percent"}`, `{"auto"}`, `{"full"}` |
+| enum values | `{"choice"}` |
+| `hovered`, `pressed`, `focused`, `disabled` | `"states"` |
+| `breakpoint md` | `"breakpoints"` |
+| a breakpoint inside a variant arm (#3861) | `"breakpoints"` inside that arm (3.5) |
+| a variant axis | `"axes"` |
+| `compound` | `"compounds"` |
+| `*_transition` | `"transitions"` |
+| `t.intent(tone).solid_bg()` | `{"token": "intent-{tone}-solid-bg"}` (WP-Y adds this accessor form) |
+| node style `Sheet::root().tone(tone)` | `{"sheet": "root", "axes": {"tone": {"prop": "tone"}}}` |
+| `vh`, `vw`, `dvh` lengths and `display: none` (#3866, #3860, once landed) | model values (3.5) |
+
+**Tokens and themes.**
+
+| Rust | JSON |
+|---|---|
+| `#[derive(Tokens)]` struct | `tokens.json` groups |
+| `#[tokens(default)]` | the theme's `"tokens"` (shared by all modes) |
+| light and dark values | `"modes"`, overriding only what differs |
+| idea-theme `extend` | `"extends": "base"` plus keys under each group (4.3) |
+| Rust-computed shades | `"derive": {"intent.*.hover-bg": "mix(intent.*.solid-bg, black, 10%)"}` (4.3) |
+
+**Refused**, each a compile error with its reason: `signal()`, `Signal`
+or `Ref` props (pass 2); `bind` handles and builder chains; `let`s that
+call functions or methods; handlers that return values or do more than
+one call; enum props without `PropControl`; generics; animation beyond
+transitions and presence (D-17); primitives without `ui!` tags
+(phase 0).
+
+## 10 Acceptance and idea-ui migration
+
+### 10.1 Phase 1 acceptance: the demo library
 
 A demo project (`examples/design-demo-library`, new) defines a small
 component library primitives-first, as declarative definitions, with
 its own token set and one theme with light and dark modes. It is shown
 in the live preview, and every component round-trips through codegen.
+The demo is still phase 1's acceptance target (D-7). Its components are
+new code modelled on idea-ui's ("From" below), so they are free to be
+controlled and to use transitions; idea-ui's own migration is section
+10.2.
 
 | Component | From | What it shows |
 |---|---|---|
@@ -1126,9 +1474,79 @@ Accordion and Tooltip to the same library.
   components with their verdicts;
 - a static publish of the showcase follows the OS mode with no script.
 
+### 10.2 idea-ui migration
+
+Decided by D-13: idea-ui's components move to the declarative model,
+keeping their props, unless a component can't be expressed. This runs
+after phase 1's export and run-time tracks (WP-I, WP-J, WP-Y, WP-S),
+in batches (WP-U1 to WP-U4), each one implementer session or two.
+
+**The rule, applied per component.** A component migrates when all of
+these hold; otherwise its file is left as it was and it goes on the gap
+list (10.3) with the reason:
+1. Its source is rewritten in the subset (9.2) with
+   `#[component(declarative)]`, and every prop keeps its name, type,
+   default and doc.
+2. **Props unchanged:** every caller in the workspace compiles with no
+   edit outside the component's own file (`cargo check` of idea-ui, its
+   dependants in the workspace and the examples that use it).
+3. **Look unchanged** (D-17): before rewriting, the WP commits a
+   snapshot of the component's SSR output for each of its preview
+   states, with class names replaced by their rule text so the premint
+   hash doesn't matter. After the rewrite the snapshot is identical. For
+   native behaviour that SSR can't show (icon tint, transforms), the
+   closest headless test is used and named in the report (AGENTS.md §8).
+4. Animations are style transitions or `presence` only (D-17).
+5. Tones keep working for app-registered tones (4.3, WP-S).
+
+Accessibility and replaceable-text gaps (F-4) are fixed in the same
+rewrite only where that adds a prop with a default and changes no
+pixel; otherwise they are noted for a separate change.
+
+**Batches** (files under `crates/ui/idea-ui/src/components/`):
+
+| WP | Components | Expected trouble |
+|---|---|---|
+| WP-U1 | `stack`, `center`, `spacer`, `divider`, `grid`, `surface`, `card`, `typography`, `list` | `let` style builders (now allowed), Card's tone tint |
+| WP-U2 | `avatar`, `tag`, `chip`, `alert`, `progress`, `skeleton`, `spinner`, `icon`, `image`, `link`, `breadcrumbs`, `pop_in` | `Adornment` and other closure-holding prop types, icon tint (F-3) |
+| WP-U3 | `button`, `icon_button`, `segmented_control`, `radio`, `pagination`, `slider` | builder code, tone × variant fills, `bind_to` |
+| WP-U4 | `modal`, `textarea`, `toast` | Modal's sheet sizing and slide; toast timers |
+
+**Not attempted in this spec** (they go straight onto the gap list from
+their catalog verdicts, WP-T): `checkbox`, `switch`, `tabs` and
+`collapsible` (with Accordion), decided Rust until pass 2 by D-13;
+`field`, `menu`, `menu_panel`, `tooltip`, `popover`, `hover_card`,
+`select`, `autocomplete`, `date_picker`, `date_input`, `time_input`,
+`calendar`, `picker_sheet`, `typed_field` and `table/`, whose spike or
+catalog evidence shows state, element refs, timers or borrowed key
+handlers. The helpers `menu_keys`, `press_drag` and `tone_slots` are not
+components.
+
+### 10.3 The declarative gap list
+
+A standing document, `docs/declarative-gaps.md` (new, WP-T): every
+component that stays Rust, why, and what model extension would let it
+move. It is how the gaps drive the next passes.
+- **Generated part:** a table from the catalog verdicts (section 7) for
+  idea-ui, grouped by reason kind, written between markers by
+  `idealyst catalog gaps --crate idea-ui` (new subcommand, WP-T).
+- **Hand part:** per gap, the proposed extension and the pass it belongs
+  to. The migration WPs add a row for each component they leave in
+  Rust.
+
+Seeded from the spike and the answers:
+
+| Component | Stays Rust because | Extension that would move it | Pass |
+|---|---|---|---|
+| Checkbox, Switch, Tabs | uncontrolled today; going controlled breaks callers' props (D-13) | declarative signals (`state`, `set`, `toggle`) | 2 |
+| Collapsible, Accordion | uncontrolled; Measured height tween; Accordion's per-item element bodies | signals; list items with slots; declarative animation | 2, later |
+| Field | `field_ref`, `on_key_down`, `on_paste`, `leading_when` closures | element handles as data; actions that return an outcome | 2 and later |
+| Menu, SubMenu | `Ref` anchor from outside, press-drag, key registry, hover-intent timers | refs across definitions; timer and roving-focus primitives | 3 |
+| Tooltip | hover state, delay timers, shared warm window | signals; timer primitive | 2, 3 |
+
 ## 11 Impact
 
-### 11.1 The website-builder plan (draft 0.3.0)
+### 11.1 The website-builder plan (draft 0.3.1)
 
 Nicho's decisions D-7 to D-16 there still stand where they're about
 sites; the model parts change. Work packages by fate:
@@ -1140,8 +1558,8 @@ sites; the model parts change. Work packages by fate:
 | WP-3 | Stock icon choices bug | **Drops** with the kit tier, unless the bug is in the icon catalog itself (check before closing) |
 | WP-4 | idea-ui additions for sites | **Drops**. Same-tab links (D-12) are the `link` primitive with a route id; responsive grid columns are breakpoint arms |
 | WP-5 | idea-ui-layout `Band`, background images | **Changes**: Band becomes a declarative component (an absolutely positioned image layer, scrim and centred column), which D-15 already planned for primitives |
-| WP-6 | Stock site host and `export_site` | **Carries over**; it renders format-3 models through the interpreter's still mode |
-| WP-7 | Framework head tags and document options | **Carries over** unchanged (framework) |
+| WP-6 | Stock site host and `export_site` | **Carries over**. Skeleton landed (2f23568c4): `export_site`, per-route render behind a `PageSource` seam (format 2 for now), BR-7 swap, report. The rest waits on WP-1, WP-2, WP-18 and WP-20 or their replacements here; the format-3 `PageSource` comes from WP-E's still mode |
+| WP-7 | Framework head tags and document options | **Done** (0d71ad2b8), framework |
 | WP-8 | design-mcp `design_publish`, `design_asset`, site tools | **Carries over**; the asset parts already landed |
 | WP-9 | Live preview and `design_preview` for sites | **Carries over**; the image parts already landed |
 | WP-10 | Site guide and docs | **Changes**: written for primitives and declarative components |
@@ -1153,22 +1571,24 @@ sites; the model parts change. Work packages by fate:
 | WP-21 | `link` primitive and the primitives scaffold | **Replaced** by the manifest (every tagged primitive) and a primitives scaffold in WP-G |
 | WP-23 | Studio image upload | **Done** (738040174); keeps working |
 | WP-24 | A site without idea-ui, end to end | **Changes**: every site is without idea-ui now; it becomes a site built from the demo library |
-| WP-25 | Framework `object_position` style | **Carries over** unchanged (framework); the manifest picks it up |
+| WP-25 | Framework `object_position` style | **Done** (9a77992e6), framework; the manifest picks it up |
 
 Decisions there that change:
 - **D-14** ("must not assume idea-ui") is now the base rule, not a track.
 - **D-16** (model sheets take tokens, choices, unitless numbers,
-  percentages and `vh`, no raw pixels or colours) is reopened by Q-1,
-  since the framework takes literals. The `vh` unit doesn't exist in the
-  framework, so 1:1 drops it unless the framework gains it.
+  percentages and `vh`, no raw pixels or colours) and **Q-14** are
+  superseded by D-11 here: raw values are allowed, with the `theme-only`
+  lint as a warning. `vh` stays: the framework gains viewport units
+  through #3866, and the manifest picks them up.
 - **Q-13** (whether using idea-theme's tokens forces idea-ui) goes away:
   the project declares its own token set (section 4).
 - **D-10** (no idea-ui-site crate) holds, and is simpler: sections are
   declarative components in the project.
 
-Recommended order: pause the model-touching website WPs until this
-spec's phase 1 lands; the framework and publishing WPs (WP-6's host
-skeleton, WP-7, WP-25) can run now (Q-9).
+Order (D-19): the model-touching website WPs wait until this spec's
+phase 1 lands. The framework and publishing WPs ran first: WP-7
+(0d71ad2b8), WP-25 (9a77992e6) and WP-6's skeleton (2f23568c4) have
+landed, not yet pushed.
 
 ### 11.2 What must keep working
 
@@ -1211,39 +1631,78 @@ design tool with SDKs that add platform capabilities.
 - The local build links the SDKs into its preview host the way
   `--project-host` links a project today.
 
+### 11.5 Framework bugs this spec depends on
+
+Filed on 2026-12-22 from the moran-site rebuild and fixed in separate
+worker batches, so they are not work packages here. Each WP that needs
+one lists it under "Depends on".
+
+| Bug | What | Where it lands in this spec |
+|---|---|---|
+| [#3857](https://lumitask.app/lumi/idealyst/t/3857) | `pressable` has no `ui!` tag | finding F-1, phase 0; WP-0a, WP-A and every interactive component wait on it |
+| [#3860](https://lumitask.app/lumi/idealyst/t/3860) | `display: none` | a style value (3.5); the manifest picks it up |
+| [#3861](https://lumitask.app/lumi/idealyst/t/3861) | breakpoints nested inside variant arms | the sheet data form allows `"breakpoints"` inside an axis arm (3.5); WP-B, WP-C and WP-J |
+| [#3866](https://lumitask.app/lumi/idealyst/t/3866) | viewport units (`vh`, `vw`, `dvh` …) | length values (3.5); the manifest picks them up |
+
 ## 12 Work breakdown
 
 Sizes: S about a day, M 2–3 days, L 4–5 days, for one implementer. WP
-letters avoid clashing with website-builder's numbers.
+letters avoid clashing with website-builder's numbers. Each WP is a task
+in LumiTask project #3868, titled by its ID. "Owns" names the files a WP
+may change; two WPs that run at the same time own disjoint files. Every
+WP updates the docs that describe what it changes (AGENTS.md §2) and
+runs the existing tests of the crates it touches.
 
 ### 12.1 Phase 0: framework gaps (before phase 1, small)
 
-- **WP-0a `pressable` and `text_area` tags** (F-1), and a test tying
-  the catalog primitive table to `canonical_primitive`. S–M.
-- **WP-0b Icon and spinner colour from their own style on every
-  backend** (F-3). Verify per backend first. S–M.
+`pressable`'s tag is #3857, outside this project (11.5).
+
+| WP | What | Owns | Size | Depends on | Done when |
+|---|---|---|---|---|---|
+| WP-0a | `text_area` `ui!` tag and emitter (F-1). Extend the catalog-table-to-tag test #3857 adds so it covers `text_area`; if #3857 landed without that test, add it | `crates/runtime/macros-parse/src/primitives.rs`, the `ui!` emitter in `crates/runtime/macros-expand/src/ui.rs`, `crates/mcp/catalog/src/primitives.rs` (test only) | S | #3857 | the tie test passes; `text_area(value = v, on_change = f)` compiles in a `ui!` test |
+| WP-0b | Icon and spinner colour from their own style on every backend (F-3). Verify per backend first and report which already honour it | the icon and activity-indicator paths of each backend crate | S–M | none | a per-backend unit test sets `color` in the icon's sheet and reads it back from the platform view; idea-ui's tint read-back still passes |
 
 ### 12.2 Phase 1 (pass 1): reach the demo library
 
-| WP | What | Size | Depends on |
-|---|---|---|---|
-| WP-A | Framework manifest: typed primitives, style values with enum lists and struct schemas, token kinds; generated from the catalog and `style_property_kinds`, test-pinned | M | 0a |
-| WP-B | Format 3 model crate: token sets, themes and modes, definitions (props, slots, sheets, nodes, expressions, actions, reserved pass-2 keys), check, ops | L | A |
-| WP-C | Sheets at run time: JSON sheet to `StyleSheet`, premint identity, SSR head CSS | M | B |
-| WP-D | Tokens, themes and modes at run time: palettes, install, follow the scheme, switch | M | B |
-| WP-E | Interpreter: primitive builders, instancing with prop signals, compiled expressions, actions, revision patching, still mode | L | B, C, D |
-| WP-F | Studio: mode switch and theme picker in the footer, prop harness with `updates` pairing, event log | M | E |
-| WP-G | design-mcp on format 3: `design_new`/`edit`/`check`/`vocabulary`/`guide`, primitives scaffold, remove the kit tier | M | B |
-| WP-H | Codegen: definitions to `#[component(declarative)]` + `component_styles!`, token sets to `#[derive(Tokens)]`, round-trip test | L | B, I |
-| WP-I | Lowering library + `#[component(declarative)]` + catalog `DeclarativeEntry`/`DeclarativeVerdict` + catalog-scan allowlists + MCP `describe`/`list` fields | L | A |
-| WP-J | Sheet lowering from `component_styles!`/`stylesheet!` (`DeclarativeSheetEntry`) | M | I |
-| WP-K | Demo project and library (section 10), acceptance tests | M | E, F, H |
-| WP-L | Docs (AGENTS.md §2): design README, the design guide, the idealyst-components skill on declarative components | S–M | K |
+| WP | What | Owns | Size | Depends on | Done when |
+|---|---|---|---|---|---|
+| WP-A | Framework manifest (3.1): typed primitives, style values with enum lists and struct schemas, token kinds, a flag per framework feature that may be missing (arm breakpoints, viewport units, `display: none`); generated from the catalog and `style_property_kinds`, test-pinned | new `crates/design/manifest/` | M | WP-0a, #3857 | T-1 |
+| WP-B | Format 3 definitions: props (incl. `choice`, `tone`), slots, sheets (incl. arm breakpoints, gated by the manifest flag), nodes (incl. `native`), expressions (incl. `select`), actions, reserved pass-2 keys; check (5.11, with the `theme-only` warning over sheets) and edit ops | new modules under `crates/design/model/src/v3/` except `theme.rs` and `derive.rs` | L | WP-A | T-2 |
+| WP-R | Format 3 token sets and themes: modes, `extends`, tone groups, `derive` (parser and the four functions on `Rgba`), their checks (4.2, 4.3) | `crates/design/model/src/v3/{theme.rs,derive.rs}` | M | WP-B | T-10 |
+| WP-Y | Tone-templated token references for Rust sheets: `#[derive(Tokens)]` gains tone groups, so `t.intent(tone).solid_bg()` in `stylesheet!`/`component_styles!` yields the token `intent-<key>-solid-bg` for any tone key | `crates/runtime/vocabulary/src/tokens.rs`, the `Tokens` derive in `crates/runtime/macros/`, its tests | S–M | none | T-15 |
+| WP-C | Sheets at run time: JSON sheet to `StyleSheet`, arm breakpoints once #3861 lands, premint identity, SSR head CSS | new `crates/design/live/src/sheet.rs` | M | WP-B (#3861 for arm breakpoints) | T-14, and an SSR snapshot of the Badge sheet |
+| WP-D | Tokens, themes and modes at run time: resolve `extends` and `derive` per mode, palettes, install, follow the scheme, switch | new `crates/design/live/src/theme.rs` | M | WP-R | T-5 |
+| WP-E | Interpreter: primitive builders, instancing with prop signals, compiled expressions (incl. `select`), actions, native placements (D-16), revision patching, still mode; a format-3 `PageSource` for website-builder's `export_site` | `crates/design/live/src/` except `sheet.rs` and `theme.rs` | L | WP-B, WP-C, WP-D | T-6, T-8 |
+| WP-F | Studio: mode switch and theme picker in the footer, prop harness with `updates` pairing, event log | `crates/design/studio/`, `crates/design/mcp/src/live.rs` | M | WP-E | T-7 |
+| WP-G | design-mcp on format 3: `design_new`/`edit`/`check`/`vocabulary`/`guide`, primitives scaffold, remove the kit tier | `crates/design/mcp/src/` except `live.rs` | M | WP-B, WP-R | the design-mcp tests, rewritten for format 3, pass |
+| WP-I | Lowering library (9.2, 9.4: pure `let` substitution, `select`, `PropControl` choices, `ToneRef` tones, native verdicts) + `#[component(declarative)]` + catalog `DeclarativeEntry`/`DeclarativeVerdict` + catalog-scan allowlists + MCP `describe`/`list` fields | new `crates/runtime/macros-declarative/`, `crates/runtime/macros-expand/src/mcp_emit.rs`, `crates/mcp/catalog/`, `crates/mcp/catalog-scan/` | L | WP-A | T-3, T-9 (lowering half) |
+| WP-J | Sheet lowering from `component_styles!`/`stylesheet!` (`DeclarativeSheetEntry`), incl. arm breakpoints and tone templates | the sheet module of `crates/runtime/macros-declarative/` | M | WP-I, WP-Y | T-3 (sheet refusals), T-14 (lowering half), T-15 (lowering half) |
+| WP-H | Codegen: definitions to `#[component(declarative)]` + `component_styles!`, `select` written back inline, token sets and themes to `#[derive(Tokens)]` and theme constructors; round-trip test | `crates/design/codegen/`, `crates/design/fixture/` | L | WP-B, WP-R, WP-I | T-4, T-9 (round-trip half) |
+| WP-K | Demo project and library (10.1), acceptance tests | new `examples/design-demo-library/` | M | WP-E, WP-F, WP-H | T-1 to T-8 on the demo |
+| WP-L | Docs (AGENTS.md §2): design README, the design guide, the idealyst-components skill on declarative components, `let` rules and the mapping (9.4) | `crates/design/README.md`, `docs/design-live.md`, the design guide, `.claude/skills/idealyst-components/` | S–M | WP-K | an audit of the touched docs finds no format-2 instructions left |
 
-**Total, phase 0 + phase 1:** about 45 working days single-threaded.
-Two tracks run side by side after WP-B: the run-time track (C, D, E, F,
-G) and the export track (I, J, H), so with two implementers it is
-roughly 5–6 weeks of calendar time.
+**Total, phase 0 + phase 1:** about 50 working days single-threaded.
+Two tracks run side by side after WP-B: the run-time track (R, C, D, E,
+F, G) and the export track (I, Y, J, H), so with two implementers it is
+roughly 6 weeks of calendar time.
+
+### 12.2a Phase 1b: idea-ui migration and the gap list
+
+Section 10.2 has the rule and the batches. WP-U1 lands first because
+it adds the snapshot harness; WP-U2 to WP-U4 then own disjoint
+component files and can run side by side.
+
+| WP | What | Owns | Size | Depends on | Done when |
+|---|---|---|---|---|---|
+| WP-S | idea-theme as data: its token set, theme (light and dark) and tone groups (semantic and categorization), with `derive` formulas reproducing every Rust-computed shade; registered Rust tones install their tone tokens under the group names | `crates/ui/idea-theme/` (a data export module and the registry's install), new `crates/ui/idea-theme/design/` data files | M | WP-R, WP-D, WP-Y | T-11 |
+| WP-T | The gap list (10.3): `idealyst catalog gaps --crate <name>` and `docs/declarative-gaps.md`, seeded with 10.3's rows and every "not attempted" component | new `crates/tools/cli/src/cmd/catalog_gaps.rs`, its registration in `cmd/mod.rs` and `main.rs`, new `docs/declarative-gaps.md` | S–M | WP-I | T-13 |
+| WP-U1 | Migrate the layout and text batch (10.2) and add the snapshot harness | those component files, new `crates/ui/idea-ui/tests/declarative_snapshots/` | M | WP-I, WP-J, WP-Y, WP-S | T-12 for each migrated component; gap rows for the rest |
+| WP-U2 | Migrate the display batch | those component files, their snapshot files | M | WP-U1, WP-0b, #3857 | as WP-U1 |
+| WP-U3 | Migrate the pressable-controls batch | those component files, their snapshot files | L | WP-U1, WP-0b, #3857 | as WP-U1 |
+| WP-U4 | Migrate the overlay and text-entry batch | those component files, their snapshot files | M | WP-U1, #3857 | as WP-U1 |
+
+**Total:** about 15–18 working days. A component that fails the rule
+costs little: its rewrite is dropped and a gap row is written.
 
 ### 12.3 Pass 2: declarative signals (separate, after phase 1)
 
@@ -1253,9 +1712,11 @@ roughly 5–6 weeks of calendar time.
 | WP-N | The expression language: arithmetic, comparison, formatting; the operator registry with SDK registration | L |
 | WP-O | Interpreter: state as signals, derived as memos, actions that write | M |
 | WP-P | Lowering and codegen: `let x = signal(lit)`, `memo`, closures that set | L |
-| WP-Q | Library: Accordion, uncontrolled Collapsible and Tabs, a self-opening Popover | M |
+| WP-Q | Library: Accordion, uncontrolled Collapsible and Tabs and a self-opening Popover in the demo; idea-ui's Checkbox, Switch, Tabs and Snap-mode Collapsible migrated with their props kept (10.2's rule) | M |
 
-About 18–22 days. Menu and Tooltip need more than signals: element
+About 18–22 days. These WPs are sized, not specified: pass 2 gets its
+own spec revision before any of them starts, so their LumiTask tasks are
+placeholders. Declarative animation (5.9) is a later pass again. Menu and Tooltip need more than signals: element
 refs across components, timers, and keyboard and pointer behaviours as
 framework primitives (a roving-focus list, a hover-intent region). That
 is a pass 3, not sized here.
@@ -1280,6 +1741,39 @@ is a pass 3, not sized here.
 - **T-7** Studio layout, image upload and live-follow tests still pass.
 - **T-8** Static publish of the showcase contains all text before
   script and both mode palettes. SSR snapshot.
+- **T-9** `let` and `select` (D-10). A component with pure `let`s
+  (a plain value, an `if` value, a `let` over another `let`) lowers to
+  `select` and substituted values; `x.to_string()`, `theme()` and
+  `let mut` in a `let` are refused with `impure_let`; codegen writes the
+  `select` back inline and the round trip holds. Unit + trybuild.
+- **T-10** Themes (D-14). Each derive function gives the expected bytes
+  on fixed inputs (incl. alpha and round-half-up); an extension adds a
+  tone that a component's `tone` prop accepts and whose templates
+  resolve; a tone missing one group token, an `extends` cycle and an
+  unknown function are each refused with their reason. Unit.
+- **T-11** idea-theme as data equals Rust. For light and dark, every
+  token and tone token from WP-S's data, resolved through `extends` and
+  `derive`, equals the value idea-theme's Rust installs; an app tone
+  registered with `register_tone` renders a migrated tone-taking
+  component with that tone's colours. Integration.
+- **T-12** Migration keeps props and look (D-13, D-17), per migrated
+  component: every caller compiles unchanged, and the normalised SSR
+  snapshot of each preview state equals the one committed before the
+  rewrite. Integration + SSR snapshot.
+- **T-13** Gap list. `idealyst catalog gaps --crate idea-ui` lists every
+  idea-ui component whose verdict is no, with a reason kind, and the
+  generated part of `docs/declarative-gaps.md` equals its output.
+  Integration.
+- **T-14** Breakpoints inside an axis arm (#3861). A sheet with an arm
+  holding `"breakpoints": {"lg": …}` lowers from Rust, draws, and its
+  SSR CSS has the arm's rule inside `@media (min-width: …)`; nesting a
+  `"breakpoints"` inside an arm's breakpoint is refused; before #3861
+  lands the key is refused with the manifest's reason. Unit + SSR
+  snapshot.
+- **T-15** Tone templates (WP-Y). `t.intent(tone).solid_bg()` yields
+  `intent-primary-solid-bg` for primary and the registered key for an
+  app tone; the sheet lowering turns it into `{"token":
+  "intent-{tone}-solid-bg"}`. Unit.
 
 ## 13 Decisions and questions
 
@@ -1320,44 +1814,71 @@ is a pass 3, not sized here.
   locally compiled design tool; a short section only.
   - By: Nicho, relayed by the manager.
 
-Open questions for Nicho:
-- **Q-1 Literal values in sheets.** The framework takes literal pixels
-  and colours; the prototype refused them (website-builder D-16).
-  Options: (a) allow everything the framework allows; (b) allow literal
-  lengths and numbers, colours only as tokens; (c) tokens only.
-  Recommendation: (b), with literal colours a warning that
-  `strict_theme` turns into an error.
-- **Q-2 Screens without state.** Format-2 screens have state, set and
-  toggle, and they work in the live preview today. D-6 removes them
-  until pass 2. Confirm, or keep screen-level state as a pass-1
-  exception? Recommendation: confirm; the harness covers the demo.
-- **Q-3 The `updates` pairing** (an event naming the prop it reports
-  for): accept it in pass 1 as a hint the preview harness uses?
-  Recommendation: yes; it is not state.
-- **Q-4 idea-ui's fate.** Re-author idea-ui itself in the subset
-  (Rust users lose features such as press-drag menus and open tone
-  registries in the components that move), or keep idea-ui as Rust and
-  grow a new declarative library from the demo, moving components when
-  their verdict is yes? Recommendation: the second.
-- **Q-5 Tones.** idea-ui's tones are an open, app-registered set computed
-  in Rust. Declaratively a tone is a closed choice whose arms use token
-  templates (`intent-{tone}-solid-bg`). Accept a closed tone list per
-  component?
-- **Q-6 Native components in designs.** Allow catalogued Rust components
-  (SDK set, project components) as opaque placements in pass 1?
-  Recommendation: yes, marked as native in the catalog verdict; the SDK
-  set needs it.
-- **Q-7 Choice prop types.** Require choice props to use a type the
-  catalog can enumerate (a `component_styles!` axis or an enum that
-  derives its controls), or let a definition declare inline choices
-  only? Recommendation: both, inline for data definitions and an
-  enumerable type for Rust.
-- **Q-8 Animations.** Switch's thumb, Collapsible's chevron and Modal's
-  fade and slide become style transitions and `presence` enter/exit.
-  Measured height animation goes. Accept the look changes?
-- **Q-9 Website builder order.** Pause its model-touching WPs until this
-  phase 1 lands and let WP-6's host skeleton, WP-7 and WP-25 run now?
-  Recommendation: yes.
+Nicho's answers to the 0.1.0 questions, relayed by the manager on
+2026-12-22. They replace Q-1 to Q-9, which are closed.
+
+- **D-10** Simple, pure `let` bindings computed from props are allowed
+  in a declarative body, which loosens "exactly one `ui!` call". They
+  lower by substitution, with a `select` expression
+  (`{"select": [cond, then, else]}`) for `if` values. A `let` that calls
+  a function or a method is refused (9.2, 9.4).
+  - By: Nicho, 2026-12-22, relayed by the manager.
+- **D-11** (was Q-1) Sheets allow everything the framework allows: raw
+  lengths and colours as well as tokens. Nicho: "tokens are basically a
+  style variable". The `strict_theme` error is dropped. The author keeps
+  the existing `theme-only` lint rule over model sheets as a warning
+  only, so raw values stay visible without being refused (3.5).
+  - By: Nicho, 2026-12-22, relayed by the manager; the lint choice by
+    the author.
+- **D-12** (was Q-2) Screens have no state in pass 1.
+  - By: Nicho, 2026-12-22, relayed by the manager.
+- **D-13** (was Q-4) idea-ui's components migrate to the declarative
+  model, keeping their props ("hopefully with little to no changes"),
+  unless a component can't be expressed. Those stay Rust and form the
+  gap list that drives extending the model (10.2, 10.3). Checkbox,
+  Switch, Tabs and Collapsible stay Rust until declarative signals
+  (pass 2), because going controlled would break callers' props. The
+  demo project is still phase 1's acceptance (D-7); the migration is its
+  own work packages (12.2a).
+  - By: Nicho, 2026-12-22, relayed by the manager.
+- **D-14** (was Q-5) Tones are theme token groups, as proposed. A theme
+  can `extends` another to add or override tokens and tones (the data
+  form of idea-theme's `extend`); Rust-computed shades become `derive`
+  formulas over a closed function set (`mix`, `alpha`, `lighten`,
+  `darken`); a prop typed `{"tone": "intent"}` accepts any key of the
+  theme's group; the check proves every tone defines every token the
+  components use (4.3).
+  - By: Nicho, 2026-12-22, relayed by the manager.
+- **D-15** (was Q-3) The `updates` pairing is in pass 1, as a hint the
+  preview harness uses (5.2).
+  - By: Nicho, 2026-12-22, relayed by the manager.
+- **D-16** (was Q-6) Catalogued Rust components may be placed in
+  designs as opaque nodes, marked native (5.5, 7, 8.2).
+  - By: Nicho, 2026-12-22, relayed by the manager.
+- **D-17** (was Q-8) No visual changes are accepted. Animations
+  expressible as style transitions and `presence` stay; anything else
+  (such as a measured-height animation) keeps that component in Rust. A
+  declarative animation structure is a candidate for a later pass (5.9).
+  - By: Nicho, 2026-12-22, relayed by the manager.
+- **D-18** (was Q-7) Choice props need an enumerable type: an enum that
+  derives `PropControl` (it exists, `crates/runtime/macros/src/lib.rs:103`,
+  and about 24 idea-ui enums use it) or a style axis. Data definitions
+  list their choices inline. Anything else is refused with a reason
+  (5.2).
+  - By: Nicho, 2026-12-22, relayed by the manager.
+- **D-19** (was Q-9) Website-builder order as recommended: its
+  model-touching WPs wait for this phase 1; WP-7 (0d71ad2b8), WP-25
+  (9a77992e6) and WP-6's skeleton (2f23568c4) ran first and have landed
+  (not pushed).
+  - By: Nicho, 2026-12-22, relayed by the manager.
+- **D-20** A tone prop's Rust type stays idea-theme's `ToneRef`, so
+  migrated components keep their props; it lowers to `{"tone":
+  "intent"}`, and `#[prop(tone_group = "…")]` names another group. The
+  overview's `Tone<"intent">` was notation: Rust has no string generic
+  parameters.
+  - By: the author, following D-13 and D-14.
+
+No open questions.
 
 ## 14 Alternatives considered
 
@@ -1378,6 +1899,14 @@ Open questions for Nicho:
   the studio can edit as data (8.5).
 - **A design-only expression language now.** Deferred to pass 2 by D-6;
   the operator and action registries keep the door open.
+- **Keep idea-ui as Rust and grow a separate declarative library** (the
+  0.1.0 recommendation for Q-4). Rejected by D-13: two libraries with
+  one look would drift; migrating with props kept gives Rust users the
+  same API and the design tool the same components.
+- **Make Checkbox, Switch and Tabs controlled to migrate them in pass 1.**
+  Rejected by D-13: it breaks callers' props.
+- **Closed tone lists per component** (Q-5's alternative). Rejected by
+  D-14: a theme's tone groups keep idea-theme's open tones as data.
 
 ## Changelog
 
@@ -1387,3 +1916,24 @@ Open questions for Nicho:
   prototype, catalog classification, interpreter, round trip, demo
   library acceptance, website-builder impact, phases and sizes. Folds in
   Nicho's notes relayed by the manager (D-2 to D-9).
+- 0.2.0 (2026-12-22): Nicho's answers folded in as D-10 to D-20; Q-1 to
+  Q-9 closed. File renamed from `design-primitives-architecture.md` for
+  LumiTask project #3868.
+  - Added: pure `let` bindings and the `select` expression (D-10, 9.2,
+    5.6); the full Rust-to-JSON mapping (9.4); theme `extends`, tone
+    groups and `derive` (4.3, D-14); native placements (D-16); enumerable
+    choice types (D-18); breakpoints inside axis arms (#3861) and the
+    framework bugs this depends on (11.5); idea-ui migration and the
+    declarative gap list (10.2, 10.3); WP-R, WP-Y, WP-S, WP-T, WP-U1 to
+    WP-U4; T-9 to T-15.
+  - Changed: raw lengths and colours are allowed, with the `theme-only`
+    lint as a warning and no `strict_theme` error (D-11); viewport units
+    and `display: none` come from #3866 and #3860; Checkbox, Switch, Tabs
+    and Collapsible stay Rust until pass 2 (D-13); animations beyond
+    transitions and presence keep a component in Rust, and declarative
+    animation is a later pass (D-17); section 10 split into the demo
+    acceptance, the migration and the gap list; section 12 gives each WP
+    its owned files and done-when tests; WP-0a shrinks to `text_area`
+    since `pressable` is #3857.
+  - Website-builder status: WP-7 and WP-25 done, WP-6's skeleton landed
+    (D-19).

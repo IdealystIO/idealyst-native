@@ -3,10 +3,11 @@
 | | |
 |---|---|
 | Status | Draft |
-| Version | 0.3.0 |
+| Version | 0.3.1 |
 | Author | Website builder scoping session (Opus), 2026-12-21 |
 | LumiTask | None yet. No item found in the `idealyst` workspace; create a feature project on approval and rename this file `NNNN-website-builder.md`. Track B is LumiTask #3833 |
 | Design | Pending design (the studio panels in section 5) |
+| Superseded in part | The model parts are replaced by [3868-design-primitives.md](3868-design-primitives.md) (its section 11.1 gives each WP's fate) |
 
 ## 1 Summary
 
@@ -1478,6 +1479,30 @@ under the shared-tree build rules.
       stubs with a canonical to `to`, for hosts that ignore `_redirects`.
     - No `bundle_module`, and keep SSR's hydration anchors (BR-14).
     - About 1 day of this WP is the layout assembly.
+  - **Status (0.3.1): split; the skeleton landed in 2f23568c4, not
+    pushed.**
+    - Landed: the `export_site` op (API-3's request and report), one
+      SSR page per route on its own large-stack thread with the route's
+      label as title, `lang` and no script, BR-7's sibling temp folder
+      and swap, and the report. A page's element comes through
+      `design_host::site::PageSource`; today that is the format-2 still
+      walker, and the architecture spec's WP-E supplies the format-3
+      source without touching the export loop.
+    - Remaining, waiting on WP-1, WP-2, WP-18 and WP-20 (or their
+      replacements in the architecture spec): redirects (`_redirects`,
+      `redirects.json`, meta-refresh stubs), site files (`sitemap.xml`,
+      `robots.txt`, `404.html`), site metadata (title template, share
+      tags from the site block, absolute og:image and canonical), drafts
+      and assets, layout assembly, the `design-site` binary crate, the
+      `package.sh` step, and T-5.
+    - Tests: T-2 partial (one page per route and the BR-7 swap; no
+      sitemap, robots, redirects, 404 or draft check), T-3 partial (each
+      route's text and no `<script`; nav links wait for layout
+      assembly), T-4's integration half partial (`lang` and title only;
+      share tags wait for the site block), T-13 in place as an ignored,
+      measured test (its time goes in the WP report), T-15 partial (the
+      route title is escaped; body text waits for the format-3 page
+      source), T-5 not started.
 - **WP-7 Framework head tags and document options**. Size S–M, 1.5 days.
   - Implements: API-7.
   - Owns:
@@ -1494,6 +1519,14 @@ under the shared-tree build rules.
     - `cargo check` passes for every crate constructing `PageMetadata`.
   - Notes: first grep every `PageMetadata {` literal. If one lacks
     `..Default::default()`, stop and report.
+  - **Status (0.3.1): done in 0d71ad2b8, not pushed.** T-4's unit half
+    passes. Deviation, approved by the manager for runtime-server parity
+    (AGENTS.md §7): the WP also carried the new head fields over the dev
+    wire (`WirePageMetadata` in `crates/dev/wire`, the conversions in
+    `crates/dev/server` and `crates/dev/client`) as optional fields, so
+    older peers still decode. That is additive and outside the WP's
+    Owns list. The dev-client `PageMetadata` literal now uses
+    `..Default::default()`.
 - **WP-8 design-mcp tools: `design_publish`, `design_asset`, site
   `design_new`, recipes**. Size M, 3–4 days.
   - Implements: API-1, API-2, API-8, the tool half of API-6, BR-6, UC-1,
@@ -1808,6 +1841,20 @@ under the shared-tree build rules.
       snapshot test, and say so in the report (§8).
     - Add `object_position` to the vocabulary's `style_properties` so
       model sheets get it (DB-7).
+  - **Status (0.3.1): done in 9a77992e6, not pushed.** T-25's framework
+    half passes. Deviation from the Done-when list: UIImageView content
+    modes and a layer `contentsRect` can't do contain or cover together
+    with a position (a content mode scales or aligns, not both, and
+    `contentsRect` only crops). So one shared function,
+    `object_fit_rect`, computes the rect the bitmap draws into, and every
+    backend draws at that rect. A centred image keeps each platform's
+    existing fit path; off centre, macOS uses a content sublayer, iOS a
+    content subview, Android a `ScaleType.MATRIX` matrix and GTK a
+    wrapping paintable, while GPU and Windows draw into the rect.
+    Per-backend unit tests cover each backend's policy (Android
+    `image_policy.rs`, iOS `image_position_policy.rs`, Linux, Windows,
+    the GPU renderer, and macOS `tests/object_position.rs`). The dev wire
+    carries the field as well.
 
 **Phase 1 size.** Track A is about 34–42 implementer-days (including
 WP-25 and the larger WP-5), track B about 7–10 and track C about 10–12. With three implementers on the tracks in
@@ -2021,3 +2068,20 @@ about 10–11 days) and WP-6 are the critical path.
   - From the live test: DB-7 now records why model sheets exist, the `vh`
     value, and the fixed stock-mode error and outside-kit listing
     (WP-19, with a regression test); D-16 and Q-14 cover raw values.
+- 0.3.1 2026-12-22: bookkeeping for landed work; no scope change.
+  - WP-7 done (0d71ad2b8), with the head fields also carried over the
+    dev wire (`WirePageMetadata`, dev-server, dev-client), additive and
+    approved by the manager for runtime-server parity (§7).
+  - WP-25 done (9a77992e6). `contentsRect` and UIImageView modes can't do
+    contain or cover with a position, so every backend draws at a rect
+    from one shared function, and native takes its own path only when
+    the position isn't centre.
+  - WP-6 split: the skeleton landed (2f23568c4): `export_site`, the
+    per-route render (format 2, behind a `PageSource` seam), BR-7's swap
+    and the report. Redirects, site files, site metadata, drafts and
+    assets, layout assembly, the `design-site` binary, `package.sh` and
+    T-5 remain, waiting on WP-1, WP-2, WP-18 and WP-20 or their
+    replacements in [3868-design-primitives.md](3868-design-primitives.md).
+    T-2, T-3, T-4 (integration) and T-15 are partial; T-13 is in place.
+  - The architecture spec supersedes this spec's model parts (header
+    link); its D-11 supersedes D-16 and Q-14 here.
