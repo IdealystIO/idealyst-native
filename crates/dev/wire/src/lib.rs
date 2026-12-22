@@ -1389,6 +1389,10 @@ pub struct WireFontMetrics {
 /// Wire mirror of [`runtime_core::PageMetadata`] — external-representation
 /// hints for the screen just built. All fields optional; unset fields emit
 /// no tag on the client.
+///
+/// Every field is `#[serde(default)]` so a peer from before a field
+/// existed still decodes (the field reads as unset), and serde skips
+/// fields it doesn't know, so an older peer decodes a newer payload.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct WirePageMetadata {
     #[serde(default)]
@@ -1399,6 +1403,18 @@ pub struct WirePageMetadata {
     pub og_image: Option<String>,
     #[serde(default)]
     pub canonical_url: Option<String>,
+    #[serde(default)]
+    pub og_type: Option<String>,
+    #[serde(default)]
+    pub og_url: Option<String>,
+    /// The `twitter:card` value (`summary`, `summary_large_image`). A
+    /// string, not an enum, so a card kind added later doesn't fail an
+    /// older client's decode of the whole command; the client drops
+    /// values it doesn't know.
+    #[serde(default)]
+    pub twitter_card: Option<String>,
+    #[serde(default)]
+    pub noindex: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -2855,6 +2871,10 @@ mod tests {
                 description: Some("desc".into()),
                 og_image: None,
                 canonical_url: Some("https://example/".into()),
+                og_type: Some("website".into()),
+                og_url: Some("https://example/".into()),
+                twitter_card: Some("summary".into()),
+                noindex: true,
             },
         };
         let bytes = codec::encode(&cmd).expect("encode");
@@ -2864,9 +2884,48 @@ mod tests {
                 assert_eq!(meta.description.as_deref(), Some("desc"));
                 assert_eq!(meta.og_image, None);
                 assert_eq!(meta.canonical_url.as_deref(), Some("https://example/"));
+                assert_eq!(meta.og_type.as_deref(), Some("website"));
+                assert_eq!(meta.og_url.as_deref(), Some("https://example/"));
+                assert_eq!(meta.twitter_card.as_deref(), Some("summary"));
+                assert!(meta.noindex);
             }
             other => panic!("wrong variant: {other:?}"),
         }
+    }
+
+    /// A payload from a peer that predates the share fields decodes, with
+    /// them unset.
+    #[test]
+    fn page_metadata_from_an_older_peer_decodes() {
+        let old = r#"{"SetPageMetadata":{"meta":{"title":"Home","description":null,"og_image":null,"canonical_url":null}}}"#;
+        match codec::decode::<Command>(old.as_bytes()).expect("decode") {
+            Command::SetPageMetadata { meta } => {
+                assert_eq!(meta.title.as_deref(), Some("Home"));
+                assert_eq!(meta.og_type, None);
+                assert_eq!(meta.og_url, None);
+                assert_eq!(meta.twitter_card, None);
+                assert!(!meta.noindex);
+            }
+            other => panic!("wrong variant: {other:?}"),
+        }
+    }
+
+    /// An older peer's struct (no share fields) decodes a newer payload:
+    /// unknown fields are skipped.
+    #[test]
+    fn page_metadata_payload_decodes_on_an_older_peer() {
+        #[derive(Deserialize)]
+        #[allow(dead_code)]
+        struct OldWirePageMetadata {
+            title: Option<String>,
+            description: Option<String>,
+            og_image: Option<String>,
+            canonical_url: Option<String>,
+        }
+        let new = WirePageMetadata { title: Some("T".into()), noindex: true, ..Default::default() };
+        let bytes = codec::encode(&new).expect("encode");
+        let old: OldWirePageMetadata = codec::decode(&bytes).expect("older peer decodes");
+        assert_eq!(old.title.as_deref(), Some("T"));
     }
 
     #[test]

@@ -2207,6 +2207,22 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Page metadata: share and indexing tags, and the document `lang`**
+  (`runtime-shared` minor, `backend-ssr` minor, `backend-web` minor,
+  `wire` minor, `dev-server` minor, `dev-client` minor). `PageMetadata`
+  gains `og_type`, `og_url`, `twitter_card` (`TwitterCard::Summary` or
+  `SummaryLargeImage`) and `noindex`. SSR writes `og:type`, `og:url`,
+  `twitter:card` with `twitter:title`, `twitter:description` and
+  `twitter:image` copied from the page's values, and
+  `<meta name="robots" content="noindex">`; the web backend sets and
+  clears the same tags as the app navigates, and runtime-server apps carry
+  them over the dev wire (optional fields, so older peers still decode).
+  `noindex` is on while any screen on show sets it.
+  `backend_ssr::render_document_with(page, &DocumentOptions { lang, .. })`
+  sets `<html lang>`; `render_document` is unchanged and writes `en`.
+  Build `PageMetadata` with `..Default::default()`.
+  [SSR head tags](docs/ssr.md#head-tags).
+
 - **Accessibility: a `Navigation` landmark role and a `CURRENT` state,
   used by idea-ui's sidebar and pagination** (`runtime-shared` minor;
   `backend-ssr`, `backend-ios-mobile`, `backend-macos`,

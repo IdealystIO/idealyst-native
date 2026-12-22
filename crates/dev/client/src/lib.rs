@@ -1721,12 +1721,7 @@ where
             Command::SetPageMetadata { meta } => {
                 self.backend
                     .borrow_mut()
-                    .set_page_metadata(&runtime_shared::PageMetadata {
-                        title: meta.title,
-                        description: meta.description,
-                        og_image: meta.og_image,
-                        canonical_url: meta.canonical_url,
-                    });
+                    .set_page_metadata(&convert::wire_page_metadata(meta));
             }
             Command::RegisterRawCss { css } => {
                 self.backend.borrow_mut().register_raw_css(&css);

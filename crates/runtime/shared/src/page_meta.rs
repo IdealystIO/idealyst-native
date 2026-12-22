@@ -35,16 +35,61 @@ use std::rc::Rc;
 
 /// External-representation metadata for a screen. All fields optional;
 /// unset fields emit no tag.
+///
+/// Build it with `..Default::default()`: fields are added in minor
+/// releases, and a literal that names every field stops compiling.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PageMetadata {
     /// Document title — `<title>` on web, nav-bar title on native.
     pub title: Option<String>,
     /// `<meta name="description">` + `og:description`.
     pub description: Option<String>,
-    /// `og:image` — the unfurl preview image URL.
+    /// `og:image` — the unfurl preview image URL. Unfurlers need it
+    /// absolute (`https://…`); a relative path is written as given.
     pub og_image: Option<String>,
     /// `<link rel="canonical">` — the canonical URL for this page.
     pub canonical_url: Option<String>,
+    /// `og:type` — `website`, `article`, … Written as given.
+    pub og_type: Option<String>,
+    /// `og:url` — the page's absolute URL as shared.
+    pub og_url: Option<String>,
+    /// `twitter:card`. When set, the title, description and image are
+    /// also written as `twitter:title`, `twitter:description` and
+    /// `twitter:image`.
+    pub twitter_card: Option<TwitterCard>,
+    /// `<meta name="robots" content="noindex">`: ask search engines not to
+    /// index the page. Merged with OR across live entries (a bool has no
+    /// "unset"): an app shell that marks the site `noindex` can't be
+    /// overridden by a screen.
+    pub noindex: bool,
+}
+
+/// The `twitter:card` layout an unfurler draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TwitterCard {
+    /// `summary`: a small square thumbnail beside the title.
+    Summary,
+    /// `summary_large_image`: a full-width image above the title.
+    SummaryLargeImage,
+}
+
+impl TwitterCard {
+    /// The `twitter:card` content value.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TwitterCard::Summary => "summary",
+            TwitterCard::SummaryLargeImage => "summary_large_image",
+        }
+    }
+
+    /// Parse a `twitter:card` content value; `None` for any other string.
+    pub fn parse(s: &str) -> Option<TwitterCard> {
+        match s {
+            "summary" => Some(TwitterCard::Summary),
+            "summary_large_image" => Some(TwitterCard::SummaryLargeImage),
+            _ => None,
+        }
+    }
 }
 
 impl PageMetadata {
@@ -59,6 +104,12 @@ impl PageMetadata {
         fill(&mut self.description, &below.description);
         fill(&mut self.og_image, &below.og_image);
         fill(&mut self.canonical_url, &below.canonical_url);
+        fill(&mut self.og_type, &below.og_type);
+        fill(&mut self.og_url, &below.og_url);
+        if self.twitter_card.is_none() {
+            self.twitter_card = below.twitter_card;
+        }
+        self.noindex |= below.noindex;
     }
 }
 
@@ -413,6 +464,46 @@ mod tests {
         let m = seen.borrow().last().cloned().unwrap();
         assert_eq!(m.title.as_deref(), Some("Page"));
         assert_eq!(m.description.as_deref(), Some("About the site"));
+    }
+
+    #[test]
+    fn share_fields_merge_from_the_top_down_and_noindex_ors() {
+        let seen = wire();
+        let shell = ScreenMeta::new();
+        shell.building(|| {
+            set_page_metadata(PageMetadata {
+                og_type: Some("website".into()),
+                twitter_card: Some(TwitterCard::Summary),
+                noindex: true,
+                ..Default::default()
+            })
+        });
+        let page = ScreenMeta::new();
+        page.building(|| {
+            set_page_metadata(PageMetadata {
+                og_url: Some("https://acme.test/pricing".into()),
+                twitter_card: Some(TwitterCard::SummaryLargeImage),
+                ..Default::default()
+            })
+        });
+        let m = seen.borrow().last().cloned().unwrap();
+        assert_eq!(m.og_type.as_deref(), Some("website"));
+        assert_eq!(m.og_url.as_deref(), Some("https://acme.test/pricing"));
+        assert_eq!(m.twitter_card, Some(TwitterCard::SummaryLargeImage));
+        // The page left noindex false; the shell's true still holds.
+        assert!(m.noindex);
+        drop(shell);
+        let m = seen.borrow().last().cloned().unwrap();
+        assert!(!m.noindex);
+        assert_eq!(m.og_type, None);
+    }
+
+    #[test]
+    fn twitter_card_strings_round_trip() {
+        for c in [TwitterCard::Summary, TwitterCard::SummaryLargeImage] {
+            assert_eq!(TwitterCard::parse(c.as_str()), Some(c));
+        }
+        assert_eq!(TwitterCard::parse("player"), None);
     }
 
     #[test]

@@ -557,7 +557,7 @@ pub use runtime_shared::{font_metrics, FontMetrics, FontSpec};
 /// screen being built: written into the `<head>` by SSR/SSG, and kept up
 /// to date in the browser as the app moves between screens. See
 /// `runtime_shared::page_meta`.
-pub use runtime_shared::{set_page_metadata, PageMetadata};
+pub use runtime_shared::{set_page_metadata, PageMetadata, TwitterCard};
 
 /// Reactive current-breakpoint bucket: the ambient world's
 /// [`ViewportCtx`](crate::viewport) memo (per-world, re-fires only on

@@ -690,6 +690,34 @@ pub fn wire_cursor(c: wire::WireCursor) -> runtime_shared::style::Cursor {
     }
 }
 
+/// The wire's page metadata back as `PageMetadata`. Destructured without
+/// `..`, so a field added to the wire struct breaks this build until it
+/// is mapped. A `twitter_card` value this client doesn't know (from a
+/// newer server) is dropped.
+pub fn wire_page_metadata(meta: wire::WirePageMetadata) -> runtime_shared::PageMetadata {
+    let wire::WirePageMetadata {
+        title,
+        description,
+        og_image,
+        canonical_url,
+        og_type,
+        og_url,
+        twitter_card,
+        noindex,
+    } = meta;
+    runtime_shared::PageMetadata {
+        title,
+        description,
+        og_image,
+        canonical_url,
+        og_type,
+        og_url,
+        twitter_card: twitter_card.as_deref().and_then(runtime_shared::TwitterCard::parse),
+        noindex,
+        ..Default::default()
+    }
+}
+
 pub fn wire_object_fit(o: WireObjectFit) -> ObjectFit {
     match o {
         WireObjectFit::Fill => ObjectFit::Fill,
@@ -1008,6 +1036,39 @@ pub fn wire_virtual_layout(
         },
         main_spacing,
         cross_spacing,
+    }
+}
+
+#[cfg(test)]
+mod page_metadata_tests {
+    use super::*;
+
+    /// The client half: the wire's share fields become the backend's.
+    #[test]
+    fn wire_page_metadata_share_fields_reach_the_backend() {
+        let m = wire_page_metadata(wire::WirePageMetadata {
+            og_type: Some("article".into()),
+            og_url: Some("https://acme.test/a".into()),
+            twitter_card: Some("summary".into()),
+            noindex: true,
+            ..Default::default()
+        });
+        assert_eq!(m.og_type.as_deref(), Some("article"));
+        assert_eq!(m.og_url.as_deref(), Some("https://acme.test/a"));
+        assert_eq!(m.twitter_card, Some(runtime_shared::TwitterCard::Summary));
+        assert!(m.noindex);
+    }
+
+    /// A card kind from a newer server is dropped, not an error.
+    #[test]
+    fn wire_page_metadata_drops_an_unknown_card() {
+        let m = wire_page_metadata(wire::WirePageMetadata {
+            title: Some("T".into()),
+            twitter_card: Some("player".into()),
+            ..Default::default()
+        });
+        assert_eq!(m.twitter_card, None);
+        assert_eq!(m.title.as_deref(), Some("T"));
     }
 }
 

@@ -452,7 +452,7 @@ pub use styled_text::{
 
 #[allow(deprecated)]
 pub use page_meta::take_page_metadata;
-pub use page_meta::{current_page_metadata, set_page_metadata, PageMetadata};
+pub use page_meta::{current_page_metadata, set_page_metadata, PageMetadata, TwitterCard};
 pub use font_metrics::{font_metrics, FontMetrics, FontSpec};
 
 /// Wraps an expression as a reactive prop value

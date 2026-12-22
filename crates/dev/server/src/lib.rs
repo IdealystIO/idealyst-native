@@ -28,7 +28,7 @@ use runtime_shared::{
 };
 use wire::{
     Command, EventArgs, HandlerId, NodeId, ScopeId, StyleId, WireColor,
-    WirePageMetadata, WireScreenOptions, WireStateBit,
+    WireScreenOptions, WireStateBit,
 };
 
 /// The row the runtime-server host's and sidecar's dev-loop events are
@@ -1888,14 +1888,7 @@ impl WireRecordingBackend {
 
     pub fn set_page_metadata(&mut self, meta: &runtime_shared::PageMetadata) {
         let mut state = self.inner.borrow_mut();
-        state.emit(Command::SetPageMetadata {
-            meta: WirePageMetadata {
-                title: meta.title.clone(),
-                description: meta.description.clone(),
-                og_image: meta.og_image.clone(),
-                canonical_url: meta.canonical_url.clone(),
-            },
-        });
+        state.emit(Command::SetPageMetadata { meta: convert_out::page_metadata_to_wire(meta) });
     }
 
     /// `TextOps::font_metrics`: the client's answer for `spec` once it

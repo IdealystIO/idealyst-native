@@ -99,6 +99,38 @@ skipped (listed in `ExportReport::skipped_parameterized`), and a route
 reachable only inside a lazily loaded screen is not found, because the crawl
 renders each page once and does not wait for lazy chunks.
 
+## Head tags
+
+Each page's `<head>` comes from the `PageMetadata` its screens set with
+`set_page_metadata` (merged newest-first, field by field; see the
+navigation guide's "Page title and metadata"). `render_document` writes:
+
+| Field | Tags |
+|---|---|
+| `title` | `<title>`, `og:title` |
+| `description` | `<meta name="description">`, `og:description` |
+| `og_image` | `og:image` |
+| `canonical_url` | `<link rel="canonical">` |
+| `og_type` | `og:type` |
+| `og_url` | `og:url` |
+| `twitter_card` | `twitter:card`, plus `twitter:title`, `twitter:description` and `twitter:image` copied from the fields above |
+| `noindex: true` | `<meta name="robots" content="noindex">` |
+
+An unset field writes no tag, and every value is attribute-escaped.
+Unfurlers need `og_image` and `og_url` absolute; the document writes them as
+given.
+
+`render_document(page, bundle_module, extra_head, premint_css)` writes
+`<html lang="en">`. For another language, or to pass the inputs as one value,
+call `render_document_with(page, &DocumentOptions { bundle_module,
+extra_head, premint_css, lang })`; `DocumentOptions::default()` is the
+`render_document(page, None, None, None)` document. The web backend keeps
+the same tags current as the app navigates, so a server-rendered page and
+one reached in the browser carry the same head.
+
+Tests: `render_document_with_writes_share_tags_lang_and_noindex` and its
+neighbours in `crates/backend/ssr/src/lib.rs`.
+
 ## Production server
 
 `axum::router` serves `static_dir`'s files and renders every other GET or

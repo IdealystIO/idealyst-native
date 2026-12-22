@@ -627,6 +627,31 @@ fn border_style_to_wire(b: runtime_shared::style::BorderStyle) -> wire::WireBord
     }
 }
 
+/// `PageMetadata` as it crosses the wire. Destructured without `..`, so a
+/// field added to `PageMetadata` breaks this build until it is carried.
+pub fn page_metadata_to_wire(meta: &runtime_shared::PageMetadata) -> wire::WirePageMetadata {
+    let runtime_shared::PageMetadata {
+        title,
+        description,
+        og_image,
+        canonical_url,
+        og_type,
+        og_url,
+        twitter_card,
+        noindex,
+    } = meta;
+    wire::WirePageMetadata {
+        title: title.clone(),
+        description: description.clone(),
+        og_image: og_image.clone(),
+        canonical_url: canonical_url.clone(),
+        og_type: og_type.clone(),
+        og_url: og_url.clone(),
+        twitter_card: twitter_card.map(|c| c.as_str().to_owned()),
+        noindex: *noindex,
+    }
+}
+
 pub fn object_fit_to_wire(o: ObjectFit) -> WireObjectFit {
     match o {
         ObjectFit::Fill => WireObjectFit::Fill,
@@ -980,6 +1005,29 @@ fn cursor_to_wire(c: runtime_shared::style::Cursor) -> wire::WireCursor {
         C::RowResize => W::RowResize,
         C::EwResize => W::EwResize,
         C::NsResize => W::NsResize,
+    }
+}
+
+#[cfg(test)]
+mod page_metadata_tests {
+    use super::*;
+
+    /// Every head tag a runtime-server app sets leaves the recorder.
+    #[test]
+    fn page_metadata_share_fields_reach_the_wire() {
+        let w = page_metadata_to_wire(&runtime_shared::PageMetadata {
+            title: Some("Pricing".into()),
+            og_type: Some("website".into()),
+            og_url: Some("https://acme.test/pricing".into()),
+            twitter_card: Some(runtime_shared::TwitterCard::SummaryLargeImage),
+            noindex: true,
+            ..Default::default()
+        });
+        assert_eq!(w.title.as_deref(), Some("Pricing"));
+        assert_eq!(w.og_type.as_deref(), Some("website"));
+        assert_eq!(w.og_url.as_deref(), Some("https://acme.test/pricing"));
+        assert_eq!(w.twitter_card.as_deref(), Some("summary_large_image"));
+        assert!(w.noindex);
     }
 }
 

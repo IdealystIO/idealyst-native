@@ -282,9 +282,11 @@ set_page_metadata(PageMetadata {
 });
 ```
 
-- **SSR and SSG** write it into each page's `<head>`: `<title>`, `description`, `og:title`, `og:description`, `og:image`, `rel=canonical`.
+- **Sharing and indexing fields:** `og_type` (`og:type`, e.g. `"website"`), `og_url` (`og:url`), `twitter_card` (`TwitterCard::Summary` or `TwitterCard::SummaryLargeImage`; when set, the title, description and image are also written as `twitter:title`, `twitter:description` and `twitter:image`) and `noindex: bool` (`<meta name="robots" content="noindex">`). Unfurlers want `og_image` and `og_url` absolute (`https://…`).
+- **SSR and SSG** write it into each page's `<head>`: `<title>`, `description`, `og:title`, `og:description`, `og:image`, `rel=canonical`, and the sharing fields above. `backend_ssr::render_document_with(page, &DocumentOptions { lang: "fr", .. })` sets `<html lang>` (`render_document` writes `en`).
 - **In the browser** the web backend keeps `document.title` and the same tags current as the app moves between screens: swapping, pushing, popping, and returning to a screen a `LazyPersistent` navigator kept mounted (which is not rebuilt, so the navigator puts its metadata back on top). A field no screen on show sets gets the served page's own value back.
-- **Merging:** each field comes from the newest screen on show that sets it, so a layout or outer screen can set a site-wide description and each inner screen only its title. A second call for the same screen replaces its first.
+- **Merging:** each field comes from the newest screen on show that sets it, so a layout or outer screen can set a site-wide description and each inner screen only its title. `noindex` is on while any screen on show sets it. A second call for the same screen replaces its first.
+- **Over the dev wire** (`idealyst dev` runtime-server apps) every field reaches the client's backend the same way.
 - Platforms without a document ignore it.
 
 ## Drawer responsiveness

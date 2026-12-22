@@ -1,7 +1,8 @@
 //! `AppEnvOps::set_page_metadata` for the browser: `document.title` plus
 //! the same `<head>` tags `backend-ssr`'s `render_document` writes
 //! (`description`, `og:title`, `og:description`, `og:image`,
-//! `rel=canonical`), so a server-rendered page and a page reached by
+//! `rel=canonical`, `og:type`, `og:url`, the `twitter:*` card tags and
+//! `robots` `noindex`), so a server-rendered page and a page reached by
 //! navigating in the browser carry identical metadata.
 //!
 //! A field the app leaves unset gets the document's own value back: the
@@ -51,6 +52,48 @@ const OG_IMAGE: Tag = Tag {
     key: ("property", "og:image"),
     value_attr: "content",
 };
+const OG_TYPE: Tag = Tag {
+    selector: r#"meta[property="og:type"]"#,
+    element: "meta",
+    key: ("property", "og:type"),
+    value_attr: "content",
+};
+const OG_URL: Tag = Tag {
+    selector: r#"meta[property="og:url"]"#,
+    element: "meta",
+    key: ("property", "og:url"),
+    value_attr: "content",
+};
+const TWITTER_CARD: Tag = Tag {
+    selector: r#"meta[name="twitter:card"]"#,
+    element: "meta",
+    key: ("name", "twitter:card"),
+    value_attr: "content",
+};
+const TWITTER_TITLE: Tag = Tag {
+    selector: r#"meta[name="twitter:title"]"#,
+    element: "meta",
+    key: ("name", "twitter:title"),
+    value_attr: "content",
+};
+const TWITTER_DESCRIPTION: Tag = Tag {
+    selector: r#"meta[name="twitter:description"]"#,
+    element: "meta",
+    key: ("name", "twitter:description"),
+    value_attr: "content",
+};
+const TWITTER_IMAGE: Tag = Tag {
+    selector: r#"meta[name="twitter:image"]"#,
+    element: "meta",
+    key: ("name", "twitter:image"),
+    value_attr: "content",
+};
+const ROBOTS: Tag = Tag {
+    selector: r#"meta[name="robots"]"#,
+    element: "meta",
+    key: ("name", "robots"),
+    value_attr: "content",
+};
 const CANONICAL: Tag = Tag {
     selector: r#"link[rel="canonical"]"#,
     element: "link",
@@ -82,6 +125,16 @@ pub(crate) fn apply(doc: &Document, meta: &PageMetadata) {
     set_tag(doc, &OG_DESCRIPTION, meta.description.as_deref());
     set_tag(doc, &OG_IMAGE, meta.og_image.as_deref());
     set_tag(doc, &CANONICAL, meta.canonical_url.as_deref());
+    set_tag(doc, &OG_TYPE, meta.og_type.as_deref());
+    set_tag(doc, &OG_URL, meta.og_url.as_deref());
+    // The card mirrors title, description and image only while a card is
+    // set, matching `render_document`.
+    let card = meta.twitter_card;
+    set_tag(doc, &TWITTER_CARD, card.map(|c| c.as_str()));
+    set_tag(doc, &TWITTER_TITLE, card.and(meta.title.as_deref()));
+    set_tag(doc, &TWITTER_DESCRIPTION, card.and(meta.description.as_deref()));
+    set_tag(doc, &TWITTER_IMAGE, card.and(meta.og_image.as_deref()));
+    set_tag(doc, &ROBOTS, meta.noindex.then_some("noindex"));
 }
 
 fn set_tag(doc: &Document, tag: &Tag, value: Option<&str>) {
@@ -137,6 +190,7 @@ mod tests {
             description: Some("How one app runs".into()),
             og_image: Some("/og.png".into()),
             canonical_url: Some("https://idealyst.io/platforms".into()),
+            ..Default::default()
         });
         assert_eq!(d.title(), "Platforms");
         assert_eq!(content(r#"meta[name="description"]"#, "content").as_deref(), Some("How one app runs"));
@@ -156,5 +210,40 @@ mod tests {
         // Nothing set: the served document's own title comes back.
         apply(&d, &PageMetadata::default());
         assert_eq!(d.title(), "Served title");
+    }
+
+    /// Each share tag is set on a screen that sets it and removed on the
+    /// next screen that doesn't (none of them is in the served document).
+    #[wasm_bindgen_test]
+    fn navigation_sets_and_clears_share_tags_and_noindex() {
+        let d = doc();
+        let tags = [
+            (r#"meta[property="og:type"]"#, "website"),
+            (r#"meta[property="og:url"]"#, "https://acme.test/pricing"),
+            (r#"meta[name="twitter:card"]"#, "summary_large_image"),
+            (r#"meta[name="twitter:title"]"#, "Pricing"),
+            (r#"meta[name="twitter:description"]"#, "Plans"),
+            (r#"meta[name="twitter:image"]"#, "https://acme.test/og.png"),
+            (r#"meta[name="robots"]"#, "noindex"),
+        ];
+        apply(&d, &PageMetadata {
+            title: Some("Pricing".into()),
+            description: Some("Plans".into()),
+            og_image: Some("https://acme.test/og.png".into()),
+            og_type: Some("website".into()),
+            og_url: Some("https://acme.test/pricing".into()),
+            twitter_card: Some(runtime_shared::TwitterCard::SummaryLargeImage),
+            noindex: true,
+            ..Default::default()
+        });
+        for (sel, want) in tags {
+            assert_eq!(content(sel, "content").as_deref(), Some(want), "{sel}");
+        }
+
+        // A card-less screen with the same title: no twitter:* mirror.
+        apply(&d, &PageMetadata { title: Some("Pricing".into()), ..Default::default() });
+        for (sel, _) in tags {
+            assert_eq!(content(sel, "content"), None, "{sel} not cleared");
+        }
     }
 }

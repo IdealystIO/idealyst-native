@@ -879,14 +879,49 @@ fn push_meta_prop(out: &mut String, property: &str, content: &str) {
 /// Emitted independent of `bundle_module` — a `--ssg-static` page has no
 /// wasm to repair anything, so the link is its ONLY source of CSS for
 /// the `iy-*` classes the server stamped.
+///
+/// The document's `lang` is `"en"`; [`render_document_with`] takes it (and
+/// the other inputs) as [`DocumentOptions`].
 pub fn render_document(
     page: &RenderedPage,
     bundle_module: Option<&str>,
     extra_head: Option<&str>,
     premint_css: Option<&PremintCss>,
 ) -> String {
+    render_document_with(
+        page,
+        &DocumentOptions { bundle_module, extra_head, premint_css, lang: "en" },
+    )
+}
+
+/// The inputs [`render_document_with`] takes besides the page. Each field
+/// means what the same-named [`render_document`] argument does; `lang` is
+/// the `<html lang>` value (a BCP 47 tag such as `en` or `fr-CA`, written
+/// escaped as given).
+#[derive(Clone, Copy, Debug)]
+pub struct DocumentOptions<'a> {
+    pub bundle_module: Option<&'a str>,
+    pub extra_head: Option<&'a str>,
+    pub premint_css: Option<&'a PremintCss>,
+    pub lang: &'a str,
+}
+
+impl Default for DocumentOptions<'_> {
+    /// No bundle, no extra head, no premint sheet, `lang` `"en"`: what
+    /// `render_document(page, None, None, None)` writes.
+    fn default() -> Self {
+        DocumentOptions { bundle_module: None, extra_head: None, premint_css: None, lang: "en" }
+    }
+}
+
+/// [`render_document`] with every input in one [`DocumentOptions`], so new
+/// inputs (the document `lang` first) don't change its signature.
+pub fn render_document_with(page: &RenderedPage, opts: &DocumentOptions<'_>) -> String {
+    let DocumentOptions { bundle_module, extra_head, premint_css, lang } = *opts;
     let m = &page.metadata;
-    let mut doc = String::from("<!DOCTYPE html>\n<html lang=\"en\">\n<head>");
+    let mut doc = String::from("<!DOCTYPE html>\n<html lang=\"");
+    escape_attr(lang, &mut doc);
+    doc.push_str("\">\n<head>");
     doc.push_str("<meta charset=\"utf-8\">");
     doc.push_str(
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
@@ -970,6 +1005,30 @@ pub fn render_document(
         doc.push_str("<link rel=\"canonical\" href=\"");
         escape_attr(url, &mut doc);
         doc.push_str("\">");
+    }
+    if let Some(ty) = &m.og_type {
+        push_meta_prop(&mut doc, "og:type", ty);
+    }
+    if let Some(url) = &m.og_url {
+        push_meta_prop(&mut doc, "og:url", url);
+    }
+    // `twitter:*` mirrors the Open Graph values. X falls back to og:* for
+    // title/description/image, but other unfurlers that read the card
+    // don't, so the card brings its own copies.
+    if let Some(card) = m.twitter_card {
+        push_meta_name(&mut doc, "twitter:card", card.as_str());
+        if let Some(title) = &m.title {
+            push_meta_name(&mut doc, "twitter:title", title);
+        }
+        if let Some(desc) = &m.description {
+            push_meta_name(&mut doc, "twitter:description", desc);
+        }
+        if let Some(img) = &m.og_image {
+            push_meta_name(&mut doc, "twitter:image", img);
+        }
+    }
+    if m.noindex {
+        push_meta_name(&mut doc, "robots", "noindex");
     }
     // Caller-supplied head injection (favicon `<link>` tags today;
     // any other build-time-baked head metadata as it lands). Spliced
@@ -1763,6 +1822,73 @@ mod tests {
         assert!(doc.contains(r#"import init from "/pkg/app.js";init();"#));
         // Registered stylesheets are emitted in <head>.
         assert!(doc.contains("<style>.x{color:red}</style>"));
+        // The defaults: lang en, and no share tags nobody set.
+        assert!(doc.contains("<html lang=\"en\">"));
+        for absent in ["og:type", "og:url", "twitter:", "robots"] {
+            assert!(!doc.contains(absent), "{absent} written though unset");
+        }
+    }
+
+    /// T-4's unit half: the share tags, `noindex` and the document `lang`.
+    #[test]
+    fn render_document_with_writes_share_tags_lang_and_noindex() {
+        let page = RenderedPage {
+            html: String::new(),
+            metadata: runtime_shared::PageMetadata {
+                title: Some("Pricing · Acme".into()),
+                description: Some("Plans & prices".into()),
+                og_image: Some("https://acme.test/og.png".into()),
+                canonical_url: Some("https://acme.test/pricing".into()),
+                og_type: Some("website".into()),
+                og_url: Some("https://acme.test/pricing".into()),
+                twitter_card: Some(runtime_shared::TwitterCard::SummaryLargeImage),
+                noindex: true,
+            },
+            head_css: String::new(),
+        };
+        let doc = render_document_with(&page, &DocumentOptions { lang: "fr-CA", ..Default::default() });
+        assert!(doc.contains("<html lang=\"fr-CA\">"));
+        assert!(doc.contains("<title>Pricing · Acme</title>"));
+        assert!(doc.contains(r#"<meta property="og:type" content="website">"#));
+        assert!(doc.contains(r#"<meta property="og:url" content="https://acme.test/pricing">"#));
+        assert!(doc.contains(r#"<link rel="canonical" href="https://acme.test/pricing">"#));
+        assert!(doc.contains(r#"<meta name="twitter:card" content="summary_large_image">"#));
+        assert!(doc.contains(r#"<meta name="twitter:title" content="Pricing · Acme">"#));
+        assert!(doc.contains(r#"<meta name="twitter:description" content="Plans &amp; prices">"#));
+        assert!(doc.contains(r#"<meta name="twitter:image" content="https://acme.test/og.png">"#));
+        assert!(doc.contains(r#"<meta name="robots" content="noindex">"#));
+        // Every tag stays inside <head>.
+        let head_end = doc.find("</head>").unwrap();
+        assert!(doc.find("robots").unwrap() < head_end);
+    }
+
+    /// `render_document` is `render_document_with` at lang `en`, byte for byte.
+    #[test]
+    fn render_document_matches_render_document_with_defaults() {
+        let page = RenderedPage {
+            html: "<p>x</p>".into(),
+            metadata: runtime_shared::PageMetadata { title: Some("T".into()), ..Default::default() },
+            head_css: String::new(),
+        };
+        let old = render_document(&page, Some("/pkg/a.js"), Some("<link rel=\"icon\">"), None);
+        let new = render_document_with(
+            &page,
+            &DocumentOptions {
+                bundle_module: Some("/pkg/a.js"),
+                extra_head: Some("<link rel=\"icon\">"),
+                ..Default::default()
+            },
+        );
+        assert_eq!(old, new);
+    }
+
+    /// A model-supplied `lang` can't break out of the attribute.
+    #[test]
+    fn render_document_with_escapes_lang() {
+        let page = RenderedPage { html: String::new(), metadata: Default::default(), head_css: String::new() };
+        let doc = render_document_with(&page, &DocumentOptions { lang: "en\"><script>", ..Default::default() });
+        assert!(!doc.contains("<script>"));
+        assert!(doc.contains("<html lang=\"en&quot;&gt;&lt;script&gt;\">"));
     }
 
     /// With no bundle module, the document is the rendered screen only —
