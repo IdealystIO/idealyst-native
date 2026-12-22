@@ -845,6 +845,7 @@ where
                 kind: _,
                 on_activate,
                 external,
+                new_tab,
                 a11y,
             } => {
                 // Reconnect reconciliation: re-apply the folded url.
@@ -858,6 +859,7 @@ where
                     route: route_static,
                     url,
                     external,
+                    new_tab,
                     on_activate: cb,
                 };
                 let a11y = self.a11y_props(a11y);

@@ -303,6 +303,9 @@ fn sandboxed_link(prim: LinkPrim, policy: Rc<crate::sandbox::PrimPolicy>) -> Lin
     LinkPrim {
         url: Value::Const(String::new()),
         external: false,
+        // A new-tab anchor is left to the browser, which would open the
+        // empty href in a new tab without asking the policy.
+        target: runtime_shared::primitives::link::LinkTarget::SameWindow,
         on_activate: Some(on_activate),
         route_link: None,
         ..prim
@@ -348,6 +351,7 @@ where
     let alive = crate::callback_guard::ScopeAlive::current();
     let config = LinkConfig {
         route: route_name,
+        new_tab: prim.target.opens_new_tab(&initial_url, prim.external),
         url: initial_url,
         external: prim.external,
         on_activate: alive.wrap0(on_activate),

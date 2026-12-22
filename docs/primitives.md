@@ -457,7 +457,8 @@ line on one platform is the divergence [AGENTS.md](../AGENTS.md) §7 rules out.
 **Links.** A run can be a link: `TextRun::new("docs").with_link(url)`.
 Each host renders it as a real link — an `<a href target=_blank
 rel=noopener>` on web and SSR (middle-click, "copy link address" and Tab
-focus are the browser's own), a pressable range with the pointing-hand
+focus are the browser's own; a `mailto:` / `tel:` / `sms:` run gets no
+`target`), a pressable range with the pointing-hand
 cursor and the accessible link role on macOS, iOS, Android, GTK and the
 GPU host. The look is the run's `style` alone: a link with no style
 looks like the words around it, so give it a colour and an underline.
@@ -1321,6 +1322,41 @@ closure runs when an overlay mounts, so one already open keeps its insets.
 Because this is a `provide`, it follows the tree: every overlay the providing
 screen (or component) builds uses it, a nested provision overrides it, and a
 sibling screen or a dialog at the app root does not see it.
+
+### `link` — in-app and external links
+
+```rust
+ui! {
+    link(route = DETAIL, params = DetailParams { id: 7 }) { text("Open #7") }
+    link(external = "https://example.com") { text("Example") }
+    link(external = "/brochure.pdf", target = LinkTarget::SameWindow) { text("Brochure") }
+}
+```
+
+A route link dispatches through the enclosing navigator (a swap selects,
+a stack pushes); an `external` link leaves the app. On web both are a real
+`<a href>`, so middle-click, "copy link address" and the link role are the
+browser's own; native backends render a tappable container with the link
+role and hand an external URL to the OS.
+
+`target` (a `LinkTarget`) picks the tab on web:
+
+| `target` | Opens |
+| --- | --- |
+| `Auto` (default) | an external `http(s)` link in a new tab; `mailto:`, `tel:`, `sms:` and in-app links in this tab |
+| `SameWindow` | this tab: an external link leaves the app, and Back returns to it |
+| `NewTab` | a new tab without an opener; for an in-app link, the app at the link's URL |
+
+`mailto:` / `tel:` / `sms:` stay in this tab because the browser hands
+them to the mail, phone or messages app without leaving the page; in a new
+tab they left an empty tab behind. `open_url` follows the same rule on
+web, and so does a [styled-text link run](#styled-runs--inline-styled-ranges-in-one-paragraph).
+The target is resolved once, from the link's first URL. Server rendering
+and static export write the same `target` and `rel`, so the page behaves
+the same before hydration. Native backends ignore `target`: the OS picks
+the app for an external URL, and an in-app link navigates in place.
+
+idea-ui's `Link(label, url)` takes the same `target`.
 
 ### Navigation — `swap` / `stack` + the outlet
 

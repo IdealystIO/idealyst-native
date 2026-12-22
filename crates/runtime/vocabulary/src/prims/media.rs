@@ -92,6 +92,9 @@ pub struct LinkPrim {
     pub test_id: Option<crate::TestId>,
     pub url: Value<String>,
     pub external: bool,
+    /// Where the link opens on web; resolved into
+    /// `LinkConfig::new_tab` at mount.
+    pub target: runtime_shared::primitives::link::LinkTarget,
     pub on_activate: Option<Rc<dyn Fn()>>,
     /// In-app route destination (see [`RouteLink`]).
     pub route_link: Option<RouteLink>,

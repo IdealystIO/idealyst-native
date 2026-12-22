@@ -621,6 +621,9 @@ fn link_round_trip() {
         route: "profile",
         url: "/profile/123".to_string(),
         external: false,
+        // An in-app link the author asked to open in a new tab (#3863):
+        // the replayed web anchor must get the same `target`.
+        new_tab: true,
         on_activate: on_activate.clone(),
     };
     let _link = recorder.create_link(config, &Default::default());
@@ -630,12 +633,13 @@ fn link_round_trip() {
     let create_link = commands
         .iter()
         .find_map(|c| match c {
-            Command::CreateLink { route, url, .. } => Some((route.clone(), url.clone())),
+            Command::CreateLink { route, url, new_tab, .. } => Some((route.clone(), url.clone(), *new_tab)),
             _ => None,
         })
         .expect("CreateLink command must be emitted");
     assert_eq!(create_link.0, "profile");
     assert_eq!(create_link.1, "/profile/123");
+    assert!(create_link.2, "new_tab crosses the wire");
 
     // Replay path needs a Backend that implements `create_link`.
     // The trait default falls through to `create_view`, which is

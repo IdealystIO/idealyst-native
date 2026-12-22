@@ -6311,6 +6311,55 @@ async fn src_change_supersedes_the_previous_outcome() {
 // open_url — the backend's external URL opener.
 // ---------------------------------------------------------------------------
 
+/// #3863: every external link got `target="_blank"`, so a `mailto:` /
+/// `tel:` link opened an empty tab that stayed behind once the mail or
+/// phone app took over. The anchor follows `LinkConfig::new_tab`, and a
+/// new-tab in-app link is left to the browser like an external one (no
+/// SPA interception, so the new tab really opens).
+#[wasm_bindgen_test]
+fn regression_mailto_and_tel_links_opened_a_blank_new_tab() {
+    use runtime_shared::primitives::link::{LinkConfig, LinkTarget};
+    use std::cell::Cell;
+    use std::rc::Rc;
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let activated = Rc::new(Cell::new(0));
+    let mut anchor = |url: &str, external: bool, target: LinkTarget| {
+        let a = activated.clone();
+        let node = backend.create_link_impl(
+            LinkConfig {
+                route: "",
+                url: url.to_string(),
+                external,
+                new_tab: target.opens_new_tab(url, external),
+                on_activate: Rc::new(move || a.set(a.get() + 1)),
+            },
+            &Default::default(),
+        );
+        node.dyn_into::<web_glue::dom::HtmlElement>().unwrap()
+    };
+    let mail = anchor("mailto:a@b.co", true, LinkTarget::Auto);
+    assert_eq!(mail.get_attribute("target"), None, "a mailto link stays in this tab");
+    let web = anchor("https://example.com", true, LinkTarget::Auto);
+    assert_eq!(web.get_attribute("target").as_deref(), Some("_blank"));
+    assert_eq!(web.get_attribute("rel").as_deref(), Some("noopener noreferrer"));
+    let in_app = anchor("/about", false, LinkTarget::NewTab);
+    assert_eq!(in_app.get_attribute("target").as_deref(), Some("_blank"));
+    // A plain click on the new-tab in-app link is the browser's: the SPA
+    // handler must not run (it would navigate this tab instead). The click
+    // is cancelled before it navigates so the test page stays put.
+    let guard = web_glue::Closure::new(|e: web_glue::JsValue| {
+        e.unchecked_into::<web_glue::dom::Event>().prevent_default()
+    });
+    let target: &web_glue::dom::EventTarget = in_app.as_ref();
+    // Capture phase on the anchor: runs before the link's own listener,
+    // whatever that one does to propagation.
+    target.add_event_listener("click", &guard, web_glue::dom::ListenerOptions::CAPTURE);
+    in_app.click();
+    target.remove_event_listener("click", &guard, true);
+    assert_eq!(activated.get(), 0, "a new-tab link is not intercepted for in-app navigation");
+}
+
 /// REGRESSION TEST: `open_url` opened a new tab with a live
 /// `window.opener` back into the app (`window.open(url, "_blank")` does
 /// NOT imply noopener the way an anchor's `target=_blank` does), so any

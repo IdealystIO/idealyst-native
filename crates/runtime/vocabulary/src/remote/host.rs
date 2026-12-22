@@ -521,13 +521,14 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                 Vec::new(),
             )
         }
-        Node::Link { common, url, route, external, on_activate, children } => {
+        Node::Link { common, url, route, external, target, on_activate, children } => {
             let (test_id, style, a11y, fill) = self::common(conn, common);
             runtime_scene::item(
                 PrimCell::new(LinkPrim {
                     test_id,
                     url: value(conn, url),
                     external,
+                    target,
                     on_activate: on_activate.map(|id| fire(conn, id)),
                     route_link: route.map(|name| RouteLink {
                         name: intern(&name),

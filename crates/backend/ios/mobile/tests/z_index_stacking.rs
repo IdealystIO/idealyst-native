@@ -278,6 +278,7 @@ mod imp {
                 route: "home",
                 url: "/".into(),
                 external: false,
+                new_tab: false,
                 on_activate: Rc::new(|| {}),
             },
             &a11y,

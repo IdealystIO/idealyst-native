@@ -9,8 +9,13 @@
 //! lowercase `link` tag is the framework's in-app routing primitive.
 //!
 //! With a `url`, Link wraps the framework's `external_link` primitive: on
-//! web a real `<a href target="_blank" rel="noopener">`, on native the
-//! platform URL opener.
+//! web a real `<a href>`, on native the platform URL opener. `target`
+//! picks the tab on web: by default an `http(s)` URL opens a new tab and a
+//! `mailto:` / `tel:` / `sms:` stays in this one.
+//!
+//! ```ignore
+//! ui! { Link(label = "Brochure (PDF)", url = "/brochure.pdf", target = LinkTarget::SameWindow) }
+//! ```
 //!
 //! With `on_press`, Link is an in-app ACTION drawn as link text
 //! (underlined, in the text color): it runs the callback and goes nowhere.
@@ -26,7 +31,7 @@
 
 use std::rc::Rc;
 
-use runtime_core::{component, component_styles, Cursor, Element, FontWeight, IdealystSchema, IntoElement, Reactive};
+use runtime_core::{component, component_styles, Cursor, Element, FontWeight, IdealystSchema, IntoElement, LinkTarget, Reactive};
 
 
 use crate::theme::IdeaThemeRef;
@@ -104,6 +109,12 @@ pub struct LinkProps {
     /// Space) runs this instead of opening a URL. It renders as a button
     /// to assistive tech, named by `label`. Default `None` (a URL link).
     pub on_press: Option<Rc<dyn Fn()>>,
+    /// Where a `url` link opens on web: `Auto` (default) opens an
+    /// `http(s)` URL in a new tab and keeps `mailto:` / `tel:` / `sms:` in
+    /// this one; `SameWindow` or `NewTab` choose for every URL. Server
+    /// rendering writes the same. Native ignores it. Read once, at mount.
+    #[prop(static)]
+    pub target: LinkTarget,
     /// Optional robot/E2E test id, forwarded to the interactive node (the
     /// `<a>` or the action's pressable). Inert outside a robot build.
     pub test_id: Option<&'static str>,
@@ -115,6 +126,7 @@ impl Default for LinkProps {
             label: Reactive::Static(String::new()),
             url: Reactive::Static(String::new()),
             on_press: None,
+            target: LinkTarget::Auto,
             test_id: None,
             styles: Default::default(),
         }
@@ -153,7 +165,7 @@ pub fn Link(props: &LinkProps) -> Element {
 
     // A live `url` routes to the primitive's reactive `.url()` setter (swaps the
     // `<a href>` in place); a `Static` url just seeds `external_link` once.
-    let mut node = runtime_core::external_link(props.url.get(), vec![text]);
+    let mut node = runtime_core::external_link(props.url.get(), vec![text]).target(props.target);
     if !props.url.is_static() {
         let url = props.url.clone();
         node = node.url(move || url.get());

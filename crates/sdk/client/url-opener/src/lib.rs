@@ -18,7 +18,7 @@
 //! | Android | an `ACTION_VIEW` intent on the `ndk-context` Context |
 //! | Windows | `ShellExecuteW` with the `open` verb |
 //! | Linux | `xdg-open` |
-//! | web | `window.open(url, "_blank", "noopener")` |
+//! | web | `window.open(url, "_blank", "noopener")`; `location.assign` for `mailto:`, `tel:`, `sms:` |
 //! | anything else | nothing: [`is_supported`] is false |
 
 #![deny(missing_docs)]

@@ -1041,7 +1041,13 @@ inventory::submit! {
             PropFieldSpec {
                 name: "external",
                 type_str: "impl IntoValue<String>",
-                doc: "Off-app URL: a real `<a target=\"_blank\">` on web, the platform URL opener on native.",
+                doc: "Off-app URL: a real `<a href>` on web (a new tab for `http(s)`, this tab for `mailto:` / `tel:` / `sms:`), the platform URL opener on native.",
+                constraint: "",
+            },
+            PropFieldSpec {
+                name: "target",
+                type_str: "LinkTarget",
+                doc: "Where the link opens on web: `Auto` (default: external `http(s)` in a new tab, `mailto:`/`tel:`/`sms:` and in-app links in this one), `SameWindow` or `NewTab`. SSR writes the same `target`. Native ignores it.",
                 constraint: "",
             },
             PropFieldSpec {

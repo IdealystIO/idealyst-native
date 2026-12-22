@@ -540,6 +540,7 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
             // the app's navigator parses (`ParamsFromUrl`).
             route: p.route_link.map(|r| r.name.to_owned()),
             external: p.external,
+            target: p.target,
             on_activate: p.on_activate.map(|f| register(Entry::Fire(f))),
             children: encode_all(children),
         };

@@ -11,6 +11,24 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **Links: `mailto:`, `tel:` and `sms:` open in the same tab on web, and
+  every link takes a `target`** (`runtime-shared`, `runtime-vocabulary`,
+  `runtime-macros-expand`, `idea-ui`, `wire` minor; `backend-web`,
+  `backend-ssr`, `backend-email`, `url-opener`, `css`, `dev-server`,
+  `dev-client`, `mcp-catalog`, `design-manifest` patch; #3863). An external
+  link always got `target="_blank"`, so a contact page's `mailto:` and
+  `tel:` links opened an empty tab that stayed behind once the mail or
+  phone app took over. `open_url` did the same on web, and so did a text
+  run's link. Now `LinkTarget::Auto` (the default) keeps
+  `mailto:` / `tel:` / `sms:` in this tab and still opens other external
+  links in a new one. `link(…, target = LinkTarget::SameWindow | NewTab)`
+  and idea-ui's `Link(target = …)` choose for any link, in-app ones
+  included. Server rendering, static export and the email renderer write
+  the same `target`. Native backends are unchanged: they hand the URL to
+  the OS. `LinkConfig` gains `new_tab`, the resolved choice, which a
+  third-party backend that builds one must now set; the remote codec
+  moves to version 30. [Primitives](docs/primitives.md#link--in-app-and-external-links).
+
 - **`ui!` rejects a `{ … }` block that opens on the line below an
   element** (`runtime-macros-parse` minor; #3853). `view(…)` followed by
   `{ expr }` on the next line took the block as the view's children: a

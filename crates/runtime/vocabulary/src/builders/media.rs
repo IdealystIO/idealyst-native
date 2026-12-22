@@ -6,7 +6,7 @@ use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::assets::{kinds, Asset};
 use runtime_shared::primitives::icon::{IconData, IconHandle, StrokeAnimation};
 use runtime_shared::primitives::image::{ImageBytes, ImageHandle};
-use runtime_shared::primitives::link::LinkHandle;
+use runtime_shared::primitives::link::{LinkHandle, LinkTarget};
 use runtime_shared::{Color, ImageErrorHandler, ImageLoadHandler};
 use runtime_scene::{item, Element};
 use runtime_world::{IntoValue, Value};
@@ -245,6 +245,7 @@ pub fn link() -> LinkBuilder {
             test_id: None,
             url: Value::Const(String::new()),
             external: false,
+            target: LinkTarget::Auto,
             on_activate: None,
             route_link: None,
             style: None,
@@ -292,6 +293,15 @@ impl LinkBuilder {
     /// `true` = leaves the app (platform external handler).
     pub fn external(mut self, external: bool) -> Self {
         self.prim.external = external;
+        self
+    }
+
+    /// Where the link opens on web. Default [`LinkTarget::Auto`]: an
+    /// external `http(s)` link opens a new tab; `mailto:`, `tel:`, `sms:`
+    /// and in-app links stay in this one. Resolved once, from the link's
+    /// first URL. Native backends ignore it.
+    pub fn target(mut self, target: LinkTarget) -> Self {
+        self.prim.target = target;
         self
     }
 

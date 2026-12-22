@@ -73,6 +73,57 @@ impl Default for NavKind {
 }
 
 // ---------------------------------------------------------------------------
+// LinkTarget — where a link opens on web
+// ---------------------------------------------------------------------------
+
+/// Where a link opens on web, chosen per link with `target = …`.
+///
+/// Only the web backends (the browser, SSR and static export, the email
+/// renderer) read it, as the anchor's `target`. Native backends hand an
+/// external URL to the OS (which picks the browser, mail or phone app) and
+/// navigate in-app links in place, so there is no tab to choose.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "remote-serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum LinkTarget {
+    /// An external `http(s)` link opens a new tab; a link that hands off
+    /// to another app (`mailto:`, `tel:`, `sms:`, see
+    /// [`hands_off_to_another_app`]) and an in-app link stay in this one.
+    /// A new tab for a `mailto:` would be left blank once the mail app
+    /// takes over.
+    #[default]
+    Auto,
+    /// Open in this tab: an external link leaves the app (Back returns to
+    /// it), an in-app link navigates as usual.
+    SameWindow,
+    /// Open in a new tab, without an opener. For an in-app link the new
+    /// tab loads the app at the link's URL.
+    NewTab,
+}
+
+impl LinkTarget {
+    /// Whether a link to `url` opens in a new tab. `external` is the
+    /// link's [`LinkConfig::external`].
+    pub fn opens_new_tab(self, url: &str, external: bool) -> bool {
+        match self {
+            LinkTarget::Auto => external && !hands_off_to_another_app(url),
+            LinkTarget::SameWindow => false,
+            LinkTarget::NewTab => true,
+        }
+    }
+}
+
+/// Schemes whose URL the browser hands to another app (mail, phone,
+/// messages) without leaving the page: `mailto:`, `tel:` and `sms:`, in
+/// any case. Opening one in a new tab leaves that tab blank, so links and
+/// `open_url` on web open them in place.
+pub fn hands_off_to_another_app(url: &str) -> bool {
+    let url = url.trim_start();
+    ["mailto:", "tel:", "sms:"]
+        .iter()
+        .any(|scheme| url.get(..scheme.len()).is_some_and(|head| head.eq_ignore_ascii_case(scheme)))
+}
+
+// ---------------------------------------------------------------------------
 // LinkHandle — imperative API for refs
 // ---------------------------------------------------------------------------
 
@@ -125,8 +176,8 @@ pub struct LinkConfig {
     pub url: String,
     /// `true` ⇒ this link points *outside* the app. Backends route it
     /// to the platform's external handler rather than the in-app
-    /// navigator: web emits `<a target="_blank" rel="noopener">` and
-    /// lets the browser navigate (no SPA `preventDefault`); native
+    /// navigator: web lets the browser navigate (no SPA `preventDefault`;
+    /// in a new tab when [`new_tab`](Self::new_tab) says so); native
     /// fires `on_activate`, which calls
     /// [`open_url`](crate::open_url). `false` ⇒ in-app navigation
     /// (the historical behavior).
@@ -135,9 +186,40 @@ pub struct LinkConfig {
     /// framework wraps push/replace/reset dispatch in here; for
     /// external links it wraps [`open_url`](crate::open_url). Either
     /// way the backend just fires it on activation. (Web skips this
-    /// for external links — the native `<a target="_blank">` already
+    /// for external and new-tab links — the `<a href>` already
     /// navigates.)
     pub on_activate: Rc<dyn Fn()>,
+    /// `true` ⇒ web opens it in a new tab: the anchor gets
+    /// `target="_blank" rel="noopener noreferrer"` and a plain click is
+    /// left to the browser (no SPA interception, also for an in-app link).
+    /// The framework resolves it from the link's [`LinkTarget`] and its
+    /// first URL ([`LinkTarget::opens_new_tab`]). Native backends ignore it.
+    pub new_tab: bool,
 }
 
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #3863: a `mailto:` / `tel:` / `sms:` link opened an empty new tab
+    /// that stayed behind once the mail or phone app took over. `Auto`
+    /// keeps them in this tab and still opens other external links in a
+    /// new one; an explicit choice wins either way.
+    #[test]
+    fn regression_mailto_and_tel_links_opened_a_blank_new_tab() {
+        for url in ["mailto:a@b.co", "tel:+15551234", "sms:+15551234", "MAILTO:a@b.co", " tel:1"] {
+            assert!(hands_off_to_another_app(url), "{url}");
+            assert!(!LinkTarget::Auto.opens_new_tab(url, true), "{url} stays in this tab");
+            assert!(LinkTarget::NewTab.opens_new_tab(url, true), "{url} with an explicit new tab");
+        }
+        for url in ["https://x.dev", "http://x.dev/a.pdf", "/about", "telnet://x", "smsx:1", "tel"] {
+            assert!(!hands_off_to_another_app(url), "{url}");
+        }
+        assert!(LinkTarget::Auto.opens_new_tab("https://x.dev", true));
+        assert!(!LinkTarget::SameWindow.opens_new_tab("https://x.dev", true));
+        assert!(!LinkTarget::Auto.opens_new_tab("/about", false), "an in-app link stays in place");
+        assert!(LinkTarget::NewTab.opens_new_tab("/about", false));
+    }
+}

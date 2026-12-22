@@ -785,7 +785,10 @@ impl caps::LinkOps for SsrBackend {
         node.style = Some(css::LINK_RESET_STYLE.to_string());
         node.attrs.push(("href", config.url.clone()));
         node.attrs.push((css::VIEW_MARKER_ATTR, String::new()));
-        if config.external {
+        // The same `target` the web link writes (`LinkConfig::new_tab`), so
+        // the page behaves the same before hydration: a `mailto:` stays in
+        // this tab, an explicit new-tab link opens one.
+        if config.new_tab {
             node.attrs.push(("target", "_blank".to_string()));
             node.attrs.push(("rel", "noopener noreferrer".to_string()));
         }

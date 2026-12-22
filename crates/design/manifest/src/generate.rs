@@ -58,6 +58,7 @@ fn try_generate() -> Result<Manifest, TraceError> {
     reg.trace::<Role>()?;
     reg.trace::<LiveRegionPriority>()?;
     reg.trace::<Easing>()?;
+    reg.trace::<runtime_shared::primitives::link::LinkTarget>()?;
     let mut types = reg.into_types();
 
     // The style properties: `StyleRules`' fields, without their `Option`.

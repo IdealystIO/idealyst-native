@@ -394,7 +394,9 @@ impl caps::LinkOps for EmailBackend {
         let mut node = HtmlNode::new("a");
         node.default_style = Some(LINK_RESET_STYLE);
         node.attrs.push(("href", config.url.clone()));
-        if config.external {
+        // `LinkConfig::new_tab`: an external `http(s)` link by default; a
+        // `mailto:` / `tel:` stays put, as on web.
+        if config.new_tab {
             node.attrs.push(("target", "_blank".to_string()));
             node.attrs.push(("rel", "noopener noreferrer".to_string()));
         }

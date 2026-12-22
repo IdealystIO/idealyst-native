@@ -916,6 +916,7 @@ pub use runtime_shared::{
 };
 pub use runtime_shared::{PresenceAnim, PresenceHandle, PresenceState};
 pub use runtime_shared::{LayoutSubscription, NavKind};
+pub use runtime_shared::primitives::link::LinkTarget;
 pub use runtime_shared::{EdgeInsets, ViewportSize};
 
 // Touch model + gesture recognizers: pure event-fed state machines over
@@ -2526,6 +2527,7 @@ pub mod primitives {
 
     pub mod link {
         use super::super::*;
+        pub use runtime_shared::primitives::link::LinkTarget;
 
         /// `external_link(url, children)` — an off-app link
         /// (`Link(external = "…") { … }`).
@@ -2571,6 +2573,15 @@ pub mod primitives {
 
             pub fn on_activate(mut self, f: impl Fn() + 'static) -> Self {
                 self.b = self.b.on_activate(f);
+                self
+            }
+
+            /// Where the link opens on web (`target = LinkTarget::NewTab`).
+            /// Default [`LinkTarget::Auto`]: an external `http(s)` link opens
+            /// a new tab, `mailto:` / `tel:` / `sms:` and in-app links stay
+            /// in this one. Native ignores it.
+            pub fn target(mut self, target: LinkTarget) -> Self {
+                self.b = self.b.target(target);
                 self
             }
         }

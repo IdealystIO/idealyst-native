@@ -680,10 +680,14 @@ pub enum Command {
         on_activate: HandlerId,
         /// `true` ⇒ external (off-app) link. The replay client
         /// reconstructs it via `LinkConfig { external: true, .. }` so
-        /// the web backend emits `<a target="_blank">`. `#[serde(default)]`
+        /// the web backend lets the browser navigate. `#[serde(default)]`
         /// keeps older payloads (no field) deserializing as in-app.
         #[serde(default)]
         external: bool,
+        /// The resolved `LinkConfig::new_tab`: the web backend writes
+        /// `target="_blank"` and leaves the click to the browser.
+        #[serde(default)]
+        new_tab: bool,
         #[serde(default)]
         a11y: WireAccessibilityProps,
     },

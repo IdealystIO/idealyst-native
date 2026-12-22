@@ -13,6 +13,11 @@
 //! - **Modified click** (cmd/ctrl/shift/alt, middle button, etc.)
 //!   → fall through to the browser's default. "Open in new tab"
 //!   etc. still work.
+//! - **External or new-tab link** → every click goes to the browser.
+//!   `LinkConfig::new_tab` decides `target="_blank"`: an `http(s)`
+//!   external link by default, never a `mailto:` / `tel:` / `sms:` (the
+//!   mail or phone app takes over and a new tab would stay blank), and
+//!   any link whose author chose `LinkTarget::NewTab`.
 //!
 //! The href reflects the framework's pre-computed URL (e.g.
 //! `/detail/42`). On native, the same primitive renders without
@@ -44,9 +49,10 @@ pub(crate) fn create(b: &mut WebBackend, config: LinkConfig) -> Node {
         // Its children stack as a flex column, as on native
         // (`css::VIEW_FLEX_RESET`; the inline reset keeps `inline-flex`).
         let _ = anchor.set_attribute(css::VIEW_MARKER_ATTR, "");
-        // External: real `<a target="_blank">` (never popup-blocked); we
-        // don't `preventDefault`, so the SPA router doesn't swallow it.
-        if config.external {
+        // A new tab is a real `<a target="_blank">` (never popup-blocked);
+        // we don't `preventDefault` it, so the SPA router doesn't swallow
+        // it. The SSR `create_link` writes the same attributes.
+        if config.new_tab {
             let _ = anchor.set_attribute("target", "_blank");
             let _ = anchor.set_attribute("rel", "noopener noreferrer");
         }
@@ -65,10 +71,10 @@ pub(crate) fn create(b: &mut WebBackend, config: LinkConfig) -> Node {
     // row). See `touch::swallow_ancestor_touch`.
     super::touch::swallow_ancestor_touch(anchor.as_ref());
 
-    // External links navigate natively — no JS click interception, but the
-    // click is still claimed so an enclosing pressable doesn't also fire
-    // (see `glue_dom::set_press_onclick`).
-    if config.external {
+    // External and new-tab links navigate natively — no JS click
+    // interception, but the click is still claimed so an enclosing
+    // pressable doesn't also fire (see `glue_dom::set_press_onclick`).
+    if config.external || config.new_tab {
         crate::glue_dom::listen_for_element_lifetime(&anchor, "click", Default::default(), |evt| {
             crate::glue_dom::claim_press(&evt);
         });

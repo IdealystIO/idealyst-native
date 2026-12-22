@@ -138,7 +138,8 @@ pub mod wasm;
 ///   to send as nothing, now carries its value.
 /// - 29: [`A11y`] carries `heading_level`; [`Node::View`] carries
 ///   `on_mount`.
-pub const CODEC_VERSION: u32 = 29;
+/// - 30: [`Node::Link`] carries `target`.
+pub const CODEC_VERSION: u32 = 30;
 
 /// A bundle-side callback id. Local to one bundle: a host serving several
 /// bundles holds one [`host::Link`] per bundle.
@@ -266,6 +267,8 @@ pub enum Node {
         url: Val<String>,
         route: Option<String>,
         external: bool,
+        /// Where it opens on web (CODEC_VERSION 30).
+        target: runtime_shared::primitives::link::LinkTarget,
         on_activate: Option<Cb>,
         children: Vec<Node>,
     },

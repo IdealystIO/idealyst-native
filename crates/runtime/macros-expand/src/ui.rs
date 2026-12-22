@@ -1282,7 +1282,7 @@ const GRAPHICS_BUILDER_ONLY: &[(&str, &str)] = &[(
     "`on_handle` takes a `FnOnce(GraphicsHandle)` — chain `.on_handle(…)` after the call",
 )];
 
-const LINK_BUILDER_PROPS: &[&str] = &["url", "on_activate"];
+const LINK_BUILDER_PROPS: &[&str] = &["url", "on_activate", "target"];
 
 const PRESENCE_BUILDER_PROPS: &[&str] = &["present", "enter", "exit"];
 
@@ -1638,8 +1638,9 @@ fn emit_link(props: &[Prop], children: Option<&[UiNode]>) -> TokenStream2 {
     // Two shapes:
     //   - `Link(external = "https://…") { children }` — an off-app
     //     link. Lowers to `external_link(url, children)`: on web a real
-    //     `<a target="_blank">`, on native a platform `open_url`. No
-    //     `route` / `params`.
+    //     `<a href>` (a new tab unless it is `mailto:` / `tel:` / `sms:`
+    //     or `target` says otherwise), on native a platform `open_url`.
+    //     No `route` / `params`.
     //   - `Link(route = ..., params = ...) { children }` — in-app
     //     navigation. Mirrors the `link<P>(route, params, children)`
     //     constructor's three positional args. `route` is required at
@@ -1650,7 +1651,8 @@ fn emit_link(props: &[Prop], children: Option<&[UiNode]>) -> TokenStream2 {
         ::runtime_core::__children() #( .child(#parts) )* .done()
     };
 
-    // `url` / `on_activate` — the `GlueLink` setters, on either shape.
+    // `url` / `on_activate` / `target` — the `GlueLink` setters, on either
+    // shape.
     let setters = builder_calls(props, LINK_BUILDER_PROPS);
 
     if let Some(external) = props.iter().find(|p| p.name == "external") {

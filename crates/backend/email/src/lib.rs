@@ -679,6 +679,7 @@ mod tests {
                 route: "home",
                 url: "https://example.com".to_string(),
                 external: true,
+                new_tab: true,
                 on_activate: Rc::new(|| {}),
             },
             &AccessibilityProps::default(),

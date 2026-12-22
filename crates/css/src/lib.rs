@@ -1228,7 +1228,9 @@ pub struct TextRunMarkup {
 /// `<a href target=_blank rel=noopener>`, so the browser's own link
 /// behaviour works (middle-click, "copy link address", the link role,
 /// the pointer cursor, Tab focus). Its click is intercepted only for a
-/// plain primary click, which goes to the text's link handler.
+/// plain primary click, which goes to the text's link handler. A
+/// `mailto:` / `tel:` / `sms:` run gets no `target`: the mail or phone
+/// app takes it, and a new tab would be left blank (#3863).
 pub fn text_run_markup(run: &runtime_shared::TextRun) -> TextRunMarkup {
     let decl = run
         .style
@@ -1239,11 +1241,15 @@ pub fn text_run_markup(run: &runtime_shared::TextRun) -> TextRunMarkup {
     match &run.link {
         Some(target) => TextRunMarkup {
             tag: "a",
-            attrs: vec![
-                ("href", target.clone()),
-                ("target", "_blank".to_string()),
-                ("rel", "noopener".to_string()),
-            ],
+            attrs: if runtime_shared::primitives::link::hands_off_to_another_app(target) {
+                vec![("href", target.clone())]
+            } else {
+                vec![
+                    ("href", target.clone()),
+                    ("target", "_blank".to_string()),
+                    ("rel", "noopener".to_string()),
+                ]
+            },
             style: Some(match decl {
                 Some(d) => format!("{LINK_RUN_RESET_STYLE}; {d}"),
                 None => LINK_RUN_RESET_STYLE.to_string(),
@@ -2422,6 +2428,10 @@ mod tests {
             ]
         );
         assert_eq!(bare_link.style.as_deref(), Some(LINK_RUN_RESET_STYLE));
+
+        // #3863: a mail / phone run stays in this tab.
+        let mail = text_run_markup(&TextRun::new("write").with_link("mailto:a@b.co"));
+        assert_eq!(mail.attrs, vec![("href", "mailto:a@b.co".to_string())]);
 
         let styled = text_run_markup(
             &TextRun::styled("docs", TextRunStyle { underline: Some(RunUnderline::solid()), ..Default::default() })

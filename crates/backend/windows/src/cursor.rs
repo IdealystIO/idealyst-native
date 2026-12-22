@@ -142,6 +142,7 @@ mod tests {
                 route: "docs",
                 url: "/docs".into(),
                 external: false,
+                new_tab: false,
                 on_activate: std::rc::Rc::new(|| {}),
             },
             &runtime_shared::AccessibilityProps::default(),

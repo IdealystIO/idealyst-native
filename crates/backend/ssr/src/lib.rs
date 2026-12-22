@@ -1804,12 +1804,44 @@ mod tests {
             route: "about",
             url: "/about".to_string(),
             external: false,
+            new_tab: false,
             on_activate: Rc::new(|| {}),
         };
         let node = b.create_link(config, &AccessibilityProps::default());
         let html = { let mut s = String::new(); serialize(&node, &mut s); s };
         assert!(html.contains("text-decoration: none"), "anchor reset, got: {html}");
         assert!(html.contains(r#"href="/about""#), "href, got: {html}");
+    }
+
+    /// #3863: the server writes the same `target` as the client's anchor,
+    /// from `LinkConfig::new_tab`. A `mailto:` link (`new_tab` false)
+    /// gets none, so it doesn't open a blank tab before hydration either;
+    /// an in-app link the author sent to a new tab gets one.
+    #[test]
+    fn regression_mailto_and_tel_links_opened_a_blank_new_tab() {
+        use runtime_shared::primitives::link::{LinkConfig, LinkTarget};
+        let html_of = |url: &str, external: bool, target: LinkTarget| {
+            let mut b = SsrBackend::new();
+            let config = LinkConfig {
+                route: "",
+                url: url.to_string(),
+                external,
+                new_tab: target.opens_new_tab(url, external),
+                on_activate: Rc::new(|| {}),
+            };
+            let node = b.create_link(config, &AccessibilityProps::default());
+            let mut s = String::new();
+            serialize(&node, &mut s);
+            s
+        };
+        let mail = html_of("mailto:a@b.co", true, LinkTarget::Auto);
+        assert!(!mail.contains("target="), "a mailto link stays in this tab: {mail}");
+        let web = html_of("https://x.dev", true, LinkTarget::Auto);
+        assert!(web.contains(r#"target="_blank""#) && web.contains("noopener"), "{web}");
+        let same = html_of("https://x.dev/a.pdf", true, LinkTarget::SameWindow);
+        assert!(!same.contains("target="), "{same}");
+        let in_app = html_of("/about", false, LinkTarget::NewTab);
+        assert!(in_app.contains(r#"target="_blank""#), "{in_app}");
     }
 
     /// Regression: on native every node is a flex column; on web a container
@@ -1827,6 +1859,7 @@ mod tests {
             route: "about",
             url: "/about".to_string(),
             external: false,
+            new_tab: false,
             on_activate: Rc::new(|| {}),
         };
         let nodes = [

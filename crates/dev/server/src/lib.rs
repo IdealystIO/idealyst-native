@@ -2709,6 +2709,7 @@ impl WireRecordingBackend {
             kind: wire::WireNavKind::Push,
             on_activate: handler,
             external: config.external,
+            new_tab: config.new_tab,
             a11y: wire_a11y,
         });
         id

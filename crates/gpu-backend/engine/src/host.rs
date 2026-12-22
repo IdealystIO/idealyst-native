@@ -6075,6 +6075,7 @@ mod tests {
             route: "home",
             url: "/".to_string(),
             external: false,
+            new_tab: false,
             on_activate,
         };
         b.create_link_impl(config, &Default::default())
