@@ -4162,3 +4162,105 @@ fn a_retained_teardown_keeps_its_stored_values() {
     held.borrow_mut().take();
     assert!(!value.is_alive(), "freed with the retention");
 }
+
+// Reentrancy on the read path. A read runs its closure under the world's
+// stored-table guard (shared): reads may nest, but making or freeing a
+// stored value inside the closure must refuse by name, before any slot is
+// touched, rather than corrupt the slab or die on `RefCell`'s generic
+// message.
+
+#[test]
+fn a_stored_read_inside_a_stored_read_works() {
+    let world = World::new();
+    world.enter(|| {
+        let a = stored(String::from("outer"));
+        let b = stored(7u32);
+        let c = stored(String::from("same type"));
+        let got = a.read(|outer| {
+            // Another handle of another type, and one of the same type.
+            let n = b.read(|n| *n);
+            let len = c.read(|v| v.len());
+            format!("{outer}:{n}:{len}")
+        });
+        assert_eq!(got, "outer:7:9");
+    });
+}
+
+#[test]
+fn a_stored_read_inside_a_read_of_another_world_works() {
+    let (w1, w2) = (World::new(), World::new());
+    let a = w1.enter(|| stored(1u8));
+    let b = w2.enter(|| stored(2u8));
+    let c = w1.enter(|| stored(3u8));
+    // The inner read resolves (and caches) the other world while the outer
+    // read is running; the outer read's arena stays valid throughout, as a
+    // later read in the first world shows.
+    let sum = w1.enter(|| a.read(|x| *x + b.read(|y| *y) + c.read(|z| *z)));
+    assert_eq!(sum, 6);
+}
+
+/// The native slab reads under a shared guard, so even the handle being
+/// read can be read again inside its own closure.
+#[cfg(not(feature = "loopback-engine"))]
+#[test]
+fn a_stored_handle_read_inside_its_own_read_works() {
+    let world = World::new();
+    world.enter(|| {
+        let a = stored(String::from("outer"));
+        assert_eq!(a.read(|v| v.len() + a.read(|w| w.len())), 10);
+    });
+}
+
+/// The bridged engine keeps stored values in signal slots, whose value is
+/// moved out for the duration of its own access, so the same handle read
+/// inside its own read is refused by name (other handles nest, above).
+#[cfg(feature = "loopback-engine")]
+#[test]
+#[should_panic(expected = "reentrant-signal-read")]
+fn a_stored_handle_read_inside_its_own_read_is_refused_on_the_bridge() {
+    let world = World::new();
+    world.enter(|| {
+        let a = stored(String::from("outer"));
+        a.read(|v| v.len() + a.read(|w| w.len()));
+    });
+}
+
+#[cfg(not(feature = "loopback-engine"))]
+#[test]
+#[should_panic(expected = "idealyst[stored-reentrant]")]
+fn making_a_stored_value_inside_a_stored_read_panics_by_name() {
+    let world = World::new();
+    world.enter(|| {
+        let a = stored(1u8);
+        a.read(|_| stored(2u8));
+    });
+}
+
+#[cfg(not(feature = "loopback-engine"))]
+#[test]
+#[should_panic(expected = "idealyst[stored-reentrant]")]
+fn freeing_a_stored_value_inside_a_stored_read_panics_by_name() {
+    let world = World::new();
+    world.enter(|| {
+        let a = stored(1u8);
+        let (_, owned) = collect_owned(|| stored(2u8));
+        let owned = RefCell::new(Some(owned));
+        a.read(|_| drop(owned.borrow_mut().take()));
+    });
+}
+
+/// After a refused create the table is untouched: the read's value and
+/// every other slot still read, and new values can be made again.
+#[cfg(not(feature = "loopback-engine"))]
+#[test]
+fn a_refused_create_inside_a_read_leaves_the_slab_intact() {
+    let world = World::new();
+    world.enter(|| {
+        let a = stored(String::from("kept"));
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a.read(|_| stored(3u16))));
+        assert!(caught.is_err(), "the create was refused");
+        assert_eq!(a.get(), "kept");
+        let b = stored(4u16);
+        assert_eq!(b.get(), 4);
+    });
+}

@@ -618,9 +618,23 @@ fn signal_is_alive(world: WorldId, slot: u32, gen: u32) -> bool {
 // What `Reactive<T>` props live in, so the costs are the prop costs: making
 // one is a slot in a typed `Vec` (no `Box`, none of a signal slot's
 // subscriber/staging bookkeeping) plus the collector push; reading one is
-// the world lookup and two shared `RefCell` borrows. Values never change
-// and are never subscribed, so a slab is only slots, a free list and a
-// generation per slot (stale handles panic, like stale signals).
+// the world lookup and ONE `RefCell` guard, on the world's `stored` table.
+// Values never change and are never subscribed, so a slab is only slots, a
+// free list and a generation per slot (stale handles panic, like stale
+// signals).
+//
+// One guard covers every slab of a world: a slab's slots sit in an
+// `UnsafeCell`, and the only code that touches them does so while holding
+// `WorldArena::stored` (shared to read, exclusive to fill or free). The
+// rules that keep that sound:
+// - a read runs its closure under the shared guard, so a read inside a
+//   read works (shared guards nest);
+// - making or freeing a stored value needs the exclusive guard, so doing
+//   either inside a read's closure panics with
+//   `idealyst[stored-reentrant]` before any slot is touched;
+// - freed values are parked in the slab's own `freed` cell and dropped
+//   with no guard held (`drop_freed_stored`), because a value's drop is
+//   author code that may itself make or free stored values.
 // ============================================================================
 
 /// One world's stored values: a slab per value type, found by `TypeId` at
@@ -637,22 +651,27 @@ pub(crate) struct StoredArena {
 trait AnySlab: Any {
     fn as_any(&self) -> &dyn Any;
     /// Retire `(slot, gen)` (a no-op if already retired), parking its
-    /// value. Returns whether the slab just turned dirty.
+    /// value. Returns whether the slab just turned dirty. Call only under
+    /// the table's exclusive guard.
     fn free(&self, slot: u32, gen: u32) -> bool;
     /// Drop every parked value, holding no borrow while they drop.
     fn drop_freed(&self);
-    /// Is `(slot, gen)` a live value?
+    /// Is `(slot, gen)` a live value? Call only under the table's guard.
     fn is_live(&self, slot: u32, gen: u32) -> bool;
 }
 
 /// One type's stored values in one world.
 ///
-/// Interior-mutable so the arena can hand out an `Rc` of it and drop parked
-/// values with the arena's own table unborrowed: a value's drop is author
-/// code (a `Reactive`'s closure captures anything — an `Element`, an
-/// `Owned`) and may free or create stored values itself.
+/// `slots` is guarded by the owning arena's `stored` `RefCell`, not by a
+/// cell of its own (see the section comment): access it only through
+/// [`Slab::slots`] / [`Slab::slots_mut`], whose callers hold that guard.
+/// `freed` keeps its own cell so parked values can drop with no guard
+/// held: a value's drop is author code (a `Reactive`'s closure captures
+/// anything, an `Element`, an `Owned`) and may free or create stored
+/// values itself. Held in an `Rc` so that drop pass can keep the slab
+/// alive with the table unborrowed.
 struct Slab<T> {
-    slots: RefCell<SlabSlots<T>>,
+    slots: std::cell::UnsafeCell<SlabSlots<T>>,
     /// Freed values waiting to drop. Separate from `slots` so dropping them
     /// can free or create more values of this type.
     freed: RefCell<Vec<T>>,
@@ -668,6 +687,34 @@ struct StoredSlot<T> {
     value: Option<T>,
 }
 
+impl<T> Slab<T> {
+    /// The slots, for reading.
+    ///
+    /// # Safety
+    /// The caller holds a shared (or exclusive) borrow of the owning
+    /// arena's `stored` table for as long as the reference lives, so no
+    /// `slots_mut` reference exists meanwhile.
+    #[inline]
+    unsafe fn slots(&self) -> &SlabSlots<T> {
+        // SAFETY: per the contract, every `&mut` to the slots is made
+        // under the exclusive guard, which cannot coexist with ours.
+        unsafe { &*self.slots.get() }
+    }
+
+    /// The slots, for filling or freeing.
+    ///
+    /// # Safety
+    /// The caller holds the exclusive borrow of the owning arena's
+    /// `stored` table for as long as the reference lives, and runs no
+    /// author code (no value drop) while holding it.
+    #[inline]
+    #[allow(clippy::mut_from_ref)]
+    unsafe fn slots_mut(&self) -> &mut SlabSlots<T> {
+        // SAFETY: the exclusive guard rules out every other reference.
+        unsafe { &mut *self.slots.get() }
+    }
+}
+
 impl<T: 'static> AnySlab for Slab<T> {
     fn as_any(&self) -> &dyn Any {
         self
@@ -675,7 +722,10 @@ impl<T: 'static> AnySlab for Slab<T> {
 
     fn free(&self, slot: u32, gen: u32) -> bool {
         let value = {
-            let mut s = self.slots.borrow_mut();
+            // SAFETY: `AnySlab::free` is only called by `free_stored`,
+            // under the table's exclusive guard; `entry.value.take()` moves
+            // the value out without dropping it.
+            let s = unsafe { self.slots_mut() };
             let Some(entry) = s.slots.get_mut(slot as usize) else { return false };
             if entry.gen != gen {
                 return false; // already freed: the generation moved on
@@ -703,7 +753,9 @@ impl<T: 'static> AnySlab for Slab<T> {
     }
 
     fn is_live(&self, slot: u32, gen: u32) -> bool {
-        self.slots.borrow().slots.get(slot as usize).is_some_and(|e| e.gen == gen && e.value.is_some())
+        // SAFETY: only called by `stored_is_alive`, under the table's
+        // shared guard.
+        unsafe { self.slots() }.slots.get(slot as usize).is_some_and(|e| e.gen == gen && e.value.is_some())
     }
 }
 
@@ -713,27 +765,34 @@ impl<T: 'static> AnySlab for Slab<T> {
 /// `panic = "abort"` target a panic under a borrow would leave the TLS
 /// borrowed for good).
 fn stored_create<T: 'static>(value: T) -> StoredKey {
+    enum Refused<T> {
+        Outside(T),
+        InRead(T),
+    }
     let made = TLS.with(|t| {
-        let mut t = t.borrow_mut();
+        // A read holds the thread state shared while its closure runs, so
+        // a create inside one finds it borrowed: refuse by name rather
+        // than with `RefCell`'s generic message.
+        let Ok(mut t) = t.try_borrow_mut() else { return Err(Refused::InRead(value)) };
         let t = &mut *t;
-        let Some(&world) = t.enter_stack.last() else { return Err(value) };
+        let Some(&world) = t.enter_stack.last() else { return Err(Refused::Outside(value)) };
         let cached = t.cached_arena.borrow();
         let arena = match &*cached {
             Some(arena) if t.cached_id.get() == world => arena,
             _ => match t.worlds.get(&world) {
                 Some(arena) => arena,
-                None => return Err(value),
+                None => return Err(Refused::Outside(value)),
             },
         };
         let (slab, slot, gen) = {
-            let mut stored = arena.stored.borrow_mut();
+            let Ok(mut stored) = arena.stored.try_borrow_mut() else { return Err(Refused::InRead(value)) };
             let stored = &mut *stored;
             let slab = match stored.by_type.get(&TypeId::of::<T>()) {
                 Some(&slab) => slab,
                 None => {
                     let slab = stored.slabs.len() as u32;
                     let fresh: Rc<dyn AnySlab> = Rc::new(Slab::<T> {
-                        slots: RefCell::new(SlabSlots { slots: Vec::new(), free: Vec::new() }),
+                        slots: std::cell::UnsafeCell::new(SlabSlots { slots: Vec::new(), free: Vec::new() }),
                         freed: RefCell::new(Vec::new()),
                     });
                     stored.slabs.push(fresh);
@@ -742,7 +801,10 @@ fn stored_create<T: 'static>(value: T) -> StoredKey {
                 }
             };
             let typed = slab_of::<T>(&stored.slabs[slab as usize]);
-            let mut s = typed.slots.borrow_mut();
+            // SAFETY: `stored` is the exclusive guard, held to the end of
+            // this block; filling a slot drops nothing (a reused slot's
+            // value was taken out when it was freed).
+            let s = unsafe { typed.slots_mut() };
             let (slot, gen) = match s.free.pop() {
                 Some(slot) => {
                     let entry = &mut s.slots[slot as usize];
@@ -765,14 +827,30 @@ fn stored_create<T: 'static>(value: T) -> StoredKey {
     });
     match made {
         Ok(key) => key,
-        Err(value) => {
+        Err(Refused::Outside(value)) => {
             drop(value);
             panic!(
                 "{}",
                 outside_world_message("a Reactive value (Reactive::Static / Reactive::Dynamic / .into())")
             )
         }
+        Err(Refused::InRead(value)) => {
+            drop(value);
+            panic!("{}", stored_reentrant_message("made"))
+        }
     }
+}
+
+/// Making or freeing a stored value from inside a read's closure. The read
+/// holds the world's stored table (and the thread state) shared while the
+/// closure runs, so the exclusive borrow either needs is refused before
+/// any slot is touched.
+fn stored_reentrant_message(what: &str) -> String {
+    format!(
+        "idealyst[stored-reentrant] a stored value (a Reactive's slot) was {what} inside \
+         `Stored::read`'s closure. The closure runs while the read holds the world's stored \
+         values; read what you need, return it, and make or drop values after the read."
+    )
 }
 
 /// The typed slab behind `slab`, for a key minted by `stored_create::<T>`.
@@ -793,9 +871,17 @@ fn slab_of<T: 'static>(slab: &Rc<dyn AnySlab>) -> &Slab<T> {
     unsafe { &*(Rc::as_ptr(slab) as *const Slab<T>) }
 }
 
-/// `Engine::stored_read`. Resolves the world by reference under the TLS
-/// borrow (no `Rc` clone of the arena) and runs `f` under shared borrows,
-/// which is why `f` must not create or free (see the trait).
+/// `Engine::stored_read`: two `RefCell` guards in all, the thread state's
+/// (shared) and the world's stored table's (shared), with `f` run under
+/// both (see the section comment for what that allows inside `f`).
+///
+/// The thread-state guard is what keeps the arena alive: while it is
+/// held, `world_drop` (which needs it exclusively) can't unregister the
+/// world, so the registry's `Rc` outlives the read. That is why the arena
+/// is taken through the lookup cache with `try_borrow_unguarded` (no
+/// borrow counter) and turned straight into a `&WorldArena`: code inside
+/// `f` may refresh the cache to another world, replacing the cached `Rc`,
+/// but never frees this arena, which the registry still holds.
 #[inline]
 fn stored_read<T: 'static, R>(key: StoredKey, f: impl FnOnce(&T) -> R) -> Access<R> {
     enum Found<R> {
@@ -805,18 +891,29 @@ fn stored_read<T: 'static, R>(key: StoredKey, f: impl FnOnce(&T) -> R) -> Access
     }
     let found = TLS.try_with(|t| {
         let t = t.borrow();
-        let cached = t.cached_arena.borrow();
-        let arena = match &*cached {
-            Some(arena) if t.cached_id.get() == key.world => arena,
-            _ => match t.worlds.get(&key.world) {
+        let arena: &WorldArena = if t.cached_id.get() == key.world {
+            // SAFETY: the cache is only written by `Tls::lookup` and by
+            // `world_drop` / the thread-local's teardown. This reference
+            // is dropped at the end of this statement, before any of them
+            // can run (none is called here), and only the arena pointer
+            // read through the `Rc` is kept, alive per the doc above.
+            match unsafe { t.cached_arena.try_borrow_unguarded() } {
+                Ok(Some(arena)) => unsafe { &*Rc::as_ptr(arena) },
+                _ => match t.worlds.get(&key.world) {
+                    Some(arena) => arena,
+                    None => return Found::Dead,
+                },
+            }
+        } else {
+            match t.worlds.get(&key.world) {
                 Some(arena) => arena,
                 None => return Found::Dead,
-            },
+            }
         };
         let stored = arena.stored.borrow();
         let Some(slab) = stored.slabs.get(key.slab as usize) else { return Found::Stale };
-        let slab = slab_of::<T>(slab);
-        let s = slab.slots.borrow();
+        // SAFETY: `stored` (the table's shared guard) outlives `s`.
+        let s = unsafe { slab_of::<T>(slab).slots() };
         match s.slots.get(key.slot as usize) {
             Some(entry) if entry.gen == key.gen => match &entry.value {
                 Some(v) => Found::Done(f(v)),
@@ -841,7 +938,9 @@ fn stored_is_alive(key: StoredKey) -> bool {
 
 /// Retire one stored value, parking it on its slab (see `drop_freed_stored`).
 fn free_stored(arena: &WorldArena, key: StoredKey) {
-    let mut stored = arena.stored.borrow_mut();
+    let Ok(mut stored) = arena.stored.try_borrow_mut() else {
+        panic!("{}", stored_reentrant_message("freed"))
+    };
     let Some(slab) = stored.slabs.get(key.slab as usize) else { return };
     if slab.free(key.slot, key.gen) {
         stored.dirty.push(key.slab);

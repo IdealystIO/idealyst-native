@@ -2484,10 +2484,13 @@ pub fn stored<T: 'static>(value: T) -> Stored<T> {
 impl<T: 'static> Stored<T> {
     /// Run `f` against the stored value. Subscribes nothing.
     ///
-    /// `f` runs while the engine holds shared borrows of its storage, so it
-    /// may read (other stored values, signals untracked) but must not
-    /// create or free reactive state: that panics with "already borrowed".
-    /// Copy what you need out and do the rest after `read` returns.
+    /// `f` runs while the engine holds its storage shared, so it may read
+    /// (other stored values, signals untracked) but must not make or free
+    /// a stored value: that panics with `idealyst[stored-reentrant]`
+    /// before anything is touched. On the bridged engine (bundles) the
+    /// handle being read can't be read again inside its own `f` either
+    /// (`reentrant-signal-read`); other handles can. Copy what you need
+    /// out and do the rest after `read` returns.
     #[inline]
     pub fn read<R>(&self, f: impl FnOnce(&T) -> R) -> R {
         match Active::stored_read(self.key, f) {

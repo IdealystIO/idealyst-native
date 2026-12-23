@@ -46,9 +46,9 @@ releases.
     rx!(…)`, a fn returning `Reactive<T>` from `rx!`, and a props-struct
     literal field add `.into()`.
   - Cost (best of 9, median of 3 alternating rounds, ns/op; native =
-    opt 3, web proxy = opt z, cgu 1). Static `get`: 0.31 → 3.7 native,
-    1.6 → 9.7 web. Making a static prop: 0.40 → 22.9 native, 1.35 → 35.8
-    web. Dynamic `get`: 7.9 → 11.8 native, 17.0 → 27.6 web. A real
+    opt 3, web proxy = opt z, cgu 1). Static `get`: 0.31 → 3.0 native,
+    1.6 → 7.5 web. Making a static prop: 0.40 → 22.6 native, 1.35 → 28.7
+    web. Dynamic `get`: 7.9 → 12.0 native, 17.0 → 24.3 web. A real
     table build (idea-ui `Table`, 1,000 rows × 5 cells on `host-mock`):
     build 8.16 → 9.07 ms native (+11%), 10.1 → 12.4 ms web (+23%); build, mount and drop together 49.0 → 48.5 ms native (−1%), 81.4 → 84.3 ms web (+3.5%). The build cost is the slot each prop now takes (one slab push, no `Box`); a read is a generation-checked slab lookup in place of a field read.
     [Reactivity in depth](crates/mcp/catalog/guides/reactivity-in-depth.md#rx--an-inline-reactive-prop-value).
