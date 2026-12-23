@@ -7450,6 +7450,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   extractor (and its process group when it leads one), as soon as the
   process that started it exits.
 
+- **Linux text inputs and text areas follow every colour and font change**
+  (`backend-linux` patch; #3933). Their text, caret and placeholder colour
+  and their font lived under one fixed CSS class whose stylesheet was
+  reloaded on each change, the same pattern as the spinner below. Before
+  the window's first present GTK never applied that reload, even after
+  presenting, so a field whose colour or font changed during mount kept
+  its first paint. The class name now carries a hash of the rules, so each
+  change swaps the class and repaints, presented or not.
+
 - **A Linux spinner follows every tint change** (`backend-linux` patch;
   #3931). A `GtkSpinner`'s tint was one fixed CSS class whose stylesheet
   was reloaded on each change. Before its window's first present GTK

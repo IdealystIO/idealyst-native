@@ -412,6 +412,11 @@ fn is_live_interaction(widget: &impl IsA<gtk4::Widget>) -> bool {
     widget.as_ref().root().is_some()
 }
 
+/// Stands for a node's class while `apply_native_widget_css` writes its
+/// rules; replaced by the class that carries the rules' hash. Not a valid
+/// CSS identifier start, so it can't collide with anything in the rules.
+const CSS_CLASS_HOLE: &str = "\u{1}class\u{1}";
+
 /// `[f32; 4]` straight-sRGB → a CSS `rgba()` GTK's parser accepts.
 fn css_rgba(c: [f32; 4]) -> String {
     format!(
@@ -2228,7 +2233,9 @@ impl LinuxBackend {
             return;
         };
 
-        let class = format!("idealyst-native-{id}");
+        // The rules are written against this placeholder; the real class
+        // name (below) carries a hash of them.
+        let class = CSS_CLASS_HOLE;
         let bg = style
             .background
             .as_ref()
@@ -2333,12 +2340,35 @@ impl LinuxBackend {
             );
             p
         });
+        // The class name carries a hash of the rules
+        // (`idealyst-native-<id>-css-<hash>`), so every change to them is a
+        // class change, and a class never changes meaning. Reloading the
+        // provider under an unchanged class is not enough: GTK reuses the
+        // node's cached style for an unchanged class set until its window's
+        // frame clock runs a full restyle. Before the window's first present
+        // there is no frame clock, and the reload is lost even after it is
+        // presented. Hosts style nodes before they present, so an input whose
+        // colour or font changed during mount kept its first paint
+        // (`tests/text_input_retint.rs`, measured on GTK 4.18; the spinner's
+        // tint had the same bug, see `set_spinner_tint`). An unchanged style
+        // keeps its class, so a re-apply costs no restyle.
+        let prefix = format!("idealyst-native-{id}-css-");
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        std::hash::Hash::hash(&css, &mut hasher);
+        let class = format!("{prefix}{:016x}", std::hash::Hasher::finish(&hasher));
+        let css = css.replace(CSS_CLASS_HOLE, &class);
         provider.load_from_data(&css);
-        if !widget.has_css_class(&class) {
-            widget.add_css_class(&class);
+        let mut targets = vec![widget];
+        if area_view.is_some() {
+            targets.push(node_widget);
         }
-        if area_view.is_some() && !node_widget.has_css_class(&class) {
-            node_widget.add_css_class(&class);
+        for w in &targets {
+            for old in w.css_classes() {
+                if old.starts_with(&prefix) && old != class {
+                    w.remove_css_class(&old);
+                }
+            }
+            w.add_css_class(&class);
         }
     }
 
