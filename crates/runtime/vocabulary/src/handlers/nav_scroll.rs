@@ -3,7 +3,9 @@
 //! An app that scrolls whole pages wraps the outlet in a scroll view
 //! (`scroll_view { navigator_outlet() footer }`), so one scroller is shared
 //! by every screen. A navigator moving to a new screen scrolls it to the
-//! top; going back restores the offset the screen was left at. Both need
+//! top; going back (or, on web, forward) to a history entry restores the
+//! offset that entry was left at, which the navigator keeps in its own
+//! history record (`handlers::navigator`, "Scroll"). Both need
 //! the navigator to reach a scroller its author's layout owns, so this
 //! module is how the two meet:
 //!

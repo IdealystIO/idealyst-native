@@ -6416,11 +6416,18 @@ impl MacosBackend {
         }
     }
 
+    /// Clamped to the scrollable range (`ScrollOps::set_node_scroll`): the
+    /// clip view's `scrollToPoint:` is documented to move its bounds origin
+    /// to the point given, so the range is applied here rather than left to
+    /// the clip view's constraint, and a page that comes back shorter is
+    /// restored to its end.
     pub(crate) fn set_node_scroll_impl(&mut self, node: &MacosNode, x: f32, y: f32) {
         let view = node.as_view();
         if !is_scroll_view(view) {
             return;
         }
+        let (x, y) = handles::scroll_port(node, runtime_vocabulary::caps::ScrollTarget::Node)
+            .map_or((x, y), |range| range.clamp(x, y));
         unsafe {
             let clip: *mut NSView = msg_send![view, contentView];
             if clip.is_null() {

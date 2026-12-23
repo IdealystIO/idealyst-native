@@ -35,10 +35,21 @@
 //!   [`crate::newcore::schedule_flush`] afterwards — popstate is a raw
 //!   DOM event outside every wrapped author callback.
 //! - Scroll position is not this module's: the navigators move the scroll
-//!   surface around their outlet themselves, on every backend, and treat
-//!   a dispatch this module reports as its echo (a history walk) as a
-//!   return. [`install`] sets `history.scrollRestoration = "manual"` so
-//!   the browser does not restore the document's scroll as well.
+//!   surface around their outlet themselves, on every backend, and keep
+//!   each history entry's offset in their own record. A dispatch this
+//!   module reports as its echo is a history walk, and
+//!   `UrlSyncService::history_walk` tells them which way it went
+//!   ([`walk_between`]), so a walk lands on the right entry even when the
+//!   same URL is both behind and ahead.
+//! - [`install`] sets `history.scrollRestoration = "manual"`. The browser's
+//!   own restore (`"auto"`) can't do this job: it restores only the
+//!   document's scroll, while a page scroller is usually a `scroll_view`
+//!   element around the outlet; it restores when `popstate` fires, before
+//!   the navigator has committed the screen it lands on, so a page whose
+//!   content isn't built yet is clamped short; and its write and the
+//!   navigator's would land on the same scroller in an order neither
+//!   controls. The browser does keep its restore across a reload, which
+//!   the navigators' in-memory record doesn't.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -48,7 +59,7 @@ use runtime_shared::primitives::navigator::{
     split_query, with_query, NavCommand, QueryParams,
 };
 use runtime_vocabulary::handlers::nav_url_sync::{
-    CommittedKind, NavSyncKind, NavSyncRegistration, UrlSyncService,
+    CommittedKind, HistoryWalk, NavSyncKind, NavSyncRegistration, UrlSyncService,
 };
 use web_glue::JsCast;
 
@@ -231,6 +242,12 @@ web_glue::import! {
 }
 
 thread_local! {
+    /// The tag of the entry the browser was on as of the last write or
+    /// `popstate` this module saw: the entry a walk leaves.
+    static SHOWN_TAG: Cell<Option<EntryTag>> = const { Cell::new(None) };
+    /// The direction of the walk being reconciled, for
+    /// `UrlSyncService::history_walk` (`Unknown` outside one).
+    static WALK: Cell<HistoryWalk> = const { Cell::new(HistoryWalk::Unknown) };
     /// This document's session id (lazily drawn; 0 = not yet).
     static SESSION: Cell<u64> = const { Cell::new(0) };
     /// The next entry id this session mints.
@@ -283,6 +300,33 @@ fn current_tag() -> Option<EntryTag> {
     parse_tag(&raw)
 }
 
+/// Which way the browser walked from entry `from` to entry `to`.
+///
+/// A step of one entry is read off the predecessor links: `to` is the
+/// entry `from` was pushed over (Back), or was pushed over `from`
+/// (Forward). A jump of several entries is read off the counter: within
+/// one document session a later entry always has the larger id, as a push
+/// drops every entry ahead before it adds its own. Across sessions (a
+/// reload in between) with no link between them, it can't be told.
+pub(crate) fn walk_between(from: Option<EntryTag>, to: Option<EntryTag>) -> HistoryWalk {
+    let (Some(from), Some(to)) = (from, to) else { return HistoryWalk::Unknown };
+    if to.key == from.key {
+        HistoryWalk::Unknown
+    } else if from.prev == Some(to.key) {
+        HistoryWalk::Back
+    } else if to.prev == Some(from.key) {
+        HistoryWalk::Forward
+    } else if to.key.session == from.key.session {
+        if to.key.id < from.key.id {
+            HistoryWalk::Back
+        } else {
+            HistoryWalk::Forward
+        }
+    } else {
+        HistoryWalk::Unknown
+    }
+}
+
 fn parse_tag(raw: &str) -> Option<EntryTag> {
     let mut parts = raw.split(',');
     let num = |p: Option<&str>| p.and_then(|v| v.parse::<u64>().ok());
@@ -308,6 +352,7 @@ fn write_entry(url: Option<&str>, tag: EntryTag, replace: bool) {
         })
     });
     if routed.is_some() || web_glue::dom::window().is_none() {
+        SHOWN_TAG.with(|c| c.set(current_tag()));
         return;
     }
     let (p, l) = web_glue::string::abi(url.unwrap_or(""));
@@ -328,6 +373,9 @@ fn write_entry(url: Option<&str>, tag: EntryTag, replace: bool) {
             l,
         )
     };
+    // Read back rather than assumed: a replace over an app's non-object
+    // state leaves the entry untagged (`js_write_entry`).
+    SHOWN_TAG.with(|c| c.set(current_tag()));
 }
 
 /// `pushState` a new entry, linked to the one it covers.
@@ -573,6 +621,8 @@ pub(crate) fn reset() {
     PENDING_BACK.with(|c| c.set(None));
     QUEUED_HISTORY_OPS.with(|q| q.borrow_mut().clear());
     RECONCILING.with(|c| c.set(false));
+    SHOWN_TAG.with(|c| c.set(None));
+    WALK.with(|c| c.set(HistoryWalk::Unknown));
     HISTORY_PORT.with(|p| *p.borrow_mut() = None);
 }
 
@@ -767,6 +817,11 @@ impl UrlSyncService for WebUrlSync {
         history_op(HistoryOp::Replace(pathname() + fragment));
     }
 
+    /// The direction of the `popstate` being reconciled ([`walk_between`]).
+    fn history_walk(&self) -> HistoryWalk {
+        WALK.with(|c| c.get())
+    }
+
     fn deregister(&self, id: u64) {
         // `try_with`: teardown can run during thread death, when the
         // TLS is already destroyed and `with` would abort.
@@ -785,6 +840,12 @@ impl UrlSyncService for WebUrlSync {
 /// for the browser tests, which drive it directly as well
 /// as through real `history.back()` events.
 pub(crate) fn handle_popstate(new_path: &str) {
+    // Which way the browser went, from the entry it was on to the one it
+    // landed on; read before anything below writes history.
+    let landed = current_tag();
+    let walk = walk_between(SHOWN_TAG.with(|c| c.replace(landed)), landed);
+    WALK.with(|c| c.set(walk));
+    let _walk_reset = WalkReset;
     if let Some(pending) = PENDING_BACK.with(|c| c.take()) {
         let echo = match pending.target {
             Some(target) => current_tag().map(|t| t.key) == Some(target),
@@ -917,6 +978,15 @@ pub(crate) fn handle_popstate(new_path: &str) {
     // every wrapped author callback, so queue one explicitly.
     if dispatched {
         crate::newcore::schedule_flush();
+    }
+}
+
+/// Clears [`WALK`] when a reconciliation ends, however it returns.
+struct WalkReset;
+
+impl Drop for WalkReset {
+    fn drop(&mut self) {
+        let _ = WALK.try_with(|c| c.set(HistoryWalk::Unknown));
     }
 }
 
@@ -2571,6 +2641,126 @@ mod tests {
         assert!(text_of(&mount).contains("PAGE-ROOT"));
         assert_eq!(scroller().scroll_top(), 120, "Back returns to where the page was left");
         stop();
+    }
+
+    thread_local! {
+        /// The height of a [`website`] page's content, read when the page
+        /// builds: a test shortens it to bring a page back shorter.
+        static PAGE_HEIGHT: Cell<f32> = const { Cell::new(600.0) };
+    }
+
+    /// The website shape: a 40px `scroll_view` around the outlet of a
+    /// swap navigator (no `back_history`) over pages [`PAGE_HEIGHT`] tall.
+    /// Returns the navigator's handle and the scroller.
+    fn website(mount: &web_glue::dom::Element) -> (NavHandle, impl Fn() -> web_glue::dom::Element + '_) {
+        use runtime_shared::{Length, StyleRules, Tokenized};
+
+        fn page(label: &'static str) -> runtime_scene::Element {
+            runtime_vocabulary::view()
+                .style(StyleRules {
+                    height: Some(Tokenized::Literal(Length::Px(PAGE_HEIGHT.with(|h| h.get())))),
+                    flex_shrink: Some(Tokenized::Literal(0.0)),
+                    ..Default::default()
+                })
+                .child(runtime_vocabulary::text().content(label))
+                .build()
+        }
+
+        let handle: Rc<RefCell<Option<NavHandle>>> = Rc::new(RefCell::new(None));
+        let fill = handle.clone();
+        start(move || {
+            runtime_vocabulary::builders::swap_navigator(&ROOT)
+                .screen(ROOT, |_| page("PAGE-ROOT"))
+                .screen(DETAIL, |_| page("PAGE-DETAIL"))
+                .mount_policy(runtime_vocabulary::prims::MountPolicy::LazyDisposing)
+                .layout(|| {
+                    runtime_vocabulary::builders::scroll_view()
+                        .style(StyleRules {
+                            height: Some(Tokenized::Literal(Length::Px(40.0))),
+                            ..Default::default()
+                        })
+                        .child(navigator_outlet())
+                        .build()
+                })
+                .on_handle({
+                    let fill = fill.clone();
+                    move |h| *fill.borrow_mut() = Some(h)
+                })
+                .build()
+        });
+        let nav = { let h = handle.borrow_mut().take(); h.expect("handle") };
+        let scroller = move || mount.first_element_child().expect("nav root").first_element_child().expect("scroll view");
+        (nav, scroller)
+    }
+
+    /// #3923: browser Back gave a page the offset its URL was LAST left
+    /// at, so the first of two entries for one page came back where the
+    /// second was left, and Forward did the same. Each entry now comes
+    /// back where it was left, both ways.
+    #[wasm_bindgen_test]
+    fn regression_browser_back_and_forward_restore_each_entrys_offset() {
+        let (mount, sim) = setup_sim("/");
+        let (nav, scroller) = website(&mount);
+        assert!(scroller().scroll_height() > scroller().client_height(), "the page overflows its scroller");
+
+        scroller().set_scroll_top(120);
+        nav.select(&DETAIL, ());
+        crate::newcore::flush_sync();
+        scroller().set_scroll_top(50);
+        nav.select(&ROOT, ());
+        crate::newcore::flush_sync();
+        assert_eq!(scroller().scroll_top(), 0, "the page opened again is a new entry, at its top");
+        scroller().set_scroll_top(200);
+
+        browser_back(&sim);
+        assert!(text_of(&mount).contains("PAGE-DETAIL"));
+        assert_eq!(scroller().scroll_top(), 50);
+        browser_back(&sim);
+        assert!(text_of(&mount).contains("PAGE-ROOT"));
+        assert_eq!(scroller().scroll_top(), 120, "the first root entry, not where the second was left");
+        browser_forward(&sim);
+        assert_eq!(scroller().scroll_top(), 50, "Forward lands where the detail page was left");
+        browser_forward(&sim);
+        assert!(text_of(&mount).contains("PAGE-ROOT"));
+        assert_eq!(scroller().scroll_top(), 200, "and on the second root entry");
+        stop();
+    }
+
+    /// A page that comes back shorter than when it was left: the restore
+    /// stops at the end of its content (the DOM clamps `scrollTop`, as
+    /// every backend's `set_node_scroll` does).
+    #[wasm_bindgen_test]
+    fn browser_back_onto_a_shorter_page_clamps_to_its_end() {
+        let (mount, sim) = setup_sim("/");
+        let (nav, scroller) = website(&mount);
+        scroller().set_scroll_top(300);
+        nav.select(&DETAIL, ());
+        crate::newcore::flush_sync();
+
+        PAGE_HEIGHT.with(|h| h.set(100.0));
+        browser_back(&sim);
+        PAGE_HEIGHT.with(|h| h.set(600.0));
+        assert!(text_of(&mount).contains("PAGE-ROOT"));
+        let end = scroller().scroll_height() - scroller().client_height();
+        assert!(end > 0 && end < 300, "the rebuilt page is shorter than the offset it was left at: {end}");
+        assert_eq!(scroller().scroll_top(), end, "the restore stops at the end of the content");
+        stop();
+    }
+
+    /// The direction of a walk, read off the entry tags.
+    #[wasm_bindgen_test]
+    fn walk_between_reads_the_direction_off_the_tags() {
+        let key = |session, id| EntryKey { session, id };
+        let tag = |k: EntryKey, prev: Option<EntryKey>| Some(EntryTag { key: k, prev });
+        let (a, b, c) = (key(7, 1), key(7, 2), key(7, 3));
+        assert_eq!(walk_between(tag(b, Some(a)), tag(a, None)), HistoryWalk::Back, "one back");
+        assert_eq!(walk_between(tag(a, None), tag(b, Some(a))), HistoryWalk::Forward, "one forward");
+        assert_eq!(walk_between(tag(c, Some(b)), tag(a, None)), HistoryWalk::Back, "a jump back, by the counter");
+        assert_eq!(walk_between(tag(a, None), tag(c, Some(b))), HistoryWalk::Forward, "a jump forward");
+        let reloaded = key(9, 1);
+        assert_eq!(walk_between(tag(reloaded, Some(c)), tag(c, Some(b))), HistoryWalk::Back, "across a reload, by the link");
+        assert_eq!(walk_between(tag(reloaded, None), tag(a, None)), HistoryWalk::Unknown, "no link, other session");
+        assert_eq!(walk_between(None, tag(a, None)), HistoryWalk::Unknown, "an untagged entry");
     }
 
     /// #2933: a kept swap screen holding its OWN `scroll_view` (inside the

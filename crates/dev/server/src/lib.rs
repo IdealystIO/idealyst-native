@@ -431,6 +431,9 @@ struct RecorderState {
     /// Each live virtualizer's framework callbacks, which answer the
     /// client's row requests (see [`VirtualizerRec`]).
     virtualizers: HashMap<NodeId, VirtualizerRec>,
+    /// Each live scroll view's last offset and the author's `on_scroll`
+    /// (see [`ScrollViewRec`]).
+    scroll_views: HashMap<NodeId, ScrollViewRec>,
     /// Every `font_metrics` spec asked of the client
     /// (`Command::QueryFontMetrics`), with its answer once one arrived.
     /// Survives [`WireRecordingBackend::reset_log_and_scene`]: the answers
@@ -453,6 +456,21 @@ impl FontQuery {
     fn command(&self) -> Command {
         Command::QueryFontMetrics { id: self.id, spec: convert_out::font_spec_to_wire(&self.spec) }
     }
+}
+
+/// A scroll view the client is showing. Its offset lives on the client;
+/// the client reports every change (`AppToDev::ScrollViewScrolled`) and
+/// the recorder keeps the last one, so `ScrollOps::node_scroll` answers
+/// synchronously as on an in-process backend: a navigator reads it to
+/// remember where a screen was left, and restores with
+/// `Command::SetNodeScroll`.
+struct ScrollViewRec {
+    /// The client's last reported offset, or the last one written.
+    offset: (f32, f32),
+    on_scroll: Option<Rc<dyn Fn(f32, f32)>>,
+    /// The world the scroll view was created in: the author's `on_scroll`
+    /// runs in it, and a client message arrives with none.
+    world: Option<runtime_world::WorldRef>,
 }
 
 /// A virtualizer the client is showing. Its rows live HERE: the client's
@@ -552,8 +570,19 @@ impl RecorderState {
     /// Free every handler closure `node` owns. A closure holds the
     /// author's callback and whatever it captured (signals, `Rc`s), so
     /// one left in the table keeps that alive for the session.
+    /// Move scroll view `node` (`Command::SetNodeScroll`); a no-op on any
+    /// other node. The offset is cached as written, held at 0 from below;
+    /// the client clamps it to its content and reports where it landed,
+    /// which replaces it.
+    fn set_node_scroll(&mut self, node: NodeId, x: f32, y: f32) {
+        let Some(rec) = self.scroll_views.get_mut(&node) else { return };
+        rec.offset = (x.max(0.0), y.max(0.0));
+        self.emit(Command::SetNodeScroll { node, x, y });
+    }
+
     fn release_handlers_of(&mut self, node: NodeId) {
         self.state_handlers.remove(&node);
+        self.scroll_views.remove(&node);
         for (_, ids) in self.node_handlers.remove(&node).unwrap_or_default() {
             for id in ids {
                 self.handlers.release(id);
@@ -642,6 +671,7 @@ impl WireRecordingBackend {
             node_handlers: HashMap::new(),
             navigators: HashMap::new(),
             virtualizers: HashMap::new(),
+            scroll_views: HashMap::new(),
             font_queries: Vec::new(),
             scope_to_navigator: HashMap::new(),
             nav_state_mirror: nav_state_mirror.clone(),
@@ -2242,20 +2272,20 @@ impl WireRecordingBackend {
     pub fn create_scroll_view(
         &mut self,
         axis: runtime_shared::ScrollAxis,
-        _on_scroll: Option<std::rc::Rc<dyn Fn(f32, f32)>>,
+        on_scroll: Option<std::rc::Rc<dyn Fn(f32, f32)>>,
         a11y: &runtime_shared::accessibility::AccessibilityProps,
     ) -> NodeId {
-        // `on_scroll` cannot cross the wire to a client \u{2014} the
-        // callback is a Rust closure with no serialized representation.
-        // For runtime-server mode the user's `on_scroll` is accepted
-        // but never fires; a future wire-protocol extension can
-        // surface client-side scroll positions back to the server
-        // for the user-callback dispatch. Sticky positioning
-        // (`Position::Sticky`) renders correctly on the client
-        // because the client backend handles scroll observation
-        // locally; this gap is purely the user-facing `on_scroll`.
+        // The client reports every offset change back
+        // (`AppToDev::ScrollViewScrolled`, [`Self::dispatch_scroll`]),
+        // which runs `on_scroll` here and answers `node_scroll`. A walk
+        // after a scene reset re-creates the same node id over the
+        // client's surviving scroller, so its last offset is kept.
         let mut state = self.inner.borrow_mut();
         let id = Self::mint_node(&mut state);
+        let world = runtime_world::WorldRef::ambient();
+        let rec = state.scroll_views.entry(id).or_insert(ScrollViewRec { offset: (0.0, 0.0), on_scroll: None, world: None });
+        rec.on_scroll = on_scroll;
+        rec.world = world;
         let wire_a11y = state.wire_a11y(a11y);
         state.emit_owned(id, HandlerSlot::Create, Command::CreateScrollView {
             id,
@@ -2432,6 +2462,49 @@ impl WireRecordingBackend {
 
     pub fn set_scroll_padding_top(&mut self, node: &NodeId, px: f32) {
         self.inner.borrow_mut().emit(Command::SetScrollPaddingTop { node: *node, px });
+    }
+
+    /// A scroll view's offset: the client's last report
+    /// (`AppToDev::ScrollViewScrolled`), or the last offset written.
+    /// `(0, 0)` for any other node, as the trait says.
+    pub fn node_scroll(&self, node: &NodeId) -> (f32, f32) {
+        self.inner.borrow().scroll_views.get(node).map_or((0.0, 0.0), |rec| rec.offset)
+    }
+
+    /// Move a scroll view (`Command::SetNodeScroll`). A no-op on any other
+    /// node, as the trait says.
+    pub fn set_node_scroll(&mut self, node: &NodeId, x: f32, y: f32) {
+        self.inner.borrow_mut().set_node_scroll(*node, x, y);
+    }
+
+    /// The scroll view's handle: `scroll_to` crosses as
+    /// `Command::SetNodeScroll`, as [`Self::set_node_scroll`] does. The
+    /// navigator moves a scroll view around its outlet through this.
+    pub fn make_scroll_view_handle(&self, node: &NodeId) -> runtime_shared::primitives::scroll_view::ScrollViewHandle {
+        runtime_shared::primitives::scroll_view::ScrollViewHandle::new(
+            Rc::new(WireVirtualizerNode { id: *node, state: Rc::downgrade(&self.inner) }),
+            &WireScrollViewOps,
+        )
+    }
+
+    /// Serve `AppToDev::ScrollViewScrolled`: keep the offset and run the
+    /// author's `on_scroll` in the scroll view's world. A report for a
+    /// scroll view released meanwhile is dropped. The caller flushes
+    /// after, as for any event.
+    pub fn dispatch_scroll(&self, node: NodeId, x: f32, y: f32) {
+        let (on_scroll, world) = {
+            let mut state = self.inner.borrow_mut();
+            let Some(rec) = state.scroll_views.get_mut(&node) else { return };
+            rec.offset = (x, y);
+            (rec.on_scroll.clone(), rec.world)
+        };
+        // Outside the borrow: the callback may write signals whose effects
+        // record through this recorder.
+        let Some(on_scroll) = on_scroll else { return };
+        match world {
+            Some(w) => w.enter(|| on_scroll(x, y)),
+            None => on_scroll(x, y),
+        }
     }
 
     pub fn register_stylesheet(&mut self, rules: &[Rc<StyleRules>]) {
@@ -3094,6 +3167,20 @@ struct WireVirtualizerNode {
 }
 
 struct WireVirtualizerOps;
+
+/// A scroll view's handle over the wire ([`WireRecordingBackend::
+/// make_scroll_view_handle`]). It shares the virtualizer handle's node
+/// type: an id and a weak recorder.
+struct WireScrollViewOps;
+
+impl runtime_shared::primitives::scroll_view::ScrollViewOps for WireScrollViewOps {
+    fn scroll_to(&self, node: &dyn std::any::Any, x: f32, y: f32) {
+        let Some(node) = node.downcast_ref::<WireVirtualizerNode>() else { return };
+        if let Some(state) = node.state.upgrade() {
+            state.borrow_mut().set_node_scroll(node.id, x, y);
+        }
+    }
+}
 
 impl WireVirtualizerOps {
     fn node(node: &dyn std::any::Any) -> Option<&WireVirtualizerNode> {

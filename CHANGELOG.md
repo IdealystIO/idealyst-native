@@ -2300,6 +2300,31 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Back and Forward restore each history entry's scroll position**
+  (`runtime-vocabulary`, `wire` minor; `backend-web`, `backend-ios-mobile`,
+  `backend-macos`, `dev-server`, `dev-client` patch; #3923, part 2 of
+  #3864). A navigator kept one offset per URL, so with two history entries
+  for one page (list → detail → list → detail), going Back to the first
+  list entry landed where the second was left. Each entry now keeps its
+  own offset: a stack's pop, a swap's Back, the platform's Back and the
+  browser's Back all restore it. The browser's Forward now restores too
+  (a stack started the page at its top). A swap navigator without
+  `back_history` keeps the same record for the browser's walks, capped at
+  50 entries behind; Back in the app still doesn't walk its tabs.
+  `UrlSyncService` gains a defaulted `history_walk` (new `HistoryWalk`),
+  and on web URL sync reads the direction off its entry tags, so a page
+  both behind and ahead lands on the right entry. A page that comes back
+  shorter stops at the end of its content: `ScrollOps::set_node_scroll`
+  is documented to clamp, and iOS and macOS now do (UIKit's
+  `setContentOffset:` left blank space past the content), through the new
+  `ScrollPort::clamp`. Web keeps `history.scrollRestoration = "manual"`
+  (the reasons are in the docs). Under `idealyst dev` a scroll view's
+  offset now crosses the wire, so navigator scroll works there and a
+  scroll view's `on_scroll` runs: the dev wire gains
+  `Command::SetNodeScroll` and `AppToDev::ScrollViewScrolled`
+  (`PROTOCOL_VERSION` 37). *Migration:* restart `idealyst dev` clients.
+  [Navigation](docs/primitives.md#navigation--swap--stack--the-outlet).
+
 - **In-page anchors: `view(anchor)`, `#fragment` links and `navigate()`**
   (`runtime-vocabulary`, `runtime-macros-expand`, `wire` minor;
   `runtime-shared`, `backend-ssr`, `backend-web`, `backend-linux`,

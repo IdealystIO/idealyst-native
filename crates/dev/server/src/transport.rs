@@ -1043,6 +1043,9 @@ fn handle_app_msg(
             recorder.handle_screen_released(scope.0);
         }
         AppToDev::NavigatorDepthChanged { .. } => {}
+        AppToDev::ScrollViewScrolled { node, x, y } => {
+            recorder.dispatch_scroll(node, x, y);
+        }
         msg @ (AppToDev::VirtualizerMountItem { .. }
         | AppToDev::VirtualizerReleaseItem { .. }
         | AppToDev::VirtualizerMeasuredSize { .. }

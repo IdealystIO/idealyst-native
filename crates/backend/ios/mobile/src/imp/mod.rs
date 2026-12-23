@@ -4968,8 +4968,16 @@ impl IosBackend {
     /// navigator's scroll restore and the robot's `set_scroll` drive, both
     /// of which want the final position, not a tween). Non-scroll nodes are
     /// a no-op, matching the trait contract.
+    ///
+    /// Clamped to the scrollable range (`ScrollOps::set_node_scroll`):
+    /// `setContentOffset:` takes any point, so a navigator restoring an
+    /// offset into a page that came back shorter would otherwise leave the
+    /// scroller past its content, showing blank space until the reader
+    /// drags it back.
     pub(crate) fn set_node_scroll_impl(&mut self, node: &IosNode, x: f32, y: f32) {
         if let IosNode::ScrollView(scroll) = node {
+            let (x, y) = scroll_port::scroll_port(node, runtime_vocabulary::caps::ScrollTarget::Node)
+                .map_or((x, y), |range| range.clamp(x, y));
             let (left, top) = scroll_port::lead_inset(&**scroll);
             let p = objc2_foundation::CGPoint { x: x as f64 - left, y: y as f64 - top };
             let _: () = unsafe { msg_send![&**scroll, setContentOffset: p] };

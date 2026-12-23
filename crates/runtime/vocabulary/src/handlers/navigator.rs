@@ -118,14 +118,35 @@
 //! # Scroll
 //!
 //! Each navigator moves the scroll surface around its outlet itself, the
-//! same on every backend (`nav_scroll` says how it finds the surface): a
-//! new screen starts at the top; a pop, a swap going back, a history walk
-//! the URL-sync service reports as its echo, or a kept swap screen shown
-//! again restores the offset the screen was left at. A restore is written
-//! again after the next layout pass (`LifecycleOps::after_next_layout_pass`),
-//! when the scroller has the new screen's content size. A stack with a
-//! native presenter leaves scroll alone (each screen has its own view), as
-//! does a navigator built with `scroll_restoration(false)`.
+//! same on every backend (`nav_scroll` says how it finds the surface). A
+//! new screen starts at the top. Going back to a history entry, or forward
+//! to one, gives it the offset that ENTRY was left at, so two entries for
+//! the same URL each come back to their own place:
+//!
+//! - a stack keeps the offset on each `StackEntry` (a pop restores it),
+//!   and keeps each popped screen's offset ahead (`StackShared::ahead`), so
+//!   a platform walk forward (browser Forward, which URL sync replays as a
+//!   `Push`) lands where that screen was popped;
+//! - a swap keeps a [`SwapHistory`] whether or not Back may walk it
+//!   (`back_history`), and each entry carries its offset; the navigator
+//!   going back, and a platform walk either way, land on an entry and get
+//!   its offset. Without an offset of its own (an entry never recorded) a
+//!   return falls back to the last offset its URL was left at;
+//! - a kept swap screen the APP selects again is a new entry, and comes
+//!   back at the offset its URL was left at: a tab returns where it was.
+//!
+//! The platform says which way it walked (`UrlSyncService::history_walk`);
+//! when it can't, the newest entry behind with the URL wins, then the
+//! nearest one ahead. Forward exists only where the platform has it (web);
+//! a native navigator's own history has no forward step.
+//!
+//! A restore is written again after the next layout pass
+//! (`LifecycleOps::after_next_layout_pass`), when the scroller has the new
+//! screen's content size. Content shorter than when it was left stops the
+//! restore at the end of the content: every backend's
+//! `ScrollOps::set_node_scroll` clamps to the scrollable range. A stack
+//! with a native presenter leaves scroll alone (each screen has its own
+//! view), as does a navigator built with `scroll_restoration(false)`.
 //!
 //! A scroller INSIDE a kept screen is the backend's: the screen's node is
 //! detached and re-inserted, and every backend keeps a detached scroll
@@ -934,6 +955,35 @@ pub mod url_sync {
         /// Default: no-op (no URL surface).
         #[allow(unused_variables)]
         fn show_fragment(&self, fragment: &str) {}
+        /// Which way the platform walked its history, asked by a navigator
+        /// right after [`before_command`] reported the dispatch as the
+        /// service's echo. The navigator uses it to find the history entry
+        /// it lands on, whose scroll offset it restores: Back lands on an
+        /// entry behind, Forward on one ahead. A path alone can't tell
+        /// them apart when the same screen is both behind and ahead.
+        ///
+        /// Default [`HistoryWalk::Unknown`]: the navigator then matches
+        /// the landing by path (the newest entry behind, else the nearest
+        /// ahead).
+        ///
+        /// [`before_command`]: UrlSyncService::before_command
+        fn history_walk(&self) -> HistoryWalk {
+            HistoryWalk::Unknown
+        }
+    }
+
+    /// The direction of a platform history walk
+    /// ([`UrlSyncService::history_walk`]).
+    #[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
+    pub enum HistoryWalk {
+        /// Onto an entry behind the one shown (browser Back, or a jump
+        /// back several entries).
+        Back,
+        /// Onto an entry ahead of the one shown (browser Forward).
+        Forward,
+        /// The service can't say.
+        #[default]
+        Unknown,
     }
 
     /// The fragment (`#name`, percent-encoded) the navigation being
@@ -1374,6 +1424,15 @@ impl SyncSlot {
         }
     }
 
+    /// The platform's walk direction for a dispatch [`Self::before`]
+    /// reported as the service's echo.
+    fn walk(&self) -> url_sync::HistoryWalk {
+        match (url_sync::service(), self.id.get()) {
+            (Some(svc), Some(_)) => svc.history_walk(),
+            _ => url_sync::HistoryWalk::Unknown,
+        }
+    }
+
     /// Commit-time hook (driver).
     fn after(&self, kind: CommittedKind) {
         if let (Some(svc), Some(id)) = (url_sync::service(), self.id.get()) {
@@ -1402,11 +1461,25 @@ impl SyncSlot {
 
 /// One staged command: the command, the URL-sync suppress-after bit
 /// (`SyncSlot`), for an inbound-link navigation the FULL link path the
-/// screens it mounts must keep resolving (see [`inbound`]), and whether
-/// it RETURNS to a screen (the navigator going back, or the platform
-/// walking its own history): a return restores the screen's scroll
-/// offset instead of starting it at the top (`nav_scroll`).
-type Staged = (NavCommand, bool, Option<Rc<str>>, bool);
+/// screens it mounts must keep resolving (see [`inbound`]), and how it
+/// arrives at its screen ([`Arrival`]).
+type Staged = (NavCommand, bool, Option<Rc<str>>, Arrival);
+
+/// How a staged command arrives at its screen, which decides the scroll
+/// offset the screen gets (module docs, "Scroll").
+#[derive(Clone, Copy, Debug, Default)]
+struct Arrival {
+    /// It RETURNS to a screen (the navigator going back, or the platform
+    /// walking its own history): the screen gets an offset it was left
+    /// at instead of starting at the top.
+    returning: bool,
+    /// The platform's walk direction, when URL sync reported the dispatch
+    /// as its echo (`UrlSyncService::history_walk`). A stack reads it to
+    /// tell a browser Forward (restore) from a fresh push.
+    walk: Option<url_sync::HistoryWalk>,
+    /// Swap: the entry of its [`SwapHistory`] the command lands on.
+    entry: Option<u64>,
+}
 
 /// The handler-safe dispatch half: commands queue here (plain interior
 /// state), and the tick signal wakes the driver on the next flush.
@@ -1420,11 +1493,11 @@ impl CommandChannel {
     /// the queue is plain interior state and `tick.update` is
     /// handle-routed. Two dispatches in one window compose (tick +2 →
     /// one driver wake draining both, in order).
-    fn dispatch(&self, cmd: NavCommand, suppress_sync_after: bool, link: Option<Rc<str>>, returning: bool) {
+    fn dispatch(&self, cmd: NavCommand, suppress_sync_after: bool, link: Option<Rc<str>>, arrival: Arrival) {
         // Any navigation supersedes a held launch path (see
         // `inbound::release_launch`).
         inbound::release_launch();
-        self.queue.borrow_mut().push_back((cmd, suppress_sync_after, link, returning));
+        self.queue.borrow_mut().push_back((cmd, suppress_sync_after, link, arrival));
         self.tick.update(|n| n + 1);
     }
 }
@@ -1506,21 +1579,27 @@ fn compose_url(base: &str, cmd: NavCommand) -> NavCommand {
     }
 }
 
-/// Record a dispatched command in a swap navigator's back history: what
-/// kind of step it was (`back`: the navigator going back; `from_platform`:
-/// URL sync replaying the platform's own history walk), and where it lands.
-fn note_swap_step(history: &RefCell<SwapHistory>, cmd: &NavCommand, back: bool, from_platform: bool) {
+/// Record a dispatched command in a swap navigator's history: what kind
+/// of step it was (`back`: the navigator going back; `walk`: URL sync
+/// replaying the platform's own history walk, in that direction), and
+/// which entry it lands on. `None` for a command that shows no screen.
+fn note_swap_step(
+    history: &RefCell<SwapHistory>,
+    cmd: &NavCommand,
+    back: bool,
+    walk: Option<url_sync::HistoryWalk>,
+) -> Option<u64> {
     let (step, route, url, query) = match cmd {
         NavCommand::Select { name, url, query, .. } => {
-            (if from_platform { SwapStep::PlatformSelect } else { SwapStep::Select }, *name, url, query)
+            (walk.map_or(SwapStep::Select, SwapStep::PlatformSelect), *name, url, query)
         }
         NavCommand::Replace { name, url, query, .. } => {
             (if back { SwapStep::Back } else { SwapStep::Replace }, *name, url, query)
         }
-        _ => return,
+        _ => return None,
     };
     let visit = SwapVisit { route, path: split_query(url).0.to_string(), query: query.clone() };
-    history.borrow_mut().note(visit, step);
+    Some(history.borrow_mut().note(visit, step).entry)
 }
 
 /// Mirror a route-carrying command into the active route/path signals
@@ -1793,9 +1872,16 @@ struct SwapShared<H: NavCaps + 'static> {
     link_activator: RefCell<Option<LinkActivator>>,
     /// The scroll surface around the outlet (`nav_scroll`).
     scroll: NavScroll,
-    /// The offset each screen was left at, by normalized URL: what a
-    /// return to it (going back, or a kept screen shown again) restores.
+    /// The offset each screen was left at, by normalized URL: what an
+    /// app selection of a kept screen restores (a tab comes back where it
+    /// was), and what a return falls back to when its history entry has
+    /// no offset of its own.
     scroll_left_at: RefCell<HashMap<String, (f32, f32)>>,
+    /// The history entry the outlet shows (`swap_history`): the entry a
+    /// commit records the outgoing screen's offset on.
+    shown_entry: std::cell::Cell<u64>,
+    /// The navigator's history, holding each entry's offset.
+    history: Rc<RefCell<SwapHistory>>,
 }
 
 impl<H: NavCaps + 'static> SwapShared<H> {
@@ -1824,19 +1910,27 @@ impl<H: NavCaps + 'static> SwapShared<H> {
     /// mount fresh) and show it. `LazyDisposing` drops the
     /// previously-active screen's `Realized` first.
     ///
-    /// Scroll: the offset the outgoing screen is at is remembered for it;
-    /// the incoming screen gets the offset it was left at when this is a
-    /// `returning` step or it is a kept (cached) screen shown again, and
-    /// starts at the top otherwise.
+    /// Scroll: the offset the outgoing screen is at is remembered on the
+    /// history entry it showed, and for its URL. A `returning` step gives
+    /// the incoming screen the offset its own entry was left at (falling
+    /// back to its URL's); a kept (cached) screen shown again by the app
+    /// gets its URL's; anything else starts at the top.
     fn select(
         &self,
         name: &'static str,
         url: &str,
         params: Box<dyn Any>,
         query: QueryParams,
-        returning: bool,
+        arrival: Arrival,
     ) {
         let key = url_key(url);
+        // The entry the outlet showed until now, and the one it shows
+        // from here (also when the screen stays: the history may have
+        // moved to another entry for the same URL).
+        let left_entry = match arrival.entry {
+            Some(entry) => self.shown_entry.replace(entry),
+            None => self.shown_entry.get(),
+        };
         // Already showing this exact URL — no-op. URL (not route-name)
         // comparison is what makes parameterized routes swap.
         if self
@@ -1850,8 +1944,11 @@ impl<H: NavCaps + 'static> SwapShared<H> {
 
         // Read while the outlet still shows the screen being left.
         let leaving = self.active.borrow().as_ref().map(|(_, u)| u.clone());
-        if let (Some(left), Some(at)) = (leaving, self.scroll.offset()) {
-            self.scroll_left_at.borrow_mut().insert(left, at);
+        if let Some(at) = self.scroll.offset() {
+            self.history.borrow_mut().set_scroll(left_entry, at);
+            if let Some(left) = leaving {
+                self.scroll_left_at.borrow_mut().insert(left, at);
+            }
         }
 
         if self.mount_policy == MountPolicy::LazyDisposing {
@@ -1909,8 +2006,12 @@ impl<H: NavCaps + 'static> SwapShared<H> {
             node
         };
         self.show_in_outlet(&node);
-        let to = if returning || kept {
-            self.scroll_left_at.borrow().get(&key).copied().unwrap_or((0.0, 0.0))
+        let by_url = || self.scroll_left_at.borrow().get(&key).copied();
+        let to = if arrival.returning {
+            let by_entry = arrival.entry.and_then(|e| self.history.borrow().scroll_of(e));
+            by_entry.or_else(by_url).unwrap_or((0.0, 0.0))
+        } else if kept {
+            by_url().unwrap_or((0.0, 0.0))
         } else {
             (0.0, 0.0)
         };
@@ -1978,15 +2079,15 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
     let active_route = signal(initial_route);
     let active_path = signal(initial_path.clone());
     let active_query = signal(initial_query.clone());
-    // The opt-in back history (`swap_history`); `None` keeps tab
-    // semantics, where nothing remembers the screens left.
-    let history: Option<Rc<RefCell<SwapHistory>>> = prim.back_history.then(|| {
-        Rc::new(RefCell::new(SwapHistory::new(SwapVisit {
-            route: initial_route,
-            path: initial_path.clone(),
-            query: initial_query.clone(),
-        })))
-    });
+    // The history (`swap_history`). Back walks it only with the opt-in
+    // `back_history`; without it the swap keeps tab semantics (Back
+    // walks nothing) and the record, capped, only gives each entry the
+    // platform walks back or forward to its own scroll offset.
+    let back_history = prim.back_history;
+    let history: Rc<RefCell<SwapHistory>> = {
+        let first = SwapVisit { route: initial_route, path: initial_path.clone(), query: initial_query.clone() };
+        Rc::new(RefCell::new(if back_history { SwapHistory::new(first) } else { SwapHistory::capped(first) }))
+    };
     let can_go_back = signal(false);
 
     let shared = Rc::new(SwapShared {
@@ -2007,6 +2108,8 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
         link_activator: RefCell::new(None),
         scroll: NavScroll::new(prim.scroll_restoration),
         scroll_left_at: RefCell::new(HashMap::new()),
+        shown_entry: std::cell::Cell::new(history.borrow().current_entry()),
+        history: history.clone(),
     });
 
     // Robot nav registry: snapshot closure over the mirror signals + a
@@ -2029,9 +2132,10 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
                 let _live = weak.upgrade()?;
                 let route = active_route.peek().to_string();
                 let path = active_path.peek();
-                let stack: Vec<(String, String)> = match &snapshot_history {
-                    Some(h) => h.borrow().visits().map(|v| (v.route.to_string(), v.path.clone())).collect(),
-                    None => vec![(route.clone(), path.clone())],
+                let stack: Vec<(String, String)> = if back_history {
+                    snapshot_history.borrow().visits().map(|v| (v.route.to_string(), v.path.clone())).collect()
+                } else {
+                    vec![(route.clone(), path.clone())]
                 };
                 Some(crate::robot::NavSnapshotData {
                     active_route: route,
@@ -2074,30 +2178,30 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
             // Last-driven navigator = the inspector's "current".
             #[cfg(feature = "robot")]
             crate::robot::mark_active_navigator(nav_id);
-            // Back, on a navigator keeping history: show the newest entry.
-            // A `Replace`, so on web the address bar swaps in place rather
-            // than growing a forward entry. Without history (or with none
-            // left) a `Pop` reaches the driver, which ignores it.
-            let (cmd, back) = match (&history, cmd) {
-                (Some(h), NavCommand::Pop) => {
-                    let Some(to) = h.borrow_mut().take_back() else { return };
+            // Back, on a navigator keeping a back history: show the newest
+            // entry. A `Replace`, so on web the address bar swaps in place
+            // rather than growing a forward entry. Without a back history
+            // (or with none left) a `Pop` reaches the driver, which
+            // ignores it.
+            let (cmd, back) = match cmd {
+                NavCommand::Pop if back_history => {
+                    let Some(to) = history.borrow().back_target() else { return };
                     let url = match_prefix(&to.path, &base).map(|(_, rel)| rel).unwrap_or_else(|| to.path.clone());
                     let params: Box<dyn Any> = Box::new(crate::prims::ParamsFromUrl);
                     (NavCommand::Replace { name: to.route, url, params, query: to.query }, true)
                 }
-                (_, cmd) => (cmd, false),
+                cmd => (cmd, false),
             };
             let Some(cmd) = params_from_url(&screens, cmd) else { return };
             let cmd = compose_url(&base, cmd);
             mirror_command(&cmd, active_route, active_path, active_query);
             let suppress = sync.before(&cmd);
-            if let Some(h) = &history {
-                note_swap_step(h, &cmd, back, suppress);
-                can_go_back.set(h.borrow().can_go_back());
-            }
+            let walk = suppress.then(|| sync.walk());
+            let entry = note_swap_step(&history, &cmd, back, walk);
+            can_go_back.set(back_history && history.borrow().can_go_back());
             // Going back, or the platform replaying its own history (web
             // Back/Forward through URL sync), returns to a screen.
-            channel.dispatch(cmd, suppress, link, back || suppress);
+            channel.dispatch(cmd, suppress, link, Arrival { returning: back || suppress, walk, entry });
         })
     };
     let dispatch: Rc<dyn Fn(NavCommand)> = {
@@ -2162,7 +2266,7 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
             let _ = tick.get(); // subscribe; first run sees an empty queue
             loop {
                 let next = queue.borrow_mut().pop_front();
-                let Some((cmd, suppress_sync, link, returning)) = next else { break };
+                let Some((cmd, suppress_sync, link, arrival)) = next else { break };
                 let kind = CommittedKind::of(&cmd);
                 // Screens this commit mounts resolve the rest of an
                 // inbound link from here (restored at the end of the
@@ -2176,7 +2280,7 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
                     // one (a redirect from an alias screen showed nothing).
                     NavCommand::Select { name, url, params, query }
                     | NavCommand::Replace { name, url, params, query } => {
-                        shared.select(name, &url, params, query, returning);
+                        shared.select(name, &url, params, query, arrival);
                     }
                     // Swap navigators have no stack; the other stack verbs
                     // are ignored, never a panic (a tab handler sending one
@@ -2243,7 +2347,7 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
     // there is somewhere to go back to: with nothing behind, no handler,
     // so Back passes on and an Android app keeps its predictive
     // back-to-home.
-    if let Some(history) = history.clone() {
+    if back_history {
         let guard: Rc<RefCell<Option<runtime_shared::system_back::BackHandler>>> = Rc::default();
         let held = guard.clone();
         let dispatch = dispatch.clone();
@@ -2542,6 +2646,12 @@ struct StackShared<H: NavCaps + 'static> {
     link_activator: RefCell<Option<LinkActivator>>,
     /// The scroll surface around the outlet (`nav_scroll`).
     scroll: NavScroll,
+    /// The screens pops took off, the nearest LAST, each with the offset
+    /// it was at when it went: what a platform walk forward (browser
+    /// Forward, which URL sync replays as a `Push`) returns to. An app
+    /// push drops them, as a browser push drops its forward entries; a
+    /// replace or reset keeps them, as a browser replace does.
+    ahead: RefCell<Vec<(String, (f32, f32))>>,
 }
 
 impl<H: NavCaps + 'static> StackShared<H> {
@@ -2657,6 +2767,32 @@ impl<H: NavCaps + 'static> StackShared<H> {
     fn scroll_to(&self, at: (f32, f32)) {
         if self.presenter.borrow().is_none() {
             self.scroll.scroll_to(at);
+        }
+    }
+
+    /// The offset a push to `url` returns to: for a platform walk forward
+    /// (or one of unknown direction), the nearest screen a pop left ahead
+    /// with that URL, which comes off the record with every nearer one
+    /// (the walk passed them). An app push (`walk: None`) drops what is
+    /// ahead, as does a walk landing on none of it.
+    fn take_ahead(&self, url: &str, walk: Option<url_sync::HistoryWalk>) -> Option<(f32, f32)> {
+        let mut ahead = self.ahead.borrow_mut();
+        let found = match walk {
+            Some(url_sync::HistoryWalk::Forward | url_sync::HistoryWalk::Unknown) => {
+                ahead.iter().rposition(|(path, _)| url_key(path) == url_key(url))
+            }
+            Some(url_sync::HistoryWalk::Back) | None => None,
+        };
+        match found {
+            Some(at) => {
+                let landed = ahead[at].1;
+                ahead.truncate(at);
+                Some(landed)
+            }
+            None => {
+                ahead.clear();
+                None
+            }
         }
     }
 
@@ -2784,13 +2920,25 @@ impl<H: NavCaps + 'static> StackShared<H> {
         self.sync_chrome();
     }
 
-    fn push(&self, name: &'static str, params: Box<dyn Any>, query: QueryParams, url: String) {
+    /// `walk`: the platform's walk direction when this push replays its
+    /// history (URL sync's echo). A walk that isn't back lands on the
+    /// screen a pop left ahead when there is one with this URL, and gets
+    /// the offset that screen went at; anything else starts at the top.
+    fn push(
+        &self,
+        name: &'static str,
+        params: Box<dyn Any>,
+        query: QueryParams,
+        url: String,
+        walk: Option<url_sync::HistoryWalk>,
+    ) {
         self.remember_top_scroll();
+        let to = self.take_ahead(&url, walk).unwrap_or((0.0, 0.0));
         let live = self.mount(name, &url, params, query.clone());
         self.dispose_covered_top();
         self.stack.borrow_mut().push(StackEntry { route: name, path: url, query, live: Some(live), scroll: (0.0, 0.0) });
         self.reveal(Reveal::Push);
-        self.scroll_to((0.0, 0.0));
+        self.scroll_to(to);
         self.publish_depth();
         self.sync_chrome();
     }
@@ -2823,7 +2971,14 @@ impl<H: NavCaps + 'static> StackShared<H> {
         if self.stack.borrow().len() <= 1 {
             return;
         }
+        // The offset the popped screen goes at, read while it still shows:
+        // a walk forward returns to it. Not with a presenter (each screen
+        // keeps its own view) or with scroll restoration off.
+        let left_at = if self.presenter.borrow().is_none() { self.scroll.offset() } else { None };
         let popped = self.stack.borrow_mut().pop();
+        if let (Some(entry), Some(at)) = (&popped, left_at) {
+            self.ahead.borrow_mut().push((entry.path.clone(), at));
+        }
         // Popped screen teardown FIRST, then reveal (cleanups fire before
         // the revealed screen's insert). Dropped outside any stack borrow.
         release_and_drop(&self.backend, popped.and_then(|e| e.live));
@@ -2984,6 +3139,7 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
         chrome_rev: std::cell::Cell::new(0),
         link_activator: RefCell::new(None),
         scroll: NavScroll::new(prim.scroll_restoration),
+        ahead: RefCell::new(Vec::new()),
     });
 
     // Robot nav registry: the stack's snapshot reads the live back-stack
@@ -3046,9 +3202,11 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
             let cmd = compose_url(&base, cmd);
             mirror_command(&cmd, active_route, active_path, active_query);
             let suppress = sync.before(&cmd);
-            // A stack returns by popping, whatever asked for it; the flag
-            // is unused here.
-            channel.dispatch(cmd, suppress, link, false);
+            // A stack returns by popping, whatever asked for it; a walk
+            // forward is a push the driver matches against what pops
+            // left ahead.
+            let walk = suppress.then(|| sync.walk());
+            channel.dispatch(cmd, suppress, link, Arrival { returning: false, walk, entry: None });
         })
     };
     let dispatch: Rc<dyn Fn(NavCommand)> = {
@@ -3115,7 +3273,7 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
             let _ = tick.get();
             loop {
                 let next = queue.borrow_mut().pop_front();
-                let Some((cmd, suppress_sync, link, _returning)) = next else { break };
+                let Some((cmd, suppress_sync, link, arrival)) = next else { break };
                 let kind = CommittedKind::of(&cmd);
                 // Screens this commit mounts resolve the rest of an
                 // inbound link from here (restored at the end of the
@@ -3123,7 +3281,7 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
                 let _link = link.map(inbound::LinkPathGuard::set);
                 match cmd {
                     NavCommand::Push { name, params, query, url } => {
-                        shared.push(name, params, query, url)
+                        shared.push(name, params, query, url, arrival.walk)
                     }
                     NavCommand::Pop => shared.pop(),
                     NavCommand::Replace { name, params, query, url } => {

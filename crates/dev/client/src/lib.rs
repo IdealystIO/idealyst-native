@@ -819,18 +819,22 @@ where
             Command::CreateScrollView { id, horizontal, both_axes, a11y } => {
                 if self.nodes.contains_key(&id) { return Ok(()); }
                 let a11y = self.a11y_props(a11y);
-                // `on_scroll` is `None`: the wire protocol doesn't yet
-                // ferry user `on_scroll` callbacks across server/client
-                // boundary (it would need a per-scroll-event message
-                // back to the server). The client-side backend's own
-                // scroll affordance (Position::Sticky, scrollbars,
-                // etc.) still works because those are handled locally.
+                // Every offset change goes back to the dev side, which
+                // keeps the last one as the node's `node_scroll` (a
+                // navigator remembers where a screen was left from it) and
+                // runs the author's `on_scroll` there.
+                let on_scroll: Rc<dyn Fn(f32, f32)> = {
+                    let outbound = self.outbound.clone();
+                    Rc::new(move |x, y| {
+                        let _ = outbound.send(AppToDev::ScrollViewScrolled { node: id, x, y });
+                    })
+                };
                 let axis = if both_axes {
                     runtime_shared::ScrollAxis::Both
                 } else {
                     runtime_shared::ScrollAxis::from_horizontal(horizontal)
                 };
-                let node = self.backend.borrow_mut().create_scroll_view(axis, None, &a11y);
+                let node = self.backend.borrow_mut().create_scroll_view(axis, Some(on_scroll), &a11y);
                 self.nodes.insert(id, node);
             }
             Command::CreateActivityIndicator { id, size, color, a11y } => {
@@ -1320,6 +1324,10 @@ where
             Command::SetScrollPaddingTop { node, px } => {
                 let n = self.nodes.get(&node).ok_or(ReplayError::UnknownNode(node))?.clone();
                 self.backend.borrow_mut().set_scroll_padding_top(&n, px);
+            }
+            Command::SetNodeScroll { node, x, y } => {
+                let n = self.nodes.get(&node).ok_or(ReplayError::UnknownNode(node))?.clone();
+                self.backend.borrow_mut().set_node_scroll(&n, x, y);
             }
             Command::AttachStates { node } => {
                 // Idempotency: snapshot replay re-emits `AttachStates`

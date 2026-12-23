@@ -1785,6 +1785,9 @@ mod runtime {
                 recorder.handle_screen_released(scope.0);
             }
             NavigatorDepthChanged { .. } => {}
+            ScrollViewScrolled { node, x, y } => {
+                recorder.dispatch_scroll(node, x, y);
+            }
             msg @ (VirtualizerMountItem { .. }
             | VirtualizerReleaseItem { .. }
             | VirtualizerMeasuredSize { .. }

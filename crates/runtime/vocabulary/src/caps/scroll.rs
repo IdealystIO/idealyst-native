@@ -70,6 +70,12 @@ pub trait ScrollOps: Host {
 
     /// Set `node`'s scroll offset (harmless no-op on non-scrollers,
     /// matching DOM semantics).
+    ///
+    /// Clamped to the scrollable range, `0` to content size less visible
+    /// size on each axis, as a DOM `scrollTop` write is. A navigator
+    /// restoring an offset into content that is shorter than when it was
+    /// left then lands at the end of the content instead of past it
+    /// (blank space on iOS, where `setContentOffset:` doesn't clamp).
     #[allow(unused_variables)]
     fn set_node_scroll(&mut self, node: &Self::Node, x: f32, y: f32) {}
 

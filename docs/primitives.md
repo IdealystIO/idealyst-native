@@ -1559,6 +1559,49 @@ Three properties follow from the handler design:
   object `history.state`. A non-object state (a string, an array) is
   left as it is, and that entry stays untagged.
 
+**Scroll position.** A navigator moves the scroller around its outlet
+(the nearest `scroll_view`, else the outlet itself) the same way on every
+backend:
+
+- A new screen starts at its top: a push, a replace, a reset, or a swap
+  selecting another screen, including one opened before (that is a new
+  history entry).
+- Going back to a history entry restores the offset that entry was left
+  at. Two entries for the same page each get their own offset: list →
+  detail → list (scrolled elsewhere) → detail, then Back twice, then Back
+  twice more, brings each list entry back where it was left. This covers
+  a stack's pop, a swap's Back (`back_history(true)`), the platform's
+  Back (Android's button, a desktop shortcut) and the browser's Back.
+- The browser's Forward restores the offset the entry ahead was at when
+  you stepped back from it. Native navigators have no Forward step. URL
+  sync says which way the browser walked (from the entry tags), so a page
+  that is both behind and ahead lands on the right one.
+- A swap navigator without `back_history` keeps the same per-entry
+  record so the browser's Back and Forward restore it, capped at 50
+  entries behind, the browser's own per-tab limit. Back in the app still
+  doesn't walk tabs. A kept screen (`LazyPersistent`) the app selects
+  again comes back at the offset its URL was left at, so a tab returns
+  where it was.
+- When the content is shorter by the time you come back, the restore
+  stops at the end of the content: every backend's `set_node_scroll`
+  clamps to the scrollable range, as a DOM `scrollTop` write does. A
+  restore is written again after the next layout pass, once the screen's
+  content has its size.
+- `scroll_restoration(false)` leaves the scroller alone, and so does a
+  stack with a native presenter (each screen has a view of its own).
+
+On web, `history.scrollRestoration` is `"manual"`. The browser's own
+restore only restores the document's scroll, but the page scroller is
+usually a `scroll_view` element. It also runs at `popstate`, before the
+navigator has built the screen it lands on, so it would be clamped to a
+page that isn't there yet. And its write and the navigator's would race
+on the same scroller. What `"manual"` gives up: the browser keeps its
+offsets across a reload, while the navigators' record lives in memory,
+so after a reload Back starts each earlier entry at its top. Under
+`idealyst dev` the client reports each scroll view's offset to the dev
+side, and a restore crosses back, so this works there too (and a scroll
+view's `on_scroll` runs).
+
 The reason navigation is a primitive at all: retention policy, screen
 scope lifetime, and the outlet's structural swap have to sit next to the
 mount machinery. What is *not* in the primitive any more is the
@@ -1629,10 +1672,10 @@ report no frames, so an anchor there sets the URL but doesn't scroll. In
 the scroll itself does not run there yet, because frames aren't proxied
 over the dev wire.
 
-Back restoring each entry's scroll position is separate work: a history
-walk is a navigation without a fragment, so it cancels any pending
-anchor, and the navigators' own per-entry offset record is where it will
-live.
+Back and Forward restore each entry's scroll position ("Scroll
+position" under Navigation above). A history walk is a navigation
+without a fragment, so it cancels a pending anchor scroll, and the entry
+comes back where it was left, not at its anchor.
 
 ### `when` / `switch` — structural conditionals
 

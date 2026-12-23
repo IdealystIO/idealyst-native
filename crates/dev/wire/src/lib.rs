@@ -68,7 +68,7 @@ pub use payload_serde::{
 /// [`WireStyleRules`] carries every `StyleRules` property; the
 /// conversions on both ends are exhaustive destructures, so a new
 /// property cannot compile until it crosses (see `WireStyleRules`).
-pub const PROTOCOL_VERSION: u32 = 36;
+pub const PROTOCOL_VERSION: u32 = 37;
 
 
 /// Alias retained for code/docs that reference `WIRE_VERSION` rather
@@ -314,6 +314,14 @@ pub enum AppToDev {
     /// `is_at_end()` after it. Drives the author's `on_scroll` and the
     /// dev-side handle's `scroll_offset()` / `is_at_end()`.
     VirtualizerScrolled { virtualizer: NodeId, x: f32, y: f32, at_end: bool },
+
+    /// A scroll view's offset changed on the client, to `(x, y)` logical
+    /// px (PROTOCOL_VERSION 37): the reader scrolled it, or a
+    /// [`Command::SetNodeScroll`] moved it. The dev side keeps the last
+    /// one as the node's `ScrollOps::node_scroll` (what a navigator reads
+    /// to remember where a screen was left) and runs the author's
+    /// `on_scroll`.
+    ScrollViewScrolled { node: NodeId, x: f32, y: f32 },
 
     /// The anchor's `on_start_reached` fired on the client.
     VirtualizerStartReached { virtualizer: NodeId },
@@ -1119,6 +1127,18 @@ pub enum Command {
     SetScrollPaddingTop {
         node: NodeId,
         px: f32,
+    },
+    /// Move a scroll view to offset `(x, y)`, logical px
+    /// (PROTOCOL_VERSION 37). Mirrors `ScrollOps::set_node_scroll`: a
+    /// navigator starting a screen at its top or restoring the offset a
+    /// history entry was left at. The client's backend clamps it to the
+    /// scrollable range and reports where it landed with
+    /// [`AppToDev::ScrollViewScrolled`]. An action, not state: a
+    /// reconnect snapshot doesn't replay it.
+    SetNodeScroll {
+        node: NodeId,
+        x: f32,
+        y: f32,
     },
     /// Hook up native state events for the node (hover, press,
     /// focus). The app reports state transitions via

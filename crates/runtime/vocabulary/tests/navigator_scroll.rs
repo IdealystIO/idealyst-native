@@ -1,7 +1,8 @@
 //! Navigators move the scroll surface around their outlet (#2852): a new
-//! screen starts at its top, going back restores the offset the screen
-//! was left at, a kept screen shown again keeps its place, and
-//! `scroll_restoration(false)` leaves the surface alone.
+//! screen starts at its top, going back or forward to a history entry
+//! restores the offset that entry was left at (#3923), a kept screen
+//! shown again keeps its place, and `scroll_restoration(false)` leaves the
+//! surface alone.
 //!
 //! The surface is the nearest `scroll_view` around the outlet, else the
 //! outlet node itself. The host mock's scroll handle moves the offset its
@@ -18,7 +19,7 @@ use runtime_vocabulary::builders::{
     navigator_outlet, scroll_view, stack_navigator, swap_navigator, text, view,
 };
 use runtime_vocabulary::handlers::nav_url_sync::{
-    clear_url_sync_service, install_url_sync_service, CommittedKind, NavSyncRegistration,
+    clear_url_sync_service, install_url_sync_service, CommittedKind, HistoryWalk, NavSyncRegistration,
     UrlSyncService,
 };
 use runtime_vocabulary::prims::{MountPolicy, NavHandle};
@@ -183,10 +184,23 @@ fn swap_back_restores_the_offset_it_left() {
 }
 
 /// A URL-sync service that reports every dispatch made while `walking`
-/// as its own echo: the platform walking its history (web popstate).
+/// as its own echo: the platform walking its history (web popstate), in
+/// the direction `walk` says.
 #[derive(Default)]
 struct Walker {
     walking: Cell<bool>,
+    walk: Cell<HistoryWalk>,
+}
+
+impl Walker {
+    /// Run `act` as the platform walking its history in direction `walk`.
+    fn walks(&self, walk: HistoryWalk, act: impl FnOnce()) {
+        self.walking.set(true);
+        self.walk.set(walk);
+        act();
+        self.walking.set(false);
+        self.walk.set(HistoryWalk::Unknown);
+    }
 }
 
 struct WalkerService(Rc<Walker>);
@@ -200,6 +214,9 @@ impl UrlSyncService for WalkerService {
     }
     fn after_commit(&self, _id: u64, _kind: CommittedKind) {}
     fn deregister(&self, _id: u64) {}
+    fn history_walk(&self) -> HistoryWalk {
+        self.0.walk.get()
+    }
 }
 
 /// Web Back on a swap without `back_history`: URL sync replays the
@@ -223,6 +240,101 @@ fn swap_platform_history_walk_restores_the_offset() {
     h.flush();
     walker.walking.set(false);
     assert_eq!(offset(&h, page), (0.0, 300.0), "the browser's Back returns to home's offset");
+    clear_url_sync_service();
+}
+
+/// #3923: Back restored the LATEST offset a URL was left at, so the
+/// first of two entries for one page came back where the second was
+/// left. Each entry now keeps its own.
+#[test]
+fn regression_back_to_a_page_visited_twice_restores_each_entrys_offset() {
+    let h = Harness::new();
+    let fx = mount_swap(&h, MountPolicy::LazyDisposing, true, true);
+    let [page] = scroll_views(&h)[..] else { panic!("one scroller") };
+    user_scrolls(&h, page, 500.0);
+    fx.handle.select(&ABOUT, ());
+    h.flush();
+    user_scrolls(&h, page, 40.0);
+    fx.handle.select(&HOME, ());
+    h.flush();
+    assert_eq!(offset(&h, page), (0.0, 0.0), "selecting home again is a new entry, at its top");
+    user_scrolls(&h, page, 100.0);
+    fx.handle.select(&ABOUT, ());
+    h.flush();
+
+    fx.handle.pop();
+    h.flush();
+    assert_eq!(offset(&h, page), (0.0, 100.0), "the second home entry");
+    fx.handle.pop();
+    h.flush();
+    assert_eq!(offset(&h, page), (0.0, 40.0), "the first about entry");
+    fx.handle.pop();
+    h.flush();
+    assert_eq!(offset(&h, page), (0.0, 500.0), "the first home entry, not where the second was left");
+}
+
+/// Web Back and Forward on a website's swap (no `back_history`): each
+/// walk lands on the entry the browser reached, and gets that entry's
+/// offset, forward included.
+#[test]
+fn swap_platform_walks_back_and_forward_restore_each_entry() {
+    let h = Harness::new();
+    let walker: Rc<Walker> = Rc::default();
+    install_url_sync_service(Rc::new(WalkerService(walker.clone())));
+    let fx = mount_swap(&h, MountPolicy::LazyDisposing, false, true);
+    let [page] = scroll_views(&h)[..] else { panic!("one scroller") };
+    user_scrolls(&h, page, 500.0);
+    fx.handle.select(&ABOUT, ());
+    h.flush();
+    user_scrolls(&h, page, 40.0);
+    fx.handle.select(&HOME, ());
+    h.flush();
+    user_scrolls(&h, page, 100.0);
+
+    // Back: about. Back: the first home. Then Forward twice.
+    walker.walks(HistoryWalk::Back, || fx.handle.select(&ABOUT, ()));
+    h.flush();
+    assert_eq!(offset(&h, page), (0.0, 40.0));
+    user_scrolls(&h, page, 60.0);
+    walker.walks(HistoryWalk::Back, || fx.handle.select(&HOME, ()));
+    h.flush();
+    assert_eq!(offset(&h, page), (0.0, 500.0), "the first home entry");
+    walker.walks(HistoryWalk::Forward, || fx.handle.select(&ABOUT, ()));
+    h.flush();
+    assert_eq!(offset(&h, page), (0.0, 60.0), "Forward returns to where about was left going back");
+    walker.walks(HistoryWalk::Forward, || fx.handle.select(&HOME, ()));
+    h.flush();
+    assert_eq!(offset(&h, page), (0.0, 100.0), "Forward onto the second home entry");
+    clear_url_sync_service();
+}
+
+/// Home, about, home, then Back to about: home is both behind and ahead.
+/// Forward must land on the entry ahead (the second home), which only the
+/// platform's direction tells apart from the one behind.
+#[test]
+fn swap_walk_forward_onto_a_page_also_behind_lands_ahead() {
+    let h = Harness::new();
+    let walker: Rc<Walker> = Rc::default();
+    install_url_sync_service(Rc::new(WalkerService(walker.clone())));
+    let fx = mount_swap(&h, MountPolicy::LazyDisposing, false, true);
+    let [page] = scroll_views(&h)[..] else { panic!("one scroller") };
+    user_scrolls(&h, page, 500.0);
+    fx.handle.select(&ABOUT, ());
+    h.flush();
+    fx.handle.select(&HOME, ());
+    h.flush();
+    user_scrolls(&h, page, 100.0);
+    walker.walks(HistoryWalk::Back, || fx.handle.select(&ABOUT, ()));
+    h.flush();
+
+    walker.walks(HistoryWalk::Forward, || fx.handle.select(&HOME, ()));
+    h.flush();
+    assert_eq!(offset(&h, page), (0.0, 100.0), "the home entry ahead");
+    walker.walks(HistoryWalk::Back, || fx.handle.select(&ABOUT, ()));
+    h.flush();
+    walker.walks(HistoryWalk::Back, || fx.handle.select(&HOME, ()));
+    h.flush();
+    assert_eq!(offset(&h, page), (0.0, 500.0), "the home entry behind");
     clear_url_sync_service();
 }
 
@@ -284,6 +396,47 @@ fn stack_push_starts_at_the_top_and_pop_restores() {
     fx.handle.pop();
     h.flush();
     assert_eq!(offset(&h, page), (0.0, 400.0), "home comes back where it was covered");
+}
+
+/// Web Forward after a pop: URL sync replays it as a `Push`, which lands
+/// where the popped screen was left, not at its top. An app push drops
+/// what is ahead.
+#[test]
+fn stack_walk_forward_restores_the_popped_screens_offset() {
+    let h = Harness::new();
+    let walker: Rc<Walker> = Rc::default();
+    install_url_sync_service(Rc::new(WalkerService(walker.clone())));
+    let fx = mount_stack(&h);
+    let [page] = scroll_views(&h)[..] else { panic!("one scroller") };
+    fx.handle.push(&ABOUT, ());
+    h.flush();
+    user_scrolls(&h, page, 90.0);
+    fx.handle.push(&DETAIL, ());
+    h.flush();
+    user_scrolls(&h, page, 30.0);
+
+    walker.walks(HistoryWalk::Back, || fx.handle.pop());
+    h.flush();
+    walker.walks(HistoryWalk::Back, || fx.handle.pop());
+    h.flush();
+    walker.walks(HistoryWalk::Forward, || fx.handle.push(&ABOUT, ()));
+    h.flush();
+    assert_eq!(offset(&h, page), (0.0, 90.0), "Forward lands where about was popped");
+    walker.walks(HistoryWalk::Forward, || fx.handle.push(&DETAIL, ()));
+    h.flush();
+    assert_eq!(offset(&h, page), (0.0, 30.0), "and detail");
+
+    fx.handle.pop();
+    h.flush();
+    fx.handle.push(&HOME, ());
+    h.flush();
+    assert_eq!(offset(&h, page), (0.0, 0.0), "an app push starts at the top");
+    fx.handle.pop();
+    h.flush();
+    walker.walks(HistoryWalk::Forward, || fx.handle.push(&DETAIL, ()));
+    h.flush();
+    assert_eq!(offset(&h, page), (0.0, 0.0), "the app push dropped what was ahead");
+    clear_url_sync_service();
 }
 
 #[test]

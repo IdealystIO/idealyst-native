@@ -336,6 +336,35 @@ pub struct ScrollPort {
     pub port: Option<ViewportRect>,
 }
 
+impl ScrollPort {
+    /// `(x, y)` held to the range, `0` to `max` on each axis: the offset a
+    /// clamping `ScrollOps::set_node_scroll` writes. A backend whose
+    /// toolkit takes any offset (UIKit's `setContentOffset:`, AppKit's
+    /// `scrollToPoint:`) clamps with this, so every backend lands where a
+    /// DOM `scrollTop` write does.
+    pub fn clamp(&self, x: f32, y: f32) -> (f32, f32) {
+        (x.clamp(0.0, self.max_x.max(0.0)), y.clamp(0.0, self.max_y.max(0.0)))
+    }
+}
+
+#[cfg(test)]
+mod scroll_port_tests {
+    use super::ScrollPort;
+
+    fn port(max_x: f32, max_y: f32) -> ScrollPort {
+        ScrollPort { x: 0.0, y: 0.0, max_x, max_y, port: None }
+    }
+
+    /// A restored offset past the end of shorter content stops at the end.
+    #[test]
+    fn clamp_holds_an_offset_to_the_range() {
+        assert_eq!(port(0.0, 260.0).clamp(0.0, 500.0), (0.0, 260.0), "past the end");
+        assert_eq!(port(0.0, 260.0).clamp(0.0, 120.0), (0.0, 120.0), "inside the range");
+        assert_eq!(port(80.0, 0.0).clamp(-5.0, 40.0), (0.0, 0.0), "before the start, and an axis that doesn't scroll");
+        assert_eq!(port(-3.0, 10.0).clamp(4.0, 4.0), (0.0, 4.0), "a negative range reads as none");
+    }
+}
+
 /// A node's resolved visual style — what the robot's `get_style` reports
 /// ([`IntrospectionOps::computed_style`]). Absent fields: the style doesn't
 /// set it (framework rules), or the toolkit has no value for it.

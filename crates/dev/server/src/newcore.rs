@@ -767,8 +767,17 @@ impl caps::ScrollOps for WireRecordingBackend {
         WireRecordingBackend::set_scroll_padding_top(self, node, px)
     }
 
+    fn node_scroll(&self, node: &Self::Node) -> (f32, f32) {
+        WireRecordingBackend::node_scroll(self, node)
+    }
 
+    fn set_node_scroll(&mut self, node: &Self::Node, x: f32, y: f32) {
+        WireRecordingBackend::set_node_scroll(self, node, x, y)
+    }
 
+    fn make_scroll_view_handle(&self, node: &Self::Node) -> primitives::scroll_view::ScrollViewHandle {
+        WireRecordingBackend::make_scroll_view_handle(self, node)
+    }
 }
 
 impl caps::SafeAreaOps for WireRecordingBackend {
