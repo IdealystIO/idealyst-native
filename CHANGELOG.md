@@ -7257,6 +7257,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Token groups and tokens named after Rust keywords generate**
+  (`design-codegen`, `runtime-macros-declarative` patch; spec 3868 G-7).
+  A format-3 token set with a `type` group, as `design_new`'s starter set
+  has, made codegen refuse the token module. A keyword group or token is
+  now a raw field (`pub r#type: AppTokensType`), which `#[derive(Tokens)]`
+  names without the `r#` (`type-body-size`), and sheets read it as
+  `t.r#type.body_size()`. The sheet lowering drops the `r#` the same way,
+  so the token comes back as `type-body-size`, not `r#type-body-size`.
+  `self`, `super` and `crate`, which have no raw form, are refused by
+  name.
+
 - **Format-3 template holes can read a loop item's field**
   (`design-codegen`, `runtime-macros-declarative` patch; spec 3868 G-3).
   A definition's `{"template": [{"item": "tab", "field": "label"}]}` now

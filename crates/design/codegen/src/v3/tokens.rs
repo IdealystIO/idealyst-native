@@ -24,7 +24,10 @@
 //! Runtime names are the model's: a group field `color` with a token
 //! `text_muted` is `color-text-muted`, a tone member is
 //! `intent-<key>-<token>`, so sheets and the interpreter read the same
-//! tokens. Each constructor is one resolved mode
+//! tokens. A group or token named after a Rust keyword is a raw field
+//! (`pub r#type: AppTokensType`), which the derive names without the `r#`
+//! (`type-body-size`) and sheets read as `t.r#type.body_size()`
+//! ([`names::token_field`]). Each constructor is one resolved mode
 //! ([`design_model::v3::resolve`]): `extends` merged, mode overrides
 //! applied and `derive` formulas computed by `design_model::v3::derive`, so
 //! the generated Rust holds plain literals and no formula. The tone groups
@@ -84,11 +87,11 @@ pub fn generate_tokens(
 
     // One struct per token group.
     for (group, tokens) in set.groups.iter() {
-        check_ident(group, "group")?;
+        field(group, "group")?;
         let ty = format!("{name}{}", names::pascal_case(group));
         let mut fields = Vec::new();
         for (token, kind) in tokens.iter() {
-            check_ident(token, "token")?;
+            let token = field(token, "token")?;
             fields.push(format!("    pub {token}: {},", leaf(kind, &mut imports, surface)?));
         }
         items.push(format!(
@@ -98,14 +101,13 @@ pub fn generate_tokens(
     }
     // One shape per tone group.
     for (group, tokens) in &groups {
-        check_ident(group, "tone group")?;
+        field(group, "tone group")?;
         let ty = format!("{name}{}", names::pascal_case(group));
         let mut fields = Vec::new();
         for token in tokens {
-            let field = names::field_of_kebab(token);
-            check_ident(&field, "tone token")?;
+            let f = field(&names::field_of_kebab(token), "tone token")?;
             let kind = tone_kind(themes, group, token)?;
-            fields.push(format!("    pub {field}: {},", leaf(&kind, &mut imports, surface)?));
+            fields.push(format!("    pub {f}: {},", leaf(&kind, &mut imports, surface)?));
         }
         items.push(format!(
             "/// What every `{group}` tone defines, in [`{name}`].\n#[derive(Tokens, Clone)]\npub struct {ty} {{\n{}\n}}",
@@ -116,12 +118,12 @@ pub fn generate_tokens(
     // The set.
     let default_fn = constructor(&first.name, default_mode(first)?);
     let mut fields: Vec<String> =
-        set.groups.iter().map(|(g, _)| format!("    pub {g}: {name}{},", names::pascal_case(g))).collect();
+        set.groups.iter().map(|(g, _)| Ok(format!("    pub {}: {name}{},", field(g, "group")?, names::pascal_case(g)))).collect::<Result<_, String>>()?;
     if !groups.is_empty() {
         imports.add(&format!("{}::tokens::ToneGroup", options.vocabulary()));
     }
     for group in groups.keys() {
-        fields.push(format!("    #[tokens(tones)]\n    pub {group}: ToneGroup<{name}{}>,", names::pascal_case(group)));
+        fields.push(format!("    #[tokens(tones)]\n    pub {}: ToneGroup<{name}{}>,", field(group, "tone group")?, names::pascal_case(group)));
     }
     items.push(format!(
         "/// The project's tokens (`{}`): what sheets read as `t.<group>.<token>()`.\n#[derive(Tokens, Clone)]\n#[tokens(default = {default_fn})]\npub struct {name} {{\n{}\n}}",
@@ -147,6 +149,12 @@ pub fn generate_tokens(
     out += &items.join("\n\n");
     out += "\n";
     Ok(File { path: format!("{}.rs", names::snake_case(name)), text: out })
+}
+
+/// A group or token name as its struct field (`type` → `r#type`, G-7;
+/// see [`names::token_field`]).
+fn field(s: &str, what: &str) -> Result<String, String> {
+    names::token_field(s).map_err(|e| format!("the {what} name {e}"))
 }
 
 fn check_ident(s: &str, what: &str) -> Result<(), String> {
@@ -220,9 +228,9 @@ fn mode_fn(
     for (group, tokens) in set.groups.iter() {
         let mut inner = Vec::new();
         for (token, kind) in tokens.iter() {
-            inner.push(format!("            {token}: {},", value(&design_model::v3::theme::set_token(group, token), kind, cx)?));
+            inner.push(format!("            {}: {},", field(token, "token")?, value(&design_model::v3::theme::set_token(group, token), kind, cx)?));
         }
-        fields.push(format!("        {group}: {set_name}{} {{\n{}\n        }},", names::pascal_case(group), inner.join("\n")));
+        fields.push(format!("        {}: {set_name}{} {{\n{}\n        }},", field(group, "group")?, names::pascal_case(group), inner.join("\n")));
     }
     for (group, tokens) in groups {
         let shape = format!("{set_name}{}", names::pascal_case(group));
@@ -233,11 +241,11 @@ fn mode_fn(
             for token in tokens {
                 let runtime = design_model::v3::derive::tone_token(group, member, token);
                 let kind = tone_kind(std::slice::from_ref(theme), group, token)?;
-                inner.push(format!("                {}: {},", names::field_of_kebab(token), value(&runtime, &kind, cx)?));
+                inner.push(format!("                {}: {},", field(&names::field_of_kebab(token), "tone token")?, value(&runtime, &kind, cx)?));
             }
             chain += &format!("\n            .tone({}, {shape} {{\n{}\n            }})", names::string(member), inner.join("\n"));
         }
-        fields.push(format!("        {group}: {chain},"));
+        fields.push(format!("        {}: {chain},", field(group, "tone group")?));
     }
     let scheme = mode.scheme.as_deref().map(|s| format!(" ({s})")).unwrap_or_default();
     Ok(format!(
@@ -316,5 +324,34 @@ mod tests {
         // alpha 128, which keeps the result translucent (alpha 146).
         assert!(file.text.contains("#EDEDEF"), "{}", file.text);
         assert!(file.text.contains("#2C2C2F92"), "{}", file.text);
+    }
+
+    /// G-7: a token group named after a keyword (`type`, in `design_new`'s
+    /// starter set) is a raw field everywhere the module names it, so the
+    /// derive names its tokens `type-…`; a keyword with no raw form is
+    /// refused by name.
+    #[test]
+    fn g7_a_keyword_group_is_a_raw_field() {
+        let gen = |groups: &str, tokens: &str| {
+            let set = TokenSet::load(&format!(r#"{{"format": 3, "kind": "tokens", "name": "AppTokens", "groups": {groups}}}"#)).unwrap();
+            let theme = Theme::load(&format!(
+                r#"{{"format": 3, "kind": "theme", "name": "brand", "tokens": {tokens}, "modes": {{"light": {{"scheme": "light", "tokens": {{}}}}}}}}"#
+            ))
+            .unwrap();
+            let manifest = design_manifest::generate();
+            let mut lib = Library::new();
+            lib.add(theme, set.clone());
+            let (resolved, diags) = resolve("brand", &lib, &manifest);
+            assert!(!design_model::has_errors(&diags), "{diags:?}");
+            super::generate_tokens(&set, &[resolved.unwrap()], &manifest, &super::Options::default(), &[])
+        };
+        let text = gen(r#"{"type": {"body_size": "length", "match": "number"}}"#, r#"{"type-body-size": {"px": 15}, "type-match": {"number": 1}}"#)
+            .unwrap()
+            .text;
+        for want in ["pub struct AppTokensType {", "    pub body_size: Length,", "    pub r#match: f32,", "    pub r#type: AppTokensType,", "        r#type: AppTokensType {", "            r#match: 1.0,"] {
+            assert!(text.contains(want), "{want}\n{text}");
+        }
+        let e = gen(r#"{"self": {"x": "number"}}"#, r#"{"self-x": {"number": 1}}"#).unwrap_err();
+        assert!(e.contains("the group name `self` is not a snake_case Rust identifier"), "{e}");
     }
 }

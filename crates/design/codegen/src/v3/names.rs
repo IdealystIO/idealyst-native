@@ -72,6 +72,33 @@ pub fn is_ident(s: &str) -> bool {
         && !KEYWORDS.contains(&s)
 }
 
+/// A token group or token name as a `#[derive(Tokens)]` field: itself, or
+/// a raw identifier (`type` → `r#type`) when it's a Rust keyword.
+///
+/// `r#type`, not `type_`: the derive drops a raw field's `r#` when it
+/// names the token (`r#type.body_size` → `type-body-size`, the model's
+/// name), and its accessors keep the raw ident (`t.r#type.body_size()`),
+/// which the sheet lowering reads back through the same `r#` strip. A
+/// `type_` field would name the tokens `type--body-size`. The keywords a
+/// raw identifier can't spell (`self`, `Self`, `super`, `crate`) are
+/// refused, as is anything that isn't a lowercase identifier.
+pub fn token_field(s: &str) -> Result<String, String> {
+    const NOT_RAW: &[&str] = &["self", "Self", "super", "crate"];
+    let lower = s.chars().all(|c| !c.is_ascii_uppercase());
+    // `gen` is a keyword from edition 2024; the consuming crate's edition
+    // isn't known here, and `r#gen` reads the same in 2021.
+    if is_ident(s) && lower && s != "gen" {
+        return Ok(s.to_string());
+    }
+    let shaped = s.starts_with(|c: char| c.is_ascii_alphabetic())
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if shaped && lower && !NOT_RAW.contains(&s) {
+        // Only a keyword fails `is_ident` with this shape.
+        return Ok(format!("r#{s}"));
+    }
+    Err(format!("`{s}` is not a snake_case Rust identifier"))
+}
+
 /// A float literal for an `f32` (`12` → `12.0`).
 pub fn float(n: f64) -> String {
     let s = format!("{n:?}");
@@ -110,5 +137,18 @@ mod tests {
         assert_eq!(text_literal("a {b}"), "\"a {{b}}\"");
         assert_eq!(float(12.0), "12.0");
         assert_eq!(float(0.5), "0.5");
+    }
+
+    /// G-7: a keyword token group or token is a raw field, which
+    /// `#[derive(Tokens)]` names without the `r#`.
+    #[test]
+    fn keyword_token_names_are_raw_fields() {
+        assert_eq!(token_field("text_muted").unwrap(), "text_muted");
+        assert_eq!(token_field("type").unwrap(), "r#type");
+        assert_eq!(token_field("match").unwrap(), "r#match");
+        assert_eq!(token_field("gen").unwrap(), "r#gen");
+        for bad in ["self", "super", "crate", "Type", "text-muted", "2x", ""] {
+            assert!(token_field(bad).is_err(), "{bad}");
+        }
     }
 }

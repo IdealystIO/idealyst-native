@@ -228,6 +228,21 @@ fn t15_tone_reads_lower_to_tone_tokens() {
     assert!(r[0].1.contains("the tone `TONE` is not a literal key"), "{r:?}");
 }
 
+/// G-7: a token group named after a keyword is a raw field
+/// (`pub r#type: …`); its reads lower to the derive's name, without `r#`,
+/// never `r#type-…` or `type--…`.
+#[test]
+fn g7_a_raw_keyword_group_lowers_to_its_model_name() {
+    let out = sheets(quote! {
+        pub Label<AppTokens> {
+            slot root { base(t) { font_size: t.r#type.body_size(), color: t.r#match("brand").solid_fg() } }
+        }
+    });
+    assert_eq!(out["sheets"]["root"]["base"]["font_size"], json!({"token": "type-body-size"}));
+    assert_eq!(out["sheets"]["root"]["base"]["color"], json!({"token": "match-brand-solid-fg"}));
+    assert_eq!(token_name(&["r#type", "body_size"]), "type-body-size");
+}
+
 /// The value forms of §3.5: lengths, colours, numbers, struct values,
 /// lists, `None` fields, a raw token, layers.
 #[test]

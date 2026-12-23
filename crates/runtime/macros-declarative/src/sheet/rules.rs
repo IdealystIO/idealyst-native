@@ -62,9 +62,12 @@ pub fn expand(name: &str) -> Vec<String> {
 /// → `color-text-muted`, as `#[derive(Tokens)]` names it. A tone group's
 /// key is one segment (`["intent", "brand", "solid_bg"]` →
 /// `intent-brand-solid-bg`); the format's template key `{tone}` goes
-/// through the same join.
+/// through the same join. A raw identifier loses its `r#`, as the derive
+/// drops it (`["r#type", "body_size"]` → `type-body-size`), so a group
+/// named after a keyword (`pub r#type: …`, the spelling design codegen
+/// writes) reads back as its model name.
 pub fn token_name(path: &[&str]) -> String {
-    path.iter().map(|s| s.replace('_', "-")).collect::<Vec<_>>().join("-")
+    path.iter().map(|s| s.trim_start_matches("r#").replace('_', "-")).collect::<Vec<_>>().join("-")
 }
 
 /// The lowering's state for one sheet declaration.

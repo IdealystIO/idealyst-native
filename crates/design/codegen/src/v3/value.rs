@@ -42,7 +42,10 @@ impl TokenNames {
         if let Some(set) = set {
             for (group, tokens) in set.groups.iter() {
                 for (token, _) in tokens.iter() {
-                    out.accessors.insert(design_model::v3::theme::set_token(group, token), format!("t.{group}.{token}()"));
+                    // A name with no field spelling (`self`) is refused by
+                    // the token module; reading it here keeps the plain name.
+                    let f = |s: &str| names::token_field(s).unwrap_or_else(|_| s.to_string());
+                    out.accessors.insert(design_model::v3::theme::set_token(group, token), format!("t.{}.{}()", f(group), f(token)));
                 }
             }
         }
@@ -58,7 +61,12 @@ impl TokenNames {
                     for token in &g.tokens {
                         out.accessors.insert(
                             design_model::v3::derive::tone_token(group, member, token),
-                            format!("t.{group}({}).{}()", names::string(member), names::field_of_kebab(token)),
+                            format!(
+                                "t.{}({}).{}()",
+                                names::token_field(group).unwrap_or_else(|_| group.clone()),
+                                names::string(member),
+                                names::token_field(&names::field_of_kebab(token)).unwrap_or_else(|_| names::field_of_kebab(token))
+                            ),
                         );
                     }
                 }
