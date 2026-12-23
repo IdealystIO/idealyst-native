@@ -204,5 +204,45 @@ class DeadObjectTest(unittest.TestCase):
         self.assertEqual(self.objects(), before)
 
 
+@unittest.skipUnless(sys.platform != "win32" and shutil.which("cargo"), "needs cargo on Unix")
+class LiveBuildTest(unittest.TestCase):
+    """A real cargo, so a change to the lock files it takes fails here."""
+
+    def test_a_running_cargo_build_keeps_its_units_3976(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        (root / "src").mkdir()
+        (root / "Cargo.toml").write_text(
+            '[package]\nname = "victim"\nversion = "0.0.0"\nedition = "2021"\n[workspace]\n')
+        source = root / "src/lib.rs"
+        source.write_text("pub fn f() {}\n")
+        target = root / "target"
+        log = root / "prune.log"
+        # cargo runs this as RUSTC_WRAPPER: prune while the crate is compiling.
+        wrapper = root / "wrapper.py"
+        wrapper.write_text(f"""#!{sys.executable}
+import os, subprocess, sys
+if "src/lib.rs" in sys.argv:
+    with open({str(log)!r}, "a") as log:
+        subprocess.run([sys.executable, "-I", {str(Path(__file__).with_name("prune-target.py"))!r},
+                        "--apply", "--target", {str(target)!r}], stdout=log, stderr=log, check=True)
+os.execv(sys.argv[1], sys.argv[1:])
+""")
+        wrapper.chmod(0o755)
+        env = dict(os.environ, CARGO_TARGET_DIR=str(target), RUSTC_WRAPPER=str(wrapper))
+        build = ["cargo", "test", "--no-run", "--quiet", "--offline"]
+        subprocess.run(build, cwd=root, env=env, check=True)
+        # Everything looks unused for days, so only cargo's lock protects it.
+        for path in target.rglob("*"):
+            os.utime(path, (1, 1))
+        source.write_text("pub fn f() {}  // changed\n")
+        log.unlink()
+        subprocess.run(build, cwd=root, env=env, check=True)
+        lines = log.read_text().splitlines()
+        self.assertTrue(lines)
+        self.assertTrue(all(line.startswith("busy, skipped") for line in lines), lines)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -16,6 +16,22 @@ legacy profile locks while scanning and deleting, so a build starting
 during a prune may have to wait. Cargo releases those locks before running
 tests and doctests, which can still use the compiled artifacts.
 
+## Deleting anything else in a target
+
+Anything that deletes in a Cargo target has to hold the profile's three lock
+files (`.cargo-lock`, `.cargo-build-lock`, `.cargo-artifact-lock`) for the
+whole scan and delete. Checking for a running `cargo` or `rustc` process first
+is not enough: a build can start right after the check, or between two steps of
+a multi-command check.
+
+`cargo sweep` takes none of these locks, so run it only from a caller that
+holds them. Unlocked, it can delete the fingerprint directory of a unit cargo
+has planned or is compiling, and the build fails with
+``failed to write `target/debug/.fingerprint/<unit>/…`: No such file or directory``.
+It decides what to keep before deleting `deps`, and removes the fingerprint
+directories last, so a unit created during a long sweep is deleted too. It
+also judges age by access time alone, which rewriting a file does not refresh.
+
 The script keeps the most recently completed hash for each package,
 target, path, profile, compiler, compile kind, rustflags and direct feature
 set and dependency fingerprint set. Cargo's dependency fingerprints capture
