@@ -25,6 +25,7 @@
 //! value, declare `ReadSignal<T>` (or `Signal<T>` for two-way). That makes
 //! what crosses explicit: a handle into the app's graph, or a copy.
 
+use crate::inline_props::PropArg;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
 use syn::{FnArg, ItemFn, Pat, Type};
@@ -189,7 +190,7 @@ pub(crate) struct Import {
 pub(crate) fn import_split(
     item_fn: &mut ItemFn,
     attr: &crate::component_attr::ComponentAttr,
-    inline: bool,
+    inline: Option<&[PropArg]>,
     has_methods: bool,
 ) -> Import {
     let Some(key) = import_key(item_fn, attr, has_methods) else {
@@ -199,28 +200,27 @@ pub(crate) fn import_split(
     let name_str = name.to_string();
     let sym = table_symbol("component", &name_str, name.span());
 
-    let (stub, registration, explicit) = if inline {
+    let (stub, registration, explicit) = if let Some(args) = inline {
         let props = format_ident!("{}Props", name);
-        let fields: Vec<syn::Ident> = item_fn
-            .sig
-            .inputs
-            .iter()
-            .filter_map(|a| match a {
-                FnArg::Typed(pt) => match &*pt.pat {
-                    Pat::Ident(pi) => Some(pi.ident.clone()),
-                    _ => None,
-                },
-                FnArg::Receiver(_) => None,
+        let inits = args.iter().map(PropArg::field_init);
+        // A bundle's `ui!` can't leave a required prop out, but the installed
+        // bundle may be older than the app. That is the bundle's error, so it
+        // is returned to the host (which reports it) rather than panicking.
+        let call_args = args.iter().map(|a| {
+            let message = format!(
+                "`{name_str}`'s required prop `{}` was not sent by the bundle — rebuild the \
+                 bundle against this app",
+                a.name
+            );
+            a.pass(&quote!(__p), |field| {
+                quote! { #field.ok_or_else(|| ::std::string::String::from(#message))? }
             })
-            .collect();
-        if fields.len() != item_fn.sig.inputs.len() {
-            return Import::default();
-        }
+        });
         (
-            quote! { ::runtime_vocabulary::__remote_import!(#key, #props, #props { #(#fields),* }) },
+            quote! { ::runtime_vocabulary::__remote_import!(#key, #props, #props { #(#inits),* }) },
             quote! {
                 ::runtime_vocabulary::__remote_app_component!(
-                    @table #sym, #key, #props, <#props as ::runtime_core::BuildElement>::defaults(), |__p| #name(#(__p.#fields),*)
+                    @table #sym, #key, #props, <#props as ::runtime_core::BuildElement>::defaults(), |__p| #name(#(#call_args),*)
                 );
             },
             false,
@@ -397,6 +397,26 @@ pub(crate) fn export_name(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #3967: the struct holds a required prop as `Option<T>`. The bundle
+    /// stub (compiled only under `--cfg idealyst_stream_guest`, so no native
+    /// test reaches it) wraps it, and the app's registration unwraps it.
+    #[test]
+    fn regression_import_of_a_required_prop_converts_both_ways_3967() {
+        let mut item_fn: ItemFn = syn::parse_quote! {
+            fn Row(#[prop(required)] member: Member, label: String) -> Element { body() }
+        };
+        let attr = crate::component_attr::parse_component_attr(Default::default()).unwrap();
+        let glue = crate::inline_props::try_expand(&mut item_fn, &attr, None).unwrap().unwrap();
+        let import = import_split(&mut item_fn, &attr, Some(&glue.args), false);
+        let squash = |t: String| t.replace(' ', "");
+        let block = &item_fn.block;
+        let stub = squash(quote!(#block).to_string());
+        assert!(stub.contains("member:::core::option::Option::Some(member),label}"), "{stub}");
+        let registration = squash(import.registration.to_string());
+        assert!(registration.contains("Row(__p.member.ok_or_else("), "{registration}");
+        assert!(registration.contains("?,__p.label)"), "{registration}");
+    }
 
     /// A registration export's name is two literals: a prefix carrying the
     /// kind and a hash of the file and salt alone, and the item's name

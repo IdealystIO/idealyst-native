@@ -91,6 +91,76 @@ struct Field {
     ty_span: proc_macro2::Span,
 }
 
+/// What [`try_expand`] made of an inline-props component.
+#[derive(Debug)]
+pub(crate) struct InlineGlue {
+    /// The props struct and its dispatch glue.
+    pub(crate) tokens: TokenStream2,
+    /// The fn's parameters, in order, for the other emissions that move
+    /// between the props struct and the fn (`remote_component::import_split`).
+    pub(crate) args: Vec<PropArg>,
+}
+
+/// One fn parameter and how it is stored in the generated props struct.
+///
+/// Everything that calls the component from its props struct, or builds the
+/// struct from the fn's parameters, goes through here: a `required` prop is
+/// `Option<T>` in the struct and `T` in the fn, and a site that moves the
+/// field across as it is fails to compile (E0308).
+#[derive(Debug)]
+pub(crate) struct PropArg {
+    pub(crate) name: Ident,
+    required: bool,
+}
+
+impl PropArg {
+    fn of(field: &Field) -> Self {
+        Self { name: field.name.clone(), required: field.required }
+    }
+
+    /// The fn argument, read out of the props struct `props`. `missing` is
+    /// how a site handles an unset required prop: it gets the `Option<T>`
+    /// place and returns an expression of type `T`.
+    pub(crate) fn pass(
+        &self,
+        props: &TokenStream2,
+        missing: impl FnOnce(TokenStream2) -> TokenStream2,
+    ) -> TokenStream2 {
+        let name = &self.name;
+        let field = quote! { #props.#name };
+        if self.required {
+            missing(field)
+        } else {
+            field
+        }
+    }
+
+    /// [`Self::pass`] for code in the app: an unset required prop panics. A
+    /// `ui!` call cannot leave it unset (`REQUIRED`); only a props struct
+    /// built by hand can.
+    pub(crate) fn pass_or_panic(&self, fn_name: &Ident, props: &TokenStream2) -> TokenStream2 {
+        let name = &self.name;
+        self.pass(props, |field| {
+            let msg = format!(
+                "`{fn_name}`'s required prop `{name}` was not set — a props struct built by hand \
+                 must set it (`{name}: Some(…)`)"
+            );
+            quote! { #field.expect(#msg) }
+        })
+    }
+
+    /// The struct-literal field that stores the fn's parameter, held in a
+    /// local of the same name.
+    pub(crate) fn field_init(&self) -> TokenStream2 {
+        let name = &self.name;
+        if self.required {
+            quote! { #name: ::core::option::Option::Some(#name) }
+        } else {
+            quote! { #name }
+        }
+    }
+}
+
 /// Detects the inline-props shape and, when it applies, rewrites the fn
 /// signature in place (strips `#[prop]`/doc attrs from params, wraps
 /// param types) and returns the generated dispatch glue. `Ok(None)`
@@ -99,7 +169,7 @@ pub(crate) fn try_expand(
     item_fn: &mut ItemFn,
     attr: &ComponentAttr,
     import_key: Option<&TokenStream2>,
-) -> syn::Result<Option<TokenStream2>> {
+) -> syn::Result<Option<InlineGlue>> {
     if item_fn.sig.inputs.is_empty() {
         // Zero-parameter components stay on the legacy path (empty marker
         // struct via `invocation_macro`) — EXCEPT lazy ones: the chunk glue
@@ -109,7 +179,7 @@ pub(crate) fn try_expand(
         // Zero-arg lazy components are common — a route screen or a heavy
         // SDK corner takes no input.
         if attr.lazy && item_fn.sig.generics.params.is_empty() {
-            return Ok(Some(emit_glue(item_fn, &[], attr, import_key)));
+            return Ok(Some(InlineGlue { tokens: emit_glue(item_fn, &[], attr, import_key), args: Vec::new() }));
         }
         return Ok(None);
     }
@@ -219,7 +289,8 @@ pub(crate) fn try_expand(
         });
     }
 
-    Ok(Some(emit_glue(item_fn, &fields, attr, import_key)))
+    let args = fields.iter().map(PropArg::of).collect();
+    Ok(Some(InlineGlue { tokens: emit_glue(item_fn, &fields, attr, import_key), args }))
 }
 
 /// The classic explicit-props signature: exactly one parameter, no
@@ -310,7 +381,7 @@ fn emit_glue(item_fn: &ItemFn, fields: &[Field], attr: &ComponentAttr, import_ke
         // and `build()` yields an `Element::Lazy`. The struct gains `loading` /
         // `error` config fields (not forwarded to the component fn), and the
         // component's args cross the chunk boundary as `props`.
-        let arg_names: Vec<&Ident> = fields.iter().map(|f| &f.name).collect();
+        let args: Vec<PropArg> = fields.iter().map(PropArg::of).collect();
         return crate::lazy_component::emit_inline_lazy_glue(crate::lazy_component::LazyGlue {
             fn_name,
             props_ident: &props_ident,
@@ -319,7 +390,7 @@ fn emit_glue(item_fn: &ItemFn, fields: &[Field], attr: &ComponentAttr, import_ke
             struct_doc: &struct_doc,
             field_defs: field_defs.collect(),
             default_fields: default_fields.collect(),
-            arg_names: &arg_names,
+            args: &args,
             retryable: attr.retryable,
         });
     }
@@ -336,20 +407,7 @@ fn emit_glue(item_fn: &ItemFn, fields: &[Field], attr: &ComponentAttr, import_ke
         })
         .collect();
 
-    let build_args = fields.iter().map(|f| {
-        let name = &f.name;
-        if f.required {
-            // A `ui!` call cannot leave it unset (`REQUIRED`); only a props
-            // struct built by hand can.
-            let msg = format!(
-                "`{fn_name}`'s required prop `{name}` was not set — a props struct built by hand \
-                 must set it (`{name}: Some(…)`)"
-            );
-            quote! { self.#name.expect(#msg) }
-        } else {
-            quote! { self.#name }
-        }
-    });
+    let build_args = fields.iter().map(|f| PropArg::of(f).pass_or_panic(fn_name, &quote!(self)));
     let required = fields.iter().filter(|f| f.required).map(|f| {
         let name_str = f.name.to_string();
         let message = format!(
@@ -568,7 +626,7 @@ mod tests {
     fn expand(fn_tokens: TokenStream2) -> (ItemFn, Option<String>) {
         let mut item_fn: ItemFn = syn::parse2(fn_tokens).unwrap();
         let attr = parse_component_attr(TokenStream2::new()).unwrap();
-        let glue = try_expand(&mut item_fn, &attr, None).unwrap();
+        let glue = try_expand(&mut item_fn, &attr, None).unwrap().map(|g| g.tokens);
         (item_fn, glue.map(|g| squash(g)))
     }
 
@@ -656,6 +714,16 @@ mod tests {
         let sig = squash(quote! { #item_fn });
         assert!(sig.contains("member:Member"), "{sig}");
         assert!(!sig.contains("Reactive<Member>"), "{sig}");
+    }
+
+    /// #3967: the lazy chunk calls the fn from the props struct too.
+    #[test]
+    fn regression_a_lazy_required_prop_is_unwrapped_3967() {
+        let glue = expand_lazy(
+            quote! { lazy },
+            quote! { fn Panel(#[prop(required)] member: Member) -> Element { body() } },
+        );
+        assert!(glue.contains("Panel(props.member.expect("), "{glue}");
     }
 
     #[test]
@@ -787,7 +855,7 @@ mod tests {
         let glue = try_expand(&mut item_fn, &attr, None)
             .unwrap()
             .expect("lazy components always take the inline glue path");
-        squash(glue)
+        squash(glue.tokens)
     }
 
     #[test]

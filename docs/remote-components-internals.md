@@ -111,7 +111,8 @@ data:
 - **App components cross by name.** A stub sends only the props its call site
   set, by name. The app starts from its own defaults and overwrites those. A
   prop the app's version of the component doesn't have fails, naming it, rather
-  than being misread.
+  than being misread. So does a `#[prop(required)]` prop the bundle didn't
+  send, which happens when the bundle is older than the app.
 - **Values with behaviour cross by key.** Things a library defines with code
   behind them (idea-theme's tones and variants) cross as a key. The app rebuilds
   its own registered value from the key.

@@ -707,7 +707,7 @@ fn emit_component_fn(
     let import = remote_component::import_split(
         &mut item_fn,
         &attr,
-        inline_glue.is_some(),
+        inline_glue.as_ref().map(|g| g.args.as_slice()),
         bind_to_injected || !method_infos.is_empty(),
     );
 
@@ -752,7 +752,7 @@ fn emit_component_fn(
     // BuildElement); the legacy path derives it from the props-struct sig.
     let import_registration = import.registration.clone();
     let invocation = match inline_glue {
-        Some(glue) => glue,
+        Some(glue) => glue.tokens,
         None => invocation_macro::generate_build_impl(&item_fn, &attr, import.explicit_name.as_ref()),
     };
 

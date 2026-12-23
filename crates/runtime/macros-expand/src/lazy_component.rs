@@ -19,6 +19,7 @@
 //! retryable)]` additionally derives `Clone` on the props so the body can be
 //! built again after it has already run once.
 
+use crate::inline_props::PropArg;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
 use syn::{Attribute, Ident, Visibility};
@@ -37,9 +38,9 @@ pub(crate) struct LazyGlue<'a> {
     pub(crate) field_defs: Vec<TokenStream2>,
     /// Pre-rendered `#name: <default>,` entries for those same fields.
     pub(crate) default_fields: Vec<TokenStream2>,
-    /// The component fn's parameter names, in order — read off `props` inside
+    /// The component fn's parameters, in order — read off `props` inside
     /// the chunk body to call the fn.
-    pub(crate) arg_names: &'a [&'a Ident],
+    pub(crate) args: &'a [PropArg],
     pub(crate) retryable: bool,
 }
 
@@ -52,7 +53,7 @@ pub(crate) fn emit_inline_lazy_glue(g: LazyGlue<'_>) -> TokenStream2 {
         struct_doc,
         field_defs,
         default_fields,
-        arg_names,
+        args,
         retryable,
     } = g;
 
@@ -116,12 +117,14 @@ pub(crate) fn emit_inline_lazy_glue(g: LazyGlue<'_>) -> TokenStream2 {
         }
     };
 
+    let call_args = args.iter().map(|a| a.pass_or_panic(fn_name, &quote!(props)));
+
     // The boundary's container style — generated unless the component
     // declares its own `style` param, which then belongs to the BODY (it
     // crosses the chunk boundary with the other props) and the container
     // keeps its default fill. Two `style`s on one struct would not
     // compile; silently renaming the author's would be worse.
-    let author_declares_style = arg_names.iter().any(|n| *n == "style");
+    let author_declares_style = args.iter().any(|a| a.name == "style");
     let style_doc = "Style of this boundary's CONTAINER view (the wrapper around the \
                      loading / body / error state), REPLACING its default fill — a \
                      bounded, fillable flex column, like a navigator outlet. Accepts \
@@ -192,7 +195,7 @@ pub(crate) fn emit_inline_lazy_glue(g: LazyGlue<'_>) -> TokenStream2 {
             let __thunk: ::runtime_core::primitives::lazy::LazyBodyThunk =
                 ::std::boxed::Box::new(move || {
                     ::runtime_core::IntoElement::into_element(
-                        #fn_name(#(props.#arg_names),*)
+                        #fn_name(#(#call_args),*)
                     )
                 });
             __thunk
