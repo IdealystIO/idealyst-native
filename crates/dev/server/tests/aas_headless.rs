@@ -247,7 +247,7 @@ fn regression_robot_snapshot_reflects_reactive_text() {
 /// given `test_id`, returning its (live-resolved) label.
 fn tree_label(nodes: &[TreeNode], test_id: &str) -> Option<String> {
     for n in nodes {
-        if n.test_id == Some(test_id) {
+        if n.test_id.as_deref() == Some(test_id) {
             return n.label.clone();
         }
         if let Some(found) = tree_label(&n.children, test_id) {
@@ -262,7 +262,7 @@ fn tree_label(nodes: &[TreeNode], test_id: &str) -> Option<String> {
 fn tree_has_test_id(nodes: &[TreeNode], test_id: &str) -> bool {
     nodes
         .iter()
-        .any(|n| n.test_id == Some(test_id) || tree_has_test_id(&n.children, test_id))
+        .any(|n| n.test_id.as_deref() == Some(test_id) || tree_has_test_id(&n.children, test_id))
 }
 
 /// **Regression: a reactive branch swap must remove the old branch's
