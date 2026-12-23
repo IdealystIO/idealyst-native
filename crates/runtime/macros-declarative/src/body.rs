@@ -6,6 +6,7 @@
 //! | `view(…) { … }` | `{"id", "c": "view", "props", "children"}` |
 //! | `Badge(…) { … }` | `{"id", "c": "Badge", "props", "slots", "children"}` |
 //! | `text { label }`, `text { "Hi {name}" }` | `"content"`: the value, or a template |
+//! | `text { "Tab {tab.label}" }` in a `for tab in tabs` | `{"template": ["Tab ", {"item": "tab", "field": "label"}]}` |
 //! | `children`, a slot prop | `{"id", "slot": "children"}` |
 //! | `if c { … } else { … }` | `{"id", "if", "then", "else"}` |
 //! | `if let Some(x) = opt { … }` | `{"id", "if": {"is_set": opt}, "then"}`, `x` read as `opt` |
@@ -540,9 +541,19 @@ fn template(s: &str, span: Span, scope: &Scope, cx: &mut Cx) -> Option<Json> {
                 if !text.is_empty() {
                     parts.push(Json::from(std::mem::take(&mut text)));
                 }
-                let ident = syn::Ident::new(hole.trim(), span);
-                let path = Expr::Path(syn::ExprPath { attrs: vec![], qself: None, path: ident.into() });
-                match value::lower(&path, scope, cx, "text", Mode::Value) {
+                let lowered = match hole_expr(hole.trim(), span) {
+                    Some(e) => value::lower(&e, scope, cx, "text", Mode::Value),
+                    None => {
+                        cx.refuse(
+                            "text",
+                            ReasonKind::CodeExpression,
+                            format!("the f-string hole `{{{hole}}}`: a hole names a prop, a loop item or an item's field (`{{tab.label}}`)"),
+                            span,
+                        );
+                        None
+                    }
+                };
+                match lowered {
                     Some(v) => parts.push(v),
                     None => ok = false,
                 }
@@ -560,6 +571,34 @@ fn template(s: &str, span: Span, scope: &Scope, cx: &mut Cx) -> Option<Json> {
         parts.push(Json::from(text));
     }
     Some(json!({ "template": parts }))
+}
+
+/// An f-string hole as the expression it reads: `name` (a prop or a loop
+/// item) or `item.field` (G-3), each segment a plain identifier. `None`
+/// for anything else (a format spec, a call, an index, a raw identifier),
+/// which the caller refuses. The text comes from inside a string literal,
+/// so it is checked before an `Ident` is built from it: `Ident::new`
+/// panics on text that isn't an identifier.
+///
+/// `ui!` itself takes identifier holes only and refuses `{tab.label}`
+/// (`runtime-macros-expand`'s `parse_fstring`; its jsx peer test is
+/// `regression_text_fstring_field_path_is_error_like_ui`), so a component
+/// written with a field hole lowers but doesn't compile yet.
+fn hole_expr(hole: &str, span: Span) -> Option<Expr> {
+    let segs: Vec<&str> = hole.split('.').collect();
+    if segs.len() > 2 || !segs.iter().all(|s| !s.starts_with("r#") && syn::parse_str::<syn::Ident>(s).is_ok()) {
+        return None;
+    }
+    let path = Expr::Path(syn::ExprPath { attrs: vec![], qself: None, path: syn::Ident::new(segs[0], span).into() });
+    Some(match segs.get(1) {
+        None => path,
+        Some(field) => Expr::Field(syn::ExprField {
+            attrs: vec![],
+            base: Box::new(path),
+            dot_token: syn::Token![.](span),
+            member: syn::Member::Named(syn::Ident::new(field, span)),
+        }),
+    })
 }
 
 fn component(tag: &str, props: &[Prop], children: Option<&[UiNode]>, scope: &Scope, cx: &mut Cx) -> Option<Json> {

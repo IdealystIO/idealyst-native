@@ -7257,6 +7257,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Format-3 template holes can read a loop item's field**
+  (`design-codegen`, `runtime-macros-declarative` patch; spec 3868 G-3).
+  A definition's `{"template": [{"item": "tab", "field": "label"}]}` now
+  generates as `text { "{tab.label}" }`, and the lowering reads an
+  `item.field` f-string hole back as the field, so the round trip holds.
+  Before, codegen refused the hole, and the lowering built an identifier
+  from the hole's text and panicked inside the macro on anything that
+  wasn't one; a hole that is neither a name nor `item.field` (a format
+  spec, a call, an index) is now refused by name. `ui!` itself still
+  takes identifier holes only, so this spelling lowers but doesn't
+  compile yet.
+
 - **Icons and spinners take `color` from their own style on every
   backend** (`runtime-shared` minor; `backend-macos`,
   `backend-ios-mobile`, `backend-android-mobile`, `backend-windows`,

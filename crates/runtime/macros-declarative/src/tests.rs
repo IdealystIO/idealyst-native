@@ -336,6 +336,43 @@ fn text_templates() {
     assert_eq!(def["body"][0]["props"]["content"], json!({"template": ["Hi ", {"prop": "name"}, ", {x}"]}));
 }
 
+/// G-3: an f-string hole that reads a loop item's field lowers to
+/// `{"item", "field"}`, as the field read outside a template does.
+#[test]
+fn g3_a_template_hole_reads_an_item_field() {
+    let def = ok(quote! {
+        fn Tabs(tabs: Vec<TabItem>) -> Element {
+            ui! { view { for tab in tabs, key = tab.id { text { "Tab {tab.label} ({tab})" } } } }
+        }
+    });
+    assert_eq!(
+        def["body"][0]["children"][0]["body"][0]["props"]["content"],
+        json!({"template": ["Tab ", {"item": "tab", "field": "label"}, " (", {"item": "tab"}, ")"]})
+    );
+}
+
+/// G-3: a hole that is neither a name nor `item.field` is refused by
+/// name. Before, the lowering built an `Ident` from the hole's text and
+/// panicked inside the proc macro on anything that wasn't one.
+#[test]
+fn g3_a_template_hole_that_is_not_a_read_is_refused_not_a_panic() {
+    for hole in ["{tab.label.x}", "{tab.label:>4}", "{}", "{f()}", "{type}", "{tab.0}"] {
+        let text = format!("x {hole}");
+        let r = refused(quote! {
+            fn Tabs(tabs: Vec<TabItem>) -> Element {
+                ui! { view { for tab in tabs, key = tab.id { text { #text } } } }
+            }
+        });
+        assert!(
+            r.iter().any(|(at, k, m)| at == "text" && *k == ReasonKind::CodeExpression && m.contains("the f-string hole")),
+            "{hole}: {r:?}"
+        );
+    }
+    // A field of something that isn't a loop item is the field read's own refusal.
+    let r = refused(quote! { fn A(name: String) -> Element { ui! { text { "{name.len}" } } } });
+    assert!(r[0].2.contains("only a loop item's field can be read"), "{r:?}");
+}
+
 /// `not_data::NOT_DATA` and the refused primitives are the manifest's
 /// not-data props and refused primitives, exactly.
 #[test]

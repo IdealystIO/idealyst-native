@@ -806,8 +806,22 @@ impl Gen<'_> {
                         TemplatePart::Text(t) => s.push_str(&t.replace('{', "{{").replace('}', "}}")),
                         TemplatePart::Expr(Expr::Prop(p)) if sc.item(p).is_none() => s.push_str(&format!("{{{p}}}")),
                         TemplatePart::Expr(Expr::Item { name, field: None }) => s.push_str(&format!("{{{name}}}")),
+                        // G-3: `{tab.label}`, which the lowering reads back as
+                        // the field. `ui!` itself refuses a field hole today
+                        // (identifier holes only), so this spelling round-trips
+                        // but doesn't compile; definition modules don't compile
+                        // yet anyway (G-12).
+                        TemplatePart::Expr(Expr::Item { name, field: Some(f) }) if names::is_ident(f) => {
+                            s.push_str(&format!("{{{name}.{f}}}"))
+                        }
                         TemplatePart::Expr(other) => {
-                            self.err(at, format!("a template hole `{}`: an f-string hole names a prop or a loop item", other.to_json()));
+                            self.err(
+                                at,
+                                format!(
+                                    "a template hole `{}`: an f-string hole names a prop, a loop item or an item's field",
+                                    other.to_json()
+                                ),
+                            );
                         }
                     }
                 }
@@ -1347,6 +1361,20 @@ mod tests {
         assert!(e.contains(why), "{e}");
     }
 
+    /// G-3: a template hole that reads a loop item's field is written as
+    /// `{item.field}` in the f-string, which the lowering reads back.
+    #[test]
+    fn g3_a_template_field_hole_is_written_in_the_f_string() {
+        let text = generate(
+            r#"{"format":3,"kind":"component","name":"A","props":[
+                {"name":"tabs","type":{"list":{"record":{"id":"text","label":"text"}}},"default":{"list":[]}}],"body":[
+                {"id":"e","for":{"prop":"tabs"},"as":"tab","key":{"item":"tab","field":"id"},"body":[
+                  {"id":"t","c":"text","props":{"content":{"template":["Tab {", {"item":"tab","field":"label"}, "}"]}}}]}]}"#,
+        )
+        .unwrap();
+        assert!(text.contains(r#"text { "Tab {{{tab.label}}}" }"#), "{text}");
+    }
+
     /// What has no Rust spelling the lowering reads back is refused by
     /// name, never written in a form that comes back different.
     #[test]
@@ -1365,8 +1393,8 @@ mod tests {
         );
         refused(
             r#"{"format":3,"kind":"component","name":"A","props":[],"body":[
-                {"id":"t","c":"text","props":{"content":{"template":[{"item":"x","field":"y"}]}}}]}"#,
-            "an f-string hole names a prop or a loop item",
+                {"id":"t","c":"text","props":{"content":{"template":[{"not":{"prop":"x"}}]}}}]}"#,
+            "an f-string hole names a prop, a loop item or an item's field",
         );
         refused(
             r#"{"format":3,"kind":"component","name":"A","props":[],"body":[
