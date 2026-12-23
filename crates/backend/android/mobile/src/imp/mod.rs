@@ -20,6 +20,7 @@ pub(crate) mod async_executor;
 pub(crate) mod callbacks;
 mod font;
 mod jni_exports;
+mod live;
 pub(crate) mod keyboard;
 pub(crate) mod pending_focus;
 pub(crate) mod pointer;
@@ -422,6 +423,8 @@ pub struct AndroidBackend {
     /// (`runtime_shared::glyph_tint`), painted by
     /// `primitives::icon::paint_tint` / `activity_indicator::paint_tint`.
     pub(crate) glyph_tints: runtime_shared::GlyphTints<usize>,
+    /// What live setters write through (`live.rs`).
+    pub(crate) live: live::LiveState,
     /// External single-axis scrollers (SDK leaves like `codeblock`) by node
     /// key. `apply_style` diverts the author's `padding_*` on these to the
     /// view's own `setPadding` (the widget sets `clipToPadding = false`, so
@@ -1003,7 +1006,7 @@ pub(crate) fn memoized_measure(
 /// `max_rows` using the widget's REAL `getLineHeight()` (the shared
 /// cross-backend rows→px contract — not an estimate). Past the cap the EditText
 /// scrolls its own content. With no row bounds it's the plain external measure.
-fn install_text_area_measure_fn(
+pub(crate) fn install_text_area_measure_fn(
     b: &mut AndroidBackend,
     view: &GlobalRef,
     min_rows: Option<u32>,
@@ -1249,6 +1252,7 @@ impl AndroidBackend {
             anim_state: HashMap::new(),
             display_none: runtime_shared::DisplayNoneTracker::new(),
             glyph_tints: runtime_shared::GlyphTints::new(),
+            live: live::LiveState::default(),
             external_scrollers: std::collections::HashSet::new(),
             external_content_fonts: HashMap::new(),
             scroll_view_inner: HashMap::new(),
@@ -3058,15 +3062,16 @@ impl AndroidBackend {
         on_click: std::rc::Rc<dyn Fn()>,
         a11y: &runtime_shared::accessibility::AccessibilityProps,
     ) -> GlobalRef {
-        let node = primitives::link::create(self, on_click);
+        let node = primitives::link::create_as(self, "io/idealyst/runtime/RustPressDownLayout", on_click);
+        self.set_pressable_activation_impl(&node, runtime_shared::PressActivation::Release);
         self.note_zero_padding(&node);
         a11y::apply_new(&node, a11y, None);
         node
     }
 
     /// `PressActivation::Down` pressable: [`Self::create_pressable_impl`]
-    /// with the container built as `RustPressDownLayout`, a `FrameLayout`
-    /// whose `onTouchEvent` calls `performClick()` on a primary
+    /// with the `RustPressDownLayout` left in its press mode: its
+    /// `onTouchEvent` calls `performClick()` on a primary
     /// `ACTION_DOWN` and consumes the rest of that gesture. The click
     /// listener is the same `RustClickListener`, so keyboard, TalkBack's
     /// ACTION_CLICK and `PressableOps::click` (`performClick`) activate it
@@ -3797,7 +3802,9 @@ impl AndroidBackend {
         on_change: Rc<dyn Fn(f32)>,
         a11y: &runtime_shared::accessibility::AccessibilityProps,
     ) -> GlobalRef {
-        let node = primitives::slider::create(self, initial_value, min, max, step, on_change);
+        let range = Rc::new(std::cell::Cell::new(crate::slider_policy::SliderRange::new(min, max, step)));
+        let node = primitives::slider::create(self, initial_value, range.clone(), on_change);
+        self.live.sliders.insert(Self::node_key(&node), range);
         // Same 0×0-leaf hazard as Button: a bare `SeekBar` needs its intrinsic
         // `measure()` hooked into Taffy or it collapses to zero height.
         primitives::measure::install_intrinsic_measure(self, &node);
@@ -3806,7 +3813,9 @@ impl AndroidBackend {
     }
 
     pub(crate) fn update_slider_value_impl(&mut self, node: &GlobalRef, value: f32) {
-        primitives::slider::update_value(node, value)
+        if let Some(range) = self.live.sliders.get(&Self::node_key(node)) {
+            primitives::slider::update_value(node, range.get().progress(value));
+        }
     }
 
     pub(crate) fn create_virtualizer_impl(
@@ -4157,6 +4166,7 @@ impl AndroidBackend {
     /// view whose global reference lands at the same address from
     /// inheriting a dead view's entry.
     fn forget_view_key(&mut self, key: usize) {
+        self.live.forget(key);
         self.scroll_view_inner.remove(&key);
         self.image_states.remove(&key);
         self.external_scrollers.remove(&key);
@@ -4290,6 +4300,12 @@ impl AndroidBackend {
         }
         // An icon's or spinner's tint from its own style's `color`, unless
         // its `color` prop owns it (`runtime_shared::glyph_tint`).
+        if self.glyph_tints.contains(&key) {
+            match &style.color {
+                Some(c) => self.live.spinner_sheet_colors.insert(key, c.resolve()),
+                None => self.live.spinner_sheet_colors.remove(&key),
+            };
+        }
         if let Some(change) = self.glyph_tints.update(&key, style) {
             let tint = match change {
                 runtime_shared::TintChange::Paint(c) => Some(c),
@@ -4359,6 +4375,7 @@ impl AndroidBackend {
         if is_text_view || is_external_scroller {
             self.layout.set_author_style(layout_node, &style.without_content_insets());
         } else if let Some(rules) = primitives::overlay::overlay_layout_style(self, node, style) {
+            self.live.portal_styles.insert(key, style.clone());
             self.layout.set_author_style(layout_node, &rules);
         } else {
             self.layout.set_author_style(layout_node, style);

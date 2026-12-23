@@ -155,6 +155,13 @@ pub(crate) struct TextAreaState {
     /// The placeholder overlay and the view it sits in, wrapped at the
     /// view's text width after each layout pass.
     pub placeholder: Option<(gtk4::Label, gtk4::TextView)>,
+    pub view: gtk4::TextView,
+    /// Current `wrap`, `(min_rows, max_rows)` and placeholder text, shared
+    /// with the measure closure so a live change needs no new buffer
+    /// handlers.
+    pub wrap: Rc<Cell<bool>>,
+    pub rows: Rc<Cell<(Option<u32>, Option<u32>)>>,
+    pub hint: Rc<std::cell::RefCell<Option<String>>>,
 }
 
 /// Add the placeholder overlay to `view`. Visibility then follows the buffer

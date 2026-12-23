@@ -92,6 +92,12 @@ impl FocusViews {
         self.views.entry(id).or_default()
     }
 
+    /// Whether node `id`'s subtree is marked focus-preserving.
+    #[cfg(test)]
+    pub(crate) fn preserves(&self, id: u64) -> bool {
+        self.preserving.contains(&id)
+    }
+
     /// A node left the tree.
     pub(crate) fn forget(&mut self, id: u64) {
         self.views.remove(&id);
@@ -208,6 +214,15 @@ pub(crate) fn press(cell: &RefCell<WindowsBackend>, chain: &[u64]) {
 /// Mark `id`'s subtree as one a press inside of blurs nothing (module docs).
 pub(crate) fn mark_preserves_focus(b: &mut WindowsBackend, id: u64) {
     b.focus_views.preserving.insert(id);
+}
+
+/// A live `preserves_focus`.
+pub(crate) fn set_preserves_focus(b: &mut WindowsBackend, id: u64, preserve: bool) {
+    if preserve {
+        b.focus_views.preserving.insert(id);
+    } else {
+        b.focus_views.preserving.remove(&id);
+    }
 }
 
 /// A press outside every focusable view: blur the focused view, and take

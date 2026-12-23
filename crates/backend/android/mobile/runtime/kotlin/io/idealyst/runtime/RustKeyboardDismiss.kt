@@ -55,6 +55,12 @@ object RustKeyboardDismiss {
         view.setTag(PRESERVES_FOCUS_TAG, true)
     }
 
+    /** A live `preserves_focus`: turn the mark on or off. */
+    @JvmStatic
+    fun setPreservesFocus(view: View, preserve: Boolean) {
+        view.setTag(PRESERVES_FOCUS_TAG, if (preserve) true else null)
+    }
+
     fun beforeDispatch(window: Window, event: MotionEvent) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {

@@ -15,12 +15,19 @@ use runtime_shared::primitives::scroll_view::EndReach;
 /// One scroller's [`EndReach`], fed in device pixels.
 pub(crate) struct EndWatch {
     reach: EndReach,
+    density: f32,
 }
 
 impl EndWatch {
     /// `threshold_dp` is the author's distance from the end.
     pub(crate) fn new(threshold_dp: f32, density: f32) -> Self {
-        Self { reach: EndReach::new(threshold_dp * density) }
+        Self { reach: EndReach::new(threshold_dp * density), density }
+    }
+
+    /// A live `end_reached_threshold`; the arming is kept.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub(crate) fn set_threshold(&mut self, threshold_dp: f32) {
+        self.reach.set_threshold(threshold_dp * self.density);
     }
 
     /// Whether this reading is an arrival.
@@ -50,6 +57,14 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_live_threshold_is_in_dp_too() {
+        let mut watch = EndWatch::new(10.0, 3.0);
+        assert!(!watch.observe(701, 1000, 2000));
+        watch.set_threshold(100.0);
+        assert!(watch.observe(702, 1000, 2000));
     }
 
     #[test]

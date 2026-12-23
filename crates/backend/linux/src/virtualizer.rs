@@ -437,6 +437,34 @@ pub(crate) fn set_content_inset(node_id: u64, inset: ContentInset) {
     });
 }
 
+/// A live `overscan` / `gap` / `spacing`: store it and re-run the windowing
+/// pass on an idle, as [`data_changed`] does (the caller holds the backend).
+/// `lanes` and cross spacing are not drawn by this backend at creation
+/// either.
+pub(crate) fn set_layout(node_id: u64, overscan: f32, layout: VirtualLayout) {
+    let state = STATES.with(|m| m.borrow().get(&node_id).cloned());
+    let Some(state) = state else { return };
+    {
+        let mut s = state.borrow_mut();
+        s.overscan = overscan;
+        s.layout = layout;
+    }
+    glib::idle_add_local_full(glib::Priority::HIGH_IDLE, move || {
+        resync(&state);
+        glib::ControlFlow::Break
+    });
+}
+
+/// A live `start_reached_threshold`: move the anchor's zone. The next
+/// scroll or geometry change is judged against it, as on web.
+pub(crate) fn set_start_threshold(node_id: u64, px: f32) {
+    let state = STATES.with(|m| m.borrow().get(&node_id).cloned());
+    let Some(state) = state else { return };
+    let anchor = state.borrow().anchor.clone();
+    let Some(anchor) = anchor else { return };
+    anchor.set_start_threshold(px);
+}
+
 /// `VirtualizerOps` for the handle: the node is the list's node id.
 pub(crate) struct LinuxVirtualizerOps;
 

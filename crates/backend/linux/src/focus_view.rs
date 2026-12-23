@@ -113,7 +113,8 @@ fn ensure(widget: &gtk4::Widget) -> Rc<FocusSlot> {
     let (cs, cw) = (s.clone(), widget.downgrade());
     click.connect_pressed(move |_, _, _, _| {
         if let Some(w) = cw.upgrade() {
-            if cs.focusable.get() && !w.has_focus() {
+            // Off inside a focus-preserving region (`live.rs`).
+            if cs.focusable.get() && w.gets_focus_on_click() && !w.has_focus() {
                 w.grab_focus();
             }
         }

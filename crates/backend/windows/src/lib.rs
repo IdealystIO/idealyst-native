@@ -101,6 +101,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 pub mod dispatch_hook;
 
 mod portal;
+#[cfg(test)]
+mod live_tests;
 
 #[cfg(feature = "robot")]
 mod native_input;
@@ -224,7 +226,7 @@ const PBS_MARQUEE: u32 = 0x08;
 const PBM_SETMARQUEE: u32 = 0x040A; // WM_USER+10
 const PBM_SETBARCOLOR: u32 = 0x0409; // WM_USER+9; lParam = COLORREF
 #[cfg(test)]
-const PBM_GETBARCOLOR: u32 = 0x040F; // WM_USER+15
+pub(crate) const PBM_GETBARCOLOR: u32 = 0x040F; // WM_USER+15
 /// `CLR_DEFAULT`: the bar's own colour (`PBM_SETBARCOLOR`).
 const CLR_DEFAULT: isize = 0xFF00_0000u32 as i32 as isize;
 
@@ -950,6 +952,11 @@ pub struct WindowsBackend {
     hwnd_regions: HashMap<isize, Option<RegionSpec>>,
     /// trackbar HWND (as isize) → its `on_change` fire closure.
     slider_handlers: HashMap<isize, Rc<dyn Fn()>>,
+    /// Each trackbar's `(min, max)`, read by its handler and value writes.
+    slider_ranges: HashMap<isize, Rc<std::cell::Cell<(f32, f32)>>>,
+    /// The `color` each spinner's own style sets, painted again when its
+    /// `color` prop goes back to none.
+    spinner_sheet_colors: HashMap<u64, Color>,
     /// Registered image assets keyed by `AssetId`.
     assets: HashMap<u64, image_policy::AssetEntry>,
     /// Per-image-node load generation, outcome and `on_load`/`on_error`
@@ -1191,6 +1198,8 @@ impl WindowsBackend {
             comp: None,
             hwnd_regions: HashMap::new(),
             slider_handlers: HashMap::new(),
+            slider_ranges: HashMap::new(),
+            spinner_sheet_colors: HashMap::new(),
             assets: HashMap::new(),
             image_events: HashMap::new(),
             view_input: view_input::ViewInput::default(),
@@ -2056,6 +2065,7 @@ impl WindowsBackend {
         self.text_area_rows.remove(&id);
         self.detached.remove(&id);
         self.glyph_tints.forget(&id);
+        self.spinner_sheet_colors.remove(&id);
         if let Some(meta) = self.nodes.remove(&id) {
             if let Some(cid) = meta.control_id {
                 self.command_handlers.remove(&cid);
@@ -2063,6 +2073,7 @@ impl WindowsBackend {
             }
             if let Some(hwnd) = meta.hwnd() {
                 self.slider_handlers.remove(&(hwnd.0 as isize));
+                self.slider_ranges.remove(&(hwnd.0 as isize));
                 self.field_keys.remove(&(hwnd.0 as isize));
                 field_keys::forget(hwnd);
                 self.hwnd_regions.remove(&(hwnd.0 as isize));
@@ -3363,6 +3374,7 @@ impl WindowsBackend {
             // Grow / shrink to the new line count.
             if let Some(b) = weak.upgrade() {
                 if let Ok(mut b) = b.try_borrow_mut() {
+                    let (min_rows, max_rows) = b.text_area_rows.get(&id).copied().unwrap_or_default();
                     b.fit_text_area(id, hwnd, min_rows, max_rows);
                     b.relayout();
                 }
@@ -3542,8 +3554,11 @@ impl WindowsBackend {
             let pos = value_to_slider_pos(initial_value, min, max);
             SendMessageW(hwnd, TBM_SETPOS, Some(WPARAM(1)), Some(LPARAM(pos as isize)));
         }
+        let range = Rc::new(std::cell::Cell::new((min, max)));
+        self.slider_ranges.insert(hwnd.0 as isize, range.clone());
         let action: Rc<dyn Fn()> = Rc::new(move || {
             let pos = unsafe { SendMessageW(hwnd, TBM_GETPOS, Some(WPARAM(0)), Some(LPARAM(0))) }.0 as i32;
+            let (min, max) = range.get();
             let value = min + (pos as f32 / SLIDER_RESOLUTION as f32) * (max - min);
             on_change(value);
         });
@@ -3661,6 +3676,120 @@ impl WindowsBackend {
     ) {
         let (width, height) = activity_indicator_size(size);
         self.set_intrinsic(node, width, height);
+        self.invalidate();
+    }
+
+    // --- live setters -----------------------------------------------------
+    //
+    // A prop changed after mount, written into the existing node. The
+    // vocabulary calls these only for live values.
+
+    pub(crate) fn set_pressable_activation(&mut self, node: &WindowsNode, activation: runtime_shared::PressActivation) {
+        if let Some(NodeKind::View(v)) = self.nodes.get_mut(&node.id).map(|m| &mut m.kind) {
+            v.activation = activation;
+        }
+    }
+
+    pub(crate) fn update_scroll_end_threshold(&mut self, node: &WindowsNode, px: f32) {
+        if let Some(NodeKind::View(ViewVisual { scroll: Some(s), .. })) =
+            self.nodes.get_mut(&node.id).map(|m| &mut m.kind)
+        {
+            if let Some(end) = &mut s.end {
+                end.threshold = px.max(0.0);
+            }
+        }
+    }
+
+    /// `overscan` / `gap` / `spacing`. `lanes` and cross spacing are not
+    /// drawn by this backend at creation either.
+    pub(crate) fn update_virtualizer_layout(
+        &mut self,
+        node: &WindowsNode,
+        overscan: f32,
+        layout: runtime_shared::VirtualLayout,
+    ) {
+        let Some(st) = self.virtualizers.get_mut(&node.id) else { return };
+        st.overscan = overscan;
+        st.layout = layout;
+        virtualizer::schedule(self, node.id);
+    }
+
+    pub(crate) fn update_virtualizer_start_threshold(&mut self, node: &WindowsNode, px: f32) {
+        let Some(anchor) = self.virtualizers.get(&node.id).and_then(|st| st.anchor.clone()) else { return };
+        // The next scroll or geometry change is judged against it, as on web.
+        anchor.set_start_threshold(px);
+    }
+
+    /// `min_rows` / `max_rows`: resize to the line count within them.
+    pub(crate) fn update_text_area_rows(&mut self, node: &WindowsNode, min_rows: Option<u32>, max_rows: Option<u32>) {
+        let Some(hwnd) = self.nodes.get(&node.id).and_then(|m| m.hwnd()) else { return };
+        self.text_area_rows.insert(node.id, (min_rows, max_rows));
+        self.fit_text_area(node.id, hwnd, min_rows, max_rows);
+        self.layout_dirty = true;
+        self.invalidate();
+    }
+
+    /// The trackbar's positions are fractions of the range, so only the
+    /// range is stored; the vocabulary re-sends the value after it.
+    pub(crate) fn update_slider_range(&mut self, node: &WindowsNode, min: f32, max: f32) {
+        let Some(hwnd) = self.nodes.get(&node.id).and_then(|m| m.hwnd()) else { return };
+        if let Some(range) = self.slider_ranges.get(&(hwnd.0 as isize)) {
+            range.set((min, max));
+        }
+    }
+
+    pub(crate) fn update_slider_value(&mut self, node: &WindowsNode, value: f32) {
+        let Some(hwnd) = self.nodes.get(&node.id).and_then(|m| m.hwnd()) else { return };
+        let Some((min, max)) = self.slider_ranges.get(&(hwnd.0 as isize)).map(|r| r.get()) else { return };
+        let pos = value_to_slider_pos(value, min, max);
+        // `TBM_SETPOS` sends no scroll notification, so this is not reported
+        // back as the user's change.
+        unsafe {
+            SendMessageW(hwnd, TBM_SETPOS, Some(WPARAM(1)), Some(LPARAM(pos as isize)));
+        }
+    }
+
+    pub(crate) fn update_activity_indicator_color(&mut self, node: &WindowsNode, color: Option<&Color>) {
+        if !self.glyph_tints.contains(&node.id) {
+            return;
+        }
+        if color.is_some() {
+            self.glyph_tints.set_explicit(node.id);
+            self.paint_glyph_tint(node.id, color);
+            return;
+        }
+        // Back to what a spinner created without a `color` shows: its own
+        // style's colour, else the theme's.
+        self.glyph_tints.register(node.id, None);
+        let sheet = self.spinner_sheet_colors.get(&node.id).cloned();
+        if let Some(c) = &sheet {
+            let rules = StyleRules {
+                color: Some(runtime_shared::Tokenized::Literal(c.clone())),
+                ..Default::default()
+            };
+            self.glyph_tints.update(&node.id, &rules);
+        }
+        self.paint_glyph_tint(node.id, sheet.as_ref());
+    }
+
+    pub(crate) fn update_portal_target(
+        &mut self,
+        node: &WindowsNode,
+        target: runtime_shared::primitives::portal::PortalTarget,
+    ) {
+        let Some(rules) = self.portals.update(node.id, &target) else { return };
+        if let Some(layout) = self.layout_for_id.get(&node.id).copied() {
+            match self.portals.get(node.id).and_then(|e| e.style.as_ref()) {
+                Some(style) => {
+                    let merged = rules.clone().merge(style);
+                    self.layout.set_author_style(layout, &merged);
+                }
+                None => {
+                    self.layout.set_style(layout, &rules);
+                }
+            }
+        }
+        self.layout_dirty = true;
         self.invalidate();
     }
 
@@ -4153,6 +4282,7 @@ impl WindowsBackend {
                 Some(entry) => {
                     let merged = entry.base.clone().merge(style);
                     self.layout.set_author_style(layout, &merged);
+                    self.portals.set_style(node.id, style.clone());
                 }
                 None => {
                     self.layout.set_author_style(layout, style);
@@ -4177,6 +4307,12 @@ impl WindowsBackend {
 
         // An icon's or spinner's tint from its own style's `color`, unless
         // its `color` prop owns it (`runtime_shared::glyph_tint`).
+        if self.glyph_tints.contains(&node.id) {
+            match &style.color {
+                Some(c) => self.spinner_sheet_colors.insert(node.id, c.resolve()),
+                None => self.spinner_sheet_colors.remove(&node.id),
+            };
+        }
         if let Some(change) = self.glyph_tints.update(&node.id, style) {
             let tint = match change {
                 runtime_shared::TintChange::Paint(c) => Some(c),

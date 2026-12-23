@@ -291,6 +291,10 @@ mod list_offset_policy;
 /// so the regression tests run on the host.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod scroll_end_policy;
+#[cfg(any(target_os = "android", test))]
+mod slider_policy;
+#[cfg(test)]
+mod live_setters_source_tests;
 
 /// `z_index` / sticky raise → `View.setTranslationZ` mapping shared by
 /// the static style apply and animated `AnimProp::ZIndex`. Un-gated like

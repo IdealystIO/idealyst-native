@@ -188,7 +188,8 @@ pub(crate) fn observe_end(
     let key = AndroidBackend::node_key_of(node);
     let density = with_env(|env| crate::imp::density_of(env, &node.as_obj()).unwrap_or(1.0));
     let density = if density <= 0.0 { 1.0 } else { density };
-    let watch = crate::scroll_end_policy::EndWatch::new(threshold, density);
+    let watcher = std::rc::Rc::new(std::cell::RefCell::new(crate::scroll_end_policy::EndWatch::new(threshold, density)));
+    b.live.scroll_ends.insert(key, watcher.clone());
 
     let Some(inner) = inner_for(b, node) else {
         let is_list = with_env(|env| {
@@ -202,7 +203,6 @@ pub(crate) fn observe_end(
             }
         });
         if is_list {
-            let watcher = std::cell::RefCell::new(watch);
             b.list_end_watchers.insert(
                 key,
                 std::rc::Rc::new(move |offset, viewport, content| {
@@ -221,7 +221,6 @@ pub(crate) fn observe_end(
 
     let outer = node.clone();
     let previous = b.scroll_observers.remove(&key);
-    let watcher = std::cell::RefCell::new(watch);
     b.scroll_observers.insert(
         key,
         std::rc::Rc::new(move |x_px, y_px| {

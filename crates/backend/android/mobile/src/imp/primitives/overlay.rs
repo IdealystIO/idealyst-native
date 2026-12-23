@@ -267,14 +267,17 @@ fn make_overlay_view(
         // A modal with an `on_dismiss` is a `RustModalOverlay` (a
         // FrameLayout subclass): it closes on a Back / Escape that nothing
         // inside it consumed, including while a field inside has focus.
-        let overlay = if trap_focus && has_dismiss {
+        let overlay = if has_dismiss {
             let class = env.find_class("io/idealyst/runtime/RustModalOverlay").unwrap();
-            env.new_object(
-                &class,
-                "(Landroid/content/Context;J)V",
-                &[JValue::Object(&b.context.as_obj()), JValue::Long(dismiss_cb_ptr)],
-            )
-            .unwrap()
+            let overlay = env
+                .new_object(
+                    &class,
+                    "(Landroid/content/Context;J)V",
+                    &[JValue::Object(&b.context.as_obj()), JValue::Long(dismiss_cb_ptr)],
+                )
+                .unwrap();
+            let _ = env.call_method(&overlay, "setModal", "(Z)V", &[JValue::Bool(trap_focus as u8)]);
+            overlay
         } else {
             let fl_class = env.find_class("android/widget/FrameLayout").unwrap();
             env.new_object(&fl_class, "(Landroid/content/Context;)V", &[JValue::Object(&b.context.as_obj())])
@@ -319,18 +322,7 @@ fn make_overlay_view(
         // through to the app/navigator for non-modal overlays, which is
         // the desired behavior (a toast shouldn't swallow back).
         if trap_focus {
-            let _ = env.call_method(&overlay, "setFocusable", "(Z)V", &[JValue::Bool(1)]);
-            let _ = env.call_method(
-                &overlay,
-                "setFocusableInTouchMode",
-                "(Z)V",
-                &[JValue::Bool(1)],
-            );
-            // It holds focus to trap it, not as a control: no translucent
-            // default focus highlight over the whole modal (API 26+; the
-            // throw below 26 is cleared).
-            let _ = env.call_method(&overlay, "setDefaultFocusHighlightEnabled", "(Z)V", &[JValue::Bool(0)]);
-            let _ = env.exception_clear();
+            set_focus_trap(env, &overlay, true);
         }
 
         // A scrim child overhangs the overlay's padding box, so neither the
@@ -509,12 +501,18 @@ pub(crate) fn window_layout(b: &AndroidBackend, viewport: (f32, f32)) -> WindowL
 // Anchored path (element-anchored): same overlay, content re-placed
 // ---------------------------------------------------------------------------
 
+/// An anchored portal's side, align, offset and collision insets.
+type Intent = (ElementSide, ElementAlign, f32, runtime_shared::EdgeInsets);
+
 /// Live placement state of an anchored portal. Shared between the
 /// `PortalInstance` (read by the layout pass) and the per-frame tracker.
 pub(crate) struct AnchorState {
     target: AnchorTarget,
-    /// The ONE `AnchoredPlacer` for this portal's lifetime (sticky side).
+    /// The ONE `AnchoredPlacer` for this portal's placement intent (sticky
+    /// side); replaced only when a live target changes the intent.
     tracker: RefCell<AnchorTracker>,
+    /// What `tracker` was built from.
+    intent: Cell<Intent>,
     /// The content child the placement moves: the LATEST child inserted
     /// into the overlay. Composition inserts `[backdrop, content]` with the
     /// content last, so re-pointing on every insert lands on the content —
@@ -553,6 +551,7 @@ fn create_anchored_portal(
     let state = Rc::new(AnchorState {
         target,
         tracker: RefCell::new(AnchorTracker::new(side, align, offset).with_collision_insets(collision_insets)),
+        intent: Cell::new((side, align, offset, collision_insets)),
         content: RefCell::new(None),
         content_size: Cell::new((0.0, 0.0)),
         viewport: Cell::new((0.0, 0.0)),
@@ -667,6 +666,75 @@ pub(crate) fn overlay_layout_style(
         ),
         _ => None,
     }
+}
+
+// ---------------------------------------------------------------------------
+// Live setters
+// ---------------------------------------------------------------------------
+
+/// Make `overlay` hold focus (or stop): focusable in touch mode, without the
+/// default highlight, which would wash the whole modal.
+fn set_focus_trap(env: &mut JNIEnv, overlay: &JObject, trap: bool) {
+    for method in ["setFocusable", "setFocusableInTouchMode"] {
+        let _ = env.call_method(overlay, method, "(Z)V", &[JValue::Bool(trap as u8)]);
+    }
+    if trap {
+        // API 26+; the throw below 26 is cleared.
+        let _ = env.call_method(overlay, "setDefaultFocusHighlightEnabled", "(Z)V", &[JValue::Bool(0)]);
+    }
+    let _ = env.exception_clear();
+}
+
+/// `PortalOps::update_portal_target`: place the portal again. The variant and
+/// an anchor's target element stay the ones it was created with.
+pub(crate) fn update_target(b: &mut AndroidBackend, node: &GlobalRef, target: PortalTarget) {
+    let key = AndroidBackend::node_key_of(node);
+    let Some(instance) = b.portal_instances.get_mut(&key) else { return };
+    let rules = match (&mut instance.host, target) {
+        (PortalHost::ViewOverlay { placement, .. }, PortalTarget::Viewport(next)) => {
+            *placement = next;
+            let base = runtime_shared::primitives::portal::viewport_container_rules(next);
+            Some(match b.live.portal_styles.get(&key) {
+                Some(style) => base.merge(style),
+                None => base,
+            })
+        }
+        (PortalHost::Anchored { state, .. }, PortalTarget::Anchor { side, align, offset, collision_insets, .. }) => {
+            let intent = (side, align, offset, collision_insets);
+            if state.intent.get() != intent {
+                state.intent.set(intent);
+                *state.tracker.borrow_mut() =
+                    AnchorTracker::new(side, align, offset).with_collision_insets(collision_insets);
+            }
+            None
+        }
+        _ => None,
+    };
+    let layout = b.layout_for_view(node);
+    if let Some(rules) = rules {
+        b.layout.set_author_style(layout, &rules);
+    }
+    b.layout.mark_dirty(layout);
+    crate::imp::scheduler::schedule_layout_pass_retry(0);
+}
+
+/// `PortalOps::update_portal_trap_focus`.
+pub(crate) fn update_trap_focus(b: &mut AndroidBackend, node: &GlobalRef, trap: bool) {
+    let key = AndroidBackend::node_key_of(node);
+    let Some(instance) = b.portal_instances.get(&key) else { return };
+    // An overlay still waiting for its reveal takes focus there.
+    let shown = !instance.hidden && !b.pending_reveal.iter().any(|o| AndroidBackend::node_key_of(o) == key);
+    with_env(|env| {
+        set_focus_trap(env, node.as_obj(), trap);
+        if env.is_instance_of(node.as_obj(), "io/idealyst/runtime/RustModalOverlay").unwrap_or(false) {
+            let _ = env.call_method(node, "setModal", "(Z)V", &[JValue::Bool(trap as u8)]);
+        }
+        let holds = env.call_method(node, "hasFocus", "()Z", &[]).and_then(|v| v.z()).unwrap_or(false);
+        if trap && shown && !holds {
+            let _ = env.call_method(node, "requestFocus", "()Z", &[]);
+        }
+        let _ = env.exception_clear();
+    });
 }
 
 // ---------------------------------------------------------------------------

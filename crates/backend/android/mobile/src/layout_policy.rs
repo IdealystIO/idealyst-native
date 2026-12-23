@@ -293,6 +293,15 @@ pub(crate) fn needs_spacing_decoration(layout: runtime_shared::VirtualLayout) ->
     layout.main_spacing != 0.0 || layout.cross_spacing != 0.0
 }
 
+/// Whether a live `lanes` / spacing change needs a new `LayoutManager`: the
+/// lane shape picks its class and span count, and an auto-fit one also counts
+/// the cross gap. Everything else is written into the one the list has.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn needs_new_layout_manager(old: runtime_shared::VirtualLayout, new: runtime_shared::VirtualLayout) -> bool {
+    old.lanes != new.lanes
+        || (matches!(new.lanes, runtime_shared::Lanes::AutoFit { .. }) && old.cross_spacing != new.cross_spacing)
+}
+
 /// Diameter of an [`ActivityIndicatorSize::Small`] spinner, in dp.
 ///
 /// The diameters are the ones `UIActivityIndicatorView` reports on iOS. A
@@ -703,5 +712,21 @@ mod label_vertical_gravity_tests {
         );
         assert!(!LABEL_KT.contains("gravity = Gravity.CENTER_VERTICAL"));
         assert!(!FACTORY_KT.contains("gravity = Gravity.CENTER_VERTICAL"));
+    }
+}
+
+#[cfg(test)]
+mod live_layout_tests {
+    use super::needs_new_layout_manager;
+    use runtime_shared::{Lanes, VirtualLayout};
+
+    #[test]
+    fn only_the_lane_shape_replaces_the_layout_manager() {
+        let list = VirtualLayout::default();
+        assert!(!needs_new_layout_manager(list, VirtualLayout { main_spacing: 8.0, ..list }));
+        assert!(needs_new_layout_manager(list, VirtualLayout { lanes: Lanes::Fixed(2), ..list }));
+        let fit = VirtualLayout { lanes: Lanes::AutoFit { min_cross: 100.0 }, ..list };
+        assert!(needs_new_layout_manager(fit, VirtualLayout { cross_spacing: 4.0, ..fit }));
+        assert!(!needs_new_layout_manager(fit, VirtualLayout { main_spacing: 4.0, ..fit }));
     }
 }

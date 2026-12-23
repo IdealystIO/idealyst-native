@@ -35,7 +35,15 @@ pub(crate) struct Row {
     pub(crate) known_main: Option<f32>,
 }
 
+/// What a list was last laid out with, by its view key: what a live layout
+/// change is compared against.
+struct Shape {
+    layout: VirtualLayout,
+    decoration: Option<GlobalRef>,
+}
+
 thread_local! {
+    static SHAPES: RefCell<HashMap<usize, Shape>> = RefCell::new(HashMap::new());
     /// Mounted rows by their root view's key. An entry lives exactly as long
     /// as the row is bound.
     static ROWS: RefCell<HashMap<usize, Row>> = RefCell::new(HashMap::new());
@@ -309,6 +317,7 @@ pub(crate) fn release(node: &GlobalRef) {
         }
     });
     ANCHORS.with(|a| a.borrow_mut().remove(&key));
+    SHAPES.with(|s| s.borrow_mut().remove(&key));
     if let Some(list) = LIST_CALLBACKS.with(|l| l.borrow_mut().remove(&key)) {
         ROWS.with(|r| r.borrow_mut().retain(|_, row| row.list != list));
         OFFSETS.with(|o| o.borrow_mut().remove(&list));
@@ -362,6 +371,194 @@ pub(crate) fn row_cross(row: &Row) -> Option<f32> {
     })
 }
 
+/// The `LinearLayoutManager` orientation of `layout`'s scroll axis
+/// (`HORIZONTAL` = 0, `VERTICAL` = 1).
+fn orientation(layout: VirtualLayout) -> i32 {
+    if layout.axis.is_horizontal() { 0 } else { 1 }
+}
+
+/// The layout manager for a lane config:
+///   - one lane  → RustLinearLayoutManager (a plain list)
+///   - Fixed(N)  → RustGridLayoutManager(spanCount = N)
+///   - AutoFit   → RustAutofitGridLayoutManager(minCross)
+/// All three honor the overscan factor via the shared
+/// `calculateExtraLayoutSpace` override.
+fn new_layout_manager<'a>(
+    env: &mut jni::JNIEnv<'a>,
+    context: &jni::objects::JObject,
+    layout: VirtualLayout,
+    overscan: f32,
+) -> jni::objects::JObject<'a> {
+    match layout.lanes {
+        Lanes::Fixed(1) => {
+            let lm_class = env
+                .find_class("io/idealyst/runtime/RustLinearLayoutManager")
+                .unwrap();
+            env.new_object(
+                &lm_class,
+                "(Landroid/content/Context;IF)V",
+                &[
+                    JValue::Object(context),
+                    JValue::Int(orientation(layout)),
+                    JValue::Float(overscan),
+                ],
+            )
+            .unwrap()
+        }
+        Lanes::Fixed(n) => {
+            let lm_class = env
+                .find_class("io/idealyst/runtime/RustGridLayoutManager")
+                .unwrap();
+            env.new_object(
+                &lm_class,
+                "(Landroid/content/Context;IIF)V",
+                &[
+                    JValue::Object(context),
+                    JValue::Int(n.max(1) as i32),
+                    JValue::Int(orientation(layout)),
+                    JValue::Float(overscan),
+                ],
+            )
+            .unwrap()
+        }
+        Lanes::AutoFit { min_cross } => {
+            let lm_class = env
+                .find_class("io/idealyst/runtime/RustAutofitGridLayoutManager")
+                .unwrap();
+            env.new_object(
+                &lm_class,
+                "(Landroid/content/Context;FFIF)V",
+                &[
+                    JValue::Object(context),
+                    JValue::Float(min_cross),
+                    JValue::Float(layout.cross_spacing),
+                    JValue::Int(orientation(layout)),
+                    JValue::Float(overscan),
+                ],
+            )
+            .unwrap()
+        }
+    }
+}
+
+/// A single `ItemDecoration` distributes the main-axis (inter-row) and
+/// cross-axis (inter-lane) spacing; it reads the live span count from the
+/// layout manager so the AutoFit case works too. Negative gaps go through it
+/// too (rows overlap); see `needs_spacing_decoration`.
+fn add_spacing_decoration(env: &mut jni::JNIEnv, rv: &jni::objects::JObject, layout: VirtualLayout) -> GlobalRef {
+    let class = env.find_class("io/idealyst/runtime/RustGridSpacingDecoration").unwrap();
+    let dec = env
+        .new_object(
+            &class,
+            "(FFI)V",
+            &[
+                JValue::Float(layout.main_spacing),
+                JValue::Float(layout.cross_spacing),
+                JValue::Int(orientation(layout)),
+            ],
+        )
+        .unwrap();
+    env.call_method(
+        rv,
+        "addItemDecoration",
+        "(Landroidx/recyclerview/widget/RecyclerView$ItemDecoration;)V",
+        &[JValue::Object(&dec)],
+    )
+    .unwrap();
+    env.new_global_ref(dec).unwrap()
+}
+
+/// Put a new layout manager on `rv`, carrying over the anchor key and the
+/// scroll position (the linear and grid managers share a saved state).
+fn replace_layout_manager(
+    env: &mut jni::JNIEnv,
+    context: &jni::objects::JObject,
+    rv: &jni::objects::JObject,
+    layout: VirtualLayout,
+    overscan: f32,
+) {
+    const GET: &str = "()Landroidx/recyclerview/widget/RecyclerView$LayoutManager;";
+    let Ok(old) = env.call_method(rv, "getLayoutManager", GET, &[]).and_then(|v| v.l()) else {
+        let _ = env.exception_clear();
+        return;
+    };
+    let key = env.call_method(&old, "getAnchorKey", "()J", &[]).and_then(|v| v.j()).unwrap_or(0);
+    let saved = env
+        .call_method(&old, "onSaveInstanceState", "()Landroid/os/Parcelable;", &[])
+        .and_then(|v| v.l())
+        .ok()
+        .filter(|s| !s.is_null());
+    let _ = env.exception_clear();
+    let lm = new_layout_manager(env, context, layout, overscan);
+    let _ = env.call_method(&lm, "setAnchorKey", "(J)V", &[JValue::Long(key)]);
+    let _ = env.call_method(
+        rv,
+        "setLayoutManager",
+        "(Landroidx/recyclerview/widget/RecyclerView$LayoutManager;)V",
+        &[JValue::Object(&lm)],
+    );
+    if let Some(saved) = saved {
+        let _ = env.call_method(&lm, "onRestoreInstanceState", "(Landroid/os/Parcelable;)V", &[JValue::Object(&saved)]);
+    }
+    let _ = env.exception_clear();
+}
+
+/// `VirtualizerOps::update_virtualizer_layout`: `overscan`, `lanes`, `gap`
+/// and `spacing` on the existing `RecyclerView`.
+pub(crate) fn update_layout(b: &AndroidBackend, node: &GlobalRef, overscan: f32, layout: VirtualLayout) {
+    let key = AndroidBackend::node_key_of(node);
+    let Some((old, decoration)) =
+        SHAPES.with(|s| s.borrow().get(&key).map(|s| (s.layout, s.decoration.clone())))
+    else {
+        return;
+    };
+    let decoration = with_env(|env| {
+        let rv = node.as_obj();
+        if crate::layout_policy::needs_new_layout_manager(old, layout) {
+            replace_layout_manager(env, b.context.as_obj(), &rv, layout, overscan);
+        } else {
+            const GET: &str = "()Landroidx/recyclerview/widget/RecyclerView$LayoutManager;";
+            if let Ok(lm) = env.call_method(&rv, "getLayoutManager", GET, &[]).and_then(|v| v.l()) {
+                let _ = env.call_method(&lm, "setOverscanFactor", "(F)V", &[JValue::Float(overscan)]);
+            }
+            let _ = env.exception_clear();
+        }
+        let decoration = match decoration {
+            Some(dec) => {
+                let _ = env.call_method(
+                    &dec,
+                    "set",
+                    "(FF)V",
+                    &[JValue::Float(layout.main_spacing), JValue::Float(layout.cross_spacing)],
+                );
+                Some(dec)
+            }
+            None => crate::layout_policy::needs_spacing_decoration(layout)
+                .then(|| add_spacing_decoration(env, &rv, layout)),
+        };
+        let _ = env.call_method(&rv, "invalidateItemDecorations", "()V", &[]);
+        let _ = env.call_method(&rv, "requestLayout", "()V", &[]);
+        let _ = env.exception_clear();
+        decoration
+    });
+    SHAPES.with(|s| s.borrow_mut().insert(key, Shape { layout, decoration }));
+    if let Some(ptr) = LIST_CALLBACKS.with(|l| l.borrow().get(&key).copied()) {
+        OFFSETS.with(|o| {
+            if let Some(offsets) = o.borrow_mut().get_mut(&ptr) {
+                offsets.gap = layout.main_spacing;
+            }
+        });
+        invalidate_offsets(ptr);
+    }
+}
+
+/// `VirtualizerOps::update_virtualizer_start_threshold`: move the zone. The
+/// next scroll or layout is judged against it, as on web.
+pub(crate) fn set_start_threshold(node: &GlobalRef, px: f32) {
+    let Some(state) = anchor(AndroidBackend::node_key_of(node)) else { return };
+    state.set_start_threshold(px);
+}
+
 pub(crate) fn create(
     b: &AndroidBackend,
     callbacks: VirtualizerCallbacks<GlobalRef>,
@@ -378,9 +575,6 @@ pub(crate) fn create(
     let boxed = Box::new(callbacks);
     let ptr = Box::into_raw(boxed) as jlong;
 
-    // RecyclerView orientation constants: VERTICAL=1, HORIZONTAL=0
-    // (shared by LinearLayoutManager + GridLayoutManager).
-    let orientation_int = if layout.axis.is_horizontal() { 0 } else { 1 };
 
     with_env(|env| {
         // RecyclerView(Context).
@@ -395,62 +589,7 @@ pub(crate) fn create(
             )
             .unwrap();
 
-        // Pick the layout manager by lane config:
-        //   - one lane  → RustLinearLayoutManager (a plain list)
-        //   - Fixed(N)   → RustGridLayoutManager(spanCount = N)
-        //   - AutoFit    → RustAutofitGridLayoutManager(minCross)
-        // All three honor the overscan factor via the shared
-        // `calculateExtraLayoutSpace` override.
-        let lm = match layout.lanes {
-            Lanes::Fixed(1) => {
-                let lm_class = env
-                    .find_class("io/idealyst/runtime/RustLinearLayoutManager")
-                    .unwrap();
-                env.new_object(
-                    &lm_class,
-                    "(Landroid/content/Context;IF)V",
-                    &[
-                        JValue::Object(&b.context.as_obj()),
-                        JValue::Int(orientation_int),
-                        JValue::Float(overscan),
-                    ],
-                )
-                .unwrap()
-            }
-            Lanes::Fixed(n) => {
-                let lm_class = env
-                    .find_class("io/idealyst/runtime/RustGridLayoutManager")
-                    .unwrap();
-                env.new_object(
-                    &lm_class,
-                    "(Landroid/content/Context;IIF)V",
-                    &[
-                        JValue::Object(&b.context.as_obj()),
-                        JValue::Int(n.max(1) as i32),
-                        JValue::Int(orientation_int),
-                        JValue::Float(overscan),
-                    ],
-                )
-                .unwrap()
-            }
-            Lanes::AutoFit { min_cross } => {
-                let lm_class = env
-                    .find_class("io/idealyst/runtime/RustAutofitGridLayoutManager")
-                    .unwrap();
-                env.new_object(
-                    &lm_class,
-                    "(Landroid/content/Context;FFIF)V",
-                    &[
-                        JValue::Object(&b.context.as_obj()),
-                        JValue::Float(min_cross),
-                        JValue::Float(layout.cross_spacing),
-                        JValue::Int(orientation_int),
-                        JValue::Float(overscan),
-                    ],
-                )
-                .unwrap()
-            }
-        };
+        let lm = new_layout_manager(env, b.context.as_obj(), layout, overscan);
         env.call_method(
             &rv,
             "setLayoutManager",
@@ -459,34 +598,9 @@ pub(crate) fn create(
         )
         .unwrap();
 
-        // Inter-item gaps. A single ItemDecoration distributes the
-        // main-axis (inter-row) and cross-axis (inter-lane) spacing;
-        // it reads the live span count from the layout manager so the
-        // AutoFit case works too. Negative gaps go through it too
-        // (rows overlap); see `needs_spacing_decoration`.
-        if crate::layout_policy::needs_spacing_decoration(layout) {
-            let dec_class = env
-                .find_class("io/idealyst/runtime/RustGridSpacingDecoration")
-                .unwrap();
-            let dec = env
-                .new_object(
-                    &dec_class,
-                    "(FFI)V",
-                    &[
-                        JValue::Float(layout.main_spacing),
-                        JValue::Float(layout.cross_spacing),
-                        JValue::Int(orientation_int),
-                    ],
-                )
-                .unwrap();
-            env.call_method(
-                &rv,
-                "addItemDecoration",
-                "(Landroidx/recyclerview/widget/RecyclerView$ItemDecoration;)V",
-                &[JValue::Object(&dec)],
-            )
-            .unwrap();
-        }
+        // Inter-item gaps; see `add_spacing_decoration`.
+        let decoration = crate::layout_policy::needs_spacing_decoration(layout)
+            .then(|| add_spacing_decoration(env, &rv, layout));
 
         // The list cuts its rows at its own viewport (its parent doesn't
         // clip it) and leaves each row container unclipped, so a row moved
@@ -547,6 +661,9 @@ pub(crate) fn create(
         apply_default_layout_params(env, &rv);
         let node = env.new_global_ref(rv).unwrap();
         LIST_CALLBACKS.with(|l| l.borrow_mut().insert(AndroidBackend::node_key_of(&node), ptr));
+        SHAPES.with(|s| {
+            s.borrow_mut().insert(AndroidBackend::node_key_of(&node), Shape { layout, decoration })
+        });
         OFFSETS.with(|o| {
             o.borrow_mut().insert(
                 ptr,

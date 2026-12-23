@@ -91,6 +91,9 @@ pub(crate) const ANCHOR_EDGE_GAP: f32 = runtime_shared::primitives::portal::ANCH
 pub(crate) struct AnchorSpec {
     pub target: AnchorTarget,
     pub placer: std::cell::Cell<AnchoredPlacer>,
+    /// What the placer was built from, to tell a changed intent from a
+    /// re-sent one.
+    pub intent: (ElementSide, ElementAlign, f32, runtime_shared::EdgeInsets),
 }
 
 impl AnchorSpec {
@@ -103,6 +106,7 @@ impl AnchorSpec {
     ) -> Self {
         Self {
             target,
+            intent: (side, align, offset, collision_insets),
             placer: std::cell::Cell::new(
                 AnchoredPlacer::new(side, align, offset, ANCHOR_EDGE_GAP).with_collision_insets(collision_insets),
             ),
@@ -134,7 +138,7 @@ pub(crate) fn configure(
     backend: Weak<RefCell<LinuxBackend>>,
     host_window: gtk4::Window,
     on_dismiss: Option<Rc<dyn Fn()>>,
-    trap_focus: bool,
+    trap_focus: Rc<std::cell::Cell<bool>>,
 ) {
     // Fill the overlay so the container's flex has the whole viewport to
     // place content in.
@@ -188,15 +192,17 @@ pub(crate) fn configure(
         view.add_controller(key);
     }
 
-    if trap_focus {
-        // Best-effort: focusable + grab on map. Full modal confinement is
-        // the documented gap (needs a popup window host).
+    // Best-effort: focusable + grab on map. Full modal confinement is the
+    // documented gap (needs a popup window host). The flag is read at each
+    // map, so a live `trap_focus` holds for a portal shown again.
+    if trap_focus.get() {
         view.set_focusable(true);
-        let v = view.clone();
-        view.connect_map(move |_| {
-            v.grab_focus();
-        });
     }
+    view.connect_map(move |v| {
+        if trap_focus.get() {
+            v.grab_focus();
+        }
+    });
 
     // Attach into the window overlay. Deferred to idle so it runs after
     // the mount finishes and `finish` has set the framework root as the

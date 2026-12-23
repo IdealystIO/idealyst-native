@@ -143,6 +143,7 @@ mod touch;
 mod virtualizer;
 mod icon;
 mod keymap;
+mod live;
 mod pointer_policy;
 mod x11_lock;
 mod text;
@@ -798,6 +799,8 @@ pub struct LinuxBackend {
     /// their default is the ambient text colour, which changes without a
     /// style apply of their own.
     glyph_tints: runtime_shared::GlyphTints<u64>,
+    /// What live setters write through (`live.rs`).
+    live: live::LiveState,
     /// Per-control re-entrancy guards (`text_input`, `text_area`, `toggle`,
     /// `slider`): set while the backend writes the widget's value, so the
     /// widget's change signal does not call the author back with the value
@@ -930,6 +933,7 @@ impl LinuxBackend {
             input_controllers: HashMap::new(),
             native_css: HashMap::new(),
             glyph_tints: runtime_shared::GlyphTints::new(),
+            live: live::LiveState::default(),
             echo_guards: HashMap::new(),
             native_styles: HashMap::new(),
             text_areas: HashMap::new(),
@@ -2080,6 +2084,7 @@ impl LinuxBackend {
         self.parent_of.remove(&id);
         self.native_css.remove(&id);
         self.glyph_tints.forget(&id);
+        self.live.forget(id);
         self.echo_guards.remove(&id);
         self.native_styles.remove(&id);
         // Its `layout` is the slot just freed; `flush_text_area_dirty`
@@ -2115,6 +2120,7 @@ impl LinuxBackend {
             ("echo_guards", self.echo_guards.len()),
             ("native_styles", self.native_styles.len()),
             ("text_areas", self.text_areas.len()),
+            ("live", self.live.len()),
             ("sticky_nodes", self.sticky_nodes.len()),
             ("image_nodes", self.image_nodes.len()),
             ("state_controllers", self.state_controllers.len()),
@@ -2147,6 +2153,9 @@ impl LinuxBackend {
     /// measure lays the text out at).
     fn fit_placeholder(&self, id: u64) {
         let Some(ta) = self.text_areas.get(&id) else { return };
+        if !ta.wrap.get() {
+            return;
+        }
         let Some((label, view)) = ta.placeholder.as_ref() else { return };
         let content = self.layout.content_box_of(ta.layout);
         let w = (content.width - (view.left_margin() + view.right_margin()) as f32).round().max(0.0) as i32;
@@ -2676,14 +2685,7 @@ impl LinuxBackend {
         on_click: Rc<dyn Fn()>,
         a11y: &AccessibilityProps,
     ) -> LinuxNode {
-        // A styled container (IdealystView) with a click gesture — the
-        // framework's Pressable is "a View that fires a callback".
-        // `GestureClick` listens to the primary button only (its `button`
-        // defaults to `GDK_BUTTON_PRIMARY`), so a right-click fires nothing.
-        let gesture = gtk4::GestureClick::new();
-        let fire = on_click.clone();
-        gesture.connect_released(move |_, _, _, _| (fire)());
-        self.pressable_with(gesture, a11y)
+        self.pressable_with(on_click, runtime_shared::PressActivation::Release, a11y)
     }
 
     /// [`Self::create_pressable`] whose `on_press` fires as the primary
@@ -2701,26 +2703,48 @@ impl LinuxBackend {
         on_press: Rc<dyn Fn()>,
         a11y: &AccessibilityProps,
     ) -> LinuxNode {
-        let gesture = gtk4::GestureClick::new();
-        gesture.connect_pressed(move |g, _, _, _| {
-            g.set_state(gtk4::EventSequenceState::Claimed);
-            (on_press)();
-        });
-        self.pressable_with(gesture, a11y)
+        self.pressable_with(on_press, runtime_shared::PressActivation::Down, a11y)
     }
 
-    /// The pressable container both activation modes share, activated by
-    /// `gesture`.
-    fn pressable_with(&mut self, gesture: gtk4::GestureClick, a11y: &AccessibilityProps) -> LinuxNode {
+    /// The pressable container both activation modes share: a styled
+    /// `IdealystView` with one click gesture. The mode is read per press, so
+    /// a live `activation` only writes the cell.
+    ///
+    /// `GestureClick` listens to the primary button only (its `button`
+    /// defaults to `GDK_BUTTON_PRIMARY`), so a right-click fires nothing.
+    fn pressable_with(
+        &mut self,
+        on_press: Rc<dyn Fn()>,
+        activation: runtime_shared::PressActivation,
+        a11y: &AccessibilityProps,
+    ) -> LinuxNode {
+        use runtime_shared::PressActivation;
+        let mode = Rc::new(std::cell::Cell::new(activation));
+        let gesture = gtk4::GestureClick::new();
         // Named so `states::attach` can group its press-state gesture with
         // it (see there).
         gesture.set_name(Some(PRESS_GESTURE_NAME));
+        let (down, fire) = (mode.clone(), on_press.clone());
+        gesture.connect_pressed(move |g, _, _, _| {
+            if down.get() == PressActivation::Down {
+                g.set_state(gtk4::EventSequenceState::Claimed);
+                (fire)();
+            }
+        });
+        let release = mode.clone();
+        gesture.connect_released(move |_, _, _, _| {
+            if release.get() == PressActivation::Release {
+                (on_press)();
+            }
+        });
         let widget: IdealystView = gtk4::glib::Object::builder()
             .property("accessible-role", pressable_gtk_role(a11y))
             .build();
         widget.add_controller(gesture);
         apply_pressable_a11y(widget.upcast_ref(), a11y);
-        self.wrap(widget.upcast::<gtk4::Widget>(), NodeKind::Pressable)
+        let node = self.wrap(widget.upcast::<gtk4::Widget>(), NodeKind::Pressable);
+        self.live.pressable_modes.insert(node.id, mode);
+        node
     }
 
     fn install_touch_handler(
@@ -2903,6 +2927,7 @@ impl LinuxBackend {
             Some(placement) => {
                 let layered = placement.clone().merge(style);
                 self.layout.set_author_style(layout, &layered);
+                self.live.portal_styles.insert(id, style.clone());
             }
             None => {
                 self.layout.set_author_style(layout, style);
@@ -3197,6 +3222,12 @@ impl LinuxBackend {
                 }
                 // A spinner's tint from its own style's `color`, unless its
                 // prop owns it.
+                if self.glyph_tints.contains(&id) {
+                    match &style.color {
+                        Some(c) => self.live.spinner_sheet_colors.insert(id, c.resolve()),
+                        None => self.live.spinner_sheet_colors.remove(&id),
+                    };
+                }
                 if let Some(change) = self.glyph_tints.update(&id, style) {
                     let tint = match change {
                         runtime_shared::TintChange::Paint(c) => Some(c),
@@ -3909,35 +3940,44 @@ impl LinuxBackend {
         self.echo_guards.insert(node.id, echo_guard);
 
         // Autosize the soft-wrap (prose) shape only, like web / macOS / iOS:
-        // `wrap == false` is the code-editor shape, sized by its style.
-        if wrap {
-            if let Some(layout) = self.nodes.get(&node.id).map(|s| s.layout) {
-                let font = Rc::new(std::cell::RefCell::new(text_area::DeclaredFont::default()));
-                let dirty = Rc::new(std::cell::Cell::new(false));
-                // Every content change — typing OR a programmatic write —
-                // re-measures. Not echo-guarded: the box must follow the
-                // signal too. `queue_resize` makes GTK re-allocate up to the
-                // root, whose allocation runs the layout pass that consumes
-                // the flag (`flush_text_area_dirty`).
-                let flag = dirty.clone();
-                let weak = scrolled.downgrade();
-                buffer.connect_changed(move |_| {
-                    flag.set(true);
-                    if let Some(sw) = weak.upgrade() {
-                        sw.queue_resize();
-                    }
-                });
-                let (v, f) = (view.clone(), font.clone());
-                let hint = placeholder.map(str::to_string);
-                self.layout.set_measure_fn(
+        // `wrap == false` is the code-editor shape, sized by its style. The
+        // state is kept either way, for a live `wrap`.
+        if let Some(layout) = self.nodes.get(&node.id).map(|s| s.layout) {
+            let font = Rc::new(std::cell::RefCell::new(text_area::DeclaredFont::default()));
+            let dirty = Rc::new(std::cell::Cell::new(false));
+            let wraps = Rc::new(std::cell::Cell::new(wrap));
+            // Every content change — typing OR a programmatic write —
+            // re-measures. Not echo-guarded: the box must follow the signal
+            // too. `queue_resize` makes GTK re-allocate up to the root, whose
+            // allocation runs the layout pass that consumes the flag
+            // (`flush_text_area_dirty`).
+            let flag = dirty.clone();
+            let weak = scrolled.downgrade();
+            let measured = wraps.clone();
+            buffer.connect_changed(move |_| {
+                if !measured.get() {
+                    return;
+                }
+                flag.set(true);
+                if let Some(sw) = weak.upgrade() {
+                    sw.queue_resize();
+                }
+            });
+            self.text_areas.insert(
+                node.id,
+                text_area::TextAreaState {
                     layout,
-                    Rc::new(move |known, available| {
-                        text_area::measure(&v, hint.as_deref(), &f.borrow(), min_rows, max_rows, known, available)
-                    }),
-                );
-                let placeholder = placeholder_label.map(|l| (l, view.clone()));
-                self.text_areas
-                    .insert(node.id, text_area::TextAreaState { layout, font, dirty, placeholder });
+                    font,
+                    dirty,
+                    placeholder: placeholder_label.map(|l| (l, view.clone())),
+                    view: view.clone(),
+                    wrap: wraps,
+                    rows: Rc::new(std::cell::Cell::new((min_rows, max_rows))),
+                    hint: Rc::new(std::cell::RefCell::new(placeholder.map(str::to_string))),
+                },
+            );
+            if wrap {
+                self.install_area_measure(node.id);
             }
         }
         node
@@ -4013,15 +4053,10 @@ impl LinuxBackend {
         on_change: Rc<dyn Fn(f32)>,
         _a11y: &AccessibilityProps,
     ) -> LinuxNode {
-        // The keyboard step (`step_increment`, what an arrow key moves): the
-        // author's `step`, else 1% of the range (a fixed `1.0` would make
-        // one arrow press jump end to end on a `0.0..=1.0` slider). The
-        // vocabulary snaps reported values to `step` itself,
-        // identically on every backend.
-        let increment = step
-            .filter(|s| *s > 0.0)
-            .unwrap_or((max - min).abs() / 100.0)
-            .max(f32::EPSILON) as f64;
+        // The keyboard step (`step_increment`, what an arrow key moves). The
+        // vocabulary snaps reported values to `step` itself, identically on
+        // every backend.
+        let increment = live::slider_increment(min, max, step);
         let scale =
             gtk4::Scale::with_range(gtk4::Orientation::Horizontal, min as f64, max as f64, increment);
         scale.set_value(initial_value as f64);
@@ -4151,6 +4186,7 @@ impl LinuxBackend {
         };
         let adj = if horizontal { sw.hadjustment() } else { sw.vadjustment() };
         let reach = Rc::new(std::cell::RefCell::new(runtime_shared::primitives::scroll_view::EndReach::new(threshold)));
+        self.live.scroll_ends.insert(node.id, reach.clone());
         let sample = move |adj: &gtk4::Adjustment| {
             let arrived = reach.borrow_mut().update(
                 (adj.value() - adj.lower()) as f32,
@@ -4342,6 +4378,8 @@ impl LinuxBackend {
             self.layout.set_style(layout, &placement);
             self.portal_placements.insert(node.id, placement);
         }
+        let trap = Rc::new(std::cell::Cell::new(trap_focus));
+        self.live.portal_traps.insert(node.id, trap.clone());
         portal::configure(
             &view,
             node.id,
@@ -4349,7 +4387,7 @@ impl LinuxBackend {
             self.self_ref(),
             self.host_window.clone(),
             on_dismiss,
-            trap_focus,
+            trap,
         );
         node
     }

@@ -1,0 +1,421 @@
+//! Live setters (#3943): a prop that changes after mount is written into the
+//! node's existing widget. Each section sets a value, changes it and reads
+//! the widget back.
+//!
+//! Before #3943 these trait methods were `unimplemented!()` on this backend,
+//! so the first change panicked.
+//!
+//! Presses are delivered by emitting `pressed` / `released` on the gesture
+//! the backend installed, which is where GTK would deliver them.
+//!
+//! One GTK `#[test]` per binary — GTK initialises on one thread only.
+
+#![cfg(target_os = "linux")]
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use backend_linux::{gtk4, LinuxBackend, LinuxNode};
+use gtk4::prelude::*;
+use runtime_scene::Host;
+use runtime_shared::accessibility::AccessibilityProps;
+use runtime_shared::primitives::activity_indicator::ActivityIndicatorSize;
+use runtime_shared::primitives::portal::{PortalTarget, ViewportPlacement};
+use runtime_shared::primitives::virtualizer::{VirtualLayout, VirtualizerHandle};
+use runtime_shared::{
+    Color, Length, ListAnchor, PressActivation, ScrollAxis, StyleRules, Tokenized, VirtualizerAnchor,
+    VirtualizerCallbacks,
+};
+use runtime_vocabulary::caps::{
+    ActivityIndicatorOps, ButtonOps, InputOps, LifecycleOps, PortalOps, PressableOps, ScrollOps, SliderOps,
+    StyleOps, TextInputOps, TextOps, ViewOps, VirtualizerOps,
+};
+
+const WINDOW_W: i32 = 800;
+const WINDOW_H: i32 = 600;
+
+fn px(v: f32) -> Option<Tokenized<Length>> {
+    Some(Tokenized::Literal(Length::Px(v)))
+}
+
+fn settle() {
+    let ctx = gtk4::glib::MainContext::default();
+    for _ in 0..20 {
+        for _ in 0..200 {
+            ctx.iteration(false);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+fn gesture(widget: &gtk4::Widget, name: &str) -> gtk4::GestureClick {
+    widget
+        .observe_controllers()
+        .snapshot()
+        .into_iter()
+        .filter_map(|o| o.downcast::<gtk4::EventController>().ok())
+        .find(|c| c.name().as_deref() == Some(name))
+        .and_then(|c| c.downcast::<gtk4::GestureClick>().ok())
+        .unwrap_or_else(|| panic!("no {name} gesture"))
+}
+
+fn find<T: IsA<gtk4::Widget>>(root: &gtk4::Widget) -> Option<T> {
+    if let Ok(w) = root.clone().downcast::<T>() {
+        return Some(w);
+    }
+    let mut child = root.first_child();
+    while let Some(c) = child {
+        if let Some(w) = find::<T>(&c) {
+            return Some(w);
+        }
+        child = c.next_sibling();
+    }
+    None
+}
+
+/// Press at the centre of `target` as the region's capture gesture sees it.
+fn press_in(region: &LinuxNode, target: &gtk4::Widget) {
+    let centre = gtk4::graphene::Point::new(target.width() as f32 / 2.0, target.height() as f32 / 2.0);
+    let at = target.compute_point(region.widget(), &centre).expect("target inside the region");
+    gesture(region.widget(), "idealyst-preserve-focus")
+        .emit_by_name::<()>("pressed", &[&1i32, &(at.x() as f64), &(at.y() as f64)]);
+}
+
+struct Stage {
+    backend: Rc<RefCell<LinuxBackend>>,
+    window: gtk4::Window,
+    root: LinuxNode,
+}
+
+impl Stage {
+    fn add(&mut self, node: &LinuxNode, style: StyleRules) {
+        self.backend.borrow_mut().apply_style(node, &Rc::new(style));
+        self.backend.borrow_mut().insert(&mut self.root, node.clone());
+    }
+}
+
+fn stage() -> Stage {
+    let window = gtk4::Window::new();
+    window.set_default_size(WINDOW_W, WINDOW_H);
+    let backend = Rc::new(RefCell::new(LinuxBackend::new(window.clone())));
+    backend.borrow_mut().set_self_ref(Rc::downgrade(&backend));
+    let root = backend.borrow_mut().create_view(&AccessibilityProps::default());
+    Stage { backend, window, root }
+}
+
+fn pressable_activation_switches_in_place(stage: &mut Stage) {
+    let a11y = AccessibilityProps::default();
+    let fired = Rc::new(Cell::new(0));
+    let count = fired.clone();
+    let on_press: Rc<dyn Fn()> = Rc::new(move || count.set(count.get() + 1));
+    let node = stage.backend.borrow_mut().create_pressable(on_press.clone(), &a11y);
+    let click = gesture(node.widget(), "idealyst-press");
+    let down = || click.emit_by_name::<()>("pressed", &[&1i32, &1.0f64, &1.0f64]);
+    let up = || click.emit_by_name::<()>("released", &[&1i32, &1.0f64, &1.0f64]);
+
+    down();
+    assert_eq!(fired.get(), 0, "release mode: nothing on the press");
+    up();
+    assert_eq!(fired.get(), 1);
+
+    stage.backend.borrow_mut().set_pressable_activation(&node, on_press.clone(), PressActivation::Down);
+    down();
+    assert_eq!(fired.get(), 2, "down mode fires on the press");
+    up();
+    assert_eq!(fired.get(), 2, "and not again on the release");
+
+    stage.backend.borrow_mut().set_pressable_activation(&node, on_press, PressActivation::Release);
+    down();
+    up();
+    assert_eq!(fired.get(), 3);
+}
+
+fn text_selectable_toggles_the_label(stage: &mut Stage) {
+    let a11y = AccessibilityProps::default();
+    let text = stage.backend.borrow_mut().create_text("plain", &a11y);
+    let label = text.widget().clone().downcast::<gtk4::Label>().expect("a label");
+    assert!(!label.is_selectable());
+    stage.backend.borrow_mut().set_text_selectable(&text, true);
+    assert!(label.is_selectable());
+    stage.backend.borrow_mut().set_text_selectable(&text, false);
+    assert!(!label.is_selectable());
+
+    let selectable = stage.backend.borrow_mut().create_selectable_text("pick me", &a11y);
+    assert!(selectable.widget().clone().downcast::<gtk4::Label>().unwrap().is_selectable());
+}
+
+fn preserves_focus_stops_presses_taking_focus(stage: &mut Stage) {
+    let a11y = AccessibilityProps::default();
+    let mut region = stage.backend.borrow_mut().create_view(&a11y);
+    let button = stage.backend.borrow_mut().create_button(
+        "option",
+        &runtime_shared::IntoAction::into_action(|| {}),
+        None,
+        None,
+        &a11y,
+    );
+    let field =
+        stage.backend.borrow_mut().create_text_input("", None, Rc::new(|_| {}), None, None, false, &a11y);
+    for child in [&button, &field] {
+        stage.backend.borrow_mut().apply_style(child, &Rc::new(StyleRules { width: px(200.0), ..Default::default() }));
+        stage.backend.borrow_mut().insert(&mut region, child.clone());
+    }
+    stage.add(&region, StyleRules { width: px(200.0), ..Default::default() });
+    stage.backend.borrow_mut().finish(stage.root.clone());
+    settle();
+
+    let button_w = button.widget().clone();
+    let entry: gtk4::Entry = field.widget().clone().downcast().expect("an entry");
+    assert!(button_w.gets_focus_on_click(), "a GtkButton takes focus on click by default");
+
+    stage.backend.borrow_mut().mark_preserves_focus(&region);
+    press_in(&region, &button_w);
+    assert!(!button_w.gets_focus_on_click(), "a press in the region moves no focus");
+    press_in(&region, entry.upcast_ref());
+    assert!(entry.gets_focus_on_click(), "a field in the region can still be clicked into");
+
+    stage.backend.borrow_mut().set_preserves_focus(&region, false);
+    assert!(button_w.gets_focus_on_click(), "unmarking restores the widgets");
+    assert!(region
+        .widget()
+        .observe_controllers()
+        .snapshot()
+        .into_iter()
+        .filter_map(|o| o.downcast::<gtk4::EventController>().ok())
+        .all(|c| c.name().as_deref() != Some("idealyst-preserve-focus")));
+
+    stage.backend.borrow_mut().set_preserves_focus(&region, true);
+    press_in(&region, &button_w);
+    assert!(!button_w.gets_focus_on_click(), "and can be turned on again");
+}
+
+fn scroll_end_threshold_moves_the_zone(stage: &mut Stage) {
+    let a11y = AccessibilityProps::default();
+    let scroller = stage.backend.borrow_mut().create_scroll_view(ScrollAxis::Vertical, None, &a11y);
+    let reached = Rc::new(Cell::new(0));
+    let count = reached.clone();
+    stage.backend.borrow_mut().observe_scroll_end(&scroller, false, 10.0, Rc::new(move || count.set(count.get() + 1)));
+    let adj = scroller.widget().clone().downcast::<gtk4::ScrolledWindow>().unwrap().vadjustment();
+    // Detached, so the adjustment is ours: 1000 of content, 100 visible.
+    adj.configure(0.0, 0.0, 1000.0, 1.0, 10.0, 100.0);
+    adj.set_value(800.0);
+    settle();
+    assert_eq!(reached.get(), 0, "100 from the end is outside a zone of 10");
+
+    stage.backend.borrow_mut().update_scroll_end_threshold(&scroller, 200.0);
+    adj.set_value(801.0);
+    settle();
+    assert_eq!(reached.get(), 1, "inside the new zone");
+}
+
+fn text_area_placeholder_and_layout(stage: &mut Stage) {
+    let a11y = AccessibilityProps::default();
+    let area = stage.backend.borrow_mut().create_text_area(
+        "",
+        None,
+        true,
+        Some(1),
+        None,
+        Rc::new(|_| {}),
+        None,
+        &a11y,
+    );
+    stage.add(&area, StyleRules { width: px(200.0), ..Default::default() });
+    stage.backend.borrow_mut().finish(stage.root.clone());
+    settle();
+    let scrolled: gtk4::ScrolledWindow = area.widget().clone().downcast().unwrap();
+    let view: gtk4::TextView = find(area.widget()).expect("a text view");
+    let height = || stage.backend.borrow().node_frame(area.id()).expect("framed").3;
+    let one_row = height();
+
+    stage.backend.borrow_mut().update_text_area_placeholder(&area, Some("hint"));
+    let label: gtk4::Label = find(view.upcast_ref()).expect("a placeholder label");
+    assert_eq!(label.text(), "hint");
+    assert!(label.is_visible(), "an empty area shows it");
+    stage.backend.borrow_mut().update_text_area_placeholder(&area, Some("other"));
+    assert_eq!(label.text(), "other");
+    stage.backend.borrow_mut().update_text_area_placeholder(&area, None);
+    assert!(find::<gtk4::Label>(view.upcast_ref()).is_none());
+
+    stage.backend.borrow_mut().update_text_area_layout(&area, true, Some(5), None);
+    settle();
+    assert!(height() > one_row * 3.0, "five rows: {} vs {one_row}", height());
+
+    stage.backend.borrow_mut().update_text_area_layout(&area, false, None, None);
+    settle();
+    assert_eq!(view.wrap_mode(), gtk4::WrapMode::None);
+    assert_eq!(scrolled.hscrollbar_policy(), gtk4::PolicyType::Automatic);
+
+    stage.backend.borrow_mut().update_text_area_layout(&area, true, Some(1), None);
+    settle();
+    assert_eq!(view.wrap_mode(), gtk4::WrapMode::WordChar);
+    assert_eq!(scrolled.hscrollbar_policy(), gtk4::PolicyType::Never);
+    assert_eq!(height(), one_row);
+}
+
+fn slider_range_changes_in_place(stage: &mut Stage) {
+    let a11y = AccessibilityProps::default();
+    let reported = Rc::new(Cell::new(0));
+    let count = reported.clone();
+    let slider = stage.backend.borrow_mut().create_slider(
+        0.5,
+        0.0,
+        1.0,
+        None,
+        Rc::new(move |_| count.set(count.get() + 1)),
+        &a11y,
+    );
+    let scale: gtk4::Scale = slider.widget().clone().downcast().unwrap();
+
+    stage.backend.borrow_mut().update_slider_range(&slider, 10.0, 20.0, Some(2.0));
+    let adj = scale.adjustment();
+    assert_eq!((adj.lower(), adj.upper(), adj.step_increment()), (10.0, 20.0, 2.0));
+    assert_eq!(scale.digits(), 0);
+    assert_eq!(reported.get(), 0, "clamping the value is not the user's change");
+    stage.backend.borrow_mut().update_slider_value(&slider, 14.0);
+    assert_eq!(scale.value(), 14.0);
+}
+
+fn spinner_color_follows_its_prop(stage: &mut Stage) {
+    let a11y = AccessibilityProps::default();
+    let red = Color("#ff0000".into());
+    let spinner = stage.backend.borrow_mut().create_activity_indicator(ActivityIndicatorSize::Small, None, &a11y);
+    stage.add(
+        &spinner,
+        StyleRules { color: Some(Tokenized::Literal(Color("#00ff00".into()))), ..Default::default() },
+    );
+    stage.backend.borrow_mut().finish(stage.root.clone());
+    let rgb = |w: &gtk4::Widget| {
+        settle();
+        let c = w.color();
+        [c.red(), c.green(), c.blue()]
+    };
+    let widget = spinner.widget().clone();
+    assert_eq!(rgb(&widget), [0.0, 1.0, 0.0], "the style's colour");
+    stage.backend.borrow_mut().update_activity_indicator_color(&spinner, Some(&red));
+    assert_eq!(rgb(&widget), [1.0, 0.0, 0.0], "the prop's colour");
+    stage.backend.borrow_mut().update_activity_indicator_color(&spinner, None);
+    assert_eq!(rgb(&widget), [0.0, 1.0, 0.0], "back to the style's");
+}
+
+fn portal_target_and_trap_focus(stage: &mut Stage) {
+    let a11y = AccessibilityProps::default();
+    let mut portal = stage.backend.borrow_mut().create_portal(
+        PortalTarget::Viewport(ViewportPlacement::Center),
+        None,
+        false,
+        &a11y,
+    );
+    let content = stage.backend.borrow_mut().create_view(&a11y);
+    stage.backend.borrow_mut().apply_style(
+        &content,
+        &Rc::new(StyleRules { width: px(100.0), height: px(100.0), ..Default::default() }),
+    );
+    stage.backend.borrow_mut().insert(&mut portal, content.clone());
+    settle();
+    let top = |s: &Stage| s.backend.borrow().node_frame(content.id()).expect("framed").1;
+    let centred = top(stage);
+    assert!(centred > 0.0, "centred content sits below the top: {centred}");
+
+    stage
+        .backend
+        .borrow_mut()
+        .update_portal_target(&portal, PortalTarget::Viewport(ViewportPlacement::Top));
+    settle();
+    assert_eq!(top(stage), 0.0, "placed again");
+
+    assert!(!portal.widget().is_focusable());
+    stage.backend.borrow_mut().update_portal_trap_focus(&portal, true);
+    assert!(portal.widget().is_focusable());
+    stage.backend.borrow_mut().update_portal_trap_focus(&portal, false);
+    assert!(!portal.widget().is_focusable());
+    stage.backend.borrow_mut().release_portal(&portal);
+}
+
+fn virtualizer_layout_and_start_threshold() {
+    const ROW: f32 = 50.0;
+    let mut stage = stage();
+    let rows: Rc<RefCell<Vec<(usize, LinuxNode)>>> = Rc::default();
+    let callbacks = VirtualizerCallbacks {
+        item_count: Rc::new(|| 40),
+        item_key: Rc::new(|i| i as u64),
+        item_size: Rc::new(|_| ROW),
+        measure_sizes: false,
+        mount_item: {
+            let (backend, rows) = (stage.backend.clone(), rows.clone());
+            Rc::new(move |i| {
+                let row = backend.borrow_mut().create_view(&AccessibilityProps::default());
+                rows.borrow_mut().push((i, row.clone()));
+                (row, i as u64 + 1)
+            })
+        },
+        release_item: Rc::new(|_| {}),
+        set_measured_size: Rc::new(|_, _| {}),
+        on_scroll: None,
+        item_changed: None,
+    };
+    let layout = VirtualLayout::default();
+    let list = stage.backend.borrow_mut().create_virtualizer(callbacks, 0.0, layout, &AccessibilityProps::default());
+    let started = Rc::new(Cell::new(0));
+    let count = started.clone();
+    stage.backend.borrow_mut().configure_virtualizer_anchor(
+        &list,
+        VirtualizerAnchor {
+            anchor: ListAnchor::Start,
+            on_start_reached: Some(Rc::new(move || count.set(count.get() + 1))),
+            start_reached_threshold: 0.0,
+            ..Default::default()
+        },
+    );
+    let handle: VirtualizerHandle = stage.backend.borrow().make_virtualizer_handle(&list);
+    stage.add(&list, StyleRules { width: px(300.0), height: px(300.0), ..Default::default() });
+    stage.backend.borrow_mut().finish(stage.root.clone());
+    stage.window.set_child(Some(stage.root.widget()));
+    stage.window.present();
+    settle();
+
+    let highest = || rows.borrow().iter().map(|(i, _)| *i).max().expect("rows mounted");
+    let slot_y = |i: usize| {
+        let id = rows.borrow().iter().rev().find(|(j, _)| *j == i).expect("mounted").1.id();
+        stage.backend.borrow().node_frame(id).expect("framed").1
+    };
+    let narrow = highest();
+    assert_eq!(slot_y(1), ROW);
+
+    let wider = VirtualLayout { main_spacing: 10.0, ..layout };
+    stage.backend.borrow_mut().update_virtualizer_layout(&list, 1.0, wider);
+    settle();
+    assert_eq!(slot_y(1), ROW + 10.0, "rows are spaced again");
+    assert!(highest() > narrow, "a larger overscan mounts more rows");
+
+    handle.scroll_to(0.0, 500.0);
+    settle();
+    let before = started.get();
+    stage.backend.borrow_mut().update_virtualizer_start_threshold(&list, 600.0);
+    handle.scroll_to(0.0, 490.0);
+    settle();
+    assert_eq!(started.get(), before + 1, "490 from the start is inside a zone of 600");
+    stage.window.close();
+}
+
+#[test]
+fn live_setters_write_into_the_existing_widgets() {
+    if gtk4::init().is_err() {
+        eprintln!("SKIP: no display / GTK init failed");
+        return;
+    }
+    let mut s = stage();
+    s.window.set_child(Some(s.root.widget()));
+    s.window.present();
+
+    pressable_activation_switches_in_place(&mut s);
+    text_selectable_toggles_the_label(&mut s);
+    preserves_focus_stops_presses_taking_focus(&mut s);
+    scroll_end_threshold_moves_the_zone(&mut s);
+    text_area_placeholder_and_layout(&mut s);
+    slider_range_changes_in_place(&mut s);
+    spinner_color_follows_its_prop(&mut s);
+    portal_target_and_trap_focus(&mut s);
+    s.window.close();
+    virtualizer_layout_and_start_threshold();
+}

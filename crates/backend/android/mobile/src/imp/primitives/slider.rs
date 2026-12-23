@@ -6,25 +6,20 @@ use backend_android_core::helpers::apply_default_layout_params;
 use crate::imp::{with_env, AndroidBackend};
 use jni::objects::{GlobalRef, JValue};
 use jni::sys::jlong;
+use crate::slider_policy::SliderRange;
+use std::cell::Cell;
 use std::rc::Rc;
 
 pub(crate) fn create(
     b: &AndroidBackend,
     initial_value: f32,
-    min: f32,
-    max: f32,
-    step: Option<f32>,
+    range: Rc<Cell<SliderRange>>,
     on_change: Rc<dyn Fn(f32)>,
 ) -> GlobalRef {
-    // SeekBar is the simplest native slider widget. Its progress is
-    // an integer in [0, max], so we scale our f32 value range to that
-    // integer range and reverse the mapping in the listener. Step is
-    // forwarded too — the framework applies the snap in its on_change
-    // wrapper before we get here, so we just pick a reasonable
-    // integer resolution.
-    //
-    // Resolution: 1000 integer steps if continuous; otherwise use
-    // enough steps to cover the requested step granularity.
+    // SeekBar is the simplest native slider widget. Its progress is an
+    // integer in [0, max], so the f32 range is scaled onto it
+    // (`SliderRange`) and mapped back in the listener. The framework snaps
+    // to `step` in its `on_change` wrapper.
     with_env(|env| {
         let class = env.find_class("android/widget/SeekBar").unwrap();
         let local = env
@@ -34,21 +29,11 @@ pub(crate) fn create(
                 &[JValue::Object(&b.context.as_obj())],
             )
             .unwrap();
-        let resolution = match step {
-            Some(s) if s > 0.0 => ((max - min) / s).round().max(1.0) as i32,
-            _ => 1000,
-        };
-        let _ = env.call_method(&local, "setMax", "(I)V", &[JValue::Int(resolution)]);
-        let initial_int =
-            ((initial_value - min) / (max - min) * resolution as f32).round() as i32;
-        let _ = env.call_method(&local, "setProgress", "(I)V", &[JValue::Int(initial_int)]);
+        let at = range.get();
+        let _ = env.call_method(&local, "setMax", "(I)V", &[JValue::Int(at.resolution)]);
+        let _ = env.call_method(&local, "setProgress", "(I)V", &[JValue::Int(at.progress(initial_value))]);
         // Wire the listener via Kotlin trampoline.
-        let ptr: jlong = leak(SliderChangeCallback {
-            on_change,
-            min,
-            max,
-            resolution,
-        });
+        let ptr: jlong = leak(SliderChangeCallback { on_change, range });
         let listener_class = env
             .find_class("io/idealyst/runtime/RustSliderListener")
             .unwrap();
@@ -66,11 +51,19 @@ pub(crate) fn create(
     })
 }
 
-pub(crate) fn update_value(_node: &GlobalRef, _value: f32) {
-    // Without min/max here we can't convert back to integer progress
-    // generically. For v1 we accept that the framework-side
-    // controlled write-back doesn't refresh SeekBar visually after
-    // on_change — Android's SeekBar tracks user drag visually itself,
-    // so this only matters when the parent programmatically `.set()`s
-    // a value. Worth revisiting when this becomes an issue.
+fn set_int(node: &GlobalRef, method: &str, value: i32) {
+    with_env(|env| {
+        let _ = env.call_method(node.as_obj(), method, "(I)V", &[JValue::Int(value)]);
+        let _ = env.exception_clear();
+    });
+}
+
+/// Show `progress`. The listener ignores it (`fromUser = false`).
+pub(crate) fn update_value(node: &GlobalRef, progress: i32) {
+    set_int(node, "setProgress", progress);
+}
+
+/// A live range: the number of integer steps it maps onto.
+pub(crate) fn set_resolution(node: &GlobalRef, resolution: i32) {
+    set_int(node, "setMax", resolution);
 }

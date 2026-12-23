@@ -116,9 +116,7 @@ pub(crate) struct ToggleChangeCallback(pub(crate) Rc<dyn Fn(bool)>);
 /// [min, max] f32 range before invoking the closure.
 pub(crate) struct SliderChangeCallback {
     pub(crate) on_change: Rc<dyn Fn(f32)>,
-    pub(crate) min: f32,
-    pub(crate) max: f32,
-    pub(crate) resolution: i32,
+    pub(crate) range: Rc<std::cell::Cell<crate::slider_policy::SliderRange>>,
 }
 
 /// Portal dismiss callback. JVM-side `RustOverlayDismissListener`

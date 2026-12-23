@@ -561,7 +561,7 @@ class RustEndAnchorListener(private val key: Long) : RecyclerView.OnScrollListen
 class RustLinearLayoutManager(
     context: Context,
     orientation: Int,
-    private val overscanFactor: Float,
+    var overscanFactor: Float,
 ) : LinearLayoutManager(context, orientation, false), RustAnchoredLayoutManager {
     override var anchorKey: Long = 0L
     override val anchorDensity: Float = context.resources.displayMetrics.density
@@ -589,7 +589,7 @@ class RustGridLayoutManager(
     context: Context,
     spanCount: Int,
     orientation: Int,
-    private val overscanFactor: Float,
+    var overscanFactor: Float,
 ) : GridLayoutManager(context, spanCount, orientation, false), RustAnchoredLayoutManager {
     override var anchorKey: Long = 0L
     override val anchorDensity: Float = context.resources.displayMetrics.density
@@ -621,7 +621,7 @@ class RustAutofitGridLayoutManager(
     minCrossDp: Float,
     crossSpacingDp: Float,
     orientation: Int,
-    private val overscanFactor: Float,
+    var overscanFactor: Float,
 ) : GridLayoutManager(context, 1, orientation, false), RustAnchoredLayoutManager {
     override var anchorKey: Long = 0L
     private val density = context.resources.displayMetrics.density
@@ -667,8 +667,14 @@ class RustGridSpacingDecoration(
     private val orientation: Int,
 ) : RecyclerView.ItemDecoration() {
     private var density = 1f
-    private val mainDpRaw = mainDp
-    private val crossDpRaw = crossDp
+    private var mainDpRaw = mainDp
+    private var crossDpRaw = crossDp
+
+    /** A live `gap` / `spacing`; the caller invalidates the decorations. */
+    fun set(mainDp: Float, crossDp: Float) {
+        mainDpRaw = mainDp
+        crossDpRaw = crossDp
+    }
 
     override fun getItemOffsets(
         outRect: Rect,

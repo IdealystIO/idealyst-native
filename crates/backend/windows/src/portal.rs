@@ -28,10 +28,10 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use runtime_shared::primitives::portal::{
-    anchored_container_rules, viewport_container_rules, AnchorTarget, AnchoredPlacer, PortalTarget,
-    ViewportRect, ANCHOR_EDGE_GAP,
+    anchored_container_rules, viewport_container_rules, AnchorTarget, AnchoredPlacer, ElementAlign, ElementSide,
+    PortalTarget, ViewportRect, ANCHOR_EDGE_GAP,
 };
-use runtime_shared::StyleRules;
+use runtime_shared::{EdgeInsets, StyleRules};
 
 use crate::WindowsBackend;
 
@@ -40,14 +40,39 @@ pub(crate) struct Entry {
     pub(crate) base: StyleRules,
     pub(crate) on_dismiss: Option<Rc<dyn Fn()>>,
     pub(crate) anchor: Option<Anchor>,
+    /// The portal's own style as last applied.
+    pub(crate) style: Option<Rc<StyleRules>>,
 }
 
 pub(crate) struct Anchor {
     target: AnchorTarget,
     placer: AnchoredPlacer,
+    /// What the placer was built from, to tell a changed intent from a
+    /// re-sent one.
+    intent: Intent,
     /// Where the content was last placed (container-relative = client
     /// coordinates). `None` until the anchor has been measured.
     pub(crate) at: Option<(f32, f32)>,
+}
+
+type Intent = (ElementSide, ElementAlign, f32, EdgeInsets);
+
+/// The rules and anchor a target asks for.
+fn resolve(target: &PortalTarget) -> (StyleRules, Option<Anchor>) {
+    match target {
+        PortalTarget::Viewport(p) => (viewport_container_rules(*p), None),
+        PortalTarget::Anchor { target, side, align, offset, collision_insets } => (
+            anchored_container_rules(),
+            Some(Anchor {
+                target: target.clone(),
+                placer: AnchoredPlacer::new(*side, *align, *offset, ANCHOR_EDGE_GAP)
+                    .with_collision_insets(*collision_insets),
+                intent: (*side, *align, *offset, *collision_insets),
+                at: None,
+            }),
+        ),
+        PortalTarget::Named(_) => (StyleRules::default(), None),
+    }
 }
 
 /// The portals of one backend, in creation (paint) order.
@@ -87,22 +112,34 @@ impl Portals {
     }
 
     pub(crate) fn add(&mut self, id: u64, target: &PortalTarget, on_dismiss: Option<Rc<dyn Fn()>>) -> StyleRules {
-        let (base, anchor) = match target {
-            PortalTarget::Viewport(p) => (viewport_container_rules(*p), None),
-            PortalTarget::Anchor { target, side, align, offset, collision_insets } => (
-                anchored_container_rules(),
-                Some(Anchor {
-                    target: target.clone(),
-                    placer: AnchoredPlacer::new(*side, *align, *offset, ANCHOR_EDGE_GAP)
-                        .with_collision_insets(*collision_insets),
-                    at: None,
-                }),
-            ),
-            PortalTarget::Named(_) => (StyleRules::default(), None),
-        };
+        let (base, anchor) = resolve(target);
         self.order.push(id);
-        self.entries.insert(id, Entry { base: base.clone(), on_dismiss, anchor });
+        self.entries.insert(id, Entry { base: base.clone(), on_dismiss, anchor, style: None });
         base
+    }
+
+    pub(crate) fn set_style(&mut self, id: u64, style: Rc<StyleRules>) {
+        if let Some(e) = self.entries.get_mut(&id) {
+            e.style = Some(style);
+        }
+    }
+
+    /// A live target: the new container rules, or `None` for a node that is
+    /// no portal. The placer is kept while the intent is the same, since it
+    /// remembers the side it settled on; a changed one starts from the last
+    /// placement, so the content doesn't blink.
+    pub(crate) fn update(&mut self, id: u64, target: &PortalTarget) -> Option<StyleRules> {
+        let entry = self.entries.get_mut(&id)?;
+        let (base, mut anchor) = resolve(target);
+        if let (Some(new), Some(old)) = (&mut anchor, entry.anchor.take()) {
+            new.at = old.at;
+            if new.intent == old.intent {
+                new.placer = old.placer;
+            }
+        }
+        entry.anchor = anchor;
+        entry.base = base.clone();
+        Some(base)
     }
 
     pub(crate) fn remove(&mut self, id: u64) {

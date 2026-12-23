@@ -717,6 +717,10 @@ impl caps::ViewOps for WindowsBackend {
 /// the hit chain (`crate::view_input`). Wrapped to flush after author
 /// code, like every other dispatch site here.
 impl caps::InputOps for WindowsBackend {
+    fn set_preserves_focus(&mut self, node: &Self::Node, preserve: bool) {
+        crate::focus_view::set_preserves_focus(self, node.id, preserve);
+    }
+
     fn install_touch_handler(&mut self, node: &Self::Node, handler: TouchHandler) {
         let f = handler;
         let handler: TouchHandler = Rc::new(move |ev| {
@@ -796,6 +800,16 @@ impl caps::InputOps for WindowsBackend {
 }
 
 impl caps::PressableOps for WindowsBackend {
+    /// `on_press` is the callback the node already holds.
+    fn set_pressable_activation(
+        &mut self,
+        node: &Self::Node,
+        _on_press: Rc<dyn Fn()>,
+        activation: runtime_shared::PressActivation,
+    ) {
+        WindowsBackend::set_pressable_activation(self, node, activation)
+    }
+
     fn create_pressable(&mut self, on_click: Rc<dyn Fn()>, _a11y: &AccessibilityProps) -> Self::Node {
         // Wrap the author callback so ONE deduped flush microtask is queued
         // after it returns — the flush is not implicit.
@@ -819,6 +833,9 @@ impl caps::PressableOps for WindowsBackend {
 // ---------------------------------------------------------------------------
 
 impl caps::TextOps for WindowsBackend {
+    /// Painted text has no selection, as at creation.
+    fn set_text_selectable(&mut self, _node: &Self::Node, _selectable: bool) {}
+
     fn font_metrics(&self, spec: &runtime_shared::FontSpec) -> Option<runtime_shared::FontMetrics> {
         Some(WindowsBackend::font_metrics_impl(self, spec))
     }
@@ -842,6 +859,15 @@ impl caps::TextOps for WindowsBackend {
 }
 
 impl caps::ButtonOps for WindowsBackend {
+    /// No icons drawn, as at creation.
+    fn update_button_icons(
+        &mut self,
+        _node: &Self::Node,
+        _leading: Option<&primitives::icon::IconData>,
+        _trailing: Option<&primitives::icon::IconData>,
+    ) {
+    }
+
     fn create_button(
         &mut self,
         label: &str,
@@ -932,6 +958,9 @@ impl caps::IconOps for WindowsBackend {
 }
 
 impl caps::LinkOps for WindowsBackend {
+    /// A desktop window has no new tab, as at creation.
+    fn update_link_new_tab(&mut self, _node: &Self::Node, _new_tab: bool) {}
+
     fn create_link(
         &mut self,
         config: primitives::link::LinkConfig,
@@ -955,6 +984,16 @@ impl caps::LinkOps for WindowsBackend {
 // ---------------------------------------------------------------------------
 
 impl caps::TextInputOps for WindowsBackend {
+    /// A multiline `EDIT` has no cue banner, so none is drawn, as at
+    /// creation.
+    fn update_text_area_placeholder(&mut self, _node: &Self::Node, _placeholder: Option<&str>) {}
+
+    /// `wrap` is set at creation on Windows: a multiline `EDIT` fixes word
+    /// wrap when the control is made. `min_rows` / `max_rows` are live.
+    fn update_text_area_layout(&mut self, node: &Self::Node, _wrap: bool, min_rows: Option<u32>, max_rows: Option<u32>) {
+        WindowsBackend::update_text_area_rows(self, node, min_rows, max_rows)
+    }
+
     fn create_text_input(
         &mut self,
         initial_value: &str,
@@ -1070,6 +1109,14 @@ impl caps::ToggleOps for WindowsBackend {
 }
 
 impl caps::SliderOps for WindowsBackend {
+    fn update_slider_range(&mut self, node: &Self::Node, min: f32, max: f32, _step: Option<f32>) {
+        WindowsBackend::update_slider_range(self, node, min, max)
+    }
+
+    fn update_slider_value(&mut self, node: &Self::Node, value: f32) {
+        WindowsBackend::update_slider_value(self, node, value)
+    }
+
     fn create_slider(
         &mut self,
         _initial_value: f32,
@@ -1093,6 +1140,10 @@ impl caps::SliderOps for WindowsBackend {
 }
 
 impl caps::ActivityIndicatorOps for WindowsBackend {
+    fn update_activity_indicator_color(&mut self, node: &Self::Node, color: Option<&Color>) {
+        WindowsBackend::update_activity_indicator_color(self, node, color)
+    }
+
     fn create_activity_indicator(
         &mut self,
         _size: runtime_shared::primitives::activity_indicator::ActivityIndicatorSize,
@@ -1116,6 +1167,10 @@ impl caps::ActivityIndicatorOps for WindowsBackend {
 // ---------------------------------------------------------------------------
 
 impl caps::ScrollOps for WindowsBackend {
+    fn update_scroll_end_threshold(&mut self, node: &Self::Node, px: f32) {
+        WindowsBackend::update_scroll_end_threshold(self, node, px)
+    }
+
     fn create_scroll_view(
         &mut self,
         axis: runtime_shared::ScrollAxis,
@@ -1158,7 +1213,10 @@ impl caps::ScrollOps for WindowsBackend {
     }
 }
 
-impl caps::SafeAreaOps for WindowsBackend {}
+impl caps::SafeAreaOps for WindowsBackend {
+    /// No soft keyboard to avoid.
+    fn update_keyboard_avoiding(&mut self, _node: &Self::Node, _avoid: runtime_shared::KeyboardAvoid) {}
+}
 
 // No two-axis grid engine on this backend yet; every `GridOps`
 // method defaults, so `virtual_grid` reports itself as an
@@ -1166,6 +1224,19 @@ impl caps::SafeAreaOps for WindowsBackend {}
 impl caps::GridOps for WindowsBackend {}
 
 impl caps::VirtualizerOps for WindowsBackend {
+    fn update_virtualizer_layout(
+        &mut self,
+        node: &Self::Node,
+        overscan: f32,
+        layout: primitives::virtualizer::VirtualLayout,
+    ) {
+        WindowsBackend::update_virtualizer_layout(self, node, overscan, layout)
+    }
+
+    fn update_virtualizer_start_threshold(&mut self, node: &Self::Node, px: f32) {
+        WindowsBackend::update_virtualizer_start_threshold(self, node, px)
+    }
+
     fn create_virtualizer(
         &mut self,
         callbacks: VirtualizerCallbacks<Self::Node>,
@@ -1316,6 +1387,13 @@ impl caps::GraphicsOps for WindowsBackend {
 }
 
 impl caps::PortalOps for WindowsBackend {
+    fn update_portal_target(&mut self, node: &Self::Node, target: primitives::portal::PortalTarget) {
+        WindowsBackend::update_portal_target(self, node, target)
+    }
+
+    /// Focus trapping is not modelled, as at creation.
+    fn update_portal_trap_focus(&mut self, _node: &Self::Node, _trap: bool) {}
+
     fn create_portal(
         &mut self,
         _target: primitives::portal::PortalTarget,

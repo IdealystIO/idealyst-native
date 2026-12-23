@@ -6,7 +6,8 @@ import android.view.MotionEvent
 import android.widget.FrameLayout
 
 /**
- * The container behind a `pressable` with `PressActivation::Down`: the same
+ * The container behind a `pressable`. With [pressDown] off it is a plain
+ * clickable `FrameLayout`; on (`PressActivation::Down`) it is the same
  * clickable `FrameLayout` a release-mode pressable is, with the same
  * `RustClickListener` as its `OnClickListener`, except a primary pointer
  * press activates it on `ACTION_DOWN` instead of on the release.
@@ -42,10 +43,21 @@ class RustPressDownLayout(context: Context) : FrameLayout(context) {
     /** A primary press is in progress (from its down to its up / cancel). */
     private var pressing = false
 
+    /**
+     * Whether this pressable fires on the press (`PressActivation::Down`) or,
+     * `false`, on the release like any clickable view. Set from Rust, at
+     * creation and on a live `activation`.
+     */
+    var pressDown = true
+
+    /** [pressDown] as it was at the gesture's down: one gesture keeps one mode. */
+    private var gestureDown = true
+
     // performClick IS called — on the down, which is the point of this class.
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (!isEnabled) return super.onTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) gestureDown = pressDown
+        if (!isEnabled || !gestureDown) return super.onTouchEvent(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 pressing = isPrimaryPress(event)

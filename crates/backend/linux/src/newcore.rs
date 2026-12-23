@@ -820,6 +820,14 @@ impl caps::ViewOps for LinuxBackend {
 }
 
 impl caps::InputOps for LinuxBackend {
+    fn mark_preserves_focus(&mut self, node: &Self::Node) {
+        LinuxBackend::set_preserves_focus(self, node, true)
+    }
+
+    fn set_preserves_focus(&mut self, node: &Self::Node, preserve: bool) {
+        LinuxBackend::set_preserves_focus(self, node, preserve)
+    }
+
     fn install_touch_handler(&mut self, node: &Self::Node, handler: runtime_shared::TouchHandler) {
         // Dispatch-site glue, same as every other author callback here.
         // These two can't use `flushing0`/`flushing1`: they RETURN a
@@ -918,6 +926,16 @@ impl caps::InputOps for LinuxBackend {
 }
 
 impl caps::PressableOps for LinuxBackend {
+    /// `on_press` is the callback the node already holds.
+    fn set_pressable_activation(
+        &mut self,
+        node: &Self::Node,
+        _on_press: Rc<dyn Fn()>,
+        activation: runtime_shared::PressActivation,
+    ) {
+        LinuxBackend::set_pressable_activation(self, node, activation)
+    }
+
     /// Real handle, so a `Pressable` can be an overlay's anchor target.
     /// The default returns a NO-OP handle whose `rect()` is the zero rect —
     /// silently pinning every popover anchored to it at the window origin.
@@ -943,6 +961,22 @@ impl caps::PressableOps for LinuxBackend {
 // ---------------------------------------------------------------------------
 
 impl caps::TextOps for LinuxBackend {
+    fn set_text_selectable(&mut self, node: &Self::Node, selectable: bool) {
+        LinuxBackend::set_text_selectable(self, node, selectable)
+    }
+
+    fn create_selectable_text(&mut self, content: &str, a11y: &AccessibilityProps) -> Self::Node {
+        let node = LinuxBackend::create_text(self, content, a11y);
+        LinuxBackend::set_text_selectable(self, &node, true);
+        node
+    }
+
+    fn create_selectable_styled_text(&mut self, runs: &[runtime_shared::TextRun], a11y: &AccessibilityProps) -> Self::Node {
+        let node = caps::TextOps::create_styled_text(self, runs, a11y);
+        LinuxBackend::set_text_selectable(self, &node, true);
+        node
+    }
+
     fn font_metrics(&self, spec: &runtime_shared::FontSpec) -> Option<runtime_shared::FontMetrics> {
         Some(crate::text::font_metrics(spec))
     }
@@ -995,6 +1029,15 @@ impl LinuxBackend {
 }
 
 impl caps::ButtonOps for LinuxBackend {
+    /// No icons drawn, as at creation.
+    fn update_button_icons(
+        &mut self,
+        _node: &Self::Node,
+        _leading: Option<&runtime_shared::primitives::icon::IconData>,
+        _trailing: Option<&runtime_shared::primitives::icon::IconData>,
+    ) {
+    }
+
     /// Real handle, so a `Button` can be an overlay's anchor target — the
     /// `bind_to` in `Popover(target = AnchorTarget::from(trigger))`. Without
     /// this the default no-op handle reports a zero rect and the popover
@@ -1104,6 +1147,9 @@ impl caps::IconOps for LinuxBackend {
 }
 
 impl caps::LinkOps for LinuxBackend {
+    /// A desktop window has no new tab, as at creation.
+    fn update_link_new_tab(&mut self, _node: &Self::Node, _new_tab: bool) {}
+
     fn create_link(
         &mut self,
         config: runtime_shared::primitives::link::LinkConfig,
@@ -1132,6 +1178,14 @@ impl caps::LinkOps for LinuxBackend {
 // ---------------------------------------------------------------------------
 
 impl caps::TextInputOps for LinuxBackend {
+    fn update_text_area_placeholder(&mut self, node: &Self::Node, placeholder: Option<&str>) {
+        LinuxBackend::update_text_area_placeholder(self, node, placeholder)
+    }
+
+    fn update_text_area_layout(&mut self, node: &Self::Node, wrap: bool, min_rows: Option<u32>, max_rows: Option<u32>) {
+        LinuxBackend::update_text_area_layout(self, node, wrap, min_rows, max_rows)
+    }
+
     fn create_text_input(
         &mut self,
         initial_value: &str,
@@ -1237,6 +1291,10 @@ impl caps::ToggleOps for LinuxBackend {
 }
 
 impl caps::SliderOps for LinuxBackend {
+    fn update_slider_range(&mut self, node: &Self::Node, min: f32, max: f32, step: Option<f32>) {
+        LinuxBackend::update_slider_range(self, node, min, max, step)
+    }
+
     fn create_slider(
         &mut self,
         initial_value: f32,
@@ -1260,6 +1318,10 @@ impl caps::SliderOps for LinuxBackend {
 }
 
 impl caps::ActivityIndicatorOps for LinuxBackend {
+    fn update_activity_indicator_color(&mut self, node: &Self::Node, color: Option<&runtime_shared::Color>) {
+        LinuxBackend::update_activity_indicator_color(self, node, color)
+    }
+
     fn create_activity_indicator(
         &mut self,
         _size: runtime_shared::primitives::activity_indicator::ActivityIndicatorSize,
@@ -1283,6 +1345,10 @@ impl caps::ActivityIndicatorOps for LinuxBackend {
 // ---------------------------------------------------------------------------
 
 impl caps::ScrollOps for LinuxBackend {
+    fn update_scroll_end_threshold(&mut self, node: &Self::Node, px: f32) {
+        LinuxBackend::update_scroll_end_threshold(self, node, px)
+    }
+
     /// The `ScrolledWindow`'s adjustment values; `(0, 0)` for a node that
     /// isn't one. Read by the robot's scroll state and the navigator's
     /// scroll snapshot.
@@ -1348,7 +1414,10 @@ impl caps::ScrollOps for LinuxBackend {
     }
 }
 
-impl caps::SafeAreaOps for LinuxBackend {}
+impl caps::SafeAreaOps for LinuxBackend {
+    /// No soft keyboard to avoid.
+    fn update_keyboard_avoiding(&mut self, _node: &Self::Node, _avoid: runtime_shared::KeyboardAvoid) {}
+}
 
 // No two-axis grid engine on this backend yet; every `GridOps`
 // method defaults, so `virtual_grid` reports itself as an
@@ -1356,6 +1425,19 @@ impl caps::SafeAreaOps for LinuxBackend {}
 impl caps::GridOps for LinuxBackend {}
 
 impl caps::VirtualizerOps for LinuxBackend {
+    fn update_virtualizer_layout(
+        &mut self,
+        node: &Self::Node,
+        overscan: f32,
+        layout: runtime_shared::primitives::virtualizer::VirtualLayout,
+    ) {
+        LinuxBackend::update_virtualizer_layout(self, node, overscan, layout)
+    }
+
+    fn update_virtualizer_start_threshold(&mut self, node: &Self::Node, px: f32) {
+        LinuxBackend::update_virtualizer_start_threshold(self, node, px)
+    }
+
     fn virtualizer_data_changed(&mut self, node: &Self::Node) {
         // Real GTK body; the caps default here is a silent no-op.
         LinuxBackend::virtualizer_data_changed(self, node)
@@ -1482,6 +1564,14 @@ impl caps::GraphicsOps for LinuxBackend {
 }
 
 impl caps::PortalOps for LinuxBackend {
+    fn update_portal_target(&mut self, node: &Self::Node, target: runtime_shared::primitives::portal::PortalTarget) {
+        LinuxBackend::update_portal_target(self, node, target)
+    }
+
+    fn update_portal_trap_focus(&mut self, node: &Self::Node, trap: bool) {
+        LinuxBackend::update_portal_trap_focus(self, node, trap)
+    }
+
     fn release_portal(&mut self, node: &Self::Node) {
         // Real GTK body; the caps default here is a silent no-op.
         LinuxBackend::release_portal(self, node)

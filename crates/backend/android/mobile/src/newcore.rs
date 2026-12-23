@@ -1109,6 +1109,10 @@ mod native {
     }
 
     impl caps::InputOps for AndroidBackend {
+        fn set_preserves_focus(&mut self, node: &Self::Node, preserve: bool) {
+            AndroidBackend::set_preserves_focus_impl(self, node, preserve)
+        }
+
         fn install_touch_handler(&mut self, node: &Self::Node, handler: TouchHandler) {
             // Dispatch-site glue (module docs): flush after author code.
             let handler: TouchHandler = {
@@ -1161,6 +1165,16 @@ mod native {
     }
 
     impl caps::PressableOps for AndroidBackend {
+        /// `on_press` is the callback the node already holds.
+        fn set_pressable_activation(
+            &mut self,
+            node: &Self::Node,
+            _on_press: Rc<dyn Fn()>,
+            activation: runtime_shared::PressActivation,
+        ) {
+            AndroidBackend::set_pressable_activation_impl(self, node, activation)
+        }
+
         fn create_pressable(
             &mut self,
             on_click: Rc<dyn Fn()>,
@@ -1187,6 +1201,23 @@ mod native {
     // -----------------------------------------------------------------------
 
     impl caps::TextOps for AndroidBackend {
+        /// A live `selectable` needs the `TextView`, which alone can select.
+        fn create_switchable_text(&mut self, content: &str, selectable: bool, a11y: &AccessibilityProps) -> Self::Node {
+            let node = AndroidBackend::create_text_impl(self, content, a11y, true);
+            AndroidBackend::set_text_selectable_impl(self, &node, selectable);
+            node
+        }
+
+        fn create_switchable_styled_text(&mut self, runs: &[TextRun], selectable: bool, a11y: &AccessibilityProps) -> Self::Node {
+            let node = AndroidBackend::create_styled_text_impl(self, runs, a11y, true);
+            AndroidBackend::set_text_selectable_impl(self, &node, selectable);
+            node
+        }
+
+        fn set_text_selectable(&mut self, node: &Self::Node, selectable: bool) {
+            AndroidBackend::set_text_selectable_impl(self, node, selectable)
+        }
+
         fn font_metrics(&self, spec: &runtime_shared::FontSpec) -> Option<runtime_shared::FontMetrics> {
             AndroidBackend::font_metrics_impl(self, spec)
         }
@@ -1228,6 +1259,15 @@ mod native {
     }
 
     impl caps::ButtonOps for AndroidBackend {
+        /// No icons drawn, as at creation.
+        fn update_button_icons(
+            &mut self,
+            _node: &Self::Node,
+            _leading: Option<&runtime_shared::primitives::icon::IconData>,
+            _trailing: Option<&runtime_shared::primitives::icon::IconData>,
+        ) {
+        }
+
         fn create_button(
             &mut self,
             label: &str,
@@ -1343,6 +1383,9 @@ mod native {
     }
 
     impl caps::LinkOps for AndroidBackend {
+        /// A link has no new tab here, as at creation.
+        fn update_link_new_tab(&mut self, _node: &Self::Node, _new_tab: bool) {}
+
         fn create_link(
             &mut self,
             config: primitives::link::LinkConfig,
@@ -1361,6 +1404,14 @@ mod native {
     // -----------------------------------------------------------------------
 
     impl caps::TextInputOps for AndroidBackend {
+        fn update_text_area_placeholder(&mut self, node: &Self::Node, placeholder: Option<&str>) {
+            AndroidBackend::update_text_area_placeholder_impl(self, node, placeholder)
+        }
+
+        fn update_text_area_layout(&mut self, node: &Self::Node, wrap: bool, min_rows: Option<u32>, max_rows: Option<u32>) {
+            AndroidBackend::update_text_area_layout_impl(self, node, wrap, min_rows, max_rows)
+        }
+
         fn create_text_input(
             &mut self,
             initial_value: &str,
@@ -1500,6 +1551,10 @@ mod native {
     }
 
     impl caps::SliderOps for AndroidBackend {
+        fn update_slider_range(&mut self, node: &Self::Node, min: f32, max: f32, step: Option<f32>) {
+            AndroidBackend::update_slider_range_impl(self, node, min, max, step)
+        }
+
         fn create_slider(
             &mut self,
             initial_value: f32,
@@ -1526,6 +1581,10 @@ mod native {
     }
 
     impl caps::ActivityIndicatorOps for AndroidBackend {
+        fn update_activity_indicator_color(&mut self, node: &Self::Node, color: Option<&Color>) {
+            AndroidBackend::update_activity_indicator_color_impl(self, node, color)
+        }
+
         fn create_activity_indicator(
             &mut self,
             size: primitives::activity_indicator::ActivityIndicatorSize,
@@ -1549,6 +1608,10 @@ mod native {
     // -----------------------------------------------------------------------
 
     impl caps::ScrollOps for AndroidBackend {
+        fn update_scroll_end_threshold(&mut self, node: &Self::Node, px: f32) {
+            AndroidBackend::update_scroll_end_threshold_impl(self, node, px)
+        }
+
         fn node_scroll(&self, node: &Self::Node) -> (f32, f32) {
             AndroidBackend::node_scroll_impl(self, node)
         }
@@ -1599,6 +1662,10 @@ mod native {
     }
 
     impl caps::SafeAreaOps for AndroidBackend {
+        fn update_keyboard_avoiding(&mut self, node: &Self::Node, avoid: runtime_shared::KeyboardAvoid) {
+            AndroidBackend::update_keyboard_avoiding_impl(self, node, avoid)
+        }
+
         fn apply_safe_area_padding(&mut self, node: &Self::Node, sides: SafeAreaSides) {
             AndroidBackend::apply_safe_area_padding_impl(self, node, sides)
         }
@@ -1713,6 +1780,19 @@ mod native {
     }
 
     impl caps::VirtualizerOps for AndroidBackend {
+        fn update_virtualizer_layout(
+            &mut self,
+            node: &Self::Node,
+            overscan: f32,
+            layout: primitives::virtualizer::VirtualLayout,
+        ) {
+            AndroidBackend::update_virtualizer_layout_impl(self, node, overscan, layout)
+        }
+
+        fn update_virtualizer_start_threshold(&mut self, node: &Self::Node, px: f32) {
+            AndroidBackend::update_virtualizer_start_threshold_impl(self, node, px)
+        }
+
         fn create_virtualizer(
             &mut self,
             callbacks: VirtualizerCallbacks<Self::Node>,
@@ -1881,6 +1961,14 @@ mod native {
     }
 
     impl caps::PortalOps for AndroidBackend {
+        fn update_portal_target(&mut self, node: &Self::Node, target: primitives::portal::PortalTarget) {
+            AndroidBackend::update_portal_target_impl(self, node, target)
+        }
+
+        fn update_portal_trap_focus(&mut self, node: &Self::Node, trap: bool) {
+            AndroidBackend::update_portal_trap_focus_impl(self, node, trap)
+        }
+
         fn create_portal(
             &mut self,
             target: primitives::portal::PortalTarget,

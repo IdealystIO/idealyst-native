@@ -44,6 +44,13 @@ class RustModalOverlay(context: Context, private val dismissPtr: Long) : FrameLa
      */
     private var downClaimedBelow = false
 
+    /**
+     * Whether the portal traps focus right now. A portal with an `on_dismiss`
+     * is built as this class either way, so a live `trap_focus` only writes
+     * this; off, Back and Escape pass it by as they do a plain overlay.
+     */
+    var modal = true
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val dismissKey = event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE
         val claimed = super.dispatchKeyEvent(event)
@@ -51,7 +58,7 @@ class RustModalOverlay(context: Context, private val dismissPtr: Long) : FrameLa
             downClaimedBelow = claimed
         }
         if (claimed) return true
-        if (!dismissKey || dismissPtr == 0L) return false
+        if (!modal || !dismissKey || dismissPtr == 0L) return false
         if (event.action == KeyEvent.ACTION_UP) {
             val claimedDown = downClaimedBelow
             downClaimedBelow = false

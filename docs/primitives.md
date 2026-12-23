@@ -194,14 +194,29 @@ The list is `mcp_catalog::SET_ONCE_PROPS`, and the design manifest marks
 the same rows `set_once`. To change one, rebuild the primitive under an
 `if` or `match`.
 
-Updating in place is implemented on web, SSR and the runtime-server
-wire. The macOS, iOS, Android, Linux, Windows and GPU backends apply the
+Updating in place is implemented on web, SSR, the runtime-server wire,
+Android, Linux and Windows. The macOS, iOS and GPU backends apply the
 value given at mount and panic (`unimplemented!`) on a change to
 `preserves_focus`, `activation`, keyboard-avoiding `behavior` /
 `animated`, the virtualizer's layout and thresholds, `text_area`
 `placeholder` / `wrap` / rows, the slider's range, the spinner's
 `color`, `selectable`, button icons, a link's `target`, and a portal's
 target and `trap_focus` (`crates/dev/capability-coverage/coverage.toml`).
+
+Where Android, Linux or Windows has nothing to show a value with, a
+change to it does what mounting with it does:
+
+| Live value | Backends | What happens |
+|---|---|---|
+| button icons | Android, Linux, Windows | no icons are drawn |
+| link `target` | Android, Linux, Windows | there is no new tab |
+| keyboard-avoiding `behavior` / `animated` | Linux, Windows | there is no soft keyboard |
+| virtualizer `lanes`, cross spacing | Linux, Windows | rows are laid out in one lane |
+| `selectable` | Windows | painted text has no selection |
+| `selectable` | Android, over the runtime-server wire | text mounted as not selectable stays so; a warning is logged |
+| `text_area` `placeholder` | Windows | a multiline `EDIT` draws none |
+| `text_area` `wrap` | Windows | set at creation; rows are live |
+| portal `trap_focus` | Windows | focus trapping is not modelled |
 
 ### The builders — the author-facing façade
 

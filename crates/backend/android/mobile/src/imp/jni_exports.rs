@@ -903,8 +903,7 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustSliderListener_native
     }
     let cb = &*(ptr as *const SliderChangeCallback);
     // Map int progress in [0, resolution] back to f32 [min, max].
-    let t = progress as f32 / cb.resolution as f32;
-    let value = cb.min + t * (cb.max - cb.min);
+    let value = cb.range.get().value(progress);
     let on_change = cb.on_change.clone();
     run_void_callback("slider-change", std::panic::AssertUnwindSafe(|| on_change(value)));
 }

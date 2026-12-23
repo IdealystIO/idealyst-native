@@ -2354,6 +2354,21 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Live primitive setters on Android, Linux and Windows**
+  (`backend-android-mobile`, `backend-linux`, `backend-windows`,
+  `runtime-vocabulary` minor; #3943). A change to `preserves_focus`,
+  `activation`, `selectable`, keyboard avoiding, the scroll end and
+  virtualizer thresholds, the virtualizer's layout, `text_area`
+  `placeholder` / `wrap` / rows, the slider's range, the spinner's
+  `color` or a portal's target and `trap_focus` now updates the mounted
+  view instead of panicking. `TextOps::create_switchable_text` and
+  `create_switchable_styled_text` let a backend choose the node for a live
+  `selectable`; both default to the node a fixed value gets. Also fixed: a
+  slider bound to a signal ignored changes from code on Android and
+  Windows, and a press inside a combobox blurred its text input on Linux.
+  A few values have nothing to show them with and stay as at mount:
+  [Live and set-once props](docs/primitives.md#live-and-set-once-props).
+
 - **Primitive setters are live** (`runtime-world`, `runtime-shared`,
   `runtime-vocabulary`, `backend-web`, `backend-ssr`, `wire`,
   `dev-server`, `dev-client`, `host-mock`, `mcp-catalog`,
@@ -2364,8 +2379,8 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `mcp_catalog::SET_ONCE_PROPS`, say so in their docs and carry
   `set_once` in the design manifest. The remote codec is version 33 and
   the dev wire protocol 39. Web, SSR and runtime-server implement the
-  updates; the macOS, iOS, Android, Linux, Windows and GPU backends
-  panic on a change to one of the new ones.
+  updates; the macOS, iOS and GPU backends panic on a change to one of
+  the new ones.
   Code that reads these fields off a `prims` struct now finds a
   `Value<T>`. A hand-written partial backend also needs
   `impl caps::A11yOps for X {}` before it can call `register_view`,

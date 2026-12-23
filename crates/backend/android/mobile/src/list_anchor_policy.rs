@@ -144,6 +144,12 @@ impl ListAnchorState {
         }
     }
 
+    /// A live `start_reached_threshold`.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub(crate) fn set_start_threshold(&self, px: f32) {
+        self.driver.borrow_mut().set_start_threshold(px);
+    }
+
     /// Before a pass: whether to bring the last row in
     /// (`scrollToPosition(count - 1)`) because the list is pinned.
     pub(crate) fn pinned(&self) -> bool {
