@@ -211,6 +211,37 @@ The unified `Signal<T>` is the right type for genuinely two-way props.
 Deliberately no `Deref` between them — deref would hand the other
 capability back.
 
+### `Reactive<T>`: a prop's handle
+
+A data prop reaches a component as a `Reactive<T>`: a fixed value or a
+closure that computes one. It is a `Copy` handle like `Signal`, for every
+`T`, so a body moves one prop into several closures without `.clone()`
+(`crates/runtime/vocabulary/tests/reactive_handle.rs`). The contents sit
+in the world's arena as a `runtime_world::Stored`, and follow the signal
+rules:
+
+- The slot belongs to the scope current when the `Reactive` is made (the
+  caller's component, branch or keyed row) and is freed with it. A read
+  after that panics with `idealyst[stale-signal-handle]`.
+- Making one with no world entered panics with
+  `idealyst[created-outside-build]`. Tests build props inside
+  `World::new().enter(…)`.
+- Making one directly in an `effect` body gives it no owner but the world
+  root, as it does for `signal()`: each re-run adds a slot that stays
+  until the world drops. Make it in the component body, or use a
+  `LiveValue` in the effect.
+
+`Reactive` has no `==`: compare `.get()` results. To branch on which kind
+a prop holds, match `prop.live()`, which copies the contents out as a
+`LiveValue<T>`.
+
+`LiveValue<T>` is the same choice as owned data: `Clone`, no world needed,
+no scope. `rx!` builds one, and data structs hold them (`SelectOption`,
+`Tab`, `MenuEntry`), because data is often built in a handler or kept in a
+signal longer than one build. It converts into a `Reactive` with
+`.into()`. There is no conversion the other way except `prop.live()`,
+because a handle hidden in data would go stale with its scope.
+
 ### `Effect`
 
 A unit of reactive work: a closure that re-runs when a signal it read on

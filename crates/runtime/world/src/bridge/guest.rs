@@ -535,7 +535,9 @@ impl<H: HostOps> Engine for Bridged<H> {
     // reads already cross the wasm boundary per access, so the slab's
     // savings would not show, and it would need host ops of its own.
     fn stored_create<T: 'static>(value: T, site: SiteLoc) -> StoredKey {
-        if Self::ambient_world().is_none() {
+        // Asked of the host: the app enters the world and calls in, and
+        // `ambient_world` here only knows worlds the bundle entered itself.
+        if !H::is_entered() {
             panic!(
                 "{}",
                 crate::native::outside_world_message(

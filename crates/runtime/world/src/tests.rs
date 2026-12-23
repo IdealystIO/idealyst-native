@@ -3457,6 +3457,24 @@ mod host_owned_values {
         assert!(checked.get(), "the effect ran");
     }
 
+    /// Regression: the app enters the world and calls into the bundle, which
+    /// never enters one itself. The bundle's stored values (every `Reactive`
+    /// prop it builds) asked only for a world the BUNDLE had entered, so they
+    /// panicked with `created-outside-build` where `signal()` worked.
+    #[test]
+    fn regression_a_bundle_stores_values_in_the_world_the_host_entered() {
+        let w = World::new();
+        // `Native::world_enter` is the app's own enter: the guest half of the
+        // loopback doesn't see it, as a bundle doesn't.
+        let (s, owned) = Native::world_enter(w.id(), || {
+            assert!(Active::ambient_world().is_none(), "the bundle entered nothing itself");
+            collect_owned(|| stored(String::from("prop")))
+        });
+        assert_eq!(s.get(), "prop");
+        drop(owned);
+        assert!(!s.is_alive(), "and the app-side scope owns it");
+    }
+
     /// Regression: an import made from no scope (in the world, but in no
     /// component or effect — an async continuation reading context)
     /// anchored a keepalive effect at the world root on EVERY call, one per
