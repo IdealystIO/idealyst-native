@@ -721,3 +721,37 @@ method = "TextInputOps::update_text_area_placeholder_color"
 backends = ["linux", "windows"]
 status = "gap"
 reason = "the placeholder ink from the theme is ignored"
+
+# ===========================================================================
+# Handled in core: shared code does the work, so the default is right.
+# ===========================================================================
+
+[[allow]]
+method = "ViewOps::set_anchor"
+backends = ["macos", "ios", "android", "linux", "windows", "gpu"]
+status = "na"
+reason = "handled in core: handlers::nav_anchor keeps the name -> node lookup and scrolls by absolute_frame and the scroll handle; the op only writes a document host's element id"
+
+[[allow]]
+method = "ViewOps::set_scroll_margin_top"
+backends = ["macos", "ios", "android", "linux", "windows", "gpu"]
+status = "na"
+reason = "handled in core: handlers::nav_anchor subtracts the margin from the offset it scrolls to; the op only writes a document host's CSS"
+
+[[allow]]
+method = "ScrollOps::set_scroll_padding_top"
+backends = ["macos", "ios", "android", "linux", "windows", "gpu"]
+status = "na"
+reason = "handled in core: handlers::nav_anchor subtracts the scroller's padding from the offset it scrolls to; the op only writes a document host's CSS"
+
+[[allow]]
+method = "ImageOps::create_image_hinted"
+backends = ["macos", "ios", "android", "linux", "windows", "gpu"]
+status = "na"
+reason = "trait docs: the default is create_image then update_image_hints; the override is for an <img>, which must get loading and srcset before src"
+
+[[allow]]
+method = "ImageOps::picks_image_candidates"
+backends = ["macos", "ios", "android", "linux", "windows", "gpu"]
+status = "na"
+reason = "handled in core: with the default false, the image mount handler picks the srcset candidate and sends it as src"
