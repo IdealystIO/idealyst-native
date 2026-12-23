@@ -83,7 +83,7 @@ enum Meaning {
 fn rust_meaning(v: &TokenValue) -> Meaning {
     match v {
         TokenValue::Color(c) => Meaning::Color(parse(&c.0).unwrap_or_else(|e| panic!("`{}`: {e:?}", c.0))),
-        TokenValue::Length(l) => Meaning::Length(l.clone()),
+        TokenValue::Length(l) => Meaning::Length(*l),
         TokenValue::Number(n) => Meaning::Number(*n),
     }
 }

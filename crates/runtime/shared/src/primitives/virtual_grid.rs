@@ -683,7 +683,7 @@ impl PaneWindow {
         let (top, bottom) = self.rows_frozen;
         let n = self.counts.1;
         let (s, e) = (self.scrolling.row_start, self.scrolling.row_end);
-        let scroll = if self.scrolling.is_empty() { 1..=0 } else { s..=e };
+        let scroll = scrolling_band(self.scrolling.is_empty(), s, e);
         (0..top).chain(scroll).chain(n - bottom..n)
     }
 
@@ -692,7 +692,7 @@ impl PaneWindow {
         let (left, right) = self.cols_frozen;
         let n = self.counts.0;
         let (s, e) = (self.scrolling.col_start, self.scrolling.col_end);
-        let scroll = if self.scrolling.is_empty() { 1..=0 } else { s..=e };
+        let scroll = scrolling_band(self.scrolling.is_empty(), s, e);
         (0..left).chain(scroll).chain(n - right..n)
     }
 
@@ -777,7 +777,7 @@ impl MountedWindow {
         let (top, bottom) = p.rows_frozen;
         let n = p.counts.1;
         let (s, e) = (p.scrolling.row_start, p.scrolling.row_end);
-        let scroll = if p.scrolling.is_empty() { 1..=0 } else { s..=e };
+        let scroll = scrolling_band(p.scrolling.is_empty(), s, e);
         // The kept row is in the scrolling band but not the window: before
         // the window's rows or after them (either, when the window is empty).
         let kept = self.kept_row;
@@ -792,7 +792,7 @@ impl MountedWindow {
         let (left, right) = p.cols_frozen;
         let n = p.counts.0;
         let (s, e) = (p.scrolling.col_start, p.scrolling.col_end);
-        let scroll = if p.scrolling.is_empty() { 1..=0 } else { s..=e };
+        let scroll = scrolling_band(p.scrolling.is_empty(), s, e);
         // As the kept row: before the window's columns or after them.
         let kept = self.kept_col;
         let before = kept.filter(|&k| p.scrolling.is_empty() || k < s);
@@ -825,6 +825,18 @@ impl MountedWindow {
     pub fn is_empty(self) -> bool {
         self.len() == 0
     }
+}
+
+/// The scrolling band's indices `start..=end` on one axis, or none when
+/// `window_empty`.
+///
+/// The emptiness test is the whole window's ([`GridWindow::is_empty`]),
+/// not this axis's: a window with no columns still has a real
+/// `row_start..=row_end`, and its rows must not mount. `Option` spells
+/// "nothing" without a reversed literal such as `1..=0`, which
+/// `clippy::reversed_empty_ranges` denies.
+fn scrolling_band(window_empty: bool, start: usize, end: usize) -> impl Iterator<Item = usize> {
+    (!window_empty).then_some(start..=end).into_iter().flatten()
 }
 
 fn prefix_sums(count: usize, size: &dyn Fn(usize) -> f32) -> Vec<f32> {
@@ -1589,6 +1601,21 @@ mod tests {
         assert_eq!(w.rows().collect::<Vec<_>>(), vec![0, 4, 9]);
         assert!(w.contains(0, 4));
         assert_eq!(w.cells().count(), 3, "the frozen column on each mounted row");
+    }
+
+    /// A scrolling window empty on one axis mounts no scrolling index on
+    /// either: its other axis's `start..=end` is real, so emptiness is
+    /// the whole window's (`scrolling_band`).
+    #[test]
+    fn a_window_empty_on_one_axis_mounts_only_the_frozen_bands() {
+        let m = GridMetrics::build(10, 10, &|_| 10.0, &|_| 10.0);
+        let mut w = m.pane_window((0.0, 0.0), (100.0, 100.0), 0.0, frozen(1, 0, 1, 0));
+        w.scrolling = GridWindow { col_start: 1, col_end: 0, row_start: 2, row_end: 5 };
+        assert_eq!(w.rows().collect::<Vec<_>>(), vec![0]);
+        assert_eq!(w.cols().collect::<Vec<_>>(), vec![0]);
+        let kept = w.keeping_row(None);
+        assert_eq!(kept.rows().collect::<Vec<_>>(), vec![0]);
+        assert_eq!(kept.cols().collect::<Vec<_>>(), vec![0]);
     }
 
     /// A kept column stays mounted in every mounted row — the frozen

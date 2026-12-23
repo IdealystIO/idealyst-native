@@ -393,6 +393,10 @@ mod selection_tests {
     }
 
     #[test]
+    // The reversed `4..2` is this test's input: `set_selection` must
+    // collapse a range an app builds backwards. It is never iterated,
+    // so the lint's "yields no values" doesn't apply.
+    #[allow(clippy::reversed_empty_ranges)]
     fn set_selection_collapses_a_reversed_range_to_its_start() {
         let (h, fake) = handle("abcdef", (0, 0));
         h.set_selection(4..2);
