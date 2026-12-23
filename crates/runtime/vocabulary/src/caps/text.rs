@@ -49,6 +49,30 @@ pub trait TextOps: Host {
         self.create_styled_text(runs, a11y)
     }
 
+    /// A text whose `selectable` is live: created showing `selectable`,
+    /// switched later through
+    /// [`set_text_selectable`](Self::set_text_selectable). The default is
+    /// the node a fixed value gets. A backend whose selectable text is a
+    /// different native widget overrides this with one that can switch
+    /// (Android).
+    fn create_switchable_text(&mut self, content: &str, selectable: bool, a11y: &AccessibilityProps) -> Self::Node {
+        if selectable {
+            self.create_selectable_text(content, a11y)
+        } else {
+            self.create_text(content, a11y)
+        }
+    }
+
+    /// [`create_switchable_text`](Self::create_switchable_text) for styled
+    /// runs.
+    fn create_switchable_styled_text(&mut self, runs: &[TextRun], selectable: bool, a11y: &AccessibilityProps) -> Self::Node {
+        if selectable {
+            self.create_selectable_styled_text(runs, a11y)
+        } else {
+            self.create_styled_text(runs, a11y)
+        }
+    }
+
     /// Re-realize a styled text node's runs (theme/token swap).
     /// Default mirrors `create_styled_text`: plain-concat via
     /// [`update_text`](Self::update_text).

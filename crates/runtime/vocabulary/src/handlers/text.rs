@@ -55,7 +55,8 @@ where
     let selectable = initial_of(&prim.selectable);
     // The id-backed fast paths create plain text only, and a live
     // `selectable` needs the ordinary node it can be switched on.
-    let plain_only = selectable || matches!(prim.selectable, Value::Dyn(_));
+    let live_selectable = matches!(prim.selectable, Value::Dyn(_));
+    let plain_only = selectable || live_selectable;
     let live_a11y = prim.a11y.resolve();
     let node = match prim.content {
         TextSourceProp::Value(Value::Const(content)) => {
@@ -63,7 +64,7 @@ where
             {
                 robot_label = Some(content.clone());
             }
-            create_plain(&mut *backend.borrow_mut(), &content, &prim.a11y, selectable)
+            create_plain(&mut *backend.borrow_mut(), &content, &prim.a11y, selectable, live_selectable)
         }
         TextSourceProp::Value(Value::Dyn(compute)) => {
             // Box → Rc so the robot's label recompute can share the
@@ -108,7 +109,7 @@ where
                     node
                 }
                 None => {
-                    let node = create_plain(&mut *backend.borrow_mut(), "", &prim.a11y, selectable);
+                    let node = create_plain(&mut *backend.borrow_mut(), "", &prim.a11y, selectable, live_selectable);
                     let b = backend.clone();
                     let n = node.clone();
                     let _binding = effect(move || {
@@ -214,7 +215,7 @@ where
                         }
                         None => {
                             let node =
-                                create_plain(&mut *backend.borrow_mut(), "", &prim.a11y, selectable);
+                                create_plain(&mut *backend.borrow_mut(), "", &prim.a11y, selectable, live_selectable);
                             let b = backend.clone();
                             let n = node.clone();
                             let _binding = effect(move || {
@@ -236,7 +237,7 @@ where
                     }
                     let runs = Rc::new(runs);
                     let scaled = crate::text_scaling::scale_runs(&runs, text_host, run_cap);
-                    let node = create_styled(&mut *backend.borrow_mut(), &scaled, &prim.a11y, selectable);
+                    let node = create_styled(&mut *backend.borrow_mut(), &scaled, &prim.a11y, selectable, live_selectable);
                     // A static list without links never gets one.
                     if runtime_shared::styled_text::has_links(&runs) {
                         install_link_handler(&mut *backend.borrow_mut(), &node, prim.on_link.clone());
@@ -263,7 +264,7 @@ where
                     }
                     let initial = Rc::new(initial);
                     let scaled = crate::text_scaling::scale_runs(&initial, text_host, run_cap);
-                    let node = create_styled(&mut *backend.borrow_mut(), &scaled, &prim.a11y, selectable);
+                    let node = create_styled(&mut *backend.borrow_mut(), &scaled, &prim.a11y, selectable, live_selectable);
                     // A live list can gain a link on any change, so it
                     // always gets the handler; the backend wires native
                     // link handling only while the runs carry one.
@@ -377,8 +378,11 @@ fn create_plain<H: TextOps>(
     content: &str,
     a11y: &runtime_shared::accessibility::AccessibilityProps,
     selectable: bool,
+    live: bool,
 ) -> H::Node {
-    if selectable {
+    if live {
+        backend.create_switchable_text(content, selectable, a11y)
+    } else if selectable {
         backend.create_selectable_text(content, a11y)
     } else {
         backend.create_text(content, a11y)
@@ -391,8 +395,11 @@ fn create_styled<H: TextOps>(
     runs: &[TextRun],
     a11y: &runtime_shared::accessibility::AccessibilityProps,
     selectable: bool,
+    live: bool,
 ) -> H::Node {
-    if selectable {
+    if live {
+        backend.create_switchable_styled_text(runs, selectable, a11y)
+    } else if selectable {
         backend.create_selectable_styled_text(runs, a11y)
     } else {
         backend.create_styled_text(runs, a11y)
@@ -556,6 +563,8 @@ mod tests {
         released_ids: Vec<u32>,
         notified: Rc<RefCell<Vec<(u64, String)>>>,
         updates_by_id: Vec<(u32, String)>,
+        /// The `selectable` each switchable create started with.
+        switchable: Vec<bool>,
     }
 
     impl Host for JsTextHost {
@@ -589,6 +598,11 @@ mod tests {
             100
         }
         fn update_text(&mut self, _node: &u32, _content: &str) {}
+        fn create_switchable_text(&mut self, _content: &str, selectable: bool, _a11y: &AccessibilityProps) -> u32 {
+            self.switchable.push(selectable);
+            300
+        }
+        fn set_text_selectable(&mut self, _node: &u32, _selectable: bool) {}
         fn create_text_with_id(
             &mut self,
             _content: &str,
@@ -813,5 +827,25 @@ mod tests {
             backend.borrow().updates_by_id.last(),
             Some(&(0, "g=3".to_string()))
         );
+    }
+
+    /// Only a LIVE `selectable` asks for a node that can be switched; a
+    /// fixed one is created as before.
+    #[test]
+    fn a_live_selectable_creates_a_switchable_text() {
+        let world = World::new();
+        let backend = Rc::new(RefCell::new(JsTextHost::default()));
+        let registry = Rc::new(registry());
+        let _realized = world.enter(|| {
+            let on = signal(false);
+            let fixed = realize(&backend, &registry, builders::text().content("a").selectable(true).build());
+            let live = realize(
+                &backend,
+                &registry,
+                builders::text().content("b").selectable(move || on.get()).build(),
+            );
+            (fixed, live)
+        });
+        assert_eq!(backend.borrow().switchable, vec![false]);
     }
 }
