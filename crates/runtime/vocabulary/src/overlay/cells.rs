@@ -98,6 +98,10 @@ runtime_tls::thread_local! {
 /// literal conversion (the same one `__apply_literal` uses), as a plain
 /// `fn` so it costs no closure type per field.
 ///
+/// It yields a [`LiveValue`], not a `Reactive`: a patch is applied with the
+/// world entered but in no scope, so a `Reactive` made there would belong to
+/// the world root and stay for the session, one per edit.
+///
 /// A value that is already `Dynamic` is left alone: the call site passed
 /// code, not a literal, and there is nothing for a patch to address.
 pub fn liven<T: Clone + PartialEq + 'static>(
@@ -105,7 +109,7 @@ pub fn liven<T: Clone + PartialEq + 'static>(
     site: u64,
     node: u32,
     name: &'static str,
-    convert: fn(&LiteralValue) -> Option<Reactive<T>>,
+    convert: fn(&LiteralValue) -> Option<LiveValue<T>>,
 ) {
     let LiveValue::Static(initial) = slot.live() else { return };
     let initial = initial.clone();
@@ -120,7 +124,7 @@ pub fn liven<T: Clone + PartialEq + 'static>(
         if !sig.is_alive() {
             return Wrote::Dead;
         }
-        let Some(Reactive::Static(value)) = convert(literal) else { return Wrote::Unread };
+        let Some(LiveValue::Static(value)) = convert(literal) else { return Wrote::Unread };
         let read = sig.subscriber_count() > 0;
         sig.set(value);
         if read { Wrote::Live } else { Wrote::Unread }
