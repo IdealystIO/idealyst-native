@@ -31,6 +31,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+mod app_head;
 #[cfg(any(feature = "serve", feature = "axum"))]
 mod serve;
 #[cfg(any(feature = "serve", feature = "axum"))]
@@ -156,6 +157,26 @@ static PRELOAD_FONTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::ne
 /// document.
 pub fn install_preload_fonts(paths: Vec<String>) {
     let _ = PRELOAD_FONTS.set(paths);
+}
+
+pub use app_head::head_inner;
+
+/// The app's own `<head>` content every page carries, when the app has
+/// one: the build-ssr wrapper installs the inner HTML of the project's
+/// `index.html` `<head>` here at startup. Process-global for the same
+/// reason as [`PRELOAD_FONTS`].
+static APP_HEAD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Carry `head` (the inner HTML of the app's `index.html` `<head>`, as
+/// [`head_inner`] returns it) into every page this process renders, so a
+/// server-rendered or exported page has the styles, meta and link tags
+/// the dev document has. Elements the document writer emits for a page
+/// (title, description, Open Graph, canonical, …) are de-duplicated in
+/// the page's favour; see [`DocumentOptions::app_head`] for the rule.
+/// First install wins. [`DocumentOptions::app_head`] overrides it for one
+/// document.
+pub fn install_app_head(head: String) {
+    let _ = APP_HEAD.set(head);
 }
 
 /// Arm the thread-local minted-class guard from the process-global slot,
@@ -945,6 +966,19 @@ pub fn render_document(
 /// slice preloads none); `None` uses the list [`install_preload_fonts`]
 /// installed, and without one preloads every font the page's
 /// `@font-face` rules link.
+///
+/// `app_head` is the inner HTML of the app's `index.html` `<head>`
+/// ([`head_inner`]); `None` uses what [`install_app_head`] installed, if
+/// anything. Its elements go right after the charset and viewport tags,
+/// before the framework's preloads and styles (their place in the dev
+/// document), filtered by this rule: the writer's `<meta charset>` always
+/// wins; the app's `<meta name="viewport">` replaces the writer's
+/// default; an app `<title>`, `<meta name|property>` or
+/// `<link rel="canonical">` is dropped when this page's
+/// [`PageMetadata`](runtime_shared::PageMetadata) writes the same key (so it fills in only what the
+/// page leaves unset); a `<script>` loading the bundle (`pkg/` in its
+/// `src` or body) and comments are dropped; everything else is kept
+/// verbatim.
 #[derive(Clone, Copy, Debug)]
 pub struct DocumentOptions<'a> {
     pub bundle_module: Option<&'a str>,
@@ -952,6 +986,7 @@ pub struct DocumentOptions<'a> {
     pub premint_css: Option<&'a PremintCss>,
     pub lang: &'a str,
     pub preload_fonts: Option<&'a [String]>,
+    pub app_head: Option<&'a str>,
 }
 
 impl Default for DocumentOptions<'_> {
@@ -965,22 +1000,85 @@ impl Default for DocumentOptions<'_> {
             premint_css: None,
             lang: "en",
             preload_fonts: None,
+            app_head: None,
         }
     }
+}
+
+/// The head elements [`render_document_with`] writes for a page with
+/// metadata `m`, keyed as [`app_head`] matches them. Kept beside the
+/// writer: a tag added there belongs here too.
+fn page_writer_keys(m: &runtime_shared::PageMetadata) -> Vec<app_head::WriterKey> {
+    use app_head::WriterKey::{Canonical, MetaName, MetaProperty, Title};
+    let mut keys = Vec::new();
+    if m.title.is_some() {
+        keys.extend([Title, MetaProperty("og:title".into())]);
+    }
+    if m.description.is_some() {
+        keys.extend([MetaName("description".into()), MetaProperty("og:description".into())]);
+    }
+    if m.og_image.is_some() {
+        keys.push(MetaProperty("og:image".into()));
+    }
+    if m.canonical_url.is_some() {
+        keys.push(Canonical);
+    }
+    if m.og_type.is_some() {
+        keys.push(MetaProperty("og:type".into()));
+    }
+    if m.og_url.is_some() {
+        keys.push(MetaProperty("og:url".into()));
+    }
+    if m.twitter_card.is_some() {
+        keys.push(MetaName("twitter:card".into()));
+        if m.title.is_some() {
+            keys.push(MetaName("twitter:title".into()));
+        }
+        if m.description.is_some() {
+            keys.push(MetaName("twitter:description".into()));
+        }
+        if m.og_image.is_some() {
+            keys.push(MetaName("twitter:image".into()));
+        }
+    }
+    if m.noindex {
+        keys.push(MetaName("robots".into()));
+    }
+    keys
 }
 
 /// [`render_document`] with every input in one [`DocumentOptions`], so new
 /// inputs (the document `lang` first) don't change its signature.
 pub fn render_document_with(page: &RenderedPage, opts: &DocumentOptions<'_>) -> String {
-    let DocumentOptions { bundle_module, extra_head, premint_css, lang, preload_fonts } = *opts;
+    let DocumentOptions { bundle_module, extra_head, premint_css, lang, preload_fonts, app_head } = *opts;
     let m = &page.metadata;
+    let app_head = app_head.or_else(|| APP_HEAD.get().map(String::as_str)).unwrap_or("");
+    let app_elements = app_head::elements(app_head);
     let mut doc = String::from("<!DOCTYPE html>\n<html lang=\"");
     escape_attr(lang, &mut doc);
     doc.push_str("\">\n<head>");
     doc.push_str("<meta charset=\"utf-8\">");
-    doc.push_str(
-        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
-    );
+    if !app_elements.iter().any(|e| e.writer_key() == Some(app_head::WriterKey::Viewport)) {
+        doc.push_str(
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
+        );
+    }
+    // The app's own head (its `index.html`), minus what this page writes
+    // itself: the rule on `DocumentOptions::app_head`.
+    if !app_elements.is_empty() {
+        let owned = page_writer_keys(m);
+        for el in &app_elements {
+            let dropped = el.is_bundle_script()
+                || match el.writer_key() {
+                    Some(app_head::WriterKey::Charset) => true,
+                    Some(key) => owned.contains(&key),
+                    None => false,
+                };
+            if !dropped {
+                doc.push_str(el.html);
+            }
+        }
+    }
     // Preload the fonts the page links, BEFORE the stylesheet that
     // references them, so the browser fetches them at top priority right
     // away. With `font-display:swap` this shrinks (ideally to zero on a

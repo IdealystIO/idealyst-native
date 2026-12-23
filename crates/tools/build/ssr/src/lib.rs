@@ -172,6 +172,18 @@ pub fn generate_wrapper(
         None => String::new(),
     };
     let extra_head_literal = format!("{extra_head_snippet:?}");
+    // The project's own `index.html`, baked whole: the wrapper hands its
+    // `<head>` to `backend_ssr::install_app_head`, which carries it into
+    // every page (de-duplicated against what the document writer owns;
+    // see `DocumentOptions::app_head`). Empty when the project has none:
+    // its pages then carry only the document writer's own head, as the
+    // default `index.html` is a dev convenience, not app content.
+    let index_html = match fs::read_to_string(project_dir.join("index.html")) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e).with_context(|| format!("read {}", project_dir.join("index.html").display())),
+    };
+    let index_html_literal = format!("{index_html:?}");
     // `[package.metadata.idealyst.app.web].preload_fonts`, baked as a
     // `&[&str]` literal (`{:?}` quotes and escapes each path).
     let preload_fonts_literal = format!("&{:?}", manifest.app.web.preload_fonts);
@@ -251,6 +263,12 @@ use std::path::PathBuf;
 /// HTML.
 const EXTRA_HEAD: &str = {extra_head_literal};
 
+/// The project's `index.html` at wrapper-generation time (empty when it
+/// has none). Its `<head>` is installed as every page's app head, so an
+/// exported or server-rendered page keeps the styles, meta and link tags
+/// the dev document has.
+const INDEX_HTML: &str = {index_html_literal};
+
 /// Baked at wrapper-generation time: whether the paired wasm bundle is a
 /// premint build. When true this binary was ALSO compiled with
 /// `--cfg idealyst_premint*`, so it stamps the same `iy-*` classes the
@@ -265,6 +283,10 @@ const PREMINT: bool = {premint};
 const PRELOAD_FONTS: &[&str] = {preload_fonts_literal};
 
 fn main() {{
+    let app_head = backend_ssr::head_inner(INDEX_HTML);
+    if !app_head.trim().is_empty() {{
+        backend_ssr::install_app_head(app_head.to_string());
+    }}
     if !PRELOAD_FONTS.is_empty() {{
         backend_ssr::install_preload_fonts(PRELOAD_FONTS.iter().map(|p| p.to_string()).collect());
     }}
@@ -406,6 +428,7 @@ fn main() {{
 "##,
         lib = manifest.lib_name,
         extra_head_literal = extra_head_literal,
+        index_html_literal = index_html_literal,
         preload_fonts_literal = preload_fonts_literal,
         entry_imports = entry_imports,
         register_arg = register_arg,
@@ -557,6 +580,40 @@ mod wrapper_template_tests {
             fs::read_to_string(wrapper_dir.join("Cargo.toml")).unwrap(),
             fs::read_to_string(wrapper_dir.join(".cargo/config.toml")).unwrap(),
         )
+    }
+
+    /// #3898: the wrapper bakes the project's `index.html` and installs its
+    /// `<head>` as the app head before any render, so every page `build
+    /// --ssg` exports (and every page `--ssr` serves) carries it. The
+    /// export itself is covered in backend-ssr's `tests/ssg_app_head.rs`.
+    #[test]
+    fn ssg_export_drops_index_html_head_3898_wrapper_bakes_it() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let project_dir = tmp.path().join("project");
+        fs::create_dir_all(project_dir.join("src")).unwrap();
+        fs::write(project_dir.join("Cargo.toml"), "[package]\nname = \"demo-app\"\nversion = \"0.0.1\"\n").unwrap();
+        fs::write(project_dir.join("src/lib.rs"), "").unwrap();
+        fs::write(
+            project_dir.join("index.html"),
+            "<html><head><meta name=\"theme-color\" content=\"#000\"><style>:root{color-scheme:dark}</style></head><body></body></html>",
+        )
+        .unwrap();
+        let manifest = parse_manifest(&project_dir).expect("parse manifest");
+        let source = FrameworkSource::Workspace { root: tmp.path().join("workspace") };
+        let wrapper_dir = tmp.path().join("wrapper");
+        generate_wrapper(&wrapper_dir, &project_dir, &source, &manifest, false).expect("generate wrapper");
+        let main_rs = fs::read_to_string(wrapper_dir.join("src/main.rs")).unwrap();
+        assert!(main_rs.contains(r#"<style>:root{color-scheme:dark}</style>"#), "{main_rs}");
+        assert!(main_rs.contains(r##"<meta name=\"theme-color\" content=\"#000\">"##), "{main_rs}");
+        let install = main_rs.find("backend_ssr::install_app_head(").expect("install call");
+        assert!(install < main_rs.find("export_site(").unwrap(), "install before any render");
+        assert!(install < main_rs.find("serve(").unwrap(), "install before serving");
+
+        // No index.html: an empty literal, so nothing is installed.
+        fs::remove_file(project_dir.join("index.html")).unwrap();
+        generate_wrapper(&wrapper_dir, &project_dir, &source, &manifest, false).expect("generate wrapper");
+        let main_rs = fs::read_to_string(wrapper_dir.join("src/main.rs")).unwrap();
+        assert!(main_rs.contains("const INDEX_HTML: &str = \"\";"), "{main_rs}");
     }
 
     /// The wrapper bakes the app's `preload_fonts` and installs them before

@@ -7439,6 +7439,23 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Exported and server-rendered pages carry the project's `index.html`
+  head** (`backend-ssr` minor, `build-ssr` patch; #3898). `idealyst build
+  --ssg` (and `build --ssr`, `dev --ssr`) wrote each page's `<head>`
+  itself, so a `<style>`, `<meta>` or `<link>` in the project's
+  `index.html` applied in dev and the client build but vanished from every
+  exported page (a site lost `color-scheme: dark`, font smoothing and its
+  body background). The SSR wrapper now bakes `index.html` and installs
+  its head with the new `backend_ssr::install_app_head` (a hand-written
+  server makes the same call, or passes the new
+  `DocumentOptions::app_head`; `head_inner` extracts it). The document
+  writer de-duplicates it per page: its own charset wins, the app's
+  viewport replaces the default, an app `<title>`, `<meta name|property>`
+  or canonical link yields to the page's `PageMetadata` for the same key,
+  and a script loading the bundle is dropped. The rest goes before the
+  framework's stylesheets, where it sits in the dev document.
+  [The app's `index.html` head](docs/ssr.md#the-apps-indexhtml-head).
+
 - **`idealyst catalog-json` no longer hangs on a stalled extractor, nor
   outlives the MCP that started it** (`idealyst-cli` patch; #3835). It ran
   the catalog extractor with no time limit, and macOS can hold a newly

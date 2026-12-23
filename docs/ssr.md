@@ -183,13 +183,55 @@ given.
 `render_document(page, bundle_module, extra_head, premint_css)` writes
 `<html lang="en">`. For another language, or to pass the inputs as one value,
 call `render_document_with(page, &DocumentOptions { bundle_module,
-extra_head, premint_css, lang })`; `DocumentOptions::default()` is the
+extra_head, premint_css, lang, preload_fonts, app_head })`; `DocumentOptions::default()` is the
 `render_document(page, None, None, None)` document. The web backend keeps
 the same tags current as the app navigates, so a server-rendered page and
 one reached in the browser carry the same head.
 
 Tests: `render_document_with_writes_share_tags_lang_and_noindex` and its
 neighbours in `crates/backend/ssr/src/lib.rs`.
+
+### The app's `index.html` head
+
+The dev server and the client-only web build serve the project's
+`index.html`, so the `<style>`, `<meta>` and `<link>` tags in its `<head>`
+apply there. Server-rendered and exported pages carry the same head: the
+CLI's SSR wrapper (`idealyst build --ssg`, `build --ssr`, `dev --ssr`) bakes
+the project's `index.html` and installs its head with
+`install_app_head(head_inner(INDEX_HTML).to_string())`. A hand-written
+server makes the same call at startup (`include_str!("../index.html")`), or
+passes `DocumentOptions::app_head` for one document. A project with no
+`index.html` carries nothing.
+
+The document writer owns some of those tags, so the app head is
+de-duplicated against each page:
+
+- `<meta charset>` is always the writer's.
+- The app's `<meta name="viewport">` replaces the writer's default.
+- An app `<title>`, `<meta name=…>`, `<meta property=…>` or
+  `<link rel="canonical">` is dropped on a page whose `PageMetadata` writes
+  the same key (the table above), so the page's own value wins and the app's
+  fills in only what the page leaves unset (an `index.html` `<title>` stays
+  on pages that set none).
+- A `<script>` that loads the web bundle (`pkg/` in its `src` or body) is
+  dropped: the writer boots the bundle itself, or leaves it out of a static
+  page. Other scripts stay; comments are dropped.
+
+The kept tags go right after charset and viewport, before the framework's
+font preloads and stylesheets, which is where they sit in the dev document
+(the runtime appends its styles after the `index.html` head), so rules of
+equal specificity resolve the same way in both.
+
+This is the place for page-level CSS no style prop reaches: `:root {
+color-scheme: dark }` (native scrollbars and form controls),
+`-webkit-font-smoothing: antialiased`, a `body` background behind the app.
+Put it in a `<style>` in `index.html` and it applies in dev, in the client
+build, and on every exported page.
+
+Tests: `ssg_export_drops_index_html_head_3898` and
+`app_head_yields_to_page_metadata` in `crates/backend/ssr/tests/ssg_app_head.rs`,
+and `ssg_export_drops_index_html_head_3898_wrapper_bakes_it` in
+`crates/tools/build/ssr/src/lib.rs`.
 
 ## Production server
 
