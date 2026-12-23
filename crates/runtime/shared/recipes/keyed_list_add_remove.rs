@@ -31,9 +31,8 @@ pub fn keyed_list_add_remove() -> ::runtime_core::Element {
             button(label = "Add item", on_click = add)
             for item in items, key = item.id {
                 view {
-                    // Field paths aren't f-string slots (only a bare
-                    // `{ident}` is) — read the field in a closure.
-                    text { move || item.label.clone() }
+                    // An f-string hole reads one field of the row.
+                    text { "{item.label}" }
                     button(
                         label = "Remove",
                         on_click = move || {

@@ -359,11 +359,13 @@ fn emit_component(
 }
 
 /// One piece of an f-string text literal: a literal fragment or a
-/// `{name}` / `{name:spec}` interpolation slot.
+/// `{name}` / `{name.field}` / `{…:spec}` interpolation slot.
 enum FPiece {
     Lit(String),
     Slot {
         name: String,
+        /// The one field read off `name` for a `{name.field}` hole.
+        field: Option<String>,
         /// The `format!` template applied to the slot value —
         /// `"{}"` for a bare `{name}`, `"{:spec}"` when a spec was given.
         fmt: String,
@@ -383,11 +385,20 @@ enum FPiece {
 ///   error (positional `{}`/`{0}`, `{:?}` Debug spec, unmatched brace,
 ///   non-identifier) — loud, because intent is clearly interpolation.
 ///   ALSO loud, even with no valid slot co-occurring, when a brace group
-///   carries unambiguous interpolation intent — a binding followed by a
-///   `.field` / `[index]` / `(call)` continuation (`{item.name}`,
-///   `{v[0]}`, `{x.y()}`). Those can only be a broken attempt to
-///   interpolate an expression, so they must not silently render verbatim
-///   (see [`fstring_interp_intent`]).
+///   carries interpolation intent this form doesn't take — a binding
+///   followed by a deeper path, an index or a call (`{a.b.c}`, `{v[0]}`,
+///   `{x.y()}`). Those can only be a broken attempt to interpolate an
+///   expression, so they must not silently render verbatim (see
+///   [`fstring_interp_intent`]).
+///
+/// A valid placeholder is a bare binding (`{name}`) or ONE field read off
+/// a binding (`{item.field}`, the form design codegen writes for a
+/// template hole that reads a loop item's field). Deeper paths stay
+/// refused: a hole names a value in scope plus at most one projection, so
+/// what a slot reads (and whether it is live) is visible at a glance, and
+/// longer chains read as expressions, which belong in a `let` or a
+/// closure. Indexing and method calls stay refused because they run code
+/// (a panic, a clone, a side effect) when the text is built.
 fn parse_fstring(value: &str) -> Result<Option<Vec<FPiece>>, String> {
     let mut pieces: Vec<FPiece> = vec![FPiece::Lit(String::new())];
     let mut first_err: Option<String> = None;
@@ -430,10 +441,13 @@ fn parse_fstring(value: &str) -> Result<Option<Vec<FPiece>>, String> {
                     Some((n, s)) => (n, Some(s)),
                     None => (inner.as_str(), None),
                 };
-                let ident_ok = !name.is_empty()
-                    && name.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_')
-                    && name.chars().all(|c| c.is_alphanumeric() || c == '_');
-                if !ident_ok {
+                let (name, field) = match name.split_once('.') {
+                    Some((base, field)) if is_fstring_ident(base) && is_fstring_ident(field) => {
+                        (base, Some(field))
+                    }
+                    _ => (name, None),
+                };
+                if !is_fstring_ident(name) {
                     if fstring_interp_intent(name) {
                         // A binding + `.`/`[`/`(` continuation is
                         // unambiguous interpolation intent, not prose.
@@ -442,11 +456,11 @@ fn parse_fstring(value: &str) -> Result<Option<Vec<FPiece>>, String> {
                         force_err = true;
                         if first_err.is_none() {
                             first_err = Some(format!(
-                                "`{{{inner}}}` — field paths, indexing, and method calls \
-                                 aren't interpolated in text f-strings (only a bare \
-                                 `{{name}}` is). Use a reactive closure \
-                                 `text {{ move || format!(\"{{}}\", {inner}) }}`, or bind a \
-                                 local first: `let name = {inner}; text {{ \"{{name}}\" }}`."
+                                "`{{{inner}}}` — text f-string holes take a binding \
+                                 (`{{name}}`) or one field of it (`{{item.field}}`); deeper \
+                                 paths, indexing and method calls aren't interpolated. Use a \
+                                 reactive closure `text {{ move || format!(\"{{}}\", {inner}) }}`, \
+                                 or bind a local first: `let name = {inner}; text {{ \"{{name}}\" }}`."
                             ));
                         }
                     } else if first_err.is_none() {
@@ -480,7 +494,11 @@ fn parse_fstring(value: &str) -> Result<Option<Vec<FPiece>>, String> {
                     Some(s) => format!("{{:{s}}}"),
                     None => "{}".to_string(),
                 };
-                pieces.push(FPiece::Slot { name: name.to_string(), fmt });
+                pieces.push(FPiece::Slot {
+                    name: name.to_string(),
+                    field: field.map(str::to_string),
+                    fmt,
+                });
                 pieces.push(FPiece::Lit(String::new()));
             }
             '}' => {
@@ -513,10 +531,17 @@ fn parse_fstring(value: &str) -> Result<Option<Vec<FPiece>>, String> {
     Ok(Some(pieces))
 }
 
+/// Is `s` an identifier as an f-string hole spells it (`name`, `_x1`)?
+fn is_fstring_ident(s: &str) -> bool {
+    s.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_')
+        && s.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
 /// Does a brace group's pre-spec content show unambiguous interpolation
 /// intent — a binding (`ident`) immediately followed by a `.field`,
 /// `[index]`, or `(call)` continuation? `item.name`, `v[0]`, `x.y()`,
-/// `a.b.c` are all yes; prose like `a b`, ` `, `see the {x` are no
+/// `a.b.c` are all yes (a one-field `item.name` never gets here: the
+/// caller accepts it as a slot first); prose like `a b`, ` `, `see the {x` are no
 /// (there is no path/index/call continuation right after the leading
 /// identifier). Used to make the footgun loud instead of silently
 /// verbatim while leaving genuine literal-brace prose untouched.
@@ -566,16 +591,29 @@ pub(crate) fn try_emit_fstring_lit(lit: &syn::LitStr) -> Option<TokenStream2> {
     let parts = pieces.iter().filter_map(|p| match p {
         FPiece::Lit(s) if s.is_empty() => None,
         FPiece::Lit(s) => Some(quote! { ::runtime_core::TextSlotPart::Lit(#s) }),
-        FPiece::Slot { name, fmt } => {
+        FPiece::Slot { name, field, fmt } => {
             // The ident carries the LITERAL's span — errors on an
-            // unresolved `{name}` point at the string (stable Rust has
-            // no sub-literal spans).
+            // unresolved `{name}` (or a missing field) point at the
+            // string (stable Rust has no sub-literal spans).
             let ident = proc_macro2::Ident::new(name, lit.span());
+            // A `{item.field}` hole BORROWS the field: the slot traits
+            // take `self`, and `item` is often a loop item or a
+            // reference, which a move out of would not compile. The
+            // borrowed field's TYPE still picks static (`&T: Display`)
+            // or live (the `&Signal`/`&Memo`/`&Reactive` arms) like a
+            // binding's.
+            let value = match field {
+                Some(f) => {
+                    let f = proc_macro2::Ident::new(f, lit.span());
+                    quote! { &#ident.#f }
+                }
+                None => quote! { #ident },
+            };
             Some(quote! {
                 ::runtime_core::TextSlotPart::Slot({
                     #[allow(unused_imports)]
                     use ::runtime_core::{StaticTextSlot as _, ReactiveTextSlot as _};
-                    (#ident).__idealyst_text_slot(
+                    (#value).__idealyst_text_slot(
                         move |__v: &dyn ::std::fmt::Display| ::std::format!(#fmt, __v),
                     )
                 })
@@ -4674,26 +4712,49 @@ mod tests {
     }
 
     #[test]
-    fn regression_fstring_field_path_is_error_not_silent_literal() {
-        // THE bug: `{item.name}` has no bare-`{ident}` slot, so it used to
-        // fall into the prose-tolerance `Ok(None)` path and render the
-        // LITERAL text `{item.name}` — a clean-building rendering bug that
-        // every list/detail screen hits. A path/index/call on a binding is
-        // unambiguous interpolation intent and must now error LOUD.
-        for lit in ["{item.name}", "{x.y()}", "{v[0]}", "{a.b.c}", "{foo()}"] {
+    fn fstring_field_hole_reads_one_field() {
+        // `{item.field}` is a slot: it reads the field in place, through
+        // the same type-dispatched slot traits as a bare binding (design
+        // codegen writes this form for a template hole on a loop item).
+        let out = parse_and_emit(quote! { text { "Tab {tab.label}" } });
+        assert!(out.contains("__idealyst_text_from_parts"), "{out}");
+        assert!(out.contains("TextSlotPart :: Lit (\"Tab \")"), "{out}");
+        assert!(out.contains("(& tab . label) . __idealyst_text_slot"), "{out}");
+        assert!(!out.contains("compile_error"), "{out}");
+        // Alone, with a spec, and next to a bare binding.
+        let out = parse_and_emit(quote! { text { "{tab.label}" } });
+        assert!(out.contains("(& tab . label) . __idealyst_text_slot"), "{out}");
+        let out = parse_and_emit(quote! { text { "{row.total:>6.2} of {count}" } });
+        assert!(out.contains("(& row . total) . __idealyst_text_slot"), "{out}");
+        assert!(out.contains("format ! (\"{:>6.2}\""), "{out}");
+        assert!(out.contains("(count) . __idealyst_text_slot"), "{out}");
+        // The `content` prop takes it too.
+        let out = parse_and_emit(quote! { text(content = "{tab.label}") });
+        assert!(out.contains("(& tab . label) . __idealyst_text_slot"), "{out}");
+    }
+
+    #[test]
+    fn regression_fstring_deep_path_index_call_is_error_not_silent_literal() {
+        // A hole that is more than a binding plus one field can only be a
+        // broken attempt to interpolate an expression: it must error loud,
+        // never fall into the prose-tolerance path and render the literal
+        // braces (the original silent-literal bug, which `{item.name}` hit
+        // before field holes were accepted).
+        for lit in ["{a.b.c}", "{x.y()}", "{v[0]}", "{foo()}", "{item.0}", "Hi {a.b.c}"] {
             assert!(
                 parse_fstring(lit).is_err(),
-                "clear-interpolation-intent `{lit}` must be a loud error, not silent literal",
+                "`{lit}` must be a loud error, not silent literal",
             );
         }
-        // The error names the fix (reactive closure / local binding).
-        let Err(msg) = parse_fstring("{item.name}") else {
-            panic!("`{{item.name}}` must be an Err");
+        // The error says what holes take and names the fix.
+        let Err(msg) = parse_fstring("{a.b.c}") else {
+            panic!("`{{a.b.c}}` must be an Err");
         };
+        assert!(msg.contains("{item.field}"), "names the accepted form: {msg}");
         assert!(msg.contains("move ||") && msg.contains("let name"), "guidance msg: {msg}");
-        // End-to-end through the macro: emits a `compile_error!`, never the
+        // End-to-end through the macro: a `compile_error!`, never the
         // silent `__idealyst_text_from_parts` / verbatim literal.
-        let out = parse_and_emit(quote! { text { "{item.name}" } });
+        let out = parse_and_emit(quote! { text { "{a.b.c}" } });
         assert!(out.contains("compile_error"), "{out}");
         assert!(!out.contains("__idealyst_text_from_parts"), "{out}");
     }
@@ -4704,6 +4765,8 @@ mod tests {
         // prose. Bare `{name}` still interpolates, plain text and prose
         // braces (no path/index/call continuation) stay verbatim `Ok(None)`.
         assert!(matches!(parse_fstring("{name}"), Ok(Some(_))), "bare ident is still a slot");
+        assert!(matches!(parse_fstring("{item.name}"), Ok(Some(_))), "one field is a slot");
+        assert!(matches!(parse_fstring("{.name}"), Ok(None)), "no binding: prose");
         assert!(matches!(parse_fstring("plain text"), Ok(None)), "plain text unchanged");
         for prose in ["{a b}", "{ }", "{see the {x} note}", "use {{ and }} freely"] {
             assert!(

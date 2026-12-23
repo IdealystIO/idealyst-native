@@ -98,8 +98,9 @@ The anchored fallback rebuilds rows and loses their state.
 - **`text_fmt!` and `bind!` were REMOVED in 0.3** — reactive text is an
   f-string literal: `text { "count: {count}" }` — a signal slot is live by
   TYPE (a `Display` value bakes in), no closure/`.get()`/sentinel needed, and
-  signal slots get the web JS-binding fast path automatically. Positional or
-  Debug formatting → `text { move || format!(…) }`; live prop values → `rx!`.
+  signal slots get the web JS-binding fast path automatically. A hole is a
+  binding or one field of it (`"Tab {tab.label}"`); deeper paths, indexing,
+  calls, positional or Debug formatting → `text { move || format!(…) }`; live prop values → `rx!`.
   The `prefer-text-fstring` lint flags leftovers.
 - **`.get()` outside a reactive context** is a one-shot read that subscribes
   nothing. Commonest form is the **hoisted-snapshot trap**: `let ok =

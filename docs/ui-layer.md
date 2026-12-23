@@ -482,7 +482,28 @@ analog of `if is_high`'s `StaticCond`/`ReactiveCond` dispatch:
   live one keeps the text live (via the Effect path — a `Dynamic`
   prop has no signal id for the template binding).
 
-Format specs pass through (`{ratio:.2}`, widths, fill); `{{`/`}}`
+A hole is a binding (`{count}`) or **one field** of a binding
+(`{tab.label}`, `"Tab {tab.label}"`) — the form design codegen writes
+for a template hole that reads a loop item's field. A field hole
+borrows the field (it never moves out of a loop item or a reference)
+and is typed like a binding: a `Display` field bakes in, a
+`Signal`/`ReadSignal`/`Memo`/`Reactive` field is live. A signal *of* a
+struct is not projected (`{sig.label}` doesn't compile; derive a memo).
+
+```rust
+for tab in tabs {
+    text { "Tab {tab.label} ({tab.count})" }
+}
+```
+
+Deeper paths (`{a.b.c}`), indexing (`{v[0]}`) and method calls
+(`{x.y()}`) stay refused with a compile error that names the fix: a
+hole names a value in scope plus at most one field, so what a slot
+reads, and whether it is live, is visible at a glance; longer
+expressions belong in a `let` or a closure, and indexing and calls
+would run code (a panic, a clone) while the text is built.
+
+Format specs pass through (`{ratio:.2}`, `{row.total:>6}`, widths, fill); `{{`/`}}`
 escape literal braces. The rules are prose-first: a literal with **no**
 valid `{ident}` placeholder never changes meaning (braces render
 verbatim — `"use { here"` is fine), while a literal that *does*

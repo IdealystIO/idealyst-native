@@ -2312,6 +2312,20 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Text f-strings read one field of a binding: `"Tab {tab.label}"`**
+  (`runtime-macros-expand`, `runtime-vocabulary` minor; `mcp-catalog`,
+  `runtime-shared` patch). A `ui!`/`jsx!` text hole may be a binding plus
+  one field (`{item.field}`, with a spec too: `{row.total:>6}`). It
+  borrows the field, so it works on loop items and references, and is
+  typed like a bare binding: a `Display` field bakes in, a
+  `Signal`/`ReadSignal`/`Memo`/`Reactive` field stays live (the slot
+  traits gain `&Signal`, `&ReadSignal`, `&Memo` and `&Reactive` arms).
+  This is the form design codegen writes for a template hole that reads
+  a loop item's field (G-3), so that text now compiles. Deeper paths
+  (`{a.b.c}`), indexing and method calls are still a compile error that
+  names the fix. The keyed-list recipes use the new form.
+  [Text f-strings](docs/ui-layer.md#text-f-strings).
+
 - **In-page anchors scroll on the terminal, the CPU backend and under
   `idealyst dev`, and design-live links take `anchor`**
   (`runtime-vocabulary`, `wire`, `backend-terminal`, `backend-cpu` minor;

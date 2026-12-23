@@ -3829,6 +3829,39 @@ macro_rules! impl_reactive_text_slot {
 
 impl_reactive_text_slot!(Signal, ReadSignal, Memo);
 
+// A `{item.field}` hole borrows the field (`(&item.field)`) so reading it
+// never moves out of a loop item or a reference. A borrowed `Display`
+// field takes the blanket static arm (`&T: Display`); these arms keep a
+// borrowed signal-typed field LIVE. The handles are `Copy` and `Reactive`
+// clones, so delegating to the owned arm costs nothing the owned path
+// doesn't.
+macro_rules! impl_reactive_text_slot_ref {
+    ($($handle:ident),+ $(,)?) => {$(
+        impl<T> ReactiveTextSlot for &$handle<T>
+        where
+            T: std::fmt::Display + Clone + PartialEq + 'static,
+        {
+            fn __idealyst_text_slot(
+                self,
+                fmt: impl Fn(&dyn std::fmt::Display) -> String + 'static,
+            ) -> TextSlot {
+                (*self).__idealyst_text_slot(fmt)
+            }
+        }
+    )+};
+}
+
+impl_reactive_text_slot_ref!(Signal, ReadSignal, Memo);
+
+impl<T: std::fmt::Display + Clone + 'static> ReactiveTextSlot for &Reactive<T> {
+    fn __idealyst_text_slot(
+        self,
+        fmt: impl Fn(&dyn std::fmt::Display) -> String + 'static,
+    ) -> TextSlot {
+        self.clone().__idealyst_text_slot(fmt)
+    }
+}
+
 impl<T: std::fmt::Display + Clone + 'static> ReactiveTextSlot for Reactive<T> {
     fn __idealyst_text_slot(
         self,

@@ -31,9 +31,8 @@ pub fn confirm_dialog_overlay() -> ::runtime_core::Element {
         view {
             for item in items, key = item.id {
                 view {
-                    // Field paths aren't f-string slots (only a bare
-                    // `{ident}` is) — read the field in a closure.
-                    text { move || item.label.clone() }
+                    // An f-string hole reads one field of the row.
+                    text { "{item.label}" }
                     button(label = "Delete", on_click = move || pending.set(Some(item.id)))
                 }
             }

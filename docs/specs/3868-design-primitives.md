@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.3.1 |
+| Version | 0.3.2 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
@@ -13,8 +13,8 @@ This is an architecture spec. It leads with the model and the spike
 evidence; the work breakdown (section 12) uses the tech-spec layout.
 Nicho answered the 0.1.0 questions on 2026-12-22 (D-10 to D-20,
 section 13). Decisions and deviations agreed while the work packages
-ran are D-21 to D-35; one question waits for Nicho (Q-10, WP-V, which
-also carries G-3's `ui!` field holes). Gaps found during implementation
+ran are D-21 to D-35; one question waits for Nicho (Q-10, WP-V). `ui!` accepts G-3's
+field holes since 2026-12-23. Gaps found during implementation
 are listed in section 10.4.
 
 ## 1 Summary
@@ -1507,8 +1507,8 @@ G-4 to G-6 and G-11 (section 10.4): a literal image, colour or token
 in a body, a single record prop, a token prop, a number prop's
 `min`/`max`, and tone templates in sheets (D-27). A template hole that
 reads a field (`{"item": "tab", "field": "label"}`, Tabs' label) is
-written `"{tab.label}"` since d20519e84 and round-trips, but `ui!`
-refuses field holes, so it doesn't compile (G-3, open with Q-10).
+written `"{tab.label}"` since d20519e84 and round-trips; `ui!` accepts
+one-field holes since 2026-12-23, so the text compiles (G-3 closed).
 Rust-keyword names are raw fields since b687e064f (G-7). A style
 binding is written `.set(e)` when `e` has the axis type, else
 `.tone(e)`. The token module compiles today; the definition
@@ -1780,7 +1780,7 @@ this spec. Each needs a WP or a D item before it is closed.
 |---|---|---|---|
 | G-1 | `flat_list` has no row template in format 3 | the interpreter draws a `flat_list` empty with a note (3.2) | WP-E |
 | G-2 | image `srcset` is opaque (`code_expression`) in the manifest | the model names one image in `src`; responsive sources are out | WP-J; the manifest row landed with #3859 (cc88954d0) |
-| G-3 | **Partly closed** (d20519e84, fixture b8b8e7472): codegen writes a template hole that reads a field (`{"item": "tab", "field": "label"}`) as `"{tab.label}"`, and the lowering reads it back. **Open:** `ui!` f-strings refuse field holes (identifier holes only: `parse_fstring` in `macros-expand/src/ui.rs`, pinned by `regression_text_fstring_field_path_is_error_like_ui`), so the generated text doesn't compile. Whether `ui!` accepts `{item.field}` is for Nicho, with Q-10 | Tabs-style repeats whose labels are item fields round-trip but their generated module doesn't compile (as every definition module, G-12) | WP-H |
+| G-3 | **Closed** (d20519e84, fixture b8b8e7472, and the `ui!` change of 2026-12-23): codegen writes a template hole that reads a field (`{"item": "tab", "field": "label"}`) as `"{tab.label}"`, the lowering reads it back, and `ui!`/`jsx!` f-strings accept a one-field hole (Nicho approved 2026-12-23; deeper paths, indexing and calls stay refused). Pinned by `fstring_field_hole_reads_one_field` (macros-expand) and `tests/text_fstring_field_holes.rs` (runtime-vocabulary) | none left for G-3; the generated module still doesn't compile for G-12's reasons | WP-H |
 | G-4 | codegen refuses a literal image, colour or token value in a body (the lowering has no Rust spelling for them) | an `image` with a literal `src`, an `icon` with a literal `color` | WP-H |
 | G-5 | codegen refuses a single record prop (the lowering reads only a list of records) and a non-empty list or record default | | WP-H |
 | G-6 | codegen refuses a token prop: no `Token<T>` Rust type exists | 5.2's `token` type is data-only | WP-H |
@@ -2313,8 +2313,8 @@ small changes inside the feature's scope.
   until the manager confirms it as Nicho's.
   - Owner: Nicho, through the manager. Blocks: WP-V, and WP-K's
     "generated crate compiles".
-  - Also open with it: whether `ui!` f-strings accept a field hole,
-    `{item.field}`, which G-3's generated text needs (10.4). Undecided.
+  - The `ui!` field-hole question that rode with it is settled:
+    `ui!` accepts `{item.field}` (Nicho, 2026-12-23; G-3 in 10.4).
 
 ## 14 Alternatives considered
 
@@ -2414,3 +2414,6 @@ small changes inside the feature's scope.
     returns nothing but borrows its event; text styled runs are not data
     until #3920; `presence` accepts `style` and ignores it, and takes no
     `bind`. 3.3: which primitives take no `bind`.
+- 0.3.2 (2026-12-23): `ui!` accepts one-field f-string holes
+  (`{item.field}`, Nicho's decision), which closes G-3; the field-hole
+  note under Q-10 is removed.
