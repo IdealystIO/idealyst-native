@@ -7354,6 +7354,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **The design studio draws the route it picked** (`design-studio`
+  unpublished; #3912). Picking a route, following an agent's write to a
+  route's screen, or a revision that changed the chosen route set the
+  route and then read it back in the same turn. Signal writes stage until
+  the turn's flush, so the read saw the previous route and the renders
+  drew that one (an app's first revision drew no route). The request is
+  now built from the route just chosen, and two remounts in one turn both
+  count.
+
 - **Token groups and tokens named after Rust keywords generate**
   (`design-codegen`, `runtime-macros-declarative` patch; spec 3868 G-7).
   A format-3 token set with a `type` group, as `design_new`'s starter set

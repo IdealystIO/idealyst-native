@@ -14,7 +14,9 @@
 //!
 //! Every callback here runs outside the framework's dispatch, so the
 //! caller's handlers end with `runtime_shared::host::request_flush()`.
-//! Off wasm each function is inert, so the shell builds and tests natively.
+//! Off wasm each function is inert, so the shell builds and tests natively,
+//! except that the request is kept in memory: `request()` reads back what
+//! `set_request` last wrote, as on the web, so tests can check it.
 
 #[cfg(target_arch = "wasm32")]
 mod web {
@@ -263,9 +265,16 @@ pub use web::*;
 #[cfg(not(target_arch = "wasm32"))]
 mod inert {
     pub fn install(_: impl Fn(String) + 'static, _: impl Fn(String) + 'static) {}
-    pub fn set_request(_: String) {}
+    std::thread_local! {
+        /// The request the frames would read, kept so the page's own
+        /// read-back (`request()`) and its tests see what it last wrote.
+        static REQUEST: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    }
+    pub fn set_request(json: String) {
+        REQUEST.with(|r| *r.borrow_mut() = json);
+    }
     pub fn request() -> String {
-        String::new()
+        REQUEST.with(|r| r.borrow().clone())
     }
     pub fn set_vocabulary(_: String) {}
     pub fn forget_frames() {}

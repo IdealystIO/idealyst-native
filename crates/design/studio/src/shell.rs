@@ -169,11 +169,22 @@ fn open_file(s: Studio, path: String) {
 fn remount(s: Studio) {
     bridge::forget_frames();
     s.drawn.set(false);
-    s.epoch.set(s.epoch.peek() + 1);
+    // `update`, not `set(peek() + 1)`: two remounts in one turn must both
+    // count, and `peek` reads the committed value, not one staged earlier
+    // in the same turn.
+    s.epoch.update(|e| e + 1);
 }
 
-fn chosen_route(s: Studio) -> Option<String> {
-    Some(s.route.peek()).filter(|r| !r.is_empty())
+/// Show the open app's route `id`: rewrite the request the frames read
+/// and mount fresh renders. The request is built from `id` itself, never
+/// read back from `s.route`: the write is staged until the turn's flush,
+/// so a read here would still see the previous route (#3912).
+fn show_route(s: Studio, id: String) {
+    if let Some(source) = bridge_source() {
+        bridge::set_request(s.d3.request(&source, Some(id.as_str()).filter(|r| !r.is_empty())));
+    }
+    s.route.set(id);
+    remount(s);
 }
 
 /// Listen to `path`'s design stream, dropping the previous file's.
@@ -201,14 +212,20 @@ fn on_design(s: Studio, name: &str, data: &str) {
     match DesignEvent::parse(name, data) {
         Some(DesignEvent::Revision { source, .. }) => {
             let routes = logic::routes(&source);
-            if !routes.iter().any(|r| r.id == s.route.peek()) {
-                s.route.set(routes.first().map(|r| r.id.clone()).unwrap_or_default());
+            // The route this revision draws: the chosen one while the app
+            // still has it, else its first. Held here and passed on, since
+            // the write below is staged and `s.route` reads the old route
+            // until the turn's flush (#3912).
+            let mut route = s.route.peek();
+            if !routes.iter().any(|r| r.id == route) {
+                route = routes.first().map(|r| r.id.clone()).unwrap_or_default();
+                s.route.set(route.clone());
             }
             s.routes.set(routes);
             s.lost.set(false);
             // A design that changed format can't be taken in place.
             let flipped = s.d3.on_source(&source);
-            bridge::set_request(s.d3.request(&source, chosen_route(s).as_deref()));
+            bridge::set_request(s.d3.request(&source, Some(route.as_str()).filter(|r| !r.is_empty())));
             s.has_source.set(true);
             if flipped || !s.drawn.peek() || bridge::frame_count() == 0 {
                 return remount(s);
@@ -271,13 +288,7 @@ fn on_project(s: Studio, name: &str, data: &str) {
     match logic::follow(current, &s.routes.peek(), &event.written, &event.models) {
         Follow::Stay => {}
         Follow::Open(path) => open_file(s, path),
-        Follow::Route(id) => {
-            s.route.set(id);
-            if let Some(source) = bridge_source() {
-                bridge::set_request(s.d3.request(&source, chosen_route(s).as_deref()));
-            }
-            remount(s);
-        }
+        Follow::Route(id) => show_route(s, id),
     }
 }
 
@@ -371,13 +382,7 @@ fn StageFooter(#[prop(required, static)] s: Studio) -> Element {
 #[component]
 fn RoutePicker(#[prop(required, static)] s: Studio, #[prop(static)] routes: Vec<Route>) -> Element {
     let options: Vec<SelectOption> = routes.iter().map(|r| SelectOption::new(r.id.clone(), format!("{} · {}", r.label, r.path))).collect();
-    let choose: Rc<dyn Fn(String)> = Rc::new(move |id: String| {
-        s.route.set(id);
-        if let Some(source) = bridge_source() {
-            bridge::set_request(s.d3.request(&source, chosen_route(s).as_deref()));
-        }
-        remount(s);
-    });
+    let choose: Rc<dyn Fn(String)> = Rc::new(move |id: String| show_route(s, id));
     ui! {
         if !routes.is_empty() {
             Select(value = s.route, on_change = choose.clone(), options = options.clone(), size = SelectSize::Sm)
@@ -736,3 +741,5 @@ stylesheet! {
 
 #[cfg(test)]
 mod layout_tests;
+#[cfg(test)]
+mod route_tests;
