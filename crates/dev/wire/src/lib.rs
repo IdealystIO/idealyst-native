@@ -68,7 +68,7 @@ pub use payload_serde::{
 /// [`WireStyleRules`] carries every `StyleRules` property; the
 /// conversions on both ends are exhaustive destructures, so a new
 /// property cannot compile until it crosses (see `WireStyleRules`).
-pub const PROTOCOL_VERSION: u32 = 37;
+pub const PROTOCOL_VERSION: u32 = 38;
 
 
 /// Alias retained for code/docs that reference `WIRE_VERSION` rather
@@ -209,6 +209,17 @@ pub enum DevToApp {
     QueryDeviceFrame { request_id: u64, node: NodeId },
 }
 
+/// One node's window frame in logical px, as [`AppToDev::LaidOut`]
+/// reports it (`IntrospectionOps::absolute_frame` on the client).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct NodeFrame {
+    pub node: NodeId,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
 /// Messages sent from the app to the dev process.
 ///
 /// `#[non_exhaustive]`: a new message is a minor change for this crate.
@@ -322,6 +333,17 @@ pub enum AppToDev {
     /// to remember where a screen was left) and runs the author's
     /// `on_scroll`.
     ScrollViewScrolled { node: NodeId, x: f32, y: f32 },
+
+    /// The client ran the layout pass after the batch that carried
+    /// [`Command::ReportLayout`] `{ pass }` (PROTOCOL_VERSION 38), and
+    /// these are the window frames, in logical px, of every node the dev
+    /// side measures: each in-page anchor (`Command::SetAnchor`) and each
+    /// scroll view. A node with no frame yet is left out. The dev side
+    /// answers `IntrospectionOps::absolute_frame` from the latest report
+    /// and then runs the work that waited for the pass
+    /// (`LifecycleOps::after_next_layout_pass`): an anchor scroll, a
+    /// navigator's second scroll-restore write.
+    LaidOut { pass: u64, frames: Vec<NodeFrame> },
 
     /// The anchor's `on_start_reached` fired on the client.
     VirtualizerStartReached { virtualizer: NodeId },
@@ -1139,6 +1161,14 @@ pub enum Command {
         node: NodeId,
         x: f32,
         y: f32,
+    },
+    /// After the layout pass that follows this batch, answer with
+    /// [`AppToDev::LaidOut`] carrying `pass` (PROTOCOL_VERSION 38). Sent
+    /// only while dev-side work waits for a pass
+    /// (`LifecycleOps::after_next_layout_pass`), at most once per batch.
+    /// An action, not state: a reconnect snapshot doesn't replay it.
+    ReportLayout {
+        pass: u64,
     },
     /// Hook up native state events for the node (hover, press,
     /// focus). The app reports state transitions via
@@ -2899,6 +2929,19 @@ mod tests {
         // against the strongly-typed schema as well.
         let _: T = codec::decode(&bytes).expect("decode strong-typed");
         decoded
+    }
+
+    /// A layout report request and its answer cross intact (#3925).
+    #[test]
+    fn layout_report_roundtrips() {
+        let bytes = codec::encode(&Command::ReportLayout { pass: 7 }).expect("encode");
+        assert!(matches!(codec::decode::<Command>(&bytes).expect("decode"), Command::ReportLayout { pass: 7 }));
+        let frame = NodeFrame { node: NodeId(3), x: 1.0, y: 2.5, width: 300.0, height: 40.0 };
+        let bytes = codec::encode(&AppToDev::LaidOut { pass: 7, frames: vec![frame] }).expect("encode");
+        match codec::decode::<AppToDev>(&bytes).expect("decode") {
+            AppToDev::LaidOut { pass, frames } => assert_eq!((pass, frames), (7, vec![frame])),
+            other => panic!("wrong variant: {other:?}"),
+        }
     }
 
     #[test]

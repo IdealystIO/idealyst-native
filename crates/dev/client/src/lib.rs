@@ -321,6 +321,37 @@ where
     /// safe-area opt-in. Owns its arena slot (created outside any scope),
     /// so it lives until this backend drops.
     safe_area_effect: Option<runtime_shared::Subscription>,
+    /// Nodes whose window frames the dev side measures: in-page anchors
+    /// (`SetAnchor`) and scroll views. A `ReportLayout` answers with their
+    /// frames (`AppToDev::LaidOut`).
+    measured: std::collections::HashSet<NodeId>,
+}
+
+/// Answer a `Command::ReportLayout`: the window frames of the measured
+/// nodes, read now that the pass has run. A backend still borrowed (the
+/// hook ran inside a backend call) is read on the next microtask instead.
+fn report_layout<B: caps::AllCaps + 'static>(
+    backend: std::rc::Weak<RefCell<B>>,
+    outbound: OutboundSender,
+    pass: u64,
+    measured: Vec<(NodeId, B::Node)>,
+) where
+    B::Node: 'static,
+{
+    let Some(rc) = backend.upgrade() else { return };
+    let Ok(b) = rc.try_borrow() else {
+        runtime_shared::scheduling::schedule_microtask(move || report_layout(backend, outbound, pass, measured));
+        return;
+    };
+    let frames = measured
+        .iter()
+        .filter_map(|(id, node)| {
+            let r = caps::IntrospectionOps::absolute_frame(&*b, node)?;
+            Some(wire::NodeFrame { node: *id, x: r.x, y: r.y, width: r.width, height: r.height })
+        })
+        .collect();
+    drop(b);
+    let _ = outbound.send(AppToDev::LaidOut { pass, frames });
 }
 
 impl<B: caps::AllCaps + 'static> WireBackend<B>
@@ -359,6 +390,7 @@ where
             attached_states: std::collections::HashSet::new(),
             safe_area_nodes: Rc::new(RefCell::new(Vec::new())),
             safe_area_effect: None,
+            measured: std::collections::HashSet::new(),
         }
     }
 
@@ -377,6 +409,7 @@ where
             self.navigators.remove(node);
             self.virtualizers.remove(node);
             self.attached_states.remove(node);
+            self.measured.remove(node);
         }
         self.inserted_edges
             .retain(|(parent, child)| !gone.contains(parent) && !gone.contains(child));
@@ -836,6 +869,8 @@ where
                 };
                 let node = self.backend.borrow_mut().create_scroll_view(axis, Some(on_scroll), &a11y);
                 self.nodes.insert(id, node);
+                // An anchor scroll measures the scroller's frame too.
+                self.measured.insert(id);
             }
             Command::CreateActivityIndicator { id, size, color, a11y } => {
                 let size = convert::wire_activity_size(size);
@@ -1316,6 +1351,7 @@ where
             Command::SetAnchor { node, name } => {
                 let n = self.nodes.get(&node).ok_or(ReplayError::UnknownNode(node))?.clone();
                 self.backend.borrow_mut().set_anchor(&n, &name);
+                self.measured.insert(node);
             }
             Command::SetScrollMarginTop { node, px } => {
                 let n = self.nodes.get(&node).ok_or(ReplayError::UnknownNode(node))?.clone();
@@ -1328,6 +1364,14 @@ where
             Command::SetNodeScroll { node, x, y } => {
                 let n = self.nodes.get(&node).ok_or(ReplayError::UnknownNode(node))?.clone();
                 self.backend.borrow_mut().set_node_scroll(&n, x, y);
+            }
+            Command::ReportLayout { pass } => {
+                // The frames are read once this batch has been laid out:
+                // the backend's own after-layout hook, outside its borrow.
+                let measured: Vec<(NodeId, B::Node)> =
+                    self.measured.iter().filter_map(|id| Some((*id, self.nodes.get(id)?.clone()))).collect();
+                let (backend, outbound) = (Rc::downgrade(&self.backend), self.outbound.clone());
+                B::after_next_layout_pass(Box::new(move || report_layout(backend, outbound, pass, measured)));
             }
             Command::AttachStates { node } => {
                 // Idempotency: snapshot replay re-emits `AttachStates`

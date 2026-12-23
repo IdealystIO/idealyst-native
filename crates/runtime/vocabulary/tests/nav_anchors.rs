@@ -420,3 +420,71 @@ fn the_url_keeps_the_fragment() {
     assert_eq!(heard.fragments.borrow().last(), Some(&None), "a plain navigation carries none");
     clear_url_sync_service();
 }
+
+/// `navigate_anchored` around a navigation made some other way (a route-id
+/// callback, as design-live's links use): when it moves a navigator, the
+/// anchor rides that dispatch, so the new screen scrolls once laid out and
+/// the URL carries the fragment.
+#[test]
+fn navigate_anchored_carries_the_anchor_through_a_navigator_dispatch() {
+    let heard = Rc::new(Heard::default());
+    install_url_sync_service(Rc::new(Service(heard.clone())));
+    let h = Harness::new();
+    let slot: Rc<RefCell<Option<runtime_vocabulary::prims::NavHandle>>> = Rc::default();
+    let fill = slot.clone();
+    let el = swap_navigator(&HOME)
+        .screen(HOME, |_| ui! { view() { text { "home" } } })
+        .screen(ABOUT, section_page("about"))
+        .layout(site_layout)
+        .on_handle(move |nav| *fill.borrow_mut() = Some(nav))
+        .build();
+    let _r = h.mount(el);
+    let nav = slot.borrow_mut().take().expect("on_handle filled at mount");
+    let [page] = scroll_views(&h)[..] else { panic!("one scroller") };
+    h.take_log();
+
+    // A route-id callback, as a generated app frame's `go` is: a select
+    // that names no fragment of its own.
+    h.world.enter(|| runtime_vocabulary::handlers::navigate_anchored("team", || nav.select(&ABOUT, ())));
+    h.flush();
+    assert_eq!(heard.fragments.borrow().last(), Some(&Some("#team".to_string())), "the URL keeps the anchor");
+    let [team] = anchors_named(&h.take_log(), "team")[..] else { panic!("about mounted its anchor") };
+    place(&h, page, team, 0.0);
+    h.run_layout_pass();
+    assert_eq!(offset(&h, page), (0.0, TARGET));
+    clear_url_sync_service();
+}
+
+/// When the navigation moves no navigator (the host swaps screens itself,
+/// or the route already shows), the anchor is revealed in place.
+#[test]
+fn navigate_anchored_without_a_navigator_dispatch_reveals_in_place() {
+    let h = Harness::new();
+    let el = h.world.enter(|| {
+        ui! {
+            scroll_view(scroll_padding_top = HEADER) {
+                text { "intro" }
+                view(anchor = "team", scroll_margin_top = MARGIN)
+            }
+        }
+    });
+    let _r = h.mount(el);
+    let log = h.take_log();
+    let [team] = anchors_named(&log, "team")[..] else { panic!("one anchor") };
+    let [page] = scroll_views(&h)[..] else { panic!("one scroller") };
+    place(&h, page, team, 0.0);
+
+    let went = Rc::new(std::cell::Cell::new(false));
+    let w = went.clone();
+    h.world.enter(|| runtime_vocabulary::handlers::navigate_anchored("team", move || w.set(true)));
+    assert!(went.get(), "the navigation ran");
+    h.run_layout_pass();
+    assert_eq!(offset(&h, page), (0.0, TARGET));
+}
+
+/// The href of a link to an anchor: the fragment percent-encoded.
+#[test]
+fn anchor_href_appends_an_encoded_fragment() {
+    assert_eq!(runtime_vocabulary::handlers::anchor_href("/about", "team"), "/about#team");
+    assert_eq!(runtime_vocabulary::handlers::anchor_href("/", "a team"), "/#a%20team");
+}

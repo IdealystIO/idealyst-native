@@ -774,12 +774,26 @@ fn link(p: &P) -> Element {
     // so a static page links with no script.
     let mut activate: Option<Rc<dyn Fn()>> = None;
     let mut external = false;
+    // `anchor` names a section of the route's screen (`view(anchor = …)`):
+    // the href gains `#name` (a static page jumps there with no script),
+    // and a click scrolls to it once the screen shows. Only a route link
+    // has a screen to scroll, as in the framework's own link.
+    let anchor = p.text("anchor");
     if let Some(route) = p.text("route") {
         let c = p.cx.compiled();
-        b = b.url(c.rev.routes.get(&route).cloned().unwrap_or_else(|| "/".into()));
+        let path = c.rev.routes.get(&route).cloned().unwrap_or_else(|| "/".into());
+        b = b.url(match &anchor {
+            Some(name) => runtime_vocabulary::handlers::anchor_href(&path, name),
+            None => path,
+        });
         if let Some(go) = runtime_world::inject::<Rc<dyn Fn(&str)>>() {
-            activate = Some(Rc::new(move || go(&route)));
+            activate = Some(match anchor.clone() {
+                Some(name) => Rc::new(move || runtime_vocabulary::handlers::navigate_anchored(&name, || go(&route))),
+                None => Rc::new(move || go(&route)),
+            });
         }
+    } else if anchor.is_some() {
+        super::note(&p.cx.notes, format!("`{}`: `anchor` scrolls only a route link's screen; write the fragment into `url` instead", p.n.id));
     }
     if let Some(url) = p.value("url", |v| v.text()) {
         b = b.url(url);

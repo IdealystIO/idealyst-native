@@ -99,6 +99,92 @@ impl TerminalBackend {
         let (w, h) = self.layout.scroll_content_extent(data.layout);
         (w / cw, h / ch)
     }
+
+    /// The furthest `(scroll_x, scroll_y)` scroll view `data` can reach,
+    /// in cells: content less the scrollport on each axis, never below 0.
+    fn max_scroll_cells(&self, data: &NodeData) -> (f32, f32) {
+        let (cw, ch) = self.cell_size;
+        let frame = self.layout.frame_of(data.layout);
+        let (content_w, content_h) = self.scroll_content_cells(data);
+        ((content_w - frame.width / cw).max(0.0), (content_h - frame.height / ch).max(0.0))
+    }
+
+    /// Node `target`'s window frame in layout px (`IntrospectionOps::absolute_frame`),
+    /// as of the last layout pass: where the paint walk drew it, scroll
+    /// offsets, translates and sticky pins included, in the unit every
+    /// style length and [`Self::node_scroll_px`] use (cells times
+    /// `cell_size`). `None` before the first pass, for a node outside the
+    /// root's tree, and inside a `display: none` subtree (painted nowhere).
+    pub(crate) fn absolute_frame_px(&self, target: u32) -> Option<runtime_shared::primitives::portal::ViewportRect> {
+        let root = self.find_root()?;
+        let (x, y, w, h) = self.locate(root, target, 0.0, 0.0, None)?;
+        let (cw, ch) = self.cell_size;
+        Some(runtime_shared::primitives::portal::ViewportRect { x: x * cw, y: y * ch, width: w * cw, height: h * ch })
+    }
+
+    /// The paint walk's placement, down to `target` only.
+    fn locate(
+        &self,
+        id: u32,
+        target: u32,
+        parent_x: f32,
+        parent_y: f32,
+        scroll: Option<EnclosingScroll>,
+    ) -> Option<(f32, f32, f32, f32)> {
+        let data = self.nodes.get(&id)?;
+        if data.style.as_ref().is_some_and(|s| s.is_display_none()) {
+            return None;
+        }
+        let placed = self.place(data, parent_x, parent_y, scroll);
+        if id == target {
+            return Some(placed);
+        }
+        let (child_x, child_y) = crate::render::child_origin(data, placed.0, placed.1);
+        let child_scroll = self.child_scroll_context(data, scroll);
+        data.children.iter().find_map(|&c| self.locate(c, target, child_x, child_y, child_scroll))
+    }
+
+    /// Scroll view `id`'s offset in layout px (`ScrollOps::node_scroll`);
+    /// `(0, 0)` for any other node.
+    pub(crate) fn node_scroll_px(&self, id: u32) -> (f32, f32) {
+        let Some(data) = self.nodes.get(&id).filter(|d| matches!(d.kind, NodeKind::ScrollView)) else {
+            return (0.0, 0.0);
+        };
+        let (cw, ch) = self.cell_size;
+        (data.scroll_x * cw, data.scroll_y * ch)
+    }
+
+    /// Move scroll view `id` to `(x, y)` layout px (`ScrollOps::set_node_scroll`),
+    /// clamped to its scrollable range as of the last layout pass, held at
+    /// 0 on an axis it doesn't scroll. A no-op on any other node. Returns
+    /// the author's `on_scroll` and the offset it reports (in cells, as a
+    /// wheel scroll reports it) when the offset moved, for the caller to
+    /// run once the backend is free.
+    pub(crate) fn set_node_scroll_px(&mut self, id: u32, x: f32, y: f32) -> Option<(std::rc::Rc<dyn Fn(f32, f32)>, f32, f32)> {
+        let data = self.nodes.get(&id).filter(|d| matches!(d.kind, NodeKind::ScrollView))?;
+        let (cw, ch) = self.cell_size;
+        let (max_x, max_y) = self.max_scroll_cells(data);
+        let axis = data.scroll_axis;
+        let to_x = if axis.scrolls_x() { (x / cw).clamp(0.0, max_x) } else { 0.0 };
+        let to_y = if axis.scrolls_y() { (y / ch).clamp(0.0, max_y) } else { 0.0 };
+        let d = self.nodes.get_mut(&id)?;
+        if (d.scroll_x, d.scroll_y) == (to_x, to_y) {
+            return None;
+        }
+        d.scroll_x = to_x;
+        d.scroll_y = to_y;
+        d.on_scroll.clone().map(|cb| (cb, to_x, to_y))
+    }
+}
+
+/// Run a programmatic scroll's `on_scroll` on the next microtask: a wheel
+/// scroll reports its offset, and so does a write (as a DOM `scrollTop`
+/// write fires `scroll`). Deferred because the write arrives with the
+/// backend borrowed.
+pub(crate) fn report_scroll(report: Option<(std::rc::Rc<dyn Fn(f32, f32)>, f32, f32)>) {
+    if let Some((cb, x, y)) = report {
+        runtime_shared::scheduling::schedule_microtask(move || cb(x, y));
+    }
 }
 
 /// `offset + delta` on one axis, clamped to `[0, max]` — or held at 0

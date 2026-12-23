@@ -398,3 +398,71 @@ fn pages_refuse_an_app_whose_screen_is_missing() {
     let Err(e) = Pages::new(&showcase_app(), &defs, &BTreeMap::new(), manifest()) else { panic!("built") };
     assert!(e.contains("about"), "{e}");
 }
+
+/// The about screen as a page with a `team` section and a link to it.
+fn anchored_about() -> Revision {
+    let about = Definition::load(
+        r#"{
+  "format": 3, "kind": "screen", "name": "About",
+  "body": [
+    { "id": "page", "c": "scroll_view", "children": [
+      { "id": "to_team", "c": "link", "props": { "route": {"text": "about"}, "anchor": {"text": "team"} }, "children": [
+        { "id": "to_team_text", "c": "text", "props": { "content": {"text": "Meet the team"} } } ] },
+      { "id": "team", "c": "view", "props": { "anchor": {"text": "team"} }, "children": [
+        { "id": "team_text", "c": "text", "props": { "content": {"text": "The team"} } } ] }
+    ] }
+  ]
+}"#,
+    )
+    .expect("the anchored about screen loads");
+    let mut rev = revision("design/about.screen.json");
+    rev.definitions.insert("design/about.screen.json".to_string(), about);
+    rev
+}
+
+/// #3925: a route link's `anchor` was dropped. Its href now carries the
+/// fragment, so a static page jumps to the section with no script.
+#[test]
+fn a_still_route_link_with_an_anchor_writes_the_fragment() {
+    let (html, notes) = still_html(anchored_about(), BTreeMap::new());
+    assert!(html.contains("href=\"/about#team\""), "{html}");
+    assert!(notes.iter().all(|n| !n.contains("anchor")), "{notes:?}");
+}
+
+/// #3925: clicking an anchored route link navigates to the route and
+/// scrolls the page to the anchor once laid out (here the route already
+/// shows, so nothing navigates and the reveal happens in place).
+#[test]
+fn a_live_route_link_with_an_anchor_navigates_and_scrolls_to_it() {
+    let went: Rc<RefCell<Vec<String>>> = Rc::default();
+    let w = went.clone();
+    host_mock::pump::install_scheduler();
+    Robot::new().reset();
+    let h = Harness::new();
+    let element = h.world.enter(|| {
+        let _ = theme::install(LiveTheme::new(&brand(), manifest()).unwrap());
+        runtime_world::provide::<Rc<dyn Fn(&str)>>(Rc::new(move |to: &str| w.borrow_mut().push(to.into())));
+        let (r, p) = (signal(anchored_about()).read_only(), signal(BTreeMap::new()).read_only());
+        ui! { DefinitionView(revision = r, manifest = Rc::new(manifest().clone()), props = p, host = Host::default()) }
+    });
+    let _realized = h.mount(element);
+    h.flush();
+    let ops = h.ops();
+    assert!(ops.iter().any(|op| op.contains("url=\"/about#team\"")), "the link's href carries the anchor: {ops:?}");
+    let team: u32 = ops
+        .iter()
+        .find_map(|op| op.strip_prefix("set_anchor n")?.strip_suffix(" team")?.parse().ok())
+        .expect("the team view is an anchor");
+    let page = *h.shared.kinds.borrow().iter().find(|(_, k)| k.as_str() == "scroll_view").expect("the page scroller").0;
+    let rect = |y: f32| runtime_shared::primitives::portal::ViewportRect { x: 0.0, y, width: 300.0, height: 40.0 };
+    h.shared.frames.borrow_mut().insert(page, rect(0.0));
+    h.shared.frames.borrow_mut().insert(team, rect(700.0));
+
+    let robot = Robot::new();
+    let link = robot.find(Query::test_id("to_team")).expect("the link");
+    h.world.enter(|| robot.click(&link)).unwrap();
+    h.flush();
+    assert_eq!(*went.borrow(), ["about"]);
+    h.run_layout_pass();
+    assert_eq!(h.shared.scroll_offsets.borrow().get(&page).copied(), Some((0.0, 700.0)));
+}

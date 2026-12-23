@@ -617,6 +617,21 @@ outside the borrow. Author-facing navigation is already flush-safe:
 commits on the flush, so one navigation is one logical update
 (`crates/runtime/vocabulary/src/handlers/navigator.rs`).
 
+Some navigation work needs the new screen's geometry: a scroll restore
+is clamped to the content it lands in, and an in-page anchor scroll
+measures `absolute_frame`. The navigator hands that work to
+`LifecycleOps::after_next_layout_pass`. A backend whose layout runs later
+than the tree change must hold the work until its pass has run. The
+host-driven backends queue it (`runtime_shared::after_layout::queue`) and
+drain it on the microtask after the frame that laid out
+(terminal `render_to_grid`, CPU `render`), because the host holds the
+backend borrowed during that call. The dev-server recorder asks the client
+for a layout report and runs the work when the answer arrives (see
+[In-page anchors](primitives.md#in-page-anchors--viewanchor-and-fragment-links)).
+For the scroll to work, `absolute_frame` must place a node where it was
+painted, scroll offsets included, and `set_node_scroll` / the scroll
+handle must clamp to the content.
+
 ### Graphics
 
 An authored GPU surface. The framework provides the platform drawable

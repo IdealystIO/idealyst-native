@@ -236,6 +236,93 @@ impl CpuBackend {
         }
         surface.flush_rect(0, 0, surface.width(), surface.height());
         surface.present();
+        // Work that waited for this pass (`LifecycleOps::after_next_layout_pass`:
+        // an anchor scroll, a navigator's scroll restore) reads the frames
+        // just computed. It re-enters the backend, which the host may hold
+        // borrowed for this call, so it runs on the next microtask; what it
+        // moves shows in the next frame.
+        if runtime_shared::after_layout::has_queued() {
+            runtime_shared::scheduling::schedule_microtask(runtime_shared::after_layout::run_queued);
+        }
+    }
+
+    /// Where `data` sits, as `(x, y, width, height)` in surface px, given
+    /// its parent's content origin: the laid-out frame plus static and
+    /// animated translate. The paint walk and
+    /// [`absolute_frame_px`](Self::absolute_frame_px) both place nodes
+    /// with it, so an anchor is measured where it is painted.
+    fn place(&self, data: &NodeData, parent_x: f32, parent_y: f32) -> (f32, f32, f32, f32) {
+        let frame = self.layout.frame_of(data.layout);
+        // Resolve static translate (px / pct of own size) plus the
+        // animation-driven translate (px, additive).
+        let tx = data.static_translate.x.map(|t| t.resolve(frame.width)).unwrap_or(0.0) + data.animated_translate_x;
+        let ty = data.static_translate.y.map(|t| t.resolve(frame.height)).unwrap_or(0.0) + data.animated_translate_y;
+        (parent_x + frame.x + tx, parent_y + frame.y + ty, frame.width.max(0.0), frame.height.max(0.0))
+    }
+
+    /// The offset a node's children are painted with: its scroll offset
+    /// for a scroll view, none for anything else.
+    fn child_offset(data: &NodeData) -> (f32, f32) {
+        if matches!(data.kind, NodeKind::ScrollView) {
+            (data.scroll_x, data.scroll_y)
+        } else {
+            (0.0, 0.0)
+        }
+    }
+
+    /// Node `target`'s window frame in surface px (`IntrospectionOps::absolute_frame`),
+    /// as of the last rendered frame: where the paint walk drew it, scroll
+    /// offsets and translates included. `None` before the first render,
+    /// for a node outside the root's tree, and inside a `display: none`
+    /// subtree.
+    pub(crate) fn absolute_frame_px(&self, target: u32) -> Option<runtime_shared::primitives::portal::ViewportRect> {
+        let (x, y, width, height) = self.locate(self.find_root()?, target, 0.0, 0.0)?;
+        Some(runtime_shared::primitives::portal::ViewportRect { x, y, width, height })
+    }
+
+    /// The paint walk's placement, down to `target` only.
+    fn locate(&self, id: u32, target: u32, parent_x: f32, parent_y: f32) -> Option<(f32, f32, f32, f32)> {
+        let data = self.nodes.get(&id)?;
+        if data.style.as_ref().is_some_and(|s| s.is_display_none()) {
+            return None;
+        }
+        let placed = self.place(data, parent_x, parent_y);
+        if id == target {
+            return Some(placed);
+        }
+        let (ox, oy) = Self::child_offset(data);
+        data.children.iter().find_map(|&c| self.locate(c, target, placed.0 - ox, placed.1 - oy))
+    }
+
+    /// Scroll view `id`'s offset in px (`ScrollOps::node_scroll`); `(0, 0)`
+    /// for any other node.
+    pub(crate) fn node_scroll_px(&self, id: u32) -> (f32, f32) {
+        match self.nodes.get(&id) {
+            Some(d) if matches!(d.kind, NodeKind::ScrollView) => (d.scroll_x, d.scroll_y),
+            _ => (0.0, 0.0),
+        }
+    }
+
+    /// Move scroll view `id` to `(x, y)` px (`ScrollOps::set_node_scroll`),
+    /// clamped to its scrollable range as of the last rendered frame, held
+    /// at 0 on an axis it doesn't scroll. A no-op on any other node.
+    /// Returns the `on_scroll` to tell and the offset it reports when the
+    /// offset moved, for the caller to run once the backend is free.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn set_node_scroll_px(&mut self, id: u32, x: f32, y: f32) -> Option<(Rc<dyn Fn(f32, f32)>, f32, f32)> {
+        let data = self.nodes.get(&id).filter(|d| matches!(d.kind, NodeKind::ScrollView))?;
+        let frame = self.layout.frame_of(data.layout);
+        let (content_w, content_h) = self.layout.scroll_content_extent(data.layout);
+        let axis = data.scroll_axis;
+        let to_x = if axis.scrolls_x() { x.clamp(0.0, (content_w - frame.width).max(0.0)) } else { 0.0 };
+        let to_y = if axis.scrolls_y() { y.clamp(0.0, (content_h - frame.height).max(0.0)) } else { 0.0 };
+        let d = self.nodes.get_mut(&id)?;
+        if (d.scroll_x, d.scroll_y) == (to_x, to_y) {
+            return None;
+        }
+        d.scroll_x = to_x;
+        d.scroll_y = to_y;
+        d.on_scroll.clone().map(|cb| (cb, to_x, to_y))
     }
 
     /// Recursive paint walker. `(parent_x, parent_y)` is the parent's
@@ -256,7 +343,6 @@ impl CpuBackend {
         if data.style.as_ref().is_some_and(|s| s.is_display_none()) {
             return;
         }
-        let frame = self.layout.frame_of(data.layout);
         // Animated opacity, when set, replaces the static value
         // (NOT multiplied with it) — the AnimatedValue carries the
         // intended end-state opacity, not a delta. Matches every
@@ -267,25 +353,7 @@ impl CpuBackend {
             return;
         }
 
-        // Resolve static translate (px / pct of own size) plus the
-        // animation-driven translate (px, additive).
-        let tx = data
-            .static_translate
-            .x
-            .map(|t| t.resolve(frame.width))
-            .unwrap_or(0.0)
-            + data.animated_translate_x;
-        let ty = data
-            .static_translate
-            .y
-            .map(|t| t.resolve(frame.height))
-            .unwrap_or(0.0)
-            + data.animated_translate_y;
-
-        let x = parent_x + frame.x + tx;
-        let y = parent_y + frame.y + ty;
-        let w = frame.width.max(0.0);
-        let h = frame.height.max(0.0);
+        let (x, y, w, h) = self.place(data, parent_x, parent_y);
         let rect = Rect::new(x.round() as i32, y.round() as i32, w.round() as u32, h.round() as u32);
 
         // -----------------------------------------------------------------
@@ -403,12 +471,12 @@ impl CpuBackend {
         // `position: absolute` can legitimately spill outside its
         // parent's box).
         // -----------------------------------------------------------------
-        let (child_clip, child_off_x, child_off_y) = if matches!(data.kind, NodeKind::ScrollView) {
-            let inner_clip = rect.intersect(clip).unwrap_or(clip);
-            (inner_clip, data.scroll_x, data.scroll_y)
+        let child_clip = if matches!(data.kind, NodeKind::ScrollView) {
+            rect.intersect(clip).unwrap_or(clip)
         } else {
-            (clip, 0.0, 0.0)
+            clip
         };
+        let (child_off_x, child_off_y) = Self::child_offset(data);
         // Higher z paints later (in front); ties keep tree order.
         let ordered = self.children_in_z_order(&data.children);
         for child_id in ordered {

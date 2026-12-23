@@ -42,9 +42,10 @@ pub enum NodeKind {
     /// Clickable container. Same paint as `View`; click hit-tests
     /// fire `on_click`.
     Pressable,
-    /// Scrolling container. Children layout at their natural sizes;
-    /// renderer paints them with `(scroll_x, scroll_y)` offset and
-    /// clips children to the view's frame.
+    /// Scrolling container (CSS `overflow: scroll` on its axes, so its
+    /// content can be taller or wider than it); the renderer paints the
+    /// children with the `(scroll_x, scroll_y)` offset and clips them to
+    /// the view's frame.
     ScrollView,
 }
 
@@ -115,10 +116,16 @@ pub(crate) struct NodeData {
     pub animated_z: Option<f32>,
     /// `scroll_x` for `ScrollView` nodes — current horizontal scroll
     /// offset in pixels, subtracted from child paint coords. Always
-    /// 0 for non-scroll kinds.
+    /// 0 for non-scroll kinds. Moved only by `set_node_scroll` and the
+    /// scroll handle (this backend has no wheel or touch input), clamped
+    /// to the content.
     pub scroll_x: f32,
     /// `scroll_y` companion.
     pub scroll_y: f32,
+    /// The axes a `ScrollView` scrolls; an offset on any other axis stays 0.
+    pub scroll_axis: runtime_shared::ScrollAxis,
+    /// A `ScrollView`'s `on_scroll`, told every offset change.
+    pub on_scroll: Option<Rc<dyn Fn(f32, f32)>>,
     /// Cached border widths in px, per side `[top, right, bottom, left]`.
     /// Read from `style.border_*_width`; zeros mean "no border".
     pub border_widths: [f32; 4],
@@ -186,6 +193,8 @@ impl NodeData {
             animated_z: None,
             scroll_x: 0.0,
             scroll_y: 0.0,
+            scroll_axis: runtime_shared::ScrollAxis::Vertical,
+            on_scroll: None,
             border_widths: [0.0; 4],
             border_colors: [None; 4],
             border_style: runtime_shared::BorderStyle::Solid,

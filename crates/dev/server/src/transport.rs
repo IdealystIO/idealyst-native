@@ -1046,6 +1046,9 @@ fn handle_app_msg(
         AppToDev::ScrollViewScrolled { node, x, y } => {
             recorder.dispatch_scroll(node, x, y);
         }
+        AppToDev::LaidOut { pass, frames } => {
+            recorder.dispatch_laid_out(pass, frames);
+        }
         msg @ (AppToDev::VirtualizerMountItem { .. }
         | AppToDev::VirtualizerReleaseItem { .. }
         | AppToDev::VirtualizerMeasuredSize { .. }

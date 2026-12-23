@@ -434,6 +434,15 @@ struct RecorderState {
     /// Each live scroll view's last offset and the author's `on_scroll`
     /// (see [`ScrollViewRec`]).
     scroll_views: HashMap<NodeId, ScrollViewRec>,
+    /// The client's latest window frames for the nodes it measures
+    /// (anchors and scroll views, `AppToDev::LaidOut`): what
+    /// `IntrospectionOps::absolute_frame` answers.
+    frames: HashMap<NodeId, primitives::portal::ViewportRect>,
+    /// Work waiting for the client's next layout pass (see
+    /// [`LayoutWait`]), oldest first.
+    layout_waits: Vec<LayoutWait>,
+    /// The last `Command::ReportLayout` pass number handed out.
+    last_pass: u64,
     /// Every `font_metrics` spec asked of the client
     /// (`Command::QueryFontMetrics`), with its answer once one arrived.
     /// Survives [`WireRecordingBackend::reset_log_and_scene`]: the answers
@@ -471,6 +480,22 @@ struct ScrollViewRec {
     /// The world the scroll view was created in: the author's `on_scroll`
     /// runs in it, and a client message arrives with none.
     world: Option<runtime_world::WorldRef>,
+}
+
+/// Work waiting for the client's layout pass
+/// (`LifecycleOps::after_next_layout_pass`). The client lays out; the
+/// recorder only records. So a wait asks the client
+/// (`Command::ReportLayout { pass }`, after every command the work
+/// depends on) and runs when the answer (`AppToDev::LaidOut`) for that
+/// pass or a later one arrives, with the frames it carried in place: an
+/// in-page anchor's scroll measures from them, and a navigator's restore
+/// writes again once the client has the new screen's content to clamp
+/// against.
+struct LayoutWait {
+    pass: u64,
+    /// The world it was queued in; a client message arrives with none.
+    world: Option<runtime_world::WorldRef>,
+    work: Box<dyn FnOnce()>,
 }
 
 /// A virtualizer the client is showing. Its rows live HERE: the client's
@@ -580,9 +605,30 @@ impl RecorderState {
         self.emit(Command::SetNodeScroll { node, x, y });
     }
 
+    /// Hold `work` until the client has laid out everything recorded so
+    /// far. The request rides the log right after those commands; a wait
+    /// queued with nothing recorded since the last request shares it (the
+    /// navigator's restore and an anchor's reveal, queued back to back by
+    /// one commit). Every other wait asks again, so with several clients
+    /// reading the log at their own cursors no answer can come from a
+    /// pass that predates what the work depends on.
+    fn wait_for_layout(&mut self, world: Option<runtime_world::WorldRef>, work: Box<dyn FnOnce()>) {
+        let pass = match self.out.last() {
+            Some(Command::ReportLayout { pass }) => *pass,
+            _ => {
+                self.last_pass += 1;
+                let pass = self.last_pass;
+                self.emit(Command::ReportLayout { pass });
+                pass
+            }
+        };
+        self.layout_waits.push(LayoutWait { pass, world, work });
+    }
+
     fn release_handlers_of(&mut self, node: NodeId) {
         self.state_handlers.remove(&node);
         self.scroll_views.remove(&node);
+        self.frames.remove(&node);
         for (_, ids) in self.node_handlers.remove(&node).unwrap_or_default() {
             for id in ids {
                 self.handlers.release(id);
@@ -672,6 +718,9 @@ impl WireRecordingBackend {
             navigators: HashMap::new(),
             virtualizers: HashMap::new(),
             scroll_views: HashMap::new(),
+            frames: HashMap::new(),
+            layout_waits: Vec::new(),
+            last_pass: 0,
             font_queries: Vec::new(),
             scope_to_navigator: HashMap::new(),
             nav_state_mirror: nav_state_mirror.clone(),
@@ -798,6 +847,17 @@ impl WireRecordingBackend {
         }
         state.pending_releases.clear();
         state.node_handlers.clear();
+        state.frames.clear();
+        // A wait's request went with the cleared log; ask again, so the
+        // client's first pass over the fresh scene answers it.
+        if !state.layout_waits.is_empty() {
+            state.last_pass += 1;
+            let pass = state.last_pass;
+            state.emit(Command::ReportLayout { pass });
+            for w in &mut state.layout_waits {
+                w.pass = pass;
+            }
+        }
         // `next_node` is *not* reset for the same reason `next_style` and
         // `handlers.next` aren't: `identity_to_node` survives the reset,
         // and minting fresh ids from 0 would recycle ids that cached
@@ -2485,6 +2545,64 @@ impl WireRecordingBackend {
             Rc::new(WireVirtualizerNode { id: *node, state: Rc::downgrade(&self.inner) }),
             &WireScrollViewOps,
         )
+    }
+
+    /// A node's window frame as the client last reported it
+    /// (`AppToDev::LaidOut`): in-page anchors and scroll views only, the
+    /// nodes an anchor scroll measures. `None` for any other node, and
+    /// until the client has answered a `Command::ReportLayout`, which
+    /// every wait for a layout pass sends. Read it from work queued with
+    /// `LifecycleOps::after_next_layout_pass`: it then reflects the pass
+    /// that work waited for.
+    pub fn absolute_frame(&self, node: &NodeId) -> Option<primitives::portal::ViewportRect> {
+        self.inner.borrow().frames.get(node).copied()
+    }
+
+    /// Serve `AppToDev::LaidOut`: take the client's frames, then run the
+    /// work that waited for pass `pass` or an earlier one, each in the
+    /// world it was queued in. Work queued while these run waits for a
+    /// later pass. The caller flushes after, as for any event.
+    pub fn dispatch_laid_out(&self, pass: u64, frames: Vec<wire::NodeFrame>) {
+        let ready: Vec<LayoutWait> = {
+            let mut state = self.inner.borrow_mut();
+            state.frames = frames
+                .into_iter()
+                .map(|f| (f.node, primitives::portal::ViewportRect { x: f.x, y: f.y, width: f.width, height: f.height }))
+                .collect();
+            let (ready, waiting) = std::mem::take(&mut state.layout_waits).into_iter().partition(|w| w.pass <= pass);
+            state.layout_waits = waiting;
+            ready
+        };
+        // Outside the borrow: the work re-enters the recorder.
+        for w in ready {
+            match w.world {
+                Some(world) => world.enter(w.work),
+                None => (w.work)(),
+            }
+        }
+    }
+
+    /// `LifecycleOps::after_next_layout_pass` for the recorder on this
+    /// thread: wait for the client's next pass (see [`LayoutWait`]). With
+    /// no recorder on the thread, a microtask, the trait's default.
+    pub(crate) fn after_next_layout_pass(work: Box<dyn FnOnce()>) {
+        let world = runtime_world::WorldRef::ambient();
+        let Some(rc) = RECORDER_HANDLE.with(|slot| slot.borrow().as_ref().cloned()).and_then(|w| w.upgrade()) else {
+            runtime_shared::schedule_microtask(work);
+            return;
+        };
+        let Ok(mut state) = rc.try_borrow_mut() else {
+            // Queued from inside a recorder call: ask once it returns.
+            runtime_shared::schedule_microtask(move || {
+                let work: Box<dyn FnOnce()> = match world {
+                    Some(world) => Box::new(move || world.enter(work)),
+                    None => work,
+                };
+                Self::after_next_layout_pass(work)
+            });
+            return;
+        };
+        state.wait_for_layout(world, work);
     }
 
     /// Serve `AppToDev::ScrollViewScrolled`: keep the offset and run the

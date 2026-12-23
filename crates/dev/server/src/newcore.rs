@@ -384,6 +384,12 @@ impl caps::LifecycleOps for WireRecordingBackend {
         WireRecordingBackend::finish(self, root)
     }
 
+    /// The client lays out, so the work waits for its report
+    /// (`Command::ReportLayout` → `AppToDev::LaidOut`).
+    fn after_next_layout_pass(f: Box<dyn FnOnce()>) {
+        WireRecordingBackend::after_next_layout_pass(f)
+    }
+
 
 
 
@@ -1091,7 +1097,10 @@ impl caps::AnimationOps for WireRecordingBackend {
 }
 
 impl caps::IntrospectionOps for WireRecordingBackend {
-
+    /// The client's last reported frame (anchors and scroll views).
+    fn absolute_frame(&self, node: &Self::Node) -> Option<ViewportRect> {
+        WireRecordingBackend::absolute_frame(self, node)
+    }
 
     fn device_frame(&self, node: &Self::Node) -> Option<ViewportRect> {
         WireRecordingBackend::device_frame(self, node)

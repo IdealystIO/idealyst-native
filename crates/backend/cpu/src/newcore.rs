@@ -125,8 +125,8 @@ thread_local! {
     static FLUSH_WORLD: RefCell<Option<World>> = const { RefCell::new(None) };
     /// Dedup flag: one queued flush microtask at a time.
     static FLUSH_QUEUED: Cell<bool> = const { Cell::new(false) };
-    /// Weak handle to the mounted backend, for diagnostics
-    /// ([`with_backend`]).
+    /// Weak handle to the mounted backend, for diagnostics and the scroll
+    /// handle's writes ([`with_backend`]).
     static BACKEND: RefCell<Option<Weak<RefCell<CpuBackend>>>> = const { RefCell::new(None) };
 }
 
@@ -227,6 +227,9 @@ pub fn start_with<S, R, B>(
     // the build: a component body may read `platform()` while
     // constructing. See `runtime_vocabulary::backend`.
     runtime_vocabulary::backend::install_env_services(&backend);
+    // Before the build: a scroll handle written during it reaches the
+    // backend through this.
+    BACKEND.with(|b| *b.borrow_mut() = Some(Rc::downgrade(&backend)));
     let mut registry: Registry<CpuBackend> = Registry::new();
     runtime_vocabulary::register_builtins_with::<_, S>(&mut registry);
     register(&mut registry);
@@ -533,6 +536,13 @@ impl caps::LifecycleOps for CpuBackend {
         // frame. Unlike a windowed backend, we don't drive paints
         // on a vsync; the host decides cadence.
     }
+
+    /// Layout runs when the host renders a frame (`CpuBackend::render`),
+    /// so work that needs the new frames waits for that pass; `render`
+    /// hands it to the next microtask.
+    fn after_next_layout_pass(f: Box<dyn FnOnce()>) {
+        runtime_shared::after_layout::queue(f);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -784,19 +794,65 @@ impl caps::ScrollOps for CpuBackend {
                 schedule_flush();
             })
         });
-        let _on_scroll = on_scroll;
         let node = self.alloc_node(NodeKind::ScrollView, String::new());
+        let layout = self.nodes.get(&node.id).map(|d| d.layout);
         if let Some(data) = self.nodes.get_mut(&node.id) {
-            // The axis has nothing to select here: this backend has no
-            // wheel/touch scroll dispatch and keeps the trait's no-op
-            // `set_node_scroll`, so `scroll_x` / `scroll_y` stay 0 and
-            // the scroll view only clips its content.
-            let _ = axis;
-            // Pin children inside our box.
-            data.scroll_x = 0.0;
-            data.scroll_y = 0.0;
+            // No wheel or touch input here: the offset moves only through
+            // `set_node_scroll` and the scroll handle (a navigator's
+            // restore, an in-page anchor), each clamped to the content.
+            data.scroll_axis = axis;
+            data.on_scroll = on_scroll;
+        }
+        // CSS `overflow: scroll` on the scrolling axes, as on every other
+        // backend: the scroll view fills the space its parent gives it
+        // and its content keeps its own size, so there is something to
+        // scroll. Without it Taffy sized the scroll view to its content.
+        if let Some(l) = layout {
+            self.layout.set_overflow_scroll_axis(l, axis);
         }
         node
+    }
+
+    fn node_scroll(&self, node: &Self::Node) -> (f32, f32) {
+        self.node_scroll_px(node.id)
+    }
+
+    fn set_node_scroll(&mut self, node: &Self::Node, x: f32, y: f32) {
+        report_scroll(self.set_node_scroll_px(node.id, x, y));
+    }
+
+    fn make_scroll_view_handle(&self, node: &Self::Node) -> primitives::scroll_view::ScrollViewHandle {
+        primitives::scroll_view::ScrollViewHandle::new(Rc::new(*node), &CPU_SCROLL_VIEW_OPS)
+    }
+}
+
+/// Run a scroll write's `on_scroll` on the next microtask: a write reports
+/// its offset as a DOM `scrollTop` write fires `scroll`. Deferred because
+/// the write arrives with the backend borrowed.
+fn report_scroll(report: Option<(Rc<dyn Fn(f32, f32)>, f32, f32)>) {
+    if let Some((cb, x, y)) = report {
+        runtime_shared::scheduling::schedule_microtask(move || cb(x, y));
+    }
+}
+
+/// A scroll view handle's ops: `scroll_to` is `set_node_scroll` on the
+/// mounted backend, finishing on a microtask when the backend is busy.
+struct CpuScrollViewOps;
+
+static CPU_SCROLL_VIEW_OPS: CpuScrollViewOps = CpuScrollViewOps;
+
+impl primitives::scroll_view::ScrollViewOps for CpuScrollViewOps {
+    fn scroll_to(&self, node: &dyn std::any::Any, x: f32, y: f32) {
+        let Some(id) = node.downcast_ref::<CpuNode>().map(|n| n.id) else { return };
+        let write = move || with_backend(|b| b.try_borrow_mut().ok().map(|mut b| b.set_node_scroll_px(id, x, y))).flatten();
+        match write() {
+            Some(report) => report_scroll(report),
+            None => runtime_shared::scheduling::schedule_microtask(move || {
+                if let Some(report) = write() {
+                    report_scroll(report);
+                }
+            }),
+        }
     }
 }
 
@@ -1203,7 +1259,13 @@ impl caps::AnimationOps for CpuBackend {
     }
 }
 
-impl caps::IntrospectionOps for CpuBackend {}
+impl caps::IntrospectionOps for CpuBackend {
+    /// Where the last rendered frame drew `node`, in surface px. In-page
+    /// anchors measure with it (`handlers::nav_anchor`).
+    fn absolute_frame(&self, node: &Self::Node) -> Option<primitives::portal::ViewportRect> {
+        self.absolute_frame_px(node.id)
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Batch + wire bindings

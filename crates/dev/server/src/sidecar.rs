@@ -1788,6 +1788,9 @@ mod runtime {
             ScrollViewScrolled { node, x, y } => {
                 recorder.dispatch_scroll(node, x, y);
             }
+            LaidOut { pass, frames } => {
+                recorder.dispatch_laid_out(pass, frames);
+            }
             msg @ (VirtualizerMountItem { .. }
             | VirtualizerReleaseItem { .. }
             | VirtualizerMeasuredSize { .. }

@@ -603,6 +603,13 @@ impl caps::AppEnvOps for TerminalBackend {
 
 impl caps::LifecycleOps for TerminalBackend {
     fn finish(&mut self, _root: Self::Node) {}
+
+    /// Layout runs when the host composes a frame (`render_to_grid`), not
+    /// when the tree changes, so work that needs the new frames waits for
+    /// that pass; `render_to_grid` hands it to the next microtask.
+    fn after_next_layout_pass(f: Box<dyn FnOnce()>) {
+        runtime_shared::after_layout::queue(f);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1071,6 +1078,22 @@ impl caps::ScrollOps for TerminalBackend {
         }
         node
     }
+
+    /// The offset in layout px, the unit frames and style lengths use
+    /// (`on_scroll` reports cells; with the default `cell_size` of 1 they
+    /// agree).
+    fn node_scroll(&self, node: &Self::Node) -> (f32, f32) {
+        self.node_scroll_px(node.id)
+    }
+
+    fn set_node_scroll(&mut self, node: &Self::Node, x: f32, y: f32) {
+        let report = self.set_node_scroll_px(node.id, x, y);
+        crate::scroll::report_scroll(report);
+    }
+
+    fn make_scroll_view_handle(&self, node: &Self::Node) -> primitives::scroll_view::ScrollViewHandle {
+        handles::make_scroll_view_handle(node)
+    }
 }
 
 impl caps::SafeAreaOps for TerminalBackend {}
@@ -1346,7 +1369,13 @@ impl caps::AnimationOps for TerminalBackend {
     }
 }
 
-impl caps::IntrospectionOps for TerminalBackend {}
+impl caps::IntrospectionOps for TerminalBackend {
+    /// Where the last composed frame drew `node`, in layout px. In-page
+    /// anchors measure with it (`handlers::nav_anchor`).
+    fn absolute_frame(&self, node: &Self::Node) -> Option<primitives::portal::ViewportRect> {
+        self.absolute_frame_px(node.id)
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Batch + wire bindings

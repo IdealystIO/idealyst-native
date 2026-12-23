@@ -73,11 +73,12 @@ impl ViewOps for TermViewOps {
         frame_of(node)
     }
 
+    /// Where the last composed frame drew the node, in layout px: the
+    /// parent-relative `frame` summed down the tree, less scroll offsets,
+    /// plus translates and sticky pins.
     fn absolute_frame(&self, node: &dyn Any) -> Option<ViewportRect> {
-        // Terminal coordinates are already viewport-absolute since
-        // we don't have a window-vs-screen distinction. Same value
-        // as `frame`.
-        frame_of(node)
+        let n = node.downcast_ref::<TermNode>()?;
+        with_backend(|b| b.absolute_frame_px(n.id)).flatten()
     }
 
     fn set_animated_f32(&self, node: &dyn Any, prop: AnimProp, value: f32) {
@@ -144,4 +145,30 @@ fn with_backend<R>(f: impl FnOnce(&mut crate::TerminalBackend) -> R) -> Option<R
     let rc = weak.upgrade()?;
     let mut b = rc.try_borrow_mut().ok()?;
     Some(f(&mut b))
+}
+
+/// A scroll view's handle: `scroll_to` moves its offset (layout px,
+/// clamped), as `ScrollOps::set_node_scroll` does. A write that finds the
+/// backend busy finishes on a microtask.
+pub(crate) fn make_scroll_view_handle(node: &TermNode) -> runtime_shared::primitives::scroll_view::ScrollViewHandle {
+    runtime_shared::primitives::scroll_view::ScrollViewHandle::new(Rc::new(node.clone()), &TERM_SCROLL_VIEW_OPS)
+}
+
+struct TermScrollViewOps;
+
+static TERM_SCROLL_VIEW_OPS: TermScrollViewOps = TermScrollViewOps;
+
+impl runtime_shared::primitives::scroll_view::ScrollViewOps for TermScrollViewOps {
+    fn scroll_to(&self, node: &dyn Any, x: f32, y: f32) {
+        let Some(n) = node.downcast_ref::<TermNode>() else { return };
+        let id = n.id;
+        match with_backend(|b| b.set_node_scroll_px(id, x, y)) {
+            Some(report) => crate::scroll::report_scroll(report),
+            None => runtime_shared::scheduling::schedule_microtask(move || {
+                if let Some(report) = with_backend(|b| b.set_node_scroll_px(id, x, y)) {
+                    crate::scroll::report_scroll(report);
+                }
+            }),
+        }
+    }
 }

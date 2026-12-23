@@ -1666,11 +1666,29 @@ same header. The margin is per section. SSR and web also write them as
 so plain `#team` links work before hydration. Native backends keep a
 table from name to view and measure both frames in window coordinates
 (`absolute_frame`). That covers web, macOS, iOS, Android, Linux,
-Windows and the GPU engine. The terminal, CPU and Roku backends
-report no frames, so an anchor there sets the URL but doesn't scroll. In
-`idealyst dev`, the anchor's name and both offsets reach the client, but
-the scroll itself does not run there yet, because frames aren't proxied
-over the dev wire.
+Windows, the GPU engine, the terminal and the CPU backend. The terminal
+and CPU backends lay out when the host composes a frame, so the scroll
+runs after the next frame and shows in the one after it; the terminal
+measures in layout px (cells times `cell_size`). Roku reports no frames,
+so an anchor there sets the URL but doesn't scroll.
+
+**Under `idealyst dev`** the app runs on the dev side and the client lays
+out. When the dev side has work waiting for a layout pass (an anchor
+scroll, a navigator's scroll restore), it asks the client for a layout
+report (`Command::ReportLayout`). After its next pass the client answers
+with the window frames of every anchor and scroll view
+(`AppToDev::LaidOut`, protocol 38), and the waiting work runs with those
+frames. Nothing is reported while nothing waits.
+
+**design-live.** A format-3 `link` with `route` and `anchor` writes
+`path#name` as its href (a static export jumps to the section with no
+script) and, when clicked, navigates to the route carrying the anchor.
+With no navigator to move (a preview, or the route already showing), it
+scrolls to the anchor on the screen in place. `anchor` on a link without
+`route` is noted and ignored: put the fragment in `url`. Code that
+navigates by its own means does the same through
+`runtime_vocabulary::handlers::navigate_anchored(anchor, go)`, and
+`anchor_href(url, anchor)` builds the href.
 
 Back and Forward restore each entry's scroll position ("Scroll
 position" under Navigation above). A history walk is a navigation

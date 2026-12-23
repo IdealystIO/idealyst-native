@@ -125,7 +125,53 @@ impl TerminalBackend {
         self.layout.compute(root_layout, cols as f32 * cw, rows as f32 * ch);
 
         self.paint_node(root_id, 0.0, 0.0, 1.0, None, None, &mut grid);
+        // Work that waited for this pass (`LifecycleOps::after_next_layout_pass`:
+        // an anchor scroll, a navigator's scroll restore) reads the frames
+        // just computed. It re-enters the backend, which the host holds
+        // borrowed for this call, so it runs on the next microtask (the
+        // host loop's scheduler tick, before the next frame composes).
+        if runtime_shared::after_layout::has_queued() {
+            runtime_shared::scheduling::schedule_microtask(runtime_shared::after_layout::run_queued);
+        }
         grid
+    }
+
+    /// Where `data` sits, as `(x, y, width, height)` in cells, given its
+    /// parent's origin in cells and its enclosing scroll view: the laid-out
+    /// frame plus static and animated translate, plus a sticky node's pin
+    /// (the subtree moves with it, as in CSS). The paint walk and
+    /// [`absolute_frame_px`](Self::absolute_frame_px) both place nodes
+    /// with it, so an anchor is measured where it is painted. The hit walks
+    /// add the same sticky shift.
+    pub(crate) fn place(
+        &self,
+        data: &NodeData,
+        parent_x: f32,
+        parent_y: f32,
+        scroll: Option<crate::scroll::EnclosingScroll>,
+    ) -> (f32, f32, f32, f32) {
+        let frame = self.layout.frame_of(data.layout);
+        let (cw, ch) = self.cell_size;
+        // Static `transform: [translate(...)]` resolves against the
+        // node's own laid-out size (`Length::Percent` semantics).
+        // The animation-driven translate composes additively on top.
+        let static_tx = data
+            .static_translate_x
+            .as_ref()
+            .map(|l| resolve_length_against(l, frame.width))
+            .unwrap_or(0.0);
+        let static_ty = data
+            .static_translate_y
+            .as_ref()
+            .map(|l| resolve_length_against(l, frame.height))
+            .unwrap_or(0.0);
+        let total_tx = data.translate_x + static_tx;
+        let total_ty = data.translate_y + static_ty;
+        // Frame + translate go from layout px to cells.
+        let (pin_x, pin_y) = self.sticky_shift(data, scroll);
+        let x = parent_x + (frame.x + total_tx) / cw + pin_x;
+        let y = parent_y + (frame.y + total_ty) / ch + pin_y;
+        (x, y, frame.width / cw, frame.height / ch)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -155,33 +201,8 @@ impl TerminalBackend {
         if effective_opacity <= 0.0 {
             return;
         }
-        let frame = self.layout.frame_of(data.layout);
         let (cw, ch) = self.cell_size;
-        // Static `transform: [translate(...)]` resolves against the
-        // node's own laid-out size (`Length::Percent` semantics).
-        // The animation-driven translate composes additively on top.
-        let static_tx = data
-            .static_translate_x
-            .as_ref()
-            .map(|l| resolve_length_against(l, frame.width))
-            .unwrap_or(0.0);
-        let static_ty = data
-            .static_translate_y
-            .as_ref()
-            .map(|l| resolve_length_against(l, frame.height))
-            .unwrap_or(0.0);
-        let total_tx = data.translate_x + static_tx;
-        let total_ty = data.translate_y + static_ty;
-        // Convert frame + translate from layout px to cell space.
-        // `parent_x` / `parent_y` are already in cells (paint recurses
-        // through `paint_node` with cell-space coords). A sticky node
-        // adds its pin against the enclosing scroll view (the subtree
-        // moves with it, as in CSS); the hit walks add the same shift.
-        let (pin_x, pin_y) = self.sticky_shift(data, scroll);
-        let x = parent_x + (frame.x + total_tx) / cw + pin_x;
-        let y = parent_y + (frame.y + total_ty) / ch + pin_y;
-        let w = frame.width / cw;
-        let h = frame.height / ch;
+        let (x, y, w, h) = self.place(data, parent_x, parent_y, scroll);
         // Inline `cell_size` into a local alias the rest of the
         // method can keep referencing — used for gradient sampling
         // which has to operate in layout-px space to keep radial
@@ -354,16 +375,8 @@ impl TerminalBackend {
         // subtrees render with text in the same row relative to
         // their bg regardless of where they landed in the parent
         // layout.
-        let (child_clip, child_x, child_y) = if matches!(data.kind, NodeKind::ScrollView)
-        {
-            (
-                Some(combined_clip),
-                (x - data.scroll_x).floor(),
-                (y - data.scroll_y).floor(),
-            )
-        } else {
-            (Some(combined_clip), x.floor(), y.floor())
-        };
+        let (child_x, child_y) = child_origin(data, x, y);
+        let child_clip = Some(combined_clip);
 
         // 5. Recurse into children. Children paint OVER the parent's
         // background; siblings with higher `z_index` paint over
@@ -437,6 +450,21 @@ fn border_requested(data: &NodeData) -> bool {
         || read(&style.border_right_width) > 0.0
         || read(&style.border_bottom_width) > 0.0
         || read(&style.border_left_width) > 0.0
+}
+
+/// The origin, in cells, `data`'s children are placed from when `data`
+/// sits at `(x, y)`. Snapped to whole cells per level: without it,
+/// fractional Taffy x/y (common with px-based layout on a `cell_size`
+/// other than 1) drifts cumulatively, and a text two levels deep lands on
+/// a row that depends on whether its grandparent's y was 8.75 or 11.0. A
+/// scroll view shifts its children by `(-scroll_x, -scroll_y)` so wheeled
+/// content slides past its clip.
+pub(crate) fn child_origin(data: &NodeData, x: f32, y: f32) -> (f32, f32) {
+    if matches!(data.kind, NodeKind::ScrollView) {
+        ((x - data.scroll_x).floor(), (y - data.scroll_y).floor())
+    } else {
+        (x.floor(), y.floor())
+    }
 }
 
 /// Per-cell gradient sampler. Reads the node's frame in cells and

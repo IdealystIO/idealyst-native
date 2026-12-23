@@ -11,6 +11,18 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A CPU-backend `scroll_view` fills its parent and scrolls; a terminal
+  `ViewHandle::absolute_frame` is the window frame** (`backend-cpu`,
+  `backend-terminal` minor; #3925). The CPU backend laid a scroll view
+  out at its content's size, so there was nothing to scroll. It now
+  takes CSS `overflow: scroll` on its axes as every other backend does:
+  it fills the space its parent gives it (an author's own size on the
+  scroll axis still wins) and its content keeps its own size, clipped.
+  On the terminal, `ViewHandle::absolute_frame` returned the node's frame
+  relative to its parent. It now returns where the last frame drew the
+  node, in layout px, scroll offsets, translates and sticky pins
+  included. [In-page anchors](docs/primitives.md#in-page-anchors--viewanchor-and-fragment-links).
+
 - **An inbound link's router receives the URL's fragment**
   (`runtime-shared` minor; #3864). `inbound_link`'s router (the
   navigators', or one installed with `install_router`) used to get the
@@ -2299,6 +2311,29 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `scroll_y` from `Default`.
 
 ### Added
+
+- **In-page anchors scroll on the terminal, the CPU backend and under
+  `idealyst dev`, and design-live links take `anchor`**
+  (`runtime-vocabulary`, `wire`, `backend-terminal`, `backend-cpu` minor;
+  `dev-server`, `dev-client`, `design-live` patch; #3925). The terminal
+  and CPU backends now answer `IntrospectionOps::absolute_frame` (where
+  the last frame drew the node), `ScrollOps::node_scroll`,
+  `set_node_scroll` and the scroll view handle (both clamp to the
+  content, and a write reports through `on_scroll` as a wheel scroll
+  does), and hold `after_next_layout_pass` work until the host's next
+  `render_to_grid` / `render`, so `navigate("#team")` and anchored links
+  scroll there and a navigator's scroll restore works. Under `idealyst
+  dev`, work waiting for a layout pass asks the client for a layout
+  report: the dev wire gains `Command::ReportLayout` and
+  `AppToDev::LaidOut` (`PROTOCOL_VERSION` 38), carrying the window frames
+  of every anchor and scroll view, and the recorder answers
+  `absolute_frame` from them. A format-3 `link` with `route` and
+  `anchor` writes `path#name` as its href and scrolls to the anchor when
+  clicked. New `runtime_vocabulary::handlers::navigate_anchored(anchor,
+  go)` runs a navigation made by other means (a route-id callback)
+  carrying an anchor, and `anchor_href(url, anchor)` builds the href.
+  Roku still reports no frames. *Migration:* restart `idealyst dev`
+  clients. [In-page anchors](docs/primitives.md#in-page-anchors--viewanchor-and-fragment-links).
 
 - **Back and Forward restore each history entry's scroll position**
   (`runtime-vocabulary`, `wire` minor; `backend-web`, `backend-ios-mobile`,

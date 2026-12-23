@@ -54,6 +54,9 @@ pub use navigator::{
 /// `nav_anchor`).
 #[doc(hidden)]
 pub use nav_anchor::reset_for_tests as reset_nav_anchors_for_tests;
+/// Navigate by other means carrying an in-page anchor, and the href of a
+/// link to one (see `nav_anchor`).
+pub use nav_anchor::{anchor_href, navigate_anchored};
 /// The platform-URL synchronization seam a URL-bearing host installs
 /// (see `navigator::url_sync`).
 pub use navigator::url_sync as nav_url_sync;

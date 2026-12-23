@@ -93,6 +93,10 @@ struct State {
     staging: Option<Rc<str>>,
     /// The launch URL's fragment has been read (once per thread).
     launch_read: bool,
+    /// Navigator dispatches seen so far ([`note_dispatch`]):
+    /// [`navigate_anchored`] tells by it whether its navigation moved a
+    /// navigator.
+    dispatches: u64,
     hooks: Hooks,
     next_id: u64,
 }
@@ -228,7 +232,34 @@ pub(crate) fn note_dispatch() {
         let mut s = s.borrow_mut();
         read_launch(&mut s);
         s.armed = s.staging.clone();
+        s.dispatches += 1;
     });
+}
+
+/// Run `go`, a navigation the caller makes its own way (a route-id
+/// callback, as a design-live preview or a generated app frame provides),
+/// carrying in-page anchor `anchor`, and scroll to the anchor once its
+/// screen shows.
+///
+/// When `go` moves a navigator, the anchor rides that dispatch as a
+/// `link(route = …, anchor = …)`'s does: the URL-sync service writes
+/// `path#anchor` and the reveal waits for the commit. When it moves none
+/// (the route already shows, or the host swaps screens without a
+/// navigator), the anchor is revealed in place: now if a live anchor has
+/// the name, else when one mounts.
+pub fn navigate_anchored(anchor: &str, go: impl FnOnce()) {
+    let anchor: Rc<str> = Rc::from(anchor);
+    let before = STATE.with(|s| s.borrow().dispatches);
+    with_anchor(Some(anchor.clone()), go);
+    if STATE.with(|s| s.borrow().dispatches) == before {
+        reveal_in_place(anchor);
+    }
+}
+
+/// `url` with `#anchor` appended, percent-encoded as a URL fragment: the
+/// href of a link to `anchor` on the screen at `url`.
+pub fn anchor_href(url: &str, anchor: &str) -> String {
+    format!("{url}{}", fragment_suffix(anchor))
 }
 
 /// The fragment the navigation being dispatched right now carries, if any:
