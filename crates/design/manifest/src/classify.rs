@@ -55,12 +55,11 @@ fn by_primitive(primitive: &str, prop: &str) -> Option<(PropKind, Data)> {
         ("text_input", "placeholder_reactive") => {
             (PropKind::Opaque, no(CodeExpression, "the live twin of `placeholder`; the model sets `placeholder`"))
         }
-        // Set through the `styled_text(runs)` constructor, which the
-        // `text` tag has no spelling for, and the model has no form for a
-        // list of `TextRun` records yet.
+        // `text(runs = …)` (the `styled_text(runs)` constructor): the
+        // model has no form for a list of `TextRun` records yet (#3920).
         ("text", "runs") => (
             PropKind::Opaque,
-            no(CodeExpression, "a `TextRun` list, set through `styled_text(runs)`; the model has no form for styled runs yet"),
+            no(CodeExpression, "a `TextRun` list (`text(runs = …)`); the model has no form for styled runs yet (#3920)"),
         ),
         // `ImageSize`, written as a `(width, height)` pair.
         ("image", "intrinsic_size") => (PropKind::Tuple { items: vec![NUMBER, NUMBER] }, Data::Yes),

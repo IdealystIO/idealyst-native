@@ -582,6 +582,13 @@ fn emit_element(
 
 fn emit_text(props: &[&Prop], children: Option<&[JsxNode]>) -> TokenStream2 {
     let setters = builder_calls(props, crate::ui::prim_surface("text").table);
+    // `<text runs={v} />` — the `ui!` twin: styled runs are the whole
+    // text (`styled_text(v)`); the shared prop check refuses them next to
+    // `content` or children.
+    if let Some(p) = props.iter().find(|p| p.name == "runs") {
+        let v = emit_attr_value_raw(&p.value);
+        return quote! { ::runtime_core::styled_text(#v) #setters };
+    }
     let base = emit_text_base(props, children);
     quote! { #base #setters }
 }
@@ -955,6 +962,17 @@ mod tests {
         // Placeholder-free literals stay verbatim.
         let out = parse_and_emit(quote! { <text>{"plain { prose"}</text> });
         assert!(!out.contains("__idealyst_text_from_parts"), "got: {out}");
+    }
+
+    #[test]
+    fn text_runs_lowers_to_styled_text_like_ui() {
+        // #3920 parity: `<text runs={v} />` is `ui!`'s `text(runs = v)`.
+        let out = parse_and_emit(quote! { <text runs={runs} selectable={true} /> });
+        assert!(out.contains(":: runtime_core :: styled_text (runs)"), "got: {out}");
+        assert!(out.contains(". selectable (true)"), "got: {out}");
+        assert!(!out.contains("compile_error"), "got: {out}");
+        let out = parse_and_emit(quote! { <text runs={runs}>{"b"}</text> });
+        assert!(out.contains("carry the whole text"), "got: {out}");
     }
 
     #[test]

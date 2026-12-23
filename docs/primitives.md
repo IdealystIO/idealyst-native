@@ -408,6 +408,19 @@ is exactly why runs live inside one text node instead of being
 sibling nodes. Backends without a styled realization fall back to
 the concatenated plain text (same words, no styling).
 
+In `ui!` (and `jsx!`) the same node is the `text` tag's `runs` prop,
+which lowers to `styled_text(v)` with the tag's other setters
+(`selectable`, `on_link`, `style`, the accessibility props):
+
+```rust
+ui! {
+    text(runs = runs, selectable = true, style = paragraph_style)
+}
+```
+
+The runs are the whole text, so `runs` with `content` or with a
+`{ … }` body is a compile error that says so.
+
 `IntoTextRuns` accepts a `Vec<TextRun>` (static) or a
 `Fn() -> Vec<TextRun>` closure (reactive; also `text().runs(...)`).
 A reactive list builds once at its initial value, then each change

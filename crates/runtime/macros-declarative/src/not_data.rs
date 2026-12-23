@@ -28,9 +28,9 @@ pub const NOT_DATA: &[(&str, &str, ReasonKind, &str)] = &[
     ("view", "on_text", BorrowedEvent, "takes a borrowed event payload, which is not data"),
     ("view", "on_mount", Handle, "an element handle, which is not data"),
     ("text", "on_link", EventReturnsValue, "a handler that returns a `LinkAction`, which an action can't answer"),
-    // Not a `text` prop in `ui!` at all (`styled_text(runs)` sets it), so
-    // the walk never meets it; listed because the manifest marks it.
-    ("text", "runs", CodeExpression, "a `TextRun` list, set through `styled_text(runs)`; the model has no form for styled runs yet"),
+    // `text(runs = …)` in `ui!` (`styled_text(runs)` underneath): the
+    // model has no list-of-`TextRun` form yet, so the walk refuses it.
+    ("text", "runs", CodeExpression, "a `TextRun` list (`text(runs = …)`); the model has no form for styled runs yet (#3920)"),
     ("link", "params", GenericType, "typed route params; the model names static params"),
     ("image", "asset", CodeExpression, "a static Rust asset item; the model names the asset path in `src`"),
     ("image", "srcset", CodeExpression, "a computed source set; the model names one image in `src`"),

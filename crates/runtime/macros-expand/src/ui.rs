@@ -641,6 +641,13 @@ pub(crate) enum TextLowering {
 
 fn emit_text(props: &[Prop], children: Option<&[UiNode]>) -> TokenStream2 {
     let setters = builder_calls(props, TEXT_BUILDER_PROPS);
+    // `text(runs = v)`: styled runs are the whole text, so they replace
+    // the content path. `check_primitive_props` refuses `runs` next to
+    // `content` or a body, so nothing is dropped here.
+    if let Some(p) = props.iter().find(|p| p.name == "runs") {
+        let v = &p.value;
+        return quote! { ::runtime_core::styled_text(#v) #setters };
+    }
     match text_lowering(props, children) {
         TextLowering::Literal => {
             // The literal path is `Expr` too as far as emission goes;
@@ -1413,7 +1420,9 @@ pub(crate) fn prim_surface(canonical: &str) -> PrimSurface {
         "keyboard_avoiding_view" => {
             s(COMMON_PROPS, &[], KEYBOARD_AVOIDING_VIEW_BUILDER_PROPS, &[], true)
         }
-        "text" => s(COMMON_PROPS, &["content"], TEXT_BUILDER_PROPS, &[], true),
+        // `runs` is the emitter's own: it switches the constructor to
+        // `styled_text(v)` (see `emit_text`).
+        "text" => s(COMMON_PROPS, &["content", "runs"], TEXT_BUILDER_PROPS, &[], true),
         "button" => {
             s(BUTTON_COMMON_PROPS, &["label", "on_click"], BUTTON_BUILDER_PROPS, &[], false)
         }
@@ -1502,6 +1511,12 @@ const CONFLICTING_PROPS: &[(&str, &[&str], &[&str], &str)] = &[
         &["external"],
         &["anchor"],
         "an `external` link has no screen to scroll — put the `#fragment` in its URL",
+    ),
+    (
+        "text",
+        &["content"],
+        &["runs"],
+        "styled `runs` carry the whole text, so `content` would be ignored — give one",
     ),
     (
         "flat_list",
@@ -1618,6 +1633,12 @@ pub(crate) fn check_primitive_props(
     if let (true, Some(n)) = (canonical == "text" && has_children, find("content")) {
         let msg = "`text`: give the content as `content = …` OR as the `{ … }` body, not both \
                    — the body won and `content` was ignored";
+        errors.push(quote::quote_spanned! { n.span() => ::std::compile_error!(#msg); });
+    }
+
+    if let (true, Some(n)) = (canonical == "text" && has_children, find("runs")) {
+        let msg = "`text`: give styled `runs = …` OR a `{ … }` body, not both — the runs \
+                   carry the whole text, so the body would be ignored";
         errors.push(quote::quote_spanned! { n.span() => ::std::compile_error!(#msg); });
     }
 
@@ -3291,6 +3312,29 @@ mod tests {
         assert!(out.contains("chain `.on_mount(…)`"), "{out}");
     }
 
+    /// #3920: `text(runs = v)` is the inline spelling of styled text. It
+    /// lowers to the `styled_text(v)` constructor with the tag's usual
+    /// setters, and never to `text(..)` (the runs replace the content).
+    #[test]
+    fn text_runs_lowers_to_styled_text_with_the_setters() {
+        let out = parse_and_emit(quote::quote! {
+            text(runs = runs, selectable = true, style = s, a11y_label = "l")
+        });
+        assert!(out.contains(":: runtime_core :: styled_text ("), "{out}");
+        assert!(!out.contains(":: runtime_core :: text ("), "{out}");
+        assert!(out.contains(". selectable (true)"), "{out}");
+        assert!(!out.contains("compile_error"), "{out}");
+        // An empty body is no body.
+        let out = parse_and_emit(quote::quote! { text(runs = r) {} });
+        assert!(out.contains(":: runtime_core :: styled_text ("), "{out}");
+        assert!(!out.contains("compile_error"), "{out}");
+        // The conflict messages say why.
+        let out = parse_and_emit(quote::quote! { text(content = "a", runs = r) });
+        assert!(out.contains("carry the whole text"), "{out}");
+        let out = parse_and_emit(quote::quote! { text(runs = r) { "b" } });
+        assert!(out.contains("carry the whole text"), "{out}");
+    }
+
     /// Duplicates, conflicting pairs, a lone slider bound and a dropped
     /// children block were all silent drops too.
     #[test]
@@ -3305,6 +3349,8 @@ mod tests {
             (quote::quote! { flat_list(data = d, gap = 1.0, main_spacing = 2.0) }, "cannot both be given"),
             (quote::quote! { slider(value = v, min = 0.0) }, "needs its pair"),
             (quote::quote! { text(content = "a") { "b" } }, "not both"),
+            (quote::quote! { text(content = "a", runs = r) }, "cannot both be given"),
+            (quote::quote! { text(runs = r) { "b" } }, "not both"),
             (quote::quote! { image(src = "a") { text { "dropped" } } }, "takes no children"),
         ] {
             let out = parse_and_emit(src.clone());
@@ -3506,14 +3552,6 @@ mod tests {
         assert!(total > 40, "found only {total} glue setters — parser drifted from glue.rs");
     }
 
-    /// Catalog props a primitive's `ui!` tag doesn't take, with why. The
-    /// catalog describes the primitive, and these are set some other way.
-    const CATALOG_NOT_INLINE: &[(&str, &str, &str)] = &[(
-        "text",
-        "runs",
-        "set through the `styled_text(runs)` constructor; the tag has no spelling for it yet",
-    )];
-
     /// The catalog's primitive table (what `describe`/`list` and the
     /// design manifest show) names exactly the props each `ui!` tag takes.
     /// With `setter_tables_cover_every_glue_setter` (prop surface ↔ glue
@@ -3524,7 +3562,7 @@ mod tests {
     /// rejects `bind`.
     ///
     /// Both directions, by name: every catalog prop is accepted inline
-    /// (or is builder-only, or is in [`CATALOG_NOT_INLINE`]), and every
+    /// (or is builder-only), and every
     /// prop the emitter or the builder table lowers is in the catalog.
     /// The common a11y and automation props are one `accessibility` row
     /// in the catalog, so they're only checked in the first direction.
@@ -3549,9 +3587,7 @@ mod tests {
                 let ok = if *n == "children" {
                     surface.takes_children
                 } else {
-                    surface.accepts(n)
-                        || surface.builder_only.iter().any(|(b, _)| b == n)
-                        || CATALOG_NOT_INLINE.iter().any(|(p, c, _)| p == prim && c == n)
+                    surface.accepts(n) || surface.builder_only.iter().any(|(b, _)| b == n)
                 };
                 if !ok {
                     problems.push(format!("the catalog lists `{prim}.{n}`, which `{prim}(…)` in `ui!` rejects"));

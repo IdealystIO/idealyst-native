@@ -238,7 +238,7 @@ inventory::submit! {
                 name: "runs",
                 type_str: "impl IntoTextRuns",
                 doc: "Inline-styled runs: one text node whose ranges carry their own style deltas, bold, colour, underline or a link (`TextRun`). A `Vec<TextRun>` is static; a closure returning one is reactive and re-realizes in place when the signals it reads change. Replaces `content`.",
-                constraint: "constructor only: `styled_text(runs)` instead of `text(..)`; the `text` tag in `ui!` has no `runs` prop",
+                constraint: "`text(runs = v)` in `ui!` (it lowers to `styled_text(v)`); with `content` or a `{ … }` body it is a compile error, since the runs carry the whole text",
             },
             COMMON_STYLE_FIELD,
             COMMON_REF_FILL_FIELD,

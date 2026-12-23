@@ -197,7 +197,7 @@ the props every glue-wrapped primitive takes (3.3).
 |---|---|---|---|---|
 | `view` | yes | children, `safe_area`, `focusable`, `preserves_focus`, `container` (inline, `container = true\|false`, a bool literal; 74a285c28), common | `on_hover(bool)`, `on_focus(bool)`, `on_focus_change(bool)` | `on_touch`, `on_wheel`, `on_key_down`/`on_key_up`, `on_file_drop` (handlers that return an outcome), `on_text` (returns nothing, but borrows its `TextEvent`), `bind`, `on_mount` (an element handle) |
 | `keyboard_avoiding_view` | yes | children, `behavior`, `animated`, `safe_area`, common | none | `bind` |
-| `text` | yes | `content` (literal, prop read or template), `selectable`, common | none | styled runs (a `TextRun` list, set through `styled_text(runs)`, which the `text` tag has no spelling for; not data until #3920), `on_link` (returns a `LinkAction`), `bind` |
+| `text` | yes | `content` (literal, prop read or template), `selectable`, common | none | styled runs (a `TextRun` list, `text(runs = …)` in `ui!` since 2026-12-23; not data until #3920's data form lands), `on_link` (returns a `LinkAction`), `bind` |
 | `button` | yes | `label`, `disabled`, `leading_icon`, `trailing_icon`, common | `on_click` | structured `=> output` actions, `bind` |
 | `pressable` | yes (F-1, #3857, f285e4836) | children, `disabled`, `a11y_state`, `preserves_focus`, `activation`, common | `on_click`, `on_hover(bool)`, `on_focus(bool)` | `bind` |
 | `image` | yes | `src` (URL or `/assets/<name>`), `alt`, common | `on_load(width, height)`, `on_error` | `asset` (a static Rust item; the model names the asset path instead), `bytes`, `srcset` (opaque, `code_expression`, G-2), `alt_reactive` closure, `bind` |
@@ -2417,3 +2417,5 @@ small changes inside the feature's scope.
 - 0.3.2 (2026-12-23): `ui!` accepts one-field f-string holes
   (`{item.field}`, Nicho's decision), which closes G-3; the field-hole
   note under Q-10 is removed.
+  - 3.2: `text`'s styled runs have a `ui!` spelling, `text(runs = …)`;
+    they stay not data until #3920's data form.

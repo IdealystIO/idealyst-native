@@ -234,6 +234,19 @@ fn a_not_data_primitive_prop_is_refused_by_the_table() {
     assert_eq!(r[0].1, ReasonKind::EventReturnsValue);
 }
 
+/// #3920: `text(runs = …)` is a `ui!` prop now, so the walk meets it; the
+/// model has no styled-runs form yet, so the table refuses it by name.
+#[test]
+fn text_runs_is_refused_until_the_model_has_a_runs_form() {
+    let r = refused(quote! {
+        fn A(runs: Vec<TextRun>) -> Element { ui! { text(runs = runs) } }
+    });
+    assert!(
+        r.iter().any(|(at, kind, ..)| at == "text.runs" && *kind == ReasonKind::CodeExpression),
+        "{r:?}"
+    );
+}
+
 #[test]
 fn graphics_and_when_are_refused_primitives() {
     assert_eq!(kinds(quote! { fn A() -> Element { ui! { graphics() } } }), [ReasonKind::Handle]);

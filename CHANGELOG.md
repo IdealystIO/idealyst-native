@@ -2312,6 +2312,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`text(runs = v)`: styled text runs in `ui!` and `jsx!`**
+  (`runtime-macros-expand` minor; `mcp-catalog`, `design-manifest`,
+  `runtime-macros-declarative` patch; #3920). The `text` tag takes a
+  `runs` prop (a `Vec<TextRun>` or a closure returning one), which lowers
+  to `styled_text(v)` with the tag's usual setters (`selectable`,
+  `on_link`, `style`, accessibility). With `content` or a `{ … }` body it
+  is a compile error, since the runs are the whole text. The catalog
+  lists the spelling. A `#[component(declarative)]` body that uses it is
+  refused (`code_expression`) until the design model has a form for
+  styled runs. [Styled runs](docs/primitives.md#styled-runs--inline-styled-ranges-in-one-paragraph).
+
 - **Text f-strings read one field of a binding: `"Tab {tab.label}"`**
   (`runtime-macros-expand`, `runtime-vocabulary` minor; `mcp-catalog`,
   `runtime-shared` patch). A `ui!`/`jsx!` text hole may be a binding plus
