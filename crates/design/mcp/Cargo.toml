@@ -1,6 +1,6 @@
 [package]
 name = "design-mcp"
-version = "3.2.0"
+version = "4.0.0"
 edition.workspace = true
 license.workspace = true
 description = "Stdio MCP server for designing idealyst components, screens and apps as data, primitives first: write token sets, themes and declarative definitions in the framework's own vocabulary, check them against the framework manifest and the project, preview them live and generate their ui! code."
