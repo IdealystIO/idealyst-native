@@ -16,7 +16,13 @@
 
 use std::cell::RefCell;
 
-use runtime_core::{component, prop_control, props, ui, Element};
+use runtime_core::{component, prop_control, props, ui, Element, __World as World};
+
+/// Props hold `Reactive` handles, which live in a world: build and read them
+/// inside one, as a component's build does.
+fn in_world<R>(f: impl FnOnce() -> R) -> R {
+    World::new().enter(f)
+}
 
 thread_local! {
     static SEEN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
@@ -59,14 +65,16 @@ fn Titled(props: TitledProps) -> Element {
 
 #[test]
 fn example_is_inert_and_prop_control_impls_vanish() {
-    let _ = ui! { Labeled() };
-    let _ = ui! { Titled() };
-    // `static` still applies alongside `example`: `title` stays a bare
-    // `String`, not `Reactive<String>`.
-    let _: String = TitledProps::default().title;
-    SEEN.with(|s| {
-        assert_eq!(*s.borrow(), [":Rating(0)".to_string(), String::new()], "defaults, not examples");
-    });
+    in_world(|| {
+        let _ = ui! { Labeled() };
+        let _ = ui! { Titled() };
+        // `static` still applies alongside `example`: `title` stays a bare
+        // `String`, not `Reactive<String>`.
+        let _: String = TitledProps::default().title;
+        SEEN.with(|s| {
+            assert_eq!(*s.borrow(), [":Rating(0)".to_string(), String::new()], "defaults, not examples");
+        });
+    })
 }
 
 fn mark_setup_ran() {

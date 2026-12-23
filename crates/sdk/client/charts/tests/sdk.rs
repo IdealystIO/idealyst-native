@@ -240,10 +240,11 @@ fn is_reactive_hole(el: &Element) -> bool {
 /// The world has to outlive the assertion, not just the build: the canvas
 /// painter reads a memo, and reading a signal whose World has been dropped
 /// aborts by design. A real app keeps the world for the app's lifetime, so
-/// this mirrors the actual arrangement rather than working around it.
-fn with_chart<R>(props: ChartProps, f: impl FnOnce(&Element) -> R) -> R {
+/// this mirrors the actual arrangement rather than working around it. The
+/// props are built inside it too: their `Reactive` handles live in it.
+fn with_chart<R>(props: impl FnOnce() -> ChartProps, f: impl FnOnce(&Element) -> R) -> R {
     let world = World::new();
-    let el = world.enter(|| runtime_scene::component_scope(|| Chart(&props)));
+    let el = world.enter(|| runtime_scene::component_scope(|| Chart(&props())));
     world.enter(|| f(&el))
 }
 
@@ -254,7 +255,7 @@ fn with_chart<R>(props: ChartProps, f: impl FnOnce(&Element) -> R) -> R {
 /// legend is a real flex row rather than absolutely-placed text.
 #[test]
 fn builds_the_gutter_plus_plot_tree() {
-    with_chart(ChartProps { spec: line_spec().into(), ..Default::default() }, |el| {
+    with_chart(|| ChartProps { spec: line_spec().into(), ..Default::default() }, |el| {
         let root = children_of(el);
         assert_eq!(root.len(), 3, "legend + plot row + x-axis gutter");
         assert!(is_reactive_hole(&root[0]), "the legend rebuilds reactively");
@@ -281,7 +282,7 @@ fn builds_the_gutter_plus_plot_tree() {
 /// intended behavior, so it is pinned rather than left to chance.
 #[test]
 fn canvas_paints_nothing_before_the_first_layout() {
-    with_chart(ChartProps { spec: line_spec().into(), ..Default::default() }, |el| {
+    with_chart(|| ChartProps { spec: line_spec().into(), ..Default::default() }, |el| {
         let row = children_of(&children_of(el)[1]);
         let canvas_el = &children_of(&row[1])[0];
 
@@ -300,14 +301,13 @@ fn canvas_paints_nothing_before_the_first_layout() {
 #[test]
 fn optional_callbacks_are_only_wired_when_present() {
     // Absent by default — the props struct must not manufacture a no-op.
-    let bare = ChartProps::default();
-    assert!(bare.on_hover.is_none());
+    World::new().enter(|| assert!(ChartProps::default().on_hover.is_none()));
 
-    let with_cb = ChartProps {
-        on_hover: Some(Rc::new(|_| {})),
-        ..Default::default()
+    let with_cb = || {
+        let props = ChartProps { on_hover: Some(Rc::new(|_| {})), ..Default::default() };
+        assert!(props.on_hover.is_some());
+        props
     };
-    assert!(with_cb.on_hover.is_some());
     // Building with a callback attached must not panic.
     with_chart(with_cb, |_| {});
 }
@@ -316,7 +316,7 @@ fn optional_callbacks_are_only_wired_when_present() {
 fn author_style_replaces_the_default_root() {
     let custom = Rc::new(runtime_core::StyleSheet::r#static(runtime_core::StyleRules::default()));
     with_chart(
-        ChartProps { spec: line_spec().into(), style: Some(custom), ..Default::default() },
+        || ChartProps { spec: line_spec().into(), style: Some(custom), ..Default::default() },
         |el| {
             // Still the same shape — the style channel must not change structure.
             assert_eq!(children_of(el).len(), 3);
@@ -538,15 +538,15 @@ fn pie_spec() -> PieSpec {
     )
 }
 
-fn with_pie<R>(props: PieChartProps, f: impl FnOnce(&Element) -> R) -> R {
+fn with_pie<R>(props: impl FnOnce() -> PieChartProps, f: impl FnOnce(&Element) -> R) -> R {
     let world = World::new();
-    let el = world.enter(|| runtime_scene::component_scope(|| PieChart(&props)));
+    let el = world.enter(|| runtime_scene::component_scope(|| PieChart(&props())));
     world.enter(|| f(&el))
 }
 
-fn with_radial<R>(props: RadialChartProps, f: impl FnOnce(&Element) -> R) -> R {
+fn with_radial<R>(props: impl FnOnce() -> RadialChartProps, f: impl FnOnce(&Element) -> R) -> R {
     let world = World::new();
-    let el = world.enter(|| runtime_scene::component_scope(|| RadialChart(&props)));
+    let el = world.enter(|| runtime_scene::component_scope(|| RadialChart(&props())));
     world.enter(|| f(&el))
 }
 
@@ -556,7 +556,7 @@ fn with_radial<R>(props: RadialChartProps, f: impl FnOnce(&Element) -> R) -> R {
 /// that would then take space no polar label uses.
 #[test]
 fn a_pie_builds_a_legend_plus_plot_tree() {
-    with_pie(PieChartProps { spec: pie_spec().into(), ..Default::default() }, |el| {
+    with_pie(|| PieChartProps { spec: pie_spec().into(), ..Default::default() }, |el| {
         let root = children_of(el);
         assert_eq!(root.len(), 2, "legend + plot");
         assert!(is_reactive_hole(&root[0]), "the legend rebuilds reactively");
@@ -571,14 +571,14 @@ fn a_pie_builds_a_legend_plus_plot_tree() {
 #[test]
 fn a_radial_chart_builds_the_same_shape() {
     let spec = RadialSpec::gauge("cpu", 62.0, 100.0, BLUE);
-    with_radial(RadialChartProps { spec: spec.into(), ..Default::default() }, |el| {
+    with_radial(|| RadialChartProps { spec: spec.into(), ..Default::default() }, |el| {
         assert_eq!(children_of(el).len(), 2);
     });
 }
 
 #[test]
 fn a_polar_chart_with_no_data_still_builds() {
-    with_pie(PieChartProps::default(), |el| {
+    with_pie(|| PieChartProps::default(), |el| {
         assert_eq!(children_of(el).len(), 2);
     });
 }
@@ -721,7 +721,7 @@ fn regression_annotation_labels_are_materialized() {
     // The plot box carries a second child — the in-plot label layer — which
     // is where a plot-local anchor belongs. Routing it into a gutter would
     // put it in the wrong coordinate space entirely.
-    with_chart(ChartProps { spec: spec.into(), ..Default::default() }, |el| {
+    with_chart(|| ChartProps { spec: spec.into(), ..Default::default() }, |el| {
         let row = children_of(&children_of(el)[1]);
         assert_eq!(children_of(&row[1]).len(), 2);
     });

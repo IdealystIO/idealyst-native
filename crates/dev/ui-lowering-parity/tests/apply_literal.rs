@@ -19,6 +19,13 @@ use runtime_vocabulary::glue::__template::{ApplyLiteralFallback, TemplateLiteral
 use runtime_vocabulary::glue::{Element, Reactive};
 
 use runtime_macros::ui;
+use runtime_world::World;
+
+/// Props hold `Reactive` handles, which live in a world: build and read them
+/// inside one, as a component's build does.
+fn in_world<R>(f: impl FnOnce() -> R) -> R {
+    World::new().enter(f)
+}
 
 /// Inline-props form: the macro generates the struct, its `Default`, and
 /// `__apply_literal`.
@@ -74,26 +81,32 @@ fn str_lit(s: &'static str) -> TemplateLiteral {
 
 #[test]
 fn applies_a_string_literal_through_the_reactive_wrap() {
-    let mut props = ChipProps::default();
-    assert!(props.__apply_literal("label", &str_lit("alpha")));
-    assert_eq!(props.label.get_untracked(), "alpha");
+    in_world(|| {
+        let mut props = ChipProps::default();
+        assert!(props.__apply_literal("label", &str_lit("alpha")));
+        assert_eq!(props.label.get_untracked(), "alpha");
+    })
 }
 
 #[test]
 fn applies_an_integer_literal_cast_to_the_field_width() {
-    let mut props = ChipProps::default();
-    assert!(props.__apply_literal("weight", &TemplateLiteral::Int(7)));
-    assert_eq!(props.weight.get_untracked(), 7u8);
+    in_world(|| {
+        let mut props = ChipProps::default();
+        assert!(props.__apply_literal("weight", &TemplateLiteral::Int(7)));
+        assert_eq!(props.weight.get_untracked(), 7u8);
+    })
 }
 
 #[test]
 fn applies_a_float_and_a_bool_literal() {
-    let mut props = ChipProps::default();
-    assert!(props.__apply_literal("ratio", &TemplateLiteral::Float(0.25)));
-    assert_eq!(props.ratio.get_untracked(), 0.25f32);
-    // A `#[prop(static)]` bool is unwrapped, so it assigns directly.
-    assert!(props.__apply_literal("loud", &TemplateLiteral::Bool(true)));
-    assert!(props.loud);
+    in_world(|| {
+        let mut props = ChipProps::default();
+        assert!(props.__apply_literal("ratio", &TemplateLiteral::Float(0.25)));
+        assert_eq!(props.ratio.get_untracked(), 0.25f32);
+        // A `#[prop(static)]` bool is unwrapped, so it assigns directly.
+        assert!(props.__apply_literal("loud", &TemplateLiteral::Bool(true)));
+        assert!(props.loud);
+    })
 }
 
 /// Wrong shape, unknown name, and `Path` all report a refusal. Reporting
@@ -101,23 +114,27 @@ fn applies_a_float_and_a_bool_literal() {
 /// site-local fallback is what runs next.
 #[test]
 fn refuses_a_mismatched_shape_an_unknown_name_and_a_path() {
-    let mut props = ChipProps::default();
-    assert!(!props.__apply_literal("weight", &str_lit("seven")));
-    assert!(!props.__apply_literal("nonexistent", &str_lit("x")));
-    assert!(!props.__apply_literal("tone", &TemplateLiteral::Path(Cow::Borrowed("Tone::Danger"))));
-    // Nothing was written.
-    assert_eq!(props.weight.get_untracked(), 1u8);
-    assert_eq!(props.tone, Tone::Neutral);
+    in_world(|| {
+        let mut props = ChipProps::default();
+        assert!(!props.__apply_literal("weight", &str_lit("seven")));
+        assert!(!props.__apply_literal("nonexistent", &str_lit("x")));
+        assert!(!props.__apply_literal("tone", &TemplateLiteral::Path(Cow::Borrowed("Tone::Danger"))));
+        // Nothing was written.
+        assert_eq!(props.weight.get_untracked(), 1u8);
+        assert_eq!(props.tone, Tone::Neutral);
+    })
 }
 
 /// The explicit `#[props]` form gets the same method.
 #[test]
 fn the_explicit_props_form_applies_literals_too() {
-    let mut props = PanelProps::default();
-    assert!(props.__apply_literal("title", &str_lit("Overview")));
-    assert!(props.__apply_literal("rows", &TemplateLiteral::Int(12)));
-    assert_eq!(props.title.get_untracked(), "Overview");
-    assert_eq!(props.rows.get_untracked(), 12i64);
+    in_world(|| {
+        let mut props = PanelProps::default();
+        assert!(props.__apply_literal("title", &str_lit("Overview")));
+        assert!(props.__apply_literal("rows", &TemplateLiteral::Int(12)));
+        assert_eq!(props.title.get_untracked(), "Overview");
+        assert_eq!(props.rows.get_untracked(), 12i64);
+    })
 }
 
 /// A props type the macro never touched still COMPILES at the call site
@@ -135,16 +152,20 @@ fn a_props_type_without_the_macro_falls_back_to_the_blanket_impl() {
 /// would fail if only the trait method existed.
 #[test]
 fn the_generated_method_is_inherent() {
-    let f: fn(&mut ChipProps, &str, &TemplateLiteral) -> bool = ChipProps::__apply_literal;
-    let mut props = ChipProps::default();
-    assert!(f(&mut props, "label", &str_lit("via-pointer")));
-    assert_eq!(props.label.get_untracked(), "via-pointer");
+    in_world(|| {
+        let f: fn(&mut ChipProps, &str, &TemplateLiteral) -> bool = ChipProps::__apply_literal;
+        let mut props = ChipProps::default();
+        assert!(f(&mut props, "label", &str_lit("via-pointer")));
+        assert_eq!(props.label.get_untracked(), "via-pointer");
+    })
 }
 
 /// Keeps the `Reactive` import honest — the wrap is what the bridging
 /// `.into()` targets.
 #[test]
 fn reactive_props_are_wrapped() {
-    let r: Reactive<String> = "x".into();
-    assert_eq!(r.get_untracked(), "x");
+    in_world(|| {
+        let r: Reactive<String> = "x".into();
+        assert_eq!(r.get_untracked(), "x");
+    })
 }

@@ -20,7 +20,13 @@
 
 use std::cell::RefCell;
 
-use runtime_core::{component, jsx, props, ui, Element, Reactive};
+use runtime_core::{component, jsx, props, ui, Element, Reactive, __World as World};
+
+/// Props hold `Reactive` handles, which live in a world: build and read them
+/// inside one, as a component's build does.
+fn in_world<R>(f: impl FnOnce() -> R) -> R {
+    World::new().enter(f)
+}
 
 thread_local! {
     static SEEN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
@@ -65,27 +71,33 @@ fn Gap(props: &GapProps) -> Element {
 
 #[test]
 fn ui_float_literal_lands_in_f32_f64_and_reactive_props() {
-    let _ = ui! {
-        Inset(inset = 16.0, wide = 0.1, maybe = 3.5, scale = -1.5)
-    };
-    assert_eq!(
-        take(),
-        vec!["inset=16 wide=0.1 maybe=Some(3.5) scale=-1.5 ratio=2.5 offset=-0.25".to_string()]
-    );
+    in_world(|| {
+        let _ = ui! {
+            Inset(inset = 16.0, wide = 0.1, maybe = 3.5, scale = -1.5)
+        };
+        assert_eq!(
+            take(),
+            vec!["inset=16 wide=0.1 maybe=Some(3.5) scale=-1.5 ratio=2.5 offset=-0.25".to_string()]
+        );
+    })
 }
 
 #[test]
 fn jsx_float_literal_lands_in_f32_prop() {
-    let _ = jsx! { <Inset inset={16.0} wide={0.1} scale={2.0} ratio={0.5} /> };
-    assert_eq!(
-        take(),
-        vec!["inset=16 wide=0.1 maybe=None scale=2 ratio=0.5 offset=-0.25".to_string()]
-    );
+    in_world(|| {
+        let _ = jsx! { <Inset inset={16.0} wide={0.1} scale={2.0} ratio={0.5} /> };
+        assert_eq!(
+            take(),
+            vec!["inset=16 wide=0.1 maybe=None scale=2 ratio=0.5 offset=-0.25".to_string()]
+        );
+    })
 }
 
 #[test]
 fn component_default_float_literal_lands_in_reactive_f32() {
-    let _ = ui! { Gap() };
-    let _ = ui! { Gap(gap = 1.25) };
-    assert_eq!(take(), vec!["gap=4.5".to_string(), "gap=1.25".to_string()]);
+    in_world(|| {
+        let _ = ui! { Gap() };
+        let _ = ui! { Gap(gap = 1.25) };
+        assert_eq!(take(), vec!["gap=4.5".to_string(), "gap=1.25".to_string()]);
+    })
 }

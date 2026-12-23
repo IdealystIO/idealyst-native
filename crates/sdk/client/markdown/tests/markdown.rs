@@ -142,11 +142,14 @@ fn bind_fills_the_ref_at_mount() {
 fn markdown_tag_switch_rebuilds_on_source_change() {
     let h = harness();
     let src = h.world.enter(|| glue::signal("# One".to_string()));
-    let element = Markdown {
-        source: Reactive::derive(move || src.get()),
-        ..Markdown::defaults()
-    }
-    .build();
+    // Props hold `Reactive` handles: build them in the world, as an app does.
+    let element = h.world.enter(|| {
+        Markdown {
+            source: Reactive::derive(move || src.get()),
+            ..Markdown::defaults()
+        }
+        .build()
+    });
     let _realized: Realized<u32> = h.mount(element);
 
     let log = h.take_log().join("\n");
@@ -482,19 +485,22 @@ fn markdown_on_link_handles_or_passes_on() {
     let h = harness();
     let seen: std::rc::Rc<std::cell::RefCell<Vec<String>>> = Default::default();
     let s = seen.clone();
-    let element = Markdown {
-        source: Reactive::Static("[session](app://session/7) and [site](https://example.com)".to_string()),
-        on_link: Some(std::rc::Rc::new(move |url: String| {
-            s.borrow_mut().push(url.clone());
-            if url.starts_with("app:") {
-                LinkAction::Handled
-            } else {
-                LinkAction::Open
-            }
-        })),
-        ..Markdown::defaults()
-    }
-    .build();
+    // Props hold `Reactive` handles: build them in the world, as an app does.
+    let element = h.world.enter(|| {
+        Markdown {
+            source: Reactive::Static("[session](app://session/7) and [site](https://example.com)".to_string()),
+            on_link: Some(std::rc::Rc::new(move |url: String| {
+                s.borrow_mut().push(url.clone());
+                if url.starts_with("app:") {
+                    LinkAction::Handled
+                } else {
+                    LinkAction::Open
+                }
+            })),
+            ..Markdown::defaults()
+        }
+        .build()
+    });
     let _realized: Realized<u32> = h.mount(element);
 
     let node = link_node(&h);
@@ -686,15 +692,18 @@ fn markdown_tag_passes_its_code_block_override() {
     let h = harness();
     let calls = Rc::new(Cell::new(0));
     let c = calls.clone();
-    let element = Markdown {
-        source: Reactive::Static("```\ncode\n```".to_string()),
-        code_block: Some(Rc::new(move |_, block| {
-            c.set(c.get() + 1);
-            block
-        })),
-        ..Markdown::defaults()
-    }
-    .build();
+    // Props hold `Reactive` handles: build them in the world, as an app does.
+    let element = h.world.enter(|| {
+        Markdown {
+            source: Reactive::Static("```\ncode\n```".to_string()),
+            code_block: Some(Rc::new(move |_, block| {
+                c.set(c.get() + 1);
+                block
+            })),
+            ..Markdown::defaults()
+        }
+        .build()
+    });
     let _realized: Realized<u32> = h.mount(element);
     assert_eq!(calls.get(), 1);
     assert!(h.ops().iter().any(|op| op.contains("text \"code\"")), "{:?}", h.ops());

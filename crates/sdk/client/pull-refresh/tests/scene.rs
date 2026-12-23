@@ -25,11 +25,13 @@ fn harness() -> Harness {
 fn the_child_mounts_unchanged_inside_a_transparent_anchor() {
     let h = harness();
     // Through `ui!`, as an app writes it: the block is the `children` prop.
-    let el = ui! {
-        Refreshable() {
-            text { "rows" }
+    let el = h.world.enter(|| {
+        ui! {
+            Refreshable() {
+                text { "rows" }
+            }
         }
-    };
+    });
     let _realized: Realized<u32> = h.mount(el);
     let log = h.ops().join("\n");
     assert_eq!(

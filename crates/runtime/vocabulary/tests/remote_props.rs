@@ -38,7 +38,9 @@ impl Link for InProc {
     }
 }
 
-/// Encode as a bundle would, decode as the host would.
+/// Encode as a bundle would, decode as the host would: inside the app's
+/// world, since the app decodes while it builds the remote component and the
+/// props it receives are `Reactive` handles.
 fn cross(element: Element) -> Element {
     decode(Rc::new(InProc), &to_bytes(&bundle::tree(element))).expect("decodes")
 }
@@ -125,7 +127,7 @@ fn regression_idea_ui_16_test_id_and_image_source_props_cross_from_a_bundle() {
             &["label", "test_id", "src", "rows"],
         )
     });
-    let realized = h.mount(cross(tree));
+    let realized = h.mount(h.world.enter(|| cross(tree)));
     h.flush();
     let shown = h.tree(realized.collect_nodes()[0]);
     assert!(shown.contains(r#"text "Save""#), "{shown}");
@@ -164,7 +166,7 @@ fn a_live_image_url_crosses_as_a_getter_into_the_bundle() {
             &["src"],
         )
     });
-    let realized = h.mount(cross(tree));
+    let realized = h.mount(h.world.enter(|| cross(tree)));
     h.flush();
     let root = realized.collect_nodes()[0];
     assert!(h.tree(root).contains(r#"image "https://example.com/a.png""#), "{}", h.tree(root));
@@ -381,7 +383,7 @@ fn regression_activation_predicate_and_paste_props_cross_from_a_bundle() {
             Some(&["activation", "trailing_when", "on_paste"])
         )
     });
-    let realized = h.mount(cross(tree));
+    let realized = h.mount(h.world.enter(|| cross(tree)));
     h.flush();
     let root = realized.collect_nodes()[0];
     let shown = h.live_tree(root);
