@@ -7494,6 +7494,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   dev session's resume refuses and rebuilds when the record names another
   project. [Same-named apps](docs/hot-reload.md#same-named-apps-in-a-shared-web-target-dir).
 
+- **SSG pages of a project with no `index.html` get the default head dev
+  serves** (`build-ssr` patch; #3961). They carried only the document
+  writer's own tags, so the body background and system font of the dev
+  page were missing. The SSR wrapper now bakes the same
+  `build_web::default_index_html` that dev and the client build serve.
+  [The app's `index.html` head](docs/ssr.md#the-apps-indexhtml-head).
+
 - **Exported and server-rendered pages carry the project's `index.html`
   head** (`backend-ssr` minor, `build-ssr` patch; #3898). `idealyst build
   --ssg` (and `build --ssr`, `dev --ssr`) wrote each page's `<head>`

@@ -16,8 +16,13 @@ build-ios = { workspace = true }
 # so every SSR-rendered page advertises the same icon set the
 # `static_dir` path serves out of `dist/web/`.
 icon-gen = { workspace = true }
+# `default_index_html`: a project with no `index.html` gets the head of the
+# one dev serves it, from the same generator.
+build-web = { workspace = true }
 
 [dev-dependencies]
+# The #3961 test writes a document with the baked head.
+backend-ssr = { workspace = true }
 # The shared offline cargo world for the wrapper lock tests.
 build-ios = { workspace = true, features = ["test-support"] }
 # Wrapper-template regression tests generate into a tempdir.

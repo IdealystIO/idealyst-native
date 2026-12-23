@@ -2102,7 +2102,9 @@ name = "build-ssr"
 version = "6.0.2"
 dependencies = [
  "anyhow",
+ "backend-ssr",
  "build-ios",
+ "build-web",
  "icon-gen",
  "tempfile",
 ]

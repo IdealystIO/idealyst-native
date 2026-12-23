@@ -175,12 +175,14 @@ pub fn generate_wrapper(
     // The project's own `index.html`, baked whole: the wrapper hands its
     // `<head>` to `backend_ssr::install_app_head`, which carries it into
     // every page (de-duplicated against what the document writer owns;
-    // see `DocumentOptions::app_head`). Empty when the project has none:
-    // its pages then carry only the document writer's own head, as the
-    // default `index.html` is a dev convenience, not app content.
+    // see `DocumentOptions::app_head`). A project with none gets the default
+    // `index.html` that dev and the client build serve it, from the same
+    // generator, so its pages keep that head's body background and font.
     let index_html = match fs::read_to_string(project_dir.join("index.html")) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            build_web::default_index_html(&manifest.app.name, &manifest.lib_name)
+        }
         Err(e) => return Err(e).with_context(|| format!("read {}", project_dir.join("index.html").display())),
     };
     let index_html_literal = format!("{index_html:?}");
@@ -263,8 +265,8 @@ use std::path::PathBuf;
 /// HTML.
 const EXTRA_HEAD: &str = {extra_head_literal};
 
-/// The project's `index.html` at wrapper-generation time (empty when it
-/// has none). Its `<head>` is installed as every page's app head, so an
+/// The project's `index.html` at wrapper-generation time, or the default
+/// one dev serves when it has none. Its `<head>` is installed as every page's app head, so an
 /// exported or server-rendered page keeps the styles, meta and link tags
 /// the dev document has.
 const INDEX_HTML: &str = {index_html_literal};
@@ -608,12 +610,42 @@ mod wrapper_template_tests {
         let install = main_rs.find("backend_ssr::install_app_head(").expect("install call");
         assert!(install < main_rs.find("export_site(").unwrap(), "install before any render");
         assert!(install < main_rs.find("serve(").unwrap(), "install before serving");
+    }
 
-        // No index.html: an empty literal, so nothing is installed.
-        fs::remove_file(project_dir.join("index.html")).unwrap();
+    /// #3961: a project with no `index.html` is served the default one in
+    /// dev, so the wrapper bakes that same one, and the head an exported
+    /// page takes from it has its body background and system font.
+    #[test]
+    fn ssg_export_without_index_html_loses_default_head_3961() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let project_dir = tmp.path().join("project");
+        fs::create_dir_all(project_dir.join("src")).unwrap();
+        fs::write(project_dir.join("Cargo.toml"), "[package]\nname = \"demo-app\"\nversion = \"0.0.1\"\n").unwrap();
+        fs::write(project_dir.join("src/lib.rs"), "").unwrap();
+        let manifest = parse_manifest(&project_dir).expect("parse manifest");
+        let source = FrameworkSource::Workspace { root: tmp.path().join("workspace") };
+        let wrapper_dir = tmp.path().join("wrapper");
         generate_wrapper(&wrapper_dir, &project_dir, &source, &manifest, false).expect("generate wrapper");
         let main_rs = fs::read_to_string(wrapper_dir.join("src/main.rs")).unwrap();
-        assert!(main_rs.contains("const INDEX_HTML: &str = \"\";"), "{main_rs}");
+
+        let served_in_dev = build_web::default_index_html(&manifest.app.name, &manifest.lib_name);
+        assert!(main_rs.contains(&format!("const INDEX_HTML: &str = {served_in_dev:?};")), "{main_rs}");
+
+        // What the wrapper does with it: the head goes into each document.
+        let page = backend_ssr::RenderedPage {
+            html: String::new(),
+            metadata: Default::default(),
+            head_css: String::new(),
+        };
+        let doc = backend_ssr::render_document_with(
+            &page,
+            &backend_ssr::DocumentOptions {
+                app_head: Some(backend_ssr::head_inner(&served_in_dev)),
+                ..Default::default()
+            },
+        );
+        assert!(doc.contains("background: #f7f8fb; font-family: system-ui"), "{doc}");
+        assert_eq!(doc.matches("name=\"viewport\"").count(), 1, "{doc}");
     }
 
     /// The wrapper bakes the app's `preload_fonts` and installs them before

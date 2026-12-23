@@ -200,8 +200,13 @@ CLI's SSR wrapper (`idealyst build --ssg`, `build --ssr`, `dev --ssr`) bakes
 the project's `index.html` and installs its head with
 `install_app_head(head_inner(INDEX_HTML).to_string())`. A hand-written
 server makes the same call at startup (`include_str!("../index.html")`), or
-passes `DocumentOptions::app_head` for one document. A project with no
-`index.html` carries nothing.
+passes `DocumentOptions::app_head` for one document.
+
+A project with no `index.html` is served a default one by dev and the client
+build (`build_web::default_index_html`): a full-height `#app` column, a light
+`body` background and the system UI font. The SSR wrapper bakes that same
+default, so its pages carry the same head. A hand-written server with no
+`index.html` carries no app head.
 
 The document writer owns some of those tags, so the app head is
 de-duplicated against each page:
@@ -230,7 +235,8 @@ build, and on every exported page.
 
 Tests: `ssg_export_drops_index_html_head_3898` and
 `app_head_yields_to_page_metadata` in `crates/backend/ssr/tests/ssg_app_head.rs`,
-and `ssg_export_drops_index_html_head_3898_wrapper_bakes_it` in
+`ssg_export_drops_index_html_head_3898_wrapper_bakes_it` and
+`ssg_export_without_index_html_loses_default_head_3961` in
 `crates/tools/build/ssr/src/lib.rs`.
 
 ## Production server
