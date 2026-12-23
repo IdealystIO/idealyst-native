@@ -225,18 +225,16 @@ impl LinuxBackend {
     pub(crate) fn update_text_area_placeholder(&mut self, node: &LinuxNode, placeholder: Option<&str>) {
         let Some(ta) = self.text_areas.get_mut(&node.id) else { return };
         *ta.hint.borrow_mut() = placeholder.map(str::to_string);
-        match (placeholder, ta.placeholder.take()) {
-            (Some(text), Some((label, view))) => {
-                label.set_text(text);
-                ta.placeholder = Some((label, view));
-            }
+        match (placeholder, ta.placeholder.as_ref()) {
+            // A removed hint stays as an empty label. An overlay child hangs
+            // off the view's inner `GtkTextViewChild`, where
+            // `gtk_text_view_remove` does not find it, and unparenting it by
+            // hand leaves that child snapshotting a widget it no longer owns.
+            (text, Some((label, _))) => label.set_text(text.unwrap_or("")),
             (Some(text), None) => {
                 let label = text_area::install_placeholder(&ta.view, text);
                 ta.placeholder = Some((label, ta.view.clone()));
             }
-            // An overlay child hangs off the text view's inner
-            // `GtkTextViewChild`, so `gtk_text_view_remove` does not find it.
-            (None, Some((label, _))) => label.unparent(),
             (None, None) => {}
         }
         // An empty area is as tall as its hint.

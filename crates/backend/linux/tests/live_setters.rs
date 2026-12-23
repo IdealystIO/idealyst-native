@@ -81,6 +81,12 @@ fn press_in(region: &LinuxNode, target: &gtk4::Widget) {
         .emit_by_name::<()>("pressed", &[&1i32, &(at.x() as f64), &(at.y() as f64)]);
 }
 
+/// Run a layout pass, as the host loop does on each tick, and let it land.
+fn relayout(stage: &Stage) {
+    stage.backend.borrow().pump();
+    settle();
+}
+
 struct Stage {
     backend: Rc<RefCell<LinuxBackend>>,
     window: gtk4::Window,
@@ -100,6 +106,10 @@ fn stage() -> Stage {
     let backend = Rc::new(RefCell::new(LinuxBackend::new(window.clone())));
     backend.borrow_mut().set_self_ref(Rc::downgrade(&backend));
     let root = backend.borrow_mut().create_view(&AccessibilityProps::default());
+    // `finish` parents the root and installs its layout callback; a root
+    // already parented gets none and every frame stays zero.
+    backend.borrow_mut().finish(root.clone());
+    window.present();
     Stage { backend, window, root }
 }
 
@@ -161,8 +171,7 @@ fn preserves_focus_stops_presses_taking_focus(stage: &mut Stage) {
         stage.backend.borrow_mut().insert(&mut region, child.clone());
     }
     stage.add(&region, StyleRules { width: px(200.0), ..Default::default() });
-    stage.backend.borrow_mut().finish(stage.root.clone());
-    settle();
+    relayout(stage);
 
     let button_w = button.widget().clone();
     let entry: gtk4::Entry = field.widget().clone().downcast().expect("an entry");
@@ -221,8 +230,7 @@ fn text_area_placeholder_and_layout(stage: &mut Stage) {
         &a11y,
     );
     stage.add(&area, StyleRules { width: px(200.0), ..Default::default() });
-    stage.backend.borrow_mut().finish(stage.root.clone());
-    settle();
+    relayout(stage);
     let scrolled: gtk4::ScrolledWindow = area.widget().clone().downcast().unwrap();
     let view: gtk4::TextView = find(area.widget()).expect("a text view");
     let height = || stage.backend.borrow().node_frame(area.id()).expect("framed").3;
@@ -235,19 +243,19 @@ fn text_area_placeholder_and_layout(stage: &mut Stage) {
     stage.backend.borrow_mut().update_text_area_placeholder(&area, Some("other"));
     assert_eq!(label.text(), "other");
     stage.backend.borrow_mut().update_text_area_placeholder(&area, None);
-    assert!(find::<gtk4::Label>(view.upcast_ref()).is_none());
+    assert_eq!(label.text(), "", "no hint left to draw");
 
     stage.backend.borrow_mut().update_text_area_layout(&area, true, Some(5), None);
-    settle();
+    relayout(stage);
     assert!(height() > one_row * 3.0, "five rows: {} vs {one_row}", height());
 
     stage.backend.borrow_mut().update_text_area_layout(&area, false, None, None);
-    settle();
+    relayout(stage);
     assert_eq!(view.wrap_mode(), gtk4::WrapMode::None);
     assert_eq!(scrolled.hscrollbar_policy(), gtk4::PolicyType::Automatic);
 
     stage.backend.borrow_mut().update_text_area_layout(&area, true, Some(1), None);
-    settle();
+    relayout(stage);
     assert_eq!(view.wrap_mode(), gtk4::WrapMode::WordChar);
     assert_eq!(scrolled.hscrollbar_policy(), gtk4::PolicyType::Never);
     assert_eq!(height(), one_row);
@@ -284,7 +292,6 @@ fn spinner_color_follows_its_prop(stage: &mut Stage) {
         &spinner,
         StyleRules { color: Some(Tokenized::Literal(Color("#00ff00".into()))), ..Default::default() },
     );
-    stage.backend.borrow_mut().finish(stage.root.clone());
     let rgb = |w: &gtk4::Widget| {
         settle();
         let c = w.color();
@@ -369,10 +376,7 @@ fn virtualizer_layout_and_start_threshold() {
     );
     let handle: VirtualizerHandle = stage.backend.borrow().make_virtualizer_handle(&list);
     stage.add(&list, StyleRules { width: px(300.0), height: px(300.0), ..Default::default() });
-    stage.backend.borrow_mut().finish(stage.root.clone());
-    stage.window.set_child(Some(stage.root.widget()));
-    stage.window.present();
-    settle();
+    relayout(&stage);
 
     let highest = || rows.borrow().iter().map(|(i, _)| *i).max().expect("rows mounted");
     let slot_y = |i: usize| {
@@ -384,16 +388,16 @@ fn virtualizer_layout_and_start_threshold() {
 
     let wider = VirtualLayout { main_spacing: 10.0, ..layout };
     stage.backend.borrow_mut().update_virtualizer_layout(&list, 1.0, wider);
-    settle();
+    relayout(&stage);
     assert_eq!(slot_y(1), ROW + 10.0, "rows are spaced again");
     assert!(highest() > narrow, "a larger overscan mounts more rows");
 
     handle.scroll_to(0.0, 500.0);
-    settle();
+    relayout(&stage);
     let before = started.get();
     stage.backend.borrow_mut().update_virtualizer_start_threshold(&list, 600.0);
     handle.scroll_to(0.0, 490.0);
-    settle();
+    relayout(&stage);
     assert_eq!(started.get(), before + 1, "490 from the start is inside a zone of 600");
     stage.window.close();
 }
@@ -405,8 +409,6 @@ fn live_setters_write_into_the_existing_widgets() {
         return;
     }
     let mut s = stage();
-    s.window.set_child(Some(s.root.widget()));
-    s.window.present();
 
     pressable_activation_switches_in_place(&mut s);
     text_selectable_toggles_the_label(&mut s);
