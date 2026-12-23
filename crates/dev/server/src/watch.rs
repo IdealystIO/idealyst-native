@@ -141,6 +141,14 @@ pub fn spawn_change_loop_with(
 /// `Some(n)` is session request `n`
 /// (`dev_events::DevEvent::RebuildRequested`), and the loop reports
 /// `RebuildTaken` for it before `on_change` applies it.
+///
+/// Under `no_watch`, a save made once this returns is taken by the next
+/// request, whether or not the watcher ever reports it: the loop records
+/// the files on disk here, before the watch starts. Starting a watch can
+/// block (macOS FSEvents registers the stream with `fseventsd`, measured at
+/// over 500 ms), and the stream misses a save made before it is registered.
+/// Recorded after the watch, such a save was in the record too, and a
+/// request called it unchanged.
 pub fn spawn_change_loop_numbered(
     watch_paths: Vec<PathBuf>,
     debounce: Duration,
@@ -148,6 +156,11 @@ pub fn spawn_change_loop_numbered(
     triggers: std_mpsc::Receiver<Option<u64>>,
     mut on_change: Box<dyn FnMut(&[PathBuf]) + Send>,
 ) -> std::thread::JoinHandle<()> {
+    // What a request finds that no event has named yet.
+    let mut disk = dev_events::disk_stamps::DiskStamps::default();
+    if no_watch {
+        disk.follow(&watch_paths);
+    }
     std::thread::spawn(move || {
         let (tx, rx) = std_mpsc::channel::<Msg>();
         let fs_tx = tx.clone();
@@ -175,11 +188,6 @@ pub fn spawn_change_loop_numbered(
             }
         }
         let mut queued: Vec<PathBuf> = Vec::new();
-        // What a request finds that no event has named yet.
-        let mut disk = dev_events::disk_stamps::DiskStamps::default();
-        if no_watch {
-            disk.follow(&watch_paths);
-        }
         for msg in rx {
             let reporter = dev_events::global();
             match msg {

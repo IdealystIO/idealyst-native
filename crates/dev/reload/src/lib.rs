@@ -2078,15 +2078,16 @@ fn watch_loop(
     let mut watch_paths = session_roots(&dir, reach.as_ref());
     // What `watch_paths` was resolved against; see `ManifestStamp`.
     let mut manifests = ManifestStamp::of(&dir, &watch_paths);
+    // Before the watch: see `Queued::follow`.
+    if let Some(q) = &queued {
+        q.follow(&watch_paths);
+    }
     for path in &watch_paths {
         if let Err(e) = debouncer
             .watch(path, RecursiveMode::Recursive)
         {
             reporter.warn("dev-reload", format!("cannot watch {}: {e}", path.display()));
         }
-    }
-    if let Some(q) = &queued {
-        q.follow(&watch_paths);
     }
 
     reporter.emit(dev_events::DevEvent::Watching {
@@ -2505,6 +2506,9 @@ fn watch_loop(
                 for path in &watch_paths {
                     let _ = debouncer.unwatch(path);
                 }
+                if let Some(q) = &queued {
+                    q.follow(&fresh);
+                }
                 for path in &fresh {
                     if let Err(e) = debouncer
                         .watch(path, RecursiveMode::Recursive)
@@ -2513,9 +2517,6 @@ fn watch_loop(
                     }
                 }
                 watch_paths = fresh;
-                if let Some(q) = &queued {
-                    q.follow(&watch_paths);
-                }
                 reporter.emit(dev_events::DevEvent::Watching {
                     target: TARGET.into(),
                     roots: display_all(&watch_paths),
@@ -3329,8 +3330,15 @@ impl Queued {
         Self { seen, ..Self::default() }
     }
 
-    /// The roots [`Self::take`] looks under. Called once they are watched:
-    /// a save from here on is either reported by the watcher or found there.
+    /// The roots [`Self::take`] looks under. Called BEFORE they are watched,
+    /// so a save from here on is either reported by the watcher or found
+    /// there. Starting a watch can block (macOS FSEvents registers the stream
+    /// with `fseventsd`, measured at over 500 ms), and the stream misses a
+    /// save made before it is registered; recorded after the watch, that save
+    /// would also be in the record, and a request would call it unchanged.
+    /// No test here can land a save inside a watch's start; dev-server's
+    /// `regression_under_no_watch_a_save_while_the_watch_starts_is_taken_by_the_next_request`
+    /// pins the same ordering on its change loop.
     fn follow(&self, roots: &[PathBuf]) {
         self.disk.lock().unwrap_or_else(|p| p.into_inner()).follow(roots);
     }
@@ -3650,6 +3658,9 @@ where
                     return;
                 }
             };
+            if let Some(q) = &queued {
+                q.follow(&paths);
+            }
             // Watch each path non-recursively first — the typical
             // case is a handful of asset files, not directories.
             // The watcher silently tolerates a missing path (the
@@ -3667,9 +3678,6 @@ where
                         format!("cannot watch {}: {e}", path.display()),
                     );
                 }
-            }
-            if let Some(q) = &queued {
-                q.follow(&paths);
             }
             reporter.emit(dev_events::DevEvent::Watching {
                 target: label.into(),

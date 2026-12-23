@@ -2310,6 +2310,12 @@ request is decided like one queued long before, and its late event is dropped as
 a duplicate. So "no change" means the files on disk at that moment changed
 nothing that reaches the program.
 
+The watcher records the files on disk before it starts watching, because
+starting a watch can take a while (macOS registers the stream with
+`fseventsd`, which has taken over 500 ms on a busy machine) and the stream
+never reports a save made before it is registered. A save made while the
+watcher is starting is therefore still found by the next request.
+
 Every watcher of the session queues: the web `--local` loop, a full-stack
 server's watcher, the icon watcher, and in wire mode the runtime-server host,
 which takes

@@ -7414,6 +7414,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Under `--no-watch`, a save made while the watcher starts is not lost**
+  (`dev-server`, `dev-reload` patch; #3926). A `--no-watch` loop recorded
+  the files on disk once its watch had started, and starting an FSEvents
+  watch can block for over 500 ms while `fseventsd` registers the stream.
+  A save in that window was missed by the stream and already in the
+  record, so the next request found nothing moved and its late event was
+  dropped as a duplicate. The record is now taken before the watch
+  starts. dev-server's `change_loop` tests no longer race the watch's
+  start (a fixed 500 ms sleep) or the root directory's own creation event;
+  they wait for the loop to take a request first.
+
 - **The design studio draws the route it picked** (`design-studio`
   unpublished; #3912). Picking a route, following an agent's write to a
   route's screen, or a revision that changed the chosen route set the
