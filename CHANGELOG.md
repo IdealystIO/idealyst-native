@@ -7439,6 +7439,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **`idealyst catalog-json` no longer hangs on a stalled extractor, nor
+  outlives the MCP that started it** (`idealyst-cli` patch; #3835). It ran
+  the catalog extractor with no time limit, and macOS can hold a newly
+  linked binary at exec while its security scan runs, so `catalog-json
+  --scan` waited on it forever and stayed behind, reparented, after
+  `idealyst mcp` exited (13 such processes held disk-guard's prunes off
+  for a week). The extractor is now killed after two minutes with an
+  error naming that cause, and on unix `catalog-json` stops, killing its
+  extractor (and its process group when it leads one), as soon as the
+  process that started it exits.
+
 - **A Linux spinner follows every tint change** (`backend-linux` patch;
   #3931). A `GtkSpinner`'s tint was one fixed CSS class whose stylesheet
   was reloaded on each change. Before its window's first present GTK

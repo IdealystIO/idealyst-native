@@ -206,7 +206,10 @@ with the feature off carry zero catalog data.
   first-party components. Fails if the catalog cannot be built or is empty.
   Suitable for CI.
 - `idealyst catalog-json --scan` — print the catalog as JSON (what the
-  refresh runs).
+  refresh runs). The extractor child it runs is killed after two minutes
+  with an error naming the likely cause (macOS holding a newly linked
+  binary at exec during its security scan), and on unix the command stops,
+  killing its extractor, as soon as the process that started it exits.
 
 ### 8.1 Live updates as the codebase changes
 
