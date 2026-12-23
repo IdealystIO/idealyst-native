@@ -242,6 +242,13 @@ impl EdgeWatch {
         self.config.anchor
     }
 
+    /// A live `start_reached_threshold`. The arming is kept, as
+    /// [`EndReach::set_threshold`] does: the next sample decides.
+    pub fn set_start_threshold(&mut self, px: f32) {
+        self.config.start_reached_threshold = px;
+        self.start.set_threshold(px);
+    }
+
     /// Feed one sample of the scroller's geometry.
     pub fn sample(&mut self, offset: f32, viewport: f32, content: f32) -> EdgeEvents {
         EdgeEvents {
@@ -377,6 +384,12 @@ impl AnchorDriver {
             opened: false,
             hold: None,
         }
+    }
+
+    /// `VirtualizerOps::update_virtualizer_start_threshold`: move the zone
+    /// `on_start_reached` fires in.
+    pub fn set_start_threshold(&mut self, px: f32) {
+        self.watch.set_start_threshold(px);
     }
 
     /// After `scroll_to_index` put the row showing `key` at the leading
@@ -624,6 +637,11 @@ impl PassAnchor {
         self.driver.borrow().is_end()
     }
 
+    /// [`AnchorDriver::set_start_threshold`].
+    pub fn set_start_threshold(&self, px: f32) {
+        self.driver.borrow_mut().set_start_threshold(px);
+    }
+
     /// `VirtualizerHandle::scroll_to_end`: pin now; the next pass restores
     /// to the end.
     pub fn pin(&self) {
@@ -736,6 +754,25 @@ impl AnchorGeometry for OffsetsGeometry<'_> {
     fn row_start(&self, key: ItemKey) -> Option<f32> {
         let i = self.keys.iter().position(|k| *k == key)?;
         Some(self.offsets[i])
+    }
+}
+
+#[cfg(test)]
+mod live_threshold_tests {
+    use super::*;
+
+    /// A live `start_reached_threshold` moves the zone the next sample is
+    /// judged against.
+    #[test]
+    fn start_threshold_moves_the_zone() {
+        let mut watch = EdgeWatch::new(VirtualizerAnchor {
+            on_start_reached: Some(std::rc::Rc::new(|| {})),
+            start_reached_threshold: 10.0,
+            ..Default::default()
+        });
+        assert!(!watch.sample(50.0, 100.0, 1000.0).start_reached);
+        watch.set_start_threshold(60.0);
+        assert!(watch.sample(50.0, 100.0, 1000.0).start_reached);
     }
 }
 
