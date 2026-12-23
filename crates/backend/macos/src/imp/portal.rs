@@ -141,6 +141,14 @@ impl AnchorPin {
     pub(crate) fn place_after_layout(&mut self) {
         let _ = self.place();
     }
+
+    /// A live `side` / `align` / `offset` / `collision_insets`. The new
+    /// placer chooses a side afresh.
+    pub(crate) fn retarget(&mut self, spec: &AnchorSpec) {
+        self.target = spec.target.clone();
+        self.placer = AnchoredPlacer::new(spec.side, spec.align, spec.offset, ANCHOR_EDGE_GAP)
+            .with_collision_insets(spec.collision_insets);
+    }
 }
 
 #[derive(Clone)]

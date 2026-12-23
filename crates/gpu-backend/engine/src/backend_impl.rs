@@ -611,7 +611,7 @@ impl WgpuBackend {
     /// adds them to a `<textarea>`'s rows. A skin that draws its own frame
     /// insets by a fixed amount. Width has no intrinsic answer, as for a
     /// text input.
-    fn install_text_area_measure(&mut self, id: LayoutNode, min_rows: Option<u32>, max_rows: Option<u32>) {
+    pub(crate) fn install_text_area_measure(&mut self, id: LayoutNode, min_rows: Option<u32>, max_rows: Option<u32>) {
         let text_weak: Weak<RefCell<TextStore>> = Rc::downgrade(&self.text);
         let fs_weak: Weak<RefCell<FontSystem>> = Rc::downgrade(&self.font_system);
         let skin_frames = self.skin.draws_widget_frames();
@@ -2874,7 +2874,7 @@ impl WgpuBackend {
 /// keeps a slot registry yet, so a named portal mounts as a viewport
 /// portal centered over the app, as on Android, and says so once in the
 /// log, rather than panicking and taking the app down.
-fn named_portal_fallback(
+pub(crate) fn named_portal_fallback(
     target: runtime_shared::primitives::portal::PortalTarget,
 ) -> runtime_shared::primitives::portal::PortalTarget {
     use runtime_shared::primitives::portal::{PortalTarget, ViewportPlacement};
@@ -3749,7 +3749,7 @@ fn activity_indicator_diameter(size: ActivityIndicatorSize) -> f32 {
 }
 
 #[cfg(test)]
-mod a11y_tests {
+pub(crate) mod a11y_tests {
     use super::*;
     use runtime_shared::accessibility::{
         AccessibilityProps, AccessibilityTraits, LiveRegionPriority, Role,
@@ -3796,7 +3796,7 @@ mod a11y_tests {
         }
     }
 
-    fn make_backend() -> WgpuBackend {
+    pub(crate) fn make_backend() -> WgpuBackend {
         let text = Rc::new(RefCell::new(crate::text::TextStore::new()));
         let fs = Rc::new(RefCell::new(render_text::FontSystem::new()));
         WgpuBackend::new(text, fs, ColorScheme::Light, Rc::new(TestPainter))

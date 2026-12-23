@@ -195,28 +195,25 @@ the same rows `set_once`. To change one, rebuild the primitive under an
 `if` or `match`.
 
 Updating in place is implemented on web, SSR, the runtime-server wire,
-Android, Linux and Windows. The macOS, iOS and GPU backends apply the
-value given at mount and panic (`unimplemented!`) on a change to
-`preserves_focus`, `activation`, keyboard-avoiding `behavior` /
-`animated`, the virtualizer's layout and thresholds, `text_area`
-`placeholder` / `wrap` / rows, the slider's range, the spinner's
-`color`, `selectable`, button icons, a link's `target`, and a portal's
-target and `trap_focus` (`crates/dev/capability-coverage/coverage.toml`).
+Android, iOS, macOS, Linux, Windows and the GPU backend.
 
-Where Android, Linux or Windows has nothing to show a value with, a
-change to it does what mounting with it does:
+Where a native backend has nothing to show a value with, a change to it
+does what mounting with it does:
 
 | Live value | Backends | What happens |
 |---|---|---|
-| button icons | Android, Linux, Windows | no icons are drawn |
-| link `target` | Android, Linux, Windows | there is no new tab |
-| keyboard-avoiding `behavior` / `animated` | Linux, Windows | there is no soft keyboard |
+| button icons | Android, macOS, Linux, Windows, GPU | no icons are drawn |
+| button trailing icon | iOS | only the leading icon is drawn |
+| link `target` | Android, iOS, macOS, Linux, Windows, GPU | there is no new tab |
+| keyboard-avoiding `behavior` / `animated` | macOS, Linux, Windows | there is no soft keyboard |
 | virtualizer `lanes`, cross spacing | Linux, Windows | rows are laid out in one lane |
-| `selectable` | Windows | painted text has no selection |
-| `selectable` | Android, over the runtime-server wire | text mounted as not selectable stays so; a warning is logged |
+| virtualizer `overscan` | iOS, macOS | the list view prefetches on its own |
+| slider `step` | iOS, macOS | dragging is continuous |
+| `selectable` | macOS, Windows | text has no selection |
+| `selectable` | Android, iOS, over the runtime-server wire | text mounted as not selectable stays so; a warning is logged |
 | `text_area` `placeholder` | Windows | a multiline `EDIT` draws none |
 | `text_area` `wrap` | Windows | set at creation; rows are live |
-| portal `trap_focus` | Windows | focus trapping is not modelled |
+| portal `trap_focus` | macOS, Windows, GPU | focus trapping is not modelled |
 
 ### The builders — the author-facing façade
 

@@ -2354,6 +2354,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Live primitive setters on macOS, iOS and the GPU backend**
+  (`backend-macos`, `backend-ios-mobile`, `render-wgpu`, `runtime-shared`
+  minor; #3943). A change to any live prop now updates the mounted view
+  instead of panicking. `AnchorDriver`, `PassAnchor` and `EdgeWatch` gain
+  `set_start_threshold`. Values a backend cannot show at all, such as a
+  link's `target` or macOS's `selectable`, stay as at mount:
+  [Live and set-once props](docs/primitives.md#live-and-set-once-props).
+
 - **Live primitive setters on Android, Linux and Windows**
   (`backend-android-mobile`, `backend-linux`, `backend-windows`,
   `runtime-vocabulary` minor; #3943). A change to `preserves_focus`,
@@ -2379,8 +2387,7 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `mcp_catalog::SET_ONCE_PROPS`, say so in their docs and carry
   `set_once` in the design manifest. The remote codec is version 33 and
   the dev wire protocol 39. Web, SSR and runtime-server implement the
-  updates; the macOS, iOS and GPU backends panic on a change to one of
-  the new ones.
+  updates; the native backends implement theirs in the two entries above.
   Code that reads these fields off a `prims` struct now finds a
   `Value<T>`. A hand-written partial backend also needs
   `impl caps::A11yOps for X {}` before it can call `register_view`,

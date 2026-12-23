@@ -2085,6 +2085,43 @@ impl IosBackend {
         }
     }
 
+    /// `TextOps::set_text_selectable`, on the text view a switchable `text`
+    /// is built as. Turned off, any selection is dropped and the view takes
+    /// touches only over link runs (`IdealystSelectableText`'s
+    /// `pointInside:`), as a label does.
+    ///
+    /// The runtime-server wire creates a not-selectable text as a plain
+    /// label, which has no selection to turn on.
+    pub(crate) fn set_text_selectable_impl(&mut self, node: &IosNode, selectable: bool) {
+        let IosNode::SelectableText(view) = node else {
+            eprintln!("[ios] set_text_selectable({selectable}) on a text created without selection support");
+            return;
+        };
+        if !selectable {
+            let none = objc2_foundation::NSRange { location: 0, length: 0 };
+            let _: () = unsafe { msg_send![view, setSelectedRange: none] };
+            let _: bool = unsafe { msg_send![view, resignFirstResponder] };
+        }
+        let _: () = unsafe { msg_send![view, setSelectable: selectable] };
+    }
+
+    /// `ButtonOps::update_button_icons`. As at creation, only the leading
+    /// icon is drawn.
+    pub(crate) fn update_button_icons_impl(
+        &mut self,
+        node: &IosNode,
+        leading_icon: Option<&runtime_shared::IconData>,
+    ) {
+        let IosNode::Button(button) = node else { return };
+        let image = leading_icon
+            .map(|data| icon::render_to_uiimage(data, 20.0, &mut self.icon_image_cache));
+        let _: () = unsafe { msg_send![button, setImage: image.as_deref(), forState: 0u64] };
+        if let Some(layout) = self.layout_of(node.as_view()) {
+            self.layout.mark_dirty(layout);
+            schedule_layout_pass();
+        }
+    }
+
     pub(crate) fn create_button_impl(
         &mut self,
         label: &str,
@@ -2371,21 +2408,7 @@ impl IosBackend {
             text_inset::set_text_view_placeholder(&view, placeholder);
         }
 
-        // Wrapping: UITextView wraps by default. For the code-editor
-        // shape (`wrap == false`) the text container must stop tracking
-        // the view width and the layout must not break lines, so long
-        // lines extend horizontally (UITextView then scrolls them).
-        if !wrap {
-            unsafe {
-                let container: Retained<NSObject> = msg_send_id![&view, textContainer];
-                let _: () = msg_send![&container, setWidthTracksTextView: false];
-                let huge = objc2_foundation::CGSize { width: f64::MAX, height: f64::MAX };
-                let _: () = msg_send![&container, setSize: huge];
-                // `NSLineBreakByClipping` (= 2): don't wrap, clip the
-                // line — the container scrolls to reveal the rest.
-                let _: () = msg_send![&container, setLineBreakMode: 2isize];
-            }
-        }
+        set_text_area_wrap(&view, wrap);
 
         // One delegate carries BOTH on_change (via textViewDidChange:)
         // and on_key_down (via shouldChangeTextInRange:). UITextView
@@ -2397,66 +2420,9 @@ impl IosBackend {
         let _: () = unsafe { msg_send![&view, setDelegate: &*delegate] };
         self.retain_target(&delegate);
 
-        // Intrinsic content sizing (only in wrap mode — a code editor
-        // is a fixed-height scroller, like the web `wrap == off` path).
-        // Drive the view's height from its content via a Taffy
-        // `measure_fn` (`sizeThatFits:`), exactly the UILabel / UIButton
-        // intrinsic-size pattern. With no height pinned the box grows to
-        // fit; with a `max_height` on the style Taffy clamps it and the
-        // content scrolls (UITextView keeps its default
-        // `scrollEnabled = true`, which only bites once the frame is
-        // shorter than the content); with a pinned `height` Taffy
-        // ignores the measured height entirely. `update_text_area_value`
-        // re-measures on change, exactly like `update_text` for labels.
         if wrap {
             let layout = self.layout_for_view(&view);
-            let view_for_measure = view.clone();
-            self.layout.set_measure_fn(
-                layout,
-                std::rc::Rc::new(move |known_dimensions, available_space| {
-                    let avail_w = known_dimensions
-                        .width
-                        .unwrap_or(match available_space.width {
-                            runtime_layout::AvailableSpace::Definite(w) => w,
-                            runtime_layout::AvailableSpace::MaxContent => f32::INFINITY,
-                            runtime_layout::AvailableSpace::MinContent => 0.0,
-                        });
-                    // Ask for the height the text needs at this width, height
-                    // unbounded. `sizeThatFits:` returns content + the text
-                    // view's vertical `textContainerInset`.
-                    let target = objc2_foundation::CGSize {
-                        width: if avail_w.is_finite() { avail_w as f64 } else { f64::MAX },
-                        height: f64::MAX,
-                    };
-                    let fitted: objc2_foundation::CGSize =
-                        unsafe { msg_send![&view_for_measure, sizeThatFits: target] };
-                    // Strip the vertical inset back out to get the glyph height,
-                    // then re-bound by `min_rows`/`max_rows` using the REAL font
-                    // line height — the shared cross-backend rows→px contract.
-                    // Past the cap, UITextView's default `scrollEnabled` scrolls.
-                    let inset: crate::imp::callbacks::UIEdgeInsets =
-                        unsafe { msg_send![&view_for_measure, textContainerInset] };
-                    let v_pad = ((inset.top + inset.bottom) / 2.0) as f32;
-                    // An empty view measures one line; a placeholder that
-                    // wraps needs its own lines (`text_area_content_height`).
-                    let content_h = runtime_shared::primitives::text_area::text_area_content_height(
-                        (fitted.height as f32) - v_pad * 2.0,
-                        text_inset::text_view_placeholder_height(&view_for_measure, avail_w),
-                    );
-                    let line_h: f64 = unsafe {
-                        let font: *mut objc2::runtime::AnyObject =
-                            msg_send![&view_for_measure, font];
-                        if font.is_null() { 0.0 } else { msg_send![font, lineHeight] }
-                    };
-                    let h = runtime_shared::primitives::text_area::resolve_text_area_height(
-                        content_h, line_h as f32, v_pad, min_rows, max_rows,
-                    );
-                    runtime_layout::Size {
-                        width: known_dimensions.width.unwrap_or((fitted.width as f32).ceil()),
-                        height: known_dimensions.height.unwrap_or(h.ceil()),
-                    }
-                }),
-            );
+            self.set_text_area_measure(layout, view.clone(), min_rows, max_rows);
         }
 
         let node = IosNode::TextView(view);
@@ -2469,6 +2435,107 @@ impl IosBackend {
         );
         a11y::apply(&node, a11y, None);
         node
+    }
+
+    /// The measure of a wrapping text area: its view's height follows its
+    /// content (`sizeThatFits:`), the UILabel / UIButton intrinsic-size
+    /// pattern. With no height pinned the box grows to fit; with a
+    /// `max_height` on the style Taffy clamps it and the content scrolls
+    /// (UITextView keeps its default `scrollEnabled = true`, which only bites
+    /// once the frame is shorter than the content); with a pinned `height`
+    /// Taffy ignores the measured height entirely. `update_text_area_value`
+    /// re-measures on change, exactly like `update_text` for labels.
+    fn set_text_area_measure(
+        &mut self,
+        layout: runtime_layout::LayoutNode,
+        view: Retained<UITextView>,
+        min_rows: Option<u32>,
+        max_rows: Option<u32>,
+    ) {
+        let view_for_measure = view;
+        self.layout.set_measure_fn(
+            layout,
+            std::rc::Rc::new(move |known_dimensions, available_space| {
+                let avail_w = known_dimensions
+                    .width
+                    .unwrap_or(match available_space.width {
+                        runtime_layout::AvailableSpace::Definite(w) => w,
+                        runtime_layout::AvailableSpace::MaxContent => f32::INFINITY,
+                        runtime_layout::AvailableSpace::MinContent => 0.0,
+                    });
+                // Ask for the height the text needs at this width, height
+                // unbounded. `sizeThatFits:` returns content + the text
+                // view's vertical `textContainerInset`.
+                let target = objc2_foundation::CGSize {
+                    width: if avail_w.is_finite() { avail_w as f64 } else { f64::MAX },
+                    height: f64::MAX,
+                };
+                let fitted: objc2_foundation::CGSize =
+                    unsafe { msg_send![&view_for_measure, sizeThatFits: target] };
+                // Strip the vertical inset back out to get the glyph height,
+                // then re-bound by `min_rows`/`max_rows` using the REAL font
+                // line height — the shared cross-backend rows→px contract.
+                // Past the cap, UITextView's default `scrollEnabled` scrolls.
+                let inset: crate::imp::callbacks::UIEdgeInsets =
+                    unsafe { msg_send![&view_for_measure, textContainerInset] };
+                let v_pad = ((inset.top + inset.bottom) / 2.0) as f32;
+                // An empty view measures one line; a placeholder that
+                // wraps needs its own lines (`text_area_content_height`).
+                let content_h = runtime_shared::primitives::text_area::text_area_content_height(
+                    (fitted.height as f32) - v_pad * 2.0,
+                    text_inset::text_view_placeholder_height(&view_for_measure, avail_w),
+                );
+                let line_h: f64 = unsafe {
+                    let font: *mut objc2::runtime::AnyObject =
+                        msg_send![&view_for_measure, font];
+                    if font.is_null() { 0.0 } else { msg_send![font, lineHeight] }
+                };
+                let h = runtime_shared::primitives::text_area::resolve_text_area_height(
+                    content_h, line_h as f32, v_pad, min_rows, max_rows,
+                );
+                runtime_layout::Size {
+                    width: known_dimensions.width.unwrap_or((fitted.width as f32).ceil()),
+                    height: known_dimensions.height.unwrap_or(h.ceil()),
+                }
+            }),
+        );
+    }
+
+    /// `TextInputOps::update_text_area_layout`: wrapping and the row bounds.
+    pub(crate) fn update_text_area_layout_impl(
+        &mut self,
+        node: &IosNode,
+        wrap: bool,
+        min_rows: Option<u32>,
+        max_rows: Option<u32>,
+    ) {
+        let IosNode::TextView(view) = node else { return };
+        set_text_area_wrap(view, wrap);
+        let Some(layout) = self.layout_of(node.as_view()) else { return };
+        if wrap {
+            self.set_text_area_measure(layout, view.clone(), min_rows, max_rows);
+        } else {
+            // A code editor is sized by its style alone, as at creation.
+            self.layout.set_measure_fn(
+                layout,
+                std::rc::Rc::new(|known_dimensions, _available_space| runtime_layout::Size {
+                    width: known_dimensions.width.unwrap_or(0.0),
+                    height: known_dimensions.height.unwrap_or(0.0),
+                }),
+            );
+        }
+        schedule_layout_pass();
+    }
+
+    /// `TextInputOps::update_text_area_placeholder` (`None` removes it).
+    pub(crate) fn update_text_area_placeholder_impl(&mut self, node: &IosNode, placeholder: Option<&str>) {
+        let IosNode::TextView(view) = node else { return };
+        text_inset::set_text_view_placeholder(view, placeholder);
+        // An empty area measures its placeholder's lines.
+        if let Some(layout) = self.layout_of(node.as_view()) {
+            self.layout.mark_dirty(layout);
+            schedule_layout_pass();
+        }
     }
 
     /// Live placeholder text (`None` clears), keeping a placeholder ink.
@@ -2728,6 +2795,30 @@ impl IosBackend {
         }
     }
 
+    /// `SliderOps::update_slider_range`. `UISlider` clamps its value into the
+    /// new bounds itself; `step` is unused here, as at creation.
+    pub(crate) fn update_slider_range_impl(&mut self, node: &IosNode, min: f32, max: f32) {
+        if let IosNode::Slider(slider) = node {
+            unsafe {
+                slider.setMinimumValue(min);
+                slider.setMaximumValue(max);
+            }
+        }
+    }
+
+    /// `ActivityIndicatorOps::update_activity_indicator_color`.
+    pub(crate) fn update_activity_indicator_color_impl(&mut self, node: &IosNode, color: Option<&Color>) {
+        let IosNode::ActivityIndicator(indicator) = node else { return };
+        match color {
+            // The prop owns the tint from here on.
+            Some(_) => self.glyph_tints.set_explicit(node.view_key()),
+            // Back to the sheet's colour, repainted at the next style apply.
+            None => self.glyph_tints.register(node.view_key(), None),
+        }
+        let ui_color = color.map(color_to_uicolor);
+        unsafe { indicator.setColor(ui_color.as_deref()) };
+    }
+
     pub(crate) fn create_activity_indicator_impl(
         &mut self,
         size: ActivityIndicatorSize,
@@ -2933,6 +3024,8 @@ impl IosBackend {
             overscan,
             virt_layout,
         );
+        // The layout the data source holds; `update_virtualizer_layout` changes it.
+        let live_layout = virtualizer::live_layout(&self.virtualizer_instances, &view);
         // Stage in the layout tree so Taffy gives the collection view
         // an outer frame. Cells inside the collection view are NOT
         // Taffy-managed — UICollectionViewLayout owns their layout.
@@ -2966,6 +3059,7 @@ impl IosBackend {
             layout,
             std::rc::Rc::new(move |known: runtime_layout::Size<Option<f32>>,
                                    available: runtime_layout::Size<runtime_layout::AvailableSpace>| {
+                let virt_layout = live_layout.as_ref().map_or(virt_layout, |l| l.get());
                 let count = (item_count)();
                 let avail_w = match available.width {
                     runtime_layout::AvailableSpace::Definite(w) => w,
@@ -3193,51 +3287,10 @@ impl IosBackend {
         let touch_view = touch::IdealystTouchView::new(self.mtm);
         // VoiceOver activation + handle `click` run the same action.
         touch_view.set_activate(on_click.clone());
-        // The tap belongs to the control: consume every raw phase so the
-        // responder chain doesn't hand the touch to an ancestor's
-        // `on_touch`. The tap recognizer below doesn't cancel touches in
-        // the view, so without this a press on a row's menu button opened
-        // the menu AND reached the row's tap handler, which navigated. The
-        // web's click stops propagating at the button the same way. Fires
-        // nothing itself — the recognizer is the press. Nested content with
-        // its own `on_touch` is hit-tested first and still gets its touches.
-        touch_view.set_handler(Rc::new(|ev: &runtime_shared::TouchEvent| match ev.phase {
-            runtime_shared::TouchPhase::Hovered => runtime_shared::TouchResponse::IGNORED,
-            _ => runtime_shared::TouchResponse::CONSUMED,
-        }));
+        set_press_touch_handler(&touch_view, runtime_shared::PressActivation::Release);
         let view: Retained<UIView> = Retained::into_super(touch_view);
         let _: () = unsafe { msg_send![&view, setUserInteractionEnabled: true] };
-
-        let target = CallbackTarget::new(self.mtm, on_click);
-        let tap_sel = objc2::sel!(invoke);
-        let tap_gr = unsafe {
-            objc2_ui_kit::UITapGestureRecognizer::initWithTarget_action(
-                self.mtm.alloc(),
-                Some(&target),
-                Some(tap_sel),
-            )
-        };
-        // Gate the tap so a touch that began before this view existed
-        // (the mount-time auto-open bug) can't fire `on_click`, while a
-        // real tap — however soon after a rebuild — always does.
-        // `CallbackTarget` doubles as the recognizer's
-        // `UIGestureRecognizerDelegate`; see `callbacks::touch_may_tap`.
-        let _: () = unsafe { msg_send![&*tap_gr, setDelegate: &*target] };
-        // Do NOT cancel touches in the view (and its subtree) when this tap
-        // recognizes. A Pressable can WRAP other interactive content — the idea-ui
-        // `Modal` makes its whole card a no-op Pressable (so a tap on the card's
-        // empty area is consumed instead of dismissing via the backdrop), with the
-        // action buttons (raw `on_touch` `IdealystTouchView`s) nested inside it.
-        // With the default `cancelsTouchesInView = YES`, the card's tap recognizer
-        // recognizes a tap that lands on a button and CANCELS that button's touch
-        // sequence, so the button's `touchesEnded` (where its tap handler fires)
-        // never arrives and the button does nothing. `false` lets the recognizer
-        // still fire this pressable's own click while delivering the touch through
-        // to nested interactive descendants. (The pressable still consumes
-        // outside-taps purely by being a hit-test-opaque view over the backdrop.)
-        let _: () = unsafe { msg_send![&*tap_gr, setCancelsTouchesInView: false] };
-        let _: () = unsafe { msg_send![&view, addGestureRecognizer: &*tap_gr] };
-        self.retain_target(&target);
+        self.install_press_recognizer(&view, on_click, runtime_shared::PressActivation::Release);
 
         let _ = self.layout_for_view(&view);
         let node = IosNode::View(view);
@@ -3255,68 +3308,15 @@ impl IosBackend {
     /// `create_pressable` with `PressActivation::Down`: the same
     /// `IdealystTouchView` (styling, `pointer_events`, a11y role, VoiceOver
     /// activation, handle `click`) driven by a `UILongPressGestureRecognizer`
-    /// with `minimumPressDuration = 0` instead of the tap recognizer.
-    ///
-    /// Why a recognizer rather than firing from the view's `touchesBegan:`:
-    /// a recognizer sees the touch even when it lands on nested content, and
-    /// recognizing at touch-down makes UIKit fail the other recognizers
-    /// tracking that touch — an ancestor pressable's tap, an enclosing scroll
-    /// view's pan — so the release can't become a second action somewhere
-    /// else. Its action runs on every state change; `invokeOnBegan:` fires
-    /// only on `Began`. `buttonMaskRequired` stays at its primary-button
-    /// default, so a secondary (iPad pointer right-click) press never begins
-    /// it.
+    /// with `minimumPressDuration = 0` instead of the tap recognizer
+    /// ([`Self::install_press_recognizer`]).
     pub(crate) fn create_pressable_on_down_impl(&mut self, on_press: Rc<dyn Fn()>, a11y: &runtime_shared::accessibility::AccessibilityProps) -> IosNode {
         let touch_view = touch::IdealystTouchView::new(self.mtm);
         touch_view.set_activate(on_press.clone());
-        // The press belongs to the control: consume every raw phase so the
-        // responder chain doesn't hand Began/Moved/Ended to an ancestor's
-        // `on_touch` (a row the menu button sits on). Fires nothing itself —
-        // the recognizer below is the press. Nested content with its own
-        // `on_touch` is hit-tested first and still gets its touches.
-        //
-        // It also reports where the held finger goes (`held_press`): the
-        // press is this view's until it lifts, so a menu it opened can only
-        // follow the finger — light the row under it, pick the one it lifts
-        // over — if the view says where it is. `window_position` is the
-        // viewport space handle rects are in. The flush commits what the
-        // listeners wrote (this handler is not installed through newcore's
-        // flushing wrapper).
-        touch_view.set_handler(Rc::new(|ev: &runtime_shared::TouchEvent| {
-            use runtime_shared::held_press::{report, HeldPressPhase};
-            let phase = match ev.phase {
-                runtime_shared::TouchPhase::Hovered => return runtime_shared::TouchResponse::IGNORED,
-                runtime_shared::TouchPhase::Began => return runtime_shared::TouchResponse::CONSUMED,
-                runtime_shared::TouchPhase::Moved => HeldPressPhase::Moved,
-                runtime_shared::TouchPhase::Ended => HeldPressPhase::Released,
-                runtime_shared::TouchPhase::Cancelled => HeldPressPhase::Cancelled,
-            };
-            report(phase, ev.window_position.x, ev.window_position.y);
-            crate::newcore::schedule_flush();
-            runtime_shared::TouchResponse::CONSUMED
-        }));
+        set_press_touch_handler(&touch_view, runtime_shared::PressActivation::Down);
         let view: Retained<UIView> = Retained::into_super(touch_view);
         let _: () = unsafe { msg_send![&view, setUserInteractionEnabled: true] };
-
-        let target = CallbackTarget::new(self.mtm, on_press);
-        let press_sel = objc2::sel!(invokeOnBegan:);
-        let press_gr = unsafe {
-            objc2_ui_kit::UILongPressGestureRecognizer::initWithTarget_action(
-                self.mtm.alloc(),
-                Some(&target),
-                Some(press_sel),
-            )
-        };
-        let _: () = unsafe { msg_send![&*press_gr, setMinimumPressDuration: 0.0f64] };
-        // Same mount-time stale-touch gate as `create_pressable`: a touch
-        // that began before this view existed can't press it. See
-        // `callbacks::touch_may_tap`.
-        let _: () = unsafe { msg_send![&*press_gr, setDelegate: &*target] };
-        // As in `create_pressable`: don't cancel the touches of nested
-        // interactive descendants when this recognizes.
-        let _: () = unsafe { msg_send![&*press_gr, setCancelsTouchesInView: false] };
-        let _: () = unsafe { msg_send![&view, addGestureRecognizer: &*press_gr] };
-        self.retain_target(&target);
+        self.install_press_recognizer(&view, on_press, runtime_shared::PressActivation::Down);
 
         let _ = self.layout_for_view(&view);
         let node = IosNode::View(view);
@@ -3326,6 +3326,99 @@ impl IosBackend {
             Some(runtime_shared::accessibility::Role::Button),
         );
         node
+    }
+
+    /// The recognizer that is a pressable's press.
+    ///
+    /// `Release`: a tap. `Down`: a long press with no minimum duration. Why
+    /// a recognizer rather than firing from the view's `touchesBegan:`: a
+    /// recognizer sees the touch even when it lands on nested content, and
+    /// recognizing at touch-down makes UIKit fail the other recognizers
+    /// tracking that touch — an ancestor pressable's tap, an enclosing
+    /// scroll view's pan — so the release can't become a second action
+    /// somewhere else. Its action runs on every state change;
+    /// `invokeOnBegan:` fires only on `Began`. `buttonMaskRequired` stays at
+    /// its primary-button default, so a secondary (iPad pointer right-click)
+    /// press never begins it.
+    fn install_press_recognizer(
+        &mut self,
+        view: &UIView,
+        action: Rc<dyn Fn()>,
+        activation: runtime_shared::PressActivation,
+    ) {
+        let target = CallbackTarget::new(self.mtm, action);
+        let recognizer: Retained<objc2_ui_kit::UIGestureRecognizer> = match activation {
+            runtime_shared::PressActivation::Release => {
+                let tap = unsafe {
+                    objc2_ui_kit::UITapGestureRecognizer::initWithTarget_action(
+                        self.mtm.alloc(),
+                        Some(&target),
+                        Some(objc2::sel!(invoke)),
+                    )
+                };
+                Retained::into_super(tap)
+            }
+            runtime_shared::PressActivation::Down => {
+                let press = unsafe {
+                    objc2_ui_kit::UILongPressGestureRecognizer::initWithTarget_action(
+                        self.mtm.alloc(),
+                        Some(&target),
+                        Some(objc2::sel!(invokeOnBegan:)),
+                    )
+                };
+                let _: () = unsafe { msg_send![&*press, setMinimumPressDuration: 0.0f64] };
+                Retained::into_super(press)
+            }
+        };
+        // Gate the press so a touch that began before this view existed
+        // (the mount-time auto-open bug) can't fire it, while a real tap —
+        // however soon after a rebuild — always does. `CallbackTarget`
+        // doubles as the recognizer's `UIGestureRecognizerDelegate`; see
+        // `callbacks::touch_may_tap`.
+        let _: () = unsafe { msg_send![&*recognizer, setDelegate: &*target] };
+        // Do NOT cancel touches in the view (and its subtree) when this
+        // recognizes. A Pressable can WRAP other interactive content — the
+        // idea-ui `Modal` makes its whole card a no-op Pressable (so a tap on
+        // the card's empty area is consumed instead of dismissing via the
+        // backdrop), with the action buttons (raw `on_touch`
+        // `IdealystTouchView`s) nested inside it. With the default
+        // `cancelsTouchesInView = YES`, the card's tap recognizer recognizes
+        // a tap that lands on a button and CANCELS that button's touch
+        // sequence, so the button's `touchesEnded` (where its tap handler
+        // fires) never arrives and the button does nothing.
+        let _: () = unsafe { msg_send![&*recognizer, setCancelsTouchesInView: false] };
+        let _: () = unsafe { msg_send![view, addGestureRecognizer: &*recognizer] };
+        self.retain_target(&target);
+    }
+
+    /// `PressableOps::set_pressable_activation`: swap the press recognizer,
+    /// the raw-touch handler and the VoiceOver action on the live view.
+    pub(crate) fn set_pressable_activation_impl(
+        &mut self,
+        node: &IosNode,
+        on_press: Rc<dyn Fn()>,
+        activation: runtime_shared::PressActivation,
+    ) {
+        let Some(touch_view) = touch::IdealystTouchView::of_node(node) else {
+            return;
+        };
+        touch_view.set_activate(on_press.clone());
+        set_press_touch_handler(touch_view, activation);
+        let view = node.as_view();
+        // The press recognizer is the one whose delegate is its own
+        // `CallbackTarget`. Removing it mid-press cancels that press.
+        let recognizers: Option<Retained<objc2_foundation::NSArray<objc2_ui_kit::UIGestureRecognizer>>> =
+            unsafe { msg_send_id![view, gestureRecognizers] };
+        for recognizer in recognizers.iter().flat_map(|a| a.iter()) {
+            let delegate: Option<Retained<NSObject>> = unsafe { msg_send_id![recognizer, delegate] };
+            let Some(delegate) = delegate.filter(|d| d.is_kind_of::<CallbackTarget>()) else {
+                continue;
+            };
+            let _: () = unsafe { msg_send![view, removeGestureRecognizer: recognizer] };
+            let old = Retained::as_ptr(&delegate);
+            self.callback_targets.retain(|t| Retained::as_ptr(t) != old);
+        }
+        self.install_press_recognizer(view, on_press, activation);
     }
 
     pub(crate) fn install_touch_handler_impl(
@@ -3362,8 +3455,14 @@ impl IosBackend {
         // keyboard-dismiss tap recognizer's `shouldReceiveTouch:` walks the
         // touched view's ancestors and skips `endEditing:` when it finds it
         // (see `callbacks::PRESERVES_FOCUS_TAG` for why `tag`).
-        let view = node.as_view();
-        let _: () = unsafe { msg_send![view, setTag: callbacks::PRESERVES_FOCUS_TAG] };
+        self.set_preserves_focus_impl(node, true);
+    }
+
+    /// `InputOps::set_preserves_focus`: the same tag, set or cleared. The
+    /// dismiss recognizer reads it per touch, so a change needs nothing else.
+    pub(crate) fn set_preserves_focus_impl(&mut self, node: &IosNode, preserve: bool) {
+        let tag: isize = if preserve { callbacks::PRESERVES_FOCUS_TAG } else { 0 };
+        let _: () = unsafe { msg_send![node.as_view(), setTag: tag] };
     }
 
     pub(crate) fn claim_touch_impl(
@@ -3450,44 +3549,11 @@ impl IosBackend {
                 action,
                 AnchoredInsertAction::StartTracker | AnchoredInsertAction::RetrackToLatest
             ) {
-                // Tear down any prior tracker before wiring the new one,
-                // so a `[backdrop, content]` portal ends up with exactly
-                // ONE live link (on the content). A leaked backdrop link
-                // would keep re-pinning a view to anchor coordinates it
-                // shouldn't own.
-                if matches!(action, AnchoredInsertAction::RetrackToLatest) {
-                    if let Some(entry_mut) = self.portal_instances.get_mut(&parent_key) {
-                        if let Some(old_link) = entry_mut.anchor_link.take() {
-                            let _: () = unsafe { msg_send![&*old_link, invalidate] };
-                        }
-                    }
-                }
-                let (target, side, align, offset, collision_insets) = {
-                    // Safe: `action` is non-Plain only when `anchor.is_some()`.
-                    let entry = self.portal_instances.get(&parent_key).unwrap();
-                    let anchor = entry.anchor.as_ref().unwrap();
-                    (anchor.target.clone(), anchor.side, anchor.align, anchor.offset, anchor.collision_insets)
-                };
-                let spec = portal::AnchorSpec {
-                    target: target.clone(),
-                    side,
-                    align,
-                    offset,
-                    collision_insets,
-                };
-                let child_rules = portal::child_style_for_anchor(&spec);
-                self.layout.set_style(c_layout, &child_rules);
-
-                let popover: Retained<UIView> = unsafe {
-                    Retained::retain(child_view as *const UIView as *mut UIView)
-                        .expect("retain popover view")
-                };
-                let link = portal::start_anchor_tracker(
-                    self.mtm, popover, target, side, align, offset, collision_insets,
-                );
-                if let Some(entry_mut) = self.portal_instances.get_mut(&parent_key) {
-                    entry_mut.anchor_link = Some(link);
-                }
+                // Replaces any prior tracker, so a `[backdrop, content]`
+                // portal ends up with exactly ONE live link (on the content).
+                // A leaked backdrop link would keep re-pinning a view to
+                // anchor coordinates it shouldn't own.
+                self.start_portal_anchor(parent_key, child_view, c_layout);
             }
 
             // Portals mount dynamically (when their open signal flips)
@@ -4771,6 +4837,153 @@ impl IosBackend {
         // still writes author-set label / identifier when present.
         a11y::apply(&node, a11y, None);
         node
+    }
+
+    /// Pin `child` against its anchored portal's spec and keep it there with
+    /// the portal's one display-link tracker, replacing any running one.
+    fn start_portal_anchor(&mut self, portal_key: usize, child: &UIView, child_layout: runtime_layout::LayoutNode) {
+        let Some(anchor) = self.portal_instances.get(&portal_key).and_then(|e| e.anchor.as_ref()) else {
+            return;
+        };
+        let spec = portal::AnchorSpec {
+            target: anchor.target.clone(),
+            side: anchor.side,
+            align: anchor.align,
+            offset: anchor.offset,
+            collision_insets: anchor.collision_insets,
+        };
+        self.layout.set_style(child_layout, &portal::child_style_for_anchor(&spec));
+        let popover: Retained<UIView> = unsafe {
+            Retained::retain(child as *const UIView as *mut UIView).expect("retain popover view")
+        };
+        let link = portal::start_anchor_tracker(
+            self.mtm, popover, spec.target, spec.side, spec.align, spec.offset, spec.collision_insets,
+        );
+        if let Some(entry) = self.portal_instances.get_mut(&portal_key) {
+            if let Some(old) = entry.anchor_link.replace(link) {
+                let _: () = unsafe { msg_send![&*old, invalidate] };
+            }
+        }
+    }
+
+    /// `PortalOps::update_portal_target`: move the live container to a new
+    /// placement or anchor. The content stays mounted.
+    pub(crate) fn update_portal_target_impl(
+        &mut self,
+        node: &IosNode,
+        target: runtime_shared::primitives::portal::PortalTarget,
+    ) {
+        use runtime_shared::primitives::portal::{PortalTarget, ViewportPlacement};
+        let key = IosBackend::node_key(node);
+        let Some(layout) = self.layout_of(node.as_view()) else { return };
+        let (anchor, rules) = match target {
+            PortalTarget::Viewport(placement) => (None, portal::container_style_for_placement(placement)),
+            PortalTarget::Anchor { target, side, align, offset, collision_insets } => (
+                Some(portal::AnchorSpec { target, side, align, offset, collision_insets }),
+                portal::container_style_for_anchor(),
+            ),
+            // As at creation: no slot registry, so full screen.
+            PortalTarget::Named(_) => {
+                (None, portal::container_style_for_placement(ViewportPlacement::FullScreen))
+            }
+        };
+        let Some(entry) = self.portal_instances.get_mut(&key) else { return };
+        // The content is the last child, as at insert (a backdrop comes first).
+        let content = entry.container.subviews().last().map(|v| objc2::ClassType::retain(&*v));
+        let was_anchored = entry.anchor.is_some();
+        entry.anchor = anchor;
+        entry.container_rules = rules.clone();
+        let anchored = entry.anchor.is_some();
+        if !anchored {
+            if let Some(link) = entry.anchor_link.take() {
+                let _: () = unsafe { msg_send![&*link, invalidate] };
+            }
+        }
+        self.layout.set_style(layout, &portal_container_restyle(rules));
+        // The portal's own style layers over the new rules at its next apply.
+        self.layout_style_keys.remove(&key);
+        if let Some(content) = content {
+            let content_key = &*content as *const UIView as usize;
+            if let Some(content_layout) = self.layout_of(&content) {
+                if anchored {
+                    self.start_portal_anchor(key, &content, content_layout);
+                } else if was_anchored {
+                    // Back into the container's flow.
+                    self.layout.set_style(content_layout, &unpinned_rules());
+                    self.layout_style_keys.remove(&content_key);
+                }
+            }
+            // The tracker moved the view behind the layout pass's back.
+            self.applied_frames.remove(&content_key);
+        }
+        self.layout.mark_dirty(layout);
+        schedule_layout_pass();
+    }
+
+    /// `PortalOps::update_portal_trap_focus`: the accessibility-modal flag.
+    pub(crate) fn update_portal_trap_focus_impl(&mut self, node: &IosNode, trap: bool) {
+        let _: () = unsafe { msg_send![node.as_view(), setAccessibilityViewIsModal: trap] };
+    }
+
+    /// `ScrollOps::update_scroll_end_threshold`, on whichever delegate
+    /// `observe_scroll_end_impl` gave the observer to.
+    pub(crate) fn update_scroll_end_threshold_impl(&mut self, node: &IosNode, px: f32) {
+        let scroll: &UIScrollView =
+            unsafe { &*(node.as_view() as *const UIView as *const UIScrollView) };
+        let delegate: Option<Retained<NSObject>> = unsafe { msg_send_id![scroll, delegate] };
+        let Some(obj) = delegate else { return };
+        if obj.is_kind_of::<crate::imp::callbacks::ScrollDelegate>() {
+            let ours: &crate::imp::callbacks::ScrollDelegate =
+                unsafe { &*(Retained::as_ptr(&obj) as *const _) };
+            ours.set_end_threshold(px);
+        } else if obj.is_kind_of::<crate::imp::virtualizer::VirtualizerDataSource>() {
+            let ours: &crate::imp::virtualizer::VirtualizerDataSource =
+                unsafe { &*(Retained::as_ptr(&obj) as *const _) };
+            ours.set_end_threshold(px);
+        }
+    }
+
+    /// `VirtualizerOps::update_virtualizer_layout`; see the virtualizer's
+    /// `set_layout`. `overscan` is unused here, as at creation.
+    pub(crate) fn update_virtualizer_layout_impl(
+        &mut self,
+        node: &IosNode,
+        layout: runtime_shared::VirtualLayout,
+    ) {
+        virtualizer::set_layout(&self.virtualizer_instances, node.as_view(), layout);
+        // Lanes and gaps change the list's content size (its measure_fn).
+        if let Some(layout) = self.layout_of(node.as_view()) {
+            self.layout.mark_dirty(layout);
+            schedule_layout_pass();
+        }
+    }
+
+    pub(crate) fn update_virtualizer_start_threshold_impl(&mut self, node: &IosNode, px: f32) {
+        virtualizer::set_start_threshold(&self.virtualizer_instances, node.as_view(), px);
+    }
+
+    /// `SafeAreaOps::update_keyboard_avoiding`: take back what the old
+    /// behaviour applied, then register the new one, whose overlap the next
+    /// layout pass applies.
+    pub(crate) fn update_keyboard_avoiding_impl(
+        &mut self,
+        node: &IosNode,
+        avoid: runtime_shared::KeyboardAvoid,
+    ) {
+        let key = node.view_key();
+        if let Some(old) = self.keyboard_avoiders.remove(&key) {
+            if old.applied != 0.0 {
+                match old.avoid.behavior {
+                    runtime_shared::KeyboardAvoidBehavior::Padding => {
+                        self.layout.set_keyboard_padding(old.node, 0.0);
+                    }
+                    runtime_shared::KeyboardAvoidBehavior::Translate => {
+                        animated::set_keyboard_lift(&mut self.animated_states, key, &old.view, 0.0);
+                    }
+                }
+            }
+        }
+        self.mark_keyboard_avoiding_impl(node, avoid);
     }
 
     /// Watch a scroller for the reader arriving at its end.
@@ -6327,4 +6540,92 @@ pub(crate) fn main_screen_scale() -> f32 {
     }
     let scale: objc2_foundation::CGFloat = unsafe { objc2::msg_send![screen, scale] };
     scale as f32
+}
+
+/// The raw-touch handler of a pressable's view. The press belongs to the
+/// control: every raw phase is consumed so the responder chain doesn't hand
+/// the touch to an ancestor's `on_touch` (a row the menu button sits on).
+/// The tap recognizer doesn't cancel touches in the view, so without this a
+/// press on a row's menu button opened the menu AND reached the row's tap
+/// handler, which navigated. The web's click stops propagating at the button
+/// the same way. Fires nothing itself — the recognizer is the press. Nested
+/// content with its own `on_touch` is hit-tested first and still gets its
+/// touches.
+///
+/// A press-on-down control also reports where the held finger goes
+/// (`held_press`): the press is this view's until it lifts, so a menu it
+/// opened can only follow the finger — light the row under it, pick the one
+/// it lifts over — if the view says where it is. `window_position` is the
+/// viewport space handle rects are in. The flush commits what the listeners
+/// wrote (this handler is not installed through newcore's flushing wrapper).
+fn set_press_touch_handler(
+    view: &touch::IdealystTouchView,
+    activation: runtime_shared::PressActivation,
+) {
+    let held = activation == runtime_shared::PressActivation::Down;
+    view.set_handler(Rc::new(move |ev: &runtime_shared::TouchEvent| {
+        use runtime_shared::held_press::{report, HeldPressPhase};
+        if ev.phase == runtime_shared::TouchPhase::Hovered {
+            return runtime_shared::TouchResponse::IGNORED;
+        }
+        let phase = match ev.phase {
+            runtime_shared::TouchPhase::Moved => Some(HeldPressPhase::Moved),
+            runtime_shared::TouchPhase::Ended => Some(HeldPressPhase::Released),
+            runtime_shared::TouchPhase::Cancelled => Some(HeldPressPhase::Cancelled),
+            _ => None,
+        };
+        if let Some(phase) = phase.filter(|_| held) {
+            report(phase, ev.window_position.x, ev.window_position.y);
+            crate::newcore::schedule_flush();
+        }
+        runtime_shared::TouchResponse::CONSUMED
+    }));
+}
+
+/// Line wrapping of a text area. UITextView wraps by default. For the
+/// code-editor shape (`wrap == false`) the text container stops tracking the
+/// view width and the layout doesn't break lines, so long lines extend
+/// horizontally (UITextView then scrolls them).
+fn set_text_area_wrap(view: &UITextView, wrap: bool) {
+    unsafe {
+        let container: Retained<NSObject> = msg_send_id![view, textContainer];
+        let _: () = msg_send![&container, setWidthTracksTextView: wrap];
+        let width = if wrap {
+            // Tracking resizes the container only when the view's width
+            // next changes, so set the current one.
+            let bounds: objc2_foundation::CGRect = msg_send![view, bounds];
+            let inset: crate::imp::callbacks::UIEdgeInsets = msg_send![view, textContainerInset];
+            (bounds.size.width - inset.left - inset.right).max(0.0)
+        } else {
+            f64::MAX
+        };
+        let size = objc2_foundation::CGSize { width, height: f64::MAX };
+        let _: () = msg_send![&container, setSize: size];
+        // `NSLineBreakByWordWrapping` (0) / `NSLineBreakByClipping` (2).
+        let mode: isize = if wrap { 0 } else { 2 };
+        let _: () = msg_send![&container, setLineBreakMode: mode];
+    }
+}
+
+/// `rules` with every flex field the container's layout style keeps written:
+/// `LayoutTree::set_style` leaves an undeclared one at its old value, which
+/// would carry the previous placement's alignment into the new one.
+fn portal_container_restyle(rules: StyleRules) -> StyleRules {
+    use runtime_shared::{AlignItems, FlexDirection, JustifyContent};
+    let mut rules = rules;
+    rules.flex_direction.get_or_insert(FlexDirection::Column);
+    rules.justify_content.get_or_insert(JustifyContent::FlexStart);
+    rules.align_items.get_or_insert(AlignItems::Stretch);
+    rules
+}
+
+/// Undoes `portal::child_style_for_anchor`'s pinning.
+fn unpinned_rules() -> StyleRules {
+    use runtime_shared::{Length, Position, Tokenized};
+    StyleRules {
+        position: Some(Position::Relative),
+        top: Some(Tokenized::Literal(Length::Auto)),
+        left: Some(Tokenized::Literal(Length::Auto)),
+        ..StyleRules::default()
+    }
 }

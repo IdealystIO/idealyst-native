@@ -1,0 +1,369 @@
+//! The update ops behind props that became live (spec 3868 §9.5), on real
+//! AppKit: each mounts a widget, changes the value and reads the native view.
+//!
+//! The window is never ordered front. `harness = false`: AppKit views and
+//! windows are main-thread only, and libtest runs cases on worker threads.
+//!
+//! ```sh
+//! cargo test -p backend-macos --test live_setters
+//! ```
+
+#[cfg(not(target_os = "macos"))]
+fn main() {}
+
+#[cfg(target_os = "macos")]
+fn main() {
+    imp::run();
+}
+
+#[cfg(target_os = "macos")]
+mod imp {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+    use std::time::{Duration, Instant};
+
+    use backend_macos::{MacosBackend, MacosNode};
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send, msg_send_id};
+    use objc2_app_kit::{NSBackingStoreType, NSView, NSWindow, NSWindowStyleMask};
+    use objc2_foundation::{CGPoint, CGRect, CGSize, MainThreadMarker, NSArray, NSObject};
+    use runtime_scene::Host;
+    use runtime_shared::accessibility::AccessibilityProps;
+    use runtime_shared::primitives::activity_indicator::ActivityIndicatorSize;
+    use runtime_shared::primitives::portal::{PortalTarget, ViewportPlacement};
+    use runtime_shared::primitives::virtualizer::VirtualLayout;
+    use runtime_shared::{Color, Length, PressActivation, StyleRules, VirtualizerCallbacks};
+    use runtime_vocabulary::caps::IntrospectionOps;
+    use runtime_vocabulary::caps::{
+        ActivityIndicatorOps, InputOps, LifecycleOps, PortalOps, PressableOps, ScrollOps, SliderOps,
+        StyleOps, TextInputOps, ViewOps, VirtualizerOps,
+    };
+
+    #[allow(non_upper_case_globals)]
+    extern "C" {
+        static kCFRunLoopDefaultMode: *const std::ffi::c_void;
+        fn CFRunLoopRunInMode(mode: *const std::ffi::c_void, seconds: f64, return_after: u8) -> i32;
+    }
+
+    const LEFT_DOWN: usize = 1;
+    const LEFT_UP: usize = 2;
+
+    fn pump_for(secs: f64) {
+        let end = Instant::now() + Duration::from_secs_f64(secs);
+        while Instant::now() < end {
+            unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, 1) };
+        }
+    }
+
+    fn view_of(node: &MacosNode) -> Retained<NSView> {
+        match node {
+            MacosNode::View(v) => v.clone(),
+            MacosNode::Label(l) => Retained::into_super(Retained::into_super(l.clone())),
+        }
+    }
+
+    fn rect(w: f64, h: f64) -> CGRect {
+        CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: CGSize { width: w, height: h } }
+    }
+
+    fn set_frame(v: &NSView, r: CGRect) {
+        let _: () = unsafe { msg_send![v, setFrame: r] };
+    }
+
+    fn window(mtm: MainThreadMarker) -> (Retained<NSWindow>, Retained<NSView>) {
+        let r = rect(400.0, 600.0);
+        let window: Retained<NSWindow> = unsafe {
+            NSWindow::initWithContentRect_styleMask_backing_defer(
+                mtm.alloc::<NSWindow>(),
+                r,
+                NSWindowStyleMask::Titled,
+                NSBackingStoreType::NSBackingStoreBuffered,
+                false,
+            )
+        };
+        unsafe { window.setReleasedWhenClosed(false) };
+        let content: Retained<NSView> = unsafe { msg_send_id![mtm.alloc::<NSView>(), initWithFrame: r] };
+        window.setContentView(Some(&content));
+        (window, content)
+    }
+
+    fn mouse(kind: usize, window: &NSWindow, view: &NSView) {
+        let number: isize = unsafe { msg_send![window, windowNumber] };
+        let ctx: *mut AnyObject = std::ptr::null_mut();
+        let event: Retained<AnyObject> = unsafe {
+            msg_send_id![
+                class!(NSEvent),
+                mouseEventWithType: kind,
+                location: CGPoint { x: 10.0, y: 10.0 },
+                modifierFlags: 0usize,
+                timestamp: 0.0f64,
+                windowNumber: number,
+                context: ctx,
+                eventNumber: 0isize,
+                clickCount: 1isize,
+                pressure: 1.0f32,
+            ]
+        };
+        match kind {
+            LEFT_DOWN => {
+                let _: () = unsafe { msg_send![view, mouseDown: &*event] };
+            }
+            _ => {
+                let _: () = unsafe { msg_send![view, mouseUp: &*event] };
+            }
+        }
+    }
+
+    fn live_preserves_focus(mtm: MainThreadMarker, backend: &mut MacosBackend) {
+        let (window, content) = window(mtm);
+        let a11y = AccessibilityProps::default();
+        let input = backend.create_text_input("", None, Rc::new(|_| {}), None, None, false, &a11y);
+        let pressed = backend.create_view(&a11y);
+        let (field, view) = (view_of(&input), view_of(&pressed));
+        set_frame(&field, rect(100.0, 30.0));
+        set_frame(&view, CGRect { origin: CGPoint { x: 0.0, y: 100.0 }, size: CGSize { width: 100.0, height: 100.0 } });
+        unsafe {
+            content.addSubview(&field);
+            content.addSubview(&view);
+        }
+        let editing = || -> bool {
+            let _: bool = unsafe { msg_send![&window, makeFirstResponder: &*field] };
+            mouse(LEFT_DOWN, &window, &view);
+            let first: *mut AnyObject = unsafe { msg_send![&window, firstResponder] };
+            unsafe { msg_send![first, isKindOfClass: class!(NSText)] }
+        };
+        assert!(!editing(), "an ordinary press ends field editing");
+        backend.set_preserves_focus(&pressed, true);
+        assert!(editing(), "a live `true` keeps the field editing");
+        backend.set_preserves_focus(&pressed, false);
+        assert!(!editing(), "a live `false` takes the mark off");
+        window.close();
+        println!("test live_preserves_focus ... ok");
+    }
+
+    fn live_pressable_activation(mtm: MainThreadMarker, backend: &mut MacosBackend) {
+        let (window, content) = window(mtm);
+        let a11y = AccessibilityProps::default();
+        let presses = Rc::new(Cell::new(0u32));
+        let p = presses.clone();
+        let on_press: Rc<dyn Fn()> = Rc::new(move || p.set(p.get() + 1));
+        let node = backend.create_pressable(on_press.clone(), &a11y);
+        let view = view_of(&node);
+        set_frame(&view, rect(100.0, 100.0));
+        unsafe { content.addSubview(&view) };
+
+        backend.set_pressable_activation(&node, on_press.clone(), PressActivation::Down);
+        mouse(LEFT_DOWN, &window, &view);
+        assert_eq!(presses.get(), 1, "fires at the down");
+        mouse(LEFT_UP, &window, &view);
+        assert_eq!(presses.get(), 1);
+
+        backend.set_pressable_activation(&node, on_press, PressActivation::Release);
+        mouse(LEFT_DOWN, &window, &view);
+        assert_eq!(presses.get(), 1, "waits for the release");
+        mouse(LEFT_UP, &window, &view);
+        assert_eq!(presses.get(), 2);
+        window.close();
+        println!("test live_pressable_activation ... ok");
+    }
+
+    fn live_scroll_end_threshold(mtm: MainThreadMarker, backend: &mut MacosBackend) {
+        let (window, content) = window(mtm);
+        let a11y = AccessibilityProps::default();
+        let node = backend.create_scroll_view(runtime_shared::ScrollAxis::Vertical, None, &a11y);
+        let fired = Rc::new(Cell::new(0u32));
+        let f = fired.clone();
+        backend.observe_scroll_end(&node, false, 0.0, Rc::new(move || f.set(f.get() + 1)));
+        let scroll = view_of(&node);
+        set_frame(&scroll, rect(100.0, 100.0));
+        unsafe { content.addSubview(&scroll) };
+        let document: Retained<NSView> = unsafe { msg_send_id![&scroll, documentView] };
+        set_frame(&document, rect(100.0, 1000.0));
+        let clip: Retained<NSView> = unsafe { msg_send_id![&scroll, contentView] };
+        let to = |y: f64| {
+            let _: () = unsafe { msg_send![&clip, scrollToPoint: CGPoint { x: 0.0, y }] };
+            pump_for(0.05);
+        };
+        to(500.0);
+        assert_eq!(fired.get(), 0, "400pt from the end, threshold 0");
+        backend.update_scroll_end_threshold(&node, 450.0);
+        to(501.0);
+        assert_eq!(fired.get(), 1, "inside the new threshold");
+        window.close();
+        println!("test live_scroll_end_threshold ... ok");
+    }
+
+    fn live_slider_range(_mtm: MainThreadMarker, backend: &mut MacosBackend) {
+        let a11y = AccessibilityProps::default();
+        let node = backend.create_slider(0.5, 0.0, 1.0, None, Rc::new(|_| {}), &a11y);
+        backend.update_slider_range(&node, 10.0, 40.0, Some(5.0));
+        backend.update_slider_value(&node, 25.0);
+        let view = view_of(&node);
+        let (min, max, value): (f64, f64, f64) = unsafe {
+            (msg_send![&view, minValue], msg_send![&view, maxValue], msg_send![&view, doubleValue])
+        };
+        assert_eq!((min, max, value), (10.0, 40.0, 25.0));
+        println!("test live_slider_range ... ok");
+    }
+
+    fn live_activity_indicator_color(_mtm: MainThreadMarker, backend: &mut MacosBackend) {
+        let a11y = AccessibilityProps::default();
+        let node = backend.create_activity_indicator(ActivityIndicatorSize::Small, None, &a11y);
+        let view = view_of(&node);
+        let filters = || -> usize {
+            let filters: Retained<NSArray<NSObject>> = unsafe { msg_send_id![&view, contentFilters] };
+            filters.count()
+        };
+        assert_eq!(filters(), 0);
+        backend.update_activity_indicator_color(&node, Some(&Color("#ff0000".into())));
+        assert_eq!(filters(), 1, "tinted");
+        backend.update_activity_indicator_color(&node, None);
+        assert_eq!(filters(), 0, "back to AppKit's own");
+        println!("test live_activity_indicator_color ... ok");
+    }
+
+    fn live_text_area(mtm: MainThreadMarker, backend: &mut MacosBackend) {
+        let (window, content) = window(mtm);
+        backend.set_host_root(content.clone());
+        let a11y = AccessibilityProps::default();
+        let mut root = backend.create_view(&a11y);
+        let area = backend.create_text_area("", None, true, None, None, Rc::new(|_| {}), None, &a11y);
+        backend.apply_style(
+            &area,
+            &Rc::new(StyleRules { width: Some(Length::Px(140.0).into()), ..Default::default() }),
+        );
+        backend.insert(&mut root, area.clone());
+        backend.finish(root);
+        backend.run_layout_pass_now();
+        let height = |b: &MacosBackend| b.frame(&area).expect("laid out").height;
+        let one_line = height(backend);
+
+        backend.update_text_area_placeholder(
+            &area,
+            Some("Reply here: Enter sends the message and Shift+Enter starts a new line"),
+        );
+        backend.run_layout_pass_now();
+        assert!(height(backend) > one_line * 1.8, "the new placeholder wraps: {}", height(backend));
+        backend.update_text_area_placeholder(&area, None);
+        backend.run_layout_pass_now();
+        assert_eq!(height(backend), one_line);
+
+        backend.update_text_area_layout(&area, true, Some(4), None);
+        backend.run_layout_pass_now();
+        assert!(height(backend) > one_line * 3.0, "min_rows = 4: {}", height(backend));
+        backend.update_text_area_layout(&area, true, None, None);
+        backend.run_layout_pass_now();
+        assert_eq!(height(backend), one_line);
+
+        backend.update_text_area_layout(&area, false, Some(4), None);
+        backend.run_layout_pass_now();
+        assert!(height(backend) < one_line, "without wrapping the style alone sizes it: {}", height(backend));
+        window.close();
+        println!("test live_text_area ... ok");
+    }
+
+    fn live_portal_placement(mtm: MainThreadMarker) {
+        let (window, content) = window(mtm);
+        let mut backend = MacosBackend::new(mtm);
+        backend.set_host_root(content.clone());
+        let a11y = AccessibilityProps::default();
+        let app_root = backend.create_view(&a11y);
+        backend.finish(app_root);
+        let mut portal = backend.create_portal(PortalTarget::Viewport(ViewportPlacement::Center), None, false, &a11y);
+        let strip = backend.create_view(&a11y);
+        backend.apply_style(
+            &strip,
+            &Rc::new(StyleRules {
+                width: Some(Length::Px(100.0).into()),
+                height: Some(Length::Px(50.0).into()),
+                ..Default::default()
+            }),
+        );
+        let strip_view = view_of(&strip);
+        backend.insert(&mut portal, strip);
+        let mut place = |backend: &mut MacosBackend, placement| -> CGRect {
+            backend.update_portal_target(&portal, PortalTarget::Viewport(placement));
+            backend.run_layout_pass_now();
+            unsafe { msg_send![&strip_view, frame] }
+        };
+        let bottom = place(&mut backend, ViewportPlacement::Bottom);
+        assert_eq!(bottom.origin.y, 550.0, "{bottom:?}");
+        let full = place(&mut backend, ViewportPlacement::FullScreen);
+        assert_eq!((full.origin.x, full.origin.y), (0.0, 0.0), "{full:?}");
+        let centre = place(&mut backend, ViewportPlacement::Center);
+        assert_eq!((centre.origin.x, centre.origin.y), (150.0, 275.0), "{centre:?}");
+        window.close();
+        println!("test live_portal_placement ... ok");
+    }
+
+    fn live_virtualizer_lanes(mtm: MainThreadMarker) {
+        let (window, content) = window(mtm);
+        let backend = Rc::new(RefCell::new(MacosBackend::new(mtm)));
+        backend_macos::install_global_self(Rc::downgrade(&backend));
+        let a11y = AccessibilityProps::default();
+        let rows = backend.clone();
+        let mounted = RefCell::new(Vec::new());
+        let callbacks = VirtualizerCallbacks {
+            item_count: Rc::new(|| 4),
+            item_key: Rc::new(|i| i as u64),
+            item_size: Rc::new(|_| 50.0),
+            measure_sizes: false,
+            mount_item: Rc::new(move |i| {
+                let node = rows.borrow_mut().create_view(&AccessibilityProps::default());
+                mounted.borrow_mut().push(i);
+                (node, i as u64)
+            }),
+            release_item: Rc::new(|_| {}),
+            set_measured_size: Rc::new(|_, _| {}),
+            on_scroll: None,
+            item_changed: None,
+        };
+        let list = backend.borrow_mut().create_virtualizer(callbacks, 0.0, VirtualLayout::default(), &a11y);
+        let scroll = view_of(&list);
+        set_frame(&scroll, rect(400.0, 600.0));
+        unsafe { content.addSubview(&scroll) };
+        let cv: Retained<NSView> = unsafe { msg_send_id![&scroll, documentView] };
+        let settle = || {
+            for _ in 0..4 {
+                let _: () = unsafe { msg_send![&cv, layoutSubtreeIfNeeded] };
+                pump_for(0.05);
+            }
+        };
+        settle();
+        let slot = |idx: isize| -> CGRect {
+            let layout: Retained<AnyObject> = unsafe { msg_send_id![&cv, collectionViewLayout] };
+            let path: Retained<AnyObject> =
+                unsafe { msg_send_id![class!(NSIndexPath), indexPathForItem: idx, inSection: 0isize] };
+            let attrs: Retained<AnyObject> =
+                unsafe { msg_send_id![&layout, layoutAttributesForItemAtIndexPath: &*path] };
+            unsafe { msg_send![&attrs, frame] }
+        };
+        assert!(slot(1).origin.y > slot(0).origin.y, "one lane stacks rows");
+
+        let mut two = VirtualLayout::default();
+        two.lanes = runtime_shared::primitives::virtualizer::Lanes::Fixed(2);
+        two.main_spacing = 10.0;
+        backend.borrow_mut().update_virtualizer_layout(&list, 0.0, two);
+        settle();
+        assert_eq!(slot(1).origin.y, slot(0).origin.y, "two lanes side by side");
+        assert_eq!(slot(2).origin.y, 60.0, "the new line spacing");
+        backend.borrow_mut().release_virtualizer(&list);
+        window.close();
+        println!("test live_virtualizer_lanes ... ok");
+    }
+
+    pub fn run() {
+        // SAFETY: `harness = false` — `main` IS the main thread.
+        let mtm = unsafe { MainThreadMarker::new_unchecked() };
+        let mut backend = MacosBackend::new(mtm);
+        live_preserves_focus(mtm, &mut backend);
+        live_pressable_activation(mtm, &mut backend);
+        live_scroll_end_threshold(mtm, &mut backend);
+        live_slider_range(mtm, &mut backend);
+        live_activity_indicator_color(mtm, &mut backend);
+        live_text_area(mtm, &mut MacosBackend::new(mtm));
+        live_portal_placement(mtm);
+        live_virtualizer_lanes(mtm);
+    }
+}

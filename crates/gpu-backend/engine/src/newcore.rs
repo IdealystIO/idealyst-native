@@ -999,6 +999,10 @@ impl caps::InputOps for WgpuBackend {
         node.borrow_mut().preserves_focus = true;
     }
 
+    fn set_preserves_focus(&mut self, node: &Self::Node, preserve: bool) {
+        node.borrow_mut().preserves_focus = preserve;
+    }
+
     fn install_touch_handler(&mut self, node: &Self::Node, handler: TouchHandler) {
         // Dispatch-site glue (module docs): flush after author code.
         let handler: TouchHandler = {
@@ -1125,6 +1129,15 @@ impl caps::PressableOps for WgpuBackend {
         )
     }
 
+    fn set_pressable_activation(
+        &mut self,
+        node: &Self::Node,
+        on_press: Rc<dyn Fn()>,
+        activation: runtime_shared::PressActivation,
+    ) {
+        WgpuBackend::set_pressable_activation_impl(self, node, flushing0(on_press), activation)
+    }
+
     fn make_pressable_handle(&self, node: &Self::Node) -> runtime_shared::PressableHandle {
         runtime_shared::PressableHandle::new(Rc::new(node.clone()), &crate::handles::WGPU_PRESSABLE_OPS)
     }
@@ -1155,6 +1168,10 @@ impl caps::TextOps for WgpuBackend {
         let node = WgpuBackend::create_text_impl(self, content, a11y);
         node.borrow_mut().selectable = true;
         node
+    }
+
+    fn set_text_selectable(&mut self, node: &Self::Node, selectable: bool) {
+        WgpuBackend::set_text_selectable_impl(self, node, selectable)
     }
 
     fn create_selectable_styled_text(&mut self, runs: &[TextRun], a11y: &AccessibilityProps) -> Self::Node {
@@ -1197,6 +1214,15 @@ impl caps::ButtonOps for WgpuBackend {
             fire: flushing0(on_click.fire.clone()),
         };
         WgpuBackend::create_button_impl(self, label, &on_click, leading_icon, trailing_icon, a11y)
+    }
+
+    // Button icons are not drawn on this backend, at creation or after.
+    fn update_button_icons(
+        &mut self,
+        _node: &Self::Node,
+        _leading_icon: Option<&primitives::icon::IconData>,
+        _trailing_icon: Option<&primitives::icon::IconData>,
+    ) {
     }
 
     fn make_button_handle(&self, node: &Self::Node) -> runtime_shared::ButtonHandle {
@@ -1319,6 +1345,9 @@ impl caps::IconOps for WgpuBackend {
 }
 
 impl caps::LinkOps for WgpuBackend {
+    // There are no tabs: a link opens the same way either way.
+    fn update_link_new_tab(&mut self, _node: &Self::Node, _new_tab: bool) {}
+
     fn create_link(
         &mut self,
         config: primitives::link::LinkConfig,
@@ -1448,6 +1477,20 @@ impl caps::TextInputOps for WgpuBackend {
         )
     }
 
+    fn update_text_area_placeholder(&mut self, node: &Self::Node, placeholder: Option<&str>) {
+        WgpuBackend::update_text_area_placeholder_impl(self, node, placeholder)
+    }
+
+    fn update_text_area_layout(
+        &mut self,
+        node: &Self::Node,
+        wrap: bool,
+        min_rows: Option<u32>,
+        max_rows: Option<u32>,
+    ) {
+        WgpuBackend::update_text_area_layout_impl(self, node, wrap, min_rows, max_rows)
+    }
+
     fn update_text_area_value(&mut self, node: &Self::Node, value: &str) {
         WgpuBackend::update_text_area_value_impl(self, node, value)
     }
@@ -1518,6 +1561,10 @@ impl caps::SliderOps for WgpuBackend {
     fn update_slider_value(&mut self, node: &Self::Node, value: f32) {
         WgpuBackend::update_slider_value_impl(self, node, value)
     }
+
+    fn update_slider_range(&mut self, node: &Self::Node, min: f32, max: f32, step: Option<f32>) {
+        WgpuBackend::update_slider_range_impl(self, node, min, max, step)
+    }
 }
 
 impl caps::ActivityIndicatorOps for WgpuBackend {
@@ -1536,6 +1583,10 @@ impl caps::ActivityIndicatorOps for WgpuBackend {
         size: primitives::activity_indicator::ActivityIndicatorSize,
     ) {
         WgpuBackend::update_activity_indicator_size_impl(self, node, size)
+    }
+
+    fn update_activity_indicator_color(&mut self, node: &Self::Node, color: Option<&Color>) {
+        WgpuBackend::update_activity_indicator_color_impl(self, node, color)
     }
 }
 
@@ -1587,6 +1638,10 @@ impl caps::ScrollOps for WgpuBackend {
         crate::scroll_end::observe(self, node, horizontal, threshold, on_end);
     }
 
+    fn update_scroll_end_threshold(&mut self, node: &Self::Node, px: f32) {
+        crate::scroll_end::set_threshold(self, node, px);
+    }
+
     fn node_scroll(&self, node: &Self::Node) -> (f32, f32) {
         match &node.borrow().kind {
             crate::node::NodeKind::ScrollView { offset_x, offset_y, .. } => (*offset_x, *offset_y),
@@ -1614,6 +1669,10 @@ impl caps::SafeAreaOps for WgpuBackend {
 
     fn mark_keyboard_avoiding(&mut self, node: &Self::Node, avoid: runtime_shared::KeyboardAvoid) {
         WgpuBackend::mark_keyboard_avoiding_impl(self, node, avoid)
+    }
+
+    fn update_keyboard_avoiding(&mut self, node: &Self::Node, avoid: runtime_shared::KeyboardAvoid) {
+        WgpuBackend::update_keyboard_avoiding_impl(self, node, avoid)
     }
 }
 
@@ -1774,6 +1833,19 @@ impl caps::VirtualizerOps for WgpuBackend {
         WgpuBackend::create_virtualizer_impl(self, callbacks, overscan, layout, a11y)
     }
 
+    fn update_virtualizer_layout(
+        &mut self,
+        node: &Self::Node,
+        overscan: f32,
+        layout: primitives::virtualizer::VirtualLayout,
+    ) {
+        crate::virtualizer::set_layout(node, layout, overscan);
+    }
+
+    fn update_virtualizer_start_threshold(&mut self, node: &Self::Node, px: f32) {
+        crate::virtualizer::set_start_threshold(node, px);
+    }
+
     fn virtualizer_data_changed(&mut self, node: &Self::Node) {
         WgpuBackend::virtualizer_data_changed_impl(self, node)
     }
@@ -1877,6 +1949,13 @@ impl caps::PortalOps for WgpuBackend {
         let on_dismiss = on_dismiss.map(flushing0);
         WgpuBackend::create_portal_impl(self, target, on_dismiss, trap_focus, a11y)
     }
+
+    fn update_portal_target(&mut self, node: &Self::Node, target: primitives::portal::PortalTarget) {
+        WgpuBackend::update_portal_target_impl(self, node, target)
+    }
+
+    // `trap_focus` is not implemented on this backend, at creation or after.
+    fn update_portal_trap_focus(&mut self, _node: &Self::Node, _trap: bool) {}
 
     fn set_portal_hidden(&mut self, node: &Self::Node, hidden: bool) {
         // Read by the renderer and the input walks; the next frame paints

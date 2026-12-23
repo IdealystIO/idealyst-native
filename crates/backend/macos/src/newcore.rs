@@ -929,6 +929,10 @@ impl caps::InputOps for MacosBackend {
         MacosBackend::mark_preserves_focus_impl(self, node)
     }
 
+    fn set_preserves_focus(&mut self, node: &Self::Node, preserve: bool) {
+        MacosBackend::set_preserves_focus_impl(self, node, preserve)
+    }
+
     fn set_focusable(&mut self, node: &Self::Node, focusable: bool) {
         if let Some(view) = focusable_view(node) {
             crate::imp::focus_view::set_focusable(view, focusable);
@@ -984,6 +988,15 @@ impl caps::PressableOps for MacosBackend {
         MacosBackend::create_pressable_on_down_impl(self, flushing0(on_press), a11y)
     }
 
+    fn set_pressable_activation(
+        &mut self,
+        node: &Self::Node,
+        on_press: Rc<dyn Fn()>,
+        activation: runtime_shared::PressActivation,
+    ) {
+        MacosBackend::set_pressable_activation_impl(self, node, flushing0(on_press), activation)
+    }
+
     fn make_pressable_handle(&self, node: &Self::Node) -> runtime_shared::PressableHandle {
         MacosBackend::make_pressable_handle_impl(self, node)
     }
@@ -1029,6 +1042,11 @@ impl caps::TextOps for MacosBackend {
     fn make_text_handle(&self, node: &Self::Node) -> runtime_shared::TextHandle {
         MacosBackend::make_text_handle_impl(self, node)
     }
+
+    /// Nothing to switch: a macOS `text` is never selectable, at creation
+    /// either (`IdealystLabel` declines hit tests), so a live `selectable`
+    /// changes nothing.
+    fn set_text_selectable(&mut self, _node: &Self::Node, _selectable: bool) {}
 }
 
 impl caps::ButtonOps for MacosBackend {
@@ -1065,6 +1083,16 @@ impl caps::ButtonOps for MacosBackend {
 
     fn make_button_handle(&self, node: &Self::Node) -> runtime_shared::ButtonHandle {
         MacosBackend::make_button_handle_impl(self, node)
+    }
+
+    /// Nothing to swap: the macOS `button` is a plain `NSButton` that draws
+    /// no leading or trailing icon, at creation either.
+    fn update_button_icons(
+        &mut self,
+        _node: &Self::Node,
+        _leading_icon: Option<&primitives::icon::IconData>,
+        _trailing_icon: Option<&primitives::icon::IconData>,
+    ) {
     }
 }
 
@@ -1134,6 +1162,10 @@ impl caps::LinkOps for MacosBackend {
         config.on_activate = flushing0(config.on_activate.clone());
         MacosBackend::create_link_impl(self, config, a11y)
     }
+
+    /// There are no tabs to open one in: activation hands an external URL
+    /// to the OS whatever the target, as at creation.
+    fn update_link_new_tab(&mut self, _node: &Self::Node, _new_tab: bool) {}
 }
 
 // ---------------------------------------------------------------------------
@@ -1241,6 +1273,20 @@ impl caps::TextInputOps for MacosBackend {
         MacosBackend::update_text_area_placeholder_color_impl(self, node, color)
     }
 
+    fn update_text_area_placeholder(&mut self, node: &Self::Node, placeholder: Option<&str>) {
+        MacosBackend::update_text_area_placeholder_impl(self, node, placeholder)
+    }
+
+    fn update_text_area_layout(
+        &mut self,
+        node: &Self::Node,
+        wrap: bool,
+        min_rows: Option<u32>,
+        max_rows: Option<u32>,
+    ) {
+        MacosBackend::update_text_area_layout_impl(self, node, wrap, min_rows, max_rows)
+    }
+
     fn make_text_input_handle(&self, node: &Self::Node) -> primitives::text_input::TextInputHandle {
         MacosBackend::make_text_input_handle_impl(self, node)
     }
@@ -1289,9 +1335,19 @@ impl caps::SliderOps for MacosBackend {
     fn update_slider_value(&mut self, node: &Self::Node, value: f32) {
         MacosBackend::update_slider_value_impl(self, node, value)
     }
+
+    /// `step` is not an `NSSlider` property here (as at creation); the
+    /// framework snaps the reported value.
+    fn update_slider_range(&mut self, node: &Self::Node, min: f32, max: f32, _step: Option<f32>) {
+        MacosBackend::update_slider_range_impl(self, node, min, max)
+    }
 }
 
 impl caps::ActivityIndicatorOps for MacosBackend {
+    fn update_activity_indicator_color(&mut self, node: &Self::Node, color: Option<&Color>) {
+        MacosBackend::update_activity_indicator_color_impl(self, node, color)
+    }
+
     fn create_activity_indicator(
         &mut self,
         size: primitives::activity_indicator::ActivityIndicatorSize,
@@ -1352,6 +1408,10 @@ impl caps::ScrollOps for MacosBackend {
         MacosBackend::observe_scroll_end_impl(self, node, horizontal, threshold, on_end)
     }
 
+    fn update_scroll_end_threshold(&mut self, node: &Self::Node, px: f32) {
+        MacosBackend::update_scroll_end_threshold_impl(self, node, px)
+    }
+
     fn node_scroll(&self, node: &Self::Node) -> (f32, f32) {
         MacosBackend::node_scroll_impl(self, node)
     }
@@ -1366,6 +1426,9 @@ impl caps::ScrollOps for MacosBackend {
 }
 
 impl caps::SafeAreaOps for MacosBackend {
+    /// No soft keyboard to avoid: `mark_keyboard_avoiding` is not
+    /// overridden either.
+    fn update_keyboard_avoiding(&mut self, _node: &Self::Node, _avoid: runtime_shared::KeyboardAvoid) {}
 }
 
 impl caps::GridOps for MacosBackend {
@@ -1578,6 +1641,21 @@ impl caps::VirtualizerOps for MacosBackend {
     fn release_virtualizer(&mut self, node: &Self::Node) {
         MacosBackend::release_virtualizer_impl(self, node)
     }
+
+    /// `overscan` is ignored, as at creation: `NSCollectionView` decides
+    /// what to prepare outside the visible rect.
+    fn update_virtualizer_layout(
+        &mut self,
+        node: &Self::Node,
+        _overscan: f32,
+        layout: primitives::virtualizer::VirtualLayout,
+    ) {
+        MacosBackend::update_virtualizer_layout_impl(self, node, layout)
+    }
+
+    fn update_virtualizer_start_threshold(&mut self, node: &Self::Node, px: f32) {
+        MacosBackend::update_virtualizer_start_threshold_impl(self, node, px)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1649,6 +1727,14 @@ impl caps::PortalOps for MacosBackend {
     fn portal_focus_release(&self, node: &Self::Node) -> Option<Box<dyn FnOnce()>> {
         Some(MacosBackend::portal_focus_release_impl(self, node))
     }
+
+    fn update_portal_target(&mut self, node: &Self::Node, target: primitives::portal::PortalTarget) {
+        MacosBackend::update_portal_target_impl(self, node, target)
+    }
+
+    /// Nothing to switch: the macOS portal traps no focus, at creation
+    /// either.
+    fn update_portal_trap_focus(&mut self, _node: &Self::Node, _trap: bool) {}
 }
 
 impl caps::PresenceOps for MacosBackend {

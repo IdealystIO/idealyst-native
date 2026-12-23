@@ -145,6 +145,12 @@ harness = false
 # Real-AppKit test of a word wider than its label's box (`src/imp/view.rs`
 # `IdealystLabel::place`): it stays one line and draws past the box, read
 # from a rendered bitmap. Main-thread only, like `text_align`; no window.
+# Real-AppKit test of the update ops behind live props (spec 3868 §9.5).
+# `harness = false`: main-thread only, like `text_align`.
+[[test]]
+name = "live_setters"
+harness = false
+
 [[test]]
 name = "word_overflow"
 harness = false

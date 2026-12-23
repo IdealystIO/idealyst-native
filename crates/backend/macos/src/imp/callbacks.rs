@@ -779,7 +779,7 @@ pub(crate) fn install_end_observer(
     horizontal: bool,
     threshold: f32,
     on_end: Rc<dyn Fn()>,
-) -> Option<Retained<NSObject>> {
+) -> Option<Retained<EndReachObserverTarget>> {
     let target = EndReachObserverTarget::new(mtm, horizontal, threshold, on_end);
     let clip_view: *mut objc2::runtime::AnyObject =
         unsafe { msg_send![scroll_view, contentView] };
@@ -803,7 +803,7 @@ pub(crate) fn install_end_observer(
             object: clip_view,
         ]
     };
-    Some(unsafe { Retained::cast::<NSObject>(target) })
+    Some(target)
 }
 
 // =========================================================================

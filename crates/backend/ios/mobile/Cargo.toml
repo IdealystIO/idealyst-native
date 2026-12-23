@@ -165,6 +165,10 @@ raw-window-handle = "0.6"
 # libtest runs cases on worker threads. iOS targets only — run the binary on
 # a booted simulator (see the file header).
 [[test]]
+name = "live_setters"
+harness = false
+
+[[test]]
 name = "z_index_stacking"
 harness = false
 

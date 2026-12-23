@@ -319,7 +319,7 @@ pub(crate) struct VirtualizerDataSourceIvars {
     /// a grid divides it into `lanes` columns. `AutoFit` resolves
     /// against the live collection-view bounds, so a window resize
     /// re-lanes the grid.
-    layout: VirtualLayout,
+    layout: Cell<VirtualLayout>,
     /// Measuring state for an `ItemSize::Measured` list; `None` for a
     /// Known list, which never measures. See the module docs.
     measure: Option<Rc<RowMeasure>>,
@@ -475,7 +475,7 @@ declare_class!(
             // The list's own padding (see [`sync_padding`]): the cross
             // axis the rows share is the bounds less its two cross sides.
             let inset: NSEdgeInsets = unsafe { msg_send![flow_layout, sectionInset] };
-            let layout = self.ivars().layout;
+            let layout = self.ivars().layout.get();
             // Cross-axis extent divided into `lanes` columns minus
             // inter-lane gaps. One lane = list (cell fills cross axis).
             let usable_cross = if layout.axis.is_horizontal() {
@@ -636,7 +636,7 @@ impl VirtualizerDataSource {
             callbacks: Rc::new(RefCell::new(Some(callbacks))),
             mounts: Rc::new(RefCell::new(HashMap::new())),
             alive,
-            layout,
+            layout: Cell::new(layout),
             measure,
             known_keys: Rc::new(RefCell::new(None)),
             pending: Cell::new(false),
@@ -1522,6 +1522,50 @@ pub(crate) fn create(
     scroll
 }
 
+/// A live `lanes` / spacing. The axis is fixed at mount.
+pub(crate) fn set_layout(
+    instances: &HashMap<usize, VirtualizerInstance>,
+    scroll_view: &NSView,
+    layout: VirtualLayout,
+) {
+    let Some(instance) = instances.get(&(scroll_view as *const NSView as usize)) else {
+        return;
+    };
+    let _: () = unsafe {
+        msg_send![&instance.layout, setMinimumLineSpacing: layout.main_spacing as CGFloat]
+    };
+    let _: () = unsafe {
+        msg_send![&instance.layout, setMinimumInteritemSpacing: layout.cross_spacing as CGFloat]
+    };
+    let ds = instance.data_source.clone();
+    ds.ivars().layout.set(layout);
+    let cv = instance.collection_view.clone();
+    // Deferred, as `data_changed` is: this runs under the backend's
+    // `borrow_mut()`, and re-laying the list out mounts and releases rows.
+    runtime_shared::schedule_microtask(move || {
+        if !*ds.ivars().alive.borrow() {
+            return;
+        }
+        ds.anchor_before(&cv);
+        invalidate_item_sizes(&cv);
+        ds.anchor_settle(&cv);
+    });
+}
+
+/// A live `start_reached_threshold`, for a list that watches its start.
+pub(crate) fn set_start_threshold(
+    instances: &HashMap<usize, VirtualizerInstance>,
+    scroll_view: &NSView,
+    px: f32,
+) {
+    let driver = instances
+        .get(&(scroll_view as *const NSView as usize))
+        .and_then(|i| i.data_source.anchor_driver());
+    if let Some(driver) = driver {
+        driver.borrow_mut().set_start_threshold(px);
+    }
+}
+
 /// Schedule the collection view's update to the list's new data. The
 /// update itself is [`VirtualizerDataSource::apply_data_change`]: a keyed
 /// `performBatchUpdates` that keeps every unchanged surviving row mounted,
@@ -1613,7 +1657,7 @@ pub(crate) fn sync_padding(
     let pad = instance.data_source.ivars().end_pad.get();
     let inset = instance.data_source.ivars().content_inset.get();
     let (lead, trail) = (pad + inset.start as f64, inset.end as f64);
-    if instance.data_source.ivars().layout.axis.is_horizontal() {
+    if instance.data_source.ivars().layout.get().axis.is_horizontal() {
         next.left += lead;
         next.right += trail;
     } else {
@@ -1674,7 +1718,7 @@ impl<'a> ListGeometry<'a> {
         let scroll: Option<Retained<NSView>> = unsafe { msg_send_id![cv, enclosingScrollView] };
         let scroll = scroll?;
         let clip: Retained<NSView> = unsafe { msg_send_id![&scroll, contentView] };
-        Some(Self { cv, ds, scroll, clip, horizontal: ds.ivars().layout.axis.is_horizontal() })
+        Some(Self { cv, ds, scroll, clip, horizontal: ds.ivars().layout.get().axis.is_horizontal() })
     }
 
     fn layout(&self) {
@@ -1901,7 +1945,7 @@ pub(crate) fn set_content_inset(
         ds.ivars().content_inset.set(inset);
         let mut section: NSEdgeInsets = unsafe { msg_send![&flow, sectionInset] };
         let (lead, trail) = ((inset.start - old.start) as f64, (inset.end - old.end) as f64);
-        if ds.ivars().layout.axis.is_horizontal() {
+        if ds.ivars().layout.get().axis.is_horizontal() {
             section.left += lead;
             section.right += trail;
         } else {

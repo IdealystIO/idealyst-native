@@ -48,6 +48,7 @@ mod introspect;
 pub mod keyboard;
 mod keyframes;
 mod layout_subs;
+mod live_setters;
 mod native_skin;
 mod native_views;
 pub mod nav_anim;

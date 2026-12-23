@@ -949,6 +949,10 @@ mod ios_impl {
             IosBackend::install_focus_handler_impl(self, node, flushing1(handler))
         }
 
+        fn set_preserves_focus(&mut self, node: &Self::Node, preserve: bool) {
+            IosBackend::set_preserves_focus_impl(self, node, preserve)
+        }
+
         fn set_focusable(&mut self, node: &Self::Node, focusable: bool) {
             if let Some(view) = crate::imp::touch::IdealystTouchView::of_node(node) {
                 crate::imp::focus_view::set_focusable(view, focusable);
@@ -1000,6 +1004,15 @@ mod ios_impl {
             IosBackend::create_pressable_on_down_impl(self, flushing0(on_press), a11y)
         }
 
+        fn set_pressable_activation(
+            &mut self,
+            node: &Self::Node,
+            on_press: Rc<dyn Fn()>,
+            activation: runtime_shared::PressActivation,
+        ) {
+            IosBackend::set_pressable_activation_impl(self, node, flushing0(on_press), activation)
+        }
+
         fn make_pressable_handle(&self, node: &Self::Node) -> runtime_shared::PressableHandle {
             IosBackend::make_pressable_handle_impl(self, node)
         }
@@ -1037,6 +1050,24 @@ mod ios_impl {
 
         fn create_styled_text(&mut self, runs: &[TextRun], a11y: &AccessibilityProps) -> Self::Node {
             IosBackend::create_styled_text_impl(self, runs, a11y, false)
+        }
+
+        // A live `selectable` is always built on the text view, which can
+        // turn selection off.
+        fn create_switchable_text(&mut self, content: &str, selectable: bool, a11y: &AccessibilityProps) -> Self::Node {
+            let node = IosBackend::create_text_impl(self, content, a11y, true);
+            IosBackend::set_text_selectable_impl(self, &node, selectable);
+            node
+        }
+
+        fn create_switchable_styled_text(&mut self, runs: &[TextRun], selectable: bool, a11y: &AccessibilityProps) -> Self::Node {
+            let node = IosBackend::create_styled_text_impl(self, runs, a11y, true);
+            IosBackend::set_text_selectable_impl(self, &node, selectable);
+            node
+        }
+
+        fn set_text_selectable(&mut self, node: &Self::Node, selectable: bool) {
+            IosBackend::set_text_selectable_impl(self, node, selectable)
         }
 
         fn update_styled_text(&mut self, node: &Self::Node, runs: &[TextRun]) {
@@ -1086,6 +1117,15 @@ mod ios_impl {
 
         fn update_button_label(&mut self, node: &Self::Node, label: &str) {
             IosBackend::update_button_label_impl(self, node, label)
+        }
+
+        fn update_button_icons(
+            &mut self,
+            node: &Self::Node,
+            leading_icon: Option<&primitives::icon::IconData>,
+            _trailing_icon: Option<&primitives::icon::IconData>,
+        ) {
+            IosBackend::update_button_icons_impl(self, node, leading_icon)
         }
 
         fn make_button_handle(&self, node: &Self::Node) -> runtime_shared::ButtonHandle {
@@ -1195,6 +1235,9 @@ mod ios_impl {
             config.on_activate = flushing0(config.on_activate.clone());
             IosBackend::create_link_impl(self, config, a11y)
         }
+
+        // iOS has no tabs: a link opens the same way either way.
+        fn update_link_new_tab(&mut self, _node: &Self::Node, _new_tab: bool) {}
     }
 
     // -----------------------------------------------------------------------
@@ -1322,6 +1365,20 @@ mod ios_impl {
             IosBackend::make_text_input_handle_impl(self, node)
         }
 
+        fn update_text_area_placeholder(&mut self, node: &Self::Node, placeholder: Option<&str>) {
+            IosBackend::update_text_area_placeholder_impl(self, node, placeholder)
+        }
+
+        fn update_text_area_layout(
+            &mut self,
+            node: &Self::Node,
+            wrap: bool,
+            min_rows: Option<u32>,
+            max_rows: Option<u32>,
+        ) {
+            IosBackend::update_text_area_layout_impl(self, node, wrap, min_rows, max_rows)
+        }
+
         fn make_text_area_handle(&self, node: &Self::Node) -> primitives::text_area::TextAreaHandle {
             IosBackend::make_text_area_handle_impl(self, node)
         }
@@ -1366,6 +1423,10 @@ mod ios_impl {
         fn update_slider_value(&mut self, node: &Self::Node, value: f32) {
             IosBackend::update_slider_value_impl(self, node, value)
         }
+
+        fn update_slider_range(&mut self, node: &Self::Node, min: f32, max: f32, _step: Option<f32>) {
+            IosBackend::update_slider_range_impl(self, node, min, max)
+        }
     }
 
     impl caps::ActivityIndicatorOps for IosBackend {
@@ -1384,6 +1445,10 @@ mod ios_impl {
             size: primitives::activity_indicator::ActivityIndicatorSize,
         ) {
             IosBackend::update_activity_indicator_size_impl(self, node, size)
+        }
+
+        fn update_activity_indicator_color(&mut self, node: &Self::Node, color: Option<&Color>) {
+            IosBackend::update_activity_indicator_color_impl(self, node, color)
         }
     }
 
@@ -1430,6 +1495,10 @@ mod ios_impl {
             IosBackend::observe_scroll_end_impl(self, node, horizontal, threshold, on_end)
         }
 
+        fn update_scroll_end_threshold(&mut self, node: &Self::Node, px: f32) {
+            IosBackend::update_scroll_end_threshold_impl(self, node, px)
+        }
+
         fn node_scroll(&self, node: &Self::Node) -> (f32, f32) {
             IosBackend::node_scroll_impl(self, node)
         }
@@ -1473,6 +1542,10 @@ mod ios_impl {
 
         fn mark_keyboard_avoiding(&mut self, node: &Self::Node, avoid: runtime_shared::KeyboardAvoid) {
             IosBackend::mark_keyboard_avoiding_impl(self, node, avoid)
+        }
+
+        fn update_keyboard_avoiding(&mut self, node: &Self::Node, avoid: runtime_shared::KeyboardAvoid) {
+            IosBackend::update_keyboard_avoiding_impl(self, node, avoid)
         }
     }
 
@@ -1652,6 +1725,19 @@ mod ios_impl {
             IosBackend::create_virtualizer_impl(self, callbacks, overscan, layout, a11y)
         }
 
+        fn update_virtualizer_layout(
+            &mut self,
+            node: &Self::Node,
+            _overscan: f32,
+            layout: primitives::virtualizer::VirtualLayout,
+        ) {
+            IosBackend::update_virtualizer_layout_impl(self, node, layout)
+        }
+
+        fn update_virtualizer_start_threshold(&mut self, node: &Self::Node, px: f32) {
+            IosBackend::update_virtualizer_start_threshold_impl(self, node, px)
+        }
+
         fn virtualizer_data_changed(&mut self, node: &Self::Node) {
             IosBackend::virtualizer_data_changed_impl(self, node)
         }
@@ -1749,6 +1835,14 @@ mod ios_impl {
             // author's on_dismiss.
             let on_dismiss = on_dismiss.map(flushing0);
             IosBackend::create_portal_impl(self, target, on_dismiss, trap_focus, a11y)
+        }
+
+        fn update_portal_target(&mut self, node: &Self::Node, target: primitives::portal::PortalTarget) {
+            IosBackend::update_portal_target_impl(self, node, target)
+        }
+
+        fn update_portal_trap_focus(&mut self, node: &Self::Node, trap: bool) {
+            IosBackend::update_portal_trap_focus_impl(self, node, trap)
         }
 
         fn release_portal(&mut self, node: &Self::Node) {

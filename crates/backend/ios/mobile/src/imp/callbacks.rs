@@ -1753,6 +1753,13 @@ impl ScrollDelegate {
         unsafe { msg_send_id![super(this), init] }
     }
 
+    /// A live `end_reached_threshold`, read at the next scroll sample.
+    pub(crate) fn set_end_threshold(&self, px: f32) {
+        if let Some(observer) = self.ivars().end.borrow().as_ref() {
+            observer.reach.borrow_mut().set_threshold(px);
+        }
+    }
+
     /// Install (or replace) the end-of-scroll observer.
     pub(crate) fn set_end(&self, horizontal: bool, threshold: f32, on_end: Rc<dyn Fn()>) {
         *self.ivars().end.borrow_mut() = Some(EndObserver {

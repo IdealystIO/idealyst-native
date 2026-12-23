@@ -149,6 +149,9 @@ pub struct MacosBackend {
     /// lifetime so they outlive any closures they back.
     #[allow(dead_code)]
     callback_targets: Vec<Retained<NSObject>>,
+    /// The `on_end_reached` observer of each scroller that has one, keyed by
+    /// the scroll view's pointer, for a live `end_reached_threshold`.
+    end_observers: HashMap<usize, Retained<callbacks::EndReachObserverTarget>>,
     /// The app-level keyboard source installed by `set_keyboard_sink`: the
     /// `NSEvent` local monitor (key down / key up / flags changed) and the
     /// focus-loss notification observers. Torn down (monitor removed,
@@ -758,6 +761,7 @@ impl MacosBackend {
             text_measure_sig: HashMap::new(),
             font_registry: backend_apple_core::font::FontRegistry::new(),
             callback_targets: Vec::new(),
+            end_observers: HashMap::new(),
             app_keyboard: None,
             app_pointer: None,
             app_state_observers: Vec::new(),
@@ -2550,6 +2554,18 @@ fn portal_container_style(target: &runtime_shared::primitives::portal::PortalTar
     }
 }
 
+/// [`portal_container_style`] for a portal already styled by another
+/// placement. `LayoutTree::set_style` merges, so every flex field a placement
+/// can set is stated, or the old placement's would survive.
+fn portal_container_restyle(target: &runtime_shared::primitives::portal::PortalTarget) -> StyleRules {
+    use runtime_shared::{AlignItems, FlexDirection, JustifyContent};
+    let mut rules = portal_container_style(target);
+    rules.flex_direction.get_or_insert(FlexDirection::Column);
+    rules.justify_content.get_or_insert(JustifyContent::FlexStart);
+    rules.align_items.get_or_insert(AlignItems::Stretch);
+    rules
+}
+
 #[cfg(test)]
 mod portal_tests {
     use super::portal_container_style;
@@ -3774,7 +3790,32 @@ impl MacosBackend {
         // SAFETY: dynamic class confirmed `IdealystFlippedView`; layout is
         // `NSView` + our ivars, ABI-compatible here.
         let flipped: &FlippedView = unsafe { &*(Retained::as_ptr(view) as *const FlippedView) };
-        flipped.set_preserves_focus();
+        flipped.set_preserves_focus(true);
+    }
+
+    pub(crate) fn set_preserves_focus_impl(&mut self, node: &MacosNode, preserve: bool) {
+        if let Some(flipped) = as_flipped_view(node.as_view()) {
+            flipped.set_preserves_focus(preserve);
+        }
+    }
+
+    /// A live `activation`: swap the touch handler between the tap and the
+    /// press-down one, on the same view (`create_pressable` /
+    /// `create_pressable_on_down`).
+    pub(crate) fn set_pressable_activation_impl(
+        &mut self,
+        node: &MacosNode,
+        on_press: Rc<dyn Fn()>,
+        activation: runtime_shared::PressActivation,
+    ) {
+        let Some(flipped) = as_flipped_view(node.as_view()) else {
+            return;
+        };
+        flipped.set_handler(match activation {
+            runtime_shared::PressActivation::Release => make_tap_handler(on_press.clone()),
+            runtime_shared::PressActivation::Down => make_press_down_handler(on_press.clone()),
+        });
+        flipped.set_activate(on_press);
     }
 
     pub(crate) fn create_pressable_impl(
@@ -4510,23 +4551,7 @@ impl MacosBackend {
         // CHROME CONTAINER (the Taffy leaf) but measures the inner text view.
         if wrap {
             let layout = self.layout_for_view(&container);
-            let view_for_measure = view.clone();
-            self.set_timed_measure_fn(
-            "layout_measure_text_area",
-                layout,
-                Rc::new(move |known_dimensions, available_space| {
-                    let avail_w = known_dimensions.width.unwrap_or(match available_space.width {
-                        runtime_layout::AvailableSpace::Definite(w) => w,
-                        runtime_layout::AvailableSpace::MaxContent => f32::INFINITY,
-                        runtime_layout::AvailableSpace::MinContent => 0.0,
-                    });
-                    let h = measure_text_view_height(&view_for_measure, avail_w, min_rows, max_rows);
-                    runtime_layout::Size {
-                        width: known_dimensions.width.unwrap_or(avail_w.max(0.0)),
-                        height: known_dimensions.height.unwrap_or(h),
-                    }
-                }),
-            );
+            self.set_text_area_measure(layout, view.clone(), min_rows, max_rows);
         }
 
         // The NODE is the chrome container (the Taffy leaf inserted into the
@@ -4564,6 +4589,94 @@ impl MacosBackend {
             ]
         };
         self.callback_targets.push(unsafe { Retained::cast::<NSObject>(target) });
+    }
+
+    /// The autosizing measure of a soft-wrap `text_area`, on its container's
+    /// layout node; `view` is the inner text view.
+    fn set_text_area_measure(
+        &mut self,
+        layout: runtime_layout::LayoutNode,
+        view: Retained<NSView>,
+        min_rows: Option<u32>,
+        max_rows: Option<u32>,
+    ) {
+        self.set_timed_measure_fn(
+            "layout_measure_text_area",
+            layout,
+            Rc::new(move |known_dimensions, available_space| {
+                let avail_w = known_dimensions.width.unwrap_or(match available_space.width {
+                    runtime_layout::AvailableSpace::Definite(w) => w,
+                    runtime_layout::AvailableSpace::MaxContent => f32::INFINITY,
+                    runtime_layout::AvailableSpace::MinContent => 0.0,
+                });
+                let h = measure_text_view_height(&view, avail_w, min_rows, max_rows);
+                runtime_layout::Size {
+                    width: known_dimensions.width.unwrap_or(avail_w.max(0.0)),
+                    height: known_dimensions.height.unwrap_or(h),
+                }
+            }),
+        );
+    }
+
+    /// A live `wrap` / `min_rows` / `max_rows`: replace the measure
+    /// `create_text_area` installs. Without wrapping there is nothing to
+    /// autosize, and the box is sized by its style alone.
+    pub(crate) fn update_text_area_layout_impl(
+        &mut self,
+        node: &MacosNode,
+        wrap: bool,
+        min_rows: Option<u32>,
+        max_rows: Option<u32>,
+    ) {
+        let view = node.as_view();
+        let Some(layout) = self.layout_of(view) else {
+            return;
+        };
+        let inner = editable_text_target(view);
+        if wrap {
+            self.set_text_area_measure(layout, inner, min_rows, max_rows);
+        } else {
+            self.set_timed_measure_fn(
+                "layout_measure_text_area",
+                layout,
+                Rc::new(|known_dimensions, _available_space| runtime_layout::Size {
+                    width: known_dimensions.width.unwrap_or(0.0),
+                    height: known_dimensions.height.unwrap_or(0.0),
+                }),
+            );
+        }
+        Self::schedule_layout_pass_impl();
+    }
+
+    pub(crate) fn update_text_area_placeholder_impl(&mut self, node: &MacosNode, placeholder: Option<&str>) {
+        let view = node.as_view();
+        view::set_text_area_placeholder(&editable_text_target(view), placeholder);
+        // The placeholder's height is part of the measure.
+        if let Some(layout) = self.layout_of(view) {
+            self.layout.mark_dirty(layout);
+            Self::schedule_layout_pass_impl();
+        }
+    }
+
+    pub(crate) fn update_slider_range_impl(&mut self, node: &MacosNode, min: f32, max: f32) {
+        let view = node.as_view();
+        let _: () = unsafe { msg_send![view, setMinValue: min as f64] };
+        let _: () = unsafe { msg_send![view, setMaxValue: max as f64] };
+    }
+
+    pub(crate) fn update_activity_indicator_color_impl(&mut self, node: &MacosNode, color: Option<&Color>) {
+        let view = node.as_view();
+        if !glyph_tint::is_spinner(view) {
+            return;
+        }
+        let key = node.view_key();
+        match color {
+            // The prop owns the tint from here on.
+            Some(_) => self.glyph_tints.set_explicit(key),
+            // Back to the sheet's colour, repainted at the next style apply.
+            None => self.glyph_tints.register(key, None),
+        }
+        glyph_tint::set_spinner_tint(view, color);
     }
 
     pub(crate) fn update_text_area_value_impl(&mut self, node: &MacosNode, value: &str) {
@@ -5415,6 +5528,7 @@ impl MacosBackend {
             self.gradient_states.remove(&k);
             self.display_none.forget(&k);
             self.glyph_tints.forget(&k);
+            self.end_observers.remove(&k);
             // A portal container, an overlay window root, a virtualizer or a
             // grid inside the subtree has an ordered teardown of its own
             // (`release_portal`, `release_private_layer_window`, the
@@ -6397,8 +6511,30 @@ impl MacosBackend {
         if let Some(target) =
             callbacks::install_end_observer(self.mtm, view, horizontal, threshold, on_end)
         {
-            self.callback_targets.push(target);
+            self.end_observers.insert(node.view_key(), target.clone());
+            // SAFETY: an `EndReachObserverTarget` is an `NSObject`.
+            self.callback_targets.push(unsafe { Retained::cast::<NSObject>(target) });
         }
+    }
+
+    /// A live `end_reached_threshold`: the observer's zone moves; the next
+    /// scroll sample decides against it.
+    pub(crate) fn update_scroll_end_threshold_impl(&mut self, node: &MacosNode, px: f32) {
+        if let Some(observer) = self.end_observers.get(&node.view_key()) {
+            objc2::DeclaredClass::ivars(&**observer).reach.borrow_mut().set_threshold(px);
+        }
+    }
+
+    pub(crate) fn update_virtualizer_layout_impl(
+        &mut self,
+        node: &MacosNode,
+        layout: runtime_shared::VirtualLayout,
+    ) {
+        virtualizer::set_layout(&self.virtualizer_instances, node.as_view(), layout);
+    }
+
+    pub(crate) fn update_virtualizer_start_threshold_impl(&mut self, node: &MacosNode, px: f32) {
+        virtualizer::set_start_threshold(&self.virtualizer_instances, node.as_view(), px);
     }
 
     pub(crate) fn node_scroll_impl(&self, node: &MacosNode) -> (f32, f32) {
@@ -6532,6 +6668,7 @@ impl MacosBackend {
         // layout pass after the framework's scope drop would invoke
         // released `Signal` closures and panic.
         let view = node.as_view();
+        self.end_observers.remove(&node.view_key());
         virtualizer::release(&mut self.virtualizer_instances, view);
     }
 
@@ -6686,6 +6823,58 @@ impl MacosBackend {
         let node = MacosNode::View(content);
         a11y::apply(&node, a11y, None);
         node
+    }
+
+    /// A live `placement` / `side` / `align` / `offset` /
+    /// `collision_insets`: re-place the mounted portal.
+    pub(crate) fn update_portal_target_impl(
+        &mut self,
+        node: &MacosNode,
+        target: runtime_shared::primitives::portal::PortalTarget,
+    ) {
+        use runtime_shared::primitives::portal::PortalTarget;
+        let key = node.view_key();
+        let Some(layout) = self.layout_of(node.as_view()) else {
+            return;
+        };
+        if !self.portal_roots.contains_key(&key) {
+            return;
+        }
+        let spec = match &target {
+            PortalTarget::Anchor { target: t, side, align, offset, collision_insets } => Some(portal::AnchorSpec {
+                target: t.clone(),
+                side: *side,
+                align: *align,
+                offset: *offset,
+                collision_insets: *collision_insets,
+            }),
+            _ => None,
+        };
+        let rules = match &spec {
+            Some(_) => portal::container_style_for_anchor(),
+            None => portal_container_restyle(&target),
+        };
+        self.layout.set_style(layout, &rules);
+        self.portal_roots.insert(key, rules);
+        match spec {
+            Some(spec) => {
+                // The running tracker reads the pin, so it places against
+                // the new spec on its next frame without hiding the content.
+                let entry = self
+                    .portal_instances
+                    .entry(key)
+                    .or_insert_with(|| portal::PortalEntry { anchor: spec.clone(), tracker: None, pin: None });
+                if let Some(pin) = &entry.pin {
+                    pin.borrow_mut().retarget(&spec);
+                }
+                entry.anchor = spec;
+            }
+            None => {
+                self.portal_instances.remove(&key);
+            }
+        }
+        self.layout.mark_dirty(layout);
+        Self::schedule_layout_pass_impl();
     }
 
     pub(crate) fn release_portal_impl(&mut self, node: &MacosNode) {

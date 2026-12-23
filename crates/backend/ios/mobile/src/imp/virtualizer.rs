@@ -526,7 +526,7 @@ fn apply_content_inset(ds: &VirtualizerDataSource, cv: &UIView, inset: ContentIn
     if old == inset {
         return;
     }
-    let horizontal = ds.ivars().layout.axis.is_horizontal();
+    let horizontal = ds.ivars().layout.get().axis.is_horizontal();
     let at_top = {
         let o: CGPoint = unsafe { msg_send![cv, contentOffset] };
         let adj: UIEdgeInsets = unsafe { msg_send![cv, adjustedContentInset] };
@@ -558,7 +558,7 @@ fn apply_content_inset(ds: &VirtualizerDataSource, cv: &UIView, inset: ContentIn
 /// The end pad as an `(x, y)` offset shift, for the handle's
 /// `scroll_offset` / `scroll_to`.
 pub(crate) fn end_pad_shift(cv: &UIView) -> (f64, f64) {
-    let horizontal = data_source_of(cv).is_some_and(|ds| ds.ivars().layout.axis.is_horizontal());
+    let horizontal = data_source_of(cv).is_some_and(|ds| ds.ivars().layout.get().axis.is_horizontal());
     let pad = end_pad(cv, horizontal);
     if horizontal { (pad, 0.0) } else { (0.0, pad) }
 }
@@ -566,7 +566,7 @@ pub(crate) fn end_pad_shift(cv: &UIView) -> (f64, f64) {
 /// Whether `cv` is at the end of its scroll range
 /// (`virtualizer_anchor::is_at_end`), for the handle.
 pub(crate) fn is_at_end(cv: &UIView) -> bool {
-    let horizontal = data_source_of(cv).is_some_and(|ds| ds.ivars().layout.axis.is_horizontal());
+    let horizontal = data_source_of(cv).is_some_and(|ds| ds.ivars().layout.get().axis.is_horizontal());
     let o: CGPoint = unsafe { msg_send![cv, contentOffset] };
     let b: CGRect = unsafe { msg_send![cv, bounds] };
     let size: CGSize = unsafe { msg_send![cv, contentSize] };
@@ -583,7 +583,7 @@ pub(crate) fn is_at_end(cv: &UIView) -> bool {
 /// for the handle.
 pub(crate) fn scroll_to_end(cv: &UIView) {
     let ds = data_source_of(cv);
-    let horizontal = ds.as_ref().is_some_and(|ds| ds.ivars().layout.axis.is_horizontal());
+    let horizontal = ds.as_ref().is_some_and(|ds| ds.ivars().layout.get().axis.is_horizontal());
     if let Some(driver) = ds.as_ref().and_then(|ds| ds.anchor_driver()) {
         driver.borrow_mut().pin();
     }
@@ -768,7 +768,7 @@ pub(crate) struct VirtualizerDataSourceIvars {
     /// delegate's size-callback has it available without reaching back
     /// into the layout. `AutoFit` resolves against the live container
     /// bounds inside `sizeForItemAt`, so a rotation re-lanes the grid.
-    layout: VirtualLayout,
+    layout: Rc<Cell<VirtualLayout>>,
     /// End-of-scroll observation, when the author asked for one.
     /// Lives HERE rather than on a second delegate object because
     /// UIKit allows exactly one `delegate` and this object already
@@ -996,7 +996,7 @@ declare_class!(
             let offset: CGPoint = unsafe { msg_send![scroll_view, contentOffset] };
             // Without the end pad (see "End anchoring").
             let view: &UIView = unsafe { &*(scroll_view as *const NSObject as *const UIView) };
-            let horizontal = self.ivars().layout.axis.is_horizontal();
+            let horizontal = self.ivars().layout.get().axis.is_horizontal();
             let pad = end_pad(view, horizontal);
             let (x, y) = if horizontal { (offset.x + pad, offset.y) } else { (offset.x, offset.y + pad) };
             crate::imp::ffi_guard::guard_ffi("VirtualizerDataSource::scrollViewDidScroll", || {
@@ -1047,7 +1047,7 @@ declare_class!(
                 bottom: content.bottom + section.bottom,
                 right: content.right + section.right,
             };
-            let layout = self.ivars().layout;
+            let layout = self.ivars().layout.get();
             // Cross-axis extent available to lanes (perpendicular to
             // scroll), then split into `lanes` columns minus gaps. With
             // one lane this is plain list behavior (cell fills the
@@ -1116,7 +1116,7 @@ impl VirtualizerDataSource {
     }
 
     fn geometry<'a>(&'a self, cv: &'a UIView) -> ListGeometry<'a> {
-        ListGeometry { cv, ds: self, horizontal: self.ivars().layout.axis.is_horizontal() }
+        ListGeometry { cv, ds: self, horizontal: self.ivars().layout.get().axis.is_horizontal() }
     }
 
     /// Before a geometry change (see "End anchoring"). Until the
@@ -1151,6 +1151,13 @@ impl VirtualizerDataSource {
         let changed = driver.borrow().viewport_changed(&self.geometry(cv));
         if changed {
             self.anchor_settle(cv);
+        }
+    }
+
+    /// A live `end_reached_threshold`; see `ScrollDelegate::set_end_threshold`.
+    pub(crate) fn set_end_threshold(&self, px: f32) {
+        if let Some(observer) = self.ivars().end.borrow().as_ref() {
+            observer.reach.borrow_mut().set_threshold(px);
         }
     }
 
@@ -1239,7 +1246,7 @@ impl VirtualizerDataSource {
             let cb = self.ivars().callbacks.borrow();
             cb.as_ref().filter(|c| c.measure_sizes).map(|c| RowMeasure {
                 report: c.set_measured_size.clone(),
-                horizontal: self.ivars().layout.axis.is_horizontal(),
+                horizontal: self.ivars().layout.get().axis.is_horizontal(),
                 // SAFETY: `cv` is the live collection view UIKit asked for
                 // this cell; retained for as long as the row is hosted.
                 list: unsafe { Retained::retain(cv as *const NSObject as *mut UIView) }.expect("collection view"),
@@ -1297,7 +1304,7 @@ impl VirtualizerDataSource {
             callbacks: Rc::new(RefCell::new(Some(callbacks))),
             mounts: Rc::new(RefCell::new(HashMap::new())),
             alive: Rc::new(RefCell::new(true)),
-            layout,
+            layout: Rc::new(Cell::new(layout)),
             end: RefCell::new(None),
             known_keys: RefCell::new(None),
             pending: Cell::new(false),
@@ -1663,6 +1670,61 @@ pub(crate) fn create(
     cv
 }
 
+/// The layout `view`'s data source reads, shared so the list's measure sees
+/// a live change.
+pub(crate) fn live_layout(
+    instances: &HashMap<usize, VirtualizerInstance>,
+    view: &UIView,
+) -> Option<Rc<Cell<VirtualLayout>>> {
+    let instance = instances.get(&(view as *const UIView as usize))?;
+    Some(instance.data_source.ivars().layout.clone())
+}
+
+/// A live `lanes`, `gap` or `spacing` (the axis is fixed at creation). Rows
+/// stay mounted; the flow layout is asked for every size again.
+pub(crate) fn set_layout(
+    instances: &HashMap<usize, VirtualizerInstance>,
+    view: &UIView,
+    layout: VirtualLayout,
+) {
+    let Some(instance) = instances.get(&(view as *const UIView as usize)) else {
+        return;
+    };
+    let flow = instance.layout.clone();
+    let _: () = unsafe { msg_send![&flow, setMinimumLineSpacing: layout.main_spacing as CGFloat] };
+    let _: () =
+        unsafe { msg_send![&flow, setMinimumInteritemSpacing: layout.cross_spacing as CGFloat] };
+    let data_source = instance.data_source.clone();
+    data_source.ivars().layout.set(layout);
+    let view: Retained<UIView> =
+        unsafe { Retained::retain(view as *const UIView as *mut UIView) }.expect("retain UIView");
+    // Deferred, as `data_changed` is: this runs under the backend's borrow,
+    // and re-laying the list out mounts and releases rows.
+    runtime_shared::scheduling::schedule_microtask(move || {
+        if !*data_source.ivars().alive.borrow() {
+            return;
+        }
+        data_source.anchor_before(&view);
+        invalidate_item_sizes(&flow);
+        let _: () = unsafe { msg_send![&view, layoutIfNeeded] };
+        data_source.anchor_settle(&view);
+    });
+}
+
+/// A live `start_reached_threshold`, for a list that watches its start.
+pub(crate) fn set_start_threshold(
+    instances: &HashMap<usize, VirtualizerInstance>,
+    view: &UIView,
+    px: f32,
+) {
+    let driver = instances
+        .get(&(view as *const UIView as usize))
+        .and_then(|i| i.data_source.anchor_driver());
+    if let Some(driver) = driver {
+        driver.borrow_mut().set_start_threshold(px);
+    }
+}
+
 /// Schedule the collection view's update to the list's new data. The
 /// update itself is [`VirtualizerDataSource::apply_data_change`]: a keyed
 /// `performBatchUpdates` that keeps every unchanged surviving row mounted,
@@ -1891,7 +1953,7 @@ mod tests {
         // And the data source must remember the orientation so the
         // size-callback reads the correct axis.
         assert!(
-            instance.data_source.ivars().layout.axis.is_horizontal(),
+            instance.data_source.ivars().layout.get().axis.is_horizontal(),
             "horizontal=true must set the data source's layout axis so \
              `sizeForItemAt` returns axis-swapped sizes"
         );
@@ -1936,7 +1998,7 @@ mod tests {
 
         // The data source carries the lane count for `sizeForItemAt`.
         assert_eq!(
-            instance.data_source.ivars().layout.lanes,
+            instance.data_source.ivars().layout.get().lanes,
             Lanes::Fixed(3),
             "grid lane count must reach the data source"
         );

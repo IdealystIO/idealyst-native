@@ -1262,6 +1262,18 @@ declare_class!(
     }
 
     unsafe impl IdealystSelectableText {
+        /// A switchable `text` with selection turned off takes touches only
+        /// over its link runs, as a label does.
+        #[method(pointInside:withEvent:)]
+        fn point_inside(&self, point: CGPoint, event: *mut NSObject) -> bool {
+            let selectable: bool = unsafe { msg_send![self, isSelectable] };
+            if selectable {
+                unsafe { msg_send![super(self), pointInside: point, withEvent: event] }
+            } else {
+                self.link_at(point).is_some()
+            }
+        }
+
         #[method(setTextInsets:)]
         fn set_text_insets(&self, insets: TextInsets) {
             self.ivars().insets.set(insets);

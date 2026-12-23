@@ -1203,8 +1203,8 @@ impl FlippedView {
     /// `InputOps::mark_preserves_focus`; consulted (self + ancestors) by
     /// `mouse_down`'s blur-on-outside-click resign via
     /// [`subtree_preserves_focus`].
-    pub(crate) fn set_preserves_focus(&self) {
-        self.ivars().preserves_focus.set(true);
+    pub(crate) fn set_preserves_focus(&self, preserve: bool) {
+        self.ivars().preserves_focus.set(preserve);
     }
 
     /// Map `StyleRules::pointer_events` onto this host. Called by
@@ -2688,6 +2688,15 @@ pub(crate) fn text_area_placeholder_height(view: &NSView, view_w: CGFloat) -> Op
 pub(crate) fn sync_text_area_placeholder(view: &NSView) {
     if let Some(tv) = as_idealyst_text_view(view) {
         tv.sync_placeholder();
+    }
+}
+
+/// Set a `text_area`'s placeholder text if `view` is an [`IdealystTextView`];
+/// no-op for any other view.
+pub(crate) fn set_text_area_placeholder(view: &NSView, text: Option<&str>) {
+    if let Some(tv) = as_idealyst_text_view(view) {
+        // SAFETY: AppKit views are only touched on the main thread.
+        tv.set_placeholder(unsafe { MainThreadMarker::new_unchecked() }, text);
     }
 }
 

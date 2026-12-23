@@ -153,6 +153,8 @@ pub struct VirtState {
     /// An inset set since the last layout, applied by [`after_layout`]
     /// after it captures the reader's place under the old one.
     pending_inset: Option<ContentInset>,
+    /// A live layout and overscan, applied the same way.
+    pending_layout: Option<(VirtualLayout, f32)>,
     /// Offset at the last edge sample, to tell the reader's scrolling
     /// from a still frame.
     sampled_offset: f32,
@@ -422,6 +424,7 @@ pub(crate) fn create(
         end_pad: 0.0,
         inset: ContentInset::default(),
         pending_inset: None,
+        pending_layout: None,
         sampled_offset: 0.0,
         pending: None,
         driver: None,
@@ -449,6 +452,25 @@ pub(crate) fn set_content_inset(scroller: &WgpuNode, inset: ContentInset) {
     if let Some(s) = state_of(scroller) {
         s.borrow_mut().pending_inset = Some(inset);
         crate::scheduler::request_redraw();
+    }
+}
+
+/// A live `overscan`, `lanes`, `gap` or `spacing` (the axis is fixed at
+/// creation): a geometry change for the next frame's layout step, which
+/// holds the reader's place across it.
+pub(crate) fn set_layout(scroller: &WgpuNode, layout: VirtualLayout, overscan: f32) {
+    if let Some(s) = state_of(scroller) {
+        s.borrow_mut().pending_layout = Some((layout, overscan));
+        crate::scheduler::request_redraw();
+    }
+}
+
+/// A live `start_reached_threshold`, for a list that watches its start.
+pub(crate) fn set_start_threshold(scroller: &WgpuNode, px: f32) {
+    if let Some(s) = state_of(scroller) {
+        if let Some(driver) = s.borrow_mut().driver.as_mut() {
+            driver.set_start_threshold(px);
+        }
     }
 }
 
@@ -834,6 +856,11 @@ fn read_back(rc: &Rc<RefCell<WgpuBackend>>, content: &WgpuNode) -> bool {
         s.laid_out = true;
         if let Some(inset) = s.pending_inset.take().filter(|i| *i != s.inset) {
             s.inset = inset;
+            changed = true;
+        }
+        if let Some((layout, overscan)) = s.pending_layout.take() {
+            s.layout = layout;
+            s.overscan = overscan;
             changed = true;
         }
         let lanes = s.layout.lanes.resolve(cross, s.layout.cross_spacing);

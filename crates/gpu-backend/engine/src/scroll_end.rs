@@ -36,6 +36,15 @@ pub(crate) fn observe(
     });
 }
 
+/// A live `end_reached_threshold`, read at the next sample.
+pub(crate) fn set_threshold(b: &mut WgpuBackend, scroller: &WgpuNode, px: f32) {
+    for watcher in &mut b.scroll_end_watchers {
+        if watcher.scroller.upgrade().is_some_and(|n| Rc::ptr_eq(&n, scroller)) {
+            watcher.reach.set_threshold(px);
+        }
+    }
+}
+
 /// Sample every watched scroller against this frame's layout, then call
 /// the arrivals with the backend unborrowed (they are author code).
 pub(crate) fn sample(rc: &Rc<RefCell<WgpuBackend>>) {
