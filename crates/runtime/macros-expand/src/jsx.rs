@@ -658,13 +658,26 @@ fn emit_view(props: &[&Prop], children: Option<&[JsxNode]>) -> TokenStream2 {
     let kids = children.unwrap_or(&[]);
     let parts = kids.iter().map(emit_node);
     let setters = builder_calls(props, crate::ui::prim_surface("view").table);
+    // `container={true}`: the same bool-literal rule as `ui!`. A string
+    // attribute (`container="true"`) is not a bool literal either.
+    let container = match props.iter().find(|p| p.name == "container") {
+        None => Ok(TokenStream2::new()),
+        Some(p) => match &p.value {
+            PropValue::Expr(e) => crate::ui::container_call(Some((&p.name, e))),
+            PropValue::Str(s) => crate::ui::container_call(Some((&p.name, &syn::parse_quote!(#s)))),
+        },
+    };
+    let container = match container {
+        Ok(c) => c,
+        Err(e) => return quote! {{ #e ::runtime_core::view(::std::vec::Vec::new()) }},
+    };
     quote! {
         ::runtime_core::view({
             let mut __c: ::std::vec::Vec<::runtime_core::Element>
                 = ::std::vec::Vec::new();
             #( ::runtime_core::ChildList::append_to(#parts, &mut __c); )*
             __c
-        }) #setters
+        }) #setters #container
     }
 }
 
@@ -893,6 +906,22 @@ mod tests {
         let out = parse_and_emit(quote! { <view on_tuch={t}></view> });
         assert!(out.contains("`view` has no prop `on_tuch`"), "{out}");
         assert!(out.contains("did you mean `on_touch`?"), "{out}");
+    }
+
+    /// `<view container={true}>` lowers as `ui!`'s `view(container =
+    /// true)` does: `true` chains `.container()`, `false` chains nothing,
+    /// and a non-literal (or a string attribute) is a compile error.
+    #[test]
+    fn jsx_view_container_takes_a_bool_literal() {
+        let out = parse_and_emit(quote! { <view container={true}></view> });
+        assert!(out.contains(". container ()"), "{out}");
+        let out = parse_and_emit(quote! { <view container={false}></view> });
+        assert!(!out.contains(". container"), "{out}");
+        assert!(!out.contains("compile_error"), "{out}");
+        for src in [quote! { <view container={flag}></view> }, quote! { <view container="true"></view> }] {
+            let out = parse_and_emit(src);
+            assert!(out.contains("takes `true` or `false` as a literal"), "{out}");
+        }
     }
 
     #[test]

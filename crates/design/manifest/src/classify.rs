@@ -46,6 +46,22 @@ fn by_primitive(primitive: &str, prop: &str) -> Option<(PropKind, Data)> {
             PropKind::Opaque,
             no(CodeExpression, "a computed source set; the model names one image in `src`"),
         ),
+        ("image", "bytes") => (
+            PropKind::Opaque,
+            no(CodeExpression, "encoded image bytes, which the model doesn't hold; it names an image in `src`"),
+        ),
+        // `alt` takes a live source too; this is its closure-only twin.
+        ("image", "alt_reactive") => (PropKind::Opaque, no(CodeExpression, "a closure; the model binds `alt` instead")),
+        ("text_input", "placeholder_reactive") => {
+            (PropKind::Opaque, no(CodeExpression, "the live twin of `placeholder`; the model sets `placeholder`"))
+        }
+        // Set through the `styled_text(runs)` constructor, which the
+        // `text` tag has no spelling for, and the model has no form for a
+        // list of `TextRun` records yet.
+        ("text", "runs") => (
+            PropKind::Opaque,
+            no(CodeExpression, "a `TextRun` list, set through `styled_text(runs)`; the model has no form for styled runs yet"),
+        ),
         // `ImageSize`, written as a `(width, height)` pair.
         ("image", "intrinsic_size") => (PropKind::Tuple { items: vec![NUMBER, NUMBER] }, Data::Yes),
         ("link", "route") => (PropKind::Route, Data::Yes),
@@ -96,7 +112,7 @@ fn by_type(ty: &str) -> Option<(PropKind, Data)> {
         "String" | "TextSource" | "impl IntoValue<String>" | "impl Into<Reactive<Option<String>>>"
         | "Signal<String>" => (PropKind::Text, Data::Yes),
         "IconData" | "Option<IconData>" => (PropKind::Icon, Data::Yes),
-        "Color" | "impl IntoValue<Color>" => (PropKind::Color, Data::Yes),
+        "Color" | "impl IntoValue<Color>" | "impl Into<Reactive<Option<Color>>>" => (PropKind::Color, Data::Yes),
         "Action" | "Fn()" | "impl Fn()" => (event(vec![]), Data::Yes),
         "Fn(bool)" => (event(vec![PropKind::Bool]), Data::Yes),
         "Fn(String)" => (event(vec![PropKind::Text]), Data::Yes),

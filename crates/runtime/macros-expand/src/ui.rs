@@ -883,8 +883,44 @@ fn emit_view(props: &[Prop], children: Option<&[UiNode]>) -> TokenStream2 {
     // none of its props let `on_touch`, `on_hover`, `on_wheel`,
     // `safe_area`, `bind`, … compile and reach nothing.
     let setters = builder_calls(props, VIEW_BUILDER_PROPS);
-    quote! {
-        ::runtime_core::view(::runtime_core::__children() #( .child(#parts) )* .done()) #setters
+    match container_call(props.iter().find(|p| p.name == "container").map(|p| (&p.name, &p.value))) {
+        Ok(container) => quote! {
+            ::runtime_core::view(::runtime_core::__children() #( .child(#parts) )* .done()) #setters #container
+        },
+        Err(e) => quote! {{ #e ::runtime_core::view(::std::vec::Vec::new()) }},
+    }
+}
+
+/// `view(container = true | false)`, shared with `jsx!`'s
+/// `<view container={true}>`. `GlueView::container()` takes no value: a
+/// view is a container-query context from mount or it isn't, so the
+/// inline prop takes a bool LITERAL. `true` lowers to `.container()`,
+/// `false` to nothing, and anything else is a compile error. Without a
+/// literal, `container = flag` would have to pick at build time from a
+/// value the author may expect to be live, and the design tool's
+/// codegen writes this prop inline, so it needs a spelling at all.
+pub(crate) fn container_call(prop: Option<(&Ident, &syn::Expr)>) -> Result<TokenStream2, TokenStream2> {
+    let Some((name, mut value)) = prop else { return Ok(TokenStream2::new()) };
+    // `jsx!`'s `container={true}` arrives as the block `{ true }`.
+    loop {
+        match value {
+            syn::Expr::Block(b) if b.block.stmts.len() == 1 => match &b.block.stmts[0] {
+                syn::Stmt::Expr(e, None) => value = e,
+                _ => break,
+            },
+            syn::Expr::Paren(p) => value = &p.expr,
+            _ => break,
+        }
+    }
+    match value {
+        syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Bool(b), .. }) if b.value => Ok(quote! { .container() }),
+        syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Bool(_), .. }) => Ok(TokenStream2::new()),
+        _ => {
+            let msg = "`view(container = …)` takes `true` or `false` as a literal: whether a view \
+                       is a container-query context is fixed when it mounts. Write \
+                       `container = true`, or chain `.container()` after the call";
+            Err(quote::quote_spanned! { name.span() => ::std::compile_error!(#msg); })
+        }
     }
 }
 
@@ -1179,13 +1215,10 @@ const VIEW_BUILDER_PROPS: &[&str] = &[
 ];
 
 /// `GlueView` setters with no inline spelling, and what to write instead.
-const VIEW_BUILDER_ONLY: &[(&str, &str)] = &[
-    ("container", "`container` takes no value — chain `.container()` after the `view(…)` call"),
-    (
-        "on_mount",
-        "`on_mount` takes a `FnOnce(&ViewHandle)` — chain `.on_mount(…)` after the `view(…)` call",
-    ),
-];
+const VIEW_BUILDER_ONLY: &[(&str, &str)] = &[(
+    "on_mount",
+    "`on_mount` takes a `FnOnce(&ViewHandle)` — chain `.on_mount(…)` after the `view(…)` call",
+)];
 
 /// `keyboard_avoiding_view`'s inline setters on `GlueKeyboardAvoidingView`.
 const KEYBOARD_AVOIDING_VIEW_BUILDER_PROPS: &[&str] = &["behavior", "animated", "safe_area", "bind"];
@@ -1334,7 +1367,8 @@ pub(crate) fn prim_surface(canonical: &str) -> PrimSurface {
         takes_children,
     };
     match canonical {
-        "view" => s(COMMON_PROPS, &[], VIEW_BUILDER_PROPS, VIEW_BUILDER_ONLY, true),
+        // `container` is the emitter's own: a bool literal, see `container_call`.
+        "view" => s(COMMON_PROPS, &["container"], VIEW_BUILDER_PROPS, VIEW_BUILDER_ONLY, true),
         "keyboard_avoiding_view" => {
             s(COMMON_PROPS, &[], KEYBOARD_AVOIDING_VIEW_BUILDER_PROPS, &[], true)
         }
@@ -3188,11 +3222,26 @@ mod tests {
         }
     }
 
+    /// The design tool's codegen writes `view(container = true)`, which
+    /// used to be a compile error (`container` was builder-only). It takes
+    /// a bool literal: `true` chains `.container()`, `false` nothing, and
+    /// anything else is a compile error naming the rule.
+    #[test]
+    fn regression_view_container_has_an_inline_spelling() {
+        let out = parse_and_emit(quote::quote! { view(container = true) {} });
+        assert!(out.contains(". container ()"), "{out}");
+        assert!(!out.contains("compile_error"), "{out}");
+        let out = parse_and_emit(quote::quote! { view(container = false) {} });
+        assert!(!out.contains(". container"), "{out}");
+        let out = parse_and_emit(quote::quote! { view(container = flag) {} });
+        assert!(out.contains("takes `true` or `false` as a literal"), "{out}");
+    }
+
     /// A builder-only setter written inline gets told what to write.
     #[test]
     fn a_builder_only_setter_inline_says_what_to_write_instead() {
-        let out = parse_and_emit(quote::quote! { view(container = true) {} });
-        assert!(out.contains("chain `.container()`"), "{out}");
+        let out = parse_and_emit(quote::quote! { view(on_mount = f) {} });
+        assert!(out.contains("chain `.on_mount(…)`"), "{out}");
     }
 
     /// Duplicates, conflicting pairs, a lone slider bound and a dropped
@@ -3408,6 +3457,66 @@ mod tests {
             }
         }
         assert!(total > 40, "found only {total} glue setters — parser drifted from glue.rs");
+    }
+
+    /// Catalog props a primitive's `ui!` tag doesn't take, with why. The
+    /// catalog describes the primitive, and these are set some other way.
+    const CATALOG_NOT_INLINE: &[(&str, &str, &str)] = &[(
+        "text",
+        "runs",
+        "set through the `styled_text(runs)` constructor; the tag has no spelling for it yet",
+    )];
+
+    /// The catalog's primitive table (what `describe`/`list` and the
+    /// design manifest show) names exactly the props each `ui!` tag takes.
+    /// With `setter_tables_cover_every_glue_setter` (prop surface ↔ glue
+    /// setters) this ties the catalog to the builders. Bug #3902: the
+    /// table had fallen behind (`view`'s `container` and `focusable`,
+    /// `text_input`'s `placeholder_color` and `content_sensitivity`, the
+    /// overlays' `layer`, …), and listed a `ref` on primitives whose tag
+    /// rejects `bind`.
+    ///
+    /// Both directions, by name: every catalog prop is accepted inline
+    /// (or is builder-only, or is in [`CATALOG_NOT_INLINE`]), and every
+    /// prop the emitter or the builder table lowers is in the catalog.
+    /// The common a11y and automation props are one `accessibility` row
+    /// in the catalog, so they're only checked in the first direction.
+    /// The catalog's `ref` row is the tag's `bind`.
+    #[test]
+    fn regression_3902_catalog_props_match_the_inline_prop_surface() {
+        let catalog: Vec<_> = mcp_catalog::primitives().collect();
+        assert!(catalog.len() >= PRIMITIVE_GLUE_TYPES.len(), "the catalog's inventory came up short: {}", catalog.len());
+        let mut problems = Vec::new();
+        for (prim, _) in PRIMITIVE_GLUE_TYPES {
+            let Some(entry) = catalog.iter().find(|e| e.name == *prim) else {
+                problems.push(format!("`{prim}` is a `ui!` tag with no catalog entry"));
+                continue;
+            };
+            let surface = prim_surface(prim);
+            let names: Vec<&str> = entry.props.iter().map(|p| if p.name == "ref" { "bind" } else { p.name }).collect();
+            for (i, n) in names.iter().enumerate() {
+                if names[..i].contains(n) {
+                    problems.push(format!("the catalog lists `{prim}.{n}` twice"));
+                    continue;
+                }
+                let ok = if *n == "children" {
+                    surface.takes_children
+                } else {
+                    surface.accepts(n)
+                        || surface.builder_only.iter().any(|(b, _)| b == n)
+                        || CATALOG_NOT_INLINE.iter().any(|(p, c, _)| p == prim && c == n)
+                };
+                if !ok {
+                    problems.push(format!("the catalog lists `{prim}.{n}`, which `{prim}(…)` in `ui!` rejects"));
+                }
+            }
+            for n in surface.own.iter().chain(surface.table) {
+                if !names.contains(n) {
+                    problems.push(format!("`{prim}({n} = …)` lowers inline but the catalog doesn't list it"));
+                }
+            }
+        }
+        assert!(problems.is_empty(), "catalog and `prim_surface` disagree:\n{}", problems.join("\n"));
     }
 
     /// Regression: `icon(draw_in = expr)` evaluated `expr` TWICE.

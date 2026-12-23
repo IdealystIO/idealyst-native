@@ -16,7 +16,14 @@
 //! both directions, so a primitive cannot be catalogued without a tag (or
 //! a stated reason it has none).
 //!
-//! Drift between this table and the framework is caught by the
+//! Each tagged primitive's prop NAMES are pinned to the `ui!` prop
+//! surface by `regression_3902_catalog_props_match_the_inline_prop_surface`
+//! (`runtime-macros-expand`, ui.rs), which in turn is pinned to the glue
+//! setters. Prop types and docs are hand-kept: the design manifest
+//! classifies each prop by its `type_str`, so write the glue setter's real
+//! parameter type. A `ref` row means the tag takes `bind = r`.
+//!
+//! Other drift between this table and the framework is caught by the
 //! `.claude/audits/mcp-catalog-drift.md` audit. The emission/round-trip
 //! coverage lives in `tests/registers_component.rs`, which asserts a core
 //! subset is present rather than an exhaustive match — precisely so
@@ -49,7 +56,7 @@ inventory::submit! {
     PrimitiveEntry {
         name: "view",
         pascal_name: "View",
-        docs: "Container primitive — holds zero or more child primitives in a layout box. Maps to UIView (iOS), FrameLayout (Android), <div> (web), and NSView (macOS). Supports per-side safe-area opt-in via `safe_area`, raw touch via `on_touch`, wheel via `on_wheel`, hover via `on_hover`, keyboard focus-within via `on_focus`, and OS file drops via `on_file_drop` — all inline props. Like every primitive, `view` rejects a prop it does not have at compile time (a typo like `on_tuch` is an error naming the valid props), where it used to drop it silently.",
+        docs: "Container primitive — holds zero or more child primitives in a layout box. Maps to UIView (iOS), FrameLayout (Android), <div> (web), and NSView (macOS). Supports per-side safe-area opt-in via `safe_area`, container queries via `container = true`, keyboard focus of its own via `focusable` (then `on_key_down`/`on_key_up`/`on_text`/`on_focus_change`), raw touch via `on_touch`, wheel via `on_wheel`, hover via `on_hover`, keyboard focus-within via `on_focus`, and OS file drops via `on_file_drop` — all inline props. Like every primitive, `view` rejects a prop it does not have at compile time (a typo like `on_tuch` is an error naming the valid props), where it used to drop it silently.",
         props: &[
             PropFieldSpec {
                 name: "children",
@@ -100,6 +107,48 @@ inventory::submit! {
                 type_str: "bool",
                 doc: "Focus-preserving press region: presses inside this subtree do NOT blur the focused text input / dismiss the soft keyboard. For surfaces that belong to a focused input — a combobox's anchored option menu, an input adornment — so a close-on-blur can't tear them down mid-press. Delivered on web (canceled capture-phase pointerdown), macOS (outside-click resign exemption), iOS (keyboard-dismiss tap exemption); no-op elsewhere.",
                 constraint: "inline prop or builder method `.preserves_focus(true)` — also available on `pressable`",
+            },
+            PropFieldSpec {
+                name: "focusable",
+                type_str: "impl IntoValue<bool>",
+                doc: "Make this view a keyboard focus target: a tab stop, and a pointer press on it takes focus. Without it the view can't be focused, so `on_key_down`, `on_key_up`, `on_text` and `on_focus_change` never fire. Reactive: turning it off while the view has focus blurs it. Move focus from code with `ViewHandle::focus` (`bind = r`, then `r.with(|h| h.focus())`).",
+                constraint: "inline prop or builder method `.focusable(..)`",
+            },
+            PropFieldSpec {
+                name: "on_key_down",
+                type_str: "Fn(&KeyEvent) -> KeyOutcome",
+                doc: "Every key press (and auto-repeat) while this `focusable` view holds focus, with the same `KeyEvent` a text field's `on_key_down` gets (selection offsets are `0`). Runs before the app's `on_key` listeners, which still hear the key. Return `KeyOutcome::PreventDefault` to stop the platform's default: Tab moving focus, Space and the arrows scrolling the page on web, Escape closing an overlay, and the key becoming `on_text`.",
+                constraint: "inline prop or builder method `.on_key_down(..)`",
+            },
+            PropFieldSpec {
+                name: "on_key_up",
+                type_str: "Fn(&KeyEvent) -> KeyOutcome",
+                doc: "Every key release while this `focusable` view holds focus.",
+                constraint: "inline prop or builder method `.on_key_up(..)`",
+            },
+            PropFieldSpec {
+                name: "on_text",
+                type_str: "Fn(&TextEvent)",
+                doc: "Text put into this `focusable` view while it holds focus: a typed character whose `on_key_down` didn't prevent it, an input method's commit, dictation or a paste. Setting it makes the view a text client, so a phone raises its soft keyboard when the view takes focus, and `text_entry_focused()` is `true` while it has it. The view keeps no text: each event is only the new text.",
+                constraint: "inline prop or builder method `.on_text(..)`",
+            },
+            PropFieldSpec {
+                name: "on_focus_change",
+                type_str: "Fn(bool)",
+                doc: "This `focusable` view's own focus, whatever moved it (a press, Tab, `ViewHandle::focus`): `true` when it takes focus, `false` when it loses it. `on_focus` is different: it is focus-within and counts keyboard focus only.",
+                constraint: "inline prop or builder method `.on_focus_change(..)`",
+            },
+            PropFieldSpec {
+                name: "container",
+                type_str: "bool",
+                doc: "Make this view a container-query context: `container (min_width: …)` blocks in the sheets of nodes inside it resolve against the nearest such ancestor's width (web: `container-type` and `@container`). A node with no container ancestor never applies its container blocks. Fixed at mount.",
+                constraint: "a bool LITERAL inline (`container = true`; `false` is the same as leaving it out; anything else is a compile error), or chain `.container()` after the call",
+            },
+            PropFieldSpec {
+                name: "on_mount",
+                type_str: "FnOnce(&ViewHandle)",
+                doc: "Runs once when the view mounts on a live host, with its handle, before its first frame. Never runs in a server render (SSR, SSG). Composes with `bind` (both get the handle, `bind` first).",
+                constraint: "builder only: chain `.on_mount(..)` after the call",
             },
             COMMON_ACCESSIBILITY_FIELD,
         ],
@@ -167,6 +216,18 @@ inventory::submit! {
                 doc: "`selectable = true`: the reader can select and copy the text with the platform's own selection (Android and iOS: long-press, handles, the copy menu; web: `user-select: text`, which also overrides a `user-select: none` ancestor). Read when the text mounts. Native labels are not selectable without it; macOS does not select yet. A selectable text takes its own touches, so inside a pressable a press on it selects rather than presses. For text a reader needs to copy — a code, an address, an error message.",
                 constraint: "static at mount (Android realizes a selectable text as a different widget)",
             },
+            PropFieldSpec {
+                name: "on_link",
+                type_str: "Fn(String) -> LinkAction",
+                doc: "Handles this text's link runs (`TextRun::with_link`): gets the activated run's target, returns `LinkAction::Handled` to stop there or `LinkAction::Open` to let the platform default open it. Without one, every link opens. Read when the text mounts.",
+                constraint: "inline prop or builder method `.on_link(..)` (a `LinkHandler`)",
+            },
+            PropFieldSpec {
+                name: "runs",
+                type_str: "impl IntoTextRuns",
+                doc: "Inline-styled runs: one text node whose ranges carry their own style deltas, bold, colour, underline or a link (`TextRun`). A `Vec<TextRun>` is static; a closure returning one is reactive and re-realizes in place when the signals it reads change. Replaces `content`.",
+                constraint: "constructor only: `styled_text(runs)` instead of `text(..)`; the `text` tag in `ui!` has no `runs` prop",
+            },
             COMMON_STYLE_FIELD,
             COMMON_REF_FILL_FIELD,
             COMMON_ACCESSIBILITY_FIELD,
@@ -209,8 +270,8 @@ inventory::submit! {
             },
             PropFieldSpec {
                 name: "disabled",
-                type_str: "Option<impl Fn() -> bool>",
-                doc: "Reactive disabled flag. Flips the `DISABLED` state bit + tells the backend to mark the widget inert.",
+                type_str: "impl IntoValue<bool>",
+                doc: "Disabled flag, a plain bool or a live source (closure/Signal). Flips the `DISABLED` state bit + tells the backend to mark the widget inert.",
                 constraint: "",
             },
             COMMON_STYLE_FIELD,
@@ -310,6 +371,18 @@ inventory::submit! {
                 type_str: "impl IntoValue<String>",
                 doc: "Accessible description — static, or a closure/signal for a live one (swapped in place).",
                 constraint: "",
+            },
+            PropFieldSpec {
+                name: "alt_reactive",
+                type_str: "impl Fn() -> Option<String>",
+                doc: "Alt text from a closure; `None` leaves it out. `alt` takes a live source too, so prefer it.",
+                constraint: "inline prop or builder method `.alt_reactive(..)`",
+            },
+            PropFieldSpec {
+                name: "bytes",
+                type_str: "impl IntoValue<ImageBytes>",
+                doc: "Encoded image bytes (`Rc<[u8]>`), static or reactive. Each new value replaces the bitmap in place and is never cached by key.",
+                constraint: "give one of `src`, `asset`, `bytes` (compile error otherwise); outside `ui!` the constructor is `image_bytes(bytes)`",
             },
             PropFieldSpec {
                 name: "srcset",
@@ -429,9 +502,27 @@ inventory::submit! {
             },
             PropFieldSpec {
                 name: "placeholder",
-                type_str: "impl Into<Reactive<Option<String>>>",
-                doc: "Placeholder shown when the value is empty. A plain String is static; a Signal/rx! makes it live.",
+                type_str: "String",
+                doc: "Static placeholder shown when the value is empty. For a live one use `placeholder_reactive`.",
                 constraint: "",
+            },
+            PropFieldSpec {
+                name: "placeholder_reactive",
+                type_str: "impl Into<Reactive<Option<String>>>",
+                doc: "Live placeholder: a Signal/Memo/`rx!` source re-applies in place; `None` shows none.",
+                constraint: "inline prop or builder method `.placeholder_reactive(..)`",
+            },
+            PropFieldSpec {
+                name: "placeholder_color",
+                type_str: "impl Into<Reactive<Option<Color>>>",
+                doc: "The placeholder's ink, a colour or a live source; `None` leaves the toolkit's own. A live source re-applies in place.",
+                constraint: "inline prop or builder method `.placeholder_color(..)`",
+            },
+            PropFieldSpec {
+                name: "content_sensitivity",
+                type_str: "impl Into<Reactive<ContentSensitivity>>",
+                doc: "Whether the field holds something a screen share must not show: ContentSensitivity::{Auto, Sensitive, NotSensitive}. Android 15+ blanks the whole window in a capture while a sensitive field is on screen, and counts every password field as sensitive; `NotSensitive` lets a field show (a kiosk supported over live video). `Auto` follows the app's `content_sensitivity` setting, else Android's rule. A plain value or a live source; the other platforms ignore it.",
+                constraint: "inline prop or builder method `.content_sensitivity(..)`",
             },
             PropFieldSpec {
                 name: "secure",
@@ -494,7 +585,6 @@ inventory::submit! {
                 constraint: "`bind = r` inline, or the `.bind(r)` builder method",
             },
             COMMON_STYLE_FIELD,
-            COMMON_REF_FILL_FIELD,
             COMMON_ACCESSIBILITY_FIELD,
         ],
         category: PrimitiveCategory::Input,
@@ -552,6 +642,12 @@ inventory::submit! {
                 constraint: "",
             },
             PropFieldSpec {
+                name: "placeholder_color",
+                type_str: "impl Into<Reactive<Option<Color>>>",
+                doc: "The placeholder's ink, as on `text_input`: a colour or a live source; `None` leaves the toolkit's own.",
+                constraint: "inline prop or builder method `.placeholder_color(..)`",
+            },
+            PropFieldSpec {
                 name: "min_rows",
                 type_str: "u32",
                 doc: "The fewest rows the area shows before it grows with its content.",
@@ -585,10 +681,9 @@ inventory::submit! {
                 name: "ref",
                 type_str: "Ref<TextAreaHandle>",
                 doc: "Imperative handle: focus(), blur(), select_all(), insert_text(text), and the caret: value(), selection() -> Option<Range<usize>>, set_selection(range), replace_range(range, text), caret_rect(), caret_anchor() (an AnchorTarget for an anchored_overlay at the caret). Ranges are byte ranges into the value. focus() is attach-safe (applies once the field is attached).",
-                constraint: "",
+                constraint: "`bind = r` inline, or the `.bind(r)` builder method",
             },
             COMMON_STYLE_FIELD,
-            COMMON_REF_FILL_FIELD,
             COMMON_ACCESSIBILITY_FIELD,
         ],
         category: PrimitiveCategory::Input,
@@ -622,7 +717,6 @@ inventory::submit! {
                 constraint: "",
             },
             COMMON_STYLE_FIELD,
-            COMMON_REF_FILL_FIELD,
             COMMON_ACCESSIBILITY_FIELD,
         ],
         category: PrimitiveCategory::Input,
@@ -744,7 +838,6 @@ inventory::submit! {
                 constraint: "",
             },
             COMMON_STYLE_FIELD,
-            COMMON_REF_FILL_FIELD,
             COMMON_ACCESSIBILITY_FIELD,
         ],
         category: PrimitiveCategory::Input,
@@ -778,7 +871,6 @@ inventory::submit! {
                 constraint: "",
             },
             COMMON_STYLE_FIELD,
-            COMMON_REF_FILL_FIELD,
             COMMON_ACCESSIBILITY_FIELD,
         ],
         category: PrimitiveCategory::Display,
@@ -914,7 +1006,6 @@ inventory::submit! {
                 constraint: "inline prop or builder method `.on_at_end(..)`",
             },
             COMMON_STYLE_FIELD,
-            COMMON_REF_FILL_FIELD,
             COMMON_ACCESSIBILITY_FIELD,
         ],
         category: PrimitiveCategory::Advanced,
@@ -954,7 +1045,6 @@ inventory::submit! {
                 constraint: "builder-only — chain `.on_handle(…)` after the call",
             },
             COMMON_STYLE_FIELD,
-            COMMON_REF_FILL_FIELD,
             COMMON_ACCESSIBILITY_FIELD,
         ],
         category: PrimitiveCategory::Advanced,
@@ -1093,7 +1183,6 @@ inventory::submit! {
                 constraint: "",
             },
             COMMON_STYLE_FIELD,
-            COMMON_REF_FILL_FIELD,
             COMMON_ACCESSIBILITY_FIELD,
         ],
         category: PrimitiveCategory::Composition,
@@ -1125,7 +1214,7 @@ inventory::submit! {
     PrimitiveEntry {
         name: "presence",
         pascal_name: "Presence",
-        docs: "THE canonical primitive for animated show/hide. Wrap children whose mount/unmount should animate — the framework applies the `enter` state before first paint then interpolates to rest, and on hide plays the `exit` state before actually dropping the subtree. This is the DECLARATIVE animation tool (contrast the imperative `animated!` value driver): reach for `presence` whenever a panel/modal/toast should fade or slide in and out. The prop is `present` (a reactive `Fn() -> bool`) — NOT `when` (that's the `when` control-flow primitive; `presence(when = …)` is a compile error naming the valid props). `enter`/`exit` are `PresenceAnim` values built from a `PresenceState` (opacity + 2D translate + uniform scale — the cross-backend-cheap vocabulary) plus a duration and `Easing`. LAYOUT-TRANSPARENT on every backend: presence adds no box of its own, so its child lays out exactly as if it were the direct child of presence's parent — a `position: Absolute` child's insets resolve against presence's parent (put the absolute layer INSIDE presence; no extra absolute-fill wrapper needed), a `flex_grow` child fills, and a column of presence-wrapped toasts keeps its `gap`. The enter/exit transform animates the child itself.",
+        docs: "THE canonical primitive for animated show/hide. Wrap children whose mount/unmount should animate — the framework applies the `enter` state before first paint then interpolates to rest, and on hide plays the `exit` state before actually dropping the subtree. This is the DECLARATIVE animation tool (contrast the imperative `animated!` value driver): reach for `presence` whenever a panel/modal/toast should fade or slide in and out. The prop is `present` (a reactive `Fn() -> bool`) — NOT `when` (that's the `when` control-flow primitive; `presence(when = …)` is a compile error naming the valid props). `enter`/`exit` are `PresenceAnim` values built from a `PresenceState` (opacity + 2D translate + uniform scale — the cross-backend-cheap vocabulary) plus a duration and `Easing`. LAYOUT-TRANSPARENT on every backend: presence adds no box of its own, so its child lays out exactly as if it were the direct child of presence's parent — a `position: Absolute` child's insets resolve against presence's parent (put the absolute layer INSIDE presence; no extra absolute-fill wrapper needed), a `flex_grow` child fills, and a column of presence-wrapped toasts keeps its `gap`. The enter/exit transform animates the child itself. Having no box, it takes no style: `presence(style = …)` compiles and is ignored, so style the child.",
         props: &[
             PropFieldSpec {
                 name: "present",
@@ -1151,6 +1240,7 @@ inventory::submit! {
                 doc: "Animated subtree. Built fresh on every false → true flip of `present` (including one mid-exit) — child-local signals/refs do NOT survive a hide/show, so keep state that must persist outside the presence.",
                 constraint: "",
             },
+            COMMON_ACCESSIBILITY_FIELD,
         ],
         category: PrimitiveCategory::Composition,
         backends: ALL_BACKENDS,
@@ -1220,12 +1310,17 @@ inventory::submit! {
                 constraint: "pair with `backdrop = None` — a `Dismiss`/`Opaque` backdrop covers the window regardless",
             },
             PropFieldSpec {
+                name: "layer",
+                type_str: "PortalLayer",
+                doc: "The stacking layer: `Normal` (default) stacks by mount order among the other portals; `Topmost` keeps the overlay, its backdrop included, above every normal portal, including ones mounted after it (a toast stack).",
+                constraint: "",
+            },
+            PropFieldSpec {
                 name: "on_handle",
                 type_str: "FnOnce(PortalHandle)",
-                doc: "Receives the portal's handle once it mounts.",
+                doc: "Receives the portal's handle once it mounts. The overlays take no `bind`: this is how to reach the handle.",
                 constraint: "builder-only — chain `.on_handle(…)` after the call",
             },
-            COMMON_REF_FILL_FIELD,
         ],
         category: PrimitiveCategory::Composition,
         backends: ALL_BACKENDS,
@@ -1300,12 +1395,23 @@ inventory::submit! {
                 constraint: "",
             },
             PropFieldSpec {
+                name: "collision_insets",
+                type_str: "EdgeInsets",
+                doc: "Viewport edges the popover stays clear of: it flips and clamps inside the viewport minus these insets (a fixed header, a tab bar). Overrides the insets an ancestor set with `provide_overlay_insets`.",
+                constraint: "",
+            },
+            PropFieldSpec {
+                name: "layer",
+                type_str: "PortalLayer",
+                doc: "The stacking layer, as on `overlay`: `Normal` (default) or `Topmost`.",
+                constraint: "",
+            },
+            PropFieldSpec {
                 name: "on_handle",
                 type_str: "FnOnce(PortalHandle)",
-                doc: "Receives the portal's handle once it mounts.",
+                doc: "Receives the portal's handle once it mounts. The overlays take no `bind`: this is how to reach the handle.",
                 constraint: "builder-only — chain `.on_handle(…)` after the call",
             },
-            COMMON_REF_FILL_FIELD,
         ],
         category: PrimitiveCategory::Composition,
         backends: ALL_BACKENDS,

@@ -11496,6 +11496,7 @@ dependencies = [
 name = "runtime-macros-expand"
 version = "10.0.0"
 dependencies = [
+ "mcp-catalog",
  "prettyplease",
  "proc-macro2",
  "quote",

@@ -152,3 +152,11 @@ toml = "0.8"
 # Formats recipe / prop-example source for the catalog when it has no
 # source text to copy. Optional — only pulled in by the `catalog` feature.
 prettyplease = { version = "0.2", optional = true }
+
+[dev-dependencies]
+# `catalog_props_match_the_inline_prop_surface` reads the catalog's
+# primitive table (its `inventory` registry) and checks it against
+# `prim_surface`, which `setter_tables_cover_every_glue_setter` already
+# ties to the glue setters. Path-only, like mcp-catalog's own dev-deps,
+# so publishing strips it. mcp-catalog depends on inventory and serde only.
+mcp-catalog = { path = "../../mcp/catalog" }

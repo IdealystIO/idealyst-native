@@ -9,21 +9,21 @@ use runtime_shared::keyboard::KeyboardAvoidBehavior;
 use runtime_shared::primitives::activity_indicator::ActivityIndicatorSize;
 use runtime_shared::primitives::icon::StrokeAnimation;
 use runtime_shared::primitives::overlay::BackdropMode;
-use runtime_shared::primitives::portal::{ElementAlign, ElementSide, ViewportPlacement};
+use runtime_shared::primitives::portal::{ElementAlign, ElementSide, PortalLayer, ViewportPlacement};
 use runtime_shared::primitives::presence::PresenceAnim;
 use runtime_shared::primitives::pressable::PressActivation;
 use runtime_shared::primitives::scroll_view::ScrollAxis;
 use runtime_shared::primitives::text_input::{KeyboardKind, ReturnKey};
 use runtime_shared::primitives::virtualizer::{Axis, Lanes};
 use runtime_shared::primitives::virtualizer_anchor::ListAnchor;
-use runtime_shared::safe_area::SafeAreaSides;
+use runtime_shared::safe_area::{EdgeInsets, SafeAreaSides};
 use runtime_shared::style::{Easing, SheetPart, StyleRules, TokenValue};
 use runtime_shared::style_properties::style_property_kinds;
 
 use crate::classify::classify;
 use crate::reflect::{Registry, TraceError};
 use crate::{
-    snake_case, Data, Features, Manifest, Payload, Primitive, Prop, PropKind, Reason, Shape, Style, StyleProperty,
+    snake_case, Data, Features, Field, Manifest, Payload, Primitive, Prop, PropKind, Reason, Shape, Style, StyleProperty,
     TypeSchema, Variant, MANIFEST_FORMAT,
 };
 
@@ -61,6 +61,7 @@ fn try_generate() -> Result<Manifest, TraceError> {
     reg.trace::<runtime_shared::primitives::link::LinkTarget>()?;
     reg.trace::<runtime_shared::ImageLoading>()?;
     reg.trace::<runtime_shared::FetchPriority>()?;
+    reg.trace::<runtime_shared::primitives::text_input::ContentSensitivity>()?;
     let mut types = reg.into_types();
 
     // The style properties: `StyleRules`' fields, without their `Option`.
@@ -83,6 +84,8 @@ fn try_generate() -> Result<Manifest, TraceError> {
     // Types without a serde form, listed beside a match that stops
     // compiling when the type gains a variant.
     types.insert("BackdropMode".into(), enum_of(&backdrop_modes()));
+    types.insert("PortalLayer".into(), enum_of(&portal_layers()));
+    types.insert("EdgeInsets".into(), edge_insets());
     types.insert("SafeAreaSides".into(), TypeSchema::Flags { flags: safe_area_sides().iter().map(|(n, _)| n.to_string()).collect() });
     types.insert(
         "AccessibilityTraits".into(),
@@ -238,6 +241,22 @@ fn backdrop_modes() -> Vec<&'static str> {
         BackdropMode::None => "None",
     };
     [BackdropMode::Dismiss, BackdropMode::Opaque, BackdropMode::None].map(name).to_vec()
+}
+
+fn portal_layers() -> Vec<&'static str> {
+    let name = |l: PortalLayer| match l {
+        PortalLayer::Normal => "Normal",
+        PortalLayer::Topmost => "Topmost",
+    };
+    [PortalLayer::Normal, PortalLayer::Topmost].map(name).to_vec()
+}
+
+/// `EdgeInsets`' fields, named in a pattern so a new field stops this
+/// compiling until it is listed.
+fn edge_insets() -> TypeSchema {
+    let EdgeInsets { top: _, right: _, bottom: _, left: _ } = EdgeInsets::default();
+    let number = |name: &str| Field { name: name.into(), shape: Shape::Number { integer: false } };
+    TypeSchema::Struct { fields: ["top", "right", "bottom", "left"].map(number).to_vec() }
 }
 
 /// The single-side flags; the combinations (`ALL`, `VERTICAL`, …) are

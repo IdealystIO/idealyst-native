@@ -2292,6 +2292,30 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **The MCP catalog lists every primitive prop, and `view(container =
+  true)` is an inline prop** (`runtime-macros-expand` minor;
+  `mcp-catalog`, `design-manifest`, `runtime-macros-declarative` patch;
+  #3902). The catalog's primitive table, which `describe`/`list` and the
+  design manifest read, gains the props it was missing: `view`'s
+  `container`, `focusable`, `on_key_down`, `on_key_up`, `on_text`,
+  `on_focus_change` and `on_mount`; `text`'s `on_link` and `runs` (set
+  through `styled_text(runs)`); `image`'s `bytes` and `alt_reactive`;
+  `text_input`'s `placeholder_reactive`, `placeholder_color` and
+  `content_sensitivity`; `text_area`'s `placeholder_color`; the overlays'
+  `layer`, `anchored_overlay`'s `collision_insets`; and `presence`'s
+  accessibility bag. It drops the `ref` row from primitives whose tag
+  takes no `bind` (toggle, slider, activity_indicator, link, flat_list,
+  graphics, the overlays), lists `text_input`/`text_area`'s `ref` once,
+  and corrects the types of `text_input`'s `placeholder` (a `String`) and
+  `button`'s `disabled`. A test now fails when the catalog and a tag's
+  inline props disagree. In `ui!` and `jsx!`, `view(container = true)`
+  lowers to `.container()` and `false` to nothing. A non-literal is a
+  compile error, because the mark is fixed at mount. The design manifest
+  traces `ContentSensitivity`, `PortalLayer` and `EdgeInsets`. Styled
+  runs, `bytes`, `alt_reactive`, `placeholder_reactive` and the new
+  handlers that return a value or borrow their event are not design data.
+  [Container queries](docs/styling.md#container-queries).
+
 - **Images take responsive sources, loading hints, an intrinsic size and a
   live `alt`** (`runtime-shared`, `runtime-vocabulary`, `runtime-layout`,
   `runtime-macros-expand`, `idea-ui`, `wire`, `dev-server`, `dev-client`,

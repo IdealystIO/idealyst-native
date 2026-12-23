@@ -1758,6 +1758,17 @@ padding at every width. A state beats a variant, so
 `state pressed { background }` shows on top of any variant's
 background.
 
+### Container queries
+
+A `container (min_width: 400px)(t) { … }` block applies when the nearest
+ancestor view marked as a container is at least that wide. Mark one inline
+with `view(container = true) { … }` (or chain `.container()` on the
+builder). `container` takes a bool literal: whether a view is a container
+is fixed when it mounts, so `container = flag` is a compile error. A node
+with no container ancestor never applies its container blocks; they don't
+fall back to the viewport the way breakpoints do. On web the mark is
+`container-type` and the blocks are `@container` rules.
+
 ### Breakpoints inside a variant arm
 
 Because every variant arm outranks every top-level `breakpoint` block, an

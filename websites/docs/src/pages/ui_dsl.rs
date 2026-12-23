@@ -114,7 +114,7 @@ pub fn page() -> Element {
                 title = "Trailing method chains".to_string(),
                 body = "A node or `for`-block can end in a `.method(args)` chain, applied to \
                         what the node builds — for builder setters that have no inline prop \
-                        (`view(...).container()`). To get a handle, use the props instead: \
+                        (`view(...).on_mount(|h| ...)`). To get a handle, use the props instead: \
                         primitives take `bind = my_ref`, and a component with `#[method]` fns \
                         takes `bind_to = my_ref`.".to_string(),
             )

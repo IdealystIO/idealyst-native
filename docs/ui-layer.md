@@ -353,12 +353,22 @@ the COMMON props `emit_component` lowers for every primitive (`style`,
 props its emitter reads (constructor arguments, sugar like `slider`'s
 `min`/`max`), and a TABLE lowered `name = v` → `.name(v)` onto the glue
 builder setter of the same name. A setter with no inline spelling
-(`view`'s `.container()`, every `.on_handle(..)`) is listed with what to
-write instead, and the error says it. The `setter_tables_cover_every_glue_setter`
+(`view`'s `.on_mount(..)`, every `.on_handle(..)`) is listed with what to
+write instead, and the error says it. `view`'s `container` is an OWN prop:
+the setter takes no value, so `container = true` lowers to `.container()`,
+`false` to nothing, and a non-literal is an error. The `setter_tables_cover_every_glue_setter`
 test reads `runtime-vocabulary/src/glue.rs` and fails when a glue setter
 is in none of those lists, so a new setter cannot land without an inline
 spelling or an explicit decision. `jsx!` shares the same surface for the
 four primitives it lowers.
+
+The MCP catalog's primitive table (`crates/mcp/catalog/src/primitives.rs`,
+what `describe`/`list` and the design manifest show) is tied to the same
+surface by `regression_3902_catalog_props_match_the_inline_prop_surface`:
+every catalog prop is accepted inline (or is builder-only, or is listed in
+`CATALOG_NOT_INLINE` with why), and every OWN or TABLE prop is in the
+catalog. The catalog's `ref` row is the tag's `bind`, so a primitive with
+no `bind` (toggle, slider, the overlays, …) lists no `ref`.
 
 The prelude still keeps only the slots the emission actually uses (see
 `Scope::prelude_for`), so an expression is never evaluated for a prop the
