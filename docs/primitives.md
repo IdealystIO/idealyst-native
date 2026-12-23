@@ -1187,7 +1187,7 @@ icon widget's paint and the spinner's CSS `color` (GTK), the icon paint
 and the progress bar's `PBM_SETBARCOLOR` (Windows), the painted glyph
 (GPU, terminal spinner).
 
-Two spinners need care to tint:
+Three spinners need care to tint:
 
 - **macOS** `NSProgressIndicator` has no tint API. The tint is a Core
   Image `CIFalseColor` content filter on its layer: every spoke takes
@@ -1197,6 +1197,12 @@ Two spinners need care to tint:
   switched off for that control, so it draws **flatter** (classic square
   blocks, no gloss) than an untinted bar; with no colour the theme comes
   back.
+- **Linux** `GtkSpinner` takes CSS `color` from a class whose name
+  carries the colour, so every tint change swaps the class. GTK reuses a
+  node's cached style while its classes are unchanged, and before the
+  window's first present it never applies a stylesheet reload to it, so a
+  reload alone would leave a spinner retinted during mount in its first
+  colour.
 
 ### Video and WebView are SDKs, not primitives
 

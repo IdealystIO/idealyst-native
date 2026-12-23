@@ -7439,6 +7439,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A Linux spinner follows every tint change** (`backend-linux` patch;
+  #3931). A `GtkSpinner`'s tint was one fixed CSS class whose stylesheet
+  was reloaded on each change. Before its window's first present GTK
+  never applied that reload, even after presenting, so a spinner whose
+  `color` changed during mount kept its first tint, and dropping the
+  colour left it tinted. The class name now carries the colour, so each
+  change swaps the class and repaints, presented or not.
+
 - **Under `--no-watch`, a save made while the watcher starts is not lost**
   (`dev-server`, `dev-reload` patch; #3926). A `--no-watch` loop recorded
   the files on disk once its watch had started, and starting an FSEvents

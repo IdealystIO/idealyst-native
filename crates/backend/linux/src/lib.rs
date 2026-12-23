@@ -2346,13 +2346,32 @@ impl LinuxBackend {
     /// GTK draws the spinner as a symbolic icon recoloured by CSS `color`, so
     /// the tint is a per-node class on the node's own provider (the one
     /// `apply_native_widget_css` keeps for self-painted widgets).
+    ///
+    /// The class name carries the colour (`idealyst-native-<id>-tint-<rrggbbaa>`),
+    /// so every tint change is a class change and a class never changes
+    /// meaning. Reloading the provider under an unchanged class is not
+    /// enough: GTK reuses the node's cached style for an unchanged class
+    /// set until its window's frame clock runs a full restyle. Before the
+    /// window's first present there is no frame clock, and the reload is
+    /// lost even after it is presented. Hosts style nodes before they
+    /// present, so a tint that changed during mount stayed in the first
+    /// colour, and clearing it never brought the theme's colour back
+    /// (`tests/glyph_tint.rs`, measured on GTK 4.18).
     fn set_spinner_tint(&mut self, id: u64, color: Option<&Color>) {
         let Some(widget) = self.nodes.get(&id).map(|st| st.widget.clone()) else { return };
-        let class = format!("idealyst-native-{id}");
-        let css = match color {
-            Some(c) => format!(".{class} {{ color: {}; }}", css_rgba(color::to_srgb(c))),
-            None => String::new(),
-        };
+        let prefix = format!("idealyst-native-{id}-tint-");
+        for old in widget.css_classes() {
+            if old.starts_with(&prefix) {
+                widget.remove_css_class(&old);
+            }
+        }
+        // `None`: without the class the spinner resolves to the theme's
+        // colour. The provider's stale rule names a class nothing carries.
+        let Some(c) = color else { return };
+        let rgba = color::to_srgb(c);
+        let hex: String = rgba.iter().map(|v| format!("{:02x}", (v * 255.0).round() as u8)).collect();
+        let class = format!("{prefix}{hex}");
+        let css = format!(".{class} {{ color: {}; }}", css_rgba(rgba));
         let provider = self.native_css.entry(id).or_insert_with(|| {
             let p = gtk4::CssProvider::new();
             gtk4::style_context_add_provider_for_display(
@@ -2363,9 +2382,7 @@ impl LinuxBackend {
             p
         });
         provider.load_from_data(&css);
-        if !widget.has_css_class(&class) {
-            widget.add_css_class(&class);
-        }
+        widget.add_css_class(&class);
     }
 
     /// Re-run [`Self::apply_native_widget_css`] with the node's last style —

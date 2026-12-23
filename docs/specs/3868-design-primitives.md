@@ -2296,7 +2296,8 @@ small changes inside the feature's scope.
   and restored when the colour goes. macOS tints its spinner with a
   `CIFalseColor` content filter on the indicator's layer.
   - By: WP-0b's worker, accepted by the manager. Still owed: one macOS
-    visual check of a tinted spinner in a front window; Linux not built.
+    visual check of a tinted spinner in a front window. Linux was built and
+    tested under GTK 4.18 on 2026-12-23; its spinner retint fix is #3931.
 
 **Open question.**
 

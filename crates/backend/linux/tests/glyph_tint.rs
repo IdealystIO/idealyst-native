@@ -74,6 +74,8 @@ fn regression_linux_glyph_ignored_its_own_sheet_color() {
     assert_ne!(default, [1.0, 0.0, 0.0]);
     backend.borrow_mut().apply_style(&spinner, &sheet(Some("#ff0000")));
     assert_eq!(css(spinner.widget()), [1.0, 0.0, 0.0], "the sheet's colour tints the spinner");
+    backend.borrow_mut().apply_style(&spinner, &sheet(Some("#00ff00")));
+    assert_eq!(css(spinner.widget()), [0.0, 1.0, 0.0], "a new sheet colour repaints it");
     backend.borrow_mut().apply_style(&spinner, &sheet(None));
     assert_eq!(css(spinner.widget()), default, "dropping it restores the theme's colour");
 }
