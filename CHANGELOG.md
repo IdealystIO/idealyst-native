@@ -11,6 +11,48 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **BREAKING: `Reactive<T>` is a `Copy` handle owned by the scope that
+  made it; data fields and `rx!` use the new owned `LiveValue<T>`**
+  (`runtime-vocabulary`, `runtime-world`, `idea-ui`, `idea-ui-layout`
+  major; #3942). A prop used to be an enum holding its value or an `Rc`
+  closure, `Clone` only. It is now a generation-checked handle into a
+  per-world, per-type slab (`runtime_world::Stored<T>`), `Copy` for every
+  `T`, so a component moves one prop into several closures without
+  `.clone()`. `Reactive::Static(v)`, `Reactive::Dynamic(f)`,
+  `Reactive::derive(f)` and every `.into()` still compile.
+  - Making a `Reactive` outside a world panics with
+    `idealyst[created-outside-build]`, like `signal()`. Reading one after
+    its scope dropped panics with `idealyst[stale-signal-handle]`; this
+    includes a prop handle kept in a signal that outlives the build. Tests
+    that build props by hand wrap them in `World::new().enter(…)`.
+  - Matching on the variants becomes matching on `r.live()`, which returns
+    the contents as a `LiveValue` (`LiveValue::Static(v)` /
+    `LiveValue::Dynamic(f)`): `match props.tone.live() { … }`. A
+    `Reactive` has no `==`; compare `.get()` values.
+  - `LiveValue<T>` is the old enum under a new name: owned, `Clone`, with
+    no world or scope. Data that is built outside a build or kept past one
+    holds it. Changed fields: `SelectOption.label` / `description`,
+    `RadioOption.label`, `SegmentOption.label`, `Tab.label`,
+    `MenuEntry.label` / `checked`, `Crumb.label`, `AccordionItem.title`
+    (`idea-ui`), and `Action` `selected` / `busy` / `disabled`,
+    `Blank.title`, `SidebarCount.value` (`idea-ui-layout`). Their
+    constructors take `impl Into<LiveValue<T>>`, built from a value,
+    `&str`, `Signal`, `ReadSignal`, `Memo` or `rx!`, so
+    `SelectOption::new("id", "Label")` is unchanged. Passing a prop through
+    takes `props.x.live()`. There is no `From<Reactive>` for `LiveValue`.
+  - `rx!(expr)` now builds a `LiveValue` (`LiveValue::derive`), which turns
+    into a prop's `Reactive` through `.into()`. It works outside a build
+    and allocates no slot until a prop takes it. `let x: Reactive<T> =
+    rx!(…)`, a fn returning `Reactive<T>` from `rx!`, and a props-struct
+    literal field add `.into()`.
+  - Cost (best of 9, median of 3 alternating rounds, ns/op; native =
+    opt 3, web proxy = opt z, cgu 1). Static `get`: 0.31 → 3.7 native,
+    1.6 → 9.7 web. Making a static prop: 0.40 → 22.9 native, 1.35 → 35.8
+    web. Dynamic `get`: 7.9 → 11.8 native, 17.0 → 27.6 web. A real
+    table build (idea-ui `Table`, 1,000 rows × 5 cells on `host-mock`):
+    build 8.16 → 9.07 ms native (+11%), 10.1 → 12.4 ms web (+23%); build, mount and drop together 49.0 → 48.5 ms native (−1%), 81.4 → 84.3 ms web (+3.5%). The build cost is the slot each prop now takes (one slab push, no `Box`); a read is a generation-checked slab lookup in place of a field read.
+    [Reactivity in depth](crates/mcp/catalog/guides/reactivity-in-depth.md#rx--an-inline-reactive-prop-value).
+
 - **A CPU-backend `scroll_view` fills its parent and scrolls; a terminal
   `ViewHandle::absolute_frame` is the window frame** (`backend-cpu`,
   `backend-terminal` minor; #3925). The CPU backend laid a scroll view

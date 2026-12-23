@@ -42,7 +42,7 @@ use std::rc::Rc;
 use runtime_core::primitives::portal::AnchorTarget;
 use runtime_core::{
     component, effect, signal, ui, view, Element, FillRule, IconData, IdealystSchema,
-    IntoElement, Reactive, Ref, Signal, ViewHandle,
+    IntoElement, Reactive, LiveValue, Ref, Signal, ViewHandle,
 };
 
 use crate::components::calendar::Calendar;
@@ -208,9 +208,9 @@ pub fn DateInput(props: DateInputProps) -> Element {
         mask: Some(Rc::new(Mask::new(&format))),
     });
 
-    let placeholder = match props.placeholder.clone() {
-        Reactive::Static(None) => Reactive::Static(Some(format)),
-        other => other,
+    let placeholder = match props.placeholder.live() {
+        LiveValue::Static(None) => Reactive::Static(Some(format)),
+        _ => props.placeholder,
     };
 
     let open: Signal<bool> = signal(false);
@@ -410,9 +410,9 @@ pub fn DateTimeInput(props: DateTimeInputProps) -> Element {
         mask: Some(Rc::new(Mask::new(&format))),
     });
 
-    let placeholder = match props.placeholder.clone() {
-        Reactive::Static(None) => Reactive::Static(Some(format)),
-        other => other,
+    let placeholder = match props.placeholder.live() {
+        LiveValue::Static(None) => Reactive::Static(Some(format)),
+        _ => props.placeholder,
     };
 
     let open: Signal<bool> = signal(false);

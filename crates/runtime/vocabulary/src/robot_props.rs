@@ -44,7 +44,7 @@ use std::rc::Rc;
 use runtime_scene::Element;
 use runtime_world::{untrack, Memo, ReadSignal, Signal, WriteSignal};
 
-use crate::glue::Reactive;
+use crate::glue::{Reactive, LiveValue};
 
 /// How a prop's value reaches the component.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -124,9 +124,9 @@ pub mod probe {
 
     impl<T: Debug + Clone + 'static> ProbeReadable for &&&&PropProbe<'_, Reactive<T>> {
         fn __probe(&self) -> (PropMode, Option<PropReader>) {
-            match self.0 {
-                Reactive::Static(v) => (PropMode::Static, Some(debug_reader(v.clone()))),
-                Reactive::Dynamic(f) => {
+            match self.0.live() {
+                LiveValue::Static(v) => (PropMode::Static, Some(debug_reader(v.clone()))),
+                LiveValue::Dynamic(f) => {
                     let f = f.clone();
                     (PropMode::Live, Some(Rc::new(move || format!("{:?}", untrack(|| f())))))
                 }

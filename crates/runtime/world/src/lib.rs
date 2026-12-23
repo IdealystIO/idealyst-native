@@ -2398,6 +2398,122 @@ impl Drop for ContextFrameGuard {
     }
 }
 // ============================================================================
+// Stored — a plain value in a signal slot, behind a `Copy` handle. The
+// storage `Reactive<T>` props live in (runtime-vocabulary's glue).
+// ============================================================================
+
+/// A fixed value of any `'static` type in the world's arena, behind a
+/// `Copy` handle — like a [`Signal`]'s `(world, slot, generation)`, so it
+/// is `Copy` for every `T` (a `String`, a closure) and needs no
+/// `PartialEq`.
+///
+/// Values live in a per-world slab for their type: making one fills a
+/// slot in a typed `Vec` (no `Box`, no signal bookkeeping) and reading one
+/// clones it out under shared borrows. Nothing ever changes the value and
+/// reading it subscribes nothing.
+///
+/// Lifetime follows the signal rule: the slot belongs to the collector
+/// current at [`stored`] time (a component scope, a branch, a keyed row),
+/// or to the world root when there is none, and is freed with it (a
+/// [`retain_teardown`] keeps it alive like the scope's signals). A read
+/// through a handle whose slot was freed panics with
+/// `idealyst[stale-signal-handle]`, like a stale signal; a read after the
+/// world dropped panics with `idealyst[dead-world-read]`.
+///
+/// This is the storage behind `Reactive<T>` (runtime-vocabulary), which
+/// keeps either a value or the closure that computes one in a `Stored`;
+/// reactivity comes from the signals that closure reads.
+pub struct Stored<T> {
+    key: engine::StoredKey,
+    _marker: PhantomData<*const T>,
+}
+
+/// A stored value kept in a signal slot, for an engine without stored
+/// slabs (the bridged engine: a remote bundle's values stay on its own
+/// side, behind the slot bookkeeping it already has). Never staged, so
+/// `commit` never notifies.
+#[cfg(any(test, feature = "bridge", feature = "loopback-engine", idealyst_stream_guest))]
+#[cfg_attr(not(any(feature = "bridge", feature = "loopback-engine", idealyst_stream_guest)), allow(dead_code))]
+pub(crate) struct StoredInSignal<T>(pub(crate) T);
+
+#[cfg(any(test, feature = "bridge", feature = "loopback-engine", idealyst_stream_guest))]
+impl<T: 'static> AnySignal for StoredInSignal<T> {
+    fn commit(&mut self, _forced: bool) -> bool {
+        false
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    // Never recorded for hot reload (`stored_create` skips the recording),
+    // so these only satisfy the trait.
+    #[cfg(feature = "hot-reload")]
+    fn into_any(self: Box<Self>) -> Box<dyn Any> {
+        self
+    }
+    #[cfg(feature = "hot-reload")]
+    fn value_type_id(&self) -> std::any::TypeId {
+        std::any::TypeId::of::<Self>()
+    }
+}
+
+impl<T> Clone for Stored<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T> Copy for Stored<T> {}
+
+impl<T> std::fmt::Debug for Stored<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let k = self.key;
+        write!(f, "Stored(w{}, t{}, s{}, g{})", k.world, k.slab, k.slot, k.gen)
+    }
+}
+
+/// Put `value` in the ambient world's arena, owned by the current
+/// collector (or the world root).
+///
+/// Panics with `idealyst[created-outside-build]` when no world is entered,
+/// exactly as [`signal()`] does: there would be nothing to own the slot.
+/// Unit tests that build values enter a `World` first.
+#[cfg_attr(debug_assertions, track_caller)]
+pub fn stored<T: 'static>(value: T) -> Stored<T> {
+    Stored { key: Active::stored_create(value, caller_site()), _marker: PhantomData }
+}
+
+impl<T: 'static> Stored<T> {
+    /// Run `f` against the stored value. Subscribes nothing.
+    ///
+    /// `f` runs while the engine holds shared borrows of its storage, so it
+    /// may read (other stored values, signals untracked) but must not
+    /// create or free reactive state: that panics with "already borrowed".
+    /// Copy what you need out and do the rest after `read` returns.
+    #[inline]
+    pub fn read<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        match Active::stored_read(self.key, f) {
+            Access::Done(r) => r,
+            Access::DeadWorld => dead_world_read(self.key.world, self.key.slot),
+        }
+    }
+
+    /// A clone of the stored value. Subscribes nothing; `T::clone` runs
+    /// under [`Stored::read`]'s rule.
+    #[inline]
+    pub fn get(&self) -> T
+    where
+        T: Clone,
+    {
+        self.read(T::clone)
+    }
+
+    /// Is the slot still live — its world alive and the slot neither freed
+    /// nor recycled? See [`Signal::is_alive`].
+    pub fn is_alive(&self) -> bool {
+        Active::stored_is_alive(self.key)
+    }
+}
+
+// ============================================================================
 // Memo — a derived signal, composed from existing parts: a cache signal fed
 // by a Derivation-class effect. Because the result commits like any signal,
 // a memo gets the PartialEq cut for free (recompute lands on an equal value

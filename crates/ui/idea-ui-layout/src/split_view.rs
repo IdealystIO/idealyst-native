@@ -858,7 +858,9 @@ mod tests {
     /// that never asked for the swap is laid out as before.
     #[test]
     fn an_inspector_docks_on_a_phone_by_default_whatever_open_says() {
-        assert_eq!(SplitViewProps::default().phone, InspectorPhone::Dock);
+        // Props hold `Reactive` handles, which are made inside a world.
+        let phone = idea_theme::testing::with_test_world(|| SplitViewProps::default().phone);
+        assert_eq!(phone, InspectorPhone::Dock);
         for open in [false, true] {
             assert_eq!(first_form(SplitMode::Inspector, at(Width::Phone, open)), RegionForm::Fill);
             assert_eq!(second_form(SplitMode::Inspector, at(Width::Phone, open)), RegionForm::Dock);

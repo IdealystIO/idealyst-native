@@ -275,16 +275,20 @@ impl runtime_vocabulary::glue::BuildElement for SegControlProps {
 
 #[test]
 fn props_styles_argument_adds_the_generated_override_set() {
-    let props = SegControlProps {
-        styles: SegSlotStyles::default().segment(StyleRules {
-            color: Some(Tokenized::Literal(Color("instance".into()))),
+    // Props hold `Reactive` handles, which live in a world's arena.
+    let world = runtime_world::World::new();
+    world.enter(|| {
+        let props = SegControlProps {
+            styles: SegSlotStyles::default().segment(StyleRules {
+                color: Some(Tokenized::Literal(Color("instance".into()))),
+                ..Default::default()
+            }),
             ..Default::default()
-        }),
-        ..Default::default()
-    };
-    assert!(props.styles.track.is_none());
-    assert_eq!(fg(&props.styles.segment.as_ref().unwrap().resolve(&Default::default())), "instance");
-    assert!(!props.block.get());
+        };
+        assert!(props.styles.track.is_none());
+        assert_eq!(fg(&props.styles.segment.as_ref().unwrap().resolve(&Default::default())), "instance");
+        assert!(!props.block.get());
+    });
 }
 
 /// A `#[props]`-wrapped axis prop (`Reactive<E>`) selects directly: a static
@@ -293,11 +297,15 @@ fn props_styles_argument_adds_the_generated_override_set() {
 fn reactive_props_select_axes_statically_or_dynamically() {
     use runtime_vocabulary::glue::Reactive;
     reset();
-    let prop = SegStyles::track().set(Reactive::Static(SegDensity::Compact)).into_style_prop();
-    assert!(matches!(prop, StyleProp::Sheet(_)), "a static Reactive keeps the static path");
-    let prop = SegStyles::track()
-        .set(Reactive::Dynamic(Rc::new(|| SegDensity::Compact)))
-        .into_style_prop();
-    let StyleProp::SheetDynamic(f) = prop else { panic!("a dynamic Reactive is dynamic") };
-    assert_eq!(f().variants.0.get("density").map(String::as_str), Some("compact"));
+    // A `Reactive` lives in a world's arena.
+    let world = runtime_world::World::new();
+    world.enter(|| {
+        let prop = SegStyles::track().set(Reactive::Static(SegDensity::Compact)).into_style_prop();
+        assert!(matches!(prop, StyleProp::Sheet(_)), "a static Reactive keeps the static path");
+        let prop = SegStyles::track()
+            .set(Reactive::Dynamic(Rc::new(|| SegDensity::Compact)))
+            .into_style_prop();
+        let StyleProp::SheetDynamic(f) = prop else { panic!("a dynamic Reactive is dynamic") };
+        assert_eq!(f().variants.0.get("density").map(String::as_str), Some("compact"));
+    });
 }

@@ -744,7 +744,7 @@ use std::rc::Rc;
 
 use runtime_core::{
     component, signal, tap, text as text_node, ui, ChildList, Element, IdealystSchema,
-    IntoElement, Length, Reactive, Ref, Signal, StyleApplication, StyleRules, TapRecognizer,
+    IntoElement, Length, Reactive, LiveValue, Ref, Signal, StyleApplication, StyleRules, TapRecognizer,
     Tokenized, VariantEnum, ViewHandle,
 };
 use runtime_vocabulary::StyleProp;
@@ -1509,17 +1509,17 @@ pub fn Table(mut props: TableProps) -> Element {
     // inset adds over its compact padding, so its icon keeps its room.
     // Every width and pin measured past it grows with it.
     let lead_inset = side_inset(&props.inset_left, &props.inset_x);
-    let lead_growth: Reactive<f32> = match &lead_inset {
+    let lead_growth: Reactive<f32> = match &lead_inset.live() {
         _ if lead.is_empty() => Reactive::Static(0.0),
-        Reactive::Static(TableInset::None) => Reactive::Static(0.0),
-        Reactive::Static(i @ TableInset::Px(_)) => Reactive::Static(added_column_growth(*i)),
+        LiveValue::Static(TableInset::None) => Reactive::Static(0.0),
+        LiveValue::Static(i @ TableInset::Px(_)) => Reactive::Static(added_column_growth(*i)),
         // A token inset resolves through the theme, so its growth
         // follows the theme's spacing.
-        Reactive::Static(i) => {
+        LiveValue::Static(i) => {
             let i = *i;
             Reactive::Dynamic(Rc::new(move || added_column_growth(i)))
         }
-        Reactive::Dynamic(f) => {
+        LiveValue::Dynamic(f) => {
             let f = f.clone();
             Reactive::Dynamic(Rc::new(move || added_column_growth(f())))
         }
@@ -1566,18 +1566,18 @@ pub fn Table(mut props: TableProps) -> Element {
                 row_i += 1;
             });
         }
-    } else if !matches!(lead_pin_width, Reactive::Static(w) if w == 0.0) {
+    } else if !matches!(lead_pin_width.live(), LiveValue::Static(w) if w == 0.0) {
         // No column model: the author pinned cells with their own
         // `pin_offset`s, measured from the first author column. Push the
         // left-frozen ones past the added columns.
         for child in &children {
             table::visit_rows(child, |row| {
-                table::visit_row_cells(row, |cell| match &lead_pin_width {
-                    Reactive::Static(w) => {
+                table::visit_row_cells(row, |cell| match &lead_pin_width.live() {
+                    LiveValue::Static(w) => {
                         let w = *w;
                         table::map_cell_application(cell, Rc::new(move |app| shift_left_pin(app, w)));
                     }
-                    Reactive::Dynamic(f) => {
+                    LiveValue::Dynamic(f) => {
                         let f = f.clone();
                         table::map_cell_style(cell, Rc::new(move |app| shift_left_pin(app, f())));
                     }
@@ -1976,7 +1976,7 @@ pub fn Table(mut props: TableProps) -> Element {
             }
         }
     };
-    let live_slots = matches!(inset_left, Reactive::Dynamic(_)) || matches!(inset_right, Reactive::Dynamic(_));
+    let live_slots = matches!(inset_left.live(), LiveValue::Dynamic(_)) || matches!(inset_right.live(), LiveValue::Dynamic(_));
     let header_slot = props.header_slot.map(|slot| {
         let style = slot_style("top");
         slot_view(slot, live_slots, style)
@@ -2019,11 +2019,11 @@ pub fn Table(mut props: TableProps) -> Element {
     // In grid-column mode every column is one track: the added columns
     // at their widths (`lead_width`), the author's from the column model.
     let mut sdk_columns: Vec<Option<table::ColumnSpec>> = (0..lead.len())
-        .map(|k| match lead_width(k) {
-            Reactive::Static(w) => {
+        .map(|k| match lead_width(k).live() {
+            LiveValue::Static(w) => {
                 Some(table::ColumnSpec::new(table::ColumnTrack { width: Some(w), ..Default::default() }))
             }
-            Reactive::Dynamic(f) => Some(table::ColumnSpec::live(move || table::ColumnTrack {
+            LiveValue::Dynamic(f) => Some(table::ColumnSpec::live(move || table::ColumnTrack {
                 width: Some(f()),
                 ..Default::default()
             })),
@@ -2268,10 +2268,10 @@ fn slot_view(slot: Element, live: bool, style: impl Fn() -> StyleApplication + '
 
 /// One edge's inset: the side's own when it sets one, else `inset_x`.
 fn side_inset(side: &Reactive<TableInset>, both: &Reactive<TableInset>) -> Reactive<TableInset> {
-    match side {
-        Reactive::Static(TableInset::None) => both.clone(),
-        Reactive::Static(_) => side.clone(),
-        Reactive::Dynamic(f) => {
+    match side.live() {
+        LiveValue::Static(TableInset::None) => both.clone(),
+        LiveValue::Static(_) => side.clone(),
+        LiveValue::Dynamic(f) => {
             let (f, both) = (f.clone(), both.clone());
             Reactive::Dynamic(Rc::new(move || match f() {
                 TableInset::None => both.get(),
@@ -2301,10 +2301,10 @@ fn added_column_growth(inset: TableInset) -> f32 {
 
 /// `base`, plus `growth` when given.
 fn grown(base: f32, growth: Option<&Reactive<f32>>) -> Reactive<f32> {
-    match growth {
+    match growth.map(|g| g.live()) {
         None => Reactive::Static(base),
-        Some(Reactive::Static(g)) => Reactive::Static(base + g),
-        Some(Reactive::Dynamic(f)) => {
+        Some(LiveValue::Static(g)) => Reactive::Static(base + g),
+        Some(LiveValue::Dynamic(f)) => {
             let f = f.clone();
             Reactive::Dynamic(Rc::new(move || base + f()))
         }
@@ -2374,12 +2374,12 @@ fn is_band_cell(cell: &Element) -> bool {
 /// [`TableInset::apply`].
 fn apply_edge_inset(cell: &Element, inset: &Reactive<TableInset>, side: InsetSide) {
     let pad = move |app: StyleApplication, i: TableInset| i.apply(app, side);
-    match inset {
-        Reactive::Static(i) => {
+    match &inset.live() {
+        LiveValue::Static(i) => {
             let i = *i;
             table::map_cell_application(cell, Rc::new(move |app| pad(app, i)));
         }
-        Reactive::Dynamic(f) => {
+        LiveValue::Dynamic(f) => {
             let f = f.clone();
             table::map_cell_style(cell, Rc::new(move |app| pad(app, f())));
         }
@@ -2429,9 +2429,9 @@ fn shift_left_pin(app: StyleApplication, by: f32) -> StyleApplication {
 /// A cell of a column the table adds: its width, centred, compact
 /// padding.
 fn builtin_cell(header: bool, width: Reactive<f32>, content: Option<Element>) -> Element {
-    let width = match width {
-        Reactive::Static(w) => Reactive::Static(Some(w)),
-        Reactive::Dynamic(f) => Reactive::Dynamic(Rc::new(move || Some(f()))),
+    let width = match width.live() {
+        LiveValue::Static(w) => Reactive::Static(Some(w)),
+        LiveValue::Dynamic(f) => Reactive::Dynamic(Rc::new(move || Some(f()))),
     };
     TableCell(TableCellProps {
         header,
@@ -2458,11 +2458,11 @@ fn pin_builtin(cell: Element, offset: Reactive<f32>) -> Element {
         }
     };
     let pinned = |app: StyleApplication| app.with("pinned", "left").with("pin_edge", "interior");
-    match offset {
-        Reactive::Static(offset) => {
+    match offset.live() {
+        LiveValue::Static(offset) => {
             table::map_cell_application(&cell, Rc::new(move |app| left(pinned(app), offset)));
         }
-        Reactive::Dynamic(f) => {
+        LiveValue::Dynamic(f) => {
             table::map_cell_application(&cell, Rc::new(pinned));
             table::map_cell_style(&cell, Rc::new(move |app| left(app, f())));
         }
@@ -2657,7 +2657,7 @@ fn stamp_density(row: &Element, density: TableDensity) {
 /// 0`) takes the inset. A band's cell takes neither (its lead and actions
 /// do).
 fn stamp_edge_insets(row: &Element, left: &Reactive<TableInset>, right: &Reactive<TableInset>, lead_len: usize) {
-    let pads = |i: &Reactive<TableInset>| !matches!(i, Reactive::Static(TableInset::None));
+    let pads = |i: &Reactive<TableInset>| !matches!(i.live(), LiveValue::Static(TableInset::None));
     if !pads(left) && !pads(right) {
         return;
     }
@@ -3266,7 +3266,7 @@ pub fn TableCell(props: TableCellProps) -> Element {
     // appropriate themed text node.
     let tone = if header { Reactive::Static(CellTone::None) } else { props.tone.clone() };
     let sort = props.sort.clone();
-    let sortable = header && !matches!(sort, Reactive::Static(None));
+    let sortable = header && !matches!(sort.live(), LiveValue::Static(None));
     let cell_children: Vec<Element> = if sortable {
         // A sort header: the label and its direction side by side in the
         // row-flex wrapper, which places them by the column's alignment.
@@ -3305,8 +3305,8 @@ pub fn TableCell(props: TableCellProps) -> Element {
     let column = {
         let (width, min_width) = (props.width.clone(), props.min_width.clone());
         let (max_width, flex) = (props.max_width, props.flex);
-        let sized = !matches!(width, Reactive::Static(None))
-            || !matches!(min_width, Reactive::Static(None))
+        let sized = !matches!(width.live(), LiveValue::Static(None))
+            || !matches!(min_width.live(), LiveValue::Static(None))
             || max_width.is_some()
             || flex.is_some();
         sized.then(|| {
@@ -3369,9 +3369,9 @@ pub fn TableCell(props: TableCellProps) -> Element {
     } else {
         let app = TableStyles::body_cell().overridden(props.styles.body_cell.as_ref()).into_style_application();
         let app = select_cell_axes(app, pin_arm, align, truncate, padding);
-        match &tone {
-            Reactive::Static(CellTone::None) | Reactive::Dynamic(_) => app,
-            Reactive::Static(t) => app.with("text_tone", t.as_variant_str()),
+        match &tone.live() {
+            LiveValue::Static(CellTone::None) | LiveValue::Dynamic(_) => app,
+            LiveValue::Static(t) => app.with("text_tone", t.as_variant_str()),
         }
     };
 
@@ -3402,8 +3402,8 @@ pub fn TableCell(props: TableCellProps) -> Element {
             ..Default::default()
         })
     };
-    let cell = match (props.width, props.min_width) {
-        (Reactive::Static(width), Reactive::Static(min_width)) => {
+    let cell = match (props.width.live(), props.min_width.live()) {
+        (LiveValue::Static(width), LiveValue::Static(min_width)) => {
             let app = match geometry(width, min_width) {
                 Some(rules) => app.with_inline_merged(rules),
                 None => app,
@@ -3426,7 +3426,7 @@ pub fn TableCell(props: TableCellProps) -> Element {
     };
     // A live text tone follows its signal on the cell (what rich children
     // inherit on web); the text node follows it on its own.
-    if let Reactive::Dynamic(f) = tone {
+    if let LiveValue::Dynamic(f) = tone.live() {
         table::map_cell_style(&cell, Rc::new(move |app| app.with("text_tone", f().as_variant_str())));
     }
     // A sort header's press asks for the next sort. On the cell's own
@@ -3558,15 +3558,15 @@ fn cell_text_children(
     }
     .with("align", align)
     .with("truncate", truncate);
-    let text = match content {
-        Reactive::Static(None) => return Vec::new(),
-        Reactive::Static(Some(s)) => text_node(s),
-        Reactive::Dynamic(f) => text_node(move || f().unwrap_or_default()),
+    let text = match content.live() {
+        LiveValue::Static(None) => return Vec::new(),
+        LiveValue::Static(Some(s)) => text_node(s),
+        LiveValue::Dynamic(f) => text_node(move || f().unwrap_or_default()),
     };
-    let text = match tone {
-        Reactive::Static(CellTone::None) => text.with_style(style),
-        Reactive::Static(t) => text.with_style(style.with("text_tone", t.as_variant_str())),
-        Reactive::Dynamic(f) => text.with_style(move || style.clone().with("text_tone", f().as_variant_str())),
+    let text = match tone.live() {
+        LiveValue::Static(CellTone::None) => text.with_style(style),
+        LiveValue::Static(t) => text.with_style(style.with("text_tone", t.as_variant_str())),
+        LiveValue::Dynamic(f) => text.with_style(move || style.clone().with("text_tone", f().as_variant_str())),
     };
     vec![text.into_element()]
 }

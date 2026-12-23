@@ -14,7 +14,7 @@ use idea_ui_nav::{AppShell, SIDEBAR_SLIDE_MS};
 use runtime_core::{
     accessibility::{AccessibilityTraits, Role},
     component, derived, pressable, rx, signal, stylesheet, ui, AlignItems, Breakpoint, ChildList, Easing, Element,
-    FlexDirection, IconData, IdealystSchema, IntoElement, JustifyContent, Length, Overflow, Position, Reactive, Shadow,
+    FlexDirection, IconData, IdealystSchema, IntoElement, JustifyContent, Length, Overflow, Position, Reactive, LiveValue, Shadow,
     Signal, SlotOverride, StyleRules, Tokenized, Transition,
 };
 
@@ -264,7 +264,7 @@ pub fn AppFrame(props: AppFrameProps) -> Element {
     // page would paint its first frame for the dump's viewport.
     let width: Reactive<f32> = match state.collapse() {
         SidebarCollapse::Off => Reactive::Static(sidebar_width),
-        _ => rx!(state.width(sidebar_width)),
+        _ => rx!(state.width(sidebar_width)).into(),
     };
     ui! {
         view(style = FrameGround().surface(ground)) {
@@ -402,7 +402,7 @@ enum ToggleForm {
 /// The icon rail's dot takes only the tone.
 #[derive(Clone)]
 pub struct SidebarCount {
-    value: Reactive<i64>,
+    value: LiveValue<i64>,
     tone: ToneRef,
     variant: TagVariant,
     size: TagSize,
@@ -410,7 +410,7 @@ pub struct SidebarCount {
 
 impl SidebarCount {
     /// `value` of them, drawn in `tone`. A signal or `rx!` keeps it live.
-    pub fn new(value: impl Into<Reactive<i64>>, tone: impl Into<ToneRef>) -> Self {
+    pub fn new(value: impl Into<LiveValue<i64>>, tone: impl Into<ToneRef>) -> Self {
         Self { value: value.into(), tone: tone.into(), variant: TagVariant::default(), size: TagSize::default() }
     }
 
@@ -580,9 +580,9 @@ pub fn SidebarItem(props: &SidebarItemProps) -> Element {
     // which destination is open as well as the wash shows it. A live
     // `active` writes it in place, keeping focus; a `Static(false)` row
     // carries no binding.
-    let row = match active {
-        Reactive::Static(false) => row,
-        Reactive::Static(true) => row.a11y_traits(AccessibilityTraits::CURRENT),
+    let row = match active.live() {
+        LiveValue::Static(false) => row,
+        LiveValue::Static(true) => row.a11y_traits(AccessibilityTraits::CURRENT),
         live => row.a11y_state(move || match live.get() {
             true => AccessibilityTraits::CURRENT,
             false => AccessibilityTraits::empty(),
@@ -605,7 +605,8 @@ pub fn SidebarItem(props: &SidebarItemProps) -> Element {
 /// The count at an open row's end.
 #[component]
 fn RowCount(#[prop(static)] count: SidebarCount) -> Element {
-    let (value, tone, variant, size) = (count.value.clone(), count.tone.clone(), count.variant.clone(), count.size.clone());
+    let value: Reactive<i64> = count.value.clone().into();
+    let (tone, variant, size) = (count.tone.clone(), count.variant.clone(), count.size.clone());
     ui! {
         if count.shows() {
             Tag(label = number(value.clone()), tone = tone.clone(), variant = variant.clone(), size = size.clone())
@@ -615,7 +616,7 @@ fn RowCount(#[prop(static)] count: SidebarCount) -> Element {
 
 /// `value` as a live label.
 fn number(value: Reactive<i64>) -> Reactive<String> {
-    rx!(value.get().to_string())
+    rx!(value.get().to_string()).into()
 }
 
 /// The dot a count puts on the glyph while the sidebar is a rail, in the

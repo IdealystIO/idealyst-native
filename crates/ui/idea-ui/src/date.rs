@@ -807,10 +807,10 @@ mod tests {
         // `From<CivilDate>` impl above, that (and the `idealyst docs` build,
         // which compiles the recipes) fails with E0277.
         let d = CivilDate::new(2026, 8, 3).unwrap();
-        match runtime_core::Reactive::<Option<CivilDate>>::from(d) {
-            runtime_core::Reactive::Static(v) => assert_eq!(v, Some(d)),
-            _ => panic!("bare CivilDate must coerce to a static Some(date)"),
-        }
+        idea_theme::testing::with_test_world(|| {
+            let r = runtime_core::Reactive::<Option<CivilDate>>::from(d);
+            assert_eq!(r.static_value(), Some(Some(d)), "bare CivilDate must coerce to a static Some(date)");
+        });
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use idea_ui::ToneRef;
-use runtime_core::{untrack, IconData, Reactive};
+use runtime_core::{untrack, IconData, LiveValue, Reactive};
 
 /// A verb a person can press: its label, what it does, and how it looks
 /// where there is room for less than a labelled button.
@@ -31,10 +31,10 @@ pub struct Action {
     pub(crate) primary: bool,
     pub(crate) keep_on_phone: bool,
     pub(crate) glyph: bool,
-    pub(crate) selected: Option<Reactive<bool>>,
+    pub(crate) selected: Option<LiveValue<bool>>,
     pub(crate) tone: Option<ToneRef>,
-    pub(crate) busy: Option<Reactive<bool>>,
-    pub(crate) disabled: Option<Reactive<bool>>,
+    pub(crate) busy: Option<LiveValue<bool>>,
+    pub(crate) disabled: Option<LiveValue<bool>>,
     pub(crate) test_id: Option<&'static str>,
     /// The verbs a menu verb opens ([`Action::menu`]) or a section groups
     /// ([`Action::section`]); empty for a verb that runs its handler.
@@ -165,7 +165,7 @@ impl Action {
     /// glyph takes the icon button's selected fill; in a menu or a phone's
     /// sheet its row shows a check. A labelled button does not draw it, so
     /// pair it with [`glyph`](Self::glyph).
-    pub fn selected(mut self, selected: impl Into<Reactive<bool>>) -> Self {
+    pub fn selected(mut self, selected: impl Into<LiveValue<bool>>) -> Self {
         self.selected = Some(selected.into());
         self
     }
@@ -179,13 +179,13 @@ impl Action {
     }
 
     /// In flight: the button spins and refuses a second press.
-    pub fn busy(mut self, busy: impl Into<Reactive<bool>>) -> Self {
+    pub fn busy(mut self, busy: impl Into<LiveValue<bool>>) -> Self {
         self.busy = Some(busy.into());
         self
     }
 
     /// Not available yet (the form is incomplete).
-    pub fn disabled(mut self, disabled: impl Into<Reactive<bool>>) -> Self {
+    pub fn disabled(mut self, disabled: impl Into<LiveValue<bool>>) -> Self {
         self.disabled = Some(disabled.into());
         self
     }
@@ -262,15 +262,15 @@ impl Action {
     }
 
     pub(crate) fn busy_now(&self) -> Reactive<bool> {
-        self.busy.clone().unwrap_or(Reactive::Static(false))
+        self.busy.clone().unwrap_or(LiveValue::Static(false)).into()
     }
 
     pub(crate) fn selected_now(&self) -> Reactive<bool> {
-        self.selected.clone().unwrap_or(Reactive::Static(false))
+        self.selected.clone().unwrap_or(LiveValue::Static(false)).into()
     }
 
     pub(crate) fn disabled_now(&self) -> Reactive<bool> {
-        self.disabled.clone().unwrap_or(Reactive::Static(false))
+        self.disabled.clone().unwrap_or(LiveValue::Static(false)).into()
     }
 
     /// The handler as a menu or sheet row runs it: a row has no disabled

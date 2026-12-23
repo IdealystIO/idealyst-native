@@ -36,7 +36,7 @@
 //! ```
 
 use runtime_core::{
-    component, component_styles, ui, ChildList, Element, IdealystSchema, Length, Reactive, StyleRules,
+    component, component_styles, ui, ChildList, Element, IdealystSchema, Length, Reactive, LiveValue, StyleRules,
 };
 
 use idea_theme::extensible::ToneRef;
@@ -229,9 +229,9 @@ pub fn Card(props: CardProps) -> Element {
     // surface background), so it rides the INLINE layer — and premints.
     // Tones are an open set (app-registered), and the values are theme
     // tokens, so the tint stays live across theme swaps on every backend.
-    let style = match props.tone.clone() {
-        Reactive::Static(None) => style,
-        Reactive::Static(t) => style.inline(tint(t)),
+    let style = match props.tone.live() {
+        LiveValue::Static(None) => style,
+        LiveValue::Static(t) => style.inline(tint(t)),
         live => style.inline_with(move || tint(live.get())),
     };
     let style = style.overridden(props.styles.root.as_ref());

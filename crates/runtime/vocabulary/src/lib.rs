@@ -830,14 +830,21 @@ macro_rules! register_style_token_set {
     ($theme:ty) => {};
 }
 
-/// Wraps an expression as a reactive prop value
-/// ([`glue::Reactive::derive`]). Defined here (not in `runtime-core`) so
-/// the `$crate::…` expansion resolves against the vocabulary; the
-/// `runtime-core` root re-exports it as `runtime_core::rx!`.
+/// Wraps an expression as a live value ([`glue::LiveValue::derive`]): an
+/// owned closure, re-run (and tracked) wherever it is read.
+///
+/// It builds a `LiveValue`, not a `Reactive` handle, so it works anywhere:
+/// in a prop (`tone = rx!(…)` converts into the prop's `Reactive`, owned by
+/// the build that passes it), in a data field (`Blank::new(rx!(…))`,
+/// `SelectOption::new(id, rx!(…))`), and in code that runs outside a build
+/// (a fetch continuation, a handler), where making a `Reactive` panics.
+/// Defined here (not in `runtime-core`) so the `$crate::…` expansion
+/// resolves against the vocabulary; the `runtime-core` root re-exports it
+/// as `runtime_core::rx!`.
 #[macro_export]
 macro_rules! rx {
     ($e:expr) => {
-        $crate::glue::Reactive::derive(move || $e)
+        $crate::glue::LiveValue::derive(move || $e)
     };
 }
 

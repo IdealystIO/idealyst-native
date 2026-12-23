@@ -40,7 +40,7 @@ use std::rc::Rc;
 
 use runtime_core::{
     accessibility::{AccessibilityTraits, Role}, component, component_styles, derived, tap, AlignItems, AxisValues, Cursor, Element,
-    FlexDirection, FontWeight, IdealystSchema, IntoElement, JustifyContent, Length, Reactive, Signal, SlotRestyle,
+    FlexDirection, FontWeight, IdealystSchema, IntoElement, JustifyContent, Length, Reactive, LiveValue, Signal, SlotRestyle,
     StyleRules, TapRecognizer, Tokenized,
 };
 
@@ -282,9 +282,9 @@ fn radio_indicator(
     // Switch): press block, host `set_disabled`, DISABLED state bit.
     // Attached only when the radio can be disabled — a `Static(false)`
     // radio carries no binding, like Button.
-    let ring = match disabled {
-        Reactive::Static(false) => ring,
-        Reactive::Static(true) => ring.disabled(true),
+    let ring = match disabled.live() {
+        LiveValue::Static(false) => ring,
+        LiveValue::Static(true) => ring.disabled(true),
         live => ring.disabled(move || live.get()),
     };
     // The label sits outside the pressable, so the ring can't derive its
@@ -440,9 +440,9 @@ pub struct RadioOption {
     /// Stable identity for this option; matched against the group's
     /// `value` to decide selection and handed to `on_change` on tap.
     pub id: String,
-    /// Row label. `Reactive<String>` — static or live (signal/`rx!`).
+    /// Row label. `LiveValue<String>` — static or live (signal/`rx!`).
     #[schema(constraint = "reactive: static String or Signal/rx!")]
-    pub label: Reactive<String>,
+    pub label: LiveValue<String>,
     /// Optional robot/E2E test id for this option's ring (the pressable
     /// that selects it). Set it with [`RadioOption::test_id`]. Inert
     /// outside a robot build.
@@ -450,7 +450,7 @@ pub struct RadioOption {
 }
 
 impl RadioOption {
-    pub fn new(id: impl Into<String>, label: impl Into<Reactive<String>>) -> Self {
+    pub fn new(id: impl Into<String>, label: impl Into<LiveValue<String>>) -> Self {
         Self { id: id.into(), label: label.into(), test_id: None }
     }
 
@@ -757,7 +757,7 @@ mod tests {
         }
     }
 
-    fn row_tap_hits(disabled: Reactive<bool>) -> u32 {
+    fn row_tap_hits(disabled: bool) -> u32 {
         let hits = Rc::new(std::cell::Cell::new(0u32));
         with_test_world(|| {
             install_idea_theme(light_theme());
@@ -765,7 +765,7 @@ mod tests {
             let props = RadioProps {
                 label: Reactive::Static(Some("Email".into())),
                 on_select: Rc::new(move || sink.set(sink.get() + 1)),
-                disabled,
+                disabled: Reactive::Static(disabled),
                 ..Default::default()
             };
             tap_row(Radio(&props));
@@ -779,7 +779,7 @@ mod tests {
     /// Radio still fired `on_select`.
     #[test]
     fn regression_disabled_radio_label_row_tap_does_not_fire() {
-        assert_eq!(row_tap_hits(Reactive::Static(false)), 1, "an enabled row tap fires");
-        assert_eq!(row_tap_hits(Reactive::Static(true)), 0, "a disabled row tap is ignored");
+        assert_eq!(row_tap_hits(false), 1, "an enabled row tap fires");
+        assert_eq!(row_tap_hits(true), 0, "a disabled row tap is ignored");
     }
 }

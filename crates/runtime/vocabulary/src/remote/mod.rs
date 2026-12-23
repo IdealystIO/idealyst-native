@@ -1305,12 +1305,26 @@ value_tuple!(A, B, C, D);
 
 /// A `Reactive<T>` inside a value (an option's label in a `Vec` a signal
 /// holds) crosses as its CURRENT value: data has no closures.
-impl<T: RemoteValue + Clone> RemoteValue for crate::glue::Reactive<T> {
+impl<T: RemoteValue + Clone + 'static> RemoteValue for crate::glue::Reactive<T> {
     fn encode(&self, out: &mut Vec<u8>) {
         self.get().encode(out)
     }
     fn decode(input: &mut &[u8]) -> Result<Self, String> {
         Ok(crate::glue::Reactive::Static(T::decode(input)?))
+    }
+    fn check_value(c: &mut CrossCheck) {
+        T::check_value(c)
+    }
+}
+
+/// A `LiveValue<T>` inside a value (an option's label in a `Vec` a signal
+/// holds) crosses as its CURRENT value: data has no closures.
+impl<T: RemoteValue + Clone> RemoteValue for crate::glue::LiveValue<T> {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.get().encode(out)
+    }
+    fn decode(input: &mut &[u8]) -> Result<Self, String> {
+        Ok(crate::glue::LiveValue::Static(T::decode(input)?))
     }
     fn check_value(c: &mut CrossCheck) {
         T::check_value(c)
@@ -1456,9 +1470,9 @@ impl ImportArg for runtime_shared::primitives::image::ImageSource {
     fn receive(input: &mut &[u8], cx: &host::ImportCx) -> Result<Self, String> {
         use runtime_shared::primitives::image::ImageSource;
         match __try_receive_value::<u8>(input)? {
-            IMAGE_URL => Ok(ImageSource::Url(match <crate::glue::Reactive<String> as ImportArg>::receive(input, cx)? {
-                crate::glue::Reactive::Static(s) => runtime_shared::Reactive::Static(s),
-                crate::glue::Reactive::Dynamic(f) => runtime_shared::Reactive::Dynamic(f),
+            IMAGE_URL => Ok(ImageSource::Url(match (<crate::glue::Reactive<String> as ImportArg>::receive(input, cx)?).live() {
+                crate::glue::LiveValue::Static(s) => runtime_shared::Reactive::Static(s),
+                crate::glue::LiveValue::Dynamic(f) => runtime_shared::Reactive::Dynamic(f),
             })),
             IMAGE_ASSET => Ok(ImageSource::Asset(__try_receive_value::<WireAsset>(input)?.interned())),
             IMAGE_UNSUPPORTED => Err(image_unsupported(__try_receive_value(input)?)),
@@ -2073,21 +2087,21 @@ node_ref_crossing!(
     runtime_shared::primitives::scroll_view::ScrollViewHandle => ScrollView,
 );
 
-/// A prop's `Reactive<T>`, for any `T` that crosses: a static value
+/// A `LiveValue<T>` (a record field's, or a prop's contents), for any `T` that crosses: a static value
 /// crosses as `T` does; a live one becomes a getter into the bundle, read by
 /// the app component's binding effects (which subscribe to whatever the
 /// bundle's closure reads — the app's graph either way). Each reply is
 /// decoded by `T`'s own `ImportArg`, so a live tone crosses by key like a
-/// static one.
-impl<T: ImportArg> ImportArg for crate::glue::Reactive<T> {
+/// static one. `Clone` because reading a value clones it.
+impl<T: ImportArg + Clone + 'static> ImportArg for crate::glue::LiveValue<T> {
     #[cfg(any(idealyst_stream_guest, feature = "remote-loopback"))]
     fn send(self, out: &mut Vec<u8>) {
         match self {
-            crate::glue::Reactive::Static(v) => {
+            crate::glue::LiveValue::Static(v) => {
                 __send_value(&false, out);
                 v.send(out);
             }
-            crate::glue::Reactive::Dynamic(f) => {
+            crate::glue::LiveValue::Dynamic(f) => {
                 __send_value(&true, out);
                 __send_value(
                     &bundle::register_getter(move || {
@@ -2111,7 +2125,7 @@ impl<T: ImportArg> ImportArg for crate::glue::Reactive<T> {
             let first = get.get_bytes(&[]).ok_or_else(|| "the bundle stopped (it panicked)".to_string())?;
             T::receive(&mut &first[..], &cx)?;
             let good = std::cell::RefCell::new(first);
-            Ok(crate::glue::Reactive::Dynamic(std::rc::Rc::new(move || {
+            Ok(crate::glue::LiveValue::Dynamic(std::rc::Rc::new(move || {
                 let reply = get.get_bytes(&[]).unwrap_or_else(|| good.borrow().clone());
                 match T::receive(&mut &reply[..], &cx) {
                     Ok(v) => {
@@ -2127,8 +2141,27 @@ impl<T: ImportArg> ImportArg for crate::glue::Reactive<T> {
                 }
             })))
         } else {
-            Ok(crate::glue::Reactive::Static(T::receive(input, cx)?))
+            Ok(crate::glue::LiveValue::Static(T::receive(input, cx)?))
         }
+    }
+    fn check_import(c: &mut CrossCheck) {
+        T::check_import(c)
+    }
+}
+
+/// A prop's `Reactive<T>` crosses as its contents (see the `LiveValue`
+/// impl above) and lands as a new handle owned by the scope receiving it.
+/// `Clone` because a static value is read out of the `Reactive`'s arena
+/// slot (shared), not moved out of it; every prop type is `Clone` already,
+/// since reading a prop clones it.
+impl<T: ImportArg + Clone + 'static> ImportArg for crate::glue::Reactive<T> {
+    #[cfg(any(idealyst_stream_guest, feature = "remote-loopback"))]
+    fn send(self, out: &mut Vec<u8>) {
+        self.live().send(out)
+    }
+    #[cfg(not(idealyst_stream_guest))]
+    fn receive(input: &mut &[u8], cx: &host::ImportCx) -> Result<Self, String> {
+        crate::glue::LiveValue::<T>::receive(input, cx).map(Into::into)
     }
     fn check_import(c: &mut CrossCheck) {
         T::check_import(c)

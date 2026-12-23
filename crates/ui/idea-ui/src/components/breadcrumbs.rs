@@ -22,7 +22,7 @@ use std::rc::Rc;
 
 use runtime_core::{
     component, component_styles, icon, ui, AlignItems, Color, Cursor, Element, FlexDirection, FontWeight,
-    IconData, IdealystSchema, IntoElement, Length, Reactive, Role, StyleRules, Tokenized, signal,
+    IconData, IdealystSchema, IntoElement, Length, LiveValue, Reactive, Role, StyleRules, Tokenized, signal,
 };
 
 use crate::theme::IdeaThemeRef;
@@ -103,18 +103,18 @@ const SEPARATOR_ICON_PX: f32 = 14.0;
 /// `Crumb::linked(label, on_press)` is clickable.
 #[derive(Clone, IdealystSchema, runtime_core::Remote)]
 pub struct Crumb {
-    /// Crumb text. `Reactive<String>` — static or live (signal/`rx!`).
-    pub label: Reactive<String>,
+    /// Crumb text. `LiveValue<String>` — static or live (signal/`rx!`).
+    pub label: LiveValue<String>,
     /// When `Some` (and not the last crumb), the crumb is a clickable
     /// link firing this handler.
     pub on_press: Option<Rc<dyn Fn()>>,
 }
 
 impl Crumb {
-    pub fn new(label: impl Into<Reactive<String>>) -> Self {
+    pub fn new(label: impl Into<LiveValue<String>>) -> Self {
         Self { label: label.into(), on_press: None }
     }
-    pub fn linked(label: impl Into<Reactive<String>>, on_press: Rc<dyn Fn()>) -> Self {
+    pub fn linked(label: impl Into<LiveValue<String>>, on_press: Rc<dyn Fn()>) -> Self {
         Self { label: label.into(), on_press: Some(on_press) }
     }
 }

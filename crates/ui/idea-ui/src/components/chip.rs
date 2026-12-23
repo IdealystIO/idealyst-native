@@ -48,7 +48,7 @@ use std::rc::Rc;
 
 use runtime_core::{
     component, component_styles, pressable, recipe, ui, view, AlignItems, Element,
-    FlexDirection, FontScale, FontWeight, IdealystSchema, IntoElement, Length, Reactive, SlotRestyle, StyleRules,
+    FlexDirection, FontScale, FontWeight, IdealystSchema, IntoElement, Length, Reactive, LiveValue, SlotRestyle, StyleRules,
     TextAlign,
 };
 
@@ -278,8 +278,8 @@ pub fn Chip(props: &ChipProps) -> Element {
     let shown_variant = {
         let selected = props.selected.clone();
         let variant = props.variant.clone();
-        match (selected, variant) {
-            (Reactive::Static(sel), Reactive::Static(v)) => {
+        match (selected.live(), variant.live()) {
+            (LiveValue::Static(sel), LiveValue::Static(v)) => {
                 Reactive::Static(if sel { v } else { ChipVariant::Ghost })
             }
             (sel, v) => Reactive::Dynamic(std::rc::Rc::new(move || if sel.get() { v.get() } else { ChipVariant::Ghost })),

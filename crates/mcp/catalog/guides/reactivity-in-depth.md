@@ -67,11 +67,31 @@ unified `Signal<T>` stays the right type for genuinely two-way props
 
 ### `rx!` — an inline reactive prop value
 
-`rx!(expr)` wraps a computed expression as a live `Reactive<T>` (it expands to
-`Reactive::derive(move || expr)`). It's the reactive-prop analog of an f-string text slot:
+`rx!(expr)` wraps a computed expression as a live value: it expands to
+`LiveValue::derive(move || expr)`, an owned closure that converts into any
+`Reactive<T>` prop and into any `LiveValue<T>` data field. Because it makes no
+arena slot, `rx!` also works outside a build (a fetch continuation, a handler).
+A `let x: Reactive<T> = rx!(…)` or a fn returning `Reactive<T>` adds `.into()`.
+It's the reactive-prop analog of an f-string text slot:
 reach for it when a component's `Reactive<T>` prop should track a *computed*
 expression rather than a bare signal (a bare `Signal` is already live — its
-`From<Signal<T>> for Reactive<T>` impl produces the `Dynamic` arm, no `rx!` needed).
+`From<Signal<T>> for Reactive<T>` impl produces a dynamic one, no `rx!` needed).
+
+A `Reactive<T>` is a `Copy` handle into the world's arena, the way a `Signal`
+is: its slot holds the value or the closure ([`LiveValue`]) and belongs to
+the scope current when it was made, which frees it. Reads clone the value out
+(or run the closure) and subscribe only through the signals the closure reads.
+A read after the owning scope dropped panics with
+`idealyst[stale-signal-handle]`; making one outside any world panics with
+`idealyst[created-outside-build]`, as `signal()` does. Branch on
+`r.live()` (`LiveValue::Static(v)` / `LiveValue::Dynamic(f)`), never on
+the handle; there is no `==` on a `Reactive`.
+
+Data that is built outside a build or kept past it (a `SelectOption` in a
+`Signal<Vec<…>>`, rows built when a fetch lands) holds `LiveValue<T>`, the
+owned form: `Clone`, no world needed, alive as long as what holds it. Its
+closure still keeps what it captured: a closure over a signal or a
+`Reactive` made in some build dies with that build, like any signal read.
 
 ```rust
 Typography(content = rx!(format!("clicked {}×", count.get())))

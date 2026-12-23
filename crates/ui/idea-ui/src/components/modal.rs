@@ -118,7 +118,7 @@ use runtime_core::primitives::portal::ViewportPlacement;
 use runtime_core::{
     component, component_styles, effect, presence, EdgeInsets, safe_area_insets, stylesheet, viewport_size, AlignItems, Color,
     Easing, Element, FlexDirection, IdealystSchema, IntoElement, JustifyContent, Length, Overflow,
-    PointerEvents, Position, PresenceAnim, PresenceState, Reactive, Ref, Role, StyleApplication, StyleRules,
+    PointerEvents, Position, PresenceAnim, PresenceState, Reactive, LiveValue, Ref, Role, StyleApplication, StyleRules,
     StyleSheet, Tokenized, ViewHandle
 };
 
@@ -1183,9 +1183,9 @@ pub fn Modal(props: ModalProps) -> Element {
     // stays mounted, invisible, `SHEET_EXIT_MS - EXIT_MS` after its fade —
     // unmounting a sheet at a card's hold would cut its slide off halfway
     // down).
-    let exit_hold_ms = match &presentation {
-        Reactive::Static(p) => exit_hold_ms(*p),
-        Reactive::Dynamic(_) => SHEET_EXIT_MS.max(EXIT_MS),
+    let exit_hold_ms = match &presentation.live() {
+        LiveValue::Static(p) => exit_hold_ms(*p),
+        LiveValue::Dynamic(_) => SHEET_EXIT_MS.max(EXIT_MS),
     };
     // Read LIVE (inside the container/surface style closures), unlike the
     // per-open reads above: it moves the card but changes no structure.

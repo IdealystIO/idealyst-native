@@ -78,7 +78,7 @@ use std::rc::Rc;
 
 use runtime_core::{
     component, component_styles, derived, memo, pressable, recipe, ui, Color, Cursor, Element, FlexDirection,
-    FontScale, FontWeight, IdealystSchema, IntoElement, JustifyContent, AlignItems, Length, Memo, Reactive,
+    FontScale, FontWeight, IdealystSchema, IntoElement, JustifyContent, AlignItems, Length, LiveValue, Memo, Reactive,
 };
 
 use crate::components::field::Adornment;
@@ -345,8 +345,8 @@ pub struct SegmentOption {
     /// segment is chosen. Compared against the current value to mark the
     /// selected segment.
     pub id: String,
-    /// Segment label. `Reactive<String>` — static or live (signal/`rx!`).
-    pub label: Reactive<String>,
+    /// Segment label. `LiveValue<String>` — static or live (signal/`rx!`).
+    pub label: LiveValue<String>,
     /// Adornment before the label — an icon, a status dot, any component.
     pub leading: Adornment,
     /// Adornment after the label — a count badge, a trailing icon.
@@ -385,7 +385,7 @@ impl runtime_core::previews::PropControl for SegmentOption {
 }
 
 impl SegmentOption {
-    pub fn new(id: impl Into<String>, label: impl Into<Reactive<String>>) -> Self {
+    pub fn new(id: impl Into<String>, label: impl Into<LiveValue<String>>) -> Self {
         Self {
             id: id.into(),
             label: label.into(),

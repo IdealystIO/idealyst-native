@@ -90,10 +90,13 @@ fn pair(skip_delay_ms: u32) -> Element {
 
 #[test]
 fn defaults_are_the_named_constants() {
-    let p = TooltipProps::default();
-    assert_eq!(p.delay_ms.get_untracked(), TOOLTIP_DELAY_MS);
-    assert_eq!(p.skip_delay_ms.get_untracked(), TOOLTIP_SKIP_DELAY_MS);
-    assert_eq!(p.dismiss_ms.get_untracked(), TOOLTIP_DISMISS_MS);
+    // Props hold `Reactive` handles, which are made inside a world.
+    idea_theme::testing::with_test_world(|| {
+        let p = TooltipProps::default();
+        assert_eq!(p.delay_ms.get_untracked(), TOOLTIP_DELAY_MS);
+        assert_eq!(p.skip_delay_ms.get_untracked(), TOOLTIP_SKIP_DELAY_MS);
+        assert_eq!(p.dismiss_ms.get_untracked(), TOOLTIP_DISMISS_MS);
+    });
     assert!(TOOLTIP_DELAY_MS > 0, "the first tooltip waits by default");
     assert!(TOOLTIP_SKIP_DELAY_MS > 0, "the warm window is open by default");
 }

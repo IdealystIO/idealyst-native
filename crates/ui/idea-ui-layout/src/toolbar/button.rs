@@ -97,11 +97,11 @@ pub fn ToolbarButton(props: &ToolbarButtonProps) -> Element {
         rx!(match count.get() {
             0 => label.clone(),
             n => format!("{label} · {n}"),
-        })
+        }).into()
     };
     let marked: Reactive<bool> = {
         let count = count.clone();
-        rx!(count.get() > 0)
+        rx!(count.get() > 0).into()
     };
     let compact = props.compact;
     // The forms hold different elements, so they are a `match`.
@@ -201,7 +201,7 @@ fn BadgeCount(props: &BadgeCountProps) -> Element {
     let count = props.count.clone();
     let digits: Reactive<String> = {
         let count = count.clone();
-        rx!(count.get().to_string())
+        rx!(count.get().to_string()).into()
     };
     ui! {
         if count.get() > 0 {

@@ -11,7 +11,7 @@
 use std::fmt;
 use std::rc::Rc;
 
-use runtime_core::{Element, IdealystSchema, Reactive, Signal, TouchHandler};
+use runtime_core::{Element, IdealystSchema, Reactive, LiveValue, Signal, TouchHandler};
 
 use super::{RowTone, TableDensity, TableRowHovered};
 
@@ -196,13 +196,13 @@ pub(super) fn row_meta(row: &Element) -> Option<Rc<RowMeta>> {
 /// Tint `cell` with a row's tone — a static selection for a static tone
 /// (the sheet stays preminted), a live one for a reactive tone.
 pub(super) fn apply_row_tone(cell: &Element, tone: &Reactive<RowTone>) {
-    match tone {
-        Reactive::Static(RowTone::None) => {}
-        Reactive::Static(tone) => {
+    match &tone.live() {
+        LiveValue::Static(RowTone::None) => {}
+        LiveValue::Static(tone) => {
             let tone = *tone;
             table::map_cell_application(cell, Rc::new(move |app| app.set_axis(tone)));
         }
-        Reactive::Dynamic(f) => {
+        LiveValue::Dynamic(f) => {
             let f = f.clone();
             table::map_cell_style(cell, Rc::new(move |app| app.set_axis(f())));
         }

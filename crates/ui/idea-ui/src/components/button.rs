@@ -44,7 +44,7 @@ use runtime_core::primitives::activity_indicator::{activity_indicator, ActivityI
 use runtime_core::{
     component, component_styles, icon, resolve_style, text, AlignItems, AlignSelf, Color, Cursor,
     Element, FlexDirection, FontWeight, IconData, IdealystSchema, IntoElement, JustifyContent, Length,
-    PressActivation, PressableHandle, Reactive, Ref, SlotRestyle, TextAlign, UserSelect, VariantSet,
+    PressActivation, PressableHandle, Reactive, LiveValue, Ref, SlotRestyle, TextAlign, UserSelect, VariantSet,
 };
 
 use idea_theme::extensible::{
@@ -425,8 +425,8 @@ pub fn Button(props: &ButtonProps) -> Element {
             .set(props.variant.clone())
             .set(props.size.clone())
             .set(props.shape.clone());
-        match tone {
-            Reactive::Static(t) => v.raw("tone", t.key()),
+        match tone.live() {
+            LiveValue::Static(t) => v.raw("tone", t.key()),
             live => v.raw_with("tone", move || live.get().key()),
         }
     };

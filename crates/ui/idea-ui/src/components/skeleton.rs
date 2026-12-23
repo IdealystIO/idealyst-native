@@ -18,7 +18,7 @@
 //! }
 //! ```
 
-use runtime_core::{component, component_styles, ui, Element, IdealystSchema, Length, Reactive, StyleRules};
+use runtime_core::{component, component_styles, ui, Element, IdealystSchema, Length, Reactive, LiveValue, StyleRules};
 
 use crate::theme::IdeaThemeRef;
 
@@ -111,8 +111,8 @@ pub fn Skeleton(props: &SkeletonProps) -> Element {
         }
     };
     let style = SkeletonStyles::root();
-    let style = match (props.width.clone(), props.height.clone(), props.radius.clone()) {
-        (Reactive::Static(w), Reactive::Static(h), Reactive::Static(r)) => style.inline(dims(w, h, r)),
+    let style = match (props.width.live(), props.height.live(), props.radius.live()) {
+        (LiveValue::Static(w), LiveValue::Static(h), LiveValue::Static(r)) => style.inline(dims(w, h, r)),
         (w, h, r) => style.inline_with(move || dims(w.get(), h.get(), r.get())),
     };
     let style = style.overridden(props.styles.root.as_ref());

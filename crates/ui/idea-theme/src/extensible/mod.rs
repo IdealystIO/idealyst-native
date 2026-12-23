@@ -300,12 +300,15 @@ mod tests {
     fn regression_bare_tone_marker_coerces_into_optional_tone() {
         let opt: Option<ToneRef> = tone::Danger.into();
         assert_eq!(opt.map(|t| t.key()), Some("danger"));
-        let reactive: runtime_core::Reactive<Option<ToneRef>> = tone::Info.into();
-        assert_eq!(reactive.get().map(|t| t.key()), Some("info"));
         let app: Option<ToneRef> = Hype.into();
         assert_eq!(app.map(|t| t.key()), Some("hype"));
-        let app_reactive: runtime_core::Reactive<Option<ToneRef>> = Hype.into();
-        assert_eq!(app_reactive.get().map(|t| t.key()), Some("hype"));
+        // A `Reactive` lives in a world's arena.
+        crate::testing::with_test_world(|| {
+            let reactive: runtime_core::Reactive<Option<ToneRef>> = tone::Info.into();
+            assert_eq!(reactive.get().map(|t| t.key()), Some("info"));
+            let app_reactive: runtime_core::Reactive<Option<ToneRef>> = Hype.into();
+            assert_eq!(app_reactive.get().map(|t| t.key()), Some("hype"));
+        });
     }
 
     // ----- Extension example 1: a custom Tone -----------------------------

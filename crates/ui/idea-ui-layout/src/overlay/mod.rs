@@ -74,7 +74,7 @@ pub fn sheet_serves() -> bool {
 /// Modal(open = open, presentation = dialog_presentation(), on_dismiss = Some(dismiss), content = body)
 /// ```
 pub fn dialog_presentation() -> Reactive<ModalPresentation> {
-    rx!(if sheet_serves() { ModalPresentation::Sheet } else { ModalPresentation::Centered })
+    rx!(if sheet_serves() { ModalPresentation::Sheet } else { ModalPresentation::Centered }).into()
 }
 
 /// What the `Button`s of a [`DialogFooter`] pass to `block`: full width
@@ -89,7 +89,7 @@ pub fn dialog_presentation() -> Reactive<ModalPresentation> {
 /// Button(label = "Save", block = dialog_block(), on_click = save.clone())
 /// ```
 pub fn dialog_block() -> Reactive<bool> {
-    rx!(sheet_serves())
+    rx!(sheet_serves()).into()
 }
 
 #[runtime_core::props]

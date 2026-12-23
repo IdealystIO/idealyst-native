@@ -70,6 +70,17 @@ pub(crate) trait AnySignal: Any {
     fn value_type_id(&self) -> std::any::TypeId;
 }
 
+/// Where a stored value lives: its world, the engine's storage class for
+/// its type (`slab`; an engine without per-type storage leaves it 0), its
+/// slot and the slot's generation. `Copy`; owns nothing.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct StoredKey {
+    pub(crate) world: WorldId,
+    pub(crate) slab: u32,
+    pub(crate) slot: u32,
+    pub(crate) gen: u32,
+}
+
 /// What [`Engine::signal_access`] found. The typed layer turns the two
 /// failure cases into its own policy: a READ of a dead world panics (there
 /// is no committed value to return), a WRITE to one is a silent no-op (an
@@ -189,6 +200,20 @@ pub(crate) trait Engine {
     /// names it.
     #[cfg(debug_assertions)]
     fn signal_created_at(world: WorldId, slot: u32) -> Option<SiteLoc>;
+
+    // ---- stored values ------------------------------------------------
+
+    /// `stored()`: keep `value` in the ambient world, owned by the
+    /// innermost collector (world root without one). Panics with
+    /// `created-outside-build` when no world is entered.
+    fn stored_create<T: 'static>(value: T, site: SiteLoc) -> StoredKey;
+    /// `Stored::read` / `Stored::get`: run `f` against the value. `f` may
+    /// run while the engine holds its storage borrows, so it may READ other
+    /// stored values and signals but must not create or free anything.
+    /// Panics on a stale key; `DeadWorld` for a dropped world.
+    fn stored_read<T: 'static, R>(key: StoredKey, f: impl FnOnce(&T) -> R) -> Access<R>;
+    /// `Stored::is_alive`.
+    fn stored_is_alive(key: StoredKey) -> bool;
 
     // ---- effects ------------------------------------------------------
 

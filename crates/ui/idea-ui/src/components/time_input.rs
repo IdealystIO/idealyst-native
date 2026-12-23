@@ -28,7 +28,7 @@
 use std::rc::Rc;
 
 use runtime_core::{
-    component, ui, Element, FillRule, IconData, IdealystSchema, Reactive, Signal,
+    component, ui, Element, FillRule, IconData, IdealystSchema, Reactive, LiveValue, Signal,
 };
 
 use crate::components::field::{Adornment, Field, FieldSize};
@@ -127,9 +127,9 @@ pub fn TimeInput(props: TimeInputProps) -> Element {
 
     // Placeholder defaults to the format itself — `HH:mm` reads as a
     // perfectly good input hint.
-    let placeholder = match props.placeholder.clone() {
-        Reactive::Static(None) => Reactive::Static(Some(format)),
-        other => other,
+    let placeholder = match props.placeholder.live() {
+        LiveValue::Static(None) => Reactive::Static(Some(format)),
+        _ => props.placeholder,
     };
     let leading =
         if props.icon.get() { Adornment::Icon(CLOCK_GLYPH) } else { Adornment::None };

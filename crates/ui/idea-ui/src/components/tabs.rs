@@ -34,7 +34,7 @@
 
 use runtime_core::{
     component, component_styles, pressable, resolve_style, text, ui, view, AlignItems, Color, Cursor, Element,
-    FlexDirection, FontScale, FontWeight, IdealystSchema, IntoElement, JustifyContent, Length, Position, Reactive, Signal,
+    FlexDirection, FontScale, FontWeight, IdealystSchema, IntoElement, JustifyContent, Length, Position, Reactive, LiveValue, Signal,
     SlotStyle, StyleApplication, StyleRules, Tokenized, VariantEnum,
 };
 // Named by a `#[prop(example = …)]` value, which compiles only in docs builds.
@@ -417,17 +417,17 @@ pub struct Tab {
     /// `active`/`on_change` compare against. For a fixed strip, any unique
     /// string (e.g. `"overview"`); for a dynamic list, the item's own id.
     pub id: String,
-    /// Human-readable label shown on the tab. `Reactive<String>` —
+    /// Human-readable label shown on the tab. `LiveValue<String>` —
     /// static or live (signal/`rx!`).
     #[schema(constraint = "reactive: static String or Signal/rx!")]
-    pub label: Reactive<String>,
+    pub label: LiveValue<String>,
     /// Optional robot/E2E test id for this tab's pressable. Set it with
     /// [`Tab::test_id`]. Inert outside a robot build.
     pub test_id: Option<&'static str>,
 }
 
 impl Tab {
-    pub fn new(id: impl Into<String>, label: impl Into<Reactive<String>>) -> Self {
+    pub fn new(id: impl Into<String>, label: impl Into<LiveValue<String>>) -> Self {
         Self { id: id.into(), label: label.into(), test_id: None }
     }
 
@@ -449,8 +449,8 @@ impl PartialEq for Tab {
             return false;
         }
         match (&self.label, &other.label) {
-            (Reactive::Static(a), Reactive::Static(b)) => a == b,
-            (Reactive::Dynamic(a), Reactive::Dynamic(b)) => Rc::ptr_eq(a, b),
+            (LiveValue::Static(a), LiveValue::Static(b)) => a == b,
+            (LiveValue::Dynamic(a), LiveValue::Dynamic(b)) => Rc::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -531,9 +531,9 @@ impl From<StackPadding> for TabsPad {
 /// `Surface`'s `grow` does).
 fn host_style(fill: Reactive<bool>, styles: &TabsSlotStyles) -> SlotStyle<TabsStyles> {
     let grow = |on: bool| StyleRules { flex_grow: on.then_some(Tokenized::Literal(1.0)), ..Default::default() };
-    let host = match fill {
-        Reactive::Static(false) => TabsStyles::host(),
-        Reactive::Static(true) => TabsStyles::host().inline(grow(true)),
+    let host = match fill.live() {
+        LiveValue::Static(false) => TabsStyles::host(),
+        LiveValue::Static(true) => TabsStyles::host().inline(grow(true)),
         live => TabsStyles::host().inline_with(move || grow(live.get())),
     };
     host.overridden(styles.host.as_ref())

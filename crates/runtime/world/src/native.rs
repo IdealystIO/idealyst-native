@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
 
-use crate::engine::{Access, AnySignal, EffectClass, Engine, WorldId};
+use crate::engine::{Access, AnySignal, EffectClass, Engine, StoredKey, WorldId};
 use crate::SiteLoc;
 
 /// The native engine. Zero-sized: its state is the thread-local below.
@@ -315,6 +315,9 @@ pub(crate) struct WorldArena {
     /// id identifies one provision for the world's whole life.
     next_ctx_id: Cell<u64>,
     flushing: Cell<bool>,
+    /// Stored values (`Stored<T>`, the storage of `Reactive<T>`), one slab
+    /// per value type. See [`StoredArena`].
+    stored: RefCell<StoredArena>,
 }
 
 /// One `provide`d value.
@@ -609,6 +612,258 @@ fn signal_is_alive(world: WorldId, slot: u32, gen: u32) -> bool {
     })
 }
 
+// ============================================================================
+// Stored values — per-world, per-type slabs behind `Stored<T>` handles.
+//
+// What `Reactive<T>` props live in, so the costs are the prop costs: making
+// one is a slot in a typed `Vec` (no `Box`, none of a signal slot's
+// subscriber/staging bookkeeping) plus the collector push; reading one is
+// the world lookup and two shared `RefCell` borrows. Values never change
+// and are never subscribed, so a slab is only slots, a free list and a
+// generation per slot (stale handles panic, like stale signals).
+// ============================================================================
+
+/// One world's stored values: a slab per value type, found by `TypeId` at
+/// creation and by the index the handle carries afterwards.
+#[derive(Default)]
+pub(crate) struct StoredArena {
+    slabs: Vec<Rc<dyn AnySlab>>,
+    by_type: FxHashMap<TypeId, u32>,
+    /// Slabs holding freed values not yet dropped.
+    dirty: Vec<u32>,
+}
+
+/// The type-erased face of a [`Slab`].
+trait AnySlab: Any {
+    fn as_any(&self) -> &dyn Any;
+    /// Retire `(slot, gen)` (a no-op if already retired), parking its
+    /// value. Returns whether the slab just turned dirty.
+    fn free(&self, slot: u32, gen: u32) -> bool;
+    /// Drop every parked value, holding no borrow while they drop.
+    fn drop_freed(&self);
+    /// Is `(slot, gen)` a live value?
+    fn is_live(&self, slot: u32, gen: u32) -> bool;
+}
+
+/// One type's stored values in one world.
+///
+/// Interior-mutable so the arena can hand out an `Rc` of it and drop parked
+/// values with the arena's own table unborrowed: a value's drop is author
+/// code (a `Reactive`'s closure captures anything — an `Element`, an
+/// `Owned`) and may free or create stored values itself.
+struct Slab<T> {
+    slots: RefCell<SlabSlots<T>>,
+    /// Freed values waiting to drop. Separate from `slots` so dropping them
+    /// can free or create more values of this type.
+    freed: RefCell<Vec<T>>,
+}
+
+struct SlabSlots<T> {
+    slots: Vec<StoredSlot<T>>,
+    free: Vec<u32>,
+}
+
+struct StoredSlot<T> {
+    gen: u32,
+    value: Option<T>,
+}
+
+impl<T: 'static> AnySlab for Slab<T> {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn free(&self, slot: u32, gen: u32) -> bool {
+        let value = {
+            let mut s = self.slots.borrow_mut();
+            let Some(entry) = s.slots.get_mut(slot as usize) else { return false };
+            if entry.gen != gen {
+                return false; // already freed: the generation moved on
+            }
+            let Some(value) = entry.value.take() else { return false };
+            entry.gen = entry.gen.wrapping_add(1);
+            s.free.push(slot);
+            value
+        };
+        let mut freed = self.freed.borrow_mut();
+        freed.push(value);
+        freed.len() == 1
+    }
+
+    fn drop_freed(&self) {
+        // Taken out, emptied with no borrow held, and the (now empty)
+        // buffer put back to keep its capacity — unless dropping parked
+        // more values meanwhile, which then wait for the next pass.
+        let mut parked = std::mem::take(&mut *self.freed.borrow_mut());
+        parked.clear();
+        let mut freed = self.freed.borrow_mut();
+        if freed.is_empty() {
+            *freed = parked;
+        }
+    }
+
+    fn is_live(&self, slot: u32, gen: u32) -> bool {
+        self.slots.borrow().slots.get(slot as usize).is_some_and(|e| e.gen == gen && e.value.is_some())
+    }
+}
+
+/// `Engine::stored_create`: one TLS borrow resolves the ambient world,
+/// fills a slot and registers the key with the innermost collector.
+/// Panics outside any world, after every borrow is released (on a
+/// `panic = "abort"` target a panic under a borrow would leave the TLS
+/// borrowed for good).
+fn stored_create<T: 'static>(value: T) -> StoredKey {
+    let made = TLS.with(|t| {
+        let mut t = t.borrow_mut();
+        let t = &mut *t;
+        let Some(&world) = t.enter_stack.last() else { return Err(value) };
+        let cached = t.cached_arena.borrow();
+        let arena = match &*cached {
+            Some(arena) if t.cached_id.get() == world => arena,
+            _ => match t.worlds.get(&world) {
+                Some(arena) => arena,
+                None => return Err(value),
+            },
+        };
+        let (slab, slot, gen) = {
+            let mut stored = arena.stored.borrow_mut();
+            let stored = &mut *stored;
+            let slab = match stored.by_type.get(&TypeId::of::<T>()) {
+                Some(&slab) => slab,
+                None => {
+                    let slab = stored.slabs.len() as u32;
+                    let fresh: Rc<dyn AnySlab> = Rc::new(Slab::<T> {
+                        slots: RefCell::new(SlabSlots { slots: Vec::new(), free: Vec::new() }),
+                        freed: RefCell::new(Vec::new()),
+                    });
+                    stored.slabs.push(fresh);
+                    stored.by_type.insert(TypeId::of::<T>(), slab);
+                    slab
+                }
+            };
+            let typed = slab_of::<T>(&stored.slabs[slab as usize]);
+            let mut s = typed.slots.borrow_mut();
+            let (slot, gen) = match s.free.pop() {
+                Some(slot) => {
+                    let entry = &mut s.slots[slot as usize];
+                    entry.value = Some(value);
+                    (slot, entry.gen)
+                }
+                None => {
+                    let slot = s.slots.len() as u32;
+                    s.slots.push(StoredSlot { gen: 0, value: Some(value) });
+                    (slot, 0)
+                }
+            };
+            (slab, slot, gen)
+        };
+        let key = StoredKey { world: arena.id, slab, slot, gen };
+        if let Some(top) = t.collectors.last_mut() {
+            top.push(OwnedItem::Stored(key));
+        }
+        Ok(key)
+    });
+    match made {
+        Ok(key) => key,
+        Err(value) => {
+            drop(value);
+            panic!(
+                "{}",
+                outside_world_message("a Reactive value (Reactive::Static / Reactive::Dynamic / .into())")
+            )
+        }
+    }
+}
+
+/// The typed slab behind `slab`, for a key minted by `stored_create::<T>`.
+///
+/// No runtime type check in release builds: a key's `slab` index was taken
+/// from `by_type[TypeId::of::<T>()]` in the arena of `key.world`, a world
+/// id is never reused (`Tls::next_world` only counts up), and a slab is
+/// never removed or moved while its arena lives. So the slab at that index
+/// in that world is a `Slab<T>` for the `T` of the `Stored<T>` holding the
+/// key. Skipping `downcast_ref` saves its two virtual calls on every prop
+/// read; debug builds still check.
+#[inline]
+fn slab_of<T: 'static>(slab: &Rc<dyn AnySlab>) -> &Slab<T> {
+    debug_assert!(slab.as_any().is::<Slab<T>>(), "runtime-world: stored slab type mismatch — kernel bug");
+    // SAFETY: see above — the data pointer of this `dyn AnySlab` is a
+    // `Slab<T>`, so the thin-pointer cast names its real type, and the
+    // borrow keeps the lifetime of `slab`.
+    unsafe { &*(Rc::as_ptr(slab) as *const Slab<T>) }
+}
+
+/// `Engine::stored_read`. Resolves the world by reference under the TLS
+/// borrow (no `Rc` clone of the arena) and runs `f` under shared borrows,
+/// which is why `f` must not create or free (see the trait).
+#[inline]
+fn stored_read<T: 'static, R>(key: StoredKey, f: impl FnOnce(&T) -> R) -> Access<R> {
+    enum Found<R> {
+        Done(R),
+        Dead,
+        Stale,
+    }
+    let found = TLS.try_with(|t| {
+        let t = t.borrow();
+        let cached = t.cached_arena.borrow();
+        let arena = match &*cached {
+            Some(arena) if t.cached_id.get() == key.world => arena,
+            _ => match t.worlds.get(&key.world) {
+                Some(arena) => arena,
+                None => return Found::Dead,
+            },
+        };
+        let stored = arena.stored.borrow();
+        let Some(slab) = stored.slabs.get(key.slab as usize) else { return Found::Stale };
+        let slab = slab_of::<T>(slab);
+        let s = slab.slots.borrow();
+        match s.slots.get(key.slot as usize) {
+            Some(entry) if entry.gen == key.gen => match &entry.value {
+                Some(v) => Found::Done(f(v)),
+                None => Found::Stale,
+            },
+            _ => Found::Stale,
+        }
+    });
+    match found {
+        Ok(Found::Done(r)) => Access::Done(r),
+        Ok(Found::Dead) | Err(_) => Access::DeadWorld,
+        Ok(Found::Stale) => stale_signal_panic(key.world, key.slot),
+    }
+}
+
+fn stored_is_alive(key: StoredKey) -> bool {
+    arena_of(key.world).is_some_and(|arena| {
+        let stored = arena.stored.borrow();
+        stored.slabs.get(key.slab as usize).is_some_and(|slab| slab.is_live(key.slot, key.gen))
+    })
+}
+
+/// Retire one stored value, parking it on its slab (see `drop_freed_stored`).
+fn free_stored(arena: &WorldArena, key: StoredKey) {
+    let mut stored = arena.stored.borrow_mut();
+    let Some(slab) = stored.slabs.get(key.slab as usize) else { return };
+    if slab.free(key.slot, key.gen) {
+        stored.dirty.push(key.slab);
+    }
+}
+
+/// Drop the values `free_stored` parked, with the arena's stored table
+/// unborrowed (each slab's `Rc` is cloned out first), so a value's drop may
+/// free or create stored values.
+fn drop_freed_stored(arena: &WorldArena) {
+    loop {
+        let slab = {
+            let mut stored = arena.stored.borrow_mut();
+            match stored.dirty.pop() {
+                Some(i) => Rc::clone(&stored.slabs[i as usize]),
+                None => break,
+            }
+        };
+        slab.drop_freed();
+    }
+}
+
 /// How many effects are subscribed to `(world, slot, gen)` as of their
 /// latest run; `0` for a dead handle. Never panics, never subscribes.
 fn signal_subscriber_count(world: WorldId, slot: u32, gen: u32) -> usize {
@@ -652,8 +907,9 @@ pub(crate) fn stale_signal_panic(world: WorldId, slot: u32) -> ! {
     diag_panic!(
         "stale-signal-handle",
         "signal used through a stale handle (world {}, slot {}): the Owned scope that \
-         collected this signal/effect was dropped and its slot freed — a handle or closure \
-         outlived its component scope. Hoist the state to a longer-lived scope (created \
+         collected this signal/effect/Reactive value was dropped and its slot freed — a \
+         handle or closure outlived its component scope (a Reactive prop belongs to the \
+         scope that made it, like a signal). Hoist the state to a longer-lived scope (created \
          outside collect_owned it is world-root-owned), or keep the Owned alive as long as \
          the handle.",
         world,
@@ -1129,6 +1385,8 @@ pub(crate) enum OwnedItem {
     /// A `provide`d context entry (see [`provide`]). Retracted on drop so
     /// a provision cannot outlive the scope-owned handles it carries.
     Context { world: WorldId, key: CtxKey, id: u64 },
+    /// A stored value (see [`StoredArena`]). Freed with the signals, last.
+    Stored(StoredKey),
 }
 
 
@@ -1222,6 +1480,26 @@ pub(crate) fn drop_items(items: Vec<OwnedItem>) {
             }
         }
     }
+    // Stored values last, like signals: a cleanup above may have read one.
+    // Freeing parks each value; dropping them waits until every slot of
+    // the scope is free and no storage borrow is held (`drop_freed_stored`).
+    let mut last: Option<Rc<WorldArena>> = None;
+    for item in &items {
+        if let OwnedItem::Stored(key) = *item {
+            if last.as_ref().is_none_or(|a| a.id != key.world) {
+                if let Some(prev) = last.take() {
+                    drop_freed_stored(&prev);
+                }
+                last = arena_of(key.world);
+            }
+            if let Some(arena) = &last {
+                free_stored(arena, key);
+            }
+        }
+    }
+    if let Some(arena) = last {
+        drop_freed_stored(&arena);
+    }
 }
 
 
@@ -1244,6 +1522,7 @@ fn world_new() -> WorldId {
             context: RefCell::new(FxHashMap::default()),
             next_ctx_id: Cell::new(0),
             flushing: Cell::new(false),
+            stored: RefCell::new(StoredArena::default()),
         });
         t.worlds.insert(id, arena);
         id
@@ -1652,6 +1931,17 @@ impl Engine for Native {
         enqueue(&arena, slot, gen, true);
     }
     #[inline]
+    fn stored_create<T: 'static>(value: T, _site: SiteLoc) -> StoredKey {
+        stored_create(value)
+    }
+    #[inline]
+    fn stored_read<T: 'static, R>(key: StoredKey, f: impl FnOnce(&T) -> R) -> Access<R> {
+        stored_read(key, f)
+    }
+    fn stored_is_alive(key: StoredKey) -> bool {
+        stored_is_alive(key)
+    }
+    #[inline]
     fn signal_is_alive(world: WorldId, slot: u32, gen: u32) -> bool {
         signal_is_alive(world, slot, gen)
     }
@@ -1722,7 +2012,9 @@ impl Engine for Native {
     const RETIRES_SIGNALS: bool = true;
     fn scope_retire(scope: &mut Self::Scope) -> Option<Self::Scope> {
         let (signals, rest): (Vec<OwnedItem>, Vec<OwnedItem>) =
-            std::mem::take(scope).into_iter().partition(|item| matches!(item, OwnedItem::Signal { .. }));
+            std::mem::take(scope)
+                .into_iter()
+                .partition(|item| matches!(item, OwnedItem::Signal { .. } | OwnedItem::Stored(_)));
         drop_items(rest);
         Some(signals)
     }

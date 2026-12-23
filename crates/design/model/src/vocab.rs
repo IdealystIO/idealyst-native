@@ -245,7 +245,7 @@ fn record_parts(control: &Control) -> Option<&Vec<(String, Control)>> {
 /// `Action`, `Option<Crumb>` → `Crumb`.
 pub fn record_name(type_name: &str) -> Option<String> {
     let mut t = normalize_type(type_name);
-    for wrapper in ["Reactive<", "Vec<", "Option<"] {
+    for wrapper in ["Reactive<", "LiveValue<", "Vec<", "Option<"] {
         while let Some(inner) = t.strip_prefix(wrapper).and_then(|r| r.strip_suffix('>')) {
             t = inner.to_string();
         }
@@ -433,7 +433,8 @@ fn edit_distance(a: &str, b: &str) -> usize {
 pub enum Binding {
     /// A plain value, fixed when the component is built.
     Plain,
-    /// `Reactive<T>`: a value or a reader that it follows.
+    /// `Reactive<T>` (a record field's `LiveValue<T>` too): a value or a
+    /// reader that it follows.
     Reactive,
     /// `ReadSignal<T>`: it only reads state.
     Read,
@@ -445,7 +446,7 @@ pub enum Binding {
 pub fn binding_of(type_name: &str) -> (Binding, String) {
     let t = normalize_type(type_name);
     for (prefix, binding) in
-        [("ReadSignal<", Binding::Read), ("Signal<", Binding::TwoWay), ("Reactive<", Binding::Reactive)]
+        [("ReadSignal<", Binding::Read), ("Signal<", Binding::TwoWay), ("Reactive<", Binding::Reactive), ("LiveValue<", Binding::Reactive)]
     {
         if let Some(inner) = t.strip_prefix(prefix).and_then(|r| r.strip_suffix('>')) {
             return (binding, inner.to_string());

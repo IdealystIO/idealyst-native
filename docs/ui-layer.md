@@ -123,6 +123,13 @@ param `T` wrapped to `Reactive<T>`, with `Signal`/handler/`Ref`/
 `#[prop(optional)]` / `#[prop(into)]` are accepted no-ops (every prop is
 already optional, every value already coerced via `.into()`). A param
 named `children: Vec<Element>` receives the call site's `{ … }` block.
+A `Reactive<T>` is a `Copy` handle into the world's arena (its slot holds
+the value or the closure), owned by the scope that built the props: the
+body can move one prop into several closures without cloning, and a read
+after that scope dropped panics as a stale signal does. Branch on
+`prop.live()` (`LiveValue::Static` / `LiveValue::Dynamic`). Data structs
+(`SelectOption`, `Tab`, `MenuEntry`, `Action`) hold the owned
+`LiveValue<T>` instead, which `rx!` builds and which needs no world.
 Optional callbacks should use the `Option<Handler>` shape (defaults
 to `None`; `Handler` is the alias of `Rc<dyn Fn…>`); a bare `Handler` param
 needs an explicit `#[prop(default = Rc::new(|| {}) as Handler)]` since it has no

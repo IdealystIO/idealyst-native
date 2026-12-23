@@ -147,7 +147,7 @@ pub fn bare_type(declared: &str) -> String {
 /// (`::runtime_core::Reactive<ToneRef>` → `ToneRef`).
 pub fn short_type(declared: &str) -> String {
     let bare = bare_type(declared);
-    for wrapper in ["Reactive<", "Signal<", "ReadSignal<"] {
+    for wrapper in ["Reactive<", "LiveValue<", "Signal<", "ReadSignal<"] {
         if let Some(inner) = bare.strip_prefix(wrapper).and_then(|s| s.strip_suffix('>')) {
             return inner.to_string();
         }

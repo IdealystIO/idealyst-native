@@ -88,7 +88,7 @@ use std::rc::Rc;
 use runtime_core::primitives::key::{KeyEvent, KeyOutcome};
 use runtime_core::{
     component, component_styles, derived, pressable, recipe, ui, AlignItems, AlignSelf, Color, Cursor, Element, FlexDirection, Handler,
-    FontWeight, IconData, IdealystSchema, IntoElement, JustifyContent, Length, Reactive, Signal, SlotRestyle, StyleRules, TextAlign, Tokenized, VariantEnum,
+    FontWeight, IconData, IdealystSchema, IntoElement, JustifyContent, Length, Reactive, LiveValue, Signal, SlotRestyle, StyleRules, TextAlign, Tokenized, VariantEnum,
 };
 
 use crate::components::icon::Icon;
@@ -281,9 +281,9 @@ pub(crate) fn render_adornment(
                 .with_style(FieldStyles::adornment().overridden(styles.adornment.as_ref()));
             // Bound only when the field can be disabled — an always-enabled
             // field's button carries no disabled source (Button parity).
-            let button = match disabled.clone() {
-                Reactive::Static(false) => button,
-                Reactive::Static(true) => button.disabled(true),
+            let button = match disabled.live() {
+                LiveValue::Static(false) => button,
+                LiveValue::Static(true) => button.disabled(true),
                 live => button.disabled(move || live.get()),
             };
             let button = match label {
@@ -991,7 +991,7 @@ pub fn Field(props: &FieldProps) -> Element {
                 width: w.map(|w| Tokenized::Literal(Length::Px(w))),
                 ..Default::default()
             };
-            if let (Reactive::Static(mh), Reactive::Static(w)) = (&min_height, &width) {
+            if let (LiveValue::Static(mh), LiveValue::Static(w)) = (&min_height.live(), &width.live()) {
                 if mh.is_some() || w.is_some() {
                     style = style.inline(dims(*mh, *w));
                 }
@@ -1010,8 +1010,8 @@ pub fn Field(props: &FieldProps) -> Element {
     // error wins over help. Combine into one `Reactive<Option<String>>`,
     // staying `Static` when both inputs are (no Effect, and no empty
     // help slot when both are absent).
-    let help_combined = match (props.error.clone(), props.help.clone()) {
-        (Reactive::Static(e), Reactive::Static(h)) => Reactive::Static(e.or(h)),
+    let help_combined = match (props.error.live(), props.help.live()) {
+        (LiveValue::Static(e), LiveValue::Static(h)) => Reactive::Static(e.or(h)),
         (e, h) => Reactive::Dynamic(Rc::new(move || e.get().or_else(|| h.get()))),
     };
 
@@ -1068,9 +1068,9 @@ pub fn Field(props: &FieldProps) -> Element {
     // the `on_change` gate, and the DISABLED state bit (the slot's `state
     // disabled` dim). Attached only when the field can be disabled — a
     // `Static(false)` field carries no binding (Switch / Button parity).
-    let input = match props.disabled.clone() {
-        Reactive::Static(false) => input,
-        Reactive::Static(true) => input.disabled(true),
+    let input = match props.disabled.live() {
+        LiveValue::Static(false) => input,
+        LiveValue::Static(true) => input.disabled(true),
         live => input.disabled(move || live.get()),
     };
 
@@ -1102,8 +1102,8 @@ pub fn Field(props: &FieldProps) -> Element {
         let inner_override = styles.input.as_ref().map(|o| o.map_rules(without_box_paint));
         // An inline field's inner input stays inline, so it is unpadded
         // like the row around it.
-        let inner_appearance = match props.variant.clone() {
-            Reactive::Static(a) => Reactive::Static(inner_input_appearance(a)),
+        let inner_appearance = match props.variant.live() {
+            LiveValue::Static(a) => Reactive::Static(inner_input_appearance(a)),
             live => Reactive::Dynamic(Rc::new(move || inner_input_appearance(live.get()))),
         };
         let bare_style = FieldStyles::input()
@@ -1697,7 +1697,7 @@ mod tests {
             theme();
             let visible: Signal<bool> = runtime_core::signal(false);
             let props = FieldProps {
-                secure: runtime_core::rx!(!visible.get()),
+                secure: runtime_core::rx!(!visible.get()).into(),
                 ..Default::default()
             };
             let field = Field(&props);
@@ -1741,7 +1741,7 @@ mod tests {
             assert_eq!(input_return_key(Field(&next)), Some(ReturnKey::Next));
             let last: Signal<bool> = runtime_core::signal(false);
             let live = FieldProps {
-                return_key: runtime_core::rx!(if last.get() { ReturnKey::Go } else { ReturnKey::Next }),
+                return_key: runtime_core::rx!(if last.get() { ReturnKey::Go } else { ReturnKey::Next }).into(),
                 ..Default::default()
             };
             let field = Field(&live);
@@ -1779,7 +1779,7 @@ mod tests {
                     KeyboardKind::Decimal
                 } else {
                     KeyboardKind::Number
-                }),
+                }).into(),
                 ..Default::default()
             };
             let field = Field(&live);
@@ -1802,7 +1802,7 @@ mod tests {
             theme();
             let big: Signal<bool> = runtime_core::signal(false);
             let props = FieldProps {
-                size: runtime_core::rx!(if big.get() { FieldSize::Lg } else { FieldSize::Sm }),
+                size: runtime_core::rx!(if big.get() { FieldSize::Lg } else { FieldSize::Sm }).into(),
                 ..Default::default()
             };
             assert!(

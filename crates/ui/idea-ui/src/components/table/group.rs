@@ -54,7 +54,7 @@ use std::rc::Rc;
 use runtime_core::accessibility::{AccessibilityTraits, Role};
 use runtime_core::{
     component, signal, text as text_node, ui, ChildList, Element, IdealystSchema, IntoElement,
-    Easing, Reactive, Signal, StyleApplication, StyleRules, Transition,
+    Easing, Reactive, LiveValue, Signal, StyleApplication, StyleRules, Transition,
 };
 
 use super::rows::{BandLead, BandMeta, RowIndent, RowMeta};
@@ -298,9 +298,9 @@ pub(super) fn band_edge_style(lead: &BandLead, side: ColumnPin) -> StyleApplicat
 /// The band's title text.
 fn band_title(title: Reactive<String>) -> Element {
     let style = TableStyles::band_title();
-    match title {
-        Reactive::Static(s) => text_node(s).with_style(style).into_element(),
-        Reactive::Dynamic(f) => text_node(move || f()).with_style(style).into_element(),
+    match title.live() {
+        LiveValue::Static(s) => text_node(s).with_style(style).into_element(),
+        LiveValue::Dynamic(f) => text_node(move || f()).with_style(style).into_element(),
     }
 }
 

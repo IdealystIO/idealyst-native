@@ -31,7 +31,7 @@ use std::rc::Rc;
 use runtime_core::{
     accessibility::AccessibilityTraits, component, component_styles, icon, resolve_style, text, ui, AlignItems, Color, Cursor, Element,
     FontWeight, IconData, IdealystSchema, IntoElement, JustifyContent, Length, PressActivation, PressableHandle,
-    Reactive, Ref,
+    Reactive, LiveValue, Ref,
     SlotRestyle, StyleRules, TextAlign, Tokenized, UserSelect,
 };
 
@@ -394,9 +394,9 @@ pub fn IconButton(props: &IconButtonProps) -> Element {
         let styles = styles.clone();
         move || {
             let style = IconButtonStyles::root().values(&values);
-            let style = match (size_px.clone(), radius.clone(), color.clone()) {
-                (Reactive::Static(None), Reactive::Static(None), Reactive::Static(None)) => style,
-                (Reactive::Static(s), Reactive::Static(r), Reactive::Static(c)) => style.inline(custom(s, r, c)),
+            let style = match (size_px.live(), radius.live(), color.live()) {
+                (LiveValue::Static(None), LiveValue::Static(None), LiveValue::Static(None)) => style,
+                (LiveValue::Static(s), LiveValue::Static(r), LiveValue::Static(c)) => style.inline(custom(s, r, c)),
                 (s, r, c) => style.inline_with(move || custom(s.get(), r.get(), c.get())),
             };
             style.overridden(styles.root.as_ref())
@@ -482,9 +482,9 @@ pub fn IconButton(props: &IconButtonProps) -> Element {
         // text with no read-back.
         None => {
             let glyph_style = IconButtonStyles::glyph().values(&values);
-            let glyph_style = match props.color.clone() {
-                Reactive::Static(None) => glyph_style,
-                Reactive::Static(c) => glyph_style.inline(custom(None, None, c)),
+            let glyph_style = match props.color.live() {
+                LiveValue::Static(None) => glyph_style,
+                LiveValue::Static(c) => glyph_style.inline(custom(None, None, c)),
                 live => glyph_style.inline_with(move || custom(None, None, live.get())),
             };
             text(glyph).with_style(glyph_style.overridden(styles.glyph.as_ref())).into_element()
@@ -511,9 +511,9 @@ pub fn IconButton(props: &IconButtonProps) -> Element {
     // (keeping focus) when a signal flips it. A live `selected` reports off as
     // well as on. A `Static(false)` button is not a toggle and carries no
     // binding, as with `disabled`.
-    match props.selected.clone() {
-        Reactive::Static(false) => {}
-        Reactive::Static(true) => bound = bound.a11y_traits(AccessibilityTraits::PRESSED),
+    match props.selected.live() {
+        LiveValue::Static(false) => {}
+        LiveValue::Static(true) => bound = bound.a11y_traits(AccessibilityTraits::PRESSED),
         live => {
             bound = bound.a11y_state(move || {
                 if live.get() {

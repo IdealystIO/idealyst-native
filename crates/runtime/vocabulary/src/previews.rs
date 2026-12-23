@@ -479,6 +479,39 @@ impl<T: PropControl + Clone + 'static> PropControl for Reactive<T> {
     }
 }
 
+/// A record's live value is edited as its value; the preview passes a
+/// static one (each edit rebuilds the preview).
+impl<T: PropControl + Clone + 'static> PropControl for crate::glue::LiveValue<T> {
+    fn control() -> Control {
+        T::control()
+    }
+    fn to_value(&self) -> ControlValue {
+        self.get_untracked().to_value()
+    }
+    fn from_value(value: &ControlValue) -> Option<Self> {
+        T::from_value(value).map(crate::glue::LiveValue::Static)
+    }
+    /// Bound to state, a reactive prop follows it.
+    fn from_bound(state: &State) -> Option<Self> {
+        state.reader::<T>().map(crate::glue::LiveValue::Dynamic)
+    }
+    fn from_anchor(target: AnchorTarget) -> Option<Self> {
+        T::from_anchor(target).map(crate::glue::LiveValue::Static)
+    }
+    fn example() -> Option<Self> {
+        T::example().map(crate::glue::LiveValue::Static)
+    }
+    fn code(&self) -> Option<String> {
+        self.get_untracked().code()
+    }
+    fn value_code(value: &ControlValue) -> Option<String> {
+        T::value_code(value)
+    }
+    fn imports(value: &ControlValue) -> Vec<String> {
+        T::imports(value)
+    }
+}
+
 /// One piece of state a design model binds props to: a `Signal<T>`, a
 /// reader of it and a writer to it, type-erased, so a preview host holds
 /// state of any value type and each field takes the part its type needs (a

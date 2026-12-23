@@ -31,7 +31,7 @@
 
 use std::rc::Rc;
 
-use runtime_core::{component, component_styles, Cursor, Element, FontWeight, IdealystSchema, IntoElement, LinkTarget, Reactive};
+use runtime_core::{component, component_styles, Cursor, Element, FontWeight, IdealystSchema, IntoElement, LinkTarget, Reactive, LiveValue};
 
 
 use crate::theme::IdeaThemeRef;
@@ -155,9 +155,9 @@ pub fn Link(props: &LinkProps) -> Element {
         // name: on web the button's name then follows its text content as
         // it changes, where a snapshot `aria-label` would override it and
         // keep announcing "Show 1 archived" after the count moved on.
-        let node = match &props.label {
-            Reactive::Static(label) => node.a11y_label(label.clone()),
-            Reactive::Dynamic(_) => node,
+        let node = match &props.label.live() {
+            LiveValue::Static(label) => node.a11y_label(label.clone()),
+            LiveValue::Dynamic(_) => node,
         };
         let node = with_test_id!(node, props.test_id);
         return node.into_element();
@@ -220,7 +220,7 @@ mod tests {
         with_test_world(|| {
             theme();
             let n = runtime_core::signal(1);
-            let props = action(runtime_core::rx!(format!("Show {} archived", n.get())), Rc::new(|| {}));
+            let props = action(runtime_core::rx!(format!("Show {} archived", n.get())).into(), Rc::new(|| {}));
             match classify(Link(&props)) {
                 P::Pressable { accessibility, .. } => assert_eq!(accessibility.label, None),
                 _ => panic!("an on_press Link renders a pressable"),

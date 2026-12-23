@@ -231,7 +231,7 @@ fn map_type(ty: &Type, at: &str, tone_group: &str, cx: &mut Cx) -> Result<Mapped
                     m.optional = true;
                     Ok(m)
                 }
-                ("Reactive", Some(inner)) => map_type(inner, at, tone_group, cx),
+                ("Reactive" | "LiveValue", Some(inner)) => map_type(inner, at, tone_group, cx),
                 ("String", None) => Ok(Mapped::value(json!("text"))),
                 ("bool", None) => Ok(Mapped::value(json!("bool"))),
                 ("f32" | "f64", None) => Ok(Mapped::value(json!("number"))),

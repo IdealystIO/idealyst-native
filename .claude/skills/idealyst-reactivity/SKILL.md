@@ -36,7 +36,7 @@ thin root over `runtime_vocabulary::glue` — the implementations live here:
 | --- | --- | --- |
 | Derived value read in many places / expensive | `memo(move \|\| expr)` → `Memo<T>` (use `.read_only()` for `ReadSignal<T>`) | change-gated (`PartialEq`); `memo_with(eq,f)` for no-`PartialEq`. Body must be pure — **no `.set()` inside** (panics); output is read-only by type. |
 | Prove a prop/handle only reads (or only writes) | `.read_only()` / `.write_only()` / `.split()` | zero-cost newtypes over the same slot; `ReadSignal` props for observe-only, `WriteSignal` for report-up. Unified `Signal` stays right for two-way (`CheckboxProps.value`). |
-| Inline live prop value from a computed expr | `rx!(expr)` | = `Reactive::derive(move \|\| expr)`. Bare `Signal` prop is already live. |
+| Inline live prop value from a computed expr | `rx!(expr)` | = `LiveValue::derive(move \|\| expr)`: owned, converts into a `Reactive` prop or a `LiveValue` data field, works outside a build. `let x: Reactive<T> = rx!(…)` needs `.into()`. Bare `Signal` prop is already live. |
 | Read a signal without subscribing | `untrack(\|\| s.get())` | |
 | Coalesce several writes into one fan-out | nothing — it's automatic | Writes **stage** and commit in one `World::flush` at the end of the turn. There is no `batch(…)` on the author surface. |
 | Action-dispatched state | `reducer(init, \|&s,a\| next)` → `(Signal, dispatch)` | folds on the staged value (dispatches compose); always notifies; never subscribes the caller. |
@@ -84,6 +84,16 @@ The anchored fallback rebuilds rows and loses their state.
   panics** — an async callback completing after unmount of its world is
   harmless, but writing through a recycled slot's handle while the world is
   alive is a use-after-unmount error and says so.
+- **A `Reactive<T>` prop is a scope-owned handle** — `Copy`, like a
+  `Signal`; its value (or closure) lives in the arena slot of the scope
+  that made it. Reading it after that scope dropped panics with
+  `idealyst[stale-signal-handle]`; making one outside a world panics like
+  `signal()`. Branch with `r.live()` (`LiveValue::Static` / `Dynamic`),
+  not by matching the handle. Data built outside a build or kept past it
+  (`SelectOption`, `Tab`, `MenuEntry`, `Action` fields) holds the owned
+  `LiveValue<T>` instead; a prop handle stored in a longer-lived signal
+  goes stale with its scope. Storage: `runtime_world::Stored<T>`
+  (per-type slab, `native.rs`).
 - **"RefCell already borrowed" abort** → you called `.set()` inside a
   `Ref::with` / `handle.with` closure, which holds the arena borrow. Read the
   value out, close the `with`, then `set`. The `is_reactive_busy` guard does NOT

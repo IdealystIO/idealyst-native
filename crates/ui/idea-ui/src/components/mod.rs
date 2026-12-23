@@ -38,7 +38,7 @@
 
 use std::rc::Rc;
 
-use runtime_core::{text, when, Element, IdealystSchema, IntoElement, IntoStyleSource, Reactive};
+use runtime_core::{text, when, Element, IdealystSchema, IntoElement, IntoStyleSource, Reactive, LiveValue};
 use runtime_vocabulary::StyleProp;
 
 /// Render an optional, possibly-reactive text prop
@@ -114,10 +114,10 @@ pub(crate) fn optional_reactive_text(
     content: Reactive<Option<String>>,
     style: impl IntoStyleSource,
 ) -> Option<Element> {
-    match content {
-        Reactive::Static(None) => None,
-        Reactive::Static(Some(s)) => Some(text(s).with_style(style).into_element()),
-        Reactive::Dynamic(f) => {
+    match content.live() {
+        LiveValue::Static(None) => None,
+        LiveValue::Static(Some(s)) => Some(text(s).with_style(style).into_element()),
+        LiveValue::Dynamic(f) => {
             // The branch builder re-fires on every remount, so the one-shot
             // style is normalized to a `StyleProp` up front and re-applied
             // per mount via `reapply_style_prop` — the value shapes clone

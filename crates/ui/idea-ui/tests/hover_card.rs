@@ -255,12 +255,15 @@ fn regression_disabled_closes_the_card_and_suppresses_reopening() {
 
 #[test]
 fn defaults_are_the_named_constants() {
-    let p = HoverCardProps::default();
-    let get = |r: &Reactive<u32>| r.get();
-    assert_eq!(get(&p.open_delay_ms), HOVER_CARD_OPEN_DELAY_MS);
-    assert_eq!(get(&p.close_delay_ms), HOVER_CARD_CLOSE_DELAY_MS);
-    assert_eq!(p.offset.get(), HOVER_CARD_DEFAULT_OFFSET);
-    assert!(!p.disabled.get(), "enabled by default");
+    // Props hold `Reactive` handles, which live in a world's arena.
+    idea_theme::testing::with_test_world(|| {
+        let p = HoverCardProps::default();
+        let get = |r: &Reactive<u32>| r.get();
+        assert_eq!(get(&p.open_delay_ms), HOVER_CARD_OPEN_DELAY_MS);
+        assert_eq!(get(&p.close_delay_ms), HOVER_CARD_CLOSE_DELAY_MS);
+        assert_eq!(p.offset.get(), HOVER_CARD_DEFAULT_OFFSET);
+        assert!(!p.disabled.get(), "enabled by default");
+    });
     assert!((300..=500).contains(&HOVER_CARD_OPEN_DELAY_MS));
     assert!((150..=300).contains(&HOVER_CARD_CLOSE_DELAY_MS));
 }

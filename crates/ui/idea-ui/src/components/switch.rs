@@ -47,7 +47,7 @@ use std::time::Duration;
 use runtime_core::animation::{AnimProp, AnimatedValue, TweenTo};
 use runtime_core::{
     component, component_styles, derived, effect, icon, tap, AlignItems, Color, Cursor, Element, FlexDirection,
-    FontWeight, IconData, IdealystSchema, IntoElement, JustifyContent, Reactive, Ref, Signal, SlotRestyle, TapRecognizer,
+    FontWeight, IconData, IdealystSchema, IntoElement, JustifyContent, Reactive, LiveValue, Ref, Signal, SlotRestyle, TapRecognizer,
     ViewHandle,
 };
 
@@ -372,9 +372,9 @@ pub fn Switch(props: &SwitchProps) -> Element {
     // `set_disabled` (native disabled / a11y state) and flips the DISABLED
     // state bit. Attached only when the switch can be disabled — a
     // `Static(false)` switch carries no binding, like Button.
-    let track = match props.disabled.clone() {
-        Reactive::Static(false) => track,
-        Reactive::Static(true) => track.disabled(true),
+    let track = match props.disabled.live() {
+        LiveValue::Static(false) => track,
+        LiveValue::Static(true) => track.disabled(true),
         live => track.disabled(move || live.get()),
     };
     // Accessible name: the explicit override, else the visible label. The
@@ -484,7 +484,7 @@ mod tests {
     }
 
     /// The values `on_change` received from one tap on a labelled row.
-    fn row_tap_changes(disabled: Reactive<bool>) -> Vec<bool> {
+    fn row_tap_changes(disabled: bool) -> Vec<bool> {
         let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
         with_test_world(|| {
             install_idea_theme(light_theme());
@@ -492,7 +492,7 @@ mod tests {
             let props = SwitchProps {
                 label: Reactive::Static(Some("Ship internationally".into())),
                 on_change: Rc::new(move |v| sink.borrow_mut().push(v)),
-                disabled,
+                disabled: Reactive::Static(disabled),
                 ..Default::default()
             };
             tap_row(Switch(&props));
@@ -508,8 +508,8 @@ mod tests {
     /// row ignores the tap like its track.
     #[test]
     fn regression_3778_switch_label_row_flips_it_and_respects_disabled() {
-        assert_eq!(row_tap_changes(Reactive::Static(false)), vec![true], "a tap on the row flips the switch on");
-        assert_eq!(row_tap_changes(Reactive::Static(true)), Vec::<bool>::new(), "a disabled row tap is ignored");
+        assert_eq!(row_tap_changes(false), vec![true], "a tap on the row flips the switch on");
+        assert_eq!(row_tap_changes(true), Vec::<bool>::new(), "a disabled row tap is ignored");
     }
 
     /// LumiTask #3778: the labelled row is floored at the phone tap target

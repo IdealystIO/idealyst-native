@@ -44,7 +44,7 @@ use std::rc::Rc;
 
 use runtime_core::{
     component, component_styles, ui, AlignItems, AlignSelf, Color, Cursor, Element, FlexDirection, FontWeight,
-    IconData, IdealystSchema, IntoElement, Length, Reactive, SlotRestyle, SlotStyle,
+    IconData, IdealystSchema, IntoElement, Length, Reactive, LiveValue, SlotRestyle, SlotStyle,
 };
 
 use idea_theme::extensible::{semantic_tones, tone, ToneRef};
@@ -374,8 +374,8 @@ fn leading_icon(
     match icon {
         AlertIcon::None => None,
         AlertIcon::Custom(data) => Some(pill_icon(data, &slot)),
-        AlertIcon::Auto => match tone.clone() {
-            Reactive::Static(t) => Some(pill_icon(auto_glyph(t.key()), &slot)),
+        AlertIcon::Auto => match tone.live() {
+            LiveValue::Static(t) => Some(pill_icon(auto_glyph(t.key()), &slot)),
             // A live tone swaps the glyph's paths in place.
             live => {
                 let initial = auto_glyph(live.get_untracked().key());

@@ -24,7 +24,7 @@
 //! recycling, use `virtualized::grid`.
 
 use runtime_core::{
-    component, component_styles, DisplayKind, Element, IdealystSchema, IntoElement, Length, Reactive,
+    component, component_styles, DisplayKind, Element, IdealystSchema, IntoElement, Length, Reactive, LiveValue,
     StyleRules, TrackSize,
 };
 
@@ -134,8 +134,8 @@ pub fn Grid(props: GridProps) -> Element {
     // layer (out of the cache identity): the slot's base/gap arms ship as
     // build-time CSS and only the tracks are per-node.
     let style = GridStyles::root().set(props.gap.clone());
-    let style = match cols {
-        Reactive::Static(n) => style.inline(tracks(n)),
+    let style = match cols.live() {
+        LiveValue::Static(n) => style.inline(tracks(n)),
         live => style.inline_with(move || tracks(live.get())),
     };
     runtime_core::view(props.children)

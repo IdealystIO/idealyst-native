@@ -910,7 +910,9 @@ mod tests {
     /// a `Meta` column on a framed card is a plain labelled cell.
     #[test]
     fn card_plan_framed_card_treats_meta_as_a_field() {
-        assert_eq!(TableCardsProps::default().presentation, CardPresentation::Cards);
+        idea_theme::testing::with_test_world(|| {
+            assert_eq!(TableCardsProps::default().presentation, CardPresentation::Cards);
+        });
         let plan = CardPlan::new(
             &[TableColumn::new("name").card(CardSlot::Title), TableColumn::new("role").card(CardSlot::Meta)],
             CARD_CELL_CAP,

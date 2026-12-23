@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use runtime_core::component_styles::ComponentStyles;
 use runtime_core::{
-    icon, pressable, resolve_style, AxisValues, Color, Element, IconData, IntoElement, Reactive, SlotRestyle, SlotStyle,
+    icon, pressable, resolve_style, AxisValues, Color, Element, IconData, IntoElement, Reactive, LiveValue, SlotRestyle, SlotStyle,
     StyleRules, Tokenized,
 };
 
@@ -182,8 +182,8 @@ pub(crate) fn focus_ring(width: f32) -> StyleRules {
 /// Select the `tone` axis from a tone prop: a constant for a static tone,
 /// a live read for a reactive one.
 pub(crate) fn with_tone<S: ComponentStyles>(values: AxisValues<S>, tone: &Reactive<ToneRef>) -> AxisValues<S> {
-    match tone.clone() {
-        Reactive::Static(t) => values.raw("tone", t.key()),
+    match tone.live() {
+        LiveValue::Static(t) => values.raw("tone", t.key()),
         live => values.raw_with("tone", move || live.get().key()),
     }
 }

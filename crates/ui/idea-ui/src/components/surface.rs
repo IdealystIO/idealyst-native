@@ -25,7 +25,7 @@
 //! `Surface` without touching call sites.
 
 use runtime_core::{
-    component, component_styles, ui, AlignItems, ChildList, Element, FlexDirection, Length, Reactive, StyleRules,
+    component, component_styles, ui, AlignItems, ChildList, Element, FlexDirection, Length, Reactive, LiveValue, StyleRules,
     Tokenized,
 };
 
@@ -139,9 +139,9 @@ pub fn Surface(props: SurfaceProps) -> Element {
         }
     };
     let style = SurfaceStyles::root().set(props.background.clone()).set(props.padding.clone());
-    let style = match props.grow.clone() {
-        Reactive::Static(g) if g > 0.0 => style.inline(grow_rules(g)),
-        Reactive::Static(_) => style,
+    let style = match props.grow.live() {
+        LiveValue::Static(g) if g > 0.0 => style.inline(grow_rules(g)),
+        LiveValue::Static(_) => style,
         live => style.inline_with(move || grow_rules(live.get())),
     };
     let style = style.overridden(props.styles.root.as_ref());

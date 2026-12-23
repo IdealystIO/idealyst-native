@@ -63,7 +63,7 @@ use std::rc::Rc;
 use runtime_template::LiteralValue;
 use runtime_world::Signal;
 
-use crate::glue::Reactive;
+use crate::glue::{Reactive, LiveValue};
 
 /// What writing one cell did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,7 +107,7 @@ pub fn liven<T: Clone + PartialEq + 'static>(
     name: &'static str,
     convert: fn(&LiteralValue) -> Option<Reactive<T>>,
 ) {
-    let Reactive::Static(initial) = slot else { return };
+    let LiveValue::Static(initial) = slot.live() else { return };
     let initial = initial.clone();
     let sig: Signal<T> = runtime_world::hot_state_exempt(|| runtime_world::signal(initial.clone()));
     // `Dynamic` over an `Rc<dyn Fn>`: the same shape a `Signal` prop

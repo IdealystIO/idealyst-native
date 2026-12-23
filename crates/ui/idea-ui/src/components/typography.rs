@@ -28,7 +28,7 @@
 
 use runtime_core::{
     active_theme_untracked, component, component_styles, styled_text, text, Element, FontFamily, FontStyle,
-    FontWeight, IdealystSchema, IntoElement, Length, Reactive, Role, SlotRestyle, StyleRules, TextAlign, TextRun,
+    FontWeight, IdealystSchema, IntoElement, Length, Reactive, LiveValue, Role, SlotRestyle, StyleRules, TextAlign, TextRun,
     TextRunStyle, Tokenized,
 };
 
@@ -468,8 +468,8 @@ pub fn Typography(props: &TypographyProps) -> Element {
                 (None, false) => "default",
             }
         };
-        match (tone, muted) {
-            (Reactive::Static(t), Reactive::Static(m)) => Reactive::Static(pick(t, m)),
+        match (tone.live(), muted.live()) {
+            (LiveValue::Static(t), LiveValue::Static(m)) => Reactive::Static(pick(t, m)),
             (t, m) => Reactive::Dynamic(std::rc::Rc::new(move || pick(t.get(), m.get()))),
         }
     };
@@ -477,8 +477,8 @@ pub fn Typography(props: &TypographyProps) -> Element {
         .set(props.kind.clone())
         .set(props.weight.clone().map(|w| w.map(weight_value).unwrap_or(TypographyWeight::Inherit)))
         .set(props.align.clone().map(align_value));
-    let style = match tone_axis {
-        Reactive::Static(key) => style.raw("tone", key),
+    let style = match tone_axis.live() {
+        LiveValue::Static(key) => style.raw("tone", key),
         live => style.raw_with("tone", move || live.get()),
     };
     // Per-instance font override and line limit ride the INLINE layer: a
@@ -489,9 +489,9 @@ pub fn Typography(props: &TypographyProps) -> Element {
         max_lines: lines,
         ..Default::default()
     };
-    let style = match (props.font.clone(), props.lines.clone()) {
-        (Reactive::Static(None), Reactive::Static(None)) => style,
-        (Reactive::Static(f), Reactive::Static(l)) => style.inline(inline(f, l)),
+    let style = match (props.font.live(), props.lines.live()) {
+        (LiveValue::Static(None), LiveValue::Static(None)) => style,
+        (LiveValue::Static(f), LiveValue::Static(l)) => style.inline(inline(f, l)),
         (f, l) => style.inline_with(move || inline(f.get(), l.get())),
     };
     let style = style.overridden(props.styles.text.as_ref());
@@ -512,10 +512,10 @@ pub fn Typography(props: &TypographyProps) -> Element {
     // in after the style split (no `Bound<_>` type annotation — the
     // builder's own type carries it). Spans and plain content are both a
     // single text node; spans carry per-range styles.
-    let node = match props.spans.clone() {
-        Reactive::Static(spans) if spans.is_empty() => text(content),
-        Reactive::Static(spans) => styled_text(spans_to_runs(&spans)),
-        Reactive::Dynamic(spans) => styled_text(move || spans_to_runs(&spans())),
+    let node = match props.spans.live() {
+        LiveValue::Static(spans) if spans.is_empty() => text(content),
+        LiveValue::Static(spans) => styled_text(spans_to_runs(&spans)),
+        LiveValue::Dynamic(spans) => styled_text(move || spans_to_runs(&spans())),
     };
     let styled = with_test_id!(node.with_style(style), props.test_id);
     let styled = match role {

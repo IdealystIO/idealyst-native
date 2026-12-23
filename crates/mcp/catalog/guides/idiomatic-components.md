@@ -203,7 +203,7 @@ the build-time path (and premints); a live one re-resolves the style in place:
 ```rust
 // `#[props(styles = DividerStyles)]` added `styles: DividerSlotStyles`.
 let style = DividerStyles::root()
-    .set(props.axis.clone())                  // Reactive<DividerAxis>
+    .set(props.axis)                          // Reactive<DividerAxis> (Copy)
     .overridden(props.styles.root.as_ref());  // the per-instance override
 ui! { view(style = style) {} }
 ```

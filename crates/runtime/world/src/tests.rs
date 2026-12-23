@@ -4016,3 +4016,149 @@ fn a_bridged_engine_names_no_collection() {
         assert_eq!(inside, None);
     });
 }
+
+// ============================================================================
+// Stored values — the slab behind `Stored<T>` (and `Reactive<T>`).
+// ============================================================================
+
+/// A value with no `Clone`/`Copy`/`PartialEq` that counts its drops.
+struct Counted(Rc<Cell<usize>>);
+impl Drop for Counted {
+    fn drop(&mut self) {
+        bump(&self.0);
+    }
+}
+
+#[test]
+fn a_stored_handle_is_copy_for_a_non_copy_value() {
+    fn copy<T: Copy>(_: T) {}
+    let world = World::new();
+    world.enter(|| {
+        let s = stored(String::from("kept"));
+        copy(s);
+        let (a, b) = (s, s); // used twice, no clone
+        assert_eq!(a.get(), "kept");
+        assert_eq!(b.read(|v| v.len()), 4);
+    });
+}
+
+#[test]
+fn a_stored_value_is_freed_with_its_scope() {
+    let world = World::new();
+    let drops = counter();
+    let (s, owned) = world.enter(|| collect_owned(|| stored(Counted(Rc::clone(&drops)))));
+    assert!(s.is_alive());
+    assert_eq!(drops.get(), 0);
+    drop(owned);
+    assert!(!s.is_alive(), "the slot is freed");
+    assert_eq!(drops.get(), 1, "and its value dropped");
+}
+
+#[test]
+fn a_freed_stored_slot_is_reused_under_a_new_generation() {
+    let world = World::new();
+    let (old, owned) = world.enter(|| collect_owned(|| stored(1u8)));
+    drop(owned);
+    let fresh = world.enter(|| stored(2u8));
+    assert!(!old.is_alive(), "the reused slot does not revive the old handle");
+    assert_eq!(world.enter(|| fresh.get()), 2);
+}
+
+#[test]
+#[should_panic(expected = "idealyst[stale-signal-handle]")]
+fn a_stale_stored_read_panics() {
+    let world = World::new();
+    let (s, owned) = world.enter(|| collect_owned(|| stored(String::from("gone"))));
+    drop(owned);
+    let _fresh = world.enter(|| stored(String::from("reused")));
+    let _ = s.get();
+}
+
+#[test]
+#[should_panic(expected = "outside World::enter")]
+fn storing_outside_a_world_panics() {
+    let _ = stored(0u32);
+}
+
+#[test]
+#[should_panic(expected = "idealyst[dead-world-read]")]
+fn a_stored_read_after_the_world_dropped_panics() {
+    let world = World::new();
+    let s = world.enter(|| stored(5i32));
+    drop(world);
+    let _ = s.get();
+}
+
+#[test]
+fn a_world_root_stored_value_lives_until_the_world_drops() {
+    let drops = counter();
+    let world = World::new();
+    let s = world.enter(|| stored(Counted(Rc::clone(&drops))));
+    let ((), owned) = world.enter(|| collect_owned(|| {}));
+    drop(owned);
+    assert!(s.is_alive(), "no collector owned it");
+    drop(world);
+    assert_eq!(drops.get(), 1, "the world's drop dropped it");
+}
+
+/// A stored value's drop is author code: a `Reactive`'s closure can hold
+/// an `Owned` whose drop frees more stored values (of the same type) and a
+/// drop can store new ones. The slab drops parked values with no borrow
+/// held, so neither re-entry panics with "already borrowed".
+#[test]
+fn a_stored_values_drop_may_free_and_create_stored_values() {
+    struct Nested {
+        _inner: Option<Owned>,
+        on_drop: Option<Box<dyn FnOnce()>>,
+    }
+    impl Drop for Nested {
+        fn drop(&mut self) {
+            if let Some(f) = self.on_drop.take() {
+                f();
+            }
+        }
+    }
+    let world = World::new();
+    let made: Rc<Cell<Option<Stored<u32>>>> = Rc::new(Cell::new(None));
+    let (inner_handle, outer) = world.enter(|| {
+        collect_owned(|| {
+            let (inner_handle, inner) =
+                collect_owned(|| stored(Nested { _inner: None, on_drop: None }));
+            let made = Rc::clone(&made);
+            let w = world.clone();
+            let _outer_value = stored(Nested {
+                _inner: Some(inner),
+                on_drop: Some(Box::new(move || made.set(Some(w.enter(|| stored(9u32)))))),
+            });
+            inner_handle
+        })
+    });
+    drop(outer);
+    assert!(!inner_handle.is_alive(), "the nested scope's value was freed during the outer drop");
+    let made = made.get().expect("the drop stored a value");
+    assert_eq!(world.enter(|| made.get()), 9);
+}
+
+/// A retained teardown keeps the scope's stored values with its signals:
+/// a reply owed after teardown may still read a captured `Reactive`.
+#[cfg(not(feature = "loopback-engine"))]
+#[test]
+fn a_retained_teardown_keeps_its_stored_values() {
+    let world = World::new();
+    let held: Rc<RefCell<Option<TeardownRetention>>> = Rc::new(RefCell::new(None));
+    let (value, scope) = world.enter(|| {
+        collect_owned(|| {
+            let held = Rc::clone(&held);
+            effect(move || {
+                let held = Rc::clone(&held);
+                on_cleanup(move || *held.borrow_mut() = retain_teardown());
+            });
+            stored(String::from("owed"))
+        })
+    });
+    world.enter(|| teardown(|| drop(scope)));
+    assert!(value.is_alive(), "kept while the retention lives");
+    assert_eq!(world.enter(|| value.get()), "owed");
+    held.borrow_mut().take();
+    assert!(!value.is_alive(), "freed with the retention");
+}

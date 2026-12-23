@@ -51,7 +51,7 @@ use runtime_core::primitives::overlay::{overlay, BackdropMode};
 use runtime_core::primitives::portal::{AnchorTarget, ElementAlign, ElementSide, ViewportPlacement};
 use runtime_core::{
     component, each_keyed, effect, signal, ui, EachKey, EachRowBuild, Color, Element, FillRule, IconData, IdealystSchema,
-    IntoElement, Length, Position, PressableHandle, Reactive, Ref, Signal, StyleApplication, StyleSheet, ViewHandle,
+    IntoElement, Length, Position, PressableHandle, Reactive, LiveValue, Ref, Signal, StyleApplication, StyleSheet, ViewHandle,
     component_styles, AlignItems, Cursor, FlexDirection, JustifyContent, TextAlign,
 };
 
@@ -468,13 +468,13 @@ pub struct SelectOption {
     /// row is chosen. Compared against the current value to mark the
     /// selected row.
     pub id: String,
-    /// Row label. `Reactive<String>` — static or live (signal/`rx!`).
-    pub label: Reactive<String>,
+    /// Row label. `LiveValue<String>` — static or live (signal/`rx!`).
+    pub label: LiveValue<String>,
     /// Optional muted second line under the label in the menu row (smaller
     /// type, the theme's muted text color). `None` (the default from
     /// [`SelectOption::new`]) draws the label alone. Static or live
     /// (signal/`rx!`). Set it with [`SelectOption::with_description`].
-    pub description: Option<Reactive<String>>,
+    pub description: Option<LiveValue<String>>,
     /// The heading this row sits under in the menu. Consecutive rows naming
     /// the same group share one non-selectable heading; `None` (the default
     /// from [`SelectOption::new`]) draws no heading. Set it with
@@ -488,10 +488,10 @@ pub struct SelectOption {
 
 /// Same text (both static) or the same live source (both reactive, one
 /// `Rc`). A live source can't be compared by value without reading it.
-fn reactive_text_eq(a: &Reactive<String>, b: &Reactive<String>) -> bool {
+fn live_text_eq(a: &LiveValue<String>, b: &LiveValue<String>) -> bool {
     match (a, b) {
-        (Reactive::Static(a), Reactive::Static(b)) => a == b,
-        (Reactive::Dynamic(a), Reactive::Dynamic(b)) => Rc::ptr_eq(a, b),
+        (LiveValue::Static(a), LiveValue::Static(b)) => a == b,
+        (LiveValue::Dynamic(a), LiveValue::Dynamic(b)) => Rc::ptr_eq(a, b),
         _ => false,
     }
 }
@@ -505,10 +505,10 @@ impl PartialEq for SelectOption {
         self.id == other.id
             && self.test_id == other.test_id
             && self.group == other.group
-            && reactive_text_eq(&self.label, &other.label)
+            && live_text_eq(&self.label, &other.label)
             && match (&self.description, &other.description) {
                 (None, None) => true,
-                (Some(a), Some(b)) => reactive_text_eq(a, b),
+                (Some(a), Some(b)) => live_text_eq(a, b),
                 _ => false,
             }
     }
@@ -568,7 +568,7 @@ impl runtime_core::previews::PropControl for SelectOption {
 
 impl SelectOption {
     /// A row with an id and a label, and no description.
-    pub fn new(id: impl Into<String>, label: impl Into<Reactive<String>>) -> Self {
+    pub fn new(id: impl Into<String>, label: impl Into<LiveValue<String>>) -> Self {
         Self { id: id.into(), label: label.into(), description: None, group: None, test_id: None }
     }
 
@@ -586,7 +586,7 @@ impl SelectOption {
 
     /// Add a muted second line under the label in the menu row. Static
     /// (`&str`/`String`) or live (`Signal<String>`/`rx!`).
-    pub fn with_description(mut self, description: impl Into<Reactive<String>>) -> Self {
+    pub fn with_description(mut self, description: impl Into<LiveValue<String>>) -> Self {
         self.description = Some(description.into());
         self
     }
@@ -642,8 +642,8 @@ pub(crate) fn option_group_heading(name: String, style_override: Option<&runtime
 /// the solid text color there. Each text carries its own color because
 /// native text widgets don't inherit the row's.
 pub(crate) fn option_text(
-    label: Reactive<String>,
-    description: Option<Reactive<String>>,
+    label: LiveValue<String>,
+    description: Option<LiveValue<String>>,
     selected: impl Fn() -> bool + 'static,
 ) -> Element {
     let selected = Rc::new(selected);
@@ -651,7 +651,7 @@ pub(crate) fn option_text(
         let selected = selected.clone();
         Reactive::Dynamic(Rc::new(move || option_active(selected())))
     };
-    // `label` is a `Reactive<String>` — routed through `IntoTextSource`
+    // `label` is a `LiveValue<String>` — routed through `IntoTextSource`
     // (Static→Static, Dynamic→Bound) so a live label re-paints its row.
     let label = runtime_core::text(label)
         .with_style(SelectStyles::option_label().set(active()))
@@ -821,9 +821,9 @@ pub fn Select(props: SelectProps) -> Element {
     // programmatic), the host's `set_disabled` (out of keyboard focus), and
     // the DISABLED state bit (the sheet's `state disabled` dim). Attached
     // only when the Select can be disabled (Button / Switch parity).
-    let trigger = match props.disabled.clone() {
-        Reactive::Static(false) => trigger,
-        Reactive::Static(true) => trigger.disabled(true),
+    let trigger = match props.disabled.live() {
+        LiveValue::Static(false) => trigger,
+        LiveValue::Static(true) => trigger.disabled(true),
         live => {
             // Going disabled while the menu is open closes it: the press
             // block only stops NEW opens, and a read-only Select must not
@@ -885,8 +885,8 @@ pub fn Select(props: SelectProps) -> Element {
 /// while it is the committed value.
 fn menu_row(
     opt_id: String,
-    opt_label: Reactive<String>,
-    opt_description: Option<Reactive<String>>,
+    opt_label: LiveValue<String>,
+    opt_description: Option<LiveValue<String>>,
     opt_test_id: Option<&'static str>,
     value: Signal<String>,
     on_change: Rc<dyn Fn(String)>,
@@ -1233,8 +1233,8 @@ mod tests {
             let value = runtime_core::signal(String::new());
             let row = menu_row(
                 "form_entry.address".to_string(),
-                Reactive::Static("Address".to_string()),
-                Some(Reactive::Static("as its one-line label".to_string())),
+                LiveValue::Static("Address".to_string()),
+                Some(LiveValue::Static("as its one-line label".to_string())),
                 None,
                 value,
                 Rc::new(|_| {}),
@@ -1258,7 +1258,7 @@ mod tests {
 
             let bare = menu_row(
                 "plain".to_string(),
-                Reactive::Static("Plain".to_string()),
+                LiveValue::Static("Plain".to_string()),
                 None,
                 None,
                 value,
@@ -1302,8 +1302,8 @@ mod tests {
             let row = |id: &str, desc: Option<&str>| {
                 menu_row(
                     id.to_string(),
-                    Reactive::Static(id.to_uppercase()),
-                    desc.map(|d| Reactive::Static(d.to_string())),
+                    LiveValue::Static(id.to_uppercase()),
+                    desc.map(|d| LiveValue::Static(d.to_string())),
                     None,
                     value,
                     Rc::new(|_| {}),
@@ -1338,8 +1338,8 @@ mod tests {
             let value = runtime_core::signal("a".to_string());
             let row = menu_row(
                 "a".to_string(),
-                Reactive::Static("A".to_string()),
-                Some(Reactive::Static("note".to_string())),
+                LiveValue::Static("A".to_string()),
+                Some(LiveValue::Static("note".to_string())),
                 None,
                 value,
                 Rc::new(|_| {}),
@@ -1374,7 +1374,7 @@ mod tests {
             let plain = SelectOption::new("a", "A");
             assert!(plain.description.is_none());
             let noted = SelectOption::new("a", "A").with_description("note");
-            assert!(matches!(&noted.description, Some(Reactive::Static(d)) if d == "note"));
+            assert_eq!(noted.description.as_ref().and_then(|d| d.static_value()).as_deref(), Some("note"));
             assert!(plain != noted, "a description makes the row differ");
             assert!(noted == SelectOption::new("a", "A").with_description("note"));
             assert!(noted != SelectOption::new("a", "A").with_description("other"));

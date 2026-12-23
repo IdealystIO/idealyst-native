@@ -1108,24 +1108,37 @@ pub use primitives::text_input::text_input;
 pub use primitives::toggle::toggle;
 
 // `ImageSource` lives in runtime-shared, which can't name the glue's
-// `Reactive` (what `rx!` builds), so that conversion lives here. Without it
-// an `rx!` URL can't reach an `ImageSource` prop (idea-ui `Image`, `Avatar`).
-impl From<Reactive<String>> for ImageSource {
-    fn from(r: Reactive<String>) -> Self {
-        ImageSource::Url(match r {
-            Reactive::Static(s) => runtime_shared::Reactive::Static(s),
-            Reactive::Dynamic(f) => runtime_shared::Reactive::Dynamic(f),
+// `LiveValue` (what `rx!` builds) or `Reactive`, so those conversions live
+// here. Without them an `rx!` URL can't reach an `ImageSource` prop
+// (idea-ui `Image`, `Avatar`).
+impl From<LiveValue<String>> for ImageSource {
+    fn from(v: LiveValue<String>) -> Self {
+        ImageSource::Url(match v {
+            LiveValue::Static(s) => runtime_shared::Reactive::Static(s),
+            LiveValue::Dynamic(f) => runtime_shared::Reactive::Dynamic(f),
         })
     }
 }
 
-// The same conversion for a live bytes source (`rx!(frame.get())`).
+impl From<Reactive<String>> for ImageSource {
+    fn from(r: Reactive<String>) -> Self {
+        r.live().into()
+    }
+}
+
+// The same conversions for a live bytes source (`rx!(frame.get())`).
+impl From<LiveValue<runtime_shared::ImageBytes>> for ImageSource {
+    fn from(v: LiveValue<runtime_shared::ImageBytes>) -> Self {
+        ImageSource::Bytes(match v {
+            LiveValue::Static(b) => runtime_shared::Reactive::Static(b),
+            LiveValue::Dynamic(f) => runtime_shared::Reactive::Dynamic(f),
+        })
+    }
+}
+
 impl From<Reactive<runtime_shared::ImageBytes>> for ImageSource {
     fn from(r: Reactive<runtime_shared::ImageBytes>) -> Self {
-        ImageSource::Bytes(match r {
-            Reactive::Static(b) => runtime_shared::Reactive::Static(b),
-            Reactive::Dynamic(f) => runtime_shared::Reactive::Dynamic(f),
-        })
+        r.live().into()
     }
 }
 
@@ -1294,6 +1307,13 @@ impl<T: PartialEq + Clone + 'static> Trackable for Memo<T> {
 }
 
 impl<T: Clone + 'static> Trackable for Reactive<T> {
+    type Value = T;
+    fn track(&self) -> T {
+        self.get()
+    }
+}
+
+impl<T: Clone + 'static> Trackable for LiveValue<T> {
     type Value = T;
     fn track(&self) -> T {
         self.get()
@@ -2355,10 +2375,10 @@ pub mod primitives {
                 mut self,
                 color: impl Into<super::super::Reactive<Option<Color>>>,
             ) -> Self {
-                self.b = match color.into() {
-                    super::super::Reactive::Static(None) => self.b,
-                    super::super::Reactive::Static(Some(c)) => self.b.placeholder_color(c),
-                    live => self.b.placeholder_color_dyn(move || live.get()),
+                self.b = match Into::<super::super::Reactive<_>>::into(color).live() {
+                    super::super::LiveValue::Static(None) => self.b,
+                    super::super::LiveValue::Static(Some(c)) => self.b.placeholder_color(c),
+                    super::super::LiveValue::Dynamic(live) => self.b.placeholder_color_dyn(move || live()),
                 };
                 self
             }
@@ -2392,9 +2412,9 @@ pub mod primitives {
                 mut self,
                 keyboard: impl Into<super::super::Reactive<KeyboardKind>>,
             ) -> Self {
-                self.b = match keyboard.into() {
-                    super::super::Reactive::Static(kind) => self.b.keyboard(kind),
-                    live => self.b.keyboard_dyn(move || live.get()),
+                self.b = match Into::<super::super::Reactive<_>>::into(keyboard).live() {
+                    super::super::LiveValue::Static(kind) => self.b.keyboard(kind),
+                    super::super::LiveValue::Dynamic(live) => self.b.keyboard_dyn(move || live()),
                 };
                 self
             }
@@ -2408,9 +2428,9 @@ pub mod primitives {
                 mut self,
                 sensitivity: impl Into<super::super::Reactive<ContentSensitivity>>,
             ) -> Self {
-                self.b = match sensitivity.into() {
-                    super::super::Reactive::Static(s) => self.b.content_sensitivity(s),
-                    live => self.b.content_sensitivity_dyn(move || live.get()),
+                self.b = match Into::<super::super::Reactive<_>>::into(sensitivity).live() {
+                    super::super::LiveValue::Static(s) => self.b.content_sensitivity(s),
+                    super::super::LiveValue::Dynamic(live) => self.b.content_sensitivity_dyn(move || live()),
                 };
                 self
             }
@@ -2421,9 +2441,9 @@ pub mod primitives {
             /// `Enter`. A plain value or a live source; platforms without a
             /// soft keyboard ignore it.
             pub fn return_key(mut self, key: impl Into<super::super::Reactive<ReturnKey>>) -> Self {
-                self.b = match key.into() {
-                    super::super::Reactive::Static(k) => self.b.return_key(k),
-                    live => self.b.return_key_dyn(move || live.get()),
+                self.b = match Into::<super::super::Reactive<_>>::into(key).live() {
+                    super::super::LiveValue::Static(k) => self.b.return_key(k),
+                    super::super::LiveValue::Dynamic(live) => self.b.return_key_dyn(move || live()),
                 };
                 self
             }
@@ -3324,10 +3344,10 @@ pub mod primitives {
                 mut self,
                 color: impl Into<super::super::Reactive<Option<Color>>>,
             ) -> Self {
-                self.b = match color.into() {
-                    super::super::Reactive::Static(None) => self.b,
-                    super::super::Reactive::Static(Some(c)) => self.b.placeholder_color(c),
-                    live => self.b.placeholder_color_dyn(move || live.get()),
+                self.b = match Into::<super::super::Reactive<_>>::into(color).live() {
+                    super::super::LiveValue::Static(None) => self.b,
+                    super::super::LiveValue::Static(Some(c)) => self.b.placeholder_color(c),
+                    super::super::LiveValue::Dynamic(live) => self.b.placeholder_color_dyn(move || live()),
                 };
                 self
             }
@@ -3348,9 +3368,9 @@ pub mod primitives {
             /// to `on_key_down`, where the app sends. A plain value or a
             /// live source; platforms without a soft keyboard ignore it.
             pub fn return_key(mut self, key: impl Into<super::super::Reactive<ReturnKey>>) -> Self {
-                self.b = match key.into() {
-                    super::super::Reactive::Static(k) => self.b.return_key(k),
-                    live => self.b.return_key_dyn(move || live.get()),
+                self.b = match Into::<super::super::Reactive<_>>::into(key).live() {
+                    super::super::LiveValue::Static(k) => self.b.return_key(k),
+                    super::super::LiveValue::Dynamic(live) => self.b.return_key_dyn(move || live()),
                 };
                 self
             }
@@ -3619,9 +3639,19 @@ impl ReactiveCond for Reactive<bool> {
         then: impl Fn() -> Vec<Element> + 'static,
         otherwise: impl Fn() -> Vec<Element> + 'static,
     ) -> Vec<Element> {
+        self.live().__idealyst_if(then, otherwise)
+    }
+}
+
+impl ReactiveCond for LiveValue<bool> {
+    fn __idealyst_if(
+        self,
+        then: impl Fn() -> Vec<Element> + 'static,
+        otherwise: impl Fn() -> Vec<Element> + 'static,
+    ) -> Vec<Element> {
         match self {
-            Reactive::Static(b) => b.__idealyst_if(then, otherwise),
-            Reactive::Dynamic(f) => {
+            LiveValue::Static(b) => b.__idealyst_if(then, otherwise),
+            LiveValue::Dynamic(f) => {
                 vec![when(move || f(), move || one_or_fragment(then()), move || one_or_fragment(otherwise()))]
             }
         }
@@ -3867,9 +3897,18 @@ impl<T: std::fmt::Display + Clone + 'static> ReactiveTextSlot for Reactive<T> {
         self,
         fmt: impl Fn(&dyn std::fmt::Display) -> String + 'static,
     ) -> TextSlot {
+        self.live().__idealyst_text_slot(fmt)
+    }
+}
+
+impl<T: std::fmt::Display + Clone + 'static> ReactiveTextSlot for LiveValue<T> {
+    fn __idealyst_text_slot(
+        self,
+        fmt: impl Fn(&dyn std::fmt::Display) -> String + 'static,
+    ) -> TextSlot {
         match self {
-            Reactive::Static(v) => TextSlot::Static(fmt(&v)),
-            Reactive::Dynamic(f) => TextSlot::Computed(Rc::new(move || fmt(&f()))),
+            LiveValue::Static(v) => TextSlot::Static(fmt(&v)),
+            LiveValue::Dynamic(f) => TextSlot::Computed(Rc::new(move || fmt(&f()))),
         }
     }
 }
@@ -3999,62 +4038,134 @@ pub fn __idealyst_text_from_parts(parts: Vec<TextSlotPart>) -> AssembledText {
 // Reactive<T> — the props model (`#[component]` wraps data props in it).
 // ============================================================================
 
-/// A prop value: a fixed snapshot (`Static`) or a live computation
-/// (`Dynamic`). The live arm's `get()` inside a binding effect
-/// subscribes via world signals.
+/// A prop value: a fixed snapshot (static) or a live computation
+/// (dynamic). Reading a dynamic one inside a binding effect subscribes to
+/// the signals its closure touches.
 ///
-/// `Static`/`Const` and `Dynamic`/`Dyn` are isomorphic with
-/// `runtime_world::Value`, and [`IntoValue`] is implemented so a
-/// `Reactive` prop forwards straight into any builder prop.
-pub enum Reactive<T> {
+/// **A `Copy` handle.** `Reactive<T>` is a `(world, slot, generation)`
+/// handle into the reactive arena, like [`Signal`], so it is `Copy` for
+/// every `T` (no `T: Copy` bound) and a component can use a prop in
+/// several closures without cloning it. The slot ([`runtime_world::Stored`])
+/// holds what the handle stands for, a [`LiveValue`]: the value, or the
+/// `Rc` closure that computes it.
+///
+/// **Lifetime.** The slot belongs to the scope current when the
+/// `Reactive` is made (the component, branch or keyed row whose build made
+/// it, or the world root when there is no collector) and is freed with that
+/// scope. A read through a handle that outlived its scope panics with
+/// `idealyst[stale-signal-handle]`, as a stale `Signal` does. Making one
+/// with no world entered panics with `idealyst[created-outside-build]`, as
+/// `signal()` does: there would be nothing to own the slot. Tests that
+/// build `Reactive`s enter a `World` first.
+///
+/// **Construction.** [`Reactive::Static`] and [`Reactive::Dynamic`] are
+/// constructor functions, spelled like the enum variants they used to be;
+/// `.into()` from a value, `&str`, [`Signal`], [`ReadSignal`] or [`Memo`]
+/// and [`Reactive::derive`] build one too.
+///
+/// **Inspection.** Patterns can't match a handle: branch on
+/// [`Reactive::live`] (`match r.live() { LiveValue::Static(v) => …,
+/// LiveValue::Dynamic(f) => … }`), or ask [`Reactive::is_static`] /
+/// [`Reactive::static_value`].
+///
+/// No `PartialEq`, `Eq` or `Hash`: on a handle they would compare slots,
+/// not values. Compare `.get()` results instead.
+///
+/// Static/dynamic are isomorphic with `runtime_world::Value`'s
+/// `Const`/`Dyn`, and [`IntoValue`] is implemented so a `Reactive` prop
+/// forwards straight into any builder prop.
+pub struct Reactive<T> {
+    slot: runtime_world::Stored<LiveValue<T>>,
+}
+
+/// A value that may be live, as owned data: a fixed value or the `Rc`
+/// closure that computes one. `Clone`, with no lifetime of its own.
+///
+/// This is what a `Reactive<T>` prop used to be, kept for data: fields of
+/// structs that are built outside a component build (a fetch continuation,
+/// an event handler) or stored past the scope that made them (a
+/// `Signal<Vec<SelectOption>>`). A [`Reactive`] handle can't serve there:
+/// it must be made inside a world and dies with its scope. `LiveValue`
+/// needs neither. Its closure is ordinary Rust: it keeps alive what it
+/// captures, and reading a signal through it is fine for as long as that
+/// signal lives.
+///
+/// Named for what it is to a reader: a *value* (owned, plain data, like
+/// `runtime_world::Value`'s `Const`/`Dyn` that builder props take) that
+/// may be *live* (re-read inside a binding effect, it tracks the signals
+/// its closure reads).
+///
+/// It is also the owned view of a `Reactive`: [`Reactive::live`] copies
+/// the slot's contents (a clone of the value, a share of the closure)
+/// into one, which is how component code branches on a prop:
+/// `match props.tone.live() { LiveValue::Static(t) => …, LiveValue::Dynamic(f) => … }`.
+///
+/// Builds from a value, `&str`, [`Signal`], [`ReadSignal`] and [`Memo`]
+/// (`label: "Name".into()` compiles where the field is a `LiveValue`), and
+/// turns into a `Reactive` where a prop wants one (`.into()`, owned by the
+/// scope current then). There is deliberately no `From<Reactive<T>>`: that
+/// would hide a handle's lifetime inside data that outlives it; take the
+/// contents with [`Reactive::live`] instead.
+pub enum LiveValue<T> {
     /// A one-time value. No subscription, no reactivity.
     Static(T),
-    /// A live computation; reading it inside a binding effect subscribes
+    /// A live computation; calling it inside a binding effect subscribes
     /// to the signals the closure touches.
     Dynamic(Rc<dyn Fn() -> T>),
 }
 
-impl<T> Reactive<T> {
-    /// Build a `Dynamic` from a closure.
+impl<T> LiveValue<T> {
+    /// Build a dynamic `LiveValue` from a closure.
     pub fn derive<F: Fn() -> T + 'static>(f: F) -> Self {
-        Reactive::Dynamic(Rc::new(f))
+        LiveValue::Dynamic(Rc::new(f))
     }
 
-    /// True for the `Static` arm — lets a component keep a zero-effect
-    /// fast path when no reactive prop was passed.
+    /// True for a fixed value.
     pub fn is_static(&self) -> bool {
-        matches!(self, Reactive::Static(_))
+        matches!(self, LiveValue::Static(_))
+    }
+
+    /// True for a live computation; `!is_static()`.
+    pub fn is_dynamic(&self) -> bool {
+        !self.is_static()
     }
 }
 
-impl<T: Clone> Reactive<T> {
-    /// Read the current value. On `Dynamic`, runs the closure — tracked
-    /// when called inside a running effect.
+impl<T: Clone> LiveValue<T> {
+    /// The current value: the fixed one cloned, or the closure run
+    /// (tracked inside a running effect).
     pub fn get(&self) -> T {
         match self {
-            Reactive::Static(v) => v.clone(),
-            Reactive::Dynamic(f) => f(),
+            LiveValue::Static(v) => v.clone(),
+            LiveValue::Dynamic(f) => f(),
         }
     }
 
-    /// Read without subscribing (snapshot intent declared).
+    /// [`LiveValue::get`] without subscribing.
     pub fn get_untracked(&self) -> T {
         match self {
-            Reactive::Static(v) => v.clone(),
-            Reactive::Dynamic(f) => untrack(|| f()),
+            LiveValue::Static(v) => v.clone(),
+            LiveValue::Dynamic(f) => untrack(|| f()),
         }
     }
 
-    /// Map the value, keeping its liveness: a `Static` maps once, a
-    /// `Dynamic` maps on every read (so a `Reactive<bool>` prop becomes an
-    /// on/off variant-axis value without losing its signal).
-    pub fn map<U: 'static>(self, f: impl Fn(T) -> U + 'static) -> Reactive<U>
+    /// The fixed value (cloned), or `None` for a live computation.
+    pub fn static_value(&self) -> Option<T> {
+        match self {
+            LiveValue::Static(v) => Some(v.clone()),
+            LiveValue::Dynamic(_) => None,
+        }
+    }
+
+    /// Map the value, keeping its liveness: a static value maps once, a
+    /// dynamic one on every read.
+    pub fn map<U: 'static>(self, f: impl Fn(T) -> U + 'static) -> LiveValue<U>
     where
         T: 'static,
     {
         match self {
-            Reactive::Static(v) => Reactive::Static(f(v)),
-            Reactive::Dynamic(g) => Reactive::Dynamic(Rc::new(move || f(g()))),
+            LiveValue::Static(v) => LiveValue::Static(f(v)),
+            LiveValue::Dynamic(g) => LiveValue::Dynamic(Rc::new(move || f(g()))),
         }
     }
 
@@ -4064,48 +4175,266 @@ impl<T: Clone> Reactive<T> {
         T: 'static,
     {
         match self {
-            Reactive::Static(v) => Rc::new(move || v.clone()),
-            Reactive::Dynamic(f) => f,
+            LiveValue::Static(v) => Rc::new(move || v.clone()),
+            LiveValue::Dynamic(f) => f,
         }
     }
 
-    /// Drive a sink: `Static` applies once (no effect); `Dynamic`
-    /// installs a binding effect owned by the ambient collector (the
-    /// enclosing component scope / realized subtree).
+    /// Drive a sink: a static value applies once (no effect); a dynamic one
+    /// installs a binding effect owned by the ambient collector.
     pub fn bind(self, mut sink: impl FnMut(T) + 'static)
     where
         T: 'static,
     {
         match self {
-            Reactive::Static(v) => sink(v),
-            Reactive::Dynamic(f) => {
+            LiveValue::Static(v) => sink(v),
+            LiveValue::Dynamic(f) => {
                 let _ = effect(move || sink(f()));
             }
         }
     }
 }
 
-impl<T: Clone> Clone for Reactive<T> {
+impl<T: Clone> Clone for LiveValue<T> {
     fn clone(&self) -> Self {
         match self {
-            Reactive::Static(v) => Reactive::Static(v.clone()),
-            Reactive::Dynamic(f) => Reactive::Dynamic(f.clone()),
+            LiveValue::Static(v) => LiveValue::Static(v.clone()),
+            LiveValue::Dynamic(f) => LiveValue::Dynamic(f.clone()),
         }
     }
 }
 
-impl<T: Default> Default for Reactive<T> {
+impl<T: Default> Default for LiveValue<T> {
+    fn default() -> Self {
+        LiveValue::Static(T::default())
+    }
+}
+
+impl<T: std::fmt::Debug> std::fmt::Debug for LiveValue<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LiveValue::Static(v) => f.debug_tuple("LiveValue::Static").field(v).finish(),
+            LiveValue::Dynamic(_) => f.write_str("LiveValue::Dynamic(<closure>)"),
+        }
+    }
+}
+
+/// Bare value → static (the same `.into()` coercion `Reactive` has).
+impl<T> From<T> for LiveValue<T> {
+    fn from(v: T) -> Self {
+        LiveValue::Static(v)
+    }
+}
+
+impl From<&str> for LiveValue<String> {
+    fn from(s: &str) -> Self {
+        LiveValue::Static(s.to_string())
+    }
+}
+
+/// Un-`Some`d shorthand for optional text.
+impl From<String> for LiveValue<Option<String>> {
+    fn from(s: String) -> Self {
+        LiveValue::Static(Some(s))
+    }
+}
+
+impl From<&str> for LiveValue<Option<String>> {
+    fn from(s: &str) -> Self {
+        LiveValue::Static(Some(s.to_string()))
+    }
+}
+
+impl<T: Clone + PartialEq + 'static> From<Signal<T>> for LiveValue<T> {
+    fn from(sig: Signal<T>) -> Self {
+        LiveValue::Dynamic(Rc::new(move || sig.get()))
+    }
+}
+
+impl<T: Clone + PartialEq + 'static> From<ReadSignal<T>> for LiveValue<T> {
+    fn from(sig: ReadSignal<T>) -> Self {
+        LiveValue::Dynamic(Rc::new(move || sig.get()))
+    }
+}
+
+impl<T: Clone + PartialEq + 'static> From<Memo<T>> for LiveValue<T> {
+    fn from(m: Memo<T>) -> Self {
+        LiveValue::Dynamic(Rc::new(move || m.get()))
+    }
+}
+
+/// Where a prop wants a `Reactive`: a new handle holding this value, owned
+/// by the scope current now.
+impl<T: 'static> From<LiveValue<T>> for Reactive<T> {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn from(v: LiveValue<T>) -> Self {
+        Reactive { slot: runtime_world::stored(v) }
+    }
+}
+
+/// A `LiveValue` forwards into any builder prop slot, like a `Reactive`.
+impl<T: Clone + 'static> IntoValue<T> for LiveValue<T> {
+    fn into_value(self) -> Value<T> {
+        match self {
+            LiveValue::Static(v) => Value::Const(v),
+            LiveValue::Dynamic(f) => Value::Dyn(Box::new(move || f())),
+        }
+    }
+}
+
+/// `text(content)` accepts a `LiveValue<String>` directly.
+impl TextContent for LiveValue<String> {
+    fn into_content(self) -> Value<String> {
+        self.into_value()
+    }
+}
+
+impl<T> Clone for Reactive<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T> Copy for Reactive<T> {}
+
+impl<T: 'static> Reactive<T> {
+    /// A fixed value. Spelled like the enum variant it replaced, so
+    /// `Reactive::Static(v)` and `.map(Reactive::Static)` read as before.
+    #[allow(non_snake_case)]
+    #[cfg_attr(debug_assertions, track_caller)]
+    pub fn Static(value: T) -> Self {
+        Reactive { slot: runtime_world::stored(LiveValue::Static(value)) }
+    }
+
+    /// A live computation. Spelled like the enum variant it replaced.
+    #[allow(non_snake_case)]
+    #[cfg_attr(debug_assertions, track_caller)]
+    pub fn Dynamic(f: Rc<dyn Fn() -> T>) -> Self {
+        Reactive { slot: runtime_world::stored(LiveValue::Dynamic(f)) }
+    }
+
+    /// Build a dynamic `Reactive` from a closure.
+    #[cfg_attr(debug_assertions, track_caller)]
+    pub fn derive<F: Fn() -> T + 'static>(f: F) -> Self {
+        Reactive::Dynamic(Rc::new(f))
+    }
+
+    /// True for a fixed value — lets a component keep a zero-effect fast
+    /// path when no reactive prop was passed.
+    pub fn is_static(&self) -> bool {
+        self.slot.read(|k| matches!(k, LiveValue::Static(_)))
+    }
+
+    /// True for a live computation; `!is_static()`.
+    pub fn is_dynamic(&self) -> bool {
+        !self.is_static()
+    }
+
+    /// Is the handle still usable — its scope not yet dropped? A read of a
+    /// handle that answers `false` panics. See [`Signal::is_alive`] for when
+    /// a probe is (and isn't) the right tool.
+    pub fn is_alive(&self) -> bool {
+        self.slot.is_alive()
+    }
+}
+
+impl<T: Clone + 'static> Reactive<T> {
+    /// The slot's contents as an owned [`LiveValue`]: a clone of the fixed
+    /// value or a share of the closure. Match on it where you'd have
+    /// matched the old variants, or keep it where data must outlive this
+    /// handle's scope: the `LiveValue` holds no reference to this handle.
+    ///
+    /// A shared closure keeps whatever it captured, though, and that may
+    /// itself be scope-owned: a closure over another `Reactive` prop, a
+    /// signal or a memo made in the same build still dies with that build,
+    /// and reading it afterwards panics with the stale-handle message, as
+    /// any signal does (see `Signal`'s lifetime rules). Data that must
+    /// outlive the build should close over state that lives as long as the
+    /// data does (a signal owned by the screen, a world-root signal).
+    pub fn live(&self) -> LiveValue<T> {
+        self.slot.get()
+    }
+
+    /// The fixed value (cloned), or `None` for a live computation.
+    pub fn static_value(&self) -> Option<T> {
+        self.slot.read(|k| match k {
+            LiveValue::Static(v) => Some(v.clone()),
+            LiveValue::Dynamic(_) => None,
+        })
+    }
+
+    /// Read the current value. On a dynamic one, runs the closure —
+    /// tracked when called inside a running effect.
+    #[inline]
+    pub fn get(&self) -> T {
+        // The closure runs AFTER the slot access returns: while `with` runs,
+        // the slot's box is out of the arena, and a closure reading another
+        // handle that ends up back here would trip the reentrancy panic.
+        match self.live() {
+            LiveValue::Static(v) => v,
+            LiveValue::Dynamic(f) => f(),
+        }
+    }
+
+    /// Read without subscribing (snapshot intent declared).
+    pub fn get_untracked(&self) -> T {
+        match self.live() {
+            LiveValue::Static(v) => v,
+            LiveValue::Dynamic(f) => untrack(|| f()),
+        }
+    }
+
+    /// Map the value, keeping its liveness: a static value maps once, a
+    /// dynamic one maps on every read (so a `Reactive<bool>` prop becomes an
+    /// on/off variant-axis value without losing its signal). The result is
+    /// a new handle owned by the current scope.
+    #[cfg_attr(debug_assertions, track_caller)]
+    pub fn map<U: 'static>(self, f: impl Fn(T) -> U + 'static) -> Reactive<U> {
+        match self.live() {
+            LiveValue::Static(v) => Reactive::Static(f(v)),
+            LiveValue::Dynamic(g) => Reactive::Dynamic(Rc::new(move || f(g()))),
+        }
+    }
+
+    /// Convert into a closure for APIs that take `Fn() -> T`. The closure
+    /// owns the value or the computation, so it doesn't depend on this
+    /// handle's slot staying alive.
+    pub fn into_closure(self) -> Rc<dyn Fn() -> T> {
+        match self.live() {
+            LiveValue::Static(v) => Rc::new(move || v.clone()),
+            LiveValue::Dynamic(f) => f,
+        }
+    }
+
+    /// Drive a sink: a static value applies once (no effect); a dynamic
+    /// one installs a binding effect owned by the ambient collector (the
+    /// enclosing component scope / realized subtree).
+    pub fn bind(self, mut sink: impl FnMut(T) + 'static) {
+        match self.live() {
+            LiveValue::Static(v) => sink(v),
+            LiveValue::Dynamic(f) => {
+                let _ = effect(move || sink(f()));
+            }
+        }
+    }
+}
+
+impl<T: Default + 'static> Default for Reactive<T> {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Reactive::Static(T::default())
     }
 }
 
-impl<T: std::fmt::Debug> std::fmt::Debug for Reactive<T> {
+impl<T: std::fmt::Debug + 'static> std::fmt::Debug for Reactive<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Reactive::Static(v) => f.debug_tuple("Reactive::Static").field(v).finish(),
-            Reactive::Dynamic(_) => f.write_str("Reactive::Dynamic(<closure>)"),
+        // Debug output must not panic: a freed handle says so instead.
+        if !self.slot.is_alive() {
+            return write!(f, "Reactive(<freed> {:?})", self.slot);
         }
+        self.slot.read(|k| match k {
+            LiveValue::Static(v) => f.debug_tuple("Reactive::Static").field(v).finish(),
+            LiveValue::Dynamic(_) => f.write_str("Reactive::Dynamic(<closure>)"),
+        })
     }
 }
 
@@ -4115,12 +4444,15 @@ impl<T: std::fmt::Debug> std::fmt::Debug for Reactive<T> {
 /// it changes.
 impl<E: runtime_shared::VariantEnum> runtime_shared::IntoVariantSource<E> for Reactive<E> {
     fn into_variant_source(self) -> Box<dyn Fn() -> &'static str> {
-        match self {
-            Reactive::Static(v) => {
-                let key = v.as_variant_str();
-                Box::new(move || key)
-            }
-            Reactive::Dynamic(f) => Box::new(move || f().as_variant_str()),
+        // Read through the slot rather than `kind()`: a variant enum need
+        // not be `Clone`, and only its key is wanted.
+        let key = self.slot.read(|k| match k {
+            LiveValue::Static(v) => Ok(v.as_variant_str()),
+            LiveValue::Dynamic(f) => Err(f.clone()),
+        });
+        match key {
+            Ok(key) => Box::new(move || key),
+            Err(f) => Box::new(move || f().as_variant_str()),
         }
     }
     fn is_reactive(&self) -> bool {
@@ -4131,7 +4463,8 @@ impl<E: runtime_shared::VariantEnum> runtime_shared::IntoVariantSource<E> for Re
 /// Bare value → `Static` (the `ui!` `.into()` coercion; `From<T>` and
 /// `From<Signal<T>>` can't overlap — `T = Signal<T>` fails the occurs
 /// check).
-impl<T> From<T> for Reactive<T> {
+impl<T: 'static> From<T> for Reactive<T> {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(v: T) -> Self {
         Reactive::Static(v)
     }
@@ -4177,9 +4510,9 @@ impl From<&str> for Reactive<Option<String>> {
 /// A `Reactive` prop forwards into any builder prop slot.
 impl<T: Clone + 'static> IntoValue<T> for Reactive<T> {
     fn into_value(self) -> Value<T> {
-        match self {
-            Reactive::Static(v) => Value::Const(v),
-            Reactive::Dynamic(f) => Value::Dyn(Box::new(move || f())),
+        match self.live() {
+            LiveValue::Static(v) => Value::Const(v),
+            LiveValue::Dynamic(f) => Value::Dyn(Box::new(move || f())),
         }
     }
 }

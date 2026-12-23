@@ -49,7 +49,7 @@ use runtime_core::stylesheet;
 use runtime_core::{
     component, on_scope_drop, pressable, signal, text, ui, ChildList, Color, Element,
     component_styles, AlignItems, FlexDirection, FontWeight, IdealystSchema, IntoElement,
-    JustifyContent, LayoutSubscription, Length, Reactive, Ref, Signal, TextAlign, ViewHandle,
+    JustifyContent, LayoutSubscription, Length, LiveValue, Reactive, Ref, Signal, TextAlign, ViewHandle,
 };
 use idea_theme::compat::SignalModify as _;
 use runtime_core::animation::{AnimProp, AnimatedValue, TweenTo};
@@ -865,9 +865,9 @@ pub enum AccordionExpand {
 /// `AccordionItem { title: "Shipping".into(), body: ui!{ ... } }`.
 #[derive(IdealystSchema, runtime_core::Remote)]
 pub struct AccordionItem {
-    /// Header text for this item. `Reactive<String>` — static or live.
+    /// Header text for this item. `LiveValue<String>` — static or live.
     #[schema(constraint = "reactive: static String or Signal/rx!")]
-    pub title: Reactive<String>,
+    pub title: LiveValue<String>,
     /// The item's collapsible body content.
     pub body: Element,
 }
@@ -1033,7 +1033,7 @@ pub fn Accordion(props: AccordionProps) -> Element {
         // Build the collapsible header + body in a wrapper that
         // contributes the inter-item divider when not first.
         let header = collapsible_header(
-            HeaderContent::Title(item.title),
+            HeaderContent::Title(item.title.into()),
             CollapsibleChevronSide::End,
             look,
             None,

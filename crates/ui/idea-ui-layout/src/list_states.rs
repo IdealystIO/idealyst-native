@@ -8,7 +8,7 @@ use icons_lucide::{INBOX, SEARCH_X, TRIANGLE_ALERT};
 use idea_ui::{variant, Button, Spinner, SpinnerSize};
 use runtime_core::{
     component, memo, stylesheet, ui, AlignItems, Element, FlexDirection, IconData, IdealystSchema, JustifyContent,
-    Length, Reactive,
+    Length, LiveValue, Reactive,
 };
 
 use crate::blocks::StateMessage;
@@ -70,7 +70,7 @@ pub enum ListLoading {
 /// ```
 #[derive(Clone)]
 pub struct Blank {
-    title: Reactive<String>,
+    title: LiveValue<String>,
     body: Option<String>,
     icon: Option<IconData>,
     action: Option<Action>,
@@ -79,7 +79,7 @@ pub struct Blank {
 impl Blank {
     /// The message: what is not here yet. A signal or `rx!` keeps it
     /// live, so it can name what the screen is showing.
-    pub fn new(title: impl Into<Reactive<String>>) -> Self {
+    pub fn new(title: impl Into<LiveValue<String>>) -> Self {
         Self { title: title.into(), body: None, icon: None, action: None }
     }
 

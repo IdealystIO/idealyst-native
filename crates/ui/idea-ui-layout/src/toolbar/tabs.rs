@@ -134,11 +134,11 @@ pub fn ToolbarTabs(props: &ToolbarTabsProps) -> Element {
                 Some(tab) if shown <= 1 && hidden.contains(&open) => tab.label.get(),
                 _ => count_label(hidden.len()),
             }
-        })
+        }).into()
     };
     let more_variant: Reactive<ButtonVariant> = {
         let active = active.clone();
-        rx!(if hidden.get().contains(&active.get()) { ButtonVariant::Soft } else { ButtonVariant::Outlined })
+        rx!(if hidden.get().contains(&active.get()) { ButtonVariant::Soft } else { ButtonVariant::Outlined }).into()
     };
     // The "N more" button's laid-out width, which the fit leaves room
     // for. A tab's name is wider than a count: fitted against the

@@ -31,7 +31,7 @@ use std::rc::Rc;
 
 use runtime_core::{
     accessibility::{AccessibilityTraits, Role}, component, component_styles, derived, icon, resolve_style, tap, ui, AlignItems, Cursor,
-    Element, FlexDirection, FontWeight, IconData, IdealystSchema, IntoElement, JustifyContent, Reactive, Signal,
+    Element, FlexDirection, FontWeight, IconData, IdealystSchema, IntoElement, JustifyContent, Reactive, LiveValue, Signal,
     SlotRestyle, SlotStyle, StyleRules, TapRecognizer, TextAlign,
 };
 
@@ -362,9 +362,9 @@ pub fn Checkbox(props: &CheckboxProps) -> Element {
     // Switch): press block, host `set_disabled`, DISABLED state bit.
     // Attached only when the checkbox can be disabled — a `Static(false)`
     // checkbox carries no binding, like Button.
-    let box_el = match props.disabled.clone() {
-        Reactive::Static(false) => box_el,
-        Reactive::Static(true) => box_el.disabled(true),
+    let box_el = match props.disabled.live() {
+        LiveValue::Static(false) => box_el,
+        LiveValue::Static(true) => box_el.disabled(true),
         live => box_el.disabled(move || live.get()),
     };
     // The label sits outside the pressable now, so the box can't derive its
@@ -620,7 +620,7 @@ mod tests {
         }
     }
 
-    fn row_tap_hits(disabled: Reactive<bool>) -> u32 {
+    fn row_tap_hits(disabled: bool) -> u32 {
         let hits = Rc::new(std::cell::Cell::new(0u32));
         with_test_world(|| {
             install_idea_theme(light_theme());
@@ -628,7 +628,7 @@ mod tests {
             let props = CheckboxProps {
                 label: Reactive::Static(Some("I agree".into())),
                 on_change: Rc::new(move |_v: bool| sink.set(sink.get() + 1)),
-                disabled,
+                disabled: Reactive::Static(disabled),
                 ..Default::default()
             };
             tap_row(Checkbox(&props));
@@ -642,7 +642,7 @@ mod tests {
     /// Checkbox still fired `on_change`.
     #[test]
     fn regression_disabled_checkbox_label_row_tap_does_not_fire() {
-        assert_eq!(row_tap_hits(Reactive::Static(false)), 1, "an enabled row tap fires");
-        assert_eq!(row_tap_hits(Reactive::Static(true)), 0, "a disabled row tap is ignored");
+        assert_eq!(row_tap_hits(false), 1, "an enabled row tap fires");
+        assert_eq!(row_tap_hits(true), 0, "a disabled row tap is ignored");
     }
 }

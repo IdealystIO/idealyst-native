@@ -85,7 +85,7 @@ pub(crate) fn dialog_presentation_for(phone: Reactive<DialogPhone>, height: Dial
         (false, _) => ModalPresentation::Top,
         (true, DialogHeight::Fill) => ModalPresentation::FullScreen,
         (true, _) => phone.get().presentation(),
-    })
+    }).into()
 }
 
 #[runtime_core::props]

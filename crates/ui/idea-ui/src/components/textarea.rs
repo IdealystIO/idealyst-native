@@ -98,7 +98,7 @@ use std::rc::Rc;
 use runtime_core::primitives::key::{KeyEvent, KeyOutcome, KeySource};
 use runtime_core::primitives::text_input::ReturnKey;
 use runtime_core::{
-    component, ui, Element, Handler, IdealystSchema, IntoElement, Length, Reactive, Signal, StyleRules, Tokenized,
+    component, ui, Element, Handler, IdealystSchema, IntoElement, Length, Reactive, LiveValue, Signal, StyleRules, Tokenized,
 };
 
 use idea_theme::extensible::ToneRef;
@@ -346,7 +346,7 @@ pub fn Textarea(props: &TextareaProps) -> Element {
         move || field_tone_key(explicit_tone.get(), error.get().is_some())
     };
     let tone_is_static =
-        explicit_tone.is_static() && (!matches!(explicit_tone, Reactive::Static(None)) || error.is_static());
+        explicit_tone.is_static() && (!matches!(explicit_tone.live(), LiveValue::Static(None)) || error.is_static());
     let values = FieldStyles::values().set(props.size.clone()).set(props.variant.clone());
 
     // Field's input slot. The rows-derived floor/cap live on the PRIMITIVE
@@ -364,9 +364,9 @@ pub fn Textarea(props: &TextareaProps) -> Element {
         width: w.map(|w| Tokenized::Literal(Length::Px(w))),
         ..Default::default()
     };
-    input_style = match (props.min_height.clone(), props.width.clone()) {
-        (Reactive::Static(None), Reactive::Static(None)) => input_style,
-        (Reactive::Static(mh), Reactive::Static(w)) => input_style.inline(dims(mh, w)),
+    input_style = match (props.min_height.live(), props.width.live()) {
+        (LiveValue::Static(None), LiveValue::Static(None)) => input_style,
+        (LiveValue::Static(mh), LiveValue::Static(w)) => input_style.inline(dims(mh, w)),
         (mh, w) => input_style.inline_with(move || dims(mh.get(), w.get())),
     };
     let input_style = input_style.overridden(styles.input.as_ref());
@@ -380,8 +380,8 @@ pub fn Textarea(props: &TextareaProps) -> Element {
     let label_node =
         crate::components::field_label_line(props.label.clone(), props.label_hint.clone(), &styles);
 
-    let help_combined = match (props.error.clone(), props.help.clone()) {
-        (Reactive::Static(e), Reactive::Static(h)) => Reactive::Static(e.or(h)),
+    let help_combined = match (props.error.live(), props.help.live()) {
+        (LiveValue::Static(e), LiveValue::Static(h)) => Reactive::Static(e.or(h)),
         (e, h) => Reactive::Dynamic(Rc::new(move || e.get().or_else(|| h.get()))),
     };
     let help_node =
@@ -445,15 +445,15 @@ pub fn Textarea(props: &TextareaProps) -> Element {
     if let Some(on_paste) = props.on_paste.clone() {
         input = input.on_paste(move |e| on_paste(e));
     }
-    if !matches!(props.return_key, Reactive::Static(ReturnKey::Default)) {
+    if !matches!(props.return_key.live(), LiveValue::Static(ReturnKey::Default)) {
         input = input.return_key(props.return_key.clone());
     }
     // `disabled` rides the primitive (native inert + out of keyboard focus,
     // the `on_change` gate, the DISABLED state bit that resolves the sheet's
     // `state disabled` dim). Attached only when it can be disabled.
-    let input = match props.disabled.clone() {
-        Reactive::Static(false) => input,
-        Reactive::Static(true) => input.disabled(true),
+    let input = match props.disabled.live() {
+        LiveValue::Static(false) => input,
+        LiveValue::Static(true) => input.disabled(true),
         live => input.disabled(move || live.get()),
     };
     let size = props.size.get();
@@ -467,7 +467,7 @@ pub fn Textarea(props: &TextareaProps) -> Element {
     // text area otherwise relies on the input's own `focused` state). Only
     // wired where the appearance can be inline, so every other text area
     // keeps its static, preminted input style.
-    let inline_focus = !matches!(&props.variant, Reactive::Static(a) if *a != FieldAppearance::Inline);
+    let inline_focus = !matches!(&props.variant.live(), LiveValue::Static(a) if *a != FieldAppearance::Inline);
     let group_focused = runtime_core::signal(false);
     let input_node = if leading.is_empty() && trailing.is_empty() {
         let input_style = match inline_focus {
@@ -487,8 +487,8 @@ pub fn Textarea(props: &TextareaProps) -> Element {
             .set(FieldAdorned::On)
             .set(runtime_core::derived(move || FieldRing::from(focused.get())))
             .set(runtime_core::derived(move || FieldDimmed::from(disabled.get())));
-        let inner_appearance = match props.variant.clone() {
-            Reactive::Static(a) => Reactive::Static(inner_input_appearance(a)),
+        let inner_appearance = match props.variant.live() {
+            LiveValue::Static(a) => Reactive::Static(inner_input_appearance(a)),
             live => Reactive::Dynamic(Rc::new(move || inner_input_appearance(live.get()))),
         };
         let bare_style = FieldStyles::input()

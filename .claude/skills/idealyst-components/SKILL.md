@@ -30,7 +30,7 @@ Use one syntax throughout a component. Keep consistent `jsx!` files in that styl
 
 Use lowercase primitive tags such as `view`, `pressable`, `text_input`, `text_area` and `keyboard_avoiding_view`. See the [canonical list](../../../crates/runtime/macros-parse/src/primitives.rs). PascalCase tags such as `Image` and `Link` dispatch to components via `BuildElement`. Convert stray primitive spellings as you edit. A clickable box with children is `pressable(on_click = …, disabled = …) { … }`, not `{ pressable(vec![…], f) }`; convert that builder form in files you touch.
 
-Pass reactive props directly to compatible sinks (see `divider.rs`). When splitting a static fast path from a live one, match `Reactive::Static(v)` and read the dynamic source with `.get()` inside the tracked closure. See `button.rs` for slot overrides.
+Pass reactive props directly to compatible sinks (see `divider.rs`). When splitting a static fast path from a live one, match the prop's `live()` (`LiveValue::Static(v)` / `LiveValue::Dynamic(f)`) and read the dynamic source inside the tracked closure. A `Reactive` is a `Copy` handle owned by the scope that made it: move it into closures without `.clone()`, and don't keep one past that scope. Fields of data structs (options, tabs, menu entries) are `LiveValue<T>`, the owned form, so apps can build them in handlers and keep them in signals. See `button.rs` for slot overrides.
 
 ## §9.3 Build children inline
 

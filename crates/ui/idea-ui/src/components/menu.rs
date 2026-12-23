@@ -139,7 +139,7 @@ use runtime_core::primitives::overlay::BackdropMode;
 use runtime_core::primitives::portal::{AnchorTarget, AnchorableHandle, ElementAlign, ElementSide};
 use runtime_core::{
     after_ms, component, signal, ui, ChildList, IdealystSchema, IntoElement, Element, PressableHandle,
-    Reactive, Ref, ScheduledTask, Signal, ViewHandle, component_styles, AlignItems, Color, Cursor, FlexDirection,
+    LiveValue, Reactive, Ref, ScheduledTask, Signal, ViewHandle, component_styles, AlignItems, Color, Cursor, FlexDirection,
     FontWeight, JustifyContent, Length, TextAlign, TextTransform,
 };
 
@@ -745,9 +745,9 @@ pub fn MenuSeparator(props: MenuSeparatorProps) -> Element {
 /// checked, on_select)` for a multi-select row.
 #[derive(Clone, IdealystSchema, runtime_core::Remote)]
 pub struct MenuEntry {
-    /// Flyout row label. `Reactive<String>` — static or live.
+    /// Flyout row label. `LiveValue<String>` — static or live.
     #[schema(constraint = "reactive: static String or Signal/rx!")]
-    pub label: Reactive<String>,
+    pub label: LiveValue<String>,
     /// Fires when this flyout row is chosen (also closes the flyout,
     /// unless the row is checkable).
     pub on_select: Rc<dyn Fn()>,
@@ -756,7 +756,7 @@ pub struct MenuEntry {
     /// selecting the row does NOT close the flyout — multi-select rows
     /// keep it open for the next toggle. `None` is the classic row.
     #[schema(constraint = "reactive: static bool or Signal/rx!")]
-    pub checked: Option<Reactive<bool>>,
+    pub checked: Option<LiveValue<bool>>,
     /// Optional element before the label (after the checkbox of a
     /// checkable row) — an icon, a status dot. A BUILDER, not an
     /// `Element`: the flyout rebuilds its rows on every open, and an
@@ -772,15 +772,15 @@ pub struct MenuEntry {
 }
 
 impl MenuEntry {
-    pub fn new(label: impl Into<Reactive<String>>, on_select: Rc<dyn Fn()>) -> Self {
+    pub fn new(label: impl Into<LiveValue<String>>, on_select: Rc<dyn Fn()>) -> Self {
         Self { label: label.into(), on_select, checked: None, leading: None, trailing: None, test_id: None }
     }
 
     /// A multi-select row: leading checkbox bound to `checked`, and the
     /// flyout stays open across selects.
     pub fn checkable(
-        label: impl Into<Reactive<String>>,
-        checked: impl Into<Reactive<bool>>,
+        label: impl Into<LiveValue<String>>,
+        checked: impl Into<LiveValue<bool>>,
         on_select: Rc<dyn Fn()>,
     ) -> Self {
         Self {
@@ -1082,7 +1082,7 @@ fn flyout_row(entry: MenuEntry, close: Rc<dyn Fn()>, styles: &MenuSlotStyles, li
     if let Some(build) = &entry.leading {
         kids.push(build());
     }
-    kids.push(menu_label(entry.label, styles));
+    kids.push(menu_label(entry.label.into(), styles));
     if let Some(build) = &entry.trailing {
         kids.push(grow());
         kids.push(build());

@@ -37,7 +37,7 @@ use std::rc::Rc;
 
 use runtime_core::{
     component, component_styles, image_from, Element, FetchPriority, IdealystSchema, ImageLoadEvent, ImageLoading,
-    ImageSize, ImageSource, ImageSrcSet, IntoElement, Length, Overflow, Reactive, StyleRules, Tokenized,
+    ImageSize, ImageSource, ImageSrcSet, IntoElement, Length, Overflow, Reactive, LiveValue, StyleRules, Tokenized,
 };
 
 use crate::theme::IdeaThemeRef;
@@ -154,9 +154,9 @@ pub fn Image(props: &ImageProps) -> Element {
         ..Default::default()
     };
     let style = ImageStyles::root().set(props.rounded.clone().map(ImageRounded::from));
-    let style = match (props.width.clone(), props.height.clone()) {
-        (Reactive::Static(None), Reactive::Static(None)) => style,
-        (Reactive::Static(w), Reactive::Static(h)) => style.inline(dims(w, h)),
+    let style = match (props.width.live(), props.height.live()) {
+        (LiveValue::Static(None), LiveValue::Static(None)) => style,
+        (LiveValue::Static(w), LiveValue::Static(h)) => style.inline(dims(w, h)),
         (w, h) => style.inline_with(move || dims(w.get(), h.get())),
     };
     let style = style.overridden(props.styles.root.as_ref());
@@ -181,9 +181,9 @@ pub fn Image(props: &ImageProps) -> Element {
     // Responsive sources, loading and the intrinsic size: each bound only
     // when given, so a plain image carries no hints (and a native backend
     // takes the plain `create_image` path).
-    match props.srcset.clone() {
-        Reactive::Static(None) => {}
-        Reactive::Static(Some(set)) => img = img.srcset(set),
+    match props.srcset.live() {
+        LiveValue::Static(None) => {}
+        LiveValue::Static(Some(set)) => img = img.srcset(set),
         live => img = img.srcset(move || live.get().unwrap_or_default()),
     }
     if props.loading != ImageLoading::Eager {
@@ -192,9 +192,9 @@ pub fn Image(props: &ImageProps) -> Element {
     if props.fetch_priority != FetchPriority::Auto {
         img = img.fetch_priority(props.fetch_priority);
     }
-    match props.intrinsic_size.clone() {
-        Reactive::Static(None) => {}
-        Reactive::Static(Some(size)) => img = img.intrinsic_size(size),
+    match props.intrinsic_size.live() {
+        LiveValue::Static(None) => {}
+        LiveValue::Static(Some(size)) => img = img.intrinsic_size(size),
         // An absent size is `0×0`, which the layout ignores
         // (`ImageSize::is_usable`).
         live => img = img.intrinsic_size(move || live.get().unwrap_or(ImageSize::new(0.0, 0.0))),

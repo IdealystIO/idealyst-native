@@ -25,7 +25,7 @@ use std::fmt;
 use std::rc::Rc;
 
 use runtime_core::{
-    component, signal, ui, Element, IdealystSchema, Memo, Reactive, Ref, Signal, TouchEvent, TouchPhase,
+    component, signal, ui, Element, IdealystSchema, Memo, Reactive, LiveValue, Ref, Signal, TouchEvent, TouchPhase,
     TouchResponse, VariantEnum, ViewHandle,
 };
 
@@ -685,7 +685,7 @@ impl ColumnModel {
             );
         }
         let lead = if col.pinned == Some(ColumnPin::Left) { self.lead_pin.clone() } else { Reactive::Static(0.0) };
-        let has_inset = col.pinned.is_some() && (!matches!(lead, Reactive::Static(w) if w == 0.0) || !before.is_empty());
+        let has_inset = col.pinned.is_some() && (!matches!(lead.live(), LiveValue::Static(w) if w == 0.0) || !before.is_empty());
         let has_size =
             !tracked && (col.width.is_some() || col.min_width.is_some() || size.is_live() || size.get().is_some());
         if !has_inset && !has_size {

@@ -26,7 +26,7 @@ use std::marker::PhantomData;
 use rustc_hash::FxHashMap;
 
 use super::{GuestHooks, Handle, HostOps, Id, ImportSync, StageMode};
-use crate::engine::{Access, AnySignal, EffectClass, Engine, WorldId};
+use crate::engine::{Access, AnySignal, EffectClass, Engine, StoredKey, WorldId};
 use crate::native;
 
 runtime_tls::thread_local! {
@@ -528,6 +528,36 @@ impl<H: HostOps> Engine for Bridged<H> {
             return Access::DeadWorld;
         }
         Access::Done(with_value::<H, R>(h, Op::Access, f))
+    }
+    // A bundle's stored values sit in ordinary bundle-side signal slots:
+    // ownership, generations and the stale panic come with them, and the
+    // host never sees the values. Not the native slab: a remote bundle's
+    // reads already cross the wasm boundary per access, so the slab's
+    // savings would not show, and it would need host ops of its own.
+    fn stored_create<T: 'static>(value: T, site: SiteLoc) -> StoredKey {
+        if Self::ambient_world().is_none() {
+            panic!(
+                "{}",
+                crate::native::outside_world_message(
+                    "a Reactive value (Reactive::Static / Reactive::Dynamic / .into())"
+                )
+            );
+        }
+        let data: Box<dyn AnySignal> = Box::new(crate::StoredInSignal(value));
+        let (world, slot, gen, _) = Self::signal_create(None, data, site);
+        StoredKey { world, slab: 0, slot, gen }
+    }
+    fn stored_read<T: 'static, R>(key: StoredKey, f: impl FnOnce(&T) -> R) -> Access<R> {
+        Self::signal_access(key.world, key.slot, key.gen, |d| {
+            let d = d
+                .as_any_mut()
+                .downcast_mut::<crate::StoredInSignal<T>>()
+                .expect("runtime-world: stored type mismatch despite matching generation — kernel bug");
+            f(&d.0)
+        })
+    }
+    fn stored_is_alive(key: StoredKey) -> bool {
+        Self::signal_is_alive(key.world, key.slot, key.gen)
     }
     fn signal_read<R>(
         world: WorldId,

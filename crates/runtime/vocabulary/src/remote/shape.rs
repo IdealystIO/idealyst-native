@@ -253,6 +253,14 @@ impl<T: RemoteShape> RemoteShape for crate::glue::Reactive<T> {
     }
 }
 
+/// Same shape as `Reactive<T>`: both cross as the identical encoding (a
+/// static value, or a getter into the bundle).
+impl<T: RemoteShape> RemoteShape for crate::glue::LiveValue<T> {
+    fn shape(s: &mut Shaper) {
+        s.wrap::<T>("reactive")
+    }
+}
+
 impl<T: RemoteShape> RemoteShape for runtime_world::Signal<T> {
     fn shape(s: &mut Shaper) {
         s.wrap::<T>("signal")
