@@ -1287,6 +1287,7 @@ fn build(
         deploy::put_metadata(out, &target(r)?, deploy::Metadata::Config)?;
     }
 
+    let own_index = format!("sparse+{}/index/", r.url.trim_end_matches('/'));
     let mut released = Vec::new();
     let mut state = ReleaseState::default();
     for layer in layers {
@@ -1325,7 +1326,11 @@ fn build(
             let entry = index::IndexEntry {
                 name: p.name.clone(),
                 vers: rel.to.to_string(),
-                deps: index::deps_from_manifest(&packaged, &|n| ws.is_publishable(n)),
+                deps: index::deps_from_manifest(
+                    &packaged,
+                    &|n| ws.is_publishable(n),
+                    &own_index,
+                ),
                 cksum: index::checksum(&crate_file)?,
                 features,
                 yanked: false,

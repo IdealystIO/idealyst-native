@@ -461,6 +461,11 @@ entry and 404s on the download.
 
 ## Rules that are easy to trip over
 
+- **Another repo can release to this registry** with `--dir <repo>`. A
+  dependency on a crate that repo does not own must name
+  `registry = "idealyst"`. Cargo records that as `registry-index` in the
+  packaged manifest, and the tool reads it there; without it the dependency
+  is indexed as a crates.io one and the release cannot be resolved.
 - **Prefer internal `[dev-dependencies]` without a version.** Cargo strips a
   path-only dev-dep when packaging; one with a version requirement is kept and
   resolved from the registry instead. The publish order accounts for that (see

@@ -147,7 +147,16 @@ pub fn packaged_manifest(crate_file: &Path) -> Result<toml_edit::DocumentMut> {
 }
 
 /// Turn a packaged manifest into the registry's dependency list.
-pub fn deps_from_manifest(doc: &toml_edit::DocumentMut, internal: &dyn Fn(&str) -> bool) -> Vec<IndexDep> {
+///
+/// `internal` names the crates of the workspace being released. A crate this
+/// registry holds but another repo releases is not among them; it is known by
+/// the `registry-index` cargo writes into the packaged manifest, compared with
+/// `own_index`, the URL of the index being written.
+pub fn deps_from_manifest(
+    doc: &toml_edit::DocumentMut,
+    internal: &dyn Fn(&str) -> bool,
+    own_index: &str,
+) -> Vec<IndexDep> {
     let mut out = Vec::new();
     let root = doc.as_table();
     for (section, kind) in [
@@ -155,7 +164,7 @@ pub fn deps_from_manifest(doc: &toml_edit::DocumentMut, internal: &dyn Fn(&str) 
         ("dev-dependencies", "dev"),
         ("build-dependencies", "build"),
     ] {
-        gather(root, section, kind, None, internal, &mut out);
+        gather(root, section, kind, None, internal, own_index, &mut out);
     }
     if let Some(targets) = root.get("target").and_then(|i| i.as_table_like()) {
         for (cfg, item) in targets.iter() {
@@ -165,7 +174,7 @@ pub fn deps_from_manifest(doc: &toml_edit::DocumentMut, internal: &dyn Fn(&str) 
                 ("dev-dependencies", "dev"),
                 ("build-dependencies", "build"),
             ] {
-                gather_like(t, section, kind, Some(cfg.to_string()), internal, &mut out);
+                gather_like(t, section, kind, Some(cfg.to_string()), internal, own_index, &mut out);
             }
         }
     }
@@ -178,10 +187,11 @@ fn gather(
     kind: &str,
     target: Option<String>,
     internal: &dyn Fn(&str) -> bool,
+    own_index: &str,
     out: &mut Vec<IndexDep>,
 ) {
     if let Some(t) = table.get(section).and_then(|i| i.as_table_like()) {
-        push_all(t, kind, target, internal, out);
+        push_all(t, kind, target, internal, own_index, out);
     }
 }
 
@@ -191,10 +201,11 @@ fn gather_like(
     kind: &str,
     target: Option<String>,
     internal: &dyn Fn(&str) -> bool,
+    own_index: &str,
     out: &mut Vec<IndexDep>,
 ) {
     if let Some(t) = table.get(section).and_then(|i| i.as_table_like()) {
-        push_all(t, kind, target, internal, out);
+        push_all(t, kind, target, internal, own_index, out);
     }
 }
 
@@ -203,6 +214,7 @@ fn push_all(
     kind: &str,
     target: Option<String>,
     internal: &dyn Fn(&str) -> bool,
+    own_index: &str,
     out: &mut Vec<IndexDep>,
 ) {
     for (key, item) in deps.iter() {
@@ -257,7 +269,11 @@ fn push_all(
             registry: if internal(resolved) {
                 None
             } else {
-                Some(CRATES_IO.to_string())
+                match item.get("registry-index").and_then(|r| r.as_str()) {
+                    Some(own) if own == own_index => None,
+                    Some(other) => Some(other.to_string()),
+                    None => Some(CRATES_IO.to_string()),
+                }
             },
             package,
         });
@@ -329,6 +345,8 @@ weak = ["serde?/derive"]
         assert_eq!(v2.keys().collect::<Vec<_>>(), vec!["gated", "weak"]);
     }
 
+    const OWN: &str = "sparse+https://crates.idealyst.io/index/";
+
     /// A dependency on one of our own crates carries `registry: null`, meaning
     /// "this index"; anything else must name crates.io explicitly or cargo
     /// looks for it here and fails to resolve.
@@ -345,7 +363,7 @@ backend-web = { version = "1.5" }
         .parse()
         .unwrap();
         let internal = |n: &str| matches!(n, "runtime-shared" | "backend-web");
-        let deps = deps_from_manifest(&doc, &internal);
+        let deps = deps_from_manifest(&doc, &internal, OWN);
         let by = |n: &str| deps.iter().find(|d| d.name == n).unwrap();
         assert_eq!(by("runtime-shared").registry, None);
         assert_eq!(by("serde").registry.as_deref(), Some(CRATES_IO));
@@ -356,6 +374,35 @@ backend-web = { version = "1.5" }
         assert_eq!(by("backend-web").registry, None);
     }
 
+    /// quic-link 0.1.1 was released from its own repo, where `web-glue` is not
+    /// a workspace crate, and was indexed as a crates.io dependency. Cargo
+    /// found no such package there, so the version could not be resolved.
+    #[test]
+    fn another_repos_registry_crate_is_not_attributed_to_crates_io() {
+        let doc: toml_edit::DocumentMut = r#"
+[dependencies]
+serde = "1"
+
+[dependencies.elsewhere]
+version = "1"
+registry-index = "sparse+https://example.test/index/"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies.web-glue]
+version = "2.11"
+registry-index = "sparse+https://crates.idealyst.io/index/"
+"#
+        .parse()
+        .unwrap();
+        let deps = deps_from_manifest(&doc, &|_| false, OWN);
+        let by = |n: &str| deps.iter().find(|d| d.name == n).unwrap();
+        assert_eq!(by("web-glue").registry, None);
+        assert_eq!(by("serde").registry.as_deref(), Some(CRATES_IO));
+        assert_eq!(
+            by("elsewhere").registry.as_deref(),
+            Some("sparse+https://example.test/index/")
+        );
+    }
+
     #[test]
     fn renamed_dependencies_keep_both_names() {
         let doc: toml_edit::DocumentMut = r#"
@@ -364,7 +411,7 @@ runtime_core = { version = "1.5", package = "runtime-core" }
 "#
         .parse()
         .unwrap();
-        let deps = deps_from_manifest(&doc, &|n| n == "runtime-core");
+        let deps = deps_from_manifest(&doc, &|n| n == "runtime-core", OWN);
         assert_eq!(deps[0].name, "runtime_core");
         assert_eq!(deps[0].package.as_deref(), Some("runtime-core"));
         // Attribution follows the real package, not the local alias.
