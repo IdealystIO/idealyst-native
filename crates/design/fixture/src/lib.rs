@@ -19,6 +19,12 @@ pub mod directory;
 #[path = "../v3/src/design/app_tokens.rs"]
 pub mod v3_app_tokens;
 
+/// The token module of `design_new`'s starter token set and theme (the
+/// spec's §4.2 example, with its `type` group as `r#type`). Committed so it
+/// compiles with this crate; `tests/round_trip.rs` keeps it current.
+#[path = "../v3/starter/app_tokens.rs"]
+pub mod v3_starter_tokens;
+
 /// The generated format-3 definition modules, behind `generated-v3` until
 /// they compile (see that feature).
 #[cfg(feature = "generated-v3")]

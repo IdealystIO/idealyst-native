@@ -421,6 +421,49 @@ fn generated_theme_constructors_hold_the_resolved_values() {
     assert_eq!(brand_light().color.border.0, "#DCDCDD");
 }
 
+/// G-7: `design_new`'s starter token set, whose `type` group is a Rust
+/// keyword, generates a token module (`pub r#type: AppTokensType`), and
+/// that module compiles: it is committed at `v3/starter/app_tokens.rs` and
+/// built into this crate as `v3_starter_tokens`. The derive names the
+/// group's tokens `type-…`, the model's names, not `r#type-…` or `type--…`.
+#[test]
+fn g7_the_starter_token_set_generates_a_module_that_compiles() {
+    use design_model::v3::{resolve, Library};
+    let set = format3::starter_tokens();
+    let theme = format3::starter_theme();
+    let mut lib = Library::new();
+    lib.add(theme.clone(), set.clone());
+    let (resolved, diags) = resolve(&theme.name, &lib, format3::manifest());
+    assert!(!design_model::has_errors(&diags), "{diags:?}");
+    let sources = [format3::TOKENS_FILE, "design/themes/default.theme.json"];
+    let file = design_codegen::v3::generate_tokens(&set, &[resolved.unwrap()], format3::manifest(), &Default::default(), &sources)
+        .unwrap_or_else(|e| panic!("the starter token set doesn't generate: {e}"));
+    assert!(file.text.contains("pub r#type: AppTokensType,"), "{}", file.text);
+    let on_disk = root().join("starter").join(&file.path);
+    if std::env::var_os("UPDATE_GENERATED").is_some() {
+        std::fs::create_dir_all(on_disk.parent().unwrap()).unwrap();
+        std::fs::write(&on_disk, &file.text).unwrap();
+    }
+    assert_eq!(
+        std::fs::read_to_string(&on_disk).ok().as_deref(),
+        Some(file.text.as_str()),
+        "stale starter token module (rerun with UPDATE_GENERATED=1)"
+    );
+
+    use design_fixture::v3_starter_tokens::{default_dark, default_light, AppTokens};
+    use runtime_core::Length;
+    use runtime_vocabulary::glue::{TokenTheme, Tokens};
+    let light = default_light();
+    assert_eq!(light.r#type.body_size, Length::Px(15.0));
+    assert_eq!(light.r#type.body_line, 1.45);
+    assert_eq!(default_dark().color.surface.0, "#171A20");
+    let names = AppTokens::NAMES;
+    assert!(names.contains(&"type-body-size") && names.contains(&"type-body-line"), "{names:?}");
+    assert!(!names.iter().any(|n| n.starts_with("r#") || n.contains("--")), "{names:?}");
+    // The accessor a sheet reads (`t.r#type.body_size()`) names the same token.
+    assert_eq!(AppTokens::tokens().r#type.body_size().name(), Some("type-body-size"));
+}
+
 /// The generated definition modules compile. They don't yet: inline props
 /// are `Reactive<T>`, so the simple subset (`!checked`, `if let`, `match`
 /// and `==` on props, a prop read twice, `.set` on a bool) needs

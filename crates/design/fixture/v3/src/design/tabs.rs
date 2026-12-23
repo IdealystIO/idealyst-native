@@ -53,7 +53,7 @@ pub fn Tabs(
         view(a11y_role = Role::TabList, style = TabsStyles::row()) {
             for tab in tabs, key = tab.id {
                 pressable(a11y_role = Role::Tab, on_click = move || on_change(tab.id), style = TabsStyles::tab().active(active == tab.id)) {
-                    text { tab.label }
+                    text { "{tab.label}" }
                 }
             }
         }

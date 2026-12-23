@@ -72,7 +72,7 @@ component_styles! {
         }
         slot label {
             base(t) {
-                font_size: t.font.body_size(),
+                font_size: t.r#type.body_size(),
                 font_weight: FontWeight::SemiBold,
             }
         }

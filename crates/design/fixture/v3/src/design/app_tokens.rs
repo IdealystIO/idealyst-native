@@ -32,9 +32,9 @@ pub struct AppTokensRadius {
     pub pill: Length,
 }
 
-/// The `font` tokens of [`AppTokens`].
+/// The `type` tokens of [`AppTokens`].
 #[derive(Tokens, Clone)]
-pub struct AppTokensFont {
+pub struct AppTokensType {
     pub body_size: Length,
     pub heading_size: Length,
     pub line: f32,
@@ -55,7 +55,7 @@ pub struct AppTokens {
     pub color: AppTokensColor,
     pub spacing: AppTokensSpacing,
     pub radius: AppTokensRadius,
-    pub font: AppTokensFont,
+    pub r#type: AppTokensType,
     #[tokens(tones)]
     pub intent: ToneGroup<AppTokensIntent>,
 }
@@ -83,7 +83,7 @@ pub fn brand_light() -> AppTokens {
             md: Length::Px(8.0),
             pill: Length::Full,
         },
-        font: AppTokensFont {
+        r#type: AppTokensType {
             body_size: Length::Px(15.0),
             heading_size: Length::Px(28.0),
             line: 1.45,
@@ -125,7 +125,7 @@ pub fn brand_dark() -> AppTokens {
             md: Length::Px(8.0),
             pill: Length::Full,
         },
-        font: AppTokensFont {
+        r#type: AppTokensType {
             body_size: Length::Px(15.0),
             heading_size: Length::Px(28.0),
             line: 1.45,

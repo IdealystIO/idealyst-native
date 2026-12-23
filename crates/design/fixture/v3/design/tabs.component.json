@@ -21,7 +21,7 @@
             "props": { "a11y_role": {"choice": "Tab"},
                        "style": {"sheet": "tab", "axes": {"active": {"eq": [{"prop": "active"}, {"item": "tab", "field": "id"}]}}},
                        "on_click": {"emit": "on_change", "args": [{"item": "tab", "field": "id"}]} },
-            "children": [ { "id": "tab_label", "c": "text", "props": { "content": {"item": "tab", "field": "label"} } } ] } ] }
+            "children": [ { "id": "tab_label", "c": "text", "props": { "content": {"template": [{"item": "tab", "field": "label"}]} } } ] } ] }
       ] }
   ]
 }

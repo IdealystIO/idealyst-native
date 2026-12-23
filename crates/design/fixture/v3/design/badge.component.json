@@ -29,7 +29,7 @@
       "transitions": { "background": {"duration_ms": 150, "easing": {"ease_out": true}},
                        "opacity": {"duration_ms": 90, "easing": {"cubic_bezier": [0.2, 0, 0, 1]}} }
     },
-    "label": { "base": { "font_size": {"token": "font-body-size"}, "font_weight": {"choice": "SemiBold"} } },
+    "label": { "base": { "font_size": {"token": "type-body-size"}, "font_weight": {"choice": "SemiBold"} } },
     "close": { "base": { "opacity": {"number": 0.65}, "cursor": {"choice": "Pointer"} },
                "states": { "hovered": { "opacity": {"number": 1} } } }
   },

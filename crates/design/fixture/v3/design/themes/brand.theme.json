@@ -5,7 +5,7 @@
   "tokens": {
     "spacing-xs": {"px": 4}, "spacing-sm": {"px": 8}, "spacing-md": {"px": 12}, "spacing-lg": {"px": 16},
     "radius-md": {"px": 8}, "radius-pill": {"full": true},
-    "font-body-size": {"px": 15}, "font-heading-size": {"px": 28}, "font-line": {"number": 1.45}
+    "type-body-size": {"px": 15}, "type-heading-size": {"px": 28}, "type-line": {"number": 1.45}
   },
   "modes": {
     "light": { "scheme": "light", "tokens": {

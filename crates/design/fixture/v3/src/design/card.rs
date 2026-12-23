@@ -41,7 +41,7 @@ component_styles! {
         slot title {
             base(t) {
                 color: t.color.text(),
-                font_size: t.font.heading_size(),
+                font_size: t.r#type.heading_size(),
             }
         }
     }

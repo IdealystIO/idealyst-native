@@ -14,7 +14,7 @@
               "axes": { "elevated": { "default": "off", "arms": {
                 "off": { "border_width": {"number": 1}, "border_color": {"token": "color-border"} },
                 "on":  { "opacity": {"number": 1} } } } } },
-    "title": { "base": { "font_size": {"token": "font-heading-size"}, "color": {"token": "color-text"} } }
+    "title": { "base": { "font_size": {"token": "type-heading-size"}, "color": {"token": "color-text"} } }
   },
   "body": [
     { "id": "root", "c": "view", "props": { "style": {"sheet": "root", "axes": {"elevated": {"prop": "elevated"}}} },
