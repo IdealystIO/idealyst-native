@@ -7501,6 +7501,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A component with a `#[prop(required)]` prop compiles when it is
+  `lazy` or when the app uses remote bundles** (`runtime-macros` patch;
+  #3967). A required prop is an `Option` in the generated props struct,
+  and the remote app registration, the lazy chunk body and the bundle
+  import stub passed it to the component as it was (E0308). All three
+  now unwrap it the same way the normal build does. A bundle that leaves
+  out a required prop gets a `BadProps` error from the host instead of a
+  panic.
 - **Two apps with the same crate name no longer get each other's web
   build** (`build-web` patch; #3777). With the framework as a path
   dependency every app's web build shares the checkout's
