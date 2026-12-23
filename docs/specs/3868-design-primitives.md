@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.3.0 |
+| Version | 0.3.1 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
@@ -13,8 +13,9 @@ This is an architecture spec. It leads with the model and the spike
 evidence; the work breakdown (section 12) uses the tech-spec layout.
 Nicho answered the 0.1.0 questions on 2026-12-22 (D-10 to D-20,
 section 13). Decisions and deviations agreed while the work packages
-ran are D-21 to D-35; one question waits for Nicho (Q-10, WP-V). Gaps
-found during implementation are listed in section 10.4.
+ran are D-21 to D-35; one question waits for Nicho (Q-10, WP-V, which
+also carries G-3's `ui!` field holes). Gaps found during implementation
+are listed in section 10.4.
 
 ## 1 Summary
 
@@ -180,10 +181,11 @@ flags record framework pieces that may be missing, and all of them are
 present now: `arm_breakpoints` (#3861, d84a10caa), `viewport_units`
 (#3866, 73b048015), `display_none` (#3860, b95eae2f6) and
 `object_position` (9a77992e6). The flags stay, so a model never holds a
-shape the linked framework can't draw. Props the catalog's table lacks
-are left out of the manifest until the catalog has them: text styled
-runs, view `container`, and text_input `placeholder_color` and
-`content_sensitivity` (G-9, section 10.4).
+shape the linked framework can't draw. The catalog's table lists every
+inline prop of every primitive (74a285c28, #3902; G-9 closed), so the
+manifest has view `container` and text_input `placeholder_color` and
+`content_sensitivity`; text styled runs are listed as not data until
+#3920.
 
 ### 3.2 Primitives
 
@@ -193,9 +195,9 @@ the props every glue-wrapped primitive takes (3.3).
 
 | Primitive | `ui!` tag | Props in the model (D) | Events (E) | Not in the model (X) |
 |---|---|---|---|---|
-| `view` | yes | children, `safe_area`, `focusable`, `preserves_focus`, `container` (chain today), common | `on_hover(bool)`, `on_focus(bool)`, `on_focus_change(bool)` | `on_touch`, `on_wheel`, `on_key_down`/`on_key_up`, `on_text`, `on_file_drop` (borrowed event payloads that return an outcome), `bind`, `on_mount` |
+| `view` | yes | children, `safe_area`, `focusable`, `preserves_focus`, `container` (inline, `container = true\|false`, a bool literal; 74a285c28), common | `on_hover(bool)`, `on_focus(bool)`, `on_focus_change(bool)` | `on_touch`, `on_wheel`, `on_key_down`/`on_key_up`, `on_file_drop` (handlers that return an outcome), `on_text` (returns nothing, but borrows its `TextEvent`), `bind`, `on_mount` (an element handle) |
 | `keyboard_avoiding_view` | yes | children, `behavior`, `animated`, `safe_area`, common | none | `bind` |
-| `text` | yes | `content` (literal, prop read or template), `selectable`, styled runs (`TextRun` list, whose links open by default), common | none | `on_link` (returns a `LinkAction`), `bind` |
+| `text` | yes | `content` (literal, prop read or template), `selectable`, common | none | styled runs (a `TextRun` list, set through `styled_text(runs)`, which the `text` tag has no spelling for; not data until #3920), `on_link` (returns a `LinkAction`), `bind` |
 | `button` | yes | `label`, `disabled`, `leading_icon`, `trailing_icon`, common | `on_click` | structured `=> output` actions, `bind` |
 | `pressable` | yes (F-1, #3857, f285e4836) | children, `disabled`, `a11y_state`, `preserves_focus`, `activation`, common | `on_click`, `on_hover(bool)`, `on_focus(bool)` | `bind` |
 | `image` | yes | `src` (URL or `/assets/<name>`), `alt`, common | `on_load(width, height)`, `on_error` | `asset` (a static Rust item; the model names the asset path instead), `bytes`, `srcset` (opaque, `code_expression`, G-2), `alt_reactive` closure, `bind` |
@@ -210,7 +212,7 @@ the props every glue-wrapped primitive takes (3.3).
 | `flat_list` | yes | a **row template** over a list prop (`for` with a key; not in format 3 yet, so the interpreter draws a `flat_list` empty with a note, G-1), `gap`/`main_spacing`/`cross_spacing`, `overscan`, `axis`, `lanes`, `safe_area`, insets, thresholds, `anchor`, fixed row size | `on_scroll`, `on_end_reached`, `on_start_reached`, `on_at_end(bool)` | `key`/`size`/`render` closures over a generic `T` (become the template, its key expression and a fixed size), measured row sizes, `on_handle` |
 | `overlay` | yes | children, `placement`, `backdrop`, `backdrop_style`, `trap_focus`, `click_through`, `layer`, `style` | `on_dismiss` | `on_handle` |
 | `anchored_overlay` | yes | children, `side`, `align`, `offset`, `collision_insets`, `backdrop`, `backdrop_style`, `trap_focus`, `layer`, `style`, and `target` **as a node id in the same definition** | `on_dismiss` | `target` as a `Ref` from outside the definition (Menu's case, section 6) |
-| `presence` | yes | one child, `present`, `enter`, `exit` (`PresenceAnim`), common | none | `on_handle` |
+| `presence` | yes | one child, `present`, `enter`, `exit` (`PresenceAnim`), common except `bind` (`style` is accepted and ignored: presence has no box of its own) | none | `on_handle` |
 | `graphics` | yes | none | none | the whole primitive: `on_ready` hands out a native GPU surface |
 | `when` | yes | the model's `if` node (3.4) | | the closure form |
 | `portal` | no tag | `target` viewport placement or named target, `trap_focus`, `layer` | `on_dismiss` | anchor by `Ref` |
@@ -246,6 +248,14 @@ Decisions this table implies:
 | `live_region` | choice `Polite`/`Assertive` | yes |
 | `accessibility.actions` | named handlers | events (E) |
 | `bind`, `on_handle` | element handle | no (X) |
+
+Not every primitive takes `bind` (74a285c28, `prim_surface` in
+`macros-expand/src/ui.rs`): `toggle`, `slider`, `activity_indicator`,
+`link`, `flat_list`, `graphics`, `presence` and the overlays don't. The
+overlays, `presence` and `graphics` hand out their handle through
+`on_handle` instead, chained after the call. The overlays take only
+`style` of the props above. Either way the handle is X, so the model
+is the same.
 
 ### 3.4 Structure: conditions, repeats, slots, fragments
 
@@ -445,12 +455,15 @@ tokens and their kinds, grouped, and is what styles may reference.
 - Codegen emits a `#[derive(Tokens)]` struct (with
   `#[tokens(default = …)]` from the default theme), so hand-written
   `stylesheet!`s use the same tokens through `t.color.text_muted`.
-- **Known gap (G-7):** codegen refuses a group or token named after a
-  Rust keyword, and this example's `type` group is one (its field would
-  have to be `type_`, and `#[derive(Tokens)]` would then name the tokens
-  `type_-…`). `design_new` writes this example as its starter token set
-  (D-32), so a starter project's token module can't be generated until
-  the gap is closed, in codegen or by renaming the group.
+- **Keyword names (G-7, closed in b687e064f):** a group or token named
+  after a Rust keyword, like this example's `type`, is a raw field,
+  `pub r#type`. `#[derive(Tokens)]` drops the `r#` when it names the
+  tokens (`type-body-size`, the model's name), sheets read
+  `t.r#type.body_size()`, and the lowering strips the `r#` back. `gen`
+  is raw too. `self`, `Self`, `super` and `crate` have no raw form and
+  are refused by name. `design_new`'s starter token set (D-32), which is
+  this example, generates a module that compiles
+  (`g7_the_starter_token_set_generates_a_module_that_compiles`).
 
 **Theme** (`design/themes/<name>.theme.json`): values for the token set,
 with modes.
@@ -1490,13 +1503,15 @@ an icon constant, a token accessor).
 value with no spelling the lowering reads back is refused with a
 message naming it, never written in a form that would come back
 different. The refusals that are gaps rather than pass-2 limits are
-G-3 to G-7 and G-11 (section 10.4): a template hole that reads a field
-(`{"item": "tab", "field": "label"}`, which Tabs' label uses; an
-f-string hole names only a prop or a whole loop item), a literal image,
-colour or token in a body, a single record prop, a token prop, a number prop's
-`min`/`max`, tone templates in sheets (D-27), and names that are Rust
-keywords. A style binding is written `.set(e)` when `e` has the axis
-type, else `.tone(e)`. The token module compiles today; the definition
+G-4 to G-6 and G-11 (section 10.4): a literal image, colour or token
+in a body, a single record prop, a token prop, a number prop's
+`min`/`max`, and tone templates in sheets (D-27). A template hole that
+reads a field (`{"item": "tab", "field": "label"}`, Tabs' label) is
+written `"{tab.label}"` since d20519e84 and round-trips, but `ui!`
+refuses field holes, so it doesn't compile (G-3, open with Q-10).
+Rust-keyword names are raw fields since b687e064f (G-7). A style
+binding is written `.set(e)` when `e` has the axis type, else
+`.tone(e)`. The token module compiles today; the definition
 modules round-trip but don't compile until Q-10 is decided and WP-V
 lands (9.2). App and navigator modules for a format-3 app aren't
 generated yet (G-10).
@@ -1764,14 +1779,14 @@ this spec. Each needs a WP or a D item before it is closed.
 | ID | Gap | Where it bites | Found by |
 |---|---|---|---|
 | G-1 | `flat_list` has no row template in format 3 | the interpreter draws a `flat_list` empty with a note (3.2) | WP-E |
-| G-2 | image `srcset` is opaque (`code_expression`) in the manifest | the model names one image in `src`; responsive sources are out | WP-J; the manifest row lands with #3859 (uncommitted when written) |
-| G-3 | codegen refuses a template hole that reads a field (`{"item": "tab", "field": "label"}`) | Tabs-style repeats whose labels are item fields don't generate | WP-H |
+| G-2 | image `srcset` is opaque (`code_expression`) in the manifest | the model names one image in `src`; responsive sources are out | WP-J; the manifest row landed with #3859 (cc88954d0) |
+| G-3 | **Partly closed** (d20519e84, fixture b8b8e7472): codegen writes a template hole that reads a field (`{"item": "tab", "field": "label"}`) as `"{tab.label}"`, and the lowering reads it back. **Open:** `ui!` f-strings refuse field holes (identifier holes only: `parse_fstring` in `macros-expand/src/ui.rs`, pinned by `regression_text_fstring_field_path_is_error_like_ui`), so the generated text doesn't compile. Whether `ui!` accepts `{item.field}` is for Nicho, with Q-10 | Tabs-style repeats whose labels are item fields round-trip but their generated module doesn't compile (as every definition module, G-12) | WP-H |
 | G-4 | codegen refuses a literal image, colour or token value in a body (the lowering has no Rust spelling for them) | an `image` with a literal `src`, an `icon` with a literal `color` | WP-H |
 | G-5 | codegen refuses a single record prop (the lowering reads only a list of records) and a non-empty list or record default | | WP-H |
 | G-6 | codegen refuses a token prop: no `Token<T>` Rust type exists | 5.2's `token` type is data-only | WP-H |
-| G-7 | codegen refuses names that are Rust keywords, including token groups such as `type` (its field would be `type_`) | 4.2's example and `design_new`'s starter token set have a `type` group, so a starter project's token module doesn't generate | WP-H |
+| G-7 | **Closed** (b687e064f, fixture b8b8e7472): codegen refused names that are Rust keywords, including token groups such as `type`. It now writes them as raw fields (`r#type`, 4.2); `self`, `Self`, `super` and `crate` are still refused by name | was: 4.2's example and `design_new`'s starter token set have a `type` group, so a starter project's token module didn't generate | WP-H |
 | G-8 | format 3's `ProjectScope` lists no registered actions | every `{"action": …}` in a project definition is refused as unknown until an action registry feeds the scope | WP-G |
-| G-9 | the catalog's primitive table lacks text styled runs, view `container`, and text_input `placeholder_color` and `content_sensitivity`, so the manifest does too | those props in 3.2 aren't in the model | WP-A |
+| G-9 | **Closed** (74a285c28, #3902): the catalog's primitive table lacked text styled runs, view `container`, and text_input `placeholder_color` and `content_sensitivity`, so the manifest did too. It now lists every inline prop (`regression_3902_catalog_props_match_the_inline_prop_surface`); styled runs are listed as not data until #3920 (3.2) | was: those props in 3.2 weren't in the model | WP-A |
 | G-10 | no app or navigator module codegen for a format-3 app | `design_generate` writes definitions and tokens, not the app | WP-H |
 | G-11 | codegen refuses a number prop's `min`/`max`: `#[prop]` has no range | | WP-H |
 | G-12 | the generated definition modules don't compile (9.2) | `design_generate check=true` and WP-K's "generated crate compiles" | WP-H; Q-10, WP-V |
@@ -1903,8 +1918,11 @@ runs the existing tests of the crates it touches.
 | WP-J | done (#3881) | 6ee626a4b |
 | WP-H | done (#3882); round trip passes, generated definition modules don't compile yet (G-12) | 3fca9bec3 |
 | WP-T | done (#3886) | 771eaaccb |
+| WP-F | done (#3878) | 5290321e2 |
+| WP-S | done (#3885): idea-theme's token set, theme and tone groups as data, and `over()` in `derive.rs` (D-21); T-11's data half passes, its render half (a registered tone renders a migrated component) waits on WP-U | 7a249eb07 |
 | design-host `render` on format 3 | done (#3910), outside the original WPs (D-34) | fc9ef6e6c |
-| WP-F, WP-S | in progress | |
+| G-3 (codegen and lowering half), G-7 (10.4) | done; fixture cases in the format-3 round trip | d20519e84, b687e064f, b8b8e7472 |
+| G-9 (10.4) | done (#3902) | 74a285c28 |
 | WP-Y2 (#3908), WP-V (#3909) | added in 0.3.0; WP-V waits on Q-10 | |
 | WP-K, WP-L, WP-U1 to WP-U4 | not started | |
 
@@ -2224,7 +2242,7 @@ small changes inside the feature's scope.
   interned at run time and not in `NAMES`/`PATHS`; `claim_token_names`
   covers static names only.
   - By: WP-Y's worker, reported and accepted by the manager.
-- **D-29** idea-theme's tone groups as data (WP-S, in progress):
+- **D-29** idea-theme's tone groups as data (WP-S, 7a249eb07):
   `intent` (seven members, eight tokens, including `soft-bg-hover` and
   `soft-bg-pressed`) and `palette` (twelve hues, six tokens), named as
   the Rust `#[derive(Tokens)]` set names them. A registered tone
@@ -2295,6 +2313,8 @@ small changes inside the feature's scope.
   until the manager confirms it as Nicho's.
   - Owner: Nicho, through the manager. Blocks: WP-V, and WP-K's
     "generated crate compiles".
+  - Also open with it: whether `ui!` f-strings accept a field hole,
+    `{item.field}`, which G-3's generated text needs (10.4). Undecided.
 
 ## 14 Alternatives considered
 
@@ -2381,3 +2401,16 @@ small changes inside the feature's scope.
     `display: none`) are present; F-3 is fixed; WP-E, WP-F, WP-G, WP-J,
     WP-H, WP-K, WP-S and WP-U2/U3 rows updated for what they own and
     wait on.
+- 0.3.1 (2026-12-22): progress and gaps after WP-S and #3902; no
+  decisions.
+  - 12.0: WP-F done (5290321e2, was shown in progress); WP-S done
+    (7a249eb07, T-11's data half; its render half waits on WP-U); G-3,
+    G-7 and G-9 fixes listed; D-29 marked landed.
+  - 10.4: G-3 partly closed (codegen and lowering; `ui!` field holes
+    open for Nicho with Q-10, noted under Q-10); G-7 and G-9 closed;
+    G-2's #3859 landed (cc88954d0), `srcset` still opaque. 3.1, 4.2
+    and 9.3 reworded to match.
+  - 3.2: view `container` is inline (`container = true|false`); `on_text`
+    returns nothing but borrows its event; text styled runs are not data
+    until #3920; `presence` accepts `style` and ignores it, and takes no
+    `bind`. 3.3: which primitives take no `bind`.
