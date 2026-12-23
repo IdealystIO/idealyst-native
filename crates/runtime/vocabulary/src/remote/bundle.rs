@@ -517,6 +517,10 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
             on_load: p.on_load.map(|f| handler(move |e| f(e))),
             on_error: p.on_error.map(|f| handler(move |_: &()| f())),
             asset: p.asset.map(WireAsset::from),
+            srcset: p.srcset.map(val),
+            loading: p.loading,
+            fetch_priority: p.fetch_priority,
+            size: p.size.map(val),
         };
     }
     if let Some(cell) = data.downcast_ref::<PrimCell<IconPrim>>() {

@@ -688,6 +688,75 @@ impl caps::ImageOps for SsrBackend {
             None => remove_attr(node, "src"),
         }
     }
+
+    /// A reactive `alt` that changes before the page serializes; `alt` is
+    /// always emitted (empty when unset), as `create_image` does.
+    fn update_image_alt(&mut self, node: &Self::Node, alt: Option<&str>) {
+        set_attr(node, "alt", alt.unwrap_or("").to_string());
+    }
+
+    fn create_image_hinted(
+        &mut self,
+        src: &str,
+        alt: Option<&str>,
+        a11y: &AccessibilityProps,
+        hints: &runtime_shared::ImageHints,
+    ) -> Self::Node {
+        let node = self.create_image(src, alt, a11y);
+        self.update_image_hints(&node, hints);
+        node
+    }
+
+    /// The same `<img>` attributes the web backend writes
+    /// (`backend_web::primitives::image::apply_hints`), so a hydrating
+    /// client finds them in place and rewrites nothing.
+    fn update_image_hints(&mut self, node: &Self::Node, hints: &runtime_shared::ImageHints) {
+        use runtime_shared::{FetchPriority, ImageLoading};
+        let put = |name: &'static str, value: Option<String>| match value {
+            Some(v) => set_attr(node, name, v),
+            None => remove_attr(node, name),
+        };
+        put("loading", matches!(hints.loading, ImageLoading::Lazy).then(|| "lazy".to_string()));
+        put(
+            "fetchpriority",
+            match hints.fetch_priority {
+                FetchPriority::High => Some("high".to_string()),
+                FetchPriority::Low => Some("low".to_string()),
+                FetchPriority::Auto => None,
+            },
+        );
+        let srcset = hints.srcset.as_ref().and_then(|set| {
+            // Each URL resolved once (a rejected one is warned about once
+            // and left out).
+            let mut kept = set.clone();
+            kept.candidates = set
+                .candidates
+                .iter()
+                .filter_map(|c| {
+                    let url = self.resolve_image_src(&c.url)?;
+                    Some(runtime_shared::ImageCandidate { url, descriptor: c.descriptor })
+                })
+                .collect();
+            let attr = kept.to_srcset_attr(str::to_string);
+            attr.map(|a| (a, kept.sizes.clone()))
+        });
+        put("sizes", srcset.as_ref().and_then(|(_, sizes)| sizes.clone()));
+        put("srcset", srcset.map(|(attr, _)| attr));
+        let (w, h) = match hints.size {
+            Some(size) if size.is_usable() => (
+                Some((size.width.round() as u32).max(1).to_string()),
+                Some((size.height.round() as u32).max(1).to_string()),
+            ),
+            _ => (None, None),
+        };
+        put("width", w);
+        put("height", h);
+    }
+
+    /// The browser picks among the `srcset` candidates the HTML carries.
+    fn picks_image_candidates(&self) -> bool {
+        true
+    }
 }
 
 impl SsrBackend {

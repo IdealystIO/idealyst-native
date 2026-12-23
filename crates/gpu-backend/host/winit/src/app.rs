@@ -991,6 +991,16 @@ impl App {
                 points.width / logical.0.max(1.0),
                 points.height / logical.1.max(1.0),
             ));
+            // Display scale for `srcset` picks: surface pixels per logical
+            // pixel, the larger axis (a letterboxed profile may differ by a
+            // rounding pixel; sharper wins). Runs at window creation and on
+            // every resize, which a scale change always brings. This host
+            // owns the thread, so it seeds the shared value the world's
+            // ctx starts from too (the engine's `Host` doesn't; see
+            // `Host::set_display_scale`).
+            let scale = (width as f32 / logical.0.max(1.0)).max(height as f32 / logical.1.max(1.0));
+            runtime_shared::set_display_scale(scale);
+            self.host.set_display_scale(scale);
         }
     }
 

@@ -264,6 +264,8 @@ pub struct Shared {
     pub handles_states_natively: Cell<bool>,
     /// `IntrospectionOps::supports_screenshot`.
     pub screenshot: Cell<bool>,
+    /// `ImageOps::picks_image_candidates` (a browser's answer when on).
+    pub picks_image_candidates: Cell<bool>,
     /// `AppEnvOps::platform`.
     pub platform: RefCell<Platform>,
 
@@ -393,6 +395,7 @@ impl Default for Shared {
             preminted: Cell::new(false),
             batched_text_ids: Cell::new(false),
             handles_states_natively: Cell::new(false),
+            picks_image_candidates: Cell::new(false),
             screenshot: Cell::new(false),
             platform: RefCell::new(Platform::Custom("host-mock")),
             style_line: RefCell::new(None),
@@ -1290,6 +1293,31 @@ impl caps::ImageOps for HostMock {
     fn update_image_alt(&mut self, node: &Node, alt: Option<&str>) {
         self.s
             .rec_v("update_image_alt", format!("update_image_alt n{node} {alt:?}"));
+    }
+
+    /// Logged as `image_hints n<id> <srcset> <loading> <priority> <size>`
+    /// (the srcset as its HTML attribute), so a test reads one line.
+    fn update_image_hints(&mut self, node: &Node, hints: &runtime_shared::ImageHints) {
+        let srcset = hints
+            .srcset
+            .as_ref()
+            .and_then(|set| set.to_srcset_attr(str::to_string).map(|a| match &set.sizes {
+                Some(sizes) => format!("{a:?} sizes={sizes:?}"),
+                None => format!("{a:?}"),
+            }))
+            .unwrap_or_else(|| "-".into());
+        let size = hints.size.map(|s| format!("{}x{}", s.width, s.height)).unwrap_or_else(|| "-".into());
+        self.s.rec(
+            "update_image_hints",
+            format!(
+                "image_hints n{node} {srcset} {:?} {:?} {size}",
+                hints.loading, hints.fetch_priority
+            ),
+        );
+    }
+
+    fn picks_image_candidates(&self) -> bool {
+        self.s.picks_image_candidates.get()
     }
 
     fn install_image_load_handler(&mut self, node: &Node, handler: ImageLoadHandler) {

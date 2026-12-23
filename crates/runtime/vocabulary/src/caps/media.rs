@@ -23,6 +23,46 @@ pub trait ImageOps: ExternalOps {
         self.missing_primitive_placeholder("image (backend compiled without `prim-image`)")
     }
 
+    /// Create an image node with its loading hints: the responsive
+    /// sources, `loading`, `fetchpriority` and the author's intrinsic size
+    /// ([`ImageHints`](primitives::image::ImageHints)). The mount handler
+    /// calls this instead of [`create_image`](Self::create_image) whenever
+    /// an image has hints.
+    ///
+    /// Default: [`create_image`](Self::create_image), then
+    /// [`update_image_hints`](Self::update_image_hints). A browser-backed
+    /// backend overrides it to write `loading` and `srcset` BEFORE `src`:
+    /// an `<img>` given its `src` first starts that download at once, lazy
+    /// or not, and picks again when `srcset` arrives.
+    fn create_image_hinted(
+        &mut self,
+        src: &str,
+        alt: Option<&str>,
+        a11y: &AccessibilityProps,
+        hints: &primitives::image::ImageHints,
+    ) -> Self::Node {
+        let node = self.create_image(src, alt, a11y);
+        self.update_image_hints(&node, hints);
+        node
+    }
+
+    /// Replace an image's hints, when its reactive `srcset` or intrinsic
+    /// size changes (and once after a bytes image is created). A backend
+    /// that lays out with the shared layout tree passes `hints.size` to
+    /// `runtime_layout::LayoutTree::set_image_size_hint`, which makes it
+    /// the image's intrinsic size and aspect ratio before the file decodes.
+    /// Default: no-op.
+    #[allow(unused_variables)]
+    fn update_image_hints(&mut self, node: &Self::Node, hints: &primitives::image::ImageHints) {}
+
+    /// Whether this backend picks among `srcset` candidates itself (a
+    /// browser does). When `false`, the default, the mount handler picks
+    /// one by the image's shown width times `runtime_shared::display_scale`
+    /// and sends it as the `src`; `hints.srcset` is then `None`.
+    fn picks_image_candidates(&self) -> bool {
+        false
+    }
+
     /// Swap the image URL reactively.
     #[allow(unused_variables)]
     fn update_image_src(&mut self, node: &Self::Node, src: &str) {

@@ -71,6 +71,16 @@
 //!   (`start_in_world`) install NO sink so the sim profile can't
 //!   clobber the embedding page's ctx.
 //!
+//! ## Display scale
+//!
+//! The ctx also carries the display scale (device pixels per point),
+//! seeded from `runtime_shared::display_scale()` the same way. Every
+//! backend writes that TLS value where it creates its window and pushes
+//! changes (monitor moves, DPI changes) through its
+//! `forward_display_scale`, which writes both the TLS value and the
+//! captured [`ViewportCtx::scale_signal`]. The image source picker
+//! (`image_sources`) reads it to choose a `srcset` candidate.
+//!
 //! Wiring rule for future seams: every platform site that writes the
 //! shared TLS (`runtime_shared::set_viewport_size`) must forward the SAME
 //! value to its backend's `forward_viewport` — the two sinks
@@ -89,6 +99,10 @@ use runtime_world::{inject, memo, provide, signal, unscoped, Memo, ReadSignal, S
 pub struct ViewportCtx {
     size: Signal<ViewportSize>,
     breakpoint: Memo<Breakpoint>,
+    /// Device pixels per layout point (1.0, 2.0 on Retina …). What the
+    /// image source picker multiplies the slot width by, so a scale
+    /// change (window dragged to another monitor) re-picks.
+    scale: Signal<f32>,
 }
 
 runtime_tls::thread_local! {
@@ -129,7 +143,11 @@ pub fn viewport_ctx() -> ViewportCtx {
         // first-wins-before-first-read).
         let table = runtime_shared::breakpoints();
         let breakpoint = memo(move || table.classify(size.get().width));
-        ViewportCtx { size, breakpoint }
+        // Same seeding rule for the display scale: every backend writes
+        // `runtime_shared::set_display_scale` where it creates its
+        // window, before the first build.
+        let scale = signal(runtime_shared::display_scale().get());
+        ViewportCtx { size, breakpoint, scale }
     });
     // World-root provision to match the world-root signals inside it —
     // see `theme_ctx` for the failure mode a scope-owned entry produces.
@@ -150,6 +168,23 @@ impl ViewportCtx {
             height: size.height.max(0.0),
         };
         self.size.set(clamped);
+    }
+
+    /// Push a new display scale. **Handler-safe**, like [`Self::set`].
+    /// Non-finite or non-positive values are ignored (the same rule as
+    /// `runtime_shared::set_display_scale`), so a platform reporting 0
+    /// mid-teardown can't make every image pick its smallest source.
+    pub fn set_scale(&self, scale: f32) {
+        if scale.is_finite() && scale > 0.0 {
+            self.scale.set(scale);
+        }
+    }
+
+    /// The reactive display-scale signal (Copy handle). Backends capture
+    /// it at boot next to [`Self::size_signal`] and forward scale changes
+    /// through it; the image source picker reads it.
+    pub fn scale_signal(&self) -> Signal<f32> {
+        self.scale
     }
 
     /// The reactive size signal (Copy handle) — what glue's

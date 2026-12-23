@@ -68,7 +68,7 @@ pub use payload_serde::{
 /// [`WireStyleRules`] carries every `StyleRules` property; the
 /// conversions on both ends are exhaustive destructures, so a new
 /// property cannot compile until it crosses (see `WireStyleRules`).
-pub const PROTOCOL_VERSION: u32 = 34;
+pub const PROTOCOL_VERSION: u32 = 35;
 
 
 /// Alias retained for code/docs that reference `WIRE_VERSION` rather
@@ -262,6 +262,12 @@ pub enum AppToDev {
         /// `#[serde(default)]` → an older client reports `false`.
         #[serde(default)]
         native_style_states: bool,
+        /// The client's display scale (device pixels per point,
+        /// `runtime_shared::display_scale`). The session picks `srcset`
+        /// candidates by it for a client that doesn't pick itself.
+        /// `#[serde(default)]` → an older client reports `None` (1.0).
+        #[serde(default)]
+        display_scale: Option<f32>,
     },
 
     /// A user-driven event fired against a registered handler.
@@ -344,7 +350,16 @@ pub enum AppToDev {
     /// raf-driven positioning math re-centres correctly. Web sends
     /// from a `resize` event listener; native sends on window /
     /// trait collection changes.
-    ViewportChanged { width: f32, height: f32 },
+    ///
+    /// `display_scale` rides along (the client sends both whenever either
+    /// changes); `#[serde(default)]` → `None` from an older client, which
+    /// leaves the session's scale as it was.
+    ViewportChanged {
+        width: f32,
+        height: f32,
+        #[serde(default)]
+        display_scale: Option<f32>,
+    },
 
     /// The soft keyboard moved (PROTOCOL_VERSION 22): the height (logical
     /// px) of the app's root it covers once its animation settles, plus
@@ -405,6 +420,41 @@ pub enum AppToDev {
 
     /// App-side error. Lets dev surface backend panics.
     Error { message: String },
+}
+
+/// Wire mirror of `runtime_shared::ImageHints`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct WireImageHints {
+    /// `(url, descriptor)` pairs, in the author's order.
+    #[serde(default)]
+    pub srcset: Vec<(String, WireCandidateDescriptor)>,
+    /// The HTML `sizes` value; only with `srcset`.
+    #[serde(default)]
+    pub sizes: Option<String>,
+    /// `true` for `ImageLoading::Lazy`.
+    #[serde(default)]
+    pub lazy: bool,
+    #[serde(default)]
+    pub fetch_priority: WireFetchPriority,
+    /// The author's intrinsic `(width, height)`.
+    #[serde(default)]
+    pub size: Option<(f32, f32)>,
+}
+
+/// Wire mirror of `runtime_shared::CandidateDescriptor`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum WireCandidateDescriptor {
+    Width(u32),
+    Density(f32),
+}
+
+/// Wire mirror of `runtime_shared::FetchPriority`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WireFetchPriority {
+    #[default]
+    Auto,
+    High,
+    Low,
 }
 
 /// Initial viewport in CSS pixels, attached to [`AppToDev::Hello`].
@@ -572,6 +622,12 @@ pub enum Command {
         alt: Option<String>,
         #[serde(default)]
         a11y: WireAccessibilityProps,
+        /// The image's hints (`srcset`, loading, intrinsic size), when it
+        /// has any: the client creates through `create_image_hinted`, so
+        /// a browser gets them before `src`. [`Command::UpdateImageHints`]
+        /// folds in here for a late-joining client.
+        #[serde(default)]
+        hints: Option<WireImageHints>,
     },
     CreateIcon {
         id: NodeId,
@@ -766,6 +822,12 @@ pub enum Command {
     UpdateLinkUrl {
         node: NodeId,
         url: String,
+    },
+    /// Replace an image's hints (PROTOCOL_VERSION 35): its reactive
+    /// `srcset` or intrinsic size changed.
+    UpdateImageHints {
+        node: NodeId,
+        hints: WireImageHints,
     },
     /// Update an existing image's `alt` text in place. Emitted when `alt`
     /// is a live source; mirrors `UpdateImageSrc`. `None` clears the alt.
@@ -3173,6 +3235,7 @@ mod tests {
             viewport: None,
             supports_screenshot: false,
             native_style_states: false,
+            display_scale: None,
         };
         let bytes = codec::encode(&h).unwrap();
         match codec::decode::<AppToDev>(&bytes).unwrap() {
@@ -3195,6 +3258,7 @@ mod tests {
             viewport: None,
             supports_screenshot: false,
             native_style_states: false,
+            display_scale: None,
         };
         let bytes = codec::encode(&h).unwrap();
         match codec::decode::<AppToDev>(&bytes).unwrap() {

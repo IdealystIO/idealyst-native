@@ -1272,6 +1272,29 @@ impl caps::ImageOps for WebBackend {
         WebBackend::update_image_src_impl(self, node, src)
     }
 
+    fn create_image_hinted(
+        &mut self,
+        src: &str,
+        alt: Option<&str>,
+        a11y: &AccessibilityProps,
+        hints: &runtime_shared::ImageHints,
+    ) -> Self::Node {
+        let node = crate::primitives::image::create_hinted(self, src, alt, hints);
+        // As `create_image_impl`: `<img>` carries an implicit `role="img"`.
+        crate::a11y::apply(&node, a11y, None);
+        node
+    }
+
+    fn update_image_hints(&mut self, node: &Self::Node, hints: &runtime_shared::ImageHints) {
+        crate::primitives::image::update_hints(self, node, hints)
+    }
+
+    /// The browser picks among `srcset` candidates itself (and knows the
+    /// image's laid-out width, which the shared picker can only estimate).
+    fn picks_image_candidates(&self) -> bool {
+        true
+    }
+
     fn create_image_bytes(
         &mut self,
         bytes: &runtime_shared::ImageBytes,

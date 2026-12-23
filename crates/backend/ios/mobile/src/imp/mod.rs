@@ -6307,3 +6307,16 @@ fn apply_caret_color(view: &UIView, style: &StyleRules, in_force: &mut bool) {
         }
     }
 }
+
+/// The main screen's scale (`UIScreen.mainScreen.scale`), 1.0 with no
+/// screen. The boot's first `display_scale` report, before the root view
+/// is laid out (newcore.rs, `start`).
+pub(crate) fn main_screen_scale() -> f32 {
+    let screen: *mut objc2::runtime::AnyObject =
+        unsafe { objc2::msg_send![objc2::class!(UIScreen), mainScreen] };
+    if screen.is_null() {
+        return 1.0;
+    }
+    let scale: objc2_foundation::CGFloat = unsafe { objc2::msg_send![screen, scale] };
+    scale as f32
+}

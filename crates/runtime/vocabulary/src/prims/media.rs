@@ -5,7 +5,7 @@ use std::rc::Rc;
 use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::assets::{kinds, Asset};
 use runtime_shared::primitives::icon::{IconData, IconHandle, StrokeAnimation};
-use runtime_shared::primitives::image::{ImageBytes, ImageHandle};
+use runtime_shared::primitives::image::{FetchPriority, ImageBytes, ImageHandle, ImageLoading, ImageSize, ImageSrcSet};
 use runtime_shared::primitives::link::LinkHandle;
 use runtime_shared::{Color, ImageErrorHandler, ImageLoadHandler};
 use runtime_world::Value;
@@ -35,6 +35,14 @@ pub struct ImagePrim {
     pub src: Value<String>,
     pub bytes: Option<Value<ImageBytes>>,
     pub alt: Value<Option<String>>,
+    /// Responsive sources (`ImageSrcSet`). A browser-backed backend gets
+    /// them as `srcset`/`sizes`; for any other the mount handler picks one
+    /// (`crate::image_sources`) and shows it as the `src`.
+    pub srcset: Option<Value<ImageSrcSet>>,
+    pub loading: ImageLoading,
+    pub fetch_priority: FetchPriority,
+    /// The author's intrinsic size, laid out before the file decodes.
+    pub size: Option<Value<ImageSize>>,
     pub on_load: Option<ImageLoadHandler>,
     pub on_error: Option<ImageErrorHandler>,
     pub asset: Option<Asset<kinds::Image>>,

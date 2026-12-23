@@ -116,6 +116,101 @@ pub(crate) fn create(b: &mut WebBackend, src: &str, alt: Option<&str>) -> Node {
     img.unchecked_into::<Node>()
 }
 
+/// An `<img>` with [`ImageHints`](runtime_shared::ImageHints): the hint
+/// attributes go on BEFORE `src`. An `<img>` that gets its `src` first
+/// starts that download at once, `loading="lazy"` or not, and with
+/// `srcset` arriving later the browser picks a second time.
+pub(crate) fn create_hinted(
+    b: &mut WebBackend,
+    src: &str,
+    alt: Option<&str>,
+    hints: &runtime_shared::ImageHints,
+) -> Node {
+    let img = img_element(b);
+    apply_hints(b, &img, hints);
+    apply_src(b, &img, src);
+    if let Some(a) = alt {
+        let _ = img.set_attribute("alt", a);
+    }
+    img.unchecked_into::<Node>()
+}
+
+pub(crate) fn update_hints(b: &WebBackend, node: &Node, hints: &runtime_shared::ImageHints) {
+    if let Ok(el) = node.clone().dyn_into::<web_glue::dom::Element>() {
+        apply_hints(b, &el, hints);
+    }
+}
+
+/// The `<img>` attributes for `hints`: `loading`, `fetchpriority`,
+/// `srcset` + `sizes`, `width` + `height`. A default value removes its
+/// attribute (eager loading and auto priority are the browser's
+/// defaults). Each write is skipped when the attribute already holds the
+/// value: re-setting `srcset` re-runs the browser's image selection, and
+/// a hydrated `<img>` arrives with the server's attributes in place.
+/// A candidate URL the image-source contract rejects (`docs/image-src.md`)
+/// is left out of `srcset`, with the same warning a bad `src` gets.
+fn apply_hints(b: &WebBackend, img: &web_glue::dom::Element, hints: &runtime_shared::ImageHints) {
+    use runtime_shared::{FetchPriority, ImageLoading};
+    let set = |name: &str, value: Option<&str>| match value {
+        Some(v) if img.get_attribute(name).as_deref() != Some(v) => {
+            let _ = img.set_attribute(name, v);
+        }
+        Some(_) => {}
+        None if img.has_attribute(name) => {
+            let _ = img.remove_attribute(name);
+        }
+        None => {}
+    };
+    set(
+        "loading",
+        match hints.loading {
+            ImageLoading::Lazy => Some("lazy"),
+            ImageLoading::Eager => None,
+        },
+    );
+    set(
+        "fetchpriority",
+        match hints.fetch_priority {
+            FetchPriority::High => Some("high"),
+            FetchPriority::Low => Some("low"),
+            FetchPriority::Auto => None,
+        },
+    );
+    let srcset = hints.srcset.as_ref().and_then(|set| {
+        let mut kept = set.clone();
+        kept.candidates = set
+            .candidates
+            .iter()
+            .filter_map(|c| {
+                match resolve_img_src(&c.url, |id| b.asset_urls.get(&id).map(String::as_str)) {
+                    Ok(url) => Some(runtime_shared::ImageCandidate { url: url.to_string(), descriptor: c.descriptor }),
+                    Err(Unresolved::Rejected(reason)) => {
+                        image_src::warn_rejected(&c.url, reason);
+                        None
+                    }
+                    Err(Unresolved::UnregisteredAsset(_)) => None,
+                }
+            })
+            .collect();
+        let attr = kept.to_srcset_attr(str::to_string);
+        attr.map(|a| (a, kept.sizes.clone()))
+    });
+    // `sizes` before `srcset`: with `w` candidates and no `sizes` yet, the
+    // browser would pick against a 100vw slot first.
+    set("sizes", srcset.as_ref().and_then(|(_, sizes)| sizes.as_deref()));
+    set("srcset", srcset.as_ref().map(|(attr, _)| attr.as_str()));
+    let (w, h) = match hints.size {
+        // HTML wants non-negative integers here.
+        Some(size) if size.is_usable() => (
+            Some((size.width.round() as u32).max(1).to_string()),
+            Some((size.height.round() as u32).max(1).to_string()),
+        ),
+        _ => (None, None),
+    };
+    set("width", w.as_deref());
+    set("height", h.as_deref());
+}
+
 /// Marks an `<img>` showing bytes: its `src` is a Blob URL this module
 /// minted, which it revokes when the next bytes replace it and when the
 /// node is released ([`release_bytes_under`]).

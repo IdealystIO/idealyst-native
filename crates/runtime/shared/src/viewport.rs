@@ -101,9 +101,64 @@ pub fn set_viewport_size(size: ViewportSize) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Display scale
+// ---------------------------------------------------------------------------
+
+runtime_tls::thread_local! {
+    /// The display scale signal (see [`display_scale`]). Root-anchored
+    /// like [`VIEWPORT`], for the same reason.
+    static DISPLAY_SCALE: OnceCell<Signal<f32>> = const { OnceCell::new() };
+}
+
+fn display_scale_signal() -> Signal<f32> {
+    DISPLAY_SCALE.with(|cell| *cell.get_or_init(|| crate::reactive::unscope(|| Signal::new(1.0))))
+}
+
+/// Device pixels per logical pixel on the display the app's window is on:
+/// `2.0` on a Retina Mac or most phones, `3.0` on some, `1.0` on a plain
+/// monitor. What an image's `srcset` is picked against on native backends
+/// (a 400px-wide image on a 3x screen wants a 1200w file). Read via `.get()`
+/// inside an effect to follow a window moving to another monitor.
+///
+/// Every native backend sets it where it creates its window and again when
+/// the platform reports a scale or monitor change: macOS and iOS from the
+/// backing scale factor / screen scale, Android from `DisplayMetrics`
+/// density, Linux (GTK) from the widget scale factor, Windows from the
+/// window's DPI, and the GPU hosts from winit's scale factor. A browser
+/// picks `srcset` candidates itself, so the web backend doesn't need it.
+/// `1.0` until a backend reports.
+pub fn display_scale() -> Signal<f32> {
+    display_scale_signal()
+}
+
+/// Backend entry point: report the display scale ([`display_scale`]).
+/// Idempotent. A value that is not finite and positive is ignored.
+pub fn set_display_scale(scale: f32) {
+    if !(scale.is_finite() && scale > 0.0) {
+        return;
+    }
+    let sig = display_scale_signal();
+    if sig.get() != scale {
+        sig.set(scale);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_scale_defaults_to_one_and_ignores_nonsense() {
+        assert_eq!(display_scale().get(), 1.0);
+        set_display_scale(2.0);
+        assert_eq!(display_scale().get(), 2.0);
+        for bad in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            set_display_scale(bad);
+            assert_eq!(display_scale().get(), 2.0, "{bad} is ignored");
+        }
+        set_display_scale(1.0);
+    }
 
     #[test]
     fn viewport_size_zero_is_all_zeros() {

@@ -104,6 +104,9 @@ pub mod glue;
 pub mod glue_lazy;
 pub mod handle;
 pub mod handlers;
+/// Picking one file of an image's `srcset` for a backend that shows one
+/// `src` (`mount_image`).
+mod image_sources;
 /// The bounds generic `#[host_fn]`s are written against (`Key`, `Opaque`,
 /// `Numeric`). In every build: such a function compiles with or without
 /// remote components.

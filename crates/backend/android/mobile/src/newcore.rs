@@ -249,6 +249,37 @@ pub(crate) fn forward_viewport(size: runtime_shared::ViewportSize) {
     schedule_flush();
 }
 
+thread_local! {
+    /// The mounted world's display-scale signal; same lifetime as the
+    /// viewport sink.
+    static SCALE_SINK: std::cell::Cell<Option<runtime_world::Signal<f32>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+fn set_scale_sink(sig: Option<runtime_world::Signal<f32>>) {
+    SCALE_SINK.with(|s| s.set(sig));
+}
+
+/// Report the display scale (device pixels per point): writes the shared
+/// value a world's viewport ctx seeds from and, once mounted, the world's
+/// scale signal, then flushes, so an image with a `srcset` re-picks
+/// (`runtime_vocabulary::viewport`, "Display scale"). Called at boot with the Activity's `DisplayMetrics.density` and by the layout pass's viewport mirror (`imp::viewport_size`) when the density changes.
+/// A repeat of the current scale stages nothing; nonsense (non-finite,
+/// zero, negative) is ignored.
+pub(crate) fn forward_display_scale(scale: f32) {
+    if !(scale.is_finite() && scale > 0.0) {
+        return;
+    }
+    runtime_shared::set_display_scale(scale);
+    let Some(sig) = SCALE_SINK.with(|s| s.get()) else {
+        return;
+    };
+    if sig.peek() != scale {
+        sig.set(scale);
+        schedule_flush();
+    }
+}
+
 /// Report a soft-keyboard move to author code (`keyboard_inset()`).
 /// Called from the IME seam (`imp::soft_keyboard::on_target`, fed by
 /// `RustKeyboardInsets`) with the inset the IME is animating to. Same
@@ -539,6 +570,7 @@ mod native {
 
     use super::{
         flushing0, flushing1, flushing2, flushing_key, flushing_link, flushing_pointer_sink, flushing_sink, schedule_flush, set_flush_world, set_viewport_sink,
+        forward_display_scale, set_scale_sink,
     };
     use crate::imp::{self, AndroidBackend};
 
@@ -655,8 +687,13 @@ mod native {
         register(&mut registry);
         let registry = Rc::new(registry);
 
+        // Display scale (density) before the build, so the world viewport
+        // ctx seeds with it (image `srcset` picks read it). A density
+        // change recreates the Activity, which boots again through here;
+        // the layout pass's viewport mirror also re-reports it.
+        forward_display_scale(crate::imp::display_density(&context));
         let world = World::new();
-        let (vp_sig, realized) = world.enter(|| {
+        let (vp_sig, scale_sig, realized) = world.enter(|| {
             let element = build();
             let realized = realize(&backend, &registry, element);
             // Capture the per-world viewport ctx AFTER the build,
@@ -664,8 +701,8 @@ mod native {
             // TABLE at creation and apps `install_breakpoints` inside
             // their root component (see the viewport-source section
             // and backend-web's identical ordering comment).
-            let vp_sig = runtime_vocabulary::viewport::viewport_ctx().size_signal();
-            (vp_sig, realized)
+            let vp = runtime_vocabulary::viewport::viewport_ctx();
+            (vp.size_signal(), vp.scale_signal(), realized)
         });
 
         // Step 3: no-op on this backend (the Android scheduler never
@@ -706,6 +743,7 @@ mod native {
         // returns. Survives Activity recreation: this install runs
         // again for the new world (see the viewport-source section).
         set_viewport_sink(Some(vp_sig));
+        set_scale_sink(Some(scale_sig));
         // Point the Robot bridge at the registry this boot fills, and
         // answer `screenshot` with this backend's real capture — as the
         // iOS / macOS / Linux / Windows boots do. Without it the bridge
@@ -776,6 +814,7 @@ mod native {
     pub fn stop() {
         crate::dispatch_hook::clear_dispatch_hook();
         set_viewport_sink(None);
+        set_scale_sink(None);
         set_flush_world(None);
         APP.with(|slot| {
             if let Some(app) = slot.borrow_mut().take() {
@@ -1237,6 +1276,13 @@ mod native {
 
         fn update_image_src(&mut self, node: &Self::Node, src: &str) {
             AndroidBackend::update_image_src_impl(self, node, src)
+        }
+
+        /// The author's intrinsic size lays the image out before it decodes
+        /// (`LayoutTree::set_image_size_hint`); the other hints are web-only.
+        fn update_image_hints(&mut self, node: &Self::Node, hints: &runtime_shared::ImageHints) {
+            let layout = self.layout_for_view(node);
+            self.layout.set_image_size_hint(layout, hints.size.map(|s| (s.width, s.height)));
         }
 
         fn install_image_load_handler(&mut self, node: &Self::Node, handler: ImageLoadHandler) {
@@ -2722,6 +2768,7 @@ mod tests {
         // recreation race): a late mirror microtask forwards into a
         // cleared sink and nothing is staged or scheduled.
         set_viewport_sink(None);
+        set_scale_sink(None);
         forward_viewport(runtime_shared::ViewportSize {
             width: 1280.0,
             height: 800.0,

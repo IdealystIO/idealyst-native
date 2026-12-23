@@ -35,6 +35,7 @@ fn reconnect_reapplies_folded_reactive_fields() {
         src: "a.png".into(),
         alt: None,
         a11y: Default::default(),
+        hints: None,
     })
     .unwrap();
 
@@ -55,6 +56,7 @@ fn reconnect_reapplies_folded_reactive_fields() {
         src: "b.png".into(),
         alt: None,
         a11y: Default::default(),
+        hints: None,
     })
     .unwrap();
 

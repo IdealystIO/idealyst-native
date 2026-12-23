@@ -659,6 +659,15 @@ impl Host {
         });
     }
 
+    /// Tell the host the display scale: physical surface pixels per
+    /// logical pixel (a letterboxed device profile scaled into a window
+    /// counts). Forwarded into the mounted world's viewport ctx, where
+    /// `srcset` images pick by it (no-op on embedded boots, like
+    /// [`Self::set_viewport`]).
+    pub fn set_display_scale(&mut self, scale: f32) {
+        crate::newcore::forward_display_scale(scale);
+    }
+
     /// Is the simulator's on-screen keyboard currently visible
     /// (or animating in)? `true` means the renderer should paint
     /// it. The actual position is interpolated via

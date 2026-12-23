@@ -87,6 +87,9 @@ pub struct RuntimeServerShell<B: AllCaps + 'static> {
     /// drain tick — common when the shell doesn't have a layout-change
     /// listener and instead just samples on each frame.
     last_reported_viewport: RefCell<Option<wire::WireViewport>>,
+    /// The display scale last sent with a viewport report (`None` until
+    /// the first `report_viewport`; the Hello carried the boot value).
+    last_reported_scale: std::cell::Cell<Option<f32>>,
     /// Last soft-keyboard inset relayed via [`Self::report_keyboard`].
     /// Starts hidden — what the sidecar's fresh session assumes.
     last_reported_keyboard: RefCell<runtime_shared::KeyboardInset>,
@@ -200,6 +203,9 @@ impl<B: AllCaps + 'static> RuntimeServerShell<B> {
         // the worker thread can't touch the `!Send` client itself.
         let supports_screenshot = client.borrow().supports_screenshot();
         let native_style_states = client.borrow().handles_states_natively();
+        // The display scale is the backend's thread-local, so it is read
+        // here too; later changes ride `report_viewport`.
+        let display_scale = runtime_shared::display_scale().get();
         let options_for_worker = options;
         std::thread::spawn(move || {
             ws_worker_loop(
@@ -209,6 +215,7 @@ impl<B: AllCaps + 'static> RuntimeServerShell<B> {
                 options_for_worker,
                 supports_screenshot,
                 native_style_states,
+                display_scale,
             );
         });
 
@@ -216,6 +223,7 @@ impl<B: AllCaps + 'static> RuntimeServerShell<B> {
             client,
             inbound: inbound_rx,
             last_reported_viewport: RefCell::new(initial_viewport),
+            last_reported_scale: std::cell::Cell::new(Some(display_scale)),
             last_reported_keyboard: RefCell::new(runtime_shared::KeyboardInset::HIDDEN),
             last_reported_activity: std::cell::Cell::new(runtime_shared::user_activity::count()),
         }
@@ -304,9 +312,14 @@ impl<B: AllCaps + 'static> RuntimeServerShell<B> {
     /// 0 until the first layout pass) should call this on each drain
     /// tick with the freshly-sampled `view.bounds`. The sidecar's
     /// 393×800 fallback only persists until this call lands.
+    ///
+    /// The display scale (`runtime_shared::display_scale`, which the
+    /// client's backend keeps current) rides along, and a scale change
+    /// alone also sends: the session picks `srcset` candidates by it.
     pub fn report_viewport(&self, viewport: wire::WireViewport) {
+        let scale = runtime_shared::display_scale().get();
         let mut last = self.last_reported_viewport.borrow_mut();
-        if last.as_ref() == Some(&viewport) {
+        if last.as_ref() == Some(&viewport) && self.last_reported_scale.get() == Some(scale) {
             return;
         }
         let _ = self
@@ -316,8 +329,10 @@ impl<B: AllCaps + 'static> RuntimeServerShell<B> {
             .send(wire::AppToDev::ViewportChanged {
                 width: viewport.width,
                 height: viewport.height,
+                display_scale: Some(scale),
             });
         *last = Some(viewport);
+        self.last_reported_scale.set(Some(scale));
     }
 
     /// Relay the soft-keyboard inset to the sidecar as
@@ -486,6 +501,7 @@ fn ws_worker_loop(
     options: RuntimeServerShellOptions,
     supports_screenshot: bool,
     native_style_states: bool,
+    display_scale: f32,
 ) {
     eprintln!("[runtime-server-shell] worker starting; url={:?}", url);
     loop {
@@ -517,6 +533,7 @@ fn ws_worker_loop(
             viewport: options.viewport.clone(),
             supports_screenshot,
             native_style_states,
+            display_scale: Some(display_scale),
         };
         let _ = ws_send(&mut ws, &hello);
         eprintln!("[runtime-server-shell] connected");

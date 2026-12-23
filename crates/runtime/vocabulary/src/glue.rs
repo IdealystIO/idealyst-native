@@ -908,6 +908,7 @@ pub fn __flush_test_world() -> bool {
 pub use runtime_shared::{
     ImageBytes, ImageErrorHandler, ImageHandle, ImageLoadEvent, ImageLoadHandler, ImageSource,
 };
+pub use runtime_shared::{CandidateDescriptor, FetchPriority, ImageCandidate, ImageLoading, ImageSize, ImageSrcSet};
 pub use runtime_shared::{KeyEvent, KeyOutcome};
 pub use runtime_shared::{ScrollViewHandle, TextAreaHandle, TextInputHandle, ToggleHandle};
 pub use runtime_shared::{
@@ -2151,8 +2152,34 @@ pub mod primitives {
                 self
             }
 
-            pub fn alt(mut self, alt: String) -> Self {
+            /// Alt text — static or reactive (a signal or a closure).
+            pub fn alt(mut self, alt: impl IntoValue<String>) -> Self {
                 self.b = self.b.alt(alt);
+                self
+            }
+
+            /// Responsive sources (`ImageSrcSet`) — static or reactive.
+            pub fn srcset(mut self, srcset: impl IntoValue<runtime_shared::ImageSrcSet>) -> Self {
+                self.b = self.b.srcset(srcset);
+                self
+            }
+
+            /// When the image starts loading (`ImageLoading`).
+            pub fn loading(mut self, loading: runtime_shared::ImageLoading) -> Self {
+                self.b = self.b.loading(loading);
+                self
+            }
+
+            /// How urgent the download is (`FetchPriority`).
+            pub fn fetch_priority(mut self, priority: runtime_shared::FetchPriority) -> Self {
+                self.b = self.b.fetch_priority(priority);
+                self
+            }
+
+            /// The picture's size before it loads (`(800, 600)`), static
+            /// or reactive.
+            pub fn intrinsic_size(mut self, size: impl IntoValue<runtime_shared::ImageSize>) -> Self {
+                self.b = self.b.intrinsic_size(size);
                 self
             }
         }

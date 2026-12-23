@@ -651,17 +651,24 @@ where
                 let node = Host::create_anchor(&mut *self.backend.borrow_mut());
                 self.nodes.insert(id, node);
             }
-            Command::CreateImage { id, src, alt, a11y } => {
+            Command::CreateImage { id, src, alt, a11y, hints } => {
+                let hints = hints.map(convert::wire_image_hints);
                 // Reconnect reconciliation (see CreateTextInput): re-apply the
-                // folded src/alt onto an already-held node instead of dropping.
+                // folded src/alt/hints onto an already-held node instead of dropping.
                 if let Some(existing) = self.nodes.get(&id).cloned() {
                     let mut b = self.backend.borrow_mut();
+                    if let Some(hints) = &hints {
+                        b.update_image_hints(&existing, hints);
+                    }
                     b.update_image_src(&existing, &src);
                     b.update_image_alt(&existing, alt.as_deref());
                     return Ok(());
                 }
                 let a11y = self.a11y_props(a11y);
-                let node = self.backend.borrow_mut().create_image(&src, alt.as_deref(), &a11y);
+                let node = match &hints {
+                    Some(hints) => self.backend.borrow_mut().create_image_hinted(&src, alt.as_deref(), &a11y, hints),
+                    None => self.backend.borrow_mut().create_image(&src, alt.as_deref(), &a11y),
+                };
                 self.nodes.insert(id, node);
             }
             Command::CreateIcon { id, data, color, a11y } => {
@@ -1022,6 +1029,10 @@ where
             Command::UpdateLinkUrl { node, url } => {
                 let n = self.nodes.get(&node).ok_or(ReplayError::UnknownNode(node))?.clone();
                 self.backend.borrow_mut().update_link_url(&n, &url);
+            }
+            Command::UpdateImageHints { node, hints } => {
+                let n = self.nodes.get(&node).ok_or(ReplayError::UnknownNode(node))?.clone();
+                self.backend.borrow_mut().update_image_hints(&n, &convert::wire_image_hints(hints));
             }
             Command::UpdateImageAlt { node, alt } => {
                 let n = self.nodes.get(&node).ok_or(ReplayError::UnknownNode(node))?.clone();

@@ -322,6 +322,10 @@ fn on_layout(view: &GpuView) {
             height: next.logical.1,
         });
         shell.host.set_viewport(next.logical.0, next.logical.1);
+        // Display scale for `srcset` image picks: the TLS seed the first
+        // build reads, then the live push (same split as the viewport).
+        runtime_shared::set_display_scale(next.scale);
+        shell.host.set_display_scale(next.scale);
         let mount = shell.mount.take()?;
         Some((mount, shell.host.backend().clone()))
     });

@@ -314,6 +314,29 @@ impl caps::ImageOps for EmailBackend {
             None => remove_attr(node, "src"),
         }
     }
+
+    /// A reactive `alt` that changes before the email renders out.
+    fn update_image_alt(&mut self, node: &Self::Node, alt: Option<&str>) {
+        set_attr(node, "alt", alt.unwrap_or("").to_string());
+    }
+
+    /// Only `width` and `height`: mail clients that block images until
+    /// asked (and Outlook, which ignores CSS sizes) still reserve the
+    /// space. Most clients ignore `srcset`, so this backend leaves picking
+    /// to the shared picker (`picks_image_candidates` stays false), and
+    /// `loading` / `fetchpriority` mean nothing in a mail client.
+    fn update_image_hints(&mut self, node: &Self::Node, hints: &runtime_shared::ImageHints) {
+        match hints.size {
+            Some(size) if size.is_usable() => {
+                set_attr(node, "width", (size.width.round() as u32).max(1).to_string());
+                set_attr(node, "height", (size.height.round() as u32).max(1).to_string());
+            }
+            _ => {
+                remove_attr(node, "width");
+                remove_attr(node, "height");
+            }
+        }
+    }
 }
 
 impl EmailBackend {

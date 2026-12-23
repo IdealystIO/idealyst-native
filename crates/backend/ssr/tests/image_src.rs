@@ -84,3 +84,49 @@ fn ssr_conformance_vectors() {
         }
     }
 }
+
+/// #3859: an image's responsive sources, loading hints and intrinsic size
+/// are in the server's HTML. The browser picks from `srcset` before any
+/// wasm runs, a lazy image below the fold isn't fetched at first paint,
+/// and `width`/`height` reserve the space, so nothing moves when it loads.
+/// A candidate that fails the source contract is left out of `srcset`,
+/// as a bad `src` is left off the tag.
+#[test]
+fn regression_ssr_image_emits_srcset_loading_and_intrinsic_size() {
+    use runtime_shared::{FetchPriority, ImageLoading, ImageSrcSet};
+    let html = img_html(|| {
+        view()
+            .child(
+                image()
+                    .src("https://img.test/a-400.jpg")
+                    .alt("Hero")
+                    .srcset(
+                        ImageSrcSet::new()
+                            .width("https://img.test/a-400.jpg", 400)
+                            .width("https://img.test/a 800.jpg", 800)
+                            .width("relative/a-1600.jpg", 1600)
+                            .sizes("(min-width: 900px) 50vw, 100vw"),
+                    )
+                    .loading(ImageLoading::Lazy)
+                    .fetch_priority(FetchPriority::Low)
+                    .intrinsic_size((1600, 900)),
+            )
+            .child(image().src("https://img.test/plain.jpg").alt("Plain"))
+            .build()
+    });
+    for attr in [
+        r#"srcset="https://img.test/a-400.jpg 400w, https://img.test/a%20800.jpg 800w""#,
+        r#"sizes="(min-width: 900px) 50vw, 100vw""#,
+        r#"loading="lazy""#,
+        r#"fetchpriority="low""#,
+        r#"width="1600""#,
+        r#"height="900""#,
+    ] {
+        assert!(html.contains(attr), "missing {attr}: {html}");
+    }
+    assert!(!html.contains("relative/a-1600"), "a rejected candidate must not reach the HTML: {html}");
+    assert!(
+        html.contains(r#"<img src="https://img.test/plain.jpg" alt="Plain">"#),
+        "an image with no hints carries none: {html}"
+    );
+}

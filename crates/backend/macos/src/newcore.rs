@@ -231,6 +231,7 @@ impl NewCoreApp {
         }
         backend_apple_core::dispatch_hook::clear_dispatch_hook();
         set_viewport_sink(None);
+        set_scale_sink(None);
         set_flush_world(None);
         drop(self);
     }
@@ -361,8 +362,13 @@ pub fn start_with<S, R, B>(
     register(&mut registry);
     let registry = Rc::new(registry);
 
+    // Display scale before the build, so the world viewport ctx seeds with
+    // it (image `srcset` picks read it): the main screen's, until the host
+    // view lands in its window and `viewDidChangeBackingProperties` reports
+    // the window's own (imp/callbacks.rs).
+    runtime_shared::set_display_scale(crate::imp::main_screen_scale());
     let world = World::new();
-    let (vp_sig, realized) = world.enter(|| {
+    let (vp_sig, scale_sig, realized) = world.enter(|| {
         let element = build();
         let realized = realize(&backend, &registry, element);
         // Capture the per-world viewport ctx AFTER the build, never
@@ -371,8 +377,8 @@ pub fn start_with<S, R, B>(
         // their root component — eager pre-build capture would pin the
         // default table (see backend-web's identical ordering comment
         // and the viewport-source section below).
-        let vp_sig = runtime_vocabulary::viewport::viewport_ctx().size_signal();
-        (vp_sig, realized)
+        let vp = runtime_vocabulary::viewport::viewport_ctx();
+        (vp.size_signal(), vp.scale_signal(), realized)
     });
 
     // Pre-`finish` buffered drain (step 3) — deferred chrome and any
@@ -432,6 +438,7 @@ pub fn start_with<S, R, B>(
     // the ctx right after boot; window resizes follow from
     // `LayoutObserverView`. See the viewport-source section below.
     set_viewport_sink(Some(vp_sig));
+    set_scale_sink(Some(scale_sig));
     NewCoreApp {
         realized,
         _backend: backend,
@@ -638,6 +645,36 @@ pub(crate) fn forward_viewport(size: runtime_shared::ViewportSize) {
     // the next run-loop turn boundary, like every wrapped callback.
     sig.set(size);
     schedule_flush();
+}
+
+thread_local! {
+    /// The mounted world's display-scale signal; same lifetime as
+    /// [`VIEWPORT_SINK`].
+    static SCALE_SINK: Cell<Option<runtime_world::Signal<f32>>> = const { Cell::new(None) };
+}
+
+fn set_scale_sink(sig: Option<runtime_world::Signal<f32>>) {
+    SCALE_SINK.with(|s| s.set(sig));
+}
+
+/// Report the host window's backing scale (`backingScaleFactor`): writes
+/// the shared value (what a world's viewport ctx seeds from) and, once
+/// mounted, the world's scale signal, then flushes — so an image with a
+/// `srcset` re-picks when the window moves to a screen of another
+/// density. Called by `LayoutObserverView::viewDidChangeBackingProperties`
+/// (imp/callbacks.rs). A repeat of the current scale stages nothing.
+pub(crate) fn forward_display_scale(scale: f32) {
+    if !(scale.is_finite() && scale > 0.0) {
+        return;
+    }
+    runtime_shared::set_display_scale(scale);
+    let Some(sig) = SCALE_SINK.with(|s| s.get()) else {
+        return;
+    };
+    if sig.peek() != scale {
+        sig.set(scale);
+        schedule_flush();
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1042,6 +1079,15 @@ impl caps::ImageOps for MacosBackend {
 
     fn update_image_src(&mut self, node: &Self::Node, src: &str) {
         MacosBackend::update_image_src_impl(self, node, src)
+    }
+
+    /// The author's intrinsic size lays the image out before it decodes
+    /// (`LayoutTree::set_image_size_hint`); the other hints are web-only.
+    fn update_image_hints(&mut self, node: &Self::Node, hints: &runtime_shared::ImageHints) {
+        if let MacosNode::View(view) = node {
+            let layout = self.layout_for_view(view);
+            self.layout.set_image_size_hint(layout, hints.size.map(|s| (s.width, s.height)));
+        }
     }
 
     fn install_image_load_handler(&mut self, node: &Self::Node, handler: ImageLoadHandler) {

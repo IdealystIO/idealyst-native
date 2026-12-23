@@ -42,6 +42,12 @@ fn by_primitive(primitive: &str, prop: &str) -> Option<(PropKind, Data)> {
         // `ImageLoadEvent { width, height }`, passed by reference: the
         // model's event carries the two numbers.
         ("image", "on_load") => (event(vec![NUMBER, NUMBER]), Data::Yes),
+        ("image", "srcset") => (
+            PropKind::Opaque,
+            no(CodeExpression, "a computed source set; the model names one image in `src`"),
+        ),
+        // `ImageSize`, written as a `(width, height)` pair.
+        ("image", "intrinsic_size") => (PropKind::Tuple { items: vec![NUMBER, NUMBER] }, Data::Yes),
         ("link", "route") => (PropKind::Route, Data::Yes),
         ("link", "params") => (
             PropKind::Opaque,

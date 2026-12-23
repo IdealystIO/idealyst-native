@@ -81,7 +81,8 @@
 //! `WM_DPICHANGED`. The size is in LOGICAL pixels — the same units the
 //! layout pass runs in (`layout_pass` converts the device client rect the
 //! same way; see `crate::dpi`), so breakpoints don't shift with the
-//! monitor's scale.
+//! monitor's scale. With it, the host reports the DPI scale through
+//! [`forward_display_scale`] (image `srcset` picks read it).
 //!
 //! # Residual seams (named, none silent)
 //!
@@ -171,6 +172,7 @@ impl NewCoreApp {
         }
         crate::dispatch_hook::clear_dispatch_hook();
         set_flush_world(None);
+        set_scale_sink(None);
         BACKEND.with(|b| *b.borrow_mut() = None);
         drop(self);
     }
@@ -238,10 +240,15 @@ pub fn start_with<S, R, B>(
     let registry = Rc::new(registry);
 
     let world = World::new();
-    let realized = world.enter(|| {
+    let (scale_sig, realized) = world.enter(|| {
         let element = build();
-        realize(&backend, &registry, element)
+        let realized = realize(&backend, &registry, element);
+        // Post-build, like every backend's viewport capture (the ctx pins
+        // the breakpoint table at creation). It seeds its scale from the
+        // shared value `host-win32` publishes before `start`.
+        (runtime_vocabulary::viewport::viewport_ctx().scale_signal(), realized)
     });
+    set_scale_sink(Some(scale_sig));
 
     // Buffered-microtask drain — a no-op under a real host scheduler
     // (and under the no-scheduler synchronous fallback), load-bearing
@@ -391,6 +398,38 @@ pub fn with_backend<R>(f: impl FnOnce(&Rc<RefCell<WindowsBackend>>) -> R) -> Opt
 /// With no scheduler installed this runs synchronously (see the module
 /// docs' scheduler contract); under a host scheduler it defers to the
 /// next microtask drain.
+thread_local! {
+    /// The mounted world's display-scale signal. `None` before [`start`]
+    /// and after teardown.
+    static SCALE_SINK: Cell<Option<runtime_world::Signal<f32>>> = const { Cell::new(None) };
+}
+
+fn set_scale_sink(sig: Option<runtime_world::Signal<f32>>) {
+    SCALE_SINK.with(|s| s.set(sig));
+}
+
+/// Report the window's DPI scale (device px per logical px,
+/// [`WindowsBackend::scale`]): writes the shared value a world's viewport
+/// ctx seeds from and, once mounted, the world's scale signal, then
+/// flushes, so an image with a `srcset` re-picks
+/// (`runtime_vocabulary::viewport`, "Display scale"). `host-win32` calls it
+/// with its viewport publish: before [`start`] and on `WM_SIZE` /
+/// `WM_DPICHANGED`, with no backend borrow held. A repeat of the current
+/// scale stages nothing; nonsense (non-finite, zero, negative) is ignored.
+pub fn forward_display_scale(scale: f32) {
+    if !(scale.is_finite() && scale > 0.0) {
+        return;
+    }
+    runtime_shared::set_display_scale(scale);
+    let Some(sig) = SCALE_SINK.with(|s| s.get()) else {
+        return;
+    };
+    if sig.peek() != scale {
+        sig.set(scale);
+        schedule_flush();
+    }
+}
+
 pub fn schedule_flush() {
     if FLUSH_QUEUED.with(|q| q.replace(true)) {
         return;
@@ -844,6 +883,15 @@ impl caps::ImageOps for WindowsBackend {
         _a11y: &AccessibilityProps,
     ) -> Self::Node {
         WindowsBackend::create_image(self, _src, _alt, _a11y)
+    }
+
+    /// The author's intrinsic size lays the image out before it decodes
+    /// (`LayoutTree::set_image_size_hint`); the other hints are web-only.
+    fn update_image_hints(&mut self, node: &Self::Node, hints: &runtime_shared::ImageHints) {
+        if let Some(&layout) = self.layout_for_id.get(&node.id) {
+            self.layout.set_image_size_hint(layout, hints.size.map(|s| (s.width, s.height)));
+            self.invalidate();
+        }
     }
 
     fn update_image_src(&mut self, node: &Self::Node, src: &str) {

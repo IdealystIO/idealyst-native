@@ -5,7 +5,7 @@ use std::rc::Rc;
 use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::assets::{kinds, Asset};
 use runtime_shared::primitives::icon::{IconData, IconHandle, StrokeAnimation};
-use runtime_shared::primitives::image::{ImageBytes, ImageHandle};
+use runtime_shared::primitives::image::{FetchPriority, ImageBytes, ImageHandle, ImageLoading, ImageSize, ImageSrcSet};
 use runtime_shared::primitives::link::{LinkHandle, LinkTarget};
 use runtime_shared::{Color, ImageErrorHandler, ImageLoadHandler};
 use runtime_scene::{item, Element};
@@ -26,6 +26,10 @@ pub fn image() -> ImageBuilder {
             src: Value::Const(String::new()),
             bytes: None,
             alt: Value::Const(None),
+            srcset: None,
+            loading: ImageLoading::Eager,
+            fetch_priority: FetchPriority::Auto,
+            size: None,
             on_load: None,
             on_error: None,
             asset: None,
@@ -71,9 +75,42 @@ impl ImageBuilder {
         self
     }
 
-    /// Static alt text.
-    pub fn alt(mut self, alt: impl Into<String>) -> Self {
-        self.prim.alt = Value::Const(Some(alt.into()));
+    /// Alt text — static (`&str`/`String`) or reactive (a signal or a
+    /// closure), updated in place when it changes.
+    pub fn alt(mut self, alt: impl IntoValue<String>) -> Self {
+        self.prim.alt = match alt.into_value() {
+            Value::Const(s) => Value::Const(Some(s)),
+            Value::Dyn(f) => Value::Dyn(Box::new(move || Some(f()))),
+        };
+        self
+    }
+
+    /// Responsive sources — static or reactive. See
+    /// [`ImageSrcSet`](runtime_shared::ImageSrcSet).
+    pub fn srcset(mut self, srcset: impl IntoValue<ImageSrcSet>) -> Self {
+        self.prim.srcset = Some(srcset.into_value());
+        self
+    }
+
+    /// When the image starts loading (web and server-rendered HTML;
+    /// native backends load at mount). See
+    /// [`ImageLoading`](runtime_shared::ImageLoading).
+    pub fn loading(mut self, loading: ImageLoading) -> Self {
+        self.prim.loading = loading;
+        self
+    }
+
+    /// How urgent the download is (web and server-rendered HTML). See
+    /// [`FetchPriority`](runtime_shared::FetchPriority).
+    pub fn fetch_priority(mut self, priority: FetchPriority) -> Self {
+        self.prim.fetch_priority = priority;
+        self
+    }
+
+    /// The picture's size in image pixels before it loads (`(800, 600)`),
+    /// static or reactive. See [`ImageSize`](runtime_shared::ImageSize).
+    pub fn intrinsic_size(mut self, size: impl IntoValue<ImageSize>) -> Self {
+        self.prim.size = Some(size.into_value());
         self
     }
 

@@ -1013,8 +1013,9 @@ Reactive image source. `src` can be a `String`/`&str` for a static
 URL or a closure that reads a signal. A reactive source gets a binding
 effect that calls `ImageOps::update_image_src` on change.
 
-`alt`/`accessibilityLabel`/`contentDescription` is set through a
-builder method.
+`alt` (`accessibilityLabel` / `contentDescription` natively) takes a
+string or a closure/signal; a live one is swapped in place
+(`ImageOps::update_image_alt`).
 
 Sources follow one contract on every backend — see
 [`image-src.md`](image-src.md) for the full rules:
@@ -1061,6 +1062,72 @@ capabilities = ["internet"]
 
 Without it a remote image fires `on_error` (the log names the missing
 permission).
+
+#### Responsive sources: `srcset` and `sizes`
+
+```rust
+image()
+    .src("https://cdn.example/hero-800.jpg")
+    .srcset(ImageSrcSet::new()
+        .width("https://cdn.example/hero-800.jpg", 800)
+        .width("https://cdn.example/hero-1600.jpg", 1600)
+        .sizes("(min-width: 900px) 50vw, 100vw"))
+```
+
+`srcset` lists other files of the same picture, by width (`800w`) or by
+screen density (`2x`), and `sizes` says how wide the image is shown, as in
+HTML (`(min-width|max-width: Npx)` conditions, `px` / `vw` / `em` / `rem`
+lengths; without it the image is taken to be as wide as the viewport).
+Static or live.
+
+- **Web and SSR** emit `srcset` and `sizes` on the `<img>` and the browser
+  picks (`ImageOps::picks_image_candidates` is true). Candidates that fail
+  the [source contract](image-src.md) are left out, with the same warning.
+- **Every other backend** shows one file: the mount handler picks it with
+  `image_sources::pick_source` — the smallest candidate with at least
+  `slot width × display scale` image pixels (density candidates: the
+  smallest density at or above the scale), else the largest — and sends it
+  as the `src`. It picks again when the `src`, the set, the viewport or
+  the display scale changes, and sends only a pick that changed, so a
+  resize doesn't reload the image. With no viewport width yet (email) the
+  largest width candidate is shown.
+
+The display scale (device pixels per point) is per world
+(`runtime_vocabulary::viewport`, "Display scale"). Each backend reports
+it where it creates its window and when it changes: macOS the window's
+`backingScaleFactor` (`viewDidChangeBackingProperties`), iOS the root
+view's `traitCollection.displayScale`, Android `DisplayMetrics.density`,
+GTK the window's `scale_factor` (`notify::scale-factor`), Windows the
+window DPI (`WM_DPICHANGED`), the GPU hosts physical surface pixels per
+logical pixel. Under `idealyst dev` a native client reports its scale with
+its viewport and the session picks for it; a browser client picks itself.
+
+#### Loading hints: `loading` and `fetch_priority`
+
+`ImageLoading::Lazy` and `FetchPriority::High` / `Low` are the `<img
+loading>` and `fetchpriority` attributes on web and in SSR output, written
+before `src` (an `<img>` that gets its `src` first starts that download
+at once, lazy or not). Native backends load an image when it mounts, so
+both are no-ops there.
+
+#### Intrinsic size: reserving the space before decode
+
+```rust
+image().src(url).intrinsic_size((1600, 900))
+```
+
+The picture's size in image pixels, when the author knows it. Every
+backend lays the image out at that intrinsic size and aspect ratio before
+the file has decoded, so the space is reserved and nothing below moves
+when it arrives. Web and SSR write it as the `<img>`'s `width` / `height`
+attributes (the browser's own presentational hint); the native backends
+hand it to the shared layout (`runtime_layout::LayoutTree::set_image_size_hint`),
+where it is the image leaf's measured size and a backend-layer
+`aspect_ratio`. A style `width` / `height` / `aspect_ratio` still wins:
+with only a width styled, the height follows the hinted ratio. Without an
+intrinsic size, native backends reserve the space once the bitmap has
+decoded, as before. Email writes `width` / `height` too (Outlook ignores
+CSS sizes).
 
 ### `activity_indicator` — passive feedback
 

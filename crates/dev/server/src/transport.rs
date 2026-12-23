@@ -978,7 +978,7 @@ fn handle_app_msg(
     // can replay it after a sidecar respawn. Forwarding the event
     // to the sidecar still happens below — this is a peek, not a
     // consume.
-    if let AppToDev::ViewportChanged { width, height } = &msg {
+    if let AppToDev::ViewportChanged { width, height, .. } = &msg {
         if let Some(t) = tracker {
             t.set_viewport(client_session, Some(wire::WireViewport {
                 width: *width,

@@ -182,6 +182,8 @@ where
             // the sidecar's recorder hands it every overlay instead of
             // waiting on state reports this backend never sends.
             native_style_states,
+            // The browser picks `srcset` candidates itself.
+            display_scale: None,
         };
         if let Ok(bytes) = serde_json::to_vec(&hello) {
             // Send as binary to match the dev server's send format.
@@ -202,6 +204,9 @@ where
             let _ = viewport_tx.send(AppToDev::ViewportChanged {
                 width: v.width,
                 height: v.height,
+                // The browser picks `srcset` candidates itself, so the
+                // session never needs this client's scale.
+                display_scale: None,
             });
         });
         RESIZE_LISTENER.with(|l| *l.borrow_mut() = Some(on_resize));
@@ -435,6 +440,7 @@ fn command_kind(c: &wire::Command) -> &'static str {
         UpdateImageSrc { .. } => "UpdateImageSrc",
         UpdateLinkUrl { .. } => "UpdateLinkUrl",
         UpdateImageAlt { .. } => "UpdateImageAlt",
+        UpdateImageHints { .. } => "UpdateImageHints",
         UpdateIconColor { .. } => "UpdateIconColor",
         UpdateIconData { .. } => "UpdateIconData",
         UpdateIconStroke { .. } => "UpdateIconStroke",

@@ -213,6 +213,7 @@ impl NewCoreApp {
         if !self.embedded {
             crate::dispatch_hook::clear_dispatch_hook();
             set_viewport_sink(None);
+            set_scale_sink(None);
             set_flush_world(None);
             BACKEND.with(|b| *b.borrow_mut() = None);
         } else {
@@ -295,7 +296,7 @@ pub fn start_with<S, R, B>(
     let registry = Rc::new(registry);
 
     let world = World::new();
-    let (vp_sig, realized) = world.enter(|| {
+    let (vp_sig, scale_sig, realized) = world.enter(|| {
         let element = build();
         let realized = realize(&backend, &registry, element);
         // Capture the per-world viewport ctx AFTER the build, never
@@ -303,8 +304,8 @@ pub fn start_with<S, R, B>(
         // creation and apps `install_breakpoints` inside their root
         // component (see the viewport-source section and backend-web's
         // identical ordering comment).
-        let vp_sig = runtime_vocabulary::viewport::viewport_ctx().size_signal();
-        (vp_sig, realized)
+        let vp = runtime_vocabulary::viewport::viewport_ctx();
+        (vp.size_signal(), vp.scale_signal(), realized)
     });
 
     // Buffered-microtask drain (step 3) — a no-op on the winit
@@ -346,6 +347,7 @@ pub fn start_with<S, R, B>(
     // world's ctx through `forward_viewport` (windowed boots only —
     // see the viewport-source section for the embed rationale).
     set_viewport_sink(Some(vp_sig));
+    set_scale_sink(Some(scale_sig));
     BACKEND.with(|b| *b.borrow_mut() = Some(Rc::downgrade(&backend)));
     // Point the Robot bridge at the registry this boot fills. Windowed
     // boots only: an embedded app shares its host page's world and
@@ -698,6 +700,37 @@ pub(crate) fn forward_viewport(size: runtime_shared::ViewportSize) {
     // the next scheduler turn, like every wrapped callback.
     sig.set(size);
     schedule_flush();
+}
+
+thread_local! {
+    /// The mounted world's display-scale signal; same lifetime (and the
+    /// same windowed-only install) as the viewport sink.
+    static SCALE_SINK: std::cell::Cell<Option<runtime_world::Signal<f32>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+fn set_scale_sink(sig: Option<runtime_world::Signal<f32>>) {
+    SCALE_SINK.with(|s| s.set(sig));
+}
+
+/// Forward the display scale (physical px per logical px) into the
+/// mounted world's viewport ctx, so an image with a `srcset` re-picks
+/// (`runtime_vocabulary::viewport`, "Display scale"). Called by
+/// `Host::set_display_scale`. Like [`forward_viewport`] it never writes
+/// the shared `runtime_shared::set_display_scale` value (the embedded-
+/// simulator clobber rationale above); the windowed host seeds that
+/// itself. A repeat stages nothing; nonsense is ignored.
+pub(crate) fn forward_display_scale(scale: f32) {
+    if !(scale.is_finite() && scale > 0.0) {
+        return;
+    }
+    let Some(sig) = SCALE_SINK.with(|s| s.get()) else {
+        return;
+    };
+    if sig.peek() != scale {
+        sig.set(scale);
+        schedule_flush();
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1187,6 +1220,13 @@ impl caps::ImageOps for WgpuBackend {
 
     fn update_image_src(&mut self, node: &Self::Node, src: &str) {
         WgpuBackend::update_image_src_impl(self, node, src)
+    }
+
+    /// The author's intrinsic size lays the image out before it decodes
+    /// (`LayoutTree::set_image_size_hint`); the other hints are web-only.
+    fn update_image_hints(&mut self, node: &Self::Node, hints: &runtime_shared::ImageHints) {
+        let layout = node.borrow().layout;
+        self.layout.set_image_size_hint(layout, hints.size.map(|s| (s.width, s.height)));
     }
 
     fn create_image_bytes(

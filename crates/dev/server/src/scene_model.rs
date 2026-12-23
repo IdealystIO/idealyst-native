@@ -307,6 +307,13 @@ impl SceneModel {
                     *u = url.clone();
                 }
             }
+            Command::UpdateImageHints { node, hints } => {
+                if let Some(Command::CreateImage { hints: h, .. }) =
+                    self.node_create.get_mut(node)
+                {
+                    *h = Some(hints.clone());
+                }
+            }
             Command::UpdateImageAlt { node, alt } => {
                 if let Some(Command::CreateImage { alt: a, .. }) =
                     self.node_create.get_mut(node)

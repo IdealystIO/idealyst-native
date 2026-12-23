@@ -58,6 +58,7 @@ where
         viewport: None,
         supports_screenshot: wire.supports_screenshot(),
         native_style_states: wire.handles_states_natively(),
+        display_scale: Some(runtime_shared::display_scale().get()),
     };
     send(&mut ws, &hello)?;
 

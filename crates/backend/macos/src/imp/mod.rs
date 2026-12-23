@@ -7314,3 +7314,17 @@ mod intrinsic_content_measure_tests {
         assert_eq!(frame(&view), (80.0, 20.0));
     }
 }
+
+/// The main screen's backing scale (`NSScreen.mainScreen.backingScaleFactor`),
+/// 1.0 with no screen (a headless test host). The boot's first
+/// `display_scale` report, before the host view is in a window
+/// (newcore.rs, `start`).
+pub(crate) fn main_screen_scale() -> f32 {
+    let screen: *mut objc2::runtime::AnyObject =
+        unsafe { objc2::msg_send![objc2::class!(NSScreen), mainScreen] };
+    if screen.is_null() {
+        return 1.0;
+    }
+    let scale: f64 = unsafe { objc2::msg_send![screen, backingScaleFactor] };
+    scale as f32
+}

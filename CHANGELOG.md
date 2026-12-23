@@ -2292,6 +2292,37 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Images take responsive sources, loading hints, an intrinsic size and a
+  live `alt`** (`runtime-shared`, `runtime-vocabulary`, `runtime-layout`,
+  `runtime-macros-expand`, `idea-ui`, `wire`, `dev-server`, `dev-client`,
+  `runtime-server-shell-native` minor; `backend-web`, `backend-ssr`,
+  `backend-email`, `backend-macos`, `backend-ios-mobile`,
+  `backend-android-mobile`, `backend-linux`, `backend-windows`,
+  `host-win32`, `render-wgpu`, `host-winit`, `host-ios-gpu`,
+  `host-android-gpu`, `host-mock`, `mcp-catalog`, `design-manifest`,
+  `runtime-macros-declarative` patch; #3859). `image(srcset = …)` takes
+  width or density candidates plus an HTML `sizes` (`ImageSrcSet`). Web
+  and SSR emit `srcset`/`sizes` and let the browser pick. Every other
+  backend shows the candidate the framework picks for the shown width ×
+  display scale, picked again on resize or on a move to a screen of another
+  density, with only a changed pick sent. Each backend now reports its
+  display scale into the world's viewport ctx (`ViewportCtx::scale_signal`):
+  `backingScaleFactor`, `displayScale`, `DisplayMetrics.density`, GTK
+  `scale_factor`, the Windows DPI, and GPU surface pixels per logical
+  pixel. `loading = ImageLoading::Lazy` and
+  `fetch_priority = FetchPriority::High | Low` are the `<img>` attributes
+  on web and in SSR, written before `src`, and no-ops natively.
+  `intrinsic_size = (w, h)` reserves the image's space and aspect ratio
+  before it decodes: as `width`/`height` attributes on web, SSR and email,
+  and in the shared layout (`LayoutTree::set_image_size_hint`) on every
+  native backend. A style size still wins. `alt` now takes a string,
+  signal or closure. The `ImageOps` trait gains `create_image_hinted`,
+  `update_image_hints` and `picks_image_candidates`, all defaulted. The
+  remote codec moves to version 31. The dev wire moves to protocol 35: a
+  new `UpdateImageHints` command, plus `CreateImage.hints` and the client's
+  `display_scale` on `Hello` and `ViewportChanged`.
+  [Primitives](docs/primitives.md#image--raster-image-content).
+
 - **idea's theme as design data, and its tones under both tone groups**
   (`idea-theme` minor, `design-model` minor; #3885). idea's token set,
   light and dark theme and its two tone groups (`intent`: the seven

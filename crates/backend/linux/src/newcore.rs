@@ -198,6 +198,7 @@ impl NewCoreApp {
         crate::dispatch_hook::clear_dispatch_hook();
         set_flush_world(None);
         set_viewport_sink(None);
+        set_scale_sink(None);
         BACKEND.with(|b| *b.borrow_mut() = None);
         drop(self);
     }
@@ -273,8 +274,20 @@ pub fn start_with<S, R, B>(
     register(&mut registry);
     let registry = Rc::new(registry);
 
+    // Display scale (GTK's integer `scale_factor`) before the build, so the
+    // world viewport ctx seeds with it (image `srcset` picks read it), and
+    // again whenever the window's scale changes (moved to a monitor of
+    // another scale). The handler only reaches the TLS value and the sink,
+    // so it is inert after `stop`.
+    {
+        use gtk4::prelude::WidgetExt;
+        let b = backend.borrow();
+        let window = b.host_window();
+        forward_display_scale(window.scale_factor() as f32);
+        window.connect_scale_factor_notify(|w| forward_display_scale(w.scale_factor() as f32));
+    }
     let world = World::new();
-    let (vp_sig, realized) = world.enter(|| {
+    let (vp_sig, scale_sig, realized) = world.enter(|| {
         let element = build();
         let realized = realize(&backend, &registry, element);
         // Captured POST-BUILD on purpose: the ctx's derived-bucket memo
@@ -283,8 +296,8 @@ pub fn start_with<S, R, B>(
         // app does). Creating the ctx eagerly would pin the DEFAULT table
         // and misclassify every width the two disagree on — same ordering
         // backend-web documents.
-        let vp_sig = runtime_vocabulary::viewport::viewport_ctx().size_signal();
-        (vp_sig, realized)
+        let vp = runtime_vocabulary::viewport::viewport_ctx();
+        (vp.size_signal(), vp.scale_signal(), realized)
     });
 
     // Buffered-microtask drain — a no-op under a real host scheduler
@@ -321,6 +334,7 @@ pub fn start_with<S, R, B>(
     // world's ctx through `forward_viewport`, so breakpoint-dependent
     // author reactivity re-fires on resize instead of freezing at its seed.
     set_viewport_sink(Some(vp_sig));
+    set_scale_sink(Some(scale_sig));
     BACKEND.with(|b| *b.borrow_mut() = Some(Rc::downgrade(&backend)));
     // App situation (focus / visibility / reduce motion / pointer kind):
     // observers on the window, boot facts reported with NO backend borrow
@@ -458,6 +472,37 @@ pub(crate) fn forward_viewport(size: runtime_shared::ViewportSize) {
     };
     sig.set(size);
     schedule_flush();
+}
+
+thread_local! {
+    /// The mounted world's display-scale signal; same lifetime as the
+    /// viewport sink.
+    static SCALE_SINK: std::cell::Cell<Option<runtime_world::Signal<f32>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+fn set_scale_sink(sig: Option<runtime_world::Signal<f32>>) {
+    SCALE_SINK.with(|s| s.set(sig));
+}
+
+/// Report the display scale (device pixels per point): writes the shared
+/// value a world's viewport ctx seeds from and, once mounted, the world's
+/// scale signal, then flushes, so an image with a `srcset` re-picks
+/// (`runtime_vocabulary::viewport`, "Display scale"). Called at boot and on the host window's `scale-factor` notify (GTK's integer scale).
+/// A repeat of the current scale stages nothing; nonsense (non-finite,
+/// zero, negative) is ignored.
+pub(crate) fn forward_display_scale(scale: f32) {
+    if !(scale.is_finite() && scale > 0.0) {
+        return;
+    }
+    runtime_shared::set_display_scale(scale);
+    let Some(sig) = SCALE_SINK.with(|s| s.get()) else {
+        return;
+    };
+    if sig.peek() != scale {
+        sig.set(scale);
+        schedule_flush();
+    }
 }
 
 /// True while an app is mounted (`start` ran, `stop` hasn't).
@@ -987,6 +1032,14 @@ impl caps::ImageOps for LinuxBackend {
     fn update_image_src(&mut self, node: &Self::Node, src: &str) {
         // Real GTK body; the caps default here is a silent no-op.
         LinuxBackend::update_image_src(self, node, src)
+    }
+
+    /// The author's intrinsic size lays the image out before it decodes
+    /// (`LayoutTree::set_image_size_hint`); the other hints are web-only.
+    fn update_image_hints(&mut self, node: &Self::Node, hints: &runtime_shared::ImageHints) {
+        if let Some(layout) = self.nodes.get(&node.id).map(|s| s.layout) {
+            self.layout.set_image_size_hint(layout, hints.size.map(|s| (s.width, s.height)));
+        }
     }
 
     fn update_image_alt(&mut self, node: &Self::Node, alt: Option<&str>) {

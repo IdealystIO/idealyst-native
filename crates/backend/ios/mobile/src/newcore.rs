@@ -284,6 +284,37 @@ pub(crate) fn forward_viewport(size: runtime_shared::ViewportSize) {
     schedule_flush();
 }
 
+thread_local! {
+    /// The mounted world's display-scale signal; same lifetime as the
+    /// viewport sink.
+    static SCALE_SINK: std::cell::Cell<Option<runtime_world::Signal<f32>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+fn set_scale_sink(sig: Option<runtime_world::Signal<f32>>) {
+    SCALE_SINK.with(|s| s.set(sig));
+}
+
+/// Report the display scale (device pixels per point): writes the shared
+/// value a world's viewport ctx seeds from and, once mounted, the world's
+/// scale signal, then flushes, so an image with a `srcset` re-picks
+/// (`runtime_vocabulary::viewport`, "Display scale"). Called by `LayoutObserverView::layoutSubviews` (imp/callbacks.rs) with the view's `traitCollection.displayScale`, which UIKit re-lays-out on a change of screen (an external display).
+/// A repeat of the current scale stages nothing; nonsense (non-finite,
+/// zero, negative) is ignored.
+pub(crate) fn forward_display_scale(scale: f32) {
+    if !(scale.is_finite() && scale > 0.0) {
+        return;
+    }
+    runtime_shared::set_display_scale(scale);
+    let Some(sig) = SCALE_SINK.with(|s| s.get()) else {
+        return;
+    };
+    if sig.peek() != scale {
+        sig.set(scale);
+        schedule_flush();
+    }
+}
+
 /// Report a soft-keyboard move to author code (`keyboard_inset()`).
 /// Called by the keyboard seam (`IosBackend::keyboard_moved`,
 /// fed by `UIKeyboardWillChangeFrameNotification`) with the inset the
@@ -463,7 +494,7 @@ mod ios_impl {
 
     use super::{
         flushing0, flushing1, flushing2, flushing_key, flushing_keyboard_sink, flushing_pointer_sink, schedule_flush,
-        set_flush_world, set_viewport_sink,
+        forward_display_scale, set_flush_world, set_scale_sink, set_viewport_sink,
     };
     use crate::imp::{IosBackend, IosNode};
 
@@ -506,6 +537,7 @@ mod ios_impl {
             }
             backend_apple_core::dispatch_hook::clear_dispatch_hook();
             set_viewport_sink(None);
+            set_scale_sink(None);
             set_flush_world(None);
             drop(self);
         }
@@ -631,8 +663,12 @@ mod ios_impl {
         register(&mut registry);
         let registry = Rc::new(registry);
 
+        // Display scale before the build, so the world viewport ctx seeds
+        // with it (image `srcset` picks read it): the main screen's, until
+        // the root view's first `layoutSubviews` reports its own.
+        forward_display_scale(crate::imp::main_screen_scale());
         let world = World::new();
-        let (vp_sig, realized) = world.enter(|| {
+        let (vp_sig, scale_sig, realized) = world.enter(|| {
             let element = build();
             let realized = realize(&backend, &registry, element);
             // Capture the per-world viewport ctx AFTER the build,
@@ -640,8 +676,8 @@ mod ios_impl {
             // TABLE at creation and apps `install_breakpoints` inside
             // their root component (see the viewport-source section
             // and backend-web's identical ordering comment).
-            let vp_sig = runtime_vocabulary::viewport::viewport_ctx().size_signal();
-            (vp_sig, realized)
+            let vp = runtime_vocabulary::viewport::viewport_ctx();
+            (vp.size_signal(), vp.scale_signal(), realized)
         });
 
         // Pre-`finish` buffered drain (step 3) — deferred chrome and
@@ -682,6 +718,7 @@ mod ios_impl {
         // out after `run_in_view` returns. See the viewport-source
         // section (host-compilable half).
         set_viewport_sink(Some(vp_sig));
+        set_scale_sink(Some(scale_sig));
         // Point the Robot bridge at the registry this boot actually fills.
         #[cfg(feature = "robot")]
         install_robot_env();
@@ -1072,6 +1109,15 @@ mod ios_impl {
 
         fn update_image_src(&mut self, node: &Self::Node, src: &str) {
             IosBackend::update_image_src_impl(self, node, src)
+        }
+
+        /// The author's intrinsic size lays the image out before it decodes
+        /// (`LayoutTree::set_image_size_hint`); the other hints are web-only.
+        fn update_image_hints(&mut self, node: &Self::Node, hints: &runtime_shared::ImageHints) {
+            if let IosNode::View(view) = node {
+                let layout = self.layout_for_view(view);
+                self.layout.set_image_size_hint(layout, hints.size.map(|s| (s.width, s.height)));
+            }
         }
 
         fn install_image_load_handler(&mut self, node: &Self::Node, handler: ImageLoadHandler) {
@@ -2241,6 +2287,7 @@ mod tests {
         // Teardown severs the route (what `stop` does): a late UIKit
         // layout callback forwards into a cleared sink.
         set_viewport_sink(None);
+        set_scale_sink(None);
         forward_viewport(runtime_shared::ViewportSize {
             width: 1280.0,
             height: 800.0,

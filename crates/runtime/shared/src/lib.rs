@@ -335,7 +335,8 @@ pub use primitives::navigator::query::{
 };
 pub use primitives::icon::{FillRule, IconData, IconHandle, IconOps, StrokeAnimation};
 pub use primitives::image::{
-    ImageBytes, ImageErrorHandler, ImageHandle, ImageLoadEvent, ImageLoadHandler, ImageOps, ImageSource,
+    CandidateDescriptor, FetchPriority, ImageBytes, ImageCandidate, ImageErrorHandler, ImageHandle, ImageHints,
+    ImageLoadEvent, ImageLoadHandler, ImageLoading, ImageOps, ImageSize, ImageSource, ImageSrcSet,
 };
 pub use primitives::key::{
     AppKeyEvent, KeyEvent, KeyOutcome, KeyPhase, KeyUpHandler, KeyboardSink, TextEvent, TextEventSource, TextHandler,
@@ -401,7 +402,7 @@ pub use async_reducer::{async_reducer, AsyncReducer, AsyncStatus};
 #[cfg(feature = "async-driver")]
 pub use network_state::NetworkState;
 pub use safe_area::{safe_area_insets, set_safe_area_insets, EdgeInsets, SafeAreaSides};
-pub use viewport::{set_viewport_size, viewport_size, ViewportSize};
+pub use viewport::{display_scale, set_display_scale, set_viewport_size, viewport_size, ViewportSize};
 pub use keyboard::{
     bottom_inset_under_keyboard, keyboard_overlap, KeyboardAvoid, KeyboardAvoidBehavior, KeyboardInset,
 };

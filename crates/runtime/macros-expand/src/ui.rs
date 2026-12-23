@@ -970,7 +970,10 @@ fn emit_image(props: &[Prop], _children: Option<&[UiNode]>) -> TokenStream2 {
     // `image(on_load = …)` compiled and installed nothing.
     let setters = builder_calls(props, IMAGE_BUILDER_PROPS);
     let alt_call = if let Some(a) = props.iter().find(|p| p.name == "alt") {
-        let v = emit_attr_value(&a.value);
+        // Passed as written: `alt` takes `impl IntoValue<String>`, so a
+        // literal, a `String`, a signal and a closure all fit (a literal
+        // `.into()` would leave the target type ambiguous).
+        let v = &a.value;
         quote! { .alt(#v) #setters }
     } else {
         setters
@@ -1195,9 +1198,10 @@ const BUTTON_BUILDER_PROPS: &[&str] = &["leading_icon", "trailing_icon", "bind"]
 /// argument (`emit_icon`), and `draw_in` is sugar the emitter binds once.
 const ICON_BUILDER_PROPS: &[&str] = &["color", "stroke", "animate", "size", "bind"];
 
-/// `image`'s inline setters. `src` / `asset` / `alt` are the emitter's
-/// own (constructor choice, and `alt`'s literal `.into()`).
-const IMAGE_BUILDER_PROPS: &[&str] = &["on_load", "on_error", "alt_reactive", "bind"];
+/// `image`'s inline setters. `src` / `asset` / `bytes` / `alt` are the
+/// emitter's own (constructor choice, and `alt` emitted ahead of these).
+const IMAGE_BUILDER_PROPS: &[&str] =
+    &["on_load", "on_error", "alt_reactive", "bind", "srcset", "loading", "fetch_priority", "intrinsic_size"];
 
 /// `text_input`'s inline setters. `placeholder` is the emitter's own
 /// (literal `.into()`).
@@ -3108,6 +3112,28 @@ mod tests {
         assert!(out.contains(". on_load ("), "{out}");
         assert!(out.contains(". on_error ("), "{out}");
         assert!(out.contains(". alt ("), "{out}");
+    }
+
+    /// #3859: `image`'s responsive-source, loading and intrinsic-size props
+    /// lower to the glue setters (`alt` passes through without `.into()`,
+    /// so a signal or closure reaches the `impl IntoValue<String>` setter).
+    #[test]
+    fn ui_image_lowers_srcset_loading_and_intrinsic_size() {
+        let out = parse_and_emit(quote::quote! {
+            image(
+                src = "https://x/a.jpg",
+                alt = label,
+                srcset = set,
+                loading = ImageLoading::Lazy,
+                fetch_priority = FetchPriority::High,
+                intrinsic_size = (1600, 900),
+            )
+        });
+        // Arguments are hoisted into `__ui_sN` locals, so match the setters.
+        for call in [". alt (", ". srcset (", ". loading (", ". fetch_priority (", ". intrinsic_size ("] {
+            assert!(out.contains(call), "missing `{call}` in:\n{out}");
+        }
+        assert!(!out.contains("compile_error"), "{out}");
     }
 
     /// `text_input(autofocus = true)` lowers to the glue setter rather

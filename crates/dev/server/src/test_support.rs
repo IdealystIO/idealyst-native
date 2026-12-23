@@ -73,6 +73,7 @@ impl MockClient {
             viewport: None,
             supports_screenshot: false,
             native_style_states: false,
+            display_scale: None,
         };
         ws.send(Message::Binary(
             serde_json::to_vec(&hello).expect("encode AppToDev::Hello").into(),

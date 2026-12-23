@@ -25,6 +25,7 @@ pub const NOT_DATA: &[(&str, &str, ReasonKind, &str)] = &[
     ("view", "on_file_drop", EventReturnsValue, "a handler that returns a value, which an action can't answer"),
     ("link", "params", GenericType, "typed route params; the model names static params"),
     ("image", "asset", CodeExpression, "a static Rust asset item; the model names the asset path in `src`"),
+    ("image", "srcset", CodeExpression, "a computed source set; the model names one image in `src`"),
     ("text_input", "on_key_down", EventReturnsValue, "a handler that returns a value, which an action can't answer"),
     ("text_input", "on_paste", BorrowedEvent, "takes a borrowed event payload, which is not data"),
     ("text_area", "on_key_down", EventReturnsValue, "a handler that returns a value, which an action can't answer"),

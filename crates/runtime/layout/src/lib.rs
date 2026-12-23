@@ -213,20 +213,27 @@ impl TextMeasure {
 struct Measures {
     fns: HashMap<NodeId, MeasureFn>,
     text: HashMap<NodeId, TextMeasure>,
+    /// Images whose author gave their size ([`LayoutTree::set_image_size_hint`]):
+    /// that size is their content, in place of whatever their measure says.
+    image_sizes: HashMap<NodeId, Size<f32>>,
 }
 
 impl Measures {
     fn contains(&self, id: NodeId) -> bool {
-        self.fns.contains_key(&id) || self.text.contains_key(&id)
+        self.fns.contains_key(&id) || self.text.contains_key(&id) || self.image_sizes.contains_key(&id)
     }
 
     fn remove(&mut self, id: NodeId) {
         self.fns.remove(&id);
         self.text.remove(&id);
+        self.image_sizes.remove(&id);
     }
 
     /// Lay out leaf `id`: Taffy's leaf algorithm around its measure.
     fn leaf(&mut self, inputs: LayoutInput, id: NodeId, style: &Style) -> LayoutOutput {
+        if let Some(&natural) = self.image_sizes.get(&id) {
+            return compute_leaf_layout(inputs, style, |_, _| 0.0, |known, _| image_content_size(known, natural));
+        }
         let Some(t) = self.text.get_mut(&id) else {
             return measure_leaf(inputs, style, self.fns.get(&id));
         };
@@ -244,6 +251,18 @@ impl Measures {
                 height: known.height.unwrap_or(size.height),
             }
         })
+    }
+}
+
+/// An image's content size from the author's intrinsic size: that size,
+/// or, with one side pinned by the layout, the other side at the same
+/// aspect ratio (a `<img width height>` styled `width: 100%`).
+fn image_content_size(known: Size<Option<f32>>, natural: Size<f32>) -> Size<f32> {
+    match (known.width, known.height) {
+        (Some(w), Some(h)) => Size { width: w, height: h },
+        (Some(w), None) => Size { width: w, height: w * natural.height / natural.width },
+        (None, Some(h)) => Size { width: h * natural.width / natural.height, height: h },
+        (None, None) => natural,
     }
 }
 
@@ -2319,6 +2338,42 @@ impl LayoutTree {
         self.measures.fns.insert(node.0, f);
         // Tell Taffy this leaf has a measure func so it doesn't
         // collapse to its `size`.
+        let _ = self.tree.mark_dirty(node.0);
+    }
+
+    /// The author's intrinsic size for an image (`image(intrinsic_size =
+    /// (w, h))`, `ImageHints::size`), or `None` to drop it. Until it is
+    /// dropped the image lays out as if its picture were that size, decoded
+    /// or not, and with that aspect ratio: unstyled it is `w × h`, with
+    /// only a width styled its height follows the ratio. That reserves the
+    /// image's space before its file arrives, so nothing below it moves,
+    /// the same on every backend that lays out with this tree. It replaces
+    /// the node's measure (a backend's decoded natural size) while set, as
+    /// an `<img>`'s `width`/`height` attributes do in a browser. The aspect
+    /// ratio is a backend layer: an author `aspect_ratio` wins, and the
+    /// hint's comes back when the author's goes away. A size that isn't
+    /// positive on both sides is dropped.
+    pub fn set_image_size_hint(&mut self, node: LayoutNode, size: Option<(f32, f32)>) {
+        if self.is_dropped(node) {
+            return;
+        }
+        let size = size.filter(|&(w, h)| w > 0.0 && h > 0.0 && w.is_finite() && h.is_finite());
+        match size {
+            Some((width, height)) => {
+                self.measures.image_sizes.insert(node.0, Size { width, height });
+            }
+            None => {
+                self.measures.image_sizes.remove(&node.0);
+            }
+        }
+        let ratio = size.map(|(w, h)| w / h);
+        let author_ratio = self.declared.get_mut(&node.0).filter(|d| d.mask & DECL_ASPECT_RATIO != 0);
+        if let Some(d) = author_ratio {
+            d.seed.aspect_ratio = ratio;
+        } else if let Ok(existing) = self.tree.style(node.0) {
+            let style = Style { aspect_ratio: ratio, ..existing.clone() };
+            let _ = self.tree.set_style(node.0, style);
+        }
         let _ = self.tree.mark_dirty(node.0);
     }
 

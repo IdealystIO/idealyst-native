@@ -484,7 +484,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                 Vec::new(),
             )
         }
-        Node::Image { common, src, alt, on_load, on_error, asset } => {
+        Node::Image { common, src, alt, on_load, on_error, asset, srcset, loading, fetch_priority, size } => {
             let (test_id, style, a11y, fill) = self::common(conn, common);
             runtime_scene::item(
                 PrimCell::new(ImagePrim {
@@ -498,6 +498,10 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                         Rc::new(move || h(&())) as _
                     }),
                     asset: asset.map(WireAsset::interned),
+                    srcset: srcset.map(|v| value(conn, v)),
+                    loading,
+                    fetch_priority,
+                    size: size.map(|v| value(conn, v)),
                     style,
                     a11y,
                     ref_fill: fill_handle(conn, fill, Held::Image),

@@ -1161,6 +1161,20 @@ declare_class!(
     }
 
     unsafe impl LayoutObserverView {
+        /// AppKit calls this when the view enters a window and whenever
+        /// that window's backing scale changes (dragged to a screen of
+        /// another density). Report the window's scale so `srcset` images
+        /// re-pick (newcore.rs, `forward_display_scale`).
+        #[method(viewDidChangeBackingProperties)]
+        fn view_did_change_backing_properties(&self) {
+            let _: () = unsafe { msg_send![super(self), viewDidChangeBackingProperties] };
+            let window: *mut objc2::runtime::AnyObject = unsafe { msg_send![self, window] };
+            if !window.is_null() {
+                let scale: f64 = unsafe { msg_send![window, backingScaleFactor] };
+                crate::newcore::forward_display_scale(scale as f32);
+            }
+        }
+
         #[method(setFrameSize:)]
         fn set_frame_size(&self, size: CGSize) {
             let _: () = unsafe { msg_send![super(self), setFrameSize: size] };

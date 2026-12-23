@@ -399,9 +399,17 @@ unsafe fn register_host_class(hinstance: HINSTANCE) -> Result<(), String> {
 /// host's resize observer equivalent). Call with no backend borrow held
 /// by the caller beyond this read: the write re-runs author effects that
 /// may re-borrow the backend.
+///
+/// The DPI scale rides along (`newcore::forward_display_scale`): every
+/// call site that can see a new size can also see a new scale
+/// (`WM_DPICHANGED`), and a repeat stages nothing.
 fn publish_viewport(backend: &Rc<RefCell<WindowsBackend>>) {
-    let (width, height) = backend.borrow().logical_client_size();
+    let ((width, height), scale) = {
+        let b = backend.borrow();
+        (b.logical_client_size(), b.scale())
+    };
     runtime_shared::set_viewport_size(runtime_shared::ViewportSize { width, height });
+    newcore::forward_display_scale(scale);
 }
 
 /// Read the backend for a control notification — `None` when the backend

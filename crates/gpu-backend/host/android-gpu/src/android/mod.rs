@@ -417,6 +417,10 @@ pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeSurfaceChanged<'l>
                 height: next.logical.1,
             });
             shell.host.set_viewport(next.logical.0, next.logical.1);
+            // Display scale for `srcset` image picks: the TLS seed the first
+            // build reads, then the live push (same split as the viewport).
+            runtime_shared::set_display_scale(next.scale);
+            shell.host.set_display_scale(next.scale);
         }
         // Sizes the surface if the device is here; if not, the app
         // mounts anyway and the surface is sized when it arrives.

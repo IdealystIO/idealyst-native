@@ -316,6 +316,7 @@ fn run_with_budget(
         viewport: None,
         supports_screenshot: false,
         native_style_states: false,
+        display_scale: None,
     };
     let bytes = serde_json::to_vec(&hello).unwrap();
     ws.send(Message::Binary(bytes.into())).ok();
@@ -393,6 +394,7 @@ fn server_hello_carries_primary_session_in_single_process_mode() {
         viewport: None,
         supports_screenshot: false,
         native_style_states: false,
+        display_scale: None,
     };
     ws_a.send(Message::Binary(serde_json::to_vec(&hello_a).unwrap().into()))
         .unwrap();
@@ -417,6 +419,7 @@ fn server_hello_carries_primary_session_in_single_process_mode() {
         viewport: None,
         supports_screenshot: false,
         native_style_states: false,
+        display_scale: None,
     };
     ws_b.send(Message::Binary(serde_json::to_vec(&hello_b).unwrap().into()))
         .unwrap();
@@ -488,6 +491,7 @@ fn an_overlay_patch_crosses_a_real_socket_and_the_version_announces_it() {
             viewport: None,
             supports_screenshot: false,
             native_style_states: false,
+            display_scale: None,
         })
         .unwrap()
         .into(),

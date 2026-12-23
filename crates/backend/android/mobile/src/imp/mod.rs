@@ -687,7 +687,11 @@ runtime_tls::thread_local! {
     /// do it OUTSIDE the layout pass (see `viewport_size` for why), so
     /// this dedups repeated same-size samples and coalesces the deferred
     /// mirror to one microtask per real change.
-    static LAST_MIRRORED_VIEWPORT: std::cell::Cell<Option<(f32, f32)>> =
+    ///
+    /// The third component is the display density the size was read at,
+    /// mirrored as the display scale (`srcset` image picks): a density
+    /// change re-mirrors even when the dp size happens to match.
+    static LAST_MIRRORED_VIEWPORT: std::cell::Cell<Option<(f32, f32, f32)>> =
         std::cell::Cell::new(None);
 }
 
@@ -697,6 +701,19 @@ runtime_tls::thread_local! {
 /// the Activity lifetime — see `CACHED_DENSITY` for the thread-local
 /// hand-off. Falls back to 1.0 (caller-side default) on JNI failure;
 /// the layout writes are best-effort.
+/// The display density from an Android `Context` (an Activity), 1.0 when
+/// the JNI read fails. The boot's first `display_scale` report, before the
+/// host view is measured (newcore.rs, `start`).
+pub(crate) fn display_density(context: &jni::objects::GlobalRef) -> f32 {
+    with_env(|env| match density_of(env, context.as_obj()) {
+        Some(d) => d,
+        None => {
+            let _ = env.exception_clear();
+            1.0
+        }
+    })
+}
+
 fn cached_density(env: &mut JNIEnv, view: &JObject) -> f32 {
     if let Some(d) = CACHED_DENSITY.with(|c| c.get()) {
         return d;
@@ -1710,7 +1727,7 @@ impl AndroidBackend {
     /// pixels. Taffy works in dp so the layout pass needs the host
     /// size in the same units the rest of the style path uses.
     fn viewport_size(&self) -> (f32, f32) {
-        let (w, h) = with_env(|env| {
+        let (w, h, density) = with_env(|env| {
             let host = self.root.as_obj();
             let (w_px, h_px) = (
                 env.call_method(host, "getWidth", "()I", &[])
@@ -1721,13 +1738,13 @@ impl AndroidBackend {
                     .unwrap_or(0),
             );
             if w_px <= 0 || h_px <= 0 {
-                return (0.0, 0.0);
+                return (0.0, 0.0, 1.0);
             }
             // `getResources().getDisplayMetrics().density` converts
             // device pixels back to dp so Taffy reasons in the same
             // unit the StyleRules use.
             let density = density_of(env, host).unwrap_or(1.0);
-            (w_px as f32 / density, h_px as f32 / density)
+            (w_px as f32 / density, h_px as f32 / density, density)
         });
         // Mirror into the framework's reactive viewport signal so
         // `viewport_size()` subscribers (breakpoint hooks, responsive
@@ -1749,10 +1766,13 @@ impl AndroidBackend {
         // so a resize schedules exactly one microtask and the steady
         // state (unchanged size every pass) schedules none.
         if w > 0.0 && h > 0.0 {
-            let changed = LAST_MIRRORED_VIEWPORT.with(|c| c.get()) != Some((w, h));
+            let changed = LAST_MIRRORED_VIEWPORT.with(|c| c.get()) != Some((w, h, density));
             if changed {
-                LAST_MIRRORED_VIEWPORT.with(|c| c.set(Some((w, h))));
+                LAST_MIRRORED_VIEWPORT.with(|c| c.set(Some((w, h, density))));
                 runtime_shared::schedule_microtask(move || {
+                    // Display scale = density (device px per dp), so a
+                    // `srcset` image re-picks on a move to another display.
+                    crate::newcore::forward_display_scale(density);
                     runtime_shared::set_viewport_size(runtime_shared::ViewportSize {
                         width: w,
                         height: h,

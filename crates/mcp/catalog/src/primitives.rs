@@ -307,8 +307,32 @@ inventory::submit! {
             },
             PropFieldSpec {
                 name: "alt",
-                type_str: "String",
-                doc: "Accessible description. `alt_reactive = move || …` for a live one.",
+                type_str: "impl IntoValue<String>",
+                doc: "Accessible description — static, or a closure/signal for a live one (swapped in place).",
+                constraint: "",
+            },
+            PropFieldSpec {
+                name: "srcset",
+                type_str: "impl IntoValue<ImageSrcSet>",
+                doc: "Other files of the picture: width (`ImageSrcSet::new().width(url, 800)`) or density (`.density(url, 2.0)`) candidates, plus an optional HTML `.sizes(..)`. Web and SSR emit `srcset`/`sizes` and the browser picks; native backends show the candidate the framework picks for the shown width × display scale, re-picked on resize or a move to another screen.",
+                constraint: "",
+            },
+            PropFieldSpec {
+                name: "loading",
+                type_str: "ImageLoading",
+                doc: "`Eager` (default) or `Lazy` — the `<img loading>` attribute on web and SSR. Native loads on mount either way.",
+                constraint: "",
+            },
+            PropFieldSpec {
+                name: "fetch_priority",
+                type_str: "FetchPriority",
+                doc: "`Auto` (default), `High` or `Low` — the `<img fetchpriority>` attribute on web and SSR. Ignored natively.",
+                constraint: "",
+            },
+            PropFieldSpec {
+                name: "intrinsic_size",
+                type_str: "impl IntoValue<ImageSize>",
+                doc: "The picture's size in image pixels, known before it loads (`(1600, 900)`). Every backend lays the image out at that intrinsic size and aspect ratio before decode (web/SSR: `width`/`height` attributes); a style width or height still wins.",
                 constraint: "",
             },
             PropFieldSpec {

@@ -9,6 +9,21 @@
 //!
 //! // Live frames: a `Signal<Rc<[u8]>>` of encoded bytes.
 //! ui! { Image(src = frame, width = Some(270.0f32)) }
+//!
+//! // Responsive: the browser (or, on native, the framework) picks the
+//! // file for the shown width and screen density; the space is reserved
+//! // at 1600×900's aspect ratio before anything loads.
+//! ui! {
+//!     Image(
+//!         src = "https://cdn.example/hero-800.jpg",
+//!         srcset = Some(ImageSrcSet::new()
+//!             .width("https://cdn.example/hero-800.jpg", 800)
+//!             .width("https://cdn.example/hero-1600.jpg", 1600)
+//!             .sizes("(min-width: 900px) 50vw, 100vw")),
+//!         intrinsic_size = Some(ImageSize::new(1600.0, 900.0)),
+//!         loading = ImageLoading::Lazy,
+//!     )
+//! }
 //! ```
 //!
 //! `ui!` routes the PascalCase `Image` tag to this component; the
@@ -21,8 +36,8 @@
 use std::rc::Rc;
 
 use runtime_core::{
-    component, component_styles, image_from, Element, IdealystSchema, ImageLoadEvent, ImageSource, IntoElement,
-    Length, Overflow, Reactive, StyleRules, Tokenized,
+    component, component_styles, image_from, Element, FetchPriority, IdealystSchema, ImageLoadEvent, ImageLoading,
+    ImageSize, ImageSource, ImageSrcSet, IntoElement, Length, Overflow, Reactive, StyleRules, Tokenized,
 };
 
 use crate::theme::IdeaThemeRef;
@@ -75,6 +90,28 @@ pub struct ImageProps {
     pub height: Option<f32>,
     /// Clip to a circle (pill radius).
     pub rounded: bool,
+    /// Other files of the same picture at other sizes or densities, for
+    /// the shown width and screen density to choose from. A browser picks
+    /// itself; native backends show the candidate the framework picks
+    /// (`docs/primitives.md`, "Responsive sources"). `None` = `src` only.
+    #[schema(constraint = "ImageSrcSet — width (`800w`) or density (`2x`) candidates, plus an optional HTML `sizes`")]
+    pub srcset: Option<ImageSrcSet>,
+    /// When to start loading. `Lazy` waits until the image is near the
+    /// viewport on web and in server-rendered HTML; native backends load
+    /// on mount either way.
+    #[prop(static)]
+    pub loading: ImageLoading,
+    /// How urgent this image is next to the page's other downloads (web
+    /// and server-rendered HTML; ignored natively). `High` for the one
+    /// image that matters most above the fold.
+    #[prop(static)]
+    pub fetch_priority: FetchPriority,
+    /// The picture's size in image pixels, known before it loads. Every
+    /// backend reserves the space (and its aspect ratio) up front, so
+    /// nothing below jumps when the file arrives. `width` / `height`
+    /// still win.
+    #[schema(constraint = "ImageSize — (width, height) in image pixels")]
+    pub intrinsic_size: Option<ImageSize>,
     /// Fires once the bitmap has decoded, with its natural pixel
     /// [dimensions](runtime_core::ImageLoadEvent). Delivered on web + Apple;
     /// a no-op on Android / headless. `None` = no observer.
@@ -92,6 +129,10 @@ impl Default for ImageProps {
             width: Reactive::Static(None),
             height: Reactive::Static(None),
             rounded: Reactive::Static(false),
+            srcset: Reactive::Static(None),
+            loading: ImageLoading::Eager,
+            fetch_priority: FetchPriority::Auto,
+            intrinsic_size: Reactive::Static(None),
             on_load: None,
             on_error: None,
             styles: Default::default(),
@@ -135,6 +176,28 @@ pub fn Image(props: &ImageProps) -> Element {
     } else {
         let alt = props.alt.clone();
         img = img.alt_reactive(move || alt.get());
+    }
+
+    // Responsive sources, loading and the intrinsic size: each bound only
+    // when given, so a plain image carries no hints (and a native backend
+    // takes the plain `create_image` path).
+    match props.srcset.clone() {
+        Reactive::Static(None) => {}
+        Reactive::Static(Some(set)) => img = img.srcset(set),
+        live => img = img.srcset(move || live.get().unwrap_or_default()),
+    }
+    if props.loading != ImageLoading::Eager {
+        img = img.loading(props.loading);
+    }
+    if props.fetch_priority != FetchPriority::Auto {
+        img = img.fetch_priority(props.fetch_priority);
+    }
+    match props.intrinsic_size.clone() {
+        Reactive::Static(None) => {}
+        Reactive::Static(Some(size)) => img = img.intrinsic_size(size),
+        // An absent size is `0×0`, which the layout ignores
+        // (`ImageSize::is_usable`).
+        live => img = img.intrinsic_size(move || live.get().unwrap_or(ImageSize::new(0.0, 0.0))),
     }
 
     // Optional load / error observers — bind only when present so the

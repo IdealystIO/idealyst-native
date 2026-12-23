@@ -139,7 +139,9 @@ pub mod wasm;
 /// - 29: [`A11y`] carries `heading_level`; [`Node::View`] carries
 ///   `on_mount`.
 /// - 30: [`Node::Link`] carries `target`.
-pub const CODEC_VERSION: u32 = 30;
+/// - 31: [`Node::Image`] carries `srcset`, `loading`, `fetch_priority`
+///   and `size`.
+pub const CODEC_VERSION: u32 = 31;
 
 /// A bundle-side callback id. Local to one bundle: a host serving several
 /// bundles holds one [`host::Link`] per bundle.
@@ -254,6 +256,10 @@ pub enum Node {
         on_load: Option<Cb>,
         on_error: Option<Cb>,
         asset: Option<WireAsset>,
+        srcset: Option<Val<runtime_shared::ImageSrcSet>>,
+        loading: runtime_shared::ImageLoading,
+        fetch_priority: runtime_shared::FetchPriority,
+        size: Option<Val<runtime_shared::ImageSize>>,
     },
     Icon {
         common: Common,

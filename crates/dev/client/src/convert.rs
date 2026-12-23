@@ -1256,3 +1256,32 @@ pub fn text_event_to_wire(e: &runtime_shared::TextEvent) -> wire::WireTextEvent 
     };
     wire::WireTextEvent { text: e.text.clone(), source }
 }
+
+/// `wire::WireImageHints` back into `runtime_shared::ImageHints`.
+pub(crate) fn wire_image_hints(w: wire::WireImageHints) -> runtime_shared::ImageHints {
+    use runtime_shared::{CandidateDescriptor, FetchPriority, ImageCandidate, ImageLoading, ImageSize, ImageSrcSet};
+    let srcset = (!w.srcset.is_empty()).then(|| ImageSrcSet {
+        candidates: w
+            .srcset
+            .into_iter()
+            .map(|(url, d)| ImageCandidate {
+                url,
+                descriptor: match d {
+                    wire::WireCandidateDescriptor::Width(px) => CandidateDescriptor::Width(px),
+                    wire::WireCandidateDescriptor::Density(x) => CandidateDescriptor::Density(x),
+                },
+            })
+            .collect(),
+        sizes: w.sizes,
+    });
+    runtime_shared::ImageHints {
+        srcset,
+        loading: if w.lazy { ImageLoading::Lazy } else { ImageLoading::Eager },
+        fetch_priority: match w.fetch_priority {
+            wire::WireFetchPriority::Auto => FetchPriority::Auto,
+            wire::WireFetchPriority::High => FetchPriority::High,
+            wire::WireFetchPriority::Low => FetchPriority::Low,
+        },
+        size: w.size.map(|(width, height)| ImageSize::new(width, height)),
+    }
+}

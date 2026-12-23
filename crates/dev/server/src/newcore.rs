@@ -508,6 +508,30 @@ impl caps::ImageOps for WireRecordingBackend {
         WireRecordingBackend::update_image_alt(self, node, alt)
     }
 
+    fn create_image_hinted(
+        &mut self,
+        src: &str,
+        alt: Option<&str>,
+        a11y: &AccessibilityProps,
+        hints: &runtime_shared::ImageHints,
+    ) -> Self::Node {
+        WireRecordingBackend::create_image_hinted(self, src, alt, a11y, hints)
+    }
+
+    fn update_image_hints(&mut self, node: &Self::Node, hints: &runtime_shared::ImageHints) {
+        WireRecordingBackend::update_image_hints(self, node, hints)
+    }
+
+    /// The client's answer, as the client's backend gives it under
+    /// `--local`. A browser is the one client that picks `srcset`
+    /// candidates itself, and the browser is the client that reports
+    /// `native_style_states` (the same split as
+    /// [`Self::handles_states_natively`]). For a native client the session
+    /// picks by the viewport and display scale the client reports.
+    fn picks_image_candidates(&self) -> bool {
+        crate::session_native_style_states()
+    }
+
 
 
 }

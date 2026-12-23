@@ -1542,6 +1542,33 @@ pub fn session_viewport() -> Option<(f32, f32)> {
     SESSION_VIEWPORT.with(|c| c.get())
 }
 
+/// `runtime_shared::ImageHints` as it crosses the wire.
+pub(crate) fn image_hints_to_wire(hints: &runtime_shared::ImageHints) -> wire::WireImageHints {
+    use runtime_shared::{CandidateDescriptor, FetchPriority, ImageLoading};
+    wire::WireImageHints {
+        srcset: hints
+            .srcset
+            .iter()
+            .flat_map(|set| set.candidates.iter())
+            .map(|c| {
+                let d = match c.descriptor {
+                    CandidateDescriptor::Width(w) => wire::WireCandidateDescriptor::Width(w),
+                    CandidateDescriptor::Density(x) => wire::WireCandidateDescriptor::Density(x),
+                };
+                (c.url.clone(), d)
+            })
+            .collect(),
+        sizes: hints.srcset.as_ref().and_then(|set| set.sizes.clone()),
+        lazy: matches!(hints.loading, ImageLoading::Lazy),
+        fetch_priority: match hints.fetch_priority {
+            FetchPriority::Auto => wire::WireFetchPriority::Auto,
+            FetchPriority::High => wire::WireFetchPriority::High,
+            FetchPriority::Low => wire::WireFetchPriority::Low,
+        },
+        size: hints.size.map(|s| (s.width, s.height)),
+    }
+}
+
 /// `TextOps` mirror of [`RecordingViewOps`]. The framework's
 /// `AnimatedValue::bind_text_color` routes through
 /// `TextHandle::set_animated_color` → here, *not* through
@@ -1791,8 +1818,37 @@ impl WireRecordingBackend {
             src: src.to_string(),
             alt: alt.map(str::to_string),
             a11y: wire_a11y,
+            hints: None,
         });
         id
+    }
+
+    /// `create_image` with the hints in the same command, so the client
+    /// creates through its own `create_image_hinted` (a browser gets
+    /// `loading` and `srcset` before `src`).
+    pub fn create_image_hinted(
+        &mut self,
+        src: &str,
+        alt: Option<&str>,
+        a11y: &runtime_shared::accessibility::AccessibilityProps,
+        hints: &runtime_shared::ImageHints,
+    ) -> NodeId {
+        let mut state = self.inner.borrow_mut();
+        let id = Self::mint_node(&mut state);
+        let wire_a11y = state.wire_a11y(a11y);
+        state.emit_owned(id, HandlerSlot::Create, Command::CreateImage {
+            id,
+            src: src.to_string(),
+            alt: alt.map(str::to_string),
+            a11y: wire_a11y,
+            hints: Some(image_hints_to_wire(hints)),
+        });
+        id
+    }
+
+    pub fn update_image_hints(&mut self, node: &NodeId, hints: &runtime_shared::ImageHints) {
+        let mut state = self.inner.borrow_mut();
+        state.emit(Command::UpdateImageHints { node: *node, hints: image_hints_to_wire(hints) });
     }
 
     pub fn update_image_src(&mut self, node: &NodeId, src: &str) {

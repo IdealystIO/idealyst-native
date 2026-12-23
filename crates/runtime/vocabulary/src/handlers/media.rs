@@ -29,7 +29,18 @@ use super::{bind_dyn, bind_value, initial_of};
 ///
 /// Every `src` passes through `image_src::with_base` first, so a
 /// root-relative `/uploads/x.png` reaches every backend as the same
-/// absolute URL once a base is set (`docs/image-src.md`).
+/// absolute URL once a base is set (`docs/image-src.md`). So does every
+/// `srcset` candidate.
+///
+/// Hints (`srcset`, `loading`, `fetch_priority`, `intrinsic_size`): an
+/// image with any is created through `create_image_hinted` (a bytes image
+/// through `create_image_bytes`, then `update_image_hints`), and a
+/// reactive `srcset` or size re-sends them with `update_image_hints`. For
+/// a backend that doesn't pick among sources itself
+/// (`picks_image_candidates` false, every native one) the `srcset` never
+/// reaches it: the `src` becomes the pick of `image_sources::pick_source`,
+/// recomputed when the `src`, the set, the viewport width or
+/// `display_scale` changes.
 pub fn mount_image<H>(cx: &mut MountCx<'_, H>, prim: ImagePrim, _children: Vec<Element>) -> H::Node
 where
     H: ImageOps + StyleServices + AssetOps + IntrospectionOps,
@@ -56,23 +67,59 @@ where
         let initial = initial_of(&v);
         (v, initial)
     });
-    if let Some(policy) = crate::sandbox::current() {
-        prim.src = sandboxed_src(prim.src, policy, prim.on_error.clone());
+    let picks = backend.borrow().picks_image_candidates();
+    let mut srcset = prim.srcset.take();
+    let size = prim.size.take();
+    let picking = !picks && srcset.is_some();
+    if picking {
+        if let Some(set) = srcset.take() {
+            prim.src = picked_src(prim.src, set);
+        }
     }
+    if let Some(policy) = crate::sandbox::current() {
+        prim.src = sandboxed_src(prim.src, policy.clone(), prim.on_error.clone());
+        srcset = srcset.map(|set| sandboxed_srcset(set, policy));
+    }
+    let (loading, fetch_priority) = (prim.loading, prim.fetch_priority);
+    // The reactive half of the hints, recomputed together (`update_image_hints`
+    // takes the whole set).
+    let reactive_hints = matches!(srcset, Some(Value::Dyn(_))) || matches!(size, Some(Value::Dyn(_)));
+    let hints_of = {
+        let srcset: Option<Rc<dyn Fn() -> runtime_shared::ImageSrcSet>> = srcset.map(shared_value);
+        let size: Option<Rc<dyn Fn() -> runtime_shared::ImageSize>> = size.map(shared_value);
+        move || runtime_shared::ImageHints {
+            srcset: srcset.as_ref().map(|f| based_srcset(f())).filter(|s| !s.is_empty()),
+            loading,
+            fetch_priority,
+            size: size.as_ref().map(|f| f()).filter(|s| s.is_usable()),
+        }
+    };
+    let initial_hints = hints_of();
     let (initial_alt, dyn_alt) = match prim.alt {
         Value::Const(alt) => (alt, None),
         Value::Dyn(f) => (None, Some(f)),
     };
+    let initial_src = initial_of(&prim.src);
     let node = match &bytes {
         Some((_, initial)) => {
-            backend
+            let node = backend
                 .borrow_mut()
-                .create_image_bytes(initial, initial_alt.as_deref(), &prim.a11y)
+                .create_image_bytes(initial, initial_alt.as_deref(), &prim.a11y);
+            if !initial_hints.is_empty() {
+                backend.borrow_mut().update_image_hints(&node, &initial_hints);
+            }
+            node
         }
-        None => backend.borrow_mut().create_image(
-            &with_base(&initial_of(&prim.src)),
+        None if initial_hints.is_empty() => backend.borrow_mut().create_image(
+            &with_base(&initial_src),
             initial_alt.as_deref(),
             &prim.a11y,
+        ),
+        None => backend.borrow_mut().create_image_hinted(
+            &with_base(&initial_src),
+            initial_alt.as_deref(),
+            &prim.a11y,
+            &initial_hints,
         ),
     };
     #[cfg(feature = "robot")]
@@ -113,7 +160,18 @@ where
     } else {
         let b = backend.clone();
         let n = node.clone();
+        // A picked `src` re-runs on every viewport or scale change, mostly
+        // to the same file: send only a new pick, so a resize doesn't
+        // reload the image.
+        // Seeded with the pick the node was created with.
+        let mut sent: Option<String> = picking.then_some(initial_src);
         bind_value(prim.src, move |url| {
+            if picking {
+                if sent.as_deref() == Some(url.as_str()) {
+                    return;
+                }
+                sent = Some(url.clone());
+            }
             b.borrow_mut().update_image_src(&n, &with_base(url));
         });
     }
@@ -125,11 +183,89 @@ where
             b.borrow_mut().update_image_alt(&n, alt.as_deref());
         });
     }
+    if reactive_hints {
+        // The creation already carried the first value; re-send only a
+        // changed one.
+        let b = backend.clone();
+        let n = node.clone();
+        let mut sent = initial_hints;
+        let _binding = effect(move || {
+            let hints = hints_of();
+            if hints != sent {
+                b.borrow_mut().update_image_hints(&n, &hints);
+                sent = hints;
+            }
+        });
+    }
     if let Some(fill) = prim.ref_fill {
         let handle = backend.borrow().make_image_handle(&node);
         fill(handle);
     }
     node
+}
+
+/// A `Value` as a shared getter, so one closure can read it from more than
+/// one place.
+fn shared_value<T: Clone + 'static>(v: Value<T>) -> Rc<dyn Fn() -> T> {
+    match v {
+        Value::Const(c) => Rc::new(move || c.clone()),
+        Value::Dyn(f) => Rc::from(f),
+    }
+}
+
+/// `set` with every candidate joined to the image base, as a `src` is.
+fn based_srcset(mut set: runtime_shared::ImageSrcSet) -> runtime_shared::ImageSrcSet {
+    for c in &mut set.candidates {
+        c.url = with_base(&c.url).into_owned();
+    }
+    set
+}
+
+/// The `src` a backend that shows one file gets for an image with a
+/// `srcset`: the pick (`crate::image_sources`) for the image's shown width
+/// times the display scale. Reads the viewport and the scale, so the pick
+/// follows a resize, a rotation or a move to another monitor. The `src`
+/// binding's effect runs it and sends only a pick that changed.
+fn picked_src(src: Value<String>, set: Value<runtime_shared::ImageSrcSet>) -> Value<String> {
+    let src = shared_value(src);
+    let set = shared_value(set);
+    // The world viewport ctx (captured at mount, inside `enter`): its
+    // size and scale are world signals, so the binding effect that reads
+    // this closure re-runs — and re-picks — when either changes.
+    let viewport = crate::viewport::viewport_ctx();
+    let (size, scale) = (viewport.size_signal(), viewport.scale_signal());
+    Value::Dyn(Box::new(move || {
+        let (src, set) = (src(), set());
+        if set.is_empty() {
+            return src;
+        }
+        let viewport = size.get().width;
+        let scale = scale.get();
+        let slot = crate::image_sources::slot_width(set.sizes.as_deref(), viewport);
+        crate::image_sources::pick_source(&src, &set, slot, scale).to_string()
+    }))
+}
+
+/// A `srcset` inside a sandboxed tree: candidates the policy denies are
+/// dropped (and reported), so a browser never fetches them.
+fn sandboxed_srcset(
+    set: Value<runtime_shared::ImageSrcSet>,
+    policy: Rc<crate::sandbox::PrimPolicy>,
+) -> Value<runtime_shared::ImageSrcSet> {
+    let filter = move |mut set: runtime_shared::ImageSrcSet| {
+        set.candidates.retain(|c| {
+            let allowed = policy.image_allowed(&c.url);
+            if !allowed {
+                crate::sandbox::denied(&format!("image source `{}` (not on the sandbox's image hosts)", c.url));
+            }
+            allowed
+        });
+        set
+    };
+    match set {
+        Value::Const(s) => Value::Const(filter(s)),
+        Value::Dyn(f) => Value::Dyn(Box::new(move || filter(f()))),
+    }
 }
 
 /// An image source inside a sandboxed tree ([`crate::sandbox`]): a source

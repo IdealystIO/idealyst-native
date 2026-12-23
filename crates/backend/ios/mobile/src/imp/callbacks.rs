@@ -563,6 +563,15 @@ declare_class!(
             // below, so a pass queued by ordinary reactivity is flushed on
             // its own terms and a genuine resize still queues a fresh one.
             crate::imp::drain_queued_layout_pass();
+            // The display scale (`srcset` image picks): UIKit lays the root
+            // out again when it moves to a screen of another scale (an
+            // external display), and `forward_display_scale` stages
+            // nothing for a repeat, so reading it here each pass is cheap.
+            let traits: *mut objc2::runtime::AnyObject = unsafe { msg_send![self, traitCollection] };
+            if !traits.is_null() {
+                let scale: objc2_foundation::CGFloat = unsafe { msg_send![traits, displayScale] };
+                crate::newcore::forward_display_scale(scale as f32);
+            }
             let bounds: objc2_foundation::CGRect = unsafe { msg_send![self, bounds] };
             let w = bounds.size.width as f32;
             let h = bounds.size.height as f32;

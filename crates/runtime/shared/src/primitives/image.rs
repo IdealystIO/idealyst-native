@@ -268,3 +268,222 @@ impl ImageSource {
 
 
 
+
+// ---------------------------------------------------------------------------
+// Loading hints: responsive sources, loading priority, intrinsic size
+// ---------------------------------------------------------------------------
+
+/// What one [`ImageCandidate`] says about its own resolution: the width of
+/// the file in image pixels (`800w`), or the screen density it was made
+/// for (`2x`). The same two forms as an HTML `srcset`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "remote-serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum CandidateDescriptor {
+    /// The file is this many image pixels wide.
+    Width(u32),
+    /// The file is for screens of this density (`1.0`, `2.0`, `3.0`).
+    Density(f32),
+}
+
+/// One file of an [`ImageSrcSet`]: a URL (the same `src` contract as
+/// [`ImageSource::Url`], `docs/image-src.md`) and its descriptor.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "remote-serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ImageCandidate {
+    pub url: String,
+    pub descriptor: CandidateDescriptor,
+}
+
+/// The same picture in several resolutions, so a phone downloads a small
+/// file and a desktop a large one. On web and in server-rendered HTML it is
+/// the `<img>`'s `srcset` and `sizes`, and the browser picks. Every native
+/// backend picks one candidate by the width the image is shown at times the
+/// display scale (`runtime_shared::display_scale`), re-picking when the
+/// set, the `src` or the scale changes.
+///
+/// Build it with [`width`](Self::width) / [`density`](Self::density):
+///
+/// ```ignore
+/// ImageSrcSet::new()
+///     .width("/photos/hero-640.jpg", 640)
+///     .width("/photos/hero-1280.jpg", 1280)
+///     .width("/photos/hero-1920.jpg", 1920)
+///     .sizes("(max-width: 600px) 100vw, 50vw")
+/// ```
+///
+/// `sizes` tells the picker how wide the image is shown, as in HTML: a
+/// comma-separated list of `(min-width: Npx)` / `(max-width: Npx)`
+/// conditions, each followed by a length in `px` or `vw`, and a last
+/// length with no condition. Without it the image is taken to be as wide
+/// as the viewport (`100vw`), which is also what a browser assumes.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "remote-serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ImageSrcSet {
+    pub candidates: Vec<ImageCandidate>,
+    pub sizes: Option<String>,
+}
+
+impl ImageSrcSet {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Add a file `w` image pixels wide.
+    pub fn width(mut self, url: impl Into<String>, w: u32) -> Self {
+        self.candidates.push(ImageCandidate { url: url.into(), descriptor: CandidateDescriptor::Width(w) });
+        self
+    }
+
+    /// Add a file for screens of density `x` (`2.0` for a 2x screen).
+    pub fn density(mut self, url: impl Into<String>, x: f32) -> Self {
+        self.candidates.push(ImageCandidate { url: url.into(), descriptor: CandidateDescriptor::Density(x) });
+        self
+    }
+
+    /// How wide the image is shown (see the type docs).
+    pub fn sizes(mut self, sizes: impl Into<String>) -> Self {
+        self.sizes = Some(sizes.into());
+        self
+    }
+
+    /// No candidates: nothing to choose from, the `src` shows.
+    pub fn is_empty(&self) -> bool {
+        self.candidates.is_empty()
+    }
+
+    /// The HTML `srcset` attribute value (`a.jpg 640w, b.jpg 1280w`), with
+    /// each URL passed through `map` (the image base join), or `None` with
+    /// no candidates. Commas and spaces in a URL are percent-encoded, since
+    /// they separate entries in the attribute.
+    pub fn to_srcset_attr(&self, map: impl Fn(&str) -> String) -> Option<String> {
+        if self.candidates.is_empty() {
+            return None;
+        }
+        let entries: Vec<String> = self
+            .candidates
+            .iter()
+            .map(|c| {
+                let url = map(&c.url).replace(' ', "%20").replace(',', "%2C");
+                match c.descriptor {
+                    CandidateDescriptor::Width(w) => format!("{url} {w}w"),
+                    CandidateDescriptor::Density(x) => format!("{url} {x}x"),
+                }
+            })
+            .collect();
+        Some(entries.join(", "))
+    }
+}
+
+/// When an image starts loading. On web and in server-rendered HTML it is
+/// the `<img loading>` attribute: `Lazy` waits until the image is near the
+/// viewport, so a long gallery doesn't fetch every photo up front. Native
+/// backends load when the image mounts, whichever you pick.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "remote-serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum ImageLoading {
+    /// Load at once (the browser default; no attribute is written).
+    #[default]
+    Eager,
+    /// Load when the image nears the viewport.
+    Lazy,
+}
+
+/// How urgent an image's download is next to the page's other requests.
+/// On web and in server-rendered HTML it is `<img fetchpriority>`: `High`
+/// for the hero image that is the largest thing on first paint, `Low` for
+/// images that can wait. Native backends ignore it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "remote-serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum FetchPriority {
+    /// The browser decides (no attribute is written).
+    #[default]
+    Auto,
+    High,
+    Low,
+}
+
+/// The size of the picture in image pixels, given by the author before it
+/// loads. On web and in server-rendered HTML it is the `<img>`'s `width`
+/// and `height` attributes. Every backend lays the image out with it as
+/// the intrinsic size and aspect ratio before the file has decoded, so the
+/// space is reserved and nothing below the image moves when it arrives.
+/// A style width or height still wins; with only a width styled, the
+/// height follows the aspect ratio. The default, `0 × 0`, is not
+/// [usable](Self::is_usable): no hint.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "remote-serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ImageSize {
+    pub width: f32,
+    pub height: f32,
+}
+
+impl ImageSize {
+    pub const fn new(width: f32, height: f32) -> Self {
+        Self { width, height }
+    }
+
+    /// Both sides positive: a size the layout can take as an aspect ratio.
+    pub fn is_usable(&self) -> bool {
+        self.width > 0.0 && self.height > 0.0 && self.width.is_finite() && self.height.is_finite()
+    }
+}
+
+impl From<(u32, u32)> for ImageSize {
+    fn from((w, h): (u32, u32)) -> Self {
+        Self::new(w as f32, h as f32)
+    }
+}
+
+impl From<(f32, f32)> for ImageSize {
+    fn from((w, h): (f32, f32)) -> Self {
+        Self::new(w, h)
+    }
+}
+
+/// Everything about an image except its `src` and `alt` that the backend
+/// gets: the responsive sources, the loading hints and the author's
+/// intrinsic size. Passed to `ImageOps::create_image_hinted` at creation
+/// (so a browser sees `loading` and `srcset` before `src` and doesn't
+/// start the wrong download) and again to `ImageOps::update_image_hints`
+/// when the reactive parts (`srcset`, `size`) change.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "remote-serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ImageHints {
+    /// The sources a browser picks from. Native backends never see it:
+    /// the vocabulary picks for them and sends the pick as the `src`.
+    pub srcset: Option<ImageSrcSet>,
+    pub loading: ImageLoading,
+    pub fetch_priority: FetchPriority,
+    pub size: Option<ImageSize>,
+}
+
+impl ImageHints {
+    /// Nothing set: what an image without hints gets.
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+// `IntoValue` for the reactive hint props: a plain value is Const; a
+// closure, signal or memo (the blanket impls in `runtime_world`) is Dyn.
+impl runtime_world::IntoValue<ImageSrcSet> for ImageSrcSet {
+    fn into_value(self) -> runtime_world::Value<ImageSrcSet> {
+        runtime_world::Value::Const(self)
+    }
+}
+impl runtime_world::IntoValue<ImageSize> for ImageSize {
+    fn into_value(self) -> runtime_world::Value<ImageSize> {
+        runtime_world::Value::Const(self)
+    }
+}
+impl runtime_world::IntoValue<ImageSize> for (u32, u32) {
+    fn into_value(self) -> runtime_world::Value<ImageSize> {
+        runtime_world::Value::Const(self.into())
+    }
+}
+
+impl runtime_world::IntoValue<ImageSize> for (f32, f32) {
+    fn into_value(self) -> runtime_world::Value<ImageSize> {
+        runtime_world::Value::Const(self.into())
+    }
+}

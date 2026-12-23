@@ -1399,6 +1399,15 @@ mod runtime {
         runtime_vocabulary::viewport::viewport_ctx().set(size);
     }
 
+    /// The client's display scale into this session's thread-local and
+    /// world viewport ctx, as [`publish_viewport`] does for the size. The
+    /// image source picker reads it (`runtime_vocabulary::viewport`,
+    /// "Display scale"). Nonsense values are ignored by both writes.
+    fn publish_display_scale(scale: f32) {
+        runtime_shared::set_display_scale(scale);
+        runtime_vocabulary::viewport::viewport_ctx().set_scale(scale);
+    }
+
     /// Session worker. Owns a `WireRecordingBackend` plus a
     /// [`crate::newcore::SceneSession`] (per-session `World` + realized
     /// scene).
@@ -1716,7 +1725,10 @@ mod runtime {
     fn dispatch_app_to_dev(recorder: &WireRecordingBackend, msg: wire::AppToDev) {
         use wire::AppToDev::*;
         match msg {
-            Hello { viewport, .. } => {
+            Hello { viewport, display_scale, .. } => {
+                if let Some(scale) = display_scale {
+                    publish_display_scale(scale);
+                }
                 // Capture the client's initial viewport so the first
                 // raf tick's planet-orbit math sees the right size.
                 // Without this, welcome's `page_ref.with(|h| h.frame())`
@@ -1727,7 +1739,12 @@ mod runtime {
                     publish_viewport(v.width, v.height);
                 }
             }
-            ViewportChanged { width, height } => {
+            ViewportChanged { width, height, display_scale } => {
+                // The client's scale, for picking `srcset` candidates on
+                // its behalf (a native client doesn't pick itself).
+                if let Some(scale) = display_scale {
+                    publish_display_scale(scale);
+                }
                 crate::set_session_viewport(width, height);
                 // …and into the REACTIVE graph, so a resize re-fires
                 // breakpoint-dependent author code. Without this the
