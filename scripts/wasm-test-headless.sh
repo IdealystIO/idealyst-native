@@ -3,13 +3,27 @@
 # chromedriver.
 #
 # Usage:
-#   scripts/wasm-test-headless.sh <test.wasm>...
-#   scripts/wasm-test-headless.sh -p <package> [--test <name>]...
+#   scripts/wasm-test-headless.sh [name filters] <test.wasm>...
+#   scripts/wasm-test-headless.sh [name filters] -p <package> [--test <target>]...
 #
 # With -p, the script builds the package's wasm32 tests first
 # (`cargo test --target wasm32-unknown-unknown --no-run`, plus any
-# `--test` filters) and runs every test binary that build lists. It exits
-# non-zero if any binary has a failing test or reports no result.
+# `--test` options, which pick test TARGETS) and runs every test binary
+# that build lists. It exits non-zero if any binary has a failing test or
+# reports no result.
+#
+# Name filters pick test FUNCTIONS inside each binary, and go before the
+# wasm paths or -p:
+#   --filter <name>  run only tests whose name contains <name> (once)
+#   --exact          match the --filter name exactly
+#   --skip <name>    leave out tests whose name contains <name> (repeatable)
+# They are passed to wasm-bindgen-test-runner, which bakes them into the
+# page it serves. A binary with no matching test is skipped (the runner
+# answers `no tests to run!` without serving a page); the script fails
+# only when the filters match no test in any binary. Example:
+#   scripts/wasm-test-headless.sh --filter regression_popstate_navigates_back -p backend-web --lib
+# Use a filter to keep the page clear of timer-driven tests (see the
+# limitation below) when you only need a few.
 #
 # Why: `cargo test --target wasm32-unknown-unknown` drives the browser
 # through chromedriver, which must match the browser's major version. The
@@ -57,10 +71,43 @@ free_port() {
 }
 
 usage() {
-    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
 }
 
+[ $# -gt 0 ] || usage
+
+# Name filters for wasm-bindgen-test-runner (its `[FILTER] --exact --skip`).
+filter_args=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --filter)
+            [ $# -ge 2 ] || usage
+            if [ -n "${have_filter:-}" ]; then
+                echo "only one --filter (wasm-bindgen-test-runner takes one); use --skip to narrow it" >&2
+                exit 2
+            fi
+            have_filter=1
+            filter_args+=("$2")
+            shift 2
+            ;;
+        --exact)
+            filter_args+=(--exact)
+            shift
+            ;;
+        --skip)
+            [ $# -ge 2 ] || usage
+            filter_args+=(--skip "$2")
+            shift 2
+            ;;
+        -h|--help)
+            usage
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
 [ $# -gt 0 ] || usage
 
 wasms=()
@@ -83,7 +130,14 @@ if [ "$1" = "-p" ]; then
         exit 1
     fi
 else
-    wasms=("$@")
+    # Absolute paths: the runner wrapper runs wasm-bindgen-test-runner from
+    # a directory next to the binary, where a relative path no longer resolves.
+    for wasm in "$@"; do
+        case "$wasm" in
+            /*) wasms+=("$wasm") ;;
+            *) wasms+=("$PWD/$wasm") ;;
+        esac
+    done
 fi
 
 shell=$(find_shell)
@@ -99,11 +153,13 @@ env -u CARGO_BUILD_TARGET -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS \
 
 work=$(mktemp -d /tmp/wasm-test-headless.XXXXXX)
 failed=0
+matched=0
 for wasm in "${wasms[@]}"; do
     name=$(basename "$wasm" .wasm)
     port=$(free_port)
     echo "== $name"
-    NO_HEADLESS=1 WASM_BINDGEN_TEST_ADDRESS="127.0.0.1:$port" "$runner" "$wasm" >"$work/$name.serve.log" 2>&1 &
+    NO_HEADLESS=1 WASM_BINDGEN_TEST_ADDRESS="127.0.0.1:$port" "$runner" "$wasm" "${filter_args[@]}" \
+        >"$work/$name.serve.log" 2>&1 &
     serve_pid=$!
     up=0
     for _ in $(seq 1 60); do
@@ -121,9 +177,14 @@ for wasm in "${wasms[@]}"; do
             --timeout=90000 --dump-dom "http://127.0.0.1:$port/" >"$work/$name.html" 2>"$work/$name.shell.log"
     fi
     # The wrapper runs wasm-bindgen-test-runner as a child: stop both.
+    pkill -P "$serve_pid" 2>/dev/null
     kill "$serve_pid" 2>/dev/null
-    pkill -f "wasm-bindgen-test-runner .*$name" 2>/dev/null
     wait "$serve_pid" 2>/dev/null
+    if [ $up -ne 1 ] && [ ${#filter_args[@]} -gt 0 ] && grep -q "no tests to run!" "$work/$name.serve.log"; then
+        echo "   no test matches the filters"
+        continue
+    fi
+    matched=1
     if [ $up -ne 1 ]; then
         echo "   the test server never came up:"
         tail -20 "$work/$name.serve.log"
@@ -141,4 +202,8 @@ PY
     [ $? -eq 0 ] || failed=1
 done
 rm -rf "$work"
+if [ $matched -eq 0 ]; then
+    echo "the filters matched no test in any binary" >&2
+    exit 1
+fi
 exit $failed

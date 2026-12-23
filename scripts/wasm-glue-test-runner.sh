@@ -8,7 +8,8 @@
 #
 # `cargo test` drives the browser through chromedriver, which must match
 # the browser's major version. scripts/wasm-test-headless.sh runs the same
-# test binaries in Playwright's headless shell without a driver.
+# test binaries in Playwright's headless shell without a driver, and takes
+# a --filter/--skip test-name filter.
 #
 # The wrapper is built into its OWN target dir: the outer `cargo test`
 # holds the lock on the caller's target dir while it runs tests.
