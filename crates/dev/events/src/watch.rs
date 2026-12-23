@@ -14,8 +14,15 @@
 //! thread of its own (the handler runs on the debouncer's thread and
 //! cannot reach the watcher). Re-watching a directory notify already
 //! follows is harmless. Only the inotify platforms need it: FSEvents and
-//! `ReadDirectoryChangesW` watch a whole tree natively, and a second
-//! FSEvents path over a watched one is a second stream.
+//! `ReadDirectoryChangesW` watch a whole tree natively, so a new directory
+//! is covered without help.
+//!
+//! On FSEvents following would also lose events. notify (6.1) keeps one
+//! stream for all paths, and every `watch` call stops it and starts a new
+//! one from "now". The call blocks for about 580 ms on macOS (measured,
+//! 2026-12), and nothing that happens between the two streams is ever
+//! reported. Started from the follow thread, that restart would drop an
+//! edit made inside a new directory just after the directory appears.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -43,16 +50,7 @@ pub struct Watcher {
 /// Start a watcher that debounces events over `timeout` and hands each
 /// batch to `handler`, as `notify_debouncer_mini::new_debouncer` does.
 pub fn new_watcher<H: DebounceEventHandler>(timeout: Duration, handler: H) -> notify::Result<Watcher> {
-    new_watcher_following(timeout, handler, FOLLOWS_NEW_DIRS)
-}
-
-/// [`new_watcher`] with the following chosen, so a test on any platform
-/// exercises it.
-fn new_watcher_following<H: DebounceEventHandler>(
-    timeout: Duration,
-    handler: H,
-    follow: bool,
-) -> notify::Result<Watcher> {
+    let follow = FOLLOWS_NEW_DIRS;
     let roots: Roots = Arc::default();
     let (tx, rx) = mpsc::channel::<Vec<PathBuf>>();
     let handler = Follow { inner: handler, tx: follow.then_some(tx), roots: roots.clone() };
@@ -170,22 +168,27 @@ mod tests {
     /// a recursive root, is watched again, so an edit inside it is seen.
     /// The bare `IN_CREATE` that leaves it unwatched only comes from a
     /// Docker Desktop bind mount edited from the host, which no test can
-    /// make; this runs the follow path on every platform (forced on) and
-    /// checks an edit inside the new directory arrives. Verified by hand in
-    /// a Linux container over a host bind mount.
+    /// make. Verified by hand in a Linux container over a host bind mount.
+    ///
+    /// The test uses the production configuration on every platform: the
+    /// follow path on inotify ([`FOLLOWS_NEW_DIRS`]) and the native
+    /// recursive watch elsewhere. Forcing the follow path on macOS would
+    /// test something production never does, and it fails there: the
+    /// follow thread's re-watch restarts the FSEvents stream (see the
+    /// module docs), and the edit below lands while no stream is up.
     #[test]
     fn regression_a_directory_created_after_the_watch_is_followed() {
         let tmp = tempdir();
         let root = tmp.join("src");
         std::fs::create_dir_all(&root).unwrap();
         let (tx, rx) = mpsc::channel::<DebounceEventResult>();
-        let watcher = new_watcher_following(Duration::from_millis(50), tx, true).unwrap();
+        let watcher = new_watcher(Duration::from_millis(50), tx).unwrap();
         watcher.watch(&root, RecursiveMode::Recursive).unwrap();
 
         let dir = root.join("overlays");
         std::fs::create_dir(&dir).unwrap();
         assert!(wait_for(&rx, |p| p == dir), "the new directory's own event");
-        // The follow thread re-watches it; give it the debounce to land.
+        // On inotify the follow thread re-watches it; give that time to land.
         std::thread::sleep(Duration::from_millis(300));
         let file = dir.join("layout.rs");
         std::fs::write(&file, "pub fn f() {}\n").unwrap();
