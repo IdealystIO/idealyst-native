@@ -118,7 +118,6 @@ use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::primitives;
 #[cfg(feature = "robot")]
 use runtime_shared::introspect::NativeNode;
-#[cfg(feature = "robot")]
 use runtime_shared::primitives::portal::ViewportRect;
 #[cfg(feature = "robot")]
 use runtime_shared::Screenshot;
@@ -1685,7 +1684,7 @@ impl caps::IntrospectionOps for LinuxBackend {
             .map(|(x, y, width, height)| ViewportRect { x, y, width, height })
     }
 
-    #[cfg(feature = "robot")]
+    // In every build: in-page anchors (`nav_anchor`) measure with it.
     fn absolute_frame(&self, node: &Self::Node) -> Option<ViewportRect> {
         self.node_absolute_frame(node.id())
             .map(|(x, y, width, height)| ViewportRect { x, y, width, height })

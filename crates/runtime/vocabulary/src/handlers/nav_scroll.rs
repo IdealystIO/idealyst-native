@@ -49,10 +49,21 @@ use std::rc::Rc;
 
 use crate::caps::LifecycleOps;
 
+/// The scroller's own top edge in window coordinates, and the band at
+/// its top an anchor scroll keeps clear (`scroll_padding_top`). What
+/// `nav_anchor` needs on top of the offset to put an anchor at the top.
+pub(crate) struct SurfaceGeometry {
+    pub(crate) frame: Box<dyn Fn() -> Option<runtime_shared::primitives::portal::ViewportRect>>,
+    pub(crate) padding_top: Box<dyn Fn() -> f32>,
+}
+
 /// One scroller's offset, read and written.
 pub(crate) struct ScrollSurface {
     read: Box<dyn Fn() -> (f32, f32)>,
     write: Box<dyn Fn(f32, f32)>,
+    /// `None` for a surface with no frame to measure (the outlet stand-in
+    /// when the layout has no outlet).
+    geometry: Option<SurfaceGeometry>,
     /// Bumped by every navigator write, so a deferred after-layout write
     /// from an earlier navigation never lands on top of a later one.
     generation: Cell<u64>,
@@ -60,7 +71,32 @@ pub(crate) struct ScrollSurface {
 
 impl ScrollSurface {
     pub(crate) fn new(read: impl Fn() -> (f32, f32) + 'static, write: impl Fn(f32, f32) + 'static) -> Self {
-        Self { read: Box::new(read), write: Box::new(write), generation: Cell::new(0) }
+        Self { read: Box::new(read), write: Box::new(write), geometry: None, generation: Cell::new(0) }
+    }
+
+    /// Give the surface its frame and top padding, so an anchor inside it
+    /// can be scrolled to (`nav_anchor`).
+    pub(crate) fn with_geometry(mut self, geometry: SurfaceGeometry) -> Self {
+        self.geometry = Some(geometry);
+        self
+    }
+
+    /// The offset now.
+    pub(crate) fn offset(&self) -> (f32, f32) {
+        (self.read)()
+    }
+
+    /// The scroller's frame and top padding, when it has a frame.
+    pub(crate) fn geometry(&self) -> Option<&SurfaceGeometry> {
+        self.geometry.as_ref()
+    }
+
+    /// Move the surface to `(x, y)` and supersede any deferred navigator
+    /// write still waiting for a layout pass: a scroll to an anchor that
+    /// lands after a restore was queued is the newer intent.
+    pub(crate) fn jump(&self, x: f32, y: f32) {
+        self.generation.set(self.generation.get() + 1);
+        (self.write)(x, y);
     }
 }
 
@@ -88,7 +124,7 @@ impl ScrollTarget {
         *self.0.borrow_mut() = Some(link);
     }
 
-    fn resolve(&self) -> Option<Rc<ScrollSurface>> {
+    pub(crate) fn resolve(&self) -> Option<Rc<ScrollSurface>> {
         let mut at = self.clone();
         for _ in 0..MAX_HOPS {
             let next = match at.0.borrow().as_ref()? {
@@ -107,6 +143,9 @@ impl ScrollTarget {
 pub(crate) struct Enclosing {
     target: ScrollTarget,
     content: bool,
+    /// A horizontal-only scroll view: it can't bring a vertical anchor
+    /// into view, so [`innermost_vertical`] looks past it.
+    horizontal: bool,
 }
 
 runtime_tls::thread_local! {
@@ -128,7 +167,14 @@ impl Drop for EncloseGuard {
 /// `content`: what realizes under it lays out as scroll content (see the
 /// module docs).
 pub(crate) fn enclose(target: ScrollTarget, content: bool) -> EncloseGuard {
-    push(Enclosing { target, content })
+    push(Enclosing { target, content, horizontal: false })
+}
+
+/// [`enclose`] for a scroll view that scrolls only sideways. It is still
+/// the innermost surface for a navigator (whose writes it clamps), but an
+/// anchor inside it looks past it for the scroller that moves vertically.
+pub(crate) fn enclose_horizontal(target: ScrollTarget) -> EncloseGuard {
+    push(Enclosing { target, content: false, horizontal: true })
 }
 
 fn push(entry: Enclosing) -> EncloseGuard {
@@ -139,6 +185,14 @@ fn push(entry: Enclosing) -> EncloseGuard {
 /// The innermost published target, if any.
 pub(crate) fn innermost() -> Option<ScrollTarget> {
     ENCLOSING.with(|s| s.borrow().last().map(|e| e.target.clone()))
+}
+
+/// The innermost published target that scrolls vertically: the scroller
+/// an anchor mounting now is brought into view by (`nav_anchor`). A
+/// horizontal-only scroll view in between is skipped, as a browser
+/// scrolls every ancestor that can move the anchor toward the top.
+pub(crate) fn innermost_vertical() -> Option<ScrollTarget> {
+    ENCLOSING.with(|s| s.borrow().iter().rev().find(|e| !e.horizontal).map(|e| e.target.clone()))
 }
 
 /// Whether the code realizing now lays out as scroll content: the

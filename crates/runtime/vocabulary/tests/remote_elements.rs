@@ -2096,3 +2096,28 @@ fn a_crossed_text_link_reaches_the_bundles_on_link() {
         runtime_shared::host::capture_url_opens(false);
     }
 }
+
+/// A bundle's in-page anchor (#3864) reaches the host's backend as the
+/// native one does: the name, the anchor's live margin and the scroller's
+/// band (`CODEC_VERSION` 32).
+#[test]
+fn anchor_and_scroll_offsets_cross_from_a_bundle() {
+    let h = Harness::new();
+    let margin = h.world.enter(|| signal(8.0f32));
+    let tree = h.world.enter(|| {
+        cross(runtime_macros::ui! {
+            scroll_view(scroll_padding_top = 72.0) {
+                view(anchor = "team", scroll_margin_top = move || margin.get())
+            }
+        })
+    });
+    let _realized = h.mount(tree);
+    let log = h.take_log();
+    for want in ["set_anchor n", "set_scroll_margin_top n", "set_scroll_padding_top n"] {
+        assert!(log.iter().any(|l| l.starts_with(want)), "{want}: {log:?}");
+    }
+    assert!(log.iter().any(|l| l.starts_with("set_anchor") && l.ends_with(" team")), "{log:?}");
+    margin.set(12.0);
+    h.flush();
+    assert!(h.take_log().iter().any(|l| l.starts_with("set_scroll_margin_top") && l.ends_with(" 12")), "the margin stays live");
+}

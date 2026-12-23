@@ -383,6 +383,12 @@ fn build_one(p: &P) -> Element {
             if p.bool("container") == Some(true) {
                 w = w.container();
             }
+            if let Some(name) = p.text("anchor") {
+                w = w.anchor(name);
+            }
+            if let Some(m) = p.value("scroll_margin_top", |v| v.number() as f32) {
+                w = w.scroll_margin_top(m);
+            }
             if let Some(h) = p.on("on_hover") {
                 w = w.on_hover(move |b| h(&[V::Bool(b)]));
             }
@@ -648,6 +654,9 @@ fn build_one(p: &P) -> Element {
             }
             if let Some(t) = p.f32("end_reached_threshold") {
                 w = w.end_reached_threshold(t);
+            }
+            if let Some(px) = p.value("scroll_padding_top", |v| v.number() as f32) {
+                w = w.scroll_padding_top(px);
             }
             if let Some(h) = p.on("on_scroll") {
                 w = w.on_scroll(move |x, y| h(&[V::Number(x as f64), V::Number(y as f64)]));

@@ -92,10 +92,14 @@ The navigators route on the URL's path:
 | `myapp:///projects/42` | `/projects/42` |
 | `myapp://` | `/` |
 
-The fragment never routes and nothing is percent-decoded, the same as web's
-`location.pathname`. The app still gets the fragment: `DeepLink::fragment`
-on the link `on_link`, `intercept`, `initial_link` and `current_url` hand
-it, on every target. Routes match by prefix exactly as at cold start. A path
+The fragment never picks the screen and nothing in the path is
+percent-decoded, the same as web's `location.pathname`. The navigators do
+receive it: `https://example.com/about#team` opens `/about` and then
+scrolls to its `view(anchor = "team")`, on a cold start and on a warm link
+([In-page anchors](primitives.md#in-page-anchors--viewanchor-and-fragment-links)).
+The app also gets the fragment: `DeepLink::fragment` on the link
+`on_link`, `intercept`, `initial_link` and `current_url` hand it, on every
+target. Routes match by prefix exactly as at cold start. A path
 no screen fully matches resolves the way the same URL would at launch,
 usually to the index screen.
 

@@ -23,6 +23,27 @@ pub trait ViewOps: Host {
     fn make_view_handle(&self, node: &Self::Node) -> ViewHandle {
         ViewHandle::new(Rc::new(()), &noop::NoopViewOps)
     }
+
+    /// Name `node` as an in-page anchor (`view(anchor = "…")`), once, at
+    /// mount. A document host writes it as the element's `id`, so a
+    /// `#name` URL reaches it before the app runs (SSR) and the browser's
+    /// own fragment handling agrees with the framework's.
+    ///
+    /// Default: no-op. Scrolling to an anchor never depends on this: the
+    /// vocabulary keeps the name → node lookup on every backend
+    /// (`handlers::nav_anchor`).
+    #[allow(unused_variables)]
+    fn set_anchor(&mut self, node: &Self::Node, name: &str) {}
+
+    /// The gap kept above `node` when it is scrolled to as an anchor, in
+    /// logical px (CSS `scroll-margin-top`). Called at mount and again when
+    /// a live value changes.
+    ///
+    /// Default: no-op, for the same reason as [`Self::set_anchor`]: the
+    /// vocabulary applies the gap itself. A document host writes it as
+    /// CSS so the browser's own jump to `#name` stops at the same place.
+    #[allow(unused_variables)]
+    fn set_scroll_margin_top(&mut self, node: &Self::Node, px: f32) {}
 }
 
 /// Raw input channels installed on already-created nodes: touch, wheel,

@@ -1309,6 +1309,18 @@ where
                 let n = self.nodes.get(&node).ok_or(ReplayError::UnknownNode(node))?.clone();
                 self.backend.borrow_mut().mark_container(&n);
             }
+            Command::SetAnchor { node, name } => {
+                let n = self.nodes.get(&node).ok_or(ReplayError::UnknownNode(node))?.clone();
+                self.backend.borrow_mut().set_anchor(&n, &name);
+            }
+            Command::SetScrollMarginTop { node, px } => {
+                let n = self.nodes.get(&node).ok_or(ReplayError::UnknownNode(node))?.clone();
+                self.backend.borrow_mut().set_scroll_margin_top(&n, px);
+            }
+            Command::SetScrollPaddingTop { node, px } => {
+                let n = self.nodes.get(&node).ok_or(ReplayError::UnknownNode(node))?.clone();
+                self.backend.borrow_mut().set_scroll_padding_top(&n, px);
+            }
             Command::AttachStates { node } => {
                 // Idempotency: snapshot replay re-emits `AttachStates`
                 // for every styled node on every reconnect; without

@@ -39,6 +39,7 @@ pub fn view() -> ViewBuilder {
             a11y: AccessibilityProps::default(),
             ref_fill: None,
             on_mount: None,
+            anchor: None,
         },
         children: Vec::new(),
     }
@@ -146,6 +147,24 @@ impl ViewBuilder {
 
     pub fn preserves_focus(mut self, preserve: bool) -> Self {
         self.prim.preserves_focus = preserve;
+        self
+    }
+
+    /// Name this view as an in-page anchor: a link or `navigate()` to
+    /// `path#name` scrolls the nearest vertical scroller so this view sits
+    /// at its top. Web and SSR also write it as the element's `id`. Fixed
+    /// at mount. See `docs/primitives.md` ("In-page anchors").
+    pub fn anchor(mut self, name: impl Into<String>) -> Self {
+        self.prim.anchor.get_or_insert_with(Default::default).name = Some(name.into());
+        self
+    }
+
+    /// Gap kept above this view when it is scrolled to as an anchor, in
+    /// logical px (CSS `scroll-margin-top`). Adds to the scroller's
+    /// `scroll_padding_top`. Live: a closure or signal is read when the
+    /// scroll happens.
+    pub fn scroll_margin_top(mut self, px: impl IntoValue<f32>) -> Self {
+        self.prim.anchor.get_or_insert_with(Default::default).scroll_margin_top = Some(px.into_value());
         self
     }
 
@@ -330,6 +349,7 @@ pub fn scroll_view() -> ScrollViewBuilder {
             safe_area: None,
             bounces: None,
             always_bounce: None,
+            scroll_padding_top: None,
             style: None,
             a11y: AccessibilityProps::default(),
             ref_fill: None,
@@ -408,6 +428,16 @@ impl ScrollViewBuilder {
     /// content that fits — see `ScrollViewPrim::always_bounce`.
     pub fn always_bounce(mut self, always: bool) -> Self {
         self.prim.always_bounce = Some(always);
+        self
+    }
+
+    /// The band at the top of this scroller that a scroll to an anchor
+    /// keeps clear, in logical px (CSS `scroll-padding-top`): the height
+    /// of a sticky header drawn over it. Live: a closure or signal is read
+    /// when the scroll happens, so a header that changes height at a
+    /// breakpoint can pass its height straight through.
+    pub fn scroll_padding_top(mut self, px: impl IntoValue<f32>) -> Self {
+        self.prim.scroll_padding_top = Some(px.into_value());
         self
     }
 

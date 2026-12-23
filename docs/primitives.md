@@ -331,6 +331,11 @@ like a field: `click` and `focus` focus it, `key` runs its handlers, and
 | Linux (GTK) | the widget is focusable (a Tab stop), and a primary press on or inside it grabs focus; while it is the focus widget the window's app-level key controller steps aside and the view's capture-phase controller runs its handlers, then the app's `on_key` listeners; a prevented key stops there (no Escape for an overlay, no Tab move) | with `on_text` the view owns a `GtkIMMulticontext`: an unprevented key goes through `filter_keypress`, so a character arrives as `Typed` and a dead key's letter or an input method's commit as `Ime` (the preedit is held, not drawn); a line break is a key; Ctrl+V, Ctrl+Shift+V and Shift+Insert read the clipboard as `Paste` |
 | Windows | views have no HWNDs, so the backend holds the focus: a primary press on or inside the view focuses it (and takes focus back from a field), a field taking focus blurs it; while it is focused the host's message pump runs its handlers, then the app's `on_key` listeners, and a prevented key is never translated or dispatched (no Escape dismissal); the backend has no Tab traversal for any control, so the view is no Tab stop | an unprevented key's `WM_CHAR` is `Typed` (surrogate pairs joined, control characters stay keys), the character a dead key completes is `Ime`, an input method's result string (`WM_IME_COMPOSITION`, `GCS_RESULTSTR`) is one `Ime` event; Ctrl+V and Shift+Insert read the clipboard as `Paste` |
 
+**A section a URL can scroll to — `anchor`.** `view(anchor = "team")`
+names the view, and `scroll_margin_top = px` leaves a gap above it when a
+`#team` URL scrolls to it. SSR and web write it as `id="team"`. See
+[In-page anchors](#in-page-anchors--viewanchor-and-fragment-links).
+
 ### `keyboard_avoiding_view` — a view that stays clear of the soft keyboard
 
 ```rust
@@ -1003,6 +1008,12 @@ Imperative handle: `scroll_to(x, y)`, `scroll_to_top()`.
 for unbounded or large content. ScrollView mounts every child up
 front; on 10,000-item lists the cost will hurt.
 
+**Sticky-header band — `scroll_padding_top`.** `scroll_view(scroll_padding_top = px)`
+is the strip at the scroller's top that content scrolls under, such as a
+sticky header. A `#name` URL stops an anchor below it. Web writes it as
+CSS `scroll-padding-top`. See
+[In-page anchors](#in-page-anchors--viewanchor-and-fragment-links).
+
 ### `Image` — raster image content
 
 ```rust
@@ -1461,6 +1472,9 @@ the app for an external URL, and an in-app link navigates in place.
 
 idea-ui's `Link(label, url)` takes the same `target`.
 
+A route link can also scroll to a section of its screen: `anchor = "team"`
+([In-page anchors](#in-page-anchors--viewanchor-and-fragment-links)).
+
 ### Navigation — `swap` / `stack` + the outlet
 
 Navigation is two primitives, both registered by `register_builtins`
@@ -1550,6 +1564,75 @@ scope lifetime, and the outlet's structural swap have to sit next to the
 mount machinery. What is *not* in the primitive any more is the
 platform-native stack — there is one backend-neutral handler, which is
 what keeps behavior uniform across hosts.
+
+### In-page anchors — `view(anchor)` and `#fragment` links
+
+```rust
+ui! {
+    scroll_view(scroll_padding_top = 72.0) {
+        Header()                                   // sticky, 72 px tall
+        view(anchor = "team", scroll_margin_top = 8.0) { Team() }
+    }
+    link(route = HOME, anchor = "team") { text("Our team") }
+}
+navigate("/about#team");   // another screen's section
+navigate("#team");         // a section on the showing screen
+```
+
+`view(anchor = "team")` names a section. A URL ending in `#team` scrolls
+the nearest vertical scroller around that view until the view's top sits
+at the scroller's top:
+
+- **Links.** `link(route = …, anchor = "team")` carries the fragment; its
+  web `href` is `/about#team` (the name percent-encoded where it has to
+  be). On an `external` link the `anchor` prop is a compile error: put the
+  `#fragment` in the URL.
+- **Code.** `navigate(url)` takes `path`, `path#name` or `#name` (the
+  showing screen) and returns whether a navigator took it. It goes
+  through the same routing as an inbound link.
+- **First load and deep links.** The launch URL's fragment (a cold start,
+  or the page's own URL on web) and a warm deep link's fragment scroll to
+  the anchor once its screen has mounted and laid out.
+
+**The offset.** Two props move where the anchor stops, with CSS's
+meaning, and they add up: `scroll_view(scroll_padding_top = px)` is the
+band at the top of the scroller that its content scrolls under (a sticky
+header), and `view(scroll_margin_top = px)` is the anchor's own gap above
+it. Both are reactive and read when the scroll happens. The header's
+height belongs to the scroller because every anchor in it sits under the
+same header. The margin is per section. SSR and web also write them as
+`scroll-padding-top` / `scroll-margin-top`, so the browser's own jump to
+`#team` before hydration stops in the same place.
+
+**Rules.**
+
+- An anchor in a sideways-only scroller moves the vertical scroller
+  around it. Its scroller's horizontal offset is left alone.
+- The URL keeps the fragment. Going to another screen pushes
+  `/about#team`. Going to an anchor on the screen that is already showing
+  only scrolls and replaces the current history entry with the fragment,
+  so Back doesn't step through sections.
+- The scroll waits for its anchor. If the target screen mounts its
+  anchor later (after its data loads), the scroll happens when that
+  anchor lays out. A navigation without a fragment cancels a pending one,
+  and so does Back.
+- When two mounted anchors share a name, the one mounted last wins.
+- The jump is instant, like the browser's own fragment jump.
+
+**Per backend.** SSR and web emit `id="team"` and the two CSS properties,
+so plain `#team` links work before hydration. Native backends keep a
+table from name to view and measure both frames in window coordinates
+(`absolute_frame`). That covers web, macOS, iOS, Android, Linux,
+Windows and the GPU engine. The terminal, CPU and Roku backends
+report no frames, so an anchor there sets the URL but doesn't scroll. In
+`idealyst dev`, the anchor's name and both offsets reach the client, but
+the scroll itself does not run there yet, because frames aren't proxied
+over the dev wire.
+
+Back restoring each entry's scroll position is separate work: a history
+walk is a navigation without a fragment, so it cancels any pending
+anchor, and the navigators' own per-entry offset record is where it will
+live.
 
 ### `when` / `switch` — structural conditionals
 

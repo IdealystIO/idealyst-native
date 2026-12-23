@@ -150,6 +150,8 @@ impl PartialEq for ScreenChrome {
 #[derive(Clone)]
 pub struct LinkActivator {
     activate: Rc<dyn Fn(&'static str, String, Box<dyn Any>)>,
+    /// Whether a navigator-relative URL names the screen showing now.
+    showing: Option<Rc<dyn Fn(&str) -> bool>>,
 }
 
 impl LinkActivator {
@@ -157,12 +159,34 @@ impl LinkActivator {
     /// `(route name, navigator-relative url, boxed params)` and must be
     /// handler-safe (stage, never mount).
     pub fn new(f: impl Fn(&'static str, String, Box<dyn Any>) + 'static) -> Self {
-        Self { activate: Rc::new(f) }
+        Self { activate: Rc::new(f), showing: None }
+    }
+
+    /// Tell anchored links which URL is showing: `showing(url)` is `true`
+    /// when the navigator-relative `url` (path and query) is the screen on
+    /// show. An anchored link to it then only scrolls, instead of
+    /// selecting it again (a swap no-op) or pushing a second copy (a
+    /// stack). Without it every anchored activation navigates.
+    pub fn with_showing(mut self, showing: impl Fn(&str) -> bool + 'static) -> Self {
+        self.showing = Some(Rc::new(showing));
+        self
     }
 
     /// Fire an activation for `(name, url, params)`.
     pub fn activate(&self, name: &'static str, url: String, params: Box<dyn Any>) {
         (self.activate)(name, url, params)
+    }
+
+    /// [`activate`](Self::activate) for a link with an in-page `anchor`:
+    /// navigates carrying the anchor, or, when `url` is the screen already
+    /// showing, only scrolls to it (see `handlers::nav_anchor`).
+    pub fn activate_anchored(&self, name: &'static str, url: String, params: Box<dyn Any>, anchor: &str) {
+        let anchor: Rc<str> = Rc::from(anchor);
+        if self.showing.as_ref().is_some_and(|showing| showing(&url)) {
+            crate::handlers::nav_anchor::reveal_in_place(anchor);
+        } else {
+            crate::handlers::nav_anchor::with_anchor(Some(anchor), || self.activate(name, url, params));
+        }
     }
 }
 

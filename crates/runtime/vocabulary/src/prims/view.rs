@@ -55,6 +55,23 @@ pub struct ViewPrim {
     /// The `on_mount` hooks, run after `ref_fill` and never on a host whose
     /// [`HostOutput`](crate::caps::HostOutput) is `Document` (SSR, email).
     pub on_mount: Option<Box<dyn FnOnce(ViewHandle)>>,
+    /// The in-page anchor props, boxed: few views carry them, and the
+    /// repeat fast path copies a `ViewPrim` per row
+    /// (`tests/payload_sizes.rs` pins its size).
+    pub anchor: Option<Box<ViewAnchor>>,
+}
+
+/// A view's in-page anchor (`view(anchor = "team", scroll_margin_top = 8.0)`).
+#[derive(Default)]
+pub struct ViewAnchor {
+    /// The anchor's name: a link or `navigate()` to `path#team` scrolls the
+    /// nearest vertical scroller to this view (`handlers::nav_anchor`).
+    /// Fixed at mount. `None` (only a margin was set): not an anchor.
+    pub name: Option<String>,
+    /// Gap kept above this view when it is scrolled to as an anchor, in
+    /// logical px (CSS `scroll-margin-top`). Adds to the scroller's
+    /// `scroll_padding_top`.
+    pub scroll_margin_top: Option<Value<f32>>,
 }
 
 /// The `pressable` primitive — tappable container. `disabled` drives
@@ -178,6 +195,11 @@ pub struct ScrollViewPrim {
     /// Three-state like its neighbours: `None` is silence and the
     /// backend's default stands.
     pub always_bounce: Option<bool>,
+    /// The band at the top of this scroller that a scroll to an anchor
+    /// inside it keeps clear, in logical px (CSS `scroll-padding-top`):
+    /// the height of a sticky header drawn over it. Adds to the anchor's
+    /// own `scroll_margin_top`. `None`: no band.
+    pub scroll_padding_top: Option<Value<f32>>,
     pub style: Option<StyleProp>,
     pub a11y: AccessibilityProps,
     pub ref_fill: Option<Box<dyn FnOnce(ScrollViewHandle)>>,

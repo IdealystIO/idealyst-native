@@ -11,6 +11,14 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **An inbound link's router receives the URL's fragment**
+  (`runtime-shared` minor; #3864). `inbound_link`'s router (the
+  navigators', or one installed with `install_router`) used to get the
+  path and query only. It now gets `path?query#fragment` when the URL has
+  a fragment, so a deep link to `/about#team` can scroll to that
+  section. A custom router that matches the whole string should split off
+  the `#…` first. [Deep links](docs/deep-links.md#3-how-a-url-maps-to-a-screen).
+
 - **A navigator outlet in a scroll view grows with its screen**
   (`runtime-vocabulary`, `runtime-shared` minor; #3855). An outlet with
   no style of its own always took `flex: 1 1 0` with `min-height: 0`.
@@ -2291,6 +2299,40 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `scroll_y` from `Default`.
 
 ### Added
+
+- **In-page anchors: `view(anchor)`, `#fragment` links and `navigate()`**
+  (`runtime-vocabulary`, `runtime-macros-expand`, `wire` minor;
+  `runtime-shared`, `backend-ssr`, `backend-web`, `backend-linux`,
+  `backend-windows`, `dev-server`, `dev-client`, `host-mock`,
+  `mcp-catalog`, `design-live` patch; #3864). `view(anchor = "team")`
+  names a section, and a URL ending in `#team` scrolls the nearest
+  vertical scroller around it until the section's top sits at the
+  scroller's top. That works on the same screen and across screens, on
+  first load and from a warm deep link, on every backend that reports
+  frames. `link(route = …, anchor = "team")` carries the
+  fragment (web `href` `/about#team`; a compile error on an `external`
+  link), and the new `navigate(url)` takes `path`, `path#name` or
+  `#name`. The offset has CSS's meaning and the two parts add up:
+  `scroll_view(scroll_padding_top = px)` is the sticky-header band and
+  `view(scroll_margin_top = px)` the section's own gap. Both are reactive.
+  SSR and web write `id="team"`, `scroll-padding-top` and
+  `scroll-margin-top`, so the browser's own jump before hydration agrees.
+  The URL keeps the fragment: another screen's anchor pushes
+  `/about#team`, while an anchor on the showing screen only scrolls and
+  replaces the current entry. The scroll waits until the anchor's screen
+  has mounted and laid out, and a later navigation without a fragment
+  cancels it. `UrlSyncService` gains a defaulted `show_fragment`, and
+  `ViewOps` / `ScrollOps` gain defaulted `set_anchor`,
+  `set_scroll_margin_top` and `set_scroll_padding_top`. Web, Linux and
+  Windows now answer `IntrospectionOps::absolute_frame` in every build,
+  not only robot builds. The terminal, CPU and Roku backends report no
+  frames, so an anchor there sets the URL but does not scroll. In
+  `idealyst dev` the anchor's name and offsets reach the client, but the
+  scroll does not run there. The dev wire gains `SetAnchor`,
+  `SetScrollMarginTop` and `SetScrollPaddingTop` (`PROTOCOL_VERSION` 36),
+  and the remote-component codec carries the new props (`CODEC_VERSION`
+  32). *Migration:* rebuild remote bundles and restart `idealyst dev`
+  clients. [In-page anchors](docs/primitives.md#in-page-anchors--viewanchor-and-fragment-links).
 
 - **The MCP catalog lists every primitive prop, and `view(container =
   true)` is an inline prop** (`runtime-macros-expand` minor;

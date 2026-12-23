@@ -514,6 +514,18 @@ impl caps::ViewOps for SsrBackend {
     fn make_view_handle(&self, node: &Self::Node) -> runtime_shared::ViewHandle {
         crate::animated::view_handle(node)
     }
+
+    /// The anchor's `id`, as the web view writes it: a `#name` URL jumps
+    /// to it in the first paint, before the bundle hydrates.
+    fn set_anchor(&mut self, node: &Self::Node, name: &str) {
+        node.borrow_mut().attrs.push(("id", name.to_string()));
+    }
+
+    /// CSS `scroll-margin-top`, so the browser's own jump to `#name`
+    /// stops where the framework's will.
+    fn set_scroll_margin_top(&mut self, node: &Self::Node, px: f32) {
+        crate::set_inline_style(node, "scroll-margin-top", &format!("{px}px"));
+    }
 }
 
 impl caps::InputOps for SsrBackend {}
@@ -1053,6 +1065,12 @@ impl caps::ScrollOps for SsrBackend {
         let node = nref(node);
         crate::apply_a11y_attrs(&node, a11y, None);
         node
+    }
+
+    /// CSS `scroll-padding-top` (the sticky-header band), so the browser's
+    /// own jump to `#name` agrees with the framework's.
+    fn set_scroll_padding_top(&mut self, node: &Self::Node, px: f32) {
+        crate::set_inline_style(node, "scroll-padding-top", &format!("{px}px"));
     }
 }
 

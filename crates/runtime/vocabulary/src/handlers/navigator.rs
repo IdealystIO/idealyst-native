@@ -360,11 +360,16 @@ fn at_outlet<R>(
 fn outlet_surface<H: NavCaps + 'static>(backend: &Rc<RefCell<H>>, outlet: Option<H::Node>) -> ScrollSurface {
     let Some(outlet) = outlet else { return ScrollSurface::new(|| (0.0, 0.0), |_, _| {}) };
     let (b, n) = (backend.clone(), outlet.clone());
+    let (fb, fnode) = (backend.clone(), outlet.clone());
     let backend = backend.clone();
     ScrollSurface::new(
         move || b.borrow().node_scroll(&n),
         move |x, y| backend.borrow_mut().set_node_scroll(&outlet, x, y),
     )
+    .with_geometry(super::nav_scroll::SurfaceGeometry {
+        frame: Box::new(move || fb.borrow().absolute_frame(&fnode)),
+        padding_top: Box::new(|| 0.0),
+    })
 }
 
 fn outlet_capture_record<N: Clone + 'static>(node: &N) {
@@ -918,7 +923,24 @@ pub mod url_sync {
         fn after_commit(&self, id: u64, kind: CommittedKind);
         /// Navigator teardown.
         fn deregister(&self, id: u64);
+        /// A navigation named an anchor on the screen already showing, so
+        /// no navigator moved and no command carried it
+        /// (`nav_anchor::reveal_in_place`). `fragment` is `#name`,
+        /// percent-encoded. A host with an address bar puts it on the
+        /// CURRENT entry (a replace: an entry pushed outside the
+        /// navigators' own history record would desync their
+        /// programmatic pops).
+        ///
+        /// Default: no-op (no URL surface).
+        #[allow(unused_variables)]
+        fn show_fragment(&self, fragment: &str) {}
     }
+
+    /// The fragment (`#name`, percent-encoded) the navigation being
+    /// dispatched right now carries, or `None`. Read it in
+    /// [`UrlSyncService::before_command`] and append it to the URL the
+    /// command writes, so the address bar keeps `path#name`.
+    pub use super::super::nav_anchor::staging_fragment;
 
     runtime_tls::thread_local! {
         static SERVICE: RefCell<Option<Rc<dyn UrlSyncService>>> =
@@ -936,7 +958,7 @@ pub mod url_sync {
         SERVICE.with(|s| *s.borrow_mut() = None);
     }
 
-    pub(super) fn service() -> Option<Rc<dyn UrlSyncService>> {
+    pub(crate) fn service() -> Option<Rc<dyn UrlSyncService>> {
         SERVICE.with(|s| s.borrow().clone())
     }
 }
@@ -1101,6 +1123,31 @@ pub mod inbound {
     /// same URL would at launch — usually to the index — and reports
     /// `false` only when that is where the app already is.
     pub fn open_path(full: &str) -> bool {
+        // The fragment never routes: it names an anchor on the screen the
+        // rest opens (`nav_anchor`). A navigator that moves carries it to
+        // its commit; when none moves, the screen is already showing and
+        // the anchor is revealed in place.
+        let (full, anchor) = super::super::nav_anchor::split_fragment(full);
+        if split_query(full).0.is_empty() {
+            // `#team` alone: this page, whatever it is.
+            if let Some(name) = anchor {
+                super::super::nav_anchor::reveal_in_place(name);
+                return true;
+            }
+        }
+        let moved = Cell::new(false);
+        let landed = super::super::nav_anchor::with_anchor(anchor.clone(), || route_live(full, &moved));
+        if let Some(name) = anchor {
+            if landed && !moved.get() {
+                super::super::nav_anchor::reveal_in_place(name);
+            }
+        }
+        landed
+    }
+
+    /// [`open_path`]'s routing over the live navigators; sets `moved` when
+    /// it staged a command.
+    fn route_live(full: &str, moved: &Cell<bool>) -> bool {
         let (path, query) = split_query(full);
         let mut navs: Vec<Rc<LiveNav>> =
             LIVE.with(|l| l.borrow().iter().map(|(_, n)| n.clone()).collect());
@@ -1127,6 +1174,7 @@ pub mod inbound {
                 (url_sync::NavSyncKind::Stack, true) => NavCommand::Replace { name, url, params, query },
                 (url_sync::NavSyncKind::Stack, false) => NavCommand::Push { name, url, params, query },
             };
+            moved.set(true);
             (nav.dispatch)(cmd, (!leaf).then(|| link.clone()));
         }
         landed
@@ -1651,6 +1699,37 @@ fn resolve_initial(config: &NavConfig, base: &str) -> InitialResolution {
 /// every screen it will show (`ScreenNav::is_shown` asks it too). Read
 /// once here rather than at each later screen realize, before this
 /// navigator's own screens provide a `ScreenNav` of their own.
+/// Whether a navigator-relative link URL names the screen this navigator
+/// shows now (path and query). An anchored route link to it only scrolls:
+/// a stack would otherwise push a second copy of the screen.
+fn showing(base: String, active_path: Signal<String>, active_query: Signal<QueryParams>) -> impl Fn(&str) -> bool {
+    move |url| {
+        let (path, query) = split_query(url);
+        url_key(&join_path(&base, path)) == url_key(&active_path.peek()) && query == active_query.peek()
+    }
+}
+
+/// Move the app to `url`, an app path (`/about`, `/items/4?tab=notes`,
+/// `/about#team`, or `#team` for this page). The live navigators go where
+/// the same link arriving from outside would take them: each navigator
+/// whose slice of the path changed moves with its forward verb (a swap
+/// selects, a stack pushes), and a navigator whose slice is unchanged
+/// stays put.
+///
+/// A `#fragment` names an in-page anchor (`view(anchor = …)`): once the
+/// screen shows and has been laid out, its nearest vertical scroller moves
+/// so the anchor sits at the top, less `scroll_padding_top` and
+/// `scroll_margin_top`. On web the address bar keeps the fragment. When
+/// the path is the screen already showing, nothing navigates and it only
+/// scrolls.
+///
+/// Returns whether a navigator took the path (or, for `#name` alone,
+/// `true`). Staged like every navigation: it commits on the world's next
+/// flush, which a framework-wrapped handler runs for you.
+pub fn navigate(url: &str) -> bool {
+    inbound::open_path(url)
+}
+
 fn enclosing_screen() -> Option<crate::prims::ScreenNav> {
     runtime_world::inject::<crate::prims::ScreenNav>().filter(|n| n.active_route.is_alive())
 }
@@ -1989,6 +2068,9 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
         let screens = shared.screens.clone();
         let history = history.clone();
         Rc::new(move |cmd, link| {
+            // A navigation with a fragment arms its anchor; any other
+            // supersedes an armed one (`nav_anchor`).
+            super::nav_anchor::note_dispatch();
             // Last-driven navigator = the inspector's "current".
             #[cfg(feature = "robot")]
             crate::robot::mark_active_navigator(nav_id);
@@ -2034,6 +2116,7 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
             let (path, query) = split_query(&url);
             dispatch(NavCommand::Select { name, url: path.to_string(), params, query });
         })
+        .with_showing(showing(base.clone(), active_path, active_query))
     };
     *shared.link_activator.borrow_mut() = Some(link_activator.clone());
 
@@ -2107,6 +2190,9 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
             // Centralized post-navigation layout guarantee.
             H::schedule_layout_pass();
             shared.scroll.after_layout::<H>();
+            // After the restore above: an anchor named by the navigation
+            // is the newer intent (`nav_anchor`).
+            super::nav_anchor::after_commit::<H>();
         });
     }
 
@@ -2950,6 +3036,9 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
         let sync = sync.clone();
         let screens = shared.screens.clone();
         Rc::new(move |cmd, link| {
+            // A navigation with a fragment arms its anchor; any other
+            // supersedes an armed one (`nav_anchor`).
+            super::nav_anchor::note_dispatch();
             // Last-driven navigator = the inspector's "current".
             #[cfg(feature = "robot")]
             crate::robot::mark_active_navigator(nav_id);
@@ -2977,6 +3066,7 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
             let (path, query) = split_query(&url);
             dispatch(NavCommand::Push { name, url: path.to_string(), params, query });
         })
+        .with_showing(showing(base.clone(), active_path, active_query))
     };
     *shared.link_activator.borrow_mut() = Some(link_activator.clone());
 
@@ -3051,6 +3141,9 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
             }
             H::schedule_layout_pass();
             shared.scroll.after_layout::<H>();
+            // After the restore above: an anchor named by the navigation
+            // is the newer intent (`nav_anchor`).
+            super::nav_anchor::after_commit::<H>();
         });
     }
 

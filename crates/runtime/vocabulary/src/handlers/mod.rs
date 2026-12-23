@@ -30,6 +30,7 @@ use crate::prims::{
 mod graphics;
 mod lazy;
 mod media;
+pub(crate) mod nav_anchor;
 mod nav_scroll;
 mod navigator;
 mod portal;
@@ -46,9 +47,13 @@ pub use graphics::{mount_graphics, register_graphics};
 pub use lazy::{mount_lazy, register_lazy};
 pub use media::{mount_icon, mount_image, mount_link};
 pub use navigator::{
-    mount_navigator_outlet, mount_stack_navigator, mount_swap_navigator, register_navigator,
-    NavCaps,
+    mount_navigator_outlet, mount_stack_navigator, mount_swap_navigator, navigate,
+    register_navigator, NavCaps,
 };
+/// Test hook: forget every in-page anchor and armed fragment (see
+/// `nav_anchor`).
+#[doc(hidden)]
+pub use nav_anchor::reset_for_tests as reset_nav_anchors_for_tests;
 /// The platform-URL synchronization seam a URL-bearing host installs
 /// (see `navigator::url_sync`).
 pub use navigator::url_sync as nav_url_sync;
@@ -501,6 +506,10 @@ pub fn register_builtins_with<H: AllCaps + 'static, S: BuiltinSet>(registry: &mu
     runtime_scene::install_exit_defer(|ms, f| {
         Box::new(runtime_shared::scheduling::after_ms(ms as i32, f)) as Box<dyn std::any::Any>
     });
+    // An in-page anchor is measured after a layout pass; a `view` mount
+    // asks only for the caps it draws with, so the host's pass hooks are
+    // handed to `nav_anchor` here.
+    nav_anchor::install_layout_hooks(H::after_next_layout_pass, H::schedule_layout_pass);
     // Every primitive goes through `S`'s method — NOT an `if S::FLAG`.
     // That distinction is the whole mechanism; see `BuiltinSet`.
     S::view(registry);

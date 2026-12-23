@@ -141,7 +141,10 @@ pub mod wasm;
 /// - 30: [`Node::Link`] carries `target`.
 /// - 31: [`Node::Image`] carries `srcset`, `loading`, `fetch_priority`
 ///   and `size`.
-pub const CODEC_VERSION: u32 = 31;
+/// - 32: [`Node::View`] carries `anchor` and `scroll_margin_top`,
+///   [`Node::Link`] carries `anchor`, and [`Node::ScrollView`] carries
+///   `scroll_padding_top`.
+pub const CODEC_VERSION: u32 = 32;
 
 /// A bundle-side callback id. Local to one bundle: a host serving several
 /// bundles holds one [`host::Link`] per bundle.
@@ -212,6 +215,9 @@ pub enum Node {
         /// the app's handle id, and only where the app's host runs mount
         /// hooks (CODEC_VERSION 29).
         on_mount: Option<Cb>,
+        /// `anchor = "…"` and `scroll_margin_top = …` (CODEC_VERSION 32).
+        anchor: Option<String>,
+        scroll_margin_top: Option<Val<f32>>,
         children: Vec<Node>,
     },
     Pressable {
@@ -275,6 +281,8 @@ pub enum Node {
         external: bool,
         /// Where it opens on web (CODEC_VERSION 30).
         target: runtime_shared::primitives::link::LinkTarget,
+        /// A route link's in-page anchor (CODEC_VERSION 32).
+        anchor: Option<String>,
         on_activate: Option<Cb>,
         children: Vec<Node>,
     },
@@ -360,6 +368,8 @@ pub enum Node {
         safe_area: Option<u8>,
         bounces: Option<bool>,
         always_bounce: Option<bool>,
+        /// `scroll_padding_top = …` (CODEC_VERSION 32).
+        scroll_padding_top: Option<Val<f32>>,
         children: Vec<Node>,
     },
     /// A static `for` lowering: `row` takes a `usize`, replies a [`Node`].

@@ -1029,6 +1029,23 @@ impl caps::ViewOps for WebBackend {
     fn make_view_handle(&self, node: &Self::Node) -> runtime_shared::ViewHandle {
         WebBackend::make_view_handle_impl(self, node)
     }
+
+    /// The anchor's `id` (the same attribute SSR writes, so an adopted
+    /// node keeps it): the browser's own `#name` handling — a fragment
+    /// typed in the address bar, `:target` — finds the element.
+    fn set_anchor(&mut self, node: &Self::Node, name: &str) {
+        if let Some(el) = web_glue::JsCast::dyn_ref::<web_glue::dom::Element>(node) {
+            let _ = el.set_attribute("id", name);
+        }
+    }
+
+    /// CSS `scroll-margin-top`, so the browser's own jump to `#name` stops
+    /// where the framework's does.
+    fn set_scroll_margin_top(&mut self, node: &Self::Node, px: f32) {
+        if let Some(el) = web_glue::JsCast::dyn_ref::<web_glue::dom::HtmlElement>(node) {
+            let _ = el.style().set_property("scroll-margin-top", &format!("{px}px"));
+        }
+    }
 }
 
 impl caps::InputOps for WebBackend {
@@ -1626,6 +1643,14 @@ impl caps::ScrollOps for WebBackend {
 
     fn apply_scroll_view_bounces(&mut self, node: &Self::Node, bounces: bool) {
         WebBackend::apply_scroll_view_bounces_impl(self, node, bounces)
+    }
+
+    /// CSS `scroll-padding-top` (the sticky-header band), so the
+    /// browser's own jump to `#name` agrees with the framework's.
+    fn set_scroll_padding_top(&mut self, node: &Self::Node, px: f32) {
+        if let Some(el) = web_glue::JsCast::dyn_ref::<web_glue::dom::HtmlElement>(node) {
+            let _ = el.style().set_property("scroll-padding-top", &format!("{px}px"));
+        }
     }
 }
 
@@ -2327,7 +2352,10 @@ impl caps::IntrospectionOps for WebBackend {
         runtime_shared::ViewOps::frame(&crate::WebViewOps, node as &dyn Any)
     }
 
-    #[cfg(feature = "robot")]
+    // In every build, not only robot ones: in-page anchors (`nav_anchor`)
+    // measure the anchor against its scroller with it, and gated it left
+    // `navigate("#name")` a no-op in shipped apps
+    // (`anchor_tests::anchor_writes_id_and_offsets_and_navigate_scrolls_to_it`).
     fn absolute_frame(&self, node: &Self::Node) -> Option<ViewportRect> {
         runtime_shared::ViewOps::absolute_frame(&crate::WebViewOps, node as &dyn Any)
     }

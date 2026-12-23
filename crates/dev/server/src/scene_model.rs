@@ -61,6 +61,9 @@ pub struct SceneModel {
     node_container: HashSet<NodeId>,
     /// Nodes with `AttachStates` wired up.
     node_attach_states: HashSet<NodeId>,
+    /// A node's latest `SetAnchor`, `SetScrollMarginTop` and
+    /// `SetScrollPaddingTop`, keyed by node and which of the three.
+    node_anchor: HashMap<(NodeId, u8), Command>,
     /// Per-node `SetDisabled` value.
     node_disabled: HashMap<NodeId, bool>,
     /// A focusable view's latest `InstallOwnFocusHandler`,
@@ -444,6 +447,15 @@ impl SceneModel {
             Command::MarkContainer { node } => {
                 self.node_container.insert(*node);
             }
+            Command::SetAnchor { node, .. } => {
+                self.node_anchor.insert((*node, 0), cmd.clone());
+            }
+            Command::SetScrollMarginTop { node, .. } => {
+                self.node_anchor.insert((*node, 1), cmd.clone());
+            }
+            Command::SetScrollPaddingTop { node, .. } => {
+                self.node_anchor.insert((*node, 2), cmd.clone());
+            }
             Command::AttachStates { node } => {
                 self.node_attach_states.insert(*node);
             }
@@ -773,6 +785,9 @@ impl SceneModel {
         self.parent_of.remove(&node);
         self.node_style.remove(&node);
         self.node_container.remove(&node);
+        for kind in 0..3 {
+            self.node_anchor.remove(&(node, kind));
+        }
         self.node_attach_states.remove(&node);
         self.node_disabled.remove(&node);
         self.node_focus.remove(&node);
@@ -986,6 +1001,13 @@ impl SceneModel {
         for id in &node_ids {
             if self.node_container.contains(id) {
                 out.push(Command::MarkContainer { node: *id });
+            }
+            // In-page anchor name and offsets: attributes of the node,
+            // order-free against its children and styles.
+            for kind in 0..3 {
+                if let Some(cmd) = self.node_anchor.get(&(*id, kind)) {
+                    out.push(cmd.clone());
+                }
             }
         }
         for id in &node_ids {
@@ -1432,6 +1454,38 @@ mod tests {
         model.apply(&Command::ReleaseNode { node });
         assert!(model.retired_styles.is_empty(), "releasing the node frees its overlay styles");
         assert!(!model.node_container.contains(&node), "and its container mark");
+    }
+
+    /// A reconnecting client rebuilds the scene from the snapshot: an
+    /// anchor's name and both offsets must come back with it (the web
+    /// client's `id` is what a `#name` reaches before the app scrolls),
+    /// keeping only the latest of each, and go when the node does.
+    #[test]
+    fn snapshot_replays_anchor_name_and_scroll_offsets() {
+        let mut model = SceneModel::new();
+        let (scroller, view) = (wire::NodeId(1), wire::NodeId(2));
+        model.apply(&Command::CreateView { id: scroller, a11y: Default::default() });
+        model.apply(&Command::CreateView { id: view, a11y: Default::default() });
+        model.apply(&Command::Insert { parent: scroller, child: view });
+        model.apply(&Command::SetAnchor { node: view, name: "team".into() });
+        model.apply(&Command::SetScrollMarginTop { node: view, px: 8.0 });
+        model.apply(&Command::SetScrollMarginTop { node: view, px: 12.0 });
+        model.apply(&Command::SetScrollPaddingTop { node: scroller, px: 72.0 });
+        model.apply(&Command::Finish { root: scroller });
+
+        let snap = model.snapshot_commands();
+        let has = |pred: &dyn Fn(&Command) -> bool| snap.iter().filter(|c| pred(c)).count();
+        assert_eq!(has(&|c| matches!(c, Command::SetAnchor { node, name } if *node == view && name == "team")), 1);
+        assert_eq!(has(&|c| matches!(c, Command::SetScrollMarginTop { node, .. } if *node == view)), 1);
+        assert_eq!(
+            has(&|c| matches!(c, Command::SetScrollMarginTop { node, px } if *node == view && *px == 12.0)),
+            1,
+            "the latest margin wins"
+        );
+        assert_eq!(has(&|c| matches!(c, Command::SetScrollPaddingTop { node, px } if *node == scroller && *px == 72.0)), 1);
+
+        model.apply(&Command::ReleaseNode { node: view });
+        assert!(!model.node_anchor.keys().any(|(n, _)| *n == view), "released with its node");
     }
 
     /// Bound check: once the styled node is released, the retired style is

@@ -377,6 +377,8 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
             on_focus_change,
             on_file_drop,
             on_mount,
+            anchor,
+            scroll_margin_top,
             children,
         } => {
             let (test_id, style, a11y, fill) = self::common(conn, common);
@@ -413,6 +415,12 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                     a11y,
                     ref_fill: fill_handle(conn, fill, Held::View),
                     on_mount: fill_handle(conn, on_mount, Held::View),
+                    anchor: (anchor.is_some() || scroll_margin_top.is_some()).then(|| {
+                        Box::new(crate::prims::ViewAnchor {
+                            name: anchor,
+                            scroll_margin_top: scroll_margin_top.map(|v| value(conn, v)),
+                        })
+                    }),
                 }),
                 build_all(conn, children)?,
             )
@@ -525,7 +533,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                 Vec::new(),
             )
         }
-        Node::Link { common, url, route, external, target, on_activate, children } => {
+        Node::Link { common, url, route, external, target, anchor, on_activate, children } => {
             let (test_id, style, a11y, fill) = self::common(conn, common);
             runtime_scene::item(
                 PrimCell::new(LinkPrim {
@@ -538,6 +546,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                         name: intern(&name),
                         make_params: Rc::new(|| Box::new(ParamsFromUrl) as Box<dyn std::any::Any>),
                     }),
+                    anchor,
                     style,
                     a11y,
                     ref_fill: fill_handle(conn, fill, Held::Link),
@@ -670,6 +679,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
             safe_area,
             bounces,
             always_bounce,
+            scroll_padding_top,
             children,
         } => {
             let (test_id, style, a11y, fill) = self::common(conn, common);
@@ -686,6 +696,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                     safe_area: safe_area.map(SafeAreaSides),
                     bounces,
                     always_bounce,
+                    scroll_padding_top: scroll_padding_top.map(|v| value(conn, v)),
                     style,
                     a11y,
                     ref_fill: fill_handle(conn, fill, Held::ScrollView),

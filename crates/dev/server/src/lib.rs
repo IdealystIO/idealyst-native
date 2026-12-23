@@ -2422,6 +2422,18 @@ impl WireRecordingBackend {
         state.emit(Command::MarkContainer { node: *node });
     }
 
+    pub fn set_anchor(&mut self, node: &NodeId, name: &str) {
+        self.inner.borrow_mut().emit(Command::SetAnchor { node: *node, name: name.to_string() });
+    }
+
+    pub fn set_scroll_margin_top(&mut self, node: &NodeId, px: f32) {
+        self.inner.borrow_mut().emit(Command::SetScrollMarginTop { node: *node, px });
+    }
+
+    pub fn set_scroll_padding_top(&mut self, node: &NodeId, px: f32) {
+        self.inner.borrow_mut().emit(Command::SetScrollPaddingTop { node: *node, px });
+    }
+
     pub fn register_stylesheet(&mut self, rules: &[Rc<StyleRules>]) {
         let mut state = self.inner.borrow_mut();
         for r in rules {

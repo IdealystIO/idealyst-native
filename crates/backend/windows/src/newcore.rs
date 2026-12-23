@@ -102,7 +102,6 @@ use runtime_shared::primitives;
 use runtime_shared::primitives::image::{ImageErrorHandler, ImageLoadHandler};
 #[cfg(feature = "robot")]
 use runtime_shared::introspect::NativeNode;
-#[cfg(feature = "robot")]
 use runtime_shared::primitives::portal::ViewportRect;
 use runtime_shared::{
     Action, Color, ColorScheme, FileDropHandler, HoverHandler, Platform, StyleRules, TouchHandler, WheelHandler,
@@ -1526,7 +1525,7 @@ impl caps::IntrospectionOps for WindowsBackend {
             .map(|(x, y, width, height)| ViewportRect { x, y, width, height })
     }
 
-    #[cfg(feature = "robot")]
+    // In every build: in-page anchors (`nav_anchor`) measure with it.
     fn absolute_frame(&self, node: &Self::Node) -> Option<ViewportRect> {
         self.node_abs_frame(node.id)
             .map(|(x, y, width, height)| ViewportRect { x, y, width, height })

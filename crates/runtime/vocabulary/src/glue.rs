@@ -1097,6 +1097,9 @@ pub use primitives::navigator::{Route, RouteParams, Screen};
 pub use primitives::navigator::{screen_query, screen_state, QueryParams, ScreenState};
 // The live side of the same state, for a mounted screen.
 pub use crate::prims::ScreenNav;
+/// Move the app to an app URL (`navigate("/about#team")`); a `#fragment`
+/// scrolls to that anchor. See `handlers::navigate`.
+pub use crate::handlers::navigate;
 pub use primitives::overlay::{anchored_overlay, overlay};
 pub use primitives::presence::presence;
 pub use primitives::scroll_view::scroll_view;
@@ -1891,6 +1894,23 @@ impl GlueView {
         self
     }
 
+    /// Name this view as an in-page anchor (`anchor = "team"`): a link or
+    /// `navigate()` to `path#team` scrolls the nearest vertical scroller
+    /// so this view sits at its top. Web and SSR write it as the element's
+    /// `id`. Fixed at mount.
+    pub fn anchor(mut self, name: impl Into<String>) -> Self {
+        self.b = self.b.anchor(name);
+        self
+    }
+
+    /// Gap kept above this view when it is scrolled to as an anchor, in
+    /// logical px (CSS `scroll-margin-top`); adds to the scroller's
+    /// `scroll_padding_top`. Live.
+    pub fn scroll_margin_top(mut self, px: impl IntoValue<f32>) -> Self {
+        self.b = self.b.scroll_margin_top(px);
+        self
+    }
+
     pub fn container(mut self) -> Self {
         self.b = self.b.container();
         self
@@ -2503,6 +2523,14 @@ pub mod primitives {
                 self
             }
 
+            /// The band at the top of this scroller a scroll to an anchor
+            /// keeps clear, in logical px (CSS `scroll-padding-top`): the
+            /// height of a sticky header drawn over it. Live.
+            pub fn scroll_padding_top(mut self, px: impl IntoValue<f32>) -> Self {
+                self.b = self.b.scroll_padding_top(px);
+                self
+            }
+
             /// Fill `r` with the mounted node's handle.
             pub fn bind(mut self, r: super::super::Ref<ScrollViewHandle>) -> Self {
                 self.b = self.b.on_handle(move |h| crate::glue::fill_ref_while_mounted(r, h));
@@ -2609,6 +2637,15 @@ pub mod primitives {
             /// in this one. Native ignores it.
             pub fn target(mut self, target: LinkTarget) -> Self {
                 self.b = self.b.target(target);
+                self
+            }
+
+            /// The in-page anchor a route link scrolls to
+            /// (`link(route = …, anchor = "team")`): the href gains
+            /// `#team`, and the destination screen opens scrolled to its
+            /// `view(anchor = "team")`. Fixed at mount.
+            pub fn anchor(mut self, name: impl Into<String>) -> Self {
+                self.b = self.b.anchor(name);
                 self
             }
         }

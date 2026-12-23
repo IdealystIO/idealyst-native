@@ -72,6 +72,8 @@ mod navigator_outlet_fill_tests;
 #[cfg(test)]
 mod image_hints_tests;
 #[cfg(test)]
+mod anchor_tests;
+#[cfg(test)]
 mod portal_layer_tests;
 #[cfg(test)]
 mod text_link_tests;

@@ -106,6 +106,10 @@ pub struct LinkPrim {
     pub on_activate: Option<Rc<dyn Fn()>>,
     /// In-app route destination (see [`RouteLink`]).
     pub route_link: Option<RouteLink>,
+    /// The in-page anchor a route link scrolls to once its screen shows
+    /// (`link(route = …, anchor = "team")`, a `path#team` URL). `None`:
+    /// the screen opens at its top.
+    pub anchor: Option<String>,
     pub style: Option<StyleProp>,
     pub a11y: AccessibilityProps,
     pub ref_fill: Option<Box<dyn FnOnce(LinkHandle)>>,

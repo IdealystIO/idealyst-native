@@ -99,7 +99,9 @@ pub(crate) fn install_history_port(port: HistoryPort) {
 /// still runs on the path — every consumer splits with `split_query`.
 fn pathname() -> String {
     if let Some(p) = HISTORY_PORT.with(|p| p.borrow().as_ref().map(|p| (p.current_path)())) {
-        return p;
+        // The fake's current entry may carry a fragment; `location`'s
+        // `pathname` + `search` never do, and routing must not see one.
+        return p.split('#').next().unwrap_or("").to_string();
     }
     web_glue::dom::window()
         .and_then(|w| {
@@ -110,6 +112,27 @@ fn pathname() -> String {
             Some(format!("{path}{search}"))
         })
         .unwrap_or_else(|| "/".to_string())
+}
+
+/// The current entry's fragment, `#name` or `""`: what the address bar
+/// shows after the path and query. Kept when this module rewrites the
+/// entry it boots on, so a cold load of `/about#team` keeps its anchor
+/// (`nav_anchor` reads it from the launch URL and scrolls there).
+fn current_hash() -> String {
+    if let Some(p) = HISTORY_PORT.with(|p| p.borrow().as_ref().map(|p| (p.current_path)())) {
+        return p.find('#').map(|i| p[i..].to_string()).filter(|h| h.len() > 1).unwrap_or_default();
+    }
+    web_glue::dom::window().and_then(|w| w.location().hash().ok()).unwrap_or_default()
+}
+
+/// `url` with the fragment the dispatch being written carries
+/// (`nav_url_sync::staging_fragment`), so the address bar keeps
+/// `path#name` for a navigation to an anchor.
+fn with_staging_fragment(url: String) -> String {
+    match runtime_vocabulary::handlers::nav_url_sync::staging_fragment() {
+        Some(fragment) => url + &fragment,
+        None => url,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -606,7 +629,7 @@ impl UrlSyncService for WebUrlSync {
                 // this tab wrote), and the push links the deep-link entry
                 // to it, so a programmatic pop from the deep link knows
                 // its exact landing.
-                let full = pathname();
+                let full = pathname() + &current_hash();
                 replace_state(&reg.initial_full_path);
                 push_state(&full);
                 entry.history.borrow_mut().push(HistoryEntry {
@@ -621,7 +644,11 @@ impl UrlSyncService for WebUrlSync {
                 // kept — see `js_write_entry`) WITHOUT rewriting the path —
                 // replacing with our own slice would clobber a nested
                 // navigator's remainder on a cold deep link.
-                replace_state(&pathname());
+                //
+                // The fragment survives: on a cold load it names the
+                // anchor the page opens at (`nav_anchor`), and the
+                // address bar must keep showing it.
+                replace_state(&(pathname() + &current_hash()));
             }
             *entry.active_owned.borrow_mut() = entry.owned_of(&reg.active_path);
         }
@@ -687,18 +714,18 @@ impl UrlSyncService for WebUrlSync {
                 });
                 *entry.active_owned.borrow_mut() = owned;
                 *entry.active_query.borrow_mut() = query.clone();
-                history_op(HistoryOp::Push(with_query(url, query)));
+                history_op(HistoryOp::Push(with_staging_fragment(with_query(url, query))));
             }
             NavCommand::Replace { url, query, .. } => {
                 *entry.active_owned.borrow_mut() = entry.owned_of(url);
                 *entry.active_query.borrow_mut() = query.clone();
-                history_op(HistoryOp::Replace(with_query(url, query)));
+                history_op(HistoryOp::Replace(with_staging_fragment(with_query(url, query))));
             }
             NavCommand::Reset { url, query, .. } => {
                 entry.history.borrow_mut().clear();
                 *entry.active_owned.borrow_mut() = entry.owned_of(url);
                 *entry.active_query.borrow_mut() = query.clone();
-                history_op(HistoryOp::Replace(with_query(url, query)));
+                history_op(HistoryOp::Replace(with_staging_fragment(with_query(url, query))));
             }
             NavCommand::Pop => {
                 // The handler commits the pop on the flush; we move the
@@ -730,6 +757,14 @@ impl UrlSyncService for WebUrlSync {
             }
             CommittedKind::Forward | CommittedKind::Other => {}
         }
+    }
+
+    /// An anchor on the screen already showing: the current entry gains
+    /// the fragment in place. A replace, not a push: an entry this module
+    /// didn't record would put every later programmatic pop's
+    /// `history.back()` one entry short.
+    fn show_fragment(&self, fragment: &str) {
+        history_op(HistoryOp::Replace(pathname() + fragment));
     }
 
     fn deregister(&self, id: u64) {
@@ -3144,6 +3179,56 @@ mod tests {
         let t = text_of(&mount);
         assert!(t.contains("ITEM INDEX"), "swap followed the pop to its index: {t}");
         assert!(!t.contains("ITEM TAB"), "initial-route screen released: {t}");
+        stop();
+    }
+
+    // -----------------------------------------------------------------
+    // In-page anchors (#3864): the address bar keeps `path#name`.
+    // -----------------------------------------------------------------
+
+    /// Regression: the cold-start claim replaced the boot entry with the
+    /// bare path ("clears a stray hash"), so a shared `/#team` link lost
+    /// its fragment as the app booted. It names the anchor the page opens
+    /// at now, and stays.
+    #[wasm_bindgen_test]
+    fn regression_anchor_cold_load_keeps_the_fragment() {
+        // The page is one thread: no armed anchor from a neighbour.
+        runtime_vocabulary::handlers::reset_nav_anchors_for_tests();
+        let (_mount, sim) = setup_sim("/#team");
+        let _nav = boot_swap_app();
+        assert_eq!(sim.borrow().current(), "/#team", "log: {:?}", sim.borrow().log);
+        stop();
+    }
+
+    /// A navigation to another screen's anchor pushes `path#name`.
+    #[wasm_bindgen_test]
+    fn anchor_navigate_pushes_the_path_with_its_fragment() {
+        // The page is one thread: no armed anchor from a neighbour.
+        runtime_vocabulary::handlers::reset_nav_anchors_for_tests();
+        let (mount, sim) = setup_sim("/");
+        let _nav = boot_swap_app();
+        assert!(runtime_vocabulary::handlers::navigate("/settings#team"));
+        crate::newcore::flush_sync();
+        assert!(text_of(&mount).contains("SETTINGS CONTENT"));
+        assert!(sim.borrow().log.contains(&"push:/settings#team".to_string()), "log: {:?}", sim.borrow().log);
+        assert_eq!(sim.borrow().current(), "/settings#team");
+        stop();
+    }
+
+    /// The screen already showing: no history entry (the navigators'
+    /// programmatic pops count on their own record), the fragment goes on
+    /// the current one.
+    #[wasm_bindgen_test]
+    fn anchor_on_the_showing_screen_replaces_in_place() {
+        // The page is one thread: no armed anchor from a neighbour.
+        runtime_vocabulary::handlers::reset_nav_anchors_for_tests();
+        let (_mount, sim) = setup_sim("/");
+        let _nav = boot_swap_app();
+        let pushes = sim.borrow().pushes();
+        assert!(runtime_vocabulary::handlers::navigate("/#team"));
+        crate::newcore::flush_sync();
+        assert_eq!(sim.borrow().pushes(), pushes, "log: {:?}", sim.borrow().log);
+        assert_eq!(sim.borrow().current(), "/#team");
         stop();
     }
 }

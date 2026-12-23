@@ -150,15 +150,30 @@ pub fn deliver(raw_url: &str) -> bool {
 /// [`deliver`] does for a link nobody intercepted. Public so an
 /// interceptor that held a link (an auth gate) can route it later.
 ///
+/// The router gets the route path WITH the link's fragment
+/// (`/about#team`): the fragment never routes, but it names the in-page
+/// anchor the opened screen scrolls to, so a shared section link lands on
+/// the section.
+///
 /// Returns whether a navigator took the link; `false` when no router is
 /// installed (no navigator ever mounted) or no navigator's routes match.
 /// Staged, like [`deliver`].
 pub fn route(raw_url: &str) -> bool {
     let router = INGRESS.with(|cell| cell.borrow().router.clone());
     match router {
-        Some(router) => router(&route_path(raw_url)),
+        Some(router) => router(&routed_with_fragment(raw_url)),
         None => false,
     }
+}
+
+/// [`route_path`] plus the URL's non-empty fragment, as written.
+fn routed_with_fragment(raw_url: &str) -> String {
+    let mut path = route_path(raw_url);
+    if let Some((_, fragment)) = raw_url.trim().split_once('#').filter(|(_, f)| !f.is_empty()) {
+        path.push('#');
+        path.push_str(fragment);
+    }
+    path
 }
 
 /// Watch every warm link. See [`deliver`] for the order.
@@ -186,7 +201,8 @@ pub fn intercept(f: impl Fn(&str) -> bool + 'static) -> Registration {
 
 /// Install the router [`route`] hands app paths to (idempotent replace).
 /// The vocabulary's navigator registration installs it; the closure
-/// returns whether a navigator took the path.
+/// returns whether a navigator took the path. The path is
+/// `/path?query`, plus `#fragment` when the link has one.
 pub fn install_router(router: Rc<dyn Fn(&str) -> bool>) {
     INGRESS.with(|cell| cell.borrow_mut().router = Some(router));
 }
@@ -320,6 +336,23 @@ mod tests {
             assert_eq!(*routed.borrow(), vec!["/items/7".to_string()]);
             // A warm link is not the launch link.
             assert_eq!(launch_url(), None);
+        });
+    }
+
+    /// The fragment names the in-page anchor the screen opens at
+    /// (#3864), so the router must see it; the empty one names nothing.
+    #[test]
+    fn route_hands_the_router_the_fragment() {
+        fresh(|| {
+            let routed = Rc::new(RefCell::new(Vec::<String>::new()));
+            let r = routed.clone();
+            install_router(Rc::new(move |p| {
+                r.borrow_mut().push(p.to_string());
+                true
+            }));
+            assert!(route("https://example.com/about?x=1#team"));
+            assert!(route("myapp://about#"));
+            assert_eq!(*routed.borrow(), vec!["/about?x=1#team".to_string(), "/about".to_string()]);
         });
     }
 

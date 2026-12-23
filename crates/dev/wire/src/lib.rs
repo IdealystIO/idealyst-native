@@ -68,7 +68,7 @@ pub use payload_serde::{
 /// [`WireStyleRules`] carries every `StyleRules` property; the
 /// conversions on both ends are exhaustive destructures, so a new
 /// property cannot compile until it crosses (see `WireStyleRules`).
-pub const PROTOCOL_VERSION: u32 = 35;
+pub const PROTOCOL_VERSION: u32 = 36;
 
 
 /// Alias retained for code/docs that reference `WIRE_VERSION` rather
@@ -1098,6 +1098,27 @@ pub enum Command {
     /// meaningful alongside [`Command::ApplyStyledVariants`].
     MarkContainer {
         node: NodeId,
+    },
+    /// Name the node as an in-page anchor (PROTOCOL_VERSION 36). Mirrors
+    /// `ViewOps::set_anchor`: a web client writes it as the element's
+    /// `id`. The anchor lookup a `#name` scroll uses lives in the app's
+    /// vocabulary, not on the wire.
+    SetAnchor {
+        node: NodeId,
+        name: String,
+    },
+    /// The gap kept above an anchor when it is scrolled to, logical px
+    /// (PROTOCOL_VERSION 36). Mirrors `ViewOps::set_scroll_margin_top`.
+    SetScrollMarginTop {
+        node: NodeId,
+        px: f32,
+    },
+    /// The band at a scroll view's top an anchor scroll keeps clear,
+    /// logical px (PROTOCOL_VERSION 36). Mirrors
+    /// `ScrollOps::set_scroll_padding_top`.
+    SetScrollPaddingTop {
+        node: NodeId,
+        px: f32,
     },
     /// Hook up native state events for the node (hover, press,
     /// focus). The app reports state transitions via

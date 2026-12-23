@@ -401,6 +401,14 @@ impl caps::ViewOps for WireRecordingBackend {
     fn make_view_handle(&self, node: &Self::Node) -> runtime_shared::ViewHandle {
         WireRecordingBackend::make_view_handle(self, node)
     }
+
+    fn set_anchor(&mut self, node: &Self::Node, name: &str) {
+        WireRecordingBackend::set_anchor(self, node, name)
+    }
+
+    fn set_scroll_margin_top(&mut self, node: &Self::Node, px: f32) {
+        WireRecordingBackend::set_scroll_margin_top(self, node, px)
+    }
 }
 
 impl caps::InputOps for WireRecordingBackend {
@@ -753,6 +761,10 @@ impl caps::ScrollOps for WireRecordingBackend {
         a11y: &AccessibilityProps,
     ) -> Self::Node {
         WireRecordingBackend::create_scroll_view(self, axis, on_scroll, a11y)
+    }
+
+    fn set_scroll_padding_top(&mut self, node: &Self::Node, px: f32) {
+        WireRecordingBackend::set_scroll_padding_top(self, node, px)
     }
 
 

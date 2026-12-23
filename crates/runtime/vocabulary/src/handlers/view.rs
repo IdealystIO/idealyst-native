@@ -31,6 +31,13 @@ where
 {
     let backend = cx.backend().clone();
     let mut node = backend.borrow_mut().create_view(&prim.a11y);
+    // Before the children: an anchor's scroller is the one around THIS
+    // view (`nav_scroll::innermost_vertical`, read at registration), and a
+    // child anchor registering later must not shadow a same-named parent's
+    // mount order by accident.
+    if let Some(crate::prims::ViewAnchor { name: Some(name), scroll_margin_top }) = prim.anchor.take().map(|a| *a) {
+        mount_anchor(&backend, &node, name, scroll_margin_top);
+    }
     // A focusable view's key, text and own-focus handlers, scope-guarded
     // (`callback_guard`) before the backend or the robot holds them.
     let keys = prim.focusable.is_some().then(|| {
@@ -159,6 +166,36 @@ where
         }
     }
     node
+}
+
+/// A view's in-page anchor: the backend names the node (web/SSR `id`),
+/// the margin follows its live value, and `nav_anchor` keeps the lookup
+/// every backend scrolls by.
+fn mount_anchor<H>(
+    backend: &Rc<std::cell::RefCell<H>>,
+    node: &H::Node,
+    name: String,
+    margin: Option<Value<f32>>,
+) where
+    H: ViewOps + IntrospectionOps,
+{
+    backend.borrow_mut().set_anchor(node, &name);
+    // The margin as the scroll reads it: the last value the binding saw,
+    // so a reveal never subscribes the after-layout hook to anything.
+    let margin_now = Rc::new(Cell::new(0.0f32));
+    if let Some(margin) = margin {
+        let (b, n, now) = (backend.clone(), node.clone(), margin_now.clone());
+        bind_value(margin, move |px: &f32| {
+            now.set(*px);
+            b.borrow_mut().set_scroll_margin_top(&n, *px);
+        });
+    }
+    let (b, n) = (backend.clone(), node.clone());
+    super::nav_anchor::register(
+        name,
+        Box::new(move || b.borrow().absolute_frame(&n)),
+        Box::new(move || margin_now.get()),
+    );
 }
 
 /// A focusable view's handlers, already scope-guarded.
@@ -521,20 +558,43 @@ where
     // changes screen (`nav_scroll`). Writes go through the handle, not
     // `set_node_scroll` under a borrow, for the reason given at the robot
     // registration above.
+    // The band a scroll to an anchor in here keeps clear (CSS
+    // `scroll-padding-top`), as the scroll reads it: the binding's last
+    // value. Bound before the children so a reveal during their mount
+    // already sees it.
+    let padding_now = Rc::new(Cell::new(0.0f32));
+    if let Some(padding) = prim.scroll_padding_top {
+        let (b, n, now) = (backend.clone(), node.clone(), padding_now.clone());
+        bind_value(padding, move |px: &f32| {
+            now.set(*px);
+            b.borrow_mut().set_scroll_padding_top(&n, *px);
+        });
+    }
     let surface = {
         let (b, n) = (backend.clone(), node.clone());
+        let (fb, fnode) = (backend.clone(), node.clone());
         let handle = backend.borrow().make_scroll_view_handle(&node);
         super::nav_scroll::ScrollSurface::new(
             move || b.borrow().node_scroll(&n),
             move |x, y| handle.scroll_to(x, y),
         )
+        .with_geometry(super::nav_scroll::SurfaceGeometry {
+            frame: Box::new(move || fb.borrow().absolute_frame(&fnode)),
+            padding_top: Box::new(move || padding_now.get()),
+        })
     };
     {
         // A vertical (or two-axis) scroller's children lay out along its
         // unbounded axis: scroll content, which an outlet in here reads
-        // to grow with its screen (`outlet_fill_rules`).
-        let content = prim.axis != runtime_shared::primitives::scroll_view::ScrollAxis::Horizontal;
-        let _enclosing = super::nav_scroll::enclose(super::nav_scroll::ScrollTarget::surface(surface), content);
+        // to grow with its screen (`outlet_fill_rules`). A sideways-only
+        // one is still the navigators' innermost surface, but an anchor
+        // inside it looks past it for a scroller that moves vertically.
+        let target = super::nav_scroll::ScrollTarget::surface(surface);
+        let _enclosing = if prim.axis == runtime_shared::primitives::scroll_view::ScrollAxis::Horizontal {
+            super::nav_scroll::enclose_horizontal(target)
+        } else {
+            super::nav_scroll::enclose(target, true)
+        };
         cx.realize_children_into(&mut node, children);
     }
     if let Some(style) = prim.style {

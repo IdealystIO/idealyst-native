@@ -444,6 +444,7 @@ fn sandboxed_link(prim: LinkPrim, policy: Rc<crate::sandbox::PrimPolicy>) -> Lin
         target: runtime_shared::primitives::link::LinkTarget::SameWindow,
         on_activate: Some(on_activate),
         route_link: None,
+        anchor: None,
         ..prim
     }
 }
@@ -455,6 +456,14 @@ where
     let backend = cx.backend().clone();
     let initial_url = initial_of(&prim.url);
     let route_name = prim.route_link.as_ref().map(|r| r.name).unwrap_or("");
+    // A route link's anchor rides its activation (`nav_anchor`) and its
+    // href (`path#anchor`), so a modified click or a copied link lands on
+    // the same section. Only a route link has a screen to scroll.
+    let anchor = prim.anchor.filter(|_| prim.route_link.is_some());
+    let href = match &anchor {
+        Some(name) => format!("{initial_url}{}", super::nav_anchor::fragment_suffix(name)),
+        None => initial_url.clone(),
+    };
     let on_activate: Rc<dyn Fn()> = match (prim.on_activate, prim.route_link) {
         (Some(cb), _) => cb,
         (None, Some(route_link)) => {
@@ -466,7 +475,11 @@ where
             let url = initial_url.clone();
             Rc::new(move || {
                 if let Some(activator) = &ambient {
-                    activator.activate(route_link.name, url.clone(), (route_link.make_params)());
+                    let params = (route_link.make_params)();
+                    match &anchor {
+                        Some(name) => activator.activate_anchored(route_link.name, url.clone(), params, name),
+                        None => activator.activate(route_link.name, url.clone(), params),
+                    }
                 }
             })
         }
@@ -488,7 +501,7 @@ where
     let config = LinkConfig {
         route: route_name,
         new_tab: prim.target.opens_new_tab(&initial_url, prim.external),
-        url: initial_url,
+        url: href,
         external: prim.external,
         on_activate: alive.wrap0(on_activate),
     };

@@ -73,6 +73,17 @@ pub trait ScrollOps: Host {
     #[allow(unused_variables)]
     fn set_node_scroll(&mut self, node: &Self::Node, x: f32, y: f32) {}
 
+    /// The band at the top of scroll view `node` that an anchor scroll
+    /// keeps clear, in logical px (CSS `scroll-padding-top`): the height
+    /// of a sticky header drawn over the scroller. Called at mount and
+    /// again when a live value changes.
+    ///
+    /// Default: no-op. The vocabulary applies the band itself when it
+    /// scrolls to an anchor (`handlers::nav_anchor`); a document host
+    /// writes it as CSS so the browser's own jump to `#name` agrees.
+    #[allow(unused_variables)]
+    fn set_scroll_padding_top(&mut self, node: &Self::Node, px: f32) {}
+
     /// Whether the scroller may travel PAST its content and spring
     /// back (iOS rubber-banding, Android's glow/stretch, the browser's
     /// scroll-chaining bounce).

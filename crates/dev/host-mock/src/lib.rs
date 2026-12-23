@@ -1064,6 +1064,14 @@ impl caps::ViewOps for HostMock {
         // `ViewOps::set_animated_f32` (drain via `take_animated_log`).
         runtime_shared::ViewHandle::new(Rc::new(*node), &RECORDING_VIEW_OPS)
     }
+
+    fn set_anchor(&mut self, node: &Node, name: &str) {
+        self.s.rec("set_anchor", format!("set_anchor n{node} {name}"));
+    }
+
+    fn set_scroll_margin_top(&mut self, node: &Node, px: f32) {
+        self.s.rec("set_scroll_margin_top", format!("set_scroll_margin_top n{node} {px}"));
+    }
 }
 
 impl caps::InputOps for HostMock {
@@ -1657,6 +1665,10 @@ impl caps::ScrollOps for HostMock {
 
     fn apply_scroll_view_bounces(&mut self, node: &Node, bounces: bool) {
         self.s.rec("bounces", format!("bounces n{node} {bounces}"));
+    }
+
+    fn set_scroll_padding_top(&mut self, node: &Node, px: f32) {
+        self.s.rec("set_scroll_padding_top", format!("set_scroll_padding_top n{node} {px}"));
     }
 
     fn apply_scroll_view_always_bounce(&mut self, node: &Node, always: bool) {

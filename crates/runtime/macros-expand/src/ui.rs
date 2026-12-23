@@ -1211,6 +1211,8 @@ const VIEW_BUILDER_PROPS: &[&str] = &[
     "on_focus_change",
     "on_file_drop",
     "preserves_focus",
+    "anchor",
+    "scroll_margin_top",
     "bind",
 ];
 
@@ -1305,6 +1307,7 @@ const SCROLL_VIEW_BUILDER_PROPS: &[&str] = &[
     "bounces",
     "always_bounce",
     "safe_area",
+    "scroll_padding_top",
     // One rule for every primitive: `bind = r` lowers inline (not
     // builder-only, which let `view(bind = r)` compile and be dropped).
     "bind",
@@ -1319,7 +1322,7 @@ const GRAPHICS_BUILDER_ONLY: &[(&str, &str)] = &[(
     "`on_handle` takes a `FnOnce(GraphicsHandle)` — chain `.on_handle(…)` after the call",
 )];
 
-const LINK_BUILDER_PROPS: &[&str] = &["url", "on_activate", "target"];
+const LINK_BUILDER_PROPS: &[&str] = &["url", "on_activate", "target", "anchor"];
 
 const PRESENCE_BUILDER_PROPS: &[&str] = &["present", "enter", "exit"];
 
@@ -1455,6 +1458,12 @@ const CONFLICTING_PROPS: &[(&str, &[&str], &[&str], &str)] = &[
         &["external"],
         &["route", "params"],
         "an `external` link ignores `route`/`params` — an off-app link has no route",
+    ),
+    (
+        "link",
+        &["external"],
+        &["anchor"],
+        "an `external` link has no screen to scroll — put the `#fragment` in its URL",
     ),
     (
         "flat_list",

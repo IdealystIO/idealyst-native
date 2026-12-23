@@ -285,6 +285,7 @@ pub fn link() -> LinkBuilder {
             target: LinkTarget::Auto,
             on_activate: None,
             route_link: None,
+            anchor: None,
             style: None,
             a11y: AccessibilityProps::default(),
             ref_fill: None,
@@ -339,6 +340,15 @@ impl LinkBuilder {
     /// first URL. Native backends ignore it.
     pub fn target(mut self, target: LinkTarget) -> Self {
         self.prim.target = target;
+        self
+    }
+
+    /// The in-page anchor a route link scrolls to (`view(anchor = …)` on
+    /// the destination screen). The href gains `#name`, and activating
+    /// the link scrolls to the anchor once the screen shows; on the
+    /// screen already showing it only scrolls. Fixed at mount.
+    pub fn anchor(mut self, name: impl Into<String>) -> Self {
+        self.prim.anchor = Some(name.into());
         self
     }
 

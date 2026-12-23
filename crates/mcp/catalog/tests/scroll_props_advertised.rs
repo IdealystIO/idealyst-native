@@ -30,6 +30,7 @@ fn scroll_view_advertises_its_behavioural_props() {
         "bounces",
         "always_bounce",
         "safe_area",
+        "scroll_padding_top",
     ] {
         assert!(names.contains(&want), "scroll_view is missing `{want}`; has {names:?}");
     }
