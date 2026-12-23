@@ -896,6 +896,14 @@ design-mcp = { path = "crates/design/mcp", version = "4.0.0", registry = "idealy
 # check: 14.7 GB clean at full debuginfo, 9.8 GB with this. Native
 # wrappers the CLI generates copy these settings; `idealyst dev --web`
 # sets its own debuginfo level through `--config`.
+#
+# On macOS every compile names its objects with a fresh suffix and leaves
+# the previous set behind (20.8 GB in 285,000 files in one checkout), so
+# `scripts/prune-target.py` deletes those no binary's debug map names. The
+# other settings were measured on the runtime-layout and idea-ui lib tests:
+# `off` loses file:line in workspace backtraces; `packed` keeps it and
+# leaves no objects, but added 4-6 s to an idea-ui test rebuild (8-12 s
+# unpacked) and writes a 141 MB dSYM per test binary.
 [profile.dev]
 opt-level = "z"
 debug = "line-tables-only"

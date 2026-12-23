@@ -4,6 +4,9 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -107,6 +110,98 @@ class PruneTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             prune(self.target, True)
         self.assertTrue(self.old[1].exists())
+
+
+@unittest.skipUnless(sys.platform == "darwin" and shutil.which("rustc"), "needs rustc on macOS")
+class DeadObjectTest(unittest.TestCase):
+    """Real rustc builds with the dev profile's `split-debuginfo = "unpacked"`."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.target = Path(tmp.name).resolve()
+        self.debug = self.target / "debug"
+        self.deps = self.debug / "deps"
+        for folder in (self.deps, self.debug / ".fingerprint"):
+            folder.mkdir(parents=True)
+        self.source = self.target / "lib.rs"
+
+    def build(self, kind, name, *args):
+        subprocess.run(["rustc", "--edition=2021", "--crate-name", name, *kind,
+                        "-g", "-Csplit-debuginfo=unpacked", "-Cextra-filename=-" + "0" * 16,
+                        f"-Cincremental={self.debug / 'incremental'}", "--out-dir", str(self.deps),
+                        *args, str(self.source)], check=True, cwd=self.target)
+
+    def rebuild(self, kind, name):
+        for n in (1, 2, 3):
+            self.source.write_text(f"pub fn value() -> u32 {{ {n} }}\n"
+                                   "#[test] fn fails() { assert_eq!(value(), 0); }\n")
+            self.build(kind, name)
+
+    def age(self):
+        for f in self.deps.iterdir():
+            os.utime(f, (1, 1))
+
+    def objects(self):
+        return set(self.deps.glob("*.rcgu.o"))
+
+    def assert_only_cache_anchors_left(self, dead):
+        """Of the dead objects, only one name per inode the cache shares stays."""
+        inodes = [o.stat().st_ino for o in dead]
+        self.assertEqual(len(inodes), len(set(inodes)))
+        self.assertTrue(all(o.stat().st_nlink > 1 for o in dead))
+
+    def test_rebuilds_leave_stale_rcgu_sets_3960(self):
+        self.rebuild(["--test"], "app")
+        binary = self.deps / ("app-" + "0" * 16)
+        live = tool["debug_map"](str(binary))
+        before = self.objects()
+        stale = {o for o in before if o.name not in live}
+        self.assertTrue(stale, "rustc no longer leaves old objects: this pruning can go")
+        self.age()
+        prune(self.target, True)
+        self.assertLess(len(self.objects()), len(before))
+        self.assertTrue(before - stale <= self.objects(), "a live object was deleted")
+        self.assert_only_cache_anchors_left(self.objects() - (before - stale))
+        # The binary's DWARF is all still there: a panic names its file and line.
+        run = subprocess.run([str(binary)], capture_output=True, text=True,
+                             env=dict(os.environ, RUST_BACKTRACE="1"))
+        self.assertRegex(run.stdout + run.stderr, r"at \S*lib\.rs:2")
+        # Once the cache is gone the anchors are garbage too.
+        shutil.rmtree(self.debug / "incremental")
+        self.age()
+        prune(self.target, True)
+        self.assertEqual(self.objects(), before - stale)
+
+    def test_a_rebuilt_binary_is_read_again(self):
+        self.rebuild(["--test"], "app")
+        self.age()
+        prune(self.target, True)
+        self.source.write_text("pub fn value() -> u32 { 4 }\n"
+                               "#[test] fn fails() { assert_eq!(value(), 0); }\n")
+        self.build(["--test"], "app")
+        live = tool["debug_map"](str(self.deps / ("app-" + "0" * 16)))
+        self.age()
+        prune(self.target, True)
+        own = {n for n in live if n.startswith("app-") and n.endswith(".rcgu.o")}
+        self.assertTrue(own)
+        self.assertTrue(own <= {o.name for o in self.objects()}, "a stale cached map was trusted")
+
+    def test_library_objects_are_all_dead(self):
+        self.rebuild(["--crate-type=rlib"], "dep")
+        before = self.objects()
+        self.assertTrue(before)
+        self.age()
+        prune(self.target, True)
+        self.assert_only_cache_anchors_left(self.objects())
+        self.assertLess(len(self.objects()), len(before))
+        self.assertTrue((self.deps / ("libdep-" + "0" * 16 + ".rlib")).is_file())
+
+    def test_recent_objects_survive(self):
+        self.rebuild(["--crate-type=rlib"], "dep")
+        before = self.objects()
+        prune(self.target, True)
+        self.assertEqual(self.objects(), before)
 
 
 if __name__ == "__main__":

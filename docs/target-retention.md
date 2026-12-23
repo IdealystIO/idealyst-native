@@ -37,6 +37,29 @@ files with surviving hard links. Snapshots, clones and concurrent writes
 elsewhere can change the observed free-space delta. Run
 `python3 scripts/test_prune_target.py` to exercise the policy on fixtures.
 
+## Dead codegen objects (macOS)
+
+With `split-debuginfo = "unpacked"`, a binary's DWARF stays in the
+`.rcgu.o` files it was linked from, named in its debug map (`nm -ap`, the
+`OSO` entries). rustc names each compile's objects with a fresh suffix and
+never removes the earlier ones, so every rebuild leaves a set behind. A
+library's objects are also members of its rlib, which is what a dependent
+binary's debug map names, so its loose copies are read by nothing.
+
+The script reads the debug map of every executable and dylib in the profile
+and deletes the objects in `deps` and `examples` that none of them names and
+that are older than the three-hour window. So every binary on disk keeps
+file:line in its backtraces. If any map cannot be read, no object is
+deleted. Where a dead object is also hard-linked from `incremental` and no
+live name shares it, one name stays until that cache is gone, because it is
+what ties the cache to its unit.
+
+Reading a few thousand binaries takes minutes, so each map is cached in
+`target/debug/.prune-debug-maps.json` under the binary's inode, size and
+modification time, and the cache is filled before the locks are taken.
+Reading a new binary can refresh its access time, which keeps its unit for
+one more window.
+
 ## CLI builds
 
 [Native wrapper retention](registry.md#generated-wrappers),
