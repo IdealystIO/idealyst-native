@@ -452,6 +452,42 @@ mod tests {
         assert_eq!(n.get(), 2, "a click after a canceled press is a new activation");
     }
 
+    /// Regression: a drag handle inside a pressable (a split's resize grip)
+    /// claims its gesture, and the release's `click` still reached the
+    /// pressable, so every drag also activated it (#3951). Native gives the
+    /// press to the claiming view alone.
+    #[wasm_bindgen_test]
+    fn regression_3951_a_claimed_drag_does_not_press_the_enclosing_pressable() {
+        crate::tests::install_mount();
+        let mut backend = WebBackend::new("#app");
+        let doc = web_glue::dom::window().unwrap().document().unwrap();
+        let (n, on_press) = counter();
+        let outer = backend.create_pressable_impl(on_press, &Default::default());
+        doc.get_element_by_id("app").unwrap().append_child(&outer).unwrap();
+        let grip = doc.create_element("div").unwrap();
+        outer.append_child(&grip).unwrap();
+        let claim = Rc::new(Cell::new(true));
+        let claims = claim.clone();
+        backend.install_touch_handler_impl(
+            &grip.clone().unchecked_into(),
+            Rc::new(move |_| if claims.get() { TouchResponse::CLAIMED } else { TouchResponse::IGNORED }),
+        );
+        let release = || {
+            pointer(&grip, "pointerdown", 0, false);
+            pointer(&grip, "pointerup", 0, false);
+        };
+
+        release();
+        click(&grip, 1);
+        assert_eq!(n.get(), 0, "the claimed release is the grip's alone");
+        click(&grip, 0);
+        assert_eq!(n.get(), 1, "a click with no gesture behind it still activates");
+        claim.set(false);
+        release();
+        click(&grip, 1);
+        assert_eq!(n.get(), 2, "an unclaimed release presses the pressable as before");
+    }
+
     /// The press must not reach ancestors: neither an enclosing
     /// release-mode pressable (through the release's bubbling `click`) nor an
     /// ancestor `on_touch` (through the `pointerdown`).

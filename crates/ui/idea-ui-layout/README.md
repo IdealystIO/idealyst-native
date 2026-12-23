@@ -13,7 +13,7 @@ the MCP as `describe(kind: "guide", name: "layouts")`). The rules it is built to
 
 | | Components |
 |---|---|
-| The app | `AppFrame` (`FrameSurface::Flat`, `Raised`), `SidebarToggle` |
+| The app | `AppFrame` (`FrameSurface::Flat`, `Raised`; `resize` for a dragged sidebar), `SidebarToggle` |
 | The toolbar | `Toolbar` (`start`, `end`, `below`), `ToolbarTabs`, `ToolbarSearch`, `ToolbarButton` |
 | The frame | `Page` (`PageVariant::Content`, `Table`, `Blank`), `PageHeader`, `PageFrame`, `PinnedPane` |
 | Layouts | `SplitView` (`SplitMode::Nav`, `Detail`, `Inspector`), `Flow` |

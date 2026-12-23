@@ -63,6 +63,9 @@ pub struct LayoutLabels {
     /// handle ([`SplitResize`](crate::SplitResize)), the rule a drag or the
     /// arrow keys move.
     pub resize_split: String,
+    /// The accessible name of the handle that resizes the
+    /// [`AppFrame`](crate::AppFrame)'s sidebar.
+    pub resize_sidebar: String,
     /// The default of a [`Flow`](crate::Flow)'s `labels`.
     pub flow: FlowLabels,
 }
@@ -84,6 +87,7 @@ impl LayoutLabels {
             failed_to_load: "Couldn't load this list".to_string(),
             retry: "Retry".to_string(),
             resize_split: "Resize".to_string(),
+            resize_sidebar: "Resize sidebar".to_string(),
             flow: FlowLabels::english(),
         }
     }

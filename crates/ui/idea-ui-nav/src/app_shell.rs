@@ -50,7 +50,9 @@
 //! an inline rule beats the `@media` pin overlay, so the pinned-or-not
 //! decision for those rules moves into Rust (`sidebar_pinned`), and the
 //! SSR first paint of a reactive-width shell is laid out for the dump's
-//! viewport rather than the reader's until hydration.
+//! viewport rather than the reader's until hydration. A width dragged by
+//! the pointer passes `resizing` while the drag runs, so it is followed at
+//! once, and a saved width passes `sheet_width`.
 
 use idea_ui::{Surface, SurfaceColor};
 use runtime_core::{
@@ -120,6 +122,17 @@ pub struct AppShellProps {
     /// the width live (a collapsible rail) — see the module docs for what
     /// that trades away on SSR first paint.
     pub width: f32,
+    /// A live `width` is being dragged: the panel and the content follow
+    /// it at once. Otherwise a change eases over [`SIDEBAR_SLIDE_MS`], which
+    /// under a pointer would trail it. Nothing reads it for a static width.
+    pub resizing: bool,
+    /// With a live `width`, the width the shell's sheets are built for.
+    /// Default: `width`'s value at build. Pass a constant when that value is
+    /// the reader's (a saved width): under `--premint-only` a sheet for a
+    /// width the build's crawl never saw has no CSS. Nothing reads it for a
+    /// static width.
+    #[prop(static)]
+    pub sheet_width: Option<f32>,
     /// The main content — the navigator outlet and everything around it.
     /// Moved out of props by `#[component(children)]`.
     pub children: Vec<Element>,
@@ -133,6 +146,8 @@ impl Default for AppShellProps {
             is_open: runtime_core::signal(false),
             pin_at: Reactive::Static(Breakpoint::Lg),
             width: Reactive::Static(280.0),
+            resizing: Reactive::Static(false),
+            sheet_width: None,
             children: Vec::new(),
         }
     }
@@ -151,7 +166,14 @@ pub fn AppShell(props: AppShellProps) -> Element {
     // The sheets bake THIS value; a live width overrides it inline below.
     let width_live = !props.width.is_static();
     let width_prop = props.width;
-    let width = width_prop.get();
+    let width = match props.sheet_width {
+        Some(sheets) if width_live => sheets,
+        _ => width_prop.get(),
+    };
+    let resizing = props.resizing;
+    // Under a drag every geometry transition is zeroed, inline, so the
+    // edge stays under the pointer.
+    let at_once = || Some(Transition::new(0, Easing::Linear));
     let content = props.children;
     let sidebar = props.sidebar;
 
@@ -252,6 +274,7 @@ pub fn AppShell(props: AppShellProps) -> Element {
     // width. The sheet's transition still animates the inline change.
     let content_style = {
         let width_prop = width_prop.clone();
+        let resizing = resizing.clone();
         move || {
             let app = StyleApplication::new(content_sheet.clone());
             if !width_live {
@@ -260,6 +283,7 @@ pub fn AppShell(props: AppShellProps) -> Element {
             let offset = if sidebar_pinned(pin_at) { width_prop.get() } else { 0.0 };
             app.with_inline(StyleRules {
                 margin_left: Some(Length::Px(offset).into()),
+                margin_left_transition: resizing.get().then(at_once).flatten(),
                 ..Default::default()
             })
         }
@@ -284,6 +308,8 @@ pub fn AppShell(props: AppShellProps) -> Element {
                 left: Some(Length::Px(0.0).into()),
                 right: Some(Length::Px(0.0).into()),
                 bottom: Some(Length::Px(0.0).into()),
+                // A scrim darkens whatever is behind it, in every theme.
+                // idealyst-lint-disable-next-line theme-only -- a scrim is black by definition
                 background: Some(Tokenized::Literal(Color("#000000".into()))),
                 opacity: Some(Tokenized::Literal(0.0)),
                 pointer_events: Some(PointerEvents::None),
@@ -408,6 +434,8 @@ pub fn AppShell(props: AppShellProps) -> Element {
                     } else {
                         -w
                     }))]),
+                    width_transition: resizing.get().then(at_once).flatten(),
+                    transform_transition: resizing.get().then(at_once).flatten(),
                     ..Default::default()
                 });
             }
@@ -493,7 +521,7 @@ mod tests {
     use idea_theme::testing::{commit, with_test_world};
     use idea_ui::test_support::{classify, P, TStyle};
     use std::rc::Rc;
-    use runtime_core::{resolve_style, text};
+    use runtime_core::resolve_style;
 
     /// Resolve a part's style at the MOBILE base (no breakpoint overlay
     /// active) or with the `pin_at` overlay forced on — simulating
@@ -531,11 +559,12 @@ mod tests {
     fn shell(is_open: Signal<bool>) -> Element {
         AppShell(AppShellProps {
             test_id: None,
-            sidebar: vec![text("SIDEBAR").into()],
+            sidebar: vec![ui! { text { "SIDEBAR" } }],
             is_open,
             pin_at: Reactive::Static(Breakpoint::Lg),
             width: Reactive::Static(280.0),
-            children: vec![text("CONTENT").into()],
+            children: vec![ui! { text { "CONTENT" } }],
+            ..Default::default()
         })
     }
 
@@ -654,11 +683,12 @@ mod tests {
             let w = runtime_core::signal(280.0_f32);
             let shell = AppShell(AppShellProps {
                 test_id: None,
-                sidebar: vec![text("SIDEBAR").into()],
+                sidebar: vec![ui! { text { "SIDEBAR" } }],
                 is_open,
                 pin_at: Reactive::Static(Breakpoint::Lg),
                 width: Reactive::derive(move || w.get()),
-                children: vec![text("CONTENT").into()],
+                children: vec![ui! { text { "CONTENT" } }],
+                ..Default::default()
             });
             let (content, _, panel) = parts(shell);
 
@@ -755,6 +785,57 @@ mod tests {
         });
     }
 
+    /// A dragged width must not ease: the 240 ms slide would trail the
+    /// pointer. `resizing` zeroes the geometry transitions, and letting go
+    /// gives them back.
+    #[test]
+    fn a_resizing_shell_follows_its_width_at_once() {
+        with_test_world(|| {
+            let resizing = runtime_core::signal(false);
+            let w = runtime_core::signal(280.0_f32);
+            let (content, _, panel) = parts(AppShell(AppShellProps {
+                sidebar: vec![ui! { text { "SIDEBAR" } }],
+                width: Reactive::derive(move || w.get()),
+                resizing: Reactive::derive(move || resizing.get()),
+                sheet_width: Some(264.0),
+                children: vec![ui! { text { "CONTENT" } }],
+                ..Default::default()
+            }));
+            let ms = || {
+                let (c, p) = (resolve(&content, false), resolve(&panel, false));
+                [c.margin_left_transition, p.width_transition, p.transform_transition].map(|t| t.map(|t| t.duration_ms))
+            };
+            assert_eq!(ms(), [Some(SIDEBAR_SLIDE_MS); 3]);
+            resizing.set(true);
+            commit();
+            assert_eq!(ms(), [Some(0); 3]);
+            resizing.set(false);
+            commit();
+            assert_eq!(ms(), [Some(SIDEBAR_SLIDE_MS); 3]);
+        });
+    }
+
+    /// The sheets are built for `sheet_width`, the same classes whatever
+    /// width the reader saved, so the premint crawl has seen them.
+    #[test]
+    fn a_live_width_shell_builds_its_sheets_at_the_sheet_width() {
+        with_test_world(|| {
+            let classes = |saved: f32| {
+                let (_, _, panel) = parts(AppShell(AppShellProps {
+                    width: Reactive::derive(move || saved),
+                    sheet_width: Some(264.0),
+                    children: vec![ui! { text { "CONTENT" } }],
+                    ..Default::default()
+                }));
+                match panel {
+                    TStyle::AppFn(f) => f().preminted_class_list(),
+                    _ => panic!("the panel's style is a closure"),
+                }
+            };
+            assert_eq!(classes(264.0), classes(401.0));
+        });
+    }
+
     /// `pin_at = Xs` has no overlay axis: the BASE is the pinned layout at
     /// every width — panel in view and under the content, scrim inert
     /// even while `is_open` is true. The content was already offset for a
@@ -765,11 +846,12 @@ mod tests {
             let is_open = runtime_core::signal(true);
             let (content, scrim, panel) = parts(AppShell(AppShellProps {
                 test_id: None,
-                sidebar: vec![text("SIDEBAR").into()],
+                sidebar: vec![ui! { text { "SIDEBAR" } }],
                 is_open,
                 pin_at: Reactive::Static(Breakpoint::Xs),
                 width: Reactive::Static(280.0),
-                children: vec![text("CONTENT").into()],
+                children: vec![ui! { text { "CONTENT" } }],
+                ..Default::default()
             }));
             let panel = resolve(&panel, false);
             assert_eq!(translate_x(&panel), 0.0, "the column is in view");

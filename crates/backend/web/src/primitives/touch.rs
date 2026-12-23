@@ -147,6 +147,23 @@ pub(crate) fn install(node: &Node, handler: TouchHandler) {
     ensure_press_note();
     ensure_observer_net();
 
+    // A claimed gesture's release is this element's, but the browser still
+    // synthesizes a `click` after it, which bubbles to any press target
+    // around the element (a pressable round a drag handle would activate at
+    // the end of every drag). Native toolkits deliver the press to the
+    // claiming view alone, so that click is claimed here. An element's own
+    // press handler is left to run. `detail == 0` (`.click()`, assistive
+    // tech) has no gesture behind it and is never claimed.
+    let claimed_release: Rc<Cell<bool>> = Rc::default();
+    {
+        let claimed_release = claimed_release.clone();
+        crate::glue_dom::listen_for_element_lifetime(&element, "click", Default::default(), move |ev| {
+            if claimed_release.replace(false) {
+                crate::glue_dom::claim_press_from_ancestors(&ev);
+            }
+        });
+    }
+
     // Ending a gesture — `Ended` / `Cancelled` — is reachable by two routes:
     // this element's own `pointerup` / `pointercancel` listener, and the shared
     // window safety net (see [`WINDOW_NET`]) for a release that never reaches
@@ -159,11 +176,13 @@ pub(crate) fn install(node: &Node, handler: TouchHandler) {
         let active = active.clone();
         let captured = captured.clone();
         let origins = origins.clone();
+        let claimed_release = claimed_release.clone();
         Rc::new(move |ev: &PointerEvent, phase: TouchPhase| {
             let pid = ev.pointer_id();
             if !active.borrow_mut().remove(&pid) {
                 return;
             }
+            claimed_release.set(phase == TouchPhase::Ended && is_claimed(pid));
             release_claim(pid);
             captured.borrow_mut().remove(&pid);
             unregister_gesture(pid);
@@ -196,8 +215,11 @@ pub(crate) fn install(node: &Node, handler: TouchHandler) {
         let finish = finish.clone();
         let observing = observing.clone();
         let element_for_capture = element.clone();
+        let claimed_release = claimed_release.clone();
         crate::glue_dom::listen_for_element_lifetime(&element, "pointerdown", Default::default(), move |ev| {
             let ev: web_glue::dom::PointerEvent = web_glue::JsCast::unchecked_into(ev);
+            // A release whose click never came must not claim the next one.
+            claimed_release.set(false);
             // `button` is 0 for touch + pen contact + primary mouse; 2 is the
             // secondary press. On macOS, Ctrl-click IS the OS's secondary
             // press, but only Safari does that folding for us (`button == 2`
@@ -670,6 +692,10 @@ fn release_claim(pid: i32) {
     CLAIMED.with(|c| {
         c.borrow_mut().remove(&pid);
     });
+}
+
+fn is_claimed(pid: i32) -> bool {
+    CLAIMED.with(|c| c.borrow().contains(&pid))
 }
 
 fn any_claimed() -> bool {

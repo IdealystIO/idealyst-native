@@ -18,13 +18,16 @@
 //! resets. Below the width the regions sit beside each other at, there is
 //! no handle: the regions take their narrow forms as before, and the
 //! handle is disabled so focus skips it.
+//!
+//! [`AppFrame`](crate::AppFrame) takes the same [`SplitResize`] for its
+//! pinned sidebar, with the same handle on the sidebar's edge.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use idea_ui::tokens;
 use runtime_core::{
-    on_key, on_scope_drop, signal, ui, AppKeyEvent, Cursor, Element, IntoElement, KeyOutcome, LayoutSubscription, Length,
+    component, on_key, on_scope_drop, signal, ui, AppKeyEvent, Cursor, Element, IntoElement, KeyOutcome, LayoutSubscription, Length,
     PointerEvents, Position, Role, Signal, StyleRules, Tokenized, TouchEvent, TouchPhase, TouchResponse, ViewHandle,
 };
 
@@ -124,7 +127,7 @@ impl SplitResize {
     }
 
     /// The handle's accessible name. Default: the layout labels'
-    /// `resize_split`.
+    /// `resize_split`, or `resize_sidebar` on an [`AppFrame`](crate::AppFrame).
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(label.into());
         self
@@ -135,6 +138,12 @@ impl SplitResize {
     /// drag (the signal has those).
     pub fn on_end(mut self, f: impl Fn(f32) + 'static) -> Self {
         self.on_end = Some(Rc::new(f));
+        self
+    }
+
+    /// [`max`](Self::max) of `px` unless the app set one.
+    pub(crate) fn default_max(mut self, px: f32) -> Self {
+        self.max.get_or_insert(px);
         self
     }
 
@@ -178,6 +187,7 @@ pub(crate) fn dragged_width(resize: &SplitResize, start: f32, travel: f32, grow:
 }
 
 /// What the handle needs from the split it sits in.
+#[derive(Clone)]
 pub(crate) struct HandleSeat {
     /// The split's measured width, `0` until it lays out.
     pub split: Signal<f32>,
@@ -186,6 +196,11 @@ pub(crate) struct HandleSeat {
     /// The side region is on the left (Nav): its rule is its right edge,
     /// and moving right widens it.
     pub side_on_left: bool,
+    /// Set while a drag is under way.
+    pub dragging: Signal<bool>,
+    /// The handle's name where the [`SplitResize`] gives none.
+    pub label: String,
+    pub test_id: &'static str,
 }
 
 /// The side region's width as the split draws it.
@@ -214,12 +229,12 @@ pub(crate) fn measure_split(split: Signal<f32>) -> impl FnOnce(&ViewHandle) + 's
 }
 
 /// The handle: its strip, its drag, its keys.
-pub(crate) fn resize_handle(resize: SplitResize, seat: HandleSeat) -> Element {
-    let HandleSeat { split, shown, side_on_left } = seat;
+#[component]
+pub(crate) fn ResizeHandle(#[prop(required)] resize: SplitResize, #[prop(required)] seat: HandleSeat) -> Element {
+    let HandleSeat { split, shown, side_on_left, dragging, label: seat_label, test_id } = seat;
     let grow = if side_on_left { 1.0 } else { -1.0 };
     let hovered = signal(false);
     let focused = signal(false);
-    let dragging = signal(false);
 
     let end = {
         let on_end = resize.on_end.clone();
@@ -330,7 +345,7 @@ pub(crate) fn resize_handle(resize: SplitResize, seat: HandleSeat) -> Element {
             view(style = line_style) {}
         }.on_touch(touch)
     };
-    let label = resize.label.clone().unwrap_or_else(|| crate::layout_labels().resize_split.clone());
+    let label = resize.label.clone().unwrap_or(seat_label);
     // `pressable` is a builder, not a `ui!` tag: it is what makes the
     // handle a Tab stop. Enter or Space on it resets, the keyboard's
     // double press.
@@ -344,7 +359,7 @@ pub(crate) fn resize_handle(resize: SplitResize, seat: HandleSeat) -> Element {
         .on_focus(move |on| focused.set(on))
         .a11y_role(Role::Separator)
         .a11y_label(label)
-        .test_id("split-resize")
+        .test_id(test_id)
         .into_element()
 }
 

@@ -12,7 +12,7 @@ use runtime_core::{
 };
 
 use crate::page::{pin_rules, PageFrame};
-use crate::split_resize::{drawn_width, measure_split, resize_handle, HandleSeat, SplitResize};
+use crate::split_resize::{drawn_width, measure_split, HandleSeat, ResizeHandle, SplitResize};
 
 /// The first region's width beside the second in [`SplitMode::Nav`].
 pub const SPLIT_NAV_WIDTH: f32 = 240.0;
@@ -349,7 +349,15 @@ pub fn SplitView(props: SplitViewProps) -> Element {
                 SplitMode::Detail | SplitMode::Inspector => second_form(mode, at) == RegionForm::Side,
             }
         });
-        resize_handle(resize, HandleSeat { split, shown, side_on_left: mode == SplitMode::Nav })
+        let seat = HandleSeat {
+            split,
+            shown,
+            side_on_left: mode == SplitMode::Nav,
+            dragging: runtime_core::signal(false),
+            label: crate::layout_labels().resize_split.clone(),
+            test_id: "split-resize",
+        };
+        ui! { ResizeHandle(resize = resize, seat = seat) }
     });
     let side = ui! {
         view(style = SplitSideBody().inset(inset).seat(seat), safe_area = side_inset) { side }

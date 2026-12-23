@@ -27,6 +27,7 @@ use icons_lucide::{CLIPBOARD_CHECK, COLUMNS_2, FILE_TEXT, FOLDER, LAYERS, LIST, 
 use idea_ui::{install_idea_theme, light_theme, tone, typography_kind, Crumb, Select, SelectOption, Stack, StackGap, StackPadding, Typography};
 use idea_ui_layout::{
     AppFrame, FrameSurface, HeaderWayBack, SidebarCollapse, SidebarCount, SidebarItem, SidebarState, SidebarToggle,
+    SplitResize, SIDEBAR_WIDTH,
 };
 use runtime_core::{component, rx, signal, stylesheet, ui, Element, FlexDirection, IconData, Length, Signal};
 
@@ -134,6 +135,8 @@ pub(crate) struct Shell {
     /// The frame's look, by its id in [`SURFACES`]. One signal restyles
     /// the whole app; no screen reads it.
     pub surface: Signal<String>,
+    /// The pinned sidebar's width, as the reader dragged it.
+    pub sidebar_width: Signal<f32>,
 }
 
 impl Default for Shell {
@@ -142,6 +145,7 @@ impl Default for Shell {
             screen: signal(Demo::default()),
             sidebar: SidebarState::new(SidebarCollapse::Icons),
             surface: signal(SURFACES[0].0.to_string()),
+            sidebar_width: signal(SIDEBAR_WIDTH),
         }
     }
 }
@@ -195,6 +199,9 @@ pub fn app() -> Element {
                 sidebar = vec![ui! { Sidebar(shell = shell) }],
                 state = shell.sidebar,
                 surface = rx!(shell.frame_surface()),
+                // An app saves the width in `on_end` and seeds the signal
+                // from what it saved.
+                resize = Some(SplitResize::new(shell.sidebar_width).reset_to(SIDEBAR_WIDTH)),
             ) {
                 match screen.get() {
                     Demo::Content => { ContentScreen(shell = shell) }

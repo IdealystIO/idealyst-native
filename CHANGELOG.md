@@ -2515,6 +2515,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`AppFrame`'s sidebar is resized by dragging its edge**
+  (`idea-ui-layout`, `idea-ui-nav` minor; #3951).
+  `resize = Some(SplitResize::new(width))` gives the pinned sidebar the
+  handle a resizable `SplitView` has: drag, arrow keys, double press to
+  reset, `on_end` to save the width, between `min` (200) and `max`
+  (`SIDEBAR_RESIZE_MAX`, 480). `sidebar_width` now also takes a signal; an
+  `AppFrameProps` built as a struct literal wraps it in `Reactive::Static`.
+  `LayoutLabels` gains `resize_sidebar`, and `AppShellProps` gains
+  `resizing` and `sheet_width`.
+  [Layouts guide](crates/mcp/catalog/guides/layouts.md#a-sidebar-the-reader-resizes).
+
 - **`SelectOption::with_icon`** (`idea-ui` minor; #4151). A menu row in
   `Select` and `Autocomplete` can lead with an icon, hidden from assistive
   technology since the label names the row. The trigger and the input still
@@ -7895,6 +7906,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   nested expressions stay rust-analyzer's.
 
 ### Fixed
+
+- **A drag that a view claims no longer presses the pressable around it
+  on web** (`backend-web` patch; #3951). The release's `click` bubbled to
+  an enclosing `pressable`, so every drag of a resizable `SplitView`'s
+  handle put its width straight back. Native platforms already give the
+  press to the claiming view alone.
 
 - **The Robot finds a node by the label an overlay patch gave it**
   (`runtime-vocabulary`, `runtime-scene`; #4065). After a hot-reload

@@ -53,8 +53,12 @@ pub struct Laid {
     pub frames: HashMap<u32, Frame>,
     /// The last style applied to each node.
     pub styles: HashMap<u32, StyleRules>,
+    /// The same, kept up to date by later flushes.
+    pub live: Rc<RefCell<HashMap<u32, StyleRules>>>,
     pub h: host_mock::Harness,
     pub root: u32,
+    /// The mounted tree: dropping it would stop its effects.
+    _mounted: Box<dyn std::any::Any>,
 }
 
 impl Laid {
@@ -98,7 +102,7 @@ pub fn lay_out(pane_width: f32, pane_height: f32, build: impl FnOnce() -> Elemen
         build()
     });
     h.flush();
-    let _realized = h.mount(tree);
+    let realized = h.mount(tree);
     h.flush();
     let roots = h.live_roots();
     assert_eq!(roots.len(), 1, "one mounted root:\n{}", h.ops().join("\n"));
@@ -170,6 +174,7 @@ pub fn lay_out(pane_width: f32, pane_height: f32, build: impl FnOnce() -> Elemen
             (*n, abs)
         })
         .collect();
-    let styles = styles.borrow().clone();
-    Laid { frames, styles, h, root }
+    let live = styles;
+    let styles = live.borrow().clone();
+    Laid { frames, styles, live, h, root, _mounted: Box::new(realized) }
 }

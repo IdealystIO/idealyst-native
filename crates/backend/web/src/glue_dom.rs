@@ -43,6 +43,7 @@ pub(crate) fn capture(capture: bool) -> ListenerOptions {
 web_glue::import! {
     fn js_set_press_onclick(el: u32, f: u32) = "(e, f) => { const h = G.get(f); G.get(e).onclick = (ev) => { if (ev.__iyPress) return; ev.__iyPress = true; h(ev); }; }";
     fn js_claim_press(ev: u32) -> u32 = "(ev) => { const e = G.get(ev); if (e.__iyPress) return 0; e.__iyPress = true; return 1; }";
+    fn js_claim_press_from_ancestors(ev: u32) = "(ev) => { const e = G.get(ev); if (e.detail && !e.currentTarget.onclick) e.__iyPress = true; }";
     fn js_raf_once(f: u32) = "(f) => { requestAnimationFrame(G.get(f)); }";
     fn js_timeout_once(f: u32, ms: i32) = "(f, ms) => { setTimeout(G.get(f), ms); }";
 }
@@ -94,6 +95,13 @@ pub(crate) fn set_press_onclick_ev(el: &impl AsRef<web_glue::JsValue>, f: impl F
 /// target already claimed it.
 pub(crate) fn claim_press(ev: &Event) -> bool {
     unsafe { js_claim_press(ev.as_js().raw()) == 1 }
+}
+
+/// Called from a `click` listener: claim the event for the listener's element,
+/// so press targets AROUND it skip it. The element's own `onclick` still
+/// runs, and a click with no pointer behind it is left alone.
+pub(crate) fn claim_press_from_ancestors(ev: &Event) {
+    unsafe { js_claim_press_from_ancestors(ev.as_js().raw()) }
 }
 
 /// [`listen_for_element_lifetime`] for a handler that may be re-entered (a

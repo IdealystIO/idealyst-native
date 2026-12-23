@@ -125,6 +125,44 @@ The frame does not avoid the soft keyboard; the app viewport never shrinks
 for it. An app with text fields wraps the frame in a
 `keyboard_avoiding_view`: `keyboard_avoiding_view { AppFrame(...) { ... } }`.
 
+### A sidebar the reader resizes
+
+`resize = Some(SplitResize::new(width))` makes the pinned sidebar's edge a
+handle: drag it, use its arrow keys once Tab reaches it (Shift for larger
+steps, Home and End for the ends), or double press it to go back to `reset_to`.
+It is the same [`SplitResize`](#splitview) a
+`SplitView` takes. The app owns `width`, seeds it from what it saved and
+saves it in `on_end`, which fires once per drag or key step.
+
+```rust
+let width = signal(saved_sidebar_width.unwrap_or(SIDEBAR_WIDTH));
+ui! {
+    AppFrame(
+        state = sidebar,
+        sidebar = items,
+        resize = Some(
+            SplitResize::new(width)
+                .reset_to(SIDEBAR_WIDTH)
+                .on_end(move |w| save_sidebar_width(w)),
+        ),
+    ) {
+        { nav.outlet }
+    }
+}
+```
+
+The width stays between `min` (200) and `max` (`SIDEBAR_RESIZE_MAX`, 480)
+and leaves the screen `keep_other` (320). Only the pinned column is
+resized: a drawer takes `sidebar_width` (`SIDEBAR_WIDTH`, 264), so a wide
+saved width never covers a phone. A collapsed sidebar has no handle, and
+its rail or hidden width never reaches the signal. The handle's accessible
+name is the layout labels' `resize_sidebar`, or `SplitResize::label`.
+
+`sidebar_width` also takes a signal or `rx!`, for a width the app changes
+itself. A live width (`resize`, a signal, or a collapsing sidebar) is laid
+out in Rust, so a server-rendered page paints its first frame for the
+render's viewport until it hydrates.
+
 ## Step 2: choose a layout for the screen
 
 Ask in order and stop at the first yes.

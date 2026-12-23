@@ -92,6 +92,15 @@ destinations for every width.**
   tooltip.
 - The app makes one `SidebarState` and hands it to the frame, the
   items and the toggles.
+- A sidebar the reader sizes takes
+  `resize = Some(SplitResize::new(width))` on the frame: the pinned
+  sidebar's edge is the handle a resizable split has (`split`), held
+  between `min` (200) and `max` (480, `SIDEBAR_RESIZE_MAX`) and leaving
+  the screen `keep_other` (320). The app owns `width`, seeds it from what
+  it saved and saves it in `on_end`. A drawer is not resized: it takes
+  `sidebar_width`. A collapsed sidebar has no handle and leaves the width
+  signal alone.
+- `sidebar_width` may be a signal, for a width the app sets itself.
 
 ### gutter
 **The page gutter is three theme tokens, one per form factor, and only

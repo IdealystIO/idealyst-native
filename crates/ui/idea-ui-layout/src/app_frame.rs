@@ -14,14 +14,19 @@ use idea_ui_nav::{AppShell, SIDEBAR_SLIDE_MS};
 use runtime_core::{
     accessibility::{AccessibilityTraits, Role},
     component, derived, pressable, rx, signal, stylesheet, ui, AlignItems, Breakpoint, ChildList, Easing, Element,
-    FlexDirection, IconData, IdealystSchema, IntoElement, JustifyContent, Length, Overflow, Position, Reactive, LiveValue, Shadow,
-    Signal, SlotOverride, StyleRules, Tokenized, Transition,
+    FlexDirection, IconData, IdealystSchema, IntoElement, JustifyContent, Length, LiveValue, Overflow, Position, Reactive,
+    Shadow, Signal, SlotOverride, StyleRules, Tokenized, Transition, ViewHandle,
 };
 
+use crate::split_resize::{drawn_width, measure_split, HandleSeat, ResizeHandle, SplitResize};
 use crate::width::{form_factor, FormFactor};
 
 /// The sidebar's width, open or as a drawer.
 pub const SIDEBAR_WIDTH: f32 = 264.0;
+
+/// The widest a reader drags the sidebar, where the app's
+/// [`SplitResize::max`] does not say.
+pub const SIDEBAR_RESIZE_MAX: f32 = 480.0;
 
 /// The sidebar's width collapsed to icons.
 pub const SIDEBAR_RAIL_WIDTH: f32 = 56.0;
@@ -172,9 +177,21 @@ pub struct AppFrameProps {
     /// chosen once; a signal restyles the frame in place and remounts
     /// nothing.
     pub surface: FrameSurface,
-    /// The sidebar's width, open or as a drawer.
-    #[prop(static)]
+    /// The sidebar's width, open or as a drawer. A signal or `rx!` changes
+    /// it in place. With `resize`, the pinned column takes that width
+    /// instead and this is the drawer's alone.
     pub sidebar_width: f32,
+    /// The pinned sidebar's edge becomes a handle the reader drags, as a
+    /// [`SplitView`](crate::SplitView)'s rule does: drag it, its arrow keys
+    /// once Tab reaches it, or a double press (back to
+    /// [`reset_to`](SplitResize::reset_to)). The app owns the width signal
+    /// and saves it from `on_end`. The width stays between `min` (200) and
+    /// `max` ([`SIDEBAR_RESIZE_MAX`]) and leaves the screen at least
+    /// `keep_other` (320). There is no handle where the sidebar is a drawer
+    /// or collapsed, and a collapsed width never writes the signal. Static:
+    /// a frame does not change layout.
+    #[prop(static)]
+    pub resize: Option<SplitResize>,
     /// The screen on show: a navigator's outlet, or a `Page`.
     pub children: Vec<Element>,
 }
@@ -186,7 +203,8 @@ impl Default for AppFrameProps {
             sidebar: Vec::new(),
             state: SidebarState::default(),
             surface: Reactive::Static(FrameSurface::Flat),
-            sidebar_width: SIDEBAR_WIDTH,
+            sidebar_width: Reactive::Static(SIDEBAR_WIDTH),
+            resize: None,
             children: Vec::new(),
         }
     }
@@ -210,6 +228,23 @@ impl Default for AppFrameProps {
 /// screen stays above the keyboard:
 /// `ui! { keyboard_avoiding_view { AppFrame(state = sidebar, ...) { ... } } }`.
 ///
+/// # A sidebar the reader resizes
+///
+/// ```ignore
+/// let width = signal(prefs.sidebar_width.unwrap_or(SIDEBAR_WIDTH));
+/// AppFrame(
+///     state = sidebar,
+///     sidebar = items,
+///     resize = Some(SplitResize::new(width).reset_to(SIDEBAR_WIDTH).on_end(save_width)),
+/// ) {
+///     { nav.outlet }
+/// }
+/// ```
+///
+/// A live width (`resize`, a signal `sidebar_width`, or a collapsing
+/// sidebar) is laid out in Rust, so a server-rendered page paints its
+/// first frame for the render's viewport until it hydrates.
+///
 /// ```ignore
 /// let sidebar = SidebarState::new(SidebarCollapse::Icons);
 /// AppFrame(
@@ -225,7 +260,7 @@ impl Default for AppFrameProps {
 /// ```
 #[component(children)]
 pub fn AppFrame(props: AppFrameProps) -> Element {
-    let AppFrameProps { test_id, sidebar, state, surface, sidebar_width, children } = props;
+    let AppFrameProps { test_id, sidebar, state, surface, sidebar_width, resize, children } = props;
     // The `#[component(children)]` slot's flatten, not a staged list.
     let mut screen = Vec::with_capacity(children.len());
     for c in children {
@@ -257,15 +292,47 @@ pub fn AppFrame(props: AppFrameProps) -> Element {
         FrameSurface::Flat => FrameContentFlat().into_style_application(),
         FrameSurface::Raised => FrameContentRaised().into_style_application(),
     };
-    // A sidebar that collapses has a live width: collapsing moves the
-    // panel, the screen's offset and the drawer's slide together. One
-    // that does not keeps a STATIC width, which the shell bakes into its
+    // The frame's own width, which a dragged sidebar leaves the screen
+    // room in: measured from its layout, `0` until then.
+    let split = signal(0.0_f32);
+    let dragging = signal(false);
+    let resize = resize.map(|r| r.default_max(SIDEBAR_RESIZE_MAX));
+    // The sheets of a live width are built for one width the premint crawl
+    // also builds, never the reader's saved one.
+    let sheet_width = sidebar_width.static_value().unwrap_or(SIDEBAR_WIDTH);
+    // A sidebar that collapses or is resized has a live width: the panel,
+    // the screen's offset and the drawer's slide move together. One that
+    // does neither keeps a STATIC width, which the shell bakes into its
     // sheets: a live width is laid out in Rust, so a server-rendered
     // page would paint its first frame for the dump's viewport.
-    let width: Reactive<f32> = match state.collapse() {
-        SidebarCollapse::Off => Reactive::Static(sidebar_width),
-        _ => rx!(state.width(sidebar_width)).into(),
+    let width: Reactive<f32> = match (sidebar_width.live(), resize.clone()) {
+        (LiveValue::Static(w), None) if state.collapse() == SidebarCollapse::Off => Reactive::Static(w),
+        (open, None) => rx!(state.width(open.get())).into(),
+        // The dragged width is the pinned column's; a drawer is not
+        // resized, so a wide saved width never covers a phone.
+        (open, Some(resize)) => {
+            rx!(state.width(if state.is_drawer() { open.get() } else { drawn_width(&resize, split) })).into()
+        }
     };
+    // The handle, over the sidebar's edge. The frame measures itself only
+    // for it.
+    let measure = resize.is_some().then(|| measure_split(split));
+    let on_frame_mount = move |h: &ViewHandle| {
+        if let Some(measure) = measure {
+            measure(h);
+        }
+    };
+    let handle = resize.map(|resize| {
+        let seat = HandleSeat {
+            split,
+            shown: Rc::new(move || !state.is_drawer() && (state.collapse() == SidebarCollapse::Off || !state.collapsed.get())),
+            side_on_left: true,
+            dragging,
+            label: crate::layout_labels().resize_sidebar.clone(),
+            test_id: "sidebar-resize",
+        };
+        ui! { ResizeHandle(resize = resize, seat = seat) }
+    });
     ui! {
         view(style = FrameGround().surface(ground)) {
             AppShell(
@@ -278,10 +345,13 @@ pub fn AppFrame(props: AppFrameProps) -> Element {
                 is_open = state.drawer,
                 pin_at = PIN_AT,
                 width = width,
+                resizing = dragging,
+                sheet_width = Some(sheet_width),
             ) {
                 view(style = content_style) { screen }
             }
-        }
+            if let Some(handle) = handle { handle }
+        }.on_mount(on_frame_mount)
     }
 }
 
@@ -722,6 +792,8 @@ stylesheet! {
     // and behind the sidebar.
     FrameGround<idea_ui::IdeaThemeRef> {
         base(_t) {
+            // What the resize handle is placed in.
+            position: Position::Relative,
             flex_direction: FlexDirection::Column,
             width: Length::pct(100.0),
             height: Length::pct(100.0),
