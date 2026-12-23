@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.3.2 |
+| Version | 0.4.0 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
@@ -13,7 +13,11 @@ This is an architecture spec. It leads with the model and the spike
 evidence; the work breakdown (section 12) uses the tech-spec layout.
 Nicho answered the 0.1.0 questions on 2026-12-22 (D-10 to D-20,
 section 13). Decisions and deviations agreed while the work packages
-ran are D-21 to D-35; one question waits for Nicho (Q-10, WP-V). `ui!` accepts G-3's
+ran are D-21 to D-35. Nicho settled Q-10 on 2026-12-23 (D-36 to
+D-40): props stay honest Rust types, `Reactive<T>` becomes a `Copy`
+handle, and declarative bodies use typed combinators instead of
+`.get()` (9.2). WP-V1 to WP-V3 carry it out. Callbacks and declarative
+actions wait for Nicho (Q-11). `ui!` accepts G-3's
 field holes since 2026-12-23. Gaps found during implementation
 are listed in section 10.4.
 
@@ -200,7 +204,7 @@ the props every glue-wrapped primitive takes (3.3).
 | `text` | yes | `content` (literal, prop read or template), `selectable`, common | none | styled runs (a `TextRun` list, `text(runs = …)` in `ui!` since 2026-12-23; not data until #3920's data form lands), `on_link` (returns a `LinkAction`), `bind` |
 | `button` | yes | `label`, `disabled`, `leading_icon`, `trailing_icon`, common | `on_click` | structured `=> output` actions, `bind` |
 | `pressable` | yes (F-1, #3857, f285e4836) | children, `disabled`, `a11y_state`, `preserves_focus`, `activation`, common | `on_click`, `on_hover(bool)`, `on_focus(bool)` | `bind` |
-| `image` | yes | `src` (URL or `/assets/<name>`), `alt`, common | `on_load(width, height)`, `on_error` | `asset` (a static Rust item; the model names the asset path instead), `bytes`, `srcset` (opaque, `code_expression`, G-2), `alt_reactive` closure, `bind` |
+| `image` | yes | `src` (URL or `/assets/<name>`), `alt`, `loading` (`ImageLoading`), `fetch_priority` (`FetchPriority`), `intrinsic_size` (width and height before decode; all three from cc88954d0, #3859), common | `on_load(width, height)`, `on_error` | `asset` (a static Rust item; the model names the asset path instead), `bytes`, `srcset` (opaque, `code_expression`, G-2), `alt_reactive` closure, `bind` |
 | `icon` | yes | `data` (an icon by catalog name, `lucide::x`), `color`, `stroke`, `animate`, `draw_in`, `size`, common | none | `.data(closure)`, `bind` |
 | `text_input` | yes | `value`, `placeholder`, `placeholder_color`, `secure`, `keyboard`, `content_sensitivity`, `return_key`, `disabled`, `autofocus`, common | `on_change(text)`, `on_focus(bool)`, `on_blur` (always `Allow`) | `on_key_down`, `on_paste` (borrowed payloads), `bind` |
 | `text_area` | yes (F-1, #3857, f285e4836) | `value`, `placeholder`, `placeholder_color`, `min_rows`, `max_rows`, `wrap`, `return_key`, `autofocus`, `disabled`, common | `on_change(text)`, `on_selection_change(start, end)` | `on_key_down`, `on_paste`, `bind` |
@@ -767,6 +771,8 @@ stable for unchanged source.
   props are `Option<T>` and read as unset.
 - **Every prop is reactive** at the call site, as `Reactive<T>` is in
   `#[component]`: the caller may bind it, and the definition reads it.
+  In Rust the definition holds each prop as a `Reactive<T>` handle and
+  passes it on as one, never reading its value (D-36, D-39, 9.2).
 - **`label: true`** marks visible or accessibility text, so a catalog or
   lint can prove every string in a component is replaceable (AGENTS.md
   §9). A literal string in the body that is not a prop default is a
@@ -1216,7 +1222,11 @@ report, for every component, whether it is declarative and why not.
   `borrowed_event`, `generic_type`, `builder_primitive`,
   `sheet_not_data`, `unknown_primitive`, `impure_let` (a `let` that calls
   a function or method, 9.2), `choice_not_enumerable` (D-18),
-  `animation` (an animation beyond transitions and presence, D-17).
+  `animation` (an animation beyond transitions and presence, D-17),
+  and, from WP-V3, `reactive_read` (a `.get()`, an operator or any
+  method other than a combinator on a prop handle, D-39) and
+  `set_once_reactive` (a prop handle passed to a set-once primitive
+  setter, D-38).
 - **Native.** A component whose verdict is no is still placeable in a
   design as a native component (D-16): an opaque node with its typed
   props, drawn through its compiled preview. The verdict says so
@@ -1303,7 +1313,7 @@ hash).
   10.8 ms, **1.67×** with compiling included, and 9.9 ms (1.52×) with
   the revision already compiled. Two caveats: the Rust twin was
   hand-written against the showcase fixture, since neither the demo
-  library (WP-K) nor compiling codegen output (WP-V) existed; and the
+  library (WP-K) nor compiling codegen output (WP-V3) existed; and the
   attribution came from macOS `sample`, because PhaseTimer is private to
   the web and wgpu backends. WP-K re-measures on the demo library.
 - Production apps don't pay: they run generated Rust.
@@ -1399,8 +1409,9 @@ pub fn Badge(
 ) -> Element {
     ui! {
         view(style = BadgeStyles::root().set(tone)) {
-            if icon.is_some() { icon(data = icon, size = 14.0) }
+            if let Some(icon) = icon { icon(data = icon, size = 14.0) }
             text(style = BadgeStyles::label()) { label }
+            // Passing an event prop: its compiling spelling is Q-11.
             if on_remove.is_some() {
                 pressable(on_click = on_remove, a11y_label = remove_label, style = BadgeStyles::close()) {
                     icon(data = icons_lucide::X, size = 12.0)
@@ -1413,20 +1424,31 @@ pub fn Badge(
 
 The rules, each a refusal reason when broken:
 - inline props only; types from 5.2; no `Signal`, `Ref` or handlers
-  returning values or taking borrowed payloads;
+  returning values or taking borrowed payloads. The existing per-prop
+  rules decide each prop's Rust type, unchanged (D-36): a prop is a
+  `Reactive<T>` handle unless it is `#[prop(static)]` or its type is
+  one the wrap rule skips (handlers, `Element`, `Vec`, maps; the `SKIP`
+  list in `crates/runtime/macros-expand/src/props_attr.rs`), and
+  `#[prop(reactive)]` forces the wrap;
 - the body is pure `let` bindings followed by one `ui!` call, and no
   builder code (D-10). A `let` is allowed when its value is built only
-  from props, literals, other pure `let`s, the closed operators and
-  `if`/`else` expressions; it lowers by substitution at each use, and an
-  `if` value becomes `{"select": [cond, then, else]}`. A `let` that
-  calls a function or a method (`x.to_string()`, `theme()`, `signal(…)`)
-  is refused (`impure_let`), as are `let mut`, patterns other than a
-  plain name, and arithmetic or comparison (pass 2);
+  from props, literals, other pure `let`s and combinators (D-39), or,
+  over `#[prop(static)]` values, the closed operators and `if`/`else`
+  expressions; it lowers by substitution at each use, and `.select(…)`
+  or an `if` value becomes `{"select": [cond, then, else]}`. A `let`
+  that calls any other function or method (`x.to_string()`, `theme()`,
+  `signal(…)`) is refused (`impure_let`), as are `let mut`, patterns
+  other than a plain name, and arithmetic or comparison (pass 2);
 - nodes are manifest primitives with tags and declarative components;
-- prop values are literals, prop or item reads, the closed operators,
+- prop values are literals, prop handles, item reads, combinators,
   f-string templates, sheet chains, or one-call closures (`move ||
   on_change(expr)`, `move |v| on_change(v)`, `move ||
-  action::name(args)`);
+  action::name(args)`). The lowering reads the closures today; how they
+  are spelled in compiling Rust is open (Q-11);
+- no `.get()`, operator or other method on a prop handle except the
+  combinators (`reactive_read`, D-39);
+- a prop handle passed to a set-once primitive setter is refused
+  (`set_once_reactive`, D-38): mark that prop `#[prop(static)]`;
 - no `.method()` chains on nodes, no `=>` outputs, no `bind`;
 - enum props derive `PropControl` or are `component_styles!` axis types
   (D-18);
@@ -1438,38 +1460,135 @@ The rules, each a refusal reason when broken:
   (`tone: BadgeTone` → axis `tone`), so `v` must be a literal path, a
   prop declared with that type, or a `let` or select of those;
   `.raw("tone", "danger")`, the axis and key as string literals; and
-  `.tone(v)`, a per-axis setter, which the lowering reads but which
-  doesn't compile today, because `component_styles!` generates no
-  per-axis setters on `SlotStyle` (WP-V, Q-10). Write `.set(v)`.
+  `.tone(v)`, a per-axis setter. `component_styles!` generates no
+  per-axis setters today; WP-V3 adds one per axis on `SlotStyle`,
+  taking what `.set` takes for that axis's type, and for an on/off
+  axis (D-24's bool axis) any bool source (`root().active(checked)`,
+  `root().active(active.eq(tab.id))`). Until WP-V3 lands, write
+  `.set(v)`.
 
-**The subset does not yet compile as ordinary Rust (Q-10, WP-V).**
+**How the subset compiles (D-36 to D-40; WP-V1 to WP-V3).**
 0.2.1 said "the subset is also valid `ui!`, so the component still
-compiles and runs as ordinary Rust; the export is extra". WP-H found
-that false. Inline props of a `#[component]` are `Reactive<T>`, so the
-simple spelling above is a type error in each of these forms:
-- `!checked`, `a == b`, `opt.is_some()`, `if let Some(x) = opt`,
-  `match size { … }` on a prop: operators and patterns on a
-  `Reactive<T>`, not a `T`;
-- a primitive setter that takes a plain value (`icon(size = size)`);
-- a prop read twice (the first use moves it);
-- `on_click = on_remove` with an `Rc<dyn Fn()>` prop, which the lowering
-  reads as `{"emit": "on_remove"}`;
-- `BadgeStyles::root().tone(tone)` (no per-axis setter; `.set(tone)`
-  compiles).
+compiles and runs as ordinary Rust". WP-H found that false: inline
+props are `Reactive<T>`, so `!checked`, `a == b`, `opt.is_some()`,
+`if let Some(x) = opt`, `match size { … }`, a plain-value primitive
+setter (`icon(size = size)`), a prop read twice (the first use moved
+it), an `Rc<dyn Fn()>` prop passed as a handler, and
+`BadgeStyles::root().tone(tone)` were type errors. Nicho chose the
+model on 2026-12-23:
 
-So a definition lowers and round-trips (T-4), but a generated module
-doesn't compile, and neither does hand-written code in these forms.
-Whether `#[component(declarative)]` should emit the reactive Rust from
-its lowered form is Q-10, pending Nicho's decision. Until it is
-decided, the export is the part that works, and the subset's compiled
-behaviour is not promised.
+- **Honest types, no rewriting.** There is no rerun of the component
+  function on a change (Dioxus) and no macro that rewrites plain names
+  into reactive reads (Solid): "a Signal being a signal", "Reactive
+  being reactive". `#[component(declarative)]` defines a component
+  exactly as `#[component]` does, and adds the lowering and its
+  refusals (D-36).
+- **Props are `Copy` handles.** `Reactive<T>` becomes a `{id,
+  generation}` arena handle like `Signal` (WP-V1, D-37), so a prop can
+  be read any number of times. It belongs to the scope that created
+  it, and a read after that scope is gone panics like a stale `Signal`.
+- **Handles flow; values are never read.** "In declarative mode you
+  can't call `.get()` to make some form of expression out of it."
+  A prop handle goes, as it is, into `if`, `match`, `for` and text
+  holes (which subscribe to it), into a component prop, into a sheet
+  axis, and into a primitive setter that takes `impl IntoValue<T>`
+  (WP-V2, D-38): `if checked`, `root().active(checked)`,
+  `icon(size = size)`.
+- **Expressions are combinators** (D-39): methods on `Reactive` that
+  return a `Reactive`, one per format-3 expression form (5.6), nothing
+  more.
+
+| Format 3 (5.6) | Rust, on a handle `a` | Types |
+|---|---|---|
+| `{"not": a}` | `a.not()` | `Reactive<bool>` → `Reactive<bool>` |
+| `{"and": [a, b]}` | `a.and(b)` | `Reactive<bool>`, `b: impl IntoValue<bool>` → `Reactive<bool>` |
+| `{"or": [a, b]}` | `a.or(b)` | as `and` |
+| `{"eq": [a, b]}` | `a.eq(b)` | `Reactive<T: PartialEq>`, `b: impl IntoValue<T>` → `Reactive<bool>` |
+| `{"ne": [a, b]}` | `a.ne(b)` | as `eq` |
+| `{"is_set": a}` | `a.is_some()` | `Reactive<Option<T>>` → `Reactive<bool>` |
+| `{"is_empty": a}` | `a.is_empty()` | `Reactive<String>` or `Reactive<Vec<T>>` → `Reactive<bool>` |
+| `{"select": [a, t, e]}` | `a.select(t, e)` | `Reactive<bool>`, `t, e: impl IntoValue<T>` → `Reactive<T>` |
+
+The other forms need no combinator: a literal is a plain value (every
+operand is `impl IntoValue<T>`), `{"prop"}` is the handle itself,
+`{"item"}` and its `"field"` are the loop item and plain field access
+on it, `{"template"}` is a `ui!` f-string, whose holes take handles,
+and `{"arg"}` belongs to events (Q-11). A combinator's receiver is a
+handle; on `#[prop(static)]` values the plain Rust operators and `if`
+expressions are the spelling, and lower to the same JSON. A combinator
+makes a derived handle owned by the scope it runs in. More than two
+operands chain: `a.and(b).and(c)`. `.is_none()` is not a combinator
+(no such form): write `.is_some().not()`; WP-V3 removes the lowering's
+`is_none` arm.
+
+Names and std: `Reactive` implements neither `std::ops::Not` nor
+`PartialEq`/`Eq`, so each form has one spelling and `a == b` can never
+compile into a comparison of two handles' ids. `.not()`, `.eq()` and
+`.ne()` are inherent methods; inherent methods win method resolution
+over trait methods, and `std::ops::Not` isn't in the prelude, so they
+always mean the combinator. They carry
+`#[allow(clippy::should_implement_trait)]` with that reason. `and`,
+`or`, `select`, `is_some` and `is_empty` meet no prelude trait.
+
+Control flow on a handle, spelled as plain `ui!`:
+- `if c { … } else { … }` with `c: Reactive<bool>`, a combinator's
+  result included, as today (`ReactiveCond`).
+- `match e { Size::Sm => …, _ => … }` with `e: Reactive<E>`: `ui!`
+  picks a reactive `switch` or a plain `match` from the scrutinee's
+  type (autoref specialization, as `__SwitchOn` and `ReactiveCond`
+  already do), not from its spelling. Arms are unit choice variants and
+  `_`, no guards (3.4). WP-V3 makes this dispatch.
+- `if let Some(x) = opt` with `opt: Reactive<Option<T>>`: the
+  condition is `is_set(opt)`, and `x` is a `Reactive<T>` handle that
+  reads `opt`'s inner value (the lowering already reads `x` as `opt`).
+  The arm is rebuilt only when `opt` goes from `None` to `Some` or
+  back, not when the inner value changes. `x` belongs to the arm's
+  scope: it is created when the arm mounts on `Some` and freed on
+  `Some` → `None`, so a copy kept outside the arm is a stale handle and
+  panics when read (D-37). On a slot (`Option<Element>`, which isn't
+  wrapped) `x` is the element, as today. Any other pattern stays
+  `code_expression`.
+- `for x in list, key = x.id { … }`: over a handle (a
+  `#[prop(reactive)] items: Vec<T>`, which codegen writes for every
+  list prop, D-40) it is the keyed reactive `for`; WP-V3 adds
+  `Reactive` to its impls. Over a plain `Vec` prop it is a static loop.
+  `x` is the row's value, a `T`, as the reactive `for` gives it today.
+
+**The probe cases** (WP-H's P1 to P14, the spellings the subset must
+take) under this model:
+
+| Case | Spelling | Outcome |
+|---|---|---|
+| P1 | `if let Some(icon) = icon { icon(data = icon, size = 14.0) }` | compiles (handle binding; `icon`'s `data` takes `impl IntoValue<IconData>`, D-38) |
+| P1b | `if icon.is_some() { … }` | combinator (`.is_some()`) |
+| P2 | `if compact { … } else { … }` | compiles |
+| P2 | `if !compact && checked { … }` | combinator: `if compact.not().and(checked)`; the operator form is `reactive_read` |
+| P3 | `match size { ProbeSize::Sm => …, _ => {} }` | compiles (type-directed `switch`) |
+| P4 | `if let Some(on_remove) = on_remove { pressable(on_click = on_remove) … }` | blocked by Q-11 |
+| P4b | `pressable(on_click = on_remove)` with an optional event | blocked by Q-11 |
+| P5 | `on_click = move \|\| on_change(!checked)` | blocked by Q-11 |
+| P6 | `for item in items, key = item { text { item } }` | compiles (static over a plain `Vec`; reactive over a `#[prop(reactive)]` list, D-40) |
+| P7 | `style = ProbeStyles::root().active(active == tab.id)` | combinator: `.active(active.eq(tab.id))`, with WP-V3's per-axis setter; `==` is `reactive_read` |
+| P7 | `on_click = move \|\| on_select(tab.id)` | blocked by Q-11 |
+| P8 | `view(style = ProbeStyles::root().tone(tone))` | compiles once WP-V3 adds per-axis setters |
+| P9 | `if let Some(leading) = leading { leading } children` | compiles (a slot) |
+| P10 | `text { label } text { "Hi {label}" }` | compiles (handles in text and f-string holes; reading `label` twice is fine, D-37) |
+| P11 | `P9(leading = ui! { text { "x" } }) { P10(label = "y") }` | compiles |
+| P12 | `icon(data = icons_lucide::X, size = size)` | compiles once `size` takes `impl IntoValue<f32>` (WP-V2) |
+| P12 | `text(max_lines = lines)` | refusal, unchanged by this model: `max_lines` is a style property (`StyleRules::max_lines`), not a `text` prop, so it goes in a sheet arm picked by an axis |
+| P13 | `.tone(if compact { ProbeTone::Danger } else { ProbeTone::Neutral })` | combinator: `.tone(compact.select(ProbeTone::Danger, ProbeTone::Neutral))` |
+| P14 | `Button(label = "x", tone = tone)` with `tone: ToneRef` | compiles (a handle into a component prop) |
+
+The rows blocked by Q-11 are every case that passes or calls an event
+prop. Until Nicho answers Q-11, a definition with an event lowers and
+round-trips but its generated module doesn't compile (G-12's remainder).
 
 A `let` example, and what it lowers to:
 
 ```rust
 #[component(declarative)]
 pub fn Chip(#[prop(default = false)] compact: bool, label: String) -> Element {
-    let size = if compact { ChipSize::Sm } else { ChipSize::Md };
+    let size = compact.select(ChipSize::Sm, ChipSize::Md);
     ui! { view(style = ChipStyles::root().set(size)) { text { label } } }
 }
 ```
@@ -1481,7 +1600,7 @@ pub fn Chip(#[prop(default = false)] compact: bool, label: String) -> Element {
 ```
 
 Substitution means the JSON has no `let`: codegen writes the `select`
-back inline (`if compact { ChipSize::Sm } else { ChipSize::Md }`), so the
+back inline (`compact.select(ChipSize::Sm, ChipSize::Md)`), so the
 round trip compares meaning, as rule 2 below already allows.
 
 ### 9.3 The reverse, and the round trip
@@ -1511,9 +1630,13 @@ written `"{tab.label}"` since d20519e84 and round-trips; `ui!` accepts
 one-field holes since 2026-12-23, so the text compiles (G-3 closed).
 Rust-keyword names are raw fields since b687e064f (G-7). A style
 binding is written `.set(e)` when `e` has the axis type, else
-`.tone(e)`. The token module compiles today; the definition
-modules round-trip but don't compile until Q-10 is decided and WP-V
-lands (9.2). App and navigator modules for a format-3 app aren't
+`.tone(e)` (WP-V3's per-axis setter). Expressions over prop handles
+are written as combinators (`checked.not()`, `active.eq(tab.id)`,
+`compact.select(a, b)`, D-39), and list props get `#[prop(reactive)]`
+(D-40). The token module compiles today; the definition modules
+round-trip but don't compile until WP-V1 to WP-V3 land, and a
+definition with an event prop not until Q-11 is answered (9.2, G-12).
+App and navigator modules for a format-3 app aren't
 generated yet (G-10).
 
 **The guarantee:**
@@ -1592,15 +1715,19 @@ in the catalog. Nobody writes JSON in Rust.
 | a prop | `{"prop": …}` |
 | a loop item's field | `{"item": …, "field": …}` |
 | an f-string | `{"template": […]}` |
-| `!`, `&&`, `\|\|` | `not` / `and` / `or` |
-| `==`, `!=` | `eq` / `ne` |
+| `.not()`, `.and(b)`, `.or(b)` on a handle; `!`, `&&`, `\|\|` on `#[prop(static)]` values (D-39) | `not` / `and` / `or` |
+| `.eq(b)`, `.ne(b)` on a handle; `==`, `!=` on static values | `eq` / `ne` |
 | `.is_some()`, `.is_empty()` | `is_set` / `is_empty` |
+| `c.select(t, e)` on a handle; an `if` value on static values | `select` |
 | a pure `let` | substituted at each use |
-| `let pad = if compact { 8.0 } else { 12.0 };` | `{"select": [{"prop": "compact"}, {"number": 8}, {"number": 12}]}` at each use of `pad` |
+| `let pad = compact.select(8.0, 12.0);` | `{"select": [{"prop": "compact"}, {"number": 8}, {"number": 12}]}` at each use of `pad` |
 
 No arithmetic or comparison in pass 1.
 
-**Events.**
+**Events.** The lowering reads these spellings today. Which of them
+compile, and whether events get a declarative structure instead, is
+Q-11; until it is answered a definition with an event doesn't compile
+(9.2).
 
 | Rust | JSON |
 |---|---|
@@ -1652,7 +1779,63 @@ one call; enum props without `PropControl`; generics; animation beyond
 transitions and presence (D-17); primitives without `ui!` tags
 (phase 0); a style binding to a styles type whose sheets aren't data
 (`sheet_not_data`, through the `DeclarativeSheets` marker, D-31); a
-choice variant with no snake key (D-25).
+choice variant with no snake key (D-25); from WP-V3, a `.get()`,
+operator or non-combinator method on a prop handle (`reactive_read`,
+D-39) and a prop handle passed to a set-once setter
+(`set_once_reactive`, D-38).
+
+### 9.5 Primitive setters: live or set-once (D-38, WP-V2)
+
+Every `glue.rs` setter (`crates/runtime/vocabulary/src/glue.rs`) that
+takes a plain type today, listed by its `ui!` prop. **Live**: WP-V2
+moves it to `impl IntoValue<T>` (a plain value, a `Reactive`, a
+signal) with a live update path on every backend, and plain values
+keep compiling. **Set-once**: it stays plain, its doc says "set once at
+mount", and inside `#[component(declarative)]` a prop handle passed to
+it is refused (`set_once_reactive`) with a message asking for
+`#[prop(static)]` on that prop. Setters that take `impl IntoValue`,
+`impl Into<Reactive<…>>`, a style, a handler or a handle today are not
+listed; neither are `virtualizer` and `virtual_grid`, which have no
+`ui!` tag (3.2).
+
+| Primitive | `ui!` prop (today's type) | Class | Why set-once, or the note |
+|---|---|---|---|
+| `view` | `safe_area` (`SafeAreaSides`) | live | |
+| `view` | `preserves_focus` (`bool`) | live | |
+| `view` | `anchor` (`impl Into<String>`) | set-once | the in-page anchor's name, registered at mount |
+| `view` | `container` (no argument; `container = true\|false` literal) | set-once | descendants' container queries resolve against it from mount |
+| `keyboard_avoiding_view` | `behavior` (`KeyboardAvoidBehavior`) | live | |
+| `keyboard_avoiding_view` | `animated` (`bool`) | live | |
+| `keyboard_avoiding_view` | `safe_area` | live | |
+| `text` | `selectable` (`bool`) | live | |
+| `button` | `leading_icon`, `trailing_icon` (`IconData`) | live | |
+| `icon` | `data` (constructor argument, `IconData`) | live | `data_dyn` exists in the builder |
+| `icon` | `size` (`f32`) | live | today mints a square sheet per size; the live path swaps sheets |
+| `icon` | `draw_in` (`u32`, `Easing`), `animate` (`StrokeAnimation`) | set-once | a mount animation; `stroke` is the live progress |
+| `image` | `loading` (`ImageLoading`), `fetch_priority` (`FetchPriority`) | set-once | read when the request starts |
+| `slider` | `min`, `max` (builder `range(min, max)`), `step` (`f32`) | live | `range` takes two `impl IntoValue<f32>` |
+| `text_input` | `placeholder` (`String`) | live | `placeholder_dyn` exists |
+| `text_input` | `autofocus` (`bool`) | set-once | focus is taken at mount |
+| `scroll_view` | `horizontal` (`bool`), `axis` (`ScrollAxis`) | set-once | the scroller's axis is fixed at creation |
+| `scroll_view` | `safe_area`, `bounces`, `always_bounce` (`bool`), `end_reached_threshold` (`f32`) | live | |
+| `activity_indicator` | `size` (`ActivityIndicatorSize`) | live | `size_dyn` exists; `size_reactive` stays for closures |
+| `activity_indicator` | `color` (`Color`) | live | `color_dyn` exists |
+| `link` | `target` (`LinkTarget`) | live | |
+| `link` | `anchor` (`impl Into<String>`) | live | part of the href, which is already live through `url` |
+| `overlay` | `placement` (`ViewportPlacement`), `backdrop` (`BackdropMode`), `trap_focus`, `click_through` (`bool`) | live | |
+| `overlay` | `layer` (`PortalLayer`) | set-once | the layer the portal mounts into |
+| `anchored_overlay` | `target` (constructor argument, `AnchorTarget`) | set-once | the anchor node, bound at mount |
+| `anchored_overlay` | `side` (`ElementSide`), `align` (`ElementAlign`), `offset` (`f32`), `collision_insets` (`EdgeInsets`), `backdrop`, `trap_focus` | live | |
+| `anchored_overlay` | `layer` | set-once | as `overlay` |
+| `presence` | `enter`, `exit` (`PresenceAnim`) | live | read when a transition starts |
+| `flat_list` | `safe_area`, `overscan` (`f32`), `lanes` (`Lanes`), `gap` (`f32`), `main_spacing`, `cross_spacing` (builder `spacing(main, cross)`), `end_reached_threshold`, `start_reached_threshold` (`f32`) | live | `spacing` takes two `impl IntoValue<f32>` |
+| `flat_list` | `axis` (`Axis`) | set-once | as `scroll_view` |
+| `flat_list` | `anchor` (`ListAnchor`) | set-once | which end the list holds is chosen at creation |
+| `text_area` | `placeholder` (`String`), `min_rows`, `max_rows` (`u32`), `wrap` (`bool`) | live | |
+| `text_area` | `code_mode` (no argument), `autofocus` (`bool`) | set-once | `autofocus` as `text_input` |
+| `pressable` | `preserves_focus` (`bool`), `activation` (`PressActivation`) | live | |
+| common | `a11y_label`, `a11y_hint` (`impl Into<String>`), `a11y_role` (`Role`), `a11y_heading_level` (`u8`), `a11y_hidden` (`bool`), `a11y_traits` (`AccessibilityTraits`), `live_region` (`LiveRegionPriority`), `accessibility` (`AccessibilityProps`) | live | 3.3's model props; `accessibility`'s action handlers stay events |
+| common | `test_id` | set-once | generated from the node id (3.3) |
 
 ## 10 Acceptance and idea-ui migration
 
@@ -1789,7 +1972,7 @@ this spec. Each needs a WP or a D item before it is closed.
 | G-9 | **Closed** (74a285c28, #3902): the catalog's primitive table lacked text styled runs, view `container`, and text_input `placeholder_color` and `content_sensitivity`, so the manifest did too. It now lists every inline prop (`regression_3902_catalog_props_match_the_inline_prop_surface`); styled runs are listed as not data until #3920 (3.2) | was: those props in 3.2 weren't in the model | WP-A |
 | G-10 | no app or navigator module codegen for a format-3 app | `design_generate` writes definitions and tokens, not the app | WP-H |
 | G-11 | codegen refuses a number prop's `min`/`max`: `#[prop]` has no range | | WP-H |
-| G-12 | the generated definition modules don't compile (9.2) | `design_generate check=true` and WP-K's "generated crate compiles" | WP-H; Q-10, WP-V |
+| G-12 | the generated definition modules don't compile (9.2). Q-10 is decided (D-36 to D-40): WP-V1 to WP-V3 make event-free definitions compile; a definition with an event prop waits on Q-11 | `design_generate check=true` and WP-K's "generated crate compiles" | WP-H; WP-V3 closes it, Q-11 the remainder |
 
 ## 11 Impact
 
@@ -1923,7 +2106,9 @@ runs the existing tests of the crates it touches.
 | design-host `render` on format 3 | done (#3910), outside the original WPs (D-34) | fc9ef6e6c |
 | G-3 (codegen and lowering half), G-7 (10.4) | done; fixture cases in the format-3 round trip | d20519e84, b687e064f, b8b8e7472 |
 | G-9 (10.4) | done (#3902) | 74a285c28 |
-| WP-Y2 (#3908), WP-V (#3909) | added in 0.3.0; WP-V waits on Q-10 | |
+| WP-Y2 (#3908) | added in 0.3.0; not started | |
+| WP-V1 (#3942) | in progress in another session (added in 0.4.0, D-37) | |
+| WP-V2 (#3943), WP-V3 (#3909) | added in 0.4.0 (WP-V3 replaces 0.3.0's WP-V placeholder); not started | |
 | WP-K, WP-L, WP-U1 to WP-U4 | not started | |
 
 ### 12.1 Phase 0: framework gaps (before phase 1, small)
@@ -1951,10 +2136,18 @@ runs the existing tests of the crates it touches.
 | WP-G | design-mcp on format 3: `design_new` (with a starter token set and a light/dark theme)/`get`/`edit`/`check`/`vocabulary`/`guide`, primitives scaffold, remove the kit tier, refuse format-2 files by name, the format-3 app file (D-32) | `crates/design/mcp/src/` except `live.rs`; `crates/design/model/src/v3/app.rs` | M | WP-B, WP-R | the design-mcp tests, rewritten for format 3, pass |
 | WP-I | Lowering library (9.2, 9.4: pure `let` substitution, `select`, `PropControl` choices, `ToneRef` tones, native verdicts) + `#[component(declarative)]` + catalog `DeclarativeEntry`/`DeclarativeVerdict` + catalog-scan allowlists + MCP `describe`/`list` fields | new `crates/runtime/macros-declarative/`, `crates/runtime/macros-expand/src/mcp_emit.rs`, `crates/mcp/catalog/`, `crates/mcp/catalog-scan/` | L | WP-A | T-3, T-9 (lowering half) |
 | WP-J | Sheet lowering from `component_styles!`/`stylesheet!` (`DeclarativeSheetEntry`), incl. arm breakpoints and literal tone keys (templates wait for WP-Y2, D-27); the `DeclarativeSheets` gate (D-31); snake choice keys (D-25); the three binding spellings (D-26); attaching sheets to their component (D-30) | the sheet module of `crates/runtime/macros-declarative/` | M | WP-I, WP-Y | T-3 (sheet refusals), T-14 (lowering half), T-15 (lowering half, literal keys) |
-| WP-H | Codegen: definitions to `#[component(declarative)]` + `component_styles!`, `select` written back inline, token sets and themes to `#[derive(Tokens)]` and theme constructors; round-trip test. Refusals and open gaps in 9.3 and 10.4 | `crates/design/codegen/`, `crates/design/fixture/` | L | WP-B, WP-R, WP-I | T-4, T-9 (round-trip half); the generated modules compiling waits for WP-V |
-| WP-V (#3909) | **Pending Nicho's decision (Q-10); not specified until it is decided.** Make the 9.2 subset compile as Rust, the shape depending on Q-10's answer. Candidate owners: `crates/runtime/macros-expand` (component emission, per-axis setters in `component_styles.rs`) and `crates/runtime/macros-declarative` | to be set with the decision | M | WP-J | the generated definition modules compile (G-12), and `design_generate check=true` passes on the demo |
-| WP-K | Demo project and library (10.1), acceptance tests | new `examples/design-demo-library/` | M | WP-E, WP-F, WP-H, WP-V (for "the generated crate compiles") | T-1 to T-8 on the demo |
+| WP-H | Codegen: definitions to `#[component(declarative)]` + `component_styles!`, `select` written back inline, token sets and themes to `#[derive(Tokens)]` and theme constructors; round-trip test. Refusals and open gaps in 9.3 and 10.4 | `crates/design/codegen/`, `crates/design/fixture/` | L | WP-B, WP-R, WP-I | T-4, T-9 (round-trip half); the generated modules compiling is WP-V3's (G-12) |
+| WP-V1 (#3942) | `Reactive<T>` becomes a `Copy` `{id, generation}` arena handle like `Signal` (D-37). `Reactive::Static(v)` and `Reactive::Dynamic(rc)` stay as constructor functions, so construction compiles unchanged; matching on the variants goes away (about 144 framework sites; CrewForge's 2 are reported, not touched). A handle belongs to the scope that created it and a stale read panics like a stale `Signal`. No `PartialEq`, `Eq` or `std::ops::Not` impl on `Reactive` (D-39). Docs: `docs/reactivity.md` and the idealyst-reactivity skill. **In progress** in another session | `crates/runtime/shared/src/reactive.rs`, `Reactive`'s impls in `crates/runtime/vocabulary/src/glue.rs`, and every framework site that matches on the variants | M | none | T-16 |
+| WP-V2 (#3943) | The plain-typed primitive setters of 9.5's table: each **live** one takes `impl IntoValue<T>` with a live update path on every backend, plain values still compiling; each **set-once** one stays plain, says "set once at mount" in its doc, and is flagged `set_once` in the catalog's primitive table and the manifest (D-38). Notes: copy an existing live setter end to end (`scroll_padding_top`: glue, builder, prim, handler, remote codec, dev wire, each backend); route to an existing `_dyn` builder form where 9.5 names one; new update messages bump the remote codec and dev wire protocol numbers. Natural split if the manager wants two workers: the vocabulary, wire, web and SSR part first, then the native and GPU backends in parallel, each owning its own backend crates | `crates/runtime/vocabulary/src/{glue.rs,builders/,prims/,handlers/,remote/}`, `crates/runtime/shared` (update ops), `crates/backend/*`, `crates/gpu-backend/*`, `crates/dev/{wire,server,client,host-mock}`, `crates/mcp/catalog/src/primitives.rs`, `crates/design/manifest/` (the `set_once` flag) | L | WP-V1 | T-17 |
+| WP-V3 (#3909) | Declarative components compile under D-36 to D-40, events excepted (Q-11). The combinators on `Reactive` (D-39's table) and their lowering; the lowering's `is_none` arm removed; `ui!`'s type-directed `match` on a `Reactive<E>`, `if let Some(x)` on a `Reactive<Option<T>>` with an arm-scoped handle binding, and `Reactive` in the reactive `for` impls (9.2); per-axis setters on `SlotStyle` from `component_styles!` (on/off axes take a bool source); the refusal kinds `reactive_read` and `set_once_reactive` (7), the latter from a set-once table in `macros-declarative` tied to WP-V2's catalog flags by a test; codegen writing combinators and `#[prop(reactive)]` on list props (D-40); 9.2's Badge and Chip compiling. Nothing that passes or calls an event prop: that waits on Q-11 | `crates/runtime/macros-declarative/`, `crates/runtime/macros-expand/src/{ui.rs,component_styles.rs}`, `crates/runtime/vocabulary/src/slot_style.rs`, the control-flow helpers in `crates/runtime/vocabulary/src/glue.rs` (`__SwitchOn`, `__IfLetArm`, the reactive `for` impls), the combinators beside `Reactive` (WP-V1's file), `crates/design/codegen/src/v3/`, `crates/design/fixture/`, `crates/mcp/catalog/` (reason kinds), `docs/reactivity.md` | M | WP-V1, WP-V2 | T-18; G-12 closed for event-free definitions: WP-H's ignored `generated_definition_modules_compile` runs (events excluded) and `design_generate check=true` passes on the demo's event-free definitions |
+| WP-K | Demo project and library (10.1), acceptance tests | new `examples/design-demo-library/` | M | WP-E, WP-F, WP-H, WP-V3 and Q-11 (for "the generated crate compiles") | T-1 to T-8 on the demo |
 | WP-L | Docs (AGENTS.md §2): design README, the design guide, the idealyst-components skill on declarative components, `let` rules and the mapping (9.4) | `crates/design/README.md`, `docs/design-live.md`, the design guide, `.claude/skills/idealyst-components/` | S–M | WP-K | an audit of the touched docs finds no format-2 instructions left |
+
+**WP-V1 to WP-V3** (added in 0.4.0): about 8–11 working days for one
+worker in order, plus review; V2 is most of it (every live setter on
+every backend). WP-V1 is running in its own session; one worker then
+runs V2 and V3, Opus for V3's macro work and V2's first setter end to
+end, after which V2's remaining setters follow that pattern.
 
 **Total, phase 0 + phase 1:** about 50 working days single-threaded.
 Two tracks run side by side after WP-B: the run-time track (R, C, D, E,
@@ -2057,6 +2250,29 @@ is a pass 3, not sized here.
   Templates (WP-Y2): the tone-binding sheet form lowers to `{"token":
   "intent-{tone}-solid-bg"}`, draws with the prop's tone, and codegen
   writes it back. Unit.
+- **T-16** `Reactive` handle (WP-V1, D-37): a `Reactive<T>` is `Copy`
+  and a prop is read twice without a clone; `Reactive::Static(v)` and
+  `Reactive::Dynamic(rc)` still construct; a read after the owning
+  scope is gone panics with the stale-handle message, as a `Signal`'s
+  does. Unit.
+- **T-17** Live setters (WP-V2, D-38): for each live row of 9.5, on
+  each backend, a test sets the prop from a signal, changes the signal
+  after mount and reads the new value back from the platform view (or
+  the SSR or wire output); a plain value still compiles; each set-once
+  setter is flagged in the catalog and the manifest. Unit per backend.
+- **T-18** Declarative spellings (WP-V3, D-39, D-40): each combinator
+  lowers to its 5.6 form and its value follows its operands; `.get()`,
+  `!x`, `a == b` and `.is_none()` on a handle each fail with
+  `reactive_read` naming the combinator, and a handle into
+  `autofocus` fails with `set_once_reactive` asking for
+  `#[prop(static)]` (trybuild); `match` on a `Reactive<E>` switches
+  arms when the value changes; `if let Some(x)` on a
+  `Reactive<Option<T>>` keeps its arm across inner-value changes and
+  rebuilds on `None`; a copy of `x` kept outside the arm panics as stale
+  once the option goes `None`
+  (`if_let_binding_outlives_arm_is_stale`); a per-axis setter takes a
+  handle and an on/off axis takes a bool source; a list prop generated
+  with `#[prop(reactive)]` re-renders its `for`. Unit + trybuild.
 
 ## 13 Decisions and questions
 
@@ -2222,7 +2438,7 @@ small changes inside the feature's scope.
   `<Name><PascalAxis>` rule; `.raw("axis", "key")` and a per-axis
   setter `.tone(v)` lower to the same JSON. 0.2.1's `.tone(v)` doesn't
   compile today: `component_styles!` generates no per-axis setters on
-  `SlotStyle` (9.2, Q-10).
+  `SlotStyle`; WP-V3 adds them (9.2, D-39).
   - By: the manager (answer A), for WP-J.
 - **D-27** Tone templates can't come from Rust yet. A sheet rule block
   binds only `t`, so `t.intent(tone)` in a compilable
@@ -2299,23 +2515,83 @@ small changes inside the feature's scope.
     visual check of a tinted spinner in a front window. Linux was built and
     tested under GTK 4.18 on 2026-12-23; its spinner retint fix is #3931.
 
+- **D-36** (was Q-10) Declarative components keep honest Rust types.
+  There is no Dioxus-style rerun of the component function and no
+  Solid-style macro that rewrites plain names into reactive reads.
+  Nicho wants "a Signal being a signal", "Reactive being reactive".
+  `#[component(declarative)]` does not change the component definition
+  system: it expands as `#[component]` does, plus the lowering and its
+  refusals. The per-prop rules (reactive-by-default props,
+  `#[prop(static)]`, `#[prop(reactive)]`) apply unchanged. `ui!`'s
+  control flow picks reactive or static from a value's type, never from
+  a name (9.2).
+  - By: Nicho, 2026-12-23, relayed by the manager.
+- **D-37** `Reactive<T>` becomes a `Copy` `{id, generation}` arena
+  handle, like `Signal` (WP-V1, #3942). `Reactive::Static(v)` and
+  `Reactive::Dynamic(rc)` stay as constructor functions, so existing
+  construction compiles; matching on the variants goes away. A handle
+  belongs to the scope that created it, and a stale read panics like a
+  stale `Signal`. So the binding `x` of `if let Some(x) = opt` on a
+  `Reactive<Option<T>>` is a handle that belongs to the arm's scope:
+  made when the arm mounts on `Some`, freed on `Some` → `None`; a copy
+  kept outside the arm panics as stale when read (T-18).
+  - By: Nicho, 2026-12-23 (the handle); the manager (the arm-scoped
+    binding).
+- **D-38** The plain-typed primitive setters move to `impl
+  IntoValue<T>`, with a live update path on every backend; plain values
+  keep compiling. The ones where a live change makes no sense
+  (`autofocus`, `horizontal` and the others marked set-once in 9.5)
+  stay plain and are marked set-once. Passing a reactive prop to one
+  inside `#[component(declarative)]` is the refusal `set_once_reactive`,
+  whose message asks for `#[prop(static)]` on that prop. 9.5 classifies
+  every setter (WP-V2, #3943).
+  - By: Nicho, 2026-12-23 (the rule); the classification by this spec,
+    accepted by the manager.
+- **D-39** "In declarative mode you can't call `.get()` to make some
+  form of expression out of it." Props flow as handles (`if checked`,
+  `root().active(checked)`, `icon(size = size)`), and the expressions
+  the format needs come from typed combinators on `Reactive` that
+  return `Reactive` and map 1:1 to format-3 expressions: `not`, `and`,
+  `or`, `eq`, `ne`, `is_some` (`is_set`), `is_empty`, `select`, one per
+  form and nothing more (9.2's table). `Reactive` implements neither
+  `std::ops::Not` nor `PartialEq`, so `.not()`, `.eq()` and `.ne()` are
+  the only meaning of those names on a handle and `a == b` can't
+  compare handle ids. A `.get()`, an operator or any other method on a
+  prop handle in a declarative body is the new refusal `reactive_read`,
+  naming the combinator to use; operators on `#[prop(static)]` values
+  stay plain Rust. `match` on a `Reactive<E>` and `if let Some(x)` on a
+  `Reactive<Option<T>>` are spelled as plain `ui!` (9.2).
+  - By: Nicho, 2026-12-23 (no `.get()`, combinators); the list,
+    the std-collision rule and the spellings by this spec, accepted by
+    the manager.
+- **D-40** List props stay under the existing wrap rule, which doesn't
+  wrap `Vec`, so a hand-written `items: Vec<T>` is a static prop and a
+  `for` over it a static loop. Codegen writes `#[prop(reactive)]` on
+  every list prop, so a generated component re-renders its list when
+  the caller's list changes, as the interpreter does; `for` over a
+  `Reactive<Vec<T>>` is the keyed reactive `for` (WP-V3).
+  - By: the manager, 2026-12-23.
+
 **Open question.**
 
-- **Q-10** Should `#[component(declarative)]` emit the reactive Rust
-  from its lowered form, so the simple 9.2 subset compiles? The problem:
-  inline props are `Reactive<T>`, so `!checked`, `a == b`,
-  `opt.is_some()`, `if let Some(x) = opt`, `match` on a prop, plain-value
-  primitive setters, a prop read twice and an `Rc<dyn Fn>` callback
-  passed as a handler don't compile, and `component_styles!` has no
-  per-axis setters (9.2). Today a definition lowers and round-trips but
-  its generated module doesn't compile (G-12). This spec does not
-  decide it. WP-V (#3909) is a placeholder until it is answered; its
-  task note records a proposed answer, which this spec doesn't adopt
-  until the manager confirms it as Nicho's.
-  - Owner: Nicho, through the manager. Blocks: WP-V, and WP-K's
-    "generated crate compiles".
-  - The `ui!` field-hole question that rode with it is settled:
-    `ui!` accepts `{item.field}` (Nicho, 2026-12-23; G-3 in 10.4).
+- ~~**Q-10**~~ Should `#[component(declarative)]` emit the reactive
+  Rust from its lowered form? Closed by D-36 to D-40 (Nicho,
+  2026-12-23): no emitted reactive code and no rewriting; handles,
+  setters that take `impl IntoValue<T>`, and combinators. WP-V (#3909)
+  became WP-V1 to WP-V3. The `ui!` field-hole question that rode with
+  it was settled earlier (G-3 in 10.4).
+- **Q-11** Callbacks and declarative actions. How a declarative
+  component passes or calls an event prop in compiling Rust
+  (`on_click = on_remove`, calling an optional event, `move ||
+  on_change(checked.not())`), and whether events get a declarative
+  structure instead of closures, is not designed. Nicho will discuss
+  it; he may want a declarative structure, and long term "a very
+  limited amount of functions: e.g. update a signal, start/stop
+  animations". This spec proposes no design.
+  - Owner: Nicho. Blocks: the probe cases P4, P4b, P5 and P7's
+    `on_click` (9.2); compiling any definition with an event prop
+    (G-12's remainder), so WP-K's "generated crate compiles" for the
+    demo's event-bearing definitions; the event half of WP-V3's scope.
 
 ## 14 Alternatives considered
 
@@ -2344,6 +2620,13 @@ small changes inside the feature's scope.
   Rejected by D-13: it breaks callers' props.
 - **Closed tone lists per component** (Q-5's alternative). Rejected by
   D-14: a theme's tone groups keep idea-theme's open tones as data.
+- **Rerun the component function on every change** (Dioxus), or **a
+  macro that rewrites plain names into reactive reads** (Solid), so
+  `!checked` and `icon(size = size)` compile as written. Rejected by
+  D-36: a prop's Rust type would no longer say what it is. Also
+  rejected with Q-10: authors writing `.get()` and closures that the
+  lowering reads back (D-39 forbids `.get()` in a declarative body), and
+  static props (they can't follow the caller).
 
 ## Changelog
 
@@ -2420,3 +2703,25 @@ small changes inside the feature's scope.
   note under Q-10 is removed.
   - 3.2: `text`'s styled runs have a `ui!` spelling, `text(runs = …)`;
     they stay not data until #3920's data form.
+- 0.4.0 (2026-12-23): Nicho settled Q-10 (D-36 to D-40); Q-11 opened
+  for callbacks and declarative actions; WP-V replaced by WP-V1 to
+  WP-V3.
+  - Added: honest prop types, with no rerun and no name rewriting
+    (D-36); `Reactive<T>` as a `Copy` scope-owned handle, and the
+    arm-scoped `if let` binding (D-37); live and set-once primitive
+    setters and 9.5's classification of every `glue.rs` setter (D-38);
+    no `.get()` in declarative bodies, the combinators (one per 5.6
+    form), how they avoid `std::ops::Not` and `PartialEq`, and the
+    `match`/`if let`/`for` spellings on handles (D-39, 9.2); list props
+    generated with `#[prop(reactive)]` (D-40); the refusal kinds
+    `reactive_read` and `set_once_reactive` (7); the probe cases P1 to
+    P14 and their outcomes (9.2); WP-V1 (#3942, in progress), WP-V2
+    (#3943) and WP-V3 (#3909) with their tests T-16 to T-18; Q-11; two
+    rejected alternatives (14).
+  - Changed: 9.2's "does not yet compile" text becomes how the subset
+    compiles; Badge binds `if let Some(icon)` and Chip's `let` uses
+    `.select`; 9.3 and 9.4 write combinators on handles; G-12 closes
+    with WP-V3 except for definitions with events (Q-11); WP-H's and
+    WP-K's rows, 12.0, D-26 and 8.4 point at WP-V3. 3.2's `image` row
+    gains `loading`, `fetch_priority` and `intrinsic_size`
+    (cc88954d0).
