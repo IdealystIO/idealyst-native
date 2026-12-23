@@ -7439,6 +7439,19 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Two apps with the same crate name no longer get each other's web
+  build** (`build-web` patch; #3777). With the framework as a path
+  dependency every app's web build shares the checkout's
+  `target/idealyst-web-<key>`, and cargo hashes an app crate by its path
+  relative to its own workspace root, so two same-named projects got
+  identical unit hashes and the second build shipped the first app's code.
+  Each web target dir now records which project last built each package
+  name (`.idealyst-app-owners/`). On a change of owner, or with no record,
+  the build first runs `cargo clean -p <app>` there, removing only that
+  crate's units. Dependencies stay shared and no directory is added; a
+  dev session's resume refuses and rebuilds when the record names another
+  project. [Same-named apps](docs/hot-reload.md#same-named-apps-in-a-shared-web-target-dir).
+
 - **Exported and server-rendered pages carry the project's `index.html`
   head** (`backend-ssr` minor, `build-ssr` patch; #3898). `idealyst build
   --ssg` (and `build --ssr`, `dev --ssr`) wrote each page's `<head>`

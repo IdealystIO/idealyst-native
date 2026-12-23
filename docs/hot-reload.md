@@ -779,6 +779,35 @@ Rejecting via hash`). The captured invocations live under the same
 directory and separate with it. The cost is one cold framework build per
 app the first time the tier is armed.
 
+### Same-named apps in a shared web target dir
+
+Sharing is safe for dependencies: cargo hashes a path dependency outside
+the app's workspace (every framework crate) by its absolute path. It is
+not safe for the app crate itself. Cargo hashes a path package by its path
+relative to its own workspace root, so two projects that each sit at their
+own workspace root with the same package name and version get identical
+unit hashes, and the second one's build finds the first one's units fresh
+and ships the first app's code (#3777: two arena calibration apps both
+named `design_judgment_0`).
+
+Each web target dir therefore records, per package name, the canonical
+path of the project that last built it
+(`<dir>/.idealyst-app-owners/<name>`, `build_web::app_owner`). A build
+locks that record until its cargo build finishes. When the record names
+another project, or is missing, the build first runs `cargo clean -p
+<name>` against the dir, which removes only that package's units (lib,
+bin, build script, incremental cache). Dependencies stay shared and no new
+directory appears. Alternating two same-named projects costs one app-crate
+rebuild per switch, and the first build of each app after this change
+rebuilds its crate once. A dev session's resume (`build_web::restage`)
+refuses when the record does not name its project, and falls back to a
+build.
+
+`CARGO_TARGET_DIR` is not consulted for any of this. Honouring it would
+not remove the collision, since two same-named apps in one target dir
+still collide, and where the CLI puts its builds is decided for every
+platform at once (`FrameworkSource::cargo_target_dir`).
+
 ### Builds trim their own superseded output
 
 Every rehash of a crate (a framework release, `cargo update`, a feature

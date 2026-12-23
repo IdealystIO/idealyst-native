@@ -62,6 +62,7 @@ pub mod hotpatch_prepare;
 pub mod hotpatch_statics;
 pub mod hotpatch_wasm;
 mod local_packages;
+mod app_owner;
 pub use local_packages::LocalPackages;
 pub mod own_glue;
 pub mod rustflags;
@@ -1019,6 +1020,42 @@ fn build_inner(project_dir: &Path, opts: BuildOptions, run_cargo: bool) -> Resul
     let mut built_units: Option<(build_ios::target_gc::IncrementalSnapshot, build_ios::target_gc::CargoUnits)> =
         None;
     let mut local_packages: Option<LocalPackages> = None;
+    // Same-named apps share this dir's app units unless one cleans them
+    // (#3777; see `app_owner`). Held through the cargo build.
+    let _app_claim;
+    if run_cargo {
+        let toolchain = opts
+            .strip_panics
+            .then(|| std::env::var("IDEALYST_NIGHTLY").unwrap_or_else(|_| default_nightly_toolchain()));
+        let (claim, owner) = app_owner::claim(&target_dir, &manifest.name, &project_dir, || {
+            app_owner::clean_app_units(
+                &project_dir,
+                &target_dir,
+                &manifest.name,
+                TARGET_TRIPLE,
+                opts.release,
+                toolchain.as_deref(),
+            )
+        })?;
+        if let app_owner::Owner::Other(previous) = &owner {
+            reporter.log(
+                "build-web",
+                format!(
+                    "`{}` was last built here by {}; rebuilding this project's crate",
+                    manifest.name,
+                    previous.display()
+                ),
+            );
+        }
+        _app_claim = claim;
+    } else if app_owner::owner(&target_dir, &manifest.name, &project_dir)? != app_owner::Owner::This {
+        return Err(RestageRefused(format!(
+            "the last `{}` build in {} may be another project's",
+            manifest.name,
+            target_dir.display()
+        ))
+        .into());
+    }
     if run_cargo {
         let gc_before = build_ios::target_gc::IncrementalSnapshot::take(&target_dir);
         let messages = timings.time("cargo", || {
