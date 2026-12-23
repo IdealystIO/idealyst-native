@@ -84,6 +84,15 @@ pub(crate) fn update_text(node: &Node, content: &str) {
 // ride the CSS cascade — no JS/wasm work per swap.
 // =============================================================================
 
+/// Take [`mark_selectable`] back off, for a live `selectable` going false.
+pub(crate) fn unmark_selectable(node: &Node) {
+    if let Some(el) = node.dyn_ref::<web_glue::dom::HtmlElement>() {
+        let style = el.style();
+        let _ = style.remove_property("-webkit-user-select");
+        let _ = style.remove_property("user-select");
+    }
+}
+
 /// `text(selectable = true)`: inline `user-select: text` (and Safari's
 /// prefixed spelling). Text is selectable by default on the web, so this
 /// only matters under a `user-select: none` ancestor, which it overrides,

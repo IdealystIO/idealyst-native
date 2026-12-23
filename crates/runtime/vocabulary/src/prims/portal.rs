@@ -8,24 +8,24 @@
 
 use std::rc::Rc;
 
-use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::primitives::navigator::query::QueryParams;
 use runtime_shared::primitives::portal::{PortalHandle, PortalTarget};
-use runtime_world::ReadSignal;
+use runtime_world::{ReadSignal, Value};
 
+use crate::a11y_prop::A11yProp;
 use crate::style_attach::StyleProp;
 
 /// The `portal` primitive — render children at a window-level target,
 /// escaping layout and clipping. Fields are what the handler forwards to
 /// `create_portal`.
 pub struct PortalPrim {
-    pub target: PortalTarget,
+    pub target: Value<PortalTarget>,
     /// Platform-level dismissal (web Escape, Android back, iOS
     /// swipe-down) — NOT backdrop taps, which are composition-level.
     pub on_dismiss: Option<Rc<dyn Fn()>>,
-    pub trap_focus: bool,
+    pub trap_focus: Value<bool>,
     pub style: Option<StyleProp>,
-    pub a11y: AccessibilityProps,
+    pub a11y: A11yProp,
     pub ref_fill: Option<Box<dyn FnOnce(PortalHandle)>>,
 }
 

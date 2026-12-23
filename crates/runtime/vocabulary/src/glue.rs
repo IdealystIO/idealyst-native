@@ -114,6 +114,7 @@ pub fn dynamic(build: impl Fn() -> Element + 'static) -> Element {
 }
 use runtime_world::{IntoValue, Value};
 
+use crate::a11y_prop::A11yProp;
 use crate::builders::{self, TextContent};
 
 // Re-exports: the reactive surface + the scene Element under the names
@@ -635,7 +636,7 @@ pub type StyledText = GlueText;
 pub fn styled_text(runs: impl crate::builders::IntoTextRuns) -> StyledText {
     GlueText {
         b: crate::builders::text().runs(runs),
-        a11y: AccessibilityProps::default(),
+        a11y: Default::default(),
     }
 }
 
@@ -1688,6 +1689,8 @@ macro_rules! glue_wrapper_common {
             /// Robot/automation anchor (`test_id = …`) — stored on the
             /// prim's identity slot; the mount handler registers it in
             /// the robot registry (`robot` feature; inert otherwise).
+            ///
+            /// Set once at mount.
             pub fn test_id(mut self, id: impl Into<std::borrow::Cow<'static, str>>) -> Self {
                 self.b = self.b.test_id(id);
                 self
@@ -1715,23 +1718,23 @@ macro_rules! glue_wrapper_common {
                 self
             }
 
-            pub fn accessibility(mut self, a11y: AccessibilityProps) -> Self {
-                self.a11y = a11y;
+            pub fn accessibility(mut self, a11y: impl IntoValue<AccessibilityProps>) -> Self {
+                self.a11y.set(a11y.into_value(), |p, v| *p = v);
                 self
             }
 
-            pub fn a11y_label(mut self, label: impl Into<String>) -> Self {
-                self.a11y.label = Some(label.into());
+            pub fn a11y_label(mut self, label: impl IntoValue<String>) -> Self {
+                self.a11y.set(label.into_value(), |p, v| p.label = Some(v));
                 self
             }
 
-            pub fn a11y_hint(mut self, hint: impl Into<String>) -> Self {
-                self.a11y.hint = Some(hint.into());
+            pub fn a11y_hint(mut self, hint: impl IntoValue<String>) -> Self {
+                self.a11y.set(hint.into_value(), |p, v| p.hint = Some(v));
                 self
             }
 
-            pub fn a11y_role(mut self, role: Role) -> Self {
-                self.a11y.role = Some(role);
+            pub fn a11y_role(mut self, role: impl IntoValue<Role>) -> Self {
+                self.a11y.set(role.into_value(), |p, v| p.role = Some(v));
                 self
             }
 
@@ -1739,26 +1742,23 @@ macro_rules! glue_wrapper_common {
             /// outline, `1` (the page title) to `6`. Makes the element a
             /// heading (`Role::Header`) unless `a11y_role` names another
             /// role. See `AccessibilityProps::heading_level`.
-            pub fn a11y_heading_level(mut self, level: u8) -> Self {
-                self.a11y.heading_level = Some(level);
-                if self.a11y.role.is_none() {
-                    self.a11y.role = Some(Role::Header);
-                }
+            pub fn a11y_heading_level(mut self, level: impl IntoValue<u8>) -> Self {
+                self.a11y.set_heading_level(level.into_value());
                 self
             }
 
-            pub fn a11y_hidden(mut self, hidden: bool) -> Self {
-                self.a11y.hidden = hidden;
+            pub fn a11y_hidden(mut self, hidden: impl IntoValue<bool>) -> Self {
+                self.a11y.set(hidden.into_value(), |p, v| p.hidden = v);
                 self
             }
 
-            pub fn a11y_traits(mut self, traits: AccessibilityTraits) -> Self {
-                self.a11y.traits = traits;
+            pub fn a11y_traits(mut self, traits: impl IntoValue<AccessibilityTraits>) -> Self {
+                self.a11y.set(traits.into_value(), |p, v| p.traits = v);
                 self
             }
 
-            pub fn live_region(mut self, priority: LiveRegionPriority) -> Self {
-                self.a11y.live_region = Some(priority);
+            pub fn live_region(mut self, priority: impl IntoValue<LiveRegionPriority>) -> Self {
+                self.a11y.set(priority.into_value(), |p, v| p.live_region = Some(v));
                 self
             }
         }
@@ -1794,17 +1794,17 @@ macro_rules! glue_wrapper_common {
 pub fn view(children: Vec<Element>) -> GlueView {
     GlueView {
         b: builders::view().children(children),
-        a11y: AccessibilityProps::default(),
+        a11y: Default::default(),
     }
 }
 
 pub struct GlueView {
     b: builders::ViewBuilder,
-    a11y: AccessibilityProps,
+    a11y: A11yProp,
 }
 
 impl GlueView {
-    pub fn safe_area(mut self, sides: SafeAreaSides) -> Self {
+    pub fn safe_area(mut self, sides: impl IntoValue<SafeAreaSides>) -> Self {
         self.b = self.b.safe_area(sides);
         self
     }
@@ -1909,7 +1909,7 @@ impl GlueView {
         self
     }
 
-    pub fn preserves_focus(mut self, preserve: bool) -> Self {
+    pub fn preserves_focus(mut self, preserve: impl IntoValue<bool>) -> Self {
         self.b = self.b.preserves_focus(preserve);
         self
     }
@@ -1918,6 +1918,8 @@ impl GlueView {
     /// `navigate()` to `path#team` scrolls the nearest vertical scroller
     /// so this view sits at its top. Web and SSR write it as the element's
     /// `id`. Fixed at mount.
+    ///
+    /// Set once at mount.
     pub fn anchor(mut self, name: impl Into<String>) -> Self {
         self.b = self.b.anchor(name);
         self
@@ -1931,6 +1933,7 @@ impl GlueView {
         self
     }
 
+    /// Set once at mount.
     pub fn container(mut self) -> Self {
         self.b = self.b.container();
         self
@@ -1952,31 +1955,31 @@ glue_wrapper_common!(GlueView);
 pub fn keyboard_avoiding_view(children: Vec<Element>) -> GlueKeyboardAvoidingView {
     GlueKeyboardAvoidingView {
         b: builders::keyboard_avoiding_view().children(children),
-        a11y: AccessibilityProps::default(),
+        a11y: Default::default(),
     }
 }
 
 pub struct GlueKeyboardAvoidingView {
     b: builders::ViewBuilder,
-    a11y: AccessibilityProps,
+    a11y: A11yProp,
 }
 
 impl GlueKeyboardAvoidingView {
     /// `Padding` (default): the content area ends at the keyboard's top.
     /// `Translate`: the whole view lifts, nothing re-lays out.
-    pub fn behavior(mut self, behavior: runtime_shared::KeyboardAvoidBehavior) -> Self {
+    pub fn behavior(mut self, behavior: impl IntoValue<runtime_shared::KeyboardAvoidBehavior>) -> Self {
         self.b = self.b.behavior(behavior);
         self
     }
 
     /// `false`: jump to the final position instead of moving with the
     /// keyboard's animation.
-    pub fn animated(mut self, animated: bool) -> Self {
+    pub fn animated(mut self, animated: impl IntoValue<bool>) -> Self {
         self.b = self.b.animated(animated);
         self
     }
 
-    pub fn safe_area(mut self, sides: SafeAreaSides) -> Self {
+    pub fn safe_area(mut self, sides: impl IntoValue<SafeAreaSides>) -> Self {
         self.b = self.b.safe_area(sides);
         self
     }
@@ -2000,19 +2003,19 @@ glue_wrapper_common!(GlueKeyboardAvoidingView);
 pub fn text(content: impl TextContent) -> GlueText {
     GlueText {
         b: builders::text().content(content),
-        a11y: AccessibilityProps::default(),
+        a11y: Default::default(),
     }
 }
 
 pub struct GlueText {
     b: builders::TextBuilder,
-    a11y: AccessibilityProps,
+    a11y: A11yProp,
 }
 
 impl GlueText {
     /// `text(selectable = true)`: the reader can select and copy the
     /// text, with the platform's own selection. Read when the text mounts.
-    pub fn selectable(mut self, selectable: bool) -> Self {
+    pub fn selectable(mut self, selectable: impl IntoValue<bool>) -> Self {
         self.b = self.b.selectable(selectable);
         self
     }
@@ -2039,22 +2042,22 @@ glue_wrapper_common!(GlueText);
 pub fn button(label: impl TextContent, on_click: impl IntoAction) -> GlueButton {
     GlueButton {
         b: builders::button().label(label).on_press(on_click),
-        a11y: AccessibilityProps::default(),
+        a11y: Default::default(),
     }
 }
 
 pub struct GlueButton {
     b: builders::ButtonBuilder,
-    a11y: AccessibilityProps,
+    a11y: A11yProp,
 }
 
 impl GlueButton {
-    pub fn leading_icon(mut self, icon: IconData) -> Self {
+    pub fn leading_icon(mut self, icon: impl IntoValue<IconData>) -> Self {
         self.b = self.b.leading_icon(icon);
         self
     }
 
-    pub fn trailing_icon(mut self, icon: IconData) -> Self {
+    pub fn trailing_icon(mut self, icon: impl IntoValue<IconData>) -> Self {
         self.b = self.b.trailing_icon(icon);
         self
     }
@@ -2074,16 +2077,16 @@ glue_wrapper_common!(GlueButton);
 /// `icon(data)` — static [`IconData`]. Optional `.color(…)` /
 /// `.stroke(…)` accept static values or closures (`IntoValue`); the
 /// closure form updates in place.
-pub fn icon(data: IconData) -> GlueIcon {
+pub fn icon(data: impl IntoValue<IconData>) -> GlueIcon {
     GlueIcon {
         b: builders::icon().data(data),
-        a11y: AccessibilityProps::default(),
+        a11y: Default::default(),
     }
 }
 
 pub struct GlueIcon {
     b: builders::IconBuilder,
-    a11y: AccessibilityProps,
+    a11y: A11yProp,
 }
 
 impl GlueIcon {
@@ -2104,12 +2107,16 @@ impl GlueIcon {
     }
 
     /// `draw_in = (duration_ms, easing)` sugar.
+    ///
+    /// Set once at mount.
     pub fn draw_in(mut self, duration_ms: u32, easing: Easing) -> Self {
         self.b = self.b.draw_in(StrokeAnimation::new(duration_ms, easing));
         self
     }
 
     /// `animate = StrokeAnimation { … }` — the full-struct form.
+    ///
+    /// Set once at mount.
     pub fn animate(mut self, anim: StrokeAnimation) -> Self {
         self.b = self.b.draw_in(anim);
         self
@@ -2138,7 +2145,7 @@ pub mod primitives {
         pub fn image(src: impl IntoValue<String>) -> GlueImage {
             GlueImage {
                 b: builders::image().src(src),
-                a11y: AccessibilityProps::default(),
+                a11y: Default::default(),
             }
         }
 
@@ -2146,7 +2153,7 @@ pub mod primitives {
         pub fn image_asset(asset: Asset<kinds::Image>) -> GlueImage {
             GlueImage {
                 b: builders::image().asset(asset),
-                a11y: AccessibilityProps::default(),
+                a11y: Default::default(),
             }
         }
 
@@ -2157,13 +2164,13 @@ pub mod primitives {
         pub fn image_bytes(bytes: impl IntoValue<runtime_shared::ImageBytes>) -> GlueImage {
             GlueImage {
                 b: builders::image().bytes(bytes),
-                a11y: AccessibilityProps::default(),
+                a11y: Default::default(),
             }
         }
 
         pub struct GlueImage {
             pub(crate) b: builders::ImageBuilder,
-            pub(crate) a11y: AccessibilityProps,
+            pub(crate) a11y: A11yProp,
         }
 
         impl GlueImage {
@@ -2205,12 +2212,16 @@ pub mod primitives {
             }
 
             /// When the image starts loading (`ImageLoading`).
+            ///
+            /// Set once at mount.
             pub fn loading(mut self, loading: runtime_shared::ImageLoading) -> Self {
                 self.b = self.b.loading(loading);
                 self
             }
 
             /// How urgent the download is (`FetchPriority`).
+            ///
+            /// Set once at mount.
             pub fn fetch_priority(mut self, priority: runtime_shared::FetchPriority) -> Self {
                 self.b = self.b.fetch_priority(priority);
                 self
@@ -2235,13 +2246,13 @@ pub mod primitives {
         pub fn toggle(value: impl IntoValue<bool>, on_change: impl Fn(bool) + 'static) -> GlueToggle {
             GlueToggle {
                 b: builders::toggle().value(value).on_change(on_change),
-                a11y: AccessibilityProps::default(),
+                a11y: Default::default(),
             }
         }
 
         pub struct GlueToggle {
             pub(crate) b: builders::ToggleBuilder,
-            pub(crate) a11y: AccessibilityProps,
+            pub(crate) a11y: A11yProp,
         }
 
         impl GlueToggle {
@@ -2266,22 +2277,22 @@ pub mod primitives {
         pub fn slider(value: impl IntoValue<f32>, on_change: impl Fn(f32) + 'static) -> GlueSlider {
             GlueSlider {
                 b: builders::slider().value(value).on_change(on_change),
-                a11y: AccessibilityProps::default(),
+                a11y: Default::default(),
             }
         }
 
         pub struct GlueSlider {
             pub(crate) b: builders::SliderBuilder,
-            pub(crate) a11y: AccessibilityProps,
+            pub(crate) a11y: A11yProp,
         }
 
         impl GlueSlider {
-            pub fn range(mut self, min: f32, max: f32) -> Self {
+            pub fn range(mut self, min: impl IntoValue<f32>, max: impl IntoValue<f32>) -> Self {
                 self.b = self.b.range(min, max);
                 self
             }
 
-            pub fn step(mut self, step: f32) -> Self {
+            pub fn step(mut self, step: impl IntoValue<f32>) -> Self {
                 self.b = self.b.step(step);
                 self
             }
@@ -2311,13 +2322,13 @@ pub mod primitives {
         ) -> GlueTextInput {
             GlueTextInput {
                 b: builders::text_input().value(value).on_change(on_change),
-                a11y: AccessibilityProps::default(),
+                a11y: Default::default(),
             }
         }
 
         pub struct GlueTextInput {
             pub(crate) b: builders::TextInputBuilder,
-            pub(crate) a11y: AccessibilityProps,
+            pub(crate) a11y: A11yProp,
         }
 
         impl GlueTextInput {
@@ -2392,7 +2403,7 @@ pub mod primitives {
             /// Concrete `String` (not `impl Into<String>`): `ui!` wraps
             /// literal prop values in `.into()`, and an `impl` param
             /// would leave that coercion's target ambiguous.
-            pub fn placeholder(mut self, text: String) -> Self {
+            pub fn placeholder(mut self, text: impl IntoValue<String>) -> Self {
                 self.b = self.b.placeholder(text);
                 self
             }
@@ -2462,6 +2473,8 @@ pub mod primitives {
             /// `bool`, mount-time only; the last autofocus field mounted
             /// wins. Works inside a portal / modal: `focus()` waits for
             /// the node to be attached.
+            ///
+            /// Set once at mount.
             pub fn autofocus(mut self, autofocus: bool) -> Self {
                 self.b = self.b.autofocus(autofocus);
                 self
@@ -2478,19 +2491,21 @@ pub mod primitives {
         pub fn scroll_view(children: Vec<Element>) -> GlueScrollView {
             GlueScrollView {
                 b: builders::scroll_view().children(children),
-                a11y: AccessibilityProps::default(),
+                a11y: Default::default(),
             }
         }
 
         pub struct GlueScrollView {
             pub(crate) b: builders::ScrollViewBuilder,
-            pub(crate) a11y: AccessibilityProps,
+            pub(crate) a11y: A11yProp,
         }
 
         impl GlueScrollView {
             /// `true` scrolls left-right, `false` top-to-bottom (the
             /// default). Shorthand for `.axis(ScrollAxis::Horizontal)` /
             /// `.axis(ScrollAxis::Vertical)`.
+            ///
+            /// Set once at mount.
             pub fn horizontal(mut self, horizontal: bool) -> Self {
                 self.b = self.b.horizontal(horizontal);
                 self
@@ -2498,12 +2513,14 @@ pub mod primitives {
 
             /// Which axes scroll — `ScrollAxis::Both` for content that
             /// overflows in both directions. See [`ScrollAxis`].
+            ///
+            /// Set once at mount.
             pub fn axis(mut self, axis: ScrollAxis) -> Self {
                 self.b = self.b.axis(axis);
                 self
             }
 
-            pub fn safe_area(mut self, sides: SafeAreaSides) -> Self {
+            pub fn safe_area(mut self, sides: impl IntoValue<SafeAreaSides>) -> Self {
                 self.b = self.b.safe_area(sides);
                 self
             }
@@ -2511,7 +2528,7 @@ pub mod primitives {
             /// Clamp the scroll to its content (`false`), or ask for
             /// the platform's overscroll spring (`true`). Saying
             /// nothing leaves the platform default.
-            pub fn bounces(mut self, bounces: bool) -> Self {
+            pub fn bounces(mut self, bounces: impl IntoValue<bool>) -> Self {
                 self.b = self.b.bounces(bounces);
                 self
             }
@@ -2519,7 +2536,7 @@ pub mod primitives {
             /// Whether the scroller bounces with NOTHING to scroll.
             /// `false` keeps the spring where content overflows and
             /// drops it where it fits.
-            pub fn always_bounce(mut self, always: bool) -> Self {
+            pub fn always_bounce(mut self, always: impl IntoValue<bool>) -> Self {
                 self.b = self.b.always_bounce(always);
                 self
             }
@@ -2538,7 +2555,7 @@ pub mod primitives {
             }
 
             /// How close to the end counts as arriving, in logical px.
-            pub fn end_reached_threshold(mut self, px: f32) -> Self {
+            pub fn end_reached_threshold(mut self, px: impl IntoValue<f32>) -> Self {
                 self.b = self.b.end_reached_threshold(px);
                 self
             }
@@ -2570,13 +2587,13 @@ pub mod primitives {
         pub fn activity_indicator() -> GlueActivityIndicator {
             GlueActivityIndicator {
                 b: builders::activity_indicator(),
-                a11y: AccessibilityProps::default(),
+                a11y: Default::default(),
             }
         }
 
         pub struct GlueActivityIndicator {
             pub(crate) b: builders::ActivityIndicatorBuilder,
-            pub(crate) a11y: AccessibilityProps,
+            pub(crate) a11y: A11yProp,
         }
 
         impl GlueActivityIndicator {
@@ -2586,12 +2603,12 @@ pub mod primitives {
                 self
             }
 
-            pub fn size(mut self, size: ActivityIndicatorSize) -> Self {
+            pub fn size(mut self, size: impl IntoValue<ActivityIndicatorSize>) -> Self {
                 self.b = self.b.size(size);
                 self
             }
 
-            pub fn color(mut self, color: Color) -> Self {
+            pub fn color(mut self, color: impl IntoValue<Color>) -> Self {
                 self.b = self.b.color(color);
                 self
             }
@@ -2609,7 +2626,7 @@ pub mod primitives {
         pub fn external_link(url: impl IntoValue<String>, children: Vec<Element>) -> GlueLink {
             GlueLink {
                 b: builders::link().url(url).external(true).children(children),
-                a11y: AccessibilityProps::default(),
+                a11y: Default::default(),
             }
         }
 
@@ -2630,13 +2647,13 @@ pub mod primitives {
         {
             GlueLink {
                 b: builders::link().route(route, params).children(children),
-                a11y: AccessibilityProps::default(),
+                a11y: Default::default(),
             }
         }
 
         pub struct GlueLink {
             pub(crate) b: builders::LinkBuilder,
-            pub(crate) a11y: AccessibilityProps,
+            pub(crate) a11y: A11yProp,
         }
 
         impl GlueLink {
@@ -2655,7 +2672,7 @@ pub mod primitives {
             /// Default [`LinkTarget::Auto`]: an external `http(s)` link opens
             /// a new tab, `mailto:` / `tel:` / `sms:` and in-app links stay
             /// in this one. Native ignores it.
-            pub fn target(mut self, target: LinkTarget) -> Self {
+            pub fn target(mut self, target: impl IntoValue<LinkTarget>) -> Self {
                 self.b = self.b.target(target);
                 self
             }
@@ -2664,7 +2681,7 @@ pub mod primitives {
             /// (`link(route = …, anchor = "team")`): the href gains
             /// `#team`, and the destination screen opens scrolled to its
             /// `view(anchor = "team")`. Fixed at mount.
-            pub fn anchor(mut self, name: impl Into<String>) -> Self {
+            pub fn anchor(mut self, name: impl IntoValue<String>) -> Self {
                 self.b = self.b.anchor(name);
                 self
             }
@@ -2699,12 +2716,12 @@ pub mod primitives {
         }
 
         impl GlueOverlay {
-            pub fn placement(mut self, p: ViewportPlacement) -> Self {
+            pub fn placement(mut self, p: impl IntoValue<ViewportPlacement>) -> Self {
                 self.b = self.b.placement(p);
                 self
             }
 
-            pub fn backdrop(mut self, m: BackdropMode) -> Self {
+            pub fn backdrop(mut self, m: impl IntoValue<BackdropMode>) -> Self {
                 self.b = self.b.backdrop(m);
                 self
             }
@@ -2721,17 +2738,19 @@ pub mod primitives {
                 self
             }
 
-            pub fn trap_focus(mut self, t: bool) -> Self {
+            pub fn trap_focus(mut self, t: impl IntoValue<bool>) -> Self {
                 self.b = self.b.trap_focus(t);
                 self
             }
 
-            pub fn click_through(mut self, t: bool) -> Self {
+            pub fn click_through(mut self, t: impl IntoValue<bool>) -> Self {
                 self.b = self.b.click_through(t);
                 self
             }
 
             /// Stacking layer — see [`OverlayBuilder::layer`](builders::OverlayBuilder::layer).
+            ///
+            /// Set once at mount.
             pub fn layer(mut self, layer: PortalLayer) -> Self {
                 self.b = self.b.layer(layer);
                 self
@@ -2770,6 +2789,8 @@ pub mod primitives {
 
         /// Element-anchored overlay (popover, tooltip, menu). Defaults:
         /// `Below`/`Start`, offset 0, NO backdrop, trap OFF.
+        ///
+        /// Set once at mount.
         pub fn anchored_overlay(target: AnchorTarget, children: Vec<Element>) -> GlueAnchoredOverlay {
             GlueAnchoredOverlay { b: builders::anchored_overlay(target).children(children) }
         }
@@ -2779,17 +2800,17 @@ pub mod primitives {
         }
 
         impl GlueAnchoredOverlay {
-            pub fn side(mut self, s: ElementSide) -> Self {
+            pub fn side(mut self, s: impl IntoValue<ElementSide>) -> Self {
                 self.b = self.b.side(s);
                 self
             }
 
-            pub fn align(mut self, a: ElementAlign) -> Self {
+            pub fn align(mut self, a: impl IntoValue<ElementAlign>) -> Self {
                 self.b = self.b.align(a);
                 self
             }
 
-            pub fn offset(mut self, o: f32) -> Self {
+            pub fn offset(mut self, o: impl IntoValue<f32>) -> Self {
                 self.b = self.b.offset(o);
                 self
             }
@@ -2797,12 +2818,12 @@ pub mod primitives {
             /// Viewport edges this overlay stays clear of: it flips and
             /// clamps inside the viewport minus these insets. Overrides
             /// [`provide_overlay_insets`](crate::builders::provide_overlay_insets).
-            pub fn collision_insets(mut self, insets: EdgeInsets) -> Self {
+            pub fn collision_insets(mut self, insets: impl IntoValue<EdgeInsets>) -> Self {
                 self.b = self.b.collision_insets(insets);
                 self
             }
 
-            pub fn backdrop(mut self, m: BackdropMode) -> Self {
+            pub fn backdrop(mut self, m: impl IntoValue<BackdropMode>) -> Self {
                 self.b = self.b.backdrop(m);
                 self
             }
@@ -2817,12 +2838,14 @@ pub mod primitives {
                 self
             }
 
-            pub fn trap_focus(mut self, t: bool) -> Self {
+            pub fn trap_focus(mut self, t: impl IntoValue<bool>) -> Self {
                 self.b = self.b.trap_focus(t);
                 self
             }
 
             /// Stacking layer — see [`OverlayBuilder::layer`](builders::OverlayBuilder::layer).
+            ///
+            /// Set once at mount.
             pub fn layer(mut self, layer: PortalLayer) -> Self {
                 self.b = self.b.layer(layer);
                 self
@@ -2869,19 +2892,21 @@ pub mod primitives {
         pub fn presence<E: IntoElement>(child: impl Fn() -> E + 'static) -> GluePresence {
             GluePresence {
                 b: builders::presence(move || child().into_element()),
-                a11y: AccessibilityProps::default(),
+                a11y: Default::default(),
             }
         }
 
         pub struct GluePresence {
             pub(crate) b: builders::PresenceBuilder,
-            pub(crate) a11y: AccessibilityProps,
+            pub(crate) a11y: A11yProp,
         }
 
         impl GluePresence {
             /// Robot/automation anchor (`test_id = …`) — forwarded to
             /// the presence prim's identity slot (registered on the
             /// placeholder by the mount handler under `robot`).
+            ///
+            /// Set once at mount.
             pub fn test_id(mut self, id: impl Into<std::borrow::Cow<'static, str>>) -> Self {
                 self.b = self.b.test_id(id);
                 self
@@ -2894,12 +2919,12 @@ pub mod primitives {
                 self
             }
 
-            pub fn enter(mut self, anim: PresenceAnim) -> Self {
+            pub fn enter(mut self, anim: impl IntoValue<PresenceAnim>) -> Self {
                 self.b = self.b.enter(anim);
                 self
             }
 
-            pub fn exit(mut self, anim: PresenceAnim) -> Self {
+            pub fn exit(mut self, anim: impl IntoValue<PresenceAnim>) -> Self {
                 self.b = self.b.exit(anim);
                 self
             }
@@ -2911,23 +2936,23 @@ pub mod primitives {
                 self
             }
 
-            pub fn accessibility(mut self, a11y: AccessibilityProps) -> Self {
-                self.a11y = a11y;
+            pub fn accessibility(mut self, a11y: impl IntoValue<AccessibilityProps>) -> Self {
+                self.a11y.set(a11y.into_value(), |p, v| *p = v);
                 self
             }
 
-            pub fn a11y_label(mut self, label: impl Into<String>) -> Self {
-                self.a11y.label = Some(label.into());
+            pub fn a11y_label(mut self, label: impl IntoValue<String>) -> Self {
+                self.a11y.set(label.into_value(), |p, v| p.label = Some(v));
                 self
             }
 
-            pub fn a11y_hint(mut self, hint: impl Into<String>) -> Self {
-                self.a11y.hint = Some(hint.into());
+            pub fn a11y_hint(mut self, hint: impl IntoValue<String>) -> Self {
+                self.a11y.set(hint.into_value(), |p, v| p.hint = Some(v));
                 self
             }
 
-            pub fn a11y_role(mut self, role: Role) -> Self {
-                self.a11y.role = Some(role);
+            pub fn a11y_role(mut self, role: impl IntoValue<Role>) -> Self {
+                self.a11y.set(role.into_value(), |p, v| p.role = Some(v));
                 self
             }
 
@@ -2935,26 +2960,23 @@ pub mod primitives {
             /// outline, `1` (the page title) to `6`. Makes the element a
             /// heading (`Role::Header`) unless `a11y_role` names another
             /// role. See `AccessibilityProps::heading_level`.
-            pub fn a11y_heading_level(mut self, level: u8) -> Self {
-                self.a11y.heading_level = Some(level);
-                if self.a11y.role.is_none() {
-                    self.a11y.role = Some(Role::Header);
-                }
+            pub fn a11y_heading_level(mut self, level: impl IntoValue<u8>) -> Self {
+                self.a11y.set_heading_level(level.into_value());
                 self
             }
 
-            pub fn a11y_hidden(mut self, hidden: bool) -> Self {
-                self.a11y.hidden = hidden;
+            pub fn a11y_hidden(mut self, hidden: impl IntoValue<bool>) -> Self {
+                self.a11y.set(hidden.into_value(), |p, v| p.hidden = v);
                 self
             }
 
-            pub fn a11y_traits(mut self, traits: AccessibilityTraits) -> Self {
-                self.a11y.traits = traits;
+            pub fn a11y_traits(mut self, traits: impl IntoValue<AccessibilityTraits>) -> Self {
+                self.a11y.set(traits.into_value(), |p, v| p.traits = v);
                 self
             }
 
-            pub fn live_region(mut self, priority: LiveRegionPriority) -> Self {
-                self.a11y.live_region = Some(priority);
+            pub fn live_region(mut self, priority: impl IntoValue<LiveRegionPriority>) -> Self {
+                self.a11y.set(priority.into_value(), |p, v| p.live_region = Some(v));
                 self
             }
 
@@ -2992,13 +3014,13 @@ pub mod primitives {
         pub fn graphics(on_ready: impl FnMut(OnReadyEvent) + 'static) -> GlueGraphics {
             GlueGraphics {
                 b: builders::graphics(on_ready),
-                a11y: AccessibilityProps::default(),
+                a11y: Default::default(),
             }
         }
 
         pub struct GlueGraphics {
             pub(crate) b: builders::GraphicsBuilder,
-            pub(crate) a11y: AccessibilityProps,
+            pub(crate) a11y: A11yProp,
         }
 
         impl GlueGraphics {
@@ -3117,45 +3139,46 @@ pub mod primitives {
             GlueFlatList {
                 b: builders::virtualizer(item_count, item_key, item_size, render)
                     .item_diff(item_diff),
-                a11y: AccessibilityProps::default(),
+                a11y: Default::default(),
             }
         }
 
         pub struct GlueFlatList {
             pub(crate) b: builders::VirtualizerBuilder,
-            pub(crate) a11y: AccessibilityProps,
+            pub(crate) a11y: A11yProp,
         }
 
         impl GlueFlatList {
             /// Inset the list's CONTENT by the safe area on `sides`
             /// while the scroller draws through it — the virtualized
             /// counterpart of `scroll_view().safe_area(..)`.
-            pub fn safe_area(mut self, sides: runtime_shared::SafeAreaSides) -> Self {
+            pub fn safe_area(mut self, sides: impl IntoValue<runtime_shared::SafeAreaSides>) -> Self {
                 self.b = self.b.safe_area(sides);
                 self
             }
 
-            pub fn overscan(mut self, factor: f32) -> Self {
+            pub fn overscan(mut self, factor: impl IntoValue<f32>) -> Self {
                 self.b = self.b.overscan(factor);
                 self
             }
 
+            /// Set once at mount.
             pub fn axis(mut self, axis: Axis) -> Self {
                 self.b = self.b.axis(axis);
                 self
             }
 
-            pub fn lanes(mut self, lanes: Lanes) -> Self {
+            pub fn lanes(mut self, lanes: impl IntoValue<Lanes>) -> Self {
                 self.b = self.b.lanes(lanes);
                 self
             }
 
-            pub fn spacing(mut self, main: f32, cross: f32) -> Self {
+            pub fn spacing(mut self, main: impl IntoValue<f32>, cross: impl IntoValue<f32>) -> Self {
                 self.b = self.b.spacing(main, cross);
                 self
             }
 
-            pub fn gap(mut self, gap: f32) -> Self {
+            pub fn gap(mut self, gap: impl IntoValue<f32>) -> Self {
                 self.b = self.b.gap(gap);
                 self
             }
@@ -3198,13 +3221,15 @@ pub mod primitives {
             }
 
             /// How close to the end counts as arriving, in logical px.
-            pub fn end_reached_threshold(mut self, px: f32) -> Self {
+            pub fn end_reached_threshold(mut self, px: impl IntoValue<f32>) -> Self {
                 self.b = self.b.end_reached_threshold(px);
                 self
             }
 
             /// Which edge the list keeps still: `ListAnchor::End` for a
             /// chat — see `builders::VirtualizerBuilder::anchor`.
+            ///
+            /// Set once at mount.
             pub fn anchor(mut self, anchor: ListAnchor) -> Self {
                 self.b = self.b.anchor(anchor);
                 self
@@ -3218,7 +3243,7 @@ pub mod primitives {
             }
 
             /// How close to the start counts as arriving, in logical px.
-            pub fn start_reached_threshold(mut self, px: f32) -> Self {
+            pub fn start_reached_threshold(mut self, px: impl IntoValue<f32>) -> Self {
                 self.b = self.b.start_reached_threshold(px);
                 self
             }
@@ -3294,13 +3319,13 @@ pub mod primitives {
         ) -> GlueTextArea {
             GlueTextArea {
                 b: builders::text_area().value(value).on_change(on_change),
-                a11y: AccessibilityProps::default(),
+                a11y: Default::default(),
             }
         }
 
         pub struct GlueTextArea {
             pub(crate) b: builders::TextAreaBuilder,
-            pub(crate) a11y: AccessibilityProps,
+            pub(crate) a11y: A11yProp,
         }
 
         impl GlueTextArea {
@@ -3334,7 +3359,7 @@ pub mod primitives {
                 self
             }
 
-            pub fn placeholder(mut self, text: String) -> Self {
+            pub fn placeholder(mut self, text: impl IntoValue<String>) -> Self {
                 self.b = self.b.placeholder(text);
                 self
             }
@@ -3352,12 +3377,12 @@ pub mod primitives {
                 self
             }
 
-            pub fn min_rows(mut self, rows: u32) -> Self {
+            pub fn min_rows(mut self, rows: impl IntoValue<u32>) -> Self {
                 self.b = self.b.min_rows(rows);
                 self
             }
 
-            pub fn max_rows(mut self, rows: u32) -> Self {
+            pub fn max_rows(mut self, rows: impl IntoValue<u32>) -> Self {
                 self.b = self.b.max_rows(rows);
                 self
             }
@@ -3385,7 +3410,7 @@ pub mod primitives {
             /// pins, so a style may say `Overflow::Hidden` and get a clip
             /// instead — which is what `codeblock`'s `code_editor` does
             /// for the layer it stretches over its highlight layer.
-            pub fn wrap(mut self, wrap: bool) -> Self {
+            pub fn wrap(mut self, wrap: impl IntoValue<bool>) -> Self {
                 self.b = self.b.wrap(wrap);
                 self
             }
@@ -3394,12 +3419,16 @@ pub mod primitives {
             /// scroll horizontally. Equivalent to `.wrap(false)`. A code editor
             /// is fixed-height, so pair it with a pinned height or a sized
             /// parent at the call site.
+            ///
+            /// Set once at mount.
             pub fn code_mode(self) -> Self {
                 self.wrap(false)
             }
 
             /// Focus once, right after mount — see
             /// [`GlueTextInput::autofocus`](super::text_input::GlueTextInput::autofocus).
+            ///
+            /// Set once at mount.
             pub fn autofocus(mut self, autofocus: bool) -> Self {
                 self.b = self.b.autofocus(autofocus);
                 self
@@ -4906,13 +4935,13 @@ mod tests {
 pub fn pressable<F: Fn() + 'static>(children: Vec<Element>, on_click: F) -> GluePressable {
     GluePressable {
         b: builders::pressable(on_click).children(children),
-        a11y: AccessibilityProps::default(),
+        a11y: Default::default(),
     }
 }
 
 pub struct GluePressable {
     b: builders::PressableBuilder,
-    a11y: AccessibilityProps,
+    a11y: A11yProp,
 }
 
 impl GluePressable {
@@ -4938,7 +4967,7 @@ impl GluePressable {
         self
     }
 
-    pub fn preserves_focus(mut self, preserve: bool) -> Self {
+    pub fn preserves_focus(mut self, preserve: impl IntoValue<bool>) -> Self {
         self.b = self.b.preserves_focus(preserve);
         self
     }
@@ -4948,7 +4977,7 @@ impl GluePressable {
     /// so its menu is open before the button is released. Keyboard and
     /// assistive-tech activation fire once either way. See
     /// [`PressActivation`].
-    pub fn activation(mut self, activation: PressActivation) -> Self {
+    pub fn activation(mut self, activation: impl IntoValue<PressActivation>) -> Self {
         self.b = self.b.activation(activation);
         self
     }
@@ -5017,43 +5046,49 @@ impl GlueButton {
     }
 }
 
+/// The deduped square-sizing sheet for an icon `size` points wide: one
+/// sheet (and preminted class) per rounded px.
+fn icon_size_sheet(size: f32) -> Rc<StyleSheet> {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    runtime_tls::thread_local! {
+        static ICON_SIZE_SHEETS: RefCell<HashMap<u32, Rc<StyleSheet>>> =
+            RefCell::new(HashMap::new());
+    }
+    let key = (size * 100.0).round() as u32;
+    ICON_SIZE_SHEETS.with(|m| {
+        if let Some(s) = m.borrow().get(&key) {
+            return s.clone();
+        }
+        // Identity carries the size, so each distinct px gets its own
+        // build-time class. The dump MOUNTS the app, so it mints exactly
+        // the sizes the app renders at mount. Without an identity this
+        // sheet has no preminted CSS and every sized icon keeps the live
+        // style engine linked.
+        let sheet = StyleSheet::r#static(StyleRules {
+            width: Some(Tokenized::Literal(Length::Px(size))),
+            height: Some(Tokenized::Literal(Length::Px(size))),
+            flex_shrink: Some(Tokenized::Literal(0.0)),
+            ..Default::default()
+        })
+        .premint_as(&format!("runtime.v1.icon.size.{key}"));
+        m.borrow_mut().insert(key, sheet.clone());
+        sheet
+    })
+}
+
 impl GlueIcon {
     /// Pin to a `size × size`
     /// point square via a minted, deduped square-sizing sheet (an icon
     /// has no intrinsic content size; without this it collapses to 0×0
     /// under flex). Width/height + `flex_shrink: 0`, cached per rounded px so every
     /// icon at a size shares one sheet/class.
-    pub fn size(self, size: f32) -> Self {
-        use std::cell::RefCell;
-        use std::collections::HashMap;
-        runtime_tls::thread_local! {
-            static ICON_SIZE_SHEETS: RefCell<HashMap<u32, Rc<StyleSheet>>> =
-                RefCell::new(HashMap::new());
+    pub fn size(self, size: impl IntoValue<f32>) -> Self {
+        match size.into_value() {
+            Value::Const(size) => self.with_style(icon_size_sheet(size)),
+            // A live size swaps the square-sizing sheet in place.
+            Value::Dyn(f) => self.with_style(move || StyleApplication::new(icon_size_sheet(f()))),
         }
-        let key = (size * 100.0).round() as u32;
-        let sheet = ICON_SIZE_SHEETS.with(|m| {
-            if let Some(s) = m.borrow().get(&key) {
-                return s.clone();
-            }
-            // Identity carries the size, so each distinct px gets its own
-            // build-time class. The dump MOUNTS the app, so it mints exactly
-            // the sizes the app actually renders — the same trick
-            // `icon_button.rs`'s per-size sheet plays. Without an identity
-            // this sheet has no preminted CSS, and every sized icon on the
-            // page fell through to the live style engine and kept it linked
-            // (two of the eleven fall-throughs on the catalog's landing
-            // route were this one sheet at 18px and 19px).
-            let sheet = StyleSheet::r#static(StyleRules {
-                width: Some(Tokenized::Literal(Length::Px(size))),
-                height: Some(Tokenized::Literal(Length::Px(size))),
-                flex_shrink: Some(Tokenized::Literal(0.0)),
-                ..Default::default()
-            })
-            .premint_as(&format!("runtime.v1.icon.size.{key}"));
-            m.borrow_mut().insert(key, sheet.clone());
-            sheet
-        });
-        self.with_style(sheet)
     }
 
     /// Live vector data.

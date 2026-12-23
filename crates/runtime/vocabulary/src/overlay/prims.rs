@@ -84,7 +84,14 @@ pub(crate) fn set_literal(data: &dyn Any, name: &str, value: &LiteralValue) -> b
         _ => set_a11y(&mut p.a11y, name, value),
     });
     on_prim!(data, ViewPrim, |p| match name {
-        "preserves_focus" => set_field_bool(&mut p.preserves_focus, value),
+        "preserves_focus" => match (&mut p.preserves_focus, as_bool(value)) {
+            (slot @ None, Some(b)) => {
+                *slot = Some(Box::new(Value::Const(b)));
+                true
+            }
+            (Some(v), Some(b)) => set_const_bool(v, b),
+            _ => false,
+        },
         "is_container" => set_field_bool(&mut p.is_container, value),
         _ => set_a11y(&mut p.a11y, name, value),
     });
@@ -99,10 +106,13 @@ pub(crate) fn set_literal(data: &dyn Any, name: &str, value: &LiteralValue) -> b
                 ok
             }
             "end_reached_threshold" => match as_f32(value) {
-                Some(f) => {
-                    p.end_reached_threshold = f;
-                    true
-                }
+                Some(f) => match &mut p.end_reached_threshold {
+                    Value::Const(px) => {
+                        *px = f;
+                        true
+                    }
+                    Value::Dyn(_) => false,
+                },
                 None => false,
             },
         _ => set_a11y(&mut p.a11y, name, value),
@@ -141,13 +151,16 @@ pub(crate) fn set_literal(data: &dyn Any, name: &str, value: &LiteralValue) -> b
         _ => set_a11y(&mut p.a11y, name, value),
     });
     on_prim!(data, SliderPrim, |p| match name {
-            "min" => set_f32(&mut p.min, value),
-            "max" => set_f32(&mut p.max, value),
+            "min" => set_const_f32(&mut p.min, value),
+            "max" => set_const_f32(&mut p.max, value),
             "step" => match as_f32(value) {
-                Some(f) => {
-                    p.step = Some(f);
-                    true
-                }
+                Some(f) => match &mut p.step {
+                    slot @ None => {
+                        *slot = Some(Value::Const(f));
+                        true
+                    }
+                    Some(step) => set_const_f32(step, value),
+                },
                 None => false,
             },
             "disabled" => match (&mut p.disabled, as_bool(value)) {
@@ -232,6 +245,14 @@ fn set_field_bool(slot: &mut bool, value: &LiteralValue) -> bool {
             true
         }
         None => false,
+    }
+}
+
+fn set_const_f32(slot: &mut Value<f32>, value: &LiteralValue) -> bool {
+    match slot {
+        Value::Const(existing) => set_f32(existing, value),
+        // Reactive: the compiled closure owns this value.
+        Value::Dyn(_) => false,
     }
 }
 

@@ -528,7 +528,11 @@ impl caps::ViewOps for SsrBackend {
     }
 }
 
-impl caps::InputOps for SsrBackend {}
+impl caps::InputOps for SsrBackend {
+    /// Nothing to serialize: focus behavior is a live listener. A live
+    /// `preserves_focus` still sends its first value during the render.
+    fn set_preserves_focus(&mut self, _node: &Self::Node, _preserve: bool) {}
+}
 
 impl caps::PressableOps for SsrBackend {
     fn create_pressable(
@@ -562,6 +566,15 @@ impl caps::PressableOps for SsrBackend {
     /// so a static first paint has nothing to say about it.
     fn create_pressable_on_down(&mut self, on_press: Rc<dyn Fn()>, a11y: &AccessibilityProps) -> Self::Node {
         <Self as caps::PressableOps>::create_pressable(self, on_press, a11y)
+    }
+
+    /// Nothing to serialize, for the same reason.
+    fn set_pressable_activation(
+        &mut self,
+        _node: &Self::Node,
+        _on_press: Rc<dyn Fn()>,
+        _activation: runtime_shared::PressActivation,
+    ) {
     }
 }
 
@@ -640,6 +653,14 @@ impl caps::TextOps for SsrBackend {
     // children in place, as the web backend does: the trait default writes
     // the plain text into the outer span beside the old runs, rendering the
     // paragraph twice (`tests/styled_text_reapply.rs`).
+    fn set_text_selectable(&mut self, node: &Self::Node, selectable: bool) {
+        if selectable {
+            crate::mark_selectable(node);
+        } else {
+            crate::unmark_selectable(node);
+        }
+    }
+
     fn update_styled_text(&mut self, node: &Self::Node, runs: &[runtime_shared::TextRun]) {
         let mut outer = node.borrow_mut();
         outer.text = None;
@@ -670,6 +691,16 @@ impl caps::ButtonOps for SsrBackend {
 
     fn update_button_label(&mut self, node: &Self::Node, label: &str) {
         node.borrow_mut().text = Some(label.to_string());
+    }
+
+    /// A server-rendered button carries its label only, at create and on
+    /// change; the web backend draws the icons when it boots.
+    fn update_button_icons(
+        &mut self,
+        _node: &Self::Node,
+        _leading_icon: Option<&runtime_shared::primitives::icon::IconData>,
+        _trailing_icon: Option<&runtime_shared::primitives::icon::IconData>,
+    ) {
     }
 }
 
@@ -877,6 +908,20 @@ impl caps::LinkOps for SsrBackend {
         crate::apply_a11y_attrs(&node, a11y, None);
         node
     }
+
+    fn update_link_url(&mut self, node: &Self::Node, url: &str) {
+        set_attr(node, "href", url.to_string());
+    }
+
+    fn update_link_new_tab(&mut self, node: &Self::Node, new_tab: bool) {
+        if new_tab {
+            set_attr(node, "target", "_blank".to_string());
+            set_attr(node, "rel", "noopener noreferrer".to_string());
+        } else {
+            remove_attr(node, "target");
+            remove_attr(node, "rel");
+        }
+    }
 }
 
 // ===========================================================================
@@ -968,6 +1013,23 @@ impl caps::TextInputOps for SsrBackend {
         node
     }
 
+    fn update_text_area_placeholder(&mut self, node: &Self::Node, placeholder: Option<&str>) {
+        match placeholder {
+            Some(p) => set_attr(node, "placeholder", p.to_string()),
+            None => remove_attr(node, "placeholder"),
+        }
+    }
+
+    /// `wrap` is the one layout prop the markup carries (see
+    /// `create_text_area`).
+    fn update_text_area_layout(&mut self, node: &Self::Node, wrap: bool, _min_rows: Option<u32>, _max_rows: Option<u32>) {
+        if wrap {
+            remove_attr(node, "wrap");
+        } else {
+            set_attr(node, "wrap", "off".to_string());
+        }
+    }
+
     fn update_text_area_value(&mut self, node: &Self::Node, value: &str) {
         node.borrow_mut().text = Some(value.to_string());
     }
@@ -1023,6 +1085,15 @@ impl caps::SliderOps for SsrBackend {
         node
     }
 
+    fn update_slider_range(&mut self, node: &Self::Node, min: f32, max: f32, step: Option<f32>) {
+        set_attr(node, "min", min.to_string());
+        set_attr(node, "max", max.to_string());
+        match step {
+            Some(s) => set_attr(node, "step", s.to_string()),
+            None => remove_attr(node, "step"),
+        }
+    }
+
     fn update_slider_value(&mut self, node: &Self::Node, value: f32) {
         set_attr(node,"value", value.to_string());
     }
@@ -1041,6 +1112,9 @@ impl caps::ActivityIndicatorOps for SsrBackend {
         crate::apply_a11y_attrs(&node, a11y, Some(Role::Spinner));
         node
     }
+
+    /// The server's spinner slot carries no color.
+    fn update_activity_indicator_color(&mut self, _node: &Self::Node, _color: Option<&runtime_shared::Color>) {}
 }
 
 // ===========================================================================
@@ -1072,9 +1146,15 @@ impl caps::ScrollOps for SsrBackend {
     fn set_scroll_padding_top(&mut self, node: &Self::Node, px: f32) {
         crate::set_inline_style(node, "scroll-padding-top", &format!("{px}px"));
     }
+
+    /// Nothing scrolls on the server.
+    fn update_scroll_end_threshold(&mut self, _node: &Self::Node, _px: f32) {}
 }
 
-impl caps::SafeAreaOps for SsrBackend {}
+impl caps::SafeAreaOps for SsrBackend {
+    /// The server has no keyboard; `mark_keyboard_avoiding` writes nothing.
+    fn update_keyboard_avoiding(&mut self, _node: &Self::Node, _avoid: runtime_shared::KeyboardAvoid) {}
+}
 
 // No two-axis grid engine on this backend yet; every `GridOps`
 // method defaults, so `virtual_grid` reports itself as an
@@ -1097,6 +1177,18 @@ impl caps::VirtualizerOps for SsrBackend {
         crate::apply_a11y_attrs(&node, a11y, Some(Role::List));
         node
     }
+
+    /// The server renders the empty scroll container only, so neither of
+    /// these has anything to change.
+    fn update_virtualizer_layout(
+        &mut self,
+        _node: &Self::Node,
+        _overscan: f32,
+        _layout: runtime_shared::VirtualLayout,
+    ) {
+    }
+
+    fn update_virtualizer_start_threshold(&mut self, _node: &Self::Node, _px: f32) {}
 }
 
 // ===========================================================================
@@ -1153,6 +1245,21 @@ impl caps::PortalOps for SsrBackend {
         crate::apply_a11y_attrs(&node, a11y, None);
         node
     }
+
+    /// The same placement `create_portal` writes, for a target that changed
+    /// during the render.
+    fn update_portal_target(&mut self, node: &Self::Node, target: runtime_shared::primitives::portal::PortalTarget) {
+        use runtime_shared::primitives::portal::PortalTarget;
+        let placement = match &target {
+            PortalTarget::Viewport(p) => css::portal_viewport_placement_css(*p),
+            PortalTarget::Anchor { .. } => css::PORTAL_CENTER_CSS,
+            PortalTarget::Named(_) => return,
+        };
+        node.borrow_mut().style = Some(format!("{} {}", css::PORTAL_ROOT_BASE_STYLE, placement));
+    }
+
+    /// Focus trapping is the live bundle's job.
+    fn update_portal_trap_focus(&mut self, _node: &Self::Node, _trap_focus: bool) {}
 }
 
 impl caps::PresenceOps for SsrBackend {}

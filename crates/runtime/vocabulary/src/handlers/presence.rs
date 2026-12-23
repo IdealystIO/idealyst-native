@@ -41,10 +41,11 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use runtime_shared::primitives::presence::PresenceState;
+use runtime_shared::accessibility::{default_role, PrimitiveKind};
+use runtime_shared::primitives::presence::{PresenceAnim, PresenceState};
 use runtime_shared::scheduling::{after_animation_frame, after_ms, ScheduledTask};
 use runtime_scene::{dyn_keyed, fragment, Element, LiveNode, MountCx, Registry, Retired};
-use runtime_world::effect;
+use runtime_world::{effect, Value};
 
 use crate::caps::{A11yOps, IntrospectionOps, PresenceOps};
 use crate::prims::{PresencePrim, PrimCell};
@@ -60,10 +61,18 @@ fn run_finish(finish: &Finish) {
     }
 }
 
+/// An `enter` / `exit` prop as a getter for the transition that is starting.
+fn anim_source(anim: Value<PresenceAnim>) -> Rc<dyn Fn() -> PresenceAnim> {
+    match anim {
+        Value::Const(a) => Rc::new(move || a),
+        Value::Dyn(f) => Rc::from(f),
+    }
+}
+
 /// Mount a `presence`.
 pub fn mount_presence<H>(
     cx: &mut MountCx<'_, H>,
-    prim: PresencePrim,
+    mut prim: PresencePrim,
     _children: Vec<Element>,
 ) -> H::Node
 where
@@ -80,6 +89,7 @@ where
     // positioned ancestor instead of a zero-height wrapper box (the iOS
     // "alert never appears" bug). Enter/exit animate the child's own
     // nodes below, never this one.
+    let live_a11y = prim.a11y.resolve();
     let mut placeholder = backend
         .borrow_mut()
         .create_presence_placeholder(&prim.a11y);
@@ -88,6 +98,7 @@ where
     if !prim.a11y.is_default() {
         backend.borrow_mut().update_accessibility(&placeholder, &prim.a11y, None);
     }
+    super::bind_a11y(&backend, &placeholder, live_a11y, default_role(PrimitiveKind::Presence), |_| {});
 
     // Identity/robot registration on the PLACEHOLDER: registered before
     // the hole realizes so the initially-present child links as its
@@ -107,8 +118,8 @@ where
     );
 
     let present = prim.present;
-    let enter = prim.enter;
-    let exit = prim.exit;
+    let enter = prim.enter.map(anim_source);
+    let exit = prim.exit.map(anim_source);
 
     // Shared between the retire hook (exit) and the animation effect
     // (enter): holding a ScheduledTask keeps its callback alive;
@@ -152,7 +163,7 @@ where
         // rest while we're exiting it.
         *pending_enter_for_retire.borrow_mut() = None;
 
-        match exit {
+        match exit.as_ref().map(|f| runtime_world::untrack(|| f())) {
             Some(anim) => {
                 {
                     let mut b = backend_for_retire.borrow_mut();
@@ -248,7 +259,7 @@ where
             return;
         }
         // ---- Mount (off → on) ----
-        let Some(anim) = enter else { return };
+        let Some(anim) = enter.as_ref().map(|f| runtime_world::untrack(|| f())) else { return };
         let nodes = watch.current_nodes();
         if nodes.is_empty() {
             return;

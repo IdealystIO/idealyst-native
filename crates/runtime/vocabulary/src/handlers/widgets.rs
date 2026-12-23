@@ -4,10 +4,11 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use runtime_shared::accessibility::{default_role, PrimitiveKind};
 use runtime_scene::{Element, MountCx};
 use runtime_world::Value;
 
-use crate::caps::{ActivityIndicatorOps, IntrospectionOps, SliderOps, TextInputOps, ToggleOps};
+use crate::caps::{A11yOps, ActivityIndicatorOps, IntrospectionOps, SliderOps, TextInputOps, ToggleOps};
 use crate::prims::{ActivityIndicatorPrim, SliderPrim, TextAreaPrim, TextInputPrim, TogglePrim};
 use crate::style_attach::{attach_style, StyleServices};
 
@@ -46,9 +47,9 @@ pub(crate) fn text_entry_focus(then: Option<Rc<dyn Fn(bool)>>) -> Rc<dyn Fn(bool
 /// mount, then per change — the widget no-ops on same-value sets, so
 /// the round-trip is stable) → disabled binding (gate + `set_disabled`
 /// + `DISABLED` bit, same contract as `mount_text_input`) → ref-fill.
-pub fn mount_toggle<H>(cx: &mut MountCx<'_, H>, prim: TogglePrim, _children: Vec<Element>) -> H::Node
+pub fn mount_toggle<H>(cx: &mut MountCx<'_, H>, mut prim: TogglePrim, _children: Vec<Element>) -> H::Node
 where
-    H: ToggleOps + StyleServices + IntrospectionOps,
+    H: ToggleOps + StyleServices + IntrospectionOps + A11yOps,
 {
     let backend = cx.backend().clone();
     let initial = initial_of(&prim.value);
@@ -65,9 +66,11 @@ where
     let native_on_change = alive.wrap1(on_change);
     #[cfg(feature = "robot")]
     let robot_native_on_change = native_on_change.clone();
+    let live_a11y = prim.a11y.resolve();
     let node = backend
         .borrow_mut()
         .create_toggle(initial, native_on_change, &prim.a11y);
+    super::bind_a11y(&backend, &node, live_a11y, default_role(PrimitiveKind::Toggle), |_| {});
     // Robot `set_toggle`: a flip as a user makes it — the native switch
     // moves, then its own change callback (disabled gate, scope guard)
     // reports it. The robot refuses a disabled toggle before this runs.
@@ -133,16 +136,22 @@ where
 /// `step` before dispatch, so every backend produces identical values
 /// regardless of native step handling. `disabled` binds after the value
 /// write-back, same contract as `mount_toggle`.
-pub fn mount_slider<H>(cx: &mut MountCx<'_, H>, prim: SliderPrim, _children: Vec<Element>) -> H::Node
+pub fn mount_slider<H>(cx: &mut MountCx<'_, H>, mut prim: SliderPrim, _children: Vec<Element>) -> H::Node
 where
-    H: SliderOps + StyleServices + IntrospectionOps,
+    H: SliderOps + StyleServices + IntrospectionOps + A11yOps,
 {
     let backend = cx.backend().clone();
     let initial = initial_of(&prim.value);
+    // `(min, max, step)` as they are now: the snap, the robot and the
+    // create call all read the same cell, which a live prop moves.
+    let range = Rc::new(Cell::new((initial_of(&prim.min), initial_of(&prim.max), prim.step.as_ref().map(initial_of))));
     let on_change_snapped: Rc<dyn Fn(f32)> = if prim.step.is_some() {
         let user = prim.on_change.clone();
-        let (min, step) = (prim.min, prim.step);
-        Rc::new(move |v| user(snap(v, min, step)))
+        let range = range.clone();
+        Rc::new(move |v| {
+            let (min, _, step) = range.get();
+            user(snap(v, min, step))
+        })
     } else {
         prim.on_change.clone()
     };
@@ -155,9 +164,10 @@ where
     #[cfg(feature = "robot")]
     let on_change_snapped = {
         let value = robot_value.clone();
-        let (min, step) = (prim.min, prim.step);
+        let range = range.clone();
         let inner = on_change_snapped;
         Rc::new(move |v: f32| {
+            let (min, _, step) = range.get();
             value.set(snap(v, min, step));
             inner(v);
         }) as Rc<dyn Fn(f32)>
@@ -166,14 +176,17 @@ where
     let native_on_change = alive.wrap1(on_change_snapped);
     #[cfg(feature = "robot")]
     let robot_native_on_change = native_on_change.clone();
+    let (min, max, step) = range.get();
+    let live_a11y = prim.a11y.resolve();
     let node = backend.borrow_mut().create_slider(
         initial,
-        prim.min,
-        prim.max,
-        prim.step,
+        min,
+        max,
+        step,
         native_on_change,
         &prim.a11y,
     );
+    super::bind_a11y(&backend, &node, live_a11y, default_role(PrimitiveKind::Slider), |_| {});
     // Robot `set_slider` and `drag` move the thumb as a finger would: the
     // value is clamped to the track and snapped to `step`, the native
     // thumb moves (`update_slider_value`, even for an uncontrolled
@@ -188,11 +201,12 @@ where
             let b = backend.clone();
             let n = node.clone();
             let gate = disabled_gate.clone();
-            let (min, max, step) = (prim.min, prim.max, prim.step);
+            let range = range.clone();
             Rc::new(move |raw: f32| {
                 if gate_is_up(&gate) {
                     return false;
                 }
+                let (min, max, step) = range.get();
                 let value = snap(raw.clamp(min.min(max), max.max(min)), min, step);
                 b.borrow_mut().update_slider_value(&n, value);
                 robot_native_on_change(value);
@@ -206,8 +220,11 @@ where
             })
         };
         let drag: Rc<dyn Fn(f32) -> bool> = {
-            let (min, max) = (prim.min, prim.max);
-            Rc::new(move |fraction: f32| apply(min + fraction.clamp(0.0, 1.0) * (max - min)))
+            let range = range.clone();
+            Rc::new(move |fraction: f32| {
+                let (min, max, _) = range.get();
+                apply(min + fraction.clamp(0.0, 1.0) * (max - min))
+            })
         };
         let state = {
             let value = robot_value.clone();
@@ -244,11 +261,15 @@ where
         let n = node.clone();
         #[cfg(feature = "robot")]
         let value = robot_value.clone();
+        let sent = Rc::new(Cell::new(initial));
+        let resend = sent.clone();
         bind_value(prim.value, move |&v| {
             #[cfg(feature = "robot")]
             value.set(v);
+            sent.set(v);
             b.borrow_mut().update_slider_value(&n, v);
         });
+        bind_slider_range(&backend, &node, range, resend, prim.min, prim.max, prim.step);
     }
     bind_disabled(&backend, &node, prim.disabled, disabled_gate, state_setter);
     if let Some(fill) = prim.ref_fill {
@@ -258,26 +279,58 @@ where
     node
 }
 
+/// Follow a live `min`, `max` or `step`: move the range the handler reads,
+/// tell the backend, then re-send the value, which the old range may have
+/// clamped.
+#[allow(clippy::too_many_arguments)]
+fn bind_slider_range<H: SliderOps + 'static>(
+    backend: &Rc<std::cell::RefCell<H>>,
+    node: &H::Node,
+    range: Rc<Cell<(f32, f32, Option<f32>)>>,
+    value: Rc<Cell<f32>>,
+    min: Value<f32>,
+    max: Value<f32>,
+    step: Option<Value<f32>>,
+) {
+    let live = matches!(min, Value::Dyn(_)) || matches!(max, Value::Dyn(_)) || matches!(step, Some(Value::Dyn(_)));
+    if !live {
+        return;
+    }
+    let (b, n) = (backend.clone(), node.clone());
+    super::bind_changes(
+        move || (min.get(), max.get(), step.as_ref().map(Value::get)),
+        move |&next| {
+            range.set(next);
+            let (min, max, step) = next;
+            b.borrow_mut().update_slider_range(&n, min, max, step);
+            b.borrow_mut().update_slider_value(&n, value.get());
+        },
+    );
+}
+
 /// Mount an `activity_indicator`. A `Dyn` size creates at the
 /// closure's initial value and installs the resize binding (first fire
 /// at mount).
 pub fn mount_activity_indicator<H>(
     cx: &mut MountCx<'_, H>,
-    prim: ActivityIndicatorPrim,
+    mut prim: ActivityIndicatorPrim,
     _children: Vec<Element>,
 ) -> H::Node
 where
-    H: ActivityIndicatorOps + StyleServices + IntrospectionOps,
+    H: ActivityIndicatorOps + StyleServices + IntrospectionOps + A11yOps,
 {
     let backend = cx.backend().clone();
     let (initial_size, dyn_size) = match prim.size {
         Value::Const(s) => (s, None),
         Value::Dyn(f) => (f(), Some(f)),
     };
+    let initial_color = prim.color.as_ref().map(initial_of);
+    let live_a11y = prim.a11y.resolve();
     let node =
         backend
             .borrow_mut()
-            .create_activity_indicator(initial_size, prim.color.as_ref(), &prim.a11y);
+            .create_activity_indicator(initial_size, initial_color.as_ref(), &prim.a11y);
+    super::bind_a11y(&backend, &node, live_a11y, default_role(PrimitiveKind::ActivityIndicator), |_| {});
     // Passive/visual primitive: no actions, but findable by test_id +
     // kind so an E2E suite can assert "this rendered" (the conformance
     // app's `static primitives render` check).
@@ -295,6 +348,11 @@ where
         attach_style(&backend, &node, style);
         #[cfg(feature = "robot")]
         crate::robot::link_interaction(&_robot);
+    }
+    if let Some(Value::Dyn(color)) = prim.color {
+        let b = backend.clone();
+        let n = node.clone();
+        super::bind_changes(color, move |c| b.borrow_mut().update_activity_indicator_color(&n, Some(c)));
     }
     if let Some(f) = dyn_size {
         let b = backend.clone();
@@ -450,7 +508,7 @@ pub fn mount_text_input<H>(
     _children: Vec<Element>,
 ) -> H::Node
 where
-    H: TextInputOps + StyleServices + IntrospectionOps,
+    H: TextInputOps + StyleServices + IntrospectionOps + A11yOps,
 {
     let backend = cx.backend().clone();
     let initial_value = initial_of(&prim.value);
@@ -490,6 +548,7 @@ where
     let key_down = prim.on_key_down.map(|f| alive.wrap_key(f));
     #[cfg(feature = "robot")]
     let robot_key_down = key_down.clone();
+    let live_a11y = prim.a11y.resolve();
     let node = backend.borrow_mut().create_text_input(
         &initial_value,
         initial_placeholder.as_deref(),
@@ -499,6 +558,7 @@ where
         initial_secure,
         &prim.a11y,
     );
+    super::bind_a11y(&backend, &node, live_a11y, default_role(PrimitiveKind::TextInput), |_| {});
     // Soft-keyboard hint, before anything can focus the field (a keyboard
     // kind set after the keyboard is already up needs a reload on iOS).
     // A static kind is one call, skipped entirely for `Default` (what every
@@ -772,17 +832,17 @@ fn install_selection_listener<H>(
     backend.borrow_mut().set_text_area_selection_listener(node, listener);
 }
 
-/// Mount a `text_area`. Placeholder/wrap/rows are
-/// create-time config; the controlled `value` write-back binding fires
+/// Mount a `text_area`. `create_text_area` takes the current placeholder,
+/// wrap and rows, and live ones re-apply; the controlled `value` write-back binding fires
 /// once at mount then per change, then the `disabled` binding (same
 /// contract as `mount_text_input`).
 pub fn mount_text_area<H>(
     cx: &mut MountCx<'_, H>,
-    prim: TextAreaPrim,
+    mut prim: TextAreaPrim,
     _children: Vec<Element>,
 ) -> H::Node
 where
-    H: TextInputOps + StyleServices + IntrospectionOps,
+    H: TextInputOps + StyleServices + IntrospectionOps + A11yOps,
 {
     let backend = cx.backend().clone();
     let initial_value = initial_of(&prim.value);
@@ -798,16 +858,24 @@ where
     let key_down = prim.on_key_down.map(|f| alive.wrap_key(f));
     #[cfg(feature = "robot")]
     let robot_key_down = key_down.clone();
+    let initial_placeholder = initial_of(&prim.placeholder);
+    let initial_layout = (
+        initial_of(&prim.wrap),
+        prim.min_rows.as_ref().map(initial_of),
+        prim.max_rows.as_ref().map(initial_of),
+    );
+    let live_a11y = prim.a11y.resolve();
     let node = backend.borrow_mut().create_text_area(
         &initial_value,
-        prim.placeholder.as_deref(),
-        prim.wrap,
-        prim.min_rows,
-        prim.max_rows,
+        initial_placeholder.as_deref(),
+        initial_layout.0,
+        initial_layout.1,
+        initial_layout.2,
         native_on_change,
         key_down,
         &prim.a11y,
     );
+    super::bind_a11y(&backend, &node, live_a11y, default_role(PrimitiveKind::TextArea), |_| {});
     if let Some(on_selection) = prim.on_selection_change {
         install_selection_listener(&backend, &node, alive.wrap1(on_selection));
     }
@@ -885,7 +953,7 @@ where
             crate::robot::ElementKind::TextInput,
             prim.test_id,
             // Accessible name, as for `text_input`.
-            prim.a11y.label.clone().or_else(|| prim.placeholder.clone()),
+            prim.a11y.label.clone().or_else(|| initial_placeholder.clone()),
             None,
             crate::robot::MountActions {
                 set_text: Some(set_text),
@@ -928,6 +996,20 @@ where
             }
             b.borrow_mut().update_text_area_value(&n, v);
         });
+    }
+    if let Value::Dyn(placeholder) = prim.placeholder {
+        let b = backend.clone();
+        let n = node.clone();
+        super::bind_changes(placeholder, move |p| b.borrow_mut().update_text_area_placeholder(&n, p.as_deref()));
+    }
+    let (wrap, min_rows, max_rows) = (prim.wrap, prim.min_rows, prim.max_rows);
+    if matches!(wrap, Value::Dyn(_)) || matches!(min_rows, Some(Value::Dyn(_))) || matches!(max_rows, Some(Value::Dyn(_))) {
+        let b = backend.clone();
+        let n = node.clone();
+        super::bind_changes(
+            move || (wrap.get(), min_rows.as_ref().map(Value::get), max_rows.as_ref().map(Value::get)),
+            move |&(wrap, min, max)| b.borrow_mut().update_text_area_layout(&n, wrap, min, max),
+        );
     }
     let mounts_disabled = {
         let gate = disabled_gate.clone();

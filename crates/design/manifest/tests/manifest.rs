@@ -227,3 +227,19 @@ fn the_manifest_round_trips_as_json() {
 fn the_manifest_has_no_gaps() {
     assert_eq!(manifest().gaps, Vec::<String>::new());
 }
+
+/// Spec 3868 §9.5 (D-38): a live prop keeps the kind of the value it takes,
+/// and the set-once ones are flagged.
+#[test]
+fn set_once_props_are_flagged_and_live_ones_keep_their_kind() {
+    let m = manifest();
+    let prop = |p: &str, n: &str| m.primitive(p).unwrap().prop(n).unwrap_or_else(|| panic!("{p}.{n}")).clone();
+    for (p, n) in [("view", "anchor"), ("scroll_view", "axis"), ("flat_list", "anchor")] {
+        assert!(prop(p, n).set_once, "{p}.{n}");
+    }
+    assert!(m.common_props.iter().any(|c| c.name == "test_id" && c.set_once));
+    for (p, n) in [("view", "safe_area"), ("slider", "max"), ("overlay", "placement"), ("presence", "enter")] {
+        assert!(!prop(p, n).set_once, "{p}.{n}");
+    }
+    assert_eq!(prop("overlay", "placement").kind, PropKind::Choice { of: "ViewportPlacement".into() });
+}

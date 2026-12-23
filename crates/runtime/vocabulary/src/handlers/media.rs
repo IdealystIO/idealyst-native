@@ -4,10 +4,11 @@ use std::rc::Rc;
 
 use runtime_shared::image_src::with_base;
 use runtime_shared::primitives::link::LinkConfig;
+use runtime_shared::accessibility::{default_role, PrimitiveKind};
 use runtime_scene::{Element, MountCx};
 use runtime_world::{effect, Value};
 
-use crate::caps::{AssetOps, IconOps, ImageOps, IntrospectionOps, LinkOps};
+use crate::caps::{A11yOps, AssetOps, IconOps, ImageOps, IntrospectionOps, LinkOps};
 use crate::prims::{IconPrim, ImagePrim, LinkPrim};
 use crate::style_attach::{attach_style, StyleServices};
 
@@ -43,7 +44,7 @@ use super::{bind_dyn, bind_value, initial_of};
 /// `display_scale` changes.
 pub fn mount_image<H>(cx: &mut MountCx<'_, H>, prim: ImagePrim, _children: Vec<Element>) -> H::Node
 where
-    H: ImageOps + StyleServices + AssetOps + IntrospectionOps,
+    H: ImageOps + StyleServices + AssetOps + IntrospectionOps + A11yOps,
 {
     let backend = cx.backend().clone();
     if let Some(asset) = prim.asset {
@@ -100,11 +101,13 @@ where
         Value::Dyn(f) => (None, Some(f)),
     };
     let initial_src = initial_of(&prim.src);
+    let live_a11y = prim.a11y.resolve();
     let node = match &bytes {
         Some((_, initial)) => {
             let node = backend
                 .borrow_mut()
                 .create_image_bytes(initial, initial_alt.as_deref(), &prim.a11y);
+    super::bind_a11y(&backend, &node, live_a11y, default_role(PrimitiveKind::Image), |_| {});
             if !initial_hints.is_empty() {
                 backend.borrow_mut().update_image_hints(&node, &initial_hints);
             }
@@ -305,9 +308,9 @@ fn sandboxed_src(
 /// Microtask scheduling rides `runtime_shared::schedule_microtask` (the
 /// host-installed scheduler every backend wires; synchronous fallback
 /// without one).
-pub fn mount_icon<H>(cx: &mut MountCx<'_, H>, prim: IconPrim, _children: Vec<Element>) -> H::Node
+pub fn mount_icon<H>(cx: &mut MountCx<'_, H>, mut prim: IconPrim, _children: Vec<Element>) -> H::Node
 where
-    H: IconOps + StyleServices + IntrospectionOps,
+    H: IconOps + StyleServices + IntrospectionOps + A11yOps,
 {
     let backend = cx.backend().clone();
     let (initial_data, dyn_data) = match prim.data {
@@ -319,9 +322,11 @@ where
         Some(Value::Const(c)) => (Some(c), None),
         Some(Value::Dyn(f)) => (Some(f()), Some(f)),
     };
+    let live_a11y = prim.a11y.resolve();
     let node = backend
         .borrow_mut()
         .create_icon(&initial_data, initial_color.as_ref(), &prim.a11y);
+    super::bind_a11y(&backend, &node, live_a11y, default_role(PrimitiveKind::Icon), |_| {});
     // Passive/visual primitive: no actions, but findable by test_id +
     // kind (see `mount_activity_indicator`).
     #[cfg(feature = "robot")]
@@ -387,6 +392,65 @@ where
     node
 }
 
+/// `url#anchor`, or `url` without an anchor.
+fn with_fragment(url: &str, anchor: Option<&str>) -> String {
+    match anchor {
+        Some(name) => format!("{url}{}", super::nav_anchor::fragment_suffix(name)),
+        None => url.to_string(),
+    }
+}
+
+/// Follow a link's live `url`, `anchor` and `target`. A live `anchor` is
+/// part of the href; a live `target` is resolved against the current url
+/// (a fixed one was resolved once, from the first url).
+fn bind_link_href<H: LinkOps + 'static>(
+    backend: &Rc<std::cell::RefCell<H>>,
+    node: &H::Node,
+    url: Value<String>,
+    anchor: Option<Rc<dyn Fn() -> String>>,
+    target: Value<runtime_shared::primitives::link::LinkTarget>,
+    external: bool,
+    shown_new_tab: bool,
+) {
+    let live_target = match target {
+        Value::Dyn(f) => Some(f),
+        Value::Const(_) => None,
+    };
+    let url: Rc<dyn Fn() -> String> = match url {
+        Value::Const(u) => {
+            // Nothing to follow unless the anchor moves the href.
+            Rc::new(move || u.clone())
+        }
+        Value::Dyn(f) => {
+            let f: Rc<dyn Fn() -> String> = Rc::from(f);
+            let (b, n, url, anchor) = (backend.clone(), node.clone(), f.clone(), anchor.clone());
+            let _ = effect(move || {
+                let href = with_fragment(&url(), anchor.as_ref().map(|a| a()).as_deref());
+                b.borrow_mut().update_link_url(&n, &href);
+            });
+            f
+        }
+    };
+    if let Some(anchor) = anchor {
+        let (b, n, url) = (backend.clone(), node.clone(), url.clone());
+        super::bind_changes(move || anchor(), move |name| {
+            let href = with_fragment(&runtime_world::untrack(|| url()), Some(name));
+            b.borrow_mut().update_link_url(&n, &href);
+        });
+    }
+    if let Some(target) = live_target {
+        let (b, n) = (backend.clone(), node.clone());
+        let mut shown = shown_new_tab;
+        let _ = effect(move || {
+            let next = target().opens_new_tab(&url(), external);
+            if next != shown {
+                shown = next;
+                runtime_world::untrack(|| b.borrow_mut().update_link_new_tab(&n, next));
+            }
+        });
+    }
+}
+
 /// Mount a `link`.
 ///
 /// Sequence: build [`LinkConfig`] (external links default activation to
@@ -399,7 +463,7 @@ where
 /// mount) → ref-fill.
 pub fn mount_link<H>(cx: &mut MountCx<'_, H>, prim: LinkPrim, children: Vec<Element>) -> H::Node
 where
-    H: LinkOps + StyleServices + IntrospectionOps,
+    H: LinkOps + StyleServices + IntrospectionOps + A11yOps,
 {
     match crate::sandbox::current() {
         Some(policy) => mount_link_inner(cx, sandboxed_link(prim, policy), children),
@@ -441,7 +505,7 @@ fn sandboxed_link(prim: LinkPrim, policy: Rc<crate::sandbox::PrimPolicy>) -> Lin
         external: false,
         // A new-tab anchor is left to the browser, which would open the
         // empty href in a new tab without asking the policy.
-        target: runtime_shared::primitives::link::LinkTarget::SameWindow,
+        target: Value::Const(runtime_shared::primitives::link::LinkTarget::SameWindow),
         on_activate: Some(on_activate),
         route_link: None,
         anchor: None,
@@ -449,21 +513,24 @@ fn sandboxed_link(prim: LinkPrim, policy: Rc<crate::sandbox::PrimPolicy>) -> Lin
     }
 }
 
-fn mount_link_inner<H>(cx: &mut MountCx<'_, H>, prim: LinkPrim, children: Vec<Element>) -> H::Node
+fn mount_link_inner<H>(cx: &mut MountCx<'_, H>, mut prim: LinkPrim, children: Vec<Element>) -> H::Node
 where
-    H: LinkOps + StyleServices + IntrospectionOps,
+    H: LinkOps + StyleServices + IntrospectionOps + A11yOps,
 {
     let backend = cx.backend().clone();
     let initial_url = initial_of(&prim.url);
     let route_name = prim.route_link.as_ref().map(|r| r.name).unwrap_or("");
     // A route link's anchor rides its activation (`nav_anchor`) and its
     // href (`path#anchor`), so a modified click or a copied link lands on
-    // the same section. Only a route link has a screen to scroll.
-    let anchor = prim.anchor.filter(|_| prim.route_link.is_some());
-    let href = match &anchor {
-        Some(name) => format!("{initial_url}{}", super::nav_anchor::fragment_suffix(name)),
-        None => initial_url.clone(),
-    };
+    // the same section. Only a route link has a screen to scroll. A live
+    // anchor is read again at each activation.
+    let anchor: Option<Rc<dyn Fn() -> String>> = prim.anchor.filter(|_| prim.route_link.is_some()).map(|a| match a {
+        Value::Const(name) => Rc::new(move || name.clone()) as Rc<dyn Fn() -> String>,
+        Value::Dyn(f) => Rc::from(f),
+    });
+    let initial_anchor = anchor.as_ref().map(|f| runtime_world::untrack(|| f()));
+    let href = with_fragment(&initial_url, initial_anchor.as_deref());
+    let live_anchor = anchor.clone();
     let on_activate: Rc<dyn Fn()> = match (prim.on_activate, prim.route_link) {
         (Some(cb), _) => cb,
         (None, Some(route_link)) => {
@@ -476,8 +543,8 @@ where
             Rc::new(move || {
                 if let Some(activator) = &ambient {
                     let params = (route_link.make_params)();
-                    match &anchor {
-                        Some(name) => activator.activate_anchored(route_link.name, url.clone(), params, name),
+                    match anchor.as_ref().map(|f| runtime_world::untrack(|| f())) {
+                        Some(name) => activator.activate_anchored(route_link.name, url.clone(), params, &name),
                         None => activator.activate(route_link.name, url.clone(), params),
                     }
                 }
@@ -498,14 +565,18 @@ where
     // push/replace dispatch, and a backend can fire it from a gesture that
     // outlives the screen. See `callback_guard`.
     let alive = crate::callback_guard::ScopeAlive::current();
+    let initial_target = initial_of(&prim.target);
+    let initial_new_tab = initial_target.opens_new_tab(&initial_url, prim.external);
     let config = LinkConfig {
         route: route_name,
-        new_tab: prim.target.opens_new_tab(&initial_url, prim.external),
+        new_tab: initial_new_tab,
         url: href,
         external: prim.external,
         on_activate: alive.wrap0(on_activate),
     };
+    let live_a11y = prim.a11y.resolve();
     let mut node = backend.borrow_mut().create_link(config, &prim.a11y);
+    super::bind_a11y(&backend, &node, live_a11y, default_role(PrimitiveKind::Link), |_| {});
     // The robot's `click` is the same activation the backend wires on tap, and
     // `test_id` is honored — a link is usually an app's ONLY way to reach
     // another screen, so a dropped anchor here means automation cannot navigate
@@ -529,13 +600,7 @@ where
         #[cfg(feature = "robot")]
         crate::robot::link_interaction(&_robot);
     }
-    {
-        let b = backend.clone();
-        let n = node.clone();
-        bind_dyn(prim.url, move |url| {
-            b.borrow_mut().update_link_url(&n, url);
-        });
-    }
+    bind_link_href(&backend, &node, prim.url, live_anchor, prim.target, prim.external, initial_new_tab);
     if let Some(fill) = prim.ref_fill {
         let handle = backend.borrow().make_link_handle(&node);
         fill(handle);

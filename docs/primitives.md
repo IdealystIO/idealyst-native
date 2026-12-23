@@ -124,12 +124,12 @@ Every primitive payload has the same structural pieces
 pub struct ButtonPrim {
     pub label:         Value<String>,            // —┐ primitive-specific data
     pub on_press:      Action,                   // —┤
-    pub leading_icon:  Option<IconData>,         // —┤
-    pub trailing_icon: Option<IconData>,         // —┤
-    pub disabled:      Option<Value<bool>>,      // —┘ reactive prop
+    pub leading_icon:  Option<Value<IconData>>,  // —┤
+    pub trailing_icon: Option<Value<IconData>>,  // —┤
+    pub disabled:      Option<Value<bool>>,      // —┘
 
     pub style:    Option<StyleProp>,             // — universal: any primitive can be styled
-    pub a11y:     AccessibilityProps,            // — universal: accessibility metadata
+    pub a11y:     A11yProp,                      // — universal: accessibility metadata
     pub test_id:  Option<&'static str>,          // — universal: robot/test identity
     pub ref_fill: Option<Box<dyn FnOnce(ButtonHandle)>>,  // — universal: imperative handle
 }
@@ -157,6 +157,51 @@ effect whose body calls the matching capability method, so signals read
 inside subscribe naturally. The widget exists once and is mutated in
 place through e.g. `ButtonOps::update_button_label` — no diff, no
 re-render. (See [`reactivity.md`](./reactivity.md) for the model.)
+
+### Live and set-once props
+
+A value prop takes `impl IntoValue<T>`: a plain value, a signal or a
+closure. A plain value binds nothing. A signal or closure updates the
+mounted widget in place:
+
+```rust
+ui! {
+    slider(value = volume, on_change = set_volume, max = move || limit.get())
+    scroll_view(safe_area = move || sides.get(), bounces = false) { … }
+    link(route = home, target = move || link_target.get()) { … }
+}
+```
+
+That includes the accessibility setters (`a11y_label`, `a11y_hidden`,
+`live_region`, …). A few props are **set once at mount**, because the
+platform widget is built around them. A signal passed to one of these
+does not compile:
+
+| Primitive | Set once at mount |
+|---|---|
+| every primitive | `test_id` |
+| `view` | `anchor`, `container` |
+| `icon` | `draw_in`, `animate` |
+| `image` | `loading`, `fetch_priority` |
+| `text_input` | `autofocus` |
+| `text_area` | `autofocus`, `code_mode` |
+| `scroll_view` | `horizontal`, `axis` |
+| `flat_list` | `axis`, `anchor` |
+| `overlay` | `layer` |
+| `anchored_overlay` | `target`, `layer` |
+
+The list is `mcp_catalog::SET_ONCE_PROPS`, and the design manifest marks
+the same rows `set_once`. To change one, rebuild the primitive under an
+`if` or `match`.
+
+Updating in place is implemented on web, SSR and the runtime-server
+wire. The macOS, iOS, Android, Linux, Windows and GPU backends apply the
+value given at mount and panic (`unimplemented!`) on a change to
+`preserves_focus`, `activation`, keyboard-avoiding `behavior` /
+`animated`, the virtualizer's layout and thresholds, `text_area`
+`placeholder` / `wrap` / rows, the slider's range, the spinner's
+`color`, `selectable`, button icons, a link's `target`, and a portal's
+target and `trap_focus` (`crates/dev/capability-coverage/coverage.toml`).
 
 ### The builders — the author-facing façade
 

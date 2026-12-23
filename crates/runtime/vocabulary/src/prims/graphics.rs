@@ -1,6 +1,5 @@
 //! Graphics payload: the raw GPU-drawable surface.
 
-use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::primitives::graphics::{GraphicsHandle, OnLost, OnReady, OnResize};
 
 use crate::style_attach::StyleProp;
@@ -29,6 +28,6 @@ pub struct GraphicsPrim {
     pub on_resize: OnResize,
     pub on_lost: OnLost,
     pub style: Option<StyleProp>,
-    pub a11y: AccessibilityProps,
+    pub a11y: crate::a11y_prop::A11yProp,
     pub ref_fill: Option<Box<dyn FnOnce(GraphicsHandle)>>,
 }

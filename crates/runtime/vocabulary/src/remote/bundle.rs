@@ -13,6 +13,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use runtime_scene::{DynKind, Element};
+use crate::a11y_prop::A11yProp;
 use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::{Action, SheetPart, StyleApplication, StyleRules, StyleSheet, VariantSet};
 use runtime_world::Value;
@@ -436,15 +437,15 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
         let fill = super::handles::fill(p.ref_fill, |n| runtime_shared::handles::ViewHandle::new(n, &super::handles::REMOTE_OPS));
         return Node::View {
             common: common(p.test_id, p.style, p.a11y).with_fill(fill),
-            safe_area: p.safe_area.0,
-            preserves_focus: p.preserves_focus,
+            safe_area: val_map(p.safe_area.map_or(Value::Const(runtime_shared::SafeAreaSides::NONE), |v| *v), |s| s.0),
+            preserves_focus: val(p.preserves_focus.map_or(Value::Const(false), |v| *v)),
             is_container: p.is_container,
-            keyboard_avoid: p.keyboard_avoid,
+            keyboard_avoid: p.keyboard_avoid.map(|k| (val(k.behavior), val(k.animated))),
             on_touch: p.on_touch.map(|f| handler(move |e| f(e))),
             on_wheel: p.on_wheel.map(|f| handler(move |e| f(e))),
             on_hover: p.on_hover.map(|f| handler(move |h: &bool| f(*h))),
             on_focus: p.on_focus.map(|f| handler(move |h: &bool| f(*h))),
-            focusable: p.focusable.map(val),
+            focusable: p.focusable.map(|v| val(*v)),
             on_key_down: p.on_key_down.map(|f| handler(move |e| f(e))),
             on_key_up: p.on_key_up.map(|f| handler(move |e| f(e))),
             on_text: p.on_text.map(|f| handler(move |e| f(e))),
@@ -462,7 +463,7 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
         return Node::Pressable {
             common: common(p.test_id, p.style, p.a11y).with_fill(fill),
             on_press: register(Entry::Fire(p.on_press)),
-            activation: p.activation,
+            activation: val(p.activation),
             on_hover: p.on_hover.map(|f| handler(move |h: &bool| f(*h))),
             on_focus: p.on_focus.map(|f| handler(move |h: &bool| f(*h))),
             disabled: p.disabled.map(val),
@@ -472,7 +473,7 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
                     Value::Dyn(f) => Value::Dyn(Box::new(move || f().bits())),
                 })
             }),
-            preserves_focus: p.preserves_focus,
+            preserves_focus: val(p.preserves_focus),
             children: encode_all(children),
         };
     }
@@ -490,7 +491,7 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
         return Node::Text {
             common: common(p.test_id, p.style, p.a11y).with_fill(fill),
             content,
-            selectable: p.selectable,
+            selectable: val(p.selectable),
             on_link: p.on_link.map(|f| handler(move |target: &String| f(target.clone()))),
         };
     }
@@ -501,8 +502,8 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
             common: common(p.test_id, p.style, p.a11y).with_fill(fill),
             label: val(p.label),
             on_press: action(p.on_press),
-            leading_icon: p.leading_icon.map(WireIcon::from),
-            trailing_icon: p.trailing_icon.map(WireIcon::from),
+            leading_icon: p.leading_icon.map(|i| val_map(i, WireIcon::from)),
+            trailing_icon: p.trailing_icon.map(|i| val_map(i, WireIcon::from)),
             disabled: p.disabled.map(val),
         };
     }
@@ -546,8 +547,8 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
             // the app's navigator parses (`ParamsFromUrl`).
             route: p.route_link.map(|r| r.name.to_owned()),
             external: p.external,
-            target: p.target,
-            anchor: p.anchor,
+            target: val(p.target),
+            anchor: p.anchor.map(val),
             on_activate: p.on_activate.map(|f| register(Entry::Fire(f))),
             children: encode_all(children),
         };
@@ -571,16 +572,16 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
             common: common(p.test_id, p.style, p.a11y).with_fill(fill),
             value: val(p.value),
             on_change: handler(move |v: &f32| f(*v)),
-            min: p.min,
-            max: p.max,
-            step: p.step,
+            min: val(p.min),
+            max: val(p.max),
+            step: p.step.map(val),
             disabled: p.disabled.map(val),
         };
     }
     if let Some(cell) = data.downcast_ref::<PrimCell<ActivityIndicatorPrim>>() {
         let p = cell.take();
         let fill = super::handles::fill(p.ref_fill, |n| runtime_shared::primitives::activity_indicator::ActivityIndicatorHandle::new(n, &super::handles::REMOTE_OPS));
-        return Node::ActivityIndicator { common: common(p.test_id, p.style, p.a11y).with_fill(fill), size: val(p.size), color: p.color };
+        return Node::ActivityIndicator { common: common(p.test_id, p.style, p.a11y).with_fill(fill), size: val(p.size), color: p.color.map(val) };
     }
     if let Some(cell) = data.downcast_ref::<PrimCell<TextInputPrim>>() {
         let p = cell.take();
@@ -614,11 +615,11 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
             on_key_down: p.on_key_down.map(|f| handler(move |e| f(e))),
             on_selection_change: p.on_selection_change.map(|f| handler(move |r: &std::ops::Range<usize>| f(r.clone()))),
             on_paste: p.on_paste.map(paste_handler),
-            placeholder: p.placeholder,
+            placeholder: val(p.placeholder),
             placeholder_color: val(p.placeholder_color),
-            wrap: p.wrap,
-            min_rows: p.min_rows,
-            max_rows: p.max_rows,
+            wrap: val(p.wrap),
+            min_rows: p.min_rows.map(val),
+            max_rows: p.max_rows.map(val),
             return_key: val(p.return_key),
             disabled: p.disabled.map(val),
         };
@@ -631,10 +632,10 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
             axis: p.axis,
             on_scroll: p.on_scroll.map(|f| handler(move |&(x, y): &(f32, f32)| f(x, y))),
             on_end_reached: p.on_end_reached.map(|f| register(Entry::Fire(f))),
-            end_reached_threshold: p.end_reached_threshold,
-            safe_area: p.safe_area.map(|s| s.0),
-            bounces: p.bounces,
-            always_bounce: p.always_bounce,
+            end_reached_threshold: val(p.end_reached_threshold),
+            safe_area: p.safe_area.map(|s| val_map(s, |s| s.0)),
+            bounces: p.bounces.map(val),
+            always_bounce: p.always_bounce.map(val),
             scroll_padding_top: p.scroll_padding_top.map(val),
             children: encode_all(children),
         };
@@ -645,36 +646,41 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
         let child: Rc<dyn Fn() -> Element> = Rc::from(p.child);
         return Node::Presence {
             test_id: p.test_id.map(std::borrow::Cow::into_owned),
-            a11y: wire_a11y(p.a11y).map(Box::new),
+            a11y: wire_a11y_prop(p.a11y).map(Box::new),
             fill,
             child: register(Entry::Build(child)),
             present: register(Entry::Changed(p.present)),
-            enter: p.enter,
-            exit: p.exit,
+            enter: p.enter.map(val),
+            exit: p.exit.map(val),
         };
     }
     if let Some(cell) = data.downcast_ref::<PrimCell<PortalPrim>>() {
         use runtime_shared::primitives::portal::PortalTarget;
         let p = cell.take();
         let fill = super::handles::fill(p.ref_fill, |n| runtime_shared::primitives::portal::PortalHandle::new(n, &super::handles::REMOTE_OPS));
-        let target = match p.target {
-            PortalTarget::Viewport(v) => WirePortalTarget::Viewport(v),
-            PortalTarget::Named(n) => WirePortalTarget::Named(n.to_owned()),
-            PortalTarget::Anchor { target, side, align, offset, collision_insets: i } => WirePortalTarget::Anchor {
-                rect: handler(move |_: &()| target.rect()),
-                side,
-                align,
-                offset,
-                collision_insets: [i.top, i.right, i.bottom, i.left],
-            },
-        };
+        // A live target registers its `rect` callback per reply, released
+        // when the app drops that target.
+        fn wire_target(target: PortalTarget) -> WirePortalTarget {
+            match target {
+                PortalTarget::Viewport(v) => WirePortalTarget::Viewport(v),
+                PortalTarget::Named(n) => WirePortalTarget::Named(n.to_owned()),
+                PortalTarget::Anchor { target, side, align, offset, collision_insets: i } => WirePortalTarget::Anchor {
+                    rect: handler(move |_: &()| target.rect()),
+                    side,
+                    align,
+                    offset,
+                    collision_insets: [i.top, i.right, i.bottom, i.left],
+                },
+            }
+        }
+        let target = val_map(p.target, wire_target);
         return Node::Portal {
             target,
             fill,
             on_dismiss: p.on_dismiss.map(|f| register(Entry::Fire(f))),
-            trap_focus: p.trap_focus,
+            trap_focus: val(p.trap_focus),
             style: p.style.map(|s| Box::new(style_prop(s))),
-            a11y: wire_a11y(p.a11y).map(Box::new),
+            a11y: wire_a11y_prop(p.a11y).map(Box::new),
             children: encode_all(children),
         };
     }
@@ -688,7 +694,7 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
             ItemSize::Measured(f) => (true, f),
         };
         return Node::Virtualizer {
-            common: common(None, p.style, p.a11y).with_fill(fill),
+            common: common(None, p.style, p.a11y.into()).with_fill(fill),
             item_count: handler(move |_: &()| count()),
             item_key: handler(move |i: &usize| key(*i)),
             measured,
@@ -704,15 +710,19 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
                     }),
                 )
             }),
-            overscan: p.overscan,
+            overscan: val(p.overscan),
             layout: p.layout,
+            lanes: p.lanes.map(val),
+            main_spacing: p.main_spacing.map(val),
+            cross_spacing: p.cross_spacing.map(val),
             on_scroll: p.on_scroll.map(|f| handler(move |&(x, y): &(f32, f32)| f(x, y))),
             on_end_reached: p.on_end_reached.map(|f| register(Entry::Fire(f))),
-            end_reached_threshold: p.end_reached_threshold,
-            safe_area: p.safe_area.map(|s| s.0),
+            end_reached_threshold: val(p.end_reached_threshold),
+            safe_area: p.safe_area.map(|s| val_map(s, |s| s.0)),
             anchor: p.anchor.anchor,
             on_start_reached: p.anchor.on_start_reached.map(|f| register(Entry::Fire(f))),
             start_reached_threshold: p.anchor.start_reached_threshold,
+            start_reached_live: p.start_reached_threshold.map(val),
             on_at_end: p.anchor.on_at_end.map(|f| handler(move |v: &bool| f(*v))),
             content_inset_start: p.content_inset_start.map(val),
             content_inset_end: p.content_inset_end.map(val),
@@ -724,7 +734,7 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
         let (cols, rows, cw, rh, key, render) =
             (p.col_count, p.row_count, p.col_width, p.row_height, p.cell_key, p.render_cell);
         return Node::VirtualGrid {
-            common: common(None, p.style, p.a11y).with_fill(fill),
+            common: common(None, p.style, p.a11y.into()).with_fill(fill),
             col_count: handler(move |_: &()| cols()),
             row_count: handler(move |_: &()| rows()),
             col_width: handler(move |i: &usize| cw(*i)),
@@ -837,11 +847,11 @@ fn autofocus_fill<H: 'static>(
     }))
 }
 
-fn common(test_id: Option<crate::TestId>, style: Option<StyleProp>, a11y: AccessibilityProps) -> Common {
+fn common(test_id: Option<crate::TestId>, style: Option<StyleProp>, a11y: A11yProp) -> Common {
     Common {
         test_id: test_id.map(std::borrow::Cow::into_owned),
         style: style.map(|s| Box::new(style_prop(s))),
-        a11y: wire_a11y(a11y).map(Box::new),
+        a11y: wire_a11y_prop(a11y).map(Box::new),
         fill: None,
     }
 }
@@ -951,7 +961,23 @@ fn wire_a11y(a: AccessibilityProps) -> Option<A11y> {
         actions: a.actions.into_iter().map(|act| (act.name, register(Entry::Fire(act.handler)))).collect(),
         identifier: a.identifier,
         heading_level: a.heading_level,
+        live: None,
     })
+}
+
+/// [`wire_a11y`] for a prim's props, whose `a11y_*` setters may be live.
+fn wire_a11y_prop(mut a: A11yProp) -> Option<A11y> {
+    let live = a.resolve();
+    let wire = wire_a11y(a.base);
+    let Some(live) = live else {
+        return wire;
+    };
+    let getter = register(Entry::Get(Rc::new(move || {
+        let mut now = live.current();
+        now.actions = Vec::new();
+        to_bytes(&wire_a11y(now).unwrap_or_default())
+    })));
+    Some(A11y { live: Some(getter), ..wire.unwrap_or_default() })
 }
 
 fn style_prop(s: StyleProp) -> Style {

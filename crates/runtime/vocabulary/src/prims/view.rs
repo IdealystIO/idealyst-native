@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use runtime_shared::accessibility::{AccessibilityProps, AccessibilityTraits};
+use runtime_shared::accessibility::AccessibilityTraits;
 use runtime_shared::primitives::scroll_view::{ScrollAxis, ScrollViewHandle};
 use runtime_shared::primitives::key::KeyDownHandler;
 use runtime_shared::{
@@ -11,6 +11,7 @@ use runtime_shared::{
 };
 use runtime_world::Value;
 
+use crate::a11y_prop::A11yProp;
 use crate::style_attach::StyleProp;
 
 /// The `view` primitive — plain container.
@@ -24,9 +25,11 @@ pub struct ViewPrim {
     /// `robot`-feature registration in the mount handler.
     pub test_id: Option<crate::TestId>,
     pub style: Option<StyleProp>,
-    pub safe_area: SafeAreaSides,
+    /// `None`: no edge is padded. The three boxed live flags keep this
+    /// payload within the per-row size pin (`tests/payload_sizes.rs`).
+    pub safe_area: Option<Box<Value<SafeAreaSides>>>,
     pub on_touch: Option<TouchHandler>,
-    pub on_wheel: Option<WheelHandler>,
+    pub on_wheel: Option<Box<WheelHandler>>,
     pub on_hover: Option<HoverHandler>,
     /// Keyboard focus entered (`true`) / left (`false`) this view or a
     /// descendant — `InputOps::install_focus_handler`.
@@ -34,7 +37,7 @@ pub struct ViewPrim {
     /// A keyboard focus target (`focusable = …`): a tab stop, focused by a
     /// press — `InputOps::set_focusable`. The key, text and own-focus
     /// handlers below are installed only on a view that has this.
-    pub focusable: Option<Value<bool>>,
+    pub focusable: Option<Box<Value<bool>>>,
     /// Key presses while this view holds focus — `InputOps::install_key_handlers`.
     pub on_key_down: Option<KeyDownHandler>,
     /// Key releases while this view holds focus.
@@ -44,13 +47,13 @@ pub struct ViewPrim {
     pub on_text: Option<TextHandler>,
     /// This view's own focus (not focus-within) — `InputOps::install_own_focus_handler`.
     pub on_focus_change: Option<FocusWithinHandler>,
-    pub on_file_drop: Option<FileDropHandler>,
-    pub preserves_focus: bool,
+    pub on_file_drop: Option<Box<FileDropHandler>>,
+    pub preserves_focus: Option<Box<Value<bool>>>,
     pub is_container: bool,
     /// `Some` for a `keyboard_avoiding_view`: the backend keeps this view's
     /// content clear of the soft keyboard (`SafeAreaOps::mark_keyboard_avoiding`).
-    pub keyboard_avoid: Option<runtime_shared::KeyboardAvoid>,
-    pub a11y: AccessibilityProps,
+    pub keyboard_avoid: Option<Box<KeyboardAvoidProp>>,
+    pub a11y: A11yProp,
     pub ref_fill: Option<Box<dyn FnOnce(ViewHandle)>>,
     /// The `on_mount` hooks, run after `ref_fill` and never on a host whose
     /// [`HostOutput`](crate::caps::HostOutput) is `Document` (SSR, email).
@@ -59,6 +62,19 @@ pub struct ViewPrim {
     /// repeat fast path copies a `ViewPrim` per row
     /// (`tests/payload_sizes.rs` pins its size).
     pub anchor: Option<Box<ViewAnchor>>,
+}
+
+/// A `keyboard_avoiding_view`'s settings, each live.
+pub struct KeyboardAvoidProp {
+    pub behavior: Value<runtime_shared::KeyboardAvoidBehavior>,
+    pub animated: Value<bool>,
+}
+
+impl Default for KeyboardAvoidProp {
+    fn default() -> Self {
+        let d = runtime_shared::KeyboardAvoid::default();
+        KeyboardAvoidProp { behavior: Value::Const(d.behavior), animated: Value::Const(d.animated) }
+    }
 }
 
 /// A view's in-page anchor (`view(anchor = "team", scroll_margin_top = 8.0)`).
@@ -87,7 +103,7 @@ pub struct PressablePrim {
     /// Which moment of a pointer press fires `on_press`: the release
     /// (default) or the down. Picks `PressableOps::create_pressable` or
     /// `create_pressable_on_down` at mount.
-    pub activation: runtime_shared::PressActivation,
+    pub activation: Value<runtime_shared::PressActivation>,
     /// Pointer-enter/leave notifications (`true` on enter), installed
     /// through the same `InputOps::install_hover_handler` as a view's.
     pub on_hover: Option<HoverHandler>,
@@ -100,9 +116,9 @@ pub struct PressablePrim {
     /// it changes. The node stays put, so keyboard focus survives; rebuilding
     /// the element to change a trait would drop it.
     pub a11y_state: Option<Value<AccessibilityTraits>>,
-    pub preserves_focus: bool,
+    pub preserves_focus: Value<bool>,
     pub style: Option<StyleProp>,
-    pub a11y: AccessibilityProps,
+    pub a11y: A11yProp,
     pub ref_fill: Option<Box<dyn FnOnce(PressableHandle)>>,
 }
 
@@ -138,7 +154,7 @@ pub struct ScrollViewPrim {
     /// means the very end; a screenful is the usual choice for
     /// prefetching a list so the next page is there before the reader
     /// is.
-    pub end_reached_threshold: f32,
+    pub end_reached_threshold: Value<f32>,
     /// Safe-area treatment, as a THREE-state value.
     ///
     /// - `None` — the author said nothing. The backend is not called and
@@ -158,7 +174,7 @@ pub struct ScrollViewPrim {
     /// container's inset depend on whether some ancestor scroller
     /// happened to span the window, which is not a property anything
     /// declares.
-    pub safe_area: Option<SafeAreaSides>,
+    pub safe_area: Option<Value<SafeAreaSides>>,
     /// Whether the scroller may travel past its content and spring back
     /// — iOS rubber-banding, Android's stretch, the browser's bounce.
     ///
@@ -172,7 +188,7 @@ pub struct ScrollViewPrim {
     /// bounded pane inside a page: a table that springs away from its
     /// own header has no end to signal, because the thing that scrolls
     /// is not the thing the gesture appears to grab.
-    pub bounces: Option<bool>,
+    pub bounces: Option<Value<bool>>,
     /// Whether the scroller bounces even when there is NOTHING to
     /// scroll — content shorter than the scrollport.
     ///
@@ -194,13 +210,13 @@ pub struct ScrollViewPrim {
     ///
     /// Three-state like its neighbours: `None` is silence and the
     /// backend's default stands.
-    pub always_bounce: Option<bool>,
+    pub always_bounce: Option<Value<bool>>,
     /// The band at the top of this scroller that a scroll to an anchor
     /// inside it keeps clear, in logical px (CSS `scroll-padding-top`):
     /// the height of a sticky header drawn over it. Adds to the anchor's
     /// own `scroll_margin_top`. `None`: no band.
     pub scroll_padding_top: Option<Value<f32>>,
     pub style: Option<StyleProp>,
-    pub a11y: AccessibilityProps,
+    pub a11y: A11yProp,
     pub ref_fill: Option<Box<dyn FnOnce(ScrollViewHandle)>>,
 }

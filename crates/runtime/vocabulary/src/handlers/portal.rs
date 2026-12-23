@@ -8,17 +8,27 @@
 //! `release_portal` teardown guard.
 
 use runtime_scene::{Element, MountCx, Registry};
-use runtime_shared::primitives::portal::{AnchorTarget, PortalTarget};
-use runtime_world::{effect, inject};
+use runtime_shared::accessibility::{default_role, PrimitiveKind};
+use runtime_shared::primitives::portal::{AnchorTarget, PortalTarget, ViewportRect};
+use runtime_world::{effect, inject, Value};
 
-use crate::caps::PortalOps;
+use crate::caps::{A11yOps, PortalOps};
 use crate::prims::{PortalPrim, PrimCell, ScreenNav};
 use crate::style_attach::{attach_style, on_teardown, StyleServices};
+use super::initial_of;
 
 /// The trigger may disappear before the portal finishes fading. Keep the
 /// measurement on this mount so a reused target starts fresh on reopen.
 fn mounted_anchor(source: AnchorTarget) -> AnchorTarget {
-    let last = std::cell::Cell::new(None);
+    remembering_anchor(source, Default::default())
+}
+
+/// The last usable rect of one mount's anchor.
+type LastRect = std::rc::Rc<std::cell::Cell<Option<ViewportRect>>>;
+
+/// [`mounted_anchor`] over a memory the caller owns, so a live target keeps
+/// it across updates.
+fn remembering_anchor(source: AnchorTarget, last: LastRect) -> AnchorTarget {
     AnchorTarget::from_fn(move || {
         let current = source.rect();
         // A caret can have zero width and still supply a usable height.
@@ -30,9 +40,9 @@ fn mounted_anchor(source: AnchorTarget) -> AnchorTarget {
 }
 
 /// Mount a `portal`.
-pub fn mount_portal<H>(cx: &mut MountCx<'_, H>, prim: PortalPrim, children: Vec<Element>) -> H::Node
+pub fn mount_portal<H>(cx: &mut MountCx<'_, H>, mut prim: PortalPrim, children: Vec<Element>) -> H::Node
 where
-    H: PortalOps + StyleServices,
+    H: PortalOps + StyleServices + A11yOps,
 {
     let backend = cx.backend().clone();
     // Inside a sandboxed tree that may not draw over the app
@@ -42,7 +52,8 @@ where
     if crate::sandbox::current().is_some_and(|p| !p.overlays) {
         crate::sandbox::denied("an overlay (portal)");
         drop(children);
-        let node = backend.borrow_mut().create_portal(prim.target, None, false, &prim.a11y);
+        let target = initial_of(&prim.target);
+        let node = backend.borrow_mut().create_portal(target, None, false, &prim.a11y);
         backend.borrow_mut().set_portal_hidden(&node, true);
         let (backend_c, node_c) = (backend.clone(), node.clone());
         on_teardown(move || release(backend_c, node_c));
@@ -97,16 +108,40 @@ where
             }
         }) as std::rc::Rc<dyn Fn()>
     });
-    let mut target = prim.target;
-    if let PortalTarget::Anchor { target, .. } = &mut target {
-        *target = mounted_anchor(target.clone());
-    }
+    let last_rect = LastRect::default();
+    let wrap = move |mut target: PortalTarget| {
+        if let PortalTarget::Anchor { target, .. } = &mut target {
+            *target = remembering_anchor(target.clone(), last_rect.clone());
+        }
+        target
+    };
+    let target = wrap(initial_of(&prim.target));
+    let trap_focus = initial_of(&prim.trap_focus);
+    let live_a11y = prim.a11y.resolve();
     let mut node = backend.borrow_mut().create_portal(
         target,
         dismiss_for_backend,
-        prim.trap_focus,
+        trap_focus,
         &prim.a11y,
     );
+    super::bind_a11y(&backend, &node, live_a11y, default_role(PrimitiveKind::Portal), |_| {});
+    if let Value::Dyn(target) = prim.target {
+        // `PortalTarget` has no equality: every change after the mount's
+        // is sent.
+        let (backend, node) = (backend.clone(), node.clone());
+        let mut first = true;
+        let _target = effect(move || {
+            let next = target();
+            if !std::mem::take(&mut first) {
+                let next = wrap(next);
+                runtime_world::untrack(|| backend.borrow_mut().update_portal_target(&node, next));
+            }
+        });
+    }
+    if let Value::Dyn(trap) = prim.trap_focus {
+        let (backend, node) = (backend.clone(), node.clone());
+        super::bind_changes(trap, move |&on| backend.borrow_mut().update_portal_trap_focus(&node, on));
+    }
 
     // The content is drawn on the window, not inside the element that
     // opened it: the robot must not clip it to that element's ancestors
@@ -214,7 +249,7 @@ fn release<H: PortalOps + 'static>(backend_c: std::rc::Rc<std::cell::RefCell<H>>
 /// separately for backends assembling a custom registry.
 pub fn register_portal<H>(registry: &mut Registry<H>)
 where
-    H: PortalOps + StyleServices + 'static,
+    H: PortalOps + StyleServices + A11yOps + 'static,
 {
     registry.register::<PrimCell<PortalPrim>, _>(|cx, p, children| {
         mount_portal(cx, p.take(), children)

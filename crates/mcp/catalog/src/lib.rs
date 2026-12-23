@@ -27,6 +27,7 @@ mod parts;
 pub use parts::{CatalogParts, ControlsDoc};
 
 mod primitives;
+pub use primitives::{is_set_once, SET_ONCE_PROPS};
 mod utilities;
 mod macros;
 mod states;

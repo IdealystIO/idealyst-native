@@ -794,7 +794,7 @@ mod tests {
             }
             Element::Item { data, children, .. } => {
                 if let Some(cell) = data.downcast_ref::<PrimCell<ViewPrim>>() {
-                    views.push((depth, cell.take().safe_area));
+                    views.push((depth, cell.take().safe_area.map(|s| s.get()).unwrap_or(SafeAreaSides::NONE)));
                 } else if data.downcast_ref::<PrimCell<TextPrim>>().is_some() {
                     texts.push(depth);
                 }

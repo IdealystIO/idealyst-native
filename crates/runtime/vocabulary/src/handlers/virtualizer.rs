@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use runtime_shared::accessibility::{default_role, PrimitiveKind};
 use runtime_shared::primitives::virtualizer::{ContentInset, ItemKey};
 use runtime_shared::VirtualizerCallbacks;
 use runtime_scene::{realize, single_root, Element, MountCx, Realized, Registry};
@@ -15,14 +16,15 @@ use runtime_scene::{realize, single_root, Element, MountCx, Realized, Registry};
 use crate::glue::IntoElement as _;
 use runtime_world::{collect_owned, effect, untrack, Owned, Value};
 
-use crate::caps::{IntrospectionOps, ScrollOps, VirtualizerOps};
+use crate::caps::{A11yOps, IntrospectionOps, ScrollOps, VirtualizerOps};
 use crate::prims::{PrimCell, VirtualizerPrim};
 use crate::style_attach::{attach_style, on_teardown, StyleServices};
+use super::initial_of;
 
 /// Register the `virtualizer` handler (called from `register_builtins`).
 pub fn register_virtualizer<H>(registry: &mut Registry<H>)
 where
-    H: VirtualizerOps + ScrollOps + StyleServices + IntrospectionOps + 'static,
+    H: VirtualizerOps + ScrollOps + StyleServices + IntrospectionOps + A11yOps + 'static,
 {
     registry.register::<PrimCell<VirtualizerPrim>, _>(|cx, p, children| {
         mount_virtualizer(cx, p.take(), children)
@@ -124,11 +126,11 @@ struct RowScope<N> {
 ///   native tap named the list as the element on top of its own row.
 pub fn mount_virtualizer<H>(
     cx: &mut MountCx<'_, H>,
-    prim: VirtualizerPrim,
+    mut prim: VirtualizerPrim,
     _children: Vec<Element>,
 ) -> H::Node
 where
-    H: VirtualizerOps + ScrollOps + StyleServices + IntrospectionOps,
+    H: VirtualizerOps + ScrollOps + StyleServices + IntrospectionOps + A11yOps,
 {
     let backend = cx.backend().clone();
     let registry: Rc<Registry<H>> = cx.registry().clone();
@@ -325,9 +327,40 @@ where
         item_changed,
     };
 
+    // `prim.layout` carries the fixed axis; the lane and spacing props
+    // override the rest, at their current values.
+    let base = prim.layout;
+    let (lanes, main_spacing, cross_spacing) = (prim.lanes, prim.main_spacing, prim.cross_spacing);
+    let overscan = prim.overscan;
+    let live_layout = matches!(overscan, Value::Dyn(_))
+        || matches!(lanes, Some(Value::Dyn(_)))
+        || matches!(main_spacing, Some(Value::Dyn(_)))
+        || matches!(cross_spacing, Some(Value::Dyn(_)));
+    let read_layout = move || {
+        let mut layout = base;
+        if let Some(v) = &lanes {
+            layout.lanes = v.get();
+        }
+        if let Some(v) = &main_spacing {
+            layout.main_spacing = v.get();
+        }
+        if let Some(v) = &cross_spacing {
+            layout.cross_spacing = v.get();
+        }
+        (overscan.get(), layout)
+    };
+    let (initial_overscan, initial_layout) = untrack(&read_layout);
+    let live_a11y = prim.a11y.resolve();
     let node = backend
         .borrow_mut()
-        .create_virtualizer(callbacks, prim.overscan, prim.layout, &prim.a11y);
+        .create_virtualizer(callbacks, initial_overscan, initial_layout, &prim.a11y);
+    super::bind_a11y(&backend, &node, live_a11y, default_role(PrimitiveKind::Virtualizer), |_| {});
+    if live_layout {
+        let (backend, node) = (backend.clone(), node.clone());
+        super::bind_changes(read_layout, move |&(overscan, layout)| {
+            backend.borrow_mut().update_virtualizer_layout(&node, overscan, layout)
+        });
+    }
     // Register the list, then capture the position under it for its rows.
     // The guard pops right away: nothing realizes inside this handler —
     // rows mount later, when the backend asks.
@@ -371,7 +404,7 @@ where
     // is never overwritten by silence.
     if let Some(sides) = prim.safe_area {
         let (backend, node) = (backend.clone(), node.clone());
-        super::follow_safe_area(sides, move || {
+        super::follow_safe_area_prop(sides, move |sides| {
             backend.borrow_mut().apply_virtualizer_safe_area_inset(&node, sides)
         });
     }
@@ -386,12 +419,17 @@ where
     if let Some(on_end) =
         crate::callback_guard::ScopeAlive::current().wrap0_opt(prim.on_end_reached)
     {
+        let threshold = initial_of(&prim.end_reached_threshold);
         backend.borrow_mut().observe_scroll_end(
             &node,
             prim.layout.axis.is_horizontal(),
-            prim.end_reached_threshold,
+            threshold,
             on_end,
         );
+        if let Value::Dyn(f) = prim.end_reached_threshold {
+            let (backend, node) = (backend.clone(), node.clone());
+            super::bind_changes(f, move |&px| backend.borrow_mut().update_scroll_end_threshold(&node, px));
+        }
     }
 
     // Content inset: before the data effect's first fire, so the first
@@ -417,12 +455,26 @@ where
     // so a plain list costs the backend nothing. The observers are
     // guarded like `on_end_reached`: a queued scroll event can deliver
     // after the list's scope is gone.
+    let mut live_start_threshold = None;
+    if let Some(threshold) = prim.start_reached_threshold {
+        prim.anchor.start_reached_threshold = initial_of(&threshold);
+        if let Value::Dyn(f) = threshold {
+            live_start_threshold = Some(f);
+        }
+    }
     if !prim.anchor.is_default() {
         let guard = crate::callback_guard::ScopeAlive::current();
         let mut anchor = prim.anchor;
         anchor.on_start_reached = guard.wrap0_opt(anchor.on_start_reached);
         anchor.on_at_end = anchor.on_at_end.map(|f| guard.wrap1(f));
         backend.borrow_mut().configure_virtualizer_anchor(&node, anchor);
+        // Only a configured list watches the start edge at all.
+        if let Some(f) = live_start_threshold {
+            let (backend, node) = (backend.clone(), node.clone());
+            super::bind_changes(f, move |&px| {
+                backend.borrow_mut().update_virtualizer_start_threshold(&node, px)
+            });
+        }
     }
 
     // Data effect: touching item_count subscribes to whatever signals

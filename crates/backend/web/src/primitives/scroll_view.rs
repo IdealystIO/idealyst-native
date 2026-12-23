@@ -6,6 +6,7 @@ use crate::WebBackend;
 use runtime_shared::primitives::scroll_view::{EndReach, ScrollAxis, ScrollViewHandle, ScrollViewOps};
 use std::any::Any;
 use std::rc::Rc;
+use web_glue::JsValue;
 use web_glue::JsCast;
 use web_glue::dom::Node;
 
@@ -227,6 +228,19 @@ pub(crate) fn locked_axis_can_take(delta: f64, pos: f64, max: f64) -> bool {
 /// `scrollHeight`/`clientHeight` are the two numbers the app cannot
 /// reach for itself: an author has the offset from `on_scroll` and no
 /// way to ask how much content is under it.
+/// Element property holding a live `end_reached_threshold`.
+const END_THRESHOLD_PROP: &str = "__iyEndThreshold";
+
+/// `ScrollOps::update_scroll_end_threshold`: the observer installed by
+/// [`observe_end`] reads it at its next sample.
+pub(crate) fn set_end_threshold(node: &Node, px: f32) {
+    let _ = web_glue::js::Reflect::set(
+        node.as_ref(),
+        &JsValue::from_str(END_THRESHOLD_PROP),
+        &JsValue::from_f64(px as f64),
+    );
+}
+
 pub(crate) fn observe_end(
     node: &Node,
     horizontal: bool,
@@ -236,6 +250,7 @@ pub(crate) fn observe_end(
     let el: web_glue::dom::Element = node.clone().unchecked_into();
     let el_for_handler = el.clone();
     let reach = std::cell::RefCell::new(EndReach::new(threshold));
+    let threshold_key = JsValue::from_str(END_THRESHOLD_PROP);
     // Re-entrant and element-owned, for the same reasons as the
     // `on_scroll` listener above — see the note there.
     crate::glue_dom::listen_fn_for_element_lifetime(&el, "scroll", move |_| {
@@ -253,6 +268,13 @@ pub(crate) fn observe_end(
                         html.scroll_height() as f32,
                     )
                 };
+                // A live threshold rides on the element (`set_end_threshold`).
+                let live = web_glue::js::Reflect::get(html.as_ref(), &threshold_key)
+                    .ok()
+                    .and_then(|v| v.as_f64());
+                if let Some(px) = live {
+                    reach.borrow_mut().set_threshold(px as f32);
+                }
                 if reach.borrow_mut().update(offset, viewport, content) {
                     on_end();
                 }

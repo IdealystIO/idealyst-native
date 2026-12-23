@@ -68,7 +68,7 @@ pub use payload_serde::{
 /// [`WireStyleRules`] carries every `StyleRules` property; the
 /// conversions on both ends are exhaustive destructures, so a new
 /// property cannot compile until it crosses (see `WireStyleRules`).
-pub const PROTOCOL_VERSION: u32 = 38;
+pub const PROTOCOL_VERSION: u32 = 39;
 
 
 /// Alias retained for code/docs that reference `WIRE_VERSION` rather
@@ -1149,6 +1149,90 @@ pub enum Command {
     SetScrollPaddingTop {
         node: NodeId,
         px: f32,
+    },
+    // Updates for props that may be live (PROTOCOL_VERSION 39). Each
+    // mirrors the `*Ops` method of the same name, and a reconnect snapshot
+    // carries the latest value of each.
+    /// `InputOps::set_preserves_focus`.
+    SetPreservesFocus {
+        node: NodeId,
+        preserve: bool,
+    },
+    /// `PressableOps::set_pressable_activation`. The client rewires with the
+    /// press it built from the node's `CreatePressable`.
+    SetPressableActivation {
+        node: NodeId,
+        on_down: bool,
+    },
+    /// `SafeAreaOps::update_keyboard_avoiding`, encoded as
+    /// `MarkKeyboardAvoiding` is.
+    UpdateKeyboardAvoiding {
+        node: NodeId,
+        behavior: u8,
+        animated: bool,
+    },
+    /// `VirtualizerOps::update_virtualizer_layout`.
+    UpdateVirtualizerLayout {
+        node: NodeId,
+        overscan: f32,
+        layout: WireVirtualLayout,
+    },
+    /// `VirtualizerOps::update_virtualizer_start_threshold`.
+    UpdateVirtualizerStartThreshold {
+        node: NodeId,
+        px: f32,
+    },
+    /// `TextInputOps::update_text_area_placeholder`.
+    UpdateTextAreaPlaceholder {
+        node: NodeId,
+        placeholder: Option<String>,
+    },
+    /// `TextInputOps::update_text_area_layout`.
+    UpdateTextAreaLayout {
+        node: NodeId,
+        wrap: bool,
+        min_rows: Option<u32>,
+        max_rows: Option<u32>,
+    },
+    /// `SliderOps::update_slider_range`. An `UpdateSliderValue` follows,
+    /// since the old range may have clamped the value.
+    UpdateSliderRange {
+        node: NodeId,
+        min: f32,
+        max: f32,
+        step: Option<f32>,
+    },
+    /// `ActivityIndicatorOps::update_activity_indicator_color`.
+    UpdateActivityIndicatorColor {
+        node: NodeId,
+        color: Option<WireColor>,
+    },
+    /// `TextOps::set_text_selectable`.
+    SetTextSelectable {
+        node: NodeId,
+        selectable: bool,
+    },
+    /// `ButtonOps::update_button_icons`.
+    UpdateButtonIcons {
+        node: NodeId,
+        leading_icon: Option<WireIconData>,
+        trailing_icon: Option<WireIconData>,
+    },
+    /// `LinkOps::update_link_new_tab`.
+    UpdateLinkNewTab {
+        node: NodeId,
+        new_tab: bool,
+    },
+    /// `PortalOps::update_portal_target`, the target collapsed as
+    /// `CreatePortal`'s is.
+    UpdatePortalTarget {
+        node: NodeId,
+        target: WirePortalTarget,
+    },
+    /// `PortalOps::update_portal_trap_focus`.
+    UpdatePortalTrapFocus {
+        node: NodeId,
+        trap_focus: bool,
     },
     /// Move a scroll view to offset `(x, y)`, logical px
     /// (PROTOCOL_VERSION 37). Mirrors `ScrollOps::set_node_scroll`: a

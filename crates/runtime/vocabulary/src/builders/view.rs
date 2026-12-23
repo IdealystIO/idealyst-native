@@ -2,14 +2,14 @@
 
 use std::rc::Rc;
 
-use runtime_shared::accessibility::{AccessibilityProps, AccessibilityTraits};
+use runtime_shared::accessibility::AccessibilityTraits;
 use runtime_shared::primitives::scroll_view::{ScrollAxis, ScrollViewHandle};
 use runtime_shared::{
     FileDropHandler, KeyEvent, KeyOutcome, PressableHandle, SafeAreaSides, TextEvent, TouchHandler, ViewHandle,
     WheelHandler,
 };
 use runtime_scene::{item, Element};
-use runtime_world::IntoValue;
+use runtime_world::{IntoValue, Value};
 
 use crate::prims::{PressablePrim, PrimCell, ScrollViewPrim, ViewPrim};
 use crate::style_attach::IntoStyleProp;
@@ -22,7 +22,7 @@ pub fn view() -> ViewBuilder {
         prim: ViewPrim {
             test_id: None,
             style: None,
-            safe_area: SafeAreaSides::NONE,
+            safe_area: None,
             on_touch: None,
             on_wheel: None,
             on_hover: None,
@@ -33,10 +33,10 @@ pub fn view() -> ViewBuilder {
             on_text: None,
             on_focus_change: None,
             on_file_drop: None,
-            preserves_focus: false,
+            preserves_focus: None,
             is_container: false,
             keyboard_avoid: None,
-            a11y: AccessibilityProps::default(),
+            a11y: Default::default(),
             ref_fill: None,
             on_mount: None,
             anchor: None,
@@ -52,7 +52,7 @@ pub fn view() -> ViewBuilder {
 /// animated; [`ViewBuilder::behavior`] / [`ViewBuilder::animated`] change it.
 pub fn keyboard_avoiding_view() -> ViewBuilder {
     let mut b = view();
-    b.prim.keyboard_avoid = Some(runtime_shared::KeyboardAvoid::default());
+    b.prim.keyboard_avoid = Some(Default::default());
     b
 }
 
@@ -78,8 +78,8 @@ impl ViewBuilder {
         self
     }
 
-    pub fn safe_area(mut self, sides: SafeAreaSides) -> Self {
-        self.prim.safe_area = sides;
+    pub fn safe_area(mut self, sides: impl IntoValue<SafeAreaSides>) -> Self {
+        self.prim.safe_area = Some(Box::new(sides.into_value()));
         self
     }
 
@@ -89,7 +89,7 @@ impl ViewBuilder {
     }
 
     pub fn on_wheel(mut self, handler: WheelHandler) -> Self {
-        self.prim.on_wheel = Some(handler);
+        self.prim.on_wheel = Some(Box::new(handler));
         self
     }
 
@@ -107,7 +107,7 @@ impl ViewBuilder {
     }
 
     pub fn on_file_drop(mut self, handler: FileDropHandler) -> Self {
-        self.prim.on_file_drop = Some(handler);
+        self.prim.on_file_drop = Some(Box::new(handler));
         self
     }
 
@@ -115,7 +115,7 @@ impl ViewBuilder {
     /// focuses. Its `on_key_down` / `on_key_up` / `on_text` /
     /// `on_focus_change` fire only while it is.
     pub fn focusable(mut self, focusable: impl IntoValue<bool>) -> Self {
-        self.prim.focusable = Some(focusable.into_value());
+        self.prim.focusable = Some(Box::new(focusable.into_value()));
         self
     }
 
@@ -145,15 +145,16 @@ impl ViewBuilder {
         self
     }
 
-    pub fn preserves_focus(mut self, preserve: bool) -> Self {
-        self.prim.preserves_focus = preserve;
+    /// A press inside this view keeps keyboard focus where it was. Live.
+    pub fn preserves_focus(mut self, preserve: impl IntoValue<bool>) -> Self {
+        self.prim.preserves_focus = Some(Box::new(preserve.into_value()));
         self
     }
 
     /// Name this view as an in-page anchor: a link or `navigate()` to
     /// `path#name` scrolls the nearest vertical scroller so this view sits
-    /// at its top. Web and SSR also write it as the element's `id`. Fixed
-    /// at mount. See `docs/primitives.md` ("In-page anchors").
+    /// at its top. Web and SSR also write it as the element's `id`. Set
+    /// once at mount. See `docs/primitives.md` ("In-page anchors").
     pub fn anchor(mut self, name: impl Into<String>) -> Self {
         self.prim.anchor.get_or_insert_with(Default::default).name = Some(name.into());
         self
@@ -169,26 +170,27 @@ impl ViewBuilder {
     }
 
     /// `keyboard_avoiding_view` only: how the content avoids the keyboard.
-    pub fn behavior(mut self, behavior: runtime_shared::KeyboardAvoidBehavior) -> Self {
-        self.prim.keyboard_avoid.get_or_insert_with(Default::default).behavior = behavior;
+    pub fn behavior(mut self, behavior: impl IntoValue<runtime_shared::KeyboardAvoidBehavior>) -> Self {
+        self.prim.keyboard_avoid.get_or_insert_with(Default::default).behavior = behavior.into_value();
         self
     }
 
     /// `keyboard_avoiding_view` only: `false` jumps straight to the final
     /// position instead of moving with the keyboard's animation.
-    pub fn animated(mut self, animated: bool) -> Self {
-        self.prim.keyboard_avoid.get_or_insert_with(Default::default).animated = animated;
+    pub fn animated(mut self, animated: impl IntoValue<bool>) -> Self {
+        self.prim.keyboard_avoid.get_or_insert_with(Default::default).animated = animated.into_value();
         self
     }
 
-    /// Mark this view a container-query containment context.
+    /// Mark this view a container-query containment context. Set once at
+    /// mount.
     pub fn container(mut self) -> Self {
         self.prim.is_container = true;
         self
     }
 
-    pub fn a11y(mut self, a11y: AccessibilityProps) -> Self {
-        self.prim.a11y = a11y;
+    pub fn a11y(mut self, a11y: impl Into<crate::a11y_prop::A11yProp>) -> Self {
+        self.prim.a11y = a11y.into();
         self
     }
 
@@ -242,14 +244,14 @@ pub fn pressable(on_press: impl Fn() + 'static) -> PressableBuilder {
         prim: PressablePrim {
             test_id: None,
             on_press: Rc::new(on_press),
-            activation: runtime_shared::PressActivation::Release,
+            activation: Value::Const(runtime_shared::PressActivation::Release),
             on_hover: None,
             on_focus: None,
             disabled: None,
             a11y_state: None,
-            preserves_focus: false,
+            preserves_focus: Value::Const(false),
             style: None,
-            a11y: AccessibilityProps::default(),
+            a11y: Default::default(),
             ref_fill: None,
         },
         children: Vec::new(),
@@ -289,15 +291,16 @@ impl PressableBuilder {
         self
     }
 
-    pub fn preserves_focus(mut self, preserve: bool) -> Self {
-        self.prim.preserves_focus = preserve;
+    /// As on a view: a press keeps keyboard focus where it was. Live.
+    pub fn preserves_focus(mut self, preserve: impl IntoValue<bool>) -> Self {
+        self.prim.preserves_focus = preserve.into_value();
         self
     }
 
     /// Which moment of a pointer press fires the action — the release
     /// (default) or the down. See [`runtime_shared::PressActivation`].
-    pub fn activation(mut self, activation: runtime_shared::PressActivation) -> Self {
-        self.prim.activation = activation;
+    pub fn activation(mut self, activation: impl IntoValue<runtime_shared::PressActivation>) -> Self {
+        self.prim.activation = activation.into_value();
         self
     }
 
@@ -314,8 +317,8 @@ impl PressableBuilder {
         self
     }
 
-    pub fn a11y(mut self, a11y: AccessibilityProps) -> Self {
-        self.prim.a11y = a11y;
+    pub fn a11y(mut self, a11y: impl Into<crate::a11y_prop::A11yProp>) -> Self {
+        self.prim.a11y = a11y.into();
         self
     }
 
@@ -345,13 +348,13 @@ pub fn scroll_view() -> ScrollViewBuilder {
             axis: ScrollAxis::Vertical,
             on_scroll: None,
             on_end_reached: None,
-            end_reached_threshold: 0.0,
+            end_reached_threshold: Value::Const(0.0),
             safe_area: None,
             bounces: None,
             always_bounce: None,
             scroll_padding_top: None,
             style: None,
-            a11y: AccessibilityProps::default(),
+            a11y: Default::default(),
             ref_fill: None,
         },
         children: Vec::new(),
@@ -374,14 +377,15 @@ impl ScrollViewBuilder {
         self
     }
 
-    /// `true` scrolls left-right, `false` top-to-bottom (the default).
+    /// `true` scrolls left-right, `false` top-to-bottom (the default). Set
+    /// once at mount.
     pub fn horizontal(mut self, horizontal: bool) -> Self {
         self.prim.axis = ScrollAxis::from_horizontal(horizontal);
         self
     }
 
     /// Which axes scroll. `ScrollAxis::Both` lets content overflow in
-    /// both directions; sticky children pin on both.
+    /// both directions; sticky children pin on both. Set once at mount.
     pub fn axis(mut self, axis: ScrollAxis) -> Self {
         self.prim.axis = axis;
         self
@@ -402,9 +406,9 @@ impl ScrollViewBuilder {
     }
 
     /// How close to the end counts as arriving, in logical px.
-    /// Defaults to 0 — the very end.
-    pub fn end_reached_threshold(mut self, px: f32) -> Self {
-        self.prim.end_reached_threshold = px;
+    /// Defaults to 0 — the very end. Live.
+    pub fn end_reached_threshold(mut self, px: impl IntoValue<f32>) -> Self {
+        self.prim.end_reached_threshold = px.into_value();
         self
     }
 
@@ -415,8 +419,8 @@ impl ScrollViewBuilder {
     /// the backend to stop adjusting, so the scroller bleeds edge to
     /// edge. Saying nothing at all leaves the platform default, which
     /// on iOS insets a window-spanning scrollport for the status bar.
-    pub fn safe_area(mut self, sides: SafeAreaSides) -> Self {
-        self.prim.safe_area = Some(sides);
+    pub fn safe_area(mut self, sides: impl IntoValue<SafeAreaSides>) -> Self {
+        self.prim.safe_area = Some(sides.into_value());
         self
     }
 
@@ -426,8 +430,8 @@ impl ScrollViewBuilder {
     /// Whether the scroller bounces with nothing to scroll. `false`
     /// keeps the spring for content that overflows and removes it for
     /// content that fits — see `ScrollViewPrim::always_bounce`.
-    pub fn always_bounce(mut self, always: bool) -> Self {
-        self.prim.always_bounce = Some(always);
+    pub fn always_bounce(mut self, always: impl IntoValue<bool>) -> Self {
+        self.prim.always_bounce = Some(always.into_value());
         self
     }
 
@@ -441,8 +445,8 @@ impl ScrollViewBuilder {
         self
     }
 
-    pub fn bounces(mut self, bounces: bool) -> Self {
-        self.prim.bounces = Some(bounces);
+    pub fn bounces(mut self, bounces: impl IntoValue<bool>) -> Self {
+        self.prim.bounces = Some(bounces.into_value());
         self
     }
 
@@ -451,8 +455,8 @@ impl ScrollViewBuilder {
         self
     }
 
-    pub fn a11y(mut self, a11y: AccessibilityProps) -> Self {
-        self.prim.a11y = a11y;
+    pub fn a11y(mut self, a11y: impl Into<crate::a11y_prop::A11yProp>) -> Self {
+        self.prim.a11y = a11y.into();
         self
     }
 
@@ -488,17 +492,17 @@ mod tests {
     fn scroll_view_distinguishes_silence_from_an_explicit_opt_out() {
         // Said nothing — the backend must not be called at all, so the
         // platform default stands.
-        assert_eq!(scroll_view().prim.safe_area, None);
+        assert!(scroll_view().prim.safe_area.is_none());
 
         // Said NONE — an opt-out, and it has to reach the backend.
         assert_eq!(
-            scroll_view().safe_area(SafeAreaSides::NONE).prim.safe_area,
+            scroll_view().safe_area(SafeAreaSides::NONE).prim.safe_area.map(|v| v.get()),
             Some(SafeAreaSides::NONE)
         );
 
         // Said something — opted in for those sides.
         assert_eq!(
-            scroll_view().safe_area(SafeAreaSides::TOP).prim.safe_area,
+            scroll_view().safe_area(SafeAreaSides::TOP).prim.safe_area.map(|v| v.get()),
             Some(SafeAreaSides::TOP)
         );
     }
@@ -511,25 +515,25 @@ mod tests {
     /// and no backend could ever choose differently.
     #[test]
     fn bounces_distinguishes_silence_from_a_stated_preference() {
-        assert_eq!(scroll_view().prim.bounces, None);
-        assert_eq!(scroll_view().bounces(false).prim.bounces, Some(false));
-        assert_eq!(scroll_view().bounces(true).prim.bounces, Some(true));
+        assert!(scroll_view().prim.bounces.is_none());
+        assert_eq!(scroll_view().bounces(false).prim.bounces.map(|v| v.get()), Some(false));
+        assert_eq!(scroll_view().bounces(true).prim.bounces.map(|v| v.get()), Some(true));
 
         // `always_bounce` is the same three-state contract on a
         // SEPARATE question — whether the spring fires with nothing to
         // scroll — so the two must not collapse into each other. A
         // scroller that states one says nothing about the other.
-        assert_eq!(scroll_view().prim.always_bounce, None);
-        assert_eq!(scroll_view().always_bounce(false).prim.always_bounce, Some(false));
-        assert_eq!(scroll_view().always_bounce(true).prim.always_bounce, Some(true));
+        assert!(scroll_view().prim.always_bounce.is_none());
+        assert_eq!(scroll_view().always_bounce(false).prim.always_bounce.map(|v| v.get()), Some(false));
+        assert_eq!(scroll_view().always_bounce(true).prim.always_bounce.map(|v| v.get()), Some(true));
         let only_always = scroll_view().always_bounce(false);
         assert_eq!(
-            only_always.prim.bounces, None,
+            only_always.prim.bounces.map(|v| v.get()), None,
             "asking for no bounce against fitting content must not also \
              claim the spring itself is unwanted"
         );
         let only_bounces = scroll_view().bounces(false);
-        assert_eq!(only_bounces.prim.always_bounce, None);
+        assert!(only_bounces.prim.always_bounce.is_none());
     }
 
     /// A plain `view`'s safe area is a bare set on purpose: it lowers to
@@ -537,10 +541,10 @@ mod tests {
     /// nothing" and there is no third state to express.
     #[test]
     fn plain_view_safe_area_stays_a_bare_set() {
-        assert_eq!(view().prim.safe_area, SafeAreaSides::NONE);
+        assert!(view().prim.safe_area.is_none());
         assert_eq!(
-            view().safe_area(SafeAreaSides::ALL).prim.safe_area,
-            SafeAreaSides::ALL
+            view().safe_area(SafeAreaSides::ALL).prim.safe_area.map(|v| v.get()),
+            Some(SafeAreaSides::ALL)
         );
     }
 }

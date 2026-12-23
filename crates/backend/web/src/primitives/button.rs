@@ -67,6 +67,42 @@ pub(crate) fn create(
     node
 }
 
+/// Rebuild the button's content around its current label for live icons.
+pub(crate) fn update_icons(
+    b: &mut WebBackend,
+    node: &Node,
+    leading_icon: Option<&runtime_shared::IconData>,
+    trailing_icon: Option<&runtime_shared::IconData>,
+) {
+    let Some(button) = node.dyn_ref::<web_glue::dom::HtmlElement>() else { return };
+    // Icons are `<svg>`s with no text, so this is the label.
+    let label = button.text_content().unwrap_or_default();
+    button.set_text_content(Some(""));
+    if leading_icon.is_none() && trailing_icon.is_none() {
+        button.set_text_content(Some(&label));
+        return;
+    }
+    // Property by property: the style attribute also holds the author's
+    // inline layer. `BUTTON_CONTENT_STYLE`'s declarations.
+    let style = button.style();
+    for declaration in css::BUTTON_CONTENT_STYLE.split(';') {
+        if let Some((name, value)) = declaration.split_once(':') {
+            let _ = style.set_property(name.trim(), value.trim());
+        }
+    }
+    if let Some(icon) = leading_icon {
+        let svg = super::icon::create(b, icon, None);
+        let _ = button.append_child(&svg);
+    }
+    let span = b.doc.create_element("span").expect("create span");
+    span.set_text_content(Some(&label));
+    let _ = button.append_child(&span);
+    if let Some(icon) = trailing_icon {
+        let svg = super::icon::create(b, icon, None);
+        let _ = button.append_child(&svg);
+    }
+}
+
 /// The node was created via `create_element("button")` then upcast to
 /// `Node`. Cast it back to `HtmlElement` so the ops table can call
 /// `.click()` on it. The clone is cheap — it's a glue `JsValue`

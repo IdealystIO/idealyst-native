@@ -74,7 +74,7 @@ pub(crate) fn create(b: &mut WebBackend, config: LinkConfig) -> Node {
     // External and new-tab links navigate natively — no JS click
     // interception, but the click is still claimed so an enclosing
     // pressable doesn't also fire (see `glue_dom::set_press_onclick`).
-    if config.external || config.new_tab {
+    if config.external {
         crate::glue_dom::listen_for_element_lifetime(&anchor, "click", Default::default(), |evt| {
             crate::glue_dom::claim_press(&evt);
         });
@@ -82,10 +82,16 @@ pub(crate) fn create(b: &mut WebBackend, config: LinkConfig) -> Node {
     }
 
     let on_activate = config.on_activate.clone();
+    let link = anchor.clone();
     crate::glue_dom::listen_for_element_lifetime(&anchor, "click", Default::default(), move |evt| {
         // Claimed even for a modified click the browser handles (a new
         // tab): the enclosing row must not also activate.
         if !crate::glue_dom::claim_press(&evt) {
+            return;
+        }
+        // A new tab is the browser's to open. Read at click time: a live
+        // `target` changes it.
+        if link.get_attribute("target").as_deref() == Some("_blank") {
             return;
         }
         let evt: web_glue::dom::MouseEvent = web_glue::JsCast::unchecked_into(evt);
@@ -113,6 +119,19 @@ pub(crate) fn create(b: &mut WebBackend, config: LinkConfig) -> Node {
     // activation; the no-op `LinkOps` is enough.
 
     anchor.unchecked_into::<Node>()
+}
+
+/// `LinkOps::update_link_new_tab`: the attributes `create` writes for a
+/// new-tab link, or neither.
+pub(crate) fn update_new_tab(node: &Node, new_tab: bool) {
+    let Some(anchor) = node.dyn_ref::<web_glue::dom::Element>() else { return };
+    if new_tab {
+        let _ = anchor.set_attribute("target", "_blank");
+        let _ = anchor.set_attribute("rel", "noopener noreferrer");
+    } else {
+        let _ = anchor.remove_attribute("target");
+        let _ = anchor.remove_attribute("rel");
+    }
 }
 
 /// Swap the anchor's `href` in place when a reactive `url` source

@@ -52,6 +52,14 @@ pub trait ViewOps: Host {
 /// Third-party nodes get `on_touch`/`on_hover` too — which is why these
 /// live apart from [`ViewOps`].
 pub trait InputOps: Host {
+    /// A live `preserves_focus`: turn the mark from
+    /// [`mark_preserves_focus`](Self::mark_preserves_focus) on or off after
+    /// mount. Called only when the value changes.
+    #[allow(unused_variables)]
+    fn set_preserves_focus(&mut self, node: &Self::Node, preserve: bool) {
+        unimplemented!("set_preserves_focus not implemented for this backend")
+    }
+
     /// Wire `handler` to the platform's raw touch delivery for `node`.
     #[allow(unused_variables)]
     fn install_touch_handler(&mut self, node: &Self::Node, handler: TouchHandler) {
@@ -168,6 +176,18 @@ pub trait InputOps: Host {
 /// The `pressable` primitive — a tappable container. `: ViewOps` because
 /// the default degrades to a plain (non-tappable) view.
 pub trait PressableOps: ViewOps {
+    /// A live `pressable(activation = …)`: change which moment of a press
+    /// fires the action. Called only when the value changes.
+    #[allow(unused_variables)]
+    fn set_pressable_activation(
+        &mut self,
+        node: &Self::Node,
+        on_press: Rc<dyn Fn()>,
+        activation: runtime_shared::PressActivation,
+    ) {
+        unimplemented!("set_pressable_activation not implemented for this backend")
+    }
+
     /// Tappable container with a click handler attached.
     #[allow(unused_variables)]
     fn create_pressable(&mut self, on_click: Rc<dyn Fn()>, a11y: &AccessibilityProps) -> Self::Node {

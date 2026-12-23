@@ -2,12 +2,12 @@
 
 use std::rc::Rc;
 
-use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::primitives::icon::IconData;
 use runtime_shared::styled_text::TextRun;
 use runtime_shared::{Action, ButtonHandle, TextHandle};
 use runtime_world::Value;
 
+use crate::a11y_prop::A11yProp;
 use crate::style_attach::StyleProp;
 
 /// A pre-decomposed reactive text binding — the f-string fast path:
@@ -79,13 +79,11 @@ pub struct TextPrim {
     pub test_id: Option<crate::TestId>,
     pub content: TextSourceProp,
     pub style: Option<StyleProp>,
-    pub a11y: AccessibilityProps,
+    pub a11y: A11yProp,
     pub ref_fill: Option<Box<dyn FnOnce(TextHandle)>>,
     /// The reader can select and copy the text (`selectable = true`).
-    /// Fixed at mount: a backend may realize a selectable text as a
-    /// different native widget (Android: a `TextView` rather than its
-    /// self-drawing label), chosen when the node is created.
-    pub selectable: bool,
+    /// Live: a change calls `TextOps::set_text_selectable`.
+    pub selectable: Value<bool>,
     /// The app's handler for this text's link runs
     /// ([`TextRun::link`](runtime_shared::TextRun::link)); `None` opens
     /// every link with the platform default. Only a `Runs` source has
@@ -105,10 +103,10 @@ pub struct ButtonPrim {
     pub test_id: Option<crate::TestId>,
     pub label: Value<String>,
     pub on_press: Action,
-    pub leading_icon: Option<IconData>,
-    pub trailing_icon: Option<IconData>,
+    pub leading_icon: Option<Value<IconData>>,
+    pub trailing_icon: Option<Value<IconData>>,
     pub disabled: Option<Value<bool>>,
     pub style: Option<StyleProp>,
-    pub a11y: AccessibilityProps,
+    pub a11y: A11yProp,
     pub ref_fill: Option<Box<dyn FnOnce(ButtonHandle)>>,
 }

@@ -13,6 +13,18 @@ use super::ExternalOps;
 /// The `text_input` + `text_area` primitives (single- and multi-line
 /// editors share a handler and a controlled-value pattern).
 pub trait TextInputOps: ExternalOps {
+    /// A live `text_area` placeholder.
+    #[allow(unused_variables)]
+    fn update_text_area_placeholder(&mut self, node: &Self::Node, placeholder: Option<&str>) {
+        unimplemented!("update_text_area_placeholder not implemented for this backend")
+    }
+
+    /// A live `text_area` `wrap`, `min_rows` or `max_rows`.
+    #[allow(unused_variables)]
+    fn update_text_area_layout(&mut self, node: &Self::Node, wrap: bool, min_rows: Option<u32>, max_rows: Option<u32>) {
+        unimplemented!("update_text_area_layout not implemented for this backend")
+    }
+
     /// Create a single-line text input (controlled `value` pattern).
     #[allow(unused_variables)]
     fn create_text_input(
@@ -190,6 +202,13 @@ pub trait ToggleOps: ExternalOps {
 
 /// The `slider` primitive.
 pub trait SliderOps: ExternalOps {
+    /// A live slider `min`, `max` or `step`. The handler re-sends the value
+    /// after it, so a value the old range clamped comes back.
+    #[allow(unused_variables)]
+    fn update_slider_range(&mut self, node: &Self::Node, min: f32, max: f32, step: Option<f32>) {
+        unimplemented!("update_slider_range not implemented for this backend")
+    }
+
     /// Create a slider (min/max/step static after creation).
     #[allow(unused_variables)]
     fn create_slider(
@@ -217,6 +236,12 @@ pub trait SliderOps: ExternalOps {
 
 /// The `activity_indicator` primitive (loading spinner).
 pub trait ActivityIndicatorOps: ExternalOps {
+    /// A live spinner colour.
+    #[allow(unused_variables)]
+    fn update_activity_indicator_color(&mut self, node: &Self::Node, color: Option<&Color>) {
+        unimplemented!("update_activity_indicator_color not implemented for this backend")
+    }
+
     /// Create a loading spinner. `color` is static; a live `size` reaches
     /// [`update_activity_indicator_size`](Self::update_activity_indicator_size).
     #[allow(unused_variables)]

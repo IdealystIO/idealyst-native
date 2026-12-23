@@ -755,3 +755,100 @@ method = "ImageOps::picks_image_candidates"
 backends = ["macos", "ios", "android", "linux", "windows", "gpu"]
 status = "na"
 reason = "handled in core: with the default false, the image mount handler picks the srcset candidate and sends it as src"
+
+# ===========================================================================
+# Updates for props that became live (LumiTask #3943). The default panics
+# with the op's name, so a changing signal fails loudly; the native half
+# implements each and removes its backend here. Web and SSR have all of
+# them; terminal and CPU are covered by their wildcard gaps.
+# ===========================================================================
+
+[[allow]]
+method = "InputOps::set_preserves_focus"
+backends = ["macos", "ios", "android", "linux", "windows", "gpu"]
+status = "gap"
+reason = "live update not implemented yet (#3943)"
+
+[[allow]]
+method = "PressableOps::set_pressable_activation"
+backends = ["macos", "ios", "android", "linux", "windows", "gpu"]
+status = "gap"
+reason = "live update not implemented yet (#3943)"
+
+[[allow]]
+method = "TextOps::set_text_selectable"
+backends = ["macos", "ios", "android", "linux", "windows", "gpu"]
+status = "gap"
+reason = "live update not implemented yet (#3943)"
+
+[[allow]]
+method = "ButtonOps::update_button_icons"
+backends = ["macos", "ios", "android", "linux", "windows", "gpu"]
+status = "gap"
+reason = "live update not implemented yet (#3943)"
+
+[[allow]]
+method = "LinkOps::update_link_new_tab"
+backends = ["macos", "ios", "android", "linux", "windows", "gpu"]
+status = "gap"
+reason = "live update not implemented yet (#3943)"
+
+[[allow]]
+method = "TextInputOps::update_text_area_placeholder"
+backends = ["macos", "ios", "android", "linux", "windows", "gpu"]
+status = "gap"
+reason = "live update not implemented yet (#3943)"
+
+[[allow]]
+method = "TextInputOps::update_text_area_layout"
+backends = ["macos", "ios", "android", "linux", "windows", "gpu"]
+status = "gap"
+reason = "live update not implemented yet (#3943)"
+
+[[allow]]
+method = "SliderOps::update_slider_range"
+backends = ["macos", "ios", "android", "linux", "windows", "gpu"]
+status = "gap"
+reason = "live update not implemented yet (#3943)"
+
+[[allow]]
+method = "ActivityIndicatorOps::update_activity_indicator_color"
+backends = ["macos", "ios", "android", "linux", "windows", "gpu"]
+status = "gap"
+reason = "live update not implemented yet (#3943)"
+
+[[allow]]
+method = "ScrollOps::update_scroll_end_threshold"
+backends = ["macos", "ios", "android", "linux", "windows", "gpu"]
+status = "gap"
+reason = "live update not implemented yet (#3943)"
+
+[[allow]]
+method = "SafeAreaOps::update_keyboard_avoiding"
+backends = ["macos", "ios", "android", "linux", "windows", "gpu"]
+status = "gap"
+reason = "live update not implemented yet (#3943)"
+
+[[allow]]
+method = "VirtualizerOps::update_virtualizer_layout"
+backends = ["macos", "ios", "android", "linux", "windows", "gpu"]
+status = "gap"
+reason = "live update not implemented yet (#3943)"
+
+[[allow]]
+method = "VirtualizerOps::update_virtualizer_start_threshold"
+backends = ["macos", "ios", "android", "linux", "windows", "gpu"]
+status = "gap"
+reason = "live update not implemented yet (#3943)"
+
+[[allow]]
+method = "PortalOps::update_portal_target"
+backends = ["macos", "ios", "android", "linux", "windows", "gpu"]
+status = "gap"
+reason = "live update not implemented yet (#3943)"
+
+[[allow]]
+method = "PortalOps::update_portal_trap_focus"
+backends = ["macos", "ios", "android", "linux", "windows", "gpu"]
+status = "gap"
+reason = "live update not implemented yet (#3943)"

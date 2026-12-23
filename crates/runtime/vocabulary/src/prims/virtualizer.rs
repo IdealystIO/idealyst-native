@@ -2,7 +2,6 @@
 
 use std::rc::Rc;
 
-use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::SafeAreaSides;
 use runtime_shared::primitives::virtualizer::{
     ItemDiff, ItemKey, ItemSize, VirtualLayout, VirtualizerHandle,
@@ -11,6 +10,7 @@ use runtime_shared::primitives::virtualizer_anchor::VirtualizerAnchor;
 use runtime_scene::Element;
 use runtime_world::Value;
 
+use crate::a11y_prop::A11yProp;
 use crate::style_attach::StyleProp;
 
 /// The `virtualizer` / `flat_list` primitive, in CLOSURE form: no
@@ -49,11 +49,17 @@ pub struct VirtualizerPrim {
     /// item changed; `None` keeps every survivor as-is.
     pub item_diff: Option<ItemDiff>,
     /// Buffer factor outside the visible window (viewport extents).
-    pub overscan: f32,
-    /// Scroll axis + cross-axis lane subdivision + gaps.
+    pub overscan: Value<f32>,
+    /// Scroll axis (fixed at mount). Its `lanes` and spacing are the
+    /// starting values of [`Self::lanes`] / [`Self::spacing`].
     pub layout: VirtualLayout,
+    pub lanes: Option<Value<runtime_shared::primitives::virtualizer::Lanes>>,
+    /// Gap between rows along the scroll axis.
+    pub main_spacing: Option<Value<f32>>,
+    /// Gap between lanes.
+    pub cross_spacing: Option<Value<f32>>,
     pub style: Option<StyleProp>,
-    pub a11y: AccessibilityProps,
+    pub a11y: A11yProp,
     /// Robot/automation anchor (`test_id = …`): the list's element in the
     /// robot registry, which its rows register under.
     pub test_id: Option<crate::TestId>,
@@ -74,7 +80,9 @@ pub struct VirtualizerPrim {
     /// on a backend that does not answer `observe_scroll_end`.
     pub on_end_reached: Option<Rc<dyn Fn()>>,
     /// How close to the end counts as arriving, in logical px.
-    pub end_reached_threshold: f32,
+    pub end_reached_threshold: Value<f32>,
+    /// `start_reached_threshold`; written into [`Self::anchor`] at mount.
+    pub start_reached_threshold: Option<Value<f32>>,
     /// Sides on which the virtualizer's own scroller insets its CONTENT
     /// by the safe area, while continuing to draw through it.
     ///
@@ -90,7 +98,7 @@ pub struct VirtualizerPrim {
     ///
     /// Three-state like its neighbours: `None` is silence and the
     /// backend's default stands, `Some(EMPTY)` is an explicit opt-out.
-    pub safe_area: Option<SafeAreaSides>,
+    pub safe_area: Option<Value<SafeAreaSides>>,
     /// Empty scroll range before the first row and after the last
     /// (`runtime_shared::primitives::virtualizer::ContentInset`), each
     /// edge constant or reactive. `None` on both is silence: the backend

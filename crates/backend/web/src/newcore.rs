@@ -1086,6 +1086,10 @@ impl caps::InputOps for WebBackend {
         WebBackend::mark_preserves_focus_impl(self, node)
     }
 
+    fn set_preserves_focus(&mut self, node: &Self::Node, preserve: bool) {
+        crate::primitives::focus_retention::set(self, node, preserve)
+    }
+
     fn set_focusable(&mut self, node: &Self::Node, focusable: bool) {
         crate::primitives::focusable::set_focusable(node, focusable)
     }
@@ -1133,6 +1137,15 @@ impl caps::PressableOps for WebBackend {
         WebBackend::create_pressable_on_down_impl(self, flushing0(on_press), a11y)
     }
 
+    fn set_pressable_activation(
+        &mut self,
+        node: &Self::Node,
+        on_press: Rc<dyn Fn()>,
+        activation: runtime_shared::PressActivation,
+    ) {
+        crate::primitives::pressable::set_activation(node, flushing0(on_press), activation)
+    }
+
     fn make_pressable_handle(&self, node: &Self::Node) -> runtime_shared::PressableHandle {
         WebBackend::make_pressable_handle_impl(self, node)
     }
@@ -1168,6 +1181,14 @@ impl caps::TextOps for WebBackend {
         let node = WebBackend::create_styled_text_impl(self, runs, a11y);
         crate::primitives::text::mark_selectable(&node);
         node
+    }
+
+    fn set_text_selectable(&mut self, node: &Self::Node, selectable: bool) {
+        if selectable {
+            crate::primitives::text::mark_selectable(node)
+        } else {
+            crate::primitives::text::unmark_selectable(node)
+        }
     }
 
     fn update_styled_text(&mut self, node: &Self::Node, runs: &[TextRun]) {
@@ -1269,6 +1290,15 @@ impl caps::ButtonOps for WebBackend {
             fire: flushing0(on_click.fire.clone()),
         };
         WebBackend::create_button_impl(self, label, &on_click, leading_icon, trailing_icon, a11y)
+    }
+
+    fn update_button_icons(
+        &mut self,
+        node: &Self::Node,
+        leading_icon: Option<&primitives::icon::IconData>,
+        trailing_icon: Option<&primitives::icon::IconData>,
+    ) {
+        crate::primitives::button::update_icons(self, node, leading_icon, trailing_icon)
     }
 
     fn make_button_handle(&self, node: &Self::Node) -> runtime_shared::ButtonHandle {
@@ -1410,6 +1440,10 @@ impl caps::LinkOps for WebBackend {
         WebBackend::update_link_url_impl(self, node, url)
     }
 
+    fn update_link_new_tab(&mut self, node: &Self::Node, new_tab: bool) {
+        crate::primitives::link::update_new_tab(node, new_tab)
+    }
+
     fn make_link_handle(&self, node: &Self::Node) -> primitives::link::LinkHandle {
         WebBackend::make_link_handle_impl(self, node)
     }
@@ -1508,6 +1542,14 @@ impl caps::TextInputOps for WebBackend {
         )
     }
 
+    fn update_text_area_placeholder(&mut self, node: &Self::Node, placeholder: Option<&str>) {
+        crate::primitives::text_area::update_placeholder(node, placeholder)
+    }
+
+    fn update_text_area_layout(&mut self, node: &Self::Node, wrap: bool, min_rows: Option<u32>, max_rows: Option<u32>) {
+        crate::primitives::text_area::update_layout(node, wrap, min_rows, max_rows)
+    }
+
     fn update_text_area_value(&mut self, node: &Self::Node, value: &str) {
         WebBackend::update_text_area_value_impl(self, node, value)
     }
@@ -1573,6 +1615,10 @@ impl caps::SliderOps for WebBackend {
         )
     }
 
+    fn update_slider_range(&mut self, node: &Self::Node, min: f32, max: f32, step: Option<f32>) {
+        crate::primitives::slider::update_range(node, min, max, step)
+    }
+
     fn update_slider_value(&mut self, node: &Self::Node, value: f32) {
         WebBackend::update_slider_value_impl(self, node, value)
     }
@@ -1586,6 +1632,10 @@ impl caps::ActivityIndicatorOps for WebBackend {
         a11y: &AccessibilityProps,
     ) -> Self::Node {
         WebBackend::create_activity_indicator_impl(self, size, color, a11y)
+    }
+
+    fn update_activity_indicator_color(&mut self, node: &Self::Node, color: Option<&Color>) {
+        crate::primitives::activity_indicator::update_color(node, color)
     }
 
     fn update_activity_indicator_size(
@@ -1629,6 +1679,10 @@ impl caps::ScrollOps for WebBackend {
         WebBackend::observe_scroll_end_impl(self, node, horizontal, threshold, on_end)
     }
 
+    fn update_scroll_end_threshold(&mut self, node: &Self::Node, px: f32) {
+        crate::primitives::scroll_view::set_end_threshold(node, px)
+    }
+
     fn node_scroll(&self, node: &Self::Node) -> (f32, f32) {
         WebBackend::node_scroll_impl(self, node)
     }
@@ -1657,6 +1711,10 @@ impl caps::ScrollOps for WebBackend {
 impl caps::SafeAreaOps for WebBackend {
     fn mark_keyboard_avoiding(&mut self, node: &Self::Node, avoid: runtime_shared::KeyboardAvoid) {
         crate::keyboard_source::register(node.as_ref(), avoid);
+    }
+
+    fn update_keyboard_avoiding(&mut self, node: &Self::Node, avoid: runtime_shared::KeyboardAvoid) {
+        crate::keyboard_source::update(node.as_ref(), avoid);
     }
 }
 
@@ -1839,6 +1897,19 @@ impl caps::VirtualizerOps for WebBackend {
         WebBackend::create_virtualizer_impl(self, callbacks, overscan, layout, a11y)
     }
 
+    fn update_virtualizer_layout(
+        &mut self,
+        node: &Self::Node,
+        overscan: f32,
+        layout: primitives::virtualizer::VirtualLayout,
+    ) {
+        crate::primitives::virtualizer::set_layout(self, node, overscan, layout)
+    }
+
+    fn update_virtualizer_start_threshold(&mut self, node: &Self::Node, px: f32) {
+        crate::primitives::virtualizer::set_start_threshold(self, node, px)
+    }
+
     fn configure_virtualizer_anchor(
         &mut self,
         node: &Self::Node,
@@ -1952,6 +2023,14 @@ impl caps::PortalOps for WebBackend {
 
     fn release_portal(&mut self, node: &Self::Node) {
         WebBackend::release_portal_impl(self, node)
+    }
+
+    fn update_portal_target(&mut self, node: &Self::Node, target: primitives::portal::PortalTarget) {
+        crate::primitives::portal::update_target(self, node, target)
+    }
+
+    fn update_portal_trap_focus(&mut self, node: &Self::Node, trap_focus: bool) {
+        crate::primitives::portal::update_trap_focus(self, node, trap_focus)
     }
 
     fn set_portal_hidden(&mut self, node: &Self::Node, hidden: bool) {

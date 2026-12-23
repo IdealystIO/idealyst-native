@@ -71,7 +71,10 @@ fn create_with(b: &mut WebBackend, on_click: Rc<dyn Fn()>, activation: PressActi
             let on_click_for_mouse = on_click.clone();
             crate::glue_dom::set_press_onclick(&el, move || (on_click_for_mouse)());
         }
-        PressActivation::Down => wire_press_down(&el, on_click.clone()),
+        PressActivation::Down => {
+            let _ = el.set_attribute(PRESS_DOWN, "");
+            wire_press_down(&el, on_click.clone())
+        }
     }
 
     // Keyboard activation. Enter and Space both trigger the press
@@ -115,6 +118,31 @@ fn create_with(b: &mut WebBackend, on_click: Rc<dyn Fn()>, activation: PressActi
     el.unchecked_into::<Node>()
 }
 
+/// Set while the pressable fires at the down. The listeners
+/// [`wire_press_down`] installs check it, so a live `activation` can switch
+/// back and forth.
+const PRESS_DOWN: &str = "data-iy-press-down";
+/// Set once [`wire_press_down`] has run on the element.
+const PRESS_DOWN_WIRED: &str = "data-iy-press-wired";
+
+/// `PressableOps::set_pressable_activation`.
+pub(crate) fn set_activation(node: &Node, on_press: Rc<dyn Fn()>, activation: PressActivation) {
+    let Some(el) = node.dyn_ref::<web_glue::dom::HtmlElement>() else { return };
+    match activation {
+        // The click handler already there fires on release once the
+        // marker is gone (or was never press-down at all).
+        PressActivation::Release => {
+            let _ = el.remove_attribute(PRESS_DOWN);
+        }
+        PressActivation::Down => {
+            let _ = el.set_attribute(PRESS_DOWN, "");
+            if !el.has_attribute(PRESS_DOWN_WIRED) {
+                wire_press_down(el, on_press);
+            }
+        }
+    }
+}
+
 /// The pointer half of a press-down pressable.
 ///
 /// - `pointerdown` with the primary button fires `on_press`. A secondary
@@ -134,6 +162,7 @@ fn create_with(b: &mut WebBackend, on_click: Rc<dyn Fn()>, activation: PressActi
 /// later programmatic activation; every pointer-made click has
 /// `detail >= 1`.
 fn wire_press_down(el: &web_glue::dom::HtmlElement, on_press: Rc<dyn Fn()>) {
+    let _ = el.set_attribute(PRESS_DOWN_WIRED, "");
     let armed = Rc::new(Cell::new(false));
 
     {
@@ -143,7 +172,7 @@ fn wire_press_down(el: &web_glue::dom::HtmlElement, on_press: Rc<dyn Fn()>) {
         crate::glue_dom::listen_for_element_lifetime(el, "pointerdown", Default::default(), move |ev| {
             let ev: web_glue::dom::PointerEvent = web_glue::JsCast::unchecked_into(ev);
             armed.set(false);
-            if ev.button() != 0 || super::touch::is_mac_ctrl_click(&ev) {
+            if !el_for_down.has_attribute(PRESS_DOWN) || ev.button() != 0 || super::touch::is_mac_ctrl_click(&ev) {
                 return;
             }
             // Focus moves at the compatibility `mousedown`, which runs AFTER

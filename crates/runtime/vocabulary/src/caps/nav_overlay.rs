@@ -13,6 +13,20 @@ use super::{ExternalOps, ViewOps};
 /// The `overlay` / portal primitive — render children at a window-level
 /// target, escaping layout and clipping. Mounted by `handlers/portal.rs`.
 pub trait PortalOps: ExternalOps {
+    /// A live overlay `placement`, `side`, `align`, `offset` or
+    /// `collision_insets`: place the portal again. The variant and an
+    /// anchor's target stay the ones it was created with.
+    #[allow(unused_variables)]
+    fn update_portal_target(&mut self, node: &Self::Node, target: primitives::portal::PortalTarget) {
+        unimplemented!("update_portal_target not implemented for this backend")
+    }
+
+    /// A live `trap_focus`.
+    #[allow(unused_variables)]
+    fn update_portal_trap_focus(&mut self, node: &Self::Node, trap: bool) {
+        unimplemented!("update_portal_trap_focus not implemented for this backend")
+    }
+
     /// Stand up the platform's render-elsewhere mount at `target`.
     #[allow(unused_variables)]
     fn create_portal(

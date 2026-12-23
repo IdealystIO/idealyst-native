@@ -20,6 +20,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use super::handles::Held;
+use crate::a11y_prop::A11yProp;
 use super::*;
 use crate::prims::*;
 use crate::style_attach::StyleProp;
@@ -384,7 +385,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
             let (test_id, style, a11y, fill) = self::common(conn, common);
             runtime_scene::item(
                 PrimCell::new(ViewPrim {
-                    focusable: focusable.map(|v| value(conn, v)),
+                    focusable: focusable.map(|v| Box::new(value(conn, v))),
                     on_key_down: on_key_down.map(|id| Rc::new(handler(conn, id, || KeyOutcome::Default)) as _),
                     on_key_up: on_key_up.map(|id| Rc::new(handler(conn, id, || KeyOutcome::Default)) as _),
                     on_text: on_text.map(|id| Rc::new(handler::<runtime_shared::TextEvent, ()>(conn, id, || ())) as _),
@@ -394,9 +395,11 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                     }),
                     test_id,
                     style,
-                    safe_area: SafeAreaSides(safe_area),
+                    safe_area: Some(value_with(conn, safe_area, SafeAreaSides, SafeAreaSides::default))
+                        .filter(|v| !matches!(v, Value::Const(s) if s.is_empty()))
+                        .map(Box::new),
                     on_touch: on_touch.map(|id| Rc::new(handler(conn, id, TouchResponse::default)) as _),
-                    on_wheel: on_wheel.map(|id| Rc::new(handler(conn, id, TouchResponse::default)) as _),
+                    on_wheel: on_wheel.map(|id| Box::new(Rc::new(handler(conn, id, TouchResponse::default)) as _)),
                     on_hover: on_hover.map(|id| {
                         let h = handler::<bool, ()>(conn, id, || ());
                         Rc::new(move |v: bool| h(&v)) as _
@@ -407,11 +410,18 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                     }),
                     on_file_drop: on_file_drop.map(|id| {
                         let h = handler::<WireFileDrop, TouchResponse>(conn, id, TouchResponse::default);
-                        Rc::new(move |e: &runtime_shared::file_drop::FileDropEvent| h(&wire_file_drop(e))) as _
+                        Box::new(Rc::new(move |e: &runtime_shared::file_drop::FileDropEvent| h(&wire_file_drop(e))) as _)
                     }),
-                    preserves_focus,
+                    preserves_focus: Some(value(conn, preserves_focus))
+                        .filter(|v| !matches!(v, Value::Const(false)))
+                        .map(Box::new),
                     is_container,
-                    keyboard_avoid,
+                    keyboard_avoid: keyboard_avoid.map(|(behavior, animated)| {
+                        Box::new(crate::prims::KeyboardAvoidProp {
+                            behavior: value(conn, behavior),
+                            animated: value(conn, animated),
+                        })
+                    }),
                     a11y,
                     ref_fill: fill_handle(conn, fill, Held::View),
                     on_mount: fill_handle(conn, on_mount, Held::View),
@@ -431,7 +441,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                 PrimCell::new(PressablePrim {
                     test_id,
                     on_press: fire(conn, on_press),
-                    activation,
+                    activation: value(conn, activation),
                     on_hover: on_hover.map(|id| {
                         let h = handler::<bool, ()>(conn, id, || ());
                         Rc::new(move |v: bool| h(&v)) as _
@@ -444,7 +454,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                     a11y_state: a11y_state.map(|v| {
                         value_with(conn, v, AccessibilityTraits::from_bits_retain, AccessibilityTraits::empty)
                     }),
-                    preserves_focus,
+                    preserves_focus: value(conn, preserves_focus),
                     style,
                     a11y,
                     ref_fill: fill_handle(conn, fill, Held::Pressable),
@@ -464,7 +474,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                     style,
                     a11y,
                     ref_fill: fill_handle(conn, fill, Held::Text),
-                    selectable,
+                    selectable: value(conn, selectable),
                     // A link the bundle can't answer for (the connection
                     // dropped) opens, as with no handler.
                     on_link: on_link.map(|id| {
@@ -482,8 +492,8 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                     test_id,
                     label: value(conn, label),
                     on_press: action(conn, on_press),
-                    leading_icon: leading_icon.map(intern_icon),
-                    trailing_icon: trailing_icon.map(intern_icon),
+                    leading_icon: leading_icon.map(|i| value_with(conn, i, intern_icon, blank_icon)),
+                    trailing_icon: trailing_icon.map(|i| value_with(conn, i, intern_icon, blank_icon)),
                     disabled: disabled.map(|v| value(conn, v)),
                     style,
                     a11y,
@@ -540,13 +550,13 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                     test_id,
                     url: value(conn, url),
                     external,
-                    target,
+                    target: value(conn, target),
                     on_activate: on_activate.map(|id| fire(conn, id)),
                     route_link: route.map(|name| RouteLink {
                         name: intern(&name),
                         make_params: Rc::new(|| Box::new(ParamsFromUrl) as Box<dyn std::any::Any>),
                     }),
-                    anchor,
+                    anchor: anchor.map(|v| value(conn, v)),
                     style,
                     a11y,
                     ref_fill: fill_handle(conn, fill, Held::Link),
@@ -578,9 +588,9 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                     test_id,
                     value: value(conn, v),
                     on_change: Rc::new(move |x: f32| h(&x)),
-                    min,
-                    max,
-                    step,
+                    min: value(conn, min),
+                    max: value(conn, max),
+                    step: step.map(|v| value(conn, v)),
                     disabled: disabled.map(|d| value(conn, d)),
                     style,
                     a11y,
@@ -597,7 +607,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                     size: value_with(conn, size, |s| s, || {
                         runtime_shared::primitives::activity_indicator::ActivityIndicatorSize::Small
                     }),
-                    color,
+                    color: color.map(|v| value_with(conn, v, |c| c, || runtime_shared::Color(String::new()))),
                     style,
                     a11y,
                     ref_fill: fill_handle(conn, fill, Held::ActivityIndicator),
@@ -655,11 +665,11 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                         Rc::new(move |r: std::ops::Range<usize>| f(&r)) as runtime_shared::SelectionChangeHandler
                     }),
                     on_paste: on_paste.map(|id| paste_handler(conn, id)),
-                    placeholder,
+                    placeholder: value(conn, placeholder),
                     placeholder_color: value(conn, placeholder_color),
-                    wrap,
-                    min_rows,
-                    max_rows,
+                    wrap: value(conn, wrap),
+                    min_rows: min_rows.map(|v| value(conn, v)),
+                    max_rows: max_rows.map(|v| value(conn, v)),
                     return_key: value(conn, return_key),
                     autofocus: false,
                     disabled: disabled.map(|d| value(conn, d)),
@@ -692,10 +702,10 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                         Rc::new(move |x: f32, y: f32| h(&(x, y))) as _
                     }),
                     on_end_reached: on_end_reached.map(|id| fire(conn, id)),
-                    end_reached_threshold,
-                    safe_area: safe_area.map(SafeAreaSides),
-                    bounces,
-                    always_bounce,
+                    end_reached_threshold: value(conn, end_reached_threshold),
+                    safe_area: safe_area.map(|v| value_with(conn, v, SafeAreaSides, SafeAreaSides::default)),
+                    bounces: bounces.map(|v| value(conn, v)),
+                    always_bounce: always_bounce.map(|v| value(conn, v)),
                     scroll_padding_top: scroll_padding_top.map(|v| value(conn, v)),
                     style,
                     a11y,
@@ -716,36 +726,22 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                     test_id: test_id.map(Into::into),
                     child: Box::new(move || child.call(&[]).map_or_else(nothing, |bytes| subtree(&c, &bytes))),
                     present: Rc::new(move || present.get::<bool>(&[]).unwrap_or(false)),
-                    enter,
-                    exit,
-                    a11y: a.map(|a| a11y(conn, *a)).unwrap_or_default(),
+                    enter: enter.map(|v| value_with(conn, v, |a| a, no_anim)),
+                    exit: exit.map(|v| value_with(conn, v, |a| a, no_anim)),
+                    a11y: a.map(|a| a11y_prop(conn, *a)).unwrap_or_default(),
                     ref_fill: fill_handle(conn, fill, Held::Presence),
                 }),
                 Vec::new(),
             )
         }
         Node::Portal { target, fill, on_dismiss, trap_focus, style: st, a11y: a, children } => {
-            use runtime_shared::primitives::portal::PortalTarget;
             runtime_scene::item(
                 PrimCell::new(PortalPrim {
-                    target: match target {
-                        WirePortalTarget::Viewport(v) => PortalTarget::Viewport(v),
-                        WirePortalTarget::Named(n) => PortalTarget::Named(intern(&n)),
-                        WirePortalTarget::Anchor { rect, side, align, offset, collision_insets: [top, right, bottom, left] } => {
-                            let rect = handler::<(), Option<runtime_shared::primitives::portal::ViewportRect>>(conn, rect, || None);
-                            PortalTarget::Anchor {
-                                target: runtime_shared::primitives::portal::AnchorTarget::from_fn(move || rect(&())),
-                                side,
-                                align,
-                                offset,
-                                collision_insets: runtime_shared::EdgeInsets { top, right, bottom, left },
-                            }
-                        }
-                    },
+                    target: portal_target(conn, target),
                     on_dismiss: on_dismiss.map(|id| fire(conn, id)),
-                    trap_focus,
+                    trap_focus: value(conn, trap_focus),
                     style: st.map(|st| style(conn, *st)),
-                    a11y: a.map(|a| a11y(conn, *a)).unwrap_or_default(),
+                    a11y: a.map(|a| a11y_prop(conn, *a)).unwrap_or_default(),
                     ref_fill: fill_handle(conn, fill, Held::Portal),
                 }),
                 build_all(conn, children)?,
@@ -761,6 +757,9 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
             item_diff,
             overscan,
             layout,
+            lanes,
+            main_spacing,
+            cross_spacing,
             on_scroll,
             on_end_reached,
             end_reached_threshold,
@@ -768,6 +767,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
             anchor,
             on_start_reached,
             start_reached_threshold,
+            start_reached_live,
             on_at_end,
             content_inset_start,
             content_inset_end,
@@ -801,8 +801,14 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                             }),
                         }
                     }),
-                    overscan,
+                    overscan: value(conn, overscan),
                     layout,
+                    lanes: lanes.map(|v| {
+                        value_with(conn, v, |l| l, || runtime_shared::primitives::virtualizer::Lanes::Fixed(1))
+                    }),
+                    main_spacing: main_spacing.map(|v| value(conn, v)),
+                    cross_spacing: cross_spacing.map(|v| value(conn, v)),
+                    start_reached_threshold: start_reached_live.map(|v| value(conn, v)),
                     style,
                     a11y,
                     test_id,
@@ -812,8 +818,8 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                         Rc::new(move |x: f32, y: f32| h(&(x, y))) as _
                     }),
                     on_end_reached: on_end_reached.map(|id| fire(conn, id)),
-                    end_reached_threshold,
-                    safe_area: safe_area.map(SafeAreaSides),
+                    end_reached_threshold: value(conn, end_reached_threshold),
+                    safe_area: safe_area.map(|v| value_with(conn, v, SafeAreaSides, SafeAreaSides::default)),
                     content_inset_start: content_inset_start.map(|v| value(conn, v)),
                     content_inset_end: content_inset_end.map(|v| value(conn, v)),
                     anchor: runtime_shared::primitives::virtualizer_anchor::VirtualizerAnchor {
@@ -847,7 +853,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                     render_cell: Rc::new(move |r, c| render(&(r, c))),
                     overscan,
                     style,
-                    a11y,
+                    a11y: (*a11y).clone(),
                     ref_fill: fill_handle(conn, fill, Held::VirtualGrid),
                     on_scroll: on_scroll.map(|id| {
                         let h = handler::<(f32, f32), ()>(conn, id, || ());
@@ -1126,11 +1132,11 @@ fn action(conn: &Rc<Conn>, a: WireAction) -> Action {
     }
 }
 
-fn common(conn: &Rc<Conn>, c: Common) -> (Option<crate::TestId>, Option<StyleProp>, AccessibilityProps, Option<Cb>) {
+fn common(conn: &Rc<Conn>, c: Common) -> (Option<crate::TestId>, Option<StyleProp>, A11yProp, Option<Cb>) {
     (
         c.test_id.map(Into::into),
         c.style.map(|s| style(conn, *s)),
-        c.a11y.map_or_else(Default::default, |a| a11y(conn, *a)),
+        c.a11y.map_or_else(Default::default, |a| a11y_prop(conn, *a)),
         c.fill,
     )
 }
@@ -1158,6 +1164,88 @@ fn fill_handle<H: 'static>(
 pub(crate) fn callback_for(conn: &Rc<dyn std::any::Any>, id: Cb) -> CallbackRef {
     let conn = conn.clone().downcast::<Conn>().unwrap_or_else(|_| panic!("remote codec: a handle's tree is not a Conn"));
     CallbackRef(cb(&conn, id))
+}
+
+/// [`a11y`] for a prim, whose props may be live: each change replaces the
+/// bag, keeping the actions it crossed with.
+fn a11y_prop(conn: &Rc<Conn>, mut a: A11y) -> A11yProp {
+    let live = a.live.take();
+    let mut prop = A11yProp::from(a11y(conn, a));
+    if let Some(id) = live {
+        let r = cb(conn, id);
+        let fallback = prop.base.clone();
+        prop.set(
+            Value::Dyn(Box::new(move || {
+                r.get::<A11y>(&[]).map_or_else(|| fallback.clone(), plain_a11y)
+            })),
+            |props, mut now| {
+                now.actions = std::mem::take(&mut props.actions);
+                *props = now;
+            },
+        );
+    }
+    prop
+}
+
+/// The wire bag without its actions.
+fn plain_a11y(a: A11y) -> AccessibilityProps {
+    AccessibilityProps {
+        label: a.label,
+        hint: a.hint,
+        role: a.role,
+        traits: AccessibilityTraits::from_bits_retain(a.traits),
+        hidden: a.hidden,
+        live_region: a.live_region,
+        actions: Vec::new(),
+        identifier: a.identifier,
+        heading_level: a.heading_level,
+    }
+}
+
+/// The transition a stopped bundle's live `enter` / `exit` falls back to:
+/// none.
+fn no_anim() -> runtime_shared::primitives::presence::PresenceAnim {
+    runtime_shared::primitives::presence::PresenceAnim {
+        state: runtime_shared::primitives::presence::PresenceState::rest(),
+        duration_ms: 0,
+        easing: runtime_shared::Easing::Linear,
+    }
+}
+
+/// A portal target, fixed or re-read from the bundle's getter. Each anchor
+/// target owns its `rect` callback.
+fn portal_target(
+    conn: &Rc<Conn>,
+    target: Val<WirePortalTarget>,
+) -> Value<runtime_shared::primitives::portal::PortalTarget> {
+    use runtime_shared::primitives::portal::{PortalTarget, ViewportPlacement};
+    fn decode(conn: &Rc<Conn>, target: WirePortalTarget) -> PortalTarget {
+        match target {
+            WirePortalTarget::Viewport(v) => PortalTarget::Viewport(v),
+            WirePortalTarget::Named(n) => PortalTarget::Named(intern(&n)),
+            WirePortalTarget::Anchor { rect, side, align, offset, collision_insets: [top, right, bottom, left] } => {
+                let rect = handler::<(), Option<runtime_shared::primitives::portal::ViewportRect>>(conn, rect, || None);
+                PortalTarget::Anchor {
+                    target: runtime_shared::primitives::portal::AnchorTarget::from_fn(move || rect(&())),
+                    side,
+                    align,
+                    offset,
+                    collision_insets: runtime_shared::EdgeInsets { top, right, bottom, left },
+                }
+            }
+        }
+    }
+    match target {
+        Val::Const(t) => Value::Const(decode(conn, t)),
+        Val::Dyn(id) => {
+            let (c, r) = (conn.clone(), cb(conn, id));
+            Value::Dyn(Box::new(move || match r.get::<WirePortalTarget>(&[]) {
+                Some(t) => decode(&c, t),
+                // A stopped bundle: the portal is about to go with it.
+                None => PortalTarget::Viewport(ViewportPlacement::Center),
+            }))
+        }
+    }
 }
 
 fn a11y(conn: &Rc<Conn>, a: A11y) -> AccessibilityProps {

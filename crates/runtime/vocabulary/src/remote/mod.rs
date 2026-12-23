@@ -144,7 +144,12 @@ pub mod wasm;
 /// - 32: [`Node::View`] carries `anchor` and `scroll_margin_top`,
 ///   [`Node::Link`] carries `anchor`, and [`Node::ScrollView`] carries
 ///   `scroll_padding_top`.
-pub const CODEC_VERSION: u32 = 32;
+/// - 33: the props that became live cross as a [`Val`]: on
+///   [`Node::View`], [`Node::Pressable`], [`Node::Text`], [`Node::Button`],
+///   [`Node::Link`], [`Node::Slider`], [`Node::ActivityIndicator`],
+///   [`Node::TextArea`], [`Node::ScrollView`], [`Node::Presence`],
+///   [`Node::Portal`] and [`Node::Virtualizer`]; [`A11y`] carries `live`.
+pub const CODEC_VERSION: u32 = 33;
 
 /// A bundle-side callback id. Local to one bundle: a host serving several
 /// bundles holds one [`host::Link`] per bundle.
@@ -187,11 +192,12 @@ pub struct Crossed {
 pub enum Node {
     View {
         common: Common,
-        safe_area: u8,
-        preserves_focus: bool,
+        safe_area: Val<u8>,
+        preserves_focus: Val<bool>,
         is_container: bool,
         /// `Some` for a `keyboard_avoiding_view` (CODEC_VERSION 3).
-        keyboard_avoid: Option<runtime_shared::KeyboardAvoid>,
+        /// `(behavior, animated)`.
+        keyboard_avoid: Option<(Val<runtime_shared::KeyboardAvoidBehavior>, Val<bool>)>,
         /// Event handlers, each a callback taking the encoded event and
         /// replying the encoded response (see [`Handler`]).
         on_touch: Option<Cb>,
@@ -224,7 +230,7 @@ pub enum Node {
         common: Common,
         on_press: Cb,
         /// Release or press-down activation (CODEC_VERSION 13).
-        activation: runtime_shared::PressActivation,
+        activation: Val<runtime_shared::PressActivation>,
         /// Takes a `bool` (CODEC_VERSION 6).
         on_hover: Option<Cb>,
         /// Takes a `bool` (CODEC_VERSION 8).
@@ -233,14 +239,14 @@ pub enum Node {
         /// [`AccessibilityTraits`](runtime_shared::accessibility::AccessibilityTraits)
         /// bits (CODEC_VERSION 10).
         a11y_state: Option<Val<u16>>,
-        preserves_focus: bool,
+        preserves_focus: Val<bool>,
         children: Vec<Node>,
     },
     Text {
         common: Common,
         content: TextContent,
         /// `text(selectable = true)` (CODEC_VERSION 12).
-        selectable: bool,
+        selectable: Val<bool>,
         /// The text's link handler: called with an activated link run's
         /// target, answering a
         /// [`LinkAction`](runtime_shared::LinkAction) (CODEC_VERSION 24).
@@ -250,8 +256,8 @@ pub enum Node {
         common: Common,
         label: Val<String>,
         on_press: WireAction,
-        leading_icon: Option<WireIcon>,
-        trailing_icon: Option<WireIcon>,
+        leading_icon: Option<Val<WireIcon>>,
+        trailing_icon: Option<Val<WireIcon>>,
         disabled: Option<Val<bool>>,
     },
     Image {
@@ -280,9 +286,9 @@ pub enum Node {
         route: Option<String>,
         external: bool,
         /// Where it opens on web (CODEC_VERSION 30).
-        target: runtime_shared::primitives::link::LinkTarget,
+        target: Val<runtime_shared::primitives::link::LinkTarget>,
         /// A route link's in-page anchor (CODEC_VERSION 32).
-        anchor: Option<String>,
+        anchor: Option<Val<String>>,
         on_activate: Option<Cb>,
         children: Vec<Node>,
     },
@@ -299,16 +305,16 @@ pub enum Node {
         value: Val<f32>,
         /// Takes an `f32`.
         on_change: Cb,
-        min: f32,
-        max: f32,
-        step: Option<f32>,
+        min: Val<f32>,
+        max: Val<f32>,
+        step: Option<Val<f32>>,
         /// `Some` when the author bound `disabled` (CODEC_VERSION 4).
         disabled: Option<Val<bool>>,
     },
     ActivityIndicator {
         common: Common,
         size: Val<runtime_shared::primitives::activity_indicator::ActivityIndicatorSize>,
-        color: Option<runtime_shared::Color>,
+        color: Option<Val<runtime_shared::Color>>,
     },
     TextInput {
         common: Common,
@@ -346,12 +352,12 @@ pub enum Node {
         on_selection_change: Option<Cb>,
         /// As [`Node::TextInput`]'s (CODEC_VERSION 26).
         on_paste: Option<Cb>,
-        placeholder: Option<String>,
+        placeholder: Val<Option<String>>,
         /// The placeholder's ink (CODEC_VERSION 15).
         placeholder_color: Val<Option<runtime_shared::Color>>,
-        wrap: bool,
-        min_rows: Option<u32>,
-        max_rows: Option<u32>,
+        wrap: Val<bool>,
+        min_rows: Option<Val<u32>>,
+        max_rows: Option<Val<u32>>,
         /// The soft keyboard's return key (CODEC_VERSION 23).
         return_key: Val<runtime_shared::primitives::text_input::ReturnKey>,
         /// `Some` when the author bound `disabled` (CODEC_VERSION 4).
@@ -364,10 +370,10 @@ pub enum Node {
         /// Takes `(f32, f32)`.
         on_scroll: Option<Cb>,
         on_end_reached: Option<Cb>,
-        end_reached_threshold: f32,
-        safe_area: Option<u8>,
-        bounces: Option<bool>,
-        always_bounce: Option<bool>,
+        end_reached_threshold: Val<f32>,
+        safe_area: Option<Val<u8>>,
+        bounces: Option<Val<bool>>,
+        always_bounce: Option<Val<bool>>,
         /// `scroll_padding_top = …` (CODEC_VERSION 32).
         scroll_padding_top: Option<Val<f32>>,
         children: Vec<Node>,
@@ -382,14 +388,14 @@ pub enum Node {
         child: Cb,
         /// Replies a `bool`.
         present: Cb,
-        enter: Option<runtime_shared::primitives::presence::PresenceAnim>,
-        exit: Option<runtime_shared::primitives::presence::PresenceAnim>,
+        enter: Option<Val<runtime_shared::primitives::presence::PresenceAnim>>,
+        exit: Option<Val<runtime_shared::primitives::presence::PresenceAnim>>,
     },
     Portal {
-        target: WirePortalTarget,
+        target: Val<WirePortalTarget>,
         fill: Option<Cb>,
         on_dismiss: Option<Cb>,
-        trap_focus: bool,
+        trap_focus: Val<bool>,
         style: Option<Box<Style>>,
         a11y: Option<Box<A11y>>,
         children: Vec<Node>,
@@ -411,15 +417,21 @@ pub enum Node {
         /// when it drops it); `differs` takes `(snapshot, usize)`, replies a
         /// `bool`.
         item_diff: Option<(Cb, Cb)>,
-        overscan: f32,
+        overscan: Val<f32>,
         layout: runtime_shared::primitives::virtualizer::VirtualLayout,
+        /// Each overrides its field of `layout`.
+        lanes: Option<Val<runtime_shared::primitives::virtualizer::Lanes>>,
+        main_spacing: Option<Val<f32>>,
+        cross_spacing: Option<Val<f32>>,
         on_scroll: Option<Cb>,
         on_end_reached: Option<Cb>,
-        end_reached_threshold: f32,
-        safe_area: Option<u8>,
+        end_reached_threshold: Val<f32>,
+        safe_area: Option<Val<u8>>,
         anchor: runtime_shared::primitives::virtualizer_anchor::ListAnchor,
         on_start_reached: Option<Cb>,
         start_reached_threshold: f32,
+        /// The `start_reached_threshold` prop, when set.
+        start_reached_live: Option<Val<f32>>,
         /// Takes a `bool`.
         on_at_end: Option<Cb>,
         content_inset_start: Option<Val<f32>>,
@@ -863,8 +875,8 @@ pub struct WireAction {
     pub output: Option<u64>,
 }
 
-/// `AccessibilityProps`, when not default.
-#[derive(Serialize, Deserialize, Debug)]
+/// `AccessibilityProps`, when not default or when any of it is live.
+#[derive(Serialize, Deserialize, Debug, Default)]
 pub struct A11y {
     pub label: Option<String>,
     pub hint: Option<String>,
@@ -876,6 +888,9 @@ pub struct A11y {
     pub actions: Vec<(String, Cb)>,
     pub identifier: Option<String>,
     pub heading_level: Option<u8>,
+    /// Replies the whole bag as it is now, `actions` empty (they never
+    /// change); the other fields above are its value at encode.
+    pub live: Option<Cb>,
 }
 
 /// A keyed row's `Key`.

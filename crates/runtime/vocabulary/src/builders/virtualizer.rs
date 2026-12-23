@@ -2,13 +2,12 @@
 
 use std::rc::Rc;
 
-use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::primitives::virtualizer::{
     Axis, ItemDiff, ItemKey, ItemSize, Lanes, VirtualLayout, VirtualizerHandle,
 };
 use runtime_shared::primitives::virtualizer_anchor::{ListAnchor, VirtualizerAnchor};
 use runtime_scene::{item, Element};
-use runtime_world::IntoValue;
+use runtime_world::{IntoValue, Value};
 
 use crate::prims::{PrimCell, VirtualizerPrim};
 use crate::style_attach::IntoStyleProp;
@@ -30,20 +29,36 @@ pub fn virtualizer(
             item_size,
             render_item: Rc::new(render_item),
             item_diff: None,
-            overscan: 1.0,
+            overscan: Value::Const(1.0),
             layout: VirtualLayout::default(),
+            lanes: None,
+            main_spacing: None,
+            cross_spacing: None,
             style: None,
-            a11y: AccessibilityProps::default(),
+            a11y: Default::default(),
             test_id: None,
             ref_fill: None,
             on_scroll: None,
             on_end_reached: None,
-            end_reached_threshold: 0.0,
+            end_reached_threshold: Value::Const(0.0),
+            start_reached_threshold: None,
             safe_area: None,
             content_inset_start: None,
             content_inset_end: None,
             anchor: VirtualizerAnchor::default(),
         },
+    }
+}
+
+/// One value feeding two props.
+fn shared<T: Clone + 'static>(v: Value<T>) -> (Value<T>, Value<T>) {
+    match v {
+        Value::Const(v) => (Value::Const(v.clone()), Value::Const(v)),
+        Value::Dyn(f) => {
+            let f: Rc<dyn Fn() -> T> = Rc::from(f);
+            let g = f.clone();
+            (Value::Dyn(Box::new(move || f())), Value::Dyn(Box::new(move || g())))
+        }
     }
 }
 
@@ -53,9 +68,9 @@ pub struct VirtualizerBuilder {
 
 impl VirtualizerBuilder {
     /// Buffer factor outside the visible window. Default `1.0` (one
-    /// viewport extent above and below).
-    pub fn overscan(mut self, factor: f32) -> Self {
-        self.prim.overscan = factor;
+    /// viewport extent above and below). Live.
+    pub fn overscan(mut self, factor: impl IntoValue<f32>) -> Self {
+        self.prim.overscan = factor.into_value();
         self
     }
 
@@ -69,30 +84,31 @@ impl VirtualizerBuilder {
         self
     }
 
-    /// Scroll axis. Default `Axis::Vertical`.
+    /// Scroll axis. Default `Axis::Vertical`. Set once at mount.
     pub fn axis(mut self, axis: Axis) -> Self {
         self.prim.layout.axis = axis;
         self
     }
 
     /// Cross-axis lane subdivision. `Lanes::Fixed(1)` (default) is a
-    /// list; `Fixed(N)` an N-lane grid; `AutoFit` responsive.
-    pub fn lanes(mut self, lanes: Lanes) -> Self {
-        self.prim.layout.lanes = lanes;
+    /// list; `Fixed(N)` an N-lane grid; `AutoFit` responsive. Live.
+    pub fn lanes(mut self, lanes: impl IntoValue<Lanes>) -> Self {
+        self.prim.lanes = Some(lanes.into_value());
         self
     }
 
     /// Gaps: `main` between grid-rows along the scroll axis, `cross`
-    /// between lanes.
-    pub fn spacing(mut self, main: f32, cross: f32) -> Self {
-        self.prim.layout.main_spacing = main;
-        self.prim.layout.cross_spacing = cross;
+    /// between lanes. Live.
+    pub fn spacing(mut self, main: impl IntoValue<f32>, cross: impl IntoValue<f32>) -> Self {
+        self.prim.main_spacing = Some(main.into_value());
+        self.prim.cross_spacing = Some(cross.into_value());
         self
     }
 
-    /// Convenience: equal gap on both axes.
-    pub fn gap(self, gap: f32) -> Self {
-        self.spacing(gap, gap)
+    /// Convenience: equal gap on both axes. Live.
+    pub fn gap(self, gap: impl IntoValue<f32>) -> Self {
+        let (main, cross) = shared(gap.into_value());
+        self.spacing(main, cross)
     }
 
     pub fn style(mut self, style: impl IntoStyleProp) -> Self {
@@ -108,8 +124,8 @@ impl VirtualizerBuilder {
         self
     }
 
-    pub fn a11y(mut self, a11y: AccessibilityProps) -> Self {
-        self.prim.a11y = a11y;
+    pub fn a11y(mut self, a11y: impl Into<crate::a11y_prop::A11yProp>) -> Self {
+        self.prim.a11y = a11y.into();
         self
     }
 
@@ -161,8 +177,8 @@ impl VirtualizerBuilder {
     /// `VirtualizerPrim::safe_area`. This is how a list that reaches
     /// the bottom of the screen lets its rows scroll under the home
     /// indicator without the last one hiding behind it.
-    pub fn safe_area(mut self, sides: runtime_shared::SafeAreaSides) -> Self {
-        self.prim.safe_area = Some(sides);
+    pub fn safe_area(mut self, sides: impl IntoValue<runtime_shared::SafeAreaSides>) -> Self {
+        self.prim.safe_area = Some(sides.into_value());
         self
     }
 
@@ -187,8 +203,9 @@ impl VirtualizerBuilder {
         self
     }
 
-    pub fn end_reached_threshold(mut self, px: f32) -> Self {
-        self.prim.end_reached_threshold = px;
+    /// Live.
+    pub fn end_reached_threshold(mut self, px: impl IntoValue<f32>) -> Self {
+        self.prim.end_reached_threshold = px.into_value();
         self
     }
 
@@ -203,6 +220,8 @@ impl VirtualizerBuilder {
     /// coordinates do not change: `scroll_offset`, `on_scroll` and
     /// `scroll_to_index` count from index 0 in both modes. See
     /// `runtime_shared::primitives::virtualizer_anchor` for the rules.
+    ///
+    /// Set once at mount.
     pub fn anchor(mut self, anchor: ListAnchor) -> Self {
         self.prim.anchor.anchor = anchor;
         self
@@ -219,9 +238,9 @@ impl VirtualizerBuilder {
     }
 
     /// How close to the start counts as arriving, in logical px. Default
-    /// `0.0`.
-    pub fn start_reached_threshold(mut self, px: f32) -> Self {
-        self.prim.anchor.start_reached_threshold = px;
+    /// `0.0`. Live.
+    pub fn start_reached_threshold(mut self, px: impl IntoValue<f32>) -> Self {
+        self.prim.start_reached_threshold = Some(px.into_value());
         self
     }
 
@@ -267,13 +286,13 @@ mod tests {
     /// inset.
     #[test]
     fn safe_area_distinguishes_silence_from_a_stated_preference() {
-        assert_eq!(probe().prim.safe_area, None);
+        assert!(probe().prim.safe_area.is_none());
         assert_eq!(
-            probe().safe_area(SafeAreaSides::BOTTOM).prim.safe_area,
+            probe().safe_area(SafeAreaSides::BOTTOM).prim.safe_area.map(|v| v.get()),
             Some(SafeAreaSides::BOTTOM)
         );
         assert_eq!(
-            probe().safe_area(SafeAreaSides::NONE).prim.safe_area,
+            probe().safe_area(SafeAreaSides::NONE).prim.safe_area.map(|v| v.get()),
             Some(SafeAreaSides::NONE),
             "an empty set must survive as Some — it is the opt-out, and \
              collapsing it to None would hand the decision back to the backend"

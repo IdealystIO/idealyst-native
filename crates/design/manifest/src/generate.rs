@@ -138,7 +138,8 @@ fn primitives(types: &BTreeMap<String, TypeSchema>, gaps: &mut Vec<String>) -> R
                     (PropKind::Opaque, Data::No { reason: Reason::CodeExpression, message })
                 }
             };
-            props.push(Prop { name: p.name.to_string(), rust_type: p.type_str.to_string(), kind, data, doc: p.doc.to_string() });
+            let set_once = mcp_catalog::is_set_once(entry.name, p.name);
+            props.push(Prop { name: p.name.to_string(), rust_type: p.type_str.to_string(), kind, data, doc: p.doc.to_string(), set_once });
         }
         out.push(Primitive {
             name: entry.name.to_string(),
@@ -218,6 +219,7 @@ fn common_props() -> Vec<Prop> {
         kind,
         data,
         doc: doc.into(),
+        set_once: mcp_catalog::is_set_once("*", name),
     };
     vec![
         prop("a11y_label", "Option<String>", PropKind::Text, Data::Yes, "The accessible name (`AccessibilityProps::label`). A literal in a definition is a default the caller can override."),

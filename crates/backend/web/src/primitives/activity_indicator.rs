@@ -47,6 +47,14 @@ pub(crate) fn create(
     span.unchecked_into::<Node>()
 }
 
+/// Re-color the spinner's arc for a live `color`.
+pub(crate) fn update_color(node: &Node, color: Option<&runtime_shared::Color>) {
+    if let Ok(el) = node.clone().dyn_into::<web_glue::dom::HtmlElement>() {
+        let accent = color.map(|c| c.0.as_str()).unwrap_or("currentColor");
+        let _ = el.style().set_property("border-top-color", accent);
+    }
+}
+
 /// Resize the spinner in place when a reactive `size` source fires. Only
 /// the `width`/`height` change between sizes (the ring border, color,
 /// and animation are size-independent), so we set just those two CSS

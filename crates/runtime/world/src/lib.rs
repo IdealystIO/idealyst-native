@@ -2733,9 +2733,23 @@ impl_const_into_value! {
     f32, f64,
 }
 
-impl IntoValue<String> for &'static str {
+/// Any borrowed text is Const (it is copied here), so a setter that took
+/// `impl Into<String>` keeps accepting it.
+impl<'a> IntoValue<String> for &'a str {
     fn into_value(self) -> Value<String> {
         Value::Const(self.into())
+    }
+}
+
+impl<'a> IntoValue<String> for &'a String {
+    fn into_value(self) -> Value<String> {
+        Value::Const(self.clone())
+    }
+}
+
+impl<'a> IntoValue<String> for std::borrow::Cow<'a, str> {
+    fn into_value(self) -> Value<String> {
+        Value::Const(self.into_owned())
     }
 }
 

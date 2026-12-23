@@ -1659,7 +1659,7 @@ fn scroll_y_lowers_to_a_vertical_scroller_whose_content_keeps_its_height() {
         .into_element();
     let (prim, scroller, content) = native_scroller_parts(t);
     assert_eq!(prim.axis, runtime_shared::ScrollAxis::Vertical);
-    assert_eq!(prim.bounces, Some(false), "a bounded pane inside a page does not spring");
+    assert_eq!(prim.bounces.as_ref().map(|b| b.get()), Some(false), "a bounded pane inside a page does not spring");
     assert!(scroller.flex_direction.is_none(), "column scroller: rows run on its main axis");
     assert!(
         matches!(scroller.flex_grow.as_ref().map(|t| t.resolve()), Some(g) if g == 0.0),

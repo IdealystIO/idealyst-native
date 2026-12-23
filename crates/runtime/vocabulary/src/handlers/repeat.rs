@@ -340,10 +340,10 @@ where
     // the row's real subtree in place (and its dedup state per node),
     // which the deferred batched-row handler install below doesn't model.
     if prim.ref_fill.is_some()
-        || prim.preserves_focus
+        || prim.preserves_focus.is_some()
         || prim.on_focus.is_some()
         || prim.is_container
-        || !prim.safe_area.is_empty()
+        || prim.safe_area.is_some()
     {
         return None;
     }
@@ -354,9 +354,9 @@ where
     // rebuilds the row — and its handlers — from `row_builder`.
     let handlers = RowHandlers {
         touch: prim.on_touch.take(),
-        wheel: prim.on_wheel.take(),
+        wheel: prim.on_wheel.take().map(|h| *h),
         hover: prim.on_hover.take(),
-        file_drop: prim.on_file_drop.take(),
+        file_drop: prim.on_file_drop.take().map(|h| *h),
     };
 
     // For a styled view, resolve & mint the class up front so the batch

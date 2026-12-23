@@ -1,6 +1,5 @@
 //! Text-family builders: `text()`, `button()`.
 
-use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::IntoAction;
 use runtime_shared::primitives::icon::IconData;
 use runtime_shared::styled_text::TextRun;
@@ -51,9 +50,9 @@ pub fn text() -> TextBuilder {
             test_id: None,
             content: TextSourceProp::Value(Value::Const(String::new())),
             style: None,
-            a11y: AccessibilityProps::default(),
+            a11y: Default::default(),
             ref_fill: None,
-            selectable: false,
+            selectable: Value::Const(false),
             on_link: None,
         },
     }
@@ -94,8 +93,8 @@ impl TextBuilder {
         self
     }
 
-    pub fn a11y(mut self, a11y: AccessibilityProps) -> Self {
-        self.prim.a11y = a11y;
+    pub fn a11y(mut self, a11y: impl Into<crate::a11y_prop::A11yProp>) -> Self {
+        self.prim.a11y = a11y.into();
         self
     }
 
@@ -113,9 +112,9 @@ impl TextBuilder {
     }
 
     /// Let the reader select and copy the text, with the platform's own
-    /// selection (`create_selectable_text`). Read when the text mounts.
-    pub fn selectable(mut self, selectable: bool) -> Self {
-        self.prim.selectable = selectable;
+    /// selection (`create_selectable_text`). Live.
+    pub fn selectable(mut self, selectable: impl IntoValue<bool>) -> Self {
+        self.prim.selectable = selectable.into_value();
         self
     }
 
@@ -145,7 +144,7 @@ pub fn button() -> ButtonBuilder {
             trailing_icon: None,
             disabled: None,
             style: None,
-            a11y: AccessibilityProps::default(),
+            a11y: Default::default(),
             ref_fill: None,
         },
     }
@@ -168,13 +167,15 @@ impl ButtonBuilder {
         self
     }
 
-    pub fn leading_icon(mut self, icon: IconData) -> Self {
-        self.prim.leading_icon = Some(icon);
+    /// The icon before the label. Live.
+    pub fn leading_icon(mut self, icon: impl IntoValue<IconData>) -> Self {
+        self.prim.leading_icon = Some(icon.into_value());
         self
     }
 
-    pub fn trailing_icon(mut self, icon: IconData) -> Self {
-        self.prim.trailing_icon = Some(icon);
+    /// The icon after the label. Live.
+    pub fn trailing_icon(mut self, icon: impl IntoValue<IconData>) -> Self {
+        self.prim.trailing_icon = Some(icon.into_value());
         self
     }
 
@@ -188,8 +189,8 @@ impl ButtonBuilder {
         self
     }
 
-    pub fn a11y(mut self, a11y: AccessibilityProps) -> Self {
-        self.prim.a11y = a11y;
+    pub fn a11y(mut self, a11y: impl Into<crate::a11y_prop::A11yProp>) -> Self {
+        self.prim.a11y = a11y.into();
         self
     }
 

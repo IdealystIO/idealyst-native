@@ -166,18 +166,6 @@ pub(crate) fn emit_node(node: &UiNode, ctx: Ctx) -> TokenStream2 {
     }
 }
 
-/// Emit a prop's value tokens. String literals get an implicit `.into()` so
-/// `label = "Score"` can flow into a `String` field without `.to_string()`.
-/// Other expressions pass through verbatim — we don't want generalized
-/// .into() coercion because of inference fragility on non-literal types.
-fn emit_attr_value(value: &Expr) -> TokenStream2 {
-    if matches!(value, Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(_), .. })) {
-        quote! { #value.into() }
-    } else {
-        quote! { #value }
-    }
-}
-
 /// Emit a component invocation. Primitives (Text/Button/View/When) dispatch
 /// to free functions in runtime_core; other names dispatch through the
 /// `BuildElement` trait via a struct literal (see `emit_user`).
@@ -1101,7 +1089,9 @@ fn emit_text_input(props: &[Prop], _children: Option<&[UiNode]>) -> TokenStream2
         .map(|p| p.value.to_token_stream())
         .unwrap_or_else(|| quote! { |_| {} });
     let placeholder_call = if let Some(p) = props.iter().find(|p| p.name == "placeholder") {
-        let v = emit_attr_value(&p.value);
+        // Passed as written: `placeholder` takes `impl IntoValue<String>`,
+        // so a literal `.into()` would leave the target type ambiguous.
+        let v = &p.value;
         quote! { .placeholder(#v) }
     } else {
         quote! {}
@@ -1131,7 +1121,9 @@ fn emit_text_area(props: &[Prop], _children: Option<&[UiNode]>) -> TokenStream2 
         .map(|p| p.value.to_token_stream())
         .unwrap_or_else(|| quote! { |_| {} });
     let placeholder_call = if let Some(p) = props.iter().find(|p| p.name == "placeholder") {
-        let v = emit_attr_value(&p.value);
+        // Passed as written: `placeholder` takes `impl IntoValue<String>`,
+        // so a literal `.into()` would leave the target type ambiguous.
+        let v = &p.value;
         quote! { .placeholder(#v) }
     } else {
         quote! {}

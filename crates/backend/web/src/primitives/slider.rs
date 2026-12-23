@@ -52,6 +52,17 @@ pub(crate) fn create(
     input.unchecked_into::<Node>()
 }
 
+/// A live `min` / `max` / `step`. The browser re-clamps the value to the
+/// new range; the vocabulary re-sends it afterwards.
+pub(crate) fn update_range(node: &Node, min: f32, max: f32, step: Option<f32>) {
+    if let Some(input) = node.dyn_ref::<web_glue::dom::Element>() {
+        let _ = input.set_attribute("min", &css_num(min).to_string());
+        let _ = input.set_attribute("max", &css_num(max).to_string());
+        let step = step.map_or_else(|| "any".to_string(), |s| css_num(s).to_string());
+        let _ = input.set_attribute("step", &step);
+    }
+}
+
 pub(crate) fn update_value(node: &Node, value: f32) {
     if let Ok(input) = node.clone().dyn_into::<web_glue::dom::HtmlInputElement>() {
         let s = css_num(value).to_string();

@@ -2354,6 +2354,26 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Primitive setters are live** (`runtime-world`, `runtime-shared`,
+  `runtime-vocabulary`, `backend-web`, `backend-ssr`, `wire`,
+  `dev-server`, `dev-client`, `host-mock`, `mcp-catalog`,
+  `design-manifest` minor; `runtime-macros-expand` patch; #3943). Every value prop in spec 3868 §9.5's
+  live rows, and the accessibility setters, take `impl IntoValue<T>`; a
+  signal or closure updates the mounted widget in place, and plain
+  values compile as before. The set-once props are listed in
+  `mcp_catalog::SET_ONCE_PROPS`, say so in their docs and carry
+  `set_once` in the design manifest. The remote codec is version 33 and
+  the dev wire protocol 39. Web, SSR and runtime-server implement the
+  updates; the macOS, iOS, Android, Linux, Windows and GPU backends
+  panic on a change to one of the new ones.
+  Code that reads these fields off a `prims` struct now finds a
+  `Value<T>`. A hand-written partial backend also needs
+  `impl caps::A11yOps for X {}` before it can call `register_view`,
+  `register_text` and the other per-primitive registrations. A setter
+  argument written as `x.into()` no longer infers its type: drop the
+  `.into()`.
+  [Live and set-once props](docs/primitives.md#live-and-set-once-props).
+
 - **`text(runs = v)`: styled text runs in `ui!` and `jsx!`**
   (`runtime-macros-expand` minor; `mcp-catalog`, `design-manifest`,
   `runtime-macros-declarative` patch; #3920). The `text` tag takes a

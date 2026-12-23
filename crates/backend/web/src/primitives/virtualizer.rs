@@ -454,6 +454,41 @@ pub(crate) fn configure_anchor(
     }
 }
 
+/// `VirtualizerOps::update_virtualizer_layout`: live overscan, lanes and
+/// spacing (`setLayout`). The axis is fixed at mount.
+pub(crate) fn set_layout(b: &mut WebBackend, node: &Node, overscan: f32, layout: VirtualLayout) {
+    let (fixed, min_cross) = match layout.lanes {
+        Lanes::Fixed(n) => (JsValue::from_f64(n.max(1) as f64), JsValue::NULL),
+        Lanes::AutoFit { min_cross } => (JsValue::NULL, JsValue::from_f64(min_cross as f64)),
+    };
+    let args = web_glue::js::Array::new_with_length(5);
+    args.set(0, JsValue::from_f64(overscan as f64));
+    args.set(1, fixed);
+    args.set(2, min_cross);
+    args.set(3, JsValue::from_f64(layout.main_spacing as f64));
+    args.set(4, JsValue::from_f64(layout.cross_spacing as f64));
+    apply_instance(b, node, "setLayout", &args);
+}
+
+/// `VirtualizerOps::update_virtualizer_start_threshold`.
+pub(crate) fn set_start_threshold(b: &mut WebBackend, node: &Node, px: f32) {
+    let args = web_glue::js::Array::new_with_length(1);
+    args.set(0, JsValue::from_f64(px as f64));
+    apply_instance(b, node, "setStartThreshold", &args);
+}
+
+/// Call method `name` of the list's JS instance.
+fn apply_instance(b: &WebBackend, node: &Node, name: &str, args: &web_glue::js::Array) {
+    let Some(id) = virtualizer_id_of(node) else { return };
+    let Some(instance) = b.virtualizer_instances.get(&id) else { return };
+    if let Some(f) = web_glue::js::Reflect::get(&instance.js, &JsValue::from_str(name))
+        .ok()
+        .and_then(|f| f.dyn_into::<web_glue::js::Function>().ok())
+    {
+        let _ = f.apply(&instance.js, args);
+    }
+}
+
 /// `set_virtualizer_content_inset`: hand the inset to the JS instance
 /// (`setContentInset`), which counts it in the spacer and the anchor
 /// geometry and re-settles on a microtask.

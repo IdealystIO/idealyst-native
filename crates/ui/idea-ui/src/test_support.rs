@@ -321,6 +321,16 @@ mod imp {
         }
     }
 
+    /// The accessibility bag as it reads now: a live field's current value.
+    fn a11y_now(
+        mut prop: runtime_vocabulary::a11y_prop::A11yProp,
+    ) -> runtime_core::accessibility::AccessibilityProps {
+        match prop.resolve() {
+            Some(live) => live.current(),
+            None => (*prop).clone(),
+        }
+    }
+
     /// Peel `Owned`/single-`Fragment` wrappers, then downcast the erased
     /// `Item` payload against each modeled prim.
     pub fn classify(el: Element) -> P {
@@ -344,13 +354,16 @@ mod imp {
             return P::View {
                 children,
                 style: style(p.style),
-                preserves_focus: p.preserves_focus,
+                preserves_focus: p.preserves_focus.map(|v| eval(*v)).unwrap_or(false),
                 on_touch: p.on_touch.is_some(),
                 on_hover: p.on_hover.is_some(),
                 on_focus: p.on_focus.is_some(),
                 ref_fill: p.ref_fill.is_some(),
-                accessibility: p.a11y,
-                keyboard_avoid: p.keyboard_avoid,
+                accessibility: a11y_now(p.a11y),
+                keyboard_avoid: p.keyboard_avoid.map(|k| runtime_core::KeyboardAvoid {
+                    behavior: eval(k.behavior),
+                    animated: eval(k.animated),
+                }),
             };
         }
         if let Some(cell) = data.downcast_ref::<PrimCell<prims::TextPrim>>() {
@@ -361,7 +374,7 @@ mod imp {
                     _ => None,
                 },
                 style: style(p.style),
-                accessibility: p.a11y,
+                accessibility: a11y_now(p.a11y),
             };
         }
         if let Some(cell) = data.downcast_ref::<PrimCell<prims::PressablePrim>>() {
@@ -371,9 +384,9 @@ mod imp {
                 on_click: p.on_press,
                 style: style(p.style),
                 disabled: p.disabled.map(eval),
-                preserves_focus: p.preserves_focus,
+                preserves_focus: eval(p.preserves_focus),
                 ref_fill: p.ref_fill.is_some(),
-                accessibility: p.a11y,
+                accessibility: a11y_now(p.a11y),
             };
         }
         if let Some(cell) = data.downcast_ref::<PrimCell<prims::IconPrim>>() {
@@ -396,7 +409,7 @@ mod imp {
                 return_key: eval(p.return_key),
                 placeholder_color: eval(p.placeholder_color),
                 autofocus: p.autofocus,
-                a11y_label: p.a11y.label,
+                a11y_label: a11y_now(p.a11y).label,
                 style: style(p.style),
             };
         }
@@ -404,11 +417,11 @@ mod imp {
             let p = cell.take();
             return P::TextArea {
                 on_paste: p.on_paste,
-                min_rows: p.min_rows,
-                max_rows: p.max_rows,
+                min_rows: p.min_rows.map(eval),
+                max_rows: p.max_rows.map(eval),
                 placeholder_color: eval(p.placeholder_color),
                 autofocus: p.autofocus,
-                a11y_label: p.a11y.label,
+                a11y_label: a11y_now(p.a11y).label,
                 style: style(p.style),
                 ref_fill: p.ref_fill.is_some(),
             };
@@ -419,20 +432,20 @@ mod imp {
         }
         if let Some(cell) = data.downcast_ref::<PrimCell<prims::ActivityIndicatorPrim>>() {
             let p = cell.take();
-            return P::ActivityIndicator { color: p.color };
+            return P::ActivityIndicator { color: p.color.map(eval) };
         }
         if let Some(cell) = data.downcast_ref::<PrimCell<prims::PortalPrim>>() {
             let p = cell.take();
             return P::Portal {
                 children,
-                target: p.target,
-                trap_focus: p.trap_focus,
+                target: eval(p.target),
+                trap_focus: eval(p.trap_focus),
                 style: style(p.style),
             };
         }
         if let Some(cell) = data.downcast_ref::<PrimCell<prims::PresencePrim>>() {
             let p = cell.take();
-            return P::Presence { child: p.child, exit_ms: p.exit.map(|a| a.duration_ms) };
+            return P::Presence { child: p.child, exit_ms: p.exit.map(|a| eval(a).duration_ms) };
         }
         P::Other("unmodeled-item")
     }

@@ -3,15 +3,16 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use runtime_shared::accessibility::{default_role, PrimitiveKind};
 use runtime_scene::{Element, MountCx};
 use runtime_shared::styled_text::TextRun;
 use runtime_world::{effect, Value};
 
-use crate::caps::{ButtonOps, IntrospectionOps, TextOps};
+use crate::caps::{A11yOps, ButtonOps, IntrospectionOps, TextOps};
 use crate::prims::{ButtonPrim, TextPrim, TextSourceProp};
 use crate::style_attach::{attach_style, on_teardown, StyleServices};
 
-use super::bind_value;
+use super::{bind_value, initial_of};
 
 /// Mount a `text`.
 ///
@@ -34,9 +35,9 @@ use super::bind_value;
 ///   runs on a swap (non-cascade backends).
 ///
 /// Then attach_style → ref-fill.
-pub fn mount_text<H>(cx: &mut MountCx<'_, H>, prim: TextPrim, _children: Vec<Element>) -> H::Node
+pub fn mount_text<H>(cx: &mut MountCx<'_, H>, mut prim: TextPrim, _children: Vec<Element>) -> H::Node
 where
-    H: TextOps + StyleServices + IntrospectionOps,
+    H: TextOps + StyleServices + IntrospectionOps + A11yOps,
 {
     let backend = cx.backend().clone();
     // Styled runs scale their own sizes under the text's cap
@@ -51,13 +52,18 @@ where
     let robot_label: Option<String>;
     #[cfg(feature = "robot")]
     let mut robot_label_fn: Option<std::rc::Rc<dyn Fn() -> Option<String>>> = None;
+    let selectable = initial_of(&prim.selectable);
+    // The id-backed fast paths create plain text only, and a live
+    // `selectable` needs the ordinary node it can be switched on.
+    let plain_only = selectable || matches!(prim.selectable, Value::Dyn(_));
+    let live_a11y = prim.a11y.resolve();
     let node = match prim.content {
         TextSourceProp::Value(Value::Const(content)) => {
             #[cfg(feature = "robot")]
             {
                 robot_label = Some(content.clone());
             }
-            create_plain(&mut *backend.borrow_mut(), &content, &prim.a11y, prim.selectable)
+            create_plain(&mut *backend.borrow_mut(), &content, &prim.a11y, selectable)
         }
         TextSourceProp::Value(Value::Dyn(compute)) => {
             // Box → Rc so the robot's label recompute can share the
@@ -76,7 +82,7 @@ where
             }
             // Selectable text takes no batched-id fast path: the id
             // creates are plain text only.
-            let batched = if prim.selectable {
+            let batched = if plain_only {
                 None
             } else {
                 backend.borrow_mut().create_text_with_id("", &prim.a11y)
@@ -102,7 +108,7 @@ where
                     node
                 }
                 None => {
-                    let node = create_plain(&mut *backend.borrow_mut(), "", &prim.a11y, prim.selectable);
+                    let node = create_plain(&mut *backend.borrow_mut(), "", &prim.a11y, selectable);
                     let b = backend.clone();
                     let n = node.clone();
                     let _binding = effect(move || {
@@ -126,7 +132,7 @@ where
             }
             // Selectable text lowers to the effect fallback below: the
             // id-backed fast paths create plain text only.
-            let batched = if prim.selectable {
+            let batched = if plain_only {
                 None
             } else {
                 backend.borrow_mut().create_text_with_id("", &prim.a11y)
@@ -208,7 +214,7 @@ where
                         }
                         None => {
                             let node =
-                                create_plain(&mut *backend.borrow_mut(), "", &prim.a11y, prim.selectable);
+                                create_plain(&mut *backend.borrow_mut(), "", &prim.a11y, selectable);
                             let b = backend.clone();
                             let n = node.clone();
                             let _binding = effect(move || {
@@ -230,7 +236,7 @@ where
                     }
                     let runs = Rc::new(runs);
                     let scaled = crate::text_scaling::scale_runs(&runs, text_host, run_cap);
-                    let node = create_styled(&mut *backend.borrow_mut(), &scaled, &prim.a11y, prim.selectable);
+                    let node = create_styled(&mut *backend.borrow_mut(), &scaled, &prim.a11y, selectable);
                     // A static list without links never gets one.
                     if runtime_shared::styled_text::has_links(&runs) {
                         install_link_handler(&mut *backend.borrow_mut(), &node, prim.on_link.clone());
@@ -257,7 +263,7 @@ where
                     }
                     let initial = Rc::new(initial);
                     let scaled = crate::text_scaling::scale_runs(&initial, text_host, run_cap);
-                    let node = create_styled(&mut *backend.borrow_mut(), &scaled, &prim.a11y, prim.selectable);
+                    let node = create_styled(&mut *backend.borrow_mut(), &scaled, &prim.a11y, selectable);
                     // A live list can gain a link on any change, so it
                     // always gets the handler; the backend wires native
                     // link handling only while the runs carry one.
@@ -304,6 +310,12 @@ where
             node
         }
     };
+    super::bind_a11y(&backend, &node, live_a11y, default_role(PrimitiveKind::Text), |_| {});
+    if let Value::Dyn(f) = prim.selectable {
+        let b = backend.clone();
+        let n = node.clone();
+        super::bind_changes(f, move |&on| b.borrow_mut().set_text_selectable(&n, on));
+    }
     #[cfg(feature = "robot")]
     let _robot = crate::robot::register_mount(
         &backend,
@@ -393,9 +405,9 @@ fn create_styled<H: TextOps>(
 /// attach_style → ref-fill → disabled binding (`set_disabled` + the
 /// style state-setter's `DISABLED` bit) → label binding effect for `Dyn`
 /// labels (`update_button_label`, first fire at mount).
-pub fn mount_button<H>(cx: &mut MountCx<'_, H>, prim: ButtonPrim, _children: Vec<Element>) -> H::Node
+pub fn mount_button<H>(cx: &mut MountCx<'_, H>, mut prim: ButtonPrim, _children: Vec<Element>) -> H::Node
 where
-    H: ButtonOps + StyleServices + IntrospectionOps,
+    H: ButtonOps + StyleServices + IntrospectionOps + A11yOps,
 {
     let backend = cx.backend().clone();
     let (initial_label, dyn_label) = match prim.label {
@@ -412,13 +424,28 @@ where
         fire: alive.wrap0(prim.on_press.fire.clone()),
         ..prim.on_press.clone()
     };
+    let leading = prim.leading_icon.as_ref().map(initial_of);
+    let trailing = prim.trailing_icon.as_ref().map(initial_of);
+    let live_a11y = prim.a11y.resolve();
     let node = backend.borrow_mut().create_button(
         &initial_label,
         &guarded_press,
-        prim.leading_icon.as_ref(),
-        prim.trailing_icon.as_ref(),
+        leading.as_ref(),
+        trailing.as_ref(),
         &prim.a11y,
     );
+    super::bind_a11y(&backend, &node, live_a11y, default_role(PrimitiveKind::Button), |_| {});
+    let (leading, trailing) = (prim.leading_icon, prim.trailing_icon);
+    if matches!(leading, Some(Value::Dyn(_))) || matches!(trailing, Some(Value::Dyn(_))) {
+        let b = backend.clone();
+        let n = node.clone();
+        super::bind_changes(
+            move || (leading.as_ref().map(Value::get), trailing.as_ref().map(Value::get)),
+            move |(leading, trailing)| {
+                b.borrow_mut().update_button_icons(&n, leading.as_ref(), trailing.as_ref())
+            },
+        );
+    }
     // Robot: `click` is the action's fire (the same `Rc<dyn Fn()>`
     // runtime backends invoke on tap). A
     // button is inert natively when disabled, so the robot refuses it from
@@ -544,6 +571,7 @@ mod tests {
             true
         }
     }
+    impl crate::caps::A11yOps for JsTextHost {}
     impl crate::caps::ViewOps for JsTextHost {
         fn create_view(&mut self, _a11y: &AccessibilityProps) -> u32 {
             0

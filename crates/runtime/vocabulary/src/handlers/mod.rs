@@ -13,6 +13,8 @@
 //! the realized subtree (`MountCx` wraps every realization in
 //! `collect_owned`).
 
+use std::rc::Rc;
+
 use runtime_scene::Registry;
 use runtime_world::{effect, Value};
 
@@ -112,15 +114,15 @@ pub fn register_builtins<H: AllCaps + 'static>(registry: &mut Registry<H>) {
 // primitives it can draw and implements the rest of the traits later.
 
 /// Register the `view` primitive handler.
-pub fn register_view<H: ViewOps + InputOps + StyleServices + SafeAreaOps + IntrospectionOps + 'static>(registry: &mut Registry<H>) {
+pub fn register_view<H: ViewOps + InputOps + StyleServices + SafeAreaOps + IntrospectionOps + A11yOps + 'static>(registry: &mut Registry<H>) {
     registry.register::<PrimCell<ViewPrim>, _>(|cx, p, children| mount_view(cx, p.take(), children));
 }
 /// Register the `text` primitive handler.
-pub fn register_text<H: TextOps + StyleServices + IntrospectionOps + 'static>(registry: &mut Registry<H>) {
+pub fn register_text<H: TextOps + StyleServices + IntrospectionOps + A11yOps + 'static>(registry: &mut Registry<H>) {
     registry.register::<PrimCell<TextPrim>, _>(|cx, p, children| mount_text(cx, p.take(), children));
 }
 /// Register the `button` primitive handler.
-pub fn register_button<H: ButtonOps + StyleServices + IntrospectionOps + 'static>(registry: &mut Registry<H>) {
+pub fn register_button<H: ButtonOps + StyleServices + IntrospectionOps + A11yOps + 'static>(registry: &mut Registry<H>) {
     registry.register::<PrimCell<ButtonPrim>, _>(|cx, p, children| mount_button(cx, p.take(), children));
 }
 /// Register the `pressable` primitive handler.
@@ -128,31 +130,31 @@ pub fn register_pressable<H: PressableOps + InputOps + StyleServices + Introspec
     registry.register::<PrimCell<PressablePrim>, _>(|cx, p, children| mount_pressable(cx, p.take(), children));
 }
 /// Register the `image` primitive handler.
-pub fn register_image<H: ImageOps + StyleServices + AssetOps + IntrospectionOps + 'static>(registry: &mut Registry<H>) {
+pub fn register_image<H: ImageOps + StyleServices + AssetOps + IntrospectionOps + A11yOps + 'static>(registry: &mut Registry<H>) {
     registry.register::<PrimCell<ImagePrim>, _>(|cx, p, children| mount_image(cx, p.take(), children));
 }
 /// Register the `icon` primitive handler.
-pub fn register_icon<H: IconOps + StyleServices + IntrospectionOps + 'static>(registry: &mut Registry<H>) {
+pub fn register_icon<H: IconOps + StyleServices + IntrospectionOps + A11yOps + 'static>(registry: &mut Registry<H>) {
     registry.register::<PrimCell<IconPrim>, _>(|cx, p, children| mount_icon(cx, p.take(), children));
 }
 /// Register the `link` primitive handler.
-pub fn register_link<H: LinkOps + StyleServices + IntrospectionOps + 'static>(registry: &mut Registry<H>) {
+pub fn register_link<H: LinkOps + StyleServices + IntrospectionOps + A11yOps + 'static>(registry: &mut Registry<H>) {
     registry.register::<PrimCell<LinkPrim>, _>(|cx, p, children| mount_link(cx, p.take(), children));
 }
 /// Register the `toggle` primitive handler.
-pub fn register_toggle<H: ToggleOps + StyleServices + IntrospectionOps + 'static>(registry: &mut Registry<H>) {
+pub fn register_toggle<H: ToggleOps + StyleServices + IntrospectionOps + A11yOps + 'static>(registry: &mut Registry<H>) {
     registry.register::<PrimCell<TogglePrim>, _>(|cx, p, children| mount_toggle(cx, p.take(), children));
 }
 /// Register the `slider` primitive handler.
-pub fn register_slider<H: SliderOps + StyleServices + IntrospectionOps + 'static>(registry: &mut Registry<H>) {
+pub fn register_slider<H: SliderOps + StyleServices + IntrospectionOps + A11yOps + 'static>(registry: &mut Registry<H>) {
     registry.register::<PrimCell<SliderPrim>, _>(|cx, p, children| mount_slider(cx, p.take(), children));
 }
 /// Register the `activity_indicator` primitive handler.
-pub fn register_activity_indicator<H: ActivityIndicatorOps + StyleServices + IntrospectionOps + 'static>(registry: &mut Registry<H>) {
+pub fn register_activity_indicator<H: ActivityIndicatorOps + StyleServices + IntrospectionOps + A11yOps + 'static>(registry: &mut Registry<H>) {
     registry.register::<PrimCell<ActivityIndicatorPrim>, _>(|cx, p, children| mount_activity_indicator(cx, p.take(), children));
 }
 /// Register the `text_input` primitive handler.
-pub fn register_text_input<H: TextInputOps + StyleServices + IntrospectionOps + 'static>(registry: &mut Registry<H>) {
+pub fn register_text_input<H: TextInputOps + StyleServices + IntrospectionOps + A11yOps + 'static>(registry: &mut Registry<H>) {
     registry.register::<PrimCell<TextInputPrim>, _>(|cx, p, children| mount_text_input(cx, p.take(), children));
 }
 /// Register the `text_area` primitive handler.
@@ -160,7 +162,7 @@ pub fn register_text_input<H: TextInputOps + StyleServices + IntrospectionOps + 
 /// Its focus feeds `text_entry_focused` only on a backend with a keyboard
 /// focus model, which these bounds don't ask for: [`register_builtins`]
 /// registers [`register_text_area_with_focus`] instead.
-pub fn register_text_area<H: TextInputOps + StyleServices + IntrospectionOps + 'static>(registry: &mut Registry<H>) {
+pub fn register_text_area<H: TextInputOps + StyleServices + IntrospectionOps + A11yOps + 'static>(registry: &mut Registry<H>) {
     registry.register::<PrimCell<TextAreaPrim>, _>(|cx, p, children| mount_text_area(cx, p.take(), children));
 }
 /// Register the `text_area` primitive handler with its keyboard focus
@@ -170,7 +172,7 @@ pub fn register_text_area<H: TextInputOps + StyleServices + IntrospectionOps + '
 /// ([`InputOps::install_focus_handler`]), which every backend with a
 /// focus model delivers for any node; a text field always counts as
 /// keyboard focus there.
-pub fn register_text_area_with_focus<H: TextInputOps + InputOps + StyleServices + IntrospectionOps + 'static>(
+pub fn register_text_area_with_focus<H: TextInputOps + InputOps + StyleServices + IntrospectionOps + A11yOps + 'static>(
     registry: &mut Registry<H>,
 ) {
     registry.register::<PrimCell<TextAreaPrim>, _>(|cx, p, children| {
@@ -181,7 +183,7 @@ pub fn register_text_area_with_focus<H: TextInputOps + InputOps + StyleServices 
     });
 }
 /// Register the `scroll_view` primitive handler.
-pub fn register_scroll_view<H: ScrollOps + SafeAreaOps + StyleServices + IntrospectionOps + 'static>(registry: &mut Registry<H>) {
+pub fn register_scroll_view<H: ScrollOps + SafeAreaOps + StyleServices + IntrospectionOps + A11yOps + 'static>(registry: &mut Registry<H>) {
     registry.register::<PrimCell<ScrollViewPrim>, _>(|cx, p, children| mount_scroll_view(cx, p.take(), children));
 }
 
@@ -626,5 +628,72 @@ pub(crate) fn initial_of<T: Clone>(value: &Value<T>) -> T {
     match value {
         Value::Const(v) => v.clone(),
         Value::Dyn(f) => f(),
+    }
+}
+
+/// Re-send a prim's live `a11y_*` props when they change. `live` is what
+/// [`A11yProp::resolve`](crate::a11y_prop::A11yProp::resolve) returned
+/// before the `create_*` call; `seen` observes each new value.
+pub(crate) fn bind_a11y<H: A11yOps + 'static>(
+    backend: &Rc<std::cell::RefCell<H>>,
+    node: &H::Node,
+    live: Option<crate::a11y_prop::LiveA11y>,
+    inferred_role: Option<runtime_shared::accessibility::Role>,
+    mut seen: impl FnMut(&runtime_shared::accessibility::AccessibilityProps) + 'static,
+) {
+    let Some(live) = live else { return };
+    let (b, n) = (backend.clone(), node.clone());
+    // `create_*` already received the current values, so the first run
+    // only subscribes. `AccessibilityProps` has no `PartialEq` (it holds
+    // handlers), so its `Debug` form is what "changed" compares.
+    let mut last: Option<String> = None;
+    let _ = effect(move || {
+        let next = live.current();
+        let shown = format!("{next:?}");
+        let changed = last.as_ref().is_some_and(|l| l != &shown);
+        last = Some(shown);
+        if changed {
+            seen(&next);
+            b.borrow_mut().update_accessibility(&n, &next, inferred_role);
+        }
+    });
+}
+
+/// Run `apply` on every change of a live source whose current value the
+/// mount already used (in `create_*` or a one-time setup call): the first
+/// run only subscribes. `read` reads every source it depends on.
+pub(crate) fn bind_changes<T: PartialEq + Clone + 'static>(
+    read: impl Fn() -> T + 'static,
+    mut apply: impl FnMut(&T) + 'static,
+) {
+    let mut last: Option<T> = None;
+    let _ = effect(move || {
+        let next = read();
+        if last.as_ref().is_some_and(|l| l != &next) {
+            // Nothing the backend reads becomes a dependency.
+            runtime_world::untrack(|| apply(&next));
+        }
+        last = Some(next);
+    });
+}
+
+/// [`follow_safe_area`] for a `safe_area` prop that may be live: a fixed
+/// one behaves exactly as before; a live one re-applies on either the
+/// sides or the platform's insets changing, an empty set included (it is
+/// what takes an earlier inset back off).
+pub(crate) fn follow_safe_area_prop(
+    sides: Value<runtime_shared::SafeAreaSides>,
+    mut apply: impl FnMut(runtime_shared::SafeAreaSides) + 'static,
+) {
+    match sides {
+        Value::Const(sides) => follow_safe_area(sides, move || apply(sides)),
+        Value::Dyn(f) => {
+            let insets = crate::safe_area::safe_area_insets();
+            let _ = effect(move || {
+                let _ = insets.get();
+                let sides = f();
+                runtime_world::untrack(|| apply(sides));
+            });
+        }
     }
 }

@@ -2776,10 +2776,7 @@ impl WireRecordingBackend {
         let mut state = self.inner.borrow_mut();
         state.emit(Command::MarkKeyboardAvoiding {
             node: *node,
-            behavior: match avoid.behavior {
-                runtime_shared::KeyboardAvoidBehavior::Padding => 0,
-                runtime_shared::KeyboardAvoidBehavior::Translate => 1,
-            },
+            behavior: keyboard_behavior_byte(avoid.behavior),
             animated: avoid.animated,
         });
     }
@@ -2883,29 +2880,7 @@ impl WireRecordingBackend {
         let id = Self::mint_node(&mut state);
         let handler = on_dismiss
             .map(|cb| state.handlers.register_unit_for_identity(identity, cb));
-        let wire_target = match target {
-            primitives::portal::PortalTarget::Viewport(placement) => {
-                wire::WirePortalTarget::Viewport(wire_viewport_placement(placement))
-            }
-            primitives::portal::PortalTarget::Anchor { target: _, side, align, offset, collision_insets: _ } => {
-                // runtime-server can't track anchor rects on the device — the
-                // anchor node id isn't carried in framework's
-                // type-erased AnchorTarget. Best-effort: emit a
-                // viewport-centered portal with the side/align/offset
-                // info so the client can at least position something
-                // sensible. Collision insets stay behind: nothing on the
-                // client flips or clamps a centered portal.
-                wire::WirePortalTarget::Anchor {
-                    node: id,
-                    side: wire_element_side(side),
-                    align: wire_element_align(align),
-                    offset,
-                }
-            }
-            primitives::portal::PortalTarget::Named(name) => {
-                wire::WirePortalTarget::Named(name.to_string())
-            }
-        };
+        let wire_target = wire_portal_target(id, target);
         let wire_a11y = state.wire_a11y(a11y);
         state.emit_owned(id, HandlerSlot::Create, Command::CreatePortal {
             id,
@@ -3013,6 +2988,89 @@ impl WireRecordingBackend {
     pub fn release_graphics(&mut self, node: &NodeId) {
         let mut state = self.inner.borrow_mut();
         state.emit_release_node(*node);
+    }
+
+    pub fn set_preserves_focus(&mut self, node: &NodeId, preserve: bool) {
+        self.inner.borrow_mut().emit(Command::SetPreservesFocus { node: *node, preserve });
+    }
+
+    pub fn set_pressable_activation(&mut self, node: &NodeId, activation: runtime_shared::PressActivation) {
+        let on_down = matches!(activation, runtime_shared::PressActivation::Down);
+        self.inner.borrow_mut().emit(Command::SetPressableActivation { node: *node, on_down });
+    }
+
+    pub fn update_keyboard_avoiding(&mut self, node: &NodeId, avoid: runtime_shared::KeyboardAvoid) {
+        self.inner.borrow_mut().emit(Command::UpdateKeyboardAvoiding {
+            node: *node,
+            behavior: keyboard_behavior_byte(avoid.behavior),
+            animated: avoid.animated,
+        });
+    }
+
+    pub fn update_virtualizer_layout(&mut self, node: &NodeId, overscan: f32, layout: runtime_shared::VirtualLayout) {
+        self.inner.borrow_mut().emit(Command::UpdateVirtualizerLayout {
+            node: *node,
+            overscan,
+            layout: convert_out::virtual_layout_to_wire(layout),
+        });
+    }
+
+    pub fn update_virtualizer_start_threshold(&mut self, node: &NodeId, px: f32) {
+        self.inner.borrow_mut().emit(Command::UpdateVirtualizerStartThreshold { node: *node, px });
+    }
+
+    pub fn update_text_area_placeholder(&mut self, node: &NodeId, placeholder: Option<&str>) {
+        self.inner.borrow_mut().emit(Command::UpdateTextAreaPlaceholder {
+            node: *node,
+            placeholder: placeholder.map(str::to_string),
+        });
+    }
+
+    pub fn update_text_area_layout(&mut self, node: &NodeId, wrap: bool, min_rows: Option<u32>, max_rows: Option<u32>) {
+        self.inner.borrow_mut().emit(Command::UpdateTextAreaLayout { node: *node, wrap, min_rows, max_rows });
+    }
+
+    pub fn update_slider_range(&mut self, node: &NodeId, min: f32, max: f32, step: Option<f32>) {
+        self.inner.borrow_mut().emit(Command::UpdateSliderRange { node: *node, min, max, step });
+    }
+
+    pub fn update_activity_indicator_color(&mut self, node: &NodeId, color: Option<&runtime_shared::Color>) {
+        self.inner.borrow_mut().emit(Command::UpdateActivityIndicatorColor {
+            node: *node,
+            color: color.map(|c| WireColor(c.0.clone())),
+        });
+    }
+
+    pub fn set_text_selectable(&mut self, node: &NodeId, selectable: bool) {
+        self.inner.borrow_mut().emit(Command::SetTextSelectable { node: *node, selectable });
+    }
+
+    pub fn update_button_icons(
+        &mut self,
+        node: &NodeId,
+        leading_icon: Option<&primitives::icon::IconData>,
+        trailing_icon: Option<&primitives::icon::IconData>,
+    ) {
+        self.inner.borrow_mut().emit(Command::UpdateButtonIcons {
+            node: *node,
+            leading_icon: leading_icon.map(convert_out::icon_data_to_wire),
+            trailing_icon: trailing_icon.map(convert_out::icon_data_to_wire),
+        });
+    }
+
+    pub fn update_link_new_tab(&mut self, node: &NodeId, new_tab: bool) {
+        self.inner.borrow_mut().emit(Command::UpdateLinkNewTab { node: *node, new_tab });
+    }
+
+    pub fn update_portal_target(&mut self, node: &NodeId, target: primitives::portal::PortalTarget) {
+        self.inner.borrow_mut().emit(Command::UpdatePortalTarget {
+            node: *node,
+            target: wire_portal_target(*node, target),
+        });
+    }
+
+    pub fn update_portal_trap_focus(&mut self, node: &NodeId, trap_focus: bool) {
+        self.inner.borrow_mut().emit(Command::UpdatePortalTrapFocus { node: *node, trap_focus });
     }
 
     pub fn set_portal_hidden(&mut self, node: &NodeId, hidden: bool) {
@@ -3403,6 +3461,36 @@ fn wire_viewport_placement(
         primitives::portal::ViewportPlacement::FullScreen => {
             wire::WireViewportPlacement::FullScreen
         }
+    }
+}
+
+/// A portal target on the wire. runtime-server can't track anchor rects
+/// on the device (the anchor node id isn't carried in the type-erased
+/// `AnchorTarget`), so an anchored one crosses with its side/align/offset
+/// and the client centers it. Collision insets stay behind: nothing on the
+/// client flips or clamps a centered portal.
+fn wire_portal_target(portal: NodeId, target: primitives::portal::PortalTarget) -> wire::WirePortalTarget {
+    match target {
+        primitives::portal::PortalTarget::Viewport(placement) => {
+            wire::WirePortalTarget::Viewport(wire_viewport_placement(placement))
+        }
+        primitives::portal::PortalTarget::Anchor { target: _, side, align, offset, collision_insets: _ } => {
+            wire::WirePortalTarget::Anchor {
+                node: portal,
+                side: wire_element_side(side),
+                align: wire_element_align(align),
+                offset,
+            }
+        }
+        primitives::portal::PortalTarget::Named(name) => wire::WirePortalTarget::Named(name.to_string()),
+    }
+}
+
+/// `KeyboardAvoidBehavior` as `MarkKeyboardAvoiding` carries it.
+fn keyboard_behavior_byte(behavior: runtime_shared::KeyboardAvoidBehavior) -> u8 {
+    match behavior {
+        runtime_shared::KeyboardAvoidBehavior::Padding => 0,
+        runtime_shared::KeyboardAvoidBehavior::Translate => 1,
     }
 }
 

@@ -133,6 +133,10 @@ pub struct Prop {
     pub data: Data,
     /// The catalog's doc text.
     pub doc: String,
+    /// Read once, at mount: a signal or prop handle passed to it would
+    /// never update (the catalog's `SET_ONCE_PROPS`).
+    #[serde(default)]
+    pub set_once: bool,
 }
 
 /// The kind of value a prop takes in the model.

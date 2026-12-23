@@ -3,7 +3,6 @@
 
 use std::rc::Rc;
 
-use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::primitives::activity_indicator::{
     ActivityIndicatorHandle, ActivityIndicatorSize,
 };
@@ -21,6 +20,14 @@ use crate::prims::{
 };
 use crate::style_attach::IntoStyleProp;
 
+/// A `Value<T>` for an `Option<T>` slot that is set.
+fn some_value<T: 'static>(v: Value<T>) -> Value<Option<T>> {
+    match v {
+        Value::Const(v) => Value::Const(Some(v)),
+        Value::Dyn(f) => Value::Dyn(Box::new(move || Some(f()))),
+    }
+}
+
 /// Start a `toggle` (controlled): `value` is the source of truth,
 /// `on_change` reports native flips.
 pub fn toggle() -> ToggleBuilder {
@@ -31,7 +38,7 @@ pub fn toggle() -> ToggleBuilder {
             on_change: Rc::new(|_| {}),
             disabled: None,
             style: None,
-            a11y: AccessibilityProps::default(),
+            a11y: Default::default(),
             ref_fill: None,
         },
     }
@@ -57,8 +64,8 @@ impl ToggleBuilder {
         self
     }
 
-    pub fn a11y(mut self, a11y: AccessibilityProps) -> Self {
-        self.prim.a11y = a11y;
+    pub fn a11y(mut self, a11y: impl Into<crate::a11y_prop::A11yProp>) -> Self {
+        self.prim.a11y = a11y.into();
         self
     }
 
@@ -96,12 +103,12 @@ pub fn slider() -> SliderBuilder {
             test_id: None,
             value: Value::Const(0.0),
             on_change: Rc::new(|_| {}),
-            min: 0.0,
-            max: 1.0,
+            min: Value::Const(0.0),
+            max: Value::Const(1.0),
             step: None,
             disabled: None,
             style: None,
-            a11y: AccessibilityProps::default(),
+            a11y: Default::default(),
             ref_fill: None,
         },
     }
@@ -122,17 +129,17 @@ impl SliderBuilder {
         self
     }
 
-    /// Inclusive min/max.
-    pub fn range(mut self, min: f32, max: f32) -> Self {
-        self.prim.min = min;
-        self.prim.max = max;
+    /// Inclusive min/max. Live.
+    pub fn range(mut self, min: impl IntoValue<f32>, max: impl IntoValue<f32>) -> Self {
+        self.prim.min = min.into_value();
+        self.prim.max = max.into_value();
         self
     }
 
     /// Discrete step (values snap before dispatch, uniformly across
-    /// backends).
-    pub fn step(mut self, step: f32) -> Self {
-        self.prim.step = Some(step);
+    /// backends). Live.
+    pub fn step(mut self, step: impl IntoValue<f32>) -> Self {
+        self.prim.step = Some(step.into_value());
         self
     }
 
@@ -141,8 +148,8 @@ impl SliderBuilder {
         self
     }
 
-    pub fn a11y(mut self, a11y: AccessibilityProps) -> Self {
-        self.prim.a11y = a11y;
+    pub fn a11y(mut self, a11y: impl Into<crate::a11y_prop::A11yProp>) -> Self {
+        self.prim.a11y = a11y.into();
         self
     }
 
@@ -179,7 +186,7 @@ pub fn activity_indicator() -> ActivityIndicatorBuilder {
             size: Value::Const(ActivityIndicatorSize::default()),
             color: None,
             style: None,
-            a11y: AccessibilityProps::default(),
+            a11y: Default::default(),
             ref_fill: None,
         },
     }
@@ -190,8 +197,9 @@ pub struct ActivityIndicatorBuilder {
 }
 
 impl ActivityIndicatorBuilder {
-    pub fn size(mut self, size: ActivityIndicatorSize) -> Self {
-        self.prim.size = Value::Const(size);
+    /// The spinner's size. Live.
+    pub fn size(mut self, size: impl IntoValue<ActivityIndicatorSize>) -> Self {
+        self.prim.size = size.into_value();
         self
     }
 
@@ -201,8 +209,9 @@ impl ActivityIndicatorBuilder {
         self
     }
 
-    pub fn color(mut self, color: Color) -> Self {
-        self.prim.color = Some(color);
+    /// The spinner's colour. Live.
+    pub fn color(mut self, color: impl IntoValue<Color>) -> Self {
+        self.prim.color = Some(color.into_value());
         self
     }
 
@@ -211,8 +220,8 @@ impl ActivityIndicatorBuilder {
         self
     }
 
-    pub fn a11y(mut self, a11y: AccessibilityProps) -> Self {
-        self.prim.a11y = a11y;
+    pub fn a11y(mut self, a11y: impl Into<crate::a11y_prop::A11yProp>) -> Self {
+        self.prim.a11y = a11y.into();
         self
     }
 
@@ -254,7 +263,7 @@ pub fn text_input() -> TextInputBuilder {
             autofocus: false,
             disabled: None,
             style: None,
-            a11y: AccessibilityProps::default(),
+            a11y: Default::default(),
             ref_fill: None,
         },
     }
@@ -305,9 +314,9 @@ impl TextInputBuilder {
         self
     }
 
-    /// Static placeholder.
-    pub fn placeholder(mut self, text: impl Into<String>) -> Self {
-        self.prim.placeholder = Value::Const(Some(text.into()));
+    /// The placeholder. Live.
+    pub fn placeholder(mut self, text: impl IntoValue<String>) -> Self {
+        self.prim.placeholder = some_value(text.into_value());
         self
     }
 
@@ -385,8 +394,8 @@ impl TextInputBuilder {
         self
     }
 
-    pub fn a11y(mut self, a11y: AccessibilityProps) -> Self {
-        self.prim.a11y = a11y;
+    pub fn a11y(mut self, a11y: impl Into<crate::a11y_prop::A11yProp>) -> Self {
+        self.prim.a11y = a11y.into();
         self
     }
 
@@ -401,6 +410,7 @@ impl TextInputBuilder {
     /// Focus the field once, right after it mounts (HTML `autofocus`).
     /// Mount-time only; the last autofocus field mounted wins. See
     /// [`TextInputPrim::autofocus`](crate::prims::TextInputPrim::autofocus).
+    /// Set once at mount.
     pub fn autofocus(mut self, autofocus: bool) -> Self {
         self.prim.autofocus = autofocus;
         self
@@ -435,16 +445,16 @@ pub fn text_area() -> TextAreaBuilder {
             on_key_down: None,
             on_selection_change: None,
             on_paste: None,
-            placeholder: None,
+            placeholder: Value::Const(None),
             placeholder_color: Value::Const(None),
-            wrap: true,
+            wrap: Value::Const(true),
             min_rows: None,
             max_rows: None,
             return_key: Value::Const(ReturnKey::Default),
             autofocus: false,
             disabled: None,
             style: None,
-            a11y: AccessibilityProps::default(),
+            a11y: Default::default(),
             ref_fill: None,
         },
     }
@@ -485,8 +495,9 @@ impl TextAreaBuilder {
         self
     }
 
-    pub fn placeholder(mut self, text: impl Into<String>) -> Self {
-        self.prim.placeholder = Some(text.into());
+    /// The placeholder. Live.
+    pub fn placeholder(mut self, text: impl IntoValue<String>) -> Self {
+        self.prim.placeholder = some_value(text.into_value());
         self
     }
 
@@ -502,18 +513,21 @@ impl TextAreaBuilder {
         self
     }
 
-    pub fn wrap(mut self, wrap: bool) -> Self {
-        self.prim.wrap = wrap;
+    /// Soft-wrap long lines (the default). Live.
+    pub fn wrap(mut self, wrap: impl IntoValue<bool>) -> Self {
+        self.prim.wrap = wrap.into_value();
         self
     }
 
-    pub fn min_rows(mut self, rows: u32) -> Self {
-        self.prim.min_rows = Some(rows);
+    /// The autogrow floor, in rows. Live.
+    pub fn min_rows(mut self, rows: impl IntoValue<u32>) -> Self {
+        self.prim.min_rows = Some(rows.into_value());
         self
     }
 
-    pub fn max_rows(mut self, rows: u32) -> Self {
-        self.prim.max_rows = Some(rows);
+    /// The autogrow ceiling, in rows. Live.
+    pub fn max_rows(mut self, rows: impl IntoValue<u32>) -> Self {
+        self.prim.max_rows = Some(rows.into_value());
         self
     }
 
@@ -536,8 +550,8 @@ impl TextAreaBuilder {
         self
     }
 
-    pub fn a11y(mut self, a11y: AccessibilityProps) -> Self {
-        self.prim.a11y = a11y;
+    pub fn a11y(mut self, a11y: impl Into<crate::a11y_prop::A11yProp>) -> Self {
+        self.prim.a11y = a11y.into();
         self
     }
 
@@ -552,6 +566,7 @@ impl TextAreaBuilder {
     /// Focus the field once, right after it mounts (HTML `autofocus`).
     /// Mount-time only; the last autofocus field mounted wins. See
     /// [`TextInputPrim::autofocus`](crate::prims::TextInputPrim::autofocus).
+    /// Set once at mount.
     pub fn autofocus(mut self, autofocus: bool) -> Self {
         self.prim.autofocus = autofocus;
         self

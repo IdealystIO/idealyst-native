@@ -822,6 +822,21 @@
          * away). `end` turns on end anchoring; the observers work in
          * either mode.
          */
+        /** Live overscan, lanes and spacing. The axis is fixed at mount. */
+        setLayout(overscan, lanesFixed, lanesMinCross, mainSpacing, crossSpacing) {
+            this.cb.overscan = +overscan;
+            this.lanesFixed = lanesFixed != null ? Math.max(1, lanesFixed | 0) : null;
+            this.lanesMinCross = lanesMinCross != null ? +lanesMinCross : null;
+            this.mainSpacing = +mainSpacing || 0;
+            this.crossSpacing = +crossSpacing || 0;
+            this.dataChanged();
+        }
+
+        /** Live `start_reached_threshold`; the next scroll sample uses it. */
+        setStartThreshold(px) {
+            this._startThreshold = Math.max(0, +px || 0);
+        }
+
         configureAnchor(end, startThreshold, onStartReached, onAtEnd) {
             this.endMode = !!end;
             this._startThreshold = Math.max(0, +startThreshold || 0);

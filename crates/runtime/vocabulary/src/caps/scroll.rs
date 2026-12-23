@@ -16,6 +16,14 @@ use super::ExternalOps;
 /// `set_node_scroll` live here with the scrolling capability rather than
 /// on the navigator).
 pub trait ScrollOps: Host {
+    /// A live `end_reached_threshold`, on a node already passed to
+    /// [`observe_scroll_end`](Self::observe_scroll_end) (a `scroll_view` or a
+    /// `flat_list`). Only sent while that observer exists.
+    #[allow(unused_variables)]
+    fn update_scroll_end_threshold(&mut self, node: &Self::Node, px: f32) {
+        unimplemented!("update_scroll_end_threshold not implemented for this backend")
+    }
+
     /// Create a scrolling container. `axis` selects which axes scroll —
     /// a [`ScrollAxis::Both`] scroller pans freely in two dimensions,
     /// lays its content out unbounded on both (call
@@ -135,6 +143,14 @@ pub trait ScrollOps: Host {
 /// The style service's safe-area effect picks padding for views and
 /// content insets for scroll views.
 pub trait SafeAreaOps: Host {
+    /// A live `keyboard_avoiding_view` `behavior` / `animated`: replace the
+    /// settings of a node already passed to
+    /// [`mark_keyboard_avoiding`](Self::mark_keyboard_avoiding).
+    #[allow(unused_variables)]
+    fn update_keyboard_avoiding(&mut self, node: &Self::Node, avoid: runtime_shared::KeyboardAvoid) {
+        unimplemented!("update_keyboard_avoiding not implemented for this backend")
+    }
+
     /// Add the platform's safe-area insets to the flagged sides'
     /// padding (combining with author padding, not clobbering).
     #[allow(unused_variables)]
@@ -166,6 +182,20 @@ pub trait SafeAreaOps: Host {
 /// rendering over framework-mounted rows. Mounted by
 /// `handlers/virtualizer.rs`.
 pub trait VirtualizerOps: ExternalOps {
+    /// A live `overscan`, `lanes`, `gap` or `spacing`. `layout.axis` is
+    /// fixed at creation and never changes here.
+    #[allow(unused_variables)]
+    fn update_virtualizer_layout(&mut self, node: &Self::Node, overscan: f32, layout: primitives::virtualizer::VirtualLayout) {
+        unimplemented!("update_virtualizer_layout not implemented for this backend")
+    }
+
+    /// A live `start_reached_threshold`, on a list configured through
+    /// [`configure_virtualizer_anchor`](Self::configure_virtualizer_anchor).
+    #[allow(unused_variables)]
+    fn update_virtualizer_start_threshold(&mut self, node: &Self::Node, px: f32) {
+        unimplemented!("update_virtualizer_start_threshold not implemented for this backend")
+    }
+
     /// Create a virtualized list; the backend owns the visible-window
     /// math and calls the callback bundle to mount/release rows.
     #[allow(unused_variables)]

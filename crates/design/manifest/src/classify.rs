@@ -125,7 +125,11 @@ fn by_type(ty: &str) -> Option<(PropKind, Data)> {
         "Option<Ref<...Handle>>" => {
             (PropKind::Opaque, no(Handle, "`bind` hands out an element handle, which is not data"))
         }
-        _ => return by_pattern(ty),
+        // A live prop classifies as the value it takes.
+        _ => match ty.strip_prefix("impl IntoValue<").and_then(|t| t.strip_suffix('>')) {
+            Some(inner) => return by_type(inner),
+            None => return by_pattern(ty),
+        },
     })
 }
 

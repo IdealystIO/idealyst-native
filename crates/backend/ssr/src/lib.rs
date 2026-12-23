@@ -426,6 +426,20 @@ pub(crate) fn mark_selectable(node: &NodeRef) {
     add_inline_style(node, "user-select", "text");
 }
 
+/// Take [`mark_selectable`] back off, for a live `selectable` going false.
+pub(crate) fn unmark_selectable(node: &NodeRef) {
+    let mut n = node.borrow_mut();
+    let Some(style) = n.style.take() else { return };
+    let kept: Vec<&str> = style
+        .split(';')
+        .map(str::trim)
+        .filter(|d| !d.is_empty() && !d.starts_with("user-select:") && !d.starts_with("-webkit-user-select:"))
+        .collect();
+    if !kept.is_empty() {
+        n.style = Some(kept.join("; "));
+    }
+}
+
 fn serialize(node: &NodeRef, out: &mut String) {
     let n = node.borrow();
     out.push('<');

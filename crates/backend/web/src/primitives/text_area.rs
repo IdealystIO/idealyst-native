@@ -169,6 +169,61 @@ pub(crate) fn create(
     textarea.unchecked_into::<Node>()
 }
 
+/// A live `placeholder`; `None` clears it.
+pub(crate) fn update_placeholder(node: &Node, placeholder: Option<&str>) {
+    if let Some(textarea) = node.dyn_ref::<web_glue::dom::HtmlTextAreaElement>() {
+        textarea.set_placeholder(placeholder.unwrap_or(""));
+    }
+}
+
+/// Live `wrap` / `min_rows` / `max_rows`: what [`create`] writes for them,
+/// property by property (the style attribute also holds the author's inline
+/// layer), then a new fit.
+pub(crate) fn update_layout(node: &Node, wrap: bool, min_rows: Option<u32>, max_rows: Option<u32>) {
+    let Some(textarea) = node.dyn_ref::<web_glue::dom::HtmlTextAreaElement>() else { return };
+    let style = textarea.style();
+    const WRAPPING: [(&str, &str); 5] = [
+        ("white-space", "pre-wrap"),
+        ("overflow-wrap", "break-word"),
+        ("word-break", "break-word"),
+        ("overflow-x", "hidden"),
+        ("overflow-y", "hidden"),
+    ];
+    const UNWRAPPED: [(&str, &str); 3] = [("border", "0"), ("outline", "none"), ("white-space", "pre")];
+    const CODE_ATTRS: [&str; 4] = ["spellcheck", "autocapitalize", "autocorrect", "autocomplete"];
+    // Only on a change: a row-bound update must not disturb the box.
+    if wrap != (textarea.wrap() != "off") {
+        for (name, _) in WRAPPING.iter().chain(&UNWRAPPED) {
+            let _ = style.remove_property(name);
+        }
+        let _ = style.remove_property("height");
+        let declarations: &[(&str, &str)] = if wrap { &WRAPPING } else { &UNWRAPPED };
+        for (name, value) in declarations {
+            let _ = style.set_property(name, value);
+        }
+        let _ = textarea.set_attribute("wrap", if wrap { "soft" } else { "off" });
+        for attr in CODE_ATTRS {
+            let _ = if wrap {
+                textarea.remove_attribute(attr)
+            } else if attr == "spellcheck" {
+                textarea.set_attribute(attr, "false")
+            } else {
+                textarea.set_attribute(attr, "off")
+            };
+        }
+        if wrap {
+            textarea.set_rows(1);
+        }
+    }
+    for (attr, rows) in [("data-min-rows", min_rows), ("data-max-rows", max_rows)] {
+        let _ = match rows {
+            Some(r) => textarea.set_attribute(attr, &r.to_string()),
+            None => textarea.remove_attribute(attr),
+        };
+    }
+    autosize(textarea);
+}
+
 /// Emulate the intrinsic content-height that native toolkits get from a
 /// measure function: fit a wrapping textarea's height to its content so
 /// the box grows and shrinks with the text, bounded by the element's

@@ -57,17 +57,37 @@ pub(crate) fn lands_on_text_entry(ev: &web_glue::dom::Event) -> bool {
     matches!(el.closest(TEXT_ENTRY), Ok(Some(_)))
 }
 
+/// Set while the region keeps focus; the listener checks it, so a live
+/// `preserves_focus` can turn the region off.
+const ACTIVE: &str = "data-iy-preserves-focus";
+/// Set once the listener is on the element.
+const WIRED: &str = "data-iy-focus-wired";
+
 pub(crate) fn mark(b: &mut WebBackend, node: &Node) {
+    set(b, node, true)
+}
+
+pub(crate) fn set(b: &mut WebBackend, node: &Node, preserve: bool) {
     let el: web_glue::dom::Element = match node.clone().dyn_into() {
         Ok(e) => e,
         Err(_) => return,
     };
+    if !preserve {
+        let _ = el.remove_attribute(ACTIVE);
+        return;
+    }
+    let _ = el.set_attribute(ACTIVE, "");
+    if el.has_attribute(WIRED) {
+        return;
+    }
+    let _ = el.set_attribute(WIRED, "");
+    let region = el.clone();
     let id = b.node_id(node);
     // `capture = true`: pressables install a bubble-phase `pointerdown`
     // listener that calls `stopPropagation`, so a bubble listener here would
     // never see a press that starts on a row.
     b.track_listener(id, &el, "pointerdown", true, move |ev| {
-        if lands_on_text_entry(&ev) {
+        if !region.has_attribute(ACTIVE) || lands_on_text_entry(&ev) {
             return;
         }
         ev.prevent_default();

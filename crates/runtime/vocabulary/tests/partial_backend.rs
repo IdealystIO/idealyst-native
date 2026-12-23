@@ -71,6 +71,7 @@ impl caps::AppEnvOps for Partial {}
 impl caps::InputOps for Partial {}
 impl caps::SafeAreaOps for Partial {}
 impl caps::IntrospectionOps for Partial {}
+impl caps::A11yOps for Partial {}
 
 #[test]
 fn regression_a_partial_backend_registers_and_mounts_the_primitives_it_has() {

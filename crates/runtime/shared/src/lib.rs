@@ -115,6 +115,7 @@ pub mod num;
 pub mod page_meta;
 #[doc(hidden)]
 pub mod viewport;
+mod value_props;
 pub mod scheduling;
 pub mod session;
 pub mod time;

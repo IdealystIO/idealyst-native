@@ -64,6 +64,9 @@ pub struct SceneModel {
     /// A node's latest `SetAnchor`, `SetScrollMarginTop` and
     /// `SetScrollPaddingTop`, keyed by node and which of the three.
     node_anchor: HashMap<(NodeId, u8), Command>,
+    /// A node's latest live-prop update that no `Create*` or other map
+    /// carries, keyed by node and [`live_slot`].
+    node_live: HashMap<(NodeId, u8), Command>,
     /// Per-node `SetDisabled` value.
     node_disabled: HashMap<NodeId, bool>,
     /// A focusable view's latest `InstallOwnFocusHandler`,
@@ -176,6 +179,26 @@ pub struct SceneModel {
     /// deduped by content (navigator chrome registers the same layout sheet
     /// on every navigator).
     raw_css: Vec<String>,
+}
+
+const LIVE_SLOTS: u8 = 11;
+
+/// Which of a node's live-prop updates `cmd` is (see `SceneModel::node_live`).
+fn live_slot(cmd: &Command) -> u8 {
+    match cmd {
+        Command::SetPreservesFocus { .. } => 0,
+        Command::SetPressableActivation { .. } => 1,
+        Command::UpdateVirtualizerLayout { .. } => 2,
+        Command::UpdateTextAreaPlaceholder { .. } => 3,
+        Command::UpdateTextAreaLayout { .. } => 4,
+        Command::UpdateActivityIndicatorColor { .. } => 5,
+        Command::SetTextSelectable { .. } => 6,
+        Command::UpdateButtonIcons { .. } => 7,
+        Command::UpdateLinkNewTab { .. } => 8,
+        Command::UpdatePortalTarget { .. } => 9,
+        Command::UpdatePortalTrapFocus { .. } => 10,
+        other => unreachable!("not a live-prop update: {other:?}"),
+    }
 }
 
 /// A focusable view's retained commands (see `SceneModel::node_focus`).
@@ -455,6 +478,41 @@ impl SceneModel {
             }
             Command::SetScrollPaddingTop { node, .. } => {
                 self.node_anchor.insert((*node, 2), cmd.clone());
+            }
+            Command::SetPreservesFocus { node, .. }
+            | Command::SetPressableActivation { node, .. }
+            | Command::UpdateVirtualizerLayout { node, .. }
+            | Command::UpdateTextAreaPlaceholder { node, .. }
+            | Command::UpdateTextAreaLayout { node, .. }
+            | Command::UpdateActivityIndicatorColor { node, .. }
+            | Command::SetTextSelectable { node, .. }
+            | Command::UpdateButtonIcons { node, .. }
+            | Command::UpdateLinkNewTab { node, .. }
+            | Command::UpdatePortalTarget { node, .. }
+            | Command::UpdatePortalTrapFocus { node, .. } => {
+                self.node_live.insert((*node, live_slot(cmd)), cmd.clone());
+            }
+            // The range goes into the create, so the replayed value isn't
+            // clamped by the mount-time one.
+            Command::UpdateSliderRange { node, min, max, step } => {
+                if let Some(Command::CreateSlider { min: lo, max: hi, step: s, .. }) =
+                    self.node_create.get_mut(node)
+                {
+                    (*lo, *hi, *s) = (*min, *max, *step);
+                }
+            }
+            Command::UpdateKeyboardAvoiding { node, behavior, animated } => {
+                self.node_keyboard_avoid.insert(
+                    *node,
+                    Command::MarkKeyboardAvoiding { node: *node, behavior: *behavior, animated: *animated },
+                );
+            }
+            Command::UpdateVirtualizerStartThreshold { node, px } => {
+                if let Some(Command::ConfigureVirtualizerAnchor { start_reached_threshold, .. }) =
+                    self.node_virtualizer_anchor.get_mut(node)
+                {
+                    *start_reached_threshold = *px;
+                }
             }
             Command::AttachStates { node } => {
                 self.node_attach_states.insert(*node);
@@ -790,6 +848,7 @@ impl SceneModel {
         }
         self.node_attach_states.remove(&node);
         self.node_disabled.remove(&node);
+        self.node_live.retain(|(n, _), _| *n != node);
         self.node_focus.remove(&node);
         self.node_presence.remove(&node);
         self.node_icon_stroke.remove(&node);
@@ -1067,6 +1126,14 @@ impl SceneModel {
                     a11y: a11y.clone(),
                     inferred_role: *inferred_role,
                 });
+            }
+        }
+        // 4f½. Latest live-prop updates, in a fixed order per node.
+        for id in &node_ids {
+            for slot in 0..LIVE_SLOTS {
+                if let Some(cmd) = self.node_live.get(&(*id, slot)) {
+                    out.push(cmd.clone());
+                }
             }
         }
         // 4g. Safe-area opt-in. Re-applied after Create so the client

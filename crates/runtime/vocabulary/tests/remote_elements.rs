@@ -134,6 +134,78 @@ fn script(remote: bool) -> Vec<Vec<String>> {
     steps
 }
 
+/// Every live setter added by spec 3868 §9.5, from one bool.
+fn live_props(on: Signal<bool>) -> Element {
+    use runtime_shared::primitives::link::LinkTarget;
+    use runtime_shared::primitives::portal::ViewportPlacement;
+    use runtime_shared::PressActivation;
+    use runtime_vocabulary::builders::{activity_indicator, link, overlay, slider, text_area};
+    let pick = move |a: &'static str, b: &'static str| move || if on.get() { b.to_string() } else { a.to_string() };
+    view()
+        .preserves_focus(move || on.get())
+        .child(text().content("x").selectable(move || on.get()))
+        .child(
+            pressable(|| {})
+                .activation(move || if on.get() { PressActivation::Down } else { PressActivation::Release }),
+        )
+        .child(slider().range(0.0, move || if on.get() { 40.0 } else { 1.0 }))
+        .child(activity_indicator().color(move || {
+            runtime_shared::Color(if on.get() { "#f00" } else { "#00f" }.into())
+        }))
+        .child(link().on_activate(|| {}).url("/next").target(move || {
+            if on.get() {
+                LinkTarget::NewTab
+            } else {
+                LinkTarget::SameWindow
+            }
+        }))
+        .child(text_area().placeholder(pick("before", "after")).wrap(move || !on.get()))
+        .child(overlay().placement(move || {
+            if on.get() {
+                ViewportPlacement::Bottom
+            } else {
+                ViewportPlacement::Center
+            }
+        }))
+        .build()
+}
+
+#[test]
+fn live_setters_keep_updating_across_the_codec() {
+    let script = |remote: bool| {
+        let h = Harness::new();
+        let on = h.world.enter(|| signal(false));
+        let tree = h.world.enter(|| live_props(on));
+        let tree = if remote { cross(tree) } else { tree };
+        let realized = h.mount(tree);
+        h.flush();
+        let mounted = h.take_log();
+        on.set(true);
+        h.flush();
+        let updated = h.take_log();
+        drop(realized);
+        h.flush();
+        (mounted, updated)
+    };
+    let native = script(false);
+    let remote = script(true);
+    assert_eq!(remote, native);
+    let updated = remote.1.join("\n");
+    for op in [
+        "set_preserves_focus",
+        "set_text_selectable",
+        "set_pressable_activation",
+        "update_slider_range",
+        "update_activity_indicator_color",
+        "update_link_new_tab",
+        "update_text_area_placeholder",
+        "update_text_area_layout",
+        "update_portal_target",
+    ] {
+        assert!(updated.contains(op), "{op} did not fire after the change:\n{updated}");
+    }
+}
+
 #[test]
 fn a_crossed_tree_drives_the_backend_exactly_like_the_native_one() {
     let native = script(false);

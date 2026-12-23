@@ -409,6 +409,54 @@ struct WebPortalOps;
 impl PortalOps for WebPortalOps {}
 
 // ---------------------------------------------------------------------------
+// Live props
+// ---------------------------------------------------------------------------
+
+/// The properties a placement writes (viewport table, anchor styles and the
+/// measured reposition), cleared before the next placement's.
+const PLACEMENT_PROPS: [&str; 10] = [
+    "top", "left", "right", "bottom", "inset", "transform", "width", "max-width", "display",
+    "grid-template-columns",
+];
+
+/// `PortalOps::update_portal_target`: re-place the portal, and replace its
+/// anchor tracking. Other inline styles on the root are left alone.
+pub(crate) fn update_target(b: &mut WebBackend, node: &Node, target: PortalTarget) {
+    let Some(root) = node.dyn_ref::<web_glue::dom::Element>() else { return };
+    let Some(id) = portal_layer(root) else { return };
+    let style = root.unchecked_ref::<web_glue::dom::HtmlElement>().style();
+    for property in PLACEMENT_PROPS {
+        let _ = style.remove_property(property);
+    }
+    for declaration in position_styles_for_target(&target).split(';') {
+        if let Some((name, value)) = declaration.split_once(':') {
+            let _ = style.set_property(name.trim(), value.trim());
+        }
+    }
+    let Some(instance) = b.portal_instances.get_mut(&id) else { return };
+    let (scroll, resize, measure, watch) = match &target {
+        PortalTarget::Anchor { target, side, align, offset, collision_insets } => {
+            install_anchor_reposition(root, target.clone(), *side, *align, *offset, *collision_insets)
+        }
+        _ => (None, None, None, None),
+    };
+    instance.reposition_scroll_handler = scroll;
+    instance.reposition_resize_handler = resize;
+    instance.initial_measure_task = measure;
+    instance.content_resize_watch = watch;
+}
+
+/// `PortalOps::update_portal_trap_focus`.
+pub(crate) fn update_trap_focus(b: &mut WebBackend, node: &Node, trap: bool) {
+    let Some(root) = node.dyn_ref::<web_glue::dom::Element>() else { return };
+    let Some(id) = portal_layer(root) else { return };
+    let handler = if trap { install_focus_trap(&b.doc, root.clone()) } else { None };
+    if let Some(instance) = b.portal_instances.get_mut(&id) {
+        instance.focus_trap_handler = handler;
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Positioning
 // ---------------------------------------------------------------------------
 

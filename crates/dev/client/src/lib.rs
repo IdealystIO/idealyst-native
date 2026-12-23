@@ -269,6 +269,8 @@ where
     /// Shells that don't share use [`Self::new`], which wraps internally.
     backend: Rc<RefCell<B>>,
     nodes: HashMap<NodeId, B::Node>,
+    /// Each pressable's press, for a `SetPressableActivation`.
+    pressables: HashMap<NodeId, Rc<dyn Fn()>>,
     /// Command shapes whose replay failure has already been reported.
     ///
     /// The failures that reach here are structural (an unimplemented
@@ -384,6 +386,7 @@ where
             graphics_registry: GraphicsRegistry::new(),
             navigators: HashMap::new(),
             virtualizers: HashMap::new(),
+            pressables: HashMap::new(),
             inserted_edges: std::collections::HashSet::new(),
             text_content: HashMap::new(),
             button_labels: HashMap::new(),
@@ -404,6 +407,7 @@ where
     fn forget_nodes(&mut self, gone: &std::collections::HashSet<NodeId>) {
         for node in gone {
             self.nodes.remove(node);
+            self.pressables.remove(node);
             self.text_content.remove(node);
             self.button_labels.remove(node);
             self.navigators.remove(node);
@@ -671,6 +675,7 @@ where
             Command::CreatePressable { id, on_click, a11y, on_down } => {
                 if self.nodes.contains_key(&id) { return Ok(()); }
                 let cb = self.handler_unit(on_click);
+                self.pressables.insert(id, cb.clone());
                 let a11y = self.a11y_props(a11y);
                 let node = if on_down {
                     self.backend.borrow_mut().create_pressable_on_down(cb, &a11y)
@@ -919,39 +924,7 @@ where
                 trap_focus,
                 a11y,
             } => {
-                use runtime_shared::primitives::portal::{
-                    ElementAlign, ElementSide, PortalTarget, ViewportPlacement,
-                };
-                // runtime-server doesn't have a way to reconstruct a live
-                // `AnchorTarget` from a wire `NodeId` — that would
-                // need a bidirectional rect-query plumbed through
-                // the wire. For Anchor variants we collapse to a
-                // centered viewport portal so it still mounts
-                // visibly; popovers/tooltips that need real
-                // anchoring should be authored against a runtime
-                // backend, not over runtime-server.
-                let portal_target = match target {
-                    wire::WirePortalTarget::Viewport(p) => {
-                        let placement = match p {
-                            wire::WireViewportPlacement::Center => ViewportPlacement::Center,
-                            wire::WireViewportPlacement::Top => ViewportPlacement::Top,
-                            wire::WireViewportPlacement::Bottom => ViewportPlacement::Bottom,
-                            wire::WireViewportPlacement::Left => ViewportPlacement::Left,
-                            wire::WireViewportPlacement::Right => ViewportPlacement::Right,
-                            wire::WireViewportPlacement::FullScreen => {
-                                ViewportPlacement::FullScreen
-                            }
-                        };
-                        PortalTarget::Viewport(placement)
-                    }
-                    wire::WirePortalTarget::Anchor { .. } => {
-                        let _ = (ElementSide::Below, ElementAlign::Start);
-                        PortalTarget::Viewport(ViewportPlacement::Center)
-                    }
-                    wire::WirePortalTarget::Named(_) => {
-                        PortalTarget::Viewport(ViewportPlacement::Center)
-                    }
-                };
+                let portal_target = portal_target(target);
                 let dismiss_cb: Option<Rc<dyn Fn()>> =
                     on_dismiss.map(|h| self.handler_unit(h));
                 if self.nodes.contains_key(&id) { return Ok(()); }
@@ -1064,6 +1037,75 @@ where
             Command::UpdateImageSrc { node, src } => {
                 let n = self.nodes.get(&node).ok_or(ReplayError::UnknownNode(node))?.clone();
                 self.backend.borrow_mut().update_image_src(&n, &src);
+            }
+            Command::SetPreservesFocus { node, preserve } => {
+                let n = self.lookup_node(node)?;
+                self.backend.borrow_mut().set_preserves_focus(&n, preserve);
+            }
+            Command::SetPressableActivation { node, on_down } => {
+                let n = self.lookup_node(node)?;
+                let press = self.pressables.get(&node).ok_or(ReplayError::UnknownNode(node))?.clone();
+                let activation = if on_down {
+                    runtime_shared::PressActivation::Down
+                } else {
+                    runtime_shared::PressActivation::Release
+                };
+                self.backend.borrow_mut().set_pressable_activation(&n, press, activation);
+            }
+            Command::UpdateKeyboardAvoiding { node, behavior, animated } => {
+                let n = self.lookup_node(node)?;
+                self.backend
+                    .borrow_mut()
+                    .update_keyboard_avoiding(&n, keyboard_avoid(behavior, animated));
+            }
+            Command::UpdateVirtualizerLayout { node, overscan, layout } => {
+                let n = self.lookup_node(node)?;
+                self.backend
+                    .borrow_mut()
+                    .update_virtualizer_layout(&n, overscan, convert::wire_virtual_layout(layout));
+            }
+            Command::UpdateVirtualizerStartThreshold { node, px } => {
+                let n = self.lookup_node(node)?;
+                self.backend.borrow_mut().update_virtualizer_start_threshold(&n, px);
+            }
+            Command::UpdateTextAreaPlaceholder { node, placeholder } => {
+                let n = self.lookup_node(node)?;
+                self.backend.borrow_mut().update_text_area_placeholder(&n, placeholder.as_deref());
+            }
+            Command::UpdateTextAreaLayout { node, wrap, min_rows, max_rows } => {
+                let n = self.lookup_node(node)?;
+                self.backend.borrow_mut().update_text_area_layout(&n, wrap, min_rows, max_rows);
+            }
+            Command::UpdateSliderRange { node, min, max, step } => {
+                let n = self.lookup_node(node)?;
+                self.backend.borrow_mut().update_slider_range(&n, min, max, step);
+            }
+            Command::UpdateActivityIndicatorColor { node, color } => {
+                let n = self.lookup_node(node)?;
+                let color = color.map(|c| runtime_shared::Color(c.0));
+                self.backend.borrow_mut().update_activity_indicator_color(&n, color.as_ref());
+            }
+            Command::SetTextSelectable { node, selectable } => {
+                let n = self.lookup_node(node)?;
+                self.backend.borrow_mut().set_text_selectable(&n, selectable);
+            }
+            Command::UpdateButtonIcons { node, leading_icon, trailing_icon } => {
+                let n = self.lookup_node(node)?;
+                let leading = leading_icon.map(convert::wire_icon_to_static);
+                let trailing = trailing_icon.map(convert::wire_icon_to_static);
+                self.backend.borrow_mut().update_button_icons(&n, leading.as_ref(), trailing.as_ref());
+            }
+            Command::UpdateLinkNewTab { node, new_tab } => {
+                let n = self.lookup_node(node)?;
+                self.backend.borrow_mut().update_link_new_tab(&n, new_tab);
+            }
+            Command::UpdatePortalTarget { node, target } => {
+                let n = self.lookup_node(node)?;
+                self.backend.borrow_mut().update_portal_target(&n, portal_target(target));
+            }
+            Command::UpdatePortalTrapFocus { node, trap_focus } => {
+                let n = self.lookup_node(node)?;
+                self.backend.borrow_mut().update_portal_trap_focus(&n, trap_focus);
             }
             Command::UpdateLinkUrl { node, url } => {
                 let n = self.nodes.get(&node).ok_or(ReplayError::UnknownNode(node))?.clone();
@@ -1211,18 +1253,7 @@ where
             }
             Command::MarkKeyboardAvoiding { node, behavior, animated } => {
                 let n = self.nodes.get(&node).ok_or(ReplayError::UnknownNode(node))?.clone();
-                self.backend.borrow_mut().mark_keyboard_avoiding(
-                    &n,
-                    runtime_shared::KeyboardAvoid {
-                        // 1 = Translate; 0 and any byte a newer peer invents
-                        // read as the default, Padding.
-                        behavior: match behavior {
-                            1 => runtime_shared::KeyboardAvoidBehavior::Translate,
-                            _ => runtime_shared::KeyboardAvoidBehavior::Padding,
-                        },
-                        animated,
-                    },
-                );
+                self.backend.borrow_mut().mark_keyboard_avoiding(&n, keyboard_avoid(behavior, animated));
             }
 
             // --- Animation ticks (per-frame, high-frequency) ---
@@ -2365,4 +2396,38 @@ mod replay_diagnostics_tests {
         assert!(client.apply_batch(bad()).is_err());
         assert_eq!(client.reported_failures.len(), after_first, "reported once per shape");
     }
+}
+
+/// The wire bytes of `MarkKeyboardAvoiding` / `UpdateKeyboardAvoiding`.
+fn keyboard_avoid(behavior: u8, animated: bool) -> runtime_shared::KeyboardAvoid {
+    runtime_shared::KeyboardAvoid {
+        // 1 = Translate; 0 and any byte a newer peer invents read as the
+        // default, Padding.
+        behavior: match behavior {
+            1 => runtime_shared::KeyboardAvoidBehavior::Translate,
+            _ => runtime_shared::KeyboardAvoidBehavior::Padding,
+        },
+        animated,
+    }
+}
+
+/// A wire portal target on this device. runtime-server can't reconstruct a
+/// live `AnchorTarget` from a wire `NodeId` (that would need a rect query
+/// plumbed back through the wire), so `Anchor` and `Named` collapse to a
+/// centered viewport portal that still mounts visibly. Popovers that need
+/// real anchoring are authored against a runtime backend.
+fn portal_target(target: wire::WirePortalTarget) -> runtime_shared::primitives::portal::PortalTarget {
+    use runtime_shared::primitives::portal::{PortalTarget, ViewportPlacement};
+    let placement = match target {
+        wire::WirePortalTarget::Viewport(p) => match p {
+            wire::WireViewportPlacement::Center => ViewportPlacement::Center,
+            wire::WireViewportPlacement::Top => ViewportPlacement::Top,
+            wire::WireViewportPlacement::Bottom => ViewportPlacement::Bottom,
+            wire::WireViewportPlacement::Left => ViewportPlacement::Left,
+            wire::WireViewportPlacement::Right => ViewportPlacement::Right,
+            wire::WireViewportPlacement::FullScreen => ViewportPlacement::FullScreen,
+        },
+        wire::WirePortalTarget::Anchor { .. } | wire::WirePortalTarget::Named(_) => ViewportPlacement::Center,
+    };
+    PortalTarget::Viewport(placement)
 }

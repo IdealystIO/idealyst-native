@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use runtime_scene::{Element, MountCx};
 
-use runtime_shared::accessibility::{default_role, AccessibilityTraits, PrimitiveKind};
+use runtime_shared::accessibility::{default_role, PrimitiveKind};
 use runtime_world::{effect, untrack, Value};
 
 use crate::caps::{A11yOps, InputOps, IntrospectionOps, PressableOps, SafeAreaOps, ScrollOps, ViewOps};
@@ -27,10 +27,12 @@ use super::bind_value;
 ///   gaps).
 pub fn mount_view<H>(cx: &mut MountCx<'_, H>, mut prim: ViewPrim, children: Vec<Element>) -> H::Node
 where
-    H: ViewOps + InputOps + StyleServices + SafeAreaOps + IntrospectionOps,
+    H: ViewOps + InputOps + StyleServices + SafeAreaOps + IntrospectionOps + A11yOps,
 {
     let backend = cx.backend().clone();
+    let live_a11y = prim.a11y.resolve();
     let mut node = backend.borrow_mut().create_view(&prim.a11y);
+    super::bind_a11y(&backend, &node, live_a11y, default_role(PrimitiveKind::View), |_| {});
     // Before the children: an anchor's scroller is the one around THIS
     // view (`nav_scroll::innermost_vertical`, read at registration), and a
     // child anchor registering later must not shadow a same-named parent's
@@ -84,16 +86,18 @@ where
         #[cfg(feature = "robot")]
         crate::robot::link_interaction(&_robot);
     }
-    if !prim.safe_area.is_empty() {
-        let (backend, node, sides) = (backend.clone(), node.clone(), prim.safe_area);
-        super::follow_safe_area(sides, move || {
-            backend.borrow_mut().apply_safe_area_padding(&node, sides)
-        });
+    if let Some(sides) = prim.safe_area.map(|s| *s) {
+        if !matches!(sides, Value::Const(s) if s.is_empty()) {
+            let (backend, node) = (backend.clone(), node.clone());
+            super::follow_safe_area_prop(sides, move |sides| {
+                backend.borrow_mut().apply_safe_area_padding(&node, sides)
+            });
+        }
     }
     // After children + style: the backend measures this view's frame to
     // know how much of it the keyboard covers.
     if let Some(avoid) = prim.keyboard_avoid {
-        backend.borrow_mut().mark_keyboard_avoiding(&node, avoid);
+        mount_keyboard_avoid(&backend, &node, *avoid);
     }
     // Input handlers are the longest-lived callbacks a backend holds: they
     // live on gesture recognizers / event controllers whose lifetime the
@@ -115,7 +119,7 @@ where
             crate::robot::attach_touch_action(&_robot, h.clone());
             backend.borrow_mut().install_touch_handler(&node, h);
         }
-        if let Some(h) = prim.on_wheel {
+        if let Some(h) = prim.on_wheel.map(|h| *h) {
             backend
                 .borrow_mut()
                 .install_wheel_handler(&node, alive.wrap_wheel(h));
@@ -130,7 +134,7 @@ where
                 .borrow_mut()
                 .install_focus_handler(&node, focus_transitions(alive.wrap_focus(h)));
         }
-        if let Some(h) = prim.on_file_drop {
+        if let Some(h) = prim.on_file_drop.map(|h| *h) {
             let h = alive.wrap_file_drop(h);
             // The robot's `file_drop` delivers drag phases through this
             // exact handler.
@@ -143,15 +147,13 @@ where
         install_focus_keys(
             &backend,
             &node,
-            focusable,
+            *focusable,
             keys,
             #[cfg(feature = "robot")]
             robot_focused,
         );
     }
-    if prim.preserves_focus {
-        backend.borrow_mut().mark_preserves_focus(&node);
-    }
+    mount_preserves_focus(&backend, &node, prim.preserves_focus.map_or(Value::Const(false), |v| *v));
     if let Some(fill) = prim.ref_fill {
         let handle = backend.borrow().make_view_handle(&node);
         fill(handle);
@@ -166,6 +168,40 @@ where
         }
     }
     node
+}
+
+/// Mark `node` as keyboard avoiding, and follow a live `behavior` /
+/// `animated`.
+fn mount_keyboard_avoid<H: SafeAreaOps + 'static>(
+    backend: &Rc<std::cell::RefCell<H>>,
+    node: &H::Node,
+    avoid: crate::prims::KeyboardAvoidProp,
+) {
+    let crate::prims::KeyboardAvoidProp { behavior, animated } = avoid;
+    let live = matches!(behavior, Value::Dyn(_)) || matches!(animated, Value::Dyn(_));
+    let read = move || runtime_shared::KeyboardAvoid { behavior: behavior.get(), animated: animated.get() };
+    backend.borrow_mut().mark_keyboard_avoiding(node, untrack(&read));
+    if live {
+        let (b, n) = (backend.clone(), node.clone());
+        super::bind_changes(read, move |avoid| b.borrow_mut().update_keyboard_avoiding(&n, *avoid));
+    }
+}
+
+/// `preserves_focus`: a fixed `true` marks the node; a live one turns the
+/// mark on and off.
+fn mount_preserves_focus<H: InputOps + 'static>(
+    backend: &Rc<std::cell::RefCell<H>>,
+    node: &H::Node,
+    preserve: Value<bool>,
+) {
+    match preserve {
+        Value::Const(false) => {}
+        Value::Const(true) => backend.borrow_mut().mark_preserves_focus(node),
+        live @ Value::Dyn(_) => {
+            let (b, n) = (backend.clone(), node.clone());
+            super::bind_dyn(live, move |&p| b.borrow_mut().set_preserves_focus(&n, p));
+        }
+    }
 }
 
 /// A view's in-page anchor: the backend names the node (web/SSR `id`),
@@ -351,16 +387,13 @@ pub fn mount_pressable<H>(
 where
     H: PressableOps + InputOps + StyleServices + IntrospectionOps + A11yOps,
 {
+    // A live `a11y_state` is one more live edit of the props, ORed onto
+    // whatever `a11y_traits` says by then.
     let mut a11y = prim.a11y;
-    let base_traits = a11y.traits;
-    let a11y_state = prim.a11y_state;
-    a11y.traits = base_traits
-        | match &a11y_state {
-            None => AccessibilityTraits::empty(),
-            Some(Value::Const(state)) => *state,
-            // Untracked: the binding below is what subscribes.
-            Some(Value::Dyn(state)) => untrack(state),
-        };
+    if let Some(state) = prim.a11y_state {
+        a11y.set(state, |props, state| props.traits |= state);
+    }
+    let live_a11y = a11y.resolve();
     let shown_traits = Rc::new(Cell::new(a11y.traits));
 
     let (on_press, press_block): (Rc<dyn Fn()>, Option<Rc<Cell<bool>>>) = if prim.disabled.is_some()
@@ -391,16 +424,26 @@ where
     // as the view refuses a user.
     #[cfg(feature = "robot")]
     let robot_click = on_press.clone();
-    let mut node = match prim.activation {
+    let initial_activation = super::initial_of(&prim.activation);
+    // Kept for a live `activation`: rewiring needs the press again.
+    let robot_or_native_press = on_press.clone();
+    let mut node = match initial_activation {
         runtime_shared::PressActivation::Release => backend.borrow_mut().create_pressable(on_press, &a11y),
         runtime_shared::PressActivation::Down => {
             backend.borrow_mut().create_pressable_on_down(on_press, &a11y)
         }
     };
+    if let Value::Dyn(activation) = prim.activation {
+        let (b, n) = (backend.clone(), node.clone());
+        let press = robot_or_native_press;
+        super::bind_changes(activation, move |&a| {
+            b.borrow_mut().set_pressable_activation(&n, press.clone(), a)
+        });
+    }
     #[cfg(feature = "robot")]
     let _robot = {
         let blocked = press_block.clone();
-        let (shown, robot_a11y) = (shown_traits.clone(), a11y.clone());
+        let (shown, robot_role) = (shown_traits.clone(), a11y.role);
         crate::robot::register_mount(
             &backend,
             &node,
@@ -418,7 +461,7 @@ where
                     // What a screen reader is told, read back: mixed is not
                     // checked, as in Playwright's `toBeChecked`.
                     checked: runtime_shared::accessibility::AccessibilityProps {
-                        role: robot_a11y.role,
+                        role: robot_role,
                         traits: shown.get(),
                         ..Default::default()
                     }
@@ -469,20 +512,11 @@ where
             }
         });
     }
-    if let Some(Value::Dyn(state)) = a11y_state {
-        let (b, n) = (backend.clone(), node.clone());
-        let _ = effect(move || {
-            let next = base_traits | state();
-            if shown_traits.replace(next) != next {
-                a11y.traits = next;
-                b.borrow_mut()
-                    .update_accessibility(&n, &a11y, default_role(PrimitiveKind::Pressable));
-            }
-        });
-    }
-    if prim.preserves_focus {
-        backend.borrow_mut().mark_preserves_focus(&node);
-    }
+    let shown = shown_traits.clone();
+    super::bind_a11y(&backend, &node, live_a11y, default_role(PrimitiveKind::Pressable), move |props| {
+        shown.set(props.traits)
+    });
+    mount_preserves_focus(&backend, &node, prim.preserves_focus);
     node
 }
 
@@ -493,11 +527,11 @@ where
 /// `view`) → bounce settings → ref-fill.
 pub fn mount_scroll_view<H>(
     cx: &mut MountCx<'_, H>,
-    prim: ScrollViewPrim,
+    mut prim: ScrollViewPrim,
     children: Vec<Element>,
 ) -> H::Node
 where
-    H: ScrollOps + SafeAreaOps + StyleServices + IntrospectionOps,
+    H: ScrollOps + SafeAreaOps + StyleServices + IntrospectionOps + A11yOps,
 {
     let backend = cx.backend().clone();
     // `on_scroll` is the worst offender for post-teardown delivery: some
@@ -506,21 +540,23 @@ where
     // well after a route change dropped the screen. See `callback_guard`.
     let alive = crate::callback_guard::ScopeAlive::current();
     let on_scroll = alive.wrap2_opt(prim.on_scroll);
+    let live_a11y = prim.a11y.resolve();
     let mut node = backend
         .borrow_mut()
         .create_scroll_view(prim.axis, on_scroll, &prim.a11y);
+    super::bind_a11y(&backend, &node, live_a11y, default_role(PrimitiveKind::ScrollView), |_| {});
     // Same teardown guard as `on_scroll`, and for the same reason: this
     // one is delivered from a backend observer that outlives nothing in
     // particular, so a route change can land it on a dead scope.
     if let Some(on_end) = alive.wrap0_opt(prim.on_end_reached) {
+        let threshold = super::initial_of(&prim.end_reached_threshold);
         backend
             .borrow_mut()
-            .observe_scroll_end(
-                &node,
-                prim.axis.end_axis_is_horizontal(),
-                prim.end_reached_threshold,
-                on_end,
-            );
+            .observe_scroll_end(&node, prim.axis.end_axis_is_horizontal(), threshold, on_end);
+        if let Value::Dyn(threshold) = prim.end_reached_threshold {
+            let (b, n) = (backend.clone(), node.clone());
+            super::bind_changes(threshold, move |&px| b.borrow_mut().update_scroll_end_threshold(&n, px));
+        }
     }
     // Robot `set_scroll` routes through the scroll HANDLE (whose ops
     // take no backend borrow), NOT `set_node_scroll` under a live
@@ -607,24 +643,35 @@ where
     // leaves the platform default alone.
     if let Some(sides) = prim.safe_area {
         let (backend, node) = (backend.clone(), node.clone());
-        super::follow_safe_area(sides, move || {
+        super::follow_safe_area_prop(sides, move |sides| {
             backend.borrow_mut().apply_scroll_view_safe_area_inset(&node, sides)
         });
     }
     // Same three-state contract as `safe_area` above: only a stated
     // preference reaches the backend, so a backend's own default is
-    // never overwritten by silence.
-    if let Some(bounces) = prim.bounces {
-        backend.borrow_mut().apply_scroll_view_bounces(&node, bounces);
-    }
-    // Same three-state contract, and applied AFTER `bounces` on
-    // purpose: a backend that clears `alwaysBounce*` as part of
-    // turning the spring off would otherwise undo a stated
-    // `always_bounce(true)` depending on field order.
-    if let Some(always) = prim.always_bounce {
-        backend
-            .borrow_mut()
-            .apply_scroll_view_always_bounce(&node, always);
+    // never overwritten by silence. `bounces` goes first on purpose: a
+    // backend that clears `alwaysBounce*` as part of turning the spring
+    // off would otherwise undo a stated `always_bounce(true)`, so a live
+    // change of either re-applies both in that order.
+    if prim.bounces.is_some() || prim.always_bounce.is_some() {
+        let (b, n) = (backend.clone(), node.clone());
+        let (bounces, always) = (prim.bounces, prim.always_bounce);
+        let live = matches!(bounces, Some(Value::Dyn(_))) || matches!(always, Some(Value::Dyn(_)));
+        let apply = move || {
+            let bounces = bounces.as_ref().map(Value::get);
+            let always = always.as_ref().map(Value::get);
+            if let Some(bounces) = bounces {
+                b.borrow_mut().apply_scroll_view_bounces(&n, bounces);
+            }
+            if let Some(always) = always {
+                b.borrow_mut().apply_scroll_view_always_bounce(&n, always);
+            }
+        };
+        if live {
+            let _ = effect(apply);
+        } else {
+            apply();
+        }
     }
     if let Some(fill) = prim.ref_fill {
         let handle = backend.borrow().make_scroll_view_handle(&node);

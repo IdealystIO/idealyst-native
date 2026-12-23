@@ -183,6 +183,13 @@ pub trait IconOps: ExternalOps {
 /// because the default degrades to a non-tappable container (children
 /// still mount).
 pub trait LinkOps: ViewOps {
+    /// A live `link(target = …)`, already resolved against the link's URL
+    /// (web only has a new tab).
+    #[allow(unused_variables)]
+    fn update_link_new_tab(&mut self, node: &Self::Node, new_tab: bool) {
+        unimplemented!("update_link_new_tab not implemented for this backend")
+    }
+
     /// Create a navigable container; the backend fires
     /// `config.on_activate()` on activation.
     #[allow(unused_variables)]

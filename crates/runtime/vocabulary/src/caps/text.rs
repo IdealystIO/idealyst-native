@@ -15,6 +15,13 @@ use super::noop;
 /// batched `*_by_id` FFI fast path, and backend-side reactive text
 /// bindings. Mounted by `handlers/text.rs`.
 pub trait TextOps: Host {
+    /// A live `text(selectable = …)`, on a node made by any of the text
+    /// create methods.
+    #[allow(unused_variables)]
+    fn set_text_selectable(&mut self, node: &Self::Node, selectable: bool) {
+        unimplemented!("set_text_selectable not implemented for this backend")
+    }
+
     /// Create a text node with static content.
     fn create_text(&mut self, content: &str, a11y: &AccessibilityProps) -> Self::Node;
 
@@ -165,6 +172,13 @@ pub trait TextOps: Host {
 /// `update_button_label` default lowers to
 /// `update_text` (most platforms share the underlying set-text API).
 pub trait ButtonOps: TextOps {
+    /// A live `leading_icon` / `trailing_icon`: both, as they now are.
+    #[allow(unused_variables)]
+    fn update_button_icons(&mut self, node: &Self::Node, leading: Option<&runtime_shared::primitives::icon::IconData>,
+        trailing: Option<&runtime_shared::primitives::icon::IconData>) {
+        unimplemented!("update_button_icons not implemented for this backend")
+    }
+
     /// Create a button with label, action, and optional icons.
     fn create_button(
         &mut self,

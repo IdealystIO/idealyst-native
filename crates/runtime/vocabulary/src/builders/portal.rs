@@ -8,7 +8,6 @@
 
 use std::rc::Rc;
 
-use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::primitives::overlay::BackdropMode;
 use runtime_shared::primitives::portal::{
     AnchorTarget, ElementAlign, ElementSide, PortalHandle, PortalLayer, PortalTarget, ViewportPlacement,
@@ -18,6 +17,7 @@ use runtime_shared::{
     TouchHandler, TouchPhase, TouchResponse,
 };
 use runtime_scene::{item, Element};
+use runtime_world::{IntoValue, Value};
 
 use crate::prims::{PortalPrim, PressablePrim, PrimCell};
 use crate::style_attach::{IntoStyleProp, StyleProp};
@@ -30,11 +30,11 @@ use super::SceneChild;
 pub fn portal(target: PortalTarget) -> PortalBuilder {
     PortalBuilder {
         prim: PortalPrim {
-            target,
+            target: Value::Const(target),
             on_dismiss: None,
-            trap_focus: false,
+            trap_focus: Value::Const(false),
             style: None,
-            a11y: AccessibilityProps::default(),
+            a11y: Default::default(),
             ref_fill: None,
         },
         children: Vec::new(),
@@ -71,7 +71,7 @@ impl PortalBuilder {
     /// Confine keyboard / accessibility focus to the portal subtree
     /// until it closes. Default `false`.
     pub fn trap_focus(mut self, trap: bool) -> Self {
-        self.prim.trap_focus = trap;
+        self.prim.trap_focus = Value::Const(trap);
         self
     }
 
@@ -80,8 +80,8 @@ impl PortalBuilder {
         self
     }
 
-    pub fn a11y(mut self, a11y: AccessibilityProps) -> Self {
-        self.prim.a11y = a11y;
+    pub fn a11y(mut self, a11y: impl Into<crate::a11y_prop::A11yProp>) -> Self {
+        self.prim.a11y = a11y.into();
         self
     }
 
@@ -129,28 +129,28 @@ fn layer_rules(layer: PortalLayer) -> Option<StyleRules> {
 pub fn overlay() -> OverlayBuilder {
     OverlayBuilder {
         children: Vec::new(),
-        placement: ViewportPlacement::default(),
-        backdrop: BackdropMode::default(),
+        placement: Value::Const(ViewportPlacement::default()),
+        backdrop: Value::Const(BackdropMode::default()),
         backdrop_style: None,
         on_dismiss: None,
-        trap_focus: true,
+        trap_focus: Value::Const(true),
         content_style: None,
         ref_fill: None,
-        click_through: false,
+        click_through: Value::Const(false),
         layer: PortalLayer::Normal,
     }
 }
 
 pub struct OverlayBuilder {
     children: Vec<Element>,
-    placement: ViewportPlacement,
-    backdrop: BackdropMode,
+    placement: Value<ViewportPlacement>,
+    backdrop: Value<BackdropMode>,
     backdrop_style: Option<StyleProp>,
     on_dismiss: Option<Rc<dyn Fn()>>,
-    trap_focus: bool,
+    trap_focus: Value<bool>,
     content_style: Option<StyleProp>,
     ref_fill: Option<Box<dyn FnOnce(PortalHandle)>>,
-    click_through: bool,
+    click_through: Value<bool>,
     layer: PortalLayer,
 }
 
@@ -176,13 +176,13 @@ impl OverlayBuilder {
     /// taps, so an empty `FullScreen` overlay over a `Dismiss` backdrop is a
     /// click-away catcher. The table is on
     /// [`viewport_container_rules`](runtime_shared::primitives::portal::viewport_container_rules).
-    pub fn placement(mut self, p: ViewportPlacement) -> Self {
-        self.placement = p;
+    pub fn placement(mut self, p: impl IntoValue<ViewportPlacement>) -> Self {
+        self.placement = p.into_value();
         self
     }
 
-    pub fn backdrop(mut self, b: BackdropMode) -> Self {
-        self.backdrop = b;
+    pub fn backdrop(mut self, b: impl IntoValue<BackdropMode>) -> Self {
+        self.backdrop = b.into_value();
         self
     }
 
@@ -199,8 +199,8 @@ impl OverlayBuilder {
         self
     }
 
-    pub fn trap_focus(mut self, t: bool) -> Self {
-        self.trap_focus = t;
+    pub fn trap_focus(mut self, t: impl IntoValue<bool>) -> Self {
+        self.trap_focus = t.into_value();
         self
     }
 
@@ -209,8 +209,8 @@ impl OverlayBuilder {
     /// `pointer-events: none` instead of taking taps, and descendants opt
     /// back in with `pointer_events: Auto`. Orthogonal to `backdrop`,
     /// which decides whether a viewport-covering backdrop portal mounts.
-    pub fn click_through(mut self, t: bool) -> Self {
-        self.click_through = t;
+    pub fn click_through(mut self, t: impl IntoValue<bool>) -> Self {
+        self.click_through = t.into_value();
         self
     }
 
@@ -235,8 +235,12 @@ impl OverlayBuilder {
     }
 
     pub fn build(self) -> Element {
+        let target = match self.placement {
+            Value::Const(p) => Value::Const(PortalTarget::Viewport(p)),
+            Value::Dyn(f) => Value::Dyn(Box::new(move || PortalTarget::Viewport(f()))),
+        };
         lower_overlay_portal(
-            PortalTarget::Viewport(self.placement),
+            target,
             self.children,
             self.backdrop,
             self.backdrop_style,
@@ -262,14 +266,14 @@ pub fn anchored_overlay(target: AnchorTarget) -> AnchoredOverlayBuilder {
     AnchoredOverlayBuilder {
         children: Vec::new(),
         target,
-        side: ElementSide::default(),
-        align: ElementAlign::default(),
-        offset: 0.0,
+        side: Value::Const(ElementSide::default()),
+        align: Value::Const(ElementAlign::default()),
+        offset: Value::Const(0.0),
         collision_insets: None,
-        backdrop: BackdropMode::None,
+        backdrop: Value::Const(BackdropMode::None),
         backdrop_style: None,
         on_dismiss: None,
-        trap_focus: false,
+        trap_focus: Value::Const(false),
         content_style: None,
         ref_fill: None,
         layer: PortalLayer::Normal,
@@ -283,14 +287,14 @@ pub fn anchored_overlay(target: AnchorTarget) -> AnchoredOverlayBuilder {
 pub struct AnchoredOverlayBuilder {
     children: Vec<Element>,
     target: AnchorTarget,
-    side: ElementSide,
-    align: ElementAlign,
-    offset: f32,
-    collision_insets: Option<EdgeInsets>,
-    backdrop: BackdropMode,
+    side: Value<ElementSide>,
+    align: Value<ElementAlign>,
+    offset: Value<f32>,
+    collision_insets: Option<Value<EdgeInsets>>,
+    backdrop: Value<BackdropMode>,
     backdrop_style: Option<StyleProp>,
     on_dismiss: Option<Rc<dyn Fn()>>,
-    trap_focus: bool,
+    trap_focus: Value<bool>,
     content_style: Option<StyleProp>,
     ref_fill: Option<Box<dyn FnOnce(PortalHandle)>>,
     layer: PortalLayer,
@@ -341,31 +345,31 @@ impl AnchoredOverlayBuilder {
         self
     }
 
-    pub fn side(mut self, s: ElementSide) -> Self {
-        self.side = s;
+    pub fn side(mut self, s: impl IntoValue<ElementSide>) -> Self {
+        self.side = s.into_value();
         self
     }
 
-    pub fn align(mut self, a: ElementAlign) -> Self {
-        self.align = a;
+    pub fn align(mut self, a: impl IntoValue<ElementAlign>) -> Self {
+        self.align = a.into_value();
         self
     }
 
-    pub fn offset(mut self, o: f32) -> Self {
-        self.offset = o;
+    pub fn offset(mut self, o: impl IntoValue<f32>) -> Self {
+        self.offset = o.into_value();
         self
     }
 
     /// Viewport edges this overlay stays clear of: it flips and clamps inside
     /// the viewport minus these insets. Overrides
     /// [`provide_overlay_insets`]; `EdgeInsets::ZERO` opts out of it.
-    pub fn collision_insets(mut self, insets: EdgeInsets) -> Self {
-        self.collision_insets = Some(insets);
+    pub fn collision_insets(mut self, insets: impl IntoValue<EdgeInsets>) -> Self {
+        self.collision_insets = Some(insets.into_value());
         self
     }
 
-    pub fn backdrop(mut self, b: BackdropMode) -> Self {
-        self.backdrop = b;
+    pub fn backdrop(mut self, b: impl IntoValue<BackdropMode>) -> Self {
+        self.backdrop = b.into_value();
         self
     }
 
@@ -379,8 +383,8 @@ impl AnchoredOverlayBuilder {
         self
     }
 
-    pub fn trap_focus(mut self, t: bool) -> Self {
-        self.trap_focus = t;
+    pub fn trap_focus(mut self, t: impl IntoValue<bool>) -> Self {
+        self.trap_focus = t.into_value();
         self
     }
 
@@ -402,14 +406,22 @@ impl AnchoredOverlayBuilder {
     }
 
     pub fn build(self) -> Element {
+        let insets = self.collision_insets.unwrap_or_else(|| Value::Const(inherited_overlay_insets()));
+        let (anchor, side, align, offset) = (self.target, self.side, self.align, self.offset);
+        let live = matches!(side, Value::Dyn(_))
+            || matches!(align, Value::Dyn(_))
+            || matches!(offset, Value::Dyn(_))
+            || matches!(insets, Value::Dyn(_));
+        let place = move || PortalTarget::Anchor {
+            target: anchor.clone(),
+            side: side.get(),
+            align: align.get(),
+            offset: offset.get(),
+            collision_insets: insets.get(),
+        };
+        let target = if live { Value::Dyn(Box::new(place)) } else { Value::Const(place()) };
         lower_overlay_portal(
-            PortalTarget::Anchor {
-                target: self.target,
-                side: self.side,
-                align: self.align,
-                offset: self.offset,
-                collision_insets: self.collision_insets.unwrap_or_else(inherited_overlay_insets),
-            },
+            target,
             self.children,
             self.backdrop,
             self.backdrop_style,
@@ -417,7 +429,7 @@ impl AnchoredOverlayBuilder {
             self.trap_focus,
             self.content_style,
             self.ref_fill,
-            false,
+            Value::Const(false),
             self.layer,
         )
     }
@@ -512,15 +524,15 @@ fn content_wrapper(children: Vec<Element>, content_style: Option<StyleProp>, pe:
 
 #[allow(clippy::too_many_arguments)]
 fn lower_overlay_portal(
-    target: PortalTarget,
+    target: Value<PortalTarget>,
     children: Vec<Element>,
-    backdrop: BackdropMode,
+    backdrop: Value<BackdropMode>,
     backdrop_style: Option<StyleProp>,
     on_dismiss: Option<Rc<dyn Fn()>>,
-    trap_focus: bool,
+    trap_focus: Value<bool>,
     content_style: Option<StyleProp>,
     ref_fill: Option<Box<dyn FnOnce(PortalHandle)>>,
-    click_through: bool,
+    click_through: Value<bool>,
     layer: PortalLayer,
 ) -> Element {
     // An overlay with no children — every dismiss catcher
@@ -529,7 +541,13 @@ fn lower_overlay_portal(
     // wrapper would take the outside tap the backdrop exists for. That
     // wrapper is the whole viewport under `FullScreen`, so it inherits the
     // root's `none` instead.
-    let content_pe = (!click_through && !children.is_empty()).then_some(PointerEvents::Auto);
+    let has_children = !children.is_empty();
+    // A live `click_through` moves the rule to a wrapper of its own, whose
+    // style follows it; a fixed one rides on the caller's style node.
+    let (content_pe, live_pe) = match click_through {
+        Value::Const(through) => ((!through && has_children).then_some(PointerEvents::Auto), None),
+        Value::Dyn(f) => (None, has_children.then_some(f)),
+    };
     // Both roots (the backdrop's and the content's) take no hits and carry
     // the layer's `z_index`, so a topmost overlay's backdrop stays with it.
     let root_style = || {
@@ -543,23 +561,34 @@ fn lower_overlay_portal(
             on_dismiss: on_dismiss.clone(),
             trap_focus,
             style: Some(root_style()),
-            a11y: AccessibilityProps::default(),
+            a11y: Default::default(),
             ref_fill,
         }),
-        vec![content_wrapper(children, content_style, content_pe)],
+        vec![match live_pe {
+            None => content_wrapper(children, content_style, content_pe),
+            Some(through) => super::view()
+                .style(StyleProp::Dynamic(Box::new(move || {
+                    Rc::new(StyleRules {
+                        pointer_events: Some(if through() { PointerEvents::None } else { PointerEvents::Auto }),
+                        ..Default::default()
+                    })
+                })))
+                .child(content_wrapper(children, content_style, None))
+                .build(),
+        }],
     );
-    if matches!(backdrop, BackdropMode::None) {
+    if matches!(backdrop, Value::Const(BackdropMode::None)) {
         return content;
     }
     let backdrop_portal = item(
         PrimCell::new(PortalPrim {
-            target: PortalTarget::Viewport(ViewportPlacement::FullScreen),
+            target: Value::Const(PortalTarget::Viewport(ViewportPlacement::FullScreen)),
             // Platform dismissal (Escape, back) belongs to the content's
             // portal; a second listener here would dismiss twice.
             on_dismiss: None,
-            trap_focus: false,
+            trap_focus: Value::Const(false),
             style: Some(root_style()),
-            a11y: AccessibilityProps::default(),
+            a11y: Default::default(),
             ref_fill: None,
         }),
         vec![backdrop_layer(backdrop, backdrop_style, on_dismiss)],
@@ -573,11 +602,27 @@ fn lower_overlay_portal(
 /// layer inside it (a scrim colour, a fade), so to cover the backdrop that
 /// style fills its parent too (`position: absolute; inset: 0`, as every
 /// in-tree backdrop sheet does).
-fn backdrop_layer(backdrop: BackdropMode, backdrop_style: Option<StyleProp>, on_dismiss: Option<Rc<dyn Fn()>>) -> Element {
-    let on_press: Rc<dyn Fn()> = match (&backdrop, &on_dismiss) {
-        (BackdropMode::Dismiss, Some(d)) => d.clone(),
-        _ => Rc::new(|| {}),
+///
+/// A live `backdrop` keeps this layer mounted and reads the mode where it
+/// matters: at a press, and in the layer's style, which is `display: none`
+/// under `BackdropMode::None`. (A portal mounted later would sit over the
+/// content's, so the backdrop's portal is never added after mount.)
+fn backdrop_layer(backdrop: Value<BackdropMode>, backdrop_style: Option<StyleProp>, on_dismiss: Option<Rc<dyn Fn()>>) -> Element {
+    let (fixed, live): (BackdropMode, Option<Rc<dyn Fn() -> BackdropMode>>) = match backdrop {
+        Value::Const(mode) => (mode, None),
+        Value::Dyn(f) => (BackdropMode::None, Some(Rc::from(f))),
     };
+    let could_dismiss = live.is_some() || fixed == BackdropMode::Dismiss;
+    let guarded: Option<Rc<dyn Fn()>> = on_dismiss.filter(|_| could_dismiss).map(|d| {
+        let live = live.clone();
+        Rc::new(move || {
+            let mode = live.as_ref().map_or(fixed, |f| runtime_world::untrack(|| f()));
+            if mode == BackdropMode::Dismiss {
+                d();
+            }
+        }) as Rc<dyn Fn()>
+    });
+    let on_press: Rc<dyn Fn()> = guarded.clone().unwrap_or_else(|| Rc::new(|| {}));
     let mut layers: Vec<Element> = Vec::with_capacity(2);
     if let Some(style) = backdrop_style {
         layers.push(super::view().style(style).build());
@@ -587,26 +632,39 @@ fn backdrop_layer(backdrop: BackdropMode, backdrop_style: Option<StyleProp>, on_
     // primary-only on every backend (DOM `click`, AppKit/UIKit tap,
     // Android `OnClickListener`), so without the secondary layer a
     // right-click on the backdrop falls through and the popover stays
-    // open.
-    if let (BackdropMode::Dismiss, Some(d)) = (&backdrop, &on_dismiss) {
-        layers.push(secondary_press_dismiss_layer(d.clone()));
+    // open. A live mode mounts it whenever it could be `Dismiss`.
+    if let Some(d) = guarded {
+        layers.push(secondary_press_dismiss_layer(d));
     }
-    let mut fill = fill_rules();
-    fill.pointer_events = Some(PointerEvents::Auto);
+    let filled = move || {
+        let mut fill = fill_rules();
+        fill.pointer_events = Some(PointerEvents::Auto);
+        fill
+    };
+    let style = match live {
+        None => StyleProp::Static(Rc::new(filled())),
+        Some(mode) => StyleProp::Dynamic(Box::new(move || {
+            let mut rules = filled();
+            if mode() == BackdropMode::None {
+                rules.display = Some(runtime_shared::DisplayKind::None);
+            }
+            Rc::new(rules)
+        })),
+    };
     // PressablePrim constructed directly (not via `pressable()`) so the
     // already-built `Rc<dyn Fn>` installs without a wrapper closure.
     item(
         PrimCell::new(PressablePrim {
             test_id: None,
             on_press,
-            activation: runtime_shared::PressActivation::Release,
+            activation: Value::Const(runtime_shared::PressActivation::Release),
             on_hover: None,
             on_focus: None,
             disabled: None,
             a11y_state: None,
-            preserves_focus: false,
-            style: Some(StyleProp::Static(Rc::new(fill))),
-            a11y: AccessibilityProps::default(),
+            preserves_focus: Value::Const(false),
+            style: Some(style),
+            a11y: Default::default(),
             ref_fill: None,
         }),
         layers,
@@ -771,7 +829,7 @@ mod tests {
             let (backdrop, content) = portals(&el);
             let backdrop = backdrop.expect("a backdrop portal");
             let prim = portal_prim_of(backdrop).take();
-            assert!(matches!(prim.target, PortalTarget::Viewport(ViewportPlacement::FullScreen)));
+            assert!(matches!(prim.target.get(), PortalTarget::Viewport(ViewportPlacement::FullScreen)));
             assert!(prim.on_dismiss.is_none(), "platform dismissal is the content portal's");
             let pressable = match &children_of(backdrop)[0] {
                 Element::Item { data, .. } => data.downcast_ref::<PrimCell<PressablePrim>>().expect("a pressable").take(),
@@ -781,7 +839,7 @@ mod tests {
             assert_eq!(fill.position, Some(Position::Absolute));
             assert!(fill.top.is_some() && fill.left.is_some() && fill.right.is_some() && fill.bottom.is_some());
             assert_eq!(fill.pointer_events, Some(PointerEvents::Auto));
-            assert!(matches!(portal_prim_of(content).take().target, PortalTarget::Viewport(ViewportPlacement::Center)));
+            assert!(matches!(portal_prim_of(content).take().target.get(), PortalTarget::Viewport(ViewportPlacement::Center)));
         }
         assert!(portals(&overlay().backdrop(BackdropMode::None).build()).0.is_none());
     }
@@ -839,7 +897,7 @@ mod tests {
     fn backdrop_children(el: &Element) -> &Vec<Element> {
         let backdrop = portals(el).0.expect("a backdrop portal");
         match &children_of(backdrop)[0] {
-            Element::Item { data, children } => {
+            Element::Item { data, children, .. } => {
                 assert!(
                     data.downcast_ref::<PrimCell<PressablePrim>>().is_some(),
                     "the backdrop portal holds the backdrop pressable"

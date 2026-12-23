@@ -2,7 +2,6 @@
 
 use std::rc::Rc;
 
-use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::assets::{kinds, Asset};
 use runtime_shared::primitives::icon::{IconData, IconHandle, StrokeAnimation};
 use runtime_shared::primitives::image::{FetchPriority, ImageBytes, ImageHandle, ImageLoading, ImageSize, ImageSrcSet};
@@ -34,7 +33,7 @@ pub fn image() -> ImageBuilder {
             on_error: None,
             asset: None,
             style: None,
-            a11y: AccessibilityProps::default(),
+            a11y: Default::default(),
             ref_fill: None,
         },
     }
@@ -93,14 +92,15 @@ impl ImageBuilder {
     }
 
     /// When the image starts loading (web and server-rendered HTML;
-    /// native backends load at mount). See
+    /// native backends load at mount). Set once at mount. See
     /// [`ImageLoading`](runtime_shared::ImageLoading).
     pub fn loading(mut self, loading: ImageLoading) -> Self {
         self.prim.loading = loading;
         self
     }
 
-    /// How urgent the download is (web and server-rendered HTML). See
+    /// How urgent the download is (web and server-rendered HTML). Set once
+    /// at mount. See
     /// [`FetchPriority`](runtime_shared::FetchPriority).
     pub fn fetch_priority(mut self, priority: FetchPriority) -> Self {
         self.prim.fetch_priority = priority;
@@ -136,8 +136,8 @@ impl ImageBuilder {
         self
     }
 
-    pub fn a11y(mut self, a11y: AccessibilityProps) -> Self {
-        self.prim.a11y = a11y;
+    pub fn a11y(mut self, a11y: impl Into<crate::a11y_prop::A11yProp>) -> Self {
+        self.prim.a11y = a11y.into();
         self
     }
 
@@ -172,7 +172,7 @@ pub fn icon() -> IconBuilder {
         draw_in: None,
         style: None,
         test_id: None,
-        a11y: AccessibilityProps::default(),
+        a11y: Default::default(),
         ref_fill: None,
     }
 }
@@ -184,14 +184,14 @@ pub struct IconBuilder {
     draw_in: Option<StrokeAnimation>,
     style: Option<crate::style_attach::StyleProp>,
     test_id: Option<crate::TestId>,
-    a11y: AccessibilityProps,
+    a11y: crate::a11y_prop::A11yProp,
     ref_fill: Option<Box<dyn FnOnce(IconHandle)>>,
 }
 
 impl IconBuilder {
-    /// Static vector data.
-    pub fn data(mut self, data: IconData) -> Self {
-        self.data = Some(Value::Const(data));
+    /// The vector data. Live.
+    pub fn data(mut self, data: impl IntoValue<IconData>) -> Self {
+        self.data = Some(data.into_value());
         self
     }
 
@@ -226,7 +226,7 @@ impl IconBuilder {
     }
 
     /// Mount draw-in animation: snap to `from`, animate on the next
-    /// microtask.
+    /// microtask. Set once at mount.
     pub fn draw_in(mut self, anim: StrokeAnimation) -> Self {
         self.draw_in = Some(anim);
         self
@@ -237,8 +237,8 @@ impl IconBuilder {
         self
     }
 
-    pub fn a11y(mut self, a11y: AccessibilityProps) -> Self {
-        self.a11y = a11y;
+    pub fn a11y(mut self, a11y: impl Into<crate::a11y_prop::A11yProp>) -> Self {
+        self.a11y = a11y.into();
         self
     }
 
@@ -282,12 +282,12 @@ pub fn link() -> LinkBuilder {
             test_id: None,
             url: Value::Const(String::new()),
             external: false,
-            target: LinkTarget::Auto,
+            target: Value::Const(LinkTarget::Auto),
             on_activate: None,
             route_link: None,
             anchor: None,
             style: None,
-            a11y: AccessibilityProps::default(),
+            a11y: Default::default(),
             ref_fill: None,
         },
         children: Vec::new(),
@@ -336,19 +336,20 @@ impl LinkBuilder {
 
     /// Where the link opens on web. Default [`LinkTarget::Auto`]: an
     /// external `http(s)` link opens a new tab; `mailto:`, `tel:`, `sms:`
-    /// and in-app links stay in this one. Resolved once, from the link's
-    /// first URL. Native backends ignore it.
-    pub fn target(mut self, target: LinkTarget) -> Self {
-        self.prim.target = target;
+    /// and in-app links stay in this one. Live, and re-resolved when the
+    /// URL changes. Native backends ignore it.
+    pub fn target(mut self, target: impl IntoValue<LinkTarget>) -> Self {
+        self.prim.target = target.into_value();
         self
     }
 
     /// The in-page anchor a route link scrolls to (`view(anchor = …)` on
     /// the destination screen). The href gains `#name`, and activating
     /// the link scrolls to the anchor once the screen shows; on the
-    /// screen already showing it only scrolls. Fixed at mount.
-    pub fn anchor(mut self, name: impl Into<String>) -> Self {
-        self.prim.anchor = Some(name.into());
+    /// screen already showing it only scrolls. Live: it is part of the
+    /// href, which follows [`url`](Self::url).
+    pub fn anchor(mut self, name: impl IntoValue<String>) -> Self {
+        self.prim.anchor = Some(name.into_value());
         self
     }
 
@@ -388,8 +389,8 @@ impl LinkBuilder {
         self
     }
 
-    pub fn a11y(mut self, a11y: AccessibilityProps) -> Self {
-        self.prim.a11y = a11y;
+    pub fn a11y(mut self, a11y: impl Into<crate::a11y_prop::A11yProp>) -> Self {
+        self.prim.a11y = a11y.into();
         self
     }
 

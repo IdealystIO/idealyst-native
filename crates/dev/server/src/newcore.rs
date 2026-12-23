@@ -418,6 +418,10 @@ impl caps::ViewOps for WireRecordingBackend {
 }
 
 impl caps::InputOps for WireRecordingBackend {
+    fn set_preserves_focus(&mut self, node: &Self::Node, preserve: bool) {
+        WireRecordingBackend::set_preserves_focus(self, node, preserve)
+    }
+
     fn set_focusable(&mut self, node: &Self::Node, focusable: bool) {
         WireRecordingBackend::set_focusable(self, node, focusable)
     }
@@ -441,6 +445,16 @@ impl caps::InputOps for WireRecordingBackend {
 }
 
 impl caps::PressableOps for WireRecordingBackend {
+    /// The client already holds the press (`CreatePressable`).
+    fn set_pressable_activation(
+        &mut self,
+        node: &Self::Node,
+        _on_press: Rc<dyn Fn()>,
+        activation: runtime_shared::PressActivation,
+    ) {
+        WireRecordingBackend::set_pressable_activation(self, node, activation)
+    }
+
     fn create_pressable(&mut self, on_click: Rc<dyn Fn()>, a11y: &AccessibilityProps) -> Self::Node {
         WireRecordingBackend::create_pressable(self, on_click, a11y)
     }
@@ -456,6 +470,10 @@ impl caps::PressableOps for WireRecordingBackend {
 // ===========================================================================
 
 impl caps::TextOps for WireRecordingBackend {
+    fn set_text_selectable(&mut self, node: &Self::Node, selectable: bool) {
+        WireRecordingBackend::set_text_selectable(self, node, selectable)
+    }
+
     /// Asked of the client over the wire; `None` until it answers (see
     /// [`WireRecordingBackend::font_metrics`]).
     fn font_metrics(&self, spec: &runtime_shared::FontSpec) -> Option<runtime_shared::FontMetrics> {
@@ -488,6 +506,10 @@ impl caps::TextOps for WireRecordingBackend {
 }
 
 impl caps::ButtonOps for WireRecordingBackend {
+    fn update_button_icons(&mut self, node: &Self::Node, leading_icon: Option<&primitives::icon::IconData>, trailing_icon: Option<&primitives::icon::IconData>) {
+        WireRecordingBackend::update_button_icons(self, node, leading_icon, trailing_icon)
+    }
+
     fn create_button(
         &mut self,
         label: &str,
@@ -588,6 +610,10 @@ impl caps::IconOps for WireRecordingBackend {
 }
 
 impl caps::LinkOps for WireRecordingBackend {
+    fn update_link_new_tab(&mut self, node: &Self::Node, new_tab: bool) {
+        WireRecordingBackend::update_link_new_tab(self, node, new_tab)
+    }
+
     fn create_link(
         &mut self,
         config: primitives::link::LinkConfig,
@@ -607,6 +633,14 @@ impl caps::LinkOps for WireRecordingBackend {
 // ===========================================================================
 
 impl caps::TextInputOps for WireRecordingBackend {
+    fn update_text_area_placeholder(&mut self, node: &Self::Node, placeholder: Option<&str>) {
+        WireRecordingBackend::update_text_area_placeholder(self, node, placeholder)
+    }
+
+    fn update_text_area_layout(&mut self, node: &Self::Node, wrap: bool, min_rows: Option<u32>, max_rows: Option<u32>) {
+        WireRecordingBackend::update_text_area_layout(self, node, wrap, min_rows, max_rows)
+    }
+
     fn create_text_input(
         &mut self,
         initial_value: &str,
@@ -717,6 +751,10 @@ impl caps::ToggleOps for WireRecordingBackend {
 }
 
 impl caps::SliderOps for WireRecordingBackend {
+    fn update_slider_range(&mut self, node: &Self::Node, min: f32, max: f32, step: Option<f32>) {
+        WireRecordingBackend::update_slider_range(self, node, min, max, step)
+    }
+
     fn create_slider(
         &mut self,
         initial_value: f32,
@@ -736,6 +774,10 @@ impl caps::SliderOps for WireRecordingBackend {
 }
 
 impl caps::ActivityIndicatorOps for WireRecordingBackend {
+    fn update_activity_indicator_color(&mut self, node: &Self::Node, color: Option<&runtime_shared::Color>) {
+        WireRecordingBackend::update_activity_indicator_color(self, node, color)
+    }
+
     fn create_activity_indicator(
         &mut self,
         size: primitives::activity_indicator::ActivityIndicatorSize,
@@ -760,6 +802,10 @@ impl caps::ActivityIndicatorOps for WireRecordingBackend {
 // ===========================================================================
 
 impl caps::ScrollOps for WireRecordingBackend {
+    /// The end observer isn't carried over the dev wire
+    /// (`observe_scroll_end`), so its threshold has nowhere to go.
+    fn update_scroll_end_threshold(&mut self, _node: &Self::Node, _px: f32) {}
+
     fn create_scroll_view(
         &mut self,
         axis: runtime_shared::ScrollAxis,
@@ -787,6 +833,10 @@ impl caps::ScrollOps for WireRecordingBackend {
 }
 
 impl caps::SafeAreaOps for WireRecordingBackend {
+    fn update_keyboard_avoiding(&mut self, node: &Self::Node, avoid: runtime_shared::KeyboardAvoid) {
+        WireRecordingBackend::update_keyboard_avoiding(self, node, avoid)
+    }
+
     fn apply_safe_area_padding(&mut self, node: &Self::Node, sides: SafeAreaSides) {
         WireRecordingBackend::apply_safe_area_padding(self, node, sides)
     }
@@ -806,6 +856,14 @@ impl caps::SafeAreaOps for WireRecordingBackend {
 impl caps::GridOps for WireRecordingBackend {}
 
 impl caps::VirtualizerOps for WireRecordingBackend {
+    fn update_virtualizer_layout(&mut self, node: &Self::Node, overscan: f32, layout: primitives::virtualizer::VirtualLayout) {
+        WireRecordingBackend::update_virtualizer_layout(self, node, overscan, layout)
+    }
+
+    fn update_virtualizer_start_threshold(&mut self, node: &Self::Node, px: f32) {
+        WireRecordingBackend::update_virtualizer_start_threshold(self, node, px)
+    }
+
     fn create_virtualizer(
         &mut self,
         callbacks: VirtualizerCallbacks<Self::Node>,
@@ -863,6 +921,14 @@ impl caps::GraphicsOps for WireRecordingBackend {
 }
 
 impl caps::PortalOps for WireRecordingBackend {
+    fn update_portal_target(&mut self, node: &Self::Node, target: primitives::portal::PortalTarget) {
+        WireRecordingBackend::update_portal_target(self, node, target)
+    }
+
+    fn update_portal_trap_focus(&mut self, node: &Self::Node, trap_focus: bool) {
+        WireRecordingBackend::update_portal_trap_focus(self, node, trap_focus)
+    }
+
     fn create_portal(
         &mut self,
         target: primitives::portal::PortalTarget,

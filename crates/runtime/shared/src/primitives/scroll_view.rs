@@ -138,6 +138,12 @@ impl EndReach {
         }
     }
 
+    /// Move the zone, for a live `end_reached_threshold`. The arming is
+    /// kept: the next sample decides against the new zone.
+    pub fn set_threshold(&mut self, threshold: f32) {
+        self.threshold = threshold.max(0.0);
+    }
+
     /// Feed one scroll sample. `true` means "fire now".
     ///
     /// `content` shorter than `viewport` never fires: there is no end

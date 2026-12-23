@@ -196,6 +196,35 @@ pub(crate) fn register(el: &web_glue::JsValue, avoid: KeyboardAvoid) {
     });
 }
 
+/// A live `behavior` / `animated` on a registered avoider: take the old
+/// behavior's styles off, then apply the new one for the keyboard as it is.
+pub(crate) fn update(el: &web_glue::JsValue, avoid: KeyboardAvoid) {
+    let same = |other: &web_glue::JsValue| {
+        let node = |v: &web_glue::JsValue| web_glue::JsCast::dyn_ref::<web_glue::dom::Node>(v).cloned();
+        match (node(el), node(other)) {
+            (Some(a), Some(b)) => a.is_same_node(Some(&b)),
+            _ => false,
+        }
+    };
+    let old = AVOIDERS.with(|a| {
+        let mut list = a.borrow_mut();
+        let entry = list.iter_mut().find(|(e, _)| same(e))?;
+        Some(std::mem::replace(&mut entry.1, avoid))
+    });
+    let Some(old) = old else {
+        register(el, avoid);
+        return;
+    };
+    let height = LAST_HEIGHT.with(Cell::get);
+    let transition = TRANSITION.with(Cell::get);
+    if old.behavior != avoid.behavior {
+        avoid_one(el, old.behavior, false, 0.0, transition);
+    }
+    if height > 0.0 {
+        avoid_one(el, avoid.behavior, avoid.animated, height, transition);
+    }
+}
+
 /// The keyboard's overlap changed: report it to author code and move every
 /// avoider. No-op when the overlap did not change.
 pub(crate) fn keyboard_height_changed(height: f32) {

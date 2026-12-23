@@ -33,6 +33,37 @@ use crate::{PrimitiveCategory, PrimitiveEntry, PropFieldSpec};
 
 const ALL_BACKENDS: &[&str] = &["ios", "android", "web", "macos"];
 
+/// The `(primitive, prop)` pairs read once, when the primitive mounts
+/// (docs/specs/3868-design-primitives.md §9.5, D-38). Every other value
+/// prop of a primitive takes a signal or closure and updates in place.
+/// `"*"` stands for every primitive.
+pub const SET_ONCE_PROPS: &[(&str, &str)] = &[
+    ("*", "test_id"),
+    ("view", "anchor"),
+    ("view", "container"),
+    ("icon", "draw_in"),
+    ("icon", "animate"),
+    ("image", "loading"),
+    ("image", "fetch_priority"),
+    ("text_input", "autofocus"),
+    ("scroll_view", "horizontal"),
+    ("scroll_view", "axis"),
+    ("overlay", "layer"),
+    ("anchored_overlay", "target"),
+    ("anchored_overlay", "layer"),
+    ("flat_list", "axis"),
+    ("flat_list", "anchor"),
+    ("text_area", "autofocus"),
+    ("text_area", "code_mode"),
+];
+
+/// Whether `prop` of `primitive` is in [`SET_ONCE_PROPS`].
+pub fn is_set_once(primitive: &str, prop: &str) -> bool {
+    SET_ONCE_PROPS
+        .iter()
+        .any(|&(p, name)| name == prop && (p == "*" || p == primitive))
+}
+
 const COMMON_STYLE_FIELD: PropFieldSpec = PropFieldSpec {
     name: "style",
     type_str: "Option<StyleSource>",
@@ -68,8 +99,8 @@ inventory::submit! {
             COMMON_REF_FILL_FIELD,
             PropFieldSpec {
                 name: "safe_area",
-                type_str: "SafeAreaSides",
-                doc: "Per-side opt-in for system safe-area inset padding. Reactive to orientation flips.",
+                type_str: "impl IntoValue<SafeAreaSides>",
+                doc: "Per-side opt-in for system safe-area inset padding. Reactive to orientation flips. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
@@ -104,8 +135,8 @@ inventory::submit! {
             },
             PropFieldSpec {
                 name: "preserves_focus",
-                type_str: "bool",
-                doc: "Focus-preserving press region: presses inside this subtree do NOT blur the focused text input / dismiss the soft keyboard. For surfaces that belong to a focused input — a combobox's anchored option menu, an input adornment — so a close-on-blur can't tear them down mid-press. Delivered on web (canceled capture-phase pointerdown), macOS (outside-click resign exemption), iOS (keyboard-dismiss tap exemption); no-op elsewhere.",
+                type_str: "impl IntoValue<bool>",
+                doc: "Focus-preserving press region: presses inside this subtree do NOT blur the focused text input / dismiss the soft keyboard. For surfaces that belong to a focused input — a combobox's anchored option menu, an input adornment — so a close-on-blur can't tear them down mid-press. Delivered on web (canceled capture-phase pointerdown), macOS (outside-click resign exemption), iOS (keyboard-dismiss tap exemption); no-op elsewhere. Takes a value, signal or closure and updates in place.",
                 constraint: "inline prop or builder method `.preserves_focus(true)` — also available on `pressable`",
             },
             PropFieldSpec {
@@ -141,7 +172,7 @@ inventory::submit! {
             PropFieldSpec {
                 name: "container",
                 type_str: "bool",
-                doc: "Make this view a container-query context: `container (min_width: …)` blocks in the sheets of nodes inside it resolve against the nearest such ancestor's width (web: `container-type` and `@container`). A node with no container ancestor never applies its container blocks. Fixed at mount.",
+                doc: "Make this view a container-query context: `container (min_width: …)` blocks in the sheets of nodes inside it resolve against the nearest such ancestor's width (web: `container-type` and `@container`). A node with no container ancestor never applies its container blocks. Fixed at mount. Set once at mount.",
                 constraint: "a bool LITERAL inline (`container = true`; `false` is the same as leaving it out; anything else is a compile error), or chain `.container()` after the call",
             },
             PropFieldSpec {
@@ -153,7 +184,7 @@ inventory::submit! {
             PropFieldSpec {
                 name: "anchor",
                 type_str: "String",
-                doc: "Name this view as an in-page anchor: a `link(route = …, anchor = \"team\")` or `navigate(\"/about#team\")` scrolls the nearest vertical scroll view (or the navigator's scroll surface) so this view's top sits at the scroller's top, less `scroll_padding_top` and `scroll_margin_top`. Works on first load and deep links too (`https://site/about#team`). Web and SSR write it as the element's `id`, so the fragment works before the app hydrates. Unique per screen; when two live views share a name, the one mounted last wins. Fixed at mount.",
+                doc: "Name this view as an in-page anchor: a `link(route = …, anchor = \"team\")` or `navigate(\"/about#team\")` scrolls the nearest vertical scroll view (or the navigator's scroll surface) so this view's top sits at the scroller's top, less `scroll_padding_top` and `scroll_margin_top`. Works on first load and deep links too (`https://site/about#team`). Web and SSR write it as the element's `id`, so the fragment works before the app hydrates. Unique per screen; when two live views share a name, the one mounted last wins. Fixed at mount. Set once at mount.",
                 constraint: "inline prop or builder method `.anchor(..)`",
             },
             PropFieldSpec {
@@ -184,22 +215,22 @@ inventory::submit! {
             },
             PropFieldSpec {
                 name: "behavior",
-                type_str: "KeyboardAvoidBehavior",
-                doc: "`Padding` (default): pad the bottom by the covered height — the content area shrinks above the keyboard. `Translate`: lift the whole view, nothing re-lays out.",
+                type_str: "impl IntoValue<KeyboardAvoidBehavior>",
+                doc: "`Padding` (default): pad the bottom by the covered height — the content area shrinks above the keyboard. `Translate`: lift the whole view, nothing re-lays out. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
                 name: "animated",
-                type_str: "bool",
-                doc: "`true` (default): move with the keyboard's own animation. `false`: jump to the final position when the keyboard starts to move.",
+                type_str: "impl IntoValue<bool>",
+                doc: "`true` (default): move with the keyboard's own animation. `false`: jump to the final position when the keyboard starts to move. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             COMMON_STYLE_FIELD,
             COMMON_REF_FILL_FIELD,
             PropFieldSpec {
                 name: "safe_area",
-                type_str: "SafeAreaSides",
-                doc: "Per-side safe-area inset padding, as on `view`. A BOTTOM inset collapses under the keyboard.",
+                type_str: "impl IntoValue<SafeAreaSides>",
+                doc: "Per-side safe-area inset padding, as on `view`. A BOTTOM inset collapses under the keyboard. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             COMMON_ACCESSIBILITY_FIELD,
@@ -224,8 +255,8 @@ inventory::submit! {
             },
             PropFieldSpec {
                 name: "selectable",
-                type_str: "bool",
-                doc: "`selectable = true`: the reader can select and copy the text with the platform's own selection (Android and iOS: long-press, handles, the copy menu; web: `user-select: text`, which also overrides a `user-select: none` ancestor). Read when the text mounts. Native labels are not selectable without it; macOS does not select yet. A selectable text takes its own touches, so inside a pressable a press on it selects rather than presses. For text a reader needs to copy — a code, an address, an error message.",
+                type_str: "impl IntoValue<bool>",
+                doc: "`selectable = true`: the reader can select and copy the text with the platform's own selection (Android and iOS: long-press, handles, the copy menu; web: `user-select: text`, which also overrides a `user-select: none` ancestor). Read when the text mounts. Native labels are not selectable without it; macOS does not select yet. A selectable text takes its own touches, so inside a pressable a press on it selects rather than presses. For text a reader needs to copy — a code, an address, an error message. Takes a value, signal or closure and updates in place.",
                 constraint: "static at mount (Android realizes a selectable text as a different widget)",
             },
             PropFieldSpec {
@@ -270,14 +301,14 @@ inventory::submit! {
             },
             PropFieldSpec {
                 name: "leading_icon",
-                type_str: "Option<IconData>",
-                doc: "Icon rendered before the label (left in LTR).",
+                type_str: "impl IntoValue<IconData>",
+                doc: "Icon rendered before the label (left in LTR). Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
                 name: "trailing_icon",
-                type_str: "Option<IconData>",
-                doc: "Icon rendered after the label (right in LTR).",
+                type_str: "impl IntoValue<IconData>",
+                doc: "Icon rendered after the label (right in LTR). Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
@@ -324,8 +355,8 @@ inventory::submit! {
             },
             PropFieldSpec {
                 name: "activation",
-                type_str: "PressActivation",
-                doc: "Which moment of a pointer press fires `on_click`: `Release` (the default, a platform click) or `Down` (a menu button, so its menu is open before release). Keyboard and assistive-tech activation fire once either way.",
+                type_str: "impl IntoValue<PressActivation>",
+                doc: "Which moment of a pointer press fires `on_click`: `Release` (the default, a platform click) or `Down` (a menu button, so its menu is open before release). Keyboard and assistive-tech activation fire once either way. Takes a value, signal or closure and updates in place.",
                 constraint: "inline prop or builder method `.activation(..)`",
             },
             PropFieldSpec {
@@ -336,8 +367,8 @@ inventory::submit! {
             },
             PropFieldSpec {
                 name: "preserves_focus",
-                type_str: "bool",
-                doc: "Pressing this pressable does not blur the focused text input (see `view.preserves_focus`). Set on controls that adorn an input — a combobox's disclosure chevron, a clear-text button — so activating them keeps the field focused.",
+                type_str: "impl IntoValue<bool>",
+                doc: "Pressing this pressable does not blur the focused text input (see `view.preserves_focus`). Set on controls that adorn an input — a combobox's disclosure chevron, a clear-text button — so activating them keeps the field focused. Takes a value, signal or closure and updates in place.",
                 constraint: "inline prop or builder method `.preserves_focus(true)`",
             },
             PropFieldSpec {
@@ -405,13 +436,13 @@ inventory::submit! {
             PropFieldSpec {
                 name: "loading",
                 type_str: "ImageLoading",
-                doc: "`Eager` (default) or `Lazy` — the `<img loading>` attribute on web and SSR. Native loads on mount either way.",
+                doc: "`Eager` (default) or `Lazy` — the `<img loading>` attribute on web and SSR. Native loads on mount either way. Set once at mount.",
                 constraint: "",
             },
             PropFieldSpec {
                 name: "fetch_priority",
                 type_str: "FetchPriority",
-                doc: "`Auto` (default), `High` or `Low` — the `<img fetchpriority>` attribute on web and SSR. Ignored natively.",
+                doc: "`Auto` (default), `High` or `Low` — the `<img fetchpriority>` attribute on web and SSR. Ignored natively. Set once at mount.",
                 constraint: "",
             },
             PropFieldSpec {
@@ -450,8 +481,8 @@ inventory::submit! {
         props: &[
             PropFieldSpec {
                 name: "data",
-                type_str: "IconData",
-                doc: "The icon's vector paths.",
+                type_str: "impl IntoValue<IconData>",
+                doc: "The icon's vector paths. Takes a value, signal or closure and updates in place.",
                 constraint: "required",
             },
             PropFieldSpec {
@@ -462,8 +493,8 @@ inventory::submit! {
             },
             PropFieldSpec {
                 name: "size",
-                type_str: "f32",
-                doc: "Pin the icon to a `size × size` point square (an icon has no intrinsic size).",
+                type_str: "impl IntoValue<f32>",
+                doc: "Pin the icon to a `size × size` point square (an icon has no intrinsic size). Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
@@ -475,13 +506,13 @@ inventory::submit! {
             PropFieldSpec {
                 name: "draw_in",
                 type_str: "(u32, Easing)",
-                doc: "Mount stroke-draw animation `(duration_ms, easing)`; `animate = StrokeAnimation { … }` is the full form.",
+                doc: "Mount stroke-draw animation `(duration_ms, easing)`; `animate = StrokeAnimation { … }` is the full form. Set once at mount.",
                 constraint: "`draw_in` OR `animate`, not both (compile error)",
             },
             PropFieldSpec {
                 name: "animate",
                 type_str: "StrokeAnimation",
-                doc: "Mount stroke-draw animation, full form (duration, easing, delay…). Drawn natively on web, iOS and Android; other backends show the icon fully drawn.",
+                doc: "Mount stroke-draw animation, full form (duration, easing, delay…). Drawn natively on web, iOS and Android; other backends show the icon fully drawn. Set once at mount.",
                 constraint: "`draw_in` OR `animate`, not both (compile error)",
             },
             COMMON_STYLE_FIELD,
@@ -514,8 +545,8 @@ inventory::submit! {
             },
             PropFieldSpec {
                 name: "placeholder",
-                type_str: "String",
-                doc: "Static placeholder shown when the value is empty. For a live one use `placeholder_reactive`.",
+                type_str: "impl IntoValue<String>",
+                doc: "Static placeholder shown when the value is empty. For a live one use `placeholder_reactive`. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
@@ -581,7 +612,7 @@ inventory::submit! {
             PropFieldSpec {
                 name: "autofocus",
                 type_str: "bool",
-                doc: "Focus once, right after mount (HTML autofocus). Mount-time only; the last autofocus field mounted wins. Works inside a Modal/portal — no timer needed.",
+                doc: "Focus once, right after mount (HTML autofocus). Mount-time only; the last autofocus field mounted wins. Works inside a Modal/portal — no timer needed. Set once at mount.",
                 constraint: "plain bool, read at mount only",
             },
             PropFieldSpec {
@@ -649,8 +680,8 @@ inventory::submit! {
             },
             PropFieldSpec {
                 name: "placeholder",
-                type_str: "String",
-                doc: "Static placeholder shown when the value is empty.",
+                type_str: "impl IntoValue<String>",
+                doc: "Static placeholder shown when the value is empty. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
@@ -661,26 +692,26 @@ inventory::submit! {
             },
             PropFieldSpec {
                 name: "min_rows",
-                type_str: "u32",
-                doc: "The fewest rows the area shows before it grows with its content.",
+                type_str: "impl IntoValue<u32>",
+                doc: "The fewest rows the area shows before it grows with its content. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
                 name: "max_rows",
-                type_str: "u32",
-                doc: "The most rows it grows to; past that it scrolls.",
+                type_str: "impl IntoValue<u32>",
+                doc: "The most rows it grows to; past that it scrolls. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
                 name: "wrap",
-                type_str: "bool",
-                doc: "Soft-wrap long lines (default true).",
+                type_str: "impl IntoValue<bool>",
+                doc: "Soft-wrap long lines (default true). Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
                 name: "autofocus",
                 type_str: "bool",
-                doc: "Focus once, right after mount (HTML autofocus). Mount-time only; the last autofocus field mounted wins.",
+                doc: "Focus once, right after mount (HTML autofocus). Mount-time only; the last autofocus field mounted wins. Set once at mount.",
                 constraint: "inline prop or builder method `.autofocus(bool)`",
             },
             PropFieldSpec {
@@ -752,13 +783,13 @@ inventory::submit! {
             PropFieldSpec {
                 name: "horizontal",
                 type_str: "bool",
-                doc: "Scroll on the x axis instead of the y axis. Children of a horizontal scroller are exempt from the default `max-width: 100%` clamp so the content can exceed the viewport. Shorthand for `axis = ScrollAxis::Horizontal`.",
+                doc: "Scroll on the x axis instead of the y axis. Children of a horizontal scroller are exempt from the default `max-width: 100%` clamp so the content can exceed the viewport. Shorthand for `axis = ScrollAxis::Horizontal`. Set once at mount.",
                 constraint: "",
             },
             PropFieldSpec {
                 name: "axis",
                 type_str: "ScrollAxis",
-                doc: "Which axes scroll: `ScrollAxis::Vertical` (default), `Horizontal`, or `Both` — content that overflows in both directions (a wide, tall table) pans freely, `on_scroll` reports both offsets, and `Position::Sticky` children pin on both axes (a `top: 0` + `left: 0` corner stays put either way). Content is laid out unconstrained on every scrolling axis. A `Both` scroller's `on_end_reached` watches the bottom. Every backend implements it.",
+                doc: "Which axes scroll: `ScrollAxis::Vertical` (default), `Horizontal`, or `Both` — content that overflows in both directions (a wide, tall table) pans freely, `on_scroll` reports both offsets, and `Position::Sticky` children pin on both axes (a `top: 0` + `left: 0` corner stays put either way). Content is laid out unconstrained on every scrolling axis. A `Both` scroller's `on_end_reached` watches the bottom. Every backend implements it. Set once at mount.",
                 constraint: "inline prop or builder method `.axis(..)`",
             },
             PropFieldSpec {
@@ -775,26 +806,26 @@ inventory::submit! {
             },
             PropFieldSpec {
                 name: "end_reached_threshold",
-                type_str: "f32",
-                doc: "How close to the end counts as arriving, in logical px. `0` (the default) is the very end; a screenful is the usual choice for prefetching so the next page is there before the reader is.",
+                type_str: "impl IntoValue<f32>",
+                doc: "How close to the end counts as arriving, in logical px. `0` (the default) is the very end; a screenful is the usual choice for prefetching so the next page is there before the reader is. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
                 name: "bounces",
-                type_str: "bool",
-                doc: "May the scroller travel past its content? `false` stops the rubber-band on iOS and, on web, scroll chaining into the page behind it (`overscroll-behavior` on the scroller's own axis). Default: the platform's.",
+                type_str: "impl IntoValue<bool>",
+                doc: "May the scroller travel past its content? `false` stops the rubber-band on iOS and, on web, scroll chaining into the page behind it (`overscroll-behavior` on the scroller's own axis). Default: the platform's. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
                 name: "always_bounce",
-                type_str: "bool",
-                doc: "Whether the scroller bounces when its content FITS the viewport — separate from `bounces`, which is whether the spring exists at all. `false` keeps the spring for content that overflows and drops it for content that does not, so a bounded pane sized to its content (a bottom sheet) stops rubber-banding under a finger that meant to dismiss it. Unset: the platform default stands (iOS bounces every scroller, so a short page feels live). iOS only; elsewhere a documented no-op, because no other backend bounces an unscrollable pane.",
+                type_str: "impl IntoValue<bool>",
+                doc: "Whether the scroller bounces when its content FITS the viewport — separate from `bounces`, which is whether the spring exists at all. `false` keeps the spring for content that overflows and drops it for content that does not, so a bounded pane sized to its content (a bottom sheet) stops rubber-banding under a finger that meant to dismiss it. Unset: the platform default stands (iOS bounces every scroller, so a short page feels live). iOS only; elsewhere a documented no-op, because no other backend bounces an unscrollable pane. Takes a value, signal or closure and updates in place.",
                 constraint: "inline prop or builder method `.always_bounce(..)`; applied after `bounces`; backends: ios",
             },
             PropFieldSpec {
                 name: "safe_area",
-                type_str: "SafeAreaSides",
-                doc: "Opt this scroller into — or explicitly out of — safe-area inset adjustment on the named sides. Unset: the platform default stands (iOS `contentInsetAdjustmentBehavior = .automatic`).",
+                type_str: "impl IntoValue<SafeAreaSides>",
+                doc: "Opt this scroller into — or explicitly out of — safe-area inset adjustment on the named sides. Unset: the platform default stands (iOS `contentInsetAdjustmentBehavior = .automatic`). Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
@@ -827,14 +858,14 @@ inventory::submit! {
             },
             PropFieldSpec {
                 name: "min",
-                type_str: "f32",
-                doc: "Lower bound of the value range.",
+                type_str: "impl IntoValue<f32>",
+                doc: "Lower bound of the value range. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
                 name: "max",
-                type_str: "f32",
-                doc: "Upper bound of the value range.",
+                type_str: "impl IntoValue<f32>",
+                doc: "Upper bound of the value range. Takes a value, signal or closure and updates in place.",
                 constraint: "`min` and `max` go together (one alone is a compile error)",
             },
             PropFieldSpec {
@@ -845,8 +876,8 @@ inventory::submit! {
             },
             PropFieldSpec {
                 name: "step",
-                type_str: "f32",
-                doc: "Snap increment.",
+                type_str: "impl IntoValue<f32>",
+                doc: "Snap increment. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
@@ -872,8 +903,8 @@ inventory::submit! {
         props: &[
             PropFieldSpec {
                 name: "size",
-                type_str: "ActivityIndicatorSize",
-                doc: "`Small` or `Large`.",
+                type_str: "impl IntoValue<ActivityIndicatorSize>",
+                doc: "`Small` or `Large`. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
@@ -884,8 +915,8 @@ inventory::submit! {
             },
             PropFieldSpec {
                 name: "color",
-                type_str: "Color",
-                doc: "Spinner tint.",
+                type_str: "impl IntoValue<Color>",
+                doc: "Spinner tint. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             COMMON_STYLE_FIELD,
@@ -930,43 +961,43 @@ inventory::submit! {
             PropFieldSpec {
                 name: "axis",
                 type_str: "Axis",
-                doc: "Scroll direction. Default vertical.",
+                doc: "Scroll direction. Default vertical. Set once at mount.",
                 constraint: "",
             },
             PropFieldSpec {
                 name: "lanes",
-                type_str: "Lanes",
-                doc: "Cross-axis lanes for a uniform grid (`Lanes::Fixed(n)`). Default one lane — a plain list.",
+                type_str: "impl IntoValue<Lanes>",
+                doc: "Cross-axis lanes for a uniform grid (`Lanes::Fixed(n)`). Default one lane — a plain list. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
                 name: "gap",
-                type_str: "f32",
-                doc: "Spacing between rows and between lanes, in logical px — shorthand for `main_spacing` + `cross_spacing`.",
+                type_str: "impl IntoValue<f32>",
+                doc: "Spacing between rows and between lanes, in logical px — shorthand for `main_spacing` + `cross_spacing`. Takes a value, signal or closure and updates in place.",
                 constraint: "conflicts with `main_spacing` / `cross_spacing`",
             },
             PropFieldSpec {
                 name: "main_spacing",
-                type_str: "f32",
-                doc: "Spacing between rows along the scroll axis, in logical px.",
+                type_str: "impl IntoValue<f32>",
+                doc: "Spacing between rows along the scroll axis, in logical px. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
                 name: "cross_spacing",
-                type_str: "f32",
-                doc: "Spacing between lanes across the scroll axis, in logical px.",
+                type_str: "impl IntoValue<f32>",
+                doc: "Spacing between lanes across the scroll axis, in logical px. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
                 name: "overscan",
-                type_str: "f32",
-                doc: "Extra viewport-fractions to lay out off-screen in each direction so a fling has rows ready. Default backend-chosen.",
+                type_str: "impl IntoValue<f32>",
+                doc: "Extra viewport-fractions to lay out off-screen in each direction so a fling has rows ready. Default backend-chosen. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
                 name: "safe_area",
-                type_str: "SafeAreaSides",
-                doc: "Inset the list's own CONTENT by the safe area on the named sides — the first and last rows clear the notch / home indicator while the scroller itself still runs edge to edge. Unset: no inset. Same three-state contract as `scroll_view`'s.",
+                type_str: "impl IntoValue<SafeAreaSides>",
+                doc: "Inset the list's own CONTENT by the safe area on the named sides — the first and last rows clear the notch / home indicator while the scroller itself still runs edge to edge. Unset: no inset. Same three-state contract as `scroll_view`'s. Takes a value, signal or closure and updates in place.",
                 constraint: "inline prop or builder method `.safe_area(..)`; backends: ios",
             },
             PropFieldSpec {
@@ -983,8 +1014,8 @@ inventory::submit! {
             },
             PropFieldSpec {
                 name: "end_reached_threshold",
-                type_str: "f32",
-                doc: "How close to the end counts as arriving, in logical px. `0` (default) is the very end; a screenful prefetches the next page before the reader gets there.",
+                type_str: "impl IntoValue<f32>",
+                doc: "How close to the end counts as arriving, in logical px. `0` (default) is the very end; a screenful prefetches the next page before the reader gets there. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
@@ -1002,7 +1033,7 @@ inventory::submit! {
             PropFieldSpec {
                 name: "anchor",
                 type_str: "ListAnchor",
-                doc: "Which edge of its content the list keeps still. `ListAnchor::Start` (default) opens at index 0. `ListAnchor::End` is a chat: index 0 is still the oldest item, but the list opens at its last one, stays pinned there while items arrive and rows grow, keeps the last row in view where it is while the reader has scrolled up (pages prepended, rows above measured), and lays short content against its end. Scroll coordinates still count from index 0.",
+                doc: "Which edge of its content the list keeps still. `ListAnchor::Start` (default) opens at index 0. `ListAnchor::End` is a chat: index 0 is still the oldest item, but the list opens at its last one, stays pinned there while items arrive and rows grow, keeps the last row in view where it is while the reader has scrolled up (pages prepended, rows above measured), and lays short content against its end. Scroll coordinates still count from index 0. Set once at mount.",
                 constraint: "inline prop or builder method `.anchor(..)`; backends: web, ios, android, macos, linux, windows, gpu",
             },
             PropFieldSpec {
@@ -1013,8 +1044,8 @@ inventory::submit! {
             },
             PropFieldSpec {
                 name: "start_reached_threshold",
-                type_str: "f32",
-                doc: "How close to the start counts as arriving, in logical px. `0` (default) is the very start.",
+                type_str: "impl IntoValue<f32>",
+                doc: "How close to the start counts as arriving, in logical px. `0` (default) is the very start. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
@@ -1178,14 +1209,14 @@ inventory::submit! {
             },
             PropFieldSpec {
                 name: "target",
-                type_str: "LinkTarget",
-                doc: "Where the link opens on web: `Auto` (default: external `http(s)` in a new tab, `mailto:`/`tel:`/`sms:` and in-app links in this one), `SameWindow` or `NewTab`. SSR writes the same `target`. Native ignores it.",
+                type_str: "impl IntoValue<LinkTarget>",
+                doc: "Where the link opens on web: `Auto` (default: external `http(s)` in a new tab, `mailto:`/`tel:`/`sms:` and in-app links in this one), `SameWindow` or `NewTab`. SSR writes the same `target`. Native ignores it. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
                 name: "anchor",
-                type_str: "String",
-                doc: "The in-page anchor a route link scrolls to: the destination screen's `view(anchor = …)`. The href gains `#name`; activating the link opens the screen scrolled to the anchor, and on the screen already showing it only scrolls (no navigation). On web the address bar keeps `path#name`.",
+                type_str: "impl IntoValue<String>",
+                doc: "The in-page anchor a route link scrolls to: the destination screen's `view(anchor = …)`. The href gains `#name`; activating the link opens the screen scrolled to the anchor, and on the screen already showing it only scrolls (no navigation). On web the address bar keeps `path#name`. Takes a value, signal or closure and updates in place.",
                 constraint: "route links only (an `external` link with `anchor` is a compile error: put the `#fragment` in its URL)",
             },
             PropFieldSpec {
@@ -1248,14 +1279,14 @@ inventory::submit! {
             },
             PropFieldSpec {
                 name: "enter",
-                type_str: "PresenceAnim",
-                doc: "Entrance animation: the `PresenceState` applied before first paint, interpolated back to rest over `duration_ms`/`easing`. Build via `PresenceAnim::new(PresenceState::rest().opacity(0.0).translate_y(8.0), 200, Easing::EaseOut)` or the `PresenceAnim::fade(ms, easing)` helper.",
+                type_str: "impl IntoValue<PresenceAnim>",
+                doc: "Entrance animation: the `PresenceState` applied before first paint, interpolated back to rest over `duration_ms`/`easing`. Build via `PresenceAnim::new(PresenceState::rest().opacity(0.0).translate_y(8.0), 200, Easing::EaseOut)` or the `PresenceAnim::fade(ms, easing)` helper. Takes a value, signal or closure and updates in place.",
                 constraint: "builder method `.enter(anim)`",
             },
             PropFieldSpec {
                 name: "exit",
-                type_str: "PresenceAnim",
-                doc: "Exit animation: the `PresenceState` interpolated toward before the scope drops. Same shape as `enter` (mirror it for a symmetric fade/slide). A flip back to `present` mid-exit builds a FRESH child (playing `enter`) while the outgoing one finishes its exit — a crossfade.",
+                type_str: "impl IntoValue<PresenceAnim>",
+                doc: "Exit animation: the `PresenceState` interpolated toward before the scope drops. Same shape as `enter` (mirror it for a symmetric fade/slide). A flip back to `present` mid-exit builds a FRESH child (playing `enter`) while the outgoing one finishes its exit — a crossfade. Takes a value, signal or closure and updates in place.",
                 constraint: "builder method `.exit(anim)`",
             },
             PropFieldSpec {
@@ -1287,14 +1318,14 @@ inventory::submit! {
         props: &[
             PropFieldSpec {
                 name: "placement",
-                type_str: "ViewportPlacement",
-                doc: "Where the content sits in the viewport (`Center`, edges, corners). Default `Center`.",
+                type_str: "impl IntoValue<ViewportPlacement>",
+                doc: "Where the content sits in the viewport (`Center`, edges, corners). Default `Center`. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
                 name: "backdrop",
-                type_str: "BackdropMode",
-                doc: "Scrim behavior: `Dismiss` (a press of any button on the scrim — tap, click, right-click — fires `on_dismiss`; default), `Opaque` (scrim swallows taps, host drives close), or `None` (no scrim, viewport behind stays interactive).",
+                type_str: "impl IntoValue<BackdropMode>",
+                doc: "Scrim behavior: `Dismiss` (a press of any button on the scrim — tap, click, right-click — fires `on_dismiss`; default), `Opaque` (scrim swallows taps, host drives close), or `None` (no scrim, viewport behind stays interactive). Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
@@ -1305,8 +1336,8 @@ inventory::submit! {
             },
             PropFieldSpec {
                 name: "trap_focus",
-                type_str: "bool",
-                doc: "Keep keyboard/AT focus inside the overlay while open. Default `true` (modal semantics).",
+                type_str: "impl IntoValue<bool>",
+                doc: "Keep keyboard/AT focus inside the overlay while open. Default `true` (modal semantics). Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
@@ -1329,14 +1360,14 @@ inventory::submit! {
             },
             PropFieldSpec {
                 name: "click_through",
-                type_str: "bool",
-                doc: "The content wrapper inherits `pointer-events: none` instead of taking taps, so its empty areas pass them to the page beneath (a full-width toast strip); descendants opt back in with `pointer_events: Auto` (ToastHost's cards). Same on every backend.",
+                type_str: "impl IntoValue<bool>",
+                doc: "The content wrapper inherits `pointer-events: none` instead of taking taps, so its empty areas pass them to the page beneath (a full-width toast strip); descendants opt back in with `pointer_events: Auto` (ToastHost's cards). Same on every backend. Takes a value, signal or closure and updates in place.",
                 constraint: "pair with `backdrop = None` — a `Dismiss`/`Opaque` backdrop covers the window regardless",
             },
             PropFieldSpec {
                 name: "layer",
                 type_str: "PortalLayer",
-                doc: "The stacking layer: `Normal` (default) stacks by mount order among the other portals; `Topmost` keeps the overlay, its backdrop included, above every normal portal, including ones mounted after it (a toast stack).",
+                doc: "The stacking layer: `Normal` (default) stacks by mount order among the other portals; `Topmost` keeps the overlay, its backdrop included, above every normal portal, including ones mounted after it (a toast stack). Set once at mount.",
                 constraint: "",
             },
             PropFieldSpec {
@@ -1361,31 +1392,31 @@ inventory::submit! {
             PropFieldSpec {
                 name: "target",
                 type_str: "AnchorTarget",
-                doc: "REQUIRED. The element to anchor to (usually a `Ref` filled by the trigger). Passed positionally by the lowering; omitting it is a compile error.",
+                doc: "REQUIRED. The element to anchor to (usually a `Ref` filled by the trigger). Passed positionally by the lowering; omitting it is a compile error. Set once at mount.",
                 constraint: "required — `target = ...`",
             },
             PropFieldSpec {
                 name: "side",
-                type_str: "ElementSide",
-                doc: "Which side of the target the content prefers (`Above`/`Below`/`Start`/`End`). Default `Below`. If the content doesn't fit on that side and the opposite side has more room, it flips; it is then clamped inside the viewport. The overlay re-places whenever the trigger moves, the viewport resizes, or its OWN content resizes (e.g. a header search filtering a menu's rows), and it keeps the side it is already on while the content still fits there — so a flipped-above menu that shrinks keeps its bottom edge on the trigger instead of jumping across it.",
+                type_str: "impl IntoValue<ElementSide>",
+                doc: "Which side of the target the content prefers (`Above`/`Below`/`Start`/`End`). Default `Below`. If the content doesn't fit on that side and the opposite side has more room, it flips; it is then clamped inside the viewport. The overlay re-places whenever the trigger moves, the viewport resizes, or its OWN content resizes (e.g. a header search filtering a menu's rows), and it keeps the side it is already on while the content still fits there — so a flipped-above menu that shrinks keeps its bottom edge on the trigger instead of jumping across it. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
                 name: "align",
-                type_str: "ElementAlign",
-                doc: "Cross-axis alignment against the target edge (`Start`/`Center`/`End`). Default `Start`.",
+                type_str: "impl IntoValue<ElementAlign>",
+                doc: "Cross-axis alignment against the target edge (`Start`/`Center`/`End`). Default `Start`. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
                 name: "offset",
-                type_str: "f32",
-                doc: "Gap in px between the target and the content along `side`. Default `0`.",
+                type_str: "impl IntoValue<f32>",
+                doc: "Gap in px between the target and the content along `side`. Default `0`. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
                 name: "backdrop",
-                type_str: "BackdropMode",
-                doc: "Scrim behavior. Default `None` (page stays interactive — typical popover UX). Set `Dismiss` for a click-away scrim that fires `on_dismiss`.",
+                type_str: "impl IntoValue<BackdropMode>",
+                doc: "Scrim behavior. Default `None` (page stays interactive — typical popover UX). Set `Dismiss` for a click-away scrim that fires `on_dismiss`. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
@@ -1396,8 +1427,8 @@ inventory::submit! {
             },
             PropFieldSpec {
                 name: "trap_focus",
-                type_str: "bool",
-                doc: "Keep focus inside the popover while open. Default `false` (popovers usually don't trap).",
+                type_str: "impl IntoValue<bool>",
+                doc: "Keep focus inside the popover while open. Default `false` (popovers usually don't trap). Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
@@ -1420,14 +1451,14 @@ inventory::submit! {
             },
             PropFieldSpec {
                 name: "collision_insets",
-                type_str: "EdgeInsets",
-                doc: "Viewport edges the popover stays clear of: it flips and clamps inside the viewport minus these insets (a fixed header, a tab bar). Overrides the insets an ancestor set with `provide_overlay_insets`.",
+                type_str: "impl IntoValue<EdgeInsets>",
+                doc: "Viewport edges the popover stays clear of: it flips and clamps inside the viewport minus these insets (a fixed header, a tab bar). Overrides the insets an ancestor set with `provide_overlay_insets`. Takes a value, signal or closure and updates in place.",
                 constraint: "",
             },
             PropFieldSpec {
                 name: "layer",
                 type_str: "PortalLayer",
-                doc: "The stacking layer, as on `overlay`: `Normal` (default) or `Topmost`.",
+                doc: "The stacking layer, as on `overlay`: `Normal` (default) or `Topmost`. Set once at mount.",
                 constraint: "",
             },
             PropFieldSpec {

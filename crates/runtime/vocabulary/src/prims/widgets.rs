@@ -3,7 +3,6 @@
 
 use std::rc::Rc;
 
-use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::primitives::activity_indicator::{
     ActivityIndicatorHandle, ActivityIndicatorSize,
 };
@@ -17,6 +16,7 @@ use runtime_shared::primitives::toggle::ToggleHandle;
 use runtime_shared::Color;
 use runtime_world::Value;
 
+use crate::a11y_prop::A11yProp;
 use crate::style_attach::StyleProp;
 
 /// The `toggle` primitive — controlled pattern:
@@ -42,7 +42,7 @@ pub struct TogglePrim {
     /// every backend.
     pub disabled: Option<Value<bool>>,
     pub style: Option<StyleProp>,
-    pub a11y: AccessibilityProps,
+    pub a11y: A11yProp,
     pub ref_fill: Option<Box<dyn FnOnce(ToggleHandle)>>,
 }
 
@@ -55,16 +55,16 @@ pub struct SliderPrim {
     pub test_id: Option<crate::TestId>,
     pub value: Value<f32>,
     pub on_change: Rc<dyn Fn(f32)>,
-    pub min: f32,
-    pub max: f32,
-    pub step: Option<f32>,
+    pub min: Value<f32>,
+    pub max: Value<f32>,
+    pub step: Option<Value<f32>>,
     /// Inert (not draggable, not keyboard-adjustable, `on_change` never
     /// fires) while `true` — same contract as [`TogglePrim::disabled`]
     /// (`<input type=range disabled>`, `NSSlider` / `UISlider.enabled`,
     /// `SeekBar.setEnabled`, GTK `set_sensitive`, Win32 `EnableWindow`).
     pub disabled: Option<Value<bool>>,
     pub style: Option<StyleProp>,
-    pub a11y: AccessibilityProps,
+    pub a11y: A11yProp,
     pub ref_fill: Option<Box<dyn FnOnce(SliderHandle)>>,
 }
 
@@ -77,9 +77,9 @@ pub struct ActivityIndicatorPrim {
     /// `robot`-feature registration in the mount handler.
     pub test_id: Option<crate::TestId>,
     pub size: Value<ActivityIndicatorSize>,
-    pub color: Option<Color>,
+    pub color: Option<Value<Color>>,
     pub style: Option<StyleProp>,
-    pub a11y: AccessibilityProps,
+    pub a11y: A11yProp,
     pub ref_fill: Option<Box<dyn FnOnce(ActivityIndicatorHandle)>>,
 }
 
@@ -149,12 +149,12 @@ pub struct TextInputPrim {
     /// mounts disabled.
     pub disabled: Option<Value<bool>>,
     pub style: Option<StyleProp>,
-    pub a11y: AccessibilityProps,
+    pub a11y: A11yProp,
     pub ref_fill: Option<Box<dyn FnOnce(TextInputHandle)>>,
 }
 
-/// The `text_area` primitive. Placeholder/wrap/rows are create-time
-/// config; `value` is the controlled signal.
+/// The `text_area` primitive. `placeholder`, `wrap` and the row bounds
+/// are live; `value` is the controlled signal.
 pub struct TextAreaPrim {
     /// Robot/automation anchor (`test_id = …`). Always present so the
     /// builder setter compiles in every build; read only by the
@@ -172,13 +172,13 @@ pub struct TextAreaPrim {
     /// Images and files pasted into the area — same contract as
     /// [`TextInputPrim::on_paste`].
     pub on_paste: Option<runtime_shared::PasteHandler>,
-    pub placeholder: Option<String>,
+    pub placeholder: Value<Option<String>>,
     /// The placeholder's ink — same contract as
     /// [`TextInputPrim::placeholder_color`].
     pub placeholder_color: Value<Option<Color>>,
-    pub wrap: bool,
-    pub min_rows: Option<u32>,
-    pub max_rows: Option<u32>,
+    pub wrap: Value<bool>,
+    pub min_rows: Option<Value<u32>>,
+    pub max_rows: Option<Value<u32>>,
     /// What the soft keyboard's return key says ([`ReturnKey`]), through
     /// `update_text_input_return_key` like [`TextInputPrim::return_key`].
     /// `Default` keeps the keyboard's newline key; any other value makes
@@ -191,6 +191,6 @@ pub struct TextAreaPrim {
     /// contract as [`TextInputPrim::disabled`].
     pub disabled: Option<Value<bool>>,
     pub style: Option<StyleProp>,
-    pub a11y: AccessibilityProps,
+    pub a11y: A11yProp,
     pub ref_fill: Option<Box<dyn FnOnce(TextAreaHandle)>>,
 }

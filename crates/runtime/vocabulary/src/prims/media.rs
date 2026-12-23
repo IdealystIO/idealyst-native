@@ -2,7 +2,6 @@
 
 use std::rc::Rc;
 
-use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::assets::{kinds, Asset};
 use runtime_shared::primitives::icon::{IconData, IconHandle, StrokeAnimation};
 use runtime_shared::primitives::image::{FetchPriority, ImageBytes, ImageHandle, ImageLoading, ImageSize, ImageSrcSet};
@@ -10,6 +9,7 @@ use runtime_shared::primitives::link::LinkHandle;
 use runtime_shared::{Color, ImageErrorHandler, ImageLoadHandler};
 use runtime_world::Value;
 
+use crate::a11y_prop::A11yProp;
 use crate::style_attach::StyleProp;
 
 /// The `image` primitive.
@@ -47,7 +47,7 @@ pub struct ImagePrim {
     pub on_error: Option<ImageErrorHandler>,
     pub asset: Option<Asset<kinds::Image>>,
     pub style: Option<StyleProp>,
-    pub a11y: AccessibilityProps,
+    pub a11y: A11yProp,
     pub ref_fill: Option<Box<dyn FnOnce(ImageHandle)>>,
 }
 
@@ -66,7 +66,7 @@ pub struct IconPrim {
     pub stroke: Option<Value<f32>>,
     pub draw_in: Option<StrokeAnimation>,
     pub style: Option<StyleProp>,
-    pub a11y: AccessibilityProps,
+    pub a11y: A11yProp,
     pub ref_fill: Option<Box<dyn FnOnce(IconHandle)>>,
 }
 
@@ -102,15 +102,15 @@ pub struct LinkPrim {
     pub external: bool,
     /// Where the link opens on web; resolved into
     /// `LinkConfig::new_tab` at mount.
-    pub target: runtime_shared::primitives::link::LinkTarget,
+    pub target: Value<runtime_shared::primitives::link::LinkTarget>,
     pub on_activate: Option<Rc<dyn Fn()>>,
     /// In-app route destination (see [`RouteLink`]).
     pub route_link: Option<RouteLink>,
     /// The in-page anchor a route link scrolls to once its screen shows
     /// (`link(route = …, anchor = "team")`, a `path#team` URL). `None`:
     /// the screen opens at its top.
-    pub anchor: Option<String>,
+    pub anchor: Option<Value<String>>,
     pub style: Option<StyleProp>,
-    pub a11y: AccessibilityProps,
+    pub a11y: A11yProp,
     pub ref_fill: Option<Box<dyn FnOnce(LinkHandle)>>,
 }

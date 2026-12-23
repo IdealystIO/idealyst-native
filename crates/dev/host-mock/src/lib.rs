@@ -1075,6 +1075,10 @@ impl caps::ViewOps for HostMock {
 }
 
 impl caps::InputOps for HostMock {
+    fn set_preserves_focus(&mut self, node: &Node, preserve: bool) {
+        self.s.rec("set_preserves_focus", format!("set_preserves_focus n{node} {preserve}"));
+    }
+
     fn install_touch_handler(&mut self, node: &Node, handler: TouchHandler) {
         self.s
             .rec_v("install_touch_handler", format!("install_touch_handler n{node}"));
@@ -1146,6 +1150,10 @@ impl caps::InputOps for HostMock {
 }
 
 impl caps::PressableOps for HostMock {
+    fn set_pressable_activation(&mut self, node: &Node, _on_press: Rc<dyn Fn()>, activation: runtime_shared::PressActivation) {
+        self.s.rec("set_pressable_activation", format!("set_pressable_activation n{node} {activation:?}"));
+    }
+
     fn create_pressable(&mut self, on_click: Rc<dyn Fn()>, a11y: &AccessibilityProps) -> Node {
         self.s.press_handlers.borrow_mut().push(on_click.clone());
         let node = self.mint("pressable".into());
@@ -1176,6 +1184,10 @@ impl caps::PressableOps for HostMock {
 // ---------------------------------------------------------------------------
 
 impl caps::TextOps for HostMock {
+    fn set_text_selectable(&mut self, node: &Node, selectable: bool) {
+        self.s.rec("set_text_selectable", format!("set_text_selectable n{node} {selectable}"));
+    }
+
     /// A fixed, recordable answer (logged as `font_metrics <family> <size>`):
     /// advance 0.6 × size, line height 1.25 × size, fixed-pitch when the
     /// family's stack is monospace. A mock has no real text to match;
@@ -1257,6 +1269,10 @@ impl caps::TextOps for HostMock {
 }
 
 impl caps::ButtonOps for HostMock {
+    fn update_button_icons(&mut self, node: &Node, leading_icon: Option<&IconData>, trailing_icon: Option<&IconData>) {
+        self.s.rec("update_button_icons", format!("update_button_icons n{node} leading={} trailing={}", leading_icon.is_some(), trailing_icon.is_some()));
+    }
+
     fn make_button_handle(&self, node: &Node) -> runtime_shared::ButtonHandle {
         runtime_shared::ButtonHandle::new(Rc::new(*node), &RECORDING_HANDLE_OPS)
     }
@@ -1396,6 +1412,10 @@ impl caps::IconOps for HostMock {
 }
 
 impl caps::LinkOps for HostMock {
+    fn update_link_new_tab(&mut self, node: &Node, new_tab: bool) {
+        self.s.rec("update_link_new_tab", format!("update_link_new_tab n{node} {new_tab}"));
+    }
+
     fn create_link(&mut self, config: LinkConfig, _a11y: &AccessibilityProps) -> Node {
         self.s
             .link_activations
@@ -1416,6 +1436,14 @@ impl caps::LinkOps for HostMock {
 // ---------------------------------------------------------------------------
 
 impl caps::TextInputOps for HostMock {
+    fn update_text_area_placeholder(&mut self, node: &Node, placeholder: Option<&str>) {
+        self.s.rec("update_text_area_placeholder", format!("update_text_area_placeholder n{node} {placeholder:?}"));
+    }
+
+    fn update_text_area_layout(&mut self, node: &Node, wrap: bool, min_rows: Option<u32>, max_rows: Option<u32>) {
+        self.s.rec("update_text_area_layout", format!("update_text_area_layout n{node} wrap={wrap} rows={min_rows:?}..{max_rows:?}"));
+    }
+
     fn make_text_input_handle(&self, node: &Node) -> primitives::text_input::TextInputHandle {
         primitives::text_input::TextInputHandle::new(Rc::new(*node), &RECORDING_HANDLE_OPS)
     }
@@ -1596,6 +1624,10 @@ impl caps::ToggleOps for HostMock {
 }
 
 impl caps::SliderOps for HostMock {
+    fn update_slider_range(&mut self, node: &Node, min: f32, max: f32, step: Option<f32>) {
+        self.s.rec("update_slider_range", format!("update_slider_range n{node} {min}..{max} step {step:?}"));
+    }
+
     fn create_slider(
         &mut self,
         _initial_value: f32,
@@ -1618,6 +1650,10 @@ impl caps::SliderOps for HostMock {
 }
 
 impl caps::ActivityIndicatorOps for HostMock {
+    fn update_activity_indicator_color(&mut self, node: &Node, color: Option<&Color>) {
+        self.s.rec("update_activity_indicator_color", format!("update_activity_indicator_color n{node} {color:?}"));
+    }
+
     fn create_activity_indicator(
         &mut self,
         _size: primitives::activity_indicator::ActivityIndicatorSize,
@@ -1644,6 +1680,10 @@ impl caps::ActivityIndicatorOps for HostMock {
 // ---------------------------------------------------------------------------
 
 impl caps::ScrollOps for HostMock {
+    fn update_scroll_end_threshold(&mut self, node: &Node, px: f32) {
+        self.s.rec("update_scroll_end_threshold", format!("update_scroll_end_threshold n{node} {px}"));
+    }
+
     fn make_scroll_view_handle(&self, node: &Node) -> primitives::scroll_view::ScrollViewHandle {
         primitives::scroll_view::ScrollViewHandle::new(
             Rc::new(ScrollHandleNode { node: *node, shared: Rc::downgrade(&self.s) }),
@@ -1713,6 +1753,10 @@ impl caps::ScrollOps for HostMock {
 }
 
 impl caps::SafeAreaOps for HostMock {
+    fn update_keyboard_avoiding(&mut self, node: &Node, avoid: runtime_shared::KeyboardAvoid) {
+        self.s.rec("update_keyboard_avoiding", format!("update_keyboard_avoiding n{node} {avoid:?}"));
+    }
+
     fn apply_safe_area_padding(&mut self, node: &Node, _sides: SafeAreaSides) {
         self.s.rec_v(
             "apply_safe_area_padding",
@@ -1790,6 +1834,14 @@ impl caps::GridOps for HostMock {
 }
 
 impl caps::VirtualizerOps for HostMock {
+    fn update_virtualizer_layout(&mut self, node: &Node, overscan: f32, layout: runtime_shared::VirtualLayout) {
+        self.s.rec("update_virtualizer_layout", format!("update_virtualizer_layout n{node} overscan {overscan} {layout:?}"));
+    }
+
+    fn update_virtualizer_start_threshold(&mut self, node: &Node, px: f32) {
+        self.s.rec("update_virtualizer_start_threshold", format!("update_virtualizer_start_threshold n{node} {px}"));
+    }
+
     fn make_virtualizer_handle(&self, node: &Node) -> primitives::virtualizer::VirtualizerHandle {
         primitives::virtualizer::VirtualizerHandle::new(Rc::new(*node), &RECORDING_HANDLE_OPS)
     }
@@ -1876,6 +1928,14 @@ impl caps::GraphicsOps for HostMock {
 }
 
 impl caps::PortalOps for HostMock {
+    fn update_portal_target(&mut self, node: &Node, target: PortalTarget) {
+        self.s.rec("update_portal_target", format!("update_portal_target n{node} {}", match target { PortalTarget::Viewport(p) => format!("{p:?}"), PortalTarget::Anchor { .. } => "anchor".into(), PortalTarget::Named(_) => "named".into() }));
+    }
+
+    fn update_portal_trap_focus(&mut self, node: &Node, trap_focus: bool) {
+        self.s.rec("update_portal_trap_focus", format!("update_portal_trap_focus n{node} {trap_focus}"));
+    }
+
     fn create_portal(
         &mut self,
         target: PortalTarget,

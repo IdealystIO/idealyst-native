@@ -2,7 +2,6 @@
 
 use std::rc::Rc;
 
-use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::primitives::presence::{PresenceAnim, PresenceHandle};
 use runtime_scene::{item, Element};
 use runtime_world::{IntoValue, Value};
@@ -26,7 +25,7 @@ pub fn presence<E: IntoSceneElement>(child: impl Fn() -> E + 'static) -> Presenc
             present: Rc::new(|| true),
             enter: None,
             exit: None,
-            a11y: AccessibilityProps::default(),
+            a11y: Default::default(),
             ref_fill: None,
         },
     }
@@ -47,18 +46,20 @@ impl PresenceBuilder {
         self
     }
 
-    pub fn enter(mut self, anim: PresenceAnim) -> Self {
-        self.prim.enter = Some(anim);
+    /// The enter animation. Live: read when a transition starts.
+    pub fn enter(mut self, anim: impl IntoValue<PresenceAnim>) -> Self {
+        self.prim.enter = Some(anim.into_value());
         self
     }
 
-    pub fn exit(mut self, anim: PresenceAnim) -> Self {
-        self.prim.exit = Some(anim);
+    /// The exit animation. Live: read when a transition starts.
+    pub fn exit(mut self, anim: impl IntoValue<PresenceAnim>) -> Self {
+        self.prim.exit = Some(anim.into_value());
         self
     }
 
-    pub fn a11y(mut self, a11y: AccessibilityProps) -> Self {
-        self.prim.a11y = a11y;
+    pub fn a11y(mut self, a11y: impl Into<crate::a11y_prop::A11yProp>) -> Self {
+        self.prim.a11y = a11y.into();
         self
     }
 

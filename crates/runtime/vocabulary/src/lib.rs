@@ -82,6 +82,8 @@
 //! `runtime-shared`. This crate does not depend on the author-facing
 //! `runtime-core` root; `runtime-core` re-exports this crate's `glue`.
 
+// The primitives' accessibility props, live parts included.
+pub mod a11y_prop;
 // `resource()` / `mutation()` (feature `async-driver`).
 #[cfg(feature = "async-driver")]
 pub mod async_reactive;

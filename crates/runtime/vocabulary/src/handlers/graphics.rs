@@ -1,15 +1,16 @@
 //! Graphics handler: `graphics` (a raw GPU-drawable surface).
 
+use runtime_shared::accessibility::{default_role, PrimitiveKind};
 use runtime_scene::{Element, MountCx, Registry};
 
-use crate::caps::{GraphicsOps, IntrospectionOps};
+use crate::caps::{A11yOps, GraphicsOps, IntrospectionOps};
 use crate::prims::{GraphicsPrim, PrimCell};
 use crate::style_attach::{attach_style, on_teardown, StyleServices};
 
 /// Register the `graphics` handler (called from `register_builtins`).
 pub fn register_graphics<H>(registry: &mut Registry<H>)
 where
-    H: GraphicsOps + StyleServices + IntrospectionOps + 'static,
+    H: GraphicsOps + StyleServices + IntrospectionOps + A11yOps + 'static,
 {
     registry.register::<PrimCell<GraphicsPrim>, _>(|cx, p, children| {
         mount_graphics(cx, p.take(), children)
@@ -31,16 +32,18 @@ where
 /// same queued-event class the virtualizer release prevents.
 pub fn mount_graphics<H>(
     cx: &mut MountCx<'_, H>,
-    prim: GraphicsPrim,
+    mut prim: GraphicsPrim,
     _children: Vec<Element>,
 ) -> H::Node
 where
-    H: GraphicsOps + StyleServices + IntrospectionOps,
+    H: GraphicsOps + StyleServices + IntrospectionOps + A11yOps,
 {
     let backend = cx.backend().clone();
+    let live_a11y = prim.a11y.resolve();
     let node = backend
         .borrow_mut()
         .create_graphics(prim.on_ready, prim.on_resize, prim.on_lost, &prim.a11y);
+    super::bind_a11y(&backend, &node, live_a11y, default_role(PrimitiveKind::Graphics), |_| {});
     // Passive/visual primitive: findable by test_id + kind, no actions.
     #[cfg(feature = "robot")]
     let _robot = crate::robot::register_mount(

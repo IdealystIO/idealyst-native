@@ -1,6 +1,5 @@
 //! Graphics builder: `graphics()`.
 
-use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::primitives::graphics::{GraphicsHandle, OnReadyEvent, OnResizeEvent};
 use runtime_scene::{item, Element};
 
@@ -20,7 +19,7 @@ pub fn graphics(on_ready: impl FnMut(OnReadyEvent) + 'static) -> GraphicsBuilder
             on_resize: Box::new(|_| {}),
             on_lost: Box::new(|| {}),
             style: None,
-            a11y: AccessibilityProps::default(),
+            a11y: Default::default(),
             ref_fill: None,
         },
     }
@@ -51,8 +50,8 @@ impl GraphicsBuilder {
         self
     }
 
-    pub fn a11y(mut self, a11y: AccessibilityProps) -> Self {
-        self.prim.a11y = a11y;
+    pub fn a11y(mut self, a11y: impl Into<crate::a11y_prop::A11yProp>) -> Self {
+        self.prim.a11y = a11y.into();
         self
     }
 
