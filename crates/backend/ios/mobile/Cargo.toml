@@ -169,6 +169,10 @@ name = "live_setters"
 harness = false
 
 [[test]]
+name = "button_icons"
+harness = false
+
+[[test]]
 name = "z_index_stacking"
 harness = false
 

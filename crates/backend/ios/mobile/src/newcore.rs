@@ -1123,9 +1123,9 @@ mod ios_impl {
             &mut self,
             node: &Self::Node,
             leading_icon: Option<&primitives::icon::IconData>,
-            _trailing_icon: Option<&primitives::icon::IconData>,
+            trailing_icon: Option<&primitives::icon::IconData>,
         ) {
-            IosBackend::update_button_icons_impl(self, node, leading_icon)
+            IosBackend::update_button_icons_impl(self, node, leading_icon, trailing_icon)
         }
 
         fn make_button_handle(&self, node: &Self::Node) -> runtime_shared::ButtonHandle {

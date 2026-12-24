@@ -2,6 +2,7 @@ pub(crate) mod a11y;
 pub(crate) mod activity;
 pub(crate) mod animated;
 pub(crate) mod app_state;
+pub(crate) mod button;
 pub mod callbacks;
 pub(crate) mod ffi_guard;
 pub(crate) mod focus_within;
@@ -2105,21 +2106,36 @@ impl IosBackend {
         let _: () = unsafe { msg_send![view, setSelectable: selectable] };
     }
 
-    /// `ButtonOps::update_button_icons`. As at creation, only the leading
-    /// icon is drawn.
+    /// `ButtonOps::update_button_icons`: set or swap both icons in place.
     pub(crate) fn update_button_icons_impl(
         &mut self,
         node: &IosNode,
         leading_icon: Option<&runtime_shared::IconData>,
+        trailing_icon: Option<&runtime_shared::IconData>,
     ) {
         let IosNode::Button(button) = node else { return };
-        let image = leading_icon
-            .map(|data| icon::render_to_uiimage(data, 20.0, &mut self.icon_image_cache));
-        let _: () = unsafe { msg_send![button, setImage: image.as_deref(), forState: 0u64] };
+        self.set_button_icons(button, leading_icon, trailing_icon);
         if let Some(layout) = self.layout_of(node.as_view()) {
             self.layout.mark_dirty(layout);
             schedule_layout_pass();
         }
+    }
+
+    /// Rasterize the icons (large enough to stay sharp at any title size;
+    /// the image views scale them to 1em) and hand them to `button`.
+    fn set_button_icons(
+        &mut self,
+        button: &UIButton,
+        leading_icon: Option<&runtime_shared::IconData>,
+        trailing_icon: Option<&runtime_shared::IconData>,
+    ) {
+        const RASTER: f64 = 48.0;
+        let cache = &mut self.icon_image_cache;
+        let mut image = |data: Option<&runtime_shared::IconData>| {
+            data.map(|d| icon::render_to_uiimage(d, RASTER, cache))
+        };
+        let (leading, trailing) = (image(leading_icon), image(trailing_icon));
+        button::set_icons(button, leading.as_deref(), trailing.as_deref());
     }
 
     pub(crate) fn create_button_impl(
@@ -2127,7 +2143,7 @@ impl IosBackend {
         label: &str,
         on_click: &runtime_shared::Action,
         leading_icon: Option<&runtime_shared::IconData>,
-        _trailing_icon: Option<&runtime_shared::IconData>,
+        trailing_icon: Option<&runtime_shared::IconData>,
         a11y: &runtime_shared::accessibility::AccessibilityProps,
     ) -> IosNode {
         let button = unsafe {
@@ -2136,12 +2152,8 @@ impl IosBackend {
         let ns_label = NSString::from_str(label);
         let _: () = unsafe { msg_send![&button, setTitle: &*ns_label, forState: 0u64] };
 
-        // Leading icon → UIButton.setImage (renders before title).
-        if let Some(icon_data) = leading_icon {
-            let image = icon::render_to_uiimage(
-                icon_data, 20.0, &mut self.icon_image_cache,
-            );
-            let _: () = unsafe { msg_send![&button, setImage: &*image, forState: 0u64] };
+        if leading_icon.is_some() || trailing_icon.is_some() {
+            self.set_button_icons(&button, leading_icon, trailing_icon);
         }
 
         let target = CallbackTarget::new(self.mtm, on_click.fire.clone());
@@ -4524,6 +4536,8 @@ impl IosBackend {
                         backend_apple_core::style_reset::restore_natural_font(&tl);
                     }
                 }
+                // Icons follow the title's font (1em) and colour.
+                button::sync(button);
             }
             IosNode::TextField(_) => {
                 let color_animated = self
