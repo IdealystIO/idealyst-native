@@ -1738,7 +1738,7 @@ Matching is by POSITION, the only identity the kernel has: the component
 path (each `#[component]` body opens a frame; a frame folds its parent's
 identity with the component's name and which occurrence of that name it
 is under that parent), the ordinal within that frame, and the value's
-`TypeId`.
+type: its `TypeId`, size and alignment.
 
 **Preserved:**
 
@@ -1758,6 +1758,12 @@ is under that parent), the ordinal within that frame, and the value's
   body gets fresh state. A body that gained or reordered a `signal()`
   therefore RESETS rather than quietly receiving another variable's
   value.
+
+  The size and alignment are there because a patch can change a type and
+  keep its `TypeId`: rustc derives it from the type's path and its field and
+  variant names, so changing the type of a field (`a: u8` to `a: String`) of a
+  struct declared inside a function body leaves it alone. A change between two
+  types of one size is not detected here.
 - signals created after the mount walk — inside an event handler, or
   inside a reactive region (`if` / keyed `for` / a navigator screen)
   that mounts later. Those creations happen in whatever frame is open at
@@ -1785,6 +1791,14 @@ So a hot patch is attempted ONLY on an explicit body-only decision — or,
 with `--experimental-build` on the web, an explicit additive one, which
 adds code and changes no existing layout ([Adding items](#adding-items)). A missing or unreadable
 descriptor set means "cannot tell", and cannot-tell respawns.
+
+`Reactive` props are the one storage a patch meets again at a new layout:
+their slabs belong to the world, and the page's rebuild keeps the world. A
+`hot-reload` build therefore gives each compile of a type its own slab
+(`SlabKey` in `runtime-world`'s `native.rs`), so patched code never fills
+slots laid out by the code before it. A handle made before the patch and read
+after it at another size or alignment panics with
+`idealyst[hot-patch-layout]`; restart the app.
 
 The archives the decision reads always describe what is RUNNING. After a
 patch or a rebuild the dev loop installs archives scanned from the

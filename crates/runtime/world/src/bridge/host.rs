@@ -328,8 +328,8 @@ impl AnySignal for ValueProxy {
         self
     }
     #[cfg(feature = "hot-reload")]
-    fn value_type_id(&self) -> std::any::TypeId {
-        std::any::TypeId::of::<Self>()
+    fn value_type(&self) -> crate::engine::ValueType {
+        crate::engine::ValueType::of::<Self>()
     }
 }
 

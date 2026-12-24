@@ -16,6 +16,8 @@ use std::rc::Rc;
 use rustc_hash::FxHashMap;
 
 use crate::engine::{Access, AnySignal, EffectClass, Engine, StoredKey, WorldId};
+#[cfg(feature = "hot-reload")]
+use crate::engine::ValueType;
 use crate::SiteLoc;
 
 /// The native engine. Zero-sized: its state is the thread-local below.
@@ -451,14 +453,14 @@ pub(crate) fn create_signal(arena: &Rc<WorldArena>, data: Box<dyn AnySignal>, si
 /// The value type of a live signal slot, without touching the value.
 /// `None` when the slot is gone or the generation moved on.
 #[cfg(feature = "hot-reload")]
-pub(crate) fn signal_type_id(world: WorldId, slot: u32, gen: u32) -> Option<std::any::TypeId> {
+pub(crate) fn signal_value_type(world: WorldId, slot: u32, gen: u32) -> Option<ValueType> {
     let arena = arena_of(world)?;
     let signals = arena.signals.borrow();
     let s = signals.get(slot as usize)?;
     if s.gen != gen {
         return None;
     }
-    Some(s.data.as_ref()?.value_type_id())
+    Some(s.data.as_ref()?.value_type())
 }
 
 /// Take a signal's payload box out of its arena, erased, and retire the
@@ -484,7 +486,7 @@ pub(crate) fn steal_signal_data(
     world: WorldId,
     slot: u32,
     gen: u32,
-) -> Option<(std::any::TypeId, Box<dyn Any>)> {
+) -> Option<(ValueType, Box<dyn Any>)> {
     let arena = arena_of(world)?;
     let data = {
         let mut signals = arena.signals.borrow_mut();
@@ -500,8 +502,8 @@ pub(crate) fn steal_signal_data(
         arena.free_signals.borrow_mut().push(slot);
         data
     };
-    let type_id = data.value_type_id();
-    Some((type_id, data.into_any()))
+    let value_type = data.value_type();
+    Some((value_type, data.into_any()))
 }
 
 pub(crate) fn create_effect(arena: &Rc<WorldArena>, class: EffectClass, f: Box<dyn FnMut()>) -> (u32, u32) {
@@ -637,12 +639,51 @@ fn signal_is_alive(world: WorldId, slot: u32, gen: u32) -> bool {
 //   author code that may itself make or free stored values.
 // ============================================================================
 
-/// One world's stored values: a slab per value type, found by `TypeId` at
-/// creation and by the index the handle carries afterwards.
+/// What finds the slab for a value type at creation.
+///
+/// Under `hot-reload` the `TypeId` is not enough. A patch can emit a type
+/// with the running program's `TypeId` and another layout (see
+/// [`crate::engine::ValueType`]), and a rebuild that keeps its world (the
+/// web page's) keeps the slabs, so the patched code would fill slots cut
+/// for the old layout and write past the end of their buffer. The key
+/// therefore also holds the address of a constant emitted with the code
+/// creating the value. A patch links its own copy of every constant and is
+/// never unloaded, so code compiled in another run of rustc never shares an
+/// address, whatever the two layouts look like, and old code still running
+/// after the patch keeps finding its own slab.
+///
+/// One type may get several slabs this way (each codegen unit can hold its
+/// own copy of the constant). That costs a dev build a little memory: a
+/// handle names its slab by index, so reads don't care which one it is in.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct SlabKey {
+    type_id: TypeId,
+    #[cfg(feature = "hot-reload")]
+    code: usize,
+}
+
+impl SlabKey {
+    #[inline]
+    fn of<T: 'static>() -> Self {
+        SlabKey {
+            type_id: TypeId::of::<T>(),
+            #[cfg(feature = "hot-reload")]
+            code: {
+                // Any constant of `T`'s would do. Types whose constants are
+                // equal may be given one address; their `TypeId`s differ.
+                let layout: &'static (usize, usize) = const { &(size_of::<T>(), align_of::<T>()) };
+                std::ptr::from_ref(layout) as usize
+            },
+        }
+    }
+}
+
+/// One world's stored values: a slab per value type, found by [`SlabKey`]
+/// at creation and by the index the handle carries afterwards.
 #[derive(Default)]
 pub(crate) struct StoredArena {
     slabs: Vec<Rc<dyn AnySlab>>,
-    by_type: FxHashMap<TypeId, u32>,
+    by_type: FxHashMap<SlabKey, u32>,
     /// Slabs holding freed values not yet dropped.
     dirty: Vec<u32>,
 }
@@ -658,6 +699,9 @@ trait AnySlab: Any {
     fn drop_freed(&self);
     /// Is `(slot, gen)` a live value? Call only under the table's guard.
     fn is_live(&self, slot: u32, gen: u32) -> bool;
+    /// The value type as the code that made this slab knew it.
+    #[cfg(feature = "hot-reload")]
+    fn value_type(&self) -> ValueType;
 }
 
 /// One type's stored values in one world.
@@ -757,6 +801,11 @@ impl<T: 'static> AnySlab for Slab<T> {
         // shared guard.
         unsafe { self.slots() }.slots.get(slot as usize).is_some_and(|e| e.gen == gen && e.value.is_some())
     }
+
+    #[cfg(feature = "hot-reload")]
+    fn value_type(&self) -> ValueType {
+        ValueType::of::<T>()
+    }
 }
 
 /// `Engine::stored_create`: one TLS borrow resolves the ambient world,
@@ -765,6 +814,14 @@ impl<T: 'static> AnySlab for Slab<T> {
 /// `panic = "abort"` target a panic under a borrow would leave the TLS
 /// borrowed for good).
 fn stored_create<T: 'static>(value: T) -> StoredKey {
+    stored_create_in(SlabKey::of::<T>(), value)
+}
+
+/// [`stored_create`] with the slab's key given, so a test can present the
+/// key a hot patch would. `slab_key` must be `SlabKey::of::<T>()`, or a key
+/// no other type creates under.
+#[inline]
+fn stored_create_in<T: 'static>(slab_key: SlabKey, value: T) -> StoredKey {
     enum Refused<T> {
         Outside(T),
         InRead(T),
@@ -787,7 +844,7 @@ fn stored_create<T: 'static>(value: T) -> StoredKey {
         let (slab, slot, gen) = {
             let Ok(mut stored) = arena.stored.try_borrow_mut() else { return Err(Refused::InRead(value)) };
             let stored = &mut *stored;
-            let slab = match stored.by_type.get(&TypeId::of::<T>()) {
+            let slab = match stored.by_type.get(&slab_key) {
                 Some(&slab) => slab,
                 None => {
                     let slab = stored.slabs.len() as u32;
@@ -796,7 +853,7 @@ fn stored_create<T: 'static>(value: T) -> StoredKey {
                         freed: RefCell::new(Vec::new()),
                     });
                     stored.slabs.push(fresh);
-                    stored.by_type.insert(TypeId::of::<T>(), slab);
+                    stored.by_type.insert(slab_key, slab);
                     slab
                 }
             };
@@ -856,12 +913,13 @@ fn stored_reentrant_message(what: &str) -> String {
 /// The typed slab behind `slab`, for a key minted by `stored_create::<T>`.
 ///
 /// No runtime type check in release builds: a key's `slab` index was taken
-/// from `by_type[TypeId::of::<T>()]` in the arena of `key.world`, a world
+/// from `by_type[SlabKey::of::<T>()]` in the arena of `key.world`, a world
 /// id is never reused (`Tls::next_world` only counts up), and a slab is
 /// never removed or moved while its arena lives. So the slab at that index
 /// in that world is a `Slab<T>` for the `T` of the `Stored<T>` holding the
 /// key. Skipping `downcast_ref` saves its two virtual calls on every prop
-/// read; debug builds still check.
+/// read; debug builds still check. A hot patch can break the premise (the
+/// `T` reading may be a patched one), which `stored_read` checks first.
 #[inline]
 fn slab_of<T: 'static>(slab: &Rc<dyn AnySlab>) -> &Slab<T> {
     debug_assert!(slab.as_any().is::<Slab<T>>(), "runtime-world: stored slab type mismatch — kernel bug");
@@ -888,6 +946,8 @@ fn stored_read<T: 'static, R>(key: StoredKey, f: impl FnOnce(&T) -> R) -> Access
         Done(R),
         Dead,
         Stale,
+        #[cfg(feature = "hot-reload")]
+        Repatched,
     }
     let found = TLS.try_with(|t| {
         let t = t.borrow();
@@ -912,6 +972,13 @@ fn stored_read<T: 'static, R>(key: StoredKey, f: impl FnOnce(&T) -> R) -> Access
         };
         let stored = arena.stored.borrow();
         let Some(slab) = stored.slabs.get(key.slab as usize) else { return Found::Stale };
+        // A handle kept across a hot patch (in a `thread_local`, in the
+        // kept world's context) read by patched code whose `T` has another
+        // layout: see `ValueType`.
+        #[cfg(feature = "hot-reload")]
+        if slab.value_type() != ValueType::of::<T>() {
+            return Found::Repatched;
+        }
         // SAFETY: `stored` (the table's shared guard) outlives `s`.
         let s = unsafe { slab_of::<T>(slab).slots() };
         match s.slots.get(key.slot as usize) {
@@ -926,6 +993,13 @@ fn stored_read<T: 'static, R>(key: StoredKey, f: impl FnOnce(&T) -> R) -> Access
         Ok(Found::Done(r)) => Access::Done(r),
         Ok(Found::Dead) | Err(_) => Access::DeadWorld,
         Ok(Found::Stale) => stale_signal_panic(key.world, key.slot),
+        #[cfg(feature = "hot-reload")]
+        Ok(Found::Repatched) => panic!(
+            "idealyst[hot-patch-layout] a value of `{}` made before a hot patch was read by code \
+             patched since, and the patch changed the type's layout. The value can't be read as the \
+             new type; restart the app to rebuild it.",
+            std::any::type_name::<T>()
+        ),
     }
 }
 
@@ -2139,5 +2213,66 @@ impl Engine for Native {
     #[inline]
     fn ctx_inject<R>(key: TypeId, f: impl FnOnce(&dyn Any) -> R) -> Option<R> {
         with_ambient("inject()", |arena| context_lookup(arena, CtxKey::Type(key), f))
+    }
+}
+
+/// Stored values across a hot patch. A test binary holds one compile of
+/// each type, so the patched one is played by a second type presenting the
+/// first one's `TypeId`, which is what rustc gives an edited function-local
+/// type (see [`ValueType`]). `build-runtime-server` builds real patches.
+#[cfg(all(test, feature = "hot-reload"))]
+mod hot_patch_tests {
+    use super::*;
+    use crate::{collect_owned, stored, Stored, World};
+    use std::marker::PhantomData;
+
+    /// `struct Row { v: u8 }`, in the running program.
+    struct Before(u8);
+    /// `struct Row { v: [u8; 64] }`, in the patch.
+    struct After([u8; 64]);
+
+    /// The key the patch's `stored::<Row>` computes: the running program's
+    /// `TypeId`, and a constant of its own.
+    fn patched_key() -> SlabKey {
+        SlabKey { type_id: TypeId::of::<Before>(), ..SlabKey::of::<After>() }
+    }
+
+    fn stored_after(value: After) -> Stored<After> {
+        Stored { key: stored_create_in(patched_key(), value), _marker: PhantomData }
+    }
+
+    /// The kept world of a web rebuild: the old rows are freed, their slab
+    /// stays, and the patched component makes rows of the new layout. Put in
+    /// the old slab they were written past the end of its buffer.
+    #[test]
+    fn regression_hot_patch_layout_change_never_reuses_slab_3990() {
+        let world = World::new();
+        let kept = world.enter(|| stored(Before(9)));
+        let (old, owned) = world.enter(|| collect_owned(|| (0..4).map(|i| stored(Before(i))).collect::<Vec<_>>()));
+        drop(owned);
+
+        let new: Vec<_> = world.enter(|| (0..8).map(|i| stored_after(After([i; 64]))).collect());
+        for (i, s) in new.iter().enumerate() {
+            assert_ne!(s.key.slab, kept.key.slab, "the patched type was put in the old layout's slab");
+            assert_eq!(s.key.slab, new[0].key.slab, "the patched type has one slab of its own");
+            assert_eq!(s.read(|v| v.0), [i as u8; 64]);
+        }
+
+        // Old code still running after the patch keeps its own slab.
+        let late = world.enter(|| stored(Before(7)));
+        assert_eq!(late.key.slab, old[0].key.slab);
+        assert_eq!(late.read(|v| v.0), 7);
+        assert_eq!(kept.read(|v| v.0), 9);
+    }
+
+    /// A handle that outlived the rebuild (a `thread_local` cache), read by
+    /// patched code: the bytes are the old layout's, so the read refuses.
+    #[test]
+    #[should_panic(expected = "idealyst[hot-patch-layout]")]
+    fn a_handle_from_before_the_patch_refuses_a_read_at_another_layout() {
+        let world = World::new();
+        let old = world.enter(|| stored(Before(9)));
+        let patched: Stored<After> = Stored { key: old.key, _marker: PhantomData };
+        patched.read(|_| ());
     }
 }

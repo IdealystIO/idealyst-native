@@ -296,8 +296,8 @@ mod bridge_typed {
             self
         }
         #[cfg(feature = "hot-reload")]
-        fn value_type_id(&self) -> std::any::TypeId {
-            std::any::TypeId::of::<T>()
+        fn value_type(&self) -> crate::engine::ValueType {
+            crate::engine::ValueType::of::<T>()
         }
     }
 
@@ -576,7 +576,7 @@ const _: fn() = || {
 };
 
 #[cfg(feature = "hot-reload")]
-pub(crate) use native::{signal_type_id, steal_signal_data};
+pub(crate) use native::{signal_value_type, steal_signal_data};
 #[cfg(test)]
 use native::arena_of;
 
@@ -1062,8 +1062,8 @@ impl<T: PartialEq + 'static> AnySignal for SignalData<T> {
     }
 
     #[cfg(feature = "hot-reload")]
-    fn value_type_id(&self) -> std::any::TypeId {
-        std::any::TypeId::of::<T>()
+    fn value_type(&self) -> crate::engine::ValueType {
+        crate::engine::ValueType::of::<T>()
     }
 
     fn commit(&mut self, forced: bool) -> bool {
@@ -2451,8 +2451,8 @@ impl<T: 'static> AnySignal for StoredInSignal<T> {
         self
     }
     #[cfg(feature = "hot-reload")]
-    fn value_type_id(&self) -> std::any::TypeId {
-        std::any::TypeId::of::<Self>()
+    fn value_type(&self) -> crate::engine::ValueType {
+        crate::engine::ValueType::of::<Self>()
     }
 }
 

@@ -7572,6 +7572,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   kept its first name in `find(label = …)`. A text area's live placeholder is
   followed too.
 
+- **A hot patch that resizes a local type no longer corrupts memory**
+  (`runtime-world` patch; #3990). Dev builds only. Changing a field's type in
+  a struct declared inside a function body keeps the type's `TypeId`, so
+  patched code put `Reactive` values of the new layout into storage made for
+  the old one and wrote past its end, and a `signal()` of such a type was
+  carried across the patch and read at the wrong layout. Each compile of a
+  type now has its own storage, a carried signal whose size or alignment
+  changed starts from its declared value, and a `Reactive` handle kept across
+  such a patch panics with `idealyst[hot-patch-layout]` when read. A signal
+  whose local type changes to another of the same size is still carried.
+
 - **An overlay open at first render is on top of the app on macOS**
   (`backend-macos` patch; #4033). An `overlay`, `anchored_overlay` or
   `portal` (so also a modal, sheet or popover) already open when the app

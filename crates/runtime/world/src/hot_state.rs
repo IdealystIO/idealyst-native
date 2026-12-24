@@ -35,7 +35,9 @@
 //!   frame's identity folds its parent's identity with the component's
 //!   name and which occurrence of that name it is under that parent;
 //! - the **ordinal**: the Nth `signal()` call inside that frame;
-//! - the **type**: `TypeId` of the value.
+//! - the **type**: `TypeId` of the value, with its size and alignment,
+//!   because a patched function-local type can keep its `TypeId` while its
+//!   layout changes (see `engine::ValueType`).
 //!
 //! Position-based matching is what React Fast Refresh does, for the
 //! same reason: it is the only identity available. Its failure mode is
@@ -64,11 +66,12 @@
 //! Nothing here compiles. The whole module is behind `hot-reload`, and
 //! the two call sites in `create_signal` are `#[cfg]`-gated.
 
-use std::any::{Any, TypeId};
+use std::any::Any;
 use std::cell::RefCell;
 
 use rustc_hash::FxHashMap;
 
+use crate::engine::ValueType;
 use crate::WorldId;
 
 /// One frame of the component path — an open `#[component]` build.
@@ -151,7 +154,7 @@ struct Tls {
     seeded: Option<FxHashMap<SlotKey, Stored>>,
     /// What the previous run recorded at each key, so a divergence can
     /// be DETECTED (rather than silently reusing whatever is there).
-    expected: FxHashMap<SlotKey, TypeId>,
+    expected: FxHashMap<SlotKey, ValueType>,
     /// Depth of `runtime_world::unscoped` regions currently open.
     world_lifetime: u32,
 }
@@ -265,8 +268,8 @@ pub(crate) fn take_seed<T: 'static>() -> Option<T> {
         }
         let key = SlotKey { path: frame.hash, ordinal: frame.ordinal };
         match expected.get(&key) {
-            Some(recorded) if *recorded == TypeId::of::<T>() => {}
-            // A different type here, or the previous run had no signal
+            Some(recorded) if *recorded == ValueType::of::<T>() => {}
+            // A different type (or layout) here, or the previous run had no signal
             // at this position at all: the layout moved.
             _ => {
                 frame.poisoned = true;
@@ -284,7 +287,7 @@ pub(crate) fn take_seed<T: 'static>() -> Option<T> {
 ///
 /// Not generic over the value type: the type is recovered in
 /// [`harvest`], from the payload box itself. Recording it here would
-/// mean carrying a `TypeId` through the arena for slots that are never
+/// mean carrying a type through the arena for slots that are never
 /// harvested — every signal in a dev session, for the benefit of the
 /// few that outlive a patch.
 pub(crate) fn record(world: WorldId, slot: u32, gen: u32, owned: bool) {
@@ -367,15 +370,15 @@ fn harvest_where(keep: impl Fn(&Recorded) -> bool) -> HotState {
             // so the next run's creation at this position is recognised
             // as the same signal (and simply starts fresh) instead of
             // reading as a divergence that poisons the rest of the frame.
-            if let Some(type_id) = crate::signal_type_id(r.world, r.slot, r.gen) {
-                expected.insert(r.key, type_id);
+            if let Some(value_type) = crate::signal_value_type(r.world, r.slot, r.gen) {
+                expected.insert(r.key, value_type);
             }
             continue;
         }
-        let Some((type_id, data)) = crate::steal_signal_data(r.world, r.slot, r.gen) else {
+        let Some((value_type, data)) = crate::steal_signal_data(r.world, r.slot, r.gen) else {
             continue;
         };
-        expected.insert(r.key, type_id);
+        expected.insert(r.key, value_type);
         slots.insert(r.key, Stored { data });
     }
     TLS.with(|t| t.borrow_mut().expected = expected);
@@ -753,5 +756,30 @@ mod tests {
         let kept = w2.enter(|| signal(NotClone(String::new())).with(|v| v.0.clone()));
         disarm();
         assert_eq!(kept, "typed by the user");
+    }
+
+    /// A patch that changes a local type's field from `u8` to `[u8; 64]`
+    /// keeps its `TypeId`, so the recording must hold the layout too:
+    /// carried across, the old byte was read as 64. The patched run is
+    /// played by a recording whose type has this one's `TypeId`.
+    #[test]
+    fn regression_a_value_of_another_layout_is_not_carried_3990() {
+        let w1 = World::new();
+        let (_, state) = run_and_harvest(&w1, || signal([1u8; 64]));
+        assert_eq!(state.len(), 1);
+        drop(w1);
+        TLS.with(|t| {
+            for recorded in t.borrow_mut().expected.values_mut() {
+                assert_eq!(recorded.id, std::any::TypeId::of::<[u8; 64]>());
+                recorded.size = 1;
+            }
+        });
+
+        let w2 = World::new();
+        seed(state);
+        arm();
+        let seen = w2.enter(|| signal([0u8; 64]).get());
+        disarm();
+        assert_eq!(seen, [0u8; 64], "a value of another layout was carried across the patch");
     }
 }

@@ -64,10 +64,37 @@ pub(crate) trait AnySignal: Any {
     /// floor where it is. Only the hot-reload harvest uses it.
     #[cfg(feature = "hot-reload")]
     fn into_any(self: Box<Self>) -> Box<dyn Any>;
-    /// `TypeId::of::<T>()` for the payload. Recovered from the trait
+    /// `ValueType::of::<T>()` for the payload. Recovered from the trait
     /// object because the harvest side has no `T`.
     #[cfg(feature = "hot-reload")]
-    fn value_type_id(&self) -> std::any::TypeId;
+    fn value_type(&self) -> ValueType;
+}
+
+/// A value type as a hot patch can change it: the `TypeId`, plus the size
+/// and alignment the `TypeId` does not cover.
+///
+/// rustc builds a struct's or enum's `TypeId` from its path and its field
+/// and variant NAMES, not from the fields' types. A patch that edits a type
+/// declared inside a function body (`a: u8` to `a: String`, a payload type,
+/// the local `const` an array length reads) therefore emits a type with the
+/// running program's `TypeId` and another layout, and a check on the
+/// `TypeId` alone (`Any::downcast` included) would read one as the other.
+///
+/// Size and alignment are what the kernel can compare. Two layouts of one
+/// size (`u32` and `f32` fields swapped) still look alike here.
+#[cfg(feature = "hot-reload")]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct ValueType {
+    pub(crate) id: TypeId,
+    pub(crate) size: usize,
+    pub(crate) align: usize,
+}
+
+#[cfg(feature = "hot-reload")]
+impl ValueType {
+    pub(crate) fn of<T: 'static>() -> Self {
+        ValueType { id: TypeId::of::<T>(), size: size_of::<T>(), align: align_of::<T>() }
+    }
 }
 
 /// Where a stored value lives: its world, the engine's storage class for
