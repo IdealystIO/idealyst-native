@@ -66,6 +66,32 @@ pub struct BufferEntry {
     /// buffer's own settings (metrics, wrap, width, alignment) are kept
     /// current, which is cheap on an empty buffer.
     pub(crate) shaped: bool,
+    /// Icons a button draws beside this label, each 1em square and one
+    /// [`BUTTON_ICON_GAP_EM`] from its neighbour. Every measure of the node
+    /// includes the room they take, and the label wraps in what is left.
+    pub(crate) icon_slots: u8,
+}
+
+/// Space between a button's icons and its label, in ems of the label's font:
+/// the `gap` of web's `css::BUTTON_CONTENT_STYLE`.
+pub(crate) const BUTTON_ICON_GAP_EM: f32 = 0.4;
+
+impl BufferEntry {
+    /// The width the icons and their gaps add to the label.
+    pub(crate) fn icons_width(&self) -> f32 {
+        f32::from(self.icon_slots) * self.font_size * (1.0 + BUTTON_ICON_GAP_EM)
+    }
+
+    /// `(width, height)` of the icons-and-label row around a label of the
+    /// given size. An empty label is a zero-sized box that still has its gap,
+    /// as web's empty `<span>` does.
+    fn row_size(&self, label: (f32, f32)) -> (f32, f32) {
+        if self.icon_slots == 0 {
+            return (label.0.ceil(), label.1.ceil());
+        }
+        let (w, h) = if self.content.is_empty() { (0.0, 0.0) } else { label };
+        ((w.ceil() + self.icons_width()).ceil(), h.max(self.font_size).ceil())
+    }
 }
 
 /// One resolved styled-run for the GPU text engine. Colors are
@@ -459,6 +485,7 @@ impl TextStore {
                 attrs,
                 rich: None,
                 shaped: false,
+                icon_slots: 0,
             },
         );
         self.unshaped.insert(id);
@@ -492,6 +519,7 @@ impl TextStore {
                 attrs,
                 rich: Some(spans),
                 shaped: false,
+                icon_slots: 0,
             },
         );
         self.unshaped.insert(id);
@@ -585,6 +613,14 @@ impl TextStore {
             }
             let shaped = entry.attrs.shaping(font_system.db(), entry.font_size);
             entry.buffer.set_text(font_system, &entry.attrs.transform.apply(content), &shaped);
+        }
+    }
+
+    /// Set how many icons sit beside `id`'s label (see
+    /// [`BufferEntry::icon_slots`]). The caller dirties the layout node.
+    pub(crate) fn set_icon_slots(&mut self, id: LayoutNode, slots: u8) {
+        if let Some(entry) = self.buffers.get_mut(&id) {
+            entry.icon_slots = slots;
         }
     }
 
@@ -705,6 +741,7 @@ impl TextStore {
         for id in &self.flowed {
             let Some(entry) = self.buffers.get_mut(id) else { continue };
             let Some(width) = width_of(*id).filter(|w| *w > 0.0) else { continue };
+            let width = (width - entry.icons_width()).max(0.0);
             if entry.buffer.size().0 != Some(width) {
                 entry.buffer.set_size(font_system, Some(width), None);
             }
@@ -728,6 +765,7 @@ impl TextStore {
             return (0.0, 0.0);
         };
         shape_entry(font_system, entry);
+        let max_width = max_width.map(|w| (w - entry.icons_width()).max(0.0));
         entry.buffer.set_size(font_system, max_width, None);
         let mut w: f32 = 0.0;
         let mut h: f32 = 0.0;
@@ -735,7 +773,7 @@ impl TextStore {
             w = w.max(run.line_w);
             h = h.max(run.line_top + run.line_height);
         }
-        (w.ceil(), h.ceil())
+        entry.row_size((w, h))
     }
 
     /// **Min-content** width: the widest the text could need if it
@@ -774,7 +812,7 @@ impl TextStore {
         entry.buffer.set_size(font_system, None, None);
         // Min-content height is one line tall (the cross-axis size is
         // recomputed once the real width is known).
-        (w.ceil(), line_h.ceil())
+        entry.row_size((w, line_h))
     }
 }
 

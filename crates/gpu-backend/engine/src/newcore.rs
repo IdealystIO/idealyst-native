@@ -1216,13 +1216,13 @@ impl caps::ButtonOps for WgpuBackend {
         WgpuBackend::create_button_impl(self, label, &on_click, leading_icon, trailing_icon, a11y)
     }
 
-    // Button icons are not drawn on this backend, at creation or after.
     fn update_button_icons(
         &mut self,
-        _node: &Self::Node,
-        _leading_icon: Option<&primitives::icon::IconData>,
-        _trailing_icon: Option<&primitives::icon::IconData>,
+        node: &Self::Node,
+        leading_icon: Option<&primitives::icon::IconData>,
+        trailing_icon: Option<&primitives::icon::IconData>,
     ) {
+        WgpuBackend::update_button_icons_impl(self, node, leading_icon, trailing_icon)
     }
 
     fn make_button_handle(&self, node: &Self::Node) -> runtime_shared::ButtonHandle {

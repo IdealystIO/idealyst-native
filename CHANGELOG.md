@@ -2365,6 +2365,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **The GPU backend draws `button`'s `leading_icon` / `trailing_icon`**
+  (`render-wgpu` minor; #3982). Both were ignored, at creation and on a live
+  change. As on web, each is 1em of the button's font with a 0.4em gap, in
+  the label's colour, and a change swaps it in place. `NodeKind::Button`
+  carries the two icons.
+
 - **A live `icon` `data` swaps the glyph on macOS, iOS and Android**
   (`backend-macos`, `backend-ios-mobile`, `backend-android-mobile` patch;
   #4029). `icon(data = signal)` drew the first glyph and never changed it.

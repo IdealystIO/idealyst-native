@@ -1808,12 +1808,39 @@ fn walk<'a>(
                     // line (`shape_text_to_layout`), so the layout has
                     // already placed a centered or right-aligned line
                     // and no offset is added here.
-                    let (text_x, text_y) = if matches!(data.kind, NodeKind::Button { .. }) {
-                        let (tw, th) = measured_buffer_size(&entry.buffer);
-                        (x + ((w - tw) * 0.5).max(0.0), y + ((h - th) * 0.5).max(0.0))
-                    } else {
-                        let content = backend.layout.content_box_of(data.layout);
-                        (x + content.x, y + content.y)
+                    let (text_x, text_y) = match &data.kind {
+                        NodeKind::Button { leading_icon, trailing_icon, .. }
+                            if leading_icon.is_some() || trailing_icon.is_some() =>
+                        {
+                            let content = backend.layout.content_box_of(data.layout);
+                            let row = button_icon_row(
+                                (x + content.x, y + content.y, content.width, content.height),
+                                data.style.as_ref().and_then(|s| s.justify_content),
+                                entry,
+                                leading_icon.is_some(),
+                                trailing_icon.is_some(),
+                            );
+                            for (icon, at) in [(leading_icon, row.leading), (trailing_icon, row.trailing)] {
+                                if let (Some(icon), Some([ix, iy])) = (icon, at) {
+                                    // `currentColor`: the label's tint, press
+                                    // and state styling included.
+                                    let em = entry.font_size;
+                                    paint_icon(
+                                        ix, iy, em, em, icon.paths, icon.view_box, color, 1.0,
+                                        icon.filled, rects,
+                                    );
+                                }
+                            }
+                            (row.label[0], row.label[1])
+                        }
+                        NodeKind::Button { .. } => {
+                            let (tw, th) = measured_buffer_size(&entry.buffer);
+                            (x + ((w - tw) * 0.5).max(0.0), y + ((h - th) * 0.5).max(0.0))
+                        }
+                        _ => {
+                            let content = backend.layout.content_box_of(data.layout);
+                            (x + content.x, y + content.y)
+                        }
                     };
                     let tb = intersect_rect((x, y, w, h), clip);
                     // Run background chips for rich (styled-runs) text:
@@ -3174,6 +3201,69 @@ fn composite_over(under: [f32; 4], over: [f32; 4]) -> [f32; 4] {
 /// so this is a cheap read of cached state. Used to center
 /// labels inside their parent's padded frame (Buttons today;
 /// any future centered-text widget can call the same helper).
+/// Where an icon button's parts draw.
+struct ButtonIconRow {
+    leading: Option<[f32; 2]>,
+    /// The origin the label's buffer is drawn from.
+    label: [f32; 2],
+    trailing: Option<[f32; 2]>,
+}
+
+/// Lay out `leading · label · trailing` in the button's content box as web's
+/// flex row does: items centred on the cross axis, placed along the main axis
+/// by the button's `justify_content` (centred without one, as the web
+/// `<button>` reset is). `entry`'s buffer is already shaped to the room the
+/// icons leave.
+fn button_icon_row(
+    content: (f32, f32, f32, f32),
+    justify: Option<runtime_shared::JustifyContent>,
+    entry: &crate::text::BufferEntry,
+    leading: bool,
+    trailing: bool,
+) -> ButtonIconRow {
+    use runtime_shared::JustifyContent as Justify;
+    let (cx, cy, cw, ch) = content;
+    let em = entry.font_size;
+    // The label box is the extent of its glyphs: a `text_align` other than
+    // left offsets the lines inside the wider buffer, which `left` takes back.
+    let (mut left, mut right, mut height) = (f32::MAX, 0.0f32, 0.0f32);
+    if !entry.content.is_empty() {
+        for run in entry.buffer.layout_runs() {
+            let start = run.glyphs.iter().map(|g| g.x).fold(f32::MAX, f32::min);
+            let start = if start == f32::MAX { 0.0 } else { start };
+            left = left.min(start);
+            right = right.max(start + run.line_w);
+            height = height.max(run.line_top + run.line_height);
+        }
+    }
+    let left = if left == f32::MAX { 0.0 } else { left };
+    let label_w = (right - left).max(0.0);
+    let items = 1 + usize::from(leading) + usize::from(trailing);
+    let base_gap = em * crate::text::BUTTON_ICON_GAP_EM;
+    let row_w = label_w + entry.icons_width();
+    let free = (cw - row_w).max(0.0);
+    let n = items as f32;
+    let (start, spread) = match justify {
+        Some(Justify::FlexStart) => (0.0, 0.0),
+        Some(Justify::FlexEnd) => (free, 0.0),
+        Some(Justify::SpaceBetween) => (0.0, free / (n - 1.0).max(1.0)),
+        Some(Justify::SpaceAround) => (free / n * 0.5, free / n),
+        Some(Justify::SpaceEvenly) => (free / (n + 1.0), free / (n + 1.0)),
+        Some(Justify::Center) | None => (free * 0.5, 0.0),
+    };
+    let gap = base_gap + spread;
+    let icon_y = cy + ((ch - em) * 0.5).max(0.0);
+    let mut pen = cx + start;
+    let leading = leading.then(|| {
+        let at = [pen, icon_y];
+        pen += em + gap;
+        at
+    });
+    let label = [pen - left, cy + ((ch - height) * 0.5).max(0.0)];
+    pen += label_w + gap;
+    ButtonIconRow { leading, label, trailing: trailing.then_some([pen, icon_y]) }
+}
+
 fn measured_buffer_size(buffer: &Buffer) -> (f32, f32) {
     let mut w: f32 = 0.0;
     let mut h: f32 = 0.0;

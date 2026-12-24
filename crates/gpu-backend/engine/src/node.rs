@@ -290,9 +290,14 @@ pub enum NodeKind {
         /// so the rest of the press fires nothing).
         activation: runtime_shared::PressActivation,
     },
+    /// A labelled press target. The icons are drawn either side of the
+    /// label, sized and spaced from its font (`text::BUTTON_ICON_GAP_EM`)
+    /// and tinted with its colour.
     Button {
         label: String,
         on_click: Rc<dyn Fn()>,
+        leading_icon: Option<runtime_shared::primitives::icon::IconData>,
+        trailing_icon: Option<runtime_shared::primitives::icon::IconData>,
     },
     /// Editable single-line text input. The field owns its text, as a
     /// native widget does: each edit is stored in `value`

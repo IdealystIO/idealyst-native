@@ -803,8 +803,8 @@ impl WgpuBackend {
         &mut self,
         label: &str,
         on_click: &Action,
-        _leading_icon: Option<&runtime_shared::primitives::icon::IconData>,
-        _trailing_icon: Option<&runtime_shared::primitives::icon::IconData>,
+        leading_icon: Option<&runtime_shared::primitives::icon::IconData>,
+        trailing_icon: Option<&runtime_shared::primitives::icon::IconData>,
         a11y: &runtime_shared::accessibility::AccessibilityProps,
     ) -> WgpuNode {
         let layout = self.layout.new_node();
@@ -823,10 +823,13 @@ impl WgpuBackend {
             NodeKind::Button {
                 label: label.to_string(),
                 on_click: cb,
+                leading_icon: None,
+                trailing_icon: None,
             },
             layout,
         );
         init_node_a11y(&node, a11y, PrimitiveKind::Button);
+        self.update_button_icons_impl(&node, leading_icon, trailing_icon);
 
         // Stamp the skin's defaults at create time: the framework calls
         // `apply_style` only for primitives the author styles, and an
@@ -835,6 +838,31 @@ impl WgpuBackend {
 
         self.roots.push(node.clone());
         node
+    }
+
+    /// Set or swap a button's icons on the mounted node; the label re-measures
+    /// around them.
+    pub(crate) fn update_button_icons_impl(
+        &mut self,
+        node: &WgpuNode,
+        leading_icon: Option<&runtime_shared::primitives::icon::IconData>,
+        trailing_icon: Option<&runtime_shared::primitives::icon::IconData>,
+    ) {
+        let layout = {
+            let mut data = node.borrow_mut();
+            let layout = data.layout;
+            let NodeKind::Button { leading_icon: leading, trailing_icon: trailing, .. } = &mut data.kind
+            else {
+                return;
+            };
+            *leading = leading_icon.copied();
+            *trailing = trailing_icon.copied();
+            layout
+        };
+        let slots = u8::from(leading_icon.is_some()) + u8::from(trailing_icon.is_some());
+        self.text.borrow_mut().set_icon_slots(layout, slots);
+        self.layout.mark_dirty(layout);
+        request_redraw();
     }
 
     pub(crate) fn create_pressable_impl(
@@ -4063,6 +4091,52 @@ pub(crate) mod a11y_tests {
 
     /// `size_dyn` was ignored after creation: the spinner kept its first
     /// diameter in layout and in the `kind` the renderer paints from.
+    /// A button's icons take room in its measure: 1em each plus a 0.4em gap,
+    /// and the live update gives the room back (#3982).
+    #[test]
+    fn button_icons_widen_the_label_measure() {
+        use runtime_vocabulary::caps::ViewOps;
+        const DATA: runtime_shared::primitives::icon::IconData =
+            runtime_shared::primitives::icon::IconData {
+                view_box: (24, 24),
+                paths: &["M0 0L24 24"],
+                fill_rule: runtime_shared::FillRule::NonZero,
+                filled: false,
+            };
+        let mut b = make_backend();
+        let mut root = b.create_view(&Default::default());
+        b.apply_style_impl(
+            &root,
+            &Rc::new(StyleRules {
+                align_items: Some(runtime_shared::AlignItems::FlexStart),
+                ..Default::default()
+            }),
+        );
+        let click = runtime_shared::IntoAction::into_action(|| {});
+        let button = b.create_button_impl("Save", &click, None, None, &Default::default());
+        b.apply_style_impl(
+            &button,
+            &Rc::new(StyleRules {
+                font_size: Some(Tokenized::Literal(Length::Px(20.0))),
+                ..Default::default()
+            }),
+        );
+        b.insert_impl(&mut root, button.clone());
+        b.finish_impl(root);
+        let backend = Rc::new(RefCell::new(b));
+        let width = || {
+            crate::renderer::lay_out(&backend, [400.0, 400.0]);
+            backend.borrow().layout_frame(&button).width
+        };
+
+        let bare = width();
+        backend.borrow_mut().update_button_icons_impl(&button, Some(&DATA), Some(&DATA));
+        let with_both = width();
+        assert!((with_both - bare - 56.0).abs() <= 1.0, "{bare} -> {with_both}");
+        backend.borrow_mut().update_button_icons_impl(&button, None, None);
+        assert_eq!(width(), bare);
+    }
+
     /// REGRESSION: an icon's 24px default was a minimum size, so an icon
     /// declared 18x18 laid out 18x24 and made a button row 6px taller
     /// than on web. A declared size replaces the default on both axes;
