@@ -26,8 +26,8 @@
 //!
 //! Every function body in the file — free functions, methods, trait
 //! default bodies, nested `fn` items, closures' enclosing fns — is
-//! replaced by `{}`, save for the `static`s and `thread_local!`s it
-//! declares (see below). Everything else survives verbatim as tokens:
+//! replaced by `{}`, save for the `static`s, `thread_local!`s, types and
+//! consts it declares (see below). Everything else survives verbatim as tokens:
 //! signatures, generics, where clauses, attributes, items, fields,
 //! variants, `static` initializers, a `const`'s name and type, `use`
 //! statements, macro items at item position. A `const` item's
@@ -67,6 +67,25 @@
 //!   declares, in order, and only those; adding, removing or reordering
 //!   one rebuilds too, since a static's symbol counts its same-named
 //!   siblings. `static mut` is no different.
+//! - A TYPE declared inside a function body is not blanked, nor is a
+//!   `const` declared there, value included. Code of the edited crate is
+//!   re-emitted with the new layout, but values of the old one outlive the
+//!   patch, and they are found again by `TypeId`: a carried `signal()`, a
+//!   context value, a prop handle in a world the rebuild keeps. rustc
+//!   builds a struct's or enum's `TypeId` from its path and its field and
+//!   variant NAMES, so `struct Row { v: u32 }` edited to
+//!   `struct Row { v: f32 }` still answers to the old value, and patched
+//!   code would read a `u32`'s bytes as an `f32` (or a `String`'s as a
+//!   `Vec<u32>`'s). A local const is kept because it can size such a type's
+//!   array. In a body that declares a type, so are the other things its
+//!   field types can resolve through: a `use`, and the associated types and
+//!   consts of a local `impl` or `trait`.
+//!
+//!   One hole is left: a type that a MACRO in a body expands to is not
+//!   visible here (LumiTask #4039). The macro's arguments are body
+//!   tokens, and keeping them would make every `ui!` edit a rebuild. For
+//!   those, `runtime-world` still checks a carried value's size and
+//!   alignment, and keeps each compile's prop values apart.
 //! - A doc comment on a function is an attribute, so editing one
 //!   rebuilds. Conservative, and it matches what the overlay tier does
 //!   with the same edit today.
@@ -203,54 +222,117 @@ impl VisitMut for BlankBodies {
         // is about to be discarded with it, and a generic parameter's
         // default could itself contain a block.
         self.visit_signature_mut(&mut f.sig);
-        *f.block = body_statics(&f.block);
+        *f.block = kept_items(&f.block);
     }
 
     fn visit_impl_item_fn_mut(&mut self, f: &mut syn::ImplItemFn) {
         self.visit_signature_mut(&mut f.sig);
-        f.block = body_statics(&f.block);
+        f.block = kept_items(&f.block);
     }
 
     fn visit_trait_item_fn_mut(&mut self, f: &mut syn::TraitItemFn) {
         self.visit_signature_mut(&mut f.sig);
         if let Some(block) = &f.default {
-            f.default = Some(body_statics(block));
+            f.default = Some(kept_items(block));
         }
     }
 }
 
-/// What a blanked body keeps: every `static` it declares, at any depth
-/// (nested blocks, closures, nested `fn`s), and every `thread_local!`,
-/// in source order — the rest of the body goes.
+/// What a blanked body keeps, in source order and at any depth (nested
+/// blocks, closures, nested `fn`s): every `static` and `thread_local!`,
+/// every type and every `const`. The rest of the body goes.
 ///
 /// A patch binds the statics it defines to the running program's by
 /// symbol name (`build_runtime_server::hotpatch::statics`), and a static
 /// declared in a body is one of them. Its type and initializer must
 /// therefore still be the program's: a new type over the old storage is
 /// memory corruption, and a new initializer is never run (the storage
-/// already holds the old value). Keeping the declarations in the shape
-/// makes editing, adding, removing or reordering one a rebuild, while
-/// every other statement of the body stays a hot patch.
-fn body_statics(block: &syn::Block) -> syn::Block {
-    struct Collect(Vec<syn::Stmt>);
+/// already holds the old value).
+///
+/// A type declared in a body must keep its layout for the reason the
+/// module docs give: values of it made before the patch are found again by
+/// a `TypeId` that does not cover the types of its fields.
+///
+/// Keeping the declarations in the shape makes editing, adding, removing
+/// or reordering one a rebuild, while every other statement of the body
+/// stays a hot patch.
+fn kept_items(block: &syn::Block) -> syn::Block {
+    #[derive(Default)]
+    struct Collect {
+        /// Each kept item, and whether it matters only to a body that
+        /// declares a type.
+        items: Vec<(syn::Stmt, bool)>,
+        declares_type: bool,
+    }
+    impl Collect {
+        fn keep(&mut self, item: syn::Item) {
+            self.items.push((syn::Stmt::Item(item), false));
+        }
+        fn keep_type(&mut self, item: syn::Item) {
+            self.declares_type = true;
+            self.keep(item);
+        }
+        fn keep_for_types(&mut self, item: syn::Item) {
+            self.items.push((syn::Stmt::Item(item), true));
+        }
+    }
     impl<'ast> syn::visit::Visit<'ast> for Collect {
         fn visit_item_static(&mut self, s: &'ast syn::ItemStatic) {
-            self.0.push(syn::Stmt::Item(syn::Item::Static(s.clone())));
+            self.keep(syn::Item::Static(s.clone()));
+        }
+        fn visit_item_struct(&mut self, s: &'ast syn::ItemStruct) {
+            self.keep_type(syn::Item::Struct(s.clone()));
+        }
+        fn visit_item_enum(&mut self, e: &'ast syn::ItemEnum) {
+            self.keep_type(syn::Item::Enum(e.clone()));
+        }
+        fn visit_item_union(&mut self, u: &'ast syn::ItemUnion) {
+            self.keep_type(syn::Item::Union(u.clone()));
+        }
+        fn visit_item_type(&mut self, t: &'ast syn::ItemType) {
+            self.keep_type(syn::Item::Type(t.clone()));
+        }
+        // Whole, unlike an item-level const: `const_facts` records no value
+        // for a const declared in a body, so nothing else would see it move.
+        fn visit_item_const(&mut self, c: &'ast syn::ItemConst) {
+            self.keep(syn::Item::Const(c.clone()));
+        }
+        fn visit_item_use(&mut self, u: &'ast syn::ItemUse) {
+            self.keep_for_types(syn::Item::Use(u.clone()));
+        }
+        fn visit_item_impl(&mut self, i: &'ast syn::ItemImpl) {
+            let mut assoc = i.clone();
+            assoc.items.retain(|it| matches!(it, syn::ImplItem::Type(_) | syn::ImplItem::Const(_)));
+            if !assoc.items.is_empty() {
+                self.keep_for_types(syn::Item::Impl(assoc));
+            }
+            // Its methods may declare statics and types of their own.
+            syn::visit::visit_item_impl(self, i);
+        }
+        fn visit_item_trait(&mut self, t: &'ast syn::ItemTrait) {
+            let mut assoc = t.clone();
+            assoc.items.retain(|it| matches!(it, syn::TraitItem::Type(_) | syn::TraitItem::Const(_)));
+            if !assoc.items.is_empty() {
+                self.keep_for_types(syn::Item::Trait(assoc));
+            }
+            syn::visit::visit_item_trait(self, t);
         }
         fn visit_macro(&mut self, m: &'ast syn::Macro) {
             if m.path.segments.last().is_some_and(|s| s.ident == "thread_local") {
-                self.0.push(syn::Stmt::Item(syn::Item::Macro(syn::ItemMacro {
+                self.keep(syn::Item::Macro(syn::ItemMacro {
                     attrs: Vec::new(),
                     ident: None,
                     mac: m.clone(),
                     semi_token: None,
-                })));
+                }));
             }
         }
     }
-    let mut collect = Collect(Vec::new());
+    let mut collect = Collect::default();
     syn::visit::visit_block(&mut collect, block);
-    syn::Block { brace_token: Default::default(), stmts: collect.0 }
+    let Collect { items, declares_type } = collect;
+    let stmts = items.into_iter().filter(|(_, for_types)| declares_type || !for_types).map(|(stmt, _)| stmt).collect();
+    syn::Block { brace_token: Default::default(), stmts }
 }
 
 /// What a blanked const initializer becomes: nothing, so the shape
@@ -389,6 +471,76 @@ mod tests {
         assert!(!same(&src, &src.replace("VISITS: AtomicU32 = AtomicU32", "VISITS: AtomicU64 = AtomicU64")));
         assert!(!same(&src, &src.replace("Cell<u8> = Cell::new(0)", "Cell<u16> = Cell::new(0)")));
         assert!(!same(&src, &src.replace("let x = 1;", "let x = 1; static NEW: u8 = 0;")));
+    }
+
+    /// A type declared in a body is a layout like any other, and one a
+    /// patch must not change: `TypeId` does not cover the types of a
+    /// struct's fields, so a value made before the patch is found again and
+    /// read at the new layout. Everything that finds a value by `TypeId`
+    /// relies on this rule: the values `runtime_world::hot_state` carries
+    /// (`signal(Form { .. })` below), the prop handles of a kept world, and
+    /// context (`provide(Density { .. })` below, read by a patched
+    /// `inject::<Density>()`), which has no layout check of its own.
+    #[test]
+    fn regression_a_type_declared_inside_a_body_is_shape_3990() {
+        let src = format!(
+            "{BASE}\n fn form() -> Element {{\n\
+               use crate::units::Px as Unit;\n\
+               const SLOTS: usize = 4;\n\
+               type Amount = u32;\n\
+               struct Inner {{ on: bool }}\n\
+               #[derive(PartialEq)] struct Form {{ width: u32, slots: [u8; SLOTS], total: Amount, inner: Inner }}\n\
+               enum Step {{ First(u8), Done }}\n\
+               union Bits {{ i: u32, f: f32 }}\n\
+               impl Units for Form {{ type Out = u8; fn get(&self) -> u8 {{ 1 }} }}\n\
+               let f = || {{ struct Density {{ row: f32 }} provide(Density {{ row: 1.0 }}); }};\n\
+               let s = signal(Form::new());\n\
+               text(\"form\") }}"
+        );
+        // Body edits still patch, in the very function that declares them.
+        for (from, to) in [
+            ("text(\"form\")", "text(\"a form\")"),
+            ("let s = signal(Form::new());", "let s = signal(Form::new()); let n = s.get();"),
+            ("Density { row: 1.0 }", "Density { row: 2.0 }"),
+            ("-> u8 { 1 }", "-> u8 { 2 }"),
+        ] {
+            let edited = src.replace(from, to);
+            assert_ne!(src, edited, "fixture did not contain {from}");
+            assert!(same(&src, &edited), "{from} -> {to} should be body-only");
+        }
+        // An edit that can move a layout rebuilds.
+        for (from, to) in [
+            ("width: u32", "width: f32"),
+            ("struct Inner { on: bool }", "struct Inner { on: String }"),
+            ("First(u8)", "First(String)"),
+            ("union Bits { i: u32", "union Bits { i: u64"),
+            ("type Amount = u32", "type Amount = f32"),
+            ("SLOTS: usize = 4", "SLOTS: usize = 8"),
+            ("struct Density { row: f32 }", "struct Density { row: u32 }"),
+            ("units::Px as Unit", "units::Dp as Unit"),
+            ("type Out = u8", "type Out = u16"),
+            ("enum Step { First(u8), Done }", ""),
+        ] {
+            let edited = src.replace(from, to);
+            assert_ne!(src, edited, "fixture did not contain {from}");
+            assert!(!same(&src, &edited), "{from} -> {to} should rebuild");
+        }
+    }
+
+    /// Without a type in the body there is no layout a `use` could move,
+    /// so adding one while editing the body stays a hot patch.
+    #[test]
+    fn a_use_inside_a_body_that_declares_no_type_is_body() {
+        let edited = BASE.replace("let doubled = count * 2;", "use crate::math::twice; let doubled = twice(count);");
+        assert!(same(BASE, &edited));
+    }
+
+    /// An item-level const sizing a body's type is `const_facts`' half: the
+    /// value is blanked here and recorded there as read by a layout.
+    #[test]
+    fn an_item_const_sizing_a_bodys_type_is_a_compile_time_read() {
+        let facts = crate::const_facts("const N: usize = 4; fn f() { struct S { a: [u8; N] } }").unwrap();
+        assert!(facts.compile_time.contains("N"));
     }
 
     /// A `static mut` too: same storage problem, and more of it.

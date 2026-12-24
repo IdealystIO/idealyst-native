@@ -174,8 +174,10 @@ premint (below)
   Unchanged ⇒ nothing outside the sites moved ⇒ overlay tier.
 - **shape** — the file with every function body blanked, as TOKENS
   (`runtime_macros_parse::shape_of`). Unchanged ⇒ only statements inside
-  functions moved ⇒ hot-patch tier. A `const`'s initializer is blanked
-  too (its name and type are not); the next digest decides it.
+  functions moved ⇒ hot-patch tier. A blanked body keeps the `static`s,
+  types and consts it declares ([Types inside a
+  body](#types-inside-a-body)). An item-level `const`'s initializer is
+  blanked too (its name and type are not); the next digest decides it.
 - **consts** — every blanked const value as a digest, plus where the
   file reads each const (`runtime_macros_parse::const_facts`). See
   [Const values](#const-values).
@@ -210,6 +212,24 @@ session start from a hash of the whole invocation, so there a value edit
 still rebuilds: the archive keeps a fourth digest, **sheets** (the raw
 `stylesheet!` tokens, `runtime_macros_parse::stylesheet_tokens`), and
 `decide_with(.., premint = true)` rebuilds when it moves.
+
+### Types inside a body
+
+A `struct`, `enum`, `union`, `type` or `const` written inside a function
+body is part of the shape, so editing one rebuilds; the rest of that body
+still patches. The patch would compile the new layout correctly, but values
+of the old one outlive it: a `signal(Form { … })` carried across, a context
+value, a prop handle in a world the page's rebuild keeps. They are found
+again by `TypeId`, and rustc builds that from the type's path and its field
+and variant names, not from the types of the fields. After
+`struct Form { width: u32 }` becomes `struct Form { width: f32 }`, the old
+value answers to the new type. A local const is kept because it can size an
+array in such a type. In a body that declares a type, its `use` lines and the
+associated types and consts of its `impl`s and `trait`s are kept as well.
+
+A type that a macro called in a body expands to is not seen (#4039). See
+[What survives a patch](#what-survives-a-patch-and-what-does-not) for the
+checks the kernel makes itself.
 
 ### Const values
 
@@ -406,6 +426,7 @@ A decision table, by example:
 | Change a `const`'s value (`const HEADLINE: &str = "…"`, an `impl`'s associated const, a trait's default), when only function bodies read it | Hot patch |
 | Change a `const`'s value when it is read at compile time: an array length, a const generic, an enum discriminant, a `static`, a `const fn`, an unknown macro, or (premint only) a `stylesheet!` | Rebuild ([Const values](#const-values)) |
 | Change a `const`'s type or name | Rebuild |
+| Add, change or remove a `struct`, `enum`, `union`, `type` or `const` inside a function body | Rebuild ([Types inside a body](#types-inside-a-body)) |
 | Change a `static` / `static mut` / `thread_local!` initializer — at item level or inside a function body | Rebuild |
 | Add, remove or reorder a `static` / `thread_local!` inside a function body | Rebuild — the patch pairs a body's statics with the running program's by symbol name ([Statics are the running program's](#statics-are-the-running-programs)) |
 | Change an attribute or a doc comment | Rebuild |
@@ -1762,8 +1783,9 @@ type: its `TypeId`, size and alignment.
   The size and alignment are there because a patch can change a type and
   keep its `TypeId`: rustc derives it from the type's path and its field and
   variant names, so changing the type of a field (`a: u8` to `a: String`) of a
-  struct declared inside a function body leaves it alone. A change between two
-  types of one size is not detected here.
+  struct declared inside a function body leaves it alone. The decision
+  rebuilds on an edit to such a type; this catches one it can't see, a type a
+  macro expands to, unless the two layouts are the same size.
 - signals created after the mount walk — inside an event handler, or
   inside a reactive region (`if` / keyed `for` / a navigator screen)
   that mounts later. Those creations happen in whatever frame is open at

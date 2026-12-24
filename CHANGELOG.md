@@ -7590,6 +7590,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   The conversion is now a compile error; coerce the value before storing it.
   The same goes for a `Reactive<T>` prop.
 
+- **Editing a type or const inside a function body rebuilds instead of hot
+  patching** (`runtime-macros-parse` patch; #3990). Dev builds only. Values
+  made before a patch are found again by `TypeId`, which doesn't cover the
+  types of a struct's fields, so after `width: u32` became `width: f32` in a
+  struct declared in a component's body, a carried `signal()` or a context
+  value was read at the wrong type. Other edits to such a body still patch.
+  See [Types inside a body](docs/hot-reload.md#types-inside-a-body).
+
 - **A hot patch that resizes a local type no longer corrupts memory**
   (`runtime-world` patch; #3990). Dev builds only. Changing a field's type in
   a struct declared inside a function body keeps the type's `TypeId`, so
@@ -7598,8 +7606,7 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   carried across the patch and read at the wrong layout. Each compile of a
   type now has its own storage, a carried signal whose size or alignment
   changed starts from its declared value, and a `Reactive` handle kept across
-  such a patch panics with `idealyst[hot-patch-layout]` when read. A signal
-  whose local type changes to another of the same size is still carried.
+  such a patch panics with `idealyst[hot-patch-layout]` when read.
 
 - **An overlay open at first render is on top of the app on macOS**
   (`backend-macos` patch; #4033). An `overlay`, `anchored_overlay` or
