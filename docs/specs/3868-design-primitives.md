@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.4.0 |
+| Version | 0.5.0 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
@@ -16,7 +16,8 @@ section 13). Decisions and deviations agreed while the work packages
 ran are D-21 to D-35. Nicho settled Q-10 on 2026-12-23 (D-36 to
 D-40): props stay honest Rust types, `Reactive<T>` becomes a `Copy`
 handle, and declarative bodies use typed combinators instead of
-`.get()` (9.2). WP-V1 to WP-V3 carry it out. Callbacks and declarative
+`.get()` (9.2). WP-V1 to WP-V3 carry it out; V1 and V2 are done (D-41
+records the types V1 built). Callbacks and declarative
 actions wait for Nicho (Q-11). `ui!` accepts G-3's
 field holes since 2026-12-23. Gaps found during implementation
 are listed in section 10.4.
@@ -1798,6 +1799,27 @@ it is refused (`set_once_reactive`) with a message asking for
 listed; neither are `virtualizer` and `virtual_grid`, which have no
 `ui!` tag (3.2).
 
+"A live update path on every backend" has the one exception D-38
+names: where a backend ignores a prop at creation, its update op is a
+documented no-op. WP-V2 added 15 update ops. They are trait methods in
+`runtime-vocabulary` (`crates/runtime/vocabulary/src/caps/`), not in
+`runtime-shared`, and each defaults to `unimplemented!`:
+
+| Trait (`caps/` module) | Ops |
+|---|---|
+| `InputOps` (`input.rs`) | `set_preserves_focus` |
+| `PressableOps` (`input.rs`) | `set_pressable_activation` |
+| `TextOps` (`text.rs`) | `set_text_selectable` |
+| `ButtonOps` (`text.rs`) | `update_button_icons` |
+| `LinkOps` (`media.rs`) | `update_link_new_tab` |
+| `PortalOps` (`nav_overlay.rs`) | `update_portal_target`, `update_portal_trap_focus` |
+| `ScrollOps` (`scroll.rs`) | `update_scroll_end_threshold` |
+| `SafeAreaOps` (`scroll.rs`) | `update_keyboard_avoiding` |
+| `VirtualizerOps` (`scroll.rs`) | `update_virtualizer_layout`, `update_virtualizer_start_threshold` |
+| `TextInputOps` (`widgets.rs`) | `update_text_area_placeholder`, `update_text_area_layout` |
+| `SliderOps` (`widgets.rs`) | `update_slider_range` |
+| `ActivityIndicatorOps` (`widgets.rs`) | `update_activity_indicator_color` |
+
 | Primitive | `ui!` prop (today's type) | Class | Why set-once, or the note |
 |---|---|---|---|
 | `view` | `safe_area` (`SafeAreaSides`) | live | |
@@ -2083,7 +2105,7 @@ may change; two WPs that run at the same time own disjoint files. Every
 WP updates the docs that describe what it changes (AGENTS.md §2) and
 runs the existing tests of the crates it touches.
 
-### 12.0 Progress (2026-12-22)
+### 12.0 Progress (2026-12-24)
 
 | WP | State | Commit |
 |---|---|---|
@@ -2107,8 +2129,12 @@ runs the existing tests of the crates it touches.
 | G-3 (codegen and lowering half), G-7 (10.4) | done; fixture cases in the format-3 round trip | d20519e84, b687e064f, b8b8e7472 |
 | G-9 (10.4) | done (#3902) | 74a285c28 |
 | WP-Y2 (#3908) | added in 0.3.0; not started | |
-| WP-V1 (#3942) | in progress in another session (added in 0.4.0, D-37) | |
-| WP-V2 (#3943), WP-V3 (#3909) | added in 0.4.0 (WP-V3 replaces 0.3.0's WP-V placeholder); not started | |
+| WP-V1 (#3942) | done; reviewed ready (added in 0.4.0, D-37) | b1ed158c9, 97296e180 |
+| WP-V2 (#3943) | done, with review fixes and rework (added in 0.4.0, D-38) | be61d8051, c6752a13c, 7c16ef65b, 03e9744bf; 6fdb87ef4, 7be8a9ab7, b9603164f, 0db3a8e76, e1eeeee8a; 85acdf196, e425326a9 |
+| WP-R1 (#3990) | open (added in 0.5.0) | |
+| WP-R2 (#4029) | done (added in 0.5.0) | 85acdf196 |
+| WP-R3 (#4030) | done (added in 0.5.0) | e425326a9, f2ece4f4b, 871b90bce |
+| WP-V3 (#3909) | added in 0.4.0 (replaces 0.3.0's WP-V placeholder); not started | |
 | WP-K, WP-L, WP-U1 to WP-U4 | not started | |
 
 ### 12.1 Phase 0: framework gaps (before phase 1, small)
@@ -2137,17 +2163,21 @@ runs the existing tests of the crates it touches.
 | WP-I | Lowering library (9.2, 9.4: pure `let` substitution, `select`, `PropControl` choices, `ToneRef` tones, native verdicts) + `#[component(declarative)]` + catalog `DeclarativeEntry`/`DeclarativeVerdict` + catalog-scan allowlists + MCP `describe`/`list` fields | new `crates/runtime/macros-declarative/`, `crates/runtime/macros-expand/src/mcp_emit.rs`, `crates/mcp/catalog/`, `crates/mcp/catalog-scan/` | L | WP-A | T-3, T-9 (lowering half) |
 | WP-J | Sheet lowering from `component_styles!`/`stylesheet!` (`DeclarativeSheetEntry`), incl. arm breakpoints and literal tone keys (templates wait for WP-Y2, D-27); the `DeclarativeSheets` gate (D-31); snake choice keys (D-25); the three binding spellings (D-26); attaching sheets to their component (D-30) | the sheet module of `crates/runtime/macros-declarative/` | M | WP-I, WP-Y | T-3 (sheet refusals), T-14 (lowering half), T-15 (lowering half, literal keys) |
 | WP-H | Codegen: definitions to `#[component(declarative)]` + `component_styles!`, `select` written back inline, token sets and themes to `#[derive(Tokens)]` and theme constructors; round-trip test. Refusals and open gaps in 9.3 and 10.4 | `crates/design/codegen/`, `crates/design/fixture/` | L | WP-B, WP-R, WP-I | T-4, T-9 (round-trip half); the generated modules compiling is WP-V3's (G-12) |
-| WP-V1 (#3942) | `Reactive<T>` becomes a `Copy` `{id, generation}` arena handle like `Signal` (D-37). `Reactive::Static(v)` and `Reactive::Dynamic(rc)` stay as constructor functions, so construction compiles unchanged; matching on the variants goes away (about 144 framework sites; CrewForge's 2 are reported, not touched). A handle belongs to the scope that created it and a stale read panics like a stale `Signal`. No `PartialEq`, `Eq` or `std::ops::Not` impl on `Reactive` (D-39). Docs: `docs/reactivity.md` and the idealyst-reactivity skill. **In progress** in another session | `crates/runtime/shared/src/reactive.rs`, `Reactive`'s impls in `crates/runtime/vocabulary/src/glue.rs`, and every framework site that matches on the variants | M | none | T-16 |
-| WP-V2 (#3943) | The plain-typed primitive setters of 9.5's table: each **live** one takes `impl IntoValue<T>` with a live update path on every backend, plain values still compiling; each **set-once** one stays plain, says "set once at mount" in its doc, and is flagged `set_once` in the catalog's primitive table and the manifest (D-38). Notes: copy an existing live setter end to end (`scroll_padding_top`: glue, builder, prim, handler, remote codec, dev wire, each backend); route to an existing `_dyn` builder form where 9.5 names one; new update messages bump the remote codec and dev wire protocol numbers. Natural split if the manager wants two workers: the vocabulary, wire, web and SSR part first, then the native and GPU backends in parallel, each owning its own backend crates | `crates/runtime/vocabulary/src/{glue.rs,builders/,prims/,handlers/,remote/}`, `crates/runtime/shared` (update ops), `crates/backend/*`, `crates/gpu-backend/*`, `crates/dev/{wire,server,client,host-mock}`, `crates/mcp/catalog/src/primitives.rs`, `crates/design/manifest/` (the `set_once` flag) | L | WP-V1 | T-17 |
+| WP-V1 (#3942) | `Reactive<T>` becomes a `Copy` `{id, generation}` arena handle like `Signal` (D-37). `Reactive::Static(v)` and `Reactive::Dynamic(rc)` stay as constructor functions, so construction compiles unchanged; matching on the variants goes away (about 144 framework sites; CrewForge's 2 are reported, not touched). A handle belongs to the scope that created it and a stale read panics like a stale `Signal`. No `PartialEq`, `Eq` or `std::ops::Not` impl on `Reactive` (D-39). Docs: `docs/reactivity.md` and the idealyst-reactivity skill. **Done** (b1ed158c9, 97296e180; reviewed ready). The type is split from owned data as D-41 says | `crates/runtime/vocabulary/src/glue.rs` (the type), `crates/runtime/world/src/` (`Stored<T>`), and every framework site that matches on the variants | M | none | T-16 |
+| WP-V2 (#3943) | The plain-typed primitive setters of 9.5's table: each **live** one takes `impl IntoValue<T>` with a live update path on every backend, plain values still compiling; each **set-once** one stays plain, says "set once at mount" in its doc, and is flagged `set_once` in the catalog's primitive table and the manifest (D-38). Notes: copy an existing live setter end to end (`scroll_padding_top`: glue, builder, prim, handler, remote codec, dev wire, each backend); route to an existing `_dyn` builder form where 9.5 names one; new update messages bump the remote codec and dev wire protocol numbers. Natural split if the manager wants two workers: the vocabulary, wire, web and SSR part first, then the native and GPU backends in parallel, each owning its own backend crates. **Done** (be61d8051, c6752a13c, 7c16ef65b, 03e9744bf; review fixes 6fdb87ef4, 7be8a9ab7, b9603164f, 0db3a8e76, e1eeeee8a; rework 85acdf196, e425326a9) | `crates/runtime/vocabulary/src/{glue.rs,caps/ (update ops),builders/,prims/,handlers/,remote/}`, `crates/runtime/shared` (value types), `crates/backend/*`, `crates/gpu-backend/*`, `crates/dev/{wire,server,client,host-mock}`, `crates/mcp/catalog/src/primitives.rs`, `crates/design/manifest/` (the `set_once` flag) | L | WP-V1 | T-17 |
+| WP-R1 (#3990) | Stored-value hardening, from WP-V1's review: a hot patch that changes a function-local type's layout must not reuse the old slab; `Stored<T>` made invariant; decoding a `Reactive` inside data must not take a new slot each time; a once-per-site debug warning and a lint for a `Reactive` made in an effect body (ownership stays as `signal()`'s); Android world-id reuse during thread teardown. **Open** | `crates/runtime/world/`, `crates/runtime/vocabulary/src/remote/mod.rs`, the lint | M | WP-V1 | tests for the layout-changing hot patch, the `Stored` coercion, the decode slot counts and the warning |
+| WP-R2 (#4029) | Live `icon` `data` swaps the glyph on macOS, iOS and Android, keeping colour, size and stroke progress (9.5, D-38). **Done** (85acdf196) | the three backends' icon and `newcore.rs` files, `coverage.toml`, `docs/primitives.md` | S | WP-V2 | T-17, the `icon` `data` row |
+| WP-R3 (#4030) | Live a11y state that clears (Android `DISABLED`, iOS `isAccessibilityElement`) and T-17's missing read-backs. **Done** (e425326a9; tests f2ece4f4b, 871b90bce) | Android and iOS `a11y.rs`, the backends' live-setter tests | S–M | WP-V2 | T-17, the a11y rows |
 | WP-V3 (#3909) | Declarative components compile under D-36 to D-40, events excepted (Q-11). The combinators on `Reactive` (D-39's table) and their lowering; the lowering's `is_none` arm removed; `ui!`'s type-directed `match` on a `Reactive<E>`, `if let Some(x)` on a `Reactive<Option<T>>` with an arm-scoped handle binding, and `Reactive` in the reactive `for` impls (9.2); per-axis setters on `SlotStyle` from `component_styles!` (on/off axes take a bool source); the refusal kinds `reactive_read` and `set_once_reactive` (7), the latter from a set-once table in `macros-declarative` tied to WP-V2's catalog flags by a test; codegen writing combinators and `#[prop(reactive)]` on list props (D-40); 9.2's Badge and Chip compiling. Nothing that passes or calls an event prop: that waits on Q-11 | `crates/runtime/macros-declarative/`, `crates/runtime/macros-expand/src/{ui.rs,component_styles.rs}`, `crates/runtime/vocabulary/src/slot_style.rs`, the control-flow helpers in `crates/runtime/vocabulary/src/glue.rs` (`__SwitchOn`, `__IfLetArm`, the reactive `for` impls), the combinators beside `Reactive` (WP-V1's file), `crates/design/codegen/src/v3/`, `crates/design/fixture/`, `crates/mcp/catalog/` (reason kinds), `docs/reactivity.md` | M | WP-V1, WP-V2 | T-18; G-12 closed for event-free definitions: WP-H's ignored `generated_definition_modules_compile` runs (events excluded) and `design_generate check=true` passes on the demo's event-free definitions |
 | WP-K | Demo project and library (10.1), acceptance tests | new `examples/design-demo-library/` | M | WP-E, WP-F, WP-H, WP-V3 and Q-11 (for "the generated crate compiles") | T-1 to T-8 on the demo |
 | WP-L | Docs (AGENTS.md §2): design README, the design guide, the idealyst-components skill on declarative components, `let` rules and the mapping (9.4) | `crates/design/README.md`, `docs/design-live.md`, the design guide, `.claude/skills/idealyst-components/` | S–M | WP-K | an audit of the touched docs finds no format-2 instructions left |
 
 **WP-V1 to WP-V3** (added in 0.4.0): about 8–11 working days for one
 worker in order, plus review; V2 is most of it (every live setter on
-every backend). WP-V1 is running in its own session; one worker then
-runs V2 and V3, Opus for V3's macro work and V2's first setter end to
-end, after which V2's remaining setters follow that pattern.
+every backend). WP-V1 and WP-V2 are done (12.0).
+
+**WP-R1 to WP-R3** (added in 0.5.0) are rework from the WP-V1 and
+WP-V2 reviews. They are unrelated to WP-R (token sets).
 
 **Total, phase 0 + phase 1:** about 50 working days single-threaded.
 Two tracks run side by side after WP-B: the run-time track (R, C, D, E,
@@ -2259,7 +2289,8 @@ is a pass 3, not sized here.
   each backend, a test sets the prop from a signal, changes the signal
   after mount and reads the new value back from the platform view (or
   the SSR or wire output); a plain value still compiles; each set-once
-  setter is flagged in the catalog and the manifest. Unit per backend.
+  setter is flagged in the catalog and the manifest. A documented no-op
+  (D-38) has no value to read back. Unit per backend.
 - **T-18** Declarative spellings (WP-V3, D-39, D-40): each combinator
   lowers to its 5.6 form and its value follows its operands; `.get()`,
   `!x`, `a == b` and `.is_none()` on a handle each fail with
@@ -2547,6 +2578,14 @@ small changes inside the feature's scope.
   every setter (WP-V2, #3943).
   - By: Nicho, 2026-12-23 (the rule); the classification by this spec,
     accepted by the manager.
+  - A backend that ignores a prop when it creates the node makes that
+    prop's update op a documented no-op, matching creation: a change
+    does what mounting with the new value would do. The no-op is listed
+    in `docs/primitives.md` ("Live and set-once props") and the
+    CHANGELOG, never as a `coverage.toml` gap, which means an update
+    that is still owed. A prop that creation does draw is not covered:
+    it needs a real update (live `icon` `data`, WP-R2).
+  - By (the backend no-op rule): the brief for the 0.5.0 update.
 - **D-39** "In declarative mode you can't call `.get()` to make some
   form of expression out of it." Props flow as handles (`if checked`,
   `root().active(checked)`, `icon(size = size)`), and the expressions
@@ -2571,6 +2610,37 @@ small changes inside the feature's scope.
   the caller's list changes, as the interpreter does; `for` over a
   `Reactive<Vec<T>>` is the keyed reactive `for` (WP-V3).
   - By: the manager, 2026-12-23.
+
+- **D-41** A prop value has two types, both in
+  `crates/runtime/vocabulary/src/glue.rs` (both re-exported by
+  `runtime-core`).
+  - `Reactive<T>` is the handle: `Copy` for every `T`, `(world, slot,
+    generation)`, owned by the scope that made it (D-37). It holds no
+    value itself. Its slot is a `runtime_world::Stored<LiveValue<T>>`;
+    `Stored<T>` (`crates/runtime/world/src/lib.rs`) is a fixed value in
+    a per-type slab of the world's arena, behind a `Copy` handle, with
+    no `PartialEq` bound. Reading the slot subscribes nothing;
+    reactivity comes from the signals the stored closure reads. An
+    author meets `Reactive<T>` as the type of a `#[component]` data
+    prop. Making a `Reactive` with no world entered panics
+    (`idealyst[created-outside-build]`). `Stored<T>` is the storage, and
+    component code doesn't name it.
+  - `LiveValue<T>` is the same choice as owned data: an enum,
+    `Static(T)` or `Dynamic(Rc<dyn Fn() -> T>)`, `Clone`, with no world
+    or scope of its own. `rx!(expr)` returns one, so `rx!` works in a
+    handler or a fetch continuation, outside a build. An author meets it
+    there, in data structs (`SelectOption`, `Tab`, `MenuEntry` labels,
+    which are often built in a handler or kept in a signal longer than
+    one build), and in `prop.live()`, which copies a handle's contents
+    out to `match` on. It converts into a `Reactive` with `.into()`,
+    owned by the scope current then; there is deliberately no
+    `From<Reactive<T>>`, which would hide a handle's lifetime inside
+    data. A closure inside a `LiveValue` can still capture scope-owned
+    handles, and those still go stale with their scope.
+  - `runtime_shared` keeps its own `Reactive<T>` enum on the legacy
+    arena (`reactive_value.rs`). It is not the props type.
+  - By: WP-V1's implementation (b1ed158c9), reviewed ready; recorded in
+    0.5.0.
 
 **Open question.**
 
@@ -2725,3 +2795,12 @@ small changes inside the feature's scope.
     WP-K's rows, 12.0, D-26 and 8.4 point at WP-V3. 3.2's `image` row
     gains `loading`, `fetch_priority` and `intrinsic_size`
     (cc88954d0).
+- 0.5.0 (2026-12-24): brought up to what WP-V1 and WP-V2 built.
+  - Added: D-41 (`Reactive<T>` the handle and `LiveValue<T>` the owned
+    data `rx!` returns); D-38's no-op rule for backends; 9.5's list of
+    the 15 update ops; WP-R1 (#3990, open), WP-R2 (#4029) and WP-R3
+    (#4030).
+  - Changed: WP-V1's and WP-V2's rows and 12.0 show them done; WP-V1's
+    row names `glue.rs` for the type; the update ops are in
+    `runtime-vocabulary`'s `caps/`, not `runtime-shared`; T-17 excludes
+    documented no-ops. Q-11 stays open.
