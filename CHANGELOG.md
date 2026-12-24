@@ -7619,6 +7619,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   signal. Make the `Reactive` once outside the effect, or use the plain value
   or `rx!(…)`. Ownership is unchanged.
 
+- **A bundle that reads data holding a `Reactive` no longer grows its world**
+  (`runtime-vocabulary` patch; #3990). A bundle decodes an app signal's value
+  on every read, and each decode of a `Reactive<T>` inside it took a new slot
+  that lasted until the world dropped when the read was in an effect or a
+  handler. Decodes of equal bytes outside a scope now share one slot. Data
+  that changes a lot should still hold a `LiveValue`, which takes none.
+
 - **A `Stored<T>` handle no longer coerces to a subtype it can't read**
   (`runtime-world` patch; #3990). `Stored<for<'a> fn(&'a u8)>` converted to
   `Stored<fn(&'static u8)>`, and reading the result panicked in debug builds

@@ -1318,14 +1318,56 @@ value_tuple!(A, B);
 value_tuple!(A, B, C);
 value_tuple!(A, B, C, D);
 
+/// The `Reactive` handles [`decoded_reactive`] made for one `T` in one
+/// world, by the bytes each was decoded from.
+struct DecodedReactives<T>(std::rc::Rc<std::cell::RefCell<std::collections::HashMap<Box<[u8]>, crate::glue::Reactive<T>>>>);
+
+impl<T> Clone for DecodedReactives<T> {
+    fn clone(&self) -> Self {
+        DecodedReactives(self.0.clone())
+    }
+}
+
+/// The handle for a `value` just decoded from `bytes`.
+///
+/// Decoding is not a one-time act: a bundle decodes an app signal's value
+/// again on every read of it, and an event's argument on every call. Inside
+/// a scope being built each handle is that scope's, freed with it. With no
+/// scope (an effect's re-run, a handler) a handle's slot lives as long as the
+/// world, so making one per decode grew the world by one per read. There the
+/// decodes of equal bytes share one slot: a fixed value never changes, so
+/// they can't be told apart. The world keeps one slot per DISTINCT value.
+///
+/// Data that changes a lot should hold a `LiveValue`, which takes no slot.
+fn decoded_reactive<T: 'static>(value: T, bytes: &[u8]) -> crate::glue::Reactive<T> {
+    use crate::glue::Reactive;
+    if runtime_world::in_collector() {
+        return Reactive::Static(value);
+    }
+    // Outside every world: `Reactive::Static` panics by name.
+    let Some(made) = runtime_world::world_local(|| DecodedReactives::<T>(Default::default())) else {
+        return Reactive::Static(value);
+    };
+    if let Some(&handle) = made.0.borrow().get(bytes) {
+        return handle;
+    }
+    // Shared by whoever decodes these bytes next, so it is the world's.
+    let handle = runtime_world::unscoped(|| Reactive::Static(value));
+    made.0.borrow_mut().insert(bytes.into(), handle);
+    handle
+}
+
 /// A `Reactive<T>` inside a value (an option's label in a `Vec` a signal
-/// holds) crosses as its CURRENT value: data has no closures.
+/// holds) crosses as its CURRENT value: data has no closures. See
+/// [`decoded_reactive`] for the slot a decode takes.
 impl<T: RemoteValue + Clone + 'static> RemoteValue for crate::glue::Reactive<T> {
     fn encode(&self, out: &mut Vec<u8>) {
         self.get().encode(out)
     }
     fn decode(input: &mut &[u8]) -> Result<Self, String> {
-        Ok(crate::glue::Reactive::Static(T::decode(input)?))
+        let from = *input;
+        let value = T::decode(input)?;
+        Ok(decoded_reactive(value, &from[..from.len() - input.len()]))
     }
     fn check_value(c: &mut CrossCheck) {
         T::check_value(c)
