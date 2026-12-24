@@ -7555,6 +7555,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **An overlay open at first render is on top of the app on macOS**
+  (`backend-macos` patch; #4033). An `overlay`, `anchored_overlay` or
+  `portal` (so also a modal, sheet or popover) already open when the app
+  launched was drawn under the app, and clicks on it went to the views below.
+  The app root is now inserted below the portals built with it. Overlays
+  opened later were not affected.
+
 - **Linux and macOS clear a live accessibility state too** (`backend-linux`,
   `backend-macos` patch; #4034). On Linux, clearing a mounted widget's
   accessibility `label` or `hint` left the old text for screen readers. On

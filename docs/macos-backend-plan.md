@@ -133,7 +133,9 @@ UILabel `sizeThatFits:` pattern.
 ## Portal & overlay mapping
 
 `create_portal` mounts a viewport-spanning container into the host
-window's `contentView` and registers it as its own Taffy root.
+window's `contentView` and registers it as its own Taffy root. Portals in
+the first build get there before the app root does, so `finish` inserts the
+root below them.
 
 - **Viewport** portals place their content child with the container's
   flex style — the region the author asked for.

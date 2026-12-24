@@ -620,13 +620,12 @@ mod imp {
     }
 
     fn live_overlay_backdrop_and_click_through(mtm: MainThreadMarker) {
-        let handles: Rc<Cell<Option<(Signal<bool>, Signal<BackdropMode>, Signal<bool>)>>> = Rc::default();
+        let handles: Rc<Cell<Option<(Signal<BackdropMode>, Signal<bool>)>>> = Rc::default();
         let out = handles.clone();
         let m = mounted(mtm, move || {
             let backdrop = signal(BackdropMode::None);
             let through = signal(false);
-            let open = signal(false);
-            out.set(Some((open, backdrop, through)));
+            out.set(Some((backdrop, through)));
             let sized = |w: f32, h: f32| {
                 Rc::new(StyleRules {
                     width: Some(Length::Px(w).into()),
@@ -638,21 +637,11 @@ mod imp {
                 .with_style(sized(400.0, 600.0))
                 .a11y_label("page".to_string())
                 .into_element();
-            // Opened after mount: an overlay open at first render sits under
-            // the app root on macOS (#4033).
-            let card_style = sized(100.0, 100.0);
-            let opened = glue::when(
-                move || open.get(),
-                move || {
-                    let card = glue::view(vec![]).with_style(card_style.clone()).into_element();
-                    overlay(vec![card]).backdrop(backdrop).click_through(through)
-                },
-                || glue::view(vec![]),
-            );
-            glue::view(vec![page, opened]).with_style(sized(400.0, 600.0)).into_element()
+            let card = glue::view(vec![]).with_style(sized(100.0, 100.0)).into_element();
+            let open = overlay(vec![card]).backdrop(backdrop).click_through(through).into_element();
+            glue::view(vec![page, open]).with_style(sized(400.0, 600.0)).into_element()
         });
-        let (open, backdrop, through) = handles.get().expect("built");
-        m.write(|| open.set(true));
+        let (backdrop, through) = handles.get().expect("built");
         let page = labelled(&m.content, "page").expect("mounted");
         // The window is 400 x 600: its centre is the card, its corner is not.
         let at_card = || m.reaches(&page, 200.0, 300.0);

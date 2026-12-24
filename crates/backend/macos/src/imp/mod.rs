@@ -6984,7 +6984,7 @@ impl MacosBackend {
             // mounted.
             let superview: *mut NSView = unsafe { msg_send![root_view, superview] };
             if superview != (&*host as *const NSView as *mut NSView) {
-                unsafe { host.addSubview(root_view) };
+                view::add_app_root_to_host(&host, root_view, &self.portal_mount_seq);
             }
         }
 

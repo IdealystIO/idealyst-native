@@ -664,6 +664,10 @@ implements it (web marks the root `data-portal-hidden`, UIKit and AppKit
 `setHidden:`, Android `INVISIBLE`, wgpu skips it in the overlay pass and the
 input walks, and the runtime-server proxy sends `SetPortalHidden`); the trait's
 no-op default is only for a backend with no portals to hide.
+A portal in the first build is created before `finish` gets the app root. A
+backend that mounts both into one host container must put the root in below the
+portals already there (AppKit and Android do), or an overlay open at launch is
+drawn, and hit-tested, under the app.
 An anchored portal places through one `AnchoredPlacer`, held for its life and
 built `with_collision_insets` from `PortalTarget::Anchor`, so flip, clamp and the
 settled side are the same everywhere. The runtime-server client is the exception:

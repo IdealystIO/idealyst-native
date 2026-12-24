@@ -291,6 +291,13 @@ harness = false
 name = "portal_click_through"
 harness = false
 
+# Real-AppKit test of portals open in the first build: they are drawn and
+# hit-tested above the app root, which joins the host view after them.
+# Main-thread only, for the same reason as `focus_attach`.
+[[test]]
+name = "overlay_first_render"
+harness = false
+
 # Real run loop: what a Core Animation commit carries after an update no AppKit
 # event flushed, and an open anchored panel across a layout pass.
 [[test]]

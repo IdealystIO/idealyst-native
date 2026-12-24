@@ -1170,6 +1170,36 @@ pub(crate) fn order_portals_in_host(
     let _: () = unsafe { msg_send![host, sortSubviewsUsingFunction: f, context: ctx] };
 }
 
+/// Mount the app root in `host`, the host content view, below every portal
+/// container already there. A portal open in the first build mounts itself
+/// while the tree is built, before `finish` has the root: appending the root
+/// would put the whole app on top of it, for paint and for clicks.
+pub(crate) fn add_app_root_to_host(
+    host: &NSView,
+    root: &NSView,
+    mount_seq: &std::collections::HashMap<usize, u64>,
+) {
+    let subviews: Retained<objc2_foundation::NSArray<NSView>> =
+        unsafe { msg_send_id![host, subviews] };
+    let lowest_portal =
+        subviews.iter().find(|v| mount_seq.contains_key(&(*v as *const NSView as usize)));
+    let Some(portal) = lowest_portal else {
+        unsafe { host.addSubview(root) };
+        return;
+    };
+    let _: () = unsafe {
+        msg_send![
+            host,
+            addSubview: root,
+            positioned: objc2_app_kit::NSWindowOrderingMode::NSWindowBelow,
+            relativeTo: portal,
+        ]
+    };
+    // A root with a raised `z_index` is painted above the portals it beats,
+    // so it has to take their clicks too.
+    order_portals_in_host(host, mount_seq);
+}
+
 impl FlippedView {
     pub(crate) fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let this = mtm.alloc::<Self>();
