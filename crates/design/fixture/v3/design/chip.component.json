@@ -1,0 +1,28 @@
+{
+  "format": 3, "kind": "component", "name": "Chip",
+  "doc": "A compact label (spec 9.2's `let` example).",
+  "props": [
+    { "name": "compact", "type": "bool", "default": {"bool": false} },
+    { "name": "label", "type": "text", "label": true },
+    { "name": "icon", "type": "icon", "optional": true },
+    { "name": "note", "type": "text", "optional": true }
+  ],
+  "sheets": {
+    "root": { "base": { "flex_direction": {"choice": "Row"}, "background": {"token": "color-surface"} },
+              "axes": { "size": { "default": "md", "arms": {
+                "sm": { "padding": {"token": "spacing-xs"} },
+                "md": { "padding": {"token": "spacing-sm"} } } } } }
+  },
+  "body": [
+    { "id": "root", "c": "view",
+      "props": { "style": {"sheet": "root", "axes": {"size": {"select": [{"prop": "compact"}, {"choice": "sm"}, {"choice": "md"}]}}} },
+      "children": [
+        { "id": "icon_if", "if": {"is_set": {"prop": "icon"}}, "then": [
+          { "id": "icon", "c": "icon", "props": { "data": {"prop": "icon"},
+            "size": {"select": [{"prop": "compact"}, {"number": 12}, {"number": 16}]} } } ] },
+        { "id": "label", "c": "text", "props": { "content": {"prop": "label"} } },
+        { "id": "note_if", "if": {"is_set": {"prop": "note"}}, "then": [
+          { "id": "note", "c": "text", "props": { "content": {"template": ["(", {"prop": "note"}, ")"]} } } ] }
+      ] }
+  ]
+}

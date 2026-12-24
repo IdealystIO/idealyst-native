@@ -6,18 +6,38 @@
 //!
 //! | Model | Rust |
 //! |---|---|
-//! | a prop | an inline prop: `#[prop(default = "Remove", label)] label: String`, `Option<T>` when optional, `///` docs |
+//! | a prop | an inline prop: `#[prop(default = "Remove", label)] label: String`, `Option<T>` when optional, `///` docs; see "Handles" |
 //! | `{"choice": [...]}` prop | the sheet axis type it binds (`BadgeTone`), or `#[derive(PropControl)] enum <Name><Prop>` |
-//! | `{"list": {"record": …}}` prop | `Vec<<Name><Prop>Item>`, a `#[derive(IdealystSchema)]` struct |
+//! | `{"list": {"record": …}}` prop | `#[prop(reactive)] items: Vec<<Name><Prop>Item>`, a `#[derive(IdealystSchema)]` struct |
 //! | `{"event": [...]}` prop | `Rc<dyn Fn(…)>` |
 //! | primitive / component node | `view(gap = …) { … }` / `Badge(tone = BadgeTone::Danger, header = ui! { … }) { … }` |
 //! | `{"slot": "leading"}` | `leading` |
 //! | `{"if": {"is_set": {"prop": "icon"}}}` | `if let Some(icon) = icon { … }` |
 //! | `if` / `match` / `for` | `if c { … } else { … }`, `match size { Size::Sm => { … } _ => {} }`, `for tab in tabs, key = tab.id { … }` |
-//! | `{"select": [c, a, b]}` | `if c { a } else { b }`, written inline where it's used |
+//! | an expression over a prop | combinators: `checked.not()`, `a.and(b)`, `active.eq(tab.id.clone())`, `title.is_some().not()`, `compact.select(a, b)`, written inline where it's used |
+//! | an expression over loop items | plain Rust: `!tab.on`, `tab.a == tab.b`, `if c { a } else { b }` |
+//! | a loop item or its field | `tab.id.clone()`, or `tab.on` when the type is `Copy` |
 //! | a template in `text` | an f-string: `text { "Hi {name}" }` |
 //! | `{"sheet": "root", "axes": {"tone": e}}` | `style = BadgeStyles::root().set(e)` when `e` has the axis type, else `.tone(e)` |
-//! | actions | `on_click = on_remove`, `move \|\| on_change(!checked)`, `move \|\| navigate("home")`, `move \|\| open_url(url)`, `move \|\| action::toast::show(m)`, `move \|\| save()` |
+//! | actions | `on_click = on_remove`, `move \|\| on_change(checked.not())`, `move \|\| navigate("home")`, `move \|\| open_url(url)`, `move \|\| action::toast::show(m)`, `move \|\| save()` |
+//!
+//! # Handles
+//!
+//! A prop is a `Reactive` handle in the body, so expressions over one are
+//! combinators and a caller's change redraws what reads it. To that end:
+//! - a list prop is marked `#[prop(reactive)]` (the macro leaves a `Vec`
+//!   static), so its `for` follows the caller's list;
+//! - a prop with no default is `#[prop(required)]`, which makes it static,
+//!   only when its type has nothing to start from (an icon, an image, a
+//!   choice that isn't a sheet axis; also slots and events). Any other
+//!   prop starts from its type's default instead: the design check is what
+//!   reports a call that leaves it out;
+//! - a prop bound to a primitive prop that is read once, at mount
+//!   (`autofocus`), is `#[prop(static)]`: a handle there doesn't compile.
+//!
+//! A live value given to a prop that isn't a handle is refused, as is an
+//! `eq`, `ne`, `and` or `or` with a plain operand before a live one: a
+//! combinator is called on the handle, so that order has no spelling.
 //!
 //! Refused, each with a message naming the node or prop: the pass-2 forms
 //! (state, derived, ops, reserved actions), a token prop (no Rust type
@@ -40,7 +60,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use design_manifest::PropKind;
+use design_manifest::{Manifest, PropKind};
 use design_model::v3::{Action, Definition, Expr, Literal, Node, NodeKind, PropDecl, PropType, StyleBinding, TemplatePart};
 use serde_json::Value as Json;
 
@@ -74,6 +94,7 @@ pub fn generate_definition(def: &Definition, project: &Project, sources: &[&str]
         tags: BTreeMap::new(),
         props: BTreeMap::new(),
         used_actions: BTreeSet::new(),
+        rows: Rows::default(),
     };
     let text = g.run(sources);
     if !g.errs.is_empty() {
@@ -92,6 +113,72 @@ pub fn choice_type(def: &Definition, prop: &str) -> String {
         Some(axis) => axis_type(def, &axis),
         None => format!("{}{}", def.name, names::pascal_case(prop)),
     }
+}
+
+/// How a prop reaches the generated body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reach {
+    /// A `Reactive` handle, by the macro's own rule.
+    Handle,
+    /// A list: a handle once it is marked `#[prop(reactive)]`.
+    MarkedReactive,
+    /// A plain value marked `#[prop(static)]`: a primitive reads it once.
+    MarkedStatic,
+    /// A plain value marked `#[prop(required)]`: its type has no default.
+    Required,
+    /// A slot, children or event, which no expression reads.
+    Part,
+}
+
+impl Reach {
+    fn is_handle(self) -> bool {
+        matches!(self, Reach::Handle | Reach::MarkedReactive)
+    }
+}
+
+/// How `p`, a prop of `def`, reaches the body. A function of the
+/// definition alone, so a definition that places `def` agrees with the
+/// module `def` generates.
+fn reach(def: &Definition, p: &PropDecl, manifest: &Manifest) -> Reach {
+    match &p.ty {
+        PropType::Slot | PropType::Children | PropType::Event(_) => return Reach::Part,
+        PropType::List(_) => return Reach::MarkedReactive,
+        _ => {}
+    }
+    let has_default = p.default.is_some()
+        || p.optional
+        || match &p.ty {
+            PropType::Choice(_) => bound_axis(def, &p.name).is_some(),
+            PropType::Text | PropType::Bool | PropType::Number | PropType::Tone(_) => true,
+            _ => false,
+        };
+    if !has_default {
+        Reach::Required
+    } else if feeds_set_once(def, &p.name, manifest) {
+        Reach::MarkedStatic
+    } else {
+        Reach::Handle
+    }
+}
+
+/// Whether `def`'s body gives a value read from the prop `prop` to a
+/// primitive prop that is read once, at mount (D-38).
+fn feeds_set_once(def: &Definition, prop: &str, manifest: &Manifest) -> bool {
+    let mut found = false;
+    walk(&def.body, &mut |n| {
+        let Some(NodeKind::Primitive(tag)) = n.kind() else { return };
+        let Some(prim) = manifest.primitive(tag) else { return };
+        for (name, v) in &n.props {
+            let decl = prim.prop(name).or_else(|| manifest.common_props.iter().find(|c| c.name == *name));
+            if !decl.is_some_and(|d| d.set_once) {
+                continue;
+            }
+            if let Ok(e) = Expr::parse(v) {
+                e.walk(&mut |x| found |= *x == Expr::Prop(prop.to_string()));
+            }
+        }
+    });
+    found
 }
 
 /// The sheet axis a choice prop drives and whose keys it has, if any.
@@ -185,6 +272,14 @@ fn walk(list: &[Node], f: &mut dyn FnMut(&Node)) {
     }
 }
 
+/// Whether `e`, a plain condition, calls a method. `ui!` takes any call for
+/// a possible signal read and builds the `if` as a reactive one.
+fn calls(e: &Expr) -> bool {
+    let mut found = false;
+    e.walk(&mut |x| found |= matches!(x, Expr::IsEmpty(_)));
+    found
+}
+
 /// What a value is expected to be where it's written.
 #[derive(Clone, Debug)]
 enum Want {
@@ -210,6 +305,13 @@ enum ItemTy {
 #[derive(Clone, Default)]
 struct Sc {
     items: Vec<(String, ItemTy)>,
+    /// Optional props read inside `if let Some(p) = p`, where `p` is the
+    /// value.
+    set: Vec<String>,
+    /// Inside a handler, which may pass an unset optional on.
+    handler: bool,
+    /// An operand of a plain comparison, which borrows an item it reads.
+    in_place: bool,
     /// Inside a handler: its parameters, by position.
     args: usize,
 }
@@ -236,9 +338,66 @@ struct Gen<'a> {
     /// Prop name → its Rust type, without the `Option`.
     props: BTreeMap<String, String>,
     used_actions: BTreeSet<String>,
+    rows: Rows,
+}
+
+/// Which loop items the generated closures take.
+///
+/// `ui!` builds a branch or a row that follows a handle in a `move`
+/// closure, which owns the items it reads. So a value that isn't `Copy`
+/// can't be read after the closure that took it, nor from a closure inside
+/// that one, and rustc's error would name generated code.
+#[derive(Default)]
+struct Rows {
+    /// How many such closures the node being written is in.
+    depth: usize,
+    /// Each loop item in scope, with the depth it is bound at.
+    bound: Vec<(String, usize)>,
+    /// What an earlier closure took: an item, or one field of it.
+    taken: Vec<(String, Option<String>)>,
+    /// What the closure being written takes from outside it.
+    reads: Vec<(String, Option<String>)>,
 }
 
 impl Gen<'_> {
+    /// Write the inside of a `move` closure; gives what it takes with it.
+    fn closure<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> (R, Vec<(String, Option<String>)>) {
+        self.rows.depth += 1;
+        let taken = self.rows.taken.clone();
+        let outer = std::mem::take(&mut self.rows.reads);
+        let r = f(self);
+        let reads = std::mem::replace(&mut self.rows.reads, outer);
+        self.rows.taken = taken;
+        self.rows.depth -= 1;
+        (r, reads)
+    }
+
+    /// [`Self::closure`], then mark what it took.
+    fn taking<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let (r, reads) = self.closure(f);
+        self.rows.taken.extend(reads);
+        r
+    }
+
+    /// Record a read of an item value that isn't `Copy`. `gives` is a read
+    /// that uses the value up (a bare `{tag}` hole).
+    fn item_read(&mut self, item: &str, field: Option<&str>, gives: bool, at: &str) {
+        let Some(bound) = self.rows.bound.iter().rev().find(|(n, _)| n == item).map(|(_, d)| *d) else { return };
+        let inside = self.rows.depth - bound;
+        let read = (item.to_string(), field.map(str::to_string));
+        let taken = self.rows.taken.iter().any(|(i, f)| *i == read.0 && (f.is_none() || field.is_none() || *f == read.1));
+        if taken || inside > 1 || (gives && inside > 0) {
+            let what = field.map_or(item.to_string(), |f| format!("{item}.{f}"));
+            let why = if taken { "an earlier node of the row that changes already took it" } else { "it is inside a node that changes, within another" };
+            self.err(at, format!("reads the loop item `{what}` where {why}: read it in one place, or draw the row as a component of its own, whose props can be read anywhere"));
+        }
+        if inside > 0 {
+            self.rows.reads.push(read);
+        } else if gives {
+            self.rows.taken.push(read);
+        }
+    }
+
     fn err(&mut self, at: &str, message: impl AsRef<str>) {
         self.errs.push(format!("{at}: {}", message.as_ref()));
     }
@@ -376,8 +535,14 @@ impl Gen<'_> {
         let mut attrs: Vec<String> = Vec::new();
         if let Some(d) = &p.default {
             attrs.push(format!("default = {}", self.default_value(p, d, &inner, &at)?));
-        } else if !p.optional && p.ty != PropType::Children {
+        } else if !p.optional && matches!(p.ty, PropType::Slot | PropType::Event(_)) {
             attrs.push("required".into());
+        }
+        match reach(self.def, p, self.p.manifest) {
+            Reach::Required => attrs.push("required".into()),
+            Reach::MarkedReactive => attrs.push("reactive".into()),
+            Reach::MarkedStatic => attrs.push("static".into()),
+            Reach::Handle | Reach::Part => {}
         }
         if let Some(u) = &p.updates {
             if !names::is_ident(u) {
@@ -633,22 +798,47 @@ impl Gen<'_> {
             }
             NodeKind::If => {
                 let cond = n.cond.as_ref().expect("an if node");
-                let head = match cond {
+                // `if let` on a slot or an event is a plain one.
+                let set = match cond {
                     Expr::IsSet(inner) => match &**inner {
-                        Expr::Prop(p) if self.decl(p).is_some_and(|d| d.optional) && sc.item(p).is_none() => {
-                            format!("if let Some({p}) = {p}")
-                        }
-                        other => format!("if let Some(_) = {}", self.expr(other, &Want::Any, sc, &at)),
+                        Expr::Prop(p) if sc.item(p).is_none() && self.decl(p).is_some_and(|d| d.optional) => Some(p.clone()),
+                        _ => None,
                     },
-                    other => format!("if {}", self.expr(other, &Want::Any, sc, &at)),
+                    _ => None,
+                };
+                let live = self.live(cond, sc) || calls(cond);
+                let mut then_sc = sc.clone();
+                let head = match &set {
+                    Some(p) => {
+                        if sc.set.contains(p) {
+                            self.err(&at, format!("tests `{p}` again where it is already known to be set; drop the inner `if`"));
+                        }
+                        then_sc.set.push(p.clone());
+                        format!("if let Some({p}) = {p}")
+                    }
+                    None if live => format!("if {}", self.taking(|g| g.expr(cond, &Want::Any, sc, &at))),
+                    None => format!("if {}", self.expr(cond, &Want::Any, sc, &at)),
+                };
+                let (then, otherwise) = if live && set.is_some() {
+                    // Both branches are in one closure, so either may read
+                    // an item.
+                    let (a, mut taken) = self.closure(|g| g.nodes(&n.then, ind + 1, &then_sc));
+                    let (b, more) = self.closure(|g| g.nodes(&n.otherwise, ind + 1, sc));
+                    taken.extend(more);
+                    self.rows.taken.extend(taken);
+                    (a, b)
+                } else if live {
+                    (self.taking(|g| g.nodes(&n.then, ind + 1, &then_sc)), self.taking(|g| g.nodes(&n.otherwise, ind + 1, sc)))
+                } else {
+                    (self.nodes(&n.then, ind + 1, &then_sc), self.nodes(&n.otherwise, ind + 1, sc))
                 };
                 let mut out = vec![format!("{pad}{head} {{")];
-                out.extend(self.nodes(&n.then, ind + 1, sc));
+                out.extend(then);
                 if n.otherwise.is_empty() {
                     out.push(format!("{pad}}}"));
                 } else {
                     out.push(format!("{pad}}} else {{"));
-                    out.extend(self.nodes(&n.otherwise, ind + 1, sc));
+                    out.extend(otherwise);
                     out.push(format!("{pad}}}"));
                 }
                 out
@@ -660,6 +850,8 @@ impl Gen<'_> {
                     return Vec::new();
                 };
                 let mut out = vec![format!("{pad}match {} {{", self.expr(scrut, &Want::Any, sc, &at))];
+                let live = self.live(scrut, sc);
+                let mut taken = Vec::new();
                 let mut covered = 0;
                 for (key, body) in n.arms.iter().filter(|(k, _)| *k != "_") {
                     if !keys.contains(key) {
@@ -669,13 +861,13 @@ impl Gen<'_> {
                     covered += 1;
                     let Some(pat) = self.choice(&ty, key, &at) else { continue };
                     out.push(format!("{pad}    {pat} => {{"));
-                    out.extend(self.nodes(body, ind + 2, sc));
+                    out.extend(self.arm(body, ind + 2, sc, live, &mut taken));
                     out.push(format!("{pad}    }}"));
                 }
                 match n.arms.get("_") {
                     Some(body) => {
                         out.push(format!("{pad}    _ => {{"));
-                        out.extend(self.nodes(body, ind + 2, sc));
+                        out.extend(self.arm(body, ind + 2, sc, live, &mut taken));
                         out.push(format!("{pad}    }}"));
                     }
                     // Rust wants every key; the lowering reads this back
@@ -683,6 +875,7 @@ impl Gen<'_> {
                     None if covered < keys.len() => out.push(format!("{pad}    _ => {{}}")),
                     None => {}
                 }
+                self.rows.taken.extend(taken);
                 out.push(format!("{pad}}}"));
                 out
             }
@@ -717,11 +910,28 @@ impl Gen<'_> {
                 inner.items.push((item.clone(), item_ty));
                 let key = n.key.as_ref().map(|k| format!(", key = {}", self.expr(k, &Want::Any, &inner, &at))).unwrap_or_default();
                 let mut out = vec![format!("{pad}for {item} in {each_s}{key} {{")];
-                out.extend(self.nodes(&n.body, ind + 1, &inner));
+                out.extend(self.taking(|g| {
+                    let depth = g.rows.depth;
+                    g.rows.bound.push((item.clone(), depth));
+                    let body = g.nodes(&n.body, ind + 1, &inner);
+                    g.rows.bound.pop();
+                    body
+                }));
                 out.push(format!("{pad}}}"));
                 out
             }
         }
+    }
+
+    /// One arm of a `match`. The arms of a live one share a closure, so
+    /// each may read the same item; `taken` collects what they take.
+    fn arm(&mut self, body: &[Node], ind: usize, sc: &Sc, live: bool, taken: &mut Vec<(String, Option<String>)>) -> Vec<String> {
+        if !live {
+            return self.nodes(body, ind, sc);
+        }
+        let (out, reads) = self.closure(|g| g.nodes(body, ind, sc));
+        taken.extend(reads);
+        out
     }
 
     fn primitive(&mut self, n: &Node, tag: &str, ind: usize, sc: &Sc, at: &str) -> Vec<String> {
@@ -798,20 +1008,30 @@ impl Gen<'_> {
             }
         };
         match &e {
-            Expr::Lit(Literal::Text(s)) => names::text_literal(s),
+            Expr::Lit(Literal::Text(s)) => names::text_literal(s).unwrap_or_else(|e| {
+                self.err(at, e);
+                String::new()
+            }),
             Expr::Template(parts) => {
                 let mut s = String::new();
                 for part in parts {
                     match part {
                         TemplatePart::Text(t) => s.push_str(&t.replace('{', "{{").replace('}', "}}")),
-                        TemplatePart::Expr(Expr::Prop(p)) if sc.item(p).is_none() => s.push_str(&format!("{{{p}}}")),
-                        TemplatePart::Expr(Expr::Item { name, field: None }) => s.push_str(&format!("{{{name}}}")),
-                        // G-3: `{tab.label}`, which the lowering reads back as
-                        // the field. `ui!` itself refuses a field hole today
-                        // (identifier holes only), so this spelling round-trips
-                        // but doesn't compile; definition modules don't compile
-                        // yet anyway (G-12).
+                        TemplatePart::Expr(Expr::Prop(p)) if sc.item(p).is_none() => {
+                            self.needs_value(p, sc, at);
+                            s.push_str(&format!("{{{p}}}"))
+                        }
+                        TemplatePart::Expr(Expr::Item { name, field: None }) => {
+                            if !self.is_copy(name, None, sc) {
+                                self.item_read(name, None, true, at);
+                            }
+                            s.push_str(&format!("{{{name}}}"))
+                        }
+                        // `{tab.label}`: the lowering reads it as the field.
                         TemplatePart::Expr(Expr::Item { name, field: Some(f) }) if names::is_ident(f) => {
+                            if !self.is_copy(name, Some(f), sc) {
+                                self.item_read(name, Some(f), false, at);
+                            }
                             s.push_str(&format!("{{{name}.{f}}}"))
                         }
                         TemplatePart::Expr(other) => {
@@ -827,7 +1047,8 @@ impl Gen<'_> {
                 }
                 names::string(&s)
             }
-            Expr::Select(..) => format!("({})", self.expr(&e, &Want::Any, sc, at)),
+            // An `if` value needs parens as a child; a `.select` doesn't.
+            Expr::Select(c, ..) if !self.live(c, sc) => format!("({})", self.expr(&e, &Want::Any, sc, at)),
             other => self.expr(other, &Want::Any, sc, at),
         }
     }
@@ -885,7 +1106,7 @@ impl Gen<'_> {
                         _ => Want::Any,
                     };
                     match Expr::parse(v) {
-                        Ok(e) => self.expr(&e, &want, sc, &pat),
+                        Ok(e) => self.passed(&e, &want, target.zip(decl), sc, &pat),
                         Err(e) => {
                             self.err(&pat, e);
                             continue;
@@ -933,7 +1154,7 @@ impl Gen<'_> {
         out
     }
 
-    /// `style = BadgeStyles::root().set(tone)`, or `.active(a == b)`.
+    /// `style = BadgeStyles::root().set(tone)`, or `.active(active.eq(id))`.
     fn binding(&mut self, v: &Json, sc: &Sc, at: &str) -> String {
         let b: StyleBinding = match serde_json::from_value(v.clone()) {
             Ok(b) => b,
@@ -960,6 +1181,8 @@ impl Gen<'_> {
             // Any other value (a bool, a comparison) names the axis.
             if self.typed_as(e, &ty, sc) {
                 s.push_str(&format!(".set({v})"));
+            } else if !runtime_macros_declarative::sheet::has_axis_setter(axis) {
+                self.err(at, format!("binds the axis `{axis}` to a value that isn't one of its keys: `SlotStyle` has a method of that name, so there is no `.{axis}(…)` setter; rename the axis"));
             } else {
                 s.push_str(&format!(".{axis}({v})"));
             }
@@ -1004,7 +1227,7 @@ impl Gen<'_> {
                 }
             }
         }
-        let inner = Sc { args: n, ..sc.clone() };
+        let inner = Sc { args: n, handler: true, ..sc.clone() };
         let call = match action {
             Action::Emit { event, args } => {
                 if !matches!(self.decl(event).map(|d| &d.ty), Some(PropType::Event(_))) {
@@ -1155,6 +1378,118 @@ impl Gen<'_> {
         })
     }
 
+    /// Whether a loop item, or its `field`, has a `Copy` Rust type.
+    fn is_copy(&self, item: &str, field: Option<&str>, sc: &Sc) -> bool {
+        let list = |prop: &str| match self.decl(prop).map(|d| &d.ty) {
+            Some(PropType::List(inner)) => Some(&**inner),
+            _ => None,
+        };
+        let copy = |ty: &PropType| matches!(ty, PropType::Bool | PropType::Number | PropType::Icon | PropType::Choice(_));
+        match (sc.item(item), field) {
+            (Some(ItemTy::Choice(_)), _) => true,
+            (Some(ItemTy::Plain(t)), _) => matches!(t.as_str(), "bool" | "f32" | "IconData"),
+            (Some(ItemTy::Record(prop)), Some(f)) => {
+                matches!(list(prop), Some(PropType::Record(fields)) if fields.get(f).is_some_and(copy))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `e` is a `Reactive` handle in the generated Rust. A valid
+    /// `and`, `or`, `eq` or `ne` starts with its handle.
+    fn live(&self, e: &Expr, sc: &Sc) -> bool {
+        match e {
+            Expr::Prop(p) => sc.item(p).is_none() && self.decl(p).is_some_and(|d| reach(self.def, d, self.p.manifest).is_handle()),
+            Expr::Not(x) | Expr::IsSet(x) | Expr::IsEmpty(x) => self.live(x, sc),
+            Expr::And(xs) | Expr::Or(xs) => xs.iter().any(|x| self.live(x, sc)),
+            Expr::Eq(a, b) | Expr::Ne(a, b) => self.live(a, sc) || self.live(b, sc),
+            Expr::Select(c, a, b) => self.live(c, sc) || self.live(a, sc) || self.live(b, sc),
+            _ => false,
+        }
+    }
+
+    /// Report the optional prop `p` read as a value where it may be unset.
+    fn needs_value(&mut self, p: &str, sc: &Sc, at: &str) {
+        if !sc.handler && self.decl(p).is_some_and(|d| d.optional) && !sc.set.iter().any(|s| s == p) {
+            self.err(at, format!("reads the optional prop `{p}` where it may be unset; put the node in an `if` on `is_set` of `{p}`"));
+        }
+    }
+
+    /// A value given to the prop `decl` of the definition `d`, or to a
+    /// native component's prop.
+    fn passed(&mut self, e: &Expr, want: &Want, to: Option<(&Definition, &PropDecl)>, sc: &Sc, at: &str) -> String {
+        let live = self.live(e, sc);
+        let Some((d, decl)) = to else {
+            return self.expr(e, want, sc, at);
+        };
+        if live && !reach(d, decl, self.p.manifest).is_handle() {
+            let why = if decl.default.is_some() || decl.optional {
+                "it feeds a primitive prop that is read once, when it mounts"
+            } else {
+                "it has no default, and its type has none to start from; give it one"
+            };
+            self.err(at, format!("gives a value that changes to `{}` of `{}`, which is fixed: {why}", decl.name, d.name));
+        }
+        if !decl.optional {
+            return self.expr(e, want, sc, at);
+        }
+        // An unset optional passes through as it is.
+        if let Expr::Prop(p) = e {
+            if self.decl(p).is_some_and(|d| d.optional) && !sc.set.contains(p) && sc.item(p).is_none() {
+                return p.clone();
+            }
+        }
+        let v = self.expr(e, want, sc, at);
+        // `Reactive<Option<T>>` converts from a handle on a `T`, and from
+        // text; any other plain value is wrapped.
+        if live || matches!(decl.ty, PropType::Text) {
+            v
+        } else {
+            format!("Some({v})")
+        }
+    }
+
+    /// What the operands of a comparison with `a` and `b` are spelled as.
+    fn compared(&self, a: &Expr, b: &Expr, sc: &Sc) -> Want {
+        if let Some((t, _)) = self.choice_of(a, sc).or_else(|| self.choice_of(b, sc)) {
+            return Want::Choice(t);
+        }
+        let integer = |e: &Expr| matches!(e, Expr::Prop(p) if sc.item(p).is_none() && self.decl(p).is_some_and(|d| d.integer));
+        if integer(a) || integer(b) {
+            Want::Int
+        } else {
+            Want::Any
+        }
+    }
+
+    /// `a op b op …`, on a handle as `a.method(b)…`, on plain values with
+    /// the operator.
+    fn operands(&mut self, form: &str, method: &str, op: &str, xs: &[&Expr], want: &Want, sc: &Sc, at: &str) -> String {
+        let first_live = xs.first().is_some_and(|x| self.live(x, sc));
+        if !first_live {
+            if let Some(x) = xs.iter().find(|x| self.live(x, sc)) {
+                self.err(
+                    at,
+                    format!(
+                        "`{form}` starts with a plain value, and `{}` after it changes: `.{method}(…)` is called on the prop, so put it first",
+                        x.to_json()
+                    ),
+                );
+            }
+            // A comparison borrows both sides, so an item is read in place.
+            // A call in it would also make the `if` around it a reactive
+            // one, which moves what it reads.
+            let sc = &Sc { in_place: true, ..sc.clone() };
+            return xs.iter().map(|x| self.atom(x, want, sc, at)).collect::<Vec<_>>().join(op);
+        }
+        let mut out = self.atom(xs[0], want, sc, at);
+        for x in &xs[1..] {
+            let arg = self.expr(x, want, sc, at);
+            out.push_str(&format!(".{method}({arg})"));
+        }
+        out
+    }
+
     fn expr(&mut self, e: &Expr, want: &Want, sc: &Sc, at: &str) -> String {
         match e {
             Expr::Lit(l) => self.literal(l, want, at),
@@ -1164,19 +1499,31 @@ impl Gen<'_> {
                 } else if sc.item(p).is_some() {
                     self.err(at, format!("reads the prop `{p}` inside a loop whose item has that name"));
                 }
+                self.needs_value(p, sc, at);
                 p.clone()
             }
             Expr::Item { name, field } => {
                 if sc.item(name).is_none() {
                     self.err(at, format!("reads the loop item `{name}` outside its loop"));
                 }
-                match field {
+                let read = match field {
                     Some(f) if names::is_ident(f) => format!("{name}.{f}"),
                     Some(f) => {
                         self.err(at, format!("the field `{f}` is not an identifier"));
                         name.clone()
                     }
                     None => name.clone(),
+                };
+                // The row holds its item by value, so a second read of a
+                // type that isn't `Copy` needs its own.
+                let copy = self.is_copy(name, field.as_deref(), sc);
+                if !copy && !sc.handler {
+                    self.item_read(name, field.as_deref(), false, at);
+                }
+                if sc.in_place || copy {
+                    read
+                } else {
+                    format!("{read}.clone()")
                 }
             }
             Expr::Arg(i) => {
@@ -1189,33 +1536,49 @@ impl Gen<'_> {
                 self.err(at, "a template outside `text`: f-strings are `text` content only");
                 String::new()
             }
-            Expr::Not(inner) => match &**inner {
-                Expr::IsSet(x) => format!("{}.is_none()", self.atom(x, &Want::Any, sc, at)),
-                other => format!("!{}", self.atom(other, &Want::Any, sc, at)),
-            },
+            Expr::Not(x) if self.live(x, sc) => format!("{}.not()", self.atom(x, &Want::Any, sc, at)),
+            Expr::Not(x) => format!("!{}", self.atom(x, &Want::Any, sc, at)),
             Expr::And(xs) | Expr::Or(xs) => {
-                let op = if matches!(e, Expr::And(_)) { " && " } else { " || " };
+                let (form, op) = if matches!(e, Expr::And(_)) { ("and", " && ") } else { ("or", " || ") };
                 if xs.len() < 2 {
                     self.err(at, "an `and`/`or` of fewer than two values");
                 }
-                xs.iter().map(|x| self.atom(x, &Want::Any, sc, at)).collect::<Vec<_>>().join(op)
+                let xs: Vec<&Expr> = xs.iter().collect();
+                self.operands(form, form, op, &xs, &Want::Any, sc, at)
             }
             Expr::Eq(a, b) | Expr::Ne(a, b) => {
-                let op = if matches!(e, Expr::Eq(..)) { " == " } else { " != " };
-                let ty = self.choice_of(a, sc).or_else(|| self.choice_of(b, sc)).map(|(t, _)| t);
-                let want = match ty {
-                    Some(t) => Want::Choice(t),
-                    None => Want::Any,
-                };
-                format!("{}{op}{}", self.atom(a, &want, sc, at), self.atom(b, &want, sc, at))
+                let (form, op) = if matches!(e, Expr::Eq(..)) { ("eq", " == ") } else { ("ne", " != ") };
+                let want = self.compared(a, b, sc);
+                self.operands(form, form, op, &[a, b], &want, sc, at)
             }
-            Expr::IsSet(x) => format!("{}.is_some()", self.atom(x, &Want::Any, sc, at)),
+            Expr::IsSet(x) => match &**x {
+                Expr::Prop(p) if sc.item(p).is_none() => {
+                    if self.decl(p).is_none() {
+                        self.err(at, format!("reads `{p}`, which is not a prop"));
+                    }
+                    if sc.set.contains(p) {
+                        self.err(at, format!("tests `{p}` again where it is already known to be set; drop the inner test"));
+                    }
+                    format!("{p}.is_some()")
+                }
+                x => format!("{}.is_some()", self.atom(x, &Want::Any, sc, at)),
+            },
             Expr::IsEmpty(x) => format!("{}.is_empty()", self.atom(x, &Want::Any, sc, at)),
             Expr::Select(c, a, b) => {
                 let want = match want {
                     Want::Any => self.choice_of(e, sc).map(|(t, _)| Want::Choice(t)).unwrap_or(Want::Any),
                     w => w.clone(),
                 };
+                // A branch gives its value away, comparison or not.
+                let sc = &Sc { in_place: false, ..sc.clone() };
+                if self.live(c, sc) {
+                    let c = self.atom(c, &Want::Any, sc, at);
+                    let (a, b) = (self.expr(a, &want, sc, at), self.expr(b, &want, sc, at));
+                    return format!("{c}.select({a}, {b})");
+                }
+                if self.live(a, sc) != self.live(b, sc) {
+                    self.err(at, "a `select` on a plain value picks between a value that changes and one that doesn't, which are different Rust types; use an `if` node");
+                }
                 format!(
                     "if {} {{ {} }} else {{ {} }}",
                     self.expr(c, &Want::Any, sc, at),
@@ -1230,12 +1593,20 @@ impl Gen<'_> {
         }
     }
 
-    /// `e` where an operand goes: compound forms in parens.
+    /// `e` where an operand or a receiver goes. A chain of combinators
+    /// needs no parens; one `and` or `or` inside another keeps them, so
+    /// the nesting is written as it is.
     fn atom(&mut self, e: &Expr, want: &Want, sc: &Sc, at: &str) -> String {
         let s = self.expr(e, want, sc, at);
-        match e {
-            Expr::And(_) | Expr::Or(_) | Expr::Eq(..) | Expr::Ne(..) | Expr::Select(..) | Expr::Not(_) => format!("({s})"),
-            _ => s,
+        let parens = match e {
+            Expr::And(_) | Expr::Or(_) => true,
+            Expr::Eq(..) | Expr::Ne(..) | Expr::Select(..) => !self.live(e, sc),
+            _ => false,
+        };
+        if parens {
+            format!("({s})")
+        } else {
+            s
         }
     }
 
@@ -1435,5 +1806,140 @@ mod tests {
         assert!(text.contains("pub enum ChipSize {\n    Sm,\n    #[default]\n    Md,\n}"), "{text}");
         assert!(text.contains("axis tone { #[default] plain, loud }"), "{text}");
         assert!(text.contains("view(style = ChipStyles::root().set(tone))"), "{text}");
+    }
+
+    /// A definition of `props` and `body`, generated.
+    fn body_of(props: &str, body: &str) -> Result<String, String> {
+        generate(&format!(r#"{{"format":3,"kind":"component","name":"A","props":[{props}],"body":[{body}]}}"#))
+    }
+
+    const FLAGS: &str = r#"{"name":"a","type":"bool"},{"name":"b","type":"bool"},{"name":"t","type":"text"},
+        {"name":"u","type":"text","optional":true},
+        {"name":"rows","type":{"list":{"record":{"id":"text","name":"text","on":"bool"}}},"default":{"list":[]}}"#;
+
+    /// Each 5.6 form over a prop is its combinator (D-39), and over loop
+    /// items the plain operator.
+    #[test]
+    fn expressions_over_props_are_combinators_and_over_items_plain() {
+        let cond = |e: &str| {
+            let text = body_of(FLAGS, &format!(r#"{{"id":"i","if":{e},"then":[]}}"#)).unwrap();
+            let line = text.lines().find(|l| l.trim_start().starts_with("if ")).unwrap().trim();
+            line.trim_start_matches("if ").trim_end_matches(" {").to_string()
+        };
+        for (e, rust) in [
+            (r#"{"not":{"prop":"a"}}"#, "a.not()"),
+            (r#"{"and":[{"prop":"a"},{"prop":"b"},{"is_set":{"prop":"u"}}]}"#, "a.and(b).and(u.is_some())"),
+            (r#"{"or":[{"not":{"is_empty":{"prop":"t"}}},{"and":[{"prop":"a"},{"prop":"b"}]}]}"#, "t.is_empty().not().or(a.and(b))"),
+            (r#"{"eq":[{"prop":"t"},{"text":"x"}]}"#, r#"t.eq("x")"#),
+            (r#"{"ne":[{"prop":"a"},{"prop":"b"}]}"#, "a.ne(b)"),
+            (r#"{"not":{"or":[{"prop":"a"},{"prop":"b"}]}}"#, "(a.or(b)).not()"),
+        ] {
+            assert_eq!(cond(e), rust);
+        }
+        let text = body_of(
+            FLAGS,
+            r#"{"id":"f","for":{"prop":"rows"},"as":"r","key":{"item":"r","field":"id"},"body":[
+                {"id":"i","if":{"and":[{"not":{"item":"r","field":"on"}},{"eq":[{"item":"r","field":"id"},{"item":"r","field":"name"}]}]},"then":[
+                    {"id":"t","c":"text","props":{"content":{"item":"r","field":"name"}}}]},
+                {"id":"u","c":"text","props":{"content":{"select":[{"item":"r","field":"on"},{"item":"r","field":"id"},{"item":"r","field":"name"}]}}}]}"#,
+        )
+        .unwrap();
+        for line in [
+            "#[prop(default = vec![], reactive)] rows: Vec<ARowsItem>,",
+            "for r in rows, key = r.id.clone() {",
+            "if !r.on && (r.id == r.name) {",
+            "text { r.name.clone() }",
+            "text { (if r.on { r.id.clone() } else { r.name.clone() }) }",
+        ] {
+            assert!(text.contains(line), "{line} in\n{text}");
+        }
+    }
+
+    /// A prop is static only when it has to be: its type has no default, or
+    /// a primitive reads it once.
+    #[test]
+    fn a_prop_is_a_handle_unless_its_type_has_no_default_or_it_is_read_once() {
+        let text = body_of(
+            r#"{"name":"label","type":"text"},{"name":"glyph","type":"icon"},{"name":"mode","type":{"choice":["one","two"]}},
+               {"name":"focus","type":"bool"},{"name":"tags","type":{"list":"text"}}"#,
+            r#"{"id":"i","c":"text_input","props":{"autofocus":{"prop":"focus"}}}"#,
+        )
+        .unwrap();
+        for line in [
+            "    label: String,",
+            "#[prop(required)] glyph: IconData,",
+            "#[prop(required)] mode: AMode,",
+            "#[prop(static)] focus: bool,",
+            "#[prop(reactive)] tags: Vec<String>,",
+        ] {
+            assert!(text.contains(line), "{line} in\n{text}");
+        }
+    }
+
+    #[test]
+    fn a_live_value_with_no_place_to_go_is_refused() {
+        let refused = |body: &str, why: &str| {
+            let e = body_of(FLAGS, body).expect_err("refused");
+            assert!(e.contains(why), "{e}");
+        };
+        // A plain value first: `.eq` is called on the handle.
+        refused(r#"{"id":"i","if":{"eq":[{"text":"x"},{"prop":"t"}]},"then":[]}"#, "`.eq(…)` is called on the prop, so put it first");
+        refused(r#"{"id":"t","c":"text","props":{"content":{"prop":"u"}}}"#, "put the node in an `if` on `is_set` of `u`");
+        refused(
+            r#"{"id":"i","if":{"is_set":{"prop":"u"}},"then":[{"id":"j","if":{"is_set":{"prop":"u"}},"then":[]}]}"#,
+            "already known to be set",
+        );
+        // Into a prop that is fixed per use.
+        let m = design_manifest::generate();
+        let icon = Definition::load(
+            r#"{"format":3,"kind":"component","name":"Icon","props":[{"name":"mode","type":{"choice":["one","two"]}}],"body":[]}"#,
+        )
+        .unwrap();
+        let def = Definition::load(
+            r#"{"format":3,"kind":"component","name":"A","props":[{"name":"a","type":"bool"}],"body":[
+                {"id":"i","c":"app::Icon","props":{"mode":{"select":[{"prop":"a"},{"choice":"one"},{"choice":"two"}]}}}]}"#,
+        )
+        .unwrap();
+        let p = Project {
+            manifest: &m,
+            tokens: None,
+            themes: &[],
+            definitions: BTreeMap::from([("Icon".to_string(), &icon), ("A".to_string(), &def)]),
+            options: Options::default(),
+        };
+        let e = generate_definition(&def, &p, &["a"]).expect_err("refused");
+        assert!(e.contains("`mode` of `Icon`, which is fixed: it has no default, and its type has none to start from; give it one"), "{e}");
+    }
+
+    /// `ui!` builds a branch that follows a handle in a `move` closure, so
+    /// an item value it reads is gone afterwards: codegen says so rather
+    /// than write a module that doesn't compile.
+    #[test]
+    fn an_item_value_read_again_after_a_live_branch_is_refused() {
+        let row = |body: &str| {
+            body_of(FLAGS, &format!(r#"{{"id":"f","for":{{"prop":"rows"}},"as":"r","key":{{"item":"r","field":"id"}},"body":[{body}]}}"#))
+        };
+        let name = |id: &str| format!(r#"{{"id":"{id}","c":"text","props":{{"content":{{"item":"r","field":"name"}}}}}}"#);
+        let when = |c: &str, a: &str, b: &str| format!(r#"{{"id":"w","if":{c},"then":[{a}],"else":[{b}]}}"#);
+        let a = r#"{"prop":"a"}"#;
+        let set = r#"{"is_set":{"prop":"u"}}"#;
+
+        row(&format!("{},{}", name("x"), when(a, &name("y"), ""))).expect("read before the branch");
+        row(&when(set, &name("x"), &name("y"))).expect("an `if let`'s branches share a closure");
+        row(&format!("{},{}", when(r#"{"item":"r","field":"on"}"#, &name("x"), &name("y")), name("z"))).expect("a plain `if`");
+
+        let taken = "already took it";
+        for body in [
+            format!("{},{}", when(a, &name("x"), ""), name("y")),
+            when(a, &name("x"), &name("y")),
+            format!("{},{}", when(set, &name("x"), ""), name("y")),
+            when(r#"{"eq":[{"prop":"t"},{"item":"r","field":"name"}]}"#, &name("x"), ""),
+        ] {
+            let e = row(&body).expect_err("refused");
+            assert!(e.contains("reads the loop item `r.name`") && e.contains(taken), "{e}");
+        }
+        let nested = when(a, &when(r#"{"prop":"b"}"#, &name("x"), "").replace("\"w\"", "\"v\""), "");
+        let e = row(&nested).expect_err("refused");
+        assert!(e.contains("inside a node that changes, within another"), "{e}");
     }
 }

@@ -374,3 +374,49 @@ async fn regression_quoted_ops_array_or_entry_explains_shape_without_writing() -
     std::fs::remove_dir_all(dir)?;
     Ok(())
 }
+
+/// G-12 (docs/specs/3868-design-primitives.md): `design_generate` with
+/// `check=true` on the fixture's definitions that carry no event: the
+/// modules it writes into an app compile there.
+#[tokio::test]
+#[ignore = "runs cargo check on a scratch app, with a build directory of its own"]
+async fn design_generate_check_passes_on_event_free_definitions() -> Result<()> {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(3).context("the repo")?;
+    let dir = tempfile::tempdir()?;
+    let designs = dir.path().join("design");
+    std::fs::create_dir_all(designs.join("themes"))?;
+    std::fs::create_dir_all(dir.path().join("src"))?;
+    let from = repo.join("crates/design/fixture/v3/design");
+    let files = ["card.component.json", "chip.component.json", "summary.component.json", "overview.screen.json"];
+    for f in files.iter().chain(&["tokens.json", "themes/brand.theme.json"]) {
+        std::fs::copy(from.join(f), designs.join(f))?;
+    }
+    let dep = |name: &str, path: &str| format!("{name} = {{ path = {:?} }}\n", repo.join(path));
+    std::fs::write(
+        dir.path().join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"scratch-app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n\n[dependencies]\n{}{}{}{}",
+            dep("runtime-core", "crates/runtime/core"),
+            dep("runtime-vocabulary", "crates/runtime/vocabulary"),
+            dep("idea-ui", "crates/ui/idea-ui"),
+            dep("icons-lucide", "crates/ui/icons-lucide"),
+        ),
+    )?;
+    std::fs::copy(repo.join("Cargo.lock"), dir.path().join("Cargo.lock"))?;
+    // The framework's own manifests name its registry.
+    std::fs::create_dir_all(dir.path().join(".cargo"))?;
+    std::fs::write(
+        dir.path().join(".cargo/config.toml"),
+        "[registries.idealyst]\nindex = \"sparse+https://crates.idealyst.io/index/\"\n",
+    )?;
+    std::fs::write(dir.path().join("src/lib.rs"), "pub mod design;\n")?;
+
+    let client = serve(dir.path()).await?;
+    for f in files {
+        let path = format!("design/{f}");
+        let (text, error) = call(&client, "design_generate", json!({"path": path, "write": true, "check": true})).await?;
+        assert!(!error && text.contains("cargo check: ok."), "{path}: {text}");
+    }
+    client.cancel().await?;
+    Ok(())
+}

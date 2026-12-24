@@ -104,7 +104,7 @@ fn lowering_generated_rust_gives_each_definition_back() {
         );
         seen += 1;
     }
-    assert_eq!(seen, 5, "every fixture definition round-trips");
+    assert_eq!(seen, 8, "every fixture definition round-trips");
 }
 
 /// A registered action (which the project scope can't list yet, so no
@@ -129,11 +129,11 @@ fn a_let_select_is_written_back_inline() {
         /// Says hello.
         #[component(declarative)]
         pub fn Greeting(#[prop(default = "")] name: String, #[prop(default = false)] loud: bool) -> Element {
-            let shown = if loud { "HELLO" } else { "hello" };
+            let shown = loud.select("HELLO", "hello");
             ui! { view { text { shown } text { name } } }
         }
     "#;
-    round_trip(source, &[r#"if loud { "HELLO" } else { "hello" }"#]);
+    round_trip(source, &[r#"loud.select("HELLO", "hello")"#]);
 }
 
 /// Lower `source`, generate the definition, check the module holds each
@@ -464,17 +464,48 @@ fn g7_the_starter_token_set_generates_a_module_that_compiles() {
     assert_eq!(AppTokens::tokens().r#type.body_size().name(), Some("type-body-size"));
 }
 
-/// The generated definition modules compile. They don't yet: inline props
-/// are `Reactive<T>`, so the simple subset (`!checked`, `if let`, `match`
-/// and `==` on props, a prop read twice, `.set` on a bool) needs
-/// `#[component(declarative)]` to emit the reactive Rust from its lowered
-/// form.
+/// G-12: every generated definition that carries no event is compiled into
+/// this crate (`v3_design`), so a build of this test is the proof that the
+/// module compiles. One that declares, passes or calls an event, or places
+/// a definition that does, sits behind `generated-v3`: a handler prop is an
+/// `Rc<dyn Fn>` where a primitive takes a closure (spec D-45, D-46).
 #[test]
-#[ignore = "waits on #[component(declarative)] emitting reactive Rust for the generated subset"]
 fn generated_definition_modules_compile() {
-    let out = std::process::Command::new(env!("CARGO"))
-        .args(["check", "-p", "design-fixture", "--features", "generated-v3", "--message-format", "short"])
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let project = Project::load(&root());
+    let carries: BTreeMap<String, bool> =
+        project.definitions().map(|(_, d)| (d.name.clone(), carries_event(d, &project))).collect();
+    assert!(carries.values().filter(|e| !**e).count() >= 4, "{carries:?}");
+
+    let lib = syn::parse_file(include_str!("../src/lib.rs")).unwrap();
+    let modules = lib.items.iter().find_map(|i| match i {
+        syn::Item::Mod(m) if m.ident == "v3_design" => m.content.as_ref().map(|(_, items)| items),
+        _ => None,
+    });
+    let gated: BTreeMap<String, bool> = modules
+        .expect("`mod v3_design { … }`")
+        .iter()
+        .filter_map(|i| match i {
+            syn::Item::Mod(m) => Some((m.ident.to_string(), m.attrs.iter().any(|a| a.path().is_ident("cfg")))),
+            _ => None,
+        })
+        .collect();
+    for (name, event) in &carries {
+        assert_eq!(gated.get(&design_model::snake_case(name)), Some(event), "`{name}`: gated exactly when it carries an event");
+    }
+}
+
+fn carries_event(def: &Definition, project: &Project) -> bool {
+    use design_model::v3::PropType;
+    if def.props.iter().any(|p| matches!(p.ty, PropType::Event(_))) {
+        return true;
+    }
+    let mut body = serde_json::to_value(&def.body).unwrap();
+    let mut found = false;
+    visit_nodes(&mut body, &mut |n| {
+        let on = n.get("props").and_then(Json::as_object).is_some_and(|p| p.keys().any(|k| k.starts_with("on_")));
+        let placed = n.get("c").and_then(Json::as_str).and_then(|c| c.strip_prefix(format3::PROJECT_PREFIX)).map(str::to_string);
+        let placed = placed.and_then(|name| project.definitions().find(|(_, d)| d.name == name).map(|(_, d)| carries_event(d, project)));
+        found |= on || placed == Some(true);
+    });
+    found
 }

@@ -9,6 +9,8 @@ description = "Writes a design model as a #[component] + ui! module and its hand
 design-model = { workspace = true }
 # Format 3 (`v3`): the manifest's style shapes spell sheet values.
 design-manifest = { workspace = true }
+# Which axes `component_styles!` gives a `SlotStyle` setter.
+runtime-macros-declarative = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]

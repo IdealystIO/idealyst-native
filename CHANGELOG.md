@@ -2365,6 +2365,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Generated declarative components compile, events excepted**
+  (`design-codegen` minor; #3909). `design_generate` writes conditions and
+  picked values as combinators, marks list props `#[prop(reactive)]`, and
+  drops `#[prop(required)]` where the prop's type has a default, so its
+  modules compile and follow their caller. Leaving such a prop out is no
+  longer a compile error: it takes the default. Refused, with a reason: a
+  live value given to an icon, image or choice prop that has no default; a
+  comparison whose first operand is plain and whose second follows a prop;
+  text that `ui!` would read as a hole; and a loop item that a live branch
+  would have to give up twice (put that row in its own component). A
+  definition that uses an event still only round-trips.
+
 - **Combinators on `Reactive`, and `ui!` control flow that follows a prop**
   (`runtime-vocabulary`, `runtime-macros-expand` minor; #3909). A body runs
   once, so `!checked` or `a == b` on a prop had no form that followed the

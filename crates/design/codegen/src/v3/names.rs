@@ -53,10 +53,16 @@ pub fn string(s: &str) -> String {
     format!("{s:?}")
 }
 
-/// Text as the literal child of `text { … }`, which `ui!` reads as an
-/// f-string: braces doubled.
-pub fn text_literal(s: &str) -> String {
-    string(&s.replace('{', "{{").replace('}', "}}"))
+/// Text as the literal child of `text { … }`. `ui!` draws a literal with no
+/// hole as it is written, and reads one with something like a hole in it as
+/// an f-string, so text that says `{name}` has no spelling there.
+pub fn text_literal(s: &str) -> Result<String, String> {
+    if runtime_macros_declarative::body::is_verbatim(s) {
+        return Ok(string(s));
+    }
+    Err(format!(
+        "the text `{s}`: `ui!` would read its braces as a hole; make it a prop with that default, or reword it"
+    ))
 }
 
 /// Whether `s` is a plain Rust identifier (not a keyword).
@@ -133,8 +139,9 @@ mod tests {
     }
 
     #[test]
-    fn text_literals_escape_braces_and_floats_keep_a_fraction() {
-        assert_eq!(text_literal("a {b}"), "\"a {{b}}\"");
+    fn text_literals_are_verbatim_and_floats_keep_a_fraction() {
+        assert_eq!(text_literal("a { b } {{c}}").unwrap(), r#""a { b } {{c}}""#);
+        assert!(text_literal("a {b}").unwrap_err().contains("would read its braces as a hole"));
         assert_eq!(float(12.0), "12.0");
         assert_eq!(float(0.5), "0.5");
     }

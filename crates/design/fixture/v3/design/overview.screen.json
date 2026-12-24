@@ -1,0 +1,12 @@
+{
+  "format": 3, "kind": "screen", "name": "Overview",
+  "doc": "A screen with no events.",
+  "props": [],
+  "body": [
+    { "id": "summary", "c": "app::Summary",
+      "props": { "title": {"text": "Overview"}, "count": {"number": 3}, "progress": {"number": 0.5}, "dense": {"bool": true}, "status": {"choice": "failing"},
+                 "layout": {"choice": "grid"}, "logo": {"icon": "lucide::folder"}, "subtitle": {"text": "All accounts"} },
+      "slots": { "footer": [ { "id": "footer", "c": "text", "props": { "content": {"text": "End"} } } ] },
+      "children": [ { "id": "welcome", "c": "text", "props": { "content": {"text": "Welcome"} } } ] }
+  ]
+}

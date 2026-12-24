@@ -29,7 +29,7 @@
         { "id": "heading", "c": "text", "props": { "content": {"template": ["Title: ", {"prop": "title"}, " ({x})"]} } },
         { "id": "subtitle_if", "if": {"is_set": {"prop": "subtitle"}}, "then": [
           { "id": "subtitle", "c": "text", "props": { "content": {"prop": "subtitle"} } } ],
-          "else": [ { "id": "no_subtitle", "c": "text", "props": { "content": {"text": "No {subtitle}"} } } ] },
+          "else": [ { "id": "no_subtitle", "c": "text", "props": { "content": {"text": "No subtitle { yet }"} } } ] },
         { "id": "lead", "c": "icon", "props": { "data": {"prop": "leading"}, "size": {"number": 16.5} } },
         { "id": "tags_if", "if": {"and": [{"not": {"is_empty": {"prop": "tags"}}}, {"or": [{"eq": [{"prop": "mode"}, {"choice": "full"}]}, {"not": {"is_set": {"prop": "subtitle"}}}]}]},
           "then": [ { "id": "tags", "for": {"prop": "tags"}, "as": "tag", "key": {"item": "tag"}, "body": [

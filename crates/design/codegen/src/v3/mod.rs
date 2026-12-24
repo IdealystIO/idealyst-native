@@ -17,13 +17,12 @@
 //!
 //! # Compiling
 //!
-//! The generated fn is the simple §9.2 subset. Inline props are
-//! `Reactive<T>`, so most of that subset compiles only once
-//! `#[component(declarative)]` emits the reactive Rust from its lowered
-//! form and `component_styles!` has per-axis `SlotStyle` setters, a
-//! framework change not yet made. Until then a generated definition
-//! module round-trips but doesn't compile; the token module compiles
-//! today.
+//! The generated fn is the §9.2 subset: props are `Reactive` handles and
+//! expressions over them are combinators, so it is ordinary `ui!` and
+//! follows its caller's values (`component.rs`'s "Handles"). The token
+//! module compiles as it is. A definition that declares, passes or calls
+//! an event round-trips but doesn't compile: a handler prop is an
+//! `Rc<dyn Fn>` where a primitive takes a closure (spec D-45, D-46).
 //!
 //! # Names
 //!

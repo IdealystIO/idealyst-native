@@ -1,0 +1,83 @@
+{
+  "format": 3, "kind": "component", "name": "Summary",
+  "doc": "A list of accounts and what is wrong with them.\n\nEvery value and control-flow form that carries no event, in one definition.",
+  "props": [
+    { "name": "title", "type": "text", "default": {"text": "Accounts"}, "label": true },
+    { "name": "subtitle", "type": "text", "optional": true },
+    { "name": "active", "type": "text", "default": {"text": ""} },
+    { "name": "count", "type": "number", "integer": true, "default": {"number": 0} },
+    { "name": "progress", "type": "number" },
+    { "name": "dense", "type": "bool" },
+    { "name": "search", "type": "bool", "default": {"bool": false}, "doc": "Whether the search field takes the focus when it mounts." },
+    { "name": "mode", "type": {"choice": ["compact", "full"]}, "default": {"choice": "compact"} },
+    { "name": "status", "type": {"choice": ["ok", "failing"]}, "doc": "Drives the sheet's `status` axis, so it needs no default." },
+    { "name": "layout", "type": {"choice": ["list", "grid"]}, "doc": "Has neither a default nor an axis, so it is fixed per use." },
+    { "name": "tone", "type": {"tone": "intent"}, "default": {"tone": "primary"} },
+    { "name": "logo", "type": "icon" },
+    { "name": "tags", "type": {"list": "text"}, "default": {"list": []} },
+    { "name": "rows", "type": {"list": {"record": {
+        "id": "text", "name": "text", "owner": "text", "late": "bool", "mark": "icon", "kind": {"choice": ["person", "team"]} }}}, "default": {"list": []} },
+    { "name": "footer", "type": "slot", "optional": true },
+    { "name": "children", "type": "children" }
+  ],
+  "sheets": {
+    "root": { "base": { "flex_direction": {"choice": "Column"}, "gap": {"token": "spacing-sm"} },
+              "axes": { "status": { "default": "ok", "arms": {
+                "ok": { "background": {"token": "color-surface"} },
+                "failing": { "background": {"token": "intent-danger-solid-bg"} } } } } },
+    "row": { "base": { "flex_direction": {"choice": "Row"} },
+             "axes": {
+               "current": { "default": "off", "arms": { "off": {}, "on": { "border_bottom_width": {"number": 2} } } },
+               "late": { "default": "off", "arms": { "off": {}, "on": { "opacity": {"number": 0.6} } } },
+               "density": { "default": "loose", "arms": {
+                 "tight": { "gap": {"token": "spacing-xs"} },
+                 "loose": { "gap": {"token": "spacing-lg"} } } } } }
+  },
+  "body": [
+    { "id": "root", "c": "view", "props": { "style": {"sheet": "root", "axes": {"status": {"prop": "status"}}} },
+      "children": [
+        { "id": "logo", "c": "icon", "props": { "data": {"prop": "logo"}, "size": {"select": [{"prop": "dense"}, {"number": 12}, {"number": 20}]} } },
+        { "id": "heading", "c": "text", "props": { "content": {"template": [{"prop": "title"}, ": ", {"prop": "count"}, " {open}"]} } },
+        { "id": "title", "c": "text", "props": { "content": {"prop": "title"} } },
+        { "id": "subtitle_if", "if": {"is_set": {"prop": "subtitle"}},
+          "then": [ { "id": "subtitle", "c": "text", "props": { "content": {"prop": "subtitle"} } } ],
+          "else": [ { "id": "no_subtitle", "c": "text", "props": { "content": {"text": "No subtitle { yet }"} } } ] },
+        { "id": "search", "c": "text_input", "props": { "autofocus": {"prop": "search"} } },
+        { "id": "failing_if", "if": {"and": [{"eq": [{"prop": "status"}, {"choice": "failing"}]}, {"not": {"prop": "dense"}}, {"ne": [{"prop": "count"}, {"number": 0}]}]},
+          "then": [ { "id": "failing", "c": "text", "props": { "content": {"text": "failing"} } } ] },
+        { "id": "quiet_if", "if": {"or": [{"is_empty": {"prop": "active"}}, {"not": {"is_set": {"prop": "subtitle"}}}, {"and": [{"prop": "dense"}, {"eq": [{"prop": "progress"}, {"number": 1}]}]}]},
+          "then": [ { "id": "quiet", "c": "text", "props": { "content": {"select": [{"prop": "dense"}, {"text": "quiet, dense"}, {"text": "quiet"}]} } } ] },
+        { "id": "mode_match", "match": {"prop": "mode"}, "arms": {
+          "compact": [ { "id": "small", "c": "text", "props": { "content": {"text": "small"} } } ],
+          "full": [ { "id": "big", "c": "text", "props": { "content": {"prop": "title"} } } ] } },
+        { "id": "layout_match", "match": {"prop": "layout"}, "arms": {
+          "grid": [ { "id": "grid", "c": "text", "props": { "content": {"text": "grid"} } } ] } },
+        { "id": "tags", "for": {"prop": "tags"}, "as": "tag", "key": {"item": "tag"}, "body": [
+          { "id": "tag", "c": "text", "props": { "content": {"item": "tag"} } } ] },
+        { "id": "rows_if", "if": {"not": {"is_empty": {"prop": "rows"}}}, "then": [
+          { "id": "rows", "for": {"prop": "rows"}, "as": "row", "key": {"item": "row", "field": "id"}, "body": [
+            { "id": "row", "c": "view",
+              "props": { "style": {"sheet": "row", "axes": {
+                "current": {"eq": [{"prop": "active"}, {"item": "row", "field": "id"}]},
+                "late": {"item": "row", "field": "late"},
+                "density": {"select": [{"eq": [{"prop": "mode"}, {"choice": "compact"}]}, {"choice": "tight"}, {"choice": "loose"}]} }} },
+              "children": [
+                { "id": "mark", "c": "icon", "props": { "data": {"item": "row", "field": "mark"} } },
+                { "id": "kind_match", "match": {"item": "row", "field": "kind"}, "arms": {
+                  "team": [ { "id": "team", "c": "text", "props": { "content": {"text": "team"} } } ] } },
+                { "id": "name", "c": "text", "props": { "content": {"item": "row", "field": "name"} } },
+                { "id": "own_if", "if": {"and": [{"not": {"item": "row", "field": "late"}}, {"eq": [{"item": "row", "field": "name"}, {"item": "row", "field": "owner"}]}]},
+                  "then": [ { "id": "own", "c": "text", "props": { "content": {"text": "owner"} } } ] },
+                { "id": "line", "c": "text", "props": { "content": {"template": [{"item": "row", "field": "name"}, " of ", {"prop": "title"}]} } },
+                { "id": "row_chip", "c": "app::Chip", "props": { "label": {"item": "row", "field": "owner"}, "icon": {"item": "row", "field": "mark"},
+                    "compact": {"or": [{"prop": "dense"}, {"item": "row", "field": "late"}]} } } ] } ] } ] },
+        { "id": "chip", "c": "app::Chip", "props": { "label": {"prop": "title"}, "compact": {"not": {"prop": "dense"}}, "note": {"prop": "subtitle"}, "icon": {"icon": "lucide::x"} } },
+        { "id": "noted", "c": "app::Chip", "props": { "label": {"text": "noted"}, "note": {"prop": "active"} } },
+        { "id": "card", "c": "app::Card", "props": { "title": {"text": "Inside"}, "elevated": {"not": {"is_set": {"prop": "subtitle"}}} },
+          "slots": { "footer": [ { "id": "card_footer", "c": "text", "props": { "content": {"prop": "title"} } } ] },
+          "children": [ { "id": "content", "slot": "children" } ] },
+        { "id": "ok", "c": "idea_ui::Button", "native": true, "props": { "label": {"prop": "title"}, "tone": {"prop": "tone"} } },
+        { "id": "footer_if", "if": {"is_set": {"prop": "footer"}}, "then": [ { "id": "footer", "slot": "footer" } ] }
+      ] }
+  ]
+}

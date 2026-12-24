@@ -11,11 +11,8 @@ pub mod design;
 pub mod fixed_tile;
 pub mod directory;
 
-/// The format-3 token module design-mcp generates from `v3/design/`
-/// (`tests/round_trip.rs` keeps it current and checks its values). The
-/// definition modules beside it round-trip but don't compile yet: the
-/// generated subset needs `#[component(declarative)]` to emit reactive
-/// Rust.
+/// The format-3 modules design-mcp generates from `v3/design/`
+/// (`tests/round_trip.rs` keeps them current and checks what they hold).
 #[path = "../v3/src/design/app_tokens.rs"]
 pub mod v3_app_tokens;
 
@@ -25,22 +22,34 @@ pub mod v3_app_tokens;
 #[path = "../v3/starter/app_tokens.rs"]
 pub mod v3_starter_tokens;
 
-/// The generated format-3 definition modules, behind `generated-v3` until
-/// they compile (see that feature).
-#[cfg(feature = "generated-v3")]
+/// The generated format-3 definition modules. The ones that declare, pass
+/// or call an event are behind `generated-v3`: a handler prop is an
+/// `Rc<dyn Fn>` where a primitive takes a closure, so they don't compile
+/// (spec D-45, D-46).
 #[path = "../v3/src/design"]
 pub mod v3_design {
     pub use super::v3_app_tokens as app_tokens;
+    #[cfg(feature = "generated-v3")]
     #[path = "badge.rs"]
     pub mod badge;
     #[path = "card.rs"]
     pub mod card;
+    #[path = "chip.rs"]
+    pub mod chip;
+    #[cfg(feature = "generated-v3")]
     #[path = "home.rs"]
     pub mod home;
+    #[path = "overview.rs"]
+    pub mod overview;
+    #[cfg(feature = "generated-v3")]
     #[path = "panel.rs"]
     pub mod panel;
+    #[cfg(feature = "generated-v3")]
     #[path = "panel_slots.rs"]
     pub mod panel_slots;
+    #[path = "summary.rs"]
+    pub mod summary;
+    #[cfg(feature = "generated-v3")]
     #[path = "tabs.rs"]
     pub mod tabs;
 }

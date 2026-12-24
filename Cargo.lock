@@ -3617,6 +3617,7 @@ version = "5.0.0"
 dependencies = [
  "design-manifest",
  "design-model",
+ "runtime-macros-declarative",
  "serde_json",
 ]
 

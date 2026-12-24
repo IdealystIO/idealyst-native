@@ -62,8 +62,8 @@ pub fn Panel(
     #[prop(default = "Panel", label)] title: String,
     subtitle: Option<String>,
     #[prop(default = 0)] count: i32,
-    #[prop(default = vec![])] tags: Vec<String>,
-    #[prop(default = vec![])] items: Vec<PanelItemsItem>,
+    #[prop(default = vec![], reactive)] tags: Vec<String>,
+    #[prop(default = vec![], reactive)] items: Vec<PanelItemsItem>,
     /// How much the panel shows.
     #[prop(default = PanelMode::Compact)] mode: PanelMode,
     #[prop(default = tone::Primary)] tone: ToneRef,
@@ -74,7 +74,7 @@ pub fn Panel(
     children: Vec<Element>,
 ) -> Element {
     ui! {
-        view(style = PanelStyles::root().set(if mode == PanelMode::Compact { PanelDensity::Tight } else { PanelDensity::Loose })) {
+        view(style = PanelStyles::root().set(mode.eq(PanelMode::Compact).select(PanelDensity::Tight, PanelDensity::Loose))) {
             if let Some(header) = header {
                 header
             }
@@ -82,12 +82,12 @@ pub fn Panel(
             if let Some(subtitle) = subtitle {
                 text { subtitle }
             } else {
-                text { "No {{subtitle}}" }
+                text { "No subtitle { yet }" }
             }
             icon(data = leading, size = 16.5)
-            if (!tags.is_empty()) && ((mode == PanelMode::Full) || (subtitle.is_none())) {
-                for tag in tags, key = tag {
-                    text { tag }
+            if tags.is_empty().not().and(mode.eq(PanelMode::Full).or(subtitle.is_some().not())) {
+                for tag in tags, key = tag.clone() {
+                    text { tag.clone() }
                 }
             }
             match mode {
@@ -95,11 +95,11 @@ pub fn Panel(
                     text { "small" }
                 }
                 PanelMode::Full => {
-                    text { (if subtitle.is_some() { "x" } else { "y" }) }
+                    text { subtitle.is_some().select("x", "y") }
                 }
             }
-            for item in items, key = item.id {
-                pressable(on_click = move || on_select(item.id)) {
+            for item in items, key = item.id.clone() {
+                pressable(on_click = move || on_select(item.id.clone())) {
                     match item.kind {
                         PanelItemsItemKind::File => {
                             icon(data = icons_lucide::FILE)
@@ -108,16 +108,16 @@ pub fn Panel(
                             icon(data = icons_lucide::FOLDER)
                         }
                     }
-                    text { item.label }
+                    text { item.label.clone() }
                 }
             }
             pressable(on_click = move || navigate("settings"))
             pressable(on_click = move || open_url(help_url))
             pressable(on_click = move || export_csv(title, count))
             pressable(on_click = move || {})
-            Badge(label = title, size = if subtitle.is_some() { BadgeSize::Md } else { BadgeSize::Sm }, tone = BadgeTone::Danger)
+            Badge(label = title, size = subtitle.is_some().select(BadgeSize::Md, BadgeSize::Sm), tone = BadgeTone::Danger)
             Card(
-                elevated = subtitle.is_none(),
+                elevated = subtitle.is_some().not(),
                 title = "Inside",
                 footer = ui! {
                     text { "Footer" }

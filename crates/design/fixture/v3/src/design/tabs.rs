@@ -45,14 +45,14 @@ pub struct TabsTabsItem {
 /// A row of tabs; the caller holds which one is active.
 #[component(declarative)]
 pub fn Tabs(
-    #[prop(default = vec![])] tabs: Vec<TabsTabsItem>,
+    #[prop(default = vec![], reactive)] tabs: Vec<TabsTabsItem>,
     #[prop(default = "")] active: String,
     #[prop(updates = active)] on_change: Option<Rc<dyn Fn(String)>>,
 ) -> Element {
     ui! {
         view(a11y_role = Role::TabList, style = TabsStyles::row()) {
-            for tab in tabs, key = tab.id {
-                pressable(a11y_role = Role::Tab, on_click = move || on_change(tab.id), style = TabsStyles::tab().active(active == tab.id)) {
+            for tab in tabs, key = tab.id.clone() {
+                pressable(a11y_role = Role::Tab, on_click = move || on_change(tab.id.clone()), style = TabsStyles::tab().active(active.eq(tab.id.clone()))) {
                     text { "{tab.label}" }
                 }
             }
