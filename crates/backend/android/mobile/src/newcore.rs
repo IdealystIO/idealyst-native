@@ -1355,6 +1355,10 @@ mod native {
             AndroidBackend::update_icon_color_impl(self, node, color)
         }
 
+        fn update_icon_data(&mut self, node: &Self::Node, data: &primitives::icon::IconData) {
+            AndroidBackend::update_icon_data_impl(self, node, data)
+        }
+
         fn update_icon_stroke(&mut self, node: &Self::Node, progress: f32) {
             AndroidBackend::update_icon_stroke_impl(self, node, progress)
         }

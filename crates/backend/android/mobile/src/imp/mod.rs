@@ -3369,6 +3369,14 @@ impl AndroidBackend {
         primitives::icon::update_color(node, color)
     }
 
+    pub(crate) fn update_icon_data_impl(
+        &mut self,
+        node: &GlobalRef,
+        data: &runtime_shared::primitives::icon::IconData,
+    ) {
+        primitives::icon::update_data(node, data)
+    }
+
     pub(crate) fn update_icon_stroke_impl(&mut self, node: &GlobalRef, progress: f32) {
         primitives::icon::update_stroke(node, progress)
     }

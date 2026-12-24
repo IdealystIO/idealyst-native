@@ -202,20 +202,14 @@ pub(crate) fn animate_stroke(
     });
 }
 
-/// Build a ShapeDrawable-based icon from path data.
-/// Uses android.graphics.drawable.ShapeDrawable with a custom PathShape.
 /// Default icon edge length in dp (matches iOS `icon::DEFAULT_SIZE`).
 /// The drawable's intrinsic size is this many device pixels so the
 /// Taffy measure_fn sizes the icon to 24dp; the SVG paths are scaled
 /// from the viewBox to the drawable's bounds at draw time.
 const DEFAULT_ICON_DP: f32 = 24.0;
 
-fn build_icon_drawable<'a>(
-    env: &mut jni::JNIEnv<'a>,
-    data: &IconData,
-    color: Option<&Color>,
-    density: f32,
-) -> JObject<'a> {
+/// The `PathShape` for `data`: every path combined, in viewBox units.
+fn build_path_shape<'a>(env: &mut jni::JNIEnv<'a>, data: &IconData) -> JObject<'a> {
     let (vw, vh) = data.view_box;
 
     // Create a Path combining all icon paths.
@@ -246,20 +240,72 @@ fn build_icon_drawable<'a>(
         }
     }
 
-    // Create ShapeDrawable with a PathShape.
     let path_shape_class = env.find_class("android/graphics/drawable/shapes/PathShape").unwrap();
-    let path_shape = env
-        .new_object(
-            &path_shape_class,
-            "(Landroid/graphics/Path;FF)V",
-            &[
-                JValue::Object(&path),
-                JValue::Float(vw as f32),
-                JValue::Float(vh as f32),
-            ],
-        )
-        .unwrap();
+    env.new_object(
+        &path_shape_class,
+        "(Landroid/graphics/Path;FF)V",
+        &[
+            JValue::Object(&path),
+            JValue::Float(vw as f32),
+            JValue::Float(vh as f32),
+        ],
+    )
+    .unwrap()
+}
 
+/// Paint style: FILL for filled/silhouette icons, STROKE for outlined (the
+/// default). The stroke width/cap/join are inert in FILL mode, so they stay
+/// set and a swap back to outlined finds them.
+fn set_paint_style(env: &mut jni::JNIEnv, paint: &JObject, filled: bool) {
+    let style_class = env.find_class("android/graphics/Paint$Style").unwrap();
+    let style_field = if filled { "FILL" } else { "STROKE" };
+    let paint_style = env
+        .get_static_field(&style_class, style_field, "Landroid/graphics/Paint$Style;")
+        .and_then(|v| v.l())
+        .unwrap();
+    let _ = env.call_method(
+        paint,
+        "setStyle",
+        "(Landroid/graphics/Paint$Style;)V",
+        &[JValue::Object(&paint_style)],
+    );
+}
+
+/// Swap the glyph in place: a new shape and paint style on the SAME drawable.
+/// Replacing the drawable would drop its tint, its paint colour, its level
+/// (stroke progress) and detach a running `ObjectAnimator`.
+pub(crate) fn update_data(node: &GlobalRef, data: &IconData) {
+    with_env(|env| {
+        let drawable: Result<JObject, _> = env
+            .call_method(node.as_obj(), "getDrawable", "()Landroid/graphics/drawable/Drawable;", &[])
+            .and_then(|v| v.l());
+        if let Ok(d) = drawable {
+            let path_shape = build_path_shape(env, data);
+            let _ = env.call_method(
+                &d,
+                "setShape",
+                "(Landroid/graphics/drawable/shapes/Shape;)V",
+                &[JValue::Object(&path_shape)],
+            );
+            let paint = env
+                .call_method(&d, "getPaint", "()Landroid/graphics/Paint;", &[])
+                .and_then(|v| v.l());
+            if let Ok(paint) = paint {
+                set_paint_style(env, &paint, data.filled);
+            }
+            let _ = env.call_method(node.as_obj(), "invalidate", "()V", &[]);
+        }
+        let _ = env.exception_clear();
+    });
+}
+
+fn build_icon_drawable<'a>(
+    env: &mut jni::JNIEnv<'a>,
+    data: &IconData,
+    color: Option<&Color>,
+    density: f32,
+) -> JObject<'a> {
+    let path_shape = build_path_shape(env, data);
     let shape_drawable_class = env
         .find_class("android/graphics/drawable/ShapeDrawable")
         .unwrap();
@@ -282,21 +328,7 @@ fn build_icon_drawable<'a>(
         .and_then(|v| v.l())
         .unwrap();
 
-    // Paint style: FILL for filled/silhouette icons, STROKE for outlined
-    // (the default). The stroke width/cap/join set below are inert when
-    // the paint is in FILL mode, so we leave them unconditional.
-    let style_class = env.find_class("android/graphics/Paint$Style").unwrap();
-    let style_field = if data.filled { "FILL" } else { "STROKE" };
-    let paint_style = env
-        .get_static_field(&style_class, style_field, "Landroid/graphics/Paint$Style;")
-        .and_then(|v| v.l())
-        .unwrap();
-    let _ = env.call_method(
-        &paint,
-        "setStyle",
-        "(Landroid/graphics/Paint$Style;)V",
-        &[JValue::Object(&paint_style)],
-    );
+    set_paint_style(env, &paint, data.filled);
 
     // Stroke width (2 units in viewBox space — will be scaled by drawable).
     let _ = env.call_method(&paint, "setStrokeWidth", "(F)V", &[JValue::Float(2.0)]);

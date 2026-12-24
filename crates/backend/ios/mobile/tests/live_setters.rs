@@ -30,9 +30,10 @@ mod imp {
     use objc2_ui_kit::UIView;
     use runtime_shared::accessibility::AccessibilityProps;
     use runtime_shared::primitives::activity_indicator::ActivityIndicatorSize;
+    use runtime_shared::primitives::icon::{FillRule, IconData};
     use runtime_shared::{Color, PressActivation};
     use runtime_vocabulary::caps::{
-        ActivityIndicatorOps, InputOps, PressableOps, SliderOps, TextInputOps, TextOps, ViewOps,
+        ActivityIndicatorOps, IconOps, InputOps, PressableOps, SliderOps, TextInputOps, TextOps, ViewOps,
     };
 
     fn recognizers(view: &UIView) -> Vec<Retained<AnyObject>> {
@@ -131,18 +132,65 @@ mod imp {
         backend.update_text_area_placeholder(&node, None);
     }
 
+    /// REGRESSION (#4029): `update_icon_data` kept the trait's silent no-op,
+    /// so `icon(data = signal)` drew the first glyph for good.
+    fn regression_live_icon_data_swaps_glyph_4029(backend: &mut IosBackend) {
+        const LINE: IconData = IconData { view_box: (24, 24), paths: &["M2 2 L22 22"], fill_rule: FillRule::NonZero, filled: false };
+        const BOX: IconData = IconData { view_box: (48, 48), paths: &["M8 8 H40 V24 Z"], fill_rule: FillRule::EvenOdd, filled: true };
+        let node = backend.create_icon(&LINE, Some(&Color("#ff0000".into())), &AccessibilityProps::default());
+        backend.update_icon_stroke(&node, 0.5);
+        let layer: Retained<AnyObject> = unsafe { msg_send_id![node.as_view(), layer] };
+        let sublayers: Retained<AnyObject> = unsafe { msg_send_id![&layer, sublayers] };
+        let shape: Retained<AnyObject> = unsafe { msg_send_id![&sublayers, firstObject] };
+
+        #[repr(C)]
+        struct CGColor([u8; 0]);
+        unsafe impl objc2::encode::RefEncode for CGColor {
+            const ENCODING_REF: objc2::encode::Encoding =
+                objc2::encode::Encoding::Pointer(&objc2::encode::Encoding::Struct("CGColor", &[]));
+        }
+        // Whether the stroke / the fill is the opaque red, or clear.
+        let paints = || -> [(f64, f64); 2] {
+            let read = |cg: *const CGColor| unsafe {
+                let ui: Retained<AnyObject> = msg_send_id![class!(UIColor), colorWithCGColor: cg];
+                let (mut r, mut g, mut b, mut a) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+                let _: bool = msg_send![&ui, getRed: &mut r, green: &mut g, blue: &mut b, alpha: &mut a];
+                (r.round(), a.round())
+            };
+            unsafe { [read(msg_send![&shape, strokeColor]), read(msg_send![&shape, fillColor])] }
+        };
+        let geometry = || -> (f64, f64) {
+            unsafe { (msg_send![&shape, lineWidth], msg_send![&shape, strokeEnd]) }
+        };
+
+        assert_eq!(paints()[0], (1.0, 1.0));
+        assert_eq!(paints()[1].1, 0.0);
+        assert_eq!(geometry(), (2.0, 0.5));
+
+        backend.update_icon_data(&node, &BOX);
+        assert_eq!(paints()[1], (1.0, 1.0), "filled: the tint moved to the fill");
+        assert_eq!(paints()[0].1, 0.0);
+        assert_eq!(geometry(), (1.0, 0.5), "new viewBox width, progress kept");
+
+        backend.update_icon_data(&node, &LINE);
+        assert_eq!(paints()[0], (1.0, 1.0));
+        assert_eq!(paints()[1].1, 0.0);
+        assert_eq!(geometry(), (2.0, 0.5));
+    }
+
     pub fn run() {
         // SAFETY: `harness = false` — `main` IS the main thread.
         let mtm = unsafe { MainThreadMarker::new_unchecked() };
         backend_ios::install_scheduler();
         let mut backend = IosBackend::new(mtm);
-        let tests: [(&str, fn(&mut IosBackend)); 6] = [
+        let tests: [(&str, fn(&mut IosBackend)); 7] = [
             ("live_preserves_focus", live_preserves_focus),
             ("live_pressable_activation", live_pressable_activation),
             ("live_slider_range", live_slider_range),
             ("live_activity_indicator_color", live_activity_indicator_color),
             ("live_selectable", live_selectable),
             ("live_text_area", live_text_area),
+            ("regression_live_icon_data_swaps_glyph_4029", regression_live_icon_data_swaps_glyph_4029),
         ];
         for (name, t) in tests {
             t(&mut backend);

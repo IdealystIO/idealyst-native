@@ -1192,6 +1192,10 @@ mod ios_impl {
             IosBackend::update_icon_color_impl(self, node, color)
         }
 
+        fn update_icon_data(&mut self, node: &Self::Node, data: &primitives::icon::IconData) {
+            crate::imp::icon::update_icon_data(node, data)
+        }
+
         fn update_icon_stroke(&mut self, node: &Self::Node, progress: f32) {
             IosBackend::update_icon_stroke_impl(self, node, progress)
         }

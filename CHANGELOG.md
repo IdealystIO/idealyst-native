@@ -2365,6 +2365,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A live `icon` `data` swaps the glyph on macOS, iOS and Android**
+  (`backend-macos`, `backend-ios-mobile`, `backend-android-mobile` patch;
+  #4029). `icon(data = signal)` drew the first glyph and never changed it.
+  The swap keeps the icon's colour, size and stroke progress, including
+  between an outlined and a filled glyph. On macOS and iOS the tint is now
+  written to the glyph layer by name: on an icon with a
+  `background_gradient` the first sublayer is the gradient.
+
 - **Live primitive setters on macOS, iOS and the GPU backend**
   (`backend-macos`, `backend-ios-mobile`, `render-wgpu`, `runtime-shared`
   minor; #3943). A change to any live prop now updates the mounted view

@@ -132,10 +132,6 @@ pub(crate) fn create_icon(
     color: Option<&Color>,
 ) -> IosNode {
     let size: CGFloat = DEFAULT_SIZE;
-    let (vw, vh) = data.view_box;
-    let sx = size / vw as CGFloat;
-    let sy = size / vh as CGFloat;
-
     let view = unsafe { UIView::new(mtm) };
     // Manual-frame layout, like every other framework view: the layout
     // pass (`apply_frames`) writes this view's frame (origin AND size)
@@ -149,21 +145,6 @@ pub(crate) fn create_icon(
     // top-left corner). `translatesAutoresizingMaskIntoConstraints`
     // defaults to `true`, which is exactly the manual-frame behavior we
     // want, so leave it untouched.
-
-    // Build UIBezierPath from icon path data via the shared
-    // apple/core SVG parser. The same parser drives macOS's
-    // CGPath-backed path so iOS + macOS render identical icons
-    // without parser duplication.
-    let bezier: Retained<NSObject> = unsafe {
-        let cls = objc2::class!(UIBezierPath);
-        msg_send_id![cls, bezierPath]
-    };
-    {
-        let mut emitter = UIBezierEmitter::new(&bezier);
-        for path_d in data.paths {
-            parse_svg_path(path_d, sx as f64, sy as f64, &mut emitter);
-        }
-    }
 
     // Create CAShapeLayer.
     let shape_layer: Retained<NSObject> = unsafe {
@@ -193,10 +174,6 @@ pub(crate) fn create_icon(
     let icon_marker = NSString::from_str("idealyst_icon");
     let _: () = unsafe { msg_send![&shape_layer, setName: &*icon_marker] };
 
-    // Set path.
-    let cg_path: CGPathRef = unsafe { msg_send![&bezier, CGPath] };
-    let _: () = unsafe { msg_send![&shape_layer, setPath: cg_path] };
-
     // Resolve the icon color (falls back to the label color).
     let icon_color = match color {
         Some(c) => color_to_uicolor(c),
@@ -206,36 +183,12 @@ pub(crate) fn create_icon(
         },
     };
     let cg_icon: CGColorRef = unsafe { msg_send![&icon_color, CGColor] };
-    let clear: Retained<UIColor> = unsafe { UIColor::clearColor() };
-    let cg_clear: CGColorRef = unsafe { msg_send![&clear, CGColor] };
-
-    if data.filled {
-        // Filled / silhouette style: fill the paths with the icon color,
-        // disable the stroke. `update_icon_color` mirrors this by writing
-        // fillColor when fillColor is non-clear.
-        let _: () = unsafe { msg_send![&shape_layer, setFillColor: cg_icon] };
-        let _: () = unsafe { msg_send![&shape_layer, setStrokeColor: cg_clear] };
-    } else {
-        // Stroke-only (Lucide / outlined icon style): stroke the paths,
-        // leave the interior transparent.
-        let _: () = unsafe { msg_send![&shape_layer, setStrokeColor: cg_icon] };
-        let _: () = unsafe { msg_send![&shape_layer, setFillColor: cg_clear] };
-    }
-
-    // Stroke width scaled to target size.
-    let line_width: CGFloat = 2.0 * sx;
-    let _: () = unsafe { msg_send![&shape_layer, setLineWidth: line_width] };
+    set_glyph(&shape_layer, data, cg_icon);
 
     // Round line caps and joins.
     let round = NSString::from_str("round");
     let _: () = unsafe { msg_send![&shape_layer, setLineCap: &*round] };
     let _: () = unsafe { msg_send![&shape_layer, setLineJoin: &*round] };
-
-    // Fill rule.
-    if data.fill_rule == FillRule::EvenOdd {
-        let rule = NSString::from_str("even-odd");
-        let _: () = unsafe { msg_send![&shape_layer, setFillRule: &*rule] };
-    }
 
     // Layer frame.
     let frame = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(size, size));
@@ -248,8 +201,77 @@ pub(crate) fn create_icon(
     IosNode::View(view)
 }
 
-/// Update the icon's color. Grabs the first sublayer (our CAShapeLayer)
-/// and rewrites whichever paint is active: a filled icon has a non-clear
+/// Write `data`'s glyph onto the shape layer: path, line width, fill rule
+/// and which paint carries `tint` (outlined icons stroke it, filled icons
+/// fill it). Creation and the live swap both go through here.
+fn set_glyph(shape: &NSObject, data: &IconData, tint: CGColorRef) {
+    let (vw, vh) = data.view_box;
+    let sx = DEFAULT_SIZE / vw as CGFloat;
+    let sy = DEFAULT_SIZE / vh as CGFloat;
+
+    // Build UIBezierPath from icon path data via the shared
+    // apple/core SVG parser. The same parser drives macOS's
+    // CGPath-backed path so iOS + macOS render identical icons
+    // without parser duplication.
+    let bezier: Retained<NSObject> = unsafe {
+        let cls = objc2::class!(UIBezierPath);
+        msg_send_id![cls, bezierPath]
+    };
+    {
+        let mut emitter = UIBezierEmitter::new(&bezier);
+        for path_d in data.paths {
+            parse_svg_path(path_d, sx as f64, sy as f64, &mut emitter);
+        }
+    }
+    let cg_path: CGPathRef = unsafe { msg_send![&bezier, CGPath] };
+    let _: () = unsafe { msg_send![shape, setPath: cg_path] };
+
+    let clear: Retained<UIColor> = unsafe { UIColor::clearColor() };
+    let cg_clear: CGColorRef = unsafe { msg_send![&clear, CGColor] };
+    // The painted property is written FIRST: on a swap `tint` is borrowed
+    // from the layer's other paint, which clearing would release.
+    if data.filled {
+        let _: () = unsafe { msg_send![shape, setFillColor: tint] };
+        let _: () = unsafe { msg_send![shape, setStrokeColor: cg_clear] };
+    } else {
+        let _: () = unsafe { msg_send![shape, setStrokeColor: tint] };
+        let _: () = unsafe { msg_send![shape, setFillColor: cg_clear] };
+    }
+
+    // Stroke width scaled to target size.
+    let line_width: CGFloat = 2.0 * sx;
+    let _: () = unsafe { msg_send![shape, setLineWidth: line_width] };
+
+    let rule = NSString::from_str(match data.fill_rule {
+        FillRule::EvenOdd => "even-odd",
+        FillRule::NonZero => "non-zero",
+    });
+    let _: () = unsafe { msg_send![shape, setFillRule: &*rule] };
+}
+
+/// Swap the glyph on an existing icon view. The layer is kept, so its tint,
+/// its size transform, `strokeEnd` and any running stroke animation carry
+/// over.
+pub(crate) fn update_icon_data(node: &IosNode, data: &IconData) {
+    let Some(shape) = get_shape_layer(node) else { return };
+    let paint: CGColorRef = unsafe {
+        if shape_layer_is_filled(&shape) {
+            msg_send![&shape, fillColor]
+        } else {
+            msg_send![&shape, strokeColor]
+        }
+    };
+    unsafe {
+        let _: () = msg_send![objc2::class!(CATransaction), begin];
+        let _: () = msg_send![objc2::class!(CATransaction), setDisableActions: true];
+    }
+    set_glyph(&shape, data, paint);
+    unsafe {
+        let _: () = msg_send![objc2::class!(CATransaction), commit];
+    }
+}
+
+/// Update the icon's color. Rewrites whichever paint is active: a filled icon has a non-clear
 /// `fillColor` (set at create time) so we update `fillColor`; an outlined
 /// icon has a clear fill so we update `strokeColor`.
 pub(crate) fn update_icon_color(node: &IosNode, color: &Color) {
@@ -363,20 +385,26 @@ pub(crate) fn animate_icon_stroke(
     let _: () = unsafe { msg_send![&shape, addAnimation: &*anim forKey: &*anim_key] };
 }
 
-/// Get the CAShapeLayer (first sublayer) from an icon node.
+/// Get the CAShapeLayer from an icon node.
 fn get_shape_layer(node: &IosNode) -> Option<Retained<NSObject>> {
-    let view = node.as_view();
+    shape_layer_of(node.as_view())
+}
+
+/// The icon view's `idealyst_icon` sublayer. Found by name: a background
+/// gradient is inserted at index 0, ahead of the glyph.
+fn shape_layer_of(view: &UIView) -> Option<Retained<NSObject>> {
     let layer: Retained<NSObject> = unsafe { msg_send_id![view, layer] };
     let sublayers: *const NSObject = unsafe { msg_send![&layer, sublayers] };
     if sublayers.is_null() {
         return None;
     }
     let count: usize = unsafe { msg_send![sublayers, count] };
-    if count == 0 {
-        return None;
-    }
-    let shape: Retained<NSObject> = unsafe { msg_send_id![sublayers, firstObject] };
-    Some(shape)
+    (0..count)
+        .map(|i| -> Retained<NSObject> { unsafe { msg_send_id![sublayers, objectAtIndex: i] } })
+        .find(|sub| {
+            let name: *mut NSString = unsafe { msg_send![sub, name] };
+            !name.is_null() && unsafe { &*name }.to_string() == "idealyst_icon"
+        })
 }
 
 fn easing_to_timing_function(easing: runtime_shared::Easing) -> Retained<NSObject> {
@@ -413,12 +441,7 @@ struct IosIconOps;
 impl IconOps for IosIconOps {
     fn set_stroke_progress(&self, node: &dyn std::any::Any, progress: f32) {
         let Some(view) = node.downcast_ref::<Retained<UIView>>() else { return };
-        let layer: Retained<NSObject> = unsafe { msg_send_id![view.as_ref(), layer] };
-        let sublayers: *const NSObject = unsafe { msg_send![&layer, sublayers] };
-        if sublayers.is_null() { return; }
-        let count: usize = unsafe { msg_send![sublayers, count] };
-        if count == 0 { return; }
-        let shape: Retained<NSObject> = unsafe { msg_send_id![sublayers, firstObject] };
+        let Some(shape) = shape_layer_of(view) else { return };
         let val = progress.clamp(0.0, 1.0) as CGFloat;
         // Remove any running animation so the snap is immediate.
         let _: () = unsafe { msg_send![&shape, removeAllAnimations] };

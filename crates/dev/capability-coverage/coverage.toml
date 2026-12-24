@@ -543,12 +543,6 @@ status = "gap"
 reason = "a live stroke width is ignored"
 
 [[allow]]
-method = "IconOps::update_icon_data"
-backends = ["macos", "ios", "android"]
-status = "gap"
-reason = "swapping an icon reactively keeps the old glyph"
-
-[[allow]]
 method = "IconOps::make_icon_handle"
 backends = ["web", "macos", "android", "linux", "windows"]
 status = "gap"

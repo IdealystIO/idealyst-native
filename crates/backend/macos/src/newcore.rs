@@ -1148,6 +1148,10 @@ impl caps::IconOps for MacosBackend {
     fn update_icon_color(&mut self, node: &Self::Node, color: &Color) {
         MacosBackend::update_icon_color_impl(self, node, color)
     }
+
+    fn update_icon_data(&mut self, node: &Self::Node, data: &primitives::icon::IconData) {
+        crate::imp::icon::update_icon_data(node, data)
+    }
 }
 
 impl caps::LinkOps for MacosBackend {

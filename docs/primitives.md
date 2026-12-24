@@ -218,8 +218,9 @@ does what mounting with it does:
 | `presence` `enter` / `exit` | Linux, Windows | transitions snap |
 | `safe_area` | macOS, Linux, Windows | the window has no safe area |
 
-One live value is not followed yet: an `icon` keeps the `data` it mounted
-with on macOS, iOS and Android. Rebuild it under a `match` there.
+A live `icon` `data` swaps the glyph on the mounted view, keeping its
+colour, size and stroke progress, including between an outlined and a
+filled glyph.
 
 ### The builders — the author-facing façade
 

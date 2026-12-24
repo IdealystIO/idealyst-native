@@ -9,6 +9,7 @@ const VIRTUALIZER: &str = include_str!("imp/primitives/virtualizer.rs");
 const PRESS: &str = include_str!("../runtime/kotlin/io/idealyst/runtime/RustPressDownLayout.kt");
 const DISMISS: &str = include_str!("../runtime/kotlin/io/idealyst/runtime/RustKeyboardDismiss.kt");
 const MODAL: &str = include_str!("../runtime/kotlin/io/idealyst/runtime/RustModalOverlay.kt");
+const ICON: &str = include_str!("imp/primitives/icon.rs");
 const LISTS: &str = include_str!("../runtime/kotlin/io/idealyst/runtime/RustListAdapter.kt");
 
 #[test]
@@ -49,4 +50,22 @@ fn regression_a_live_text_input_placeholder_is_written_like_a_text_area_s() {
         assert!(body.contains("update_placeholder_impl(self, node, placeholder)"), "{op} {body}");
     }
     assert!(LIVE.contains("\"setHint\""));
+}
+
+/// REGRESSION (#4029): `update_icon_data` kept the trait's silent no-op, so
+/// `icon(data = signal)` drew the first glyph for good. The swap must reshape
+/// the mounted drawable: a new one loses the tint, level and stroke animator.
+#[test]
+fn regression_live_icon_data_swaps_glyph_4029() {
+    const NEWCORE: &str = include_str!("newcore.rs");
+    let from = NEWCORE.find("fn update_icon_data(").expect("update_icon_data is not implemented");
+    let body = &NEWCORE[from..from + NEWCORE[from..].find('}').expect("its end")];
+    assert!(body.contains("update_icon_data_impl(self, node, data)"), "{body}");
+
+    let from = ICON.find("pub(crate) fn update_data(").expect("update_data");
+    let body = &ICON[from..from + ICON[from..].find("\n}").expect("its end")];
+    for call in ["\"setShape\"", "set_paint_style(env, &paint, data.filled)", "\"invalidate\""] {
+        assert!(body.contains(call), "the swap lacks {call}: {body}");
+    }
+    assert!(!body.contains("setImageDrawable"), "the drawable is replaced: {body}");
 }

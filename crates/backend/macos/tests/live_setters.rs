@@ -31,12 +31,16 @@ mod imp {
     use runtime_scene::Host;
     use runtime_shared::accessibility::AccessibilityProps;
     use runtime_shared::primitives::activity_indicator::ActivityIndicatorSize;
+    use runtime_shared::primitives::icon::{FillRule, IconData};
     use runtime_shared::primitives::portal::{PortalTarget, ViewportPlacement};
     use runtime_shared::primitives::virtualizer::VirtualLayout;
-    use runtime_shared::{Color, Length, PressActivation, StyleRules, VirtualizerCallbacks};
+    use runtime_shared::{
+        Color, Gradient, GradientKind, GradientStop, Length, PressActivation, StyleRules, Tokenized,
+        VirtualizerCallbacks,
+    };
     use runtime_vocabulary::caps::IntrospectionOps;
     use runtime_vocabulary::caps::{
-        ActivityIndicatorOps, InputOps, LifecycleOps, PortalOps, PressableOps, ScrollOps, SliderOps,
+        ActivityIndicatorOps, IconOps, InputOps, LifecycleOps, PortalOps, PressableOps, ScrollOps, SliderOps,
         StyleOps, TextInputOps, ViewOps, VirtualizerOps,
     };
 
@@ -223,6 +227,107 @@ mod imp {
         println!("test live_activity_indicator_color ... ok");
     }
 
+    /// REGRESSION (#4029): `update_icon_data` kept the trait's silent no-op,
+    /// so `icon(data = signal)` drew the first glyph for good.
+    fn regression_live_icon_data_swaps_glyph_4029(mtm: MainThreadMarker) {
+        const LINE: IconData = IconData { view_box: (24, 24), paths: &["M2 2 L22 22"], fill_rule: FillRule::NonZero, filled: false };
+        const BOX: IconData = IconData { view_box: (48, 48), paths: &["M8 8 H40 V24 Z"], fill_rule: FillRule::EvenOdd, filled: true };
+        let (window, content) = window(mtm);
+        let mut backend = MacosBackend::new(mtm);
+        backend.set_host_root(content.clone());
+        let a11y = AccessibilityProps::default();
+        let mut root = backend.create_view(&a11y);
+        let icon = backend.create_icon(&LINE, Some(&Color("#ff0000".into())), &a11y);
+        backend.apply_style(
+            &icon,
+            &Rc::new(StyleRules {
+                width: Some(Length::Px(48.0).into()),
+                height: Some(Length::Px(48.0).into()),
+                // A gradient sits below the glyph layer, at index 0.
+                background_gradient: Some(Gradient {
+                    kind: GradientKind::Linear { angle_deg: 90.0 },
+                    stops: [(0.0, "#000000"), (1.0, "#ffffff")]
+                        .map(|(offset, c)| GradientStop { offset, color: Tokenized::Literal(Color(c.into())) })
+                        .to_vec(),
+                }),
+                ..Default::default()
+            }),
+        );
+        backend.insert(&mut root, icon.clone());
+        backend.finish(root);
+        backend.run_layout_pass_now();
+
+        let view = view_of(&icon);
+        let layer: Retained<NSObject> = unsafe { msg_send_id![&view, layer] };
+        let sublayers: Retained<NSArray<NSObject>> = unsafe { msg_send_id![&layer, sublayers] };
+        let shape = sublayers
+            .to_vec_retained()
+            .into_iter()
+            .find(|l| {
+                let is: bool = unsafe { msg_send![l, isKindOfClass: class!(CAShapeLayer)] };
+                is
+            })
+            .expect("the glyph layer");
+        // The draw-on state: half drawn.
+        let _: () = unsafe { msg_send![&shape, setStrokeEnd: 0.5f64] };
+
+        #[repr(C)]
+        struct CGColor([u8; 0]);
+        unsafe impl objc2::encode::RefEncode for CGColor {
+            const ENCODING_REF: objc2::encode::Encoding =
+                objc2::encode::Encoding::Pointer(&objc2::encode::Encoding::Struct("CGColor", &[]));
+        }
+        // (red, alpha) of the stroke and of the fill.
+        let paints = || -> [(f64, f64); 2] {
+            let read = |cg: *const CGColor| unsafe {
+                let ns: Retained<NSObject> = msg_send_id![class!(NSColor), colorWithCGColor: cg];
+                let srgb: Retained<NSObject> = msg_send_id![class!(NSColorSpace), sRGBColorSpace];
+                let ns: Retained<NSObject> = msg_send_id![&ns, colorUsingColorSpace: &*srgb];
+                let red: f64 = msg_send![&ns, redComponent];
+                let alpha: f64 = msg_send![&ns, alphaComponent];
+                (red.round(), alpha.round())
+            };
+            unsafe { [read(msg_send![&shape, strokeColor]), read(msg_send![&shape, fillColor])] }
+        };
+        let geometry = || -> (f64, f64, f64, f64) {
+            let width: f64 = unsafe { msg_send![&shape, lineWidth] };
+            let end: f64 = unsafe { msg_send![&shape, strokeEnd] };
+            let key = objc2_foundation::NSString::from_str("transform.scale.x");
+            let scale: Retained<NSObject> = unsafe { msg_send_id![&shape, valueForKeyPath: &*key] };
+            let scale: f64 = unsafe { msg_send![&scale, doubleValue] };
+            #[repr(C)]
+            struct CGPath([u8; 0]);
+            unsafe impl objc2::encode::RefEncode for CGPath {
+                const ENCODING_REF: objc2::encode::Encoding =
+                    objc2::encode::Encoding::Pointer(&objc2::encode::Encoding::Struct("CGPath", &[]));
+            }
+            #[link(name = "CoreGraphics", kind = "framework")]
+            extern "C" {
+                fn CGPathGetBoundingBox(path: *const CGPath) -> CGRect;
+            }
+            let path: *const CGPath = unsafe { msg_send![&shape, path] };
+            (unsafe { CGPathGetBoundingBox(path) }.size.height, width, end, scale)
+        };
+
+        assert_eq!(paints()[0], (1.0, 1.0), "outlined: red stroke");
+        assert_eq!(paints()[1].1, 0.0);
+        assert_eq!(geometry(), (20.0, 2.0, 0.5, 2.0));
+
+        backend.update_icon_data(&icon, &BOX);
+        assert_eq!(paints()[1], (1.0, 1.0), "filled: the tint moved to the fill");
+        assert_eq!(paints()[0].1, 0.0);
+        // Path and line width in the new viewBox; progress and size kept.
+        assert_eq!(geometry(), (8.0, 1.0, 0.5, 2.0));
+
+        backend.update_icon_color(&icon, &Color("#000000".into()));
+        backend.update_icon_data(&icon, &LINE);
+        assert_eq!(paints()[0], (0.0, 1.0), "back to a stroke, in the later colour");
+        assert_eq!(paints()[1].1, 0.0);
+        assert_eq!(geometry(), (20.0, 2.0, 0.5, 2.0));
+        window.close();
+        println!("test regression_live_icon_data_swaps_glyph_4029 ... ok");
+    }
+
     fn live_text_area(mtm: MainThreadMarker, backend: &mut MacosBackend) {
         let (window, content) = window(mtm);
         backend.set_host_root(content.clone());
@@ -365,5 +470,6 @@ mod imp {
         live_text_area(mtm, &mut MacosBackend::new(mtm));
         live_portal_placement(mtm);
         live_virtualizer_lanes(mtm);
+        regression_live_icon_data_swaps_glyph_4029(mtm);
     }
 }

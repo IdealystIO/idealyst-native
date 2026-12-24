@@ -155,25 +155,11 @@ pub(crate) fn create_icon(
     data: &IconData,
     color: Option<&Color>,
 ) -> Retained<NSView> {
-    const SIZE: f64 = 24.0;
-    let (vw, vh) = data.view_box;
-    let sx = SIZE / vw as f64;
-    let sy = SIZE / vh as f64;
-
     let view = FlippedView::new(mtm);
     let view: Retained<NSView> = Retained::into_super(view);
 
     // Layer-back the view so we can attach a CAShapeLayer.
     let _: () = unsafe { msg_send![&view, setWantsLayer: true] };
-
-    // Parse every path string in `data.paths` into a single
-    // CGMutablePath. Walks via the shared parser in apple/core so
-    // iOS and macOS render identical icons from identical input.
-    let mut emitter = CGPathEmitter::new();
-    for path_d in data.paths {
-        parse_svg_path(path_d, sx, sy, &mut emitter);
-    }
-    let raw_path = emitter.into_raw();
 
     // Build the CAShapeLayer. `+[CAShapeLayer layer]` returns an
     // autoreleased instance; `Retained::from_raw` would over-
@@ -197,12 +183,10 @@ pub(crate) fn create_icon(
     };
     let _: () = unsafe { msg_send![&shape_layer, setContentsScale: screen_scale] };
 
-    // setPath: retains the CGPathRef; we own one +1 reference from
-    // CGPathCreateMutable that we need to release after the layer
-    // takes its own retain.
-    // `raw_path` is `*mut CGPathRef`, which now encodes as `^{CGPath=}`.
-    let _: () = unsafe { msg_send![&shape_layer, setPath: raw_path] };
-    unsafe { CGPathRelease(raw_path) };
+    // Rounded caps + joins.
+    let round = NSString::from_str("round");
+    let _: () = unsafe { msg_send![&shape_layer, setLineCap: &*round] };
+    let _: () = unsafe { msg_send![&shape_layer, setLineJoin: &*round] };
 
     // Icon color via NSColor → CGColor. Matches the iOS path's
     // UIColor → CGColor route. `-[NSColor CGColor]` returns `^{CGColor=}`, so
@@ -221,35 +205,7 @@ pub(crate) fn create_icon(
         None => color_to_nscolor(&super::theme_text_color()),
     };
     let cg_color: super::CGColorRef = unsafe { msg_send![&ns_color, CGColor] };
-    let clear: Retained<NSColor> = unsafe {
-        msg_send_id![objc2::class!(NSColor), clearColor]
-    };
-    let cg_clear: super::CGColorRef = unsafe { msg_send![&clear, CGColor] };
-
-    if data.filled {
-        // Filled / silhouette style: fill with the icon color, no stroke.
-        let _: () = unsafe { msg_send![&shape_layer, setFillColor: cg_color] };
-        let _: () = unsafe { msg_send![&shape_layer, setStrokeColor: cg_clear] };
-    } else {
-        // Stroke-only (outlined, matches Lucide / iOS posture).
-        let _: () = unsafe { msg_send![&shape_layer, setStrokeColor: cg_color] };
-        let _: () = unsafe { msg_send![&shape_layer, setFillColor: cg_clear] };
-    }
-
-    // Stroke width scaled to target size.
-    let line_width: f64 = 2.0 * sx;
-    let _: () = unsafe { msg_send![&shape_layer, setLineWidth: line_width] };
-
-    // Rounded caps + joins.
-    let round = NSString::from_str("round");
-    let _: () = unsafe { msg_send![&shape_layer, setLineCap: &*round] };
-    let _: () = unsafe { msg_send![&shape_layer, setLineJoin: &*round] };
-
-    // Fill rule (relevant when `filled`; harmless for stroke-only).
-    if data.fill_rule == FillRule::EvenOdd {
-        let rule = NSString::from_str("even-odd");
-        let _: () = unsafe { msg_send![&shape_layer, setFillRule: &*rule] };
-    }
+    set_glyph(&shape_layer, data, cg_color);
 
     // Frame the shape layer inside the view's bounds. The path is baked
     // at a fixed 24×24; the layout pass (`sync_icon_sublayer`) scales +
@@ -257,7 +213,7 @@ pub(crate) fn create_icon(
     // renders at N px instead of always 24.
     let frame = CGRect {
         origin: CGPoint { x: 0.0, y: 0.0 },
-        size: CGSize { width: SIZE, height: SIZE },
+        size: CGSize { width: ICON_NATURAL, height: ICON_NATURAL },
     };
     let _: () = unsafe { msg_send![&shape_layer, setFrame: frame] };
 
@@ -273,8 +229,75 @@ pub(crate) fn create_icon(
     view
 }
 
-/// The natural box the icon path is baked into (see `create_icon`'s
-/// `SIZE`). The layout-pass scale divides the laid-out box by this.
+/// Write `data`'s glyph onto the shape layer: path, line width, fill rule
+/// and which paint carries `tint` (outlined icons stroke it, filled icons
+/// fill it). Creation and the live swap both go through here.
+fn set_glyph(shape: &NSObject, data: &IconData, tint: super::CGColorRef) {
+    let (vw, vh) = data.view_box;
+    let sx = ICON_NATURAL / vw as f64;
+    let sy = ICON_NATURAL / vh as f64;
+
+    // Parse every path string in `data.paths` into a single
+    // CGMutablePath. Walks via the shared parser in apple/core so
+    // iOS and macOS render identical icons from identical input.
+    let mut emitter = CGPathEmitter::new();
+    for path_d in data.paths {
+        parse_svg_path(path_d, sx, sy, &mut emitter);
+    }
+    let raw_path = emitter.into_raw();
+    // setPath: retains the CGPathRef; we own one +1 reference from
+    // CGPathCreateMutable that we need to release after the layer
+    // takes its own retain.
+    let _: () = unsafe { msg_send![shape, setPath: raw_path] };
+    unsafe { CGPathRelease(raw_path) };
+
+    let clear: Retained<NSColor> = unsafe { msg_send_id![objc2::class!(NSColor), clearColor] };
+    let cg_clear: super::CGColorRef = unsafe { msg_send![&clear, CGColor] };
+    // The painted property is written FIRST: on a swap `tint` is borrowed
+    // from the layer's other paint, which clearing would release.
+    if data.filled {
+        let _: () = unsafe { msg_send![shape, setFillColor: tint] };
+        let _: () = unsafe { msg_send![shape, setStrokeColor: cg_clear] };
+    } else {
+        let _: () = unsafe { msg_send![shape, setStrokeColor: tint] };
+        let _: () = unsafe { msg_send![shape, setFillColor: cg_clear] };
+    }
+
+    // Stroke width scaled to target size.
+    let line_width: f64 = 2.0 * sx;
+    let _: () = unsafe { msg_send![shape, setLineWidth: line_width] };
+
+    let rule = NSString::from_str(match data.fill_rule {
+        FillRule::EvenOdd => "even-odd",
+        FillRule::NonZero => "non-zero",
+    });
+    let _: () = unsafe { msg_send![shape, setFillRule: &*rule] };
+}
+
+/// Swap the glyph on an existing icon view. The layer is kept, so its tint,
+/// its size transform, `strokeEnd` and any running stroke animation carry
+/// over.
+pub(crate) fn update_icon_data(node: &MacosNode, data: &IconData) {
+    let Some(shape) = get_shape_layer(node) else { return };
+    let paint: super::CGColorRef = unsafe {
+        if shape_layer_is_filled(&shape) {
+            msg_send![&shape, fillColor]
+        } else {
+            msg_send![&shape, strokeColor]
+        }
+    };
+    unsafe {
+        let _: () = msg_send![class!(CATransaction), begin];
+        let _: () = msg_send![class!(CATransaction), setDisableActions: true];
+    }
+    set_glyph(&shape, data, paint);
+    unsafe {
+        let _: () = msg_send![class!(CATransaction), commit];
+    }
+}
+
+/// The natural box the icon path is baked into (see `set_glyph`). The
+/// layout-pass scale divides the laid-out box by this.
 const ICON_NATURAL: f64 = 24.0;
 
 /// Uniform scale that fits the 24×24 baked glyph into a `width`×`height`
@@ -362,18 +385,14 @@ pub(crate) fn sync_icon_sublayer(view: &NSView, width: f64, height: f64) {
     }
 }
 
-/// Update the color on an existing icon view's CAShapeLayer. Walks the
-/// layer's first sublayer (which we know is the shape layer because
-/// `create_icon` adds exactly one) and rewrites whichever paint is
-/// active: a filled icon has a non-clear `fillColor`, an outlined icon a
+/// Update the color on an existing icon view's CAShapeLayer. Rewrites
+/// whichever paint is active: a filled icon has a non-clear `fillColor`, an outlined icon a
 /// clear fill.
 pub(crate) fn update_icon_color(node: &MacosNode, color: &Color) {
     if let Some(shape) = get_shape_layer(node) {
         let ns = color_to_nscolor(color);
         let cg: super::CGColorRef = unsafe { msg_send![&ns, CGColor] };
-        let cg_fill: super::CGColorRef = unsafe { msg_send![&shape, fillColor] };
-        let is_filled = !cg_fill.0.is_null() && unsafe { CGColorGetAlpha(cg_fill.0) } > 0.0;
-        if is_filled {
+        if shape_layer_is_filled(&shape) {
             let _: () = unsafe { msg_send![&shape, setFillColor: cg] };
         } else {
             let _: () = unsafe { msg_send![&shape, setStrokeColor: cg] };
@@ -381,6 +400,14 @@ pub(crate) fn update_icon_color(node: &MacosNode, color: &Color) {
     }
 }
 
+/// A filled glyph has an opaque `fillColor`; an outlined one a clear fill.
+fn shape_layer_is_filled(shape: &NSObject) -> bool {
+    let cg_fill: super::CGColorRef = unsafe { msg_send![shape, fillColor] };
+    !cg_fill.0.is_null() && unsafe { CGColorGetAlpha(cg_fill.0) } > 0.0
+}
+
+/// The icon view's `idealyst_icon` sublayer. Found by name: a background
+/// gradient is inserted at index 0, ahead of the glyph.
 fn get_shape_layer(node: &MacosNode) -> Option<Retained<NSObject>> {
     let view = node.as_view();
     let layer: Retained<NSObject> = unsafe { msg_send_id![view, layer] };
@@ -389,11 +416,12 @@ fn get_shape_layer(node: &MacosNode) -> Option<Retained<NSObject>> {
         return None;
     }
     let count: usize = unsafe { msg_send![sublayers, count] };
-    if count == 0 {
-        return None;
-    }
-    let shape: Retained<NSObject> = unsafe { msg_send_id![sublayers, firstObject] };
-    Some(shape)
+    (0..count)
+        .map(|i| -> Retained<NSObject> { unsafe { msg_send_id![sublayers, objectAtIndex: i] } })
+        .find(|sub| {
+            let name: *mut NSString = unsafe { msg_send![sub, name] };
+            !name.is_null() && unsafe { &*name }.to_string() == "idealyst_icon"
+        })
 }
 
 #[cfg(test)]
