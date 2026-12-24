@@ -184,6 +184,10 @@ pub trait SafeAreaOps: Host {
 pub trait VirtualizerOps: ExternalOps {
     /// A live `overscan`, `lanes`, `gap` or `spacing`. `layout.axis` is
     /// fixed at creation and never changes here.
+    ///
+    /// Called with the backend borrowed. Dropping a row borrows it again, so
+    /// a backend whose relayout releases rows does that part after this
+    /// returns (a microtask), as `virtualizer_data_changed` does.
     #[allow(unused_variables)]
     fn update_virtualizer_layout(&mut self, node: &Self::Node, overscan: f32, layout: primitives::virtualizer::VirtualLayout) {
         unimplemented!("update_virtualizer_layout not implemented for this backend")

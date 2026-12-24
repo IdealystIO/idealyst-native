@@ -24,3 +24,29 @@ fn every_kotlin_method_a_live_setter_calls_is_declared() {
         assert!(kotlin.contains(declaration), "Kotlin lacks `{declaration}` for {call}");
     }
 }
+
+/// REGRESSION (#3943 review): a live `lanes` change called `setLayoutManager`
+/// under the backend's borrow. It recycles every mounted row before it
+/// returns, and a row's teardown borrows the backend, so the app aborted. Only
+/// a device runs that path; this pins the deferral.
+#[test]
+fn regression_a_live_lanes_change_waits_for_the_backend_borrow_to_end() {
+    let from = VIRTUALIZER.find("pub(crate) fn update_layout(").expect("update_layout");
+    let body = &VIRTUALIZER[from..from + VIRTUALIZER[from..].find("\n}").expect("its end")];
+    assert!(body.contains("schedule_microtask(move || apply_layout("), "applied inline: {body}");
+    assert!(!body.contains("replace_layout_manager"), "replaced under the borrow: {body}");
+}
+
+/// REGRESSION (#3943 review): `update_text_input_placeholder` kept the trait's
+/// silent no-op, so a live `placeholder` on a `text_input` was ignored while a
+/// `text_area`'s was followed. Both write the same `EditText` hint.
+#[test]
+fn regression_a_live_text_input_placeholder_is_written_like_a_text_area_s() {
+    const NEWCORE: &str = include_str!("newcore.rs");
+    for op in ["fn update_text_input_placeholder(", "fn update_text_area_placeholder("] {
+        let from = NEWCORE.find(op).unwrap_or_else(|| panic!("{op} is not implemented"));
+        let body = &NEWCORE[from..from + NEWCORE[from..].find('}').expect("its end")];
+        assert!(body.contains("update_placeholder_impl(self, node, placeholder)"), "{op} {body}");
+    }
+    assert!(LIVE.contains("\"setHint\""));
+}

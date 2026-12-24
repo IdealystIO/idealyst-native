@@ -139,7 +139,8 @@ impl AndroidBackend {
         primitives::overlay::update_trap_focus(self, node, trap)
     }
 
-    pub(crate) fn update_text_area_placeholder_impl(&mut self, node: &GlobalRef, placeholder: Option<&str>) {
+    /// The hint of a `text_input` or a `text_area`; `None` removes it.
+    pub(crate) fn update_placeholder_impl(&mut self, node: &GlobalRef, placeholder: Option<&str>) {
         with_env(|env| {
             let hint = match placeholder {
                 Some(p) => env.new_string(p).map(JObject::from).unwrap_or_else(|_| JObject::null()),

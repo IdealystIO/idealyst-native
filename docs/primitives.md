@@ -214,6 +214,12 @@ does what mounting with it does:
 | `text_area` `placeholder` | Windows | a multiline `EDIT` draws none |
 | `text_area` `wrap` | Windows | set at creation; rows are live |
 | portal `trap_focus` | macOS, Windows, GPU | focus trapping is not modelled |
+| the accessibility setters | Windows | screen readers see nothing |
+| `presence` `enter` / `exit` | Linux, Windows | transitions snap |
+| `safe_area` | macOS, Linux, Windows | the window has no safe area |
+
+One live value is not followed yet: an `icon` keeps the `data` it mounted
+with on macOS, iOS and Android. Rebuild it under a `match` there.
 
 ### The builders — the author-facing façade
 

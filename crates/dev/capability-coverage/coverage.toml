@@ -687,12 +687,6 @@ status = "gap"
 reason = "verify: per-node style state may not be freed"
 
 [[allow]]
-method = "TextInputOps::update_text_input_placeholder"
-backends = ["android"]
-status = "gap"
-reason = "a live placeholder is ignored"
-
-[[allow]]
 method = "TextOps::create_styled_text"
 backends = ["windows"]
 status = "gap"

@@ -1405,7 +1405,7 @@ mod native {
 
     impl caps::TextInputOps for AndroidBackend {
         fn update_text_area_placeholder(&mut self, node: &Self::Node, placeholder: Option<&str>) {
-            AndroidBackend::update_text_area_placeholder_impl(self, node, placeholder)
+            AndroidBackend::update_placeholder_impl(self, node, placeholder)
         }
 
         fn update_text_area_layout(&mut self, node: &Self::Node, wrap: bool, min_rows: Option<u32>, max_rows: Option<u32>) {
@@ -1505,6 +1505,10 @@ mod native {
                 on_key_down.map(flushing_key),
                 a11y,
             )
+        }
+
+        fn update_text_input_placeholder(&mut self, node: &Self::Node, placeholder: Option<&str>) {
+            AndroidBackend::update_placeholder_impl(self, node, placeholder)
         }
 
         fn update_text_input_placeholder_color(&mut self, node: &Self::Node, color: Option<&runtime_shared::Color>) {

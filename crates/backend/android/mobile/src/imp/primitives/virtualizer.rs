@@ -505,7 +505,17 @@ fn replace_layout_manager(
 
 /// `VirtualizerOps::update_virtualizer_layout`: `overscan`, `lanes`, `gap`
 /// and `spacing` on the existing `RecyclerView`.
+///
+/// Deferred: this is called under the backend's borrow, and
+/// `setLayoutManager` recycles every mounted row before it returns, whose
+/// teardown borrows the backend. All of it waits, so two changes in one turn
+/// apply in order; a list released meanwhile has no entry in [`SHAPES`].
 pub(crate) fn update_layout(b: &AndroidBackend, node: &GlobalRef, overscan: f32, layout: VirtualLayout) {
+    let (context, node) = (b.context.clone(), node.clone());
+    runtime_shared::schedule_microtask(move || apply_layout(&context, &node, overscan, layout));
+}
+
+fn apply_layout(context: &GlobalRef, node: &GlobalRef, overscan: f32, layout: VirtualLayout) {
     let key = AndroidBackend::node_key_of(node);
     let Some((old, decoration)) =
         SHAPES.with(|s| s.borrow().get(&key).map(|s| (s.layout, s.decoration.clone())))
@@ -515,7 +525,7 @@ pub(crate) fn update_layout(b: &AndroidBackend, node: &GlobalRef, overscan: f32,
     let decoration = with_env(|env| {
         let rv = node.as_obj();
         if crate::layout_policy::needs_new_layout_manager(old, layout) {
-            replace_layout_manager(env, b.context.as_obj(), &rv, layout, overscan);
+            replace_layout_manager(env, context.as_obj(), &rv, layout, overscan);
         } else {
             const GET: &str = "()Landroidx/recyclerview/widget/RecyclerView$LayoutManager;";
             if let Ok(lm) = env.call_method(&rv, "getLayoutManager", GET, &[]).and_then(|v| v.l()) {

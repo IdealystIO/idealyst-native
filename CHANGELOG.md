@@ -2382,6 +2382,9 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   one batch made plain text of it. Rows with a selectable text now mount one
   by one.
 
+- **A live `text_input` `placeholder` updates on Android**
+  (`backend-android-mobile` minor; #3943). The change was ignored.
+
 - **Primitive setters are live** (`runtime-world`, `runtime-shared`,
   `runtime-vocabulary`, `backend-web`, `backend-ssr`, `wire`,
   `dev-server`, `dev-client`, `host-mock`, `mcp-catalog`,
