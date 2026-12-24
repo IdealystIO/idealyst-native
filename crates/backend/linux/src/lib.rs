@@ -2724,16 +2724,19 @@ impl LinuxBackend {
         // Named so `states::attach` can group its press-state gesture with
         // it (see there).
         gesture.set_name(Some(PRESS_GESTURE_NAME));
-        let (down, fire) = (mode.clone(), on_press.clone());
+        // One gesture keeps the mode it began with: a press whose handler
+        // switches `activation` must not fire again on its release.
+        let pressed_as = Rc::new(std::cell::Cell::new(activation));
+        let (now, at_press, fire) = (mode.clone(), pressed_as.clone(), on_press.clone());
         gesture.connect_pressed(move |g, _, _, _| {
-            if down.get() == PressActivation::Down {
+            at_press.set(now.get());
+            if at_press.get() == PressActivation::Down {
                 g.set_state(gtk4::EventSequenceState::Claimed);
                 (fire)();
             }
         });
-        let release = mode.clone();
         gesture.connect_released(move |_, _, _, _| {
-            if release.get() == PressActivation::Release {
+            if pressed_as.get() == PressActivation::Release {
                 (on_press)();
             }
         });

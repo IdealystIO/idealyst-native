@@ -2396,6 +2396,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 - **A live `text_input` `placeholder` updates on Android**
   (`backend-android-mobile` minor; #3943). The change was ignored.
 
+- **One press on Linux is one action when its handler switches `activation`**
+  (`backend-linux` patch; #3943). A down-mode press whose handler switched
+  the pressable to release mode fired again when the button came up. A press
+  now keeps the mode it began with.
+
 - **Primitive setters are live** (`runtime-world`, `runtime-shared`,
   `runtime-vocabulary`, `backend-web`, `backend-ssr`, `wire`,
   `dev-server`, `dev-client`, `host-mock`, `mcp-catalog`,

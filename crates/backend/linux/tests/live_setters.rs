@@ -140,6 +140,28 @@ fn pressable_activation_switches_in_place(stage: &mut Stage) {
     assert_eq!(fired.get(), 3);
 }
 
+/// REGRESSION (#3943 review): the mode was read again at the release, so a
+/// down-mode press whose handler switched the pressable to release mode fired
+/// a second time when the button came up.
+fn regression_a_press_that_switches_activation_fires_once(stage: &mut Stage) {
+    let fired = Rc::new(Cell::new(0));
+    let me: Rc<RefCell<Option<LinuxNode>>> = Rc::default();
+    let on_press: Rc<dyn Fn()> = {
+        let (fired, me, backend) = (fired.clone(), me.clone(), stage.backend.clone());
+        Rc::new(move || {
+            fired.set(fired.get() + 1);
+            let node = me.borrow().clone().expect("mounted");
+            backend.borrow_mut().set_pressable_activation(&node, Rc::new(|| {}), PressActivation::Release);
+        })
+    };
+    let node = stage.backend.borrow_mut().create_pressable_on_down(on_press, &AccessibilityProps::default());
+    *me.borrow_mut() = Some(node.clone());
+    let click = gesture(node.widget(), "idealyst-press");
+    click.emit_by_name::<()>("pressed", &[&1i32, &1.0f64, &1.0f64]);
+    click.emit_by_name::<()>("released", &[&1i32, &1.0f64, &1.0f64]);
+    assert_eq!(fired.get(), 1, "one press is one action");
+}
+
 fn text_selectable_toggles_the_label(stage: &mut Stage) {
     let a11y = AccessibilityProps::default();
     let text = stage.backend.borrow_mut().create_text("plain", &a11y);
@@ -411,6 +433,7 @@ fn live_setters_write_into_the_existing_widgets() {
     let mut s = stage();
 
     pressable_activation_switches_in_place(&mut s);
+    regression_a_press_that_switches_activation_fires_once(&mut s);
     text_selectable_toggles_the_label(&mut s);
     preserves_focus_stops_presses_taking_focus(&mut s);
     scroll_end_threshold_moves_the_zone(&mut s);
