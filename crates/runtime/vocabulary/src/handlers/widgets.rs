@@ -156,14 +156,14 @@ where
         prim.on_change.clone()
     };
     let (on_change_snapped, disabled_gate) = gate_change(&prim.disabled, on_change_snapped);
-    // The value the slider holds, for the robot's `value`: each change the
-    // widget reports, snapped to `step` as the author receives it, and
-    // every controlled write-back below.
-    #[cfg(feature = "robot")]
-    let robot_value = Rc::new(Cell::new(initial));
-    #[cfg(feature = "robot")]
+    // The value the slider holds, for a live range (which re-sends it) and
+    // the robot's `value`: each change the widget reports, snapped to `step`
+    // as the author receives it, and every controlled write-back below. A
+    // slider whose `value` never changes still holds what the user dragged
+    // it to.
+    let held = Rc::new(Cell::new(initial));
     let on_change_snapped = {
-        let value = robot_value.clone();
+        let value = held.clone();
         let range = range.clone();
         let inner = on_change_snapped;
         Rc::new(move |v: f32| {
@@ -227,7 +227,7 @@ where
             })
         };
         let state = {
-            let value = robot_value.clone();
+            let value = held.clone();
             let gate = disabled_gate.clone();
             Rc::new(move || crate::robot::ElementState {
                 value: Some(crate::robot::StateValue::Number(value.get() as f64)),
@@ -259,14 +259,9 @@ where
     {
         let b = backend.clone();
         let n = node.clone();
-        #[cfg(feature = "robot")]
-        let value = robot_value.clone();
-        let sent = Rc::new(Cell::new(initial));
-        let resend = sent.clone();
+        let resend = held.clone();
         bind_value(prim.value, move |&v| {
-            #[cfg(feature = "robot")]
-            value.set(v);
-            sent.set(v);
+            held.set(v);
             b.borrow_mut().update_slider_value(&n, v);
         });
         bind_slider_range(&backend, &node, range, resend, prim.min, prim.max, prim.step);

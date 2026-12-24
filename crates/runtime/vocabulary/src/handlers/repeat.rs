@@ -22,7 +22,7 @@
 //!   `on_focus`, no `is_container`, no `ref_fill`, and style `None` or a static sheet
 //!   application (`StyleProp::Sheet`) with NO state overlays.
 //! - Children are exclusively `text` with `Value::Const` content, no
-//!   style, no `ref_fill` — or nested batchable views.
+//!   style, no `ref_fill`, not `selectable` — or nested batchable views.
 //! - `on_touch` / `on_wheel` / `on_hover` / `on_file_drop` ARE allowed:
 //!   see "Event handlers on batched rows" below.
 //!
@@ -314,7 +314,12 @@ where
     let data = match data.downcast::<PrimCell<TextPrim>>() {
         Ok(cell) => {
             let prim = cell.take();
-            if prim.ref_fill.is_some() || prim.style.is_some() {
+            // `BatchOp::CreateText` makes a plain text: a selectable one, or
+            // one that may become selectable, needs its own node.
+            if prim.ref_fill.is_some()
+                || prim.style.is_some()
+                || !matches!(prim.selectable, Value::Const(false))
+            {
                 return None;
             }
             let content = match prim.content {

@@ -107,7 +107,6 @@ where
             let node = backend
                 .borrow_mut()
                 .create_image_bytes(initial, initial_alt.as_deref(), &prim.a11y);
-    super::bind_a11y(&backend, &node, live_a11y, default_role(PrimitiveKind::Image), |_| {});
             if !initial_hints.is_empty() {
                 backend.borrow_mut().update_image_hints(&node, &initial_hints);
             }
@@ -125,6 +124,7 @@ where
             &initial_hints,
         ),
     };
+    super::bind_a11y(&backend, &node, live_a11y, default_role(PrimitiveKind::Image), |_| {});
     #[cfg(feature = "robot")]
     let _robot = crate::robot::register_mount(
         &backend,

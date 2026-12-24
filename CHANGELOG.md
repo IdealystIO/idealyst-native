@@ -2377,6 +2377,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   A few values have nothing to show them with and stay as at mount:
   [Live and set-once props](docs/primitives.md#live-and-set-once-props).
 
+- **`selectable` text works in a `for` over a range**
+  (`runtime-vocabulary` patch; #3943). A backend that mounts such rows in
+  one batch made plain text of it. Rows with a selectable text now mount one
+  by one.
+
 - **Primitive setters are live** (`runtime-world`, `runtime-shared`,
   `runtime-vocabulary`, `backend-web`, `backend-ssr`, `wire`,
   `dev-server`, `dev-client`, `host-mock`, `mcp-catalog`,
