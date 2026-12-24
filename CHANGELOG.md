@@ -11,6 +11,17 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A bare `cargo test` of a robot suite drives only its own project's
+  app, and fails without one** (`robot-test`, `robot-test-macros`; #3981).
+  With its own app not running, a suite attached to whichever idealyst app
+  was, and drove another project's dev session. `robot_test::discover`
+  no longer falls back to another app (`None` for the project finds
+  nothing), and an `#[idea_test]` with no app of its project, or one that
+  doesn't answer, fails naming the project instead of printing `SKIP`. A
+  suite in a package of its own needs `[package.metadata.idealyst.test]
+  app`; `IDEALYST_ROBOT_BRIDGE=host:port` still names a bridge outright.
+  See [`docs/robot.md`](docs/robot.md).
+
 - **BREAKING: `Reactive<T>` is a `Copy` handle owned by the scope that
   made it; data fields and `rx!` use the new owned `LiveValue<T>`**
   (`runtime-vocabulary`, `runtime-world`, `idea-ui`, `idea-ui-layout`

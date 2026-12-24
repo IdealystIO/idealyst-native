@@ -42,8 +42,9 @@
 //!
 //! Because `#[idea_test]` expands to a real `#[test]`, `cargo test` discovers
 //! and runs these. But they need a live app + relay, which `cargo test` can't
-//! set up — so when none is reachable each test **skips** (prints a note and
-//! returns) rather than failing. `idealyst test` is what prepares the
+//! set up: a bare run drives the running app of the suite's **own project**
+//! (never another project's), and each test **fails**, naming the project it
+//! looked for, when there is none. `idealyst test` is what prepares the
 //! environment: it launches the app on the chosen platform (`--web`, `--macos`,
 //! `--ios`, `--android`, `--linux`, `--windows`), stands up the relay, points the tests at it via
 //! `IDEALYST_ROBOT_BRIDGE`, and runs the very same `cargo test`. One suite,

@@ -3,22 +3,25 @@
 //! All tests in a binary share **one** [`App`] connection, serialized behind a
 //! mutex so the default parallel libtest harness can't interleave two tests
 //! against the same live app. The connection is established lazily on the first
-//! test and cached as a single ready-or-skip decision:
+//! test and cached, as is the reason there is none:
 //!
-//! - `IDEALYST_ROBOT_BRIDGE=host:port` set (by `idealyst test`) → connect there.
-//! - else discover a running app under `~/.idealyst/apps`, preferring the one
-//!   whose `project_root` matches this crate's `CARGO_MANIFEST_DIR` (the case
+//! - `IDEALYST_ROBOT_BRIDGE=host:port` set (by `idealyst test`, or by hand)
+//!   → connect there. This is the one way to name another app.
+//! - else find a running app under `~/.idealyst/apps` whose `project_root` is
+//!   this suite's own project: this crate's `CARGO_MANIFEST_DIR` (the case
 //!   where you ran `idealyst dev` in another terminal) — or, for a suite in
-//!   a package of its own, the app its manifest names ([`suite_app_dir`]). An app an
-//!   `idealyst test` run launched is never picked: that run drives it alone
-//!   ([`discover`]).
-//! - else **skip** — no app is reachable, so every test prints a skip note and
-//!   returns. This is what keeps a bare `cargo test` (with no app up) green
-//!   instead of red.
+//!   a package of its own, the app its manifest names ([`suite_app_dir`]). An
+//!   app an `idealyst test` run launched is never picked: that run drives it
+//!   alone ([`discover`]).
+//! - else **fail**, naming the project looked for. A suite never drives
+//!   whatever else happens to be running, and never reports a pass for a test
+//!   it could not run.
 
 use crate::app::App;
 use crate::client::{default_apps_dirs, discover, RobotClient};
+use std::ffi::OsStr;
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
@@ -30,7 +33,8 @@ const READY_TIMEOUT: Duration = Duration::from_secs(20);
 /// The cached connection decision, made once per test binary.
 enum Conn {
     Ready(Mutex<App>),
-    Skip(String),
+    /// Why there is no app; every test of the binary fails with it.
+    Failed(String),
 }
 
 static CONN: OnceLock<Conn> = OnceLock::new();
@@ -39,7 +43,8 @@ static CONN: OnceLock<Conn> = OnceLock::new();
 pub enum Acquire {
     /// The app is connected; the guard derefs to [`App`] and serializes access.
     Ready(AppGuard),
-    /// No app reachable — the test should print a note and return.
+    /// The test does not apply to the app (another platform) — it should
+    /// print a note and return.
     Skip(String),
 }
 
@@ -118,7 +123,7 @@ fn acquire(_test: &str) -> Acquire {
             }
             Acquire::Ready(AppGuard(app))
         }
-        Conn::Skip(why) => Acquire::Skip(why.clone()),
+        Conn::Failed(why) => panic!("{_test}: {why}"),
     }
 }
 
@@ -218,37 +223,64 @@ pub fn __acquire_on(test: &str, platforms: &[&str]) -> Acquire {
 fn establish() -> Conn {
     let addr = match locate_bridge() {
         Ok(a) => a,
-        Err(why) => return Conn::Skip(why),
+        Err(why) => return Conn::Failed(why),
     };
     match RobotClient::connect(addr) {
         Ok(mut client) => match client.wait_ready(READY_TIMEOUT) {
             Ok(()) => Conn::Ready(Mutex::new(App::from_client(client))),
-            Err(e) => Conn::Skip(format!("app at {addr} never became ready: {e}")),
+            Err(e) => Conn::Failed(format!("app at {addr} never became ready: {e}")),
         },
-        Err(e) => Conn::Skip(format!("could not connect to the bridge at {addr}: {e}")),
+        Err(e) => Conn::Failed(format!("could not connect to the bridge at {addr}: {e}")),
     }
 }
 
 /// Find the bridge address: explicit env var first, then discovery.
 fn locate_bridge() -> Result<SocketAddr, String> {
-    if let Some(raw) = std::env::var_os("IDEALYST_ROBOT_BRIDGE") {
+    // Cargo sets CARGO_MANIFEST_DIR for the test binary's package.
+    locate_bridge_in(
+        std::env::var_os("IDEALYST_ROBOT_BRIDGE").as_deref(),
+        std::env::var_os("CARGO_MANIFEST_DIR").as_deref().map(Path::new),
+        test_target_name().as_deref(),
+        &default_apps_dirs(),
+    )
+}
+
+/// [`locate_bridge`] over what it reads from the process: the explicit
+/// bridge, the suite's package directory, its test target and the app
+/// registries.
+fn locate_bridge_in(
+    explicit: Option<&OsStr>,
+    manifest_dir: Option<&Path>,
+    target: Option<&str>,
+    apps_dirs: &[PathBuf],
+) -> Result<SocketAddr, String> {
+    if let Some(raw) = explicit {
         let raw = raw.to_string_lossy();
         return raw
             .parse::<SocketAddr>()
             .map_err(|e| format!("IDEALYST_ROBOT_BRIDGE={raw:?} is not a host:port: {e}"));
     }
-
-    let apps_dirs = default_apps_dirs();
+    let Some(manifest_dir) = manifest_dir else {
+        return Err("CARGO_MANIFEST_DIR is unset, so there is no telling which project's app this \
+                    suite drives (run it with `cargo test` or `idealyst test`, or name the app's \
+                    bridge in IDEALYST_ROBOT_BRIDGE=host:port)"
+            .into());
+    };
     if apps_dirs.is_empty() {
-        return Err("no HOME, so no ~/.idealyst/apps to search".to_string());
+        return Err("no HOME, so no ~/.idealyst/apps to search".into());
     }
-    // Cargo sets CARGO_MANIFEST_DIR for the test binary's package; prefer the
-    // app registered for this very project, or the app a suite package names.
-    let project = std::env::var_os("CARGO_MANIFEST_DIR")
-        .map(std::path::PathBuf::from)
-        .map(|dir| suite_app_dir(&dir, test_target_name().as_deref()));
-    discover_in(project.as_deref(), &apps_dirs)
-        .ok_or_else(|| "no running app found (start `idealyst dev` or use `idealyst test`)".into())
+    let project = suite_app_dir(manifest_dir, target);
+    let project = std::fs::canonicalize(&project).unwrap_or(project);
+    discover_in(&project, apps_dirs).ok_or_else(|| {
+        format!(
+            "no running app of {project} was found. A suite drives only its own project's app, \
+             never another one that happens to be running. Start it (`idealyst dev {project}`) or \
+             run the suite with `idealyst test`. A suite in a package of its own names its app in \
+             `[package.metadata.idealyst.test] app`; IDEALYST_ROBOT_BRIDGE=host:port names a \
+             bridge outright",
+            project = project.display()
+        )
+    })
 }
 
 /// The app a bare `cargo test` of the suite at `manifest_dir` drives: the
@@ -257,9 +289,9 @@ fn locate_bridge() -> Result<SocketAddr, String> {
 /// (`app = "../app-main"`), or a table by test target when one package
 /// holds the suites of several apps (`app = { main = "../app-main",
 /// checkin = "../app-checkin" }`). Paths are relative to `manifest_dir`.
-/// Without it a suite in its own package would match no app's
-/// `project_root` and drive whichever app was running.
-fn suite_app_dir(manifest_dir: &std::path::Path, target: Option<&str>) -> std::path::PathBuf {
+/// Without it a suite in its own package matches no app's `project_root`
+/// and finds none.
+fn suite_app_dir(manifest_dir: &Path, target: Option<&str>) -> PathBuf {
     std::fs::read_to_string(manifest_dir.join("Cargo.toml"))
         .ok()
         .and_then(|manifest| named_app(&manifest, target))
@@ -289,11 +321,11 @@ fn target_of_exe(stem: &str) -> Option<String> {
     (hash.len() == 16 && hash.chars().all(|c| c.is_ascii_hexdigit())).then(|| name.to_string())
 }
 
-/// The first registry in `apps_dirs` holding a live app (see [`discover`]).
-/// Every registry, not only `~/.idealyst/apps`: a Windows app under Wine
-/// registers in `apps-wine` beside it (`default_apps_dirs`).
-fn discover_in(project: Option<&std::path::Path>, apps_dirs: &[std::path::PathBuf]) -> Option<SocketAddr> {
-    apps_dirs.iter().find_map(|d| discover(project, d))
+/// The first registry in `apps_dirs` holding a live app of `project` (see
+/// [`discover`]). Every registry, not only `~/.idealyst/apps`: a Windows app
+/// under Wine registers in `apps-wine` beside it (`default_apps_dirs`).
+fn discover_in(project: &Path, apps_dirs: &[PathBuf]) -> Option<SocketAddr> {
+    apps_dirs.iter().find_map(|d| discover(Some(project), d))
 }
 
 #[cfg(test)]
@@ -340,9 +372,8 @@ mod suite_tests {
 mod locate_tests {
     use super::*;
 
-    /// A suite in a package of its own names the app it drives; without
-    /// that, its `CARGO_MANIFEST_DIR` matched no app and a bare `cargo test`
-    /// drove whichever app was running.
+    /// A suite in a package of its own names the app it drives; its own
+    /// directory is no app's `project_root`.
     #[test]
     fn a_suite_package_finds_the_app_its_manifest_names() {
         let one = "[package]\nname = \"e2e\"\n[package.metadata.idealyst.test]\napp = \"../app-main\"\n";
@@ -386,11 +417,62 @@ mod locate_tests {
         let port = listener.local_addr().unwrap().port();
         std::fs::write(
             wine.join("winapp-32.json"),
-            format!(r#"{{"port":{port},"project_root":""}}"#),
+            serde_json::json!({ "port": port, "project_root": home }).to_string(),
         )
         .unwrap();
-        let found = discover_in(None, &[native, wine]);
+        let found = discover_in(&home, &[native, wine]);
         assert_eq!(found.map(|a| a.port()), Some(port));
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Regression: with its own app not running, a bare `cargo test` of a
+    /// suite attached to whatever idealyst app was — and drove another
+    /// project's dev session.
+    #[test]
+    fn regression_bare_cargo_test_never_attaches_to_a_foreign_app() {
+        let root = std::env::temp_dir().join(format!("robot-test-foreign-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (apps, mine, foreign) = (root.join("apps"), root.join("mine"), root.join("foreign"));
+        for dir in [&apps, &mine, &foreign] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let register = |name: &str, project: &Path| {
+            let live = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = live.local_addr().unwrap().port();
+            let reg = serde_json::json!({ "port": port, "project_root": project });
+            std::fs::write(apps.join(format!("{name}.json")), reg.to_string()).unwrap();
+            live
+        };
+        let locate = || locate_bridge_in(None, Some(&mine), Some("robot"), std::slice::from_ref(&apps));
+        let refused = |why: String| {
+            let looked_for = std::fs::canonicalize(&mine).unwrap();
+            assert!(why.contains(&looked_for.display().to_string()), "{why}");
+            assert!(why.contains("no running app"), "{why}");
+        };
+
+        // The only app running is another project's.
+        let other = register("foreign", &foreign);
+        refused(locate().expect_err("the only app running is not this suite's"));
+        // A root relative to nothing names no project, though it would
+        // canonicalize to the test's own directory.
+        let _relative = register("relative", Path::new("."));
+        let here = std::env::current_dir().unwrap();
+        assert!(locate_bridge_in(None, Some(&here), None, std::slice::from_ref(&apps)).is_err());
+        assert!(discover(None, &apps).is_none(), "no project asked for, no app");
+
+        // Both running: its own, however the registry is ordered.
+        let own = register("mine", &mine);
+        assert_eq!(locate().unwrap(), own.local_addr().unwrap());
+
+        // Another app is named only by saying so.
+        let addr = other.local_addr().unwrap();
+        let named = locate_bridge_in(
+            Some(OsStr::new(&addr.to_string())),
+            Some(&mine),
+            None,
+            std::slice::from_ref(&apps),
+        );
+        assert_eq!(named, Ok(addr));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

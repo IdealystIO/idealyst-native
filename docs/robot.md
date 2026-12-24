@@ -980,12 +980,20 @@ run is the plain one and they show `ignored`. Under a bare `cargo test`
 they show `ignored, runs on ios, android only: …`; `cargo test --
 --include-ignored` runs them, and one whose app is on another platform
 prints `SKIP` and returns. The body sits in a module (`use super::*`),
-so it names the file's items through `crate::`, not `super::`. A test
-with no app to reach still prints `SKIP` and returns — bare `cargo test`
-without `idealyst dev` up stays green; `idealyst test` always has an app.
+so it names the file's items through `crate::`, not `super::`.
+
+A bare `cargo test` drives the running app of the suite's **own project**:
+the registration under `~/.idealyst/apps` whose `project_root` is the
+suite package's directory, or the app its manifest names (below). It never
+attaches to another project's app, even when that is the only one running —
+a suite types, navigates and resets state. With no app of its project, or
+one that doesn't answer, each test **fails**, naming the project it looked
+for; it is never a quiet pass. `IDEALYST_ROBOT_BRIDGE=host:port` (what
+`idealyst test` sets) is the one way to name a bridge outright.
+
 The app an `idealyst test` run launched is that run's alone: its relay
 marks the registration `under_test`, a bare `cargo test` never discovers
-it (it skips, or finds your own `idealyst dev`), and the MCP's robot tools
+it (it finds your own `idealyst dev`, or fails), and the MCP's robot tools
 refuse it. A second driver would interleave its steps with the suite's —
 its `set_count(0)` landing between the suite's tap and its assertion.
 

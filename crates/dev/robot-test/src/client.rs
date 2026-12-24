@@ -246,8 +246,12 @@ struct AppReg {
     under_test: bool,
 }
 
-/// Discover a running app's bridge address. If `project_dir` is given, prefer
-/// the app whose `project_root` matches; otherwise return the first live app.
+/// The bridge address of a running app of `project_dir`, for a suite to
+/// drive: a live registration whose `project_root` is that directory, and
+/// nothing else. There is no fallback to another project's app, or to the
+/// only app running — a suite types, navigates and resets state, and doing
+/// that to an app it was not written for damages someone else's session.
+/// `None` for `project_dir` therefore finds nothing.
 ///
 /// An app an `idealyst test` run launched (`"under_test"` in its
 /// registration) is never returned: the run hands its suite the address
@@ -255,39 +259,9 @@ struct AppReg {
 /// instead — a bare `cargo test` of the same suite — would drive it beside
 /// the run, each resetting state the other is asserting on.
 pub fn discover(project_dir: Option<&Path>, apps_dir: &Path) -> Option<SocketAddr> {
-    let want = project_dir
-        .map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()));
-    let mut fallback = None;
-    for entry in std::fs::read_dir(apps_dir).ok()?.flatten() {
-        if entry.path().extension().and_then(|e| e.to_str()) != Some("json") {
-            continue;
-        }
-        let Ok(reg) = std::fs::read_to_string(entry.path())
-            .ok()
-            .and_then(|s| serde_json::from_str::<AppReg>(&s).ok())
-            .ok_or(())
-        else {
-            continue;
-        };
-        if reg.under_test {
-            continue;
-        }
-        let Ok(addr) = format!("127.0.0.1:{}", reg.port).parse::<SocketAddr>() else {
-            continue;
-        };
-        if TcpStream::connect_timeout(&addr, Duration::from_millis(400)).is_err() {
-            continue; // stale registration
-        }
-        if let Some(want) = &want {
-            let reg_root = std::fs::canonicalize(&reg.project_root)
-                .unwrap_or_else(|_| PathBuf::from(&reg.project_root));
-            if &reg_root == want {
-                return Some(addr);
-            }
-        }
-        fallback.get_or_insert(addr);
-    }
-    fallback
+    live_apps(Some(project_dir?), apps_dir)
+        .find(|(_, reg)| !reg.under_test)
+        .map(|(addr, _)| addr)
 }
 
 /// The **live** app bridge registered for `project_dir` — and only that one.
@@ -301,42 +275,41 @@ pub fn discover_project(project_dir: &Path, apps_dir: &Path) -> Option<SocketAdd
 }
 
 /// Every **live** app bridge registered for `project_dir` (or every live app
-/// when `project_dir` is `None`). Unlike [`discover`], which returns one, this
-/// returns all of them — so a caller running two platforms of the same project
-/// can tell the two apps apart by which registration appeared after each
-/// launch (the registration file carries no platform field). Stale entries
-/// (their port no longer accepts a connection) are skipped.
+/// when `project_dir` is `None`). Unlike [`discover`], which returns one app
+/// for a suite to drive, this returns all of them, apps under an
+/// `idealyst test` run included — so a caller running two platforms of the
+/// same project can tell the two apps apart by which registration appeared
+/// after each launch (the registration file carries no platform field).
+/// Stale entries (their port no longer accepts a connection) are skipped.
 pub fn discover_all(project_dir: Option<&Path>, apps_dir: &Path) -> Vec<SocketAddr> {
-    let want = project_dir
-        .map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()));
-    let mut out = Vec::new();
-    let Ok(entries) = std::fs::read_dir(apps_dir) else {
-        return out;
-    };
-    for entry in entries.flatten() {
+    live_apps(project_dir, apps_dir).map(|(addr, _)| addr).collect()
+}
+
+/// The live registrations in `apps_dir`, only those of `project_dir` when
+/// one is given. The project is compared before the port is probed, so
+/// another project's app is never even connected to. A registration whose
+/// `project_root` is not an absolute path names no project: canonicalizing
+/// it would resolve against this process's directory and could claim the
+/// suite's own.
+fn live_apps<'a>(
+    project_dir: Option<&Path>,
+    apps_dir: &Path,
+) -> impl Iterator<Item = (SocketAddr, AppReg)> + 'a {
+    let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let want = project_dir.map(canonical);
+    std::fs::read_dir(apps_dir).into_iter().flatten().flatten().filter_map(move |entry| {
         if entry.path().extension().and_then(|e| e.to_str()) != Some("json") {
-            continue;
+            return None;
         }
-        let Some(reg) = std::fs::read_to_string(entry.path())
-            .ok()
-            .and_then(|s| serde_json::from_str::<AppReg>(&s).ok())
-        else {
-            continue;
-        };
-        let Ok(addr) = format!("127.0.0.1:{}", reg.port).parse::<SocketAddr>() else {
-            continue;
-        };
+        let reg = serde_json::from_str::<AppReg>(&std::fs::read_to_string(entry.path()).ok()?).ok()?;
         if let Some(want) = &want {
-            let reg_root = std::fs::canonicalize(&reg.project_root)
-                .unwrap_or_else(|_| PathBuf::from(&reg.project_root));
-            if &reg_root != want {
-                continue;
+            let root = Path::new(&reg.project_root);
+            if !root.is_absolute() || &canonical(root) != want {
+                return None;
             }
         }
-        if TcpStream::connect_timeout(&addr, Duration::from_millis(400)).is_err() {
-            continue; // stale registration
-        }
-        out.push(addr);
-    }
-    out
+        let addr = SocketAddr::from(([127, 0, 0, 1], reg.port));
+        TcpStream::connect_timeout(&addr, Duration::from_millis(400)).ok()?; // else stale
+        Some((addr, reg))
+    })
 }

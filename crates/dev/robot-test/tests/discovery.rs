@@ -1,7 +1,7 @@
 //! A launcher waiting for its own app must not settle for another project's.
 //!
-//! `idealyst test` waited for "a registration for this project" with
-//! `discover`, which falls back to ANY live app when none matches. With
+//! `idealyst test` waited for "a registration for this project" with a
+//! `discover` that fell back to ANY live app when none matched. With
 //! another `idealyst dev` session running (two idea-ui-docs sessions, in the
 //! run that found this), it took that session's relay before its own app had
 //! registered, pinged an app that would never answer, and failed after four
@@ -29,7 +29,7 @@ fn regression_discover_project_never_falls_back_to_another_app() {
     std::fs::create_dir_all(&other).unwrap();
 
     let _other_live = register(&apps, "other", &other);
-    assert!(discover(Some(&mine), &apps).is_some(), "`discover` falls back to the live other app");
+    assert_eq!(discover(Some(&mine), &apps), None, "never the live other app");
     assert_eq!(discover_project(&mine, &apps), None, "but a launcher must keep waiting for its own");
 
     let live = register(&apps, "mine", &mine);

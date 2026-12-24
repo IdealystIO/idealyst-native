@@ -697,8 +697,11 @@ idealyst test --windows  <project>     # a Windows host, or IDEALYST_WINDOWS_REM
 `--filter <name>` narrows the run, `--suite <names>` runs only those
 suites (`--list-suites` lists them), `--workers N` runs N copies at once
 (below), `--test <file>` picks another test target, and `--attach` drives an app you already started with
-`idealyst dev` (never the app of another `idealyst test` run). Under a bare `cargo test`, with no app reachable, each
-`#[idea_test]` skips instead of failing. The runner asks the app its
+`idealyst dev` (never the app of another `idealyst test` run). Under a bare
+`cargo test`, a suite drives only the running app of its own project (the
+`project_root` of its package, or the app its manifest names), never another
+project's; with none, each `#[idea_test]` fails and names the project it
+looked for. `IDEALYST_ROBOT_BRIDGE=host:port` names a bridge outright. The runner asks the app its
 platform and runs only the `platforms = …` tests that belong to it, naming
 the rest on a `[test] not on <platform>: …` line.
 

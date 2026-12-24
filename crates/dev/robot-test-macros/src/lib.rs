@@ -18,8 +18,8 @@
 //! relay-connected [`App`](robot_test::App) and calls the original code with it.
 //! Because it's an ordinary test, `cargo test` discovers it. The catch: these
 //! tests need a running app + relay, which `cargo test` can't set up on its own
-//! — so when no app is reachable the test **skips** (prints a note and returns)
-//! instead of failing. `idealyst test` is what prepares the environment
+//! — so when no app of the suite's own project is running the test **fails**,
+//! naming the project. `idealyst test` is what prepares the environment
 //! (launches the app on the chosen platform, stands up the relay, points the
 //! tests at it) and then runs exactly these same tests for real.
 
@@ -364,7 +364,7 @@ fn expand(attr: TokenStream2, item: TokenStream2) -> syn::Result<TokenStream2> {
             }
             ::robot_test::Acquire::Skip(__reason) => {
                 ::std::eprintln!(
-                    "[idea_test] SKIP {}: {} — run `idealyst test` (or start `idealyst dev`) to execute it",
+                    "[idea_test] SKIP {}: {}",
                     #name_str, __reason
                 );
             }

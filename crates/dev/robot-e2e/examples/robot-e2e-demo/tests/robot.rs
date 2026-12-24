@@ -12,8 +12,8 @@
 //! ```
 //!
 //! `idealyst test` launches the app, stands up the relay, and points these
-//! tests at it. Under a bare `cargo test` they skip unless an app is already up;
-//! to run them that way, start the app with the external-driver flag set so its
+//! tests at it. A bare `cargo test` drives only a running app of this demo and
+//! fails when there is none; to run them that way, start the app with the external-driver flag set so its
 //! in-app demo suite stands down, then test:
 //!
 //! ```text
