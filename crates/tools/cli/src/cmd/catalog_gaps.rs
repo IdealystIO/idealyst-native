@@ -49,6 +49,8 @@ const KINDS: &[&str] = &[
     "impure_let",
     "choice_not_enumerable",
     "animation",
+    "reactive_read",
+    "set_once_reactive",
 ];
 
 #[derive(clap::Args, Debug)]

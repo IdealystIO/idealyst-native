@@ -803,7 +803,7 @@ pub fn unscope<R>(f: impl FnOnce() -> R) -> R {
 #[doc(hidden)]
 pub use runtime_world::Owned;
 #[doc(hidden)]
-pub use runtime_world::Value as __Value;
+pub use runtime_world::{IntoValue as __IntoValue, Value as __Value};
 
 // World-context storage (typed provide/inject): the sanctioned home for
 // per-app singletons. Worlds are transient (one per SSR request), so an
@@ -3520,6 +3520,9 @@ fn switch_each<S: 'static>(
 ///   on every re-fire, so a scrutinee such as `Option<Rc<dyn Fn()>>` lowers
 ///   instead of failing on `switch`'s bound.
 ///
+/// A scrutinee that gives a [`Reactive`] (a combinator's call) is followed
+/// by its value, through an inherent method.
+///
 /// The scrutinee sits in a `Cell` because both methods take `&self` (that
 /// is what lets the two impls sit one autoref apart) and each must move it
 /// into the hole.
@@ -3536,6 +3539,19 @@ impl<S, F: Fn() -> S> __SwitchOn<S, F> {
 
     fn take(&self) -> F {
         self.scrutinee.take().expect("a __SwitchOn lowers once")
+    }
+}
+
+impl<E: Clone + PartialEq + 'static, F: Fn() -> Reactive<E> + 'static> __SwitchOn<Reactive<E>, F> {
+    /// `match compact.select(…)`: the call makes a handle once, in this
+    /// build, which then owns it, and the arm follows the handle's value.
+    /// Inherent, so it wins over the trait methods, which would match on
+    /// the handle itself.
+    pub fn __switch(&self, render: impl Fn(&E) -> Element + 'static) -> Element {
+        match (self.take())().live() {
+            LiveValue::Static(v) => render(&v),
+            LiveValue::Dynamic(f) => switch(move || f(), render),
+        }
     }
 }
 
@@ -3598,6 +3614,252 @@ pub trait __IfLetBorrow<'a, S> {
 impl<'a, S> __IfLetBorrow<'a, S> for &__IfLetArm<'a, S> {
     fn __if_let_value(&self) -> &'a S {
         self.0
+    }
+}
+
+// ============================================================================
+// __Scrut — `match x` / `if let Some(y) = x` on a bare path or field, where
+// `x`'s TYPE says whether it is a handle to follow or a plain value.
+// ============================================================================
+
+/// How `ui!` lowers `match kind { … }` and `if let Some(x) = title { … }`
+/// over a bare path or field. Such a scrutinee reads no signal, so it is a
+/// plain Rust `match` unless it is a [`Reactive`], and only its type says
+/// which. The expansion holds both:
+///
+/// ```ignore
+/// let s = &__Scrut(&(kind));
+/// if s.__is_live() {
+///     s.__live().__switch(move |v| match *v { …arms… })
+/// } else {
+///     match *s.__plain().__place() { …arms… }
+/// }
+/// ```
+///
+/// Method resolution picks [`__ScrutLive`] for a `Reactive<E>` and
+/// [`__ScrutPlain`], one autoref step later, for everything else. Each
+/// gives a real value for its own half and an uninhabited one
+/// ([`__NotLive`], [`__NotPlain`]) for the other. The uninhabited half is
+/// what keeps a plain `match` exactly as capable as it is in Rust: its
+/// arms still type-check in the `move` closure the live half needs, but
+/// that code can't be reached, so borrow checking drops it, and an arm may
+/// borrow a local, or move out of one, that is used again afterwards.
+#[doc(hidden)]
+pub struct __Scrut<'a, S>(pub &'a S);
+
+/// No values: an expression of a type holding one is unreachable.
+#[doc(hidden)]
+pub enum __Never {}
+
+#[doc(hidden)]
+pub trait __ScrutLive {
+    type Live;
+    type Plain;
+    fn __is_live(&self) -> bool {
+        true
+    }
+    fn __live(&self) -> Self::Live;
+    fn __plain(&self) -> Self::Plain;
+}
+
+#[doc(hidden)]
+pub trait __ScrutPlain {
+    type Live;
+    type Plain;
+    fn __is_live(&self) -> bool {
+        false
+    }
+    fn __live(&self) -> Self::Live;
+    fn __plain(&self) -> Self::Plain;
+}
+
+impl<E: Clone + 'static> __ScrutLive for __Scrut<'_, Reactive<E>> {
+    type Live = __LiveScrut<E>;
+    type Plain = __NotPlain<E>;
+    fn __live(&self) -> __LiveScrut<E> {
+        __LiveScrut(*self.0)
+    }
+    fn __plain(&self) -> __NotPlain<E> {
+        unreachable!("a Reactive scrutinee takes the live half")
+    }
+}
+
+impl<'a, S> __ScrutPlain for &__Scrut<'a, S> {
+    type Live = __NotLive<S>;
+    type Plain = __PlainScrut<'a, S>;
+    fn __live(&self) -> __NotLive<S> {
+        unreachable!("a plain scrutinee takes the plain half")
+    }
+    fn __plain(&self) -> __PlainScrut<'a, S> {
+        __PlainScrut(self.0)
+    }
+}
+
+/// The live half of a [`Reactive`] scrutinee.
+#[doc(hidden)]
+pub struct __LiveScrut<E>(Reactive<E>);
+
+impl<E: Clone + PartialEq + 'static> __LiveScrut<E> {
+    /// `match`: the arm is rebuilt when the value changes. A fixed handle
+    /// builds its arm once and leaves no effect behind.
+    pub fn __switch(self, render: impl Fn(&E) -> Vec<Element> + 'static) -> Vec<Element> {
+        match self.0.live() {
+            LiveValue::Static(v) => render(&v),
+            LiveValue::Dynamic(f) => vec![switch(move || f(), move |v| one_or_fragment(render(v)))],
+        }
+    }
+}
+
+impl<T: Clone + 'static> __LiveScrut<Option<T>> {
+    /// `if let Some(x)`: keyed on whether there is a value, so the arm
+    /// stays while the value inside changes and `x` follows it. `render`
+    /// gets `Some(handle)` or `None`. The handle is made inside the arm's
+    /// build, so the arm's scope owns it: a copy kept past the arm is
+    /// stale once the value is `None`.
+    pub fn __if_some(
+        self,
+        render: impl Fn(Option<Reactive<T>>) -> Vec<Element> + 'static,
+    ) -> Vec<Element> {
+        let read = match self.0.live() {
+            LiveValue::Static(v) => return render(v.map(Reactive::Static)),
+            LiveValue::Dynamic(f) => f,
+        };
+        let some = Rc::clone(&read);
+        vec![dyn_keyed(
+            move || some().is_some(),
+            move |_| {
+                // Effects in the arm can run before the switch away from it
+                // in the flush that makes the value `None`: they see the
+                // last value, not a panic.
+                let handle = untrack(|| read()).map(|first| {
+                    let read = Rc::clone(&read);
+                    let last = std::cell::RefCell::new(first);
+                    Reactive::derive(move || {
+                        // Read before borrowing: `read` runs app code.
+                        if let Some(value) = read() {
+                            *last.borrow_mut() = value;
+                        }
+                        last.borrow().clone()
+                    })
+                });
+                one_or_fragment(render(handle))
+            },
+        )]
+    }
+}
+
+/// The live half of a scrutinee that isn't a handle: never reached.
+#[doc(hidden)]
+pub enum __NotLive<S> {
+    __N(__Never, std::marker::PhantomData<S>),
+}
+
+impl<S> __NotLive<S> {
+    pub fn __switch(self, _render: impl FnOnce(&S) -> Vec<Element>) -> Vec<Element> {
+        match self {
+            __NotLive::__N(never, _) => match never {},
+        }
+    }
+
+    pub fn __if_some(self, _render: impl FnOnce(S) -> Vec<Element>) -> Vec<Element> {
+        match self {
+            __NotLive::__N(never, _) => match never {},
+        }
+    }
+}
+
+/// The plain half of a scrutinee that isn't a handle.
+#[doc(hidden)]
+pub struct __PlainScrut<'a, S>(&'a S);
+
+impl<'a, S> __PlainScrut<'a, S> {
+    /// The scrutinee's place, for arms that bind nothing.
+    pub fn __place(self) -> &'a S {
+        self.0
+    }
+
+    /// Gives up the borrow, so [`__PlainTaker::__take`] can move the
+    /// scrutinee.
+    pub fn __taker(self) -> __PlainTaker<S> {
+        __PlainTaker(std::marker::PhantomData)
+    }
+}
+
+#[doc(hidden)]
+pub struct __PlainTaker<S>(std::marker::PhantomData<S>);
+
+impl<S> __PlainTaker<S> {
+    /// The scrutinee itself, for `Some(x)` to take apart.
+    pub fn __take(self, value: S) -> S {
+        value
+    }
+}
+
+/// The plain half of a [`Reactive`] scrutinee: never reached.
+#[doc(hidden)]
+pub enum __NotPlain<E> {
+    __N(__Never, std::marker::PhantomData<E>),
+}
+
+impl<E: 'static> __NotPlain<E> {
+    pub fn __place(self) -> &'static E {
+        match self {
+            __NotPlain::__N(never, _) => match never {},
+        }
+    }
+}
+
+impl<T: 'static> __NotPlain<Option<T>> {
+    pub fn __taker(self) -> Self {
+        self
+    }
+
+    pub fn __take(self, _value: Reactive<Option<T>>) -> Option<Reactive<T>> {
+        match self {
+            __NotPlain::__N(never, _) => match never {},
+        }
+    }
+}
+
+/// How `ui!` lowers an `if` whose condition ends in a call named like one
+/// of [`Reactive`]'s combinators (`if checked.not()`, `if tab.eq(id)`,
+/// `if names.is_empty()`): the call gives a `Reactive<bool>` on a handle
+/// and a `bool` on a plain value, and only its type says which.
+#[doc(hidden)]
+pub struct __IfOn<R, F> {
+    cond: F,
+    value: std::marker::PhantomData<fn() -> R>,
+}
+
+impl<R, F: Fn() -> R + 'static> __IfOn<R, F> {
+    pub fn new(cond: F) -> Self {
+        Self { cond, value: std::marker::PhantomData }
+    }
+}
+
+impl<F: Fn() -> bool + 'static> __IfOn<bool, F> {
+    /// A `bool` may come from a tracked read, so the call is the predicate.
+    pub fn __if(
+        self,
+        then: impl Fn() -> Element + 'static,
+        otherwise: impl Fn() -> Element + 'static,
+    ) -> Element {
+        when(self.cond, then, otherwise)
+    }
+}
+
+impl<F: Fn() -> Reactive<bool> + 'static> __IfOn<Reactive<bool>, F> {
+    /// The call makes the handle once, in this build, which then owns it.
+    pub fn __if(
+        self,
+        then: impl Fn() -> Element + 'static,
+        otherwise: impl Fn() -> Element + 'static,
+    ) -> Element {
+        match (self.cond)().live() {
+            LiveValue::Static(true) => then(),
+            LiveValue::Static(false) => otherwise(),
+            LiveValue::Dynamic(f) => when(move || f(), then, otherwise),
+        }
     }
 }
 
@@ -3722,8 +3984,8 @@ pub trait StaticForEach: IntoIterator + Sized {
 
 impl<I: IntoIterator> StaticForEach for I {}
 
-/// Reactive keyed loops: a `Signal` (or `ReadSignal`/`Memo`) of a
-/// cloneable collection becomes ONE [`runtime_scene::keyed`] element —
+/// Reactive keyed loops: a `Signal` (or `ReadSignal`/`Memo`, or a live
+/// [`Reactive`]) of a cloneable collection becomes ONE [`runtime_scene::keyed`] element —
 /// rows are kept/created/dropped by key identity, so row-local state
 /// survives edits elsewhere in the list.
 ///
@@ -3761,6 +4023,29 @@ macro_rules! impl_reactive_for_each {
 }
 
 impl_reactive_for_each!(Signal, ReadSignal, Memo);
+
+/// A list prop: a live one reconciles by key like a `Signal`, a fixed one
+/// builds its rows once.
+impl<C, T> ReactiveForEach<T> for Reactive<C>
+where
+    C: IntoIterator<Item = T> + Clone + 'static,
+    T: Clone + 'static,
+{
+    fn __idealyst_for_each_keyed<K: Into<Key>>(
+        self,
+        key: impl Fn(T) -> K + 'static,
+        row: impl Fn(T) -> Vec<Element> + 'static,
+    ) -> Vec<Element> {
+        match self.live() {
+            LiveValue::Static(items) => items.into_iter().flat_map(row).collect(),
+            LiveValue::Dynamic(f) => vec![runtime_scene::keyed(
+                move || f().into_iter().collect::<Vec<T>>(),
+                move |item: &T| key(item.clone()),
+                move |item: T| one_or_fragment(row(item)),
+            )],
+        }
+    }
+}
 
 // ============================================================================
 // each_keyed — the reactive-RANGE loop lowering (`for i in 0..n.get()`).
@@ -4447,6 +4732,144 @@ impl<T: Clone + 'static> Reactive<T> {
     }
 }
 
+// ----------------------------------------------------------------------------
+// Combinators — conditions built from handles, without reading them.
+// ----------------------------------------------------------------------------
+
+/// A combinator's operand: a fixed value or a live computation, read out
+/// of whatever the caller passed (a value, a [`Reactive`], a [`Signal`],
+/// a closure).
+fn operand<T>(value: impl IntoValue<T>) -> LiveValue<T> {
+    match value.into_value() {
+        Value::Const(v) => LiveValue::Static(v),
+        Value::Dyn(f) => LiveValue::Dynamic(Rc::from(f)),
+    }
+}
+
+/// Comparing a handle with a value or another handle.
+///
+/// The combinators ([`eq`](Self::eq), [`ne`](Self::ne), and `not`, `and`,
+/// `or`, `select`, `is_some`, `is_empty` on the handles they fit) derive a
+/// new handle from others without reading them: the component's body runs
+/// once, so `active.get() == tab.id` there compares the first value and
+/// never again, while `active.eq(tab.id)` follows it. The result is fixed
+/// when its operands are, so it costs no effect, and live otherwise. Like
+/// [`Reactive::map`]'s, it belongs to the scope current when it is made.
+///
+/// They are methods with the operators' names, not the operators: Rust's
+/// `==`, `&&`, `||` and `if` can only give a `bool`, which would be a
+/// snapshot, so there is no `PartialEq` on a `Reactive` and no `!`.
+#[allow(clippy::should_implement_trait)]
+impl<T: Clone + PartialEq + 'static> Reactive<T> {
+    /// Whether the value equals `other`, as a handle that follows both.
+    #[cfg_attr(debug_assertions, track_caller)]
+    pub fn eq(self, other: impl IntoValue<T>) -> Reactive<bool> {
+        match (self.live(), operand(other)) {
+            (LiveValue::Static(a), LiveValue::Static(b)) => Reactive::Static(a == b),
+            (LiveValue::Dynamic(a), LiveValue::Static(b)) => Reactive::derive(move || a() == b),
+            (LiveValue::Static(a), LiveValue::Dynamic(b)) => Reactive::derive(move || a == b()),
+            (LiveValue::Dynamic(a), LiveValue::Dynamic(b)) => Reactive::derive(move || a() == b()),
+        }
+    }
+
+    /// Whether the value differs from `other`: [`eq`](Self::eq), negated.
+    #[cfg_attr(debug_assertions, track_caller)]
+    pub fn ne(self, other: impl IntoValue<T>) -> Reactive<bool> {
+        match (self.live(), operand(other)) {
+            (LiveValue::Static(a), LiveValue::Static(b)) => Reactive::Static(a != b),
+            (LiveValue::Dynamic(a), LiveValue::Static(b)) => Reactive::derive(move || a() != b),
+            (LiveValue::Static(a), LiveValue::Dynamic(b)) => Reactive::derive(move || a != b()),
+            (LiveValue::Dynamic(a), LiveValue::Dynamic(b)) => Reactive::derive(move || a() != b()),
+        }
+    }
+}
+
+/// Boolean handles. See [`Reactive::eq`] for what the combinators are.
+#[allow(clippy::should_implement_trait)]
+impl Reactive<bool> {
+    /// The opposite, as a handle.
+    #[cfg_attr(debug_assertions, track_caller)]
+    pub fn not(self) -> Reactive<bool> {
+        match self.live() {
+            LiveValue::Static(v) => Reactive::Static(!v),
+            LiveValue::Dynamic(f) => Reactive::derive(move || !f()),
+        }
+    }
+
+    /// Whether both are true. While `self` is false `other` is not read.
+    #[cfg_attr(debug_assertions, track_caller)]
+    pub fn and(self, other: impl IntoValue<bool>) -> Reactive<bool> {
+        match (self.live(), operand(other)) {
+            (LiveValue::Static(a), LiveValue::Static(b)) => Reactive::Static(a && b),
+            (LiveValue::Static(false), _) | (_, LiveValue::Static(false)) => {
+                Reactive::Static(false)
+            }
+            (LiveValue::Static(true), LiveValue::Dynamic(f))
+            | (LiveValue::Dynamic(f), LiveValue::Static(true)) => Reactive::Dynamic(f),
+            (LiveValue::Dynamic(a), LiveValue::Dynamic(b)) => Reactive::derive(move || a() && b()),
+        }
+    }
+
+    /// Whether either is true. While `self` is true `other` is not read.
+    #[cfg_attr(debug_assertions, track_caller)]
+    pub fn or(self, other: impl IntoValue<bool>) -> Reactive<bool> {
+        match (self.live(), operand(other)) {
+            (LiveValue::Static(a), LiveValue::Static(b)) => Reactive::Static(a || b),
+            (LiveValue::Static(true), _) | (_, LiveValue::Static(true)) => Reactive::Static(true),
+            (LiveValue::Static(false), LiveValue::Dynamic(f))
+            | (LiveValue::Dynamic(f), LiveValue::Static(false)) => Reactive::Dynamic(f),
+            (LiveValue::Dynamic(a), LiveValue::Dynamic(b)) => Reactive::derive(move || a() || b()),
+        }
+    }
+
+    /// `then` while true, `otherwise` while false: a value picked by a
+    /// condition, as `if` picks elements. Each side is a value or a handle,
+    /// and only the picked one is read.
+    #[cfg_attr(debug_assertions, track_caller)]
+    pub fn select<T: Clone + 'static>(
+        self,
+        then: impl IntoValue<T>,
+        otherwise: impl IntoValue<T>,
+    ) -> Reactive<T> {
+        match self.live() {
+            LiveValue::Static(true) => operand(then).into(),
+            LiveValue::Static(false) => operand(otherwise).into(),
+            LiveValue::Dynamic(f) => {
+                let (then, otherwise) = (operand(then), operand(otherwise));
+                Reactive::derive(move || if f() { then.get() } else { otherwise.get() })
+            }
+        }
+    }
+}
+
+/// Optional handles. See [`Reactive::eq`] for what the combinators are.
+impl<T: Clone + 'static> Reactive<Option<T>> {
+    /// Whether there is a value, as a handle. For "is there none", negate
+    /// it: `title.is_some().not()`.
+    #[cfg_attr(debug_assertions, track_caller)]
+    pub fn is_some(self) -> Reactive<bool> {
+        self.map(|v| v.is_some())
+    }
+}
+
+/// Text handles. See [`Reactive::eq`] for what the combinators are.
+impl Reactive<String> {
+    /// Whether the text is empty, as a handle.
+    #[cfg_attr(debug_assertions, track_caller)]
+    pub fn is_empty(self) -> Reactive<bool> {
+        self.map(|v| v.is_empty())
+    }
+}
+
+/// List handles. See [`Reactive::eq`] for what the combinators are.
+impl<T: Clone + 'static> Reactive<Vec<T>> {
+    /// Whether the list has no items, as a handle.
+    #[cfg_attr(debug_assertions, track_caller)]
+    pub fn is_empty(self) -> Reactive<bool> {
+        self.map(|v| v.is_empty())
+    }
+}
+
 impl<T: Default + 'static> Default for Reactive<T> {
     #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
@@ -4533,6 +4956,18 @@ impl From<String> for Reactive<Option<String>> {
 impl From<&str> for Reactive<Option<String>> {
     fn from(s: &str) -> Self {
         Reactive::Static(Some(s.to_string()))
+    }
+}
+
+/// A handle fills another component's optional prop: set, and following
+/// the handle.
+impl<T: Clone + 'static> From<Reactive<T>> for Reactive<Option<T>> {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn from(r: Reactive<T>) -> Self {
+        match r.live() {
+            LiveValue::Static(v) => Reactive::Static(Some(v)),
+            LiveValue::Dynamic(f) => Reactive::Dynamic(Rc::new(move || Some(f()))),
+        }
     }
 }
 

@@ -7,17 +7,32 @@
 //! | `tone::Danger` | `{"tone": "danger"}` |
 //! | `icons_lucide::ARROW_RIGHT` | `{"icon": "lucide::arrow-right"}` |
 //! | a prop | `{"prop": …}` |
-//! | a loop item, or its field | `{"item": …, "field": …}` |
+//! | a loop item, or its field; the same with `.clone()` | `{"item": …, "field": …}` |
 //! | a pure `let` | its value, substituted |
-//! | `!`, `&&`, `\|\|`, `==`, `!=` | `not`, `and`, `or`, `eq`, `ne` |
-//! | `.is_some()`, `.is_none()`, `.is_empty()` | `is_set`, `not is_set`, `is_empty` |
-//! | `if c { a } else { b }` | `{"select": [c, a, b]}` |
+//! | on a handle: `.not()`, `.and(b)`, `.or(b)`, `.eq(b)`, `.ne(b)` | `not`, `and`, `or`, `eq`, `ne` |
+//! | on a handle: `c.select(a, b)` | `{"select": [c, a, b]}` |
+//! | on plain values: `!`, `&&`, `\|\|`, `==`, `!=` | the same `not`, `and`, `or`, `eq`, `ne` |
+//! | on a plain value: `if c { a } else { b }` | the same `select` |
+//! | `.is_some()`, `.is_empty()` | `is_set`, `is_empty` |
 //! | `Some(x)`, `x.into()` | `x` (a conversion, not a computation) |
+//!
+//! # Handles and plain values
+//!
+//! A prop is a `Reactive` handle (`props`' module docs say which aren't),
+//! and so is what a combinator returns, a `let` of one and the `x` of `if
+//! let Some(x) = handle`. A loop item, a literal, a handler's argument and
+//! a `#[prop(static)]` prop are plain. Rust's operators and `if` can't
+//! follow a handle (they give a `bool` or one of two values, once), so on
+//! a handle only the combinators lower, one per expression form (D-39);
+//! on plain values it is the other way round, and both write the same
+//! JSON. The wrong spelling is refused with the right one written out:
+//! `reactive_read` when a handle is involved, the ordinary code refusal
+//! when none is.
 //!
 //! Anything else is refused. In a `let` the refusal is `impure_let` (a
 //! function or method call, arithmetic, comparison: §9.2); elsewhere it is
-//! `code_expression`. A call that makes a signal is `needs_signals` in
-//! both.
+//! `code_expression`, or `reactive_read` for a method or operator on a
+//! handle. A call that makes a signal is `needs_signals` in both.
 //!
 //! A whole number is written without a fraction (`14.0` → `14`), as the
 //! format's examples write it, so a round trip through codegen compares
@@ -46,6 +61,16 @@ impl Mode {
             Mode::Value => ReasonKind::CodeExpression,
         }
     }
+
+    /// The kind for a method or arithmetic on a handle that no combinator
+    /// replaces. In a `let` it stays `impure_let`: the whole binding is
+    /// code the subset has no form for (§9.2).
+    fn handle_kind(self) -> ReasonKind {
+        match self {
+            Mode::Let => ReasonKind::ImpureLet,
+            Mode::Value => ReasonKind::ReactiveRead,
+        }
+    }
 }
 
 /// Calls (by their last path segment) that make reactive state: pass 2.
@@ -55,29 +80,60 @@ pub const SIGNAL_MAKERS: &[&str] =
 /// Macros that make reactive state or effects: pass 2.
 pub const SIGNAL_MACROS: &[&str] = &["signal", "memo", "rx", "effect", "watch", "resource"];
 
+/// The combinators on `Reactive`, for messages (D-39's table).
+const COMBINATORS: &str =
+    "`.not()`, `.and(b)`, `.or(b)`, `.eq(b)`, `.ne(b)`, `.is_some()`, `.is_empty()` and `.select(a, b)`";
+
+/// A lowered expression, and whether its Rust value is a `Reactive` handle.
+#[derive(Clone, Debug)]
+pub struct Val {
+    pub json: Json,
+    pub handle: bool,
+}
+
+impl Val {
+    fn plain(json: Json) -> Val {
+        Val { json, handle: false }
+    }
+}
+
+/// [`lower_val`], for a use that takes a handle and a plain value alike.
+pub fn lower(expr: &Expr, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) -> Option<Json> {
+    lower_val(expr, scope, cx, at, mode).map(|v| v.json)
+}
+
 /// Lower `expr`, reporting a refusal into `cx` and returning `None` when it
 /// has no form.
-pub fn lower(expr: &Expr, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) -> Option<Json> {
+pub fn lower_val(expr: &Expr, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) -> Option<Val> {
+    // One refusal for the whole expression, with all of it respelled:
+    // `!compact && checked` is `compact.not().and(checked)`, not two halves.
+    if let Some(s) = respell(expr, scope, cx).filter(|s| s.changed) {
+        refuse_spelling(expr, &s, cx, at, mode);
+        return None;
+    }
     match expr {
-        Expr::Lit(l) => lit(&l.lit).or_else(|| {
-            cx.refuse(at, mode.code_kind(), format!("the literal `{}` has no model form", tokens(expr)), expr.span());
-            None
-        }),
-        Expr::Paren(p) => lower(&p.expr, scope, cx, at, mode),
-        Expr::Group(g) => lower(&g.expr, scope, cx, at, mode),
+        Expr::Lit(l) => match lit(&l.lit) {
+            Some(v) => Some(Val::plain(v)),
+            None => {
+                cx.refuse(at, mode.code_kind(), format!("the literal `{}` has no model form", tokens(expr)), expr.span());
+                None
+            }
+        },
+        Expr::Paren(p) => lower_val(&p.expr, scope, cx, at, mode),
+        Expr::Group(g) => lower_val(&g.expr, scope, cx, at, mode),
         Expr::Block(b) if b.block.stmts.len() == 1 => match &b.block.stmts[0] {
-            syn::Stmt::Expr(e, None) => lower(e, scope, cx, at, mode),
+            syn::Stmt::Expr(e, None) => lower_val(e, scope, cx, at, mode),
             _ => refuse_code(expr, cx, at, mode),
         },
         Expr::Path(p) if p.qself.is_none() => path(&p.path, scope, cx, at, mode),
         Expr::Field(f) => field(f, scope, cx, at, mode),
         Expr::Unary(u) => match u.op {
-            UnOp::Not(_) => Some(json!({ "not": lower(&u.expr, scope, cx, at, mode)? })),
+            UnOp::Not(_) => Some(Val::plain(json!({ "not": lower(&u.expr, scope, cx, at, mode)? }))),
             UnOp::Neg(_) => match &*u.expr {
                 Expr::Lit(l) => match lit(&l.lit) {
                     Some(Json::Object(o)) if o.contains_key("number") => {
                         let n = o["number"].as_f64()?;
-                        Some(json!({ "number": number(-n) }))
+                        Some(Val::plain(json!({ "number": number(-n) })))
                     }
                     _ => refuse_code(expr, cx, at, mode),
                 },
@@ -86,58 +142,32 @@ pub fn lower(expr: &Expr, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) -> O
             _ => refuse_code(expr, cx, at, mode),
         },
         Expr::Binary(b) => {
-            let op = match b.op {
-                BinOp::And(_) => "and",
-                BinOp::Or(_) => "or",
-                BinOp::Eq(_) => "eq",
-                BinOp::Ne(_) => "ne",
-                _ => {
-                    cx.refuse(
-                        at,
-                        mode.code_kind(),
-                        format!(
-                            "`{}` computes: arithmetic and comparison wait for pass 2's expression language",
-                            tokens(expr)
-                        ),
-                        expr.span(),
-                    );
-                    return None;
-                }
+            let Some(op) = operator(&b.op) else {
+                let kind = if is_handle(&b.left, scope, cx) || is_handle(&b.right, scope, cx) {
+                    mode.handle_kind()
+                } else {
+                    mode.code_kind()
+                };
+                cx.refuse(
+                    at,
+                    kind,
+                    format!("`{}` computes: arithmetic and comparison wait for pass 2's expression language", tokens(expr)),
+                    expr.span(),
+                );
+                return None;
             };
             let l = lower(&b.left, scope, cx, at, mode);
             let r = lower(&b.right, scope, cx, at, mode);
-            let mut out = serde_json::Map::new();
-            out.insert(op.to_string(), json!([l?, r?]));
-            Some(Json::Object(out))
+            Some(Val::plain(form(op, vec![l?, r?])))
         }
-        Expr::MethodCall(m) => {
-            let method = m.method.to_string();
-            if m.args.is_empty() && m.turbofish.is_none() {
-                match method.as_str() {
-                    "is_some" => return Some(json!({ "is_set": lower(&m.receiver, scope, cx, at, mode)? })),
-                    "is_none" => {
-                        return Some(json!({ "not": { "is_set": lower(&m.receiver, scope, cx, at, mode)? } }))
-                    }
-                    "is_empty" => return Some(json!({ "is_empty": lower(&m.receiver, scope, cx, at, mode)? })),
-                    "into" => return lower(&m.receiver, scope, cx, at, mode),
-                    _ => {}
-                }
-            }
-            cx.refuse(
-                at,
-                mode.code_kind(),
-                format!("calls the method `.{method}()`, which is code; only `.is_some()`, `.is_none()`, `.is_empty()` and `.into()` lower"),
-                m.method.span(),
-            );
-            None
-        }
+        Expr::MethodCall(m) => method(m, scope, cx, at, mode),
         Expr::Call(c) => {
             let name = match &*c.func {
                 Expr::Path(p) => p.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default(),
                 _ => String::new(),
             };
             if name == "Some" && c.args.len() == 1 {
-                return lower(&c.args[0], scope, cx, at, mode);
+                return lower_val(&c.args[0], scope, cx, at, mode);
             }
             if SIGNAL_MAKERS.contains(&name.as_str()) {
                 cx.refuse(at, ReasonKind::NeedsSignals, "local state: needs pass-2 declarative signals", c.func.span());
@@ -161,8 +191,12 @@ pub fn lower(expr: &Expr, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) -> O
             };
             let cond = lower(&i.cond, scope, cx, at, mode);
             let then = block_value(&i.then_branch, scope, cx, at, mode);
-            let otherwise = lower(else_branch, scope, cx, at, mode);
-            Some(json!({ "select": [cond?, then?, otherwise?] }))
+            let otherwise = lower_val(else_branch, scope, cx, at, mode);
+            let (cond, then, otherwise) = (cond?, then?, otherwise?);
+            Some(Val {
+                handle: then.handle || otherwise.handle,
+                json: form("select", vec![cond, then.json, otherwise.json]),
+            })
         }
         Expr::Macro(m) => {
             let name = m.mac.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
@@ -191,6 +225,257 @@ pub fn lower(expr: &Expr, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) -> O
             None
         }
         _ => refuse_code(expr, cx, at, mode),
+    }
+}
+
+/// `{op: [args…]}`.
+fn form(op: &str, args: Vec<Json>) -> Json {
+    let mut out = serde_json::Map::new();
+    out.insert(op.to_string(), Json::Array(args));
+    Json::Object(out)
+}
+
+/// The format's name for a Rust operator with a form.
+fn operator(op: &BinOp) -> Option<&'static str> {
+    Some(match op {
+        BinOp::And(_) => "and",
+        BinOp::Or(_) => "or",
+        BinOp::Eq(_) => "eq",
+        BinOp::Ne(_) => "ne",
+        _ => return None,
+    })
+}
+
+/// How many operands the combinator `method` takes, when it is one.
+fn combinator(method: &str) -> Option<usize> {
+    Some(match method {
+        "not" | "is_some" | "is_empty" => 0,
+        "and" | "or" | "eq" | "ne" => 1,
+        "select" => 2,
+        _ => return None,
+    })
+}
+
+/// A method call: a combinator on a handle, `.is_some()` or `.is_empty()`
+/// on a plain value, or `.into()`. [`respell`] has already refused a
+/// combinator on a plain value and an operator on a handle.
+fn method(m: &syn::ExprMethodCall, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) -> Option<Val> {
+    let name = m.method.to_string();
+    if m.turbofish.is_none() {
+        if name == "into" && m.args.is_empty() {
+            return lower_val(&m.receiver, scope, cx, at, mode);
+        }
+        if name == "clone" && m.args.is_empty() && is_item_read(&m.receiver, scope) {
+            return lower_val(&m.receiver, scope, cx, at, mode);
+        }
+        if combinator(&name) == Some(m.args.len()) {
+            let recv = lower_val(&m.receiver, scope, cx, at, mode);
+            let args: Vec<Option<Json>> = m.args.iter().map(|a| lower(a, scope, cx, at, mode)).collect();
+            let recv = recv?;
+            let json = match name.as_str() {
+                "not" => json!({ "not": recv.json }),
+                "is_some" => json!({ "is_set": recv.json }),
+                "is_empty" => json!({ "is_empty": recv.json }),
+                op => {
+                    let mut operands = vec![recv.json];
+                    operands.extend(args.into_iter().collect::<Option<Vec<Json>>>()?);
+                    form(op, operands)
+                }
+            };
+            return Some(Val { json, handle: recv.handle });
+        }
+    }
+    if is_handle(&m.receiver, scope, cx) {
+        cx.refuse(
+            at,
+            mode.handle_kind(),
+            format!(
+                "calls `.{name}()` on the reactive value `{}`; what a declarative body may call on one is the combinators: {COMBINATORS}",
+                tokens(&m.receiver)
+            ),
+            m.method.span(),
+        );
+    } else {
+        cx.refuse(
+            at,
+            mode.code_kind(),
+            format!("calls the method `.{name}()`, which is code; only `.is_some()`, `.is_empty()` and `.into()` lower on a plain value, and `.clone()` on a loop item"),
+            m.method.span(),
+        );
+    }
+    None
+}
+
+/// An expression in the spelling that lowers.
+struct Spelled {
+    text: String,
+    handle: bool,
+    /// Whether `text` differs in kind from what was written: a read
+    /// dropped, an operator turned into a combinator, or the reverse.
+    changed: bool,
+    /// Whether a method can be called on `text` as it stands.
+    atom: bool,
+}
+
+impl Spelled {
+    fn receiver(&self) -> String {
+        if self.atom {
+            self.text.clone()
+        } else {
+            format!("({})", self.text)
+        }
+    }
+}
+
+/// How `expr` is spelled in the subset, for the operators, combinators and
+/// reads whose spelling depends on what is a handle. `None` when `expr` has
+/// no spelling, which its own refusal explains.
+fn respell(expr: &Expr, scope: &Scope, cx: &Cx) -> Option<Spelled> {
+    let sp = |text: String, handle: bool, changed: bool, atom: bool| Some(Spelled { text, handle, changed, atom });
+    match expr {
+        Expr::Paren(p) => respell(&p.expr, scope, cx),
+        Expr::Group(g) => respell(&g.expr, scope, cx),
+        Expr::Block(b) => block_expr(&b.block).and_then(|e| respell(e, scope, cx)),
+        Expr::Path(p) => sp(tokens(expr), p.path.get_ident().is_some_and(|i| name_is_handle(&i.to_string(), scope, cx)), false, true),
+        Expr::Unary(u) if matches!(u.op, UnOp::Not(_)) => {
+            let e = respell(&u.expr, scope, cx)?;
+            if e.handle {
+                sp(format!("{}.not()", e.receiver()), true, true, true)
+            } else {
+                sp(format!("!{}", e.receiver()), false, e.changed, false)
+            }
+        }
+        Expr::Binary(b) => {
+            let op = operator(&b.op)?;
+            let (l, r) = (respell(&b.left, scope, cx)?, respell(&b.right, scope, cx)?);
+            if l.handle {
+                sp(format!("{}.{op}({})", l.receiver(), r.text), true, true, true)
+            } else if r.handle {
+                // The receiver must be the handle; these four commute.
+                sp(format!("{}.{op}({})", r.receiver(), l.text), true, true, true)
+            } else {
+                sp(format!("{} {} {}", l.receiver(), tokens(&b.op), r.receiver()), false, l.changed || r.changed, false)
+            }
+        }
+        Expr::MethodCall(m) if m.turbofish.is_none() => {
+            let recv = respell(&m.receiver, scope, cx)?;
+            let args = m.args.iter().map(|a| respell(a, scope, cx)).collect::<Option<Vec<_>>>()?;
+            let name = m.method.to_string();
+            let changed = recv.changed || args.iter().any(|a| a.changed);
+            match (name.as_str(), args.as_slice()) {
+                // A read, or a copy of what is already `Copy`.
+                ("get" | "get_untracked" | "peek" | "clone", []) if recv.handle => {
+                    sp(recv.text, true, true, recv.atom)
+                }
+                ("clone", []) if is_item_read(&m.receiver, scope) => sp(format!("{}.clone()", recv.text), false, false, true),
+                ("is_none", []) if recv.handle => sp(format!("{}.is_some().not()", recv.receiver()), true, true, true),
+                ("is_none", []) => sp(format!("!{}.is_some()", recv.receiver()), false, true, false),
+                ("into", []) => sp(format!("{}.into()", recv.receiver()), recv.handle, changed, true),
+                ("is_some" | "is_empty", []) => sp(format!("{}.{name}()", recv.receiver()), recv.handle, changed, true),
+                (_, _) if combinator(&name) == Some(args.len()) && recv.handle => {
+                    let list: Vec<&str> = args.iter().map(|a| a.text.as_str()).collect();
+                    sp(format!("{}.{name}({})", recv.receiver(), list.join(", ")), true, changed, true)
+                }
+                // A combinator on a plain value: the operators.
+                ("not", []) => sp(format!("!{}", recv.receiver()), false, true, false),
+                ("select", [a, b]) => {
+                    sp(format!("if {} {{ {} }} else {{ {} }}", recv.text, a.text, b.text), a.handle || b.handle, true, false)
+                }
+                (op @ ("and" | "or" | "eq" | "ne"), [a]) => {
+                    if a.handle {
+                        return sp(format!("{}.{op}({})", a.receiver(), recv.text), true, true, true);
+                    }
+                    let rust = match op {
+                        "and" => "&&",
+                        "or" => "||",
+                        "eq" => "==",
+                        _ => "!=",
+                    };
+                    sp(format!("{} {rust} {}", recv.receiver(), a.receiver()), false, true, false)
+                }
+                _ => None,
+            }
+        }
+        Expr::If(i) if !matches!(&*i.cond, Expr::Let(_)) => {
+            let cond = respell(&i.cond, scope, cx)?;
+            let then = block_expr(&i.then_branch).and_then(|e| respell(e, scope, cx))?;
+            let otherwise = respell(&i.else_branch.as_ref()?.1, scope, cx)?;
+            if cond.handle {
+                return sp(format!("{}.select({}, {})", cond.receiver(), then.text, otherwise.text), true, true, true);
+            }
+            sp(
+                format!("if {} {{ {} }} else {{ {} }}", cond.text, then.text, otherwise.text),
+                then.handle || otherwise.handle,
+                cond.changed || then.changed || otherwise.changed,
+                false,
+            )
+        }
+        // A literal, a loop item's field, a call: plain, and lowered (or
+        // refused) as written.
+        _ => sp(tokens(expr), false, false, matches!(expr, Expr::Lit(_) | Expr::Field(_) | Expr::Call(_))),
+    }
+}
+
+fn refuse_spelling(expr: &Expr, s: &Spelled, cx: &mut Cx, at: &str, mode: Mode) {
+    let written = tokens(expr);
+    let (kind, message) = if !s.handle {
+        (mode.code_kind(), format!("`{written}` on plain values is plain Rust: write `{}`", s.text))
+    } else if s.text.contains('(') {
+        (
+            ReasonKind::ReactiveRead,
+            format!("`{written}` reads a reactive value once; the combinator that follows it is `{}`", s.text),
+        )
+    } else {
+        (
+            ReasonKind::ReactiveRead,
+            format!(
+                "`{written}` reads a reactive value once; pass `{}` itself, and build conditions from it with the combinators: {COMBINATORS}",
+                s.text
+            ),
+        )
+    };
+    cx.refuse(at, kind, message, expr.span());
+}
+
+/// Whether the name is bound to a `Reactive` handle.
+fn name_is_handle(name: &str, scope: &Scope, cx: &Cx) -> bool {
+    if scope.args.contains_key(name) || scope.slot_aliases.contains_key(name) {
+        return false;
+    }
+    if let Some(v) = scope.aliases.get(name) {
+        return v.handle;
+    }
+    if scope.items.iter().any(|i| i == name) {
+        return false;
+    }
+    match cx.lets.get(name) {
+        Some(v) => v.as_ref().is_some_and(|v| v.handle),
+        None => cx.handles.contains(name),
+    }
+}
+
+/// Whether `expr` reads a loop item or one of its fields. Such a read may
+/// be written `.clone()`, which is the same read: a row holds its item by
+/// value, so a second use of a `String` needs a copy to compile.
+fn is_item_read(expr: &Expr, scope: &Scope) -> bool {
+    let named = |e: &Expr| matches!(e, Expr::Path(p) if p.path.get_ident().is_some_and(|i| scope.items.iter().any(|n| i == n)));
+    match expr {
+        Expr::Paren(p) => is_item_read(&p.expr, scope),
+        Expr::Field(f) => named(&f.base),
+        _ => named(expr),
+    }
+}
+
+/// Whether `expr` is a handle, as far as the subset's spellings tell.
+fn is_handle(expr: &Expr, scope: &Scope, cx: &Cx) -> bool {
+    respell(expr, scope, cx).is_some_and(|s| s.handle)
+}
+
+/// The one expression a block is, if it is one.
+fn block_expr(b: &syn::Block) -> Option<&Expr> {
+    match b.stmts.as_slice() {
+        [syn::Stmt::Expr(e, None)] => Some(e),
+        _ => None,
     }
 }
 
@@ -264,27 +549,27 @@ pub fn number(n: f64) -> Json {
     }
 }
 
-fn path(p: &syn::Path, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) -> Option<Json> {
+fn path(p: &syn::Path, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) -> Option<Val> {
     if let Some(ident) = p.get_ident() {
         let name = ident.to_string();
         if let Some(i) = scope.args.get(&name) {
-            return Some(json!({ "arg": i }));
+            return Some(Val::plain(json!({ "arg": i })));
         }
         if let Some(v) = scope.aliases.get(&name) {
             return Some(v.clone());
         }
         if let Some(slot) = scope.slot_aliases.get(&name) {
-            return Some(json!({ "prop": slot }));
+            return Some(Val::plain(json!({ "prop": slot })));
         }
         if scope.items.iter().any(|i| *i == name) {
-            return Some(json!({ "item": name }));
+            return Some(Val::plain(json!({ "item": name })));
         }
         if let Some(v) = cx.lets.get(&name) {
             // A refused `let` was reported where it was bound.
             return v.clone();
         }
         if cx.props.contains_key(&name) {
-            return Some(json!({ "prop": name }));
+            return Some(Val { handle: cx.handles.contains(&name), json: json!({ "prop": name }) });
         }
         if name == "None" {
             cx.refuse(at, mode.code_kind(), "`None`: leave an optional prop unset instead", ident.span());
@@ -299,7 +584,7 @@ fn path(p: &syn::Path, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) -> Opti
         return None;
     }
     match path_literal(p) {
-        Some(Ok(v)) => Some(v),
+        Some(Ok(v)) => Some(Val::plain(v)),
         Some(Err(message)) => {
             cx.refuse(at, ReasonKind::ChoiceNotEnumerable, message, p.span());
             None
@@ -358,7 +643,7 @@ pub fn pascal_choices(v: &mut Json) {
     }
 }
 
-fn field(f: &syn::ExprField, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) -> Option<Json> {
+fn field(f: &syn::ExprField, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) -> Option<Val> {
     let syn::Member::Named(member) = &f.member else {
         return refuse_code(&Expr::Field(f.clone()), cx, at, mode);
     };
@@ -366,7 +651,7 @@ fn field(f: &syn::ExprField, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) -
         if let Some(ident) = p.path.get_ident() {
             let name = ident.to_string();
             if scope.items.iter().any(|i| *i == name) {
-                return Some(json!({ "item": name, "field": member.to_string() }));
+                return Some(Val::plain(json!({ "item": name, "field": member.to_string() })));
             }
         }
     }
@@ -379,17 +664,17 @@ fn field(f: &syn::ExprField, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) -
     None
 }
 
-fn block_value(b: &syn::Block, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) -> Option<Json> {
-    match b.stmts.as_slice() {
-        [syn::Stmt::Expr(e, None)] => lower(e, scope, cx, at, mode),
-        _ => {
+fn block_value(b: &syn::Block, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) -> Option<Val> {
+    match block_expr(b) {
+        Some(e) => lower_val(e, scope, cx, at, mode),
+        None => {
             cx.refuse(at, mode.code_kind(), "an `if` branch that is not one value", b.span());
             None
         }
     }
 }
 
-fn refuse_code(expr: &Expr, cx: &mut Cx, at: &str, mode: Mode) -> Option<Json> {
+fn refuse_code(expr: &Expr, cx: &mut Cx, at: &str, mode: Mode) -> Option<Val> {
     cx.refuse(at, mode.code_kind(), format!("`{}` is code the format has no form for", tokens(expr)), expr.span());
     None
 }

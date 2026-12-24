@@ -334,7 +334,12 @@ pub fn props(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///   pure `let`s and one `ui!` call over data props. When it can't, each
 ///   reason is a compile error at the code that causes it; a choice prop
 ///   whose type isn't a `#[derive(PropControl)]` enum or a
-///   `component_styles!` axis fails with `choice_not_enumerable`. A
+///   `component_styles!` axis fails with `choice_not_enumerable`. A prop
+///   is a `Reactive` handle, so expressions over one are combinators
+///   (`checked.not()`, `active.eq(id)`, `compact.select(a, b)`): reading
+///   it fails with `reactive_read`, naming the one to write, and giving it
+///   to a prop read once at mount (`autofocus`) with `set_once_reactive`,
+///   which `#[prop(static)]` settles. A
 ///   catalog build registers the definition; every component, opted in
 ///   or not, registers its verdict.
 #[proc_macro_attribute]

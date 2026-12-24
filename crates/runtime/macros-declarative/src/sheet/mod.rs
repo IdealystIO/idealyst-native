@@ -8,8 +8,9 @@
 //! the slot call names the sheet as `<Type>.<slot>`, and each call chained
 //! after it binds one axis. `.set(v)` binds the axis whose generated type
 //! `v` has (`tone: BadgeTone` → `tone`), `.raw("tone", "danger")` binds the
-//! named axis to that key, and `.tone(v)` (a per-axis setter) binds the
-//! axis it names; all three give the same JSON. A `.set` whose value's type
+//! named axis to that key, and `.tone(v)` (the per-axis setter
+//! `component_styles!` generates) binds the axis it names; all three give
+//! the same JSON. A `.set` whose value's type
 //! the source doesn't say, and any other style expression, is
 //! `sheet_not_data`. The
 //! styles type is recorded so `#[component(declarative)]` can require its
@@ -183,7 +184,7 @@ fn axis_call(m: &syn::ExprMethodCall, styles: &str, scope: &Scope, cx: &mut Cx, 
                 None
             }
         },
-        (_, [v]) => {
+        (_, [v]) if has_axis_setter(&method) => {
             let v = value::lower(v, scope, cx, at, Mode::Value)?;
             Some((method, v))
         }
@@ -199,6 +200,21 @@ fn axis_call(m: &syn::ExprMethodCall, styles: &str, scope: &Scope, cx: &mut Cx, 
             None
         }
     }
+}
+
+/// `SlotStyle`'s own methods, plus the prelude's that take one receiver
+/// and could be called on it. A generated per-axis setter is a trait
+/// method, so one of these names would never reach it.
+const SLOT_STYLE_METHODS: &[&str] = &[
+    "new", "set", "raw", "raw_with", "values", "overridden", "inline", "inline_with", "sheet", "is_reactive",
+    "into_style_application", "into", "try_into",
+];
+
+/// Whether `component_styles!` generates a setter named after the axis
+/// `axis` (`.tone(v)`). The macro, this lowering and codegen all ask here.
+/// An axis without one is bound with `.set(v)` or `.raw(axis, key)`.
+pub fn has_axis_setter(axis: &str) -> bool {
+    !SLOT_STYLE_METHODS.contains(&axis)
 }
 
 fn str_lit(e: &Expr) -> Option<String> {
@@ -219,8 +235,8 @@ fn axis_of_type(styles: &str, ty: &str) -> Option<String> {
 /// The type name (its last path segment) of a body value, where the source
 /// says it: a variant path (`BadgeTone::Danger` → `BadgeTone`), a prop
 /// declared with a choice type, a `let` of one of these (or with a type
-/// written on it), and an `if`/`match` whose branches all agree. `None`
-/// when the source doesn't say.
+/// written on it), and a `.select(a, b)`, `if` or `match` whose branches all
+/// agree. `None` when the source doesn't say.
 pub(crate) fn type_of(e: &Expr, cx: &Cx) -> Option<String> {
     match e {
         Expr::Paren(p) => type_of(&p.expr, cx),
@@ -240,6 +256,11 @@ pub(crate) fn type_of(e: &Expr, cx: &Cx) -> Option<String> {
             }
             cx.choice_types.iter().find(|c| c.at == name).map(|c| c.name.clone())
         }
+        Expr::MethodCall(m) if m.method == "select" && m.args.len() == 2 => {
+            let then = type_of(&m.args[0], cx)?;
+            (type_of(&m.args[1], cx)? == then).then_some(then)
+        }
+        Expr::MethodCall(m) if m.method == "into" && m.args.is_empty() => type_of(&m.receiver, cx),
         Expr::If(i) => {
             let then = block_type(&i.then_branch, cx)?;
             let (_, els) = i.else_branch.as_ref()?;

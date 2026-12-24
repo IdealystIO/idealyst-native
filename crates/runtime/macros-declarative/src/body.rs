@@ -21,7 +21,7 @@
 //! per file, so ids from the walk are as good as `ui!`'s own element
 //! numbers and also cover `if`, `match`, `for` and slot nodes.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use proc_macro2::Span;
 use runtime_macros_parse::{MatchArm, Prop, Ui, UiNode};
@@ -29,7 +29,7 @@ use serde_json::{json, Map, Value as Json};
 use syn::spanned::Spanned;
 use syn::{Expr, Pat, Stmt};
 
-use crate::value::{self, tokens, Mode};
+use crate::value::{self, tokens, Mode, Val};
 use crate::{action, not_data, sheet, ChoiceUse, Reason, ReasonKind};
 
 /// What a prop is to the body.
@@ -47,8 +47,11 @@ pub enum PropRole {
 pub struct Cx {
     pub component: String,
     pub props: BTreeMap<String, PropRole>,
+    /// The props that are `Reactive` handles in the body (`props`' module
+    /// docs), which only combinators may build an expression from.
+    pub handles: BTreeSet<String>,
     /// Each pure `let`'s lowered value; `None` for one already refused.
-    pub lets: HashMap<String, Option<Json>>,
+    pub lets: HashMap<String, Option<Val>>,
     /// The type name of a `let` whose source says it (`sheet::type_of`),
     /// for `.set(v)` style bindings.
     pub let_types: HashMap<String, String>,
@@ -67,6 +70,7 @@ impl Cx {
         Cx {
             component: component.to_string(),
             props: BTreeMap::new(),
+            handles: BTreeSet::new(),
             lets: HashMap::new(),
             let_types: HashMap::new(),
             reasons: Vec::new(),
@@ -94,8 +98,8 @@ impl Cx {
 pub struct Scope {
     /// Loop items (`for tab in …`).
     pub items: Vec<String>,
-    /// `if let Some(x) = e`: `x` reads `e`.
-    pub aliases: HashMap<String, Json>,
+    /// `if let Some(x) = e`: `x` reads `e`, and is a handle when `e` is.
+    pub aliases: HashMap<String, Val>,
     /// `if let Some(x) = slot`: `x` places the slot.
     pub slot_aliases: HashMap<String, String>,
     /// A handler closure's parameters, by position.
@@ -253,7 +257,7 @@ fn let_binding(local: &syn::Local, cx: &mut Cx) {
     if let Some(ty) = written.or_else(|| sheet::type_of(&init.expr, cx)) {
         cx.let_types.insert(name.clone(), ty);
     }
-    let v = value::lower(&init.expr, &Scope::default(), cx, &name, Mode::Let);
+    let v = value::lower_val(&init.expr, &Scope::default(), cx, &name, Mode::Let);
     cx.lets.insert(name, v);
 }
 
@@ -371,7 +375,8 @@ fn if_let(l: &syn::ExprLet, inner: &mut Scope, cx: &mut Cx) -> Option<Json> {
             return None;
         }
     };
-    let scrut = value::lower(&l.expr, inner, cx, "if", Mode::Value)?;
+    let scrut = value::lower_val(&l.expr, inner, cx, "if", Mode::Value)?;
+    let json = scrut.json.clone();
     if let Some(x) = bound {
         // A slot prop bound by name places the slot.
         let slot = match &*l.expr {
@@ -383,11 +388,11 @@ fn if_let(l: &syn::ExprLet, inner: &mut Scope, cx: &mut Cx) -> Option<Json> {
                 inner.slot_aliases.insert(x, s);
             }
             None => {
-                inner.aliases.insert(x, scrut.clone());
+                inner.aliases.insert(x, scrut);
             }
         }
     }
-    Some(json!({ "is_set": scrut }))
+    Some(json!({ "is_set": json }))
 }
 
 fn arm_key(arm: &MatchArm, cx: &mut Cx) -> Option<String> {
@@ -441,6 +446,26 @@ fn primitive(prim: &str, name: &syn::Ident, props: &[Prop], children: Option<&[U
         }
         if let Some((kind, message)) = not_data::lookup(prim, &pname) {
             cx.refuse(&at, kind, message, p.name.span());
+            continue;
+        }
+        if pname != "style" && !pname.starts_with("on_") && mcp_catalog::is_set_once(prim, &pname) {
+            if let Some(v) = value::lower_val(&p.value, scope, cx, &at, Mode::Value) {
+                if v.handle {
+                    cx.refuse(
+                        &at,
+                        ReasonKind::SetOnceReactive,
+                        format!(
+                            "`{prim}` reads `{pname}` once, when it mounts, so it can't follow `{}`: mark that prop `#[prop(static)]`",
+                            tokens(&p.value)
+                        ),
+                        p.value.span(),
+                    );
+                    continue;
+                }
+                let mut v = v.json;
+                value::pascal_choices(&mut v);
+                out.insert(pname, v);
+            }
             continue;
         }
         if let Some(mut v) = prop_value(&pname, &p.value, scope, cx, &at) {
@@ -513,9 +538,47 @@ fn text_content(children: &[UiNode], scope: &Scope, cx: &mut Cx) -> Option<Json>
     }
 }
 
-/// An f-string (`"Hi {name}"`, `{{`/`}}` escaped) as `{"template": […]}`;
-/// a string with no hole as `{"text"}`.
+/// Whether `ui!` draws the literal `s` as it is written: it has no hole, so
+/// its braces are text, doubled ones included. A literal with a hole
+/// (`{name}`, `{item.field}`), or with what can only be a mistyped one
+/// (`{a.b.c}`, `{f()}`), is an f-string instead.
+///
+/// The rule is `ui!`'s own (`runtime-macros-expand`'s `parse_fstring`, which
+/// tests that the two agree). Codegen reads it to know which text has a
+/// spelling.
+pub fn is_verbatim(s: &str) -> bool {
+    let word = |s: &str| {
+        s.starts_with(|c: char| c.is_alphabetic() || c == '_') && s.chars().all(|c| c.is_alphanumeric() || c == '_')
+    };
+    let mut rest = s;
+    while let Some(i) = rest.find('{') {
+        rest = &rest[i + 1..];
+        if let Some(after) = rest.strip_prefix('{') {
+            rest = after;
+            continue;
+        }
+        let Some(end) = rest.find('}') else { return true };
+        let name = rest[..end].split(':').next().unwrap_or_default();
+        // The leading word, and what follows it.
+        let next = name.find(|c: char| !(c.is_alphanumeric() || c == '_')).map(|i| name.split_at(i));
+        let hole = match next {
+            None => word(name),
+            Some((head, tail)) => word(head) && tail.starts_with(['.', '[', '(']),
+        };
+        if hole {
+            return false;
+        }
+        rest = &rest[end + 1..];
+    }
+    true
+}
+
+/// An f-string (`"Hi {name}"`, `{{`/`}}` escaped) as `{"template": […]}`; a
+/// string with no hole as `{"text"}`, as it is written ([`is_verbatim`]).
 fn template(s: &str, span: Span, scope: &Scope, cx: &mut Cx) -> Option<Json> {
+    if is_verbatim(s) {
+        return Some(json!({ "text": s }));
+    }
     let mut parts: Vec<Json> = Vec::new();
     let mut text = String::new();
     let mut chars = s.chars().peekable();
@@ -564,9 +627,6 @@ fn template(s: &str, span: Span, scope: &Scope, cx: &mut Cx) -> Option<Json> {
     if !ok {
         return None;
     }
-    if parts.is_empty() {
-        return Some(json!({ "text": text }));
-    }
     if !text.is_empty() {
         parts.push(Json::from(text));
     }
@@ -576,14 +636,9 @@ fn template(s: &str, span: Span, scope: &Scope, cx: &mut Cx) -> Option<Json> {
 /// An f-string hole as the expression it reads: `name` (a prop or a loop
 /// item) or `item.field` (G-3), each segment a plain identifier. `None`
 /// for anything else (a format spec, a call, an index, a raw identifier),
-/// which the caller refuses. The text comes from inside a string literal,
-/// so it is checked before an `Ident` is built from it: `Ident::new`
-/// panics on text that isn't an identifier.
-///
-/// `ui!` itself takes identifier holes only and refuses `{tab.label}`
-/// (`runtime-macros-expand`'s `parse_fstring`; its jsx peer test is
-/// `regression_text_fstring_field_path_is_error_like_ui`), so a component
-/// written with a field hole lowers but doesn't compile yet.
+/// which the caller refuses. These are the holes `ui!` takes. The text
+/// comes from inside a string literal, so it is checked before an `Ident`
+/// is built from it: `Ident::new` panics on text that isn't an identifier.
 fn hole_expr(hole: &str, span: Span) -> Option<Expr> {
     let segs: Vec<&str> = hole.split('.').collect();
     if segs.len() > 2 || !segs.iter().all(|s| !s.starts_with("r#") && syn::parse_str::<syn::Ident>(s).is_ok()) {

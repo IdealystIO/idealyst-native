@@ -234,9 +234,66 @@ rules:
   can see (`reactive-in-effect`). `unscoped` says the world-long life is
   meant, so neither speaks up there.
 
-`Reactive` has no `==`: compare `.get()` results. To branch on which kind
-a prop holds, match `prop.live()`, which copies the contents out as a
-`LiveValue<T>`.
+A component's body runs once, so `if checked.get() { … }` outside `ui!`
+fixes the answer for good. Two things follow a prop instead:
+
+**Combinators** make a handle from handles. Each operand after the first
+may be a plain value, a signal or another handle. The result is fixed when
+every operand is, and otherwise follows them; it belongs to the scope it
+is made in.
+
+| On | Method | Gives |
+|---|---|---|
+| `Reactive<bool>` | `a.not()`, `a.and(b)`, `a.or(b)` | `Reactive<bool>` |
+| `Reactive<bool>` | `a.select(x, y)`: `x` while true, else `y` | `Reactive<T>` |
+| `Reactive<T>`, `T: PartialEq` | `a.eq(b)`, `a.ne(b)` | `Reactive<bool>` |
+| `Reactive<Option<T>>` | `a.is_some()` | `Reactive<bool>` |
+| `Reactive<String>`, `Reactive<Vec<T>>` | `a.is_empty()` | `Reactive<bool>` |
+
+There is no `!a`, `a == b` or `a.is_none()`: write `a.not()`, `a.eq(b)`,
+`a.is_some().not()`.
+
+**`ui!` control flow** takes a handle where it takes a signal, by its
+type:
+
+```rust
+#[component]
+fn TabList(
+    #[prop(reactive)] tabs: Vec<TabItem>,
+    active: String,
+    title: Option<String>,
+    size: ListSize,
+) -> Element {
+    ui! {
+        view {
+            if tabs.is_empty().not() { text { "Pick one" } }
+            if let Some(title) = title { text { title } }
+            match size { ListSize::Sm => { text { "compact" } } _ => {} }
+            for tab in tabs, key = tab.id.clone() {
+                TabButton(on = active.eq(tab.id.clone()), label = tab.label.clone())
+            }
+        }
+    }
+}
+```
+
+- `if let Some(x) = prop` builds its branch when the prop goes from
+  `None` to `Some`, and drops it on the way back. A change of the value
+  inside keeps the branch: `x` is a `Reactive<T>` that follows it. `x`
+  belongs to the branch, so a copy kept outside panics as a stale handle
+  once the prop is `None`.
+- `match prop { … }` switches arms by value when no arm binds anything or
+  has a guard. The same spelling on a plain value is a Rust `match`.
+- `for x in prop, key = …` follows the list, reusing rows by key. A `Vec`
+  prop is a plain `Vec` unless it says `#[prop(reactive)]`.
+- `x` in a `for` is the row's own value, so `.clone()` a field that is
+  used twice.
+
+(`crates/runtime/vocabulary/tests/reactive_combinators.rs`.)
+
+`Reactive` has no `==`, because two handles compare unlike their values.
+To branch on which kind a prop holds, match `prop.live()`, which copies
+the contents out as a `LiveValue<T>`.
 
 `LiveValue<T>` is the same choice as owned data: `Clone`, no world needed,
 no scope. `rx!` builds one, and data structs hold them (`SelectOption`,

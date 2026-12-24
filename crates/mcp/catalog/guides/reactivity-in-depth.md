@@ -87,6 +87,21 @@ A read after the owning scope dropped panics with
 `r.live()` (`LiveValue::Static(v)` / `LiveValue::Dynamic(f)`), never on
 the handle; there is no `==` on a `Reactive`.
 
+**Expressions over props are combinators.** `a.not()`, `a.and(b)`, `a.or(b)`,
+`a.eq(b)`, `a.ne(b)`, `a.is_some()`, `a.is_empty()` and `on.select(x, y)` on a
+`Reactive` give a `Reactive` that follows its operands (each may be a plain
+value, a signal or another handle). In `ui!`, `if`, `if let Some(x) = title`,
+`match size { … }` and `for tab in tabs` (a `#[prop(reactive)]` list) take a
+prop as it is and follow it:
+
+```rust
+ui! {
+    if tabs.is_empty().not() { text { "Pick one" } }
+    if let Some(title) = title { text { title } }   // `title` is a Reactive<String>
+    TabButton(on = active.eq("home"), size = compact.select(TabSize::Sm, TabSize::Md))
+}
+```
+
 Data that is built outside a build or kept past it (a `SelectOption` in a
 `Signal<Vec<…>>`, rows built when a fetch lands) holds `LiveValue<T>`, the
 owned form: `Clone`, no world needed, alive as long as what holds it. Its

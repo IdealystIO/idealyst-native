@@ -106,6 +106,44 @@ fn slots_resolve_their_declared_sheets_with_typed_axes() {
     assert_eq!(SegSelected::from(true), SegSelected::On);
 }
 
+/// The generated per-axis setters: `.density(v)` is `.set(v)` naming the
+/// axis, and an on/off axis takes any bool source, live ones included.
+#[test]
+fn per_axis_setters_take_what_set_takes_and_on_off_axes_any_bool() {
+    use runtime_vocabulary::glue::{signal, LiveValue, Reactive};
+    reset();
+    let key = |s: runtime_vocabulary::glue::SlotStyle<SegStyles>, axis: &str| {
+        let live = s.is_reactive();
+        let app = app_of(s.into_style_prop());
+        let value = app.variants.0.iter().find(|(a, _)| *a == axis).map(|(_, v)| v.to_string());
+        (value.unwrap_or_default(), live)
+    };
+    let density = |s| key(s, "density");
+    let selected = |s| key(s, "selected");
+    let world = runtime_world::World::new();
+    world.enter(|| {
+        assert_eq!(density(SegStyles::track().density(SegDensity::Compact)), ("compact".into(), false));
+        let d: Reactive<SegDensity> = signal(SegDensity::Compact).into();
+        assert_eq!(density(SegStyles::track().density(d)), ("compact".into(), true));
+        // A value picked by a condition is a source like any other.
+        let on: Reactive<bool> = signal(true).into();
+        let picked = on.select(SegDensity::Compact, SegDensity::Comfy);
+        assert_eq!(density(SegStyles::track().density(picked)), ("compact".into(), true));
+
+        assert_eq!(selected(SegStyles::segment().selected(SegSelected::On)), ("on".into(), false));
+        assert_eq!(selected(SegStyles::segment().selected(true)), ("on".into(), false));
+        assert_eq!(selected(SegStyles::segment().selected(on)), ("on".into(), true));
+        assert_eq!(selected(SegStyles::segment().selected(on.not())), ("off".into(), true));
+        assert_eq!(selected(SegStyles::segment().selected(d.eq(SegDensity::Compact))), ("on".into(), true));
+        // A fixed handle stays on the static, preminted path.
+        assert_eq!(selected(SegStyles::segment().selected(Reactive::Static(true))), ("on".into(), false));
+        assert_eq!(selected(SegStyles::segment().selected(LiveValue::Static(false))), ("off".into(), false));
+        let sig = signal(false);
+        assert_eq!(selected(SegStyles::segment().selected(sig)), ("off".into(), true));
+        assert_eq!(selected(SegStyles::segment().selected(sig.read_only())), ("off".into(), true));
+    });
+}
+
 #[test]
 fn restyle_reaches_every_slot_application_app_wide() {
     reset();

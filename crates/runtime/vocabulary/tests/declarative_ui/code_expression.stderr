@@ -1,5 +1,5 @@
-error: `Labelled` is not declarative: view.test_id: calls the method `.get()`, which is code; only `.is_some()`, `.is_none()`, `.is_empty()` and `.into()` lower
- --> tests/declarative_ui/code_expression.rs:9:32
+error: `Labelled` is not declarative: view.test_id: calls the function `make_id`, which is code
+ --> tests/declarative_ui/code_expression.rs:9:26
   |
-9 |     ui! { view(test_id = label.get()) }
-  |                                ^^^
+9 |     ui! { view(test_id = make_id("row")) }
+  |                          ^^^^^^^

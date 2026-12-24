@@ -379,10 +379,10 @@ fn set_and_per_axis_bindings_lower_to_the_same_json() {
 
     // A `let` of a select, and a `let` with its type written.
     let select = style_of(quote! { fn Badge(urgent: bool) -> Element {
-        let tone = if urgent { BadgeTone::Danger } else { BadgeTone::Neutral };
+        let tone = urgent.select(BadgeTone::Danger, BadgeTone::Neutral);
         ui! { view(style = BadgeStyles::root().set(tone)) } } });
     let per_axis = style_of(quote! { fn Badge(urgent: bool) -> Element {
-        let tone = if urgent { BadgeTone::Danger } else { BadgeTone::Neutral };
+        let tone = urgent.select(BadgeTone::Danger, BadgeTone::Neutral);
         ui! { view(style = BadgeStyles::root().tone(tone)) } } });
     assert_eq!(select, per_axis);
     assert_eq!(

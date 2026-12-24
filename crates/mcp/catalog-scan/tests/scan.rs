@@ -349,7 +349,7 @@ fn records_a_declarative_verdict_per_refusal_kind() {
         ("needs_signals", "pub fn NeedsSignals(value: Signal<bool>) -> Element { ui! { view() } }"),
         ("handle", "pub fn Handle(r: Ref<ViewHandle>) -> Element { ui! { view(bind = r) } }"),
         ("closure_child", "pub fn ClosureChild() -> Element { ui! { view { move || ui! { view() } } } }"),
-        ("code_expression", "pub fn CodeExpression(n: f32) -> Element { ui! { view(gap = n * 2.0) } }"),
+        ("code_expression", "pub fn CodeExpression() -> Element { ui! { view(gap = 4.0 * 2.0) } }"),
         ("event_returns_value", "pub fn EventReturnsValue(on_key: Rc<dyn Fn(u32) -> bool>) -> Element { ui! { view() } }"),
         (
             "borrowed_event",
@@ -361,6 +361,8 @@ fn records_a_declarative_verdict_per_refusal_kind() {
         ("unknown_primitive", "pub fn UnknownPrimitive() -> Element { ui! { view { portal(target) } } }"),
         ("impure_let", "pub fn ImpureLet(x: String) -> Element { let y = x.len(); ui! { view() } }"),
         ("animation", "pub fn Animation() -> Element { let a = animated!(0.0); ui! { view() } }"),
+        ("reactive_read", "pub fn ReactiveRead(n: f32) -> Element { ui! { view(gap = n * 2.0) } }"),
+        ("set_once_reactive", "pub fn SetOnceReactive(focused: bool) -> Element { ui! { text_input(autofocus = focused) } }"),
     ];
     let mut src = String::from(
         "#[derive(Clone, Copy, PartialEq, PropControl)]\npub enum Tone { Neutral, Danger }\n\n\

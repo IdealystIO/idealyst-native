@@ -271,7 +271,9 @@ pub fn prop_control(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// snippet and imported from the enum's own module. The control exists
 /// only under `design-live`, like [`prop_control`]; every build gets the
 /// `DeclarativeChoice` marker `#[component(declarative)]` checks a choice
-/// prop against, and a `catalog` build the enum's `ChoiceTypeEntry`.
+/// prop against and the `IntoValue` impl that lets a plain value stand
+/// where a live one may (`mode.eq(Mode::Compact)`), and a `catalog` build
+/// the enum's `ChoiceTypeEntry`.
 pub fn derive_prop_control(input: TokenStream) -> TokenStream {
     let input = parse_or_return!(input => syn::DeriveInput);
     let syn::Data::Enum(data) = &input.data else {
@@ -315,6 +317,7 @@ pub fn derive_prop_control(input: TokenStream) -> TokenStream {
     let declarative = finish(quote! {
         #[automatically_derived]
         impl ::runtime_vocabulary::declarative::DeclarativeChoice for #ty {}
+        ::runtime_vocabulary::__choice_value!(#ty);
         #catalog
     });
     if !cfg!(feature = "design-live") {

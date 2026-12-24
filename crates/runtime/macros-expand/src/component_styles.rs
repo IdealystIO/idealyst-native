@@ -41,6 +41,11 @@
 //!   `set_default`, else the declared default), and `AxisKey` tying it to
 //!   `FieldStyles`. Axis values of different components are different
 //!   types, so one component's value never fits another's slot.
+//! - `FieldAxes` — a trait with one setter per axis on
+//!   `SlotStyle<FieldStyles>`: `FieldStyles::input().appearance(v)` is
+//!   `.set(v)` with the axis named. An axis whose values are exactly `on`
+//!   and `off` takes any bool source (`.selected(checked)`). An axis named
+//!   like one of `SlotStyle`'s own methods gets no setter; `.set` works.
 //! - `FieldRestyle` — what a `restyle` closure receives: `s.input()` /
 //!   `s.label()` return the slot's `SlotRestyle`.
 //! - `FieldSlotStyles` — the per-instance overrides, one
@@ -411,6 +416,8 @@ pub fn emit(decl: ComponentStylesDecl, content_hash: u64) -> TokenStream2 {
     // ---- axis types ---------------------------------------------------------
     let mut axis_items = Vec::new();
     let mut axis_defs = Vec::new();
+    let mut axis_setters = Vec::new();
+    let mut axis_setter_impls = Vec::new();
     for axis in &axes {
         let axis_str = axis.name.to_string();
         let ty = format_ident!("{}{}", name, stylesheet::pascal(&axis.name));
@@ -459,8 +466,33 @@ pub fn emit(decl: ComponentStylesDecl, content_hash: u64) -> TokenStream2 {
         let is_bool = values_str.len() == 2
             && values_str.iter().any(|v| v == "on")
             && values_str.iter().any(|v| v == "off");
+        if runtime_macros_declarative::sheet::has_axis_setter(&axis_str) {
+            let axis_name = &axis.name;
+            let doc = if is_bool {
+                format!(
+                    "Select the `{axis_str}` axis: `true` is `on`. Takes any bool source, or a \
+                     [`{ty}`]; a live one re-applies the style when it changes."
+                )
+            } else {
+                format!(
+                    "Select the `{axis_str}` axis: a [`{ty}`], or a live source of one, which \
+                     re-applies the style when it changes."
+                )
+            };
+            axis_setters.push(quote! {
+                #[doc = #doc]
+                fn #axis_name(self, value: impl ::runtime_core::IntoVariantSource<#ty>) -> Self;
+            });
+            axis_setter_impls.push(quote! {
+                fn #axis_name(self, value: impl ::runtime_core::IntoVariantSource<#ty>) -> Self {
+                    self.set::<#ty, _>(value)
+                }
+            });
+        }
         let bool_impl = is_bool.then(|| {
             quote! {
+                ::runtime_vocabulary::__bool_axis!(#ty);
+
                 /// `true` → `on`, `false` → `off`.
                 impl ::core::convert::From<bool> for #ty {
                     fn from(on: bool) -> Self {
@@ -557,6 +589,7 @@ pub fn emit(decl: ComponentStylesDecl, content_hash: u64) -> TokenStream2 {
             // over its values (docs/specs/3868-design-primitives.md D-18).
             impl ::runtime_vocabulary::declarative::DeclarativeChoice for #ty {}
 
+            ::runtime_vocabulary::__choice_value!(#ty);
             ::runtime_vocabulary::__remote_keyed!(#ty, |v| v.0);
             #(#remote_keys)*
             #catalog
@@ -567,6 +600,27 @@ pub fn emit(decl: ComponentStylesDecl, content_hash: u64) -> TokenStream2 {
     let catalog = emit_catalog(&decl, &axes);
     #[cfg(not(feature = "catalog"))]
     let catalog = TokenStream2::new();
+
+    // Setters named after the axes. A trait because `SlotStyle` belongs to
+    // the vocabulary: no inherent method can be added to it from here.
+    let axes_trait = (!axis_setters.is_empty()).then(|| {
+        let axes_ty = format_ident!("{}Axes", name);
+        let doc = format!(
+            "One setter per axis of [`{styles_name}`] on its slot styles. Import it with \
+             `{styles_name}` to use them from another module."
+        );
+        quote! {
+            #[doc = #doc]
+            #[allow(dead_code)]
+            #vis trait #axes_ty: ::core::marker::Sized {
+                #(#axis_setters)*
+            }
+
+            impl #axes_ty for ::runtime_core::SlotStyle<#styles> {
+                #(#axis_setter_impls)*
+            }
+        }
+    });
 
     let styles_doc = format!(
         "The slot styles of `{name}`: the registry key its restyles, axis defaults and composed \
@@ -640,6 +694,8 @@ pub fn emit(decl: ComponentStylesDecl, content_hash: u64) -> TokenStream2 {
         }
 
         #(#axis_items)*
+
+        #axes_trait
 
         // The premint dump composes every linked component after building
         // the app (see `runtime_core::premint::PREMINT_COMPONENT_STYLES`).

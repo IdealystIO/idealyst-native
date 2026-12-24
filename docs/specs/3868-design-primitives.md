@@ -1780,8 +1780,8 @@ The rules, each a refusal reason when broken:
   returning values or taking borrowed payloads. The existing per-prop
   rules decide each prop's Rust type, unchanged (D-36): a prop is a
   `Reactive<T>` handle unless it is `#[prop(static)]` or its type is
-  one the wrap rule skips (handlers, `Element`, `Vec`, maps; the `SKIP`
-  list in `crates/runtime/macros-expand/src/props_attr.rs`), and
+  one the wrap rule skips (handlers, `Element`, `Vec`, maps; the
+  `NOT_WRAPPED` list in `crates/runtime/macros-declarative/src/props.rs`), and
   `#[prop(reactive)]` forces the wrap;
 - the body is pure `let` bindings followed by one `ui!` call, and no
   builder code (D-10). A `let` is allowed when its value is built only
@@ -2713,7 +2713,7 @@ yet; the manager files them once Nicho has read this version.
   the orphan rule, so `Event` holds its own unset state and its prop is
   never an `Option`. Follow `__ClosureSlot` and `__ViaHandler` for the
   autoref dispatch, and leave the primitives' `impl Fn` setters alone:
-  changing them breaks closure inference. The wrap rule's `SKIP` list
+  changing them breaks closure inference. The wrap rule's `NOT_WRAPPED` list
   matches by spelled name, so skip `Event` only when it has a type
   argument.
 

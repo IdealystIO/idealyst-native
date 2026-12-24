@@ -114,7 +114,7 @@ One catalog entry in full, by `kind` and `name` (see `name resolution`). The kin
 
 ### component
 
-Full record: docs, params, file/line, and its composes edges with resolution status. Also `declarative` (as in `list`), `placement` (`declarative`, or `native`: an opaque box drawn by its compiled preview) and, when it isn't declarative, `declarative_reasons`: `[{ at, kind, message }]`, where `kind` is one of `shape`, `needs_signals`, `handle`, `closure_child`, `code_expression`, `event_returns_value`, `borrowed_event`, `generic_type`, `builder_primitive`, `sheet_not_data`, `unknown_primitive`, `impure_let`, `choice_not_enumerable`, `animation`. `#[component(declarative)]` makes a no a compile error.
+Full record: docs, params, file/line, and its composes edges with resolution status. Also `declarative` (as in `list`), `placement` (`declarative`, or `native`: an opaque box drawn by its compiled preview) and, when it isn't declarative, `declarative_reasons`: `[{ at, kind, message }]`, where `kind` is one of `shape`, `needs_signals`, `handle`, `closure_child`, `code_expression`, `event_returns_value`, `borrowed_event`, `generic_type`, `builder_primitive`, `sheet_not_data`, `unknown_primitive`, `impure_let`, `choice_not_enumerable`, `animation`, `reactive_read`, `set_once_reactive`. `#[component(declarative)]` makes a no a compile error.
 
 ### primitive
 

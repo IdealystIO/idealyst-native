@@ -107,6 +107,12 @@ pub fn Banner(props: &BannerProps) -> Element {
 }
 ```
 
+Each axis also has a setter by name, `.emphasis(v)`, which takes what `.set`
+takes for it, and for an on/off axis a `bool`, a signal or a `Reactive<bool>`
+too (`.selected(active.eq(id))`). They are methods of the generated
+`BannerAxes` trait: import it to use them outside the module that declares
+the sheet. An axis named like a method below (`values`, `raw`, …) has none.
+
 `SlotStyle` also takes `.values(&shared)` (one `AxisValues` set shared by
 several slots), `.raw(axis, key)` for an axis read as a string,
 `.inline(rules)` / `.inline_with(|| rules)` for continuous values (a measured

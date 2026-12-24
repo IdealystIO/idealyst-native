@@ -42,27 +42,13 @@
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
 use syn::{
-    parse2, Data, DeriveInput, Fields, GenericArgument, PathArguments, PathSegment, Type,
+    parse2, Data, DeriveInput, Fields, GenericArgument, PathArguments, Type,
 };
 
-/// Outer type idents that are NOT reactive *data* — never wrapped.
-const SKIP: &[&str] = &[
-    // handlers
-    "Rc", "Arc", "Box", // (only matter when wrapping `dyn Fn`, but a
-    // smart-pointer prop is virtually always a handler/shared resource —
-    // wrapping it in Reactive is never what's wanted; override with
-    // `#[prop(reactive)]` in the rare case)
-    // `runtime_core::Handler`, the alias for `Rc<dyn Fn…>` that handler
-    // props are declared with (the skip is by spelling, so the alias
-    // needs its own entry)
-    "Handler",
-    // reactive sources (idempotent)
-    "Signal", "ReadSignal", "WriteSignal", "Reactive", "Rx", // imperative handles
-    "Ref", "Bound", "Bindable", "RefFill", "Action", // children / collections
-    "Element", "ChildList", "Vec", "HashMap", "BTreeMap", "HashSet",
-    // misc non-data
-    "PhantomData",
-];
+/// Which field types wrap by default. Shared with `inline_props`, so inline
+/// fn parameters wrap by the same rule, and with the declarative lowering,
+/// which has to know which props are handles.
+pub(crate) use runtime_macros_declarative::props::should_wrap;
 
 /// `#[props]` with its arguments. The one argument is `styles = FieldStyles`
 /// (a `component_styles!` type): the struct gains a `styles:
@@ -733,45 +719,6 @@ pub(crate) fn overlay_props_impl(_ty: &TokenStream2) -> TokenStream2 {
 /// Whether a field's outer type is a `Vec<…>`.
 fn is_vec(ty: &Type) -> bool {
     matches!(ty, Type::Path(tp) if tp.path.segments.last().is_some_and(|s| s.ident == "Vec"))
-}
-
-/// Default-wrap with a skip-list: returns true unless the type is a known
-/// non-reactive-data shape. Syntactic (the macro has tokens, not resolved
-/// types) — the same heuristic class as `.get()`-sniffing; a type alias
-/// hiding a skip-shape slips through and is corrected with `#[prop(static)]`.
-/// Shared with `inline_props` so inline fn parameters wrap by the same rule.
-pub(crate) fn should_wrap(ty: &Type) -> bool {
-    match ty {
-        Type::Path(tp) => {
-            let Some(seg) = tp.path.segments.last() else {
-                return true;
-            };
-            let name = seg.ident.to_string();
-            if SKIP.contains(&name.as_str()) {
-                return false;
-            }
-            if name == "Option" {
-                // Look through to the inner type: `Option<String>` wraps,
-                // `Option<Rc<dyn Fn…>>` does not.
-                return option_inner(seg).map(should_wrap).unwrap_or(true);
-            }
-            true
-        }
-        // Bare function pointers / references / tuples / etc. are never data.
-        _ => false,
-    }
-}
-
-/// The `T` in `Option<T>`.
-fn option_inner(seg: &PathSegment) -> Option<&Type> {
-    if let PathArguments::AngleBracketed(args) = &seg.arguments {
-        for arg in &args.args {
-            if let GenericArgument::Type(t) = arg {
-                return Some(t);
-            }
-        }
-    }
-    None
 }
 
 #[cfg(test)]

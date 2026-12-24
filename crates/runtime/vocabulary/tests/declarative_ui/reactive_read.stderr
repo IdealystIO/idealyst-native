@@ -1,0 +1,76 @@
+error: `Read` is not declarative: view.test_id: `label.get()` reads a reactive value once; pass `label` itself, and build conditions from it with the combinators: `.not()`, `.and(b)`, `.or(b)`, `.eq(b)`, `.ne(b)`, `.is_some()`, `.is_empty()` and `.select(a, b)`
+ --> tests/declarative_ui/reactive_read.rs:9:26
+  |
+9 |     ui! { view(test_id = label.get()) }
+  |                          ^^^^^
+
+error: `Negated` is not declarative: if: `!checked` reads a reactive value once; the combinator that follows it is `checked.not()`
+  --> tests/declarative_ui/reactive_read.rs:14:14
+   |
+14 |     ui! { if !checked { view() } }
+   |              ^
+
+error: `Compared` is not declarative: if: `active == tab` reads a reactive value once; the combinator that follows it is `active.eq(tab)`
+  --> tests/declarative_ui/reactive_read.rs:19:14
+   |
+19 |     ui! { if active == tab { view() } }
+   |              ^^^^^^
+
+error: `Unset` is not declarative: if: `title.is_none()` reads a reactive value once; the combinator that follows it is `title.is_some().not()`
+  --> tests/declarative_ui/reactive_read.rs:24:14
+   |
+24 |     ui! { if title.is_none() { view() } }
+   |              ^^^^^
+
+error: `Picked` is not declarative: view.test_id: `if compact { "dense" } else { "roomy" }` reads a reactive value once; the combinator that follows it is `compact.select("dense", "roomy")`
+  --> tests/declarative_ui/reactive_read.rs:29:26
+   |
+29 |     ui! { view(test_id = if compact { "dense" } else { "roomy" }) }
+   |                          ^^
+
+error[E0600]: cannot apply unary operator `!` to type `runtime_vocabulary::glue::Reactive<bool>`
+  --> tests/declarative_ui/reactive_read.rs:14:14
+   |
+14 |     ui! { if !checked { view() } }
+   |              ^^^^^^^^ cannot apply unary operator `!`
+   |
+note: `runtime_vocabulary::glue::Reactive<bool>` does not implement `Not`
+  --> src/glue.rs
+   |
+   | pub struct Reactive<T> {
+   | ^^^^^^^^^^^^^^^^^^^^^^ `runtime_vocabulary::glue::Reactive<bool>` is defined in another crate
+
+error[E0369]: binary operation `==` cannot be applied to type `runtime_vocabulary::glue::Reactive<std::string::String>`
+  --> tests/declarative_ui/reactive_read.rs:19:21
+   |
+19 |     ui! { if active == tab { view() } }
+   |              ------ ^^ --- runtime_vocabulary::glue::Reactive<std::string::String>
+   |              |
+   |              runtime_vocabulary::glue::Reactive<std::string::String>
+   |
+note: `runtime_vocabulary::glue::Reactive<std::string::String>` does not implement `PartialEq`
+  --> src/glue.rs
+   |
+   | pub struct Reactive<T> {
+   | ^^^^^^^^^^^^^^^^^^^^^^ `runtime_vocabulary::glue::Reactive<std::string::String>` is defined in another crate
+
+error[E0599]: no method named `is_none` found for struct `runtime_vocabulary::glue::Reactive<T>` in the current scope
+  --> tests/declarative_ui/reactive_read.rs:24:20
+   |
+24 |     ui! { if title.is_none() { view() } }
+   |                    ^^^^^^^
+   |
+help: there is a method `is_some` with a similar name
+   |
+24 -     ui! { if title.is_none() { view() } }
+24 +     ui! { if title.is_some() { view() } }
+   |
+
+error[E0308]: mismatched types
+  --> tests/declarative_ui/reactive_read.rs:29:29
+   |
+29 |     ui! { view(test_id = if compact { "dense" } else { "roomy" }) }
+   |                             ^^^^^^^ expected `bool`, found `Reactive<bool>`
+   |
+   = note: expected type `bool`
+            found struct `runtime_vocabulary::glue::Reactive<bool>`

@@ -19,6 +19,11 @@
 //! | `#[prop(label)]` | `"label": true` |
 //! | `///` on a parameter | `"doc"` |
 //!
+//! A data prop is a `Reactive` handle in the body unless it is
+//! `#[prop(static)]` or `#[prop(required)]`, or its type is one
+//! [`should_wrap`] leaves alone (a list, unless `#[prop(reactive)]`). It
+//! changes no JSON; [`value`] needs it to tell a handle from a plain value.
+//!
 //! Refused: a generic component (`generic_type`), `Signal`-family props
 //! (`needs_signals`), `Ref` props (`handle`), handlers taking a borrowed
 //! payload or returning a value, an explicit props struct (`shape`), and
@@ -99,6 +104,8 @@ fn prop(name: &str, pt: &syn::PatType, attr_defaults: &[(String, syn::Expr)], cx
     let mut updates = None;
     let mut label = false;
     let mut tone_group = "intent".to_string();
+    // What the attribute says of the prop's wrapping, over the type's rule.
+    let mut wrapped: Option<bool> = None;
     for attr in pt.attrs.iter().filter(|a| a.path().is_ident("prop")) {
         let parsed = attr.parse_nested_meta(|meta| {
             let key = meta.path.get_ident().map(|i| i.to_string()).unwrap_or_default();
@@ -113,6 +120,9 @@ fn prop(name: &str, pt: &syn::PatType, attr_defaults: &[(String, syn::Expr)], cx
                     });
                 }
                 "label" => label = true,
+                // A required prop is static: its field is the value itself.
+                "static" | "required" => wrapped = Some(false),
+                "reactive" => wrapped = Some(true),
                 "tone_group" => tone_group = meta.value()?.parse::<syn::LitStr>()?.value(),
                 _ => {
                     if meta.input.peek(syn::Token![=]) {
@@ -136,6 +146,9 @@ fn prop(name: &str, pt: &syn::PatType, attr_defaults: &[(String, syn::Expr)], cx
         }
     };
     cx.props.insert(name.to_string(), mapped.role.clone());
+    if mapped.role == PropRole::Value && wrapped.unwrap_or_else(|| is_reactive_type(&pt.ty) || should_wrap(&pt.ty)) {
+        cx.handles.insert(name.to_string());
+    }
 
     let mut o = Map::new();
     o.insert("name".into(), name.into());
@@ -342,6 +355,63 @@ fn single_name(ty: &Type) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// Outer type idents that are not reactive *data*: a prop of one keeps its
+/// type instead of becoming a `Reactive`.
+const NOT_WRAPPED: &[&str] = &[
+    // Handlers. `Rc`, `Arc` and `Box` only matter around a `dyn Fn`, but a
+    // smart-pointer prop is virtually always a handler or a shared
+    // resource, and `#[prop(reactive)]` overrides in the rare case.
+    // `Handler` is `runtime_core`'s alias for `Rc<dyn Fn…>`: the rule reads
+    // spellings, so the alias needs its own entry.
+    "Rc", "Arc", "Box", "Handler",
+    // Reactive sources (idempotent).
+    "Signal", "ReadSignal", "WriteSignal", "Reactive", "Rx",
+    // Imperative handles.
+    "Ref", "Bound", "Bindable", "RefFill", "Action",
+    // Children and collections.
+    "Element", "ChildList", "Vec", "HashMap", "BTreeMap", "HashSet",
+    // Not data.
+    "PhantomData",
+];
+
+/// Whether a prop of type `ty` is a `Reactive<ty>` by default: every type
+/// except the known non-data ones. The macros wrap `#[props]` fields and
+/// inline `#[component]` parameters by it, and this lowering reads it to
+/// know which props are handles.
+///
+/// Syntactic, since a macro has tokens and no resolved types: a type alias
+/// that hides a skipped type slips through, and `#[prop(static)]` corrects
+/// it.
+pub fn should_wrap(ty: &Type) -> bool {
+    match ty {
+        Type::Path(tp) => {
+            let Some(seg) = tp.path.segments.last() else { return true };
+            if seg.ident == "Option" {
+                // Looks through: `Option<String>` wraps, `Option<Rc<dyn
+                // Fn…>>` does not.
+                return option_inner(seg).map(should_wrap).unwrap_or(true);
+            }
+            !NOT_WRAPPED.contains(&seg.ident.to_string().as_str())
+        }
+        // Bare fn pointers, references and tuples are never data.
+        _ => false,
+    }
+}
+
+/// The `T` in `Option<T>`.
+fn option_inner(seg: &syn::PathSegment) -> Option<&Type> {
+    let PathArguments::AngleBracketed(args) = &seg.arguments else { return None };
+    args.args.iter().find_map(|a| match a {
+        GenericArgument::Type(t) => Some(t),
+        _ => None,
+    })
+}
+
+/// A prop declared `Reactive<T>` is a handle without being wrapped.
+fn is_reactive_type(ty: &Type) -> bool {
+    matches!(ty, Type::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "Reactive"))
 }
 
 /// A user type name (PascalCase, not one the table maps).

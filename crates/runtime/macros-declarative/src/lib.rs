@@ -34,9 +34,12 @@
 //! # The subset
 //!
 //! The body is pure `let` bindings followed by one `ui!` call (D-10). A
-//! `let` lowers by substitution at each use; an `if` value becomes
-//! `{"select": [cond, then, else]}`. Everything else is refused with one
-//! of the closed [`ReasonKind`]s. See the module docs of [`body`],
+//! `let` lowers by substitution at each use. A prop is a `Reactive`
+//! handle, so an expression over one is a chain of combinators
+//! (`compact.select(a, b)`, `checked.not()`), never a read; on plain
+//! values (a `#[prop(static)]` prop, a loop item) it is plain Rust
+//! (D-39). Everything else is refused with one of the closed
+//! [`ReasonKind`]s. See the module docs of [`body`],
 //! [`value`], [`action`] and [`props`] for each rule.
 //!
 //! Style sheets (`component_styles!`/`stylesheet!` bodies) and a node's
@@ -94,11 +97,17 @@ pub enum ReasonKind {
     ChoiceNotEnumerable,
     /// An animation beyond style transitions and `presence` (D-17).
     Animation,
+    /// A `.get()`, an operator or a method other than a combinator on a
+    /// prop handle (D-39).
+    ReactiveRead,
+    /// A prop handle given to a primitive prop that is read once, at mount
+    /// (D-38).
+    SetOnceReactive,
 }
 
 impl ReasonKind {
     /// Every kind, in §7's order.
-    pub const ALL: [ReasonKind; 14] = [
+    pub const ALL: [ReasonKind; 16] = [
         ReasonKind::Shape,
         ReasonKind::NeedsSignals,
         ReasonKind::Handle,
@@ -113,6 +122,8 @@ impl ReasonKind {
         ReasonKind::ImpureLet,
         ReasonKind::ChoiceNotEnumerable,
         ReasonKind::Animation,
+        ReasonKind::ReactiveRead,
+        ReasonKind::SetOnceReactive,
     ];
 
     /// The kind as the catalog and MCP spell it (`needs_signals`).
@@ -132,6 +143,8 @@ impl ReasonKind {
             ReasonKind::ImpureLet => "impure_let",
             ReasonKind::ChoiceNotEnumerable => "choice_not_enumerable",
             ReasonKind::Animation => "animation",
+            ReasonKind::ReactiveRead => "reactive_read",
+            ReasonKind::SetOnceReactive => "set_once_reactive",
         }
     }
 

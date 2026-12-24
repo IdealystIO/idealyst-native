@@ -2211,6 +2211,13 @@ fn emit_if(
             ];
             return emit_match_bindings(&l.expr, &arms, ctx, Bindings::Owned);
         }
+        // A bare path or field may be a `Reactive<Option<T>>` prop: its type
+        // decides, as it does for `if open`.
+        if let Some(pat) = some_pattern(&l.pat) {
+            if is_bare_place(&l.expr) {
+                return emit_if_some(&l.expr, &l.pat, pat, then_body, else_body, ctx);
+            }
+        }
         return emit_plain_if(cond, then_body, else_body, ctx);
     }
     // No structured `Derived<bool>` wire metadata: the reactive-call
@@ -2247,6 +2254,16 @@ fn emit_if(
         let then_expr = emit_block_as_primitive(then_body);
         let else_expr =
             else_body.map(emit_block_as_primitive).unwrap_or_else(empty_view_primitive);
+        // `if checked.not()`: a combinator's call gives a `Reactive<bool>`
+        // on a handle and a `bool` on a plain value, so its type picks the
+        // lowering. `when`'s own bound decides everything else, which keeps
+        // its error message for a condition that is no `bool`.
+        if is_combinator_call(cond) {
+            return quote! {
+                ::runtime_core::__IfOn::new(move || #cond)
+                    .__if(move || #then_expr, move || #else_expr)
+            };
+        }
         return quote! {
             ::runtime_core::when(move || #cond, move || #then_expr, move || #else_expr)
         };
@@ -2301,6 +2318,96 @@ fn emit_if(
         // element verbatim (a reactive `when`, or a single static node) and
         // makes a multi-node static branch a fragment.
         Ctx::Single => quote! { ::runtime_core::one_or_fragment(#dispatch) },
+    }
+}
+
+/// Whether a condition ends in a call named like one of `Reactive`'s
+/// combinators that give a `Reactive<bool>`.
+fn is_combinator_call(cond: &Expr) -> bool {
+    match cond {
+        Expr::Paren(p) => is_combinator_call(&p.expr),
+        Expr::Group(g) => is_combinator_call(&g.expr),
+        Expr::MethodCall(m) => matches!(
+            m.method.to_string().as_str(),
+            "not" | "and" | "or" | "eq" | "ne" | "is_some" | "is_empty"
+        ),
+        _ => false,
+    }
+}
+
+/// A path or field access with nothing called on it: the scrutinee shapes
+/// that may be a `Reactive` prop, whose type then decides.
+fn is_bare_place(expr: &Expr) -> bool {
+    match expr {
+        Expr::Paren(p) => is_bare_place(&p.expr),
+        Expr::Group(g) => is_bare_place(&g.expr),
+        Expr::Path(_) => true,
+        Expr::Field(f) => is_bare_place(&f.base),
+        _ => false,
+    }
+}
+
+/// What `Some(x)` / `Some(_)` binds: `Some(true)` for a name, `Some(false)`
+/// for `_`. `None` for any other pattern, which stays a plain `if let`.
+fn some_pattern(pat: &syn::Pat) -> Option<bool> {
+    let syn::Pat::TupleStruct(t) = pat else { return None };
+    if t.path.segments.last()?.ident != "Some" || t.elems.len() != 1 {
+        return None;
+    }
+    match &t.elems[0] {
+        syn::Pat::Wild(_) => Some(false),
+        syn::Pat::Ident(i)
+            if i.by_ref.is_none() && i.mutability.is_none() && i.subpat.is_none() =>
+        {
+            Some(true)
+        }
+        _ => None,
+    }
+}
+
+/// `if let Some(x) = place`, where `place` may be an `Option<T>` (a plain
+/// `if let`) or a `Reactive<Option<T>>` (a branch that follows whether there
+/// is a value, with `x` a handle on it). See `glue::__Scrut` for the shape:
+/// both halves are emitted, and the one the type rules out is unreachable.
+fn emit_if_some(
+    place: &Expr,
+    pat: &syn::Pat,
+    binds: bool,
+    then_body: &[UiNode],
+    else_body: Option<&[UiNode]>,
+    ctx: Ctx,
+) -> TokenStream2 {
+    // `Some(x)` takes the value, as a plain `if let` does; `Some(_)` only
+    // looks at it, so it works on a place that can't be moved out of.
+    let plain_cond: Expr = if binds {
+        syn::parse_quote!(let #pat = __s.__plain().__taker().__take(#place))
+    } else {
+        syn::parse_quote!(let #pat = *__s.__plain().__place())
+    };
+    let plain = emit_plain_if(&plain_cond, then_body, else_body, Ctx::Child);
+    let live_cond: Expr = syn::parse_quote!(let #pat = __o);
+    let live = emit_plain_if(&live_cond, then_body, else_body, Ctx::Child);
+    emit_scrut(place, quote! { __if_some(move |__o| #live) }, plain, ctx)
+}
+
+/// The two halves of a scrutinee whose type decides: `live` is the call on
+/// the live half (`__switch(…)` / `__if_some(…)`), `plain` an expression
+/// over `__s`. Both give a `Vec<Element>`.
+fn emit_scrut(place: &Expr, live: TokenStream2, plain: TokenStream2, ctx: Ctx) -> TokenStream2 {
+    let both = quote! {{
+        #[allow(unused_imports)]
+        use ::runtime_core::{__ScrutLive as _, __ScrutPlain as _};
+        // The half the type rules out is unreachable, and says so.
+        #[allow(unreachable_code, unused_variables)]
+        {
+            let __p = &(#place);
+            let __s = &::runtime_core::__Scrut(__p);
+            if __s.__is_live() { __s.__live().#live } else { #plain }
+        }
+    }};
+    match ctx {
+        Ctx::Child => both,
+        Ctx::Single => quote! { ::runtime_core::one_or_fragment(#both) },
     }
 }
 
@@ -2624,7 +2731,42 @@ fn emit_match_bindings(
         }};
     }
 
-    // Static `match` — no reactivity.
+    // Type-driven: a bare path or field may be a `Reactive<E>` prop, whose
+    // arm follows the value. Only for arms that bind nothing: a binding
+    // would borrow from the live value and take from the plain one.
+    if is_bare_place(scrutinee)
+        && arms.iter().all(|arm| arm.guard.is_none() && binds_nothing(&arm.pat))
+    {
+        let plain =
+            emit_static_match(&quote! { *__s.__plain().__place() }, arms, Ctx::Child);
+        let live = emit_static_match(&quote! { *__v }, arms, Ctx::Child);
+        return emit_scrut(scrutinee, quote! { __switch(move |__v| #live) }, plain, ctx);
+    }
+
+    emit_static_match(&quote! { #scrutinee }, arms, ctx)
+}
+
+/// Whether a pattern only tests: variants, constants and literals, with `_`
+/// for anything it leaves out. A lone name counts as a constant when it is
+/// written like one.
+fn binds_nothing(pat: &syn::Pat) -> bool {
+    match pat {
+        syn::Pat::Wild(_) | syn::Pat::Rest(_) | syn::Pat::Path(_) | syn::Pat::Lit(_) => true,
+        syn::Pat::Ident(i) => {
+            i.by_ref.is_none()
+                && i.mutability.is_none()
+                && i.subpat.is_none()
+                && i.ident.to_string().starts_with(char::is_uppercase)
+        }
+        syn::Pat::Or(o) => o.cases.iter().all(binds_nothing),
+        syn::Pat::Paren(p) => binds_nothing(&p.pat),
+        syn::Pat::TupleStruct(t) => t.elems.iter().all(binds_nothing),
+        _ => false,
+    }
+}
+
+/// Emit a plain Rust `match` over `scrutinee`.
+fn emit_static_match(scrutinee: &TokenStream2, arms: &[MatchArm], ctx: Ctx) -> TokenStream2 {
     match ctx {
         // Single-slot: one Element. Each arm coerced via IntoElement.
         Ctx::Single => {
@@ -4785,6 +4927,23 @@ mod tests {
         let out = parse_and_emit(quote! { text { "{a.b.c}" } });
         assert!(out.contains("compile_error"), "{out}");
         assert!(!out.contains("__idealyst_text_from_parts"), "{out}");
+    }
+
+    /// The declarative lowering (and design codegen, through it) has its own
+    /// copy of the rule for which literals are drawn as written.
+    #[test]
+    fn a_verbatim_literal_is_one_the_lowering_calls_verbatim() {
+        for lit in [
+            "plain", "50%", "{", "}", "use { to open", "{}", "{0}", "{ name }", "{.name}", "{a b}", "{{x}}", "No {{x} y",
+            "{name}", "{ a } {name}", "{{ {item.name}", "{n:>3}", "{n:?}", "{a.b.c}", "{a.}", "{v[0]}", "{x.y()}", "{f()}",
+            "{:>3}", "{a-b}", "a {b", "{é}", "{_x1}", "{name} {",
+        ] {
+            assert_eq!(
+                runtime_macros_declarative::body::is_verbatim(lit),
+                matches!(parse_fstring(lit), Ok(None)),
+                "{lit}"
+            );
+        }
     }
 
     #[test]

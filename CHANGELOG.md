@@ -2365,6 +2365,39 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Combinators on `Reactive`, and `ui!` control flow that follows a prop**
+  (`runtime-vocabulary`, `runtime-macros-expand` minor; #3909). A body runs
+  once, so `!checked` or `a == b` on a prop had no form that followed the
+  caller. `a.not()`, `.and(b)`, `.or(b)`, `.eq(b)`, `.ne(b)`, `.is_some()`,
+  `.is_empty()` and `.select(x, y)` now make a handle from handles, plain
+  values and signals. In `ui!`, `if let Some(x) = prop` on an optional prop
+  builds its branch while there is a value, with `x` a handle that follows
+  it; `match prop { … }` switches arms by the prop's value; and `for x in
+  prop, key = …` follows a `#[prop(reactive)]` list. The same spellings on
+  plain values are plain Rust, as before. A handle on a `T` also fills
+  another component's `Option<T>` prop. [Reactivity](docs/reactivity.md).
+
+- **A setter per axis on `SlotStyle`** (`runtime-macros-expand`,
+  `runtime-vocabulary` minor; #3909). For a sheet `Row` whose slot has
+  `variant active { off(_t) {} on(_t) {} }`, `component_styles!` generates
+  `RowStyles::root().active(v)`. It takes what `.set` takes for that axis; an
+  `off`/`on` axis also takes a `bool`, a signal or a handle on one. The
+  setters are methods of the generated `RowAxes` trait, so another module
+  that uses them imports it. An axis named like a `SlotStyle` method (`set`,
+  `raw`) gets none.
+
+- **A declarative body follows its props** (`runtime-macros-declarative`
+  minor; `runtime-macros`, `mcp-server`, `idealyst-cli` patch; #3909). An
+  expression over a prop in a `#[component(declarative)]` body is a
+  combinator, and lowers to the design format's form. `.get()`, `!x`, `a ==
+  b`, `x.is_none()`, an `if` value or any other method on a prop is refused
+  with the new `reactive_read`, which writes out the spelling to use; a prop
+  given to a primitive prop that is read once, at mount (`autofocus`), is
+  refused with `set_once_reactive`, which asks for `#[prop(static)]`.
+  `.clone()` on a loop item is a read of it. Text that `ui!` draws as
+  written, such as `"a {{ b"`, now lowers as written too.
+  [Design primitives spec](docs/specs/3868-design-primitives.md#92-the-subset-as-rust).
+
 - **Linux draws `button`'s `leading_icon` / `trailing_icon`** (`backend-linux`
   patch; #3982). Both were ignored. Each is 1em with a 0.4em gap, follows the
   button's CSS colour, and swaps in place on a live change.

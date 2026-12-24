@@ -9,9 +9,14 @@
 //! ```ignore
 //! view(style = FieldStyles::input()
 //!     .set(appearance)            // FieldAppearance — or a Signal / derived(...)
-//!     .set(size)
+//!     .size(size)                 // the same, naming the axis
+//!     .focused(is_open)           // an on/off axis: any bool source
 //!     .overridden(props.styles.input.as_ref()))
 //! ```
+//!
+//! The axis-named setters come from the generated `FieldAxes` trait, one
+//! method per axis, so a module that uses them on another module's styles
+//! imports it beside `FieldStyles`.
 //!
 //! The sheet behind it is the slot's COMPOSED sheet — the declaration plus
 //! every app restyle (see `runtime_shared::component_styles`) — so a
@@ -115,6 +120,73 @@ impl<S: ComponentStyles> AxisValues<S> {
         }
         app
     }
+}
+
+/// A choice type is a value a builder prop or a combinator operand takes
+/// (`compact.select(ChipSize::Sm, ChipSize::Md)`): the kernel's
+/// [`IntoValue`](runtime_world::IntoValue) has no blanket impl for a plain
+/// `T`, so `component_styles!` axis types and `#[derive(PropControl)]`
+/// enums each get theirs here.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __choice_value {
+    ($ty:ty) => {
+        impl $crate::glue::__IntoValue<$ty> for $ty {
+            fn into_value(self) -> $crate::glue::__Value<$ty> {
+                $crate::glue::__Value::Const(self)
+            }
+        }
+    };
+}
+
+/// An on/off axis takes any bool source: `.active(checked)` with a `bool`,
+/// a `Reactive<bool>` (a prop, or a combinator's result), a [`LiveValue`],
+/// a `Signal`, a `ReadSignal` or a `Memo`. The impls sit on the axis type
+/// so `.set::<TabActive, _>(…)` takes them as well.
+///
+/// [`LiveValue`]: crate::glue::LiveValue
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __bool_axis {
+    ($ty:ty) => {
+        impl $crate::glue::IntoVariantSource<$ty> for bool {
+            fn into_variant_source(self) -> ::std::boxed::Box<dyn Fn() -> &'static str> {
+                let key = <$ty>::from(self).key();
+                ::std::boxed::Box::new(move || key)
+            }
+        }
+        $crate::__bool_axis!(@live $ty, Signal, ReadSignal, Memo);
+        $crate::__bool_axis!(@maybe $ty, Reactive, |r| r.live());
+        $crate::__bool_axis!(@maybe $ty, LiveValue, |r| r);
+    };
+    (@live $ty:ty, $($handle:ident),+) => {$(
+        impl $crate::glue::IntoVariantSource<$ty> for $crate::glue::$handle<bool> {
+            fn into_variant_source(self) -> ::std::boxed::Box<dyn Fn() -> &'static str> {
+                ::std::boxed::Box::new(move || <$ty>::from(self.get()).key())
+            }
+            fn is_reactive(&self) -> bool {
+                true
+            }
+        }
+    )+};
+    (@maybe $ty:ty, $handle:ident, |$r:ident| $live:expr) => {
+        impl $crate::glue::IntoVariantSource<$ty> for $crate::glue::$handle<bool> {
+            fn into_variant_source(self) -> ::std::boxed::Box<dyn Fn() -> &'static str> {
+                let $r = self;
+                match $live {
+                    $crate::glue::LiveValue::Static(on) => {
+                        $crate::glue::IntoVariantSource::<$ty>::into_variant_source(on)
+                    }
+                    $crate::glue::LiveValue::Dynamic(read) => {
+                        ::std::boxed::Box::new(move || <$ty>::from(read()).key())
+                    }
+                }
+            }
+            fn is_reactive(&self) -> bool {
+                self.is_dynamic()
+            }
+        }
+    };
 }
 
 /// One slot of component `S`, ready to style an element. See the module

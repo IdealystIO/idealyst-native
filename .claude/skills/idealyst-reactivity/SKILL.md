@@ -89,7 +89,10 @@ The anchored fallback rebuilds rows and loses their state.
   that made it. Reading it after that scope dropped panics with
   `idealyst[stale-signal-handle]`; making one outside a world panics like
   `signal()`. Branch with `r.live()` (`LiveValue::Static` / `Dynamic`),
-  not by matching the handle. Data built outside a build or kept past it
+  not by matching the handle. Derive with the combinators (`a.not()`,
+  `a.and(b)`, `a.eq(b)`, `opt.is_some()`, `on.select(x, y)`), and pass a
+  prop as it is to `ui!`'s `if`, `if let Some(x)`, `match` and `for`: they
+  follow it ([docs](../../../docs/reactivity.md)). Data built outside a build or kept past it
   (`SelectOption`, `Tab`, `MenuEntry`, `Action` fields) holds the owned
   `LiveValue<T>` instead; a prop handle stored in a longer-lived signal
   goes stale with its scope. Made in an effect's re-run it has no owner but

@@ -114,7 +114,7 @@ fn a_lowered_definition_loads_as_format_3() {
         pub fn Badge(#[prop(default = BadgeTone::Neutral)] tone: BadgeTone, label: String,
                      on_change: Option<Rc<dyn Fn(bool)>>, #[prop(default = false)] checked: bool) -> Element {
             ui! {
-                pressable(on_click = move || on_change(!checked)) {
+                pressable(on_click = move || on_change(checked.not())) {
                     text { "{label}!" }
                     match tone { BadgeTone::Danger => { text { "!" } } _ => {} }
                 }
@@ -127,16 +127,16 @@ fn a_lowered_definition_loads_as_format_3() {
     assert_eq!(loaded.body.len(), 1);
 }
 
-/// T-9: a plain `let`, an `if` value and a `let` over another `let` lower
-/// by substitution, the `if` as `select`.
+/// T-9: a plain `let`, a `.select` and a `let` over another `let` lower by
+/// substitution. On a static prop the `if` value is the `select`.
 #[test]
 fn t9_pure_lets_lower_by_substitution_and_select() {
     let def = ok(quote! {
         pub fn Chip(#[prop(default = false)] compact: bool, label: String) -> Element {
-            let size = if compact { ChipSize::Sm } else { ChipSize::Md };
+            let size = compact.select(ChipSize::Sm, ChipSize::Md);
             let shown = label;
             let again = shown;
-            let pad = if compact { 8.0 } else { 12.5 };
+            let pad = compact.select(8.0, 12.5);
             ui! { view(style = ChipStyles::root().size(size), gap = pad) { text { again } } }
         }
     });
@@ -144,6 +144,14 @@ fn t9_pure_lets_lower_by_substitution_and_select() {
     assert_eq!(def["body"][0]["props"]["style"], json!({"sheet": "ChipStyles.root", "axes": {"size": select}}));
     assert_eq!(def["body"][0]["props"]["gap"], json!({"select": [{"prop": "compact"}, {"number": 8}, {"number": 12.5}]}));
     assert_eq!(def["body"][0]["children"][0]["props"]["content"], json!({"prop": "label"}));
+
+    let fixed = ok(quote! {
+        pub fn Chip(#[prop(static)] compact: bool) -> Element {
+            let size = if compact { ChipSize::Sm } else { ChipSize::Md };
+            ui! { view(style = ChipStyles::root().set(size)) }
+        }
+    });
+    assert_eq!(fixed["body"][0]["props"]["style"]["axes"]["size"], select);
 }
 
 /// T-9: `x.to_string()`, `theme()` and `let mut` in a `let` are refused
@@ -199,7 +207,7 @@ fn each_reason_kind_has_a_refusal() {
         (NeedsSignals, quote! { fn A(value: Signal<bool>) -> Element { ui! { view() } } }),
         (Handle, quote! { fn A(r: Ref<ViewHandle>) -> Element { ui! { view(bind = r) } } }),
         (ClosureChild, quote! { fn A() -> Element { ui! { view { move || ui! { view() } } } } }),
-        (CodeExpression, quote! { fn A(n: f32) -> Element { ui! { view(gap = n * 2.0) } } }),
+        (CodeExpression, quote! { fn A(#[prop(static)] n: f32) -> Element { ui! { view(gap = n * 2.0) } } }),
         (EventReturnsValue, quote! { fn A(on_key: Rc<dyn Fn(u32) -> bool>) -> Element { ui! { view() } } }),
         (BorrowedEvent, quote! { fn A(on_paste: Rc<dyn Fn()>) -> Element { ui! { text_input(on_paste = move |e: &PasteEvent| on_paste()) } } }),
         (GenericType, quote! { fn A<T: Clone>(x: T) -> Element { ui! { view() } } }),
@@ -207,6 +215,8 @@ fn each_reason_kind_has_a_refusal() {
         (SheetNotData, quote! { fn A(s: StyleSource) -> Element { ui! { view(style = s) } } }),
         (UnknownPrimitive, quote! { fn A() -> Element { ui! { view { portal(target) } } } }),
         (ImpureLet, quote! { fn A(x: String) -> Element { let y = x.len(); ui! { view() } } }),
+        (ReactiveRead, quote! { fn A(n: f32) -> Element { ui! { view(gap = n * 2.0) } } }),
+        (SetOnceReactive, quote! { fn A(on: bool) -> Element { ui! { text_input(autofocus = on) } } }),
         (Animation, quote! { fn A() -> Element { let a = animated!(0.0); ui! { view() } } }),
     ];
     for (want, tokens) in cases {
@@ -218,7 +228,7 @@ fn each_reason_kind_has_a_refusal() {
     // the catalog's resolver. Here the prop records its type for both.
     let l = lower(quote! { fn A(size: Size) -> Element { ui! { view() } } }).unwrap();
     assert_eq!(l.choice_types.iter().map(|c| (c.at.as_str(), c.name.as_str())).collect::<Vec<_>>(), [("size", "Size")]);
-    assert_eq!(ReasonKind::ALL.len(), 14);
+    assert_eq!(ReasonKind::ALL.len(), 16);
     for k in ReasonKind::ALL {
         assert_eq!(ReasonKind::parse(k.as_str()), Some(k));
     }
@@ -264,7 +274,7 @@ fn events_lower_to_actions() {
                 view {
                     for tab in tabs, key = tab.id {
                         pressable(on_click = move || on_change(tab.id), a11y_role = Role::Tab,
-                                  style = TabsStyles::tab().active(active == tab.id)) {
+                                  style = TabsStyles::tab().active(active.eq(tab.id))) {
                             text { "{tab}" }
                         }
                     }
@@ -273,7 +283,7 @@ fn events_lower_to_actions() {
                     button(label = "Web", on_click = move || open_url(url))
                     button(label = "Toast", on_click = move || action::toast_show("saved"))
                     button(label = "Save", on_click = move || save_profile())
-                    button(label = "Flip", on_click = move || on_toggle(!checked))
+                    button(label = "Flip", on_click = move || on_toggle(checked.not()))
                 }
             }
         }
@@ -340,6 +350,20 @@ fn slots_matches_and_components() {
     assert_eq!(prop(&def, "tone"), &json!({"name": "tone", "type": {"tone": "category"}, "default": {"tone": "danger"}}));
 }
 
+/// REGRESSION: `ui!` unescapes braces only in a literal that has a hole and
+/// draws any other as written, but the lowering unescaped both, so the
+/// compiled text and the lowered one differed.
+#[test]
+fn regression_a_literal_with_no_hole_lowers_as_it_is_written() {
+    for s in ["No {{subtitle}}", "use { to open", "a { b } c", "{}", "50%"] {
+        let l = ok(quote! { fn Hello() -> Element { ui! { text { #s } } } });
+        assert_eq!(l["body"][0]["props"]["content"], json!({ "text": s }));
+    }
+    for s in ["{a}", "x {{ {a.b}", "{a.b.c}", "{f()}", "{v[0]}", "{n:>3}"] {
+        assert!(!crate::body::is_verbatim(s), "{s}");
+    }
+}
+
 /// An f-string becomes a template with `{{`/`}}` escapes kept as text.
 #[test]
 fn text_templates() {
@@ -369,7 +393,7 @@ fn g3_a_template_hole_reads_an_item_field() {
 /// panicked inside the proc macro on anything that wasn't one.
 #[test]
 fn g3_a_template_hole_that_is_not_a_read_is_refused_not_a_panic() {
-    for hole in ["{tab.label.x}", "{tab.label:>4}", "{}", "{f()}", "{type}", "{tab.0}"] {
+    for hole in ["{tab.label.x}", "{tab.label:>4}", "{f()}", "{type}", "{tab.0}"] {
         let text = format!("x {hole}");
         let r = refused(quote! {
             fn Tabs(tabs: Vec<TabItem>) -> Element {
@@ -461,8 +485,8 @@ fn choice_keys_are_snake_except_on_a_primitive_enum_prop() {
             ui! {
                 pressable(
                     a11y_role = Role::Tab,
-                    a11y_hidden = active == TabKey::Home,
-                    live_region = if compact { LiveRegion::Polite } else { LiveRegion::Assertive },
+                    a11y_hidden = active.eq(TabKey::Home),
+                    live_region = compact.select(LiveRegion::Polite, LiveRegion::Assertive),
                     style = TabsStyles::tab().size(TabSize::Md),
                 ) {
                     Badge(tone = BadgeTone::DangerZone)
@@ -502,4 +526,196 @@ fn a_variant_without_a_choice_key_is_refused() {
         "{r:?}"
     );
     assert!(r[0].2.contains("`Two_Words` has no choice key"), "{}", r[0].2);
+}
+
+/// The props and body of a component whose one node carries `value` as a
+/// component prop, so any expression can be read back.
+fn expr_of(value: proc_macro2::TokenStream) -> Result<Json, Vec<(ReasonKind, String)>> {
+    let lowered = lower(quote! {
+        fn A(checked: bool, compact: bool, mode: Mode, title: Option<String>, label: String, count: i32,
+             names: Vec<String>, #[prop(reactive)] tags: Vec<String>, tabs: Vec<TabItem>,
+             #[prop(static)] fixed: bool, #[prop(static)] kind: Mode, #[prop(required)] note: Option<String>,
+             leading: Option<Element>) -> Element {
+            ui! { view { for tab in tabs, key = tab.id { Probe(value = #value) } } }
+        }
+    });
+    match lowered {
+        Ok(l) => Ok(l.definition["body"][0]["children"][0]["body"][0]["props"]["value"].clone()),
+        Err(r) => Err(r.into_iter().map(|r| (r.kind, r.message)).collect()),
+    }
+}
+
+/// D-39's table: each combinator lowers to its 5.6 form, operands in
+/// order, and a chain nests.
+#[test]
+fn t18_each_combinator_lowers_to_its_form() {
+    let checked = json!({"prop": "checked"});
+    for (rust, want) in [
+        (quote! { checked.not() }, json!({"not": checked})),
+        (quote! { checked.and(compact) }, json!({"and": [checked, {"prop": "compact"}]})),
+        (quote! { checked.or(true) }, json!({"or": [checked, {"bool": true}]})),
+        (quote! { mode.eq(Mode::Compact) }, json!({"eq": [{"prop": "mode"}, {"choice": "compact"}]})),
+        (quote! { label.eq(tab.label) }, json!({"eq": [{"prop": "label"}, {"item": "tab", "field": "label"}]})),
+        (quote! { count.ne(3) }, json!({"ne": [{"prop": "count"}, {"number": 3}]})),
+        (quote! { title.is_some() }, json!({"is_set": {"prop": "title"}})),
+        (quote! { title.is_some().not() }, json!({"not": {"is_set": {"prop": "title"}}})),
+        (quote! { label.is_empty() }, json!({"is_empty": {"prop": "label"}})),
+        (quote! { tags.is_empty() }, json!({"is_empty": {"prop": "tags"}})),
+        (quote! { compact.select(8.0, 12.0) }, json!({"select": [{"prop": "compact"}, {"number": 8}, {"number": 12}]})),
+        (
+            quote! { compact.not().and(checked).and(count.eq(1)) },
+            json!({"and": [{"and": [{"not": {"prop": "compact"}}, checked]}, {"eq": [{"prop": "count"}, {"number": 1}]}]}),
+        ),
+    ] {
+        assert_eq!(expr_of(rust.clone()), Ok(want), "{rust}");
+    }
+}
+
+/// On plain values (a static or required prop, a loop item, a list prop,
+/// a slot) the spelling is plain Rust, and writes the same JSON.
+#[test]
+fn plain_values_take_the_plain_operators() {
+    let fixed = json!({"prop": "fixed"});
+    let id = json!({"item": "tab", "field": "id"});
+    for (rust, want) in [
+        (quote! { !fixed }, json!({"not": fixed})),
+        (quote! { fixed && tab.on }, json!({"and": [fixed, {"item": "tab", "field": "on"}]})),
+        (quote! { kind == Mode::Compact || fixed }, json!({"or": [{"eq": [{"prop": "kind"}, {"choice": "compact"}]}, fixed]})),
+        (quote! { tab.id != tab.label }, json!({"ne": [id, {"item": "tab", "field": "label"}]})),
+        (quote! { if fixed { 1 } else { 2 } }, json!({"select": [fixed, {"number": 1}, {"number": 2}]})),
+        // Whichever side a plain condition picks may be a handle.
+        (quote! { if fixed { label } else { label } }, json!({"select": [fixed, {"prop": "label"}, {"prop": "label"}]})),
+        (quote! { note.is_some() }, json!({"is_set": {"prop": "note"}})),
+        (quote! { !names.is_empty() }, json!({"not": {"is_empty": {"prop": "names"}}})),
+        (quote! { leading.is_some() }, json!({"is_set": {"prop": "leading"}})),
+        // A copy of an item is the item.
+        (quote! { tab.id.clone() }, id.clone()),
+        (quote! { tab.clone() }, json!({"item": "tab"})),
+        (quote! { label.eq(tab.id.clone()) }, json!({"eq": [{"prop": "label"}, id]})),
+    ] {
+        assert_eq!(expr_of(rust.clone()), Ok(want), "{rust}");
+    }
+}
+
+/// D-39: a read, an operator or another method on a handle is
+/// `reactive_read`, once per expression, with the combinator written out.
+#[test]
+fn t18_a_read_or_operator_on_a_handle_is_refused_with_the_combinator() {
+    for (rust, says) in [
+        (quote! { checked.get() }, "pass `checked` itself"),
+        (quote! { label.clone() }, "pass `label` itself"),
+        (quote! { !checked }, "`checked.not()`"),
+        (quote! { !compact && checked }, "`compact.not().and(checked)`"),
+        (quote! { !(compact && checked) }, "`compact.and(checked).not()`"),
+        (quote! { mode == Mode::Compact }, "`mode.eq(Mode::Compact)`"),
+        // Only one side is a handle, so it is the receiver.
+        (quote! { tab.id == label }, "`label.eq(tab.id)`"),
+        (quote! { tab.id.eq(label) }, "`label.eq(tab.id)`"),
+        (quote! { count.get() != 3 }, "`count.ne(3)`"),
+        (quote! { title.is_none() }, "`title.is_some().not()`"),
+        (quote! { title.get().is_none() }, "`title.is_some().not()`"),
+        (quote! { if compact { 1 } else { 2 } }, "`compact.select(1, 2)`"),
+        (quote! { if fixed && checked { 1 } else { 2 } }, "`checked.and(fixed).select(1, 2)`"),
+        (quote! { label.len() }, "`.select(a, b)`"),
+        (quote! { label.map(|l| l.len()) }, "the combinators"),
+        (quote! { count > 3 }, "pass 2"),
+    ] {
+        let r = expr_of(rust.clone()).expect_err(&format!("{rust} is refused"));
+        assert_eq!(r.len(), 1, "one refusal for {rust}: {r:?}");
+        assert_eq!(r[0].0, ReasonKind::ReactiveRead, "{rust}: {r:?}");
+        assert!(r[0].1.contains(says), "{rust}: {}", r[0].1);
+    }
+}
+
+/// On plain values the refusal stays the ordinary one, and says the plain
+/// spelling. `.is_none()` has no form of its own.
+#[test]
+fn a_combinator_or_is_none_on_a_plain_value_is_code() {
+    for (rust, says) in [
+        (quote! { fixed.not() }, "`!fixed`"),
+        (quote! { tab.id.eq(tab.label) }, "`tab.id == tab.label`"),
+        (quote! { fixed.select(1, 2) }, "`if fixed { 1 } else { 2 }`"),
+        (quote! { note.is_none() }, "`!note.is_some()`"),
+        (quote! { tab.id.len() }, "`.len()`"),
+        // Only a loop item is copied by name.
+        (quote! { note.clone() }, "`.clone()`"),
+    ] {
+        let r = expr_of(rust.clone()).expect_err(&format!("{rust} is refused"));
+        assert_eq!(r.len(), 1, "one refusal for {rust}: {r:?}");
+        assert_eq!(r[0].0, ReasonKind::CodeExpression, "{rust}: {r:?}");
+        assert!(r[0].1.contains(says), "{rust}: {}", r[0].1);
+    }
+}
+
+/// `x` of `if let Some(x) = handle` is a handle, and a `let` of one is one.
+#[test]
+fn a_binding_of_a_handle_is_a_handle() {
+    let r = refused(quote! {
+        fn A(title: Option<String>, checked: bool) -> Element {
+            let off = checked.not();
+            let on = !off;
+            ui! { view { if let Some(x) = title { Probe(a = x == "y", b = x.eq("y")) } } }
+        }
+    });
+    let got: Vec<(&str, ReasonKind)> = r.iter().map(|(a, k, _)| (a.as_str(), *k)).collect();
+    assert_eq!(got, [("on", ReasonKind::ReactiveRead), ("Probe.a", ReasonKind::ReactiveRead)], "{r:?}");
+    assert!(r[0].2.contains("`off.not()`"), "{}", r[0].2);
+}
+
+/// D-38: the primitive props a handle is refused on are the ones the
+/// framework manifest flags `set_once`; every other takes one.
+#[test]
+fn t18_set_once_refusals_match_the_manifest() {
+    let manifest = design_manifest::generate();
+    let mut set_once = 0;
+    for p in manifest.primitives.iter().filter(|p| p.tag && p.allowed()) {
+        let tag = quote::format_ident!("{}", p.name);
+        for prop in &p.props {
+            let skip = matches!(prop.data, design_manifest::Data::No { .. })
+                || prop.name.starts_with("on_")
+                || matches!(prop.name.as_str(), "ref" | "children" | "style");
+            if skip {
+                continue;
+            }
+            let name: syn::Ident = syn::parse_str(&prop.name).unwrap_or_else(|_| quote::format_ident!("r#{}", prop.name));
+            let kinds = |attr: proc_macro2::TokenStream| match lower(quote! {
+                fn A(#attr x: Probe) -> Element { ui! { #tag(#name = x) } }
+            }) {
+                Ok(_) => vec![],
+                Err(r) => r.into_iter().map(|r| (r.kind, r.message)).collect::<Vec<_>>(),
+            };
+            let got = kinds(quote! {});
+            if prop.set_once {
+                set_once += 1;
+                assert!(
+                    matches!(got.as_slice(), [(ReasonKind::SetOnceReactive, m)] if m.contains("#[prop(static)]")),
+                    "{}.{}: {got:?}",
+                    p.name,
+                    prop.name
+                );
+            } else {
+                assert!(got.is_empty(), "{}.{} takes a handle: {got:?}", p.name, prop.name);
+            }
+            // A static prop is a plain value, which every setter takes.
+            assert!(kinds(quote! { #[prop(static)] }).is_empty(), "{}.{}", p.name, prop.name);
+        }
+    }
+    assert!(set_once >= 10, "the manifest lists its set-once props: {set_once}");
+}
+
+/// A `.set` binding reads its axis from a `select`'s branches.
+#[test]
+fn a_set_binding_takes_a_select() {
+    let def = ok(quote! {
+        fn Chip(compact: bool) -> Element {
+            ui! { view(style = ChipStyles::root().set(compact.select(ChipSize::Sm, ChipSize::Md)).selected(compact.not())) }
+        }
+    });
+    assert_eq!(
+        def["body"][0]["props"]["style"]["axes"],
+        json!({"size": {"select": [{"prop": "compact"}, {"choice": "sm"}, {"choice": "md"}]}, "selected": {"not": {"prop": "compact"}}})
+    );
+    // An axis named like one of `SlotStyle`'s own methods has no setter.
+    let r = refused(quote! { fn A(on: bool) -> Element { ui! { view(style = AStyles::root().sheet(on)) } } });
+    assert_eq!(r[0].1, ReasonKind::SheetNotData);
 }
