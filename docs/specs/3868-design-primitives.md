@@ -16,7 +16,7 @@ section 13). Decisions and deviations agreed while the work packages
 ran are D-21 to D-35. Nicho settled Q-10 on 2026-12-23 (D-36 to
 D-40): props stay honest Rust types, `Reactive<T>` becomes a `Copy`
 handle, and declarative bodies use typed combinators instead of
-`.get()` (9.2). WP-V1 to WP-V3 carry it out; V1 and V2 are done (D-41
+`.get()` (9.2). WP-V1 to WP-V3 carry it out, and all three are done (D-41
 records the types V1 built). `ui!` accepts G-3's
 field holes since 2026-12-23. Gaps found during implementation
 are listed in section 10.4.
@@ -2462,7 +2462,7 @@ this spec. Each needs a WP or a D item before it is closed.
 | G-9 | **Closed** (74a285c28, #3902): the catalog's primitive table lacked text styled runs, view `container`, and text_input `placeholder_color` and `content_sensitivity`, so the manifest did too. It now lists every inline prop (`regression_3902_catalog_props_match_the_inline_prop_surface`); styled runs are listed as not data until #3920 (3.2) | was: those props in 3.2 weren't in the model | WP-A |
 | G-10 | no app or navigator module codegen for a format-3 app | `design_generate` writes definitions and tokens, not the app | WP-H |
 | G-11 | codegen refuses a number prop's `min`/`max`: `#[prop]` has no range | | WP-H |
-| G-12 | the generated definition modules don't compile (9.2). Q-10 is decided (D-36 to D-40): WP-V1 to WP-V3 make event-free definitions compile. Q-11 is decided (D-45, D-46): WP-X4 does the ones with events | `design_generate check=true`, WP-K's "generated crate compiles", and write-back to source (9.6) | WP-H; WP-V3 closes it, WP-X4 the remainder |
+| G-12 | the generated definition modules don't compile (9.2). Q-10 is decided (D-36 to D-40): WP-V1 to WP-V3 make event-free definitions compile. Q-11 is decided (D-45, D-46): WP-X4 does the ones with events | `design_generate check=true`, WP-K's "generated crate compiles", and write-back to source (9.6) | WP-H; WP-V3 closed it for event-free definitions (`generated_definition_modules_compile` runs, `design_generate check=true` passes on the four event-free ones; 81cdafa7c); WP-X4 closes the remainder |
 | G-13 | a theme's values have no declarative Rust form: codegen writes constructor fns with derived values as literals, and nothing lowers them back, so `extends` and `derive` are lost | a theme can't live in a declarative file (9.6); it stays JSON or ordinary Rust | 0.6.0 |
 | G-14 | an expression can't call a Rust function, so a declarative file can't use a formatter (`money(price)`) | Decided by D-55, built by WP-X6; until then the caller passes formatted text | 0.6.0 |
 
@@ -2591,7 +2591,7 @@ runs the existing tests of the crates it touches.
 | WP-G | done (#3879) | 224bb8806 |
 | WP-I | done (#3880) | 5997321a8 |
 | WP-J | done (#3881) | 6ee626a4b |
-| WP-H | done (#3882); round trip passes, generated definition modules don't compile yet (G-12) | 3fca9bec3 |
+| WP-H | done (#3882); round trip passes; generated definition modules compile for event-free definitions since WP-V3, the rest waits on WP-X4 (G-12) | 3fca9bec3 |
 | WP-T | done (#3886) | 771eaaccb |
 | WP-F | done (#3878) | 5290321e2 |
 | WP-S | done (#3885): idea-theme's token set, theme and tone groups as data, and `over()` in `derive.rs` (D-21); T-11's data half passes, its render half (a registered tone renders a migrated component) waits on WP-U | 7a249eb07 |
@@ -2604,9 +2604,9 @@ runs the existing tests of the crates it touches.
 | WP-R1 (#3990) | done (added in 0.5.0); signal handles made invariant too (#4067) | db69e2f27, 76ed796d0, 258c2ba94, 7b573f7d9, ae56d4259, 785f4a87d; f4dc6adca |
 | WP-R2 (#4029) | done (added in 0.5.0) | 85acdf196 |
 | WP-R3 (#4030) | done (added in 0.5.0) | e425326a9, f2ece4f4b, 871b90bce |
-| WP-V3 (#3909) | added in 0.4.0 (replaces 0.3.0's WP-V placeholder); not started | |
+| WP-V3 (#3909) | done (added in 0.4.0): event-free definitions compile; deviations recorded as the 0.6.2 rules (13); review pending | c9bc82790, 838292dd8, 81cdafa7c |
 | WP-K, WP-L, WP-U1 to WP-U4 | not started | |
-| WP-X1 to WP-X10 | added in 0.6.0 (12.2b); no LumiTask items yet, not started | |
+| WP-X1 to WP-X10 | added in 0.6.0 (12.2b); LumiTask #4077 to #4086; not started | |
 
 ### 12.1 Phase 0: framework gaps (before phase 1, small)
 
@@ -2645,7 +2645,7 @@ runs the existing tests of the crates it touches.
 
 **WP-V1 to WP-V3** (added in 0.4.0): about 8–11 working days for one
 worker in order, plus review; V2 is most of it (every live setter on
-every backend). WP-V1 and WP-V2 are done (12.0).
+every backend). All three are done (12.0).
 
 **WP-R1 to WP-R3** (added in 0.5.0) are rework from the WP-V1 and
 WP-V2 reviews. They are unrelated to WP-R (token sets).
