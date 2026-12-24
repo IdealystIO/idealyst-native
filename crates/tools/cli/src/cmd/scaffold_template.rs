@@ -21,6 +21,7 @@
 //! build crates write into their generated wrapper Cargo.tomls — keeps
 //! the convention single.
 
+use std::borrow::Cow;
 use std::fs;
 use std::path::Path;
 
@@ -33,7 +34,7 @@ pub enum Kind {
     Library,
 }
 
-/// Write `.cargo/config.toml` naming the framework registry.
+/// `.cargo/config.toml`, naming the framework registry.
 ///
 /// A scaffolded project pins the framework by version, and every one of those
 /// deps carries `registry = "idealyst"` — which cargo cannot resolve until the
@@ -41,17 +42,13 @@ pub enum Kind {
 /// ("registry index was not found"). It goes in the project rather than in the
 /// developer's `~/.cargo/config.toml` so a fresh clone builds with no setup.
 ///
-/// Skipped in workspace/git mode: those deps name no registry, and writing a
-/// config that points at a registry the project never uses is just noise.
 /// Written for every source, not just a registry one: path and git
 /// framework crates name `registry = "idealyst"` on their own internal
 /// deps, so cargo needs the index defined even when this project's direct
 /// deps are paths — without it a scaffold outside the framework checkout
 /// fails with "registry index was not found in any configuration".
-fn write_cargo_config(dir: &Path, _source: &FrameworkSource) -> Result<()> {
-    fs::create_dir_all(dir.join(".cargo"))
-        .with_context(|| format!("create {}", dir.join(".cargo").display()))?;
-    let body = format!(
+fn cargo_config_toml() -> String {
+    format!(
         "# Where the idealyst framework crates resolve from.\n\
          #\n\
          # Each framework dependency names this registry explicitly. That is not\n\
@@ -59,16 +56,59 @@ fn write_cargo_config(dir: &Path, _source: &FrameworkSource) -> Result<()> {
          # package on crates.io, so a bare version requirement would silently\n\
          # resolve to the wrong crate.\n{}",
         build_ios::registry_config_block().trim_start_matches('\n'),
-    );
-    fs::write(dir.join(".cargo/config.toml"), body)
-        .with_context(|| format!("write {}", dir.join(".cargo/config.toml").display()))?;
+    )
+}
+
+/// One file of a scaffold: where it goes, relative to the project root, and
+/// what goes in it.
+pub struct ScaffoldFile {
+    pub path: &'static str,
+    pub contents: Cow<'static, [u8]>,
+}
+
+fn text(path: &'static str, contents: impl Into<Cow<'static, str>>) -> ScaffoldFile {
+    let contents = match contents.into() {
+        Cow::Borrowed(s) => Cow::Borrowed(s.as_bytes()),
+        Cow::Owned(s) => Cow::Owned(s.into_bytes()),
+    };
+    ScaffoldFile { path, contents }
+}
+
+/// Every file the chosen scaffold writes.
+///
+/// This list is the only description of a scaffold: [`write_files`] writes
+/// it and `init` checks it for existing files first. Add a new file here and
+/// both follow.
+pub fn files(
+    name: &str,
+    kind: Kind,
+    source: &FrameworkSource,
+    bundle_id: Option<&str>,
+) -> Vec<ScaffoldFile> {
+    let lib_name = name.replace('-', "_");
+    match kind {
+        Kind::Project => project_files(name, &lib_name, source, bundle_id),
+        Kind::Library => library_files(name, &lib_name, source),
+    }
+}
+
+/// Write `files` under `dir`, creating parent directories and replacing
+/// whatever is at those paths. A caller that must not replace anything
+/// checks the list first.
+pub fn write_files(dir: &Path, files: &[ScaffoldFile]) -> Result<()> {
+    for file in files {
+        let path = dir.join(file.path);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .with_context(|| format!("create {}", parent.display()))?;
+        }
+        fs::write(&path, &file.contents).with_context(|| format!("write {}", path.display()))?;
+    }
     Ok(())
 }
 
-/// Materialize the chosen scaffold under `dir`.
-///
-/// `dir` must already exist and be empty (or the caller is happy to
-/// have it stomped — `new` enforces emptiness, `init` does not).
+/// Materialize the chosen scaffold under `dir`, which must not hold anything
+/// worth keeping: `new` calls this on a directory it just created.
 pub fn write(
     dir: &Path,
     name: &str,
@@ -76,11 +116,7 @@ pub fn write(
     source: &FrameworkSource,
     bundle_id: Option<&str>,
 ) -> Result<()> {
-    let lib_name = name.replace('-', "_");
-    match kind {
-        Kind::Project => write_project(dir, name, &lib_name, source, bundle_id),
-        Kind::Library => write_library(dir, name, &lib_name, source),
-    }
+    write_files(dir, &files(name, kind, source, bundle_id))
 }
 
 // =============================================================================
@@ -169,60 +205,49 @@ const INTER_FONTS: &[(&str, &[u8])] = &[
     ),
 ];
 
-fn write_project(
-    dir: &Path,
+fn project_files(
     name: &str,
     lib_name: &str,
     source: &FrameworkSource,
     bundle_id: Option<&str>,
-) -> Result<()> {
-    fs::create_dir_all(dir.join("src/components"))
-        .with_context(|| format!("create {}", dir.join("src/components").display()))?;
-    fs::create_dir_all(dir.join("fonts"))
-        .with_context(|| format!("create {}", dir.join("fonts").display()))?;
-
+) -> Vec<ScaffoldFile> {
     let bundle_id = bundle_id
         .map(|s| s.to_string())
         .unwrap_or_else(|| default_bundle_id(name));
     let app_title = title_case(name);
 
-    fs::write(dir.join("Cargo.toml"), project_cargo_toml(name, &app_title, &bundle_id, source))?;
-    fs::write(dir.join("index.html"), project_index_html(&app_title, lib_name))?;
-    fs::write(dir.join(".gitignore"), GITIGNORE)?;
-    write_cargo_config(dir, source)?;
-    fs::write(dir.join(".mcp.json"), MCP_JSON)?;
-    fs::write(dir.join("dev.toml"), DEV_TOML)?;
-
-    // Source tree — copied verbatim from `examples/welcome/src/`.
-    // The welcome source has no self-name references so it compiles
-    // under any crate name.
-    //
-    // `src/main.rs` is the ONE exception: it is generated rather than
-    // copied, because `entry!`'s argument IS the crate name and
-    // welcome's copy says `entry!(welcome)`.
-    fs::write(dir.join("src/main.rs"), project_main_rs(lib_name))?;
-    fs::write(dir.join("src/lib.rs"), WELCOME_LIB_RS)?;
-    fs::write(dir.join("src/app.rs"), WELCOME_APP_RS)?;
-    fs::write(dir.join("src/brand.rs"), WELCOME_BRAND_RS)?;
-    fs::write(dir.join("src/coordinator.rs"), WELCOME_COORDINATOR_RS)?;
-    fs::write(dir.join("src/constants.rs"), WELCOME_CONSTANTS_RS)?;
-    fs::write(dir.join("src/typeface.rs"), WELCOME_TYPEFACE_RS)?;
-    fs::write(dir.join("src/color.rs"), WELCOME_COLOR_RS)?;
-    fs::write(dir.join("src/style_helpers.rs"), WELCOME_STYLE_HELPERS_RS)?;
-    fs::write(dir.join("src/components.rs"), WELCOME_COMPONENTS_RS)?;
-    fs::write(dir.join("src/components/page.rs"), WELCOME_COMPONENT_PAGE)?;
-    fs::write(dir.join("src/components/vignette.rs"), WELCOME_COMPONENT_VIGNETTE)?;
-    fs::write(dir.join("src/components/sun_glare.rs"), WELCOME_COMPONENT_SUN_GLARE)?;
-    fs::write(dir.join("src/components/planet.rs"), WELCOME_COMPONENT_PLANET)?;
-    fs::write(
-        dir.join("src/components/welcome_phrase.rs"),
-        WELCOME_COMPONENT_WELCOME_PHRASE,
-    )?;
-    fs::write(dir.join("src/components/subtitle.rs"), WELCOME_COMPONENT_SUBTITLE)?;
-    fs::write(
-        dir.join("src/components/content_layer.rs"),
-        WELCOME_COMPONENT_CONTENT_LAYER,
-    )?;
+    let mut files = vec![
+        text("Cargo.toml", project_cargo_toml(name, &app_title, &bundle_id, source)),
+        text("index.html", project_index_html(&app_title, lib_name)),
+        text(".gitignore", GITIGNORE),
+        text(".cargo/config.toml", cargo_config_toml()),
+        text(".mcp.json", MCP_JSON),
+        text("dev.toml", DEV_TOML),
+        // Source tree — copied verbatim from `examples/welcome/src/`.
+        // The welcome source has no self-name references so it compiles
+        // under any crate name.
+        //
+        // `src/main.rs` is the ONE exception: it is generated rather than
+        // copied, because `entry!`'s argument IS the crate name and
+        // welcome's copy says `entry!(welcome)`.
+        text("src/main.rs", project_main_rs(lib_name)),
+        text("src/lib.rs", WELCOME_LIB_RS),
+        text("src/app.rs", WELCOME_APP_RS),
+        text("src/brand.rs", WELCOME_BRAND_RS),
+        text("src/coordinator.rs", WELCOME_COORDINATOR_RS),
+        text("src/constants.rs", WELCOME_CONSTANTS_RS),
+        text("src/typeface.rs", WELCOME_TYPEFACE_RS),
+        text("src/color.rs", WELCOME_COLOR_RS),
+        text("src/style_helpers.rs", WELCOME_STYLE_HELPERS_RS),
+        text("src/components.rs", WELCOME_COMPONENTS_RS),
+        text("src/components/page.rs", WELCOME_COMPONENT_PAGE),
+        text("src/components/vignette.rs", WELCOME_COMPONENT_VIGNETTE),
+        text("src/components/sun_glare.rs", WELCOME_COMPONENT_SUN_GLARE),
+        text("src/components/planet.rs", WELCOME_COMPONENT_PLANET),
+        text("src/components/welcome_phrase.rs", WELCOME_COMPONENT_WELCOME_PHRASE),
+        text("src/components/subtitle.rs", WELCOME_COMPONENT_SUBTITLE),
+        text("src/components/content_layer.rs", WELCOME_COMPONENT_CONTENT_LAYER),
+    ];
 
     // No project-level catalog binary or `catalog` feature is scaffolded:
     // `idealyst mcp` generates its own ephemeral wrapper crate that turns
@@ -232,12 +257,11 @@ fn write_project(
     // enable dependency-only catalog features. See
     // `super::catalog_wrapper`.
 
-    for (rel_path, bytes) in INTER_FONTS {
-        fs::write(dir.join(rel_path), bytes)
-            .with_context(|| format!("write {}", dir.join(rel_path).display()))?;
-    }
-
-    Ok(())
+    files.extend(INTER_FONTS.iter().map(|&(path, bytes)| ScaffoldFile {
+        path,
+        contents: Cow::Borrowed(bytes),
+    }));
+    files
 }
 
 /// The app's entry point. One line, every platform.
@@ -389,15 +413,7 @@ fn project_index_html(title: &str, lib_name: &str) -> String {
 // Library (External primitive extension)
 // =============================================================================
 
-fn write_library(
-    dir: &Path,
-    name: &str,
-    lib_name: &str,
-    source: &FrameworkSource,
-) -> Result<()> {
-    fs::create_dir_all(dir.join("src"))
-        .with_context(|| format!("create {}", dir.join("src").display()))?;
-
+fn library_files(name: &str, lib_name: &str, source: &FrameworkSource) -> Vec<ScaffoldFile> {
     let pascal = pascal_case(name);
     let props_type = format!("{pascal}Props");
     // The author surface (`runtime_core::…` via the crate-root alias) +
@@ -459,14 +475,15 @@ backend-android-mobile = {bandroid_dep}
 "##,
     );
 
-    fs::write(dir.join("Cargo.toml"), cargo_toml)?;
-    fs::write(dir.join("src/lib.rs"), library_lib_rs(lib_name, &pascal, &props_type))?;
-    fs::write(dir.join("src/web.rs"), library_web_rs(&pascal, &props_type))?;
-    fs::write(dir.join("src/ios.rs"), library_ios_rs(&pascal, &props_type))?;
-    fs::write(dir.join("src/android.rs"), library_android_rs(&pascal, &props_type))?;
-    fs::write(dir.join(".gitignore"), GITIGNORE)?;
-    write_cargo_config(dir, source)?;
-    Ok(())
+    vec![
+        text("Cargo.toml", cargo_toml),
+        text("src/lib.rs", library_lib_rs(lib_name, &pascal, &props_type)),
+        text("src/web.rs", library_web_rs(&pascal, &props_type)),
+        text("src/ios.rs", library_ios_rs(&pascal, &props_type)),
+        text("src/android.rs", library_android_rs(&pascal, &props_type)),
+        text(".gitignore", GITIGNORE),
+        text(".cargo/config.toml", cargo_config_toml()),
+    ]
 }
 
 fn library_lib_rs(lib_name: &str, pascal: &str, props_type: &str) -> String {

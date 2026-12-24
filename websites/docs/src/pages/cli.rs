@@ -27,9 +27,13 @@ pub fn page() -> Element {
 
             SectionWithCode(
                 title = "Scaffold".to_string(),
-                body = "Create a new project, or initialize Idealyst inside an existing crate.".to_string(),
+                body = "Create a new project, or initialize Idealyst inside an existing \
+                        directory. `init` leaves unrelated files alone. If any file it \
+                        would write already exists (`Cargo.toml`, `src/main.rs`, \
+                        `.mcp.json`, ...) it writes nothing and lists them; `--force` \
+                        replaces them.".to_string(),
                 code = "idealyst new my-app          # fresh directory\n\
-                        idealyst init                # existing crate".to_string(),
+                        idealyst init                # existing directory".to_string(),
             )
 
             SectionWithCode(

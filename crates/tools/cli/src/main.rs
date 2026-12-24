@@ -51,6 +51,9 @@ enum Command {
     /// Create a new project or library in a new directory.
     New(cmd::new::Args),
     /// Create a new project or library in the current directory.
+    ///
+    /// Writes nothing if a file it would create already exists, unless
+    /// `--force`.
     Init(cmd::init::Args),
     /// Build and run with hot reload.
     Dev(cmd::dev::Args),

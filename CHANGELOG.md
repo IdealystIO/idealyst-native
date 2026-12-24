@@ -7588,6 +7588,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **`idealyst init` no longer overwrites existing files without `--force`**
+  (`idealyst-cli` patch; #4073). Its check named a hand-kept subset of what
+  it writes, so an existing `src/main.rs`, `src/app.rs`, `dev.toml`,
+  `.mcp.json`, `.cargo/config.toml` or font was replaced silently. The check
+  now reads the same file list the scaffold writes: if any of them exists,
+  `init` writes nothing and lists them all. It also writes nothing, with or
+  without `--force`, when a path can't be written (a file where a directory
+  goes, a directory where a file goes, a dangling symlink, or with `--force`
+  a read-only file).
+
 - **A fresh `idealyst init` app is lint-clean** (`idealyst-cli` patch;
   #4041). `idealyst dev` lints the project as it starts, and the generated
   app (a copy of `examples/welcome`) opened with seven `theme-only`
