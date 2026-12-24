@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.6.1 |
+| Version | 0.6.2 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
@@ -1882,7 +1882,9 @@ on it, `{"template"}` is a `ui!` f-string, whose holes take handles,
 and `{"arg"}` is a handler's `payload` (5.13). A combinator's receiver is a
 handle; on `#[prop(static)]` values the plain Rust operators and `if`
 expressions are the spelling, and lower to the same JSON. A combinator
-makes a derived handle owned by the scope it runs in. More than two
+makes a derived handle owned by the scope it runs in. The receiver must be the handle, so an expression that starts with a plain
+value and has a handle after it (`{"eq": [{"text": "a"}, {"prop": "x"}]}`)
+is refused by codegen, which asks for the prop first (D-39). More than two
 operands chain: `a.and(b).and(c)`. `.is_none()` is not a combinator
 (no such form): write `.is_some().not()`; WP-V3 removes the lowering's
 `is_none` arm.
@@ -1918,7 +1920,9 @@ Control flow on a handle, spelled as plain `ui!`:
   `#[prop(reactive)] items: Vec<T>`, which codegen writes for every
   list prop, D-40) it is the keyed reactive `for`; WP-V3 adds
   `Reactive` to its impls. Over a plain `Vec` prop it is a static loop.
-  `x` is the row's value, a `T`, as the reactive `for` gives it today.
+  `x` is the row's value, a `T`, as the reactive `for` gives it today, so
+  an item or field that isn't `Copy` is read as `x.id.clone()`, which
+  lowers like `x.id` (D-39).
 
 **The probe cases** (WP-H's P1 to P14, the spellings the subset must
 take) under this model:
@@ -3283,6 +3287,16 @@ small changes inside the feature's scope.
   - By: Nicho, 2026-12-23, relayed by the manager.
   - One addition since: the expansion puts `handler!` around event values
     (D-46). It rewrites no prop read.
+  - `#[prop(required)]` makes a prop static, so codegen doesn't write it
+    on a data prop whose Rust type has a `Default` (text, bool, number,
+    list, tone, a sheet-axis choice): the prop stays a handle and starts
+    from that default. The cost is rustc's error for a call that leaves
+    the prop out, which the design check still reports. An icon, an image
+    or a choice that isn't a sheet axis, with no default of its own, is
+    generated `required` and static, and codegen refuses a live value
+    passed into one, asking for a default. The lowering gives a data
+    prop's `required` no JSON.
+    By: the manager, 2026-12-24 (WP-V3).
 - **D-37** `Reactive<T>` becomes a `Copy` `{id, generation}` arena
   handle, like `Signal` (WP-V1, #3942). `Reactive::Static(v)` and
   `Reactive::Dynamic(rc)` stay as constructor functions, so existing
@@ -3327,6 +3341,15 @@ small changes inside the feature's scope.
   stay plain Rust. `match` on a `Reactive<E>` and `if let Some(x)` on a
   `Reactive<Option<T>>` are spelled as plain `ui!` (9.2). A handler's
   arguments follow the same rules (D-46).
+  - Two rules WP-V3 added. A loop item is the row's own value, so
+    `tab.id.clone()` (on an item or one of its fields) lowers as the read
+    `tab.id`, and codegen writes it for every item read whose type isn't
+    `Copy`, outside f-string holes and plain comparisons. And a combinator
+    is called on a handle, so `eq`, `ne`, `and` and `or` whose first
+    operand is plain and a later one a handle has no spelling: codegen
+    refuses it, saying to put the prop first, and never reorders it, so
+    the round trip stays exact.
+    By: the manager, 2026-12-24.
   - By: Nicho, 2026-12-23 (no `.get()`, combinators); the list,
     the std-collision rule and the spellings by this spec, accepted by
     the manager.
@@ -3335,7 +3358,8 @@ small changes inside the feature's scope.
   `for` over it a static loop. Codegen writes `#[prop(reactive)]` on
   every list prop, so a generated component re-renders its list when
   the caller's list changes, as the interpreter does; `for` over a
-  `Reactive<Vec<T>>` is the keyed reactive `for` (WP-V3).
+  `Reactive<Vec<T>>` is the keyed reactive `for` (WP-V3). A list prop is
+  never also `#[prop(required)]`, which would make it static (D-36).
   - By: the manager, 2026-12-23.
 
 - **D-41** A prop value has two types, both in
@@ -3689,3 +3713,8 @@ Nicho's answers to Q-12 to Q-18, 2026-12-24.
     state actions; WP-X1, X2, X3, X7 and X9 no longer wait on a question;
     T-22, T-24 and T-25 cover the answers; 5.1 and 9.6 say which file is
     the source.
+- 0.6.2 (2026-12-24): the rules WP-V3 needed and the manager approved.
+  - Added: `.clone()` on a loop item lowers as the read, and a plain
+    operand before a handle is refused by codegen (D-39, 9.2); codegen
+    drops `#[prop(required)]` on data props whose type has a `Default`, so
+    they stay handles (D-36, D-40).
