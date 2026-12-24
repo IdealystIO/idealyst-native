@@ -8,6 +8,7 @@ use idealyst::{
     StyleSheet,
 };
 
+use crate::brand::CONTENT_GAP_PX;
 use crate::components::subtitle::Subtitle;
 use crate::components::welcome_phrase::WelcomePhrase;
 use crate::coordinator::WelcomeRefs;
@@ -40,7 +41,7 @@ fn sheet() -> Rc<StyleSheet> {
         flex_direction: Some(FlexDirection::Column),
         align_items: Some(AlignItems::Center),
         justify_content: Some(JustifyContent::Center),
-        gap: Some(px(14.0)),
+        gap: Some(px(CONTENT_GAP_PX)),
         ..Default::default()
     })
 }

@@ -13,6 +13,7 @@
 //! target triple selects; the iOS / Android wrappers the CLI still
 //! generates depend on this crate as an `rlib`.
 
+mod brand;
 mod color;
 #[macro_use]
 mod components;

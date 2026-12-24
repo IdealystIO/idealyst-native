@@ -98,6 +98,7 @@ pub fn write(
 // so the verbatim copy compiles under any crate name.
 
 const WELCOME_LIB_RS: &str = include_str!(concat!(env!("IDEALYST_WELCOME_DIR"), "/src/lib.rs"));
+const WELCOME_BRAND_RS: &str = include_str!(concat!(env!("IDEALYST_WELCOME_DIR"), "/src/brand.rs"));
 const WELCOME_APP_RS: &str = include_str!(concat!(env!("IDEALYST_WELCOME_DIR"), "/src/app.rs"));
 const WELCOME_COORDINATOR_RS: &str =
     include_str!(concat!(env!("IDEALYST_WELCOME_DIR"), "/src/coordinator.rs"));
@@ -202,6 +203,7 @@ fn write_project(
     fs::write(dir.join("src/main.rs"), project_main_rs(lib_name))?;
     fs::write(dir.join("src/lib.rs"), WELCOME_LIB_RS)?;
     fs::write(dir.join("src/app.rs"), WELCOME_APP_RS)?;
+    fs::write(dir.join("src/brand.rs"), WELCOME_BRAND_RS)?;
     fs::write(dir.join("src/coordinator.rs"), WELCOME_COORDINATOR_RS)?;
     fs::write(dir.join("src/constants.rs"), WELCOME_CONSTANTS_RS)?;
     fs::write(dir.join("src/typeface.rs"), WELCOME_TYPEFACE_RS)?;
@@ -1059,6 +1061,62 @@ mod tests {
         let config = fs::read_to_string(dir.path().join(".cargo/config.toml"))
             .expect("a path-sourced scaffold writes .cargo/config.toml");
         assert!(config.contains("[registries.idealyst]"), "{config}");
+    }
+
+    fn scaffold_app() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let root = root.canonicalize().expect("workspace root");
+        let source = FrameworkSource::Workspace { root: root.clone() };
+        write(dir.path(), "my-app", Kind::Project, &source, None).expect("scaffold app");
+        (dir, root)
+    }
+
+    /// `idealyst dev` lints the project as it starts, so a fresh
+    /// `idealyst init` app opened with seven `theme-only` warnings: the
+    /// welcome source hard-coded colours and sizes outside `brand.rs`.
+    #[test]
+    fn regression_generated_app_is_lint_clean_4041() {
+        let (dir, _root) = scaffold_app();
+        let run = lint::lint_path(dir.path(), &lint::Config::default());
+        assert!(run.files_scanned > 10, "linted the generated sources: {}", run.files_scanned);
+        assert!(run.parse_errors.is_empty(), "{:?}", run.parse_errors);
+        let found: Vec<_> = run
+            .diagnostics
+            .iter()
+            .map(|d| format!("{}:{} [{}] {}", d.file.display(), d.line_start, d.rule, d.message))
+            .collect();
+        assert!(found.is_empty(), "{found:#?}");
+    }
+
+    /// The generated app's own code, including what the framework's macros
+    /// expand into it, compiles with no warnings on the host and wasm32.
+    /// `-D warnings` is passed to the app's crates alone (`cargo rustc`):
+    /// a registry build caps every dependency's lints, so those are what a
+    /// user sees, while `RUSTFLAGS` would also police the path-sourced
+    /// framework crates this test builds against.
+    #[test]
+    #[ignore = "compiles the framework for the host and wasm32; run with --ignored"]
+    fn regression_generated_app_compiles_without_warnings_4041() {
+        let (dir, root) = scaffold_app();
+        for target in [None, Some("wasm32-unknown-unknown")] {
+            for unit in [&["--lib"][..], &["--bin", "my-app"]] {
+                let mut cmd = std::process::Command::new(env!("CARGO"));
+                cmd.args(["rustc", "--profile", "check"])
+                    .args(unit)
+                    .current_dir(dir.path())
+                    .env("CARGO_TARGET_DIR", root.join("target/scaffold-app-check"));
+                if let Some(t) = target {
+                    cmd.args(["--target", t]);
+                }
+                let out = cmd.args(["--", "-D", "warnings"]).output().expect("run cargo rustc");
+                assert!(
+                    out.status.success(),
+                    "cargo rustc {unit:?} ({target:?}) failed:\n{}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+            }
+        }
     }
 
     /// End to end: the generated library type-checks for the host and for

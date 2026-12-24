@@ -13,6 +13,7 @@ use idealyst::{
     StyleSheet, Tokenized,
 };
 
+use crate::brand::COLOR_WARM_CLEAR;
 use crate::coordinator::WelcomeRefs;
 use crate::style_helpers::{pct, px, static_sheet};
 
@@ -105,8 +106,8 @@ fn band_sheet(edge: Edge) -> Rc<StyleSheet> {
             // Both stops start transparent; the raf-driver writes
             // the warm color into stop 1 each frame.
             stops: vec![
-                GradientStop { offset: 0.0, color: Color("rgba(255, 168, 60, 0.0)".into()).into() },
-                GradientStop { offset: 1.0, color: Color("rgba(255, 168, 60, 0.0)".into()).into() },
+                GradientStop { offset: 0.0, color: Color(COLOR_WARM_CLEAR.into()).into() },
+                GradientStop { offset: 1.0, color: Color(COLOR_WARM_CLEAR.into()).into() },
             ],
         }),
         ..Default::default()

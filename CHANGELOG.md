@@ -7584,6 +7584,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A fresh `idealyst init` app is lint-clean** (`idealyst-cli` patch;
+  #4041). `idealyst dev` lints the project as it starts, and the generated
+  app (a copy of `examples/welcome`) opened with seven `theme-only`
+  warnings. Its colours and theme-scale sizes are now in `src/brand.rs`.
+
 - **Editing the text of a node with a `.bind(…)` hot reloads**
   (`runtime-macros-parse`, `runtime-template`, `dev-overlay`, CLI; #4042).
   `idealyst dev` answered a save of the generated app's headline

@@ -14,6 +14,10 @@ use idealyst::{
     Element, RadialExtent, StyleRules, StyleSheet, Tokenized, Transform,
 };
 
+use crate::brand::{
+    COLOR_SUN_CORE, COLOR_SUN_CORONA, COLOR_SUN_HALO, COLOR_SUN_HALO_OUTER, COLOR_WARM_CLEAR,
+    FULL_RADIUS_PX,
+};
 use crate::coordinator::WelcomeRefs;
 use crate::style_helpers::{pct, px, static_sheet};
 
@@ -31,8 +35,6 @@ pub const SUN_PULSE_AMPLITUDE: f32 = 0.08;
 /// Pulse period (ms). Shared by color + scale so warmth and size
 /// swell peak together.
 pub const SUN_PULSE_PERIOD_MS: f64 = 5200.0;
-
-pub const COLOR_SUN_CORE: &str = "#fff6d8";
 
 // `(dim, bright)` pairs — `sin(t)` maps 0..1 between them. All
 // channels in 0..=1 sRGB; alpha is independent.
@@ -80,12 +82,10 @@ fn anchor_sheet() -> Rc<StyleSheet> {
         right: Some(px(0.0)),
         bottom: Some(px(0.0)),
         left: Some(px(0.0)),
-        // 999px = CSS-style "max radius" — each backend clamps to
-        // half the smaller side.
-        border_top_left_radius: Some(px(999.0)),
-        border_top_right_radius: Some(px(999.0)),
-        border_bottom_left_radius: Some(px(999.0)),
-        border_bottom_right_radius: Some(px(999.0)),
+        border_top_left_radius: Some(px(FULL_RADIUS_PX)),
+        border_top_right_radius: Some(px(FULL_RADIUS_PX)),
+        border_bottom_left_radius: Some(px(FULL_RADIUS_PX)),
+        border_bottom_right_radius: Some(px(FULL_RADIUS_PX)),
         overflow: Some(Overflow::Hidden),
         opacity: Some(Tokenized::Literal(0.0)),
         background_gradient: Some(Gradient {
@@ -94,15 +94,12 @@ fn anchor_sheet() -> Rc<StyleSheet> {
                 radius: 1.0,
                 extent: RadialExtent::ClosestSide,
             },
-            // Bright core → warm corona → soft halo → transparent.
-            // Each ring's alpha is roughly half the previous so the
-            // perceived brightness ramp is even.
             stops: vec![
                 GradientStop { offset: 0.0, color: Color(COLOR_SUN_CORE.into()).into() },
-                GradientStop { offset: 0.30, color: Color("rgba(255, 210, 110, 0.70)".into()).into() },
-                GradientStop { offset: 0.55, color: Color("rgba(255, 168, 60, 0.22)".into()).into() },
-                GradientStop { offset: 0.80, color: Color("rgba(255, 168, 60, 0.06)".into()).into() },
-                GradientStop { offset: 1.0, color: Color("rgba(255, 168, 60, 0.0)".into()).into() },
+                GradientStop { offset: 0.30, color: Color(COLOR_SUN_CORONA.into()).into() },
+                GradientStop { offset: 0.55, color: Color(COLOR_SUN_HALO.into()).into() },
+                GradientStop { offset: 0.80, color: Color(COLOR_SUN_HALO_OUTER.into()).into() },
+                GradientStop { offset: 1.0, color: Color(COLOR_WARM_CLEAR.into()).into() },
             ],
         }),
         ..Default::default()

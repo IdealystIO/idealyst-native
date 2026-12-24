@@ -20,6 +20,7 @@ use idealyst::{
     effect, node_ref, raf_loop_scoped, timeline, Ref, TextHandle, ViewHandle,
 };
 
+use crate::brand::COLOR_SUN_CORE;
 use crate::color::{lerp_color, srgb_tuple, srgba_tuple};
 use crate::components::page::{COLOR_DARK_BG, COLOR_LIGHT_BG};
 use crate::components::planet::{
@@ -27,7 +28,7 @@ use crate::components::planet::{
 };
 use crate::components::subtitle::SUBTITLE_ENTER_Y;
 use crate::components::sun_glare::{
-    COLOR_SUN_CORE, GLARE_INITIAL_SCALE, SUN_CORE_BRIGHT, SUN_CORE_DIM, SUN_CORONA_BRIGHT,
+    GLARE_INITIAL_SCALE, SUN_CORE_BRIGHT, SUN_CORE_DIM, SUN_CORONA_BRIGHT,
     SUN_CORONA_DIM, SUN_PULSE_AMPLITUDE, SUN_PULSE_PERIOD_MS,
 };
 use crate::components::vignette::{VIGNETTE_CORNER_BRIGHT, VIGNETTE_CORNER_DIM};
