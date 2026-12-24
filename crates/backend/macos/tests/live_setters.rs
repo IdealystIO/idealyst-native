@@ -1,6 +1,12 @@
 //! The update ops behind props that became live (spec 3868 §9.5), on real
 //! AppKit: each mounts a widget, changes the value and reads the native view.
 //!
+//! The sections from `live_a11y` on mount a real tree and change a signal,
+//! for the props the vocabulary drives through styles and caps rather than
+//! through one backend call. `safe_area` and `bounces` have no AppKit side
+//! (no insets, no override) and `trap_focus` none either (the macOS portal
+//! traps no focus), so they have no section.
+//!
 //! The window is never ordered front. `harness = false`: AppKit views and
 //! windows are main-thread only, and libtest runs cases on worker threads.
 //!
@@ -25,11 +31,17 @@ mod imp {
     use backend_macos::{MacosBackend, MacosNode};
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send, msg_send_id};
+    use objc2::{class, msg_send, msg_send_id, ClassType};
     use objc2_app_kit::{NSBackingStoreType, NSView, NSWindow, NSWindowStyleMask};
     use objc2_foundation::{CGPoint, CGRect, CGSize, MainThreadMarker, NSArray, NSObject};
     use runtime_scene::Host;
-    use runtime_shared::accessibility::AccessibilityProps;
+    use runtime_shared::accessibility::{AccessibilityProps, AccessibilityTraits};
+    use runtime_shared::primitives::overlay::BackdropMode;
+    use runtime_shared::primitives::presence::{PresenceAnim, PresenceState};
+    use runtime_shared::Easing;
+    use runtime_vocabulary::glue::{self, primitives::overlay::overlay, primitives::presence::presence, IntoElement};
+    use runtime_world::{signal, Signal};
+    use runtime_scene::Element;
     use runtime_shared::primitives::activity_indicator::ActivityIndicatorSize;
     use runtime_shared::primitives::icon::{FillRule, IconData};
     use runtime_shared::primitives::portal::{PortalTarget, ViewportPlacement};
@@ -458,6 +470,207 @@ mod imp {
         println!("test live_virtualizer_lanes ... ok");
     }
 
+    /// A tree mounted the way an app's is, in a window never ordered front.
+    struct Mounted {
+        window: Retained<NSWindow>,
+        content: Retained<NSView>,
+        backend: Rc<RefCell<MacosBackend>>,
+        app: backend_macos::newcore::NewCoreApp,
+    }
+
+    impl Mounted {
+        /// Change signals the way a handler does, then commit and lay out.
+        fn write(&self, f: impl FnOnce()) {
+            self.app.world().enter(f);
+            self.app.world().flush();
+            self.backend.borrow_mut().run_layout_pass_now();
+        }
+
+        fn close(self) {
+            self.app.stop();
+            self.window.close();
+        }
+
+        /// Whether a click at `(x, y)` from the window's top-left reaches
+        /// `page`.
+        fn reaches(&self, page: &NSView, x: f64, y: f64) -> bool {
+            let bounds: CGRect = unsafe { msg_send![&self.content, bounds] };
+            let flipped: bool = unsafe { msg_send![&self.content, isFlipped] };
+            let y = if flipped { y } else { bounds.size.height - y };
+            // `hitTest:` takes a point in the superview's coordinates.
+            let in_super: CGPoint = match unsafe { self.content.superview() } {
+                Some(sup) => unsafe {
+                    msg_send![&sup, convertPoint: CGPoint { x, y }, fromView: &*self.content]
+                },
+                None => CGPoint { x, y },
+            };
+            let hit: Option<Retained<NSView>> = unsafe { msg_send_id![&self.content, hitTest: in_super] };
+            hit.is_some_and(|v| std::ptr::eq(Retained::as_ptr(&v), page))
+        }
+    }
+
+    fn mounted(mtm: MainThreadMarker, build: impl FnOnce() -> Element) -> Mounted {
+        let (window, content) = window(mtm);
+        let backend = Rc::new(RefCell::new(MacosBackend::new(mtm)));
+        backend.borrow_mut().set_host_root(content.clone());
+        backend_macos::install_global_self(Rc::downgrade(&backend));
+        let app = backend_macos::newcore::start(backend.clone(), |_| {}, build);
+        backend.borrow_mut().run_layout_pass_now();
+        Mounted { window, content, backend, app }
+    }
+
+    /// The first view at or under `view` whose accessibility label is `label`.
+    fn labelled(view: &NSView, label: &str) -> Option<Retained<NSView>> {
+        if ax_string(view, "accessibilityLabel").as_deref() == Some(label) {
+            return Some(view.retain());
+        }
+        let subviews: Retained<NSArray<NSView>> = unsafe { msg_send_id![view, subviews] };
+        subviews.iter().find_map(|v| labelled(v, label))
+    }
+
+    fn ax_string(view: &NSView, getter: &str) -> Option<String> {
+        let sel = objc2::runtime::Sel::register(getter);
+        let value: *const objc2_foundation::NSString = unsafe { msg_send![view, performSelector: sel] };
+        unsafe { value.as_ref() }.map(|s| s.to_string())
+    }
+
+    fn live_a11y(mtm: MainThreadMarker) {
+        let handle: Rc<Cell<Option<Signal<u8>>>> = Rc::default();
+        let out = handle.clone();
+        let named = |label: &str| AccessibilityProps { label: Some(label.into()), ..Default::default() };
+        // `AccessibilityProps` has no equality, so a signal picks which.
+        let props_at = move |step: u8| match step {
+            0 => named("before"),
+            1 => AccessibilityProps {
+                hint: Some("hint".into()),
+                hidden: true,
+                traits: AccessibilityTraits::DISABLED | AccessibilityTraits::SELECTED,
+                ..named("after")
+            },
+            _ => AccessibilityProps::default(),
+        };
+        let m = mounted(mtm, move || {
+            let step = signal(0u8);
+            out.set(Some(step));
+            let view = glue::view(vec![]).accessibility(move || props_at(step.get()));
+            glue::view(vec![view.into_element()]).into_element()
+        });
+        let step = handle.get().expect("built");
+        let view = labelled(&m.content, "before").expect("mounted");
+        let flags = || -> (bool, bool, bool) {
+            unsafe {
+                (
+                    msg_send![&view, isAccessibilityElement],
+                    msg_send![&view, isAccessibilityEnabled],
+                    msg_send![&view, isAccessibilitySelected],
+                )
+            }
+        };
+        assert_eq!(flags(), (true, true, false));
+
+        m.write(|| step.set(1));
+        assert_eq!(ax_string(&view, "accessibilityLabel").as_deref(), Some("after"));
+        assert_eq!(ax_string(&view, "accessibilityHelp").as_deref(), Some("hint"));
+        assert_eq!(flags(), (false, false, true));
+
+        m.write(|| step.set(2));
+        assert_eq!(ax_string(&view, "accessibilityLabel"), None, "cleared");
+        assert_eq!(ax_string(&view, "accessibilityHelp"), None);
+        assert_eq!(flags(), (true, true, false));
+        m.close();
+        println!("test live_a11y ... ok");
+    }
+
+    fn live_overlay_backdrop_and_click_through(mtm: MainThreadMarker) {
+        let handles: Rc<Cell<Option<(Signal<bool>, Signal<BackdropMode>, Signal<bool>)>>> = Rc::default();
+        let out = handles.clone();
+        let m = mounted(mtm, move || {
+            let backdrop = signal(BackdropMode::None);
+            let through = signal(false);
+            let open = signal(false);
+            out.set(Some((open, backdrop, through)));
+            let sized = |w: f32, h: f32| {
+                Rc::new(StyleRules {
+                    width: Some(Length::Px(w).into()),
+                    height: Some(Length::Px(h).into()),
+                    ..Default::default()
+                })
+            };
+            let page = glue::view(vec![])
+                .with_style(sized(400.0, 600.0))
+                .a11y_label("page".to_string())
+                .into_element();
+            // Opened after mount: an overlay open at first render sits under
+            // the app root on macOS (#4033).
+            let card_style = sized(100.0, 100.0);
+            let opened = glue::when(
+                move || open.get(),
+                move || {
+                    let card = glue::view(vec![]).with_style(card_style.clone()).into_element();
+                    overlay(vec![card]).backdrop(backdrop).click_through(through)
+                },
+                || glue::view(vec![]),
+            );
+            glue::view(vec![page, opened]).with_style(sized(400.0, 600.0)).into_element()
+        });
+        let (open, backdrop, through) = handles.get().expect("built");
+        m.write(|| open.set(true));
+        let page = labelled(&m.content, "page").expect("mounted");
+        // The window is 400 x 600: its centre is the card, its corner is not.
+        let at_card = || m.reaches(&page, 200.0, 300.0);
+        let at_corner = || m.reaches(&page, 10.0, 10.0);
+        assert!(!at_card(), "the card takes its own clicks");
+        assert!(at_corner(), "no backdrop: the page stays interactive");
+
+        m.write(|| backdrop.set(BackdropMode::Opaque));
+        assert!(!at_corner(), "a live backdrop covers the viewport");
+        m.write(|| backdrop.set(BackdropMode::None));
+        assert!(at_corner());
+
+        m.write(|| through.set(true));
+        assert!(at_card(), "a live click_through lets the click past");
+        m.write(|| through.set(false));
+        assert!(!at_card());
+        m.close();
+        println!("test live_overlay_backdrop_and_click_through ... ok");
+    }
+
+    fn live_presence_anims(mtm: MainThreadMarker) {
+        let handles: Rc<Cell<Option<(Signal<bool>, Signal<f32>)>>> = Rc::default();
+        let out = handles.clone();
+        let m = mounted(mtm, move || {
+            let shown = signal(false);
+            let faded = signal(0.75f32);
+            out.set(Some((shown, faded)));
+            let anim = move |duration_ms| PresenceAnim {
+                state: PresenceState::rest().opacity(faded.get()),
+                duration_ms,
+                easing: Easing::Linear,
+            };
+            let child = presence(|| glue::view(vec![]).a11y_label("child".to_string()))
+                .present(shown)
+                // With no scheduler installed the tween never ticks, so an
+                // enter stays on its first frame; an exit of 0ms snaps.
+                .enter(move || anim(100))
+                .exit(move || anim(0))
+                .into_element();
+            glue::view(vec![child]).into_element()
+        });
+        let (shown, faded) = handles.get().expect("built");
+        let alpha = |v: &NSView| -> f64 { unsafe { msg_send![v, alphaValue] } };
+
+        m.write(|| faded.set(0.25));
+        m.write(|| shown.set(true));
+        let child = labelled(&m.content, "child").expect("present");
+        assert_eq!(alpha(&child), 0.25, "the enter the signal holds now");
+
+        m.write(|| faded.set(0.5));
+        m.write(|| shown.set(false));
+        assert_eq!(alpha(&child), 0.5, "the exit the signal holds now");
+        m.close();
+        println!("test live_presence_anims ... ok");
+    }
+
     pub fn run() {
         // SAFETY: `harness = false` — `main` IS the main thread.
         let mtm = unsafe { MainThreadMarker::new_unchecked() };
@@ -471,5 +684,8 @@ mod imp {
         live_portal_placement(mtm);
         live_virtualizer_lanes(mtm);
         regression_live_icon_data_swaps_glyph_4029(mtm);
+        live_a11y(mtm);
+        live_overlay_backdrop_and_click_through(mtm);
+        live_presence_anims(mtm);
     }
 }
