@@ -1224,11 +1224,70 @@ fn effect_in(world: Option<WorldId>, class: EffectClass, body: Box<dyn FnMut()>)
 }
 
 // ============================================================================
-// Handles — Copy triples routing to their own world. `PhantomData<*const T>`
-// keeps them !Send/!Sync on purpose: worlds are thread-local, so a handle on
-// another thread could only ever observe "dead world"; better to reject the
-// program shape at compile time.
+// Handles — Copy triples routing to their own world. A raw-pointer
+// `PhantomData` keeps them !Send/!Sync on purpose: worlds are thread-local,
+// so a handle on another thread could only ever observe "dead world"; better
+// to reject the program shape at compile time. `*mut T` also makes the typed
+// handles invariant (see `regression_signal_handles_invariant_4067`).
+// `Effect` has no `T`, so variance doesn't apply to it.
 // ============================================================================
+
+/// The signal handles and [`Memo`] are invariant in `T`, as [`Stored`] is and
+/// for the same reason: a signal's value is found by the type it was stored
+/// under. `for<'a> fn(&'a u8)` coerces to `fn(&'static u8)`, and a handle
+/// that followed would fail that lookup. None of these compile:
+///
+/// ```compile_fail,E0308
+/// use runtime_world::{signal, Signal, World};
+/// World::new().enter(|| {
+///     let any: Signal<for<'a> fn(&'a u8)> = signal(|_: &u8| {});
+///     let narrowed: Signal<fn(&'static u8)> = any;
+///     narrowed.get()(&1);
+/// });
+/// ```
+///
+/// ```compile_fail,E0308
+/// use runtime_world::{signal, ReadSignal, World};
+/// World::new().enter(|| {
+///     let any: ReadSignal<for<'a> fn(&'a u8)> = signal::<for<'a> fn(&'a u8)>(|_| {}).read_only();
+///     let narrowed: ReadSignal<fn(&'static u8)> = any;
+///     narrowed.get()(&1);
+/// });
+/// ```
+///
+/// ```compile_fail,E0308
+/// use runtime_world::{signal, WriteSignal, World};
+/// World::new().enter(|| {
+///     let any: WriteSignal<for<'a> fn(&'a u8)> = signal::<for<'a> fn(&'a u8)>(|_| {}).write_only();
+///     let narrowed: WriteSignal<fn(&'static u8)> = any;
+///     narrowed.set(|_| {});
+/// });
+/// ```
+///
+/// ```compile_fail,E0308
+/// use runtime_world::{memo, Memo, World};
+/// World::new().enter(|| {
+///     let any: Memo<for<'a> fn(&'a u8)> = memo(|| {
+///         let f: for<'a> fn(&'a u8) = |_| {};
+///         f
+///     });
+///     let narrowed: Memo<fn(&'static u8)> = any;
+///     narrowed.get()(&1);
+/// });
+/// ```
+///
+/// Coerce the value, then make the signal:
+///
+/// ```
+/// use runtime_world::{signal, World};
+/// World::new().enter(|| {
+///     let any: for<'a> fn(&'a u8) = |_| {};
+///     let narrowed = signal::<fn(&'static u8)>(any);
+///     narrowed.get()(&1);
+/// });
+/// ```
+#[cfg(doctest)]
+pub fn regression_signal_handles_invariant_4067() {}
 
 /// The full read+write handle to a signal. `Copy`. Prefer handing components
 /// a capability half ([`ReadSignal`] / [`WriteSignal`]) — the signature then
@@ -1237,7 +1296,7 @@ pub struct Signal<T> {
     world: WorldId,
     slot: u32,
     gen: u32,
-    _marker: PhantomData<*const T>,
+    _marker: PhantomData<*mut T>,
 }
 
 /// Read capability only: `get`/`peek`/`with`. What display-only components
@@ -1246,7 +1305,7 @@ pub struct ReadSignal<T> {
     world: WorldId,
     slot: u32,
     gen: u32,
-    _marker: PhantomData<*const T>,
+    _marker: PhantomData<*mut T>,
 }
 
 /// Write capability only: `set`/`update`/`touch`/…. What controls and
@@ -1255,7 +1314,7 @@ pub struct WriteSignal<T> {
     world: WorldId,
     slot: u32,
     gen: u32,
-    _marker: PhantomData<*const T>,
+    _marker: PhantomData<*mut T>,
 }
 
 /// A non-owning `Copy` handle to an effect. The effect's LIFETIME is owned

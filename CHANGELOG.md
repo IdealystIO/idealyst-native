@@ -7633,6 +7633,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   handle read the new world's values, and dropping the old `World` ended the
   new one. World ids are now unique in the process.
 
+- **Signal handles no longer coerce to a subtype they can't read**
+  (`runtime-world` patch; #4067). `Signal`, `ReadSignal`, `WriteSignal` and
+  `Memo` had the hole described for `Stored<T>` below: a
+  `Signal<for<'a> fn(&'a u8)>` converted to `Signal<fn(&'static u8)>`, and
+  using the result panicked. The conversion is now a compile error; coerce
+  the value before making the signal.
+
 - **A `Stored<T>` handle no longer coerces to a subtype it can't read**
   (`runtime-world` patch; #3990). `Stored<for<'a> fn(&'a u8)>` converted to
   `Stored<fn(&'static u8)>`, and reading the result panicked in debug builds
