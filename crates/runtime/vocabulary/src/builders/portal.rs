@@ -504,6 +504,63 @@ fn with_unset_rules(style: StyleProp, extra: StyleRules) -> Result<StyleProp, St
     })
 }
 
+/// [`with_unset_rules`] with rules that follow a live source. `Err` for the
+/// variants that can't take a changing rule: a signal-class style, and a
+/// preminted one, whose rules are fixed at build time.
+fn with_unset_live_rules(style: StyleProp, extra: Rc<dyn Fn() -> StyleRules>) -> Result<StyleProp, StyleProp> {
+    Ok(match style {
+        StyleProp::Static(r) => StyleProp::Dynamic(Box::new(move || Rc::new(extra().merge(&r)))),
+        StyleProp::Dynamic(f) => StyleProp::Dynamic(Box::new(move || Rc::new(extra().merge(&f())))),
+        StyleProp::Sheet(app) => {
+            StyleProp::SheetDynamic(Box::new(move || (*app).clone().with_overrides(extra())))
+        }
+        StyleProp::SheetDynamic(f) => {
+            StyleProp::SheetDynamic(Box::new(move || f().with_overrides(extra())))
+        }
+        other @ (StyleProp::Preminted { .. } | StyleProp::PremintedDynamic { .. } | StyleProp::SignalClass(_)) => {
+            return Err(other)
+        }
+    })
+}
+
+/// A box around content whose own style can't carry `pointer_events`. A
+/// one-column grid, as the `FullScreen` container is
+/// ([`viewport_container_rules`](runtime_shared::primitives::portal::viewport_container_rules)):
+/// the content fills whatever the placement gives this box. In a flex column
+/// it would keep its natural height, and an `absolute; inset: 0` layer in it
+/// would draw 0pt tall on native.
+fn pointer_events_box_rules(pe: PointerEvents) -> StyleRules {
+    StyleRules {
+        display: Some(runtime_shared::DisplayKind::Grid),
+        grid_template_columns: Some(vec![runtime_shared::TrackSize::Fr(1.0)]),
+        pointer_events: Some(pe),
+        ..Default::default()
+    }
+}
+
+/// [`content_wrapper`] under a live `click_through`: the rule follows it on
+/// the caller's own style node, so the content box is the one a fixed
+/// `click_through` gives.
+fn live_content_wrapper(
+    children: Vec<Element>,
+    content_style: Option<StyleProp>,
+    through: Box<dyn Fn() -> bool>,
+) -> Element {
+    let pe = move || if through() { PointerEvents::None } else { PointerEvents::Auto };
+    let content = super::view().children(children);
+    let style = content_style.unwrap_or_else(|| StyleProp::Static(Rc::new(StyleRules::default())));
+    let pe = Rc::new(pe);
+    let live = pe.clone();
+    let rules = Rc::new(move || StyleRules { pointer_events: Some(live()), ..Default::default() });
+    match with_unset_live_rules(style, rules) {
+        Ok(style) => content.style(style).build(),
+        Err(style) => super::view()
+            .style(StyleProp::Dynamic(Box::new(move || Rc::new(pointer_events_box_rules(pe())))))
+            .child(content.style(style).build())
+            .build(),
+    }
+}
+
 /// The content wrapper: the caller's children, its `content_style`, and
 /// `pointer_events` (`None` = inherit the root's `none`). The rule rides
 /// on the caller's own style node, so the content box is the one it
@@ -517,7 +574,10 @@ fn content_wrapper(children: Vec<Element>, content_style: Option<StyleProp>, pe:
         (None, Some(pe)) => content.style(pointer_events_rules(pe)).build(),
         (Some(cs), Some(pe)) => match with_pointer_events(cs, pe) {
             Ok(cs) => content.style(cs).build(),
-            Err(cs) => super::view().style(pointer_events_rules(pe)).child(content.style(cs).build()).build(),
+            Err(cs) => super::view()
+                .style(StyleProp::Static(Rc::new(pointer_events_box_rules(pe))))
+                .child(content.style(cs).build())
+                .build(),
         },
     }
 }
@@ -542,8 +602,6 @@ fn lower_overlay_portal(
     // wrapper is the whole viewport under `FullScreen`, so it inherits the
     // root's `none` instead.
     let has_children = !children.is_empty();
-    // A live `click_through` moves the rule to a wrapper of its own, whose
-    // style follows it; a fixed one rides on the caller's style node.
     let (content_pe, live_pe) = match click_through {
         Value::Const(through) => ((!through && has_children).then_some(PointerEvents::Auto), None),
         Value::Dyn(f) => (None, has_children.then_some(f)),
@@ -566,15 +624,7 @@ fn lower_overlay_portal(
         }),
         vec![match live_pe {
             None => content_wrapper(children, content_style, content_pe),
-            Some(through) => super::view()
-                .style(StyleProp::Dynamic(Box::new(move || {
-                    Rc::new(StyleRules {
-                        pointer_events: Some(if through() { PointerEvents::None } else { PointerEvents::Auto }),
-                        ..Default::default()
-                    })
-                })))
-                .child(content_wrapper(children, content_style, None))
-                .build(),
+            Some(through) => live_content_wrapper(children, content_style, through),
         }],
     );
     if matches!(backdrop, Value::Const(BackdropMode::None)) {
@@ -814,6 +864,55 @@ mod tests {
         let el = overlay().backdrop(BackdropMode::None).click_through(true).build();
         let (_, content) = portals(&el);
         assert!(view_rules(&children_of(content)[0]).is_none(), "no pointer-events on the wrapper");
+    }
+
+    /// REGRESSION (#3943 review): a live `click_through` put the rule on an
+    /// extra box around the content. Under `FullScreen` the grid stretched
+    /// only that box, so the content kept its natural height and an
+    /// `absolute; inset: 0` layer in it drew 0pt tall on native. The rule
+    /// rides on the content's own node, as a fixed one's does.
+    #[test]
+    fn regression_a_live_click_through_adds_no_box_around_the_content() {
+        let through = Rc::new(std::cell::Cell::new(false));
+        let style = || StyleRules { padding_top: Some(Length::Px(8.0).into()), ..Default::default() };
+        for content_style in [None, Some(StyleProp::Static(Rc::new(style())))] {
+            let styled = content_style.is_some();
+            let live = through.clone();
+            let read: Box<dyn Fn() -> bool> = Box::new(move || live.get());
+            let el = live_content_wrapper(vec![super::super::view().build()], content_style, read);
+            let Element::Item { data, children, .. } = &el else { panic!("expected an Item") };
+            assert!(children_of(&children[0]).is_empty(), "the caller's view is the content box's own child");
+            let prim = data.downcast_ref::<PrimCell<crate::prims::ViewPrim>>().expect("a view").take();
+            let Some(StyleProp::Dynamic(rules)) = prim.style else { panic!("expected a live style") };
+            for on in [false, true] {
+                through.set(on);
+                let now = rules();
+                let want = if on { PointerEvents::None } else { PointerEvents::Auto };
+                assert_eq!(now.pointer_events, Some(want));
+                assert_eq!(now.padding_top.is_some(), styled, "the caller's own rules stay");
+            }
+        }
+    }
+
+    /// The box around content whose style can't carry the rule passes the
+    /// placement's size on: an `absolute; inset: 0` layer in a `FullScreen`
+    /// overlay still fills the viewport through it.
+    #[test]
+    fn the_pointer_events_box_hands_the_viewport_to_its_content() {
+        use runtime_shared::primitives::portal::viewport_container_rules;
+        let mut tree = runtime_layout::LayoutTree::new();
+        let mut parent = tree.new_node();
+        let root = parent;
+        tree.set_style(root, &viewport_container_rules(ViewportPlacement::FullScreen));
+        for rules in [pointer_events_box_rules(PointerEvents::Auto), StyleRules::default(), fill_rules()] {
+            let node = tree.new_node();
+            tree.set_style(node, &rules);
+            tree.add_child(parent, node);
+            parent = node;
+        }
+        tree.compute(root, 400.0, 300.0);
+        let layer = tree.frame_of(parent);
+        assert_eq!((layer.width, layer.height), (400.0, 300.0));
     }
 
     /// A `Dismiss` / `Opaque` backdrop covers the VIEWPORT whatever the
