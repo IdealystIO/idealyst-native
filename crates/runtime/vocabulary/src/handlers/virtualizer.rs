@@ -351,6 +351,8 @@ where
     };
     let (initial_overscan, initial_layout) = untrack(&read_layout);
     let live_a11y = prim.a11y.resolve();
+    #[cfg(feature = "robot")]
+    let robot_label_fn = live_a11y.as_ref().map(crate::a11y_prop::LiveA11y::label_reader);
     let node = backend
         .borrow_mut()
         .create_virtualizer(callbacks, initial_overscan, initial_layout, &prim.a11y);
@@ -372,7 +374,7 @@ where
             crate::robot::ElementKind::Virtualizer,
             prim.test_id,
             prim.a11y.label.clone(),
-            None,
+            robot_label_fn,
             crate::robot::MountActions {
                 // Through the handle, for the reason `scroll_view`'s goes
                 // through its own: a native scroll write can run author

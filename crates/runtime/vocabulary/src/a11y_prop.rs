@@ -7,6 +7,7 @@
 //! `A11yOps::update_accessibility` when it changes.
 
 use std::ops::{Deref, DerefMut};
+use std::rc::Rc;
 
 use runtime_shared::accessibility::{AccessibilityProps, Role};
 use runtime_world::Value;
@@ -76,25 +77,34 @@ impl A11yProp {
     pub fn resolve(&mut self) -> Option<LiveA11y> {
         let edits = *self.live.take()?;
         let authored = self.base.clone();
-        let live = LiveA11y { authored, edits };
+        let live = LiveA11y { authored, edits: Rc::new(edits) };
         self.base = runtime_world::untrack(|| live.current());
         Some(live)
     }
 }
 
 /// The live half of an [`A11yProp`] after [`A11yProp::resolve`].
+#[derive(Clone)]
 pub struct LiveA11y {
     authored: AccessibilityProps,
-    edits: Vec<Edit>,
+    edits: Rc<Vec<Edit>>,
 }
 
 impl LiveA11y {
     /// The props with every live source read now (tracked).
     pub fn current(&self) -> AccessibilityProps {
         let mut props = self.authored.clone();
-        for edit in &self.edits {
+        for edit in self.edits.iter() {
             edit(&mut props);
         }
         props
+    }
+
+    /// The current `a11y_label`, read on demand without subscribing: the
+    /// name the robot reports, since its registry entry is built once.
+    #[cfg(feature = "robot")]
+    pub(crate) fn label_reader(&self) -> Rc<dyn Fn() -> Option<String>> {
+        let live = self.clone();
+        Rc::new(move || runtime_world::untrack(|| live.current().label))
     }
 }

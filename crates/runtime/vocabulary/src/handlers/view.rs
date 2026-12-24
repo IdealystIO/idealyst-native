@@ -31,6 +31,8 @@ where
 {
     let backend = cx.backend().clone();
     let live_a11y = prim.a11y.resolve();
+    #[cfg(feature = "robot")]
+    let robot_label_fn = live_a11y.as_ref().map(crate::a11y_prop::LiveA11y::label_reader);
     let mut node = backend.borrow_mut().create_view(&prim.a11y);
     super::bind_a11y(&backend, &node, live_a11y, default_role(PrimitiveKind::View), |_| {});
     // Before the children: an anchor's scroller is the one around THIS
@@ -64,7 +66,7 @@ where
         // The name a screen reader announces is the name a test finds it
         // by: an author's a11y label, when there is one.
         prim.a11y.label.clone(),
-        None,
+        robot_label_fn,
         match &keys {
             Some(keys) => focusable_robot_actions(&backend, &node, keys, &robot_focused, prim.on_touch.is_none()),
             None => crate::robot::MountActions::default(),
@@ -394,6 +396,8 @@ where
         a11y.set(state, |props, state| props.traits |= state);
     }
     let live_a11y = a11y.resolve();
+    #[cfg(feature = "robot")]
+    let robot_label_fn = live_a11y.as_ref().map(crate::a11y_prop::LiveA11y::label_reader);
     let shown_traits = Rc::new(Cell::new(a11y.traits));
 
     let (on_press, press_block): (Rc<dyn Fn()>, Option<Rc<Cell<bool>>>) = if prim.disabled.is_some()
@@ -453,7 +457,7 @@ where
             // is the name VoiceOver/TalkBack read, and so the one a robot
             // query (`label = …`) finds it by.
             a11y.label.clone(),
-            None,
+            robot_label_fn,
             crate::robot::MountActions {
                 click: Some(robot_click),
                 state: Some(Rc::new(move || crate::robot::ElementState {

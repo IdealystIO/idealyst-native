@@ -72,6 +72,8 @@ matches:
   substrings that must all appear; `role` — the `Role` name (`"Header"`,
   `"ListItem"`, `"Cell"`), matching elements whose mount gave one (an
   unknown role is an error).
+  A label is the one on screen now: a live `a11y_label`, `placeholder` or
+  text is re-read at each query.
 - `within` — only descendants of a container, never the container itself:
   an element id, or a nested query object whose own optional `nth` picks
   one of the containers it matches (document order). `{"kind": "TextInput",

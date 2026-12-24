@@ -481,12 +481,56 @@ fn bind_disabled<H: StyleServices + 'static>(
     });
 }
 
+/// A live placeholder, shared between the binding that pushes it to the
+/// widget and the robot's name for the field. `None` for a fixed one.
+#[cfg(feature = "robot")]
+fn share_placeholder(placeholder: &mut Value<Option<String>>) -> Option<Rc<dyn Fn() -> Option<String>>> {
+    match std::mem::replace(placeholder, Value::Const(None)) {
+        fixed @ Value::Const(_) => {
+            *placeholder = fixed;
+            None
+        }
+        Value::Dyn(f) => {
+            let f: Rc<dyn Fn() -> Option<String>> = Rc::from(f);
+            let for_binding = f.clone();
+            *placeholder = Value::Dyn(Box::new(move || for_binding()));
+            Some(Rc::new(move || runtime_world::untrack(|| f())))
+        }
+    }
+}
+
 /// The robot reports a text field by its accessible name — the author's
 /// a11y label, else the placeholder, the same fallback the browser's
 /// accessible-name computation uses. Without it every input came back
 /// `label: null`, and a form's fields could only be told apart from a
-/// screenshot.
-///
+/// screenshot. Returns the mount-time name and, when either source is
+/// live, the reader that follows it.
+#[cfg(feature = "robot")]
+fn field_name(
+    a11y: &runtime_shared::accessibility::AccessibilityProps,
+    live_a11y: Option<&crate::a11y_prop::LiveA11y>,
+    initial_placeholder: Option<String>,
+    live_placeholder: Option<Rc<dyn Fn() -> Option<String>>>,
+) -> (Option<String>, Option<Rc<dyn Fn() -> Option<String>>>) {
+    let fixed_label = a11y.label.clone();
+    let name = fixed_label.clone().or_else(|| initial_placeholder.clone());
+    let live_label = live_a11y.map(crate::a11y_prop::LiveA11y::label_reader);
+    if live_label.is_none() && (fixed_label.is_some() || live_placeholder.is_none()) {
+        return (name, None);
+    }
+    let read: Rc<dyn Fn() -> Option<String>> = Rc::new(move || {
+        let label = match &live_label {
+            Some(read) => read(),
+            None => fixed_label.clone(),
+        };
+        label.or_else(|| match &live_placeholder {
+            Some(read) => read(),
+            None => initial_placeholder.clone(),
+        })
+    });
+    (name, Some(read))
+}
+
 /// Mount a `text_input`.
 ///
 /// Sequence: `create_text_input(initial value/placeholder/secure,
@@ -510,25 +554,7 @@ where
     let initial_secure = initial_of(&prim.secure);
     let initial_placeholder = initial_of(&prim.placeholder);
     #[cfg(feature = "robot")]
-    let (robot_label, robot_label_fn) = match prim.a11y.label.clone() {
-        Some(label) => (Some(label), None),
-        // A live placeholder is shared with its binding below so the
-        // reported label tracks it.
-        None => match std::mem::replace(&mut prim.placeholder, Value::Const(None)) {
-            Value::Const(p) => {
-                prim.placeholder = Value::Const(p.clone());
-                (p, None)
-            }
-            Value::Dyn(f) => {
-                let f: Rc<dyn Fn() -> Option<String>> = Rc::from(f);
-                let for_binding = f.clone();
-                prim.placeholder = Value::Dyn(Box::new(move || for_binding()));
-                let live: Rc<dyn Fn() -> Option<String>> =
-                    Rc::new(move || runtime_world::untrack(|| f()));
-                (initial_placeholder.clone(), Some(live))
-            }
-        },
-    };
+    let robot_placeholder = share_placeholder(&mut prim.placeholder);
     let (on_change, disabled_gate) = gate_change(&prim.disabled, prim.on_change);
     // The text the field shows, for the robot's `value`: every edit the
     // field reports, and every controlled write-back below.
@@ -544,6 +570,9 @@ where
     #[cfg(feature = "robot")]
     let robot_key_down = key_down.clone();
     let live_a11y = prim.a11y.resolve();
+    #[cfg(feature = "robot")]
+    let (robot_label, robot_label_fn) =
+        field_name(&prim.a11y, live_a11y.as_ref(), initial_placeholder.clone(), robot_placeholder);
     let node = backend.borrow_mut().create_text_input(
         &initial_value,
         initial_placeholder.as_deref(),
@@ -854,12 +883,17 @@ where
     #[cfg(feature = "robot")]
     let robot_key_down = key_down.clone();
     let initial_placeholder = initial_of(&prim.placeholder);
+    #[cfg(feature = "robot")]
+    let robot_placeholder = share_placeholder(&mut prim.placeholder);
     let initial_layout = (
         initial_of(&prim.wrap),
         prim.min_rows.as_ref().map(initial_of),
         prim.max_rows.as_ref().map(initial_of),
     );
     let live_a11y = prim.a11y.resolve();
+    #[cfg(feature = "robot")]
+    let (robot_label, robot_label_fn) =
+        field_name(&prim.a11y, live_a11y.as_ref(), initial_placeholder.clone(), robot_placeholder);
     let node = backend.borrow_mut().create_text_area(
         &initial_value,
         initial_placeholder.as_deref(),
@@ -948,8 +982,8 @@ where
             crate::robot::ElementKind::TextInput,
             prim.test_id,
             // Accessible name, as for `text_input`.
-            prim.a11y.label.clone().or_else(|| initial_placeholder.clone()),
-            None,
+            robot_label,
+            robot_label_fn,
             crate::robot::MountActions {
                 set_text: Some(set_text),
                 // A tap focuses the area, as for `text_input`.

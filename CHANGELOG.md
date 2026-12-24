@@ -7561,6 +7561,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **The robot's label follows a live `a11y_label`** (`runtime-vocabulary`
+  patch; #3977). The registry entry is built once at mount, so a view,
+  pressable, text input, text area or virtualizer named by a signal or closure
+  kept its first name in `find(label = …)`. A text area's live placeholder is
+  followed too.
+
 - **An overlay open at first render is on top of the app on macOS**
   (`backend-macos` patch; #4033). An `overlay`, `anchored_overlay` or
   `portal` (so also a modal, sheet or popover) already open when the app
