@@ -23,7 +23,13 @@ use std::rc::Rc;
 use design_manifest::{Manifest, PropKind, Shape};
 use design_model::v3::Node;
 use runtime_core::{Element, IconData};
-use runtime_shared::{AccessibilityAction, AccessibilityProps, AccessibilityTraits, Color, SafeAreaSides};
+use runtime_shared::primitives::activity_indicator::ActivityIndicatorSize;
+use runtime_shared::primitives::link::LinkTarget;
+use runtime_shared::primitives::portal::{ElementAlign, ElementSide, ViewportPlacement};
+use runtime_shared::{
+    AccessibilityAction, AccessibilityProps, AccessibilityTraits, Color, KeyboardAvoidBehavior,
+    PresenceAnim, PressActivation, SafeAreaSides,
+};
 use runtime_vocabulary::glue::{self, primitives as gp};
 use runtime_vocabulary::style_attach::StyleProp;
 use runtime_world::Value;
@@ -36,7 +42,9 @@ use super::value::V;
 use super::{Cx, Def};
 
 /// A choice, struct or tuple prop as the framework's type, through its
-/// serde form (the type is inferred from the setter).
+/// serde form. The type is inferred from a setter that takes it concretely;
+/// a live setter (`impl IntoValue<T>`) gives inference nothing, so its call
+/// site names `T` in the pattern (`Some::<T>(v)`).
 macro_rules! typed {
     ($p:expr, $name:expr) => {
         $p.typed_json($name).map(|j| {
@@ -405,7 +413,7 @@ fn build_one(p: &P) -> Element {
         }
         "keyboard_avoiding_view" => {
             let mut w = glue::keyboard_avoiding_view(p.children());
-            if let Some(b) = typed!(p, "behavior") {
+            if let Some::<KeyboardAvoidBehavior>(b) = typed!(p, "behavior") {
                 w = w.behavior(b);
             }
             if let Some(b) = p.bool("animated") {
@@ -465,7 +473,7 @@ fn build_one(p: &P) -> Element {
             if let Some(b) = p.bool("preserves_focus") {
                 w = w.preserves_focus(b);
             }
-            if let Some(a) = typed!(p, "activation") {
+            if let Some::<PressActivation>(a) = typed!(p, "activation") {
                 w = w.activation(a);
             }
             if let Some(h) = p.on("on_hover") {
@@ -668,7 +676,7 @@ fn build_one(p: &P) -> Element {
         }
         "activity_indicator" => {
             let mut w = gp::activity_indicator::activity_indicator();
-            if let Some(s) = typed!(p, "size") {
+            if let Some::<ActivityIndicatorSize>(s) = typed!(p, "size") {
                 w = w.size(s);
             }
             if let Some(c) = p.v("color") {
@@ -685,7 +693,7 @@ fn build_one(p: &P) -> Element {
         }
         "overlay" => {
             let mut w = gp::overlay::overlay(p.children());
-            if let Some(pl) = typed!(p, "placement") {
+            if let Some::<ViewportPlacement>(pl) = typed!(p, "placement") {
                 w = w.placement(pl);
             }
             if let Some(b) = backdrop(p) {
@@ -717,10 +725,10 @@ fn build_one(p: &P) -> Element {
                 None => panic!("node `{}`: no anchor node `{target}`", n.id),
             };
             let mut w = gp::overlay::anchored_overlay(anchor, p.children());
-            if let Some(s) = typed!(p, "side") {
+            if let Some::<ElementSide>(s) = typed!(p, "side") {
                 w = w.side(s);
             }
-            if let Some(a) = typed!(p, "align") {
+            if let Some::<ElementAlign>(a) = typed!(p, "align") {
                 w = w.align(a);
             }
             if let Some(o) = p.f32("offset") {
@@ -751,10 +759,10 @@ fn build_one(p: &P) -> Element {
             if let Some(v) = p.value("present", |v| v.truthy()) {
                 w = w.present(v);
             }
-            if let Some(a) = typed!(p, "enter") {
+            if let Some::<PresenceAnim>(a) = typed!(p, "enter") {
                 w = w.enter(a);
             }
-            if let Some(a) = typed!(p, "exit") {
+            if let Some::<PresenceAnim>(a) = typed!(p, "exit") {
                 w = w.exit(a);
             }
             w.accessibility(p.a11y()).test_id(p.test_id()).into_element()
@@ -802,7 +810,7 @@ fn link(p: &P) -> Element {
         b = b.url(url).external(true);
         external = true;
     }
-    if let Some(t) = typed!(p, "target") {
+    if let Some::<LinkTarget>(t) = typed!(p, "target") {
         b = b.target(t);
     }
     if let Some(h) = p.on("on_activate") {

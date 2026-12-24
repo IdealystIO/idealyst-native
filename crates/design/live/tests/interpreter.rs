@@ -466,3 +466,25 @@ fn a_live_route_link_with_an_anchor_navigates_and_scrolls_to_it() {
     h.run_layout_pass();
     assert_eq!(h.shared.scroll_offsets.borrow().get(&page).copied(), Some((0.0, 700.0)));
 }
+
+/// #4069: `behavior` and `target` became live setters (`impl IntoValue<T>`),
+/// which left the interpreter nothing to infer their serde type from, so the
+/// crate stopped compiling. Both values still reach their builders.
+#[test]
+fn a_keyboard_behavior_and_a_link_target_reach_their_live_setters() {
+    let screen = Definition::load(
+        r#"{
+  "format": 3, "kind": "screen", "name": "Form",
+  "body": [
+    { "id": "avoid", "c": "keyboard_avoiding_view", "props": { "behavior": {"choice": "Translate"} }, "children": [
+      { "id": "docs", "c": "link", "props": { "url": {"text": "https://example.com"}, "target": {"choice": "NewTab"} }, "children": [
+        { "id": "docs_text", "c": "text", "props": { "content": {"text": "Read the docs"} } } ] }
+    ] }
+  ]
+}"#,
+    )
+    .expect("the form screen loads");
+    let (html, _) = still_html(Revision::single("design/form.screen.json", screen, Some(brand())), BTreeMap::new());
+    assert!(html.contains("target=\"_blank\""), "{html}");
+    assert!(design_host::render::visible_text(&html).contains("Read the docs"), "{html}");
+}
