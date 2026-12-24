@@ -8,6 +8,11 @@
 //! Presses are delivered by emitting `pressed` / `released` on the gesture
 //! the backend installed, which is where GTK would deliver them.
 //!
+//! The sections from `live_a11y` on mount a real tree and change a signal,
+//! for the props the vocabulary drives through styles and caps rather than
+//! through one backend call. `safe_area`, `bounces` and `presence` have no
+//! GTK side (the trait defaults), so they have no section.
+//!
 //! One GTK `#[test]` per binary — GTK initialises on one thread only.
 
 #![cfg(target_os = "linux")]
@@ -15,10 +20,11 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use backend_linux::{gtk4, LinuxBackend, LinuxNode};
+use backend_linux::{gtk4, newcore, LinuxBackend, LinuxNode};
 use gtk4::prelude::*;
-use runtime_scene::Host;
-use runtime_shared::accessibility::AccessibilityProps;
+use runtime_scene::{Element, Host};
+use runtime_shared::accessibility::{AccessibilityProps, AccessibilityTraits};
+use runtime_shared::primitives::overlay::BackdropMode;
 use runtime_shared::primitives::activity_indicator::ActivityIndicatorSize;
 use runtime_shared::primitives::portal::{PortalTarget, ViewportPlacement};
 use runtime_shared::primitives::virtualizer::{VirtualLayout, VirtualizerHandle};
@@ -30,6 +36,8 @@ use runtime_vocabulary::caps::{
     ActivityIndicatorOps, ButtonOps, InputOps, LifecycleOps, PortalOps, PressableOps, ScrollOps, SliderOps,
     StyleOps, TextInputOps, TextOps, ViewOps, VirtualizerOps,
 };
+use runtime_vocabulary::glue::{self, primitives::overlay::overlay, IntoElement};
+use runtime_world::{signal, Signal};
 
 const WINDOW_W: i32 = 800;
 const WINDOW_H: i32 = 600;
@@ -424,6 +432,119 @@ fn virtualizer_layout_and_start_threshold() {
     stage.window.close();
 }
 
+/// A tree mounted the way an app's is.
+struct Mounted {
+    window: gtk4::Window,
+    app: newcore::NewCoreApp,
+    backend: Rc<RefCell<LinuxBackend>>,
+}
+
+impl Mounted {
+    /// Change signals the way a handler does, then commit and lay out.
+    fn write(&self, f: impl FnOnce()) {
+        self.app.world().enter(f);
+        self.app.world().flush();
+        self.backend.borrow().pump();
+        settle();
+    }
+
+    fn close(self) {
+        self.app.stop();
+        self.window.close();
+    }
+
+    /// Whether a click at `(x, y)` in the window reaches `page`.
+    fn reaches(&self, page: &gtk4::Widget, x: f64, y: f64) -> bool {
+        self.window.pick(x, y, gtk4::PickFlags::DEFAULT).is_some_and(|w| &w == page)
+    }
+}
+
+fn mounted(build: impl FnOnce() -> Element) -> Mounted {
+    let window = gtk4::Window::new();
+    window.set_default_size(WINDOW_W, WINDOW_H);
+    let backend = Rc::new(RefCell::new(LinuxBackend::new(window.clone())));
+    backend.borrow_mut().set_self_ref(Rc::downgrade(&backend));
+    let app = newcore::start(backend.clone(), |_| {}, build);
+    window.present();
+    let mounted = Mounted { window, app, backend };
+    mounted.write(|| {});
+    mounted
+}
+
+fn live_a11y() {
+    use gtk4::{AccessibleProperty, AccessibleState};
+    let handle: Rc<Cell<Option<Signal<u8>>>> = Rc::default();
+    let out = handle.clone();
+    // `AccessibilityProps` has no equality, so a signal picks which.
+    let props_at = |step: u8| match step {
+        1 => AccessibilityProps {
+            label: Some("Bold".into()),
+            hint: Some("Makes text bold".into()),
+            traits: AccessibilityTraits::PRESSED,
+            ..Default::default()
+        },
+        _ => AccessibilityProps::default(),
+    };
+    let m = mounted(move || {
+        let step = signal(0u8);
+        out.set(Some(step));
+        let view = glue::view(vec![]).accessibility(move || props_at(step.get()));
+        glue::view(vec![view.into_element()]).into_element()
+    });
+    let step = handle.get().expect("built");
+    let view = m.window.child().and_then(|root| root.first_child()).expect("the view");
+    // GTK reads no accessible value back, only whether one is set.
+    let set = || {
+        (
+            gtk4::test_accessible_has_property(&view, AccessibleProperty::Label),
+            gtk4::test_accessible_has_property(&view, AccessibleProperty::Description),
+            gtk4::test_accessible_has_state(&view, AccessibleState::Pressed),
+        )
+    };
+    assert_eq!(set(), (false, false, false));
+    m.write(|| step.set(1));
+    assert_eq!(set(), (true, true, true));
+    m.write(|| step.set(2));
+    assert!(!set().2, "the pressed state is reset");
+    m.close();
+}
+
+fn live_overlay_backdrop_and_click_through() {
+    let handles: Rc<Cell<Option<(Signal<BackdropMode>, Signal<bool>)>>> = Rc::default();
+    let out = handles.clone();
+    let m = mounted(move || {
+        let backdrop = signal(BackdropMode::None);
+        let through = signal(false);
+        out.set(Some((backdrop, through)));
+        let sized = |w: f32, h: f32| Rc::new(StyleRules { width: px(w), height: px(h), ..Default::default() });
+        let page = glue::view(vec![]).with_style(sized(WINDOW_W as f32, WINDOW_H as f32)).into_element();
+        let card = glue::view(vec![]).with_style(sized(100.0, 100.0)).into_element();
+        let overlay = overlay(vec![card]).backdrop(backdrop).click_through(through).into_element();
+        glue::view(vec![page, overlay]).with_style(sized(WINDOW_W as f32, WINDOW_H as f32)).into_element()
+    });
+    let (backdrop, through) = handles.get().expect("built");
+    // An attached portal wraps the window's child in a `GtkOverlay`.
+    let child = m.window.child().expect("the app root");
+    let root = child.downcast_ref::<gtk4::Overlay>().and_then(|o| o.child()).unwrap_or(child);
+    let page = root.first_child().expect("the page");
+    // The centre of the window is the card, its corner is not.
+    let at_card = || m.reaches(&page, WINDOW_W as f64 / 2.0, WINDOW_H as f64 / 2.0);
+    let at_corner = || m.reaches(&page, 10.0, 10.0);
+    assert!(!at_card(), "the card takes its own clicks");
+    assert!(at_corner(), "no backdrop: the page stays interactive");
+
+    m.write(|| backdrop.set(BackdropMode::Opaque));
+    assert!(!at_corner(), "a live backdrop covers the window");
+    m.write(|| backdrop.set(BackdropMode::None));
+    assert!(at_corner());
+
+    m.write(|| through.set(true));
+    assert!(at_card(), "a live click_through lets the click past");
+    m.write(|| through.set(false));
+    assert!(!at_card());
+    m.close();
+}
+
 #[test]
 fn live_setters_write_into_the_existing_widgets() {
     if gtk4::init().is_err() {
@@ -443,4 +564,6 @@ fn live_setters_write_into_the_existing_widgets() {
     portal_target_and_trap_focus(&mut s);
     s.window.close();
     virtualizer_layout_and_start_threshold();
+    live_a11y();
+    live_overlay_backdrop_and_click_through();
 }
