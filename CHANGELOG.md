@@ -7555,6 +7555,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A live accessibility state that clears is cleared** (`backend-android-mobile`,
+  `backend-ios-mobile` patch; #4030). On Android, dropping the `DISABLED`
+  trait from a mounted view's `a11y_traits` left it disabled for good; it is
+  now enabled again unless `disabled` also holds it (and `disabled = false`
+  no longer re-enables a view that still has the trait). On iOS, a view whose
+  label or role was cleared stayed an accessibility element, so VoiceOver
+  kept stopping on it.
+
 - **A component with a `#[prop(required)]` prop compiles when it is
   `lazy` or when the app uses remote bundles** (`runtime-macros` patch;
   #3967). A required prop is an `Option` in the generated props struct,

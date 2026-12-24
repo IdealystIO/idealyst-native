@@ -28,12 +28,12 @@ mod imp {
     use objc2::{class, msg_send, msg_send_id};
     use objc2_foundation::{CGPoint, CGRect, CGSize, MainThreadMarker};
     use objc2_ui_kit::UIView;
-    use runtime_shared::accessibility::AccessibilityProps;
+    use runtime_shared::accessibility::{AccessibilityProps, Role};
     use runtime_shared::primitives::activity_indicator::ActivityIndicatorSize;
     use runtime_shared::primitives::icon::{FillRule, IconData};
     use runtime_shared::{Color, PressActivation};
     use runtime_vocabulary::caps::{
-        ActivityIndicatorOps, IconOps, InputOps, PressableOps, SliderOps, TextInputOps, TextOps, ViewOps,
+        A11yOps, ActivityIndicatorOps, IconOps, InputOps, PressableOps, SliderOps, TextInputOps, TextOps, ViewOps,
     };
 
     fn recognizers(view: &UIView) -> Vec<Retained<AnyObject>> {
@@ -178,12 +178,40 @@ mod imp {
         assert_eq!(geometry(), (2.0, 0.5));
     }
 
+    /// REGRESSION (#4030): `isAccessibilityElement` was only ever set to
+    /// `true`, so VoiceOver kept stopping on a view whose label or role had
+    /// been cleared.
+    fn regression_cleared_label_or_role_restores_element_default_4030(backend: &mut IosBackend) {
+        let none = AccessibilityProps::default();
+        let is_element = |view: &UIView| -> bool { unsafe { msg_send![view, isAccessibilityElement] } };
+
+        let node = backend.create_view(&none);
+        assert!(!is_element(node.as_view()), "a plain view is walked into");
+        let labelled = AccessibilityProps { label: Some("Card".into()), ..Default::default() };
+        backend.update_accessibility(&node, &labelled, None);
+        assert!(is_element(node.as_view()));
+        backend.update_accessibility(&node, &none, None);
+        assert!(!is_element(node.as_view()), "the cleared label gives the default back");
+
+        backend.update_accessibility(&node, &none, Some(Role::Button));
+        assert!(is_element(node.as_view()));
+        backend.update_accessibility(&node, &none, None);
+        assert!(!is_element(node.as_view()), "so does the cleared role");
+
+        // A label is an element by default, and stays one.
+        let text = backend.create_text("words", &none);
+        backend.update_accessibility(&text, &labelled, None);
+        backend.update_accessibility(&text, &none, None);
+        assert!(is_element(text.as_view()));
+    }
+
     pub fn run() {
         // SAFETY: `harness = false` — `main` IS the main thread.
         let mtm = unsafe { MainThreadMarker::new_unchecked() };
         backend_ios::install_scheduler();
         let mut backend = IosBackend::new(mtm);
-        let tests: [(&str, fn(&mut IosBackend)); 7] = [
+        let tests: [(&str, fn(&mut IosBackend)); 8] = [
+            ("regression_cleared_label_or_role_restores_element_default_4030", regression_cleared_label_or_role_restores_element_default_4030),
             ("live_preserves_focus", live_preserves_focus),
             ("live_pressable_activation", live_pressable_activation),
             ("live_slider_range", live_slider_range),

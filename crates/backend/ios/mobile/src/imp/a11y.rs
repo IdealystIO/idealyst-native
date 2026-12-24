@@ -45,8 +45,10 @@
 use runtime_shared::accessibility::{
     AccessibilityProps, AccessibilityTraits, LiveRegionPriority, Role,
 };
-use objc2::msg_send;
-use objc2_foundation::NSString;
+use objc2::ffi::{objc_getAssociatedObject, objc_setAssociatedObject, OBJC_ASSOCIATION_RETAIN_NONATOMIC};
+use objc2::rc::Retained;
+use objc2::{class, msg_send, msg_send_id};
+use objc2_foundation::{NSNull, NSString};
 use objc2_ui_kit::UIView;
 
 use crate::imp::IosNode;
@@ -88,7 +90,8 @@ pub(crate) fn apply(node: &IosNode, props: &AccessibilityProps, inferred_role: O
     // link, image, header, search, slider, spinner, …). For unlabelled
     // generic containers (View with no label), leave it as UIKit's
     // default — UIView defaults to `false` and lets UIKit walk into
-    // children; UILabel/UIButton/UISwitch default to `true`.
+    // children; UILabel/UIButton/UISwitch default to `true`. A view this
+    // module forced gets its default back once neither holds.
     let role_forces_element = resolved_role
         .map(role_forces_accessibility_element)
         .unwrap_or(false);
@@ -96,9 +99,7 @@ pub(crate) fn apply(node: &IosNode, props: &AccessibilityProps, inferred_role: O
     // and VoiceOver still walks into what it holds.
     let label_makes_element =
         props.label.is_some() && !resolved_role.is_some_and(|r| r.labels_a_container());
-    if label_makes_element || role_forces_element {
-        let _: () = unsafe { msg_send![view, setIsAccessibilityElement: true] };
-    }
+    set_element_forced(view, label_makes_element || role_forces_element);
 
     // Accessibility traits — OR together role-derived bits and per-
     // element state flags.
@@ -117,6 +118,47 @@ pub(crate) fn apply(node: &IosNode, props: &AccessibilityProps, inferred_role: O
     // it. Written every time so a role change clears it.
     let container_type = container_type_for(resolved_role);
     let _: () = unsafe { msg_send![view, setAccessibilityContainerType: container_type] };
+}
+
+/// The address is the associated-object key marking a view this module
+/// turned into an accessibility element, so clearing the label or role that
+/// asked for it can undo exactly that.
+static FORCED_ELEMENT_KEY: u8 = 0;
+
+/// Make `view` an accessibility element while `wanted`, and give it back its
+/// default once not.
+///
+/// UIKit has no "unset", so the default is remembered by marking only views
+/// that read `false` before the first force. A `UILabel` is never marked: its
+/// default is `true`, and `IdealystLabel` answers `false` while it has live
+/// links, which is not its default.
+fn set_element_forced(view: &UIView, wanted: bool) {
+    let key = &FORCED_ELEMENT_KEY as *const u8 as *const std::ffi::c_void;
+    let object = view as *const UIView as *mut _;
+    let forced = !unsafe { objc_getAssociatedObject(object, key) }.is_null();
+    if wanted {
+        let already: bool = unsafe { msg_send![view, isAccessibilityElement] };
+        let is_label: bool = unsafe { msg_send![view, isKindOfClass: class!(UILabel)] };
+        if !forced && !already && !is_label {
+            // Any non-nil object serves as the mark; the view itself would
+            // be a retain cycle.
+            let mark: Retained<NSNull> = unsafe { msg_send_id![class!(NSNull), null] };
+            unsafe {
+                objc_setAssociatedObject(
+                    object,
+                    key,
+                    Retained::as_ptr(&mark) as *mut _,
+                    OBJC_ASSOCIATION_RETAIN_NONATOMIC,
+                )
+            };
+        }
+        let _: () = unsafe { msg_send![view, setIsAccessibilityElement: true] };
+    } else if forced {
+        let _: () = unsafe { msg_send![view, setIsAccessibilityElement: false] };
+        unsafe {
+            objc_setAssociatedObject(object, key, std::ptr::null_mut(), OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        };
+    }
 }
 
 /// `UIAccessibilityContainerType` for a role: `Landmark` (3) for a

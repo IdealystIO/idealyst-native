@@ -51,7 +51,7 @@
 
 use runtime_shared::accessibility::{AccessibilityProps, LiveRegionPriority, Role};
 
-use crate::a11y_policy::A11yWrites;
+use crate::a11y_policy::{hold_enabled, A11yWrites, HOLD_A11Y, HOLD_AUTHOR};
 use jni::objects::{GlobalRef, JObject, JValue};
 use jni::JNIEnv;
 
@@ -72,10 +72,68 @@ use super::with_env;
 ///
 /// Idempotent: every property is either written or explicitly
 /// cleared. Calling twice with the same `props` produces the same
-/// View state; calling with different `props` always converges.
+/// View state; calling with different `props` always converges. The one
+/// exception is enabled, which a create path can only take away: only
+/// [`update`] can have a `DISABLED` trait to lift.
 pub(crate) fn apply(node: &GlobalRef, props: &AccessibilityProps, inferred_role: Option<Role>) {
     let writes = A11yWrites::of(props, inferred_role);
     with_env(|env| write(env, &node.as_obj(), &writes));
+}
+
+/// [`apply`] for a mounted view whose props changed: also lifts a `DISABLED`
+/// trait that is gone.
+pub(crate) fn update(node: &GlobalRef, props: &AccessibilityProps, inferred_role: Option<Role>) {
+    let writes = A11yWrites::of(props, inferred_role);
+    with_env(|env| {
+        write(env, &node.as_obj(), &writes);
+        if !writes.disabled {
+            hold(env, &node.as_obj(), HOLD_A11Y, false);
+        }
+    });
+}
+
+/// The author's `set_disabled`: `View.setEnabled`, held apart from the
+/// `DISABLED` trait (see [`hold_enabled`]).
+pub(crate) fn set_author_disabled(env: &mut JNIEnv, view: &JObject, disabled: bool) {
+    hold(env, view, HOLD_AUTHOR, disabled);
+}
+
+/// The `View.setTag(int, Object)` key of a view's disabling layers. Not a
+/// generated resource id, since this runtime has none; `setTag` only refuses
+/// keys below `0x02000000`.
+const DISABLED_HOLDS_TAG: i32 = 0x1DEA_F0C6;
+
+/// Record `source`'s hold on the view and write the enabled state that
+/// follows. The mask lives on the view so it dies with it.
+fn hold(env: &mut JNIEnv, view: &JObject, source: i32, disabled: bool) {
+    let holds = env
+        .call_method(view, "getTag", "(I)Ljava/lang/Object;", &[JValue::Int(DISABLED_HOLDS_TAG)])
+        .and_then(|v| v.l())
+        .ok()
+        .filter(|tag| !tag.is_null())
+        .and_then(|tag| env.call_method(&tag, "intValue", "()I", &[]).and_then(|v| v.i()).ok())
+        .unwrap_or(0);
+    clear_exception(env);
+    let (next, enabled) = hold_enabled(holds, source, disabled);
+    if next != holds {
+        match env.new_object("java/lang/Integer", "(I)V", &[JValue::Int(next)]) {
+            Ok(tag) => {
+                let _ = env.call_method(
+                    view,
+                    "setTag",
+                    "(ILjava/lang/Object;)V",
+                    &[JValue::Int(DISABLED_HOLDS_TAG), JValue::Object(&tag)],
+                );
+                let _ = env.delete_local_ref(tag);
+            }
+            Err(e) => log::warn!("[backend-android] disabled hold: new Integer failed: {e}"),
+        }
+        clear_exception(env);
+    }
+    if let Some(enabled) = enabled {
+        let _ = env.call_method(view, "setEnabled", "(Z)V", &[JValue::Bool(enabled as u8)]);
+        clear_exception(env);
+    }
 }
 
 /// [`apply`] for a view just constructed: skips the setters entirely when
@@ -150,13 +208,10 @@ fn write(env: &mut JNIEnv, view: &JObject, w: &A11yWrites) {
     let _ = env.call_method(view, "setSelected", "(Z)V", &[JValue::Bool(w.selected as u8)]);
     clear_exception(env);
 
-    // DISABLED — `View.setEnabled(false)` when the trait is set. Never
-    // `true`: the explicit author-driven disable path is `set_disabled`,
-    // and writing `true` here would re-enable a view some other layer
-    // disabled.
+    // DISABLED — `View.setEnabled(false)` while the trait is set. Lifting it
+    // is `update`'s job: a fresh view has nothing to lift.
     if w.disabled {
-        let _ = env.call_method(view, "setEnabled", "(Z)V", &[JValue::Bool(0)]);
-        clear_exception(env);
+        hold(env, view, HOLD_A11Y, true);
     }
 }
 

@@ -69,3 +69,18 @@ fn regression_live_icon_data_swaps_glyph_4029() {
     }
     assert!(!body.contains("setImageDrawable"), "the drawable is replaced: {body}");
 }
+
+/// REGRESSION (#4030): the policy that re-enables a view is only as good as
+/// the JNI half using it. A second `setEnabled` writer, or an update that goes
+/// through the create path, leaves the control dead or undoes `set_disabled`.
+#[test]
+fn regression_live_disabled_trait_reenables_4030_through_one_writer() {
+    const A11Y: &str = include_str!("imp/a11y.rs");
+    const MOD: &str = include_str!("imp/mod.rs");
+    assert_eq!(A11Y.matches("\"setEnabled\"").count(), 1, "`hold` is the only writer");
+    assert!(!MOD.contains("\"setEnabled\""), "`set_disabled` bypasses the holds");
+    assert!(MOD.contains("a11y::set_author_disabled(env"), "`set_disabled` records its hold");
+    let from = MOD.find("fn update_accessibility_impl(").expect("update_accessibility_impl");
+    let body = &MOD[from..from + MOD[from..].find("\n    }").expect("its end")];
+    assert!(body.contains("a11y::update("), "a live change can't lift the trait: {body}");
+}

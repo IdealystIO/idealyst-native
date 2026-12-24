@@ -4926,12 +4926,7 @@ impl AndroidBackend {
         // (`View.canTakeFocus` requires ENABLED) — so a disabled
         // `text_input` / `text_area` / pressable leaves keyboard focus.
         let (focused, edit_text) = with_env(|env| {
-            let _ = env.call_method(
-                node.as_obj(),
-                "setEnabled",
-                "(Z)V",
-                &[JValue::Bool(if disabled { 0 } else { 1 })],
-            );
+            a11y::set_author_disabled(env, &node.as_obj(), disabled);
             if !disabled {
                 return (false, false);
             }
@@ -5026,7 +5021,7 @@ impl AndroidBackend {
         a11y_props: &runtime_shared::accessibility::AccessibilityProps,
         inferred_role: Option<runtime_shared::accessibility::Role>,
     ) {
-        a11y::apply(node, a11y_props, inferred_role);
+        a11y::update(node, a11y_props, inferred_role);
     }
 
     pub(crate) fn announce_for_accessibility_impl(

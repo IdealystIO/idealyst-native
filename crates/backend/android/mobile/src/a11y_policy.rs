@@ -35,6 +35,27 @@ pub(crate) const LIVE_REGION_NONE: i32 = 0;
 pub(crate) const LIVE_REGION_POLITE: i32 = 1;
 pub(crate) const LIVE_REGION_ASSERTIVE: i32 = 2;
 
+/// The two layers that disable a view, as bits of the mask `imp::a11y`
+/// keeps on the view: the author's `disabled` (`set_disabled`) and the
+/// `DISABLED` accessibility trait.
+pub(crate) const HOLD_AUTHOR: i32 = 1;
+pub(crate) const HOLD_A11Y: i32 = 2;
+
+/// `source` starts or stops disabling a view held by `holds`: the new mask,
+/// and the `setEnabled` value to write (`None` writes nothing).
+///
+/// The view is enabled only when neither layer holds it, so dropping the
+/// trait never undoes `set_disabled`, and `set_disabled(false)` leaves a view
+/// the trait still disables as it is. A trait that never disabled the view
+/// writes nothing, so it can't re-enable one disabled by anything else.
+pub(crate) fn hold_enabled(holds: i32, source: i32, disabled: bool) -> (i32, Option<bool>) {
+    let next = if disabled { holds | source } else { holds & !source };
+    if source == HOLD_A11Y && !disabled && holds & HOLD_A11Y == 0 {
+        return (next, None);
+    }
+    (next, Some(next == 0))
+}
+
 /// The value each accessibility setter receives for one view.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct A11yWrites {
@@ -53,8 +74,7 @@ pub(crate) struct A11yWrites {
     pub(crate) heading: bool,
     /// `setSelected`.
     pub(crate) selected: bool,
-    /// `setEnabled(false)` when set. Never written `true`: that would
-    /// re-enable a view another layer disabled.
+    /// The `DISABLED` trait, applied through [`hold_enabled`].
     pub(crate) disabled: bool,
 }
 
@@ -247,6 +267,36 @@ mod tests {
         // A role that forces focus (a button, an image) is written too.
         assert!(!A11yWrites::of(&AccessibilityProps::default(), Some(Role::Button)).is_fresh_view_state());
         assert!(!A11yWrites::of(&AccessibilityProps::default(), Some(Role::Image)).is_fresh_view_state());
+    }
+
+    /// REGRESSION (#4030): dropping a live `DISABLED` trait never called
+    /// `setEnabled(true)`, so the control stayed dead.
+    #[test]
+    fn regression_live_disabled_trait_reenables_4030() {
+        let (holds, write) = hold_enabled(0, HOLD_A11Y, true);
+        assert_eq!(write, Some(false));
+        assert_eq!(hold_enabled(holds, HOLD_A11Y, false), (0, Some(true)));
+        // A trait that never disabled the view writes nothing.
+        assert_eq!(hold_enabled(0, HOLD_A11Y, false), (0, None));
+        assert_eq!(hold_enabled(HOLD_AUTHOR, HOLD_A11Y, false), (HOLD_AUTHOR, None));
+
+        // The trait first, then `set_disabled(true)`: dropping the trait
+        // leaves the view disabled.
+        let (holds, _) = hold_enabled(0, HOLD_A11Y, true);
+        let (holds, _) = hold_enabled(holds, HOLD_AUTHOR, true);
+        let (holds, write) = hold_enabled(holds, HOLD_A11Y, false);
+        assert_eq!(write, Some(false));
+        assert_eq!(hold_enabled(holds, HOLD_AUTHOR, false), (0, Some(true)));
+
+        // `set_disabled(true)` first, then the trait.
+        let (holds, _) = hold_enabled(0, HOLD_AUTHOR, true);
+        let (holds, _) = hold_enabled(holds, HOLD_A11Y, true);
+        let (holds, write) = hold_enabled(holds, HOLD_A11Y, false);
+        assert_eq!((holds, write), (HOLD_AUTHOR, Some(false)));
+
+        // `set_disabled(false)` under a standing trait keeps it disabled.
+        let (holds, _) = hold_enabled(HOLD_A11Y, HOLD_AUTHOR, true);
+        assert_eq!(hold_enabled(holds, HOLD_AUTHOR, false), (HOLD_A11Y, Some(false)));
     }
 
     #[test]

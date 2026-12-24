@@ -272,6 +272,13 @@ Excluded from the public bitfield (folded into `Role` instead):
 | `UPDATES_FREQUENTLY`  | `.updatesFrequently`                     | `setLiveRegion(POLITE)`          | `aria-live="polite"`    | post `AXAnnouncementRequested`     |
 | `CURRENT`             | `.selected`                              | `setSelected(true)`              | `aria-current="page"`   | `setAccessibilitySelected(true)`  |
 
+A live change converges both ways. On Android, the `DISABLED` trait and
+`disabled` (`set_disabled`) disable a view independently: it is enabled
+only when neither holds it, so dropping the trait re-enables it without
+undoing `disabled`, and `disabled = false` leaves a view the trait still
+disables as it is. On iOS, a view made an accessibility element by its
+label or role gets its default back when both are cleared.
+
 A toggle button (idea-ui `IconButton(selected)`, a PageHeader toggle verb)
 carries `PRESSED` or `UNPRESSED`, never `SELECTED`: a button has no selected
 state in ARIA, and "off" must be said as well as "on". The GPU host sets
