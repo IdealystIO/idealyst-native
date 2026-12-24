@@ -7566,6 +7566,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A `text_input` with no width style has a default width on the GPU
+  engine** (`render-wgpu` patch; #3660). In a row it was laid out as wide as
+  its padding and border (18 px), so its text didn't show. Its content box now
+  takes `DEFAULT_WIDTH_PX` (200), as the macOS and iOS fields do; a styled
+  width or a column's stretch still wins.
+
 - **`on_end_reached` fires under a dev session** (`wire`, `dev-server`,
   `dev-client` patch; #3977). The wire carried neither the end observer nor a
   live `end_reached_threshold`. Dev wire protocol 40: restart the dev session

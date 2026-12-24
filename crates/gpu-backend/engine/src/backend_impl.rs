@@ -580,8 +580,9 @@ impl WgpuBackend {
     /// layout adds its padding and border, so a field styled at a larger
     /// font grows instead of clipping its text. A skin that draws its own
     /// frame insets by a fixed amount and keeps its platform's minimum
-    /// height. Width has no intrinsic answer here: a field in a column
-    /// stretches across it, and elsewhere takes its style's width.
+    /// height. An unconstrained width is the default the native fields
+    /// take (`measured_width`, a browser `<input>`'s stable box): a styled
+    /// width or a column's stretch wins, and the text never sizes it.
     fn install_text_input_measure(&mut self, id: LayoutNode) {
         let text_weak: Weak<RefCell<TextStore>> = Rc::downgrade(&self.text);
         let skin_frames = self.skin.draws_widget_frames();
@@ -598,7 +599,7 @@ impl WgpuBackend {
                     line
                 };
                 runtime_layout::Size {
-                    width: known.width.unwrap_or(0.0),
+                    width: runtime_shared::primitives::text_input::measured_width(known.width),
                     height: known.height.unwrap_or(height),
                 }
             }),
@@ -609,8 +610,7 @@ impl WgpuBackend {
     /// `max_rows` lines (`resolve_text_area_height`, the rows→px rule every
     /// backend follows): layout adds its padding and border, as a browser
     /// adds them to a `<textarea>`'s rows. A skin that draws its own frame
-    /// insets by a fixed amount. Width has no intrinsic answer, as for a
-    /// text input.
+    /// insets by a fixed amount. Width has no intrinsic answer.
     pub(crate) fn install_text_area_measure(&mut self, id: LayoutNode, min_rows: Option<u32>, max_rows: Option<u32>) {
         let text_weak: Weak<RefCell<TextStore>> = Rc::downgrade(&self.text);
         let fs_weak: Weak<RefCell<FontSystem>> = Rc::downgrade(&self.font_system);
