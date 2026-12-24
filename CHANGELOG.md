@@ -2365,6 +2365,10 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Linux draws `button`'s `leading_icon` / `trailing_icon`** (`backend-linux`
+  patch; #3982). Both were ignored. Each is 1em with a 0.4em gap, follows the
+  button's CSS colour, and swaps in place on a live change.
+
 - **iOS draws `button`'s `trailing_icon`** (`backend-ios-mobile` patch; #3982).
   Only the leading icon was drawn. Both are now 1em of the title font (they were
   20pt) with a 0.4em gap, follow the title colour, and swap in place on a live

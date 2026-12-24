@@ -114,6 +114,7 @@ mod app_keys;
 mod app_pointer;
 pub mod app_situation;
 mod border_stroke;
+mod button;
 mod color;
 mod cursor;
 mod file_drop;
@@ -2713,11 +2714,12 @@ impl LinuxBackend {
         &mut self,
         label: &str,
         on_click: &Action,
-        _leading_icon: Option<&runtime_shared::primitives::icon::IconData>,
-        _trailing_icon: Option<&runtime_shared::primitives::icon::IconData>,
+        leading_icon: Option<&runtime_shared::primitives::icon::IconData>,
+        trailing_icon: Option<&runtime_shared::primitives::icon::IconData>,
         _a11y: &AccessibilityProps,
     ) -> LinuxNode {
         let button = gtk4::Button::with_label(label);
+        button::set_icons(&button, leading_icon, trailing_icon);
         let fire = on_click.fire.clone();
         button.connect_clicked(move |_| (fire)());
         self.wrap_measured(button.upcast::<gtk4::Widget>(), NodeKind::Other)
@@ -2956,8 +2958,23 @@ impl LinuxBackend {
 
     fn update_button_label(&mut self, node: &LinuxNode, label: &str) {
         if let Some(btn) = node.widget.downcast_ref::<gtk4::Button>() {
-            btn.set_label(label);
+            button::set_label(btn, label);
         }
+    }
+
+    /// Set or swap a button's icons; its size follows.
+    fn update_button_icons(
+        &mut self,
+        node: &LinuxNode,
+        leading_icon: Option<&runtime_shared::primitives::icon::IconData>,
+        trailing_icon: Option<&runtime_shared::primitives::icon::IconData>,
+    ) {
+        let Some(btn) = node.widget.downcast_ref::<gtk4::Button>() else { return };
+        button::set_icons(btn, leading_icon, trailing_icon);
+        if let Some(layout) = self.nodes.get(&node.id).map(|s| s.layout) {
+            self.layout.mark_dirty(layout);
+        }
+        btn.queue_resize();
     }
 
     fn apply_style(&mut self, node: &LinuxNode, style: &Rc<StyleRules>) {

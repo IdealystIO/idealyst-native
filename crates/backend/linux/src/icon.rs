@@ -540,6 +540,9 @@ mod imp {
         /// Whether `color` came from the author rather than inheritance, so an
         /// ambient-colour refresh does not stomp a deliberate tint.
         pub explicit_color: Cell<bool>,
+        /// Paint in the widget's CSS `color` instead of `color`, for an
+        /// icon inside a native control, which styles that through CSS.
+        pub follows_css: Cell<bool>,
         /// `true` → fill (honoring `even_odd`), `false` → stroke.
         pub filled: Cell<bool>,
         /// Even-odd fill rule when `filled`; else non-zero winding.
@@ -553,6 +556,7 @@ mod imp {
                 view_box: Cell::new((24, 24)),
                 color: Cell::new(DEFAULT_ICON_COLOR),
                 explicit_color: Cell::new(false),
+                follows_css: Cell::new(false),
                 filled: Cell::new(false),
                 even_odd: Cell::new(false),
             }
@@ -595,7 +599,11 @@ mod imp {
                 parse_svg_path(d, scale, scale, ox, oy, &mut emitter);
             }
             let path = emitter.builder.to_path();
-            let rgba = color::to_gdk(self.color.get());
+            let rgba = if self.follows_css.get() {
+                gtk4::prelude::WidgetExt::color(&*obj)
+            } else {
+                color::to_gdk(self.color.get())
+            };
 
             if self.filled.get() {
                 let rule = if self.even_odd.get() {
@@ -637,6 +645,14 @@ impl IdealystIcon {
         imp.color.set(color);
         imp.filled.set(data.filled);
         imp.even_odd.set(data.fill_rule == FillRule::EvenOdd);
+        obj
+    }
+
+    /// An icon that paints in its CSS `color`, whatever an ancestor's style
+    /// or state sets it to.
+    pub(crate) fn new_following_css(data: &IconData) -> Self {
+        let obj = Self::new_from_data(data, DEFAULT_ICON_COLOR);
+        obj.imp().follows_css.set(true);
         obj
     }
 

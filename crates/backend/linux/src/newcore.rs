@@ -1029,13 +1029,13 @@ impl LinuxBackend {
 }
 
 impl caps::ButtonOps for LinuxBackend {
-    /// No icons drawn, as at creation.
     fn update_button_icons(
         &mut self,
-        _node: &Self::Node,
-        _leading: Option<&runtime_shared::primitives::icon::IconData>,
-        _trailing: Option<&runtime_shared::primitives::icon::IconData>,
+        node: &Self::Node,
+        leading: Option<&runtime_shared::primitives::icon::IconData>,
+        trailing: Option<&runtime_shared::primitives::icon::IconData>,
     ) {
+        LinuxBackend::update_button_icons(self, node, leading, trailing)
     }
 
     /// Real handle, so a `Button` can be an overlay's anchor target — the
@@ -1050,15 +1050,15 @@ impl caps::ButtonOps for LinuxBackend {
         &mut self,
         label: &str,
         on_click: &Action,
-        _leading_icon: Option<&primitives::icon::IconData>,
-        _trailing_icon: Option<&primitives::icon::IconData>,
+        leading_icon: Option<&primitives::icon::IconData>,
+        trailing_icon: Option<&primitives::icon::IconData>,
         _a11y: &AccessibilityProps,
     ) -> Self::Node {
         // Wrap the author callback so ONE deduped flush microtask is queued
         // after it returns. Without this the handler mutates its signal and
         // nothing re-renders — the flush is not implicit.
         let on_click = Action { fire: flushing0(on_click.fire.clone()), ..on_click.clone() };
-        LinuxBackend::create_button(self, label, &on_click, _leading_icon, _trailing_icon, _a11y)
+        LinuxBackend::create_button(self, label, &on_click, leading_icon, trailing_icon, _a11y)
     }
 
     fn update_button_label(&mut self, node: &Self::Node, label: &str) {
