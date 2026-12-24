@@ -1,5 +1,6 @@
-//! `ButtonPrim` — `android.widget.Button` with an
-//! `OnClickListener` that trampolines back to Rust via JNI.
+//! `ButtonPrim` — `RustIconButton` (an `android.widget.Button` that also
+//! draws the leading and trailing icons) with an `OnClickListener` that
+//! trampolines back to Rust via JNI.
 
 use crate::imp::callbacks::{leak, ClickCallback};
 use backend_android_core::helpers::{apply_default_layout_params, set_text};
@@ -9,6 +10,7 @@ use runtime_shared::primitives::portal::ViewportRect;
 use runtime_shared::{ButtonHandle, ButtonOps};
 use jni::objects::{GlobalRef, JValue};
 use jni::sys::jlong;
+use runtime_shared::primitives::icon::IconData;
 use std::any::Any;
 use std::rc::Rc;
 
@@ -17,7 +19,7 @@ const COMPLEX_UNIT_DIP: i32 = 1;
 
 pub(crate) fn create(b: &AndroidBackend, label: &str, on_click: Rc<dyn Fn()>) -> GlobalRef {
     with_env(|env| {
-        let class = env.find_class("android/widget/Button").unwrap();
+        let class = env.find_class("io/idealyst/runtime/RustIconButton").unwrap();
         let local = env
             .new_object(
                 &class,
@@ -78,6 +80,29 @@ pub(crate) fn create(b: &AndroidBackend, label: &str, on_click: Rc<dyn Fn()>) ->
         apply_default_layout_params(env, &local);
         env.new_global_ref(local).unwrap()
     })
+}
+
+/// Set or swap the icons on a button made by [`create`].
+pub(crate) fn set_icons(
+    b: &AndroidBackend,
+    node: &GlobalRef,
+    leading: Option<&IconData>,
+    trailing: Option<&IconData>,
+) {
+    with_env(|env| {
+        let mut drawable = |data: Option<&IconData>| match data {
+            Some(data) => super::icon::button_drawable(env, &b.context, data),
+            None => jni::objects::JObject::null(),
+        };
+        let (leading, trailing) = (drawable(leading), drawable(trailing));
+        let _ = env.call_method(
+            node.as_obj(),
+            "setIcons",
+            "(Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;)V",
+            &[JValue::Object(&leading), JValue::Object(&trailing)],
+        );
+        let _ = env.exception_clear();
+    });
 }
 
 pub(crate) fn make_handle(node: &GlobalRef) -> ButtonHandle {

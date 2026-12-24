@@ -75,6 +75,17 @@ pub(crate) fn create(b: &AndroidBackend, data: &IconData, color: Option<&Color>)
     })
 }
 
+/// The icon's drawable for a `button`'s row, which tints it with the label's
+/// colour and sizes it to 1em.
+pub(super) fn button_drawable<'a>(
+    env: &mut jni::JNIEnv<'a>,
+    context: &GlobalRef,
+    data: &IconData,
+) -> JObject<'a> {
+    let density = get_density(env, context);
+    build_icon_drawable(env, data, None, density)
+}
+
 /// Update the icon's stroke color via the drawable's paint.
 pub(crate) fn update_color(node: &GlobalRef, color: &Color) {
     with_env(|env| {

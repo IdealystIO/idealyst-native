@@ -1259,13 +1259,13 @@ mod native {
     }
 
     impl caps::ButtonOps for AndroidBackend {
-        /// No icons drawn, as at creation.
         fn update_button_icons(
             &mut self,
-            _node: &Self::Node,
-            _leading: Option<&runtime_shared::primitives::icon::IconData>,
-            _trailing: Option<&runtime_shared::primitives::icon::IconData>,
+            node: &Self::Node,
+            leading: Option<&runtime_shared::primitives::icon::IconData>,
+            trailing: Option<&runtime_shared::primitives::icon::IconData>,
         ) {
+            AndroidBackend::update_button_icons_impl(self, node, leading, trailing)
         }
 
         fn create_button(

@@ -2365,6 +2365,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Android draws `button`'s `leading_icon` / `trailing_icon`**
+  (`backend-android-mobile` patch; #3982). Both were ignored. Each is 1em of the
+  label's text size with a 0.4em gap, follows the text colour and disabled
+  state, and swaps in place on a live change.
+
 - **SSR renders `button`'s `leading_icon` / `trailing_icon`** (`backend-ssr`
   patch; #3982, the SSR part of #3977). The server output dropped both. It now
   emits the web backend's markup (icon, label `<span>`, icon), and a live change

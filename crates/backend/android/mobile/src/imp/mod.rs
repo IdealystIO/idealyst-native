@@ -3167,9 +3167,11 @@ impl AndroidBackend {
         crate::imp::scheduler::schedule_layout_pass_retry(0);
     }
 
-    pub(crate) fn create_button_impl(&mut self, label: &str, on_click: &runtime_shared::Action, _leading_icon: Option<&runtime_shared::IconData>, _trailing_icon: Option<&runtime_shared::IconData>, a11y: &runtime_shared::accessibility::AccessibilityProps) -> GlobalRef {
-        // TODO: render icons as compound drawables on the button
+    pub(crate) fn create_button_impl(&mut self, label: &str, on_click: &runtime_shared::Action, leading_icon: Option<&runtime_shared::IconData>, trailing_icon: Option<&runtime_shared::IconData>, a11y: &runtime_shared::accessibility::AccessibilityProps) -> GlobalRef {
         let node = primitives::button::create(self, label, on_click.fire.clone());
+        if leading_icon.is_some() || trailing_icon.is_some() {
+            primitives::button::set_icons(self, &node, leading_icon, trailing_icon);
+        }
         // A bare `android.widget.Button` is a 0×0 Taffy leaf without a
         // measure_fn — as a flex child with no explicit height it collapses
         // and vanishes (the "Start camera button is missing" bug). Hook its
@@ -3177,6 +3179,19 @@ impl AndroidBackend {
         primitives::measure::install_intrinsic_measure(self, &node);
         a11y::apply(&node, a11y, Some(runtime_shared::accessibility::Role::Button));
         node
+    }
+
+    /// Set or swap a button's icons; its size follows.
+    pub(crate) fn update_button_icons_impl(
+        &mut self,
+        node: &GlobalRef,
+        leading_icon: Option<&runtime_shared::IconData>,
+        trailing_icon: Option<&runtime_shared::IconData>,
+    ) {
+        primitives::button::set_icons(self, node, leading_icon, trailing_icon);
+        let layout = self.layout_for_view(node);
+        self.layout.mark_dirty(layout);
+        crate::imp::scheduler::schedule_layout_pass_retry(0);
     }
 
     pub(crate) fn insert_impl(&mut self, parent: &mut GlobalRef, child: GlobalRef) {

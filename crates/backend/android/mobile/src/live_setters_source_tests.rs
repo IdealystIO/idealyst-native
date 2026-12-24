@@ -84,3 +84,28 @@ fn regression_live_disabled_trait_reenables_4030_through_one_writer() {
     let body = &MOD[from..from + MOD[from..].find("\n    }").expect("its end")];
     assert!(body.contains("a11y::update("), "a live change can't lift the trait: {body}");
 }
+
+/// REGRESSION (#3982): `leading_icon` / `trailing_icon` were dropped at
+/// creation and on a live change. No JVM runs on the host, so this pins the
+/// path to `RustIconButton` and the row that class draws.
+#[test]
+fn regression_button_icons_drawn_3982() {
+    const MOD: &str = include_str!("imp/mod.rs");
+    const BUTTON: &str = include_str!("imp/primitives/button.rs");
+    const NEWCORE: &str = include_str!("newcore.rs");
+    const KOTLIN: &str = include_str!("../runtime/kotlin/io/idealyst/runtime/RustIconButton.kt");
+
+    let create = &MOD[MOD.find("fn create_button_impl(").expect("create_button_impl")..];
+    let create = &create[..create.find("\n    }").expect("its end")];
+    assert!(create.contains("set_icons(self, &node, leading_icon, trailing_icon)"), "{create}");
+    assert!(BUTTON.contains("\"io/idealyst/runtime/RustIconButton\""));
+    assert!(BUTTON.contains("\"setIcons\""));
+    assert!(KOTLIN.contains("fun setIcons(leading: Drawable?, trailing: Drawable?)"));
+    assert!(NEWCORE.contains("update_button_icons_impl(self, node, leading, trailing)"), "live change");
+    // Web's row: 1em icons, a 0.4em gap, room counted in the measure and the
+    // centring, the label's colour.
+    assert!(KOTLIN.contains("GAP_EM = 0.4f"));
+    for part in ["getCompoundPaddingLeft", "getCompoundPaddingRight", "setTint(currentTextColor)"] {
+        assert!(KOTLIN.contains(part), "Kotlin lacks `{part}`");
+    }
+}
