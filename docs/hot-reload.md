@@ -451,12 +451,21 @@ the overlay tier rather than of hot reload as a whole:
 | Edit | Tier |
 |---|---|
 | A `#[component]`'s literal prop (`Typography(content = "Hi")` → `"Hello"`, `Button(label = "Save")`, also the wrapped spellings) | Overlay patch, shown live with the component's own state kept, when the prop is `Reactive` (the `#[component]` default) and the body reads it in a binding (`text(content)`, a style closure, `.bind(…)`). The call site's literal props reach the component as signal-backed "cells" in a dev build, and the patch writes the cell ([details](./ui-layer.md#component-props-live-cells)). A `#[prop(static)]` prop, or one the body reads once while building (`format!("{}", label.get())`), has nothing live to write: it is rebuilt in place when the props are `Clone`; otherwise the page acks the patch with `refused`, and the dev loop sends the same save again as a hot patch (state carried; a rebuild when the tier is not armed or cannot carry it). An edit is never left waiting for a render that may not come — the log says `the page could not show an overlay edit live; carrying it with a hot patch: …` |
+| A literal on a primitive with a trailing `.bind(…)`, `.on_handle(…)` or `.on_mount(…)` (`text { "Hi" }.bind(r)`) | Overlay patch: those only hand out the node's handle |
+| A literal on a node with any other trailing chain (`text { "Hi" }.a11y_label("…")`), or on a `#[component]` with one; an edit to a chain itself | Hot patch — the chain is compiled code that could override the literal |
+| Add, remove or move a child directly inside an `if` / `match` / `for` body, or edit a pattern or guard | Hot patch — control flow has no node of its own to address. A literal inside the body is an overlay patch |
 | Insert a sibling that carries a `style` (or any other dynamic prop) into a `ui!` body | Hot patch — the overlay would need to know the new node's expression is the same compiled code as a neighbour's ("slot aliasing"), which is not built |
 | Any edit inside a `jsx!` body | Hot patch — `jsx!` is not on the overlay's split pass: its sites have no descriptor and no tags |
 
 A save that carries BOTH a literal edit and a body edit is one hot
 patch, not a patch plus a rebuild: the hot patch re-emits the crate from
 source, so the literal arrives with it.
+
+When everything outside the `ui!` bodies is the same, a save is answered "no
+UI or code change" only if every site's source is too, apart from formatting
+and comments. The archive keeps a digest of
+each site's tokens next to its descriptor, and a site whose tokens moved
+while its descriptor did not goes to the hot-patch tier.
 
 Some `ui!` edits the overlay refuses: a literal becoming a variable or a
 closure (`text { "Title" }` → `text { title }`, a static slot turning

@@ -65,6 +65,14 @@ pub struct Site {
     /// is how an ordinal-matched patch reaches the wrong site. A caller
     /// that meets a `None` should rebuild; it cannot be described.
     pub ui: Option<Ui>,
+    /// The body's tokens as squashed text, with every nested `ui!` body
+    /// blanked (each is a site of its own).
+    ///
+    /// The backstop behind the descriptor. Two versions of a site whose
+    /// descriptors are equal but whose `code` is not hold an edit the
+    /// descriptor does not record, and a dev loop must compile it rather
+    /// than report that nothing changed.
+    pub code: String,
     /// Byte range of the macro's delimited body within the file,
     /// braces included.
     ///
@@ -189,6 +197,7 @@ impl<'a> Finder<'a> {
         self.out.push(Site {
             id,
             macro_name: name,
+            code: crate::describe::squash(&tokens),
             ui: syn::parse2::<Ui>(tokens).ok(),
             body_range,
         });

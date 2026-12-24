@@ -89,7 +89,8 @@ moves nothing.
 | `Descriptor` | one site: a `SiteId`, a `SlotSig`, a FLAT `nodes` array and the `roots` into it |
 | `Node::Prim` | a builtin primitive, named by its canonical snake_case string |
 | `Node::Component` | a `#[component]` tag, named by the PascalCase path that is also its props type |
-| `Node::Opaque` | addressable as a unit, not patchable inside — a `for`, an `if let`, a binding `match` arm, a node with a trailing `.method(…)` chain |
+| `Node::Opaque` | code with an index but no tag — an `if`, a `match`, a `for`, a bare expression child. `expr` holds all of its own code: condition, patterns, guards, chain, and how the child list divides between bodies |
+| `CHAIN_PROP` | the prop name (`.chain`) a `Prim` or `Component` records its trailing `.method(…)` chain under, as code |
 | `PropEntry` | `name = Lit(LiteralValue) \| Slot(index)` |
 | `SlotSig` | one `SlotInfo` per slot: its role, its syntactic kind, and its prop name |
 | `SiteId` | package + package-relative file + line + column |
@@ -146,8 +147,8 @@ author's expressions and cannot be patched. So a diff refuses
 |---|---|
 | `SlotsChanged` / `SlotShapeChanged` | the site's compiled expressions |
 | `PropMovedToCode` | a prop went between a literal and a slot, or a path-valued prop (a style token) changed |
-| `CodeChanged` | an `if` condition, a `for` iterable, a `match` scrutinee |
-| `ShapeChanged` | the tree changed shape around a control-flow node, whose position in its parent's list is decided at runtime |
+| `CodeChanged` | an `if` condition, a `for` iterable or pattern, a `match` scrutinee or arm, a trailing `.method(…)` chain |
+| `ShapeChanged` | the tree changed shape around a control-flow node, whose position in its parent's list is decided at runtime, or directly inside one, which has no tag to address |
 | `NotConstructible` | a new subtree references a slot or a style path, and cannot be built from data |
 
 A refusal is not a failure. It is the differ saying "this one needs a

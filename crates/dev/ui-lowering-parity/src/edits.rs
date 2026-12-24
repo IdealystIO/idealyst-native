@@ -126,6 +126,24 @@ pair! {
     }
 }
 
+// #4042: a `.bind(…)` only hands out the handle, so the literals of the
+// node it is on are still data.
+pair! {
+    name = literal_on_a_bound_node;
+    patchable = true;
+    state { }
+    original {
+        view(a11y_label = "old") {
+            text { "before" }.bind(::std::default::Default::default())
+        }.bind(::std::default::Default::default())
+    }
+    edited {
+        view(a11y_label = "new") {
+            text { "after" }.bind(::std::default::Default::default())
+        }.bind(::std::default::Default::default())
+    }
+}
+
 pair! {
     name = a11y_literal;
     patchable = true;
@@ -271,6 +289,15 @@ pair! {
     edited { view() { Hinted(hint = Some(["a", "c"].concat())) } }
 }
 
+// A chain that sets a prop may override the literal.
+pair! {
+    name = refused_literal_under_a_setter_chain;
+    patchable = false;
+    state { }
+    original { view(a11y_label = "old") { text { "x" } }.a11y_label("wins") }
+    edited { view(a11y_label = "new") { text { "x" } }.a11y_label("wins") }
+}
+
 pair! {
     name = refused_condition_changed;
     patchable = false;
@@ -341,6 +368,7 @@ pub fn all() -> Vec<Pair> {
     vec![
         text_literal::pair(),
         nested_text_literal::pair(),
+        literal_on_a_bound_node::pair(),
         a11y_literal::pair(),
         child_appended::pair(),
         child_removed::pair(),
@@ -353,6 +381,7 @@ pub fn all() -> Vec<Pair> {
         wrapped_string_from_on_a_primitive::pair(),
         refused_wrapper_changed::pair(),
         refused_slot_code_changed::pair(),
+        refused_literal_under_a_setter_chain::pair(),
         refused_condition_changed::pair(),
         refused_reactive_content_changed::pair(),
         refused_prop_became_code::pair(),

@@ -28,7 +28,7 @@ use runtime_template::{Node, SiteId};
 use ui_lowering_parity::{fixtures, Mode};
 
 fn descriptor_of(body: &str) -> runtime_template::Descriptor {
-    let mut ui: Ui = syn::parse_str(body).expect("fixture body re-parses");
+    let mut ui: Ui = syn::parse_str(&ui_lowering_parity::one_line(body)).expect("fixture body re-parses");
     describe(
         SiteId {
             package: "ui-lowering-parity".into(),
@@ -44,10 +44,8 @@ fn descriptor_of(body: &str) -> runtime_template::Descriptor {
 /// Every tag a fixture's OWN site produces must land on a descriptor
 /// node that is element-shaped.
 ///
-/// "Element-shaped" is `Prim`, `Component`, or an `Opaque` with no
-/// defining expression — the last being a node carrying a trailing
-/// `.method(…)` chain, which is still one built `Element`. An `Opaque`
-/// that DOES record an expression is a construct the emission never
+/// "Element-shaped" is `Prim` or `Component`, with or without a trailing
+/// `.method(…)` chain. An `Opaque` is a construct the emission never
 /// turns into one tagged element: control flow (`if`, `for`, `match`)
 /// or a bare expression child. It occupies an index and carries no tag,
 /// so a tag landing on one means the two walks have drifted.
@@ -81,7 +79,7 @@ fn every_tag_lands_on_the_node_the_descriptor_gives_that_number() {
                 )
             });
             assert!(
-                !matches!(node, Node::Opaque { expr: Some(_), .. }),
+                !matches!(node, Node::Opaque { .. }),
                 "{}: node {} is tagged as a built element, but the descriptor calls it \
                  control flow — the two walks have drifted:\n{node:?}",
                 fixture.name,

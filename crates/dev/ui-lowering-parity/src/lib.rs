@@ -295,6 +295,16 @@ pub struct Mounted {
 }
 
 #[cfg(feature = "ui-overlay")]
+/// A `stringify!`ed `ui!` body as one line of source, for the parser.
+///
+/// `stringify!` wraps a long body where it likes, and `ui!` reads line
+/// breaks: a `{` on the line below `view(…)` is rejected as ambiguous
+/// between children and a sibling. The author's own breaks are gone by
+/// then, and the compiled twin of the body has already passed that check.
+pub fn one_line(body: &str) -> String {
+    body.replace('\n', " ")
+}
+
 impl Mounted {
     /// Mount `build` and keep everything alive.
     pub fn new(build: impl FnOnce() -> Element) -> Mounted {

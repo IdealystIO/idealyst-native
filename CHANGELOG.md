@@ -7579,6 +7579,20 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Editing the text of a node with a `.bind(…)` hot reloads**
+  (`runtime-macros-parse`, `runtime-template`, `dev-overlay`, CLI; #4042).
+  `idealyst dev` answered a save of the generated app's headline
+  (`text { "Welcome to Idealyst" }.bind(r)`) with "no UI or code change in
+  this save, no rebuild" and left the old text on screen: a node with a
+  trailing `.method(…)` chain was recorded without its props. Literals on a
+  primitive with `.bind`, `.on_handle` or `.on_mount` now patch live; under
+  any other chain they hot patch. The same silence covered an edit to a
+  chain, a `match` pattern or guard, a `for` pattern, an `=>` target, a child
+  added inside or moved between `if` / `match` branches, and spaces inside a
+  string in an expression; those hot patch. The dev loop also compares each
+  site's source, so an edit it can't describe is compiled, never dropped.
+  See [`docs/hot-reload.md`](docs/hot-reload.md).
+
 - **A `text_input` with no width style has a default width on the GPU
   engine** (`render-wgpu` patch; #3660). In a row it was laid out as wide as
   its padding and border (18 px), so its text didn't show. Its content box now

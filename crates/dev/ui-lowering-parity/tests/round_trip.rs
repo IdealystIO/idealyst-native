@@ -33,7 +33,7 @@ use ui_lowering_parity::{edits, Mode};
 /// a pair — a diff is only defined for two versions of the SAME site,
 /// and a pair is exactly that.
 fn desc(body: &str) -> Descriptor {
-    let mut ui: Ui = syn::parse_str(body).expect("pair body re-parses");
+    let mut ui: Ui = syn::parse_str(&ui_lowering_parity::one_line(body)).expect("pair body re-parses");
     describe(
         SiteId {
             package: "ui-lowering-parity".into(),

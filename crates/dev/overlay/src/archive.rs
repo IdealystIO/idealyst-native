@@ -398,7 +398,12 @@ pub fn read_set(dir: &Path, sources: &CrateSources) -> Option<DescriptorSet> {
 ///
 /// `9` added [`FileDigest::locals`]. An `8` document would call a name
 /// in use that a file only defines for itself.
-pub const OVERLAY_VERSION: u32 = 9;
+///
+/// `10`: a node with a trailing `.method(…)` chain is described with its
+/// props and the chain, control flow records its patterns, and
+/// [`ArchivedSite::code`] was added. A `9` document says nothing about
+/// any of them, so every chained node in it would read as changed.
+pub const OVERLAY_VERSION: u32 = 10;
 
 /// One `ui!` site as a build recorded it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -420,6 +425,12 @@ pub struct ArchivedSite {
     /// position alone would have rebuilt every site below the edit.
     pub ordinal: u32,
     pub descriptor: Descriptor,
+    /// Digest of the site's own source ([`runtime_macros_parse::Site::code`]).
+    /// A save that moves it while the descriptors agree changed something
+    /// the descriptor does not record, and goes to the compiler. Defaulted:
+    /// an older document matches nothing, the safe reading.
+    #[serde(default)]
+    pub code: String,
 }
 
 impl DescriptorSet {
@@ -659,6 +670,7 @@ pub fn scan_sources_reusing(
         );
         for (ordinal, mut site) in sites.into_iter().enumerate() {
             let key = site.id.key();
+            let code = digest(site.code.as_bytes());
             let Some(ui) = site.ui.as_mut() else {
                 // Recorded with no descriptor: the ordinal has to stay
                 // in step with the on-save scan, which counts this site
@@ -667,6 +679,7 @@ pub fn scan_sources_reusing(
                     key,
                     ordinal: ordinal as u32,
                     descriptor: empty_descriptor(site.id.clone()),
+                    code,
                 });
                 continue;
             };
@@ -675,6 +688,7 @@ pub fn scan_sources_reusing(
                     key,
                     ordinal: ordinal as u32,
                     descriptor,
+                    code,
                 }),
                 // A stamp mismatch is a bug in this crate's own two
                 // walks, not in the author's code. Loud on stderr, and
@@ -687,6 +701,7 @@ pub fn scan_sources_reusing(
                         key,
                         ordinal: ordinal as u32,
                         descriptor: empty_descriptor(site.id.clone()),
+                        code,
                     });
                 }
             }

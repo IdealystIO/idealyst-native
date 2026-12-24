@@ -12,8 +12,8 @@
 //! |---|---|
 //! | a primitive tag | [`Node::Prim`], `kind` = its canonical snake_case name |
 //! | a `#[component]` tag | [`Node::Component`], `path` = the tag as written |
-//! | a primitive or component carrying a trailing `.method(…)` chain | [`Node::Opaque`] — the chain is raw tokens over an open-ended builder surface |
-//! | `if` / `match` / `for` | [`Node::Opaque`], `expr` = the condition / scrutinee / iterable |
+//! | either of those with a trailing `.method(…)` chain | the same node, with the chain's text as its [`CHAIN_PROP`] |
+//! | `if` / `match` / `for` | [`Node::Opaque`], `expr` = the condition / the scrutinee and arm heads / the iterable, pattern and chain |
 //! | a bare Rust expression child | [`Node::Opaque`], `expr` = the expression |
 //!
 //! A prop's value is descriptor DATA when [`classify_static`] says so,
@@ -26,13 +26,20 @@
 //! and can never be patched. Recording its TEXT still lets a differ see
 //! that it changed, which is the difference between "rebuild needed" and
 //! "silently served a stale tree".
+//!
+//! That is the rule for every piece of a site: each token of its body
+//! must reach the descriptor, as data or as text. The dev loop reads "two
+//! equal descriptors" as "this save changed nothing", so a piece left out
+//! is an edit that never reaches the screen. (The dev loop also checks
+//! [`crate::Site::code`] as a backstop.)
 
 use std::collections::BTreeMap;
 
+use proc_macro2::TokenStream;
 use quote::ToTokens;
 use runtime_template::{
     Descriptor, LiteralValue, Node, PropEntry, PropValue, SiteId, SlotInfo, SlotSig,
-    WrappedLiteral,
+    WrappedLiteral, CHAIN_PROP,
 };
 
 use crate::ast::{MatchArm, Prop, Ui, UiNode};
@@ -149,52 +156,59 @@ impl Builder {
                 let name_str = name.to_string();
                 let canonical = canonical_primitive(&name_str);
                 let children = self.component_children(canonical, children)?;
-                if chain.is_empty() {
-                    let entries = prop_entries(props, canonical, &children, node);
-                    match canonical {
-                        Some(kind) => Node::Prim {
-                            kind: kind.into(),
+                let entries = prop_entries(props, canonical, node);
+                match canonical {
+                    Some(kind) => Node::Prim {
+                        kind: kind.into(),
+                        props: self.with_chain(entries, chain, true).into(),
+                        children: children.into(),
+                    },
+                    None => {
+                        let entries = self.with_chain(entries, chain, false);
+                        let dynamic: Vec<runtime_template::Text> = entries
+                            .iter()
+                            .filter(|e| e.name != CHAIN_PROP && !is_data(&e.value))
+                            .map(|e| e.name.clone())
+                            .collect();
+                        Node::Component {
+                            path: name_str.into(),
                             props: entries.into(),
                             children: children.into(),
-                        },
-                        None => {
-                            let dynamic: Vec<runtime_template::Text> = entries
-                                .iter()
-                                .filter(|e| !is_data(&e.value))
-                                .map(|e| e.name.clone())
-                                .collect();
-                            Node::Component {
-                                path: name_str.into(),
-                                props: entries.into(),
-                                children: children.into(),
-                                dynamic: dynamic.into(),
-                            }
+                            dynamic: dynamic.into(),
                         }
                     }
-                } else {
-                    // A trailing chain is raw tokens over an open-ended
-                    // builder surface: the node is addressable, what the
-                    // chain did to it is not describable.
-                    Node::Opaque { expr: None, children: children.into() }
                 }
             }
-            UiNode::For { iter, body, .. } => {
+            UiNode::For { pat, iter, body, chain, .. } => {
+                // The `key` is a slot, so its text is already recorded.
                 let children = self.scope(body)?;
-                Node::Opaque { expr: Some(squash(iter).into()), children: children.into() }
+                let expr = format!("{}in{}{}", squash(pat), squash(iter), chain_text(chain));
+                Node::Opaque { expr: Some(expr.into()), children: children.into() }
             }
             UiNode::If { cond, then_body, else_body } => {
                 let mut children = self.scope(then_body)?;
+                let mut expr = squash(cond);
                 if let Some(other) = else_body {
+                    // Where the flat child list divides: a child moved
+                    // from one branch to the other changes nothing else.
+                    expr.push_str(&format!("{{{}}}else", children.len()));
                     children.extend(self.scope(other)?);
                 }
-                Node::Opaque { expr: Some(squash(cond).into()), children: children.into() }
+                Node::Opaque { expr: Some(expr.into()), children: children.into() }
             }
             UiNode::Match { scrutinee, arms } => {
                 let mut children = Vec::new();
-                for MatchArm { body, .. } in arms {
-                    children.extend(self.scope(body)?);
+                let mut expr = squash(scrutinee);
+                for MatchArm { pat, guard, body } in arms {
+                    let body = self.scope(body)?;
+                    expr.push_str(&format!("|{}", squash(pat)));
+                    if let Some(guard) = guard {
+                        expr.push_str(&format!(" if {}", squash(guard)));
+                    }
+                    expr.push_str(&format!("=>{}", body.len()));
+                    children.extend(body);
                 }
-                Node::Opaque { expr: Some(squash(scrutinee).into()), children: children.into() }
+                Node::Opaque { expr: Some(expr.into()), children: children.into() }
             }
             UiNode::Expr(e) => {
                 Node::Opaque { expr: Some(squash(e).into()), children: [].as_slice().into() }
@@ -202,6 +216,49 @@ impl Builder {
         };
         self.nodes[index as usize] = Some(described);
         Ok(index)
+    }
+
+    /// `entries` plus the node's trailing `.method(…)` chain, recorded as
+    /// code under [`CHAIN_PROP`].
+    ///
+    /// The chain runs on the finished node, inside the node's tag, so the
+    /// node is as addressable as one without. What it costs is certainty
+    /// about the props: `.a11y_label("b")` overrides `a11y_label = "a"`, and
+    /// a live edit to the prop would show a value the source does not. So
+    /// the literals stay data only on a primitive whose whole chain hands
+    /// out its handle ([`HANDLE_METHODS`]); under any other chain they are
+    /// recorded as code, and an edit to one goes to the compiler. A
+    /// component's do too: a live edit may rebuild it from its props, and
+    /// that rebuild does not run the chain.
+    fn with_chain(
+        &self,
+        mut entries: Vec<PropEntry>,
+        chain: &[TokenStream],
+        primitive: bool,
+    ) -> Vec<PropEntry> {
+        if chain.is_empty() {
+            return entries;
+        }
+        if !(primitive && chain.iter().all(only_hands_out_the_handle)) {
+            for entry in &mut entries {
+                let code = match &entry.value {
+                    PropValue::Lit(LiteralValue::Path(_)) => continue,
+                    PropValue::Lit(value) => format!("{value:?}"),
+                    // A wrapped literal is data too (`SlotInfo::literal`);
+                    // any other slot is code already.
+                    PropValue::Slot(i) => match self.slots.get(&(*i as usize)) {
+                        Some(slot) if slot.literal.is_some() => slot.code.to_string(),
+                        _ => continue,
+                    },
+                };
+                entry.value = PropValue::Lit(LiteralValue::Path(code.into()));
+            }
+        }
+        entries.push(PropEntry {
+            name: CHAIN_PROP.into(),
+            value: PropValue::Lit(LiteralValue::Path(chain_text(chain).into())),
+        });
+        entries
     }
 
     /// A component's children, recursed by the SAME rule the split pass
@@ -235,6 +292,24 @@ impl Builder {
     }
 }
 
+/// Builder methods that only hand out the node's handle, on every
+/// primitive that has them. None can change a prop the call site wrote.
+const HANDLE_METHODS: &[&str] = &["bind", "on_handle", "on_mount"];
+
+/// Whether one `.method(args)` chain entry is a [`HANDLE_METHODS`] call.
+fn only_hands_out_the_handle(call: &TokenStream) -> bool {
+    call.clone().into_iter().find_map(|tt| match tt {
+        proc_macro2::TokenTree::Ident(method) => Some(method),
+        _ => None,
+    })
+    .is_some_and(|method| HANDLE_METHODS.iter().any(|m| method == m))
+}
+
+/// A trailing `.method(…)` chain as squashed source text.
+fn chain_text(chain: &[TokenStream]) -> String {
+    chain.iter().map(squash).collect()
+}
+
 fn is_data(value: &PropValue) -> bool {
     matches!(value, PropValue::Lit(v) if !matches!(v, LiteralValue::Path(_)))
 }
@@ -254,27 +329,46 @@ fn is_data(value: &PropValue) -> bool {
 fn prop_entries(
     props: &[Prop],
     canonical: Option<&'static str>,
-    _children: &[u32],
     node: &UiNode,
 ) -> Vec<PropEntry> {
     let mut out: Vec<PropEntry> =
         props.iter().map(|p| PropEntry { name: p.name.to_string().into(), value: value_of(p) }).collect();
 
-    if canonical == Some("text") && !props.iter().any(|p| p.name == "content") {
-        if let UiNode::Component { children: Some(kids), .. } = node {
-            if let [UiNode::Expr(e)] = kids.as_slice() {
-                let value = match classify_static(e) {
-                    Some(v) => lit(v),
-                    None => LiteralValue::Path(squash(e).into()),
-                };
-                out.push(PropEntry { name: "content".into(), value: PropValue::Lit(value) });
-            }
+    // The body wins over a `content` prop, as it does in `emit_text`.
+    if let (Some("text"), UiNode::Component { children: Some(kids), .. }) = (canonical, node) {
+        let value = match kids.as_slice() {
+            [] => None,
+            [UiNode::Expr(e)] => Some(match classify_static(e) {
+                Some(v) => lit(v),
+                None => LiteralValue::Path(squash(e).into()),
+            }),
+            // Not a body `text` takes a literal from; its text, so that
+            // an edit to any of it is seen.
+            many => Some(LiteralValue::Path(
+                many.iter()
+                    .map(|k| match k {
+                        UiNode::Expr(e) => squash(e),
+                        _ => String::new(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",")
+                    .into(),
+            )),
+        };
+        if let Some(value) = value {
+            out.retain(|p| p.name != "content");
+            out.push(PropEntry { name: "content".into(), value: PropValue::Lit(value) });
         }
     }
     out
 }
 
 fn value_of(prop: &Prop) -> PropValue {
+    // `on_click = method(sig) => out`: both halves are code.
+    if let Some(target) = &prop.arrow_target {
+        let text = format!("{}=>{}", squash(&prop.value), squash(target));
+        return PropValue::Lit(LiteralValue::Path(text.into()));
+    }
     if let Some(index) = slot_index_of(&prop.value) {
         return PropValue::Slot(index as u32);
     }
@@ -306,12 +400,32 @@ fn lit(value: StaticValue) -> LiteralValue {
 /// (49 s on CrewForge) for what the inner site's own diff would have
 /// patched in milliseconds. Everything outside the nested bodies still
 /// counts: a changed `let` in the closure is still code.
-fn squash(expr: &impl ToTokens) -> String {
-    blank_nested_sites(expr.to_token_stream())
-        .to_string()
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect()
+///
+/// Whitespace is dropped BETWEEN tokens, never inside one: a string
+/// literal's spaces are its value, and `format!("a b")` becoming
+/// `format!("a  b")` is a change.
+pub(crate) fn squash(expr: &impl ToTokens) -> String {
+    fn push(tokens: TokenStream, out: &mut String) {
+        use proc_macro2::{Delimiter, TokenTree};
+        for tt in tokens {
+            let TokenTree::Group(g) = tt else {
+                out.push_str(&tt.to_string());
+                continue;
+            };
+            let (open, close) = match g.delimiter() {
+                Delimiter::Parenthesis => ("(", ")"),
+                Delimiter::Brace => ("{", "}"),
+                Delimiter::Bracket => ("[", "]"),
+                Delimiter::None => ("", ""),
+            };
+            out.push_str(open);
+            push(g.stream(), out);
+            out.push_str(close);
+        }
+    }
+    let mut out = String::new();
+    push(blank_nested_sites(expr.to_token_stream()), &mut out);
+    out
 }
 
 /// `tokens` with the body of every `ui ! { … }` in it emptied, at any

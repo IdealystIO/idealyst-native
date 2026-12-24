@@ -26,7 +26,7 @@ use std::borrow::Cow;
 
 use runtime_macros::ui;
 use runtime_template::{Edit, LiteralValue, NewNode, PropEntry, PropValue};
-use runtime_vocabulary::glue::{signal, Element, Signal};
+use runtime_vocabulary::glue::{signal, Element, Ref, Signal, TextHandle, ViewHandle};
 use runtime_vocabulary::overlay;
 use ui_lowering_parity::{mount_scene, scene_shape, Mounted};
 
@@ -113,6 +113,48 @@ fn regression_a_hot_patch_remount_drops_staged_overlay_edits() {
         "the rebuilt site must be its compiled form, not the pre-patch overlay edit"
     );
     assert_eq!(overlay::staged_count(), 0);
+    overlay::reset();
+}
+
+/// Regression (#4042): the generated app's headline, a `text` with a
+/// `.bind(…)` inside a view with one. The edit is diffed from the two
+/// SOURCES, as the dev loop does, and applied to the mounted tree: the
+/// tag has to be on the node the chain returned, and the write has to
+/// leave the bound handle alone.
+#[test]
+fn regression_a_bound_text_literal_is_shown_live_4042() {
+    fn headline() -> Element {
+        let (outer, inner) = (Ref::<ViewHandle>::default(), Ref::<TextHandle>::default());
+        ui! {
+            view() { text { "Welcome to Idealyst" }.bind(inner) }.bind(outer)
+        }
+    }
+    fn renamed() -> Element {
+        let (outer, inner) = (Ref::<ViewHandle>::default(), Ref::<TextHandle>::default());
+        ui! {
+            view() { text { "Welcome to my app" }.bind(inner) }.bind(outer)
+        }
+    }
+    let describe = |headline: &str| {
+        let body = format!("view() {{ text {{ {headline:?} }}.bind(inner) }}.bind(outer)");
+        let mut ui: runtime_macros_parse::Ui = syn::parse_str(&body).unwrap();
+        let site = runtime_template::SiteId {
+            package: "p".into(),
+            file: "src/lib.rs".into(),
+            line: 1,
+            col: 1,
+        };
+        runtime_macros_parse::describe(site, &mut ui).unwrap()
+    };
+    let patch = runtime_template::diff(&describe("Welcome to Idealyst"), &describe("Welcome to my app"))
+        .expect("an overlay patch");
+
+    overlay::reset();
+    let mut mounted = Mounted::new(headline);
+    let site = mounted.site();
+    let outcome = mounted.apply_live(site, &patch.edits);
+    assert_eq!((outcome.applied, outcome.refused), (1, 0));
+    assert_eq!(scene_shape(&mounted.scene()), scene_shape(&mount_scene(renamed)));
     overlay::reset();
 }
 

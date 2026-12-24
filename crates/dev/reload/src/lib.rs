@@ -6267,6 +6267,81 @@ mod tests {
         assert!(matches!(ws.decide(&saved, false), dev_overlay::WorkspaceDecision::Patch(_)), "archives moved");
     }
 
+    /// `welcome_phrase.rs` of the app `idealyst init` generates: the
+    /// component as written there (its two sheets shortened).
+    const WELCOME_PHRASE: &str = r#"
+use std::rc::Rc;
+
+use idealyst::{component, ui, Element, StyleRules, StyleSheet};
+
+use crate::coordinator::WelcomeRefs;
+use crate::style_helpers::static_sheet;
+
+#[derive(Default)]
+pub struct WelcomePhraseProps {
+    pub refs: WelcomeRefs,
+}
+
+#[component]
+pub fn WelcomePhrase(props: &WelcomePhraseProps) -> Element {
+    let refs = props.refs;
+    let wrapper = wrapper_sheet();
+    let headline = headline_sheet();
+    ui! {
+        view(style = wrapper) {
+            text(style = headline) { "Welcome to Idealyst" }.bind(refs.welcome_text)
+        }.bind(refs.welcome)
+    }
+}
+
+fn wrapper_sheet() -> Rc<StyleSheet> {
+    static_sheet("phrase.wrapper", StyleRules { ..Default::default() })
+}
+
+fn headline_sheet() -> Rc<StyleSheet> {
+    static_sheet("phrase.headline", StyleRules { ..Default::default() })
+}
+"#;
+
+    /// Regression (#4042): the first thing a new user edits. The headline
+    /// carries a `.bind(…)`, a node with a trailing chain was archived
+    /// with nothing but its position, and a save of its text was answered
+    /// "no UI or code change in this save, no rebuild" with the old text
+    /// left on screen. It is an overlay patch, and the save after it too.
+    #[test]
+    fn regression_welcome_text_edit_is_not_unchanged_4042() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().canonicalize().unwrap();
+        std::fs::create_dir_all(dir.join("src/components")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"playground\"\nversion = \"0.0.1\"\n")
+            .unwrap();
+        std::fs::write(dir.join("src/lib.rs"), "mod components;\n").unwrap();
+        std::fs::write(dir.join("src/components.rs"), "pub mod welcome_phrase;\n").unwrap();
+        let file = dir.join("src/components/welcome_phrase.rs");
+        std::fs::write(&file, WELCOME_PHRASE).unwrap();
+        let mut ws = dev_overlay::Workspace::single("playground", &dir, "playground");
+        ws.rescan(&dir, ["playground"]);
+
+        let signal = ReloadSignal::new();
+        let (reporter, q) = capture();
+        for (nth, headline) in ["Welcome to Idealyst 123", "Welcome toIdealyst 123"].iter().enumerate() {
+            std::fs::write(&file, WELCOME_PHRASE.replace("Welcome to Idealyst", headline)).unwrap();
+            let saved = read_saved(&ws, &[file.clone()]);
+            let mut build = |_: &[build_web::hotpatch_build::PatchCrate], _: OnStep<'_>| {
+                panic!("a text literal needs no compiler")
+            };
+            let got = handle_save(&mut ws, &dir, &dev_overlay::ScanMemo::default(), &saved, false, &signal, &reporter, &mut build, &|| false);
+            assert!(matches!(got, Handled::Done), "{got:?}");
+            let pushed = signal.patches_since(0);
+            assert_eq!(pushed.len(), nth + 1, "{headline:?} never reached the page");
+            assert!(format!("{:?}", pushed[nth]).contains(headline), "{:?}", pushed[nth]);
+        }
+        assert!(!events(&q).iter().any(|e| matches!(
+            e,
+            dev_events::DevEvent::Decided { decision: dev_events::Decision::Unchanged, .. }
+        )));
+    }
+
     /// `Rebuilt::Unchanged` exists so a successful-but-no-op rebuild does
     /// not wake consumers. The full-stack loop turns a generation bump
     /// into a server restart, so bumping on an unchanged binary would

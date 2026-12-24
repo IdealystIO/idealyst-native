@@ -351,6 +351,15 @@ pub enum PropValue {
     Slot(u32),
 }
 
+/// The [`PropEntry`] name a node's trailing `.method(…)` chain is recorded
+/// under, as source text ([`LiteralValue::Path`]).
+///
+/// The dot keeps it from ever being a prop an author wrote. The chain is
+/// compiled code: a differ refuses a pair whose chains differ, and never
+/// replaces or constructs a node that has one (a `.bind(r)` hands `r` this
+/// very node).
+pub const CHAIN_PROP: &str = ".chain";
+
 /// One `name = value` pair on a node.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PropEntry {
@@ -400,24 +409,26 @@ pub enum Node {
         dynamic: List<Text>,
     },
     /// A shape the descriptor addresses as a UNIT but cannot patch
-    /// inside: a generic `flat_list` / `link(route =)`, an `if let`, a
-    /// `match` arm that binds, a `for`, a node carrying a trailing
-    /// `.method(…)` chain.
+    /// inside: an `if`, a `match`, a `for`, a bare expression child.
     ///
-    /// Each is irreducibly code — a type parameter, a pattern binding,
-    /// an open-ended builder call — so the descriptor records that
-    /// something is here, which slot defines it, and what hangs under
-    /// it, and stops.
+    /// Each is irreducibly code, and none is one built element, so no
+    /// tag in the binary carries its index: an edit addressed to it would
+    /// reach nothing. The descriptor records that something is here, the
+    /// code that defines it, and what hangs under it, and stops.
     ///
     /// `children` is NOT always empty: a `for`'s row body keeps its
     /// nested-template nodes under this one, so a row template's
     /// literals stay patchable even though the iteration is not.
     Opaque {
-        /// The construct's defining expression — a condition, an
-        /// iterable, a scrutinee, a bare expression child — as
-        /// whitespace-squashed source text. `None` where there is no
-        /// single such expression (a node whose only irreducible part is
-        /// a trailing `.method(…)` chain).
+        /// ALL of the construct's own code, as squashed source text: a
+        /// condition; an iterable with its pattern and chain; a scrutinee
+        /// with every arm's pattern and guard; a bare expression child.
+        /// Where a construct has several bodies it also says how many
+        /// children each has, since `children` is one flat list. `None`
+        /// only for a node nothing could describe.
+        ///
+        /// Anything left out here is an edit the dev loop answers with
+        /// "nothing changed".
         ///
         /// Text and not a slot index: the only consumer is a DIFFER,
         /// which needs to know whether the expression changed between

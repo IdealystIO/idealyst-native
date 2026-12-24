@@ -26,18 +26,22 @@
 //! - a different slot signature — the site's code changed shape;
 //! - a prop that moved between data and a slot, or to a different slot —
 //!   the value is now computed where it was written, or vice versa;
-//! - a changed `if` condition, `for` iterable or `match` scrutinee —
-//!   compiled code, recorded as text precisely so a differ can SEE it
-//!   change and refuse;
+//! - a changed `if` condition, `for` iterable or pattern, `match`
+//!   scrutinee or arm, or trailing `.method(…)` chain — compiled code,
+//!   recorded as text precisely so a differ can SEE it change and refuse;
 //! - a new subtree that references a slot or a style path — it cannot be
 //!   built from data;
 //! - a structural change around a control-flow node, whose position in
-//!   its parent's child list is decided at runtime.
+//!   its parent's child list is decided at runtime, or directly inside
+//!   one, which carries no tag for the edit to address.
 //!
 //! A refusal is not a failure. It is the differ saying "this one needs a
 //! rebuild", which is the correct and available answer.
 
-use crate::{Descriptor, Edit, LiteralValue, NewNode, Node, Patch, PropEntry, PropValue, SiteId, SlotSig};
+use crate::{
+    Descriptor, Edit, LiteralValue, NewNode, Node, Patch, PropEntry, PropValue, SiteId, SlotSig,
+    CHAIN_PROP,
+};
 use std::fmt;
 
 /// Why two descriptors cannot be bridged by a patch.
@@ -58,7 +62,8 @@ pub enum Rejection {
     /// under a parent whose child list is not replaceable.
     ShapeChanged { node: u32 },
     /// A construct's defining expression changed — an `if` condition, a
-    /// `for` iterable, a `match` scrutinee, a bare expression child.
+    /// `for` iterable, a `match` scrutinee, a bare expression child — or
+    /// a node's trailing `.method(…)` chain.
     CodeChanged { node: u32 },
     /// A slot's expression changed — the compiled code that supplies a
     /// value, not the value. Only a compiler can carry it. (A wrapped
@@ -119,6 +124,7 @@ pub fn diff(old: &Descriptor, new: &Descriptor) -> Result<Patch, Rejection> {
             new: new.slots.count(),
         });
     }
+    let prop_slots = new.referenced_slots();
     for (index, (a, b)) in old.slots.slots.iter().zip(new.slots.slots.iter()).enumerate() {
         // `name` is deliberately not compared: it is reserved for a
         // name-matched protocol that does not exist, and comparing it
@@ -129,9 +135,12 @@ pub fn diff(old: &Descriptor, new: &Descriptor) -> Result<Patch, Rejection> {
         if a.code != b.code {
             // The one code change a patch can carry: the literal inside
             // an unchanged wrapper. `diff_props` turns it into an edit
-            // on the prop the slot feeds.
+            // on the prop the slot feeds — so only when a prop IS what it
+            // feeds. A child expression (`{ String::from("a") }`) or a
+            // `key` has no prop, and letting it past here dropped the edit.
             match (&a.literal, &b.literal) {
-                (Some(x), Some(y)) if x.wrapper == y.wrapper => {}
+                (Some(x), Some(y))
+                    if x.wrapper == y.wrapper && prop_slots.contains(&(index as u32)) => {}
                 _ => return Err(Rejection::SlotCodeChanged { index }),
             }
         }
@@ -176,10 +185,21 @@ fn diff_node(
             if oe != ne {
                 return Err(Rejection::CodeChanged { node: oi });
             }
+            // No built element carries this node's index, so a replaced
+            // child list would be addressed to nothing: accepted by the
+            // page, applied nowhere.
+            if !lists_correspond(old, new, oc, nc) {
+                return Err(Rejection::ShapeChanged { node: oi });
+            }
             diff_children(old, new, oi, oc, nc, edits)
         }
         _ => Err(Rejection::ShapeChanged { node: oi }),
     }
+}
+
+/// A node's trailing `.method(…)` chain (see [`CHAIN_PROP`]).
+fn chain_of(props: &[PropEntry]) -> Option<&PropValue> {
+    props.iter().find(|p| p.name == CHAIN_PROP).map(|p| &p.value)
 }
 
 /// Props are matched by NAME, not position: a descriptor that lists the
@@ -192,6 +212,9 @@ fn diff_props(
     (old_slots, new_slots): (&SlotSig, &SlotSig),
     edits: &mut Vec<Edit>,
 ) -> Result<(), Rejection> {
+    if chain_of(old) != chain_of(new) {
+        return Err(Rejection::CodeChanged { node });
+    }
     for n in new {
         let o = old.iter().find(|o| o.name == n.name);
         match (o.map(|o| &o.value), &n.value) {
@@ -326,7 +349,8 @@ fn lists_correspond(old: &Descriptor, new: &Descriptor, oc: &[u32], nc: &[u32]) 
 }
 
 /// Whether a node and everything under it is descriptor DATA — no
-/// control flow, no slot-valued prop.
+/// control flow, no slot-valued prop, no `.method(…)` chain (whose
+/// `Ref` or callback holds the very node a replacement would remove).
 fn is_fully_static(desc: &Descriptor, index: u32) -> bool {
     let Some(node) = desc.node(index) else { return false };
     let (props, children) = match node {
@@ -335,7 +359,8 @@ fn is_fully_static(desc: &Descriptor, index: u32) -> bool {
         }
         Node::Opaque { .. } => return false,
     };
-    props.iter().all(|p| matches!(p.value, PropValue::Lit(_)))
+    chain_of(props).is_none()
+        && props.iter().all(|p| matches!(p.value, PropValue::Lit(_)))
         && children.iter().all(|&c| is_fully_static(desc, c))
 }
 
@@ -364,6 +389,12 @@ fn new_node(new: &Descriptor, index: u32) -> Result<NewNode, Rejection> {
             })
         }
     };
+    if chain_of(props).is_some() {
+        return Err(Rejection::NotConstructible {
+            node: index,
+            why: "it carries a `.method(…)` chain, which is code",
+        });
+    }
     for p in props.iter() {
         match &p.value {
             PropValue::Slot(_) => {
@@ -517,6 +548,45 @@ mod tests {
                 value: LiteralValue::Str(Cow::Borrowed("b")),
             }]
         );
+    }
+
+    /// Regression (#4042): the wrapped-literal exception was granted to
+    /// every slot, but only a prop's slot has an edit to carry it. A child
+    /// or `key` slot's literal changed and the diff came back empty.
+    #[test]
+    fn regression_a_wrapped_literal_no_prop_reads_is_refused_4042() {
+        let child = |code: &'static str, value: &'static str| {
+            let mut d = slotted(code, Some(("String::from", value)));
+            d.nodes = Cow::Owned(vec![Node::Opaque {
+                expr: Some(Cow::Borrowed("__ui_s0")),
+                children: Cow::Borrowed(&[]),
+            }]);
+            d
+        };
+        assert_eq!(
+            diff(&child(r#"String::from("a")"#, "a"), &child(r#"String::from("b")"#, "b")),
+            Err(Rejection::SlotCodeChanged { index: 0 })
+        );
+    }
+
+    /// Regression (#4042): control flow carries no tag, so a child list
+    /// replaced under it was a patch no node ever received.
+    #[test]
+    fn regression_a_child_added_inside_control_flow_is_refused_4042() {
+        let branch = |contents: &[&'static str]| {
+            let mut d = tree(contents);
+            d.nodes.to_mut()[0] = Node::Opaque {
+                expr: Some(Cow::Borrowed("open")),
+                children: Cow::Owned((1..=contents.len() as u32).collect()),
+            };
+            d
+        };
+        assert_eq!(
+            diff(&branch(&["a"]), &branch(&["a", "b"])),
+            Err(Rejection::ShapeChanged { node: 0 })
+        );
+        // A literal under it still patches: that node has its own tag.
+        assert_eq!(diff(&branch(&["a"]), &branch(&["b"])).unwrap().edits.len(), 1);
     }
 
     /// The wrapper is the slot's signature: `Some("a".to_string())` →

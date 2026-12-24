@@ -542,6 +542,7 @@ fn decide_file(
     }
     let mut patches = Vec::new();
     for (before, mut site) in archived.iter().zip(sites) {
+        let code = crate::archive::digest(site.code.as_bytes());
         // A site this save cannot parse, or one this build could not
         // describe, has nothing to diff — and it is not a hot patch
         // either: a `ui!` body that does not parse is a body that does
@@ -563,7 +564,15 @@ fn decide_file(
             return body_only_or_rebuild(recorded, file, additive);
         };
         match diff(&before.descriptor, &after) {
-            Ok(patch) if patch.edits.is_empty() => {}
+            // The descriptors agree. That means "nothing changed" only if
+            // the source agrees too: an edit the descriptor does not record
+            // is still an edit, and answering it "unchanged" leaves the
+            // page on the old code with nothing to say so.
+            Ok(patch) if patch.edits.is_empty() => {
+                if code != before.code {
+                    return body_only_or_rebuild(recorded, file, additive);
+                }
+            }
             Ok(patch) => patches.push(SitePatch {
                 site: before.key,
                 file: file.path.clone(),
@@ -809,6 +818,7 @@ fn advance_descriptors(
             continue;
         };
         slot.descriptor = after;
+        slot.code = crate::archive::digest(site.code.as_bytes());
     }
 }
 
@@ -826,12 +836,13 @@ fn rekey_file(archive: &mut DescriptorSet, path: &str, sites: Vec<runtime_macros
         .enumerate()
         .map(|(ordinal, mut site)| {
             let key = site.id.key();
+            let code = crate::archive::digest(site.code.as_bytes());
             let descriptor = site
                 .ui
                 .as_mut()
                 .and_then(|ui| runtime_macros_parse::describe(site.id.clone(), ui).ok())
                 .unwrap_or_else(|| crate::archive::empty_descriptor(site.id.clone()));
-            ArchivedSite { key, ordinal: ordinal as u32, descriptor }
+            ArchivedSite { key, ordinal: ordinal as u32, descriptor, code }
         })
         .collect();
     let at = archive
@@ -1078,6 +1089,96 @@ fn Screen() -> Element {{
         let closure_code = before.replace("on_change.clone();\n", "on_change.clone(); log();\n");
         assert_ne!(closure_code, before);
         assert!(matches!(decide(Some(&archive), &changed(&closure_code)), Decision::HotPatch(_)));
+    }
+
+    fn screen(body: &str) -> String {
+        format!("use runtime_core::*;\n\n#[component]\nfn Screen() -> Element {{\n    ui! {{ {body} }}\n}}\n")
+    }
+
+    fn decide_edit(before: &str, after: &str) -> Decision {
+        let (_d, archive) = archive_of(&screen(before));
+        decide(Some(&archive), &changed(&screen(after)))
+    }
+
+    /// Regression (#4042): a node with a trailing `.method(…)` chain was
+    /// described as a blank, so an edit to any of its literals was
+    /// answered "nothing changed". Behind a chain that only hands out the
+    /// handle, a literal is still an overlay edit, on the node's own tag.
+    #[test]
+    fn regression_a_literal_on_a_bound_node_is_an_overlay_patch_4042() {
+        for (before, after, name) in [
+            (r#"view { text { "a" }.bind(r) }.bind(w)"#, r#"view { text { "b" }.bind(r) }.bind(w)"#, "content"),
+            (r#"view { button(label = "a", on_click = go).bind(r) }"#, r#"view { button(label = "b", on_click = go).bind(r) }"#, "label"),
+            (r#"view { view(test_id = "a") { }.on_mount(f) }"#, r#"view { view(test_id = "b") { }.on_mount(f) }"#, "test_id"),
+        ] {
+            match decide_edit(before, after) {
+                Decision::Patch(p) => assert_eq!(
+                    p[0].edits,
+                    vec![runtime_template::Edit::SetProp {
+                        node: 1,
+                        name: name.into(),
+                        value: runtime_template::LiteralValue::Str("b".into()),
+                    }],
+                    "{after}"
+                ),
+                other => panic!("{after}: expected an overlay patch, got {other:?}"),
+            }
+        }
+    }
+
+    /// Regression (#4042): everything else in a `ui!` body the descriptor
+    /// left out. Each of these edits was "nothing changed"; each is code,
+    /// so it takes the compiler.
+    #[test]
+    fn regression_no_edit_inside_a_ui_body_is_unchanged_4042() {
+        for (before, after) in [
+            // The chain itself, and a literal it could override.
+            (r#"text { "a" }.bind(r)"#, r#"text { "a" }.bind(q)"#),
+            (r#"text { "a" }"#, r#"text { "a" }.bind(r)"#),
+            (r#"text { "a" }.bind(r)"#, r#"text { "a" }"#),
+            (r#"text { "a" }.a11y_label("x")"#, r#"text { "b" }.a11y_label("x")"#),
+            (r#"text { "a b" }.a11y_label("x")"#, r#"text { "ab" }.a11y_label("x")"#),
+            (r#"Card(title = "a").wrap()"#, r#"Card(title = "b").wrap()"#),
+            (r#"Card(title = Some("a".to_string())).wrap()"#, r#"Card(title = Some("b".to_string())).wrap()"#),
+            (r#"view { text { "a" } }.bind(r)"#, r#"scroll_view { text { "a" } }.bind(r)"#),
+            // Control flow: patterns, guards, chains, which branch.
+            (r#"for a in xs { text { "x" } }"#, r#"for (_, a) in xs { text { "x" } }"#),
+            (r#"for a in xs { text { "x" } }.style(s)"#, r#"for a in xs { text { "x" } }.style(t)"#),
+            (r#"for a in xs, key = String::from("a") { text { "x" } }"#, r#"for a in xs, key = String::from("b") { text { "x" } }"#),
+            (r#"match m { A => { text { "x" } } _ => { text { "y" } } }"#, r#"match m { B => { text { "x" } } _ => { text { "y" } } }"#),
+            (r#"match m { A if p => { text { "x" } } _ => { text { "y" } } }"#, r#"match m { A if q => { text { "x" } } _ => { text { "y" } } }"#),
+            (r#"if c { text { "x" } text { "y" } } else { }"#, r#"if c { text { "x" } } else { text { "y" } }"#),
+            // A child list no tagged node owns.
+            (r#"if c { text { "x" } }"#, r#"if c { text { "x" } text { "y" } }"#),
+            // Expressions with a literal in them.
+            (r#"view { { String::from("a") } }"#, r#"view { { String::from("b") } }"#),
+            (r#"text { format!("a b") }"#, r#"text { format!("ab") }"#),
+            (r#"button(label = "x", on_click = save(n) => out)"#, r#"button(label = "x", on_click = save(n) => other)"#),
+        ] {
+            assert_eq!(
+                decide_edit(before, after),
+                Decision::HotPatch(vec!["src/app.rs".into()]),
+                "{before}\n  -> {after}"
+            );
+        }
+    }
+
+    /// The backstop (#4042): when the descriptors agree and the site's
+    /// source does not, the descriptor has a gap, and the answer is the
+    /// compiler. Simulated by an archive whose recorded source differs.
+    /// Reformatting alone is still no change.
+    #[test]
+    fn a_site_whose_source_moved_is_never_unchanged() {
+        let src = screen(r#"view { text { "a" }.bind(r) }"#);
+        let (_d, mut archive) = archive_of(&src);
+        let reformatted = src.replace("view { text", "view {\n        // a comment\n        text");
+        assert_ne!(reformatted, src);
+        assert_eq!(decide(Some(&archive), &changed(&reformatted)), Decision::Unchanged);
+        archive.sites[0].code = crate::archive::digest(b"something the descriptor does not record");
+        assert_eq!(
+            decide(Some(&archive), &changed(&reformatted)),
+            Decision::HotPatch(vec!["src/app.rs".into()])
+        );
     }
 
     /// Regression: a slot whose CODE changed (`x.clone()` → `y.clone()`)
