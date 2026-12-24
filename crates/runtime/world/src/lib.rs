@@ -634,6 +634,18 @@ pub struct StagedReadWarning {
     pub slot: u32,
 }
 
+/// One recorded warning about a [`Stored`] value (a `Reactive`) made by an
+/// effect's run that no scope owns. Debug-only, `#[doc(hidden)]`: the
+/// test/tooling view of what [`__take_effect_stored_warnings`] drained.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy)]
+pub struct EffectStoredWarning {
+    /// Where the author made the value.
+    pub created_at: SiteLoc,
+    pub world: u32,
+}
+
 /// Host-installed diagnostic emit hook. See [`install_diagnostic_sink`].
 #[cfg(debug_assertions)]
 type DiagSink = Rc<dyn Fn(&str)>;
@@ -647,6 +659,13 @@ struct Diag {
     seen: rustc_hash::FxHashSet<(&'static str, u32, u32)>,
     /// Everything warned since the last drain — the test-visible sink.
     log: Vec<StagedReadWarning>,
+    /// [`Diag::seen`] and [`Diag::log`] for stored values made in an effect
+    /// ([`warn_stored_in_effect`]). A set of its own: one site can earn both.
+    stored_seen: rustc_hash::FxHashSet<(&'static str, u32, u32)>,
+    stored_log: Vec<EffectStoredWarning>,
+    /// How many [`unscoped`] regions are open: what is made inside is meant
+    /// to live as long as the world.
+    unscoped_depth: u32,
     /// Host-installed emit hook (web `console.warn`, NSLog, …). `None`
     /// falls back to `eprintln!`, which is a real stderr write on native
     /// and a silent no-op sink on `wasm32-unknown-unknown` — the same
@@ -663,6 +682,9 @@ runtime_tls::thread_local! {
     static DIAG: RefCell<Diag> = RefCell::new(Diag {
         seen: rustc_hash::FxHashSet::default(),
         log: Vec::new(),
+        stored_seen: rustc_hash::FxHashSet::default(),
+        stored_log: Vec::new(),
+        unscoped_depth: 0,
         sink: None,
     });
 }
@@ -732,11 +754,63 @@ fn warn_staged_read(world: WorldId, slot: u32, read_site: SiteLoc) {
          in a local. Reading the committed value here may well be deliberate — this is a \
          warning, it fires once per call site, and only in debug builds."
     );
+    emit_diagnostic(&msg);
+}
+
+#[cfg(debug_assertions)]
+fn emit_diagnostic(msg: &str) {
     // Clone the handle out before calling it — see `Diag::sink`.
     let sink = DIAG.with(|d| d.borrow().sink.clone());
     match sink {
-        Some(sink) => sink(&msg),
+        Some(sink) => sink(msg),
         None => eprintln!("[WARN] {msg}"),
+    }
+}
+
+/// Drain (and reset the dedupe table of) the warnings about stored values
+/// made in an effect on this thread. Test/tooling hook, debug builds only.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn __take_effect_stored_warnings() -> Vec<EffectStoredWarning> {
+    DIAG.with(|d| {
+        let d = &mut *d.borrow_mut();
+        d.stored_seen.clear();
+        std::mem::take(&mut d.stored_log)
+    })
+}
+
+/// Warn, at most once per call site, that a stored value was made by an
+/// effect's run with no scope to own it.
+///
+/// Ownership follows the collector, not the effect: an effect's re-run has
+/// none, so what it makes is the world root's and each run adds one more.
+/// `signal()` in an effect body does the same. A value made while the effect
+/// builds a subtree has that subtree's collector and is freed with it, so it
+/// isn't reported; nor is one made inside [`unscoped`], which asks for the
+/// world's lifetime. Nor is an effect's first run during a build, whose
+/// collector is the build's; the first re-run reports it.
+#[cfg(debug_assertions)]
+fn warn_stored_in_effect(world: WorldId, created_at: SiteLoc) {
+    if !Active::in_effect() || Active::in_collector() {
+        return;
+    }
+    let fresh = DIAG.with(|d| {
+        let d = &mut *d.borrow_mut();
+        let fresh = d.unscoped_depth == 0
+            && d.stored_seen.insert((created_at.file(), created_at.line(), created_at.column()));
+        if fresh {
+            d.stored_log.push(EffectStoredWarning { created_at, world });
+        }
+        fresh
+    });
+    if fresh {
+        emit_diagnostic(&format!(
+            "idealyst[reactive-in-effect]: a Reactive is made at {created_at} inside an effect's body. \
+             Nothing frees it before its world drops, and every run of the effect makes another, so \
+             this grows for as long as the app runs. Make it once outside the effect and read it \
+             inside, or keep the plain value or an `rx!(...)` (a LiveValue, which takes no slot). \
+             This warning fires once per call site, and only in debug builds."
+        ));
     }
 }
 
@@ -786,6 +860,14 @@ impl World {
     /// This world's registry id (diagnostic use).
     pub fn id(&self) -> u32 {
         self.core.id
+    }
+
+    /// How many [`Stored`] values (every `Reactive` prop's slot) this world
+    /// holds. Test/tooling hook, for telling a leak; debug builds only.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn __stored_count(&self) -> usize {
+        Active::stored_count(self.core.id)
     }
 
     /// Run `f` with this world as the ambient creation context, so plain
@@ -1741,6 +1823,19 @@ pub fn untrack<R>(f: impl FnOnce() -> R) -> R {
 /// mirroring [`untrack`]'s global posture: "this creation is
 /// world-lifetime" is a property of the code region, not of one collector.
 pub fn unscoped<R>(f: impl FnOnce() -> R) -> R {
+    // What is made in here is world-lifetime on purpose: see
+    // `warn_stored_in_effect`.
+    #[cfg(debug_assertions)]
+    let _region = {
+        struct Region;
+        impl Drop for Region {
+            fn drop(&mut self) {
+                let _ = DIAG.try_with(|d| d.borrow_mut().unscoped_depth -= 1);
+            }
+        }
+        DIAG.with(|d| d.borrow_mut().unscoped_depth += 1);
+        Region
+    };
     Active::unscoped(f)
 }
 
@@ -2464,6 +2559,10 @@ pub(crate) struct StoredInSignal<T>(pub(crate) T);
 
 #[cfg(any(test, feature = "bridge", feature = "loopback-engine", idealyst_stream_guest))]
 impl<T: 'static> AnySignal for StoredInSignal<T> {
+    #[cfg(debug_assertions)]
+    fn is_stored(&self) -> bool {
+        true
+    }
     fn commit(&mut self, _forced: bool) -> bool {
         false
     }
@@ -2502,9 +2601,17 @@ impl<T> std::fmt::Debug for Stored<T> {
 /// Panics with `idealyst[created-outside-build]` when no world is entered,
 /// exactly as [`signal()`] does: there would be nothing to own the slot.
 /// Unit tests that build values enter a `World` first.
+///
+/// Don't make one in an effect's body: a re-run has no collector, so the
+/// slot is the world root's and each run adds another. Debug builds warn
+/// once per call site (`idealyst[reactive-in-effect]`).
 #[cfg_attr(debug_assertions, track_caller)]
 pub fn stored<T: 'static>(value: T) -> Stored<T> {
-    Stored { key: Active::stored_create(value, caller_site()), _marker: PhantomData }
+    let site = caller_site();
+    let key = Active::stored_create(value, site);
+    #[cfg(debug_assertions)]
+    warn_stored_in_effect(key.world, site);
+    Stored { key, _marker: PhantomData }
 }
 
 impl<T: 'static> Stored<T> {

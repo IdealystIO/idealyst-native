@@ -4282,3 +4282,66 @@ fn a_refused_create_inside_a_read_leaves_the_slab_intact() {
         assert_eq!(b.get(), 4);
     });
 }
+
+// ---- a stored value made in an effect's body ----
+
+/// 101 runs of an effect that makes a stored value leave 100 of them at the
+/// world root (the first run's is the build's). The ownership is the same as
+/// `signal()`'s and stays; what an author gets is one warning, naming the
+/// line.
+#[cfg(debug_assertions)]
+#[test]
+fn regression_a_stored_value_made_in_an_effect_warns_once_per_site_3990() {
+    let _ = __take_effect_stored_warnings();
+    let world = World::new();
+    let line = Rc::new(Cell::new(0));
+    let l = Rc::clone(&line);
+    let (n, owned) = world.enter(|| {
+        collect_owned(|| {
+            let n = signal(0u32);
+            effect(move || {
+                let v = n.get();
+                l.set(line!() + 1);
+                let _ = stored(v);
+            });
+            n
+        })
+    });
+    assert_eq!(world.__stored_count(), 1);
+    assert!(__take_effect_stored_warnings().is_empty(), "the build owns what the first run made");
+    for i in 1..=100 {
+        n.set(i);
+        world.flush();
+    }
+    assert_eq!(world.__stored_count(), 101);
+    let warned = __take_effect_stored_warnings();
+    assert_eq!(warned.len(), 1, "once per call site: {warned:?}");
+    assert_eq!((warned[0].created_at.file(), warned[0].created_at.line()), (file!(), line.get()));
+    assert_eq!(warned[0].world, world.id());
+    drop(owned);
+    assert_eq!(world.__stored_count(), 100, "the re-runs' values are the world root's");
+}
+
+/// Creations that something owns, or that ask for the world's lifetime, are
+/// not reported: a subtree an effect's re-run builds, an `unscoped` region,
+/// and code that is in no effect.
+#[cfg(debug_assertions)]
+#[test]
+fn an_owned_or_unscoped_stored_value_does_not_warn() {
+    let _ = __take_effect_stored_warnings();
+    let world = World::new();
+    world.enter(|| {
+        let n = signal(0u32);
+        let subtree = RefCell::new(None);
+        effect(move || {
+            let v = n.get();
+            let (_, owned) = collect_owned(|| stored(v));
+            *subtree.borrow_mut() = Some(owned);
+            unscoped(|| stored(v));
+        });
+        n.set(1);
+        world.flush();
+        stored(7u32);
+    });
+    assert!(__take_effect_stored_warnings().is_empty());
+}

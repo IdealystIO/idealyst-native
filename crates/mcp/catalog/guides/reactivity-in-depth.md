@@ -187,6 +187,11 @@ Don't load in an `effect!` that reads signals and calls `spawn_then`: a re-run
 starts another request without stopping the one already out, and an older
 answer can land last. The `load-in-effect` lint flags it.
 
+Don't make a `Reactive` in an effect's body either. No scope owns what a
+re-run makes, so each run adds a slot that lasts until the world drops. Make it
+once outside, or use the plain value or `rx!(…)`. The `reactive-in-effect` lint
+flags it, and debug builds warn once per line.
+
 ### `mutation` — triggered async work, with a concurrency policy
 
 `mutation(handler)` runs `handler(input)` on each `m.trigger(input)` and

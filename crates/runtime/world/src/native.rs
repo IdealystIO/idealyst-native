@@ -699,6 +699,9 @@ trait AnySlab: Any {
     fn drop_freed(&self);
     /// Is `(slot, gen)` a live value? Call only under the table's guard.
     fn is_live(&self, slot: u32, gen: u32) -> bool;
+    /// How many slots hold a value. Call only under the table's guard.
+    #[cfg(debug_assertions)]
+    fn live_count(&self) -> usize;
     /// The value type as the code that made this slab knew it.
     #[cfg(feature = "hot-reload")]
     fn value_type(&self) -> ValueType;
@@ -800,6 +803,13 @@ impl<T: 'static> AnySlab for Slab<T> {
         // SAFETY: only called by `stored_is_alive`, under the table's
         // shared guard.
         unsafe { self.slots() }.slots.get(slot as usize).is_some_and(|e| e.gen == gen && e.value.is_some())
+    }
+
+    #[cfg(debug_assertions)]
+    fn live_count(&self) -> usize {
+        // SAFETY: only called by `stored_count`, under the table's shared
+        // guard.
+        unsafe { self.slots() }.slots.iter().filter(|e| e.value.is_some()).count()
     }
 
     #[cfg(feature = "hot-reload")]
@@ -1008,6 +1018,11 @@ fn stored_is_alive(key: StoredKey) -> bool {
         let stored = arena.stored.borrow();
         stored.slabs.get(key.slab as usize).is_some_and(|slab| slab.is_live(key.slot, key.gen))
     })
+}
+
+#[cfg(debug_assertions)]
+fn stored_count(world: WorldId) -> usize {
+    arena_of(world).map_or(0, |arena| arena.stored.borrow().slabs.iter().map(|slab| slab.live_count()).sum())
 }
 
 /// Retire one stored value, parking it on its slab (see `drop_freed_stored`).
@@ -2113,6 +2128,10 @@ impl Engine for Native {
     }
     fn stored_is_alive(key: StoredKey) -> bool {
         stored_is_alive(key)
+    }
+    #[cfg(debug_assertions)]
+    fn stored_count(world: WorldId) -> usize {
+        stored_count(world)
     }
     #[inline]
     fn signal_is_alive(world: WorldId, slot: u32, gen: u32) -> bool {

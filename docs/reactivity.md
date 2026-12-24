@@ -229,7 +229,10 @@ rules:
 - Making one directly in an `effect` body gives it no owner but the world
   root, as it does for `signal()`: each re-run adds a slot that stays
   until the world drops. Make it in the component body, or use a
-  `LiveValue` in the effect.
+  `LiveValue` in the effect. Debug builds warn once per call site
+  (`idealyst[reactive-in-effect]`), and `idealyst lint` reports the ones it
+  can see (`reactive-in-effect`). `unscoped` says the world-long life is
+  meant, so neither speaks up there.
 
 `Reactive` has no `==`: compare `.get()` results. To branch on which kind
 a prop holds, match `prop.live()`, which copies the contents out as a

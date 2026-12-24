@@ -92,8 +92,10 @@ The anchored fallback rebuilds rows and loses their state.
   not by matching the handle. Data built outside a build or kept past it
   (`SelectOption`, `Tab`, `MenuEntry`, `Action` fields) holds the owned
   `LiveValue<T>` instead; a prop handle stored in a longer-lived signal
-  goes stale with its scope. Storage: `runtime_world::Stored<T>`
-  (per-type slab, `native.rs`).
+  goes stale with its scope. Made in an effect's re-run it has no owner but
+  the world, and each run adds one: debug builds warn once per call site
+  (`idealyst[reactive-in-effect]`), and the lint of that name flags what it
+  can see. Storage: `runtime_world::Stored<T>` (per-type slab, `native.rs`).
 - **"RefCell already borrowed" abort** → you called `.set()` inside a
   `Ref::with` / `handle.with` closure, which holds the arena borrow. Read the
   value out, close the `with`, then `set`. The `is_reactive_busy` guard does NOT

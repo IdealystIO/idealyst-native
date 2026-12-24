@@ -77,10 +77,10 @@ pub(crate) fn check_macro(node: &syn::Macro, out: &mut Vec<RawDiag>) {
     }
 }
 
-/// `effect(move || …)` / `Effect::new(move || …)`.
-pub(crate) fn check_call(node: &syn::ExprCall, out: &mut Vec<RawDiag>) {
-    let syn::Expr::Path(p) = &*node.func else { return };
-    let is_effect = match p.path.segments.len() {
+/// Is `node` a call of `effect(…)` / `Effect::new(…)`?
+pub(super) fn is_effect_call(node: &syn::ExprCall) -> bool {
+    let syn::Expr::Path(p) = &*node.func else { return false };
+    match p.path.segments.len() {
         0 => false,
         1 => p.path.segments[0].ident == "effect",
         n => {
@@ -88,8 +88,18 @@ pub(crate) fn check_call(node: &syn::ExprCall, out: &mut Vec<RawDiag>) {
             let prev = &p.path.segments[n - 2].ident;
             (last == "effect") || (prev == "Effect" && last == "new")
         }
-    };
-    if !is_effect {
+    }
+}
+
+/// Is `node` a method call that subscribes the running effect to a signal?
+pub(super) fn is_signal_read(node: &syn::ExprMethodCall) -> bool {
+    let m = node.method.to_string();
+    READ_METHODS.contains(&m.as_str()) && (m != "get" || node.args.is_empty())
+}
+
+/// `effect(move || …)` / `Effect::new(move || …)`.
+pub(crate) fn check_call(node: &syn::ExprCall, out: &mut Vec<RawDiag>) {
+    if !is_effect_call(node) {
         return;
     }
     for arg in &node.args {
@@ -144,10 +154,7 @@ impl<'ast> Visit<'ast> for BodyScan {
     }
 
     fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
-        let m = node.method.to_string();
-        if READ_METHODS.contains(&m.as_str()) && (m != "get" || node.args.is_empty()) {
-            self.reads = true;
-        }
+        self.reads |= is_signal_read(node);
         visit::visit_expr_method_call(self, node);
     }
 }

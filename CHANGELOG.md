@@ -7610,6 +7610,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   kept its first name in `find(label = …)`. A text area's live placeholder is
   followed too.
 
+- **A `Reactive` made in an effect's body is reported** (`runtime-world`
+  patch, `lint` and CLI minor; #3990). No scope owns what an effect's re-run
+  makes, so each run added a slot that lasted until the world dropped, and
+  nothing said so. Debug builds now warn once per call site
+  (`idealyst[reactive-in-effect]`), and the new `reactive-in-effect` lint
+  (default `warn`) flags the spellings it can see in an effect that reads a
+  signal. Make the `Reactive` once outside the effect, or use the plain value
+  or `rx!(…)`. Ownership is unchanged.
+
 - **A `Stored<T>` handle no longer coerces to a subtype it can't read**
   (`runtime-world` patch; #3990). `Stored<for<'a> fn(&'a u8)>` converted to
   `Stored<fn(&'static u8)>`, and reading the result panicked in debug builds

@@ -56,6 +56,12 @@ pub(crate) trait AnySignal: Any {
     /// return whether subscribers must be notified.
     fn commit(&mut self, forced: bool) -> bool;
     fn as_any_mut(&mut self) -> &mut dyn Any;
+    /// Whether this slot holds a stored value rather than a signal's (the
+    /// bridged engine keeps both in signal slots). For `stored_count`.
+    #[cfg(debug_assertions)]
+    fn is_stored(&self) -> bool {
+        false
+    }
     /// The payload box as `Box<dyn Any>`, so a caller that has lost `T`
     /// can downcast back to `SignalData<T>`.
     ///
@@ -241,6 +247,9 @@ pub(crate) trait Engine {
     fn stored_read<T: 'static, R>(key: StoredKey, f: impl FnOnce(&T) -> R) -> Access<R>;
     /// `Stored::is_alive`.
     fn stored_is_alive(key: StoredKey) -> bool;
+    /// `World::__stored_count`: how many stored values `world` holds.
+    #[cfg(debug_assertions)]
+    fn stored_count(world: WorldId) -> usize;
 
     // ---- effects ------------------------------------------------------
 

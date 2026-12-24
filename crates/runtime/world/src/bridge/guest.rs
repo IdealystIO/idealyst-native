@@ -561,6 +561,17 @@ impl<H: HostOps> Engine for Bridged<H> {
     fn stored_is_alive(key: StoredKey) -> bool {
         Self::signal_is_alive(key.world, key.slot, key.gen)
     }
+    #[cfg(debug_assertions)]
+    fn stored_count(world: WorldId) -> usize {
+        with_local(|l| {
+            l.by_handle
+                .iter()
+                .filter(|((w, _, _), id)| {
+                    *w == world && l.values.get(id).and_then(|e| e.data.as_ref()).is_some_and(|d| d.is_stored())
+                })
+                .count()
+        })
+    }
     fn signal_read<R>(
         world: WorldId,
         slot: u32,

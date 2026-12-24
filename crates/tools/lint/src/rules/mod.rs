@@ -33,6 +33,7 @@ mod prefer_list_states;
 mod prefer_macros;
 mod prefer_ui;
 mod premint_crawl;
+mod reactive_in_effect;
 mod signal_across_await;
 mod snapshot_condition;
 mod snapshot_loop;
@@ -127,6 +128,11 @@ pub fn all_rules() -> &'static [RuleInfo] {
             id: load_in_effect::RULE,
             default_level: Level::Warn,
             summary: "a `spawn_then` / `spawn_detached` load started from an effect that reads signals — a re-run starts another request without cancelling the one in flight, and an older answer can land last; use `resource(deps, |value, _| load(value))`",
+        },
+        RuleInfo {
+            id: reactive_in_effect::RULE,
+            default_level: Level::Warn,
+            summary: "a `Reactive` made in the body of an effect that reads signals — every re-run makes another, and none is freed before the world drops; make it once outside, or use the plain value or `rx!(…)`",
         },
         RuleInfo {
             id: create_in_handler::RULE,
@@ -229,6 +235,7 @@ impl<'ast> Visit<'ast> for Linter {
         prefer_ui::check_call(node, &self.file_cx, &mut self.diags);
         premint_crawl::check_call(node, &mut self.diags);
         load_in_effect::check_call(node, &mut self.diags);
+        reactive_in_effect::check_call(node, &mut self.diags);
         create_in_handler::check_call(node, &self.create_cx, &mut self.diags);
         theme_only::check_call(node, &mut self.diags);
         syn::visit::visit_expr_call(self, node);
@@ -261,6 +268,7 @@ impl<'ast> Visit<'ast> for Linter {
         prefer_macros::check_macro(node, &mut self.diags);
         snapshot_loop::check_ui_macro(node, &mut self.diags);
         load_in_effect::check_macro(node, &mut self.diags);
+        reactive_in_effect::check_macro(node, &mut self.diags);
         prefer_list_states::check_ui_macro(node, &mut self.diags);
         create_in_handler::check_ui_macro(node, &self.create_cx, &mut self.diags);
         theme_only::check_macro(node, &mut self.diags);
