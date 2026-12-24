@@ -7626,6 +7626,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   handler. Decodes of equal bytes outside a scope now share one slot. Data
   that changes a lot should still hold a `LiveValue`, which takes none.
 
+- **A handle kept past its thread's end can't reach another world on Android**
+  (`runtime-world` patch; #3990). Android's thread-locals start afresh when
+  touched after their destructor, and the world count started at 1 again with
+  them. A world made while the thread ended took a dead world's id, so an old
+  handle read the new world's values, and dropping the old `World` ended the
+  new one. World ids are now unique in the process.
+
 - **A `Stored<T>` handle no longer coerces to a subtype it can't read**
   (`runtime-world` patch; #3990). `Stored<for<'a> fn(&'a u8)>` converted to
   `Stored<fn(&'static u8)>`, and reading the result panicked in debug builds

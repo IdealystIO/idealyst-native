@@ -12,6 +12,7 @@
 use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use rustc_hash::FxHashMap;
 
@@ -100,8 +101,6 @@ type EffectKey = (u32, u32);
 struct Tls {
     /// Live worlds. A handle whose id is absent here belongs to a dead world.
     worlds: FxHashMap<WorldId, Rc<WorldArena>>,
-    /// Next world id to hand out. Starts at 1 — 0 is never a valid world.
-    next_world: WorldId,
     /// Ambient *creation* context: the world the free `signal()`/`effect()`/
     /// `provide()` fns create into. A stack, so worlds nest.
     enter_stack: Vec<WorldId>,
@@ -208,24 +207,37 @@ impl Drop for Tls {
     }
 }
 
-runtime_tls::thread_local! {
-    static TLS: RefCell<Tls> = RefCell::new(Tls {
-        worlds: FxHashMap::default(),
-        next_world: 1,
-        enter_stack: Vec::new(),
-        effect_stack: Vec::new(),
-        pending_deps: Vec::new(),
-        collectors: Vec::new(),
-        collector_ids: Vec::new(),
-        next_collector_id: 1,
-        untrack_depth: 0,
-        flush_depth: 0,
-        cached_id: Cell::new(0),
-        cached_arena: RefCell::new(None),
-        leave_at_end: false,
-        ctx_frame: CtxFrame::Outside,
-    });
+impl Tls {
+    fn new() -> Self {
+        Tls {
+            worlds: FxHashMap::default(),
+            enter_stack: Vec::new(),
+            effect_stack: Vec::new(),
+            pending_deps: Vec::new(),
+            collectors: Vec::new(),
+            collector_ids: Vec::new(),
+            next_collector_id: 1,
+            untrack_depth: 0,
+            flush_depth: 0,
+            cached_id: Cell::new(0),
+            cached_arena: RefCell::new(None),
+            leave_at_end: false,
+            ctx_frame: CtxFrame::Outside,
+        }
+    }
 }
+
+runtime_tls::thread_local! {
+    static TLS: RefCell<Tls> = RefCell::new(Tls::new());
+}
+
+/// The next world id. Process-wide, not a field of [`Tls`]: Android's
+/// thread-locals re-initialise when touched after their destructor
+/// (`runtime_tls::table`), so one thread can go through two `Tls` values. A
+/// count that restarted with the second would give a new world the id of a
+/// dead one, and a handle left over from the dead world, read by another
+/// thread-local's destructor, would resolve into the new world's arena.
+static NEXT_WORLD: AtomicU32 = AtomicU32::new(1);
 
 /// See the crate root's `leave_worlds_at_thread_end`.
 pub(crate) fn leave_worlds_at_thread_end() {
@@ -924,7 +936,7 @@ fn stored_reentrant_message(what: &str) -> String {
 ///
 /// No runtime type check in release builds: a key's `slab` index was taken
 /// from `by_type[SlabKey::of::<T>()]` in the arena of `key.world`, a world
-/// id is never reused (`Tls::next_world` only counts up), and a slab is
+/// id is never reused (see [`NEXT_WORLD`]), and a slab is
 /// never removed or moved while its arena lives. So the slab at that index
 /// in that world is a `Slab<T>` for the `T` of the `Stored<T>` holding the
 /// key. Skipping `downcast_ref` saves its two virtual calls on every prop
@@ -1698,8 +1710,14 @@ pub(crate) fn drop_items(items: Vec<OwnedItem>) {
 
 fn world_new() -> WorldId {
     with_tls(|t| {
-        let id = t.next_world;
-        t.next_world += 1;
+        // 0 is never a world. The count wraps after 2^32 worlds, so step over
+        // any that is still alive here.
+        let id = loop {
+            let id = NEXT_WORLD.fetch_add(1, Ordering::Relaxed);
+            if id != 0 && !t.worlds.contains_key(&id) {
+                break id;
+            }
+        };
         let arena = Rc::new(WorldArena {
             id,
             signals: RefCell::new(Vec::new()),
@@ -2293,5 +2311,36 @@ mod hot_patch_tests {
         let old = world.enter(|| stored(Before(9)));
         let patched: Stored<After> = Stored { key: old.key, _marker: PhantomData };
         patched.read(|_| ());
+    }
+}
+
+/// The kernel's thread-local initialised a second time on one thread, as
+/// Android's does when something touches it after its destructor. std's
+/// refuses that access, so the test swaps in the fresh value by hand.
+#[cfg(all(test, not(feature = "loopback-engine")))]
+mod second_thread_local_tests {
+    use super::*;
+    use crate::{signal, stored, World};
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    #[test]
+    fn regression_a_second_thread_local_never_reuses_a_world_id_3990() {
+        let old_world = World::new();
+        let (old_stored, old_signal) = old_world.enter(|| (stored(1u8), signal(1u8)));
+
+        let ended = with_tls(|t| std::mem::replace(t, Tls::new()));
+        drop(ended);
+
+        let world = World::new();
+        let (kept, count) = world.enter(|| (stored([7u64; 8]), signal(7u64)));
+        assert_ne!(old_stored.key.world, kept.key.world);
+
+        // The old handles name a dead world, not the new one's slots.
+        assert!(catch_unwind(AssertUnwindSafe(|| old_stored.read(|v| *v))).is_err());
+        assert!(catch_unwind(AssertUnwindSafe(|| old_signal.peek())).is_err());
+        // Nor does the old world's drop end the new world.
+        drop(old_world);
+        assert_eq!(kept.read(|v| *v), [7; 8]);
+        assert_eq!(count.peek(), 7);
     }
 }
