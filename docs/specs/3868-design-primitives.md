@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.6.0 |
+| Version | 0.6.1 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
@@ -26,7 +26,9 @@ On 2026-12-24 Nicho set the component contract (D-42 to D-49, LumiTask
 typed outputs and their declarative handlers are data, which closes
 Q-11; declarative files are ordinary `.rs` modules. Sections 5.12 to
 5.14, 8.6 and 9.6 describe it, and WP-X1 to WP-X10 (12.2b) build it.
-Q-12 to Q-18 (section 13) are details waiting for Nicho.
+Nicho answered Q-12 to Q-18 the same day (D-50 to D-57, section 13).
+The design JSON format is to be retired in favour of declarative `.rs`
+modules, as a direction with no work package yet (D-54, Q-19).
 
 ## 1 Summary
 
@@ -695,6 +697,11 @@ strings in a closed function set:
 
 ### 5.1 File shape
 
+Where a project has Rust, a component's source is its `.rs` file and
+design tools patch it (D-53, 9.6); the JSON below is then the lowered
+form of that file. A JSON definition file is a source only in a project
+with no Rust, and the format is to be retired (D-54, Q-19).
+
 A definition is one JSON file, `*.component.json`. A screen is a
 definition with `"kind": "screen"` and no props; an app file stays as
 today (routes, navigator, site block) plus `tokens` and `themes`. The
@@ -908,13 +915,19 @@ over an enum with payload variants takes `{"<snake_variant>": payload}`
 | `{"eq": [a, b]}`, `{"ne": [a, b]}` | equality of two values of one type |
 | `{"is_set": e}`, `{"is_empty": e}` | optional set, list or text empty |
 | `{"select": [cond, then, else]}` | a value chosen by a condition: the data form of an `if` expression, mostly from a `let` binding (9.2) |
+| `{"call": "app::format::money", "args": [expr…]}` | the result of a marked function that returns a value, such as a formatter (D-55, 8.6; WP-X6) |
 
 `select`'s condition is a bool expression; `then` and `else` have one
 type, which is the result's. It is reactive like every expression: it
 re-evaluates when a prop it reads changes.
 
-No arithmetic, comparison, formatting or function calls in pass 1. They
-belong to the expression language that pass 2 opens (5.9).
+No arithmetic, comparison or built-in formatting in pass 1. They belong
+to the expression language that pass 2 opens (5.9). The one call is a
+marked value function (D-55): its arguments are expressions, its result
+has a type the format has, and it re-runs when an argument changes. A
+one-segment path is a function of the definition's own functions file,
+as for an action (5.7). A host without the function draws the value
+unset, with a note (8.6).
 
 ### 5.7 Events and actions
 
@@ -928,7 +941,7 @@ action, or a short list run in order. 5.13 has the Rust spellings.
 | open URL | `{"open_url": expr}` | yes (the `link` primitive covers most cases) |
 | call | `{"call": "app::actions::save_profile", "args": [...]}`: a Rust function its author marked callable (`#[declarative_fn]`, D-49). A one-segment path is a function of the definition's own functions file | yes; runs wherever the function is linked, else a no-op with a note (8.6) |
 | registered action | `{"action": "toast.show", "args": [...]}`: the same call by a dotted name an SDK chose (`#[declarative_fn(name = "toast.show")]`), listed in `uses` | yes |
-| set, toggle, push… | `{"set": "open", "to": expr}` | **pass 2** (needs state; Q-17) |
+| set, toggle, push… | `{"set": "open", "to": expr}` | **pass 2** (needs state; D-56) |
 
 `call` replaces 0.5.0's `{"slot_fn": "save_profile"}`, whose name used
 "slot" for something that isn't UI. Released design files have it, so
@@ -1058,7 +1071,9 @@ Layered like today's `check` (schema, bindings, theme), plus:
 - every slot placed is declared; `children` placed at most once; a slot
   is placed and filled with as many arguments as it declares;
 - every token, sheet and action exists; a called function is one the
-  catalog lists as `#[declarative_fn]`, with matching argument types
+  catalog lists as `#[declarative_fn]`, with matching argument types; a
+  handler calls a function that returns nothing, and an expression one
+  whose return type fits the place (D-55)
   (a one-segment name is not checked, since codegen writes its stub);
 - pass-1 limits: no `state`, `derived`, reserved reads or actions;
 - the limits stay: `MAX_NODES` 2000, `MAX_DEPTH` 64, plus a cap on
@@ -1127,7 +1142,8 @@ uses change or get qualified:
 - `fill_slot` / `slot_outlet` (docs/component-patterns.md §8) publish UI
   into a place an ancestor owns. They become `fill_region`,
   `fill_region_at`, `region_outlet`, `region_is_filled` and the marker
-  trait `Region`; the old names stay as deprecated aliases (Q-12).
+  trait `Region`; the old names stay as deprecated aliases until the next
+  major (D-50).
 - The named styled parts of `component_styles!` (`slot root { … }`,
   `SlotStyle`, `SlotOverride`) keep their names. Docs always call them
   **style slots**.
@@ -1203,7 +1219,7 @@ handler is one of these, never a closure:
 | navigate, open a URL | `on_click = navigate("settings")`, `open_url(url)` | `{"navigate": …}`, `{"open_url": …}` |
 | a registered action | `on_click = action::toast::show("Saved")` | `{"action": "toast.show", …}` |
 | a sequence | `on_click = [save(form_id), close]` | a list |
-| set or toggle own state | `on_click = open.toggle()`, `on_change = query.set(payload)` | pass 2 (`{"toggle"}`, `{"set"}`) |
+| set or toggle own state | `on_click = open.toggle()`, `on_change = query.set(payload)` | pass 2 (`{"toggle"}`, `{"set"}`); the spelling is reserved now (D-56) |
 
 - An argument is a value expression the subset allows (9.2), or
   `payload`, `payload.0`, `payload.1` (tuple fields) or `payload.<field>`
@@ -1212,7 +1228,9 @@ handler is one of these, never a closure:
   when the event fires, so nothing calls `.get()` and no reactive value
   is created inside a handler (D-39).
 - A called function must be marked `#[declarative_fn]`. An unmarked one
-  is refused (`function_not_declarative`).
+  is refused (`function_not_declarative`). A handler calls a function
+  that returns nothing; one that returns a value belongs in an expression
+  (D-55).
 - These spellings are the `handler!` macro's grammar. Plain Rust may
   write `on_click = handler!(change(checked.not()))`;
   `#[component(declarative)]` puts the `handler!` around each event value
@@ -1292,7 +1310,7 @@ ui! {
 - **Name collision.** The framework exports a trait named `Slot` today,
   the region marker, and a trait and a type can't share a name. Until the
   next major version removes the deprecated trait, the new type is
-  imported as `idealyst::slot::Slot` (Q-13).
+  imported as `idealyst::slot::Slot` (D-51).
 
 ## 6 The spike: evidence
 
@@ -1470,13 +1488,14 @@ report, for every component, whether it is declarative and why not.
   `closure_child`, `code_expression`, `event_returns_value`,
   `borrowed_event`, `generic_type`, `builder_primitive`,
   `sheet_not_data`, `unknown_primitive`, `impure_let` (a `let` that calls
-  a function or method, 9.2), `choice_not_enumerable` (D-18),
+  a function or method other than a marked value function, 9.2), `choice_not_enumerable` (D-18),
   `animation` (an animation beyond transitions and presence, D-17),
   and, from WP-V3, `reactive_read` (a `.get()`, an operator or any
   method other than a combinator on a prop handle, D-39) and
   `set_once_reactive` (a prop handle passed to a set-once primitive
   setter, D-38), and, from WP-X4, `function_not_declarative` (a handler
-  that calls a function without `#[declarative_fn]`, D-46, D-49).
+  or expression that calls a function without `#[declarative_fn]`, D-46,
+  D-49, D-55).
 - **The contract** (5.12): beside the verdict, the catalog names every
   parameter's part, with an event's payload types and argument names.
   MCP `describe` groups a component's parameters as props, events,
@@ -1634,9 +1653,14 @@ pub fn save_profile(id: String, name: String) { … }
 pub fn show(message: String) { … }
 ```
 
-- The function is emitted unchanged. It returns nothing, is not generic,
-  and its arguments are types the format has. Anything else is a compile
-  error on the marker.
+- The function is emitted unchanged. It is not generic, and its
+  arguments are types the format has. It returns nothing (an **action**,
+  called by a handler) or one value of a type the format has (a **value
+  function**, called by an expression, D-55). Anything else is a compile
+  error on the marker. WP-X4 builds the action shape and WP-X6 adds the
+  value shape.
+- A value function has no side effects: it runs again whenever an
+  argument changes. The marker can't check that; its doc says so.
 - The marker adds a module of the function's name, as `#[robot_fn]` and
   `#[host_fn]` do, with the constant a declarative body checks. So one
   function carries only one of the three markers.
@@ -1648,7 +1672,9 @@ pub fn show(message: String) { … }
 - A plain Rust crate (chrono, a formatter) is not callable from a
   declarative file. Wrap what is needed in a marked function.
 
-**What a host without the code does.** Outside a build a tool knows a Rust
+**What a host without the code does.** A missing action does nothing and
+a missing value function's result is unset, each with a note. Outside a
+build a tool knows a Rust
 component from the catalog and draws a labelled placeholder, or uses the
 project preview, which builds the project (8.5). A library whose own
 components are declarative is drawn in full: its source is found through
@@ -1700,7 +1726,8 @@ type per new kind of data, never a field on `ComponentEntry`, as
 - `DeclarativeSheetEntry { module_path, name, json }`: lowered
   `component_styles!`/`stylesheet!` sheets whose rules are all data.
 - Inline-prop defaults and `required` inside the definition's `props`.
-- `DeclarativeFnEntry { module_path, name, action, doc, args }`: a
+- `DeclarativeFnEntry { module_path, name, action, doc, args }`, to which
+  WP-X6 adds `returns` (none for an action, D-55): a
   `#[declarative_fn]` (8.6, WP-X4).
 - The part of each parameter (5.12) needs no entry: it is computed from
   the recorded type strings when the catalog is served. Argument names
@@ -1763,11 +1790,17 @@ The rules, each a refusal reason when broken:
   expressions; it lowers by substitution at each use, and `.select(…)`
   or an `if` value becomes `{"select": [cond, then, else]}`. A `let`
   that calls any other function or method (`x.to_string()`, `theme()`,
-  `signal(…)`) is refused (`impure_let`), as are `let mut`, patterns
+  `signal(…)`) is refused (`impure_let`); a call to a marked value
+  function is allowed (D-55), as are `let mut`, patterns
   other than a plain name, and arithmetic or comparison (pass 2);
 - nodes are manifest primitives with tags and declarative components;
 - prop values are literals, prop handles, item reads, combinators,
-  f-string templates or sheet chains;
+  calls to marked value functions, f-string templates or sheet chains;
+- a value function (D-55, WP-X6) is applied to one handle with
+  `price.map(money)`, and to `#[prop(static)]` values and literals with a
+  plain call, `money(price)`; both lower to `{"call": …}`. `.map` takes a
+  marked function's path, never a closure. The spelling for several
+  handle arguments is WP-X6's first deliverable, reviewed by the manager;
 - an event is bound to a handler that is data (5.13): the component's
   own event, a call form, or a list of them. Event parameters are
   `Event<T>`, or an existing `Rc<dyn Fn(…)>` callback, which lowers the
@@ -1778,7 +1811,8 @@ The rules, each a refusal reason when broken:
   forms (5.14); a body places one by its bare name, or with
   `row.build(args)` when it receives data;
 - no `.get()`, operator or other method on a prop handle except the
-  combinators (`reactive_read`, D-39);
+  combinators and, from WP-X6, `.map(marked_fn)` (`reactive_read`, D-39,
+  D-55);
 - a prop handle passed to a set-once primitive setter is refused
   (`set_once_reactive`, D-38): mark that prop `#[prop(static)]`;
 - no `.method()` chains on nodes, no `=>` outputs, no `bind`;
@@ -2082,6 +2116,7 @@ and `remove: Event<()>`:
 | `open_url(u)` | `{"open_url": …}` |
 | `action::toast::show(m)` | `{"action": "toast.show", …}` |
 | `save_profile(id)`, a `#[declarative_fn]` | `{"call": "app::actions::save_profile", …}`; the macro writes the name as spelled and the catalog resolves its path |
+| `price.map(money)` or `money(price)` in an expression, a value `#[declarative_fn]` (D-55, WP-X6) | `{"call": "app::format::money", "args": [{"prop": "price"}]}` |
 | `[save_profile(id), remove]` | a list |
 | the same forms as a one-call closure (`move \|\| on_change(expr)`) | the same JSON; accepted for older code |
 
@@ -2207,6 +2242,13 @@ documented no-op. WP-V2 added 15 update ops. They are trait methods in
 | common | `test_id` | set-once | generated from the node id (3.3) |
 
 ### 9.6 Declarative files are Rust modules (D-47)
+
+Where a project has Rust, this file is the component's source: design
+tools patch it, and no JSON copy is kept (D-53). JSON definitions are for
+projects with no Rust, and `design_generate` turns one into a `.rs` file
+once, after which the `.rs` file is the source. The JSON source format is
+to be retired (D-54); when, and what projects with no Rust use then, is
+Q-19.
 
 There is no file format of our own for declarative code. A declarative
 file is an ordinary `.rs` module whose items all stay in the subset. It is
@@ -2418,7 +2460,7 @@ this spec. Each needs a WP or a D item before it is closed.
 | G-11 | codegen refuses a number prop's `min`/`max`: `#[prop]` has no range | | WP-H |
 | G-12 | the generated definition modules don't compile (9.2). Q-10 is decided (D-36 to D-40): WP-V1 to WP-V3 make event-free definitions compile. Q-11 is decided (D-45, D-46): WP-X4 does the ones with events | `design_generate check=true`, WP-K's "generated crate compiles", and write-back to source (9.6) | WP-H; WP-V3 closes it, WP-X4 the remainder |
 | G-13 | a theme's values have no declarative Rust form: codegen writes constructor fns with derived values as literals, and nothing lowers them back, so `extends` and `derive` are lost | a theme can't live in a declarative file (9.6); it stays JSON or ordinary Rust | 0.6.0 |
-| G-14 | an expression can't call a Rust function, so a declarative file can't use a formatter (`money(price)`) | Q-16; until then the caller passes formatted text | 0.6.0 |
+| G-14 | an expression can't call a Rust function, so a declarative file can't use a formatter (`money(price)`) | Decided by D-55, built by WP-X6; until then the caller passes formatted text | 0.6.0 |
 
 ## 11 Impact
 
@@ -2640,7 +2682,7 @@ yet; the manager files them once Nicho has read this version.
   `regions.rs`), its export in `glue.rs`,
   `crates/runtime/vocabulary/tests/slots.rs`,
   `docs/component-patterns.md` §8, `CHANGELOG.md`
-- **Depends on:** Q-12
+- **Depends on:** none (names: D-50)
 - **Size:** S
 - **Done when:** the new names work; the old ones compile with a
   deprecation warning naming the new one; §8 says "region" throughout
@@ -2648,7 +2690,8 @@ yet; the manager files them once Nicho has read this version.
   stay a trait they can implement. `#[deprecated]` does nothing on a
   `pub use`, so keep a real `#[deprecated] pub trait Slot: 'static {}`
   with `impl<T: Slot> Region for T {}`, and deprecated wrapper functions.
-  The change-log line says when they go.
+  The deprecated names go at the next major (D-50,
+  D-51), and the change-log line says so.
 
 #### WP-X2: `Event<T>` in Rust
 
@@ -2657,11 +2700,12 @@ yet; the manager files them once Nicho has read this version.
   handling in `crates/runtime/macros-expand/src/{inline_props,props_attr,ui,jsx}.rs`; new `handler!` in `crates/runtime/macros/`; the
   `PropControl` and remote-codec impls for `Event`;
   `docs/component-patterns.md` §5
-- **Depends on:** WP-V3 (same macro files), Q-18
+- **Depends on:** WP-V3 (same macro files)
 - **Size:** M
 - **Done when:** T-20; every binding in 5.13's table compiles; no
   existing callback prop needs an edit
-- **Notes:** `From<Rc<dyn Fn(T)>> for Option<Event<T>>` is illegal under
+- **Notes:** argument names are spelled `#[prop(args(x, y))]` beside the
+  prop, never inside the type (D-57). `From<Rc<dyn Fn(T)>> for Option<Event<T>>` is illegal under
   the orphan rule, so `Event` holds its own unset state and its prop is
   never an `Option`. Follow `__ClosureSlot` and `__ViaHandler` for the
   autoref dispatch, and leave the primitives' `impl Fn` setters alone:
@@ -2677,12 +2721,14 @@ yet; the manager files them once Nicho has read this version.
   and every match on it (`body.rs`, `ui.rs`, `ui_overlay.rs`,
   `describe.rs`, `split.rs`, `number.rs`); the overlay's descriptor if a
   fill needs one; `docs/component-patterns.md` §5
-- **Depends on:** WP-X1, WP-X2, Q-13
+- **Depends on:** WP-X1, WP-X2
 - **Size:** M
 - **Done when:** T-21; a fill edits in place under hot reload, or falls
   back to a rebuild, never to a wrong tree
 - **Notes:** `slot` is contextual (`slot` + identifier + `{` or `(`).
-  Existing `Element` and builder-newtype props take the same syntax.
+  Existing `Element` and builder-newtype props take the same syntax. The
+  new type is exported at `idealyst::slot::Slot` only; it moves to the
+  plain export when the deprecated trait goes at the next major (D-51).
 
 #### WP-X4: declarative events and callable functions
 
@@ -2702,7 +2748,12 @@ yet; the manager files them once Nicho has read this version.
 - **Notes:** WP-K waits for this. An unmarked function is refused by a
   constant in the marker's module, as `DeclarativeChoice` refuses an enum
   (D-31), since a macro can't see the function's attributes. Functions run
-  in the interpreter only from WP-X6; here a `call` is noted.
+  in the interpreter only from WP-X6; here a `call` is noted. Value
+  functions and the `call` expression are WP-X6's (D-55). Reserve the
+  state actions' spellings (`open.toggle()`, `query.set(payload)`,
+  `{"toggle"}`, `{"set"}`): the lowering, `handler!` and the check refuse
+  them with "needs declarative signals (pass 2)", never as an unknown
+  function (D-56).
 
 #### WP-X5: declarative slots that receive data
 
@@ -2717,29 +2768,49 @@ yet; the manager files them once Nicho has read this version.
 
 #### WP-X6: the runtime registry
 
-- **Implements:** D-49, T-24; 8.6. Also Q-16's value functions, if the
-  answer is "now"
+- **Implements:** D-49, D-55, T-24; 8.6, the `call` expression of 5.6,
+  9.2 and 9.4; closes G-14
 - **Owns:** `crates/runtime/vocabulary/src/{previews.rs,remote/table.rs}`,
   the preview emit in `crates/runtime/macros-expand/`,
-  `crates/design/live/src/v3/native.rs`, `docs/design-live.md`
+  `crates/design/live/src/v3/native.rs`, `docs/design-live.md`; for value
+  functions, `#[declarative_fn]` in `crates/runtime/macros/`,
+  `crates/runtime/macros-declarative/`, the expression parts of
+  `crates/design/{model,live,codegen}/src/v3/`, `crates/design/fixture/`,
+  `DeclarativeFnEntry` in `crates/mcp/catalog/` and `catalog-scan/`
 - **Depends on:** WP-X4, WP-X5
-- **Size:** M
+- **Size:** L
 - **Done when:** T-24, natively and on wasm
 - **Notes:** extend `PreviewFn`'s table; don't add a second registry. A
   crate that nothing in the app names isn't linked, so its entries are
   missing: that is the "falls back to a rebuild" case, never a crash.
+  `Reactive::map` already exists; the lowering accepts it only with a
+  marked function's path (9.2). Settle the several-argument spelling
+  before building it.
 
 #### WP-X7: the contract in the catalog, MCP and lint
 
-- **Implements:** D-42 (classification), D-48 (lints), T-25; 5.12, 9.6
+- **Implements:** D-42 (classification), D-48 and D-52 (lints), T-25;
+  5.12, 9.6
 - **Owns:** a new `contract` module and `EventArgsEntry` in
   `crates/mcp/catalog/`, `describe`/`list` in the MCP server, new rules in
-  `crates/tools/lint/`, their config keys and docs, the `idealyst new`
-  template's lint config
-- **Depends on:** WP-X2, WP-X3, Q-14
+  `crates/tools/lint/`, their config keys and docs
+- **Depends on:** WP-X2, WP-X3
 - **Size:** M
 - **Done when:** T-25
-- **Notes:** the rules and what they must not report:
+- **Notes:** `callback-prop`, `element-prop` and `event-name-prefix` are
+  `warn` by default in every project, existing ones included, with no
+  config needed (D-52). Nothing stops compiling, but the migration cost is
+  real: crewforge-rs has about 926 callback props, each of which warns,
+  and idea-ui's own callback and `Element` props warn too (10.2 keeps
+  their types). So every message names the fix and what callers keep:
+
+| Rule | The message says |
+|---|---|
+| `callback-prop` | declare `name: Event<T>` and call `name.emit(value)`; callers keep writing `on_<name> = …` |
+| `element-prop` | declare `name: Slot` (`Slot<T>` when the builder takes data); callers may keep `name = …` or write `slot name { … }` |
+| `event-name-prefix` | rename `on_x` to `x`; callers keep writing `on_x = …` |
+
+  The rules and what they must not report:
 
 | Rule | Reports | Leaves alone |
 |---|---|---|
@@ -2764,12 +2835,17 @@ yet; the manager files them once Nicho has read this version.
 
 #### WP-X9: design tools edit `.rs` components
 
-- **Implements:** D-47 in design-mcp, T-28
+- **Implements:** D-47 and D-53 in design-mcp, T-28
 - **Owns:** `crates/design/mcp/src/` (project loading, get, edit, check,
   generate), the studio's file watcher, the design guide
-- **Depends on:** WP-X8, Q-15
+- **Depends on:** WP-X8
 - **Size:** M
 - **Done when:** T-28
+- **Notes:** in a project with Rust, the `.rs` file is the source: get,
+  edit, check and preview work on it, and no JSON definition is written
+  beside it (D-53). JSON definitions stay only for projects with no Rust,
+  where `design_generate` turns one into a `.rs` file once. Don't add new
+  uses of the JSON source format (D-54); retiring it is not in this WP.
 
 #### WP-X10: definition patches in hot reload
 
@@ -2786,7 +2862,7 @@ yet; the manager files them once Nicho has read this version.
   happens to its handles), reviewed by the manager before the rest. It
   changes no production build.
 
-**Total:** about 25 to 34 working days single-threaded, plus review.
+**Total:** about 26 to 35 working days single-threaded, plus review.
 **Why it can't be one smaller piece:** the parts have hard order. X4
 needs X2's type, X5 needs X3 and X4, and tools and hot reload need all of
 them. It can be cut, and each cut leaves something whole:
@@ -2794,14 +2870,14 @@ them. It can be cut, and each cut leaves something whole:
    WP-K can finish.
 2. **Then X3, X5, X7** (6 to 9 days). The full contract, seen in the
    catalog and steered by lint.
-3. **Then X6, X8, X9, X10** (12 to 16 days). Tools edit `.rs` files, and
+3. **Then X6, X8, X9, X10** (13 to 17 days). Tools edit `.rs` files, and
    saves reload without a compiler. X6 and X8 can run side by side.
 
 ### 12.3 Pass 2: declarative signals (separate, after phase 1)
 
 | WP | What | Size |
 |---|---|---|
-| WP-M | `state` and `derived` in the format and check; set, toggle and list actions, joining 5.13's handler list (Q-17) | M |
+| WP-M | `state` and `derived` in the format and check; set, toggle and list actions, joining 5.13's handler list, under the spellings reserved now (D-56) | M |
 | WP-N | The expression language: arithmetic, comparison, formatting; the operator registry with SDK registration | L |
 | WP-O | Interpreter: state as signals, derived as memos, actions that write | M |
 | WP-P | Lowering and codegen: `let x = signal(lit)`, `memo`, and handlers that write state, spelled `open.toggle()` and `query.set(payload)` (5.13) | L |
@@ -2920,7 +2996,8 @@ is a pass 3, not sized here.
   runs in the interpreter with its payload; the closure forms lower to the
   same JSON; `slot_fn` loads as `call`; an unmarked function fails with
   `function_not_declarative`; a marked function that returns a value fails
-  on the marker. Integration + trybuild.
+  on the marker (until WP-X6, T-24); the reserved set and toggle spellings
+  are refused as pass 2. Integration + trybuild.
 - **T-23** Declarative slots with data (WP-X5): 5.14's ContactList
   round-trips, compiles, and draws the same from the interpreter and from
   its generated Rust; a fill with the wrong number of arguments is
@@ -2930,10 +3007,14 @@ is a pass 3, not sized here.
   action, and changes a native component's reactive prop without
   rebuilding it (its state survives); an unlinked name is a placeholder
   with a note; a release build without `design-live` has no registry
-  entry. Integration, native and headless wasm.
+  entry. A value function (D-55) round-trips as `call` from `.map` and
+  from a plain call, compiles, and re-runs when its argument changes; an
+  unmarked one is refused, as is a value function in a handler.
+  Integration + trybuild, native and headless wasm.
 - **T-25** Contract and lints (WP-X7): every row of 5.12's classification
   table; `describe` groups them; each rule in WP-X7's table reports its
-  left column and stays quiet on its right one. Unit.
+  left column and stays quiet on its right one; the three contract rules
+  are `warn` with no config and each message names its fix (D-52). Unit.
 - **T-26** Source tool (WP-X8): each edit op on a commented,
   hand-formatted file changes only its own span (byte comparison of the
   rest); comments move and go with their node; the lowered result equals
@@ -3305,7 +3386,7 @@ which is which.
   `component_styles!`' styled parts are called style slots. In the
   format, a slot may declare the data it hands to its fill (5.3).
   - By: Nicho, 2026-12-24 (the meaning, the rename, the shapes as
-    proposed on #4066); region names are Q-12, the type's path Q-13.
+    proposed on #4066); region names are D-50, the type's path D-51.
 - **D-44** `#[method]` stays a Rust-only escape hatch outside the
   contract, "at least for now". A declarative component can't have one.
   - By: Nicho, 2026-12-24.
@@ -3340,7 +3421,7 @@ which is which.
 - **D-48** Existing code keeps compiling. Lint rules steer toward the
   contract: `callback-prop`, `element-prop`, `event-name-prefix`, plus
   `declarative-file` for D-47 (WP-X7).
-  - By: Nicho, 2026-12-24; the default levels are Q-14.
+  - By: Nicho, 2026-12-24; the default levels are D-52.
 - **D-49** Compiled Rust is reachable from the interpreter by path,
   through the registry previews already use. Components register
   themselves, libraries included; functions only with
@@ -3349,6 +3430,41 @@ which is which.
   - By: Nicho, 2026-12-24 (the registry and the opt-in, on #4066); the
     marker's name, and extending the preview registry instead of adding
     one, by this spec.
+
+Nicho's answers to Q-12 to Q-18, 2026-12-24.
+
+- **D-50** (was Q-12) `fill_slot` and `slot_outlet` become `fill_region`,
+  `fill_region_at`, `region_outlet`, `region_is_filled` and the marker
+  trait `Region`. The old names stay as deprecated aliases.
+  - By: Nicho, 2026-12-24.
+- **D-51** (was Q-13) The new slot type is `idealyst::slot::Slot` until the
+  next major, when the old `Slot` trait goes.
+  - By: Nicho, 2026-12-24.
+- **D-52** (was Q-14) `callback-prop`, `element-prop` and
+  `event-name-prefix` are `warn` everywhere. Nicho: "we will encourage
+  projects to update". The cost is accepted: crewforge-rs alone has about
+  926 callback props. Each message points at the fix (WP-X7).
+  - By: Nicho, 2026-12-24; the message texts by this spec.
+- **D-53** (was Q-15) The `.rs` file is the source and design tools patch
+  it. JSON definitions are only for a project with no Rust, and
+  `design_generate` turns one into a `.rs` file once.
+  - By: Nicho, 2026-12-24.
+- **D-54** Direction: the design JSON format is to be retired in favour of
+  declarative `.rs` modules (the "IDL" idea, D-47). Nicho: "we will be
+  moving away from JSON though". No work package in this phase does it;
+  until one does, the format stays as specified here. How and when is
+  Q-19.
+  - By: Nicho, 2026-12-24.
+- **D-55** (was Q-16) An expression may call a marked function that returns
+  a value, built in WP-X6 (5.6, 8.6, 9.2).
+  - By: Nicho, 2026-12-24; the marker, the refusals and the Rust spellings
+    by this spec.
+- **D-56** (was Q-17) The built-in set and toggle actions arrive in pass 2,
+  and their spellings are reserved now (5.9, 5.13).
+  - By: Nicho, 2026-12-24.
+- **D-57** (was Q-18) A payload's names are declared beside the prop:
+  `#[prop(args(x, y))] dragged: Event<(f32, f32)>`.
+  - By: Nicho, 2026-12-24.
 
 **Questions.**
 
@@ -3363,58 +3479,31 @@ which is which.
   D-45 and D-46 (Nicho, 2026-12-24): typed `Event<T>` outputs, and
   handlers that are data. WP-X2 and WP-X4 build it.
 
-Q-12 to Q-18 are open since 0.6.0. Each has this spec's pick; a WP that
-depends on one starts once it is answered.
-
-- **Q-12** What do `fill_slot` and `slot_outlet` become?
-  (a) `Region`, `fill_region`, `fill_region_at`, `region_outlet`,
-  `region_is_filled`; (b) a `portal` name; (c) `outlet` alone.
-  - Pick: (a). `portal` is a primitive and `outlet` belongs to
-    navigators. "Region" is also a word in the docs for a reactive part
-    of a tree and for a Table's frozen parts, but no public name clashes.
-  - Owner: Nicho. Blocks: WP-X1.
-- **Q-13** The framework exports a trait called `Slot` today (the region
-  marker), so the new type can't have that name beside a deprecated
-  alias. (a) `idealyst::slot::Slot` until the next major, then the plain
-  export; (b) drop the alias now and take the name, which breaks any app
-  that implements the trait (none found in `~/Development`); (c) another
-  type name, such as `SlotFn`.
-  - Pick: (a).
-  - Owner: Nicho. Blocks: WP-X3.
-- **Q-14** At what level do `callback-prop`, `element-prop` and
-  `event-name-prefix` start? crewforge-rs has about 926 callback props.
-  (a) off by default, `warn` in the config `idealyst new` writes; (b)
-  `warn` everywhere; (c) off everywhere.
-  - Pick: (a).
-  - Owner: Nicho. Blocks: WP-X7.
-- **Q-15** Where does a component live when a project has both forms?
-  (a) The `.rs` file is the source, and design tools patch it; JSON
-  definitions are for projects without Rust, and `design_generate` turns
-  one into a `.rs` file once; (b) JSON stays the source and `.rs` is
-  generated output; (c) both, synced.
-  - Pick: (a). It follows from D-47, and (c) needs conflict rules.
-  - Owner: Nicho. Blocks: WP-X9.
-- **Q-16** May an expression call a marked function that returns a value,
-  such as a formatter (`price.map(money)`)? (a) Now, as
-  `{"call": "app::format::money", "args": […]}`, in WP-X6 (adds about a
-  day); (b) in pass 2 with the expression language.
-  - Pick: (a). #4066 asks for functions "for callbacks and formatting",
-    and the caller otherwise formats every value.
-  - Owner: Nicho. Blocks: nothing; it sets WP-X6's scope and G-14.
-- **Q-17** When do the built-in state actions (set, toggle) arrive? They
-  need a component's own state, which D-6 and D-12 keep out of pass 1.
-  (a) In pass 2, with the spelling reserved now; (b) a small state (bool,
-  choice, text) brought into this phase.
-  - Pick: (a). Forwarding and function calls don't need it.
-  - Owner: Nicho. Blocks: nothing while (a) holds; (b) means pulling
-    WP-M to WP-P forward in part.
-- **Q-18** How are a payload's names declared?
-  (a) `#[prop(args(x, y))] dragged: Event<(f32, f32)>`;
-  (b) `dragged: Event<fn(x: f32, y: f32)>`, with the names inside the
-  type.
-  - Pick: (a). The type stays the payload, and `emit` and conversions
-    stay simple.
-  - Owner: Nicho. Blocks: WP-X2.
+- ~~**Q-12**~~ What do `fill_slot` and `slot_outlet` become? Closed by
+  D-50.
+- ~~**Q-13**~~ Where does the new `Slot` type live while the old trait
+  exists? Closed by D-51.
+- ~~**Q-14**~~ At what level do the three steering lints start? Closed by
+  D-52.
+- ~~**Q-15**~~ Where does a component live when a project has both forms?
+  Closed by D-53.
+- ~~**Q-16**~~ May an expression call a marked function that returns a
+  value? Closed by D-55.
+- ~~**Q-17**~~ When do the built-in state actions arrive? Closed by D-56.
+- ~~**Q-18**~~ How are a payload's names declared? Closed by D-57.
+- **Q-19** When and how is the design JSON format retired, and what
+  replaces it for projects with no Rust (D-54)? JSON is today the source
+  for definitions and screens in such projects, and for token sets, themes
+  and the app file in every design project; themes have no Rust form
+  (G-13). The catalog and the dev server also pass the lowered JSON
+  between programs, which this question may leave alone. Options for
+  projects with no Rust: (a) plain `.rs` files that the tools read and
+  patch without a build (9.6 reads a loose file and its siblings); (b)
+  `design_new` creates a minimal crate, so library references resolve,
+  which needs cargo installed; (c) they keep JSON indefinitely.
+  - Pick: (a) for source files, after WP-X9 has landed and G-13 and a form
+    for the app file are settled, in its own spec revision.
+  - Owner: Nicho. Blocks: nothing in this phase.
 
 ## 14 Alternatives considered
 
@@ -3589,3 +3678,14 @@ depends on one starts once it is answered.
     WP-X4; WP-K depends on WP-X4 instead of Q-11; WP-V3's scope is the
     same, and X2 to X4 follow it; pass 2's state actions are spelled as
     handlers (12.3); 12.0 shows WP-R1 done.
+- 0.6.1 (2026-12-24): Nicho's answers to Q-12 to Q-18, folded in as D-50
+  to D-53 and D-55 to D-57, and his direction that the design JSON format
+  is to be retired (D-54). Q-19 opened.
+  - Added: value functions, the `call` expression (5.6, 5.11, 8.6, 9.1,
+    9.2, 9.4); the steering lints' messages and migration cost (WP-X7).
+  - Changed: the three steering lints are `warn` everywhere, so WP-X7 no
+    longer edits the `idealyst new` template; WP-X6 takes D-55, closes G-14
+    and grows from M to L (phase 1c is 26 to 35 days); WP-X4 reserves the
+    state actions; WP-X1, X2, X3, X7 and X9 no longer wait on a question;
+    T-22, T-24 and T-25 cover the answers; 5.1 and 9.6 say which file is
+    the source.
