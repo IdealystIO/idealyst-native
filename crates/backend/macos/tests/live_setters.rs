@@ -35,7 +35,7 @@ mod imp {
     use objc2_app_kit::{NSBackingStoreType, NSView, NSWindow, NSWindowStyleMask};
     use objc2_foundation::{CGPoint, CGRect, CGSize, MainThreadMarker, NSArray, NSObject};
     use runtime_scene::Host;
-    use runtime_shared::accessibility::{AccessibilityProps, AccessibilityTraits};
+    use runtime_shared::accessibility::{AccessibilityProps, AccessibilityTraits, Role};
     use runtime_shared::primitives::overlay::BackdropMode;
     use runtime_shared::primitives::presence::{PresenceAnim, PresenceState};
     use runtime_shared::Easing;
@@ -52,7 +52,7 @@ mod imp {
     };
     use runtime_vocabulary::caps::IntrospectionOps;
     use runtime_vocabulary::caps::{
-        ActivityIndicatorOps, IconOps, InputOps, LifecycleOps, PortalOps, PressableOps, ScrollOps, SliderOps,
+        A11yOps, ActivityIndicatorOps, IconOps, InputOps, LifecycleOps, PortalOps, PressableOps, ScrollOps, SliderOps,
         StyleOps, TextInputOps, ViewOps, VirtualizerOps,
     };
 
@@ -581,6 +581,44 @@ mod imp {
         println!("test live_a11y ... ok");
     }
 
+    /// REGRESSION (#4034): a cleared live role was never written, so the view
+    /// kept the old role, subrole and expanded state. Needs no window.
+    fn regression_cleared_live_a11y_restores_default_4034(mtm: MainThreadMarker) {
+        let mut backend = MacosBackend::new(mtm);
+        let none = AccessibilityProps::default();
+        let authored = AccessibilityProps {
+            label: Some("Card".into()),
+            hint: Some("Opens the card".into()),
+            role: Some(Role::Tab),
+            traits: AccessibilityTraits::EXPANDED,
+            ..Default::default()
+        };
+        let read = |view: &NSView| {
+            let expanded: bool = unsafe { msg_send![view, isAccessibilityExpanded] };
+            (
+                ax_string(view, "accessibilityLabel"),
+                ax_string(view, "accessibilityHelp"),
+                ax_string(view, "accessibilityRole"),
+                ax_string(view, "accessibilitySubrole"),
+                expanded,
+            )
+        };
+
+        let plain = backend.create_view(&none);
+        let press: Rc<dyn Fn()> = Rc::new(|| {});
+        let pressable = backend.create_pressable(press, &none);
+        // The role each primitive's update path infers.
+        for (node, inferred) in [(plain, None), (pressable, Some(Role::Button))] {
+            let view = view_of(&node);
+            let fresh = read(&view);
+            backend.update_accessibility(&node, &authored, inferred);
+            assert_ne!(read(&view).2, fresh.2, "the live role lands");
+            backend.update_accessibility(&node, &none, inferred);
+            assert_eq!(read(&view), fresh, "cleared, inferred {inferred:?}");
+        }
+        println!("test regression_cleared_live_a11y_restores_default_4034 ... ok");
+    }
+
     fn live_overlay_backdrop_and_click_through(mtm: MainThreadMarker) {
         let handles: Rc<Cell<Option<(Signal<bool>, Signal<BackdropMode>, Signal<bool>)>>> = Rc::default();
         let out = handles.clone();
@@ -674,6 +712,11 @@ mod imp {
     pub fn run() {
         // SAFETY: `harness = false` — `main` IS the main thread.
         let mtm = unsafe { MainThreadMarker::new_unchecked() };
+        // `-- 4034` runs that regression alone, which opens no window.
+        if std::env::args().any(|a| a == "4034") {
+            return regression_cleared_live_a11y_restores_default_4034(mtm);
+        }
+        regression_cleared_live_a11y_restores_default_4034(mtm);
         let mut backend = MacosBackend::new(mtm);
         live_preserves_focus(mtm, &mut backend);
         live_pressable_activation(mtm, &mut backend);

@@ -23,7 +23,7 @@ use std::rc::Rc;
 use backend_linux::{gtk4, newcore, LinuxBackend, LinuxNode};
 use gtk4::prelude::*;
 use runtime_scene::{Element, Host};
-use runtime_shared::accessibility::{AccessibilityProps, AccessibilityTraits};
+use runtime_shared::accessibility::{AccessibilityProps, AccessibilityTraits, Role};
 use runtime_shared::primitives::overlay::BackdropMode;
 use runtime_shared::primitives::activity_indicator::ActivityIndicatorSize;
 use runtime_shared::primitives::portal::{PortalTarget, ViewportPlacement};
@@ -33,8 +33,8 @@ use runtime_shared::{
     VirtualizerCallbacks,
 };
 use runtime_vocabulary::caps::{
-    ActivityIndicatorOps, ButtonOps, InputOps, LifecycleOps, PortalOps, PressableOps, ScrollOps, SliderOps,
-    StyleOps, TextInputOps, TextOps, ViewOps, VirtualizerOps,
+    A11yOps, ActivityIndicatorOps, ButtonOps, ImageOps, InputOps, LifecycleOps, PortalOps, PressableOps, ScrollOps,
+    SliderOps, StyleOps, TextInputOps, TextOps, ViewOps, VirtualizerOps,
 };
 use runtime_vocabulary::glue::{self, primitives::overlay::overlay, IntoElement};
 use runtime_world::{signal, Signal};
@@ -509,6 +509,77 @@ fn live_a11y() {
     m.close();
 }
 
+/// Whether `widget`'s accessible string property reads `expected`. GTK has no
+/// getter, but its test API compares against a value.
+fn accessible_reads(widget: &gtk4::Widget, property: gtk4::AccessibleProperty, expected: &str) -> bool {
+    use gtk4::glib::translate::{IntoGlib, ToGlibPtr};
+    let accessible = widget.upcast_ref::<gtk4::Accessible>();
+    let expected = std::ffi::CString::new(expected).expect("no NUL");
+    // SAFETY: a string property takes one `const char*`; a non-null return
+    // is a newly allocated mismatch message.
+    unsafe {
+        let mismatch = gtk4::ffi::gtk_test_accessible_check_property(
+            accessible.to_glib_none().0,
+            property.into_glib(),
+            expected.as_ptr(),
+        );
+        let matches = mismatch.is_null();
+        gtk4::glib::ffi::g_free(mismatch.cast());
+        matches
+    }
+}
+
+/// REGRESSION (#4034): a cleared live label or hint was never written, so the
+/// widget kept the old text for screen readers.
+fn regression_cleared_live_a11y_restores_default_4034(stage: &mut Stage) {
+    use gtk4::AccessibleProperty::{Description, Label};
+    let none = AccessibilityProps::default();
+    let authored = AccessibilityProps {
+        label: Some("Card".into()),
+        hint: Some("Opens the card".into()),
+        role: Some(Role::Checkbox),
+        ..Default::default()
+    };
+    let update = |node: &LinuxNode, props: &AccessibilityProps| {
+        stage.backend.borrow_mut().update_accessibility(node, props, None);
+    };
+    let has = |node: &LinuxNode| {
+        (
+            gtk4::test_accessible_has_property(node.widget(), Label),
+            gtk4::test_accessible_has_property(node.widget(), Description),
+        )
+    };
+
+    let view = stage.backend.borrow_mut().create_view(&none);
+    let role = view.widget().accessible_role();
+    assert_eq!(has(&view), (false, false));
+    update(&view, &authored);
+    assert!(accessible_reads(view.widget(), Label, "Card"));
+    assert!(accessible_reads(view.widget(), Description, "Opens the card"));
+    update(&view, &none);
+    assert_eq!(has(&view), (false, false), "the cleared label and hint are reset");
+    // GTK fixes `accessible-role` at construction, so a live role never
+    // lands and clearing it has nothing to restore.
+    assert_eq!(view.widget().accessible_role(), role);
+
+    // A `GtkLabel` names itself after its text, which is its default.
+    let text = stage.backend.borrow_mut().create_text("words", &none);
+    assert!(accessible_reads(text.widget(), Label, "words"));
+    update(&text, &authored);
+    update(&text, &none);
+    assert!(accessible_reads(text.widget(), Label, "words"), "the text names the label again");
+
+    // A `GtkPicture` describes itself with its alt text.
+    let image = stage.backend.borrow_mut().create_image("", Some("A cat"), &none);
+    update(&image, &authored);
+    update(&image, &none);
+    assert!(accessible_reads(image.widget(), Description, "A cat"), "the alt describes the picture again");
+
+    // A widget this module never wrote keeps what GTK gave it.
+    update(&text, &none);
+    assert!(accessible_reads(text.widget(), Label, "words"));
+}
+
 fn live_overlay_backdrop_and_click_through() {
     let handles: Rc<Cell<Option<(Signal<BackdropMode>, Signal<bool>)>>> = Rc::default();
     let out = handles.clone();
@@ -562,6 +633,7 @@ fn live_setters_write_into_the_existing_widgets() {
     slider_range_changes_in_place(&mut s);
     spinner_color_follows_its_prop(&mut s);
     portal_target_and_trap_focus(&mut s);
+    regression_cleared_live_a11y_restores_default_4034(&mut s);
     s.window.close();
     virtualizer_layout_and_start_threshold();
     live_a11y();

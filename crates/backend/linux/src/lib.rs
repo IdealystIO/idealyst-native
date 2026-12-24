@@ -205,8 +205,9 @@ pub struct LinuxNode {
 /// A pressable's author a11y on its GTK accessible — the same contract as
 /// web (`aria-label` / `title`), UIKit and AppKit: `label` is the
 /// accessible name Orca announces (a glyph-only button's `"⌫"` read as
-/// "Backspace"), `hint` the description. Unset fields are left alone so
-/// GTK's own fallback (the name computed from child text) still applies.
+/// "Backspace"), `hint` the description. A field that was never set is left
+/// alone and one that is cleared goes back to GTK's own value (see
+/// [`clear_authored`]).
 ///
 /// The checked state and expanded state are written or reset on every call,
 /// since `A11yOps::update_accessibility` delivers their changes.
@@ -217,11 +218,19 @@ pub struct LinuxNode {
 pub(crate) fn apply_pressable_a11y(widget: &gtk4::Widget, a11y: &AccessibilityProps) {
     use gtk4::accessible::{Property, State};
     use runtime_shared::accessibility::{AccessibilityTraits, CheckedState};
-    if let Some(label) = a11y.label.as_deref() {
-        widget.update_property(&[Property::Label(label)]);
+    match a11y.label.as_deref() {
+        Some(label) => {
+            widget.update_property(&[Property::Label(label)]);
+            mark_authored(widget, AUTHORED_LABEL_KEY);
+        }
+        None => clear_authored(widget, AUTHORED_LABEL_KEY),
     }
-    if let Some(hint) = a11y.hint.as_deref() {
-        widget.update_property(&[Property::Description(hint)]);
+    match a11y.hint.as_deref() {
+        Some(hint) => {
+            widget.update_property(&[Property::Description(hint)]);
+            mark_authored(widget, AUTHORED_HINT_KEY);
+        }
+        None => clear_authored(widget, AUTHORED_HINT_KEY),
     }
     let checked = match a11y.checked_state() {
         Some(CheckedState::Unchecked) => Some(gtk4::AccessibleTristate::False),
@@ -248,6 +257,40 @@ pub(crate) fn apply_pressable_a11y(widget: &gtk4::Widget, a11y: &AccessibilityPr
         widget.update_state(&[State::Pressed(gtk4::AccessibleTristate::False)]);
     } else {
         widget.reset_state(gtk4::AccessibleState::Pressed);
+    }
+}
+
+/// Widget-data keys recording that the author's `label` / `hint` is on the
+/// accessible.
+const AUTHORED_LABEL_KEY: &str = "idealyst-a11y-label";
+const AUTHORED_HINT_KEY: &str = "idealyst-a11y-hint";
+
+fn mark_authored(widget: &gtk4::Widget, key: &str) {
+    // SAFETY: each key is only ever stored and taken as `()`.
+    unsafe { widget.set_data(key, ()) };
+}
+
+/// Undo an authored label or hint, if there is one. Resetting is not enough
+/// where GTK writes the same property from the widget's content: a `GtkLabel`
+/// names itself after its text and a `GtkPicture` describes itself with its
+/// alternative text, both only when that content changes, so it is written
+/// back here.
+fn clear_authored(widget: &gtk4::Widget, key: &str) {
+    use gtk4::accessible::Property;
+    // SAFETY: see `mark_authored`.
+    if unsafe { widget.steal_data::<()>(key) }.is_none() {
+        return;
+    }
+    if key == AUTHORED_LABEL_KEY {
+        widget.reset_property(gtk4::AccessibleProperty::Label);
+        if let Some(label) = widget.downcast_ref::<gtk4::Label>() {
+            widget.update_property(&[Property::Label(&label.text())]);
+        }
+    } else {
+        widget.reset_property(gtk4::AccessibleProperty::Description);
+        if let Some(alt) = widget.downcast_ref::<gtk4::Picture>().and_then(|p| p.alternative_text()) {
+            widget.update_property(&[Property::Description(&alt)]);
+        }
     }
 }
 

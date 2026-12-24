@@ -67,7 +67,9 @@
 use runtime_shared::accessibility::{
     AccessibilityProps, AccessibilityTraits, LiveRegionPriority, Role,
 };
-use objc2::msg_send;
+use objc2::ffi::{objc_getAssociatedObject, objc_setAssociatedObject, OBJC_ASSOCIATION_RETAIN_NONATOMIC};
+use objc2::rc::Retained;
+use objc2::{msg_send, msg_send_id};
 use objc2_app_kit::NSView;
 use objc2_foundation::{ns_string, NSString};
 
@@ -84,8 +86,8 @@ use crate::imp::MacosNode;
 /// its AppKit superclass already advertises — `NSTextField` →
 /// `.staticText`, generic `NSView` → none / inferred by AX walker).
 ///
-/// Idempotent: every property is either written or explicitly cleared.
-/// Calling twice with the same `props` produces the same AppKit state;
+/// Idempotent: every property is either written or explicitly cleared, and
+/// a cleared one reads as the view's default again. Calling twice with the same `props` produces the same AppKit state;
 /// calling with different `props` always converges.
 pub(crate) fn apply(node: &MacosNode, props: &AccessibilityProps, inferred_role: Option<Role>) {
     let view: &NSView = node.as_view();
@@ -106,24 +108,10 @@ pub(crate) fn apply(node: &MacosNode, props: &AccessibilityProps, inferred_role:
 
     // Role + subrole. AppKit's `accessibilityRole` takes an NSString;
     // we pass the canonical NSAccessibility*Role constants when we
-    // have a mapping. `setAccessibilitySubrole:nil` clears any prior
-    // subrole — important because the same NSView may be reused across
-    // reactive role changes (Tab → Button).
-    if let Some(role) = resolved_role {
-        if let Some(role_str) = role_to_ns_accessibility_role(role) {
-            let _: () = unsafe { msg_send![view, setAccessibilityRole: role_str] };
-        }
-        let subrole = role_to_ns_accessibility_subrole(role);
-        match subrole {
-            Some(s) => {
-                let _: () = unsafe { msg_send![view, setAccessibilitySubrole: s] };
-            }
-            None => {
-                let nil: *const NSString = std::ptr::null();
-                let _: () = unsafe { msg_send![view, setAccessibilitySubrole: nil] };
-            }
-        }
-    }
+    // have a mapping.
+    let mapped = resolved_role
+        .and_then(|role| role_to_ns_accessibility_role(role).map(|name| (role, name)));
+    set_role(view, mapped);
 
     // Hidden — opt the element out of the AX tree entirely. AppKit
     // doesn't have a UIKit-equivalent "hide me AND my descendants"
@@ -169,12 +157,84 @@ pub(crate) fn apply(node: &MacosNode, props: &AccessibilityProps, inferred_role:
     // first-class attribute).
     let expanded = props.traits.contains(AccessibilityTraits::EXPANDED);
     let collapsed = props.traits.contains(AccessibilityTraits::COLLAPSED);
-    if expanded || collapsed {
-        let _: () = unsafe { msg_send![view, setAccessibilityExpanded: expanded] };
-    }
+    set_expanded(view, (expanded || collapsed).then_some(expanded));
 
     let value = derive_accessibility_value(props);
     set_string_or_clear(view, sel_set_accessibility_value(), value);
+}
+
+/// The addresses are associated-object keys on a view this module wrote to.
+/// The role keys hold what the view read before the first write (`""` for
+/// nil): a nil write is stored as an override of nil and does not bring the
+/// class's role back (a plain view's `AXUnknown`), so the old value is
+/// written back. A view that never had a role keeps its own untouched (an
+/// `NSSearchField`'s subrole, a role an SDK set on its leaf).
+static ROLE_BEFORE_KEY: u8 = 0;
+static SUBROLE_BEFORE_KEY: u8 = 0;
+static EXPANDED_WRITTEN_KEY: u8 = 0;
+
+/// Write the role and subrole, or give the view back its own once no role
+/// resolves.
+fn set_role(view: &NSView, role: Option<(Role, &'static NSString)>) {
+    match role {
+        Some((role, name)) => {
+            if associated(view, &ROLE_BEFORE_KEY).is_null() {
+                let before: Option<Retained<NSString>> = unsafe { msg_send_id![view, accessibilityRole] };
+                let sub: Option<Retained<NSString>> = unsafe { msg_send_id![view, accessibilitySubrole] };
+                let empty = ns_string!("");
+                associate(view, &ROLE_BEFORE_KEY, before.as_deref().unwrap_or(empty));
+                associate(view, &SUBROLE_BEFORE_KEY, sub.as_deref().unwrap_or(empty));
+            }
+            let _: () = unsafe { msg_send![view, setAccessibilityRole: name] };
+            // A nil subrole clears the previous role's (Tab → Button).
+            let subrole = role_to_ns_accessibility_subrole(role)
+                .map_or(std::ptr::null(), |s| s as *const NSString);
+            let _: () = unsafe { msg_send![view, setAccessibilitySubrole: subrole] };
+        }
+        None => {
+            let before = associated(view, &ROLE_BEFORE_KEY);
+            if before.is_null() {
+                return;
+            }
+            let sub = associated(view, &SUBROLE_BEFORE_KEY);
+            // SAFETY: both keys hold `NSString`s retained by the view.
+            let or_nil = |s: *const NSString| match unsafe { s.as_ref() } {
+                Some(s) if s.length() > 0 => s as *const NSString,
+                _ => std::ptr::null(),
+            };
+            let _: () = unsafe { msg_send![view, setAccessibilityRole: or_nil(before)] };
+            let _: () = unsafe { msg_send![view, setAccessibilitySubrole: or_nil(sub)] };
+        }
+    }
+}
+
+/// Write the expanded state, or `false` (the default) once neither trait holds.
+fn set_expanded(view: &NSView, expanded: Option<bool>) {
+    let was_written = !associated(view, &EXPANDED_WRITTEN_KEY).is_null();
+    if expanded.is_none() && !was_written {
+        return;
+    }
+    // Any non-nil object serves as the mark.
+    associate(view, &EXPANDED_WRITTEN_KEY, ns_string!(""));
+    let _: () = unsafe { msg_send![view, setAccessibilityExpanded: expanded.unwrap_or(false)] };
+}
+
+fn associated(view: &NSView, key: &'static u8) -> *const NSString {
+    let object = view as *const NSView as *mut _;
+    unsafe { objc_getAssociatedObject(object, key as *const u8 as *const _) as *const NSString }
+}
+
+/// Have `view` retain `value` under `key`.
+fn associate(view: &NSView, key: &'static u8, value: &NSString) {
+    let object = view as *const NSView as *mut _;
+    unsafe {
+        objc_setAssociatedObject(
+            object,
+            key as *const u8 as *const _,
+            value as *const NSString as *mut _,
+            OBJC_ASSOCIATION_RETAIN_NONATOMIC,
+        )
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -331,7 +391,6 @@ fn derive_accessibility_value(props: &AccessibilityProps) -> Option<&'static str
 ///   - `NSAccessibilityPriorityKey`     → `NSNumber` wrapping
 ///     `NSAccessibilityPriorityLevel`
 pub(crate) fn announce(msg: &str, priority: LiveRegionPriority) {
-    use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2_app_kit::{
         NSAccessibilityAnnouncementKey, NSAccessibilityAnnouncementRequestedNotification,

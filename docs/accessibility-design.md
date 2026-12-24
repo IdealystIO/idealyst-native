@@ -277,7 +277,12 @@ A live change converges both ways. On Android, the `DISABLED` trait and
 only when neither holds it, so dropping the trait re-enables it without
 undoing `disabled`, and `disabled = false` leaves a view the trait still
 disables as it is. On iOS, a view made an accessibility element by its
-label or role gets its default back when both are cleared.
+label or role gets its default back when both are cleared. On Linux, a
+cleared label or hint is reset to what GTK had (a text names itself after its
+content again, an image is described by its alt text again); a role is fixed
+when the widget is built, so a live role does not change. On macOS, a cleared
+role gives the view back the role and subrole it had before the first write,
+and a cleared expanded state reads collapsed, AppKit's default.
 
 A toggle button (idea-ui `IconButton(selected)`, a PageHeader toggle verb)
 carries `PRESSED` or `UNPRESSED`, never `SELECTED`: a button has no selected

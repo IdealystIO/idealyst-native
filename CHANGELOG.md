@@ -7555,6 +7555,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Linux and macOS clear a live accessibility state too** (`backend-linux`,
+  `backend-macos` patch; #4034). On Linux, clearing a mounted widget's
+  accessibility `label` or `hint` left the old text for screen readers. On
+  macOS, a cleared `role` (with its subrole) and a dropped `EXPANDED` trait
+  stayed on the view.
+
 - **A live accessibility state that clears is cleared** (`backend-android-mobile`,
   `backend-ios-mobile` patch; #4030). On Android, dropping the `DISABLED`
   trait from a mounted view's `a11y_traits` left it disabled for good; it is
