@@ -2423,9 +2423,35 @@ impl Drop for ContextFrameGuard {
 /// This is the storage behind `Reactive<T>` (runtime-vocabulary), which
 /// keeps either a value or the closure that computes one in a `Stored`;
 /// reactivity comes from the signals that closure reads.
+///
+/// Invariant in `T`. The value is found again by the type it was stored
+/// under, and a subtype is another type: `for<'a> fn(&'a u8)` coerces to
+/// `fn(&'static u8)`, but a handle that followed would look for a value
+/// that was never stored. This doesn't compile:
+///
+/// ```compile_fail,E0308
+/// use runtime_world::{stored, Stored, World};
+/// World::new().enter(|| {
+///     let any: Stored<for<'a> fn(&'a u8)> = stored(|_: &u8| {});
+///     let narrowed: Stored<fn(&'static u8)> = any;
+///     narrowed.get()(&1);
+/// });
+/// ```
+///
+/// Coerce the value, then store it:
+///
+/// ```
+/// use runtime_world::{stored, Stored, World};
+/// World::new().enter(|| {
+///     let any: for<'a> fn(&'a u8) = |_| {};
+///     let narrowed: Stored<fn(&'static u8)> = stored(any);
+///     narrowed.get()(&1);
+/// });
+/// ```
 pub struct Stored<T> {
     key: engine::StoredKey,
-    _marker: PhantomData<*const T>,
+    /// `*mut`, not `*const`: that is what makes the handle invariant.
+    _marker: PhantomData<*mut T>,
 }
 
 /// A stored value kept in a signal slot, for an engine without stored

@@ -7577,6 +7577,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   kept its first name in `find(label = …)`. A text area's live placeholder is
   followed too.
 
+- **A `Stored<T>` handle no longer coerces to a subtype it can't read**
+  (`runtime-world` patch; #3990). `Stored<for<'a> fn(&'a u8)>` converted to
+  `Stored<fn(&'static u8)>`, and reading the result panicked in debug builds
+  and in bundles, because the value is found by the type it was stored under.
+  The conversion is now a compile error; coerce the value before storing it.
+  The same goes for a `Reactive<T>` prop.
+
 - **A hot patch that resizes a local type no longer corrupts memory**
   (`runtime-world` patch; #3990). Dev builds only. Changing a field's type in
   a struct declared inside a function body keeps the type's `TypeId`, so
