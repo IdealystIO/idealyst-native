@@ -68,7 +68,7 @@ pub use payload_serde::{
 /// [`WireStyleRules`] carries every `StyleRules` property; the
 /// conversions on both ends are exhaustive destructures, so a new
 /// property cannot compile until it crosses (see `WireStyleRules`).
-pub const PROTOCOL_VERSION: u32 = 39;
+pub const PROTOCOL_VERSION: u32 = 40;
 
 
 /// Alias retained for code/docs that reference `WIRE_VERSION` rather
@@ -1153,6 +1153,22 @@ pub enum Command {
     // Updates for props that may be live (PROTOCOL_VERSION 39). Each
     // mirrors the `*Ops` method of the same name, and a reconnect snapshot
     // carries the latest value of each.
+    /// `ScrollOps::observe_scroll_end` (PROTOCOL_VERSION 40): watch the
+    /// scroller for the reader arriving within `threshold` logical px of
+    /// its end; the client reports each arrival as an `Event` for `on_end`.
+    ObserveScrollEnd {
+        node: NodeId,
+        horizontal: bool,
+        threshold: f32,
+        on_end: HandlerId,
+    },
+    /// `ScrollOps::update_scroll_end_threshold` (PROTOCOL_VERSION 40), sent
+    /// only for a node with an [`Command::ObserveScrollEnd`]. A reconnect
+    /// snapshot folds it into that command.
+    UpdateScrollEndThreshold {
+        node: NodeId,
+        px: f32,
+    },
     /// `InputOps::set_preserves_focus`.
     SetPreservesFocus {
         node: NodeId,

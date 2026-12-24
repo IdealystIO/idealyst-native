@@ -802,9 +802,13 @@ impl caps::ActivityIndicatorOps for WireRecordingBackend {
 // ===========================================================================
 
 impl caps::ScrollOps for WireRecordingBackend {
-    /// The end observer isn't carried over the dev wire
-    /// (`observe_scroll_end`), so its threshold has nowhere to go.
-    fn update_scroll_end_threshold(&mut self, _node: &Self::Node, _px: f32) {}
+    fn observe_scroll_end(&mut self, node: &Self::Node, horizontal: bool, threshold: f32, on_end: Rc<dyn Fn()>) {
+        WireRecordingBackend::observe_scroll_end(self, node, horizontal, threshold, on_end)
+    }
+
+    fn update_scroll_end_threshold(&mut self, node: &Self::Node, px: f32) {
+        WireRecordingBackend::update_scroll_end_threshold(self, node, px)
+    }
 
     fn create_scroll_view(
         &mut self,

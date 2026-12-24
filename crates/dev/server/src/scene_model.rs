@@ -181,7 +181,9 @@ pub struct SceneModel {
     raw_css: Vec<String>,
 }
 
-const LIVE_SLOTS: u8 = 11;
+const LIVE_SLOTS: u8 = 12;
+/// `ObserveScrollEnd`'s [`live_slot`], which a threshold update edits.
+const SCROLL_END_SLOT: u8 = 11;
 
 /// Which of a node's live-prop updates `cmd` is (see `SceneModel::node_live`).
 fn live_slot(cmd: &Command) -> u8 {
@@ -197,6 +199,7 @@ fn live_slot(cmd: &Command) -> u8 {
         Command::UpdateLinkNewTab { .. } => 8,
         Command::UpdatePortalTarget { .. } => 9,
         Command::UpdatePortalTrapFocus { .. } => 10,
+        Command::ObserveScrollEnd { .. } => SCROLL_END_SLOT,
         other => unreachable!("not a live-prop update: {other:?}"),
     }
 }
@@ -489,7 +492,8 @@ impl SceneModel {
             | Command::UpdateButtonIcons { node, .. }
             | Command::UpdateLinkNewTab { node, .. }
             | Command::UpdatePortalTarget { node, .. }
-            | Command::UpdatePortalTrapFocus { node, .. } => {
+            | Command::UpdatePortalTrapFocus { node, .. }
+            | Command::ObserveScrollEnd { node, .. } => {
                 self.node_live.insert((*node, live_slot(cmd)), cmd.clone());
             }
             // The range goes into the create, so the replayed value isn't
@@ -506,6 +510,13 @@ impl SceneModel {
                     *node,
                     Command::MarkKeyboardAvoiding { node: *node, behavior: *behavior, animated: *animated },
                 );
+            }
+            // Folded into the observer, so a replay installs it once.
+            Command::UpdateScrollEndThreshold { node, px } => {
+                let observe = (*node, SCROLL_END_SLOT);
+                if let Some(Command::ObserveScrollEnd { threshold, .. }) = self.node_live.get_mut(&observe) {
+                    *threshold = *px;
+                }
             }
             Command::UpdateVirtualizerStartThreshold { node, px } => {
                 if let Some(Command::ConfigureVirtualizerAnchor { start_reached_threshold, .. }) =

@@ -540,6 +540,8 @@ enum HandlerSlot {
     ViewText,
     /// A focusable view's `install_own_focus_handler`.
     OwnFocus,
+    /// A scroller's `observe_scroll_end`.
+    ScrollEnd,
 }
 
 impl RecorderState {
@@ -2732,6 +2734,23 @@ impl WireRecordingBackend {
         let mut state = self.inner.borrow_mut();
         let handler = state.handlers.register_text(handler);
         state.emit_owned(*node, HandlerSlot::ViewText, Command::InstallViewTextHandler { node: *node, handler });
+    }
+
+    /// `ScrollOps::observe_scroll_end`.
+    pub fn observe_scroll_end(&mut self, node: &NodeId, horizontal: bool, threshold: f32, on_end: Rc<dyn Fn()>) {
+        let mut state = self.inner.borrow_mut();
+        let on_end = state.handlers.register_unit(on_end);
+        state.emit_owned(*node, HandlerSlot::ScrollEnd, Command::ObserveScrollEnd {
+            node: *node,
+            horizontal,
+            threshold,
+            on_end,
+        });
+    }
+
+    /// `ScrollOps::update_scroll_end_threshold`.
+    pub fn update_scroll_end_threshold(&mut self, node: &NodeId, px: f32) {
+        self.inner.borrow_mut().emit(Command::UpdateScrollEndThreshold { node: *node, px });
     }
 
     /// `InputOps::install_own_focus_handler`.

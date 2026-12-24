@@ -1384,6 +1384,15 @@ where
                 self.backend.borrow_mut().set_anchor(&n, &name);
                 self.measured.insert(node);
             }
+            Command::ObserveScrollEnd { node, horizontal, threshold, on_end } => {
+                let on_end = self.handler_unit(on_end);
+                let n = self.nodes.get(&node).ok_or(ReplayError::UnknownNode(node))?.clone();
+                self.backend.borrow_mut().observe_scroll_end(&n, horizontal, threshold, on_end);
+            }
+            Command::UpdateScrollEndThreshold { node, px } => {
+                let n = self.nodes.get(&node).ok_or(ReplayError::UnknownNode(node))?.clone();
+                self.backend.borrow_mut().update_scroll_end_threshold(&n, px);
+            }
             Command::SetScrollMarginTop { node, px } => {
                 let n = self.nodes.get(&node).ok_or(ReplayError::UnknownNode(node))?.clone();
                 self.backend.borrow_mut().set_scroll_margin_top(&n, px);

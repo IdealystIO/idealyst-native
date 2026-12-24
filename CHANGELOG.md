@@ -7561,6 +7561,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **`on_end_reached` fires under a dev session** (`wire`, `dev-server`,
+  `dev-client` patch; #3977). The wire carried neither the end observer nor a
+  live `end_reached_threshold`. Dev wire protocol 40: restart the dev session
+  and the app together.
+
 - **The robot's label follows a live `a11y_label`** (`runtime-vocabulary`
   patch; #3977). The registry entry is built once at mount, so a view,
   pressable, text input, text area or virtualizer named by a signal or closure
