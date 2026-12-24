@@ -202,7 +202,7 @@ does what mounting with it does:
 
 | Live value | Backends | What happens |
 |---|---|---|
-| button icons | Android, macOS, Linux, Windows | no icons are drawn |
+| button icons | Android, Linux, Windows | no icons are drawn |
 | button trailing icon | iOS | only the leading icon is drawn |
 | link `target` | Android, iOS, macOS, Linux, Windows, GPU | there is no new tab |
 | keyboard-avoiding `behavior` / `animated` | macOS, Linux, Windows | there is no soft keyboard |

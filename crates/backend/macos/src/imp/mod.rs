@@ -11,6 +11,7 @@ pub(crate) mod a11y;
 pub(crate) mod app_state;
 pub(crate) mod animated;
 pub(crate) mod border;
+pub(crate) mod button;
 pub(crate) mod callbacks;
 pub(crate) mod focus_view;
 pub(crate) mod glyph_tint;
@@ -4062,29 +4063,22 @@ impl MacosBackend {
         &mut self,
         label: &str,
         on_click: &runtime_shared::Action,
-        _leading_icon: Option<&runtime_shared::IconData>,
-        _trailing_icon: Option<&runtime_shared::IconData>,
+        leading_icon: Option<&runtime_shared::IconData>,
+        trailing_icon: Option<&runtime_shared::IconData>,
         a11y: &runtime_shared::accessibility::AccessibilityProps,
     ) -> MacosNode {
-        // Real NSButton. `+[NSButton buttonWithTitle:target:action:]`
-        // produces a system-styled push button (rounded bezel, system
-        // font) and wires the target/action in one call. Leading /
-        // trailing icons are not yet rendered — NSButton's image slot
-        // is single-position; we'd need a custom container view to
-        // composite icon + label like UIButton's intrinsic layout.
-        // Tracked as a follow-up; the label-only call site is what
-        // user code hits today.
+        // Real NSButton: a system-styled push button (rounded bezel, system
+        // font) with target/action wiring, whose cell also draws the icons
+        // (`button` module).
         let ns_title = NSString::from_str(label);
         let target = callbacks::CallbackTarget::new(self.mtm, on_click.fire.clone());
         let action = objc2::sel!(invoke:);
-        let button: Retained<objc2_app_kit::NSButton> = unsafe {
-            msg_send_id![
-                objc2::class!(NSButton),
-                buttonWithTitle: &*ns_title,
-                target: &*target,
-                action: action,
-            ]
-        };
+        let button = button::new(
+            self.mtm,
+            &ns_title,
+            unsafe { &*(Retained::as_ptr(&target) as *const objc2::runtime::AnyObject) },
+            action,
+        );
         // Keep the target alive — NSButton holds it as a weak ref.
         // Once the backend drops, the Vec drops, the target drops; by
         // that point the button has also been dropped from the view
@@ -4099,6 +4093,7 @@ impl MacosBackend {
             Retained::retain(Retained::as_ptr(&button) as *mut NSView)
                 .expect("retain NSButton as NSView")
         };
+        button::set_icons(&view, leading_icon, trailing_icon);
         // Install an intrinsic-size measurer so Taffy gives the
         // button a sensible default rect. NSButton has a real
         // `intrinsicContentSize` (computed from label + bezel
@@ -4110,8 +4105,7 @@ impl MacosBackend {
             "layout_measure_button",
             layout,
             Rc::new(move |known_dimensions, _available_space| {
-                let intrinsic: CGSize =
-                    unsafe { msg_send![&button_for_measure, intrinsicContentSize] };
+                let intrinsic = button::intrinsic_size(&button_for_measure);
                 runtime_layout::Size {
                     width: known_dimensions
                         .width
@@ -4131,6 +4125,21 @@ impl MacosBackend {
             ),
         );
         node
+    }
+
+    /// Set or swap the icons on the mounted button; its size follows.
+    pub(crate) fn update_button_icons_impl(
+        &mut self,
+        node: &MacosNode,
+        leading_icon: Option<&runtime_shared::IconData>,
+        trailing_icon: Option<&runtime_shared::IconData>,
+    ) {
+        let view = node.as_view();
+        if button::set_icons(view, leading_icon, trailing_icon) {
+            if let Some(layout) = self.layout_of(view) {
+                self.layout.mark_dirty(layout);
+            }
+        }
     }
 
     pub(crate) fn update_button_label_impl(&mut self, node: &MacosNode, label: &str) {

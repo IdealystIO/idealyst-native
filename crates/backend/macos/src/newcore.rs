@@ -1085,14 +1085,13 @@ impl caps::ButtonOps for MacosBackend {
         MacosBackend::make_button_handle_impl(self, node)
     }
 
-    /// Nothing to swap: the macOS `button` is a plain `NSButton` that draws
-    /// no leading or trailing icon, at creation either.
     fn update_button_icons(
         &mut self,
-        _node: &Self::Node,
-        _leading_icon: Option<&primitives::icon::IconData>,
-        _trailing_icon: Option<&primitives::icon::IconData>,
+        node: &Self::Node,
+        leading_icon: Option<&primitives::icon::IconData>,
+        trailing_icon: Option<&primitives::icon::IconData>,
     ) {
+        MacosBackend::update_button_icons_impl(self, node, leading_icon, trailing_icon)
     }
 }
 

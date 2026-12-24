@@ -2365,6 +2365,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **macOS draws `button`'s `leading_icon` / `trailing_icon`** (`backend-macos`
+  patch; #3982). Both were ignored, at creation and on a live change. The
+  `NSButton` draws each 1em of its font with a 0.4em gap either side of the
+  title, in the title's colour, and a change swaps it in place.
+
 - **The GPU backend draws `button`'s `leading_icon` / `trailing_icon`**
   (`render-wgpu` minor; #3982). Both were ignored, at creation and on a live
   change. As on web, each is 1em of the button's font with a 0.4em gap, in

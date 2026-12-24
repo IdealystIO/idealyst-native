@@ -92,6 +92,7 @@ objc2-app-kit = { version = "0.2", features = [
     "NSApplication",
     "NSColor",
     "NSButton",
+    "NSButtonCell",
     "NSControl",
     "NSCell",
     # `NSActionCell` is the direct superclass of `NSTextFieldCell`; the struct is
@@ -147,6 +148,12 @@ harness = false
 # from a rendered bitmap. Main-thread only, like `text_align`; no window.
 # Real-AppKit test of the update ops behind live props (spec 3868 §9.5).
 # `harness = false`: main-thread only, like `text_align`.
+# Real-AppKit test of `button` leading / trailing icons (`src/imp/button.rs`),
+# read from the button drawn into a bitmap.
+[[test]]
+name = "button_icons"
+harness = false
+
 [[test]]
 name = "live_setters"
 harness = false
