@@ -1292,6 +1292,10 @@ impl caps::ButtonOps for WebBackend {
         WebBackend::create_button_impl(self, label, &on_click, leading_icon, trailing_icon, a11y)
     }
 
+    fn update_button_label(&mut self, node: &Self::Node, label: &str) {
+        crate::primitives::button::update_label(node, label)
+    }
+
     fn update_button_icons(
         &mut self,
         node: &Self::Node,

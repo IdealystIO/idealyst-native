@@ -2365,6 +2365,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **SSR renders `button`'s `leading_icon` / `trailing_icon`** (`backend-ssr`
+  patch; #3982, the SSR part of #3977). The server output dropped both. It now
+  emits the web backend's markup (icon, label `<span>`, icon), and a live change
+  swaps the icon in place.
+- **Web hydrates and relabels icon buttons** (`backend-web` patch; #3982).
+  Hydration skips the server's icon children, and a live label change writes the
+  label `<span>` where it used to replace the button's text and drop both icons.
+
 - **macOS draws `button`'s `leading_icon` / `trailing_icon`** (`backend-macos`
   patch; #3982). Both were ignored, at creation and on a live change. The
   `NSButton` draws each 1em of its font with a 0.4em gap either side of the

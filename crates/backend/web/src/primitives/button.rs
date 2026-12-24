@@ -23,7 +23,9 @@ pub(crate) fn create(
     // there) and only wire the click handler below. The button's content
     // is built internally (not via separate scene `create_*` calls), so
     // the cursor treats it as one node — we skip the content-build branch.
-    if let Some(adopted) = b.hydrate_next("button") {
+    // The icons and label `<span>` inside are built here, so the cursor
+    // must skip them.
+    if let Some(adopted) = b.hydrate_next_skip_subtree("button") {
         let button: web_glue::dom::HtmlElement = adopted.unchecked_into();
         crate::glue_dom::set_press_onclick(&button, move || on_click());
         // See the fresh-create path below.
@@ -100,6 +102,18 @@ pub(crate) fn update_icons(
     if let Some(icon) = trailing_icon {
         let svg = super::icon::create(b, icon, None);
         let _ = button.append_child(&svg);
+    }
+}
+
+/// A live label: with icons it is the `<span>` between them, and writing the
+/// button's own text would remove them.
+pub(crate) fn update_label(node: &Node, label: &str) {
+    let span = node
+        .dyn_ref::<web_glue::dom::Element>()
+        .and_then(|button| button.query_selector(":scope > span").ok().flatten());
+    match span {
+        Some(span) => span.set_text_content(Some(label)),
+        None => node.set_text_content(Some(label)),
     }
 }
 

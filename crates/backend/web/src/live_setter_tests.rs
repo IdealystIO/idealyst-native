@@ -166,6 +166,24 @@ fn live_setter_button_icons() {
     );
 }
 
+/// A live label on a button with icons is written to the label `<span>`;
+/// writing the button's text removed the icons (#3982).
+#[wasm_bindgen_test]
+fn live_setter_button_label_keeps_icons() {
+    flip(
+        |on| {
+            button()
+                .label(move || if on.get() { "Done".to_string() } else { "Save".to_string() })
+                .leading_icon(ICON)
+                .build()
+        },
+        |el, after| {
+            assert_eq!(el.query_selector_all("svg").unwrap().length(), 1);
+            assert_eq!(el.text_content().as_deref(), Some(if after { "Done" } else { "Save" }));
+        },
+    );
+}
+
 #[wasm_bindgen_test]
 fn live_setter_activity_indicator_color() {
     flip(

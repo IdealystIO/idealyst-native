@@ -460,7 +460,7 @@ reason = "button refs are inert"
 
 [[allow]]
 method = "ButtonOps::update_button_label"
-backends = ["web", "android"]
+backends = ["android"]
 status = "gap"
 reason = "verify: a reactive label may not update"
 

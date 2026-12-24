@@ -427,6 +427,37 @@ mod tests {
         );
     }
 
+    /// A server-rendered button holds its icons and label `<span>`. The
+    /// hydration cursor must pass over them, or the next node is matched
+    /// against an icon and remounted (#3982).
+    #[cfg(feature = "hydrate")]
+    #[wasm_bindgen_test]
+    fn regression_button_icons_drawn_3982_hydrate() {
+        const ICON: runtime_shared::IconData = runtime_shared::IconData {
+            view_box: (24, 24),
+            paths: &["M4 4h16"],
+            fill_rule: runtime_shared::FillRule::NonZero,
+            filled: false,
+        };
+        let svg = "<svg viewBox=\"0 0 24 24\"><path d=\"M4 4h16\"></path></svg>";
+        let mount = setup_prerendered(&format!(
+            "<div><button>{svg}<span>Go</span></button><button>next</button></div>"
+        ));
+        let root = mount.first_element_child().unwrap();
+        let (first, second) = (nth_child(&root, 0), nth_child(&root, 1));
+
+        hydrate(|| {
+            view()
+                .child(button().label("Go").leading_icon(ICON))
+                .child(button().label("next"))
+                .build()
+        });
+
+        assert_eq!(root.child_element_count(), 2);
+        assert!(nth_child(&root, 0).is_same_node(Some(first.as_ref())), "icon button adopted");
+        assert!(nth_child(&root, 1).is_same_node(Some(second.as_ref())), "next node adopted");
+    }
+
     /// Adoption: hydrating against server-shaped DOM reuses the server's
     /// nodes — no duplicates, identical node identity for the root, the
     /// button, the anchors and their contents.

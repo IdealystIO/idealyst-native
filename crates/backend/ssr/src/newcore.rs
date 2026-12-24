@@ -672,17 +672,98 @@ impl caps::TextOps for SsrBackend {
     }
 }
 
+/// The `<svg>` the web backend's icon builds, so `WebBackend::hydrate` can
+/// adopt it by tag-matching (`svg` == `svg`). Any other tag mismatches, and
+/// since web's icon create doesn't honor the hydration cursor, the fresh
+/// `<svg>` would land next to the stale node, leaving both.
+fn icon_svg(
+    data: &runtime_shared::primitives::icon::IconData,
+    color: Option<&runtime_shared::Color>,
+) -> HtmlNode {
+    let (vw, vh) = data.view_box;
+    let mut svg = HtmlNode::new("svg");
+    svg.attrs
+        .push(("viewBox", format!("0 0 {} {}", vw, vh)));
+    svg.attrs.push(("xmlns", "http://www.w3.org/2000/svg".to_string()));
+    svg.attrs.push(("width", "1em".to_string()));
+    svg.attrs.push(("height", "1em".to_string()));
+    // Mirror the web backend: filled icons paint the interior with the
+    // icon color and disable the stroke; outlined icons stroke the
+    // outline and leave the interior empty. Must match
+    // `backend_web::primitives::icon::create` for hydration parity.
+    let icon_color = color.map(|c| c.0.clone()).unwrap_or_else(|| "currentColor".to_string());
+    if data.filled {
+        svg.attrs.push(("fill", icon_color));
+        svg.attrs.push(("stroke", "none".to_string()));
+    } else {
+        svg.attrs.push(("fill", "none".to_string()));
+        svg.attrs.push(("stroke", icon_color));
+        svg.attrs.push(("stroke-width", "2".to_string()));
+        svg.attrs.push(("stroke-linecap", "round".to_string()));
+        svg.attrs.push(("stroke-linejoin", "round".to_string()));
+    }
+    svg.style = Some(css::ICON_STYLE.to_string());
+    let fill_rule = match data.fill_rule {
+        runtime_shared::primitives::icon::FillRule::NonZero => "nonzero",
+        runtime_shared::primitives::icon::FillRule::EvenOdd => "evenodd",
+    };
+    for path_d in data.paths {
+        let mut path = HtmlNode::new("path");
+        path.attrs.push(("d", (*path_d).to_string()));
+        path.attrs.push(("fill-rule", fill_rule.to_string()));
+        path.attrs.push(("pathLength", "1".to_string()));
+        path.attrs.push(("stroke-dasharray", "1".to_string()));
+        path.attrs.push(("stroke-dashoffset", "0".to_string()));
+        svg.children.push(nref(path));
+    }
+    svg
+}
+
+/// Lay a button out as the web backend does: with icons, the content row
+/// (`css::BUTTON_CONTENT_STYLE`) of leading `<svg>`, the label in a `<span>`
+/// and the trailing `<svg>`; without them, the label as the button's text.
+fn set_button_icons(
+    button: &mut HtmlNode,
+    leading_icon: Option<&runtime_shared::primitives::icon::IconData>,
+    trailing_icon: Option<&runtime_shared::primitives::icon::IconData>,
+) {
+    let label = match button.children.iter().find(|c| c.borrow().tag == "span") {
+        Some(span) => span.borrow().text.clone(),
+        None => button.text.clone(),
+    }
+    .unwrap_or_default();
+    button.children.clear();
+    if leading_icon.is_none() && trailing_icon.is_none() {
+        button.text = Some(label);
+        return;
+    }
+    button.text = None;
+    let rest = button.style.take().unwrap_or_default();
+    let rest = rest.strip_prefix(css::BUTTON_CONTENT_STYLE).unwrap_or(&rest);
+    button.style = Some(format!("{}{rest}", css::BUTTON_CONTENT_STYLE));
+    if let Some(icon) = leading_icon {
+        button.children.push(nref(icon_svg(icon, None)));
+    }
+    let mut span = HtmlNode::new("span");
+    span.text = Some(label);
+    button.children.push(nref(span));
+    if let Some(icon) = trailing_icon {
+        button.children.push(nref(icon_svg(icon, None)));
+    }
+}
+
 impl caps::ButtonOps for SsrBackend {
     fn create_button(
         &mut self,
         label: &str,
         _on_click: &runtime_shared::Action,
-        _leading_icon: Option<&runtime_shared::primitives::icon::IconData>,
-        _trailing_icon: Option<&runtime_shared::primitives::icon::IconData>,
+        leading_icon: Option<&runtime_shared::primitives::icon::IconData>,
+        trailing_icon: Option<&runtime_shared::primitives::icon::IconData>,
         a11y: &AccessibilityProps,
     ) -> Self::Node {
         let mut node = HtmlNode::new("button");
         node.text = Some(label.to_string());
+        set_button_icons(&mut node, leading_icon, trailing_icon);
         // `<button>` carries its role; only an authored one prints.
         let node = nref(node);
         crate::apply_a11y_attrs(&node, a11y, None);
@@ -690,17 +771,20 @@ impl caps::ButtonOps for SsrBackend {
     }
 
     fn update_button_label(&mut self, node: &Self::Node, label: &str) {
-        node.borrow_mut().text = Some(label.to_string());
+        let mut button = node.borrow_mut();
+        match button.children.iter().find(|c| c.borrow().tag == "span") {
+            Some(span) => span.borrow_mut().text = Some(label.to_string()),
+            None => button.text = Some(label.to_string()),
+        }
     }
 
-    /// A server-rendered button carries its label only, at create and on
-    /// change; the web backend draws the icons when it boots.
     fn update_button_icons(
         &mut self,
-        _node: &Self::Node,
-        _leading_icon: Option<&runtime_shared::primitives::icon::IconData>,
-        _trailing_icon: Option<&runtime_shared::primitives::icon::IconData>,
+        node: &Self::Node,
+        leading_icon: Option<&runtime_shared::primitives::icon::IconData>,
+        trailing_icon: Option<&runtime_shared::primitives::icon::IconData>,
     ) {
+        set_button_icons(&mut node.borrow_mut(), leading_icon, trailing_icon);
     }
 }
 
@@ -837,47 +921,7 @@ impl caps::IconOps for SsrBackend {
         color: Option<&runtime_shared::Color>,
         a11y: &AccessibilityProps,
     ) -> Self::Node {
-        // Emit the same `<svg>` structure the web backend produces so
-        // `WebBackend::hydrate` can adopt the SSR node by tag-matching
-        // (`svg` == `svg`). Any other tag mismatches, and since web's
-        // icon create doesn't honor the hydration cursor, the fresh
-        // `<svg>` would land next to the stale node, leaving both.
-        let (vw, vh) = data.view_box;
-        let mut svg = HtmlNode::new("svg");
-        svg.attrs
-            .push(("viewBox", format!("0 0 {} {}", vw, vh)));
-        svg.attrs.push(("xmlns", "http://www.w3.org/2000/svg".to_string()));
-        svg.attrs.push(("width", "1em".to_string()));
-        svg.attrs.push(("height", "1em".to_string()));
-        // Mirror the web backend: filled icons paint the interior with the
-        // icon color and disable the stroke; outlined icons stroke the
-        // outline and leave the interior empty. Must match
-        // `backend_web::primitives::icon::create` for hydration parity.
-        let icon_color = color.map(|c| c.0.clone()).unwrap_or_else(|| "currentColor".to_string());
-        if data.filled {
-            svg.attrs.push(("fill", icon_color));
-            svg.attrs.push(("stroke", "none".to_string()));
-        } else {
-            svg.attrs.push(("fill", "none".to_string()));
-            svg.attrs.push(("stroke", icon_color));
-            svg.attrs.push(("stroke-width", "2".to_string()));
-            svg.attrs.push(("stroke-linecap", "round".to_string()));
-            svg.attrs.push(("stroke-linejoin", "round".to_string()));
-        }
-        svg.style = Some(css::ICON_STYLE.to_string());
-        let fill_rule = match data.fill_rule {
-            runtime_shared::primitives::icon::FillRule::NonZero => "nonzero",
-            runtime_shared::primitives::icon::FillRule::EvenOdd => "evenodd",
-        };
-        for path_d in data.paths {
-            let mut path = HtmlNode::new("path");
-            path.attrs.push(("d", (*path_d).to_string()));
-            path.attrs.push(("fill-rule", fill_rule.to_string()));
-            path.attrs.push(("pathLength", "1".to_string()));
-            path.attrs.push(("stroke-dasharray", "1".to_string()));
-            path.attrs.push(("stroke-dashoffset", "0".to_string()));
-            svg.children.push(nref(path));
-        }
+        let svg = icon_svg(data, color);
         // `role="img"` unless authored otherwise, as the web icon writes.
         let svg = nref(svg);
         crate::apply_a11y_attrs(&svg, a11y, Some(Role::Image));
