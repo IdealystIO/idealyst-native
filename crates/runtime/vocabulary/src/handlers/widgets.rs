@@ -570,6 +570,10 @@ where
     #[cfg(feature = "robot")]
     let robot_key_down = key_down.clone();
     let live_a11y = prim.a11y.resolve();
+    // A literal placeholder is one an overlay patch can rewrite.
+    #[cfg(all(feature = "robot", feature = "ui-overlay"))]
+    let robot_placeholder = robot_placeholder
+        .or_else(|| Some(crate::robot::patchable_label(cx, initial_placeholder.clone())));
     #[cfg(feature = "robot")]
     let (robot_label, robot_label_fn) =
         field_name(&prim.a11y, live_a11y.as_ref(), initial_placeholder.clone(), robot_placeholder);

@@ -68,6 +68,14 @@ pub struct LiveOrigin<N> {
     /// `None` for a primitive, and for a component whose props are not
     /// `Clone`: there is nothing to rebuild FROM.
     pub rebuild: Option<Rc<dyn Any>>,
+    /// What this node's handler left for the applier, type-erased
+    /// ([`crate::MountCx::annotate_live`]) — `runtime-vocabulary` owns both
+    /// ends of it.
+    ///
+    /// The applier writes to a node through the backend seam, past whatever
+    /// else the handler recorded about it at mount (the robot's label). This
+    /// is how that record hears of the write.
+    pub annotation: Option<Rc<dyn Any>>,
     /// The node this one hangs under, and where in its backend child
     /// order it sits.
     ///

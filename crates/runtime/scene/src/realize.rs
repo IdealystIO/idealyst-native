@@ -482,6 +482,13 @@ pub struct MountCx<'a, H: Host> {
     /// Component scopes (`Element::Owned`) encountered during this walk,
     /// folded into the resulting `Realized`'s `Owned` at the end.
     absorbed: Vec<Owned>,
+    /// What in-flight handlers left for their nodes'
+    /// [`LiveOrigin`](crate::live::LiveOrigin)s, each with the
+    /// `frames.len()` of the handler that left it. A stack here rather than
+    /// a local of `mount_item`, which would add to every level of the
+    /// recursion (see `depth`).
+    #[cfg(feature = "ui-overlay")]
+    annotations: Vec<(usize, Rc<dyn Any>)>,
 }
 
 impl<'a, H: Host> MountCx<'a, H> {
@@ -493,6 +500,31 @@ impl<'a, H: Host> MountCx<'a, H> {
     /// The handler registry (rarely needed by handlers directly).
     pub fn registry(&self) -> &Rc<Registry<H>> {
         self.registry
+    }
+
+    /// Attach `annotation` to the live registration of the node this handler
+    /// is mounting ([`LiveOrigin::annotation`](crate::live::LiveOrigin)).
+    /// Dropped for a node the macro didn't tag. Call it before
+    /// [`realize_children_into`](Self::realize_children_into) or after it:
+    /// a child's handler has its own.
+    #[cfg(feature = "ui-overlay")]
+    pub fn annotate_live(&mut self, annotation: Rc<dyn Any>) {
+        self.annotations.push((self.frames.len(), annotation));
+    }
+
+    /// The annotation of the handler whose frame is innermost, if it left
+    /// one. A child's was taken when the child finished mounting.
+    #[cfg(feature = "ui-overlay")]
+    #[inline(never)]
+    fn take_annotation(&mut self) -> Option<Rc<dyn Any>> {
+        let depth = self.frames.len();
+        let mut taken = None;
+        while self.annotations.last().is_some_and(|(at, _)| *at == depth) {
+            // The last call wins: it is the first popped.
+            let (_, annotation) = self.annotations.pop()?;
+            taken.get_or_insert(annotation);
+        }
+        taken
     }
 
     /// Realize `children` into `parent`: the child-splice loop. Static items append
@@ -854,6 +886,8 @@ impl<'a, H: Host> MountCx<'a, H> {
         // `ScreenNav`) reaches the children it realizes, not the
         // siblings realized after it.
         let node = runtime_world::context_scope(|| handler(self, payload, children));
+        #[cfg(feature = "ui-overlay")]
+        let annotation = self.take_annotation();
         let kids = self.frames.pop().expect("handler frame imbalance");
 
         // Register this node with the overlay, if the macro tagged it.
@@ -872,6 +906,7 @@ impl<'a, H: Host> MountCx<'a, H> {
                 children: RefCell::new(children),
                 retired: std::cell::Cell::new(false),
                 rebuild,
+                annotation,
                 parent: RefCell::new(None),
             });
             crate::live::register(&origin);
@@ -1115,6 +1150,8 @@ fn build_realized<'a, H: Host>(
                     registry,
                     frames: Vec::new(),
                     absorbed: Vec::new(),
+                    #[cfg(feature = "ui-overlay")]
+                    annotations: Vec::new(),
                 };
                 let root = mount(&mut cx, element);
                 (root, cx.absorbed)

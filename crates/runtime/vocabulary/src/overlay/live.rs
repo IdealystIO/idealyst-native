@@ -232,6 +232,7 @@ fn set_prop_live<H: AllCaps + 'static>(
         return match (name, value) {
             ("content", LiteralValue::Str(s)) => {
                 backend.borrow_mut().update_text(node, s);
+                relabel(instance, s);
                 true
             }
             _ => false,
@@ -241,6 +242,7 @@ fn set_prop_live<H: AllCaps + 'static>(
         return match (name, value) {
             ("label", LiteralValue::Str(s)) => {
                 backend.borrow_mut().update_button_label(node, s);
+                relabel(instance, s);
                 true
             }
             ("disabled", LiteralValue::Bool(b)) => {
@@ -254,6 +256,8 @@ fn set_prop_live<H: AllCaps + 'static>(
         return match (name, value) {
             ("placeholder", LiteralValue::Str(s)) => {
                 backend.borrow_mut().update_text_input_placeholder(node, Some(s));
+                // The name of a field with no a11y label.
+                relabel(instance, s);
                 true
             }
             ("secure", LiteralValue::Bool(b)) => {
@@ -264,6 +268,22 @@ fn set_prop_live<H: AllCaps + 'static>(
         };
     }
     false
+}
+
+/// Tell the robot's registry a node's text changed. The registry is built at
+/// mount and these writes go straight to the backend, so without this
+/// `find(label = …)` keeps answering with the mounted text.
+fn relabel<N>(instance: &LiveOrigin<N>, text: &str) {
+    #[cfg(feature = "robot")]
+    if let Some(label) = instance
+        .annotation
+        .as_ref()
+        .and_then(|a| a.downcast_ref::<crate::robot::PatchedText>())
+    {
+        label.write(text);
+    }
+    #[cfg(not(feature = "robot"))]
+    let _ = (instance, text);
 }
 
 /// Replace a mounted node's children with freshly realized subtrees.

@@ -64,6 +64,10 @@ where
             {
                 robot_label = Some(content.clone());
             }
+            #[cfg(all(feature = "robot", feature = "ui-overlay"))]
+            {
+                robot_label_fn = Some(crate::robot::patchable_label(cx, Some(content.clone())));
+            }
             create_plain(&mut *backend.borrow_mut(), &content, &prim.a11y, selectable, live_selectable)
         }
         TextSourceProp::Value(Value::Dyn(compute)) => {
@@ -465,6 +469,9 @@ where
             std::rc::Rc::new(move || Some(runtime_world::untrack(|| f())))
                 as std::rc::Rc<dyn Fn() -> Option<String>>
         });
+        #[cfg(feature = "ui-overlay")]
+        let robot_label_fn = robot_label_fn
+            .or_else(|| Some(crate::robot::patchable_label(cx, Some(initial_label.clone()))));
         crate::robot::register_mount(
             &backend,
             &node,

@@ -73,7 +73,8 @@ matches:
   `"ListItem"`, `"Cell"`), matching elements whose mount gave one (an
   unknown role is an error).
   A label is the one on screen now: a live `a11y_label`, `placeholder` or
-  text is re-read at each query.
+  text is re-read at each query. So is a text, button label or placeholder
+  literal that a hot-reload overlay patch rewrote on screen.
 - `within` — only descendants of a container, never the container itself:
   an element id, or a nested query object whose own optional `nth` picks
   one of the containers it matches (document order). `{"kind": "TextInput",

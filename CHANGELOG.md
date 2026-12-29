@@ -7751,6 +7751,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **The Robot finds a node by the label an overlay patch gave it**
+  (`runtime-vocabulary`, `runtime-scene`; #4065). After a hot-reload
+  overlay patch changed a text, a button label or a placeholder,
+  `find_element(label = …)` still answered with the mounted one. With
+  `ui-overlay`, `runtime-scene` gains `MountCx::annotate_live` and
+  `LiveOrigin::annotation`.
+
 - **An app built against the framework checkout sees no framework warnings**
   (`runtime-world`, `runtime-shared`, `runtime-vocabulary`,
   `runtime-macros-expand`, `css`, `backend-web`, `dev-client`, `idealyst`;

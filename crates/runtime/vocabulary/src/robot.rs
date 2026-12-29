@@ -1167,6 +1167,39 @@ pub(crate) fn link_interaction(prim: &RegisteredPrim) {
 }
 
 // =============================================================================
+// Labels the dev overlay rewrites
+// =============================================================================
+
+/// The literal an overlay patch wrote over a mounted node's text, which the
+/// patch sends to the backend and no prop or signal of the app carries.
+/// [`patchable_label`] makes one per node; the applier finds it on the node's
+/// `LiveOrigin::annotation` and calls [`PatchedText::write`].
+#[cfg(feature = "ui-overlay")]
+#[derive(Default)]
+pub(crate) struct PatchedText(RefCell<Option<String>>);
+
+#[cfg(feature = "ui-overlay")]
+impl PatchedText {
+    pub(crate) fn write(&self, text: &str) {
+        *self.0.borrow_mut() = Some(text.to_owned());
+        bump_revision();
+    }
+}
+
+/// The label reader of a node mounted with a literal (`mounted`) that an
+/// overlay patch can rewrite: the patched text once there is one. Hands the
+/// node's live registration the cell the applier writes.
+#[cfg(feature = "ui-overlay")]
+pub(crate) fn patchable_label<H: runtime_scene::Host>(
+    cx: &mut runtime_scene::MountCx<'_, H>,
+    mounted: Option<String>,
+) -> Rc<dyn Fn() -> Option<String>> {
+    let cell = Rc::new(PatchedText::default());
+    cx.annotate_live(cell.clone());
+    Rc::new(move || cell.0.borrow().clone().or_else(|| mounted.clone()))
+}
+
+// =============================================================================
 // Navigator registry — the `list_navigators` / back-stack snapshot
 // surface (slab + free list + "current" marker + prune-on-read)
 // =============================================================================
