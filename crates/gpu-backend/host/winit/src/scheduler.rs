@@ -34,11 +34,14 @@
 //!   browser runs its microtask queue before the next task. A timer set
 //!   right after a signal write therefore runs after the flush that
 //!   commits the write and reads the new value.
-//! - **`raf_loop` clients** are stored in a parallel
-//!   `Vec<RafEntry>` in `MAIN_QUEUE`. The worker thread emits a
-//!   pulse whenever at least one entry is alive (16 ms apart while
-//!   the window is in front, slower behind another app's or covered:
-//!   [`set_raf_period`]); pulses become `AppEvent::RafPulse` and the
+//! - **`raf_loop` clients** (and `after_animation_frame` one-shots) are
+//!   stored in a parallel `Vec<RafEntry>` in `MAIN_QUEUE`. The worker
+//!   thread emits a pulse whenever at least one entry is alive: once per
+//!   display refresh while the window is in front (from a display link's
+//!   ticks on macOS, see [`display_tick`]), slower behind another app's or
+//!   covered ([`set_raf_period`]). At most one pulse waits to be handled,
+//!   so a main thread slower than the display skips frames rather than
+//!   queueing them. Pulses become `AppEvent::RafPulse` and the
 //!   main thread drains every `raf` closure in order. A drain draws
 //!   nothing itself: closures that change the scene ask for the frame.
 //!
@@ -49,7 +52,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::Mutex;
 use std::thread;
@@ -68,7 +71,7 @@ enum WorkerCmd {
     AfterMs { id: u64, deadline: Instant },
     /// Send one `SchedTick` now: a microtask is waiting.
     Wake,
-    /// Ensure the worker's 60 Hz raf pulse is active. Idempotent —
+    /// Ensure the worker's raf pulse is active. Idempotent —
     /// the worker tracks pulse state itself.
     EnableRaf,
     /// Hint that no raf clients are alive (the last one just
@@ -79,6 +82,9 @@ enum WorkerCmd {
     /// Pulse raf clients this far apart: slower while the window is
     /// behind another app's or covered (see [`crate::pacing`]).
     RafPeriod(Duration),
+    /// The display began a frame: pulse now, and put the timer off.
+    #[cfg(any(target_os = "macos", test))]
+    DisplayTick,
 }
 
 /// One pending one-shot timer. The deadline is duplicated here
@@ -130,6 +136,9 @@ thread_local! {
 /// `Scheduler` impl can clone it on demand without runtime
 /// `OnceLock`-from-multi-thread gymnastics.
 static CMD_TX: Mutex<Option<Sender<WorkerCmd>>> = Mutex::new(None);
+
+/// A `RafPulse` has been posted and not yet handled.
+static PULSE_QUEUED: AtomicBool = AtomicBool::new(false);
 
 /// Monotonic id allocator for both timer and raf entries.
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -190,7 +199,12 @@ pub(crate) fn install_with(proxy: impl Fn(AppEvent) + Clone + Send + 'static) {
 /// thread. On a missed deadline (e.g. the closure was cancelled
 /// before fire), the main thread's drain step is a no-op.
 fn worker_main(rx: mpsc::Receiver<WorkerCmd>, proxy: impl Fn(AppEvent)) {
-    let mut raf = RafPulse { active: false, next: Instant::now(), period: crate::pacing::FOCUSED_RAF };
+    let mut raf = RafPulse {
+        active: false,
+        next: Instant::now(),
+        period: crate::pacing::refresh_interval(None),
+        now: false,
+    };
     let mut timers: Vec<(Instant, u64)> = Vec::new();
 
     loop {
@@ -221,10 +235,10 @@ fn worker_main(rx: mpsc::Receiver<WorkerCmd>, proxy: impl Fn(AppEvent)) {
             proxy(AppEvent::SchedTick);
         }
 
-        // Raf pulse: send one wake per period while active.
-        if raf.active && now >= raf.next {
+        // Raf pulse: send one wake per period (or display tick) while
+        // active.
+        if raf.take_pulse(now) && !PULSE_QUEUED.swap(true, Ordering::AcqRel) {
             proxy(AppEvent::RafPulse);
-            raf.next = now + raf.period;
         }
 
         // Compute next wake. min(next_timer, next_raf if active).
@@ -262,6 +276,24 @@ struct RafPulse {
     active: bool,
     next: Instant,
     period: Duration,
+    /// A display tick asked for a pulse at once.
+    now: bool,
+}
+
+impl RafPulse {
+    /// Whether to pulse at `now`; books the next one if so.
+    fn take_pulse(&mut self, now: Instant) -> bool {
+        let ticked = std::mem::take(&mut self.now);
+        if !self.active || !(ticked || now >= self.next) {
+            return false;
+        }
+        self.next = if ticked {
+            now + self.period
+        } else {
+            crate::pacing::next_pulse(self.next, now, self.period)
+        };
+        true
+    }
 }
 
 /// Apply one worker command.
@@ -278,7 +310,12 @@ fn requeue(cmd: WorkerCmd, timers: &mut Vec<(Instant, u64)>, raf: &mut RafPulse)
         WorkerCmd::EnableRaf => {
             if !raf.active {
                 raf.active = true;
-                raf.next = Instant::now();
+                // The next frame, not this instant. A client that
+                // re-registers from its own frame keeps the booked one.
+                let now = Instant::now();
+                if raf.next <= now {
+                    raf.next = now + raf.period;
+                }
             }
         }
         WorkerCmd::DisableRaf => raf.active = false,
@@ -290,13 +327,26 @@ fn requeue(cmd: WorkerCmd, timers: &mut Vec<(Instant, u64)>, raf: &mut RafPulse)
             }
             raf.period = period;
         }
+        #[cfg(any(target_os = "macos", test))]
+        WorkerCmd::DisplayTick => raf.now = true,
     }
+}
+
+/// The display began a frame (macOS `CADisplayLink`): pulse the raf clients.
+#[cfg(target_os = "macos")]
+pub(crate) fn display_tick() {
+    send(WorkerCmd::DisplayTick);
 }
 
 /// Run `raf_loop` clients `period` apart from now on.
 pub(crate) fn set_raf_period(period: Duration) {
+    send(WorkerCmd::RafPeriod(period));
+}
+
+/// Send the worker a command, if it is running.
+fn send(cmd: WorkerCmd) {
     if let Some(tx) = CMD_TX.lock().unwrap().clone() {
-        let _ = tx.send(WorkerCmd::RafPeriod(period));
+        let _ = tx.send(cmd);
     }
 }
 
@@ -357,6 +407,7 @@ fn run_microtasks() {
 /// a raf loop feed itself, since its write schedules a 0 ms flush timer
 /// whose wake ran the loop again, as fast as the main thread could spin.
 pub(crate) fn tick_rafs() {
+    PULSE_QUEUED.store(false, Ordering::Release);
     // Tick every active raf client. The closure is `FnMut`, so we
     // need a mutable borrow per call — but a borrow held across
     // every closure would prevent the closure from registering new
@@ -447,12 +498,23 @@ impl Scheduler for WinitScheduler {
         &self,
         f: Box<dyn FnOnce() + 'static>,
     ) -> Box<dyn ScheduleHandle> {
-        // Match the rest of the framework's scheduler impls — one
-        // animation frame ≈ 16 ms. The worker may signal sooner
-        // if a timer is due before the next raf pulse; either way
-        // the closure fires once. Routes through `after_ms`, so the
-        // post-dispatch hook wrap below covers frame one-shots too.
-        self.after_ms(16, f)
+        // A one-shot raf client, so it runs on the next pulse: the
+        // display's next frame, not a fixed delay.
+        let alive = Rc::new(Cell::new(true));
+        let done = alive.clone();
+        let mut once = Some(f);
+        add_raf(
+            alive,
+            Box::new(move || {
+                if let Some(f) = once.take() {
+                    f();
+                    render_wgpu::dispatch_hook::fire_dispatch_hook();
+                }
+                // After `f`: one that asks for the next frame keeps the
+                // pulse running.
+                retire_raf(&done);
+            }),
+        )
     }
 
     fn after_ms(
@@ -472,40 +534,61 @@ impl Scheduler for WinitScheduler {
     }
 
     fn raf_loop(&self, f: Box<dyn FnMut() + 'static>) -> Box<dyn ScheduleHandle> {
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let alive = Rc::new(Cell::new(true));
         // Post-dispatch hook per iteration (animation ticks that stage
         // writes — e.g. an author `raf_loop` driving a signal). Same
         // rationale as `after_ms`; deduped downstream, so a running
         // loop costs at most one queued flush per drain.
-        let f = {
-            let mut f = f;
+        let mut f = f;
+        add_raf(
+            Rc::new(Cell::new(true)),
             Box::new(move || {
                 f();
                 render_wgpu::dispatch_hook::fire_dispatch_hook();
-            })
-        };
-        MAIN_QUEUE.with(|q| {
-            q.borrow_mut().rafs.push(RafEntry {
-                id,
-                f,
-                alive: alive.clone(),
-            });
-        });
-        // Bump the live-raf count first; if we were the first client,
-        // signal the worker to start pulsing. The strict ordering
-        // matters when two clients register in quick succession —
-        // a fetch_add ≥ 1 by another thread before our send would
-        // also have signalled, but Worker treats EnableRaf as
-        // idempotent so double-signal is fine.
-        let prev = RAF_COUNT.fetch_add(1, Ordering::SeqCst);
-        if prev == 0 {
-            if let Some(tx) = CMD_TX.lock().unwrap().clone() {
-                let _ = tx.send(WorkerCmd::EnableRaf);
-            }
-        }
-        Box::new(RafHandle { id, alive })
+            }),
+        )
     }
+}
+
+/// Register a raf client and start the pulse if it is the first.
+fn add_raf(alive: Rc<Cell<bool>>, f: Box<dyn FnMut() + 'static>) -> Box<dyn ScheduleHandle> {
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    MAIN_QUEUE.with(|q| {
+        q.borrow_mut().rafs.push(RafEntry {
+            id,
+            f,
+            alive: alive.clone(),
+        });
+    });
+    // Bump the live-raf count first; if we were the first client,
+    // signal the worker to start pulsing. The strict ordering
+    // matters when two clients register in quick succession —
+    // a fetch_add ≥ 1 by another thread before our send would
+    // also have signalled, but Worker treats EnableRaf as
+    // idempotent so double-signal is fine.
+    let prev = RAF_COUNT.fetch_add(1, Ordering::SeqCst);
+    if prev == 0 {
+        send(WorkerCmd::EnableRaf);
+    }
+    #[cfg(target_os = "macos")]
+    crate::display_link::set_clients(true);
+    Box::new(RafHandle { id, alive })
+}
+
+/// Mark a raf client dead and stop the pulse if it was the last.
+/// Idempotent: cancel-then-drop, or a one-shot's handle dropped after it
+/// ran, must not count down twice. `false` if it was dead already.
+fn retire_raf(alive: &Cell<bool>) -> bool {
+    if !alive.replace(false) {
+        return false;
+    }
+    if RAF_COUNT.fetch_sub(1, Ordering::SeqCst) == 1 {
+        send(WorkerCmd::DisableRaf);
+        // Not tracked by the count above: it is process-wide, and the
+        // link is this thread's.
+        #[cfg(target_os = "macos")]
+        crate::display_link::set_clients(false);
+    }
+    true
 }
 
 /// Handle returned from `after_ms` / `schedule_microtask` /
@@ -555,17 +638,8 @@ struct RafHandle {
 
 impl ScheduleHandle for RafHandle {
     fn cancel(&mut self) {
-        // Idempotent: subsequent `cancel` calls (cancel-then-drop,
-        // double drop) shouldn't decrement the count twice.
-        if !self.alive.get() {
+        if !retire_raf(&self.alive) {
             return;
-        }
-        self.alive.set(false);
-        let prev = RAF_COUNT.fetch_sub(1, Ordering::SeqCst);
-        if prev == 1 {
-            if let Some(tx) = CMD_TX.lock().unwrap().clone() {
-                let _ = tx.send(WorkerCmd::DisableRaf);
-            }
         }
         // During tick_rafs the local snapshot owns the entry and checks
         // alive. Otherwise remove it now and release captures outside the borrow.
@@ -651,20 +725,63 @@ mod tests {
         clear_dispatch_hook();
     }
 
-    /// `after_animation_frame` routes through `after_ms`, so frame
-    /// one-shots (animation ticks that stage writes) get the hook too.
+    /// Frame one-shots (animation ticks that stage writes) get the hook
+    /// too.
     #[test]
     fn after_animation_frame_fires_hook() {
         install_dispatch_hook(log_hook);
         let handle = WinitScheduler.after_animation_frame(Box::new(|| {
             LOG.with(|l| l.borrow_mut().push("cb"));
         }));
-        // The 16 ms deadline is in the future; force it due by waiting.
-        std::thread::sleep(Duration::from_millis(20));
-        drain_due();
+        tick_rafs();
         assert_eq!(take_log(), vec!["cb", "hook"]);
         drop(handle);
         clear_dispatch_hook();
+    }
+
+    /// Regression for #4141: `after_animation_frame` was a fixed 16 ms
+    /// timer, so it ran at 60 Hz whatever the display. It runs once, on
+    /// the next pulse.
+    #[test]
+    fn regression_4141_after_animation_frame_waited_16ms_not_a_frame() {
+        clear_dispatch_hook();
+        let frames: Rc<RefCell<Vec<u8>>> = Rc::default();
+        let f = frames.clone();
+        let next: Rc<RefCell<Option<Box<dyn ScheduleHandle>>>> = Rc::default();
+        let n = next.clone();
+        let first = WinitScheduler.after_animation_frame(Box::new(move || {
+            f.borrow_mut().push(1);
+            let f = f.clone();
+            *n.borrow_mut() = Some(WinitScheduler.after_animation_frame(Box::new(move || f.borrow_mut().push(2))));
+        }));
+        let mut cancelled = WinitScheduler.after_animation_frame(Box::new(|| panic!("cancelled")));
+        cancelled.cancel();
+        assert!(frames.borrow().is_empty(), "not before a frame");
+        tick_rafs();
+        assert_eq!(*frames.borrow(), vec![1], "one asked for inside a frame waits for the next");
+        tick_rafs();
+        tick_rafs();
+        assert_eq!(*frames.borrow(), vec![1, 2], "each runs once");
+        MAIN_QUEUE.with(|q| assert!(q.borrow().rafs.is_empty()));
+        drop(first);
+    }
+
+    /// A display tick pulses at once and puts the backstop timer off; with
+    /// no client it pulses nothing.
+    #[test]
+    fn a_display_tick_pulses_and_puts_the_timer_off() {
+        let t0 = Instant::now();
+        let period = Duration::from_millis(50);
+        let mut raf = RafPulse { active: true, next: t0 + period, period, now: false };
+        let mut timers = Vec::new();
+        assert!(!raf.take_pulse(t0));
+        requeue(WorkerCmd::DisplayTick, &mut timers, &mut raf);
+        assert!(raf.take_pulse(t0 + Duration::from_millis(8)));
+        assert_eq!(raf.next, t0 + Duration::from_millis(58));
+        assert!(!raf.take_pulse(t0 + Duration::from_millis(9)), "one tick, one pulse");
+        raf.active = false;
+        requeue(WorkerCmd::DisplayTick, &mut timers, &mut raf);
+        assert!(!raf.take_pulse(t0 + Duration::from_secs(1)));
     }
 
     /// Every `raf_loop` iteration fires the hook (per-frame author code

@@ -8,7 +8,12 @@
 //!
 //! A window that is not in front draws at most [`UNFOCUSED_FRAME`] apart,
 //! and one that is covered at most [`HIDDEN_FRAME`] apart, as browsers
-//! slow a background tab. In both the `raf_loop` pulse slows to
+//! slow a background tab.
+//!
+//! The `raf_loop` pulse (which also runs `after_animation_frame`) of a
+//! window in front follows the display: on macOS 14+ a `CADisplayLink`
+//! (`display_link`), elsewhere a timer at the current monitor's refresh
+//! rate ([`refresh_interval`]). In a background window the pulse slows to
 //! [`UNFOCUSED_FRAME`] ([`FramePacer::raf_period`]): animation clocks step
 //! less often, but still in real time, so an animation a covered window
 //! starts (a Robot run on a window behind others) ends when it should.
@@ -28,10 +33,30 @@ pub(crate) const UNFOCUSED_FRAME: Duration = Duration::from_millis(50);
 /// seen (its surface reports `Occluded` and the frame is skipped).
 pub(crate) const HIDDEN_FRAME: Duration = Duration::from_secs(1);
 
-/// The `raf_loop` pulse of a focused window. Displays run at 60 to 120
-/// Hz; the animation clock measures real time between steps, so the
-/// exact rate only sets how smooth they are.
-pub(crate) const FOCUSED_RAF: Duration = Duration::from_millis(16);
+/// The refresh rate assumed when the platform reports none, in mHz.
+const FALLBACK_REFRESH_MHZ: u32 = 60_000;
+
+/// The time between two refreshes of a display running at `millihertz`
+/// (winit's `refresh_rate_millihertz`). A missing or implausible rate
+/// (under 10 Hz, over 1000 Hz) counts as 60 Hz.
+pub(crate) fn refresh_interval(millihertz: Option<u32>) -> Duration {
+    let mhz = millihertz
+        .filter(|m| (10_000..=1_000_000).contains(m))
+        .unwrap_or(FALLBACK_REFRESH_MHZ);
+    Duration::from_nanos(1_000_000_000_000 / u64::from(mhz))
+}
+
+/// When the pulse after the one due at `due`, sent at `now`, is due. Keeps
+/// to the period's grid, so a late wake doesn't slow the rate; a pulse
+/// more than a period late starts a new grid instead of bursting.
+pub(crate) fn next_pulse(due: Instant, now: Instant, period: Duration) -> Instant {
+    let next = due + period;
+    if next > now {
+        next
+    } else {
+        now + period
+    }
+}
 
 /// How long after input to the window its frames go unthrottled.
 pub(crate) const INPUT_GRACE: Duration = Duration::from_millis(250);
@@ -63,6 +88,10 @@ pub(crate) struct FramePacer {
     /// The surface skipped the last frame drawn, so what is on screen is
     /// stale until a frame is presented.
     owed: bool,
+    /// The current monitor's refresh interval.
+    refresh: Duration,
+    /// A display link paces the pulse of a window in front.
+    display_link: bool,
     /// Frame requests made, for tests and diagnostics.
     asked: u64,
 }
@@ -76,6 +105,8 @@ impl Default for FramePacer {
             last_frame: None,
             deferred: None,
             owed: false,
+            refresh: refresh_interval(None),
+            display_link: false,
             asked: 0,
         }
     }
@@ -88,6 +119,30 @@ impl FramePacer {
 
     pub(crate) fn set_visible(&mut self, visible: bool) {
         self.visible = visible;
+    }
+
+    /// The window's monitor refreshes at `millihertz`. Returns whether
+    /// that changes the refresh interval.
+    pub(crate) fn set_refresh(&mut self, millihertz: Option<u32>) -> bool {
+        let refresh = refresh_interval(millihertz);
+        std::mem::replace(&mut self.refresh, refresh) != refresh
+    }
+
+    /// A display link now pulses the window while it is in front.
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn use_display_link(&mut self) {
+        self.display_link = true;
+    }
+
+    /// Whether a display link paces this window, so its monitor's refresh
+    /// rate need not be read.
+    pub(crate) fn has_display_link(&self) -> bool {
+        self.display_link
+    }
+
+    /// Focused and not covered.
+    pub(crate) fn in_front(&self) -> bool {
+        self.focused && self.visible
     }
 
     /// Input reached the window (pointer, wheel, keys).
@@ -112,10 +167,12 @@ impl FramePacer {
         }
     }
 
-    /// The period the scheduler's `raf_loop` pulse should run at.
+    /// The period the scheduler's `raf_loop` pulse timer should run at.
+    /// Under a display link the timer is only the backstop for a silent
+    /// link: each link tick puts it off again.
     pub(crate) fn raf_period(&self) -> Duration {
-        if self.focused && self.visible {
-            FOCUSED_RAF
+        if self.in_front() && !self.display_link {
+            self.refresh
         } else {
             UNFOCUSED_FRAME
         }
@@ -216,7 +273,63 @@ mod tests {
         assert_eq!(p.ask(t0), Ask::Now);
         p.drew(t0);
         assert_eq!(p.ask(t0 + ms(1)), Ask::Now);
-        assert_eq!(p.raf_period(), FOCUSED_RAF);
+        assert_eq!(p.raf_period(), refresh_interval(None));
+    }
+
+    /// Regression for #4141: a focused window's animation frames came from
+    /// a fixed 16 ms timer, about 60 Hz on a 120 Hz display.
+    #[test]
+    fn regression_4141_focused_window_animated_at_60hz_on_a_120hz_display() {
+        let mut p = FramePacer::default();
+        assert!(p.set_refresh(Some(120_000)));
+        assert_eq!(p.raf_period(), Duration::from_nanos(8_333_333));
+    }
+
+    #[test]
+    fn refresh_rate_to_interval() {
+        assert_eq!(refresh_interval(Some(60_000)), Duration::from_nanos(16_666_666));
+        assert_eq!(refresh_interval(Some(143_981)), Duration::from_nanos(6_945_360));
+        for unknown in [None, Some(0), Some(5_000), Some(u32::MAX)] {
+            assert_eq!(refresh_interval(unknown), refresh_interval(Some(60_000)), "{unknown:?}");
+        }
+    }
+
+    #[test]
+    fn the_pulse_follows_a_move_to_another_monitor() {
+        let mut p = FramePacer::default();
+        assert!(p.set_refresh(Some(120_000)));
+        assert!(!p.set_refresh(Some(120_000)), "same monitor, nothing to tell the scheduler");
+        assert!(p.set_refresh(Some(60_000)));
+        assert_eq!(p.raf_period(), refresh_interval(Some(60_000)));
+    }
+
+    #[test]
+    fn a_background_window_ignores_the_refresh_rate() {
+        let mut p = FramePacer::default();
+        p.set_refresh(Some(120_000));
+        p.set_focused(false);
+        assert_eq!(p.raf_period(), UNFOCUSED_FRAME);
+        p.set_focused(true);
+        p.set_visible(false);
+        assert_eq!(p.raf_period(), UNFOCUSED_FRAME);
+        p.set_visible(true);
+        assert_eq!(p.raf_period(), refresh_interval(Some(120_000)));
+    }
+
+    #[test]
+    fn under_a_display_link_the_timer_is_only_a_backstop() {
+        let mut p = FramePacer::default();
+        p.use_display_link();
+        p.set_refresh(Some(120_000));
+        assert_eq!(p.raf_period(), UNFOCUSED_FRAME);
+    }
+
+    #[test]
+    fn late_wakes_do_not_slow_the_pulse() {
+        let t0 = Instant::now();
+        let period = ms(8);
+        assert_eq!(next_pulse(t0, t0 + ms(2), period), t0 + ms(8), "on the grid");
+        assert_eq!(next_pulse(t0, t0 + ms(30), period), t0 + ms(38), "far behind: no burst");
     }
 
     /// Regression for #2840: a visible window behind another app's drew

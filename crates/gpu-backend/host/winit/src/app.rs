@@ -1149,6 +1149,28 @@ impl App {
         }
     }
 
+    /// Point the `raf_loop` pulse at the pacer's current rate.
+    fn apply_pacing(&self) {
+        crate::scheduler::set_raf_period(self.pacer.raf_period());
+        #[cfg(target_os = "macos")]
+        crate::display_link::set_foreground(self.pacer.in_front());
+    }
+
+    /// Read the refresh rate of the monitor the window is on, which pulses
+    /// it where no display link does.
+    fn sync_refresh(&mut self) {
+        if self.pacer.has_display_link() {
+            return;
+        }
+        let Some(window) = self.window.as_ref() else {
+            return;
+        };
+        let rate = window.current_monitor().and_then(|m| m.refresh_rate_millihertz());
+        if self.pacer.set_refresh(rate) {
+            self.apply_pacing();
+        }
+    }
+
     /// The window moved to or from the front, or was covered or shown:
     /// pace frames and the `raf_loop` pulse for its new state.
     /// A frame the surface skipped while the window was covered or still
@@ -1157,7 +1179,8 @@ impl App {
     ///
     /// Returns whether it asked for a frame.
     fn window_state_changed(&mut self) -> bool {
-        crate::scheduler::set_raf_period(self.pacer.raf_period());
+        self.sync_refresh();
+        self.apply_pacing();
         let draw = self.pacer.take_owed(std::time::Instant::now());
         if draw {
             self.ask_redraw();
@@ -1184,6 +1207,9 @@ impl App {
     /// what a resize does at once.
     fn redraw(&mut self) {
         self.pacer.drew(std::time::Instant::now());
+        // Wayland reports no `Moved`: a drawn frame is where a change of
+        // monitor shows.
+        self.sync_refresh();
         // Runtime-server tick: pulls inbound commands +
         // applies them through the shared backend the
         // renderer is about to read, sends RequestFrame so
@@ -1668,6 +1694,12 @@ impl ApplicationHandler<AppEvent> for App {
             }
         };
         self.window = Some(window.clone());
+        // A check run's hidden window is on no display, so its link would
+        // never tick.
+        #[cfg(target_os = "macos")]
+        if self.check.is_none() && mac::surface_view(&window).is_some_and(crate::display_link::attach) {
+            self.pacer.use_display_link();
+        }
         // Chrome SDKs (menu bar, toolbar, app icon) reach the window
         // through runtime-shared. Before the mount, so the root finds it.
         runtime_shared::backend::install_main_window(native_window(&window));
@@ -1848,7 +1880,8 @@ impl ApplicationHandler<AppEvent> for App {
             use runtime_shared::app_state::{report, AppStateChange};
             let focused = self.window.as_ref().map_or(true, |w| w.has_focus());
             self.pacer.set_focused(focused);
-            crate::scheduler::set_raf_period(self.pacer.raf_period());
+            self.sync_refresh();
+            self.apply_pacing();
             report(AppStateChange::PrimaryPointer(runtime_shared::app_state::PointerKind::Fine));
             report(AppStateChange::Focused(focused));
             render_wgpu::newcore::schedule_flush();
@@ -2053,7 +2086,10 @@ impl ApplicationHandler<AppEvent> for App {
                     gpu.present_with_transaction(false);
                 }
             }
+            // Another monitor may refresh at another rate.
+            WindowEvent::Moved(_) => self.sync_refresh(),
             WindowEvent::ScaleFactorChanged { .. } => {
+                self.sync_refresh();
                 // The underlying surface gets reconfigured via the
                 // following Resized event; nothing to do here. The
                 // viewport is derived from physical px so it

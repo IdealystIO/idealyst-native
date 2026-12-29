@@ -10,6 +10,9 @@
 //!   (`install_keyframe_animation`, opacity 1 → 0.25 over 900 ms,
 //!   autoreversed), which the host steps only as often as it needs.
 //! - `caret`: a focused text input, its caret blinking.
+//! - `rate`: the `pulse` dot, printing each second how many times its
+//!   `raf_loop` ran (the display's refresh rate for a window in front).
+//!   Exits after six seconds.
 //!
 //! Read the cost from outside: the process's `accumulatedGPUTime` in
 //! `ioreg -l` (macOS) and its CPU time in `ps`.
@@ -58,6 +61,31 @@ fn main() {
                 let anim = raf_loop(move || {
                     let t = started.elapsed().as_secs_f32();
                     opacity.set(0.5 + 0.5 * (t * std::f32::consts::TAU).cos());
+                });
+                std::mem::forget(anim);
+                root.child(view().style(move || StyleRules {
+                    opacity: Some(Tokenized::Literal(opacity.get())),
+                    ..dot_style()
+                }))
+                .build()
+            }
+            "rate" => {
+                let opacity = signal(1.0f32);
+                let started = Instant::now();
+                let (mut since, mut ticks, mut seconds) = (started, 0u32, 0u32);
+                let anim = raf_loop(move || {
+                    let t = started.elapsed().as_secs_f32();
+                    opacity.set(0.5 + 0.5 * (t * std::f32::consts::TAU).cos());
+                    ticks += 1;
+                    let elapsed = since.elapsed().as_secs_f32();
+                    if elapsed >= 1.0 {
+                        println!("raf_loop: {:.1} frames/s", ticks as f32 / elapsed);
+                        (since, ticks) = (Instant::now(), 0);
+                        seconds += 1;
+                        if seconds == 6 {
+                            std::process::exit(0);
+                        }
+                    }
                 });
                 std::mem::forget(anim);
                 root.child(view().style(move || StyleRules {

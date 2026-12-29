@@ -8,6 +8,21 @@
 //! Variant crates (`variant-phone`, `-tablet`, `-tv`) call [`run`] /
 //! [`run_with`] with a [`DeviceProfile`].
 //!
+//! # Frame pacing
+//!
+//! While the window is in front, `raf_loop` and `after_animation_frame` run
+//! once per display refresh (120 Hz on ProMotion): from a `CADisplayLink`
+//! on macOS 14+, elsewhere from a timer at the current monitor's refresh
+//! rate. Both follow the window to another monitor. An unfocused or covered
+//! window is paced slower.
+//!
+//! A frame is drawn when the scene changes. Content that changed outside the
+//! scene (a worker thread finished a texture an app draws) asks with
+//! [`request_redraw`], from any thread, without waiting for a tick. It
+//! redraws; it runs no app code. To run code on the main thread when another
+//! thread is ready, await it in `runtime_shared::driver::spawn_detached`:
+//! the waker wakes the event loop at once.
+//!
 //! # Input methods
 //!
 //! While a text field that takes an input method is focused (any but a
@@ -35,6 +50,8 @@
 mod app;
 mod async_executor;
 mod check_run;
+#[cfg(target_os = "macos")]
+mod display_link;
 mod gpu;
 #[cfg(feature = "headless-robot")]
 pub mod headless;
@@ -55,3 +72,8 @@ pub use app::run_runtime_server;
 // The variant + user code consumes these via this crate so they
 // don't need a direct dependency on `render-api`.
 pub use render_api::DeviceProfile;
+
+/// Ask the window for a new frame, from any thread. Does nothing before
+/// [`run`] starts. A window behind another app's still draws at most 20
+/// frames a second.
+pub use render_wgpu::request_redraw;

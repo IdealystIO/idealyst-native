@@ -11,6 +11,15 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A focused `host-winit` window animates at its display's refresh rate**
+  (`host-winit`; #4141). `raf_loop` and `after_animation_frame` were paced by
+  a fixed 16 ms timer, about 60 Hz on a 120 Hz display. On macOS 14+ a
+  `CADisplayLink` drives them (measured: 117-120 frames a second on a
+  ProMotion display); elsewhere the current monitor's refresh rate does.
+  `after_animation_frame` now runs on the next frame instead of 16 ms later.
+  Unfocused and covered windows keep their slower pacing. New:
+  `host_winit::request_redraw()`, to ask for a frame from any thread.
+
 - **BREAKING: the GPU crates move from wgpu 29 to wgpu 30, and
   `canvas-vello` from vello 0.9 to 0.12** (`render-wgpu`, `gpu-surface`,
   `canvas-vello`, `canvas3d-wgpu` and the GPU hosts, major; #4133). An app

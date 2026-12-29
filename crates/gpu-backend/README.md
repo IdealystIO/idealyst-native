@@ -162,6 +162,26 @@ Open:
 - **Not yet run:** a physical iPhone or Android device, Android below
   API 30 (where the window resizes for the IME instead).
 
+## Frame pacing on the desktop (`host-winit`)
+
+While the window is in front, `raf_loop` and `after_animation_frame` run
+once per display refresh: 120 Hz on a ProMotion display. On macOS 14+ a
+`CADisplayLink` on the window's view drives them, on the display's own
+vsync; elsewhere (and on older macOS) a timer at the current monitor's
+refresh rate, 60 Hz when the platform reports none. Both follow the window
+to another monitor. A window behind another app's is paced at 20 frames a
+second and a covered one at 1, for the battery.
+
+A scene change asks for its own frame. When content changes outside the
+scene (a worker thread finished something the app draws), call
+`host_winit::request_redraw()` from any thread: the window redraws without
+waiting for a tick. It runs no app code; for that, await the other thread
+in `runtime_shared::driver::spawn_detached`, whose waker wakes the event
+loop at once.
+
+`cargo run -p host-winit --example idle_frames -- rate` prints the
+`raf_loop` rate a window gets.
+
 ## Checking a desktop GPU build: screenshot runs
 
 An agent or script checking a `host-winit` app (`host_winit::run` /
