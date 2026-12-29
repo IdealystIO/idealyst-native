@@ -189,6 +189,7 @@ fn is_element_vec(ty: &Type) -> bool {
 /// macros stop compiling against a newer catalog and the reverse. This
 /// names `PreviewEntry` only when `previews` is on, which only a
 /// runtime-core that ships the type can turn on.
+#[cfg(feature = "catalog")]
 pub(crate) fn registration(kind: &str, name: &str, symbol: &str) -> TokenStream2 {
     if symbol.is_empty() {
         return TokenStream2::new();
@@ -301,6 +302,7 @@ pub(crate) fn component_symbol(tag: &Ident, setup: Option<&Expr>) -> (TokenStrea
 /// than rendering on its own, so it gets none. Neither does one that returns
 /// `()` — a recipe for a plain function, which has nothing to render and
 /// whose `()` is no `IntoElement`.
+#[cfg(any(test, feature = "catalog"))]
 pub(crate) fn recipe_symbol(item_fn: &syn::ItemFn) -> (TokenStream2, String) {
     let returns_unit = match &item_fn.sig.output {
         syn::ReturnType::Default => true,
