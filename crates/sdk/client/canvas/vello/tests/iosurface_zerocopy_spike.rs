@@ -63,6 +63,7 @@ fn iosurface_backed_texture_receives_gpu_render() {
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         force_fallback_adapter: false,
+        apply_limit_buckets: false,
         compatible_surface: None,
     }))
     .expect("request_adapter");
@@ -107,6 +108,7 @@ fn iosurface_backed_texture_receives_gpu_render() {
             1,
             1,
             wgpu::hal::CopyExtent { width: W, height: H, depth: 1 },
+            None,
         )
     };
     let wgpu_tex = unsafe {
@@ -122,6 +124,7 @@ fn iosurface_backed_texture_receives_gpu_render() {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
             },
+            wgpu::TextureUses::UNINITIALIZED,
         )
     };
 

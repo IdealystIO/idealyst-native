@@ -827,7 +827,7 @@ impl RenderState {
         let _ = self.gpu.device.poll(wgpu::PollType::wait_indefinitely());
 
         // Strip row padding into a tightly-packed RGBA frame.
-        let data = slice.get_mapped_range();
+        let data = slice.get_mapped_range().expect("buffer was just mapped");
         let mut frame = Vec::with_capacity((unpadded_bpr as usize) * (h as usize));
         for row in 0..h {
             let start = (row * padded_bpr) as usize;
@@ -958,6 +958,7 @@ mod tests {
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             force_fallback_adapter: false,
+            apply_limit_buckets: false,
             compatible_surface: None,
         }))
         .ok()
@@ -1020,7 +1021,7 @@ mod tests {
         queue.submit([enc.finish()]);
         buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        let data = buffer.slice(..).get_mapped_range();
+        let data = buffer.slice(..).get_mapped_range().expect("buffer was just mapped");
         Some(data.to_vec())
     }
 
@@ -1352,6 +1353,7 @@ mod tests {
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             force_fallback_adapter: false,
+            apply_limit_buckets: false,
             compatible_surface: None,
         }))
         .ok()
@@ -1440,7 +1442,7 @@ mod tests {
         queue.submit([enc.finish()]);
         buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        let data = buffer.slice(..).get_mapped_range();
+        let data = buffer.slice(..).get_mapped_range().expect("buffer was just mapped");
         Some(data.to_vec())
     }
 
@@ -1521,6 +1523,7 @@ mod tests {
                 &wgpu::RequestAdapterOptions {
                     power_preference: wgpu::PowerPreference::HighPerformance,
                     force_fallback_adapter: false,
+                    apply_limit_buckets: false,
                     compatible_surface: None,
                 },
             ))
@@ -1664,7 +1667,7 @@ mod tests {
             self.queue.submit([enc.finish()]);
             buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
             let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
-            let data = buffer.slice(..).get_mapped_range();
+            let data = buffer.slice(..).get_mapped_range().expect("buffer was just mapped");
             data.to_vec()
         }
     }
@@ -2100,6 +2103,7 @@ mod tests {
         let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             force_fallback_adapter: false,
+            apply_limit_buckets: false,
             compatible_surface: None,
         })) else {
             eprintln!("skip: no GPU adapter");

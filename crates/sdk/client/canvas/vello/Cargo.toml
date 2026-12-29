@@ -14,7 +14,7 @@ license.workspace = true
 #
 # vello requires compute shaders (Metal / Vulkan / DX12 / WebGPU). On native
 # backends that's always available. On WEB it renders over wgpu's WebGPU backend
-# (wgpu 29 vendors its WebGPU bindings, so no `--cfg=web_sys_unstable_apis`
+# (wgpu 30 vendors its WebGPU bindings, so no `--cfg=web_sys_unstable_apis`
 # needed) — but WebGPU isn't universal, so `render_web.rs` decides per canvas at
 # runtime: a headless probe in `on_ready` commits the canvas to webgpu+vello or
 # falls back to Canvas2D (`canvas-native`'s rasterizer) on the same element. One
@@ -51,7 +51,7 @@ canvas-core = { workspace = true }
 # `CanvasProps.capture` `FrameWriter`. Thin, GPU-free currency crate.
 media-stream = { workspace = true }
 # CPU rasterizer behind the `cpu` feature. Same peniko 0.6 / kurbo 0.13 as
-# vello 0.9, so the encoder's conversions are shared. No multithreading (wasm
+# vello 0.12, so the encoder's conversions are shared. No multithreading (wasm
 # main thread; overlays are small).
 vello_cpu = { version = "0.3", optional = true, default-features = false, features = ["std", "u8_pipeline"] }
 # Surface bring-up, frame target, present blit and shared compositor (the
@@ -68,27 +68,27 @@ log = "0.4"
 # never crossing objc2 types with the backend. So vello is enabled on macOS AND
 # iOS (GPU canvas via Metal — same objc2-coexistence trick; iOS uses host Metal
 # which has f16/compute). Web uses wgpu's WebGPU backend (see the wasm32 block
-# below). Same wgpu major (29) the gpu-backend uses; vello 0.9 pins it too.
+# below). Same wgpu major (30) the gpu-backend uses; vello 0.12 pins it too.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-vello = "0.9"
-wgpu = "29"
+vello = "0.12"
+wgpu = "30"
 pollster = "0.4"
 # Registration downcasts the registry to this backend before probing
 # window surfaces. The renderer itself has no window or event loop.
 render-wgpu = { workspace = true }
 
 # Linux (GTK4): the GL-context adoption and present live in `gpu-surface`. This
-# crate's own Linux deps are for the zero-copy capture path below. wgpu 29's
+# crate's own Linux deps are for the zero-copy capture path below. wgpu 30's
 # `default` features include `gles`; the explicit feature is belt-and-suspenders.
 [target.'cfg(target_os = "linux")'.dependencies]
-wgpu = { version = "29", features = ["gles"] }
-wgpu-hal = { version = "29", features = ["gles"] }
+wgpu = { version = "30", features = ["gles"] }
+wgpu-hal = { version = "30", features = ["gles"] }
 # Zero-copy GPU capture on Linux (the dma-buf analog of macOS's IOSurface path):
 # export the vello GL render target as a dma-buf via `EGL_MESA_image_dma_buf_export`
 # and publish it as the stream's native source (no per-frame CPU readback). wgpu's
 # public API doesn't expose the raw GL texture name, so `native_capture_linux`
 # reaches through `wgpu-hal`'s GLES `TextureInner::Texture { raw: glow::Texture }`.
-# `glow` names that type (it's `wgpu-hal 29`'s own glow major, 0.17 — must match so
+# `glow` names that type (it's `wgpu-hal 30`'s own glow major, 0.17 — must match so
 # the `TextureInner` variant's `raw` field is the same `NativeTexture`). EGL entry
 # points are resolved through the GL proc-address loader (epoxy), not a separate
 # EGL link — see `native_capture_linux.rs`.
@@ -108,8 +108,8 @@ libc = "0.2"
 # `<canvas>` when WebGPU is unavailable. Path dep (not workspace) so this stays
 # a delegate-only edge.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-vello = "0.9"
-wgpu = { version = "29", default-features = false, features = ["webgpu", "wgsl"] }
+vello = "0.12"
+wgpu = { version = "30", default-features = false, features = ["webgpu", "wgsl"] }
 canvas-native = { path = "../native", default-features = false, version = "21.0.0", registry = "idealyst" }
 # A texture layer's native source is a `web_glue::dom::MediaStream` (what the
 # media SDKs publish). HYBRID-BRIDGE: wgpu — the layer `<video>` is a web-sys
@@ -161,7 +161,7 @@ backend-linux = { path = "../../../../backend/linux" }
 # texture (imported into the canvas wgpu device via `wgpu::Device::as_hal` +
 # `create_texture_from_hal`) and publish that IOSurface as the stream's native
 # source — no CPU readback, no swizzle. These are the SAME objc2 0.6-gen crates
-# wgpu-hal 29's Metal backend already uses (so the `ProtocolObject<dyn MTL*>`
+# wgpu-hal 30's Metal backend already uses (so the `ProtocolObject<dyn MTL*>`
 # types are ABI-identical with what `as_hal` hands back), and they coexist with
 # backend-macos's 0.5-gen (see the objc2-coexistence note above).
 [target.'cfg(target_os = "macos")'.dependencies]

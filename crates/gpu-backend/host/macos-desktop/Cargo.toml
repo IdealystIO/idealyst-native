@@ -36,8 +36,8 @@ runtime-shared = { workspace = true, features = ["async-driver"] }
 # `newcore` boot's accessor) and installs its render-loop driver
 # (behind the backend's `async-driver`).
 backend-macos = { workspace = true, features = ["async-driver"] }
-# Match host-ios-mobile's wgpu major (29), Metal backend.
-wgpu = { version = "29", default-features = false, features = ["metal", "wgsl"] }
+# Match host-ios-mobile's wgpu major (30), Metal backend.
+wgpu = { version = "30", default-features = false, features = ["metal", "wgsl"] }
 raw-window-handle = "0.6"
 # Drives the wgpu adapter / device request on its worker thread.
 pollster = "0.4"

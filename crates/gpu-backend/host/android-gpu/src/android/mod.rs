@@ -950,7 +950,7 @@ fn draw_frame(shell: &mut Shell) -> bool {
         vp.logical,
         (0.0, 0.0, vp.physical.0 as f32, vp.physical.1 as f32),
     );
-    tex.present();
+    gpu.queue.present(tex);
     shell.host.tick()
 }
 
@@ -972,6 +972,7 @@ fn request_device(instance: &wgpu::Instance) -> Result<Pending<Result<Device, St
                     power_preference: wgpu::PowerPreference::HighPerformance,
                     compatible_surface: None,
                     force_fallback_adapter: false,
+                    apply_limit_buckets: false,
                 }))
                 .map_err(|e| format!("no Vulkan adapter: {e}"))?;
                 // Exactly the adapter's limits: the emulator advertises

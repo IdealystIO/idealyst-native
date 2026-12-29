@@ -133,7 +133,7 @@ impl ImagePipeline {
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[Self::instance_layout()],
+                buffers: &[Some(Self::instance_layout())],
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {

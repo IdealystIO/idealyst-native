@@ -216,6 +216,7 @@ pub async fn mount(
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: Some(&surface),
             force_fallback_adapter: false,
+            apply_limit_buckets: false,
         }))
         .map_err(|_| MountError::NoAdapter)?;
         // Clamp requested limits to what the adapter advertises — a no-op
@@ -252,6 +253,7 @@ pub async fn mount(
     let config = wgpu::SurfaceConfiguration {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         format,
+        color_space: wgpu::SurfaceColorSpace::Auto,
         width: size.0.max(1),
         height: size.1.max(1),
         present_mode: wgpu::PresentMode::Fifo,
@@ -572,7 +574,7 @@ fn draw_frame(inner: &mut HostInner) {
             inner.config.height as f32,
         ),
     );
-    surface_tex.present();
+    inner.queue.present(surface_tex);
     if !inner.presented_once {
         inner.presented_once = true;
         eprintln!(

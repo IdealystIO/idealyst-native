@@ -415,6 +415,7 @@ async fn init_wgpu(
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: Some(&surface),
             force_fallback_adapter: false,
+            apply_limit_buckets: false,
         })
         .await
         .map_err(|_| MountError::NoAdapter)?;
@@ -442,6 +443,7 @@ async fn init_wgpu(
     let config = wgpu::SurfaceConfiguration {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         format,
+        color_space: wgpu::SurfaceColorSpace::Auto,
         width: clamped.0,
         height: clamped.1,
         present_mode: wgpu::PresentMode::Fifo,
@@ -650,7 +652,7 @@ fn paint(inner: &mut HostInner) -> bool {
             inner.config.height as f32,
         ),
     );
-    surface_tex.present();
+    inner.queue.present(surface_tex);
     true
 }
 

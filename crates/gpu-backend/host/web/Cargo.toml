@@ -45,14 +45,14 @@ runtime-scene = { workspace = true }
 # hand to `Renderer::render` come from the same crate; a major
 # mismatch resolves to two separate `wgpu-core`s and the type
 # graph stops linking. WebGL2 backend keeps the bridge robust
-# under any browser, same as before — wgpu 29 ships the same
+# under any browser, same as before — wgpu 30 ships the same
 # `webgl` feature flag.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # The embedding page host — `mount` reads its mounted world (the
 # `newcore` boot's accessor) and installs its render-loop driver
 # (behind backend-web's `async-driver`).
 backend-web = { workspace = true, features = ["async-driver"] }
-wgpu = { version = "29", default-features = false, features = ["webgl", "wgsl"] }
+wgpu = { version = "30", default-features = false, features = ["webgl", "wgsl"] }
 # A file dropped on the canvas crosses to web-glue (`bridge::from_bindgen`):
 # backend-web's `dropped_files` reads it as the `web_glue::dom::File` the
 # file-picker SDK streams. The page already links wasm-bindgen (wgpu).

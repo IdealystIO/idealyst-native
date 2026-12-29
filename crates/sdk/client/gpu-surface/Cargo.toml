@@ -43,7 +43,7 @@ runtime-world = { workspace = true }
 log = "0.4"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-wgpu = "29"
+wgpu = "30"
 pollster = "0.4"
 
 # Linux (GTK4): the `graphics` primitive lends a GL context (`GtkGLArea`)
@@ -51,15 +51,18 @@ pollster = "0.4"
 # `Adapter::new_external` and `GlBackendOptions` from `wgpu-types`, which `wgpu`
 # does not re-export.
 [target.'cfg(target_os = "linux")'.dependencies]
-wgpu = { version = "29", features = ["gles"] }
-wgpu-hal = { version = "29", features = ["gles"] }
-wgpu-types = "29"
+wgpu = { version = "30", features = ["gles"] }
+wgpu-hal = { version = "30", features = ["gles"] }
+wgpu-types = "30"
 
 # Web: wgpu over the browser's WebGPU (plus WebGL2 with the `webgl` feature).
 # wgpu itself links wasm-bindgen/web-sys, so this crate is HYBRID-BRIDGE: wgpu
 # (see docs/proposals/own-web-bindings.md); keep it an opt-in dependency.
+# 30.0.2 is the first wgpu whose WebGPU surface capabilities list
+# `PreMultiplied`, which `choose_alpha_mode` picks; an older one would leave the
+# canvas opaque.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wgpu = { version = "29", default-features = false, features = ["webgpu", "wgsl"] }
+wgpu = { version = "30.0.2", default-features = false, features = ["webgpu", "wgsl"] }
 raw-window-handle = "0.6"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
@@ -78,9 +81,9 @@ web-sys = { version = "0.3", features = [
 ] }
 
 # Shader-variant validation tests parse + validate the generated WGSL with the
-# same naga major wgpu 29 uses.
+# same naga major wgpu 30 uses.
 [dev-dependencies]
-naga = { version = "29", features = ["wgsl-in"] }
+naga = { version = "30", features = ["wgsl-in"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 # `pop_error_scope` is async; tests block on it.
@@ -95,3 +98,11 @@ backend-linux = { path = "../../../backend/linux" }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"
+# `tests/web_present.rs` builds its own canvas and reads it back through a 2D
+# one.
+web-sys = { version = "0.3", features = [
+    "CanvasRenderingContext2d",
+    "HtmlElement",
+    "ImageData",
+    "Node",
+] }

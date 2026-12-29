@@ -38,10 +38,10 @@ backend-linux = { workspace = true }
 log = "0.4"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# Same wgpu major (29) every other GPU consumer in the workspace pins.
+# Same wgpu major (30) every other GPU consumer in the workspace pins.
 # `gles` is the only backend that can adopt an existing GL context;
 # `wgpu-hal` is a direct dep because `wgpu::hal` re-exports the generic
 # API but not the `gles::Adapter::new_external` constructor.
-wgpu = { version = "29", default-features = false, features = ["gles", "wgsl"] }
-wgpu-hal = { version = "29", features = ["gles"] }
-wgpu-types = "29"
+wgpu = { version = "30", default-features = false, features = ["gles", "wgsl"] }
+wgpu-hal = { version = "30", features = ["gles"] }
+wgpu-types = "30"

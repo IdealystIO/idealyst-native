@@ -5,7 +5,7 @@
 //!
 //! It walks the same op list as [`encode_scene`](crate::encode::encode_scene)
 //! with the same conversions (paths, brushes, strokes, blend modes are shared
-//! — vello 0.9 and vello_cpu 0.3 both speak peniko 0.6 / kurbo 0.13), so the
+//! — vello 0.12 and vello_cpu 0.3 both speak peniko 0.6 / kurbo 0.13), so the
 //! pixels match the GPU path up to rasterizer anti-aliasing (CLAUDE.md §7).
 //!
 //! Retained layers (`DrawOp::Layer` / `LayerCached`) keep their op logs here

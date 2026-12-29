@@ -554,11 +554,14 @@ fn wrap_framebuffer(inner: &HostInner) -> Option<wgpu::Texture> {
             _ => return None,
         }
     };
-    // SAFETY: `hal_texture` was just built from this device.
+    // SAFETY: `hal_texture` was just built from this device. `UNINITIALIZED`
+    // lets wgpu discard what GTK left in the attachment; the blit covers it all.
     Some(unsafe {
-        inner
-            .device
-            .create_texture_from_hal::<wgpu_hal::api::Gles>(hal_texture, &desc)
+        inner.device.create_texture_from_hal::<wgpu_hal::api::Gles>(
+            hal_texture,
+            &desc,
+            wgpu::TextureUses::UNINITIALIZED,
+        )
     })
 }
 

@@ -364,7 +364,7 @@ impl MeshRenderer {
                 step_mode: wgpu::VertexStepMode::Vertex,
                 attributes: &wgpu::vertex_attr_array![3 => Uint16x4, 4 => Float32x4],
             };
-            let buffers = [base, skin];
+            let buffers = [Some(base), Some(skin)];
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("canvas3d-mesh-pipeline"),
                 layout: Some(layout),
@@ -412,11 +412,11 @@ impl MeshRenderer {
                 vertex: wgpu::VertexState {
                     module: shader,
                     entry_point: Some("vs_main"),
-                    buffers: &[wgpu::VertexBufferLayout {
+                    buffers: &[Some(wgpu::VertexBufferLayout {
                         array_stride: 12,
                         step_mode: wgpu::VertexStepMode::Vertex,
                         attributes: &wgpu::vertex_attr_array![0 => Float32x3],
-                    }],
+                    })],
                     compilation_options: Default::default(),
                 },
                 fragment: Some(wgpu::FragmentState {

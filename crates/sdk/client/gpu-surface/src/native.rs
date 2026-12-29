@@ -46,6 +46,7 @@ pub fn adapter_meets_default(req: Requirements, label: &str) -> bool {
     let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         force_fallback_adapter: false,
+        apply_limit_buckets: false,
         compatible_surface: None,
     })) else {
         log::warn!("{label}: no GPU adapter — not registering");
@@ -161,6 +162,7 @@ impl GpuSurface {
                     pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
                         power_preference: wgpu::PowerPreference::HighPerformance,
                         force_fallback_adapter: false,
+                        apply_limit_buckets: false,
                         compatible_surface: Some(&surf),
                     }))
                     .ok()?;
@@ -175,11 +177,12 @@ impl GpuSurface {
                 let alpha_mode = if composed.is_some() {
                     composition_alpha_mode(&caps.alpha_modes)
                 } else {
-                    choose_alpha_mode(&caps.alpha_modes, false)
+                    choose_alpha_mode(&caps.alpha_modes)
                 };
                 let config = wgpu::SurfaceConfiguration {
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                     format,
+                    color_space: wgpu::SurfaceColorSpace::Auto,
                     width: w,
                     height: h,
                     present_mode: wgpu::PresentMode::AutoVsync,
@@ -234,6 +237,7 @@ impl GpuSurface {
                     let config = wgpu::SurfaceConfiguration {
                         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                         format: FRAMEBUFFER_FORMAT,
+                        color_space: wgpu::SurfaceColorSpace::Auto,
                         width: w,
                         height: h,
                         present_mode: wgpu::PresentMode::AutoVsync,
@@ -395,7 +399,7 @@ impl GpuSurface {
     /// submitting the encoder that recorded the blit.
     pub fn finish_present(&self, frame: PresentFrame) {
         match frame {
-            PresentFrame::Surface(t) => t.present(),
+            PresentFrame::Surface(t) => self.queue.present(t),
             // GL (GTK4): tell the backend the framebuffer is ready so GTK runs
             // its render pass (queue_render), which runs `GlPresent::blit_to_fbo`.
             #[cfg(target_os = "linux")]
@@ -781,8 +785,15 @@ fn wrap_framebuffer(
             _ => return None,
         }
     };
-    // SAFETY: `hal_texture` was just built from this device.
-    Some(unsafe { device.create_texture_from_hal::<wgpu_hal::api::Gles>(hal_texture, &desc) })
+    // SAFETY: `hal_texture` was just built from this device. `UNINITIALIZED`
+    // lets wgpu discard what GTK left in the attachment; the blit covers it all.
+    Some(unsafe {
+        device.create_texture_from_hal::<wgpu_hal::api::Gles>(
+            hal_texture,
+            &desc,
+            wgpu::TextureUses::UNINITIALIZED,
+        )
+    })
 }
 
 #[cfg(target_os = "linux")]

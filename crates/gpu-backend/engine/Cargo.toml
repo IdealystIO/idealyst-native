@@ -74,9 +74,9 @@ runtime-world = { workspace = true }
 runtime-scene = { workspace = true }
 runtime-vocabulary = { workspace = true }
 
-# Wgpu pipelines. No platform deps come along. `wgpu 29` is
+# Wgpu pipelines. No platform deps come along. `wgpu 30` is
 # required for Blitz's vello renderer.
-wgpu = "29"
+wgpu = "30"
 # Fonts, shaping, line layout and glyph images; the atlas and the
 # glyph draw are this crate's (`text_draw`).
 render-text = { workspace = true }

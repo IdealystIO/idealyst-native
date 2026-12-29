@@ -34,9 +34,9 @@ runtime-shared = { workspace = true, features = ["async-driver"] }
 # The embedding app's backend — `mounted_world()` hands this embed the
 # same world, so one flush driver commits both trees.
 backend-windows = { workspace = true }
-# Match host-macos-desktop's wgpu major (29); DX12 is the native
+# Match host-macos-desktop's wgpu major (30); DX12 is the native
 # first-class backend on Windows, `wgsl` for the engine's shaders.
-wgpu = { version = "29", default-features = false, features = ["dx12", "wgsl"] }
+wgpu = { version = "30", default-features = false, features = ["dx12", "wgsl"] }
 raw-window-handle = "0.6"
 # Drives the wgpu adapter / device request on its worker thread.
 pollster = "0.4"

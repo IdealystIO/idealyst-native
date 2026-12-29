@@ -111,6 +111,9 @@ steps aside on the iOS Simulator and the Android emulator, and it sets
   - `tests/gtk_gl_present.rs` (Linux), which builds a `GpuSurface` on a live
     `GtkGLArea` without `mount`, presents a red-over-blue frame and reads back
     what GTK composites. Skips without a display or GL.
+- `scripts/wasm-test-headless.sh -p gpu-surface --features webgl --test web_present`
+  presents a half-transparent frame on a WebGPU and a WebGL2 canvas in headless
+  Chrome and reads the canvas back.
 - `headless_device_with_limits(Some(wgpu::Limits::downlevel_webgl2_defaults()))`
   creates a device that rejects anything WebGL2 can't do. Renderers use it to
   prove their pipelines are WebGL2-safe without a browser.

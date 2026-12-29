@@ -165,6 +165,7 @@ fn make_pool_item(
             1,
             1,
             wgpu::hal::CopyExtent { width: w, height: h, depth: 1 },
+            None,
         )
     };
     let texture = unsafe {
@@ -180,6 +181,7 @@ fn make_pool_item(
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             },
+            wgpu::TextureUses::UNINITIALIZED,
         )
     };
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -475,6 +477,7 @@ impl LayerCompositor {
                 1,
                 1,
                 wgpu::hal::CopyExtent { width: w, height: h, depth: 1 },
+                None,
             )
         };
         let texture = unsafe {
@@ -490,6 +493,8 @@ impl LayerCompositor {
                     usage: wgpu::TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
                 },
+                // The camera has already written the pixels.
+                wgpu::TextureUses::RESOURCE,
             )
         };
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());

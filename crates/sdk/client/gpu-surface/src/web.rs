@@ -171,6 +171,7 @@ impl WebGpuProbe {
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::HighPerformance,
                 force_fallback_adapter: false,
+                apply_limit_buckets: false,
                 compatible_surface: None,
             })
             .await
@@ -210,9 +211,7 @@ impl WebGpuProbe {
             }
         };
         let caps = surface.get_capabilities(&self.adapter);
-        // wgpu's WebGPU backend under-reports alpha modes (only `Opaque`); every
-        // GPUCanvasContext supports `premultiplied` per spec.
-        let alpha_mode = choose_alpha_mode(&caps.alpha_modes, true);
+        let alpha_mode = choose_alpha_mode(&caps.alpha_modes);
         GpuSurface::configure(
             self.adapter,
             self.device,
@@ -267,6 +266,7 @@ pub async fn claim_webgl(
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::HighPerformance,
                 force_fallback_adapter: false,
+                apply_limit_buckets: false,
                 compatible_surface: Some(&surface),
             })
             .await
@@ -285,7 +285,7 @@ pub async fn claim_webgl(
             }
         };
         let caps = surface.get_capabilities(&adapter);
-        let alpha_mode = choose_alpha_mode(&caps.alpha_modes, false);
+        let alpha_mode = choose_alpha_mode(&caps.alpha_modes);
         GpuSurface::configure(
             adapter,
             device,
@@ -361,6 +361,7 @@ impl GpuSurface {
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
+            color_space: wgpu::SurfaceColorSpace::Auto,
             width: w,
             height: h,
             present_mode: wgpu::PresentMode::AutoVsync,
@@ -485,7 +486,7 @@ impl GpuSurface {
 
     /// Present after submitting the encoder that recorded the blit.
     pub fn finish_present(&self, frame: PresentFrame) {
-        frame.0.present();
+        self.queue.present(frame.0);
     }
 }
 

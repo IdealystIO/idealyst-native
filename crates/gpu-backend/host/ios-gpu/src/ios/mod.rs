@@ -664,7 +664,7 @@ fn draw_frame(shell: &mut Shell) -> bool {
         vp.logical,
         (0.0, 0.0, vp.physical.0 as f32, vp.physical.1 as f32),
     );
-    tex.present();
+    gpu.queue.present(tex);
     shell.host.tick()
 }
 
@@ -921,6 +921,7 @@ fn request_device(view: &GpuView) -> Result<Awaiting, String> {
                     power_preference: wgpu::PowerPreference::HighPerformance,
                     compatible_surface: None,
                     force_fallback_adapter: false,
+                    apply_limit_buckets: false,
                 }))
                 .map_err(|e| format!("no Metal adapter: {e}"))?;
                 // The Simulator's Metal reports lower limits than
@@ -970,6 +971,7 @@ fn adopt_device(shell: &mut Shell) {
     let config = wgpu::SurfaceConfiguration {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         format,
+        color_space: wgpu::SurfaceColorSpace::Auto,
         width,
         height,
         present_mode: wgpu::PresentMode::Fifo,

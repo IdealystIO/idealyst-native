@@ -60,7 +60,7 @@ runtime-world = { workspace = true }
 backend-android-mobile = { workspace = true, features = ["async-driver"] }
 # Vulkan only, as in host-android-mobile: the emulator's GL backend
 # fails `eglCreateWindowSurface`, and devices ship Vulkan from API 24.
-wgpu = { version = "29", default-features = false, features = ["vulkan", "wgsl"] }
+wgpu = { version = "30", default-features = false, features = ["vulkan", "wgsl"] }
 raw-window-handle = "0.6"
 pollster = "0.4"
 log = "0.4"

@@ -66,7 +66,7 @@ runtime-server-shell-native = { workspace = true, optional = true }
 # layer. See `crates/gpu-backend/host/wgpu-accesskit/`.
 host-wgpu-accesskit = { workspace = true, optional = true }
 
-wgpu = "29"
+wgpu = "30"
 winit = { version = "0.30", features = ["rwh_06"] }
 raw-window-handle = "0.6"
 log = "0.4"

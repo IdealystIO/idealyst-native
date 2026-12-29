@@ -56,7 +56,7 @@ runtime-world = { workspace = true }
 # `schedule_microtask`) and the NSLog logger. Shared with the UIKit and
 # AppKit backends; carries no UIKit widget code.
 backend-apple-core = { workspace = true, features = ["async-driver"] }
-wgpu = { version = "29", default-features = false, features = ["metal", "wgsl"] }
+wgpu = { version = "30", default-features = false, features = ["metal", "wgsl"] }
 raw-window-handle = "0.6"
 pollster = "0.4"
 log = "0.4"

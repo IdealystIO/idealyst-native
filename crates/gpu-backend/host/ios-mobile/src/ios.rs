@@ -240,6 +240,7 @@ async fn init_wgpu(
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: Some(&surface),
             force_fallback_adapter: false,
+            apply_limit_buckets: false,
         })
         .await
         .map_err(|_| MountError::NoAdapter)?;
@@ -268,6 +269,7 @@ async fn init_wgpu(
     let config = wgpu::SurfaceConfiguration {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         format,
+        color_space: wgpu::SurfaceColorSpace::Auto,
         width: size.0.max(1),
         height: size.1.max(1),
         present_mode: wgpu::PresentMode::Fifo,
@@ -490,7 +492,7 @@ fn draw_frame(inner: &mut HostInner) {
             inner.config.height as f32,
         ),
     );
-    surface_tex.present();
+    inner.queue.present(surface_tex);
     // Advance per-frame state (animations, spinners, momentum). The
     // return value (true while anims are in flight) doesn't matter
     // — NSTimer keeps firing every tick regardless. The host's

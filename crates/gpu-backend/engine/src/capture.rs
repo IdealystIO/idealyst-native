@@ -72,7 +72,7 @@ pub fn render_rgba(
     slice.map_async(wgpu::MapMode::Read, |_| {});
     let _ = device.poll(wgpu::PollType::wait_indefinitely());
 
-    let data = slice.get_mapped_range();
+    let data = slice.get_mapped_range().expect("buffer was just mapped");
     let mut out = Vec::with_capacity((unpadded_bpr as usize) * (h as usize));
     for row in 0..h {
         let start = (row * padded_bpr) as usize;

@@ -26,17 +26,17 @@ bytemuck = { version = "1", features = ["derive"] }
 log = "0.4"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-wgpu = "29"
+wgpu = "30"
 
 # Web: WebGPU plus the WebGL2 fallback (`gpu-surface/webgl`).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wgpu = { version = "29", default-features = false, features = ["webgpu", "webgl", "wgsl"] }
+wgpu = { version = "30", default-features = false, features = ["webgpu", "webgl", "wgsl"] }
 gpu-surface = { workspace = true, features = ["webgl"] }
 
 [dev-dependencies]
 # `one_hook_tests`: a document host (backend-ssr) never probes the GPU.
 backend-ssr = { workspace = true }
 # Shader translation check: every WGSL entry point must compile to GLSL ES 3.00
-# (WebGL2) with the naga wgpu 29 uses.
-naga = { version = "29", features = ["wgsl-in", "glsl-out"] }
+# (WebGL2) with the naga wgpu 30 uses.
+naga = { version = "30", features = ["wgsl-in", "glsl-out"] }
 pollster = "0.4"

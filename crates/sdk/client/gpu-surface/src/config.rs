@@ -113,16 +113,9 @@ pub fn choose_surface_format(formats: &[wgpu::TextureFormat]) -> Option<wgpu::Te
 /// is transparent wherever nothing was drawn, so `Opaque` is wrong (unpainted
 /// pixels would show as black). Prefer `PreMultiplied`, then
 /// `PostMultiplied`, then whatever is offered.
-///
-/// `force_premultiplied`: wgpu's WebGPU backend reports only `Opaque`, but
-/// every `GPUCanvasContext` supports `premultiplied` per the WebGPU spec — the
-/// list under-reports, so web configures `PreMultiplied` directly.
-pub fn choose_alpha_mode(
-    modes: &[wgpu::CompositeAlphaMode],
-    force_premultiplied: bool,
-) -> wgpu::CompositeAlphaMode {
+pub fn choose_alpha_mode(modes: &[wgpu::CompositeAlphaMode]) -> wgpu::CompositeAlphaMode {
     use wgpu::CompositeAlphaMode::{PostMultiplied, PreMultiplied};
-    if force_premultiplied || modes.contains(&PreMultiplied) {
+    if modes.contains(&PreMultiplied) {
         PreMultiplied
     } else if modes.contains(&PostMultiplied) {
         PostMultiplied
@@ -215,10 +208,8 @@ mod tests {
 
     #[test]
     fn alpha_mode_never_picks_opaque_when_a_blending_mode_exists() {
-        assert_eq!(choose_alpha_mode(&[A::Opaque, A::PreMultiplied], false), A::PreMultiplied);
-        assert_eq!(choose_alpha_mode(&[A::Opaque, A::PostMultiplied], false), A::PostMultiplied);
-        assert_eq!(choose_alpha_mode(&[A::Opaque], false), A::Opaque);
-        // Web: the caps list under-reports; premultiplied is configured regardless.
-        assert_eq!(choose_alpha_mode(&[A::Opaque], true), A::PreMultiplied);
+        assert_eq!(choose_alpha_mode(&[A::Opaque, A::PreMultiplied]), A::PreMultiplied);
+        assert_eq!(choose_alpha_mode(&[A::Opaque, A::PostMultiplied]), A::PostMultiplied);
+        assert_eq!(choose_alpha_mode(&[A::Opaque]), A::Opaque);
     }
 }

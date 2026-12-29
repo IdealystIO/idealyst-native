@@ -244,6 +244,7 @@ impl Offscreen {
             match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::default(),
                 force_fallback_adapter: false,
+                apply_limit_buckets: false,
                 compatible_surface: None,
             })) {
                 Ok(a) => (a, false),
@@ -252,6 +253,7 @@ impl Offscreen {
                         &wgpu::RequestAdapterOptions {
                             power_preference: wgpu::PowerPreference::default(),
                             force_fallback_adapter: true,
+                            apply_limit_buckets: false,
                             compatible_surface: None,
                         },
                     ))

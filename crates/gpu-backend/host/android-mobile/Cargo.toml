@@ -37,9 +37,9 @@ runtime-scene = { workspace = true }
 # `newcore` boot's accessor) and installs its render-loop driver
 # (behind the backend's `async-driver`).
 backend-android-mobile = { workspace = true, features = ["async-driver"] }
-# Match host-ios-mobile / host-web on wgpu 29. Vulkan is the modern
+# Match host-ios-mobile / host-web on wgpu 30. Vulkan is the modern
 # Android backend (API 24+); GL is the legacy fallback. Enabling both
 # lets wgpu pick whichever the device supports.
-wgpu = { version = "29", default-features = false, features = ["vulkan", "gles", "wgsl"] }
+wgpu = { version = "30", default-features = false, features = ["vulkan", "gles", "wgsl"] }
 raw-window-handle = "0.6"
 log = "0.4"

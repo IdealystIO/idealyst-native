@@ -42,6 +42,7 @@ pub fn headless_device_with_limits(
         pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             force_fallback_adapter: fallback,
+            apply_limit_buckets: false,
             compatible_surface: None,
         }))
     };
@@ -97,7 +98,7 @@ pub fn read_target_rgba(
     buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
     let _ = device.poll(wgpu::PollType::wait_indefinitely());
 
-    let mapped = buffer.slice(..).get_mapped_range();
+    let mapped = buffer.slice(..).get_mapped_range().expect("buffer was just mapped");
     let mut data = Vec::with_capacity(unpadded * h as usize);
     for row in 0..h as usize {
         let start = row * padded;

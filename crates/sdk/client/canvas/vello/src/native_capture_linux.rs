@@ -296,7 +296,13 @@ fn make_pool_item(
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     };
-    let texture = unsafe { device.create_texture_from_hal::<wgpu_hal::api::Gles>(hal_tex, &desc) };
+    let texture = unsafe {
+        device.create_texture_from_hal::<wgpu_hal::api::Gles>(
+            hal_tex,
+            &desc,
+            wgpu::TextureUses::UNINITIALIZED,
+        )
+    };
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
     let frame = DmaBufFrame {
@@ -974,6 +980,7 @@ mod tests {
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             force_fallback_adapter: false,
+            apply_limit_buckets: false,
             compatible_surface: None,
         }))
         .ok()?;
@@ -1201,7 +1208,7 @@ mod tests {
         let slice = buf.slice(..);
         slice.map_async(wgpu::MapMode::Read, |_| {});
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        let data = slice.get_mapped_range();
+        let data = slice.get_mapped_range().expect("buffer was just mapped");
         let o = (H / 2 * bpr + W / 2 * 4) as usize;
         let px = [data[o], data[o + 1], data[o + 2], data[o + 3]];
         eprintln!("composited center pixel = {px:?} (expect ~red [220,0,0,255])");

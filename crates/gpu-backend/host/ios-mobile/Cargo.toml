@@ -41,10 +41,10 @@ runtime-scene = { workspace = true }
 # `newcore` boot's accessor) and installs its render-loop driver
 # (behind the backend's `async-driver`).
 backend-ios-mobile = { workspace = true, features = ["async-driver"] }
-# Match host-web's wgpu major (29). Different feature set: Metal
-# instead of WebGL2. wgpu 29 ships the Metal backend behind the
+# Match host-web's wgpu major (30). Different feature set: Metal
+# instead of WebGL2. wgpu 30 ships the Metal backend behind the
 # `metal` feature flag.
-wgpu = { version = "29", default-features = false, features = ["metal", "wgsl"] }
+wgpu = { version = "30", default-features = false, features = ["metal", "wgsl"] }
 raw-window-handle = "0.6"
 log = "0.4"
 # `objc2` + `objc2-foundation` are used by the per-frame visibility

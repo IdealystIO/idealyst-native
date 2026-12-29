@@ -1335,7 +1335,7 @@ impl App {
             logical,
             self.viewport.surface_rect(),
         );
-        surface_tex.present();
+        gpu.queue.present(surface_tex);
 
         // Project the wgpu backend's parallel a11y tree into the
         // platform AX layer. Cheap on no-change frames (the bridge

@@ -11,6 +11,27 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **BREAKING: the GPU crates move from wgpu 29 to wgpu 30, and
+  `canvas-vello` from vello 0.9 to 0.12** (`render-wgpu`, `gpu-surface`,
+  `canvas-vello`, `canvas3d-wgpu` and the GPU hosts, major; #4133). An app
+  that draws with its own pipelines on `GpuSurface::device`,
+  `GraphicsFrame::device` or `MeshRenderer` sets its own `wgpu` dependency
+  to `"30"`; two wgpu majors don't share types. What such an app changes:
+  - `VertexState::buffers` takes `Some(layout)` entries;
+  - `SurfaceConfiguration` has a `color_space` field (`Auto` keeps the old
+    choice), `RequestAdapterOptions` an `apply_limit_buckets` field
+    (`false`);
+  - `surface_texture.present()` is `queue.present(surface_texture)`;
+  - `get_mapped_range()` returns a `Result`;
+  - WGSL integer varyings need an explicit `@interpolate(flat)`;
+  - `create_texture_from_hal` takes the texture's initial `TextureUses`.
+
+  `gpu_surface::choose_alpha_mode` loses its `force_premultiplied`
+  argument: wgpu now lists `PreMultiplied` for WebGPU canvases.
+  On Apple platforms wgpu now tags the Metal layer sRGB, where it was
+  untagged, so GPU-drawn colours are no longer oversaturated on a
+  wide-gamut Mac display. wgpu 31 waits for a vello release that supports it.
+
 - **The slot-publishing mechanism is renamed to regions; the old names are
   deprecated and go at the next major** (`runtime-vocabulary`; #4077).
   `Slot` is now `Region`, `fill_slot` / `fill_slot_at` are `fill_region` /

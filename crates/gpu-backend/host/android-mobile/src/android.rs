@@ -237,6 +237,7 @@ async fn init_wgpu(
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: Some(&surface),
             force_fallback_adapter: false,
+            apply_limit_buckets: false,
         })
         .await
         .map_err(|_| MountError::NoAdapter)?;
@@ -401,7 +402,7 @@ fn draw_frame(inner: &mut HostInner) {
             inner.config.height as f32,
         ),
     );
-    surface_tex.present();
+    inner.queue.present(surface_tex);
     // Advance per-frame state (animations, spinners, momentum). The
     // return value (true while anims are in flight) doesn't matter
     // — the Choreographer keeps firing every tick regardless.

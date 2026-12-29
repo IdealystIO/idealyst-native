@@ -27,7 +27,7 @@
 //!
 //! # GPU memory
 //!
-//! A vello 0.9 `Renderer` sizes its working buffers for the busiest scene
+//! A vello 0.12 `Renderer` sizes its working buffers for the busiest scene
 //! vello's authors test (`vello_encoding::BufferSizes::new`: tiles, lines,
 //! segments, PTCL), not for the canvas: about 165 MB of GPU memory once it
 //! has rendered, whether the canvas is 64 px or full screen, kept in the

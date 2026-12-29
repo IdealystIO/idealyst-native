@@ -217,7 +217,7 @@ fn draw_frames(shot: &mut render_wgpu::headless::Screenshotter) {
     }
 }
 
-/// #3618: a vello 0.9 renderer keeps ~165 MB of working buffers on the GPU
+/// #3618: a vello 0.12 renderer keeps ~165 MB of working buffers on the GPU
 /// whatever the canvas size. The GPU host built one per canvas and never
 /// dropped it, since render-wgpu kept a released graphics node's drawer, so
 /// one chart page held ~335 MB for the life of the process. Canvases on a
