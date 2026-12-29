@@ -30,7 +30,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use build_runtime_server::hotpatch::{CapturedInvocation, HotPatchBuilder};
+use build_runtime_server::hotpatch::{fat_build_rustflags, CapturedInvocation, HotPatchBuilder};
 
 /// The base program. It writes state into its statics, prints its
 /// `main` address (the ASLR anchor the sidecar reports in `Hello`), then
@@ -146,9 +146,8 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 /// The argv a cargo build of this crate would capture, minus what the
-/// fixture does not need. `-Csave-temps` / `-Clink-dead-code` are the
-/// fat-build flags (`fat_build_env`), so the base binary keeps every
-/// symbol the patch may resolve against.
+/// fixture does not need. It carries the fat build's own flags, so the
+/// base binary keeps every symbol the patch may resolve against.
 fn base_args(dir: &Path) -> Vec<String> {
     [
         "--crate-name",
@@ -164,11 +163,10 @@ fn base_args(dir: &Path) -> Vec<String> {
         "debuginfo=0",
         "-C",
         "metadata=hotpatchstatics",
-        "-Csave-temps=true",
-        "-Clink-dead-code",
-        "--out-dir",
     ]
     .iter()
+    .chain(fat_build_rustflags())
+    .chain(&["--out-dir"])
     .map(|s| s.to_string())
     .chain(std::iter::once(dir.join("deps").display().to_string()))
     .collect()

@@ -172,9 +172,9 @@ fn build_sidecar_mode(
     // Build the sidecar first so the host (which spawns it on
     // startup) finds the binary present. The sidecar's build is
     // the "fat" build — RUSTC_WRAPPER captures each member's rustc
-    // invocation; -Csave-temps + -Clink-dead-code keep .rcgu.o
-    // files on disk + every symbol in the bin's text section so
-    // the per-edit patch link can resolve them.
+    // invocation; the fat RUSTFLAGS (`hotpatch::fat_build_rustflags`)
+    // keep .rcgu.o files on disk + every symbol in the bin's text
+    // section so the per-edit patch link can resolve them.
     cargo_build_fat(&sidecar_dir, opts.release, "sidecar", &captures_dir)?;
     cargo_build(&wrapper_dir, opts.release, "host")?;
 
@@ -690,11 +690,8 @@ fn cargo_build(wrapper_dir: &Path, release: bool, label: &str) -> Result<()> {
 /// "Fat" build for the sidecar: cargo with `RUSTC_WORKSPACE_WRAPPER`
 /// pointing at the running idealyst CLI binary (which dispatches to
 /// the `rustc-capture` subcommand via the env-var discriminator),
-/// plus `RUSTFLAGS` augmented with `-Csave-temps=true
-/// -Clink-dead-code`. Both flags are what dx ships for its
-/// equivalent fat build — save-temps keeps the .rcgu.o files on disk
-/// past link, and link-dead-code stops the linker from dropping
-/// symbols the patch may want to resolve.
+/// plus `RUSTFLAGS` augmented with
+/// [`hotpatch::fat_build_rustflags`], which documents each flag.
 fn cargo_build_fat(
     wrapper_dir: &Path,
     release: bool,

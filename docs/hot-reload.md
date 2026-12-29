@@ -481,9 +481,15 @@ was compiled from; the next literal edit is an overlay patch again.
 
 ## The hot-patch pipeline
 
-1. The initial sidecar build is a "fat" build: `RUSTFLAGS` keeps
-   `-Csave-temps=true -Clink-dead-code`, and a rustc wrapper captures
-   each crate's exact invocation to disk.
+1. The initial sidecar build is a "fat" build: `RUSTFLAGS` gains
+   `-Csave-temps=true -Clink-dead-code` (and, on macOS,
+   `-Cforce-unwind-tables=no`), and a rustc wrapper captures each
+   crate's exact invocation to disk. Keeping dead code makes the binary
+   large enough that rustc's default unwind tables put more than 16 MB
+   in `__eh_frame`, the most Apple's linker can index, and it warns. The
+   macOS flag keeps the compact unwind entries that panics and
+   backtraces use. A debugger or profiler that stops inside a prologue or
+   epilogue of the sidecar may show a wrong caller.
 2. On a body-only save the host replays the USER crate's captured
    invocation with `--emit=obj`. Framework crates stay cached, so this
    is one crate's codegen, not the graph's.

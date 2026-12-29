@@ -28,7 +28,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use build_runtime_server::hotpatch::{CapturedInvocation, HotPatchBuilder};
+use build_runtime_server::hotpatch::{fat_build_rustflags, CapturedInvocation, HotPatchBuilder};
 
 const BASE: &str = r#"
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -199,13 +199,13 @@ fn build_world(dir: &Path, rustc: &str) -> (PathBuf, PathBuf) {
 fn patch_with(dir: &Path, rustc: &str, (deps, world): &(PathBuf, PathBuf), edits: &[(&str, &str)]) -> String {
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(dir.join("src/main.rs"), BASE).unwrap();
-    // The dev profile's opt-level, and the fat build's two flags.
+    // The dev profile's opt-level, and the fat build's flags.
     let args: Vec<String> = [
         "--crate-name", "probe", "--edition=2021", "src/main.rs", "--crate-type", "bin", "--emit=link",
         "-C", "opt-level=z", "-C", "debuginfo=0", "-C", "metadata=hotpatchlocaltypes",
-        "-Csave-temps=true", "-Clink-dead-code",
     ]
     .iter()
+    .chain(fat_build_rustflags())
     .map(|s| s.to_string())
     .chain([
         "-L".into(),

@@ -13,10 +13,11 @@
 //!     wired in. This sets `RUSTC_WORKSPACE_WRAPPER` to the running
 //!     `idealyst` binary and `IDEALYST_RUSTC_CAPTURE_DIR` so each
 //!     workspace member's rustc invocation is captured to disk.
-//!  2. `RUSTFLAGS` is augmented with `-Csave-temps=true
-//!     -Clink-dead-code` so the .rcgu.o files survive past link
-//!     and every symbol stays in the bin's text section. Both flags
-//!     are dx's idea — we lifted them as-is.
+//!  2. `RUSTFLAGS` is augmented with [`fat_build_rustflags`]:
+//!     `-Csave-temps=true -Clink-dead-code` so the .rcgu.o files
+//!     survive past link and every symbol stays in the bin's text
+//!     section, plus on macOS a flag that keeps the unwind tables of
+//!     that much code within what Apple's linker can index.
 //!  3. After link succeeds, [`HostBinCache::load`] parses the
 //!     sidecar bin once and stashes its symbol map and the names of its
 //!     statics for the per-patch loop.
@@ -152,8 +153,8 @@ impl HotPatchBuilder {
 
     /// The env a respawn's `cargo build` has to run with.
     ///
-    /// Not cosmetic: the fat build sets `RUSTFLAGS=-Csave-temps=true
-    /// -Clink-dead-code` and a `RUSTC_WRAPPER` that captures each
+    /// Not cosmetic: the fat build adds [`fat_build_rustflags`] to
+    /// `RUSTFLAGS` and sets a `RUSTC_WRAPPER` that captures each
     /// crate's rustc invocation. A respawn that builds WITHOUT them
     /// (a) keys a different fingerprint, so cargo recompiles the entire
     /// graph from scratch on every fallback — the cold rebuild that
@@ -261,6 +262,34 @@ pub struct HotPatchArtifact {
     pub table: JumpTable,
 }
 
+/// The codegen flags the fat build adds to `RUSTFLAGS`.
+///
+/// `-Csave-temps` keeps the `.rcgu.o` files past the link.
+/// `-Clink-dead-code` stops the linker from dropping code the base
+/// never calls, which a later patch may call ([`stub::MissingRust::Refuse`]).
+///
+/// `-Cforce-unwind-tables=no` (macOS) is there because keeping all that
+/// code overflows Apple's unwind index. By default rustc asks for
+/// asynchronous unwind tables, whose epilogue CFI compact unwind cannot
+/// express, so nearly every function also gets a DWARF FDE in
+/// `__eh_frame`. A compact unwind entry addresses that section with 24
+/// bits; a fresh app's sidecar had 20 MB of it, and ld warned
+/// `__eh_frame section too large (max 16MB)`. Without those tables LLVM
+/// still emits unwind info for every function that can unwind, in the
+/// compact form, so panics, `catch_unwind` and backtraces at call sites
+/// work as before. What is given up is unwinding from an arbitrary
+/// instruction, such as inside an epilogue.
+///
+/// macOS only: that is where the limit is, and elsewhere `.eh_frame` is
+/// the only unwind information there is.
+pub fn fat_build_rustflags() -> &'static [&'static str] {
+    if cfg!(target_os = "macos") {
+        &["-Csave-temps=true", "-Clink-dead-code", "-Cforce-unwind-tables=no"]
+    } else {
+        &["-Csave-temps=true", "-Clink-dead-code"]
+    }
+}
+
 /// Compute the env vars cargo needs for the initial fat build.
 /// Caller adds these to the cargo invocation. `idealyst_bin` is
 /// the running CLI binary's absolute path — set as
@@ -275,10 +304,10 @@ pub struct HotPatchArtifact {
 /// captures for every dep, which is what the per-edit replay
 /// needs.
 pub fn fat_build_env(idealyst_bin: &Path, captures_dir: &Path) -> Vec<(String, String)> {
-    let extra_rustflags = "-Csave-temps=true -Clink-dead-code";
+    let extra_rustflags = fat_build_rustflags().join(" ");
     let existing = std::env::var("RUSTFLAGS").unwrap_or_default();
     let combined = if existing.is_empty() {
-        extra_rustflags.to_string()
+        extra_rustflags
     } else {
         format!("{} {}", existing, extra_rustflags)
     };
