@@ -39,7 +39,8 @@
 # output stays unchanged for WASM_BINDGEN_TEST_TIMEOUT seconds (default 60)
 # fails. Chrome also gets the `goog:chromeOptions` args of the crate's
 # `webdriver.json` (the -p package's directory, else the current one), as
-# under chromedriver.
+# under chromedriver. It runs without a GPU unless those args include
+# `--enable-gpu`, which a WebGPU canvas test needs.
 #
 # Needs: Playwright's `chrome-headless-shell` under
 # ~/Library/Caches/ms-playwright (or $PLAYWRIGHT_BROWSERS_PATH), installed
@@ -70,7 +71,7 @@ free_port() {
 }
 
 usage() {
-    sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,47p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
 }
 

@@ -47,7 +47,9 @@ class Browser:
                 shell,
                 "--headless=new",
                 "--no-sandbox",
-                "--disable-gpu",
+                # A crate that needs the machine's GPU (a WebGPU canvas) says so
+                # with `--enable-gpu` in its webdriver.json.
+                *([] if "--enable-gpu" in extra_args else ["--disable-gpu"]),
                 "--remote-debugging-pipe",
                 "--user-data-dir=" + profile,
                 *extra_args,
