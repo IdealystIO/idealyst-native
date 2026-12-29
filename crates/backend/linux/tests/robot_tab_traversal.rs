@@ -12,6 +12,8 @@
 // answers `None`.
 #![cfg(all(target_os = "linux", feature = "robot"))]
 
+mod support;
+
 use backend_linux::gtk4;
 use gtk4::prelude::*;
 use runtime_scene::Host;
@@ -40,17 +42,7 @@ fn regression_tab_moves_focus_through_the_window_focus_chain() {
     window.set_child(Some(root.widget()));
     window.present();
 
-    let ctx = gtk4::glib::MainContext::default();
-    let pump = |until: &dyn Fn() -> bool| {
-        for _ in 0..10_000 {
-            if until() {
-                return true;
-            }
-            ctx.iteration(false);
-        }
-        until()
-    };
-    if !pump(&|| second.widget().is_mapped()) {
+    if !support::pump_until(|| second.widget().is_mapped()) {
         eprintln!("SKIP: window never mapped in this environment");
         return;
     }
@@ -61,24 +53,24 @@ fn regression_tab_moves_focus_through_the_window_focus_chain() {
     };
 
     backend.borrow().make_text_input_handle(&first).focus();
-    assert!(pump(&|| focused(&first)), "the first field holds focus");
+    assert!(support::pump_until(|| focused(&first)), "the first field holds focus");
 
     tab(&first, true);
-    assert!(pump(&|| focused(&second)), "Tab moves to the next field");
+    assert!(support::pump_until(|| focused(&second)), "Tab moves to the next field");
     assert!(!focused(&first));
 
     tab(&second, false);
-    assert!(pump(&|| focused(&first)), "Shift+Tab moves back");
+    assert!(support::pump_until(|| focused(&first)), "Shift+Tab moves back");
 
     // Past the last field GTK's traversal finds nothing further and leaves
     // focus where it is (GTK4's window does not wrap Tab); with nothing
     // focused, a Tab through the window starts at the first field.
     tab(&second, true);
-    pump(&|| false);
+    support::pump_for(std::time::Duration::from_millis(100));
     assert!(focused(&second) && !focused(&first), "Tab past the last field keeps it focused");
     GtkWindowExt::set_focus(&window, None::<&gtk4::Widget>);
-    assert!(pump(&|| !focused(&first) && !focused(&second)), "nothing focused");
+    assert!(support::pump_until(|| !focused(&first) && !focused(&second)), "nothing focused");
     tab(&root, true);
-    assert!(pump(&|| focused(&first)), "a Tab with nothing focused starts at the first field");
+    assert!(support::pump_until(|| focused(&first)), "a Tab with nothing focused starts at the first field");
     println!("robot_tab_traversal: ok");
 }

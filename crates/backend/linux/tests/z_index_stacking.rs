@@ -15,6 +15,8 @@
 
 #![cfg(target_os = "linux")]
 
+mod support;
+
 use backend_linux::gtk4;
 use backend_linux::IdealystView;
 use gtk4::prelude::*;
@@ -43,18 +45,12 @@ fn placed(left: f32, z_index: Option<i32>) -> Rc<StyleRules> {
 }
 
 fn pump(until: impl Fn() -> bool) {
-    let ctx = gtk4::glib::MainContext::default();
-    for _ in 0..10_000 {
-        if until() {
-            break;
-        }
-        ctx.iteration(false);
-    }
+    support::pump_until(until);
     // Let a queued allocate/draw settle.
-    for _ in 0..50 {
-        ctx.iteration(false);
-    }
+    support::pump_for(SETTLE);
 }
+
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(50);
 
 fn siblings(parent: &gtk4::Widget) -> Vec<gtk4::Widget> {
     let mut out = Vec::new();
@@ -122,14 +118,14 @@ fn regression_static_z_index_raises_an_earlier_sibling_for_paint_and_pick() {
 
     // 2. A restyle without `z_index` restores tree order — paint and pick.
     backend.borrow_mut().apply_style(&first, &placed(40.0, None));
-    pump(|| false);
+    support::pump_for(SETTLE);
     assert_eq!(root_view.paint_order(), [fw.clone(), sw.clone()]);
     assert_eq!(siblings(root.widget()), [fw.clone(), sw.clone()]);
     assert_eq!(picked(), "second", "removing z_index gives the later sibling the click back");
 
     // 3. Raised by a restyle of a node already in the tree.
     backend.borrow_mut().apply_style(&first, &placed(40.0, Some(2)));
-    pump(|| false);
+    support::pump_for(SETTLE);
     assert_eq!(root_view.paint_order(), [sw.clone(), fw.clone()]);
     assert_eq!(picked(), "first");
 

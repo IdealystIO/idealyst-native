@@ -15,6 +15,8 @@
 
 #![cfg(target_os = "linux")]
 
+mod support;
+
 use backend_linux::gtk4;
 use gtk4::prelude::*;
 use runtime_scene::Host;
@@ -65,12 +67,7 @@ fn on_focus_reports_keyboard_focus_within_the_wrapper() {
             ctx.iteration(false);
         }
     };
-    for _ in 0..10_000 {
-        if a.widget().is_mapped() {
-            break;
-        }
-        ctx.iteration(false);
-    }
+    support::pump_until(|| a.widget().is_mapped());
     if !a.widget().is_mapped() {
         eprintln!("SKIP: window never mapped in this environment");
         return;

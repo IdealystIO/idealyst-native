@@ -11,6 +11,8 @@
 // answers `None` and every assertion would fail.
 #![cfg(all(target_os = "linux", feature = "robot"))]
 
+mod support;
+
 use backend_linux::gtk4;
 use gtk4::prelude::*;
 use runtime_scene::Host;
@@ -39,17 +41,7 @@ fn is_focused_reads_the_window_focus_widget() {
     window.set_child(Some(root.widget()));
     window.present();
 
-    let ctx = gtk4::glib::MainContext::default();
-    let pump = |until: &dyn Fn() -> bool| {
-        for _ in 0..10_000 {
-            if until() {
-                return true;
-            }
-            ctx.iteration(false);
-        }
-        until()
-    };
-    if !pump(&|| input.widget().is_mapped()) {
+    if !support::pump_until(|| input.widget().is_mapped()) {
         eprintln!("SKIP: window never mapped in this environment");
         return;
     }
@@ -58,10 +50,10 @@ fn is_focused_reads_the_window_focus_widget() {
     assert_eq!(focused(&input), Some(false), "nothing focused");
 
     backend.borrow().make_text_input_handle(&input).focus();
-    assert!(pump(&|| focused(&input) == Some(true)), "the entry (its inner GtkText) holds focus");
+    assert!(support::pump_until(|| focused(&input) == Some(true)), "the entry (its inner GtkText) holds focus");
     assert_eq!(focused(&area), Some(false));
 
     backend.borrow().make_text_area_handle(&area).focus();
-    assert!(pump(&|| focused(&area) == Some(true)), "the text area's TextView holds focus");
+    assert!(support::pump_until(|| focused(&area) == Some(true)), "the text area's TextView holds focus");
     assert_eq!(focused(&input), Some(false), "focus moved on");
 }

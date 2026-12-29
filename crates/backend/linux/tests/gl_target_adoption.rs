@@ -35,6 +35,8 @@
 
 #![cfg(target_os = "linux")]
 
+mod support;
+
 use backend_linux::gtk4;
 use gtk4::prelude::*;
 use runtime_shared::primitives::graphics::{
@@ -399,14 +401,8 @@ fn gl_target_is_adoptable_by_wgpu_and_matches_its_declared_origin() {
 
     // Pump the main loop until on_ready has fired (GTK realizes, gets a
     // GL context, and emits `render` asynchronously), with a bounded
-    // number of iterations so a broken environment fails fast.
-    let ctx = gtk4::glib::MainContext::default();
-    for _ in 0..10_000 {
-        if outcome.borrow().is_some() {
-            break;
-        }
-        ctx.iteration(false);
-    }
+    // wait so a broken environment fails fast.
+    support::pump_until(|| outcome.borrow().is_some());
 
     let outcome = outcome.borrow_mut().take();
     let Some(o) = outcome else {

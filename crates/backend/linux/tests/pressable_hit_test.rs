@@ -21,6 +21,8 @@
 
 #![cfg(target_os = "linux")]
 
+mod support;
+
 use backend_linux::gtk4;
 use gtk4::prelude::*;
 use runtime_shared::accessibility::AccessibilityProps;
@@ -80,13 +82,7 @@ fn absolutely_positioned_pressable_is_hit_testable_where_it_paints() {
     window.present();
 
     // Pump until the tree is mapped and allocated.
-    let ctx = gtk4::glib::MainContext::default();
-    for _ in 0..10_000 {
-        if button.widget().is_mapped() && button.widget().allocated_width() > 0 {
-            break;
-        }
-        ctx.iteration(false);
-    }
+    support::pump_until(|| button.widget().is_mapped() && button.widget().allocated_width() > 0);
     if !button.widget().is_mapped() {
         eprintln!("SKIP: window never mapped in this environment");
         return;

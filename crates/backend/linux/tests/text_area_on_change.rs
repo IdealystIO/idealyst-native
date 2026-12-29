@@ -23,6 +23,8 @@
 
 #![cfg(target_os = "linux")]
 
+mod support;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -106,12 +108,7 @@ fn regression_linux_text_area_on_change_never_fires() {
 
     window.present();
     let ctx = gtk4::glib::MainContext::default();
-    for _ in 0..20_000 {
-        if window.is_mapped() {
-            break;
-        }
-        ctx.iteration(false);
-    }
+    support::pump_until(|| window.is_mapped());
     if !window.is_mapped() {
         eprintln!("SKIP: window never mapped in this environment");
         return;

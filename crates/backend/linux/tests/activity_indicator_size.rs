@@ -9,6 +9,8 @@
 // `frame` is `robot`-only.
 #![cfg(all(target_os = "linux", feature = "robot"))]
 
+mod support;
+
 use backend_linux::gtk4;
 use gtk4::prelude::*;
 use runtime_scene::Host;
@@ -36,26 +38,16 @@ fn regression_linux_activity_indicator_ignored_a_live_size() {
     window.set_child(Some(root.widget()));
     window.present();
 
-    let ctx = gtk4::glib::MainContext::default();
-    let pump = |until: &dyn Fn() -> bool| {
-        for _ in 0..20_000 {
-            if until() {
-                return true;
-            }
-            ctx.iteration(false);
-        }
-        until()
-    };
     let height = || backend.borrow().frame(&spinner).map_or(0.0, |f| f.height);
-    if !pump(&|| spinner.widget().is_mapped()) {
+    if !support::pump_until(|| spinner.widget().is_mapped()) {
         eprintln!("SKIP: window never mapped in this environment");
         return;
     }
-    assert!(pump(&|| height() == 16.0), "Small is 16 px: {}", height());
+    assert!(support::pump_until(|| height() == 16.0), "Small is 16 px: {}", height());
 
     backend.borrow_mut().update_activity_indicator_size(&spinner, ActivityIndicatorSize::Large);
-    assert!(pump(&|| height() == 32.0), "the layout follows the new size: {}", height());
+    assert!(support::pump_until(|| height() == 32.0), "the layout follows the new size: {}", height());
 
     backend.borrow_mut().update_activity_indicator_size(&spinner, ActivityIndicatorSize::Small);
-    assert!(pump(&|| height() == 16.0), "and back: {}", height());
+    assert!(support::pump_until(|| height() == 16.0), "and back: {}", height());
 }

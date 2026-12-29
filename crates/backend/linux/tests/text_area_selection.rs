@@ -8,6 +8,8 @@
 
 #![cfg(target_os = "linux")]
 
+mod support;
+
 use backend_linux::gtk4;
 use gtk4::prelude::*;
 use runtime_scene::Host;
@@ -37,17 +39,7 @@ fn text_area_selection_and_caret_rect() {
     window.set_child(Some(root.widget()));
     window.present();
 
-    let ctx = gtk4::glib::MainContext::default();
-    let pump = |until: &dyn Fn() -> bool| {
-        for _ in 0..10_000 {
-            if until() {
-                return true;
-            }
-            ctx.iteration(false);
-        }
-        until()
-    };
-    if !pump(&|| area.widget().is_mapped()) {
+    if !support::pump_until(|| area.widget().is_mapped()) {
         eprintln!("SKIP: window never mapped in this environment");
         return;
     }
@@ -62,7 +54,7 @@ fn text_area_selection_and_caret_rect() {
     assert_eq!(handle.selection(), Some(5..5), "the caret lands after the inserted text");
     assert_eq!(heard.borrow().last(), Some(&(5, 5)));
 
-    pump(&|| false);
+    support::pump_for(std::time::Duration::from_millis(100));
     handle.set_selection(1..1);
     let a = handle.caret_rect().expect("laid out: measurable");
     handle.set_selection(4..4);

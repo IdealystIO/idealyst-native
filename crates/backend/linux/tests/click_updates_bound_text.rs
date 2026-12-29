@@ -20,6 +20,8 @@
 
 #![cfg(target_os = "linux")]
 
+mod support;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -99,12 +101,7 @@ fn regression_click_flushes_and_updates_bound_text() {
 
     let ctx = gtk4::glib::MainContext::default();
     // Pump until the tree is mapped and allocated.
-    for _ in 0..10_000 {
-        if window.is_mapped() {
-            break;
-        }
-        ctx.iteration(false);
-    }
+    support::pump_until(|| window.is_mapped());
     if !window.is_mapped() {
         eprintln!("SKIP: window never mapped in this environment");
         return;

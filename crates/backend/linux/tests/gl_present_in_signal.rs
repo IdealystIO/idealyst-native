@@ -29,6 +29,8 @@
 
 #![cfg(target_os = "linux")]
 
+mod support;
+
 use backend_linux::gtk4;
 use gtk4::prelude::*;
 use runtime_shared::primitives::graphics::{GraphicsTarget, OnReadyEvent};
@@ -109,15 +111,9 @@ fn on_render_draw_is_composited_by_gtk() {
     window.set_child(Some(&area));
     window.present();
 
-    let ctx = gtk4::glib::MainContext::default();
     // Pump long enough for realize → on_ready → the follow-up present's
     // render pass to run the callback.
-    for _ in 0..20_000 {
-        ctx.iteration(false);
-        if fired.get() && gtk_shows_green(&area) == Some(true) {
-            break;
-        }
-    }
+    support::pump_until(|| fired.get() && gtk_shows_green(&area) == Some(true));
 
     if !fired.get() {
         eprintln!("SKIP: on_ready never fired (no GL context in this environment)");
