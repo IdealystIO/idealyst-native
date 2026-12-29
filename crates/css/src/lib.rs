@@ -1846,11 +1846,9 @@ fn rules_to_css_impl(rules: &StyleRules, pin_flex_direction: bool, promote_flex:
         Col(&'a Option<Tokenized<Color>>),
         /// `Option<Tokenized<f32>>` raw number → [`tokenized_f32_css`].
         Num(&'a Option<Tokenized<f32>>),
-        /// `Option<Tokenized<f32>>` px-suffixed → [`tokenized_px_f32_css`].
-        Px(&'a Option<Tokenized<f32>>),
         /// `font-size`: [`V::Len`], at the OS text size when it is px.
         TextLen(&'a Option<Tokenized<Length>>),
-        /// `line-height` / `letter-spacing`: [`V::Px`], at the OS text size.
+        /// `line-height` / `letter-spacing`: px-suffixed, at the OS text size.
         TextPx(&'a Option<Tokenized<f32>>),
         /// Border width: px-suffixed value plus a paired
         /// `border-<side>-style` (second field is that property name) so
@@ -2064,9 +2062,6 @@ fn rules_to_css_impl(rules: &StyleRules, pin_flex_direction: bool, promote_flex:
             }
             V::Num(t) => {
                 if let Some(t) = t { push_decl(&mut out, name, &tokenized_f32_css(t)); }
-            }
-            V::Px(t) => {
-                if let Some(t) = t { push_decl(&mut out, name, &tokenized_px_f32_css(t)); }
             }
             V::TextLen(t) => {
                 if let Some(t) = t {
