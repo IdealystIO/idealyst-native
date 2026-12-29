@@ -205,7 +205,13 @@ unsafe fn wrap_attachment(
             }
         }
     };
-    Some(unsafe { device.create_texture_from_hal::<wgpu_hal::api::Gles>(hal_texture, &desc) })
+    Some(unsafe {
+        device.create_texture_from_hal::<wgpu_hal::api::Gles>(
+            hal_texture,
+            &desc,
+            wgpu::TextureUses::UNINITIALIZED,
+        )
+    })
 }
 
 /// Blit an asymmetric image, through wgpu, into the area's framebuffer.

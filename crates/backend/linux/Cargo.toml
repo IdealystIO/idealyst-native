@@ -103,7 +103,7 @@ clipboard = { workspace = true }
 # real GPU library — `tests/gl_target_adoption.rs` stands up a live GtkGLArea,
 # adopts its context through wgpu's GLES HAL exactly the way a consumer would,
 # renders, and reads the pixels back. Dev-only: nothing in the shipped backend
-# links wgpu. Same wgpu major (29) every other GPU consumer in the workspace
+# links wgpu. Same wgpu major (30) every other GPU consumer in the workspace
 # pins, so `new_external`/`create_adapter_from_hal` match what they'd call.
 # `wgpu-hal` is a direct dep because `wgpu::hal` re-exports only the generic
 # API, not the `gles::Adapter::new_external` constructor.
@@ -111,9 +111,9 @@ clipboard = { workspace = true }
 # `tests/focusable_view.rs` owns the X selection it pastes from (Xvfb runs no
 # clipboard manager to keep the clipboard SDK's text after `set_text`).
 arboard = "3"
-wgpu = { version = "29", default-features = false, features = ["gles", "wgsl"] }
-wgpu-hal = { version = "29", features = ["gles"] }
-wgpu-types = "29"
+wgpu = { version = "30", default-features = false, features = ["gles", "wgsl"] }
+wgpu-hal = { version = "30", features = ["gles"] }
+wgpu-types = "30"
 pollster = "0.4"
 # `tests/robot_screenshot.rs` reads the bridge's JSON reply and decodes its PNG.
 serde_json = { workspace = true }
