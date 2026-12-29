@@ -11,6 +11,13 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **The stock kit is idea-ui 34.0.0** (`design-model`, `design-mcp`,
+  `design-preview`; #4160). `design_model::stock::KIT` still said 32.2.0
+  after idea-ui 33 and 34. New files pin 34.0.0, and a format 1 or 2 design
+  pinned to 32.x is refused with `requested kit …, installed 34.0.0`: set its
+  `kit` and recheck it. The preview assets live in `preview/34.0.0/`, so
+  package them again (`crates/design/preview/package.sh`).
+
 - **The design studio's props and events** (`design-studio`; spec 3868
   UI-7 to UI-9, D-59, D-60, #4151). The settings pane's Props tab has a
   control for every prop type, including records and lists; sample values

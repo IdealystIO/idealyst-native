@@ -426,7 +426,8 @@ jq -n --slurpfile app design/workspace.app.json \
   '{app:$app[0],screens:{"design/projects.screen.json":$projects[0],"design/setup.screen.json":$setup[0]}}' > workspace.json
 ```
 
-New models use `"format":2,"kit":"32.2.0"`. A design for an earlier minor
+New models use `"format":2,"kit":"34.0.0"`: the kit is the
+idea-ui release (`design_model::stock::KIT`). A design for an earlier minor
 or patch of the same major opens silently: a minor release only adds to
 the kit. Other releases (a later kit, another major) require the matching
 previewer or an explicit kit edit and recheck. To try an untargeted
@@ -468,8 +469,8 @@ that expose styles and skips placeholders.
 For a release, run `crates/design/preview/package.sh` at the workspace
 root with the Idealyst CLI on PATH. It builds the renderer and the live
 preview's studio (`studio/`). Serve the resulting
-`target/debug/preview/32.2.0/` as a static site and install the same
-directory as `preview/32.2.0/` beside the design-mcp executable.
+`target/debug/preview/<kit>/` as a static site and install the same
+directory as `preview/<kit>/` beside the design-mcp executable.
 Serve wasm as `application/wasm`. The native vocabulary generator and
 web renderer must use the same checkout. After packaging, exercise the
 installed app with `cargo test -p design-mcp -- --ignored --nocapture`.

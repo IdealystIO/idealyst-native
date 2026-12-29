@@ -63,7 +63,7 @@ target (§2.5) and marks the chart as a project component (§4.1).
 ```jsonc
 {
   "format": 2,
-  "kit": "32.2.0",                    // idea-ui release
+  "kit": "34.0.0",                    // idea-ui release
   "kind": "screen",
   "name": "SettingsScreen",
   "doc": "Profile, notifications and the danger zone.",

@@ -301,6 +301,25 @@ subject?
     the build broke. If you ever see a floor below the version of a crate
     released in the same run, stop — that is the bug back.
 
+### When the plan releases idea-ui
+
+`design_model::stock::KIT` (crates/design/model/src/stock.rs) names the
+idea-ui release the design tools ship, and nothing derives it: design-model
+is published without idea-ui. It must equal the idea-ui version **this run
+will publish**, so set it before publishing:
+
+1. Read idea-ui's new version off the plan.
+2. Set `KIT` to it. For a new major, also retarget the `"kit"` pins in
+   `crates/design/fixture/design/*.json`, the example in
+   `crates/design/README.md`, and add a CHANGELOG entry: designs pinned to the
+   old major are refused.
+3. Commit as `fix(design-model): kit <version>` and plan again. design-model
+   is now in the set.
+
+`design-preview`'s `tests/stock.rs` compares the two. It fails between this
+commit and the publish, which writes idea-ui's version, so run it after the
+publish (§7).
+
 ## 4. Verify — per package, per target
 
 **`cargo check --workspace` is never green in this repo.** Verify the crates the
@@ -416,6 +435,14 @@ grep -c '<something only the fix contains>' $T/<crate>-<version>/src/<file>
 `releases.json` says which commit was cut; this says what shipped.
 
 ## 7. Commit the version bumps
+
+First, if the run released idea-ui, check that the stock kit matches it. A
+failure means §3's idea-ui step was skipped: fix `KIT` and release
+design-model again.
+
+```sh
+cargo test -q -p design-preview --test stock kit_matches_the_ui_release
+```
 
 `publish` rewrites the released crates' `Cargo.toml` versions plus `Cargo.lock`.
 Commit them as `chore(release):` — `git add -A` is acceptable HERE ONLY after

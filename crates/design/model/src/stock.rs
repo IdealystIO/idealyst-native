@@ -3,7 +3,13 @@ use crate::{Model, Node, NodeKind, Tier, Value, Vocabulary, app::App, vocab::KIT
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const KIT: &str = "32.2.0";
+/// The idea-ui release the stock kit is: the version new designs pin and the
+/// one a pinned design is checked against. It is written by hand because this
+/// crate is data only and published on its own, so it can neither depend on
+/// idea-ui nor read its manifest at build time. design-preview's
+/// `tests/stock.rs` holds it to idea-ui's version, and the release skill moves
+/// it when idea-ui is released.
+pub const KIT: &str = "34.0.0";
 pub const MAX_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_NODES: usize = 2000;
 pub const MAX_DEPTH: usize = 64;

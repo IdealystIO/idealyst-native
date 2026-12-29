@@ -5,7 +5,9 @@
 # vocabulary and the live preview's studio (studio/).
 set -eu
 app=crates/design/preview
-out="${1:-$PWD/target/debug/preview/32.2.0}"
+kit=$(sed -n 's/^pub const KIT: &str = "\(.*\)";$/\1/p' crates/design/model/src/stock.rs)
+[ -n "$kit" ] || { echo "no KIT in design-model's stock.rs" >&2; exit 1; }
+out="${1:-$PWD/target/debug/preview/$kit}"
 idealyst build --web "$app" --out-dir "$out"
 # The live preview's studio (design-studio), served at / by design-mcp.
 idealyst build --web crates/design/studio --out-dir "$out/studio"
