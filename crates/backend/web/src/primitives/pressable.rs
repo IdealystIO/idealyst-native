@@ -454,8 +454,8 @@ mod tests {
 
     /// Regression: a drag handle inside a pressable (a split's resize grip)
     /// claims its gesture, and the release's `click` still reached the
-    /// pressable, so every drag also activated it (#3951). Native gives the
-    /// press to the claiming view alone.
+    /// pressable, so every drag also activated it (#3951). The press belongs
+    /// to the claiming view alone.
     #[wasm_bindgen_test]
     fn regression_3951_a_claimed_drag_does_not_press_the_enclosing_pressable() {
         crate::tests::install_mount();

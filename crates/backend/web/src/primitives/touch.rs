@@ -150,8 +150,8 @@ pub(crate) fn install(node: &Node, handler: TouchHandler) {
     // A claimed gesture's release is this element's, but the browser still
     // synthesizes a `click` after it, which bubbles to any press target
     // around the element (a pressable round a drag handle would activate at
-    // the end of every drag). Native toolkits deliver the press to the
-    // claiming view alone, so that click is claimed here. An element's own
+    // the end of every drag). The press belongs to the claiming view alone,
+    // so that click is claimed here. An element's own
     // press handler is left to run. `detail == 0` (`.click()`, assistive
     // tech) has no gesture behind it and is never claimed.
     let claimed_release: Rc<Cell<bool>> = Rc::default();

@@ -639,7 +639,10 @@ clickable row, a pressable in a pressable card) fires only the innermost
 target on every backend. Native toolkits deliver a tap to the innermost
 view; on web, where `click` bubbles, the innermost pressable, button or
 link claims the click and enclosing pressables skip it. The click still
-reaches document-level listeners (outside-click dismissal).
+reaches document-level listeners (outside-click dismissal). An `on_touch`
+view inside a pressable that claims its gesture (`TouchResponse::CLAIMED`,
+a drag handle) also keeps the press on web: the release does not press the
+pressable around it.
 
 ### `TextInput` — controlled text input
 

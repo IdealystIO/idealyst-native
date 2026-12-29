@@ -7910,8 +7910,9 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 - **A drag that a view claims no longer presses the pressable around it
   on web** (`backend-web` patch; #3951). The release's `click` bubbled to
   an enclosing `pressable`, so every drag of a resizable `SplitView`'s
-  handle put its width straight back. Native platforms already give the
-  press to the claiming view alone.
+  handle put its width straight back. A press the claiming view handles
+  itself, and a click with no pointer behind it, still fire.
+  [Pressable](docs/primitives.md#pressable--a-tappable-container).
 
 - **The Robot finds a node by the label an overlay patch gave it**
   (`runtime-vocabulary`, `runtime-scene`; #4065). After a hot-reload
