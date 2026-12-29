@@ -11,6 +11,16 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **The slot-publishing mechanism is renamed to regions; the old names are
+  deprecated and go at the next major** (`runtime-vocabulary`; #4077).
+  `Slot` is now `Region`, `fill_slot` / `fill_slot_at` are `fill_region` /
+  `fill_region_at`, `slot_outlet` is `region_outlet`, `slot_is_filled` is
+  `region_is_filled`, and the module `slots` is `regions`. Existing code,
+  `impl Slot for Marker {}` included, compiles and behaves as before with a
+  deprecation warning naming the new name, so a `-D warnings` build needs
+  the rename now. "Slot" now means UI passed into a component. See
+  [`docs/component-patterns.md`](docs/component-patterns.md) §8.
+
 - **A bare `cargo test` of a robot suite drives only its own project's
   app, and fails without one** (`robot-test`, `robot-test-macros`; #3981).
   With its own app not running, a suite attached to whichever idealyst app

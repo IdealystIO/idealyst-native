@@ -536,29 +536,30 @@ not a sibling built after it. An event handler runs outside the tree, where
 `inject` returns the newest live provision of the type: inject in the body
 and move the value into the handler.
 
-## 8. Slots: filling a region an ancestor owns
+## 8. Regions: filling a place an ancestor owns
 
-Sometimes a component needs to contribute UI to a region it doesn't
+Sometimes a component needs to contribute UI to a place it doesn't
 render — a page adding buttons to the app shell's header, a screen adding
-breadcrumbs to a toolbar. Reach for a slot only when props genuinely
+breadcrumbs to a toolbar. Reach for a region only when props genuinely
 can't get there.
 
 **First check whether a prop works.** If the region's owner is at the call
 site, pass the content directly. `Alert`'s `action` takes an `Option<Element>`;
 `Autocomplete`'s `header`/`footer` take builders that receive live state.
-Direct, no shared key, no constraint on how many hosts exist. Most "slot"
-problems are this one.
+Direct, no shared key, no constraint on how many hosts exist. Most
+problems of this shape are this one. ("Slot" means exactly that: UI
+passed *into* a component.)
 
-Slots are for when the owner is several levels up and the components in
+Regions are for when the owner is several levels up and the components in
 between know nothing about the content:
 
 ```rust
-use idealyst::{fill_slot, slot_outlet, Slot};
+use idealyst::{fill_region, region_outlet, Region};
 
-// A slot is identified by a marker TYPE — same disambiguation rule as
+// A region is identified by a marker TYPE — same disambiguation rule as
 // `provide`/`inject`. Two crates can both ship `HeaderActions`.
 pub struct HeaderActions;
-impl Slot for HeaderActions {}
+impl Region for HeaderActions {}
 
 // The owner renders the outlet.
 #[component]
@@ -567,7 +568,7 @@ fn AppShell(children: Vec<Element>) -> Element {
         view(style = shell) {
             view(style = header) {
                 Typography(content = "My App".to_string())
-                slot_outlet::<HeaderActions>()
+                region_outlet::<HeaderActions>()
             }
             view(style = body) { children }
         }
@@ -578,7 +579,7 @@ fn AppShell(children: Vec<Element>) -> Element {
 #[component]
 fn SettingsPage() -> Element {
     let dirty = signal(false);
-    fill_slot::<HeaderActions>(move || ui! {
+    fill_region::<HeaderActions>(move || ui! {
         Button(label = "Save", disabled = !dirty.get(), on_click = save)
     });
     ui! { view() { /* …page body… */ } }
@@ -586,10 +587,10 @@ fn SettingsPage() -> Element {
 ```
 
 This is not a portal. A `portal` escapes to the *host root* through a
-backend window-level mount; a slot renders inside the ordinary layout
+backend window-level mount; a region renders inside the ordinary layout
 tree, wherever the outlet sits, and is pure scene composition — a signal,
 a context entry, and a keyed list. It lives in the framework rather than a
-component library because a slot is an **interop protocol**: a page built
+component library because a region is an **interop protocol**: a page built
 on one component library has to be able to fill a region rendered by
 another, which a library-local copy could never do.
 
@@ -598,43 +599,48 @@ An `Element` is a single-use blueprint that `realize` consumes; it isn't
 `Clone` and can't be parked in a signal and re-rendered. Because the fill
 is a closure, reactivity works normally — capture the filler's signals and
 the content re-renders on its own. Conditional content goes *inside* the
-builder (`ui!`'s `if`), not around the `fill_slot` call, which runs once.
+builder (`ui!`'s `if`), not around the `fill_region` call, which runs once.
 
 **The lifetime rule.** Content is realized in the *outlet's* scope while
 the builder captures the *filler's* signals — and the filler is usually
-the shorter-lived of the two. `fill_slot` anchors withdrawal with
+the shorter-lived of the two. `fill_region` anchors withdrawal with
 `on_scope_drop` (§6), so the entry leaves in the same flush that tears the
 filler down. That's why filling is a call in a component *body*: the
 body's scope is the lifetime being tracked. A fill left behind by a dead
 filler would abort on its next rebuild with `stale-signal-handle`.
 
-**One outlet per slot type.** The feed is world-lifetime, created lazily by
-whichever side touches the slot first. That's what makes publish and
+**One outlet per region type.** The feed is world-lifetime, created lazily by
+whichever side touches the region first. That's what makes publish and
 render order-independent — necessary, because a `ui!` children block
 builds bottom-up, so `SettingsPage`'s body runs *before* `AppShell`'s and
 a scope-owned feed would find no provider. The cost is that a second
 outlet renders the same content (and logs a warning). Two regions that
-need different content are two slot types, one line each.
+need different content are two region types, one line each.
 
 A fill is a staged write, so content lands on the next flush — including
 the first mount. The boot path flushes before the first paint, so there's
-no visible frame with an empty slot.
+no visible frame with an empty region.
 
-`slot_is_filled::<S>()` is a tracked read, for chrome that should collapse
+`region_is_filled::<S>()` is a tracked read, for chrome that should collapse
 when nothing is published:
 
 ```rust
 ui! {
     view() {
-        if slot_is_filled::<HeaderActions>() {
-            view(style = header_bar) { slot_outlet::<HeaderActions>() }
+        if region_is_filled::<HeaderActions>() {
+            view(style = header_bar) { region_outlet::<HeaderActions>() }
         }
     }
 }
 ```
 
-Multiple components may fill one slot; all render, ordered by
-`fill_slot_at::<S>(order, …)` with publish order breaking ties.
+Multiple components may fill one region; all render, ordered by
+`fill_region_at::<S>(order, …)` with publish order breaking ties.
+
+**Renamed from slots.** These were `Slot`, `fill_slot`, `fill_slot_at`,
+`slot_outlet` and `slot_is_filled`. The old names still compile, including
+`impl Slot for Marker {}`, with a deprecation warning naming the new one,
+and share the same feed. They go at the next major.
 
 ## 9. A worked example: search-filtered list
 

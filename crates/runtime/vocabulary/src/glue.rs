@@ -159,12 +159,15 @@ pub use crate::callback_guard::ScopeAlive;
 /// mounted. See the item's docs.
 pub use crate::callback_guard::mark_overlay;
 
-// Slots — a descendant publishing content into a region an ancestor
+// Regions — a descendant publishing content into a place an ancestor
 // renders, keyed by a marker type. Authoring composition over the kernel
 // (signal + context + keyed list), the same tier as `reducer` / `watch` /
 // `each_keyed`: no primitive, no payload, no backend method. Generic over
-// the slot type, so an app that names none codegens none of it.
-pub use crate::slots::{fill_slot, fill_slot_at, slot_is_filled, slot_outlet, Slot};
+// the region type, so an app that names none codegens none of it.
+pub use crate::regions::{fill_region, fill_region_at, region_is_filled, region_outlet, Region};
+// The deprecated names of the above; each warns where it is used.
+#[allow(deprecated)]
+pub use crate::regions::{fill_slot, fill_slot_at, slot_is_filled, slot_outlet, Slot};
 pub use crate::theme;
 // Author-defined token sets: `#[derive(Tokens)]` implements these (the
 // derive macro itself is re-exported by `runtime-core`, so

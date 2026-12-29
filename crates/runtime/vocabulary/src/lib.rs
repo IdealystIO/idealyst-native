@@ -786,7 +786,13 @@ pub mod debounce;
 // `Event<T>`: a component's typed output.
 pub mod event;
 pub mod slot_style;
-pub mod slots;
+pub mod regions;
+/// The old path of [`regions`].
+#[deprecated(note = "renamed to `runtime_vocabulary::regions`; `slots` goes at the next major")]
+pub mod slots {
+    #[allow(deprecated)]
+    pub use crate::regions::{fill_slot, fill_slot_at, slot_is_filled, slot_outlet, Slot};
+}
 // The dev-time overlay (`ui-overlay`): the per-node origin tag a patch
 // addresses nodes by, and the split-pass version marker. No descriptor
 // is compiled in — it is a build artifact. See src/overlay/mod.rs.

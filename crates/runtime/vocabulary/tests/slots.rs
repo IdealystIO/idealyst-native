@@ -1,4 +1,4 @@
-//! Slots: publishing content into a region an ancestor owns.
+//! Regions: publishing content into a place an ancestor owns.
 //!
 //! These mount through the real `realize` path against `host-mock`. The
 //! behavior under test is entirely in the reactive-ownership layer
@@ -18,7 +18,7 @@
 //! `host-mock` defaults `supports_splice` to `false`, but every backend
 //! the framework actually ships against (web, iOS, Android, macOS)
 //! splices. Tests whose subject is keyed-list behavior flip the flag to
-//! match; `anchored_host_rebuilds_the_whole_slot` pins the fallback so
+//! match; `anchored_host_rebuilds_the_whole_region` pins the fallback so
 //! the divergence is recorded rather than discovered.
 
 use std::cell::Cell;
@@ -27,16 +27,16 @@ use std::rc::Rc;
 use host_mock::{Harness, Node};
 use runtime_scene::{component_scope, dyn_keyed, Element, Realized};
 use runtime_vocabulary::builders::{text, view};
-use runtime_vocabulary::glue::{fill_slot, fill_slot_at, slot_is_filled, slot_outlet, Slot};
+use runtime_vocabulary::glue::{fill_region, fill_region_at, region_is_filled, region_outlet, Region};
 use runtime_world::{signal, Signal};
 
 struct HeaderActions;
-impl Slot for HeaderActions {}
+impl Region for HeaderActions {}
 
-/// A second slot type, to pin that feeds are keyed per type and don't
+/// A second region type, to pin that feeds are keyed per type and don't
 /// bleed into each other.
 struct FooterActions;
-impl Slot for FooterActions {}
+impl Region for FooterActions {}
 
 /// A harness posture matching the backends the framework ships against.
 fn splicing_harness() -> Harness {
@@ -51,7 +51,7 @@ fn label(content: &str) -> Element {
 
 /// The region owner: a header view holding the outlet.
 fn shell() -> Element {
-    component_scope(|| view().child(view().child(slot_outlet::<HeaderActions>())).build())
+    component_scope(|| view().child(view().child(region_outlet::<HeaderActions>())).build())
 }
 
 fn root_tree(harness: &Harness, realized: &Realized<Node>) -> String {
@@ -84,12 +84,12 @@ fn gated(show: Signal<bool>, build: fn() -> Element) -> Element {
 ///
 /// The fill is a staged write either way, so it lands on the mount flush.
 /// That is the same flush an app's boot path runs before its first paint,
-/// so there is no frame in which the slot renders empty.
+/// so there is no frame in which the region renders empty.
 #[test]
 fn fill_published_before_the_outlet_builds_still_renders() {
     fn page() -> Element {
         component_scope(|| {
-            fill_slot::<HeaderActions>(|| label("Save"));
+            fill_region::<HeaderActions>(|| label("Save"));
             view().child(label("page body")).build()
         })
     }
@@ -116,7 +116,7 @@ fn fill_published_before_the_outlet_builds_still_renders() {
 fn late_mounted_filler_appears_after_flush() {
     fn page() -> Element {
         component_scope(|| {
-            fill_slot::<HeaderActions>(|| label("Save"));
+            fill_region::<HeaderActions>(|| label("Save"));
             view().child(label("page body")).build()
         })
     }
@@ -157,7 +157,7 @@ fn filler_unmount_withdraws_its_content() {
             // sibling text is what the tree assertion below can see
             // (reactive text mints empty and updates later).
             let detail = signal(String::from("unsaved"));
-            fill_slot::<HeaderActions>(move || {
+            fill_region::<HeaderActions>(move || {
                 view()
                     .child(label("Save"))
                     .child(text().content(move || detail.get()).build())
@@ -185,7 +185,7 @@ fn filler_unmount_withdraws_its_content() {
     let rendered = root_tree(&harness, &realized);
     assert!(
         !rendered.contains(r#"text "Save""#),
-        "unmounting the filler must withdraw its slot content:\n{rendered}"
+        "unmounting the filler must withdraw its region content:\n{rendered}"
     );
     // A second flush would surface a deferred stale read if the entry had
     // outlived the page's signals.
@@ -199,10 +199,10 @@ fn filler_unmount_withdraws_its_content() {
 fn multiple_fills_render_in_order() {
     fn page() -> Element {
         component_scope(|| {
-            fill_slot_at::<HeaderActions>(10, || label("last"));
-            fill_slot_at::<HeaderActions>(-10, || label("first"));
-            fill_slot::<HeaderActions>(|| label("middle-a"));
-            fill_slot::<HeaderActions>(|| label("middle-b"));
+            fill_region_at::<HeaderActions>(10, || label("last"));
+            fill_region_at::<HeaderActions>(-10, || label("first"));
+            fill_region::<HeaderActions>(|| label("middle-a"));
+            fill_region::<HeaderActions>(|| label("middle-b"));
             view().child(label("page body")).build()
         })
     }
@@ -243,7 +243,7 @@ fn multiple_fills_render_in_order() {
 fn kept_fill_does_not_rebuild_when_a_sibling_fill_arrives() {
     fn transient() -> Element {
         component_scope(|| {
-            fill_slot_at::<HeaderActions>(1, || label("transient"));
+            fill_region_at::<HeaderActions>(1, || label("transient"));
             view().child(label("transient body")).build()
         })
     }
@@ -255,7 +255,7 @@ fn kept_fill_does_not_rebuild_when_a_sibling_fill_arrives() {
     let tree = harness.world.enter(|| {
         // The persistent fill is published from the root scope rather than
         // a component so only the transient one's lifetime varies.
-        fill_slot_at::<HeaderActions>(0, move || {
+        fill_region_at::<HeaderActions>(0, move || {
             counter.set(counter.get() + 1);
             label("persistent")
         });
@@ -288,14 +288,14 @@ fn kept_fill_does_not_rebuild_when_a_sibling_fill_arrives() {
 }
 
 /// The builder captures the filler's signals and is realized in the
-/// OUTLET's scope. Reactivity has to survive that crossing, or slot
+/// OUTLET's scope. Reactivity has to survive that crossing, or region
 /// content would be a one-shot snapshot.
 #[test]
 fn content_stays_reactive_to_the_fillers_signals() {
     let harness = splicing_harness();
     let name: Signal<String> = harness.world.enter(|| signal(String::from("Save")));
     let tree = harness.world.enter(|| {
-        fill_slot::<HeaderActions>(move || text().content(move || name.get()).build());
+        fill_region::<HeaderActions>(move || text().content(move || name.get()).build());
         view().child(shell()).build()
     });
     let realized = harness.mount(tree);
@@ -314,27 +314,27 @@ fn content_stays_reactive_to_the_fillers_signals() {
     drop(realized);
 }
 
-/// `slot_is_filled` is a tracked read, so chrome can collapse when
+/// `region_is_filled` is a tracked read, so chrome can collapse when
 /// nothing is published and reappear when something is.
 #[test]
-fn slot_is_filled_tracks_the_feed() {
+fn region_is_filled_tracks_the_feed() {
     fn page() -> Element {
         component_scope(|| {
-            fill_slot::<HeaderActions>(|| label("Save"));
+            fill_region::<HeaderActions>(|| label("Save"));
             view().child(label("page body")).build()
         })
     }
 
     // The conditional-chrome shape from the module docs: the bar itself
-    // only exists while the slot has content.
+    // only exists while the region has content.
     fn collapsing_shell() -> Element {
         component_scope(|| {
             view()
                 .child(dyn_keyed(
-                    || slot_is_filled::<HeaderActions>(),
+                    || region_is_filled::<HeaderActions>(),
                     |&filled| {
                         if filled {
-                            view().child(slot_outlet::<HeaderActions>()).build()
+                            view().child(region_outlet::<HeaderActions>()).build()
                         } else {
                             view().build()
                         }
@@ -353,7 +353,7 @@ fn slot_is_filled_tracks_the_feed() {
     harness.flush();
     assert!(
         !root_tree(&harness, &realized).contains(r#"text "Save""#),
-        "empty slot renders no chrome"
+        "empty region renders no chrome"
     );
 
     show.set(true);
@@ -366,18 +366,18 @@ fn slot_is_filled_tracks_the_feed() {
     drop(realized);
 }
 
-/// Feeds are keyed by slot TYPE. Two slots in one tree must not see each
+/// Feeds are keyed by region TYPE. Two regions in one tree must not see each
 /// other's contributions — this is what makes the marker-type key worth
 /// having over a string.
 #[test]
-fn slot_types_do_not_share_a_feed() {
+fn region_types_do_not_share_a_feed() {
     let harness = splicing_harness();
     let tree = harness.world.enter(|| {
-        fill_slot::<HeaderActions>(|| label("header-only"));
-        fill_slot::<FooterActions>(|| label("footer-only"));
+        fill_region::<HeaderActions>(|| label("header-only"));
+        fill_region::<FooterActions>(|| label("footer-only"));
         view()
-            .child(view().child(slot_outlet::<HeaderActions>()))
-            .child(view().child(slot_outlet::<FooterActions>()))
+            .child(view().child(region_outlet::<HeaderActions>()))
+            .child(view().child(region_outlet::<FooterActions>()))
             .build()
     });
     let realized = harness.mount(tree);
@@ -391,12 +391,12 @@ fn slot_types_do_not_share_a_feed() {
     assert!(
         header_tree.contains(r#"text "header-only""#)
             && !header_tree.contains(r#"text "footer-only""#),
-        "the header outlet renders only its own slot:\n{header_tree}"
+        "the header outlet renders only its own region:\n{header_tree}"
     );
     assert!(
         footer_tree.contains(r#"text "footer-only""#)
             && !footer_tree.contains(r#"text "header-only""#),
-        "the footer outlet renders only its own slot:\n{footer_tree}"
+        "the footer outlet renders only its own region:\n{footer_tree}"
     );
     drop(realized);
 }
@@ -407,14 +407,14 @@ fn slot_types_do_not_share_a_feed() {
 /// `gap` around it.
 #[test]
 fn empty_outlet_contributes_no_nodes_on_a_splicing_host() {
-    struct UnusedSlot;
-    impl Slot for UnusedSlot {}
+    struct UnusedRegion;
+    impl Region for UnusedRegion {}
 
     let harness = splicing_harness();
     let tree = harness.world.enter(|| {
         view()
             .child(label("sibling"))
-            .child(slot_outlet::<UnusedSlot>())
+            .child(region_outlet::<UnusedRegion>())
             .build()
     });
     let realized = harness.mount(tree);
@@ -435,22 +435,22 @@ fn empty_outlet_contributes_no_nodes_on_a_splicing_host() {
 /// == false` — the wgpu scene today) puts the whole keyed list under one
 /// anchor node and rebuilds it wholesale on every change.
 ///
-/// Slot content must therefore not hold state that has to survive a
+/// Region content must therefore not hold state that has to survive a
 /// sibling fill — that state belongs in the filler's scope, which the
 /// builder captures. This is inherited from keyed lists in general, not
-/// specific to slots.
+/// specific to regions.
 #[test]
-fn anchored_host_rebuilds_the_whole_slot() {
-    struct AnchoredSlot;
-    impl Slot for AnchoredSlot {}
+fn anchored_host_rebuilds_the_whole_region() {
+    struct AnchoredRegion;
+    impl Region for AnchoredRegion {}
 
     fn anchored_shell() -> Element {
-        component_scope(|| view().child(slot_outlet::<AnchoredSlot>()).build())
+        component_scope(|| view().child(region_outlet::<AnchoredRegion>()).build())
     }
 
     fn transient() -> Element {
         component_scope(|| {
-            fill_slot_at::<AnchoredSlot>(1, || text().content("transient").build());
+            fill_region_at::<AnchoredRegion>(1, || text().content("transient").build());
             view().build()
         })
     }
@@ -466,7 +466,7 @@ fn anchored_host_rebuilds_the_whole_slot() {
     let counter = Rc::clone(&builds);
     let show: Signal<bool> = harness.world.enter(|| signal(false));
     let tree = harness.world.enter(|| {
-        fill_slot_at::<AnchoredSlot>(0, move || {
+        fill_region_at::<AnchoredRegion>(0, move || {
             counter.set(counter.get() + 1);
             text().content("persistent").build()
         });
@@ -485,28 +485,28 @@ fn anchored_host_rebuilds_the_whole_slot() {
         builds.get(),
         2,
         "an anchored host rebuilds every row when the list changes — if this \
-         ever reads 1, the fallback gained reconciliation and the slot docs \
+         ever reads 1, the fallback gained reconciliation and the region docs \
          should drop the caveat"
     );
     drop(realized);
 }
 
 /// The documented consequence of a world-lifetime feed: two outlets for
-/// one slot type both render the same content. Pinned deliberately —
-/// `slot_outlet` warns about it, but the behavior is defined, not
-/// undefined, and authors who want two distinct regions need two slot
+/// one region type both render the same content. Pinned deliberately —
+/// `region_outlet` warns about it, but the behavior is defined, not
+/// undefined, and authors who want two distinct regions need two region
 /// types rather than a second outlet.
 #[test]
-fn two_outlets_for_one_slot_both_render() {
-    struct SharedSlot;
-    impl Slot for SharedSlot {}
+fn two_outlets_for_one_region_both_render() {
+    struct SharedRegion;
+    impl Region for SharedRegion {}
 
     let harness = splicing_harness();
     let tree = harness.world.enter(|| {
-        fill_slot::<SharedSlot>(|| label("shared"));
+        fill_region::<SharedRegion>(|| label("shared"));
         view()
-            .child(view().child(slot_outlet::<SharedSlot>()))
-            .child(view().child(slot_outlet::<SharedSlot>()))
+            .child(view().child(region_outlet::<SharedRegion>()))
+            .child(view().child(region_outlet::<SharedRegion>()))
             .build()
     });
     let realized = harness.mount(tree);
@@ -527,17 +527,17 @@ fn two_outlets_for_one_slot_both_render() {
 /// has to outlive the outlet, not just the filler.
 #[test]
 fn outlet_remount_still_renders_existing_fills() {
-    struct RemountSlot;
-    impl Slot for RemountSlot {}
+    struct RemountRegion;
+    impl Region for RemountRegion {}
 
     fn remount_shell() -> Element {
-        component_scope(|| view().child(slot_outlet::<RemountSlot>()).build())
+        component_scope(|| view().child(region_outlet::<RemountRegion>()).build())
     }
 
     let harness = splicing_harness();
     let mounted: Signal<bool> = harness.world.enter(|| signal(true));
     let tree = harness.world.enter(|| {
-        fill_slot::<RemountSlot>(|| text().content("persistent").build());
+        fill_region::<RemountRegion>(|| text().content("persistent").build());
         view().child(gated(mounted, remount_shell)).build()
     });
     let realized = harness.mount(tree);
@@ -571,12 +571,12 @@ fn outlet_remount_still_renders_existing_fills() {
 /// Everything above builds trees with `builders`, which is not how the
 /// docs tell authors to write this. This module pins the documented
 /// spelling instead: `#[component]`, `ui!`, and — the part that could
-/// silently break — `slot_outlet::<S>()` as a `ui!` *expression child*.
+/// silently break — `region_outlet::<S>()` as a `ui!` *expression child*.
 ///
 /// That last one is load-bearing and non-obvious: `ui!` routes a bare
 /// identifier followed by `(` to tag dispatch, and only falls through to
 /// the expression parser for everything else. A change to that routing
-/// would turn `slot_outlet::<HeaderActions>()` into an attempted tag
+/// would turn `region_outlet::<HeaderActions>()` into an attempted tag
 /// lookup and break every documented call site.
 ///
 /// Its own module because the suite above imports `builders::{text, view}`,
@@ -587,16 +587,16 @@ mod author_surface {
     // from `runtime_core::*`; here it comes straight from `glue`, which is
     // what `runtime_core` re-exports. (`view` needs no import: the macro
     // emits that one through an absolute path.)
-    use runtime_vocabulary::glue::{fill_slot, slot_outlet, text, Element, Slot};
+    use runtime_vocabulary::glue::{fill_region, region_outlet, text, Element, Region};
 
-    struct DocSlot;
-    impl Slot for DocSlot {}
+    struct DocRegion;
+    impl Region for DocRegion {}
 
     #[component]
     fn DocShell(children: Vec<Element>) -> Element {
         ui! {
             view() {
-                view() { slot_outlet::<DocSlot>() }
+                view() { region_outlet::<DocRegion>() }
                 view() { children }
             }
         }
@@ -604,7 +604,7 @@ mod author_surface {
 
     #[component]
     fn DocPage() -> Element {
-        fill_slot::<DocSlot>(|| ui! { text("Save") });
+        fill_region::<DocRegion>(|| ui! { text("Save") });
         ui! { view() { text("page body") } }
     }
 
@@ -624,9 +624,91 @@ mod author_surface {
         let rendered = super::root_tree(&harness, &realized);
         assert!(
             rendered.contains(r#"text "Save""#) && rendered.contains(r#"text "page body""#),
-            "the documented shell shape must render both the slot content \
+            "the documented shell shape must render both the region content \
              and the children block:\n{rendered}"
         );
         drop(realized);
+    }
+}
+
+// ===========================================================================
+// Deprecated names
+// ===========================================================================
+
+/// Apps written before the rename have `impl Slot for Marker {}` and call
+/// `fill_slot` / `slot_outlet`. That source must keep compiling and filling,
+/// and must interoperate with the new names (one feed per marker, whichever
+/// spelling touches it).
+#[allow(deprecated)]
+mod deprecated_names {
+    use runtime_vocabulary::glue::{
+        fill_region, fill_slot, fill_slot_at, region_outlet, slot_is_filled, slot_outlet, Slot,
+    };
+
+    use super::{dyn_keyed, label, root_tree, splicing_harness, view};
+
+    struct OldMarker;
+    impl Slot for OldMarker {}
+
+    #[test]
+    fn marker_written_with_the_deprecated_names_still_fills() {
+        let harness = splicing_harness();
+        let tree = harness.world.enter(|| {
+            fill_slot::<OldMarker>(|| label("old"));
+            fill_slot_at::<OldMarker>(-1, || label("old-first"));
+            view()
+                .child(slot_outlet::<OldMarker>())
+                .child(dyn_keyed(
+                    || slot_is_filled::<OldMarker>(),
+                    |&filled| label(if filled { "filled" } else { "empty" }),
+                ))
+                .build()
+        });
+        let realized = harness.mount(tree);
+        harness.flush();
+
+        let rendered = root_tree(&harness, &realized);
+        let first = rendered.find(r#"text "old-first""#);
+        let second = rendered.find(r#"text "old""#);
+        assert!(
+            first.is_some() && first < second,
+            "both deprecated fills render, in order:\n{rendered}"
+        );
+        assert!(rendered.contains(r#"text "filled""#), "{rendered}");
+        drop(realized);
+    }
+
+    /// A half-migrated app: the marker still says `Slot`, one side already
+    /// uses the new names.
+    #[test]
+    fn old_and_new_names_share_one_feed() {
+        struct HalfMigrated;
+        impl Slot for HalfMigrated {}
+
+        let harness = splicing_harness();
+        let tree = harness.world.enter(|| {
+            fill_region::<HalfMigrated>(|| label("new fill"));
+            fill_slot::<HalfMigrated>(|| label("old fill"));
+            view()
+                .child(region_outlet::<HalfMigrated>())
+                .build()
+        });
+        let realized = harness.mount(tree);
+        harness.flush();
+
+        let rendered = root_tree(&harness, &realized);
+        assert!(
+            rendered.contains(r#"text "new fill""#) && rendered.contains(r#"text "old fill""#),
+            "{rendered}"
+        );
+        drop(realized);
+    }
+
+    /// `runtime_vocabulary::slots` was a public module.
+    #[test]
+    fn old_module_path_still_resolves() {
+        struct ViaModule;
+        impl runtime_vocabulary::slots::Slot for ViaModule {}
+        let _: fn() -> runtime_scene::Element = runtime_vocabulary::slots::slot_outlet::<ViaModule>;
     }
 }
