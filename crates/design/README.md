@@ -504,6 +504,10 @@ directory as `preview/<kit>/` beside the design-mcp executable.
 Serve wasm as `application/wasm`. The native vocabulary generator and
 web renderer must use the same checkout. After packaging, exercise the
 installed app with `cargo test -p design-mcp -- --ignored --nocapture`.
+The Chromium tests among them (`src/browser.rs`, `src/live.rs`) read the
+assets at `target/debug/preview/<kit>/`, so package into the default
+output directory first, and again after changing the studio or renderer.
+They drive headless Chromium (`IDEALYST_BROWSER` picks one).
 
 The renderer's page (`render.html`) draws uploaded designs, so
 `preview/stage.py` gives it a Content-Security-Policy with no eval:
