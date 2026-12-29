@@ -61,7 +61,6 @@ use runtime_shared::primitives::navigator::{
 use runtime_vocabulary::handlers::nav_url_sync::{
     CommittedKind, HistoryWalk, NavSyncKind, NavSyncRegistration, UrlSyncService,
 };
-use web_glue::JsCast;
 
 // ---------------------------------------------------------------------------
 // Browser History surface (same calls url_provider.rs makes)
@@ -511,9 +510,6 @@ fn history_back() {
 /// forward navigation covered.
 struct HistoryEntry {
     owned_url: String,
-    /// The query that entry carried. Recorded only — nothing reads it (a
-    /// Back takes the query from the URL it lands on).
-    query: QueryParams,
 }
 
 struct NavEntry {
@@ -684,9 +680,6 @@ impl UrlSyncService for WebUrlSync {
                 push_state(&full);
                 entry.history.borrow_mut().push(HistoryEntry {
                     owned_url: entry.owned_of(&reg.initial_full_path),
-                    // The synthesized index entry carries the configured
-                    // initial path's own query, not the deep link's.
-                    query: split_query(&reg.initial_full_path).1,
                 });
             } else {
                 // Plain mount: claim the current history entry (clears a
@@ -757,11 +750,7 @@ impl UrlSyncService for WebUrlSync {
                     return false;
                 }
                 let covered = entry.active_owned.borrow().clone();
-                let covered_query = entry.active_query.borrow().clone();
-                entry.history.borrow_mut().push(HistoryEntry {
-                    owned_url: covered,
-                    query: covered_query,
-                });
+                entry.history.borrow_mut().push(HistoryEntry { owned_url: covered });
                 *entry.active_owned.borrow_mut() = owned;
                 *entry.active_query.borrow_mut() = query.clone();
                 history_op(HistoryOp::Push(with_staging_fragment(with_query(url, query))));
@@ -946,7 +935,6 @@ pub(crate) fn handle_popstate(new_path: &str) {
             // Forward (or unknown) navigation: the verb matches the
             // navigator kind (`Select` for swap, `Push` for stacks).
             let covered = entry.active_owned.borrow().clone();
-            let covered_query = entry.active_query.borrow().clone();
             let cmd = match entry.kind {
                 NavSyncKind::Swap => NavCommand::Select {
                     name,
@@ -965,10 +953,7 @@ pub(crate) fn handle_popstate(new_path: &str) {
             (entry.dispatch)(cmd);
             RECONCILING.with(|c| c.set(false));
             dispatched = true;
-            entry.history.borrow_mut().push(HistoryEntry {
-                owned_url: covered,
-                query: covered_query,
-            });
+            entry.history.borrow_mut().push(HistoryEntry { owned_url: covered });
             *entry.active_owned.borrow_mut() = owned;
             *entry.active_query.borrow_mut() = new_query.clone();
         }

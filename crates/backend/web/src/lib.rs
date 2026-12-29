@@ -227,6 +227,7 @@ pub fn set_animated_color(
 }
 
 /// `true` if `el`'s `class` attribute contains `class` as a whole token.
+#[cfg(feature = "hydrate")]
 fn element_has_class(el: &web_glue::dom::Element, class: &str) -> bool {
     el.class_name().split_whitespace().any(|c| c == class)
 }
@@ -349,18 +350,6 @@ use runtime_shared::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 use web_glue::JsCast;
 use web_glue::dom::{Document, Node};
-
-/// Read a `data-navigator-id` attribute off `node`. Returns `None` when `node` isn't an
-/// Element or the attribute isn't present.
-fn nav_id_from_node(node: &Node) -> Option<u32> {
-    let elem: web_glue::dom::Element = node.clone().dyn_into().ok()?;
-    elem.get_attribute("data-navigator-id")?.parse().ok()
-}
-
-/// Inert `NavigatorOps` for a navigator handle with no handler behind it.
-struct NoopNavOps;
-impl runtime_shared::primitives::navigator::NavigatorOps for NoopNavOps {}
-static NOOP_NAV_OPS: NoopNavOps = NoopNavOps;
 
 /// One DOM event listener owned by a node's teardown record
 /// (`WebBackend::state_listeners`).
@@ -745,11 +734,12 @@ pub struct WebBackend {
     /// registered). The native-introspection walk uses object identity here
     /// to know where one primitive's DOM ends and a child primitive's begins
     /// — it prunes the tree at any descendant in this set. Object identity, so
-    /// it needs no node-id round-trip. Populated only in robot builds.
+    /// it needs no node-id round-trip. Present only in robot builds.
     ///
     /// A `WeakSet`, not a `Set`: nothing removes a root when its screen is
     /// left, and a strong member pins its element, and through parent links
     /// the whole detached screen, for the life of the page.
+    #[cfg(feature = "robot")]
     pub(crate) introspection_roots: web_glue::js::WeakSet,
 }
 
@@ -1317,7 +1307,7 @@ impl WebBackend {
     pub fn new_in(mount: web_glue::dom::Element) -> Self {
         let window = web_glue::dom::window().expect("no window");
         let doc = window.document().expect("no document");
-        let mut backend = Self {
+        Self {
             doc,
             mount,
             #[cfg(feature = "hydrate")]
@@ -1404,9 +1394,9 @@ impl WebBackend {
             blob_asset_urls: FxHashSet::default(),
             font_face_rule_indices: runtime_shared::collections::SmallIdMap::new(),
             animated_states: FxHashMap::default(),
+            #[cfg(feature = "robot")]
             introspection_roots: web_glue::js::WeakSet::new(),
-        };
-        backend
+        }
     }
 
     /// Register a signal with the JS-side reactive layer so its
@@ -2315,9 +2305,9 @@ impl WebBackend {
 
     // Native render introspection (parity testing) — reads the browser's
     // resolved `getComputedStyle`/`getBoundingClientRect`. Available whenever
-    // the robot bridge can call it (no extra feature); only the introspect
-    // phase-timer inside auto-stubs out without `debug-stats`. See
-    // `introspect.rs`.
+    // the robot bridge can call it; only the introspect phase-timer inside
+    // auto-stubs out without `debug-stats`. See `introspect.rs`.
+    #[cfg(feature = "robot")]
     pub(crate) fn supports_native_introspection_impl(&self) -> bool {
         true
     }

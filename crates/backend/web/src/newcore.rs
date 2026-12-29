@@ -76,7 +76,7 @@ use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use runtime_shared::accessibility::{AccessibilityProps, AccessibilityTree, LiveRegionPriority, Role};
+use runtime_shared::accessibility::{AccessibilityProps, LiveRegionPriority, Role};
 use runtime_shared::animation::AnimProp;
 use runtime_shared::assets::{
     AssetId, AssetSource, AssetTag, SystemFallback, TypefaceFace, TypefaceId,
@@ -89,9 +89,9 @@ use runtime_shared::primitives::portal::ViewportRect;
 use runtime_shared::styled_text::TextRun;
 use runtime_shared::{
     Action, BackendBatch, Color, ColorScheme, Easing, FileDropHandler, FontFamily,
-    HoverHandler, ImageErrorHandler, ImageLoadHandler, PageMetadata, Platform, SafeAreaSides,
-    Screenshot, StateBits, StyleApplication, StyleRules, TokenEntry, Tokenized, TouchHandler,
-    TouchId, VirtualizerCallbacks, WheelHandler,
+    HoverHandler, ImageErrorHandler, ImageLoadHandler, PageMetadata, Platform,
+    StateBits, StyleApplication, StyleRules, TokenEntry, Tokenized, TouchHandler,
+    VirtualizerCallbacks, WheelHandler,
 };
 use runtime_scene::{realize, Element, Host, Realized, Registry};
 use runtime_vocabulary::caps;

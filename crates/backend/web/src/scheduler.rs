@@ -8,6 +8,7 @@
 //! dropped it".
 
 use std::cell::RefCell;
+#[cfg(feature = "hydrate")]
 use std::collections::VecDeque;
 use std::rc::Rc;
 

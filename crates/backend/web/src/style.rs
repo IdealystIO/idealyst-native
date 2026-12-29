@@ -23,20 +23,6 @@ use runtime_shared::{Easing, StyleRules};
 use css::{hash_class_name, rules_to_css};
 use web_glue::JsCast;
 
-/// Is this the text primitive's node? Detected by tag: the text
-/// primitive renders a `<span>`, and `apply_style` targets no other
-/// `<span>` — button labels and spinner internals are created inside
-/// their primitive and aren't style-attached by the scene. Consulted
-/// ONLY when a `shadow` is present (see the callers), so the common
-/// no-shadow path never pays this FFI, and the sole ambiguity — an
-/// author putting a `shadow` directly on an `ActivityIndicator` (also a
-/// styled span) — would get `text-shadow` instead of `box-shadow`, a
-/// nonsensical combination we accept over threading a per-node text flag
-/// through the perf-critical batched-text creation path.
-fn is_text_span(node: &web_glue::dom::Node) -> bool {
-    node.node_name().eq_ignore_ascii_case("span")
-}
-
 /// Map a framework [`Easing`] to its CSS `transition-timing-function`
 /// keyword. Shared by the transition, presence, and icon-animation
 /// paths so they can't drift.
