@@ -110,12 +110,17 @@ pub fn parse(text: &str) -> Result<File, String> {
 }
 
 /// What a definition may use from compiled Rust, by path.
+///
+/// The project's own components and functions are keyed `app::…` and by no
+/// other path (§5.5, D-63).
 #[derive(Clone, Debug, Default)]
 pub struct Catalogued {
+    /// The project's crate name, which is no namespace of its own: a path
+    /// that starts with it is refused.
+    pub project: String,
     /// Components placed with `"native": true`, with their prop names.
     pub natives: BTreeMap<String, Vec<String>>,
-    /// Functions marked `#[declarative_fn]`, with their argument types. The
-    /// project's own are listed as `app::…` too.
+    /// Functions marked `#[declarative_fn]`, with their argument types.
     pub functions: BTreeMap<String, Vec<PropType>>,
     /// The marked functions with an action name, by that name.
     pub actions: BTreeMap<String, Vec<PropType>>,
@@ -134,47 +139,42 @@ pub struct Catalogued {
 
 impl Catalogued {
     pub fn of(vocab: &Vocabulary) -> Catalogued {
-        let mut out = Catalogued {
-            natives: vocab.components.iter().map(|c| (c.path.clone(), c.fields.iter().map(|f| f.name.clone()).collect())).collect(),
-            native_events: vocab
-                .components
-                .iter()
-                .map(|c| {
-                    let events = c.fields.iter().filter_map(|f| Some((f.name.clone(), event_values(&f.type_name)?))).collect();
-                    (c.path.clone(), events)
-                })
-                .collect(),
-            ..Catalogued::default()
-        };
+        let mut out = Catalogued { project: vocab.project.clone(), ..Catalogued::default() };
+        for c in &vocab.components {
+            let path = out.own_path(&c.path).unwrap_or_else(|| c.path.clone());
+            out.natives.insert(path.clone(), c.fields.iter().map(|f| f.name.clone()).collect());
+            let events = c.fields.iter().filter_map(|f| Some((f.name.clone(), event_values(&f.type_name)?))).collect();
+            out.native_events.insert(path, events);
+        }
         for f in &vocab.functions {
+            let path = out.own_path(&f.path).unwrap_or_else(|| f.path.clone());
             let args: Vec<PropType> = f.args.iter().map(|(_, ty)| ty.clone()).collect();
             if !f.numbers.is_empty() {
-                let own = f.path.strip_prefix(&format!("{}::", vocab.project)).filter(|_| !vocab.project.is_empty());
-                let own = own.map(|own| format!("{PROJECT_PREFIX}{own}"));
-                for callee in [Some(f.action.clone()), own, Some(f.path.clone())].into_iter().flatten() {
+                for callee in [&f.action, &path] {
                     if !callee.is_empty() {
-                        out.numbers.insert(callee, f.numbers.clone());
+                        out.numbers.insert(callee.clone(), f.numbers.clone());
                     }
                 }
             }
             if !f.action.is_empty() {
                 out.actions.insert(f.action.clone(), args.clone());
             }
-            if let Some(own) = f.path.strip_prefix(&format!("{}::", vocab.project)).filter(|_| !vocab.project.is_empty()) {
-                out.functions.insert(format!("{PROJECT_PREFIX}{own}"), args.clone());
-            }
-            out.functions.insert(f.path.clone(), args);
-        }
-        // The project's own components are `app::…` too (§5.5).
-        for c in &vocab.components {
-            let Some(own) = c.path.strip_prefix(&format!("{}::", vocab.project)).filter(|_| !vocab.project.is_empty()) else { continue };
-            let own = format!("{PROJECT_PREFIX}{own}");
-            if let (Some(props), Some(events)) = (out.natives.get(&c.path).cloned(), out.native_events.get(&c.path).cloned()) {
-                out.natives.insert(own.clone(), props);
-                out.native_events.insert(own, events);
-            }
+            out.functions.insert(path, args);
         }
         out
+    }
+
+    /// The `app::` spelling of a path that starts with the project's crate
+    /// name; `None` for every other path.
+    pub fn own_path(&self, path: &str) -> Option<String> {
+        let (namespace, rest) = path.split_once("::")?;
+        (!self.project.is_empty() && namespace == self.project && namespace != "app").then(|| format!("{PROJECT_PREFIX}{rest}"))
+    }
+
+    /// The refusal of a path [`Self::own_path`] respells.
+    pub fn own_path_refusal(&self, path: &str) -> Option<String> {
+        let own = self.own_path(path)?;
+        Some(format!("`{path}` is this project's own: use `{own}`"))
     }
 }
 
@@ -578,6 +578,14 @@ pub fn check(project: &Project, path: &str, catalogued: &Catalogued) -> Checked 
                     found.extend(v3::check(def, manifest(), &scope).into_iter().map(|d| (r.screen.clone(), d)));
                 }
             }
+        }
+    }
+    // A path under the project's crate name is unknown to every lookup: say
+    // how it is spelled instead. Each of these messages quotes the path
+    // first.
+    for (_, d) in found.iter_mut().filter(|(_, d)| matches!(d.code.as_ref(), "unknown-component" | "unknown-function")) {
+        if let Some(why) = d.message.split('`').nth(1).and_then(|path| catalogued.own_path_refusal(path)) {
+            d.message = why;
         }
     }
     if catalogued.partial {
@@ -1018,6 +1026,33 @@ mod tests {
         Catalogued::default()
     }
 
+    /// D-63: the project's own Rust components and functions answer to
+    /// `app::` alone. The crate's own name was a second namespace for them.
+    #[test]
+    fn regression_the_projects_crate_name_is_not_a_second_namespace() {
+        let vocab: Vocabulary = Vocabulary {
+            project: "my_app".into(),
+            components: vec![serde_json::from_value(json!({"path": "my_app::Card", "name": "Card", "module_path": "my_app::cards", "file": "", "tier": "project", "doc": "", "fields": []})).unwrap()],
+            functions: vec![serde_json::from_value(json!({"path": "my_app::actions::save", "action": "", "args": []})).unwrap()],
+            ..Default::default()
+        };
+        let catalogued = Catalogued::of(&vocab);
+        assert_eq!(catalogued.natives.keys().collect::<Vec<_>>(), ["app::Card"]);
+        assert_eq!(catalogued.functions.keys().collect::<Vec<_>>(), ["app::actions::save"]);
+        let check = |node: Json| {
+            let (_dir, p) = project(&[("design/home.screen.json", json!({"format": 3, "kind": "screen", "name": "Home", "body": [node]}))]);
+            report(&p, "design/home.screen.json", &catalogued)
+        };
+        let (text, errors) = check(json!({"id": "root", "c": "app::Card", "native": true}));
+        assert!(!errors, "{text}");
+        for native in [true, false] {
+            let (text, errors) = check(json!({"id": "root", "c": "my_app::Card", "native": native}));
+            assert!(errors && text.contains("`my_app::Card` is this project's own: use `app::Card`"), "{text}");
+        }
+        let (text, errors) = check(json!({"id": "root", "c": "pressable", "props": {"on_click": {"call": "my_app::actions::save"}}}));
+        assert!(errors && text.contains("use `app::actions::save`"), "{text}");
+    }
+
     #[test]
     fn a_handler_fields_type_says_what_it_carries() {
         use PropType::{Number, Text};
@@ -1132,7 +1167,7 @@ mod tests {
             report(&p, "design/row.component.json", &catalogued)
         };
         let id = json!([{"prop": "id"}]);
-        for path in ["app::actions::save", "my_app::actions::save", "toaster::show"] {
+        for path in ["app::actions::save", "toaster::show"] {
             let (text, errors) = check(json!({"call": path, "args": id}), json!([]));
             assert!(!errors, "{path}: {text}");
         }

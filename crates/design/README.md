@@ -38,7 +38,11 @@ namespace: `app` is this project, and every other namespace is a crate the
 app depends on, spelled as Rust spells it, under the name the app's
 `Cargo.toml` gives it (`idea_ui::Button`; with `ui = { package = "idea-ui" }`,
 `ui::Button`, and `idea_ui::Button` names nothing). A bare name (`Badge`)
-means only the project's component. Every lookup takes the full path: an
+means only the project's component. The project's crate name is no
+namespace of its own: with a crate `my_app`, its components and functions are
+`app::Card` and `app::actions::save`, and `my_app::Card` is refused with a
+message naming `app::Card`. `vocabulary` lists the project once, under `app`.
+Every lookup takes the full path: an
 `app::Card` that places `idea_ui::Card` is not a component placing itself. A
 crate with two components of one name lists each by its full module path,
 and `crate::Card` is then an error (`ambiguous-component`) naming both.

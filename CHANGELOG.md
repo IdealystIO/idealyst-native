@@ -11,6 +11,13 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **The project's components answer to `app::` alone** (`design-mcp`,
+  `design-live`; spec 3868 D-63, #4191). A path under the project's own crate
+  name (`my_app::Card`, `my_app::actions::save`) used to work beside
+  `app::Card`; it is now refused with a message naming the `app::` path, so
+  rewrite any that a design holds. `vocabulary` lists the project once, under
+  `app`, and takes a bare component name as the project's own.
+
 - **The studio's theme surfaces and thumbnails, as the browser draws them**
   (`design-studio`, unpublished; #4189). Thumbnails and colours with alpha no
   longer draw over the Files tab and the theme's title. "Not set in {theme}"

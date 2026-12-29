@@ -778,6 +778,11 @@ impl DesignService {
                         return ok(serde_json::to_string_pretty(&out).unwrap());
                     }
                     let (catalogued, note) = self.catalogued();
+                    if let Some(why) = catalogued.own_path_refusal(name) {
+                        return fail(why);
+                    }
+                    // A bare name is the project's own here too.
+                    let name = &if name.contains("::") { name.clone() } else { format!("{PROJECT_PREFIX}{name}") };
                     return match catalogued.natives.get(name) {
                         Some(props) => ok(serde_json::to_string_pretty(&json!({"component": name, "declarative": false, "placement": "native: {\"c\": path, \"native\": true, \"props\": …}", "props": props})).unwrap()),
                         None => {
@@ -1108,8 +1113,7 @@ impl DesignService {
             let catalogued = self.catalogued().0;
             options.numbers = catalogued.numbers;
             options.native_events = catalogued.native_events;
-            // The project's own components are imported through `crate::`,
-            // under either name a design gives them.
+            // The project's own components are imported through `crate::`.
             if let Ok(vocab) = self.vocab() {
                 options.natives = own_imports(&vocab);
             }
@@ -1324,32 +1328,33 @@ image primitive's src is a project image, /assets/<name> (design_asset list show
 https:// address.";
 
 /// Where generated code imports each of the project's own components, by
-/// the paths a design gives it (`app::Card`, `my_app::Card`): a crate can't
-/// `use` itself by name.
+/// the path a design gives it (`app::Card`): a crate can't `use` itself by
+/// name.
 fn own_imports(vocab: &Vocabulary) -> std::collections::BTreeMap<String, String> {
     let mut out = std::collections::BTreeMap::new();
     for c in &vocab.components {
         let Some(own) = c.path.strip_prefix(&format!("{}::", vocab.project)).filter(|_| !vocab.project.is_empty()) else { continue };
         let Some(module) = c.module_path.strip_prefix(&vocab.project) else { continue };
         let import = format!("crate{module}::{}", c.name);
-        out.insert(format!("{PROJECT_PREFIX}{own}"), import.clone());
-        out.insert(c.path.clone(), import);
+        out.insert(format!("{PROJECT_PREFIX}{own}"), import);
     }
     out
 }
 
 /// `vocabulary`'s component list, grouped by namespace (§5.5): `app`, the
-/// project's declarative components, then each crate's catalogued Rust
-/// components.
+/// project's declarative components and then its catalogued Rust ones, and
+/// after it each crate's.
 fn by_namespace<'a>(declarative: Vec<String>, native: impl Iterator<Item = &'a str>) -> Vec<String> {
-    let mut lines = Vec::new();
-    if !declarative.is_empty() {
-        lines.push("app (this project):".to_string());
-        lines.extend(declarative.into_iter().map(|l| format!("  {l}")));
-    }
     let mut crates: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
     for path in native {
         crates.entry(path.split("::").next().unwrap_or(path)).or_default().push(path);
+    }
+    let own = crates.remove("app");
+    let mut lines = Vec::new();
+    if !declarative.is_empty() || own.is_some() {
+        lines.push("app (this project):".to_string());
+        lines.extend(declarative.into_iter().map(|l| format!("  {l}")));
+        lines.extend(own.map(|paths| format!("  native (catalogued Rust, placed with \"native\": true): {}", paths.join(", "))));
     }
     for (namespace, paths) in crates {
         lines.push(format!("{namespace} (native: catalogued Rust, placed with \"native\": true): {}", paths.join(", ")));
@@ -1377,16 +1382,41 @@ mod namespace_tests {
             ..Default::default()
         };
         let imports = super::own_imports(&vocab);
-        assert_eq!(imports.len(), 2);
+        assert_eq!(imports.len(), 1);
         assert_eq!(imports["app::Chart"], "crate::charts::Chart");
-        assert_eq!(imports["my_app::Chart"], "crate::charts::Chart");
         let catalogued = design_mcp::format3::Catalogued::of(&vocab);
         assert!(catalogued.natives.contains_key("app::Chart") && !catalogued.natives.contains_key("app::idea_ui::Chart"));
     }
 
+    /// D-63: the list showed the project's Rust components under `app` and
+    /// again under its crate's name.
+    #[test]
+    fn regression_vocabulary_lists_the_project_once() {
+        let vocab = design_model::Vocabulary {
+            project: "my_app".into(),
+            components: vec![design_model::vocab::ComponentSpec {
+                path: "my_app::Chart".into(),
+                name: "Chart".into(),
+                module_path: "my_app::charts".into(),
+                file: String::new(),
+                tier: design_model::vocab::Tier::Project,
+                doc: String::new(),
+                fields: Vec::new(),
+                styles: None,
+            }],
+            ..Default::default()
+        };
+        let catalogued = design_mcp::format3::Catalogued::of(&vocab);
+        let lines = super::by_namespace(vec!["app::Card (declarative): a".into()], catalogued.natives.keys().map(String::as_str));
+        assert_eq!(
+            lines,
+            ["app (this project):", "  app::Card (declarative): a", "  native (catalogued Rust, placed with \"native\": true): app::Chart"]
+        );
+    }
+
     #[test]
     fn vocabulary_lists_components_grouped_by_namespace() {
-        let native = ["idea_ui::Button", "my_app::Chart", "idea_ui::Card"];
+        let native = ["idea_ui::Button", "kit::Chart", "idea_ui::Card"];
         let lines = super::by_namespace(vec!["app::Card (declarative): a".into()], native.into_iter());
         assert_eq!(
             lines,
@@ -1394,7 +1424,7 @@ mod namespace_tests {
                 "app (this project):",
                 "  app::Card (declarative): a",
                 "idea_ui (native: catalogued Rust, placed with \"native\": true): idea_ui::Button, idea_ui::Card",
-                "my_app (native: catalogued Rust, placed with \"native\": true): my_app::Chart",
+                "kit (native: catalogued Rust, placed with \"native\": true): kit::Chart",
             ]
         );
     }

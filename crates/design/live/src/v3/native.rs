@@ -29,7 +29,8 @@ use super::value::V;
 use super::Cx;
 
 /// App name → crate, for the crates a host's project names otherwise than
-/// they name themselves, `app` (the project) among them.
+/// they name themselves, `app` (the project) among them. A crate listed
+/// here is reached by the app's name for it alone (D-63).
 static RENAMES: RwLock<BTreeMap<String, String>> = RwLock::new(BTreeMap::new());
 
 /// Tell the interpreter which crate each of the app's namespaces is
@@ -56,8 +57,9 @@ fn choose(registered: &[(&str, &str)], renames: &BTreeMap<String, String>, path:
     let Some((namespace, rest)) = path.split_once("::") else { return Ok(None) };
     let krate = match renames.get(namespace) {
         Some(krate) => krate.as_str(),
-        // A crate the app renamed is no longer reached by its own name.
-        None if renames.iter().any(|(app, krate)| krate == namespace && app != "app") => return Ok(None),
+        // A crate with another name in the app, the project's own included,
+        // is not reached by its crate name.
+        None if renames.values().any(|krate| krate == namespace) => return Ok(None),
         None => namespace,
     };
     let full = format!("{krate}::{rest}");
@@ -84,9 +86,22 @@ fn choose(registered: &[(&str, &str)], renames: &BTreeMap<String, String>, path:
     }
 }
 
+/// The `app::` spelling of a path that starts with the project's own crate
+/// name, which names nothing (D-63).
+fn own_spelling(renames: &BTreeMap<String, String>, path: &str) -> Option<String> {
+    let (namespace, rest) = path.split_once("::")?;
+    (namespace != "app" && renames.get("app").is_some_and(|krate| krate == namespace)).then(|| format!("app::{rest}"))
+}
+
+// idealyst-lint-disable-next-line prefer-component -- the interpreter builds a node from model data; it is not a component
 pub(crate) fn build(cx: &Rc<Cx>, scope: &Scope, n: &Node, path: &str) -> Element {
     let Some(preview) = find(path).ok().flatten() else {
-        super::note(&cx.notes, format!("`{}` places `{path}`, which this host doesn't link; it draws as a placeholder", n.id));
+        let own = own_spelling(&RENAMES.read().unwrap_or_else(std::sync::PoisonError::into_inner), path);
+        let why = match own {
+            Some(own) => format!("this project's own: use `{own}`"),
+            None => "which this host doesn't link".to_string(),
+        };
+        super::note(&cx.notes, format!("`{}` places `{path}`, {why}; it draws as a placeholder", n.id));
         let label = format!("⟨{path}⟩");
         return ui! { view { text { label } } };
     };
@@ -214,6 +229,19 @@ mod tests {
         assert_eq!(choose(REGISTERED, &renames, "idea_ui::Card"), Ok(None));
         assert_eq!(choose(REGISTERED, &renames, "app::Card"), Ok(Some(3)));
         assert_eq!(choose(REGISTERED, &renames, "Card"), Ok(None));
+    }
+
+    /// D-63: the project's components answer to `app::` alone, not also to
+    /// the crate's own name.
+    #[test]
+    fn regression_the_projects_crate_name_is_not_a_second_namespace() {
+        let renames = renames(&[("app", "my_app")]);
+        assert_eq!(choose(REGISTERED, &renames, "app::Card"), Ok(Some(3)));
+        assert_eq!(choose(REGISTERED, &renames, "my_app::Card"), Ok(None));
+        assert_eq!(choose(REGISTERED, &renames, "my_app::cards::Card"), Ok(None));
+        assert_eq!(choose(REGISTERED, &renames, "kit::b::Card"), Ok(Some(2)), "another crate keeps its name");
+        assert_eq!(own_spelling(&renames, "my_app::cards::Card").as_deref(), Some("app::cards::Card"));
+        assert_eq!(own_spelling(&renames, "kit::Card"), None);
     }
 
     /// Two components of one name in one crate used to draw a placeholder
