@@ -46,7 +46,7 @@ mod value;
 use std::collections::{BTreeMap, BTreeSet};
 
 use design_manifest::Manifest;
-use design_model::v3::{Definition, ResolvedTheme, TokenSet};
+use design_model::v3::{Definition, PropType, ResolvedTheme, TokenSet};
 
 pub use component::{choice_type, generate_definition, DefinitionFiles};
 pub use tokens::generate_tokens;
@@ -70,6 +70,15 @@ pub struct Options {
     /// two differ (a catalog module path that isn't public). Unlisted
     /// paths are used as written.
     pub natives: BTreeMap<String, String>,
+    /// The Rust number type of each argument of the functions and actions
+    /// that take a number, by path and by action name (empty for another
+    /// argument). A literal is written in it.
+    pub numbers: BTreeMap<String, Vec<String>>,
+    /// The values each native component's event carries, by the component's
+    /// model path then the prop; each with its type when the format has it.
+    /// A handler reading the values of an event not listed here is refused:
+    /// whether `payload` is one of them or all of them isn't known.
+    pub native_events: BTreeMap<String, BTreeMap<String, Vec<Option<PropType>>>>,
 }
 
 impl Default for Options {
@@ -79,6 +88,8 @@ impl Default for Options {
             tone_module: "idea_ui::tone".into(),
             tone_ref: "idea_ui::ToneRef".into(),
             natives: BTreeMap::new(),
+            numbers: BTreeMap::new(),
+            native_events: BTreeMap::new(),
         }
     }
 }

@@ -33,6 +33,8 @@ pub mod v3_design {
     pub mod badge;
     #[path = "card.rs"]
     pub mod card;
+    #[path = "cell.rs"]
+    pub mod cell;
     #[path = "chip.rs"]
     pub mod chip;
     #[path = "home.rs"]
@@ -49,6 +51,8 @@ pub mod v3_design {
     pub mod row;
     #[path = "row_slots.rs"]
     pub mod row_slots;
+    #[path = "shelf.rs"]
+    pub mod shelf;
     #[path = "summary.rs"]
     pub mod summary;
     #[path = "tabs.rs"]

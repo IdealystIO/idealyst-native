@@ -16,6 +16,7 @@ use serde_json::Value as Json;
 
 use super::def::{Definition, DefKind, Literal, Node, NodeKind, PropDecl, PropType, Restyle, Rules, Sheet, StyleBinding, FORMAT_3, SHORTHANDS};
 use super::expr::{Action, Expr, TemplatePart};
+use super::shared::shared_types;
 use super::theme_only;
 use super::value::check_value;
 use crate::check::Diagnostic;
@@ -39,9 +40,22 @@ pub trait Scope {
         None
     }
 
+    /// Every declarative definition of the project: what a value passed to
+    /// a child is typed against across the project ([`super::shared`]).
+    fn definitions(&self) -> Vec<&Definition> {
+        Vec::new()
+    }
+
     /// A catalogued component that isn't declarative, with its prop names
     /// (placed with `"native": true`, D-16).
     fn native(&self, _path: &str) -> Option<Vec<String>> {
+        None
+    }
+
+    /// The values the event `prop` of the native component `path` carries,
+    /// each with its type when it is one the format has; `None` when the
+    /// catalog has no field type that says.
+    fn native_event(&self, _path: &str, _prop: &str) -> Option<Vec<Option<PropType>>> {
         None
     }
 
@@ -62,6 +76,12 @@ pub trait Scope {
         None
     }
 
+    /// The Rust number type of each argument of the function or action
+    /// `callee` (`u32`), empty for an argument that isn't a number.
+    fn number_types(&self, _callee: &str) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Whether an app route id exists; `None` when no app is known.
     fn route(&self, _id: &str) -> Option<bool> {
         None
@@ -78,11 +98,58 @@ pub struct ToneGroup {
 /// The message every pass-2 refusal carries.
 pub const NEEDS_SIGNALS: &str = "needs declarative signals (pass 2)";
 
+/// The Rust type generated code gives a `number` prop (D-36).
+pub fn number_prop_type(integer: bool) -> &'static str {
+    if integer {
+        "i32"
+    } else {
+        "f32"
+    }
+}
+
+/// Why the literal `n` can't be written in the Rust number type `ty`.
+pub fn literal_number(ty: &str, n: f64) -> Result<(), String> {
+    let (min, max) = match ty {
+        "f32" | "f64" => return Ok(()),
+        "i8" => (i8::MIN as f64, i8::MAX as f64),
+        "i16" => (i16::MIN as f64, i16::MAX as f64),
+        "i32" => (i32::MIN as f64, i32::MAX as f64),
+        "u8" => (0.0, u8::MAX as f64),
+        "u16" => (0.0, u16::MAX as f64),
+        "u32" => (0.0, u32::MAX as f64),
+        "u64" | "u128" | "usize" => (0.0, f64::MAX),
+        _ => (f64::MIN, f64::MAX),
+    };
+    if n.fract() == 0.0 && n >= min && n <= max {
+        Ok(())
+    } else {
+        Err(format!("{n} is not a `{ty}`"))
+    }
+}
+
 /// Every finding about `def`. No errors means it generates.
+///
+/// A `shared-type` error is a choice (or a record list holding one) given
+/// to a placed component where generated Rust would need one type for both
+/// ends and can't have one: each end picks a sheet arm with it, so each has
+/// its own sheet's axis type; or their keys differ or are in another order.
+/// The definition can use a `match` node on the value and give the
+/// component a literal choice in each arm ([`super::shared`]). The
+/// interpreter draws such a pass; only the generated Rust can't.
+///
+/// A `number-type` error is a number given to a `#[declarative_fn]`
+/// argument of another Rust type: an `integer` prop is an `i32`, any other
+/// number an `f32`, and a literal must be one the argument's type holds.
+/// Codegen reports the same for a handler's payload, whose type it knows.
 pub fn check(def: &Definition, manifest: &Manifest, scope: &dyn Scope) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let mut cx = Cx { def, m: manifest, scope, out: &mut out, ids: BTreeSet::new(), nodes: 0, children_placed: 0 };
     cx.file();
+    // The definition as checked, over its saved copy.
+    let others = scope.definitions().into_iter().filter(|d| d.name != def.name);
+    for c in shared_types(others.chain([def])).conflicts_of(&def.name) {
+        out.push(Diagnostic::error("shared-type", Some(&c.node), Some(&c.prop), c.message.clone()));
+    }
     out
 }
 
@@ -263,6 +330,10 @@ impl<'a> Cx<'a> {
                 self.err("children-prop", None, at, "the `children` prop, and only it, has type `children`");
             }
             self.prop_type(&p.ty, at);
+            if p.name.starts_with("on_") && !matches!(p.ty, PropType::Event(_) | PropType::Slot | PropType::Children) {
+                let msg = format!("`{}` is data, and an `on_` prop is read as an event's handler wherever it's passed; rename it", p.name);
+                self.err("data-prop-name", None, at, msg);
+            }
             if let Some(d) = &p.default {
                 if matches!(p.ty, PropType::Slot | PropType::Children | PropType::Event(_)) {
                     self.err("bad-default", None, at, "slots, children and events take no default");
@@ -857,7 +928,19 @@ impl<'a> Cx<'a> {
                 continue;
             }
             if super::expr::looks_like_action(value) {
-                self.actions(value, Vec::new(), env, id, name);
+                match self.scope.native_event(path, name) {
+                    Some(args) => {
+                        let args = args.iter().map(|t| t.as_ref().map_or(Ty::Any, Ty::of)).collect();
+                        self.actions(value, args, env, id, name);
+                    }
+                    None if self.uses_payload(value) => self.err(
+                        "native-payload",
+                        id,
+                        Some(name),
+                        format!("the catalog doesn't say what `{path}`'s `{name}` carries, so a handler can't read or pass on its values"),
+                    ),
+                    None => self.actions(value, Vec::new(), env, id, name),
+                }
             } else if let Err(e) = Expr::parse(value).map(|e| self.infer(&e, env, id, name)) {
                 self.err("expression", id, Some(name), e);
             }
@@ -869,6 +952,20 @@ impl<'a> Cx<'a> {
         for nodes in n.slots.values() {
             self.children(nodes, env, depth);
         }
+    }
+
+    /// Whether the handler `value` reads its event's values, or passes
+    /// them on to an event that takes some.
+    fn uses_payload(&self, value: &Json) -> bool {
+        Action::parse_list(value).into_iter().flatten().any(|a| {
+            let passed_on = matches!(&a, Action::Emit { event, args } if args.is_empty()
+                && matches!(self.def.prop(event).map(|p| &p.ty), Some(PropType::Event(want)) if !want.is_empty()));
+            passed_on || a.exprs().into_iter().any(|e| {
+                let mut reads = false;
+                e.walk(&mut |x| reads |= matches!(x, Expr::Arg { .. }));
+                reads
+            })
+        })
     }
 
     fn slot(&mut self, n: &Node, name: &str) {
@@ -936,7 +1033,10 @@ impl<'a> Cx<'a> {
             Action::OpenUrl(e) => self.expect(e, &Ty::Text, env, node, at),
             Action::Registered { name, args } => match self.scope.action(name) {
                 None => self.err("unknown-action", node, Some(at), format!("unknown action `{name}`")),
-                Some(want) => self.arguments(name, &want, args, env, node, at),
+                Some(want) => {
+                    self.arguments(name, &want, args, env, node, at);
+                    self.numbers(name, args, env, node, at);
+                }
             },
             Action::Call { path, args } => {
                 let segments: Vec<&str> = path.split("::").collect();
@@ -952,7 +1052,10 @@ impl<'a> Cx<'a> {
                     return;
                 }
                 match self.scope.function(path) {
-                    Some(want) => self.arguments(path, &want, args, env, node, at),
+                    Some(want) => {
+                        self.arguments(path, &want, args, env, node, at);
+                        self.numbers(path, args, env, node, at);
+                    }
                     None => self.err(
                         "unknown-function",
                         node,
@@ -974,6 +1077,59 @@ impl<'a> Cx<'a> {
         }
         for (w, e) in want.iter().zip(args) {
             self.expect(e, &Ty::of(w), env, node, at);
+        }
+    }
+
+    /// The number arguments of `callee`, each in its Rust type.
+    fn numbers(&mut self, callee: &str, args: &[Expr], env: &Env, node: Option<&str>, at: &str) {
+        for (ty, e) in self.scope.number_types(callee).iter().zip(args) {
+            if !ty.is_empty() {
+                self.number(callee, ty, e, env, node, at);
+            }
+        }
+    }
+
+    fn number(&mut self, callee: &str, ty: &str, e: &Expr, env: &Env, node: Option<&str>, at: &str) {
+        let got = match e {
+            Expr::Lit(Literal::Number(n)) => {
+                if let Err(why) = literal_number(ty, n.as_f64().unwrap_or(0.0)) {
+                    self.err("number-type", node, Some(at), format!("`{callee}` takes a `{ty}`: {why}"));
+                }
+                return;
+            }
+            Expr::Select(_, a, b) => {
+                self.number(callee, ty, a, env, node, at);
+                return self.number(callee, ty, b, env, node, at);
+            }
+            Expr::Prop(p) => match self.def.prop(p) {
+                Some(d) if d.ty == PropType::Number => number_prop_type(d.integer),
+                Some(d) if d.ty == PropType::List(Box::new(PropType::Number)) => "f32",
+                _ => return,
+            },
+            // A record field or a list item; a payload's type is codegen's
+            // to know.
+            Expr::Item { name, field } => {
+                let item = env.items.iter().rev().find(|(n, _)| n == name).map(|(_, t)| t);
+                let t = match (item, field) {
+                    (Some(Ty::Record(fields)), Some(f)) => fields.get(f),
+                    (t, None) => t,
+                    _ => None,
+                };
+                match t {
+                    Some(Ty::Number) => "f32",
+                    Some(Ty::List(t)) if **t == Ty::Number => "f32",
+                    _ => return,
+                }
+            }
+            _ => return,
+        };
+        if got != ty {
+            self.err(
+                "number-type",
+                node,
+                Some(at),
+                format!("`{callee}` takes a `{ty}`, and `{}` is an `{got}` in Rust; change the function's argument to `{got}`", e.to_json()),
+            );
         }
     }
 

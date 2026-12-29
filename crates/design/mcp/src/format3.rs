@@ -119,6 +119,12 @@ pub struct Catalogued {
     pub functions: BTreeMap<String, Vec<PropType>>,
     /// The marked functions with an action name, by that name.
     pub actions: BTreeMap<String, Vec<PropType>>,
+    /// Each argument's Rust number type, or empty, of the functions that
+    /// take a number, by path and by action name.
+    pub numbers: BTreeMap<String, Vec<String>>,
+    /// The values each catalogued component's events carry, from its field
+    /// types ([`event_values`]), by component path then prop.
+    pub native_events: BTreeMap<String, BTreeMap<String, Vec<Option<PropType>>>>,
     /// Whether this is another catalog than the project's (the stock kit's),
     /// which can't list the project's functions. A call it doesn't know is
     /// then a warning: the design may be right, and the compiler checks the
@@ -130,10 +136,27 @@ impl Catalogued {
     pub fn of(vocab: &Vocabulary) -> Catalogued {
         let mut out = Catalogued {
             natives: vocab.components.iter().map(|c| (c.path.clone(), c.fields.iter().map(|f| f.name.clone()).collect())).collect(),
+            native_events: vocab
+                .components
+                .iter()
+                .map(|c| {
+                    let events = c.fields.iter().filter_map(|f| Some((f.name.clone(), event_values(&f.type_name)?))).collect();
+                    (c.path.clone(), events)
+                })
+                .collect(),
             ..Catalogued::default()
         };
         for f in &vocab.functions {
             let args: Vec<PropType> = f.args.iter().map(|(_, ty)| ty.clone()).collect();
+            if !f.numbers.is_empty() {
+                let own = f.path.strip_prefix(&format!("{}::", vocab.project)).filter(|_| !vocab.project.is_empty());
+                let own = own.map(|own| format!("{PROJECT_PREFIX}{own}"));
+                for callee in [Some(f.action.clone()), own, Some(f.path.clone())].into_iter().flatten() {
+                    if !callee.is_empty() {
+                        out.numbers.insert(callee, f.numbers.clone());
+                    }
+                }
+            }
             if !f.action.is_empty() {
                 out.actions.insert(f.action.clone(), args.clone());
             }
@@ -144,6 +167,57 @@ impl Catalogued {
         }
         out
     }
+}
+
+/// The values a handler field of the Rust type `ty` carries
+/// (`Event<(f32, f32)>`, `Option<Rc<dyn Fn(String)>>`), each with its
+/// format type when it has one. `None` for a type that isn't a handler
+/// written out, such as an alias: what it carries isn't known.
+pub fn event_values(ty: &str) -> Option<Vec<Option<PropType>>> {
+    let ty: String = ty.chars().filter(|c| !c.is_whitespace()).collect();
+    // The text up to the bracket that closes the one `rest` starts inside.
+    let inside = |rest: &str| {
+        let mut depth = 0;
+        for (i, c) in rest.char_indices() {
+            match c {
+                '(' | '<' | '[' => depth += 1,
+                ')' | '>' | ']' if depth == 0 => return Some(rest[..i].to_string()),
+                ')' | '>' | ']' => depth -= 1,
+                _ => {}
+            }
+        }
+        None
+    };
+    let list = if let Some(i) = ty.find("Fn(") {
+        inside(&ty[i + 3..])?
+    } else {
+        let one = inside(&ty[ty.find("Event<")? + 6..])?;
+        match one.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
+            Some(tuple) => tuple.to_string(),
+            None => one,
+        }
+    };
+    let mut values = Vec::new();
+    let (mut depth, mut start) = (0, 0);
+    for (i, c) in list.char_indices().chain([(list.len(), ',')]) {
+        match c {
+            '(' | '<' | '[' => depth += 1,
+            ')' | '>' | ']' => depth -= 1,
+            ',' if depth == 0 => {
+                if i > start {
+                    values.push(match &list[start..i] {
+                        "String" => Some(PropType::Text),
+                        "bool" => Some(PropType::Bool),
+                        "f32" => Some(PropType::Number),
+                        _ => None,
+                    });
+                }
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    Some(values)
 }
 
 /// Every format-3 design file of one project, read once.
@@ -360,6 +434,10 @@ impl Scope for ProjectScope<'_> {
         self.defs.get(path).copied()
     }
 
+    fn definitions(&self) -> Vec<&Definition> {
+        self.defs.values().copied().collect()
+    }
+
     fn native(&self, path: &str) -> Option<Vec<String>> {
         self.catalogued.natives.get(path).cloned()
     }
@@ -370,6 +448,14 @@ impl Scope for ProjectScope<'_> {
 
     fn function(&self, path: &str) -> Option<Vec<PropType>> {
         self.catalogued.functions.get(path).cloned()
+    }
+
+    fn native_event(&self, path: &str, prop: &str) -> Option<Vec<Option<PropType>>> {
+        self.catalogued.native_events.get(path)?.get(prop).cloned()
+    }
+
+    fn number_types(&self, callee: &str) -> Vec<String> {
+        self.catalogued.numbers.get(callee).cloned().unwrap_or_default()
     }
 
     fn route(&self, id: &str) -> Option<bool> {
@@ -718,6 +804,16 @@ mod tests {
 
     fn natives() -> Catalogued {
         Catalogued::default()
+    }
+
+    #[test]
+    fn a_handler_fields_type_says_what_it_carries() {
+        use PropType::{Number, Text};
+        assert_eq!(event_values("Event < (f32 , f32) >"), Some(vec![Some(Number), Some(Number)]));
+        assert_eq!(event_values("Option<Rc<dyn Fn(String, Vec<(u8, u8)>)>>"), Some(vec![Some(Text), None]));
+        assert_eq!(event_values("Event<()>"), Some(vec![]));
+        assert_eq!(event_values("Rc<dyn Fn()>"), Some(vec![]));
+        assert_eq!(event_values("Callback"), None);
     }
 
     #[test]

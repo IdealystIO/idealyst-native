@@ -69,7 +69,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use design_manifest::{Manifest, PropKind};
-use design_model::v3::{Action, Definition, Expr, Literal, Node, NodeKind, PropDecl, PropType, StyleBinding, TemplatePart};
+use design_model::v3::check::{literal_number, number_prop_type};
+use design_model::v3::shared::{axes, bound_axis};
+use design_model::v3::{shared_types, Action, Definition, Expr, Literal, Node, NodeKind, PropDecl, PropType, SharedTypes, StyleBinding, TemplatePart};
 use serde_json::Value as Json;
 
 use super::events::{own_type, param_name, payload, typed, Incoming, Loops, RustType};
@@ -91,7 +93,10 @@ pub struct DefinitionFiles {
 /// files it came from, for the header. The error lists every refusal.
 pub fn generate_definition(def: &Definition, project: &Project, sources: &[&str]) -> Result<DefinitionFiles, String> {
     let tokens = TokenNames::new(project.tokens, project.themes);
+    let others = project.definitions.values().copied().filter(|d| d.name != def.name);
+    let shared = shared_types(others.chain([def]));
     let mut g = Gen {
+        shared: &shared,
         def,
         p: project,
         tokens: &tokens,
@@ -106,6 +111,10 @@ pub fn generate_definition(def: &Definition, project: &Project, sources: &[&str]
         rows: Rows::default(),
     };
     let text = g.run(sources);
+    // A pass with no single Rust type; the design check refuses it too.
+    for c in shared.conflicts_of(&def.name) {
+        g.errs.push(format!("node `{}`.{}: {}", c.node, c.prop, c.message));
+    }
     if !g.errs.is_empty() {
         return Err(format!("`{}` can't be generated as Rust:\n- {}", def.name, g.errs.join("\n- ")));
     }
@@ -190,61 +199,9 @@ fn feeds_set_once(def: &Definition, prop: &str, manifest: &Manifest) -> bool {
     found
 }
 
-/// The sheet axis a choice prop drives and whose keys it has, if any.
-fn bound_axis(def: &Definition, prop: &str) -> Option<String> {
-    if let Some(PropType::Choice(keys)) = def.props.iter().find(|p| p.name == prop).map(|p| &p.ty) {
-        let mut bound = BTreeSet::new();
-        walk(&def.body, &mut |n| {
-            if let Some(b) = n.props.get("style").and_then(|s| serde_json::from_value::<StyleBinding>(s.clone()).ok()) {
-                for (axis, e) in &b.axes {
-                    if *e == Expr::Prop(prop.to_string()) {
-                        bound.insert(axis.clone());
-                    }
-                }
-            }
-        });
-        // As sets: a sheet's arms may come back in another order (JSON
-        // objects read through `serde_json::Value` are sorted), and the
-        // axis is declared in the prop's key order ([`declared_axes`]).
-        let mut want: Vec<&String> = keys.iter().collect();
-        want.sort();
-        for (axis, _, arms) in axes(def) {
-            let mut have: Vec<&String> = arms.iter().collect();
-            have.sort();
-            if bound.contains(&axis) && have == want {
-                return Some(axis);
-            }
-        }
-    }
-    None
-}
-
 /// `Badge` + `tone` → `BadgeTone`: the type `component_styles!` makes.
 fn axis_type(def: &Definition, axis: &str) -> String {
     format!("{}{}", def.name, names::pascal_case(axis))
-}
-
-/// Every axis across `def`'s sheets, merged: name, default, arm keys in
-/// first-seen order.
-pub(super) fn axes(def: &Definition) -> Vec<(String, String, Vec<String>)> {
-    let mut out: Vec<(String, String, Vec<String>)> = Vec::new();
-    for (_, sheet) in def.sheets.iter() {
-        for (axis, a) in sheet.axes.iter() {
-            let i = match out.iter().position(|(n, _, _)| n == axis) {
-                Some(i) => i,
-                None => {
-                    out.push((axis.to_string(), a.default.clone(), Vec::new()));
-                    out.len() - 1
-                }
-            };
-            for (arm, _) in a.arms.iter() {
-                if !out[i].2.iter().any(|k| k == arm) {
-                    out[i].2.push(arm.to_string());
-                }
-            }
-        }
-    }
-    out
 }
 
 /// [`axes`], each in the key order of a choice prop that takes its type,
@@ -300,6 +257,8 @@ enum Want {
     /// A primitive's enum prop: the model holds the variant name.
     Variant(String),
     Int,
+    /// A number argument of a `#[declarative_fn]`, of this Rust type.
+    Number(String),
 }
 
 /// A loop item in scope.
@@ -338,6 +297,8 @@ struct Gen<'a> {
     p: &'a Project<'a>,
     tokens: &'a TokenNames,
     module: String,
+    /// The types passes connect across the project, declared once each.
+    shared: &'a SharedTypes,
     imports: Imports,
     errs: Vec<String>,
     /// Enums and structs the props need, in order.
@@ -615,7 +576,7 @@ impl Gen<'_> {
     /// no value gives it one.
     fn payload_type(&mut self, p: &PropDecl, ty: &PropType, i: usize, at: &str) -> Option<String> {
         let own = own_type(self.def, &p.name, i);
-        let Some(t) = payload(&self.p.definitions, self.def, &p.name, i) else {
+        let Some(t) = payload(&self.p.definitions, self.def, &p.name, i).map(|t| self.resolved(t)) else {
             return match ty {
                 PropType::List(item) => {
                     let of = format!("{own}Item");
@@ -639,6 +600,28 @@ impl Gen<'_> {
         Some(own)
     }
 
+    /// The Rust name of the type this definition would call `own` by
+    /// itself, and whether this module declares it: a type a pass connects
+    /// to another definition's is declared by one of them and imported by
+    /// the rest ([`SharedTypes`]).
+    fn named(&mut self, own: &str) -> (String, bool) {
+        let shared = self.shared;
+        let Some((owner, name)) = shared.get(own) else { return (own.to_string(), true) };
+        if owner != self.def.name {
+            self.imports.add(&format!("super::{}::{name}", names::snake_case(owner)));
+            return (name.to_string(), false);
+        }
+        (name.to_string(), name == own)
+    }
+
+    /// `t` under the name and owner it has once shared.
+    fn resolved(&self, t: RustType) -> RustType {
+        match self.shared.get(&t.name) {
+            Some((owner, name)) => RustType { owner: Some(owner.to_string()), name: name.to_string() },
+            None => t,
+        }
+    }
+
     /// `t` as this module names it, imported when another declares it.
     fn type_name(&mut self, t: &RustType) -> String {
         if let Some(owner) = t.owner.as_ref().filter(|o| **o != self.def.name) {
@@ -652,10 +635,10 @@ impl Gen<'_> {
     fn prop_type(&mut self, p: &PropDecl, at: &str) -> Option<String> {
         let owner = format!("{}{}", self.def.name, names::pascal_case(&p.name));
         Some(match &p.ty {
-            PropType::Number if p.integer => "i32".into(),
+            PropType::Number if p.integer => number_prop_type(true).into(),
             PropType::Choice(keys) => {
-                let ty = choice_type(self.def, &p.name);
-                if bound_axis(self.def, &p.name).is_none() {
+                let (ty, declare) = self.named(&choice_type(self.def, &p.name));
+                if declare && bound_axis(self.def, &p.name).is_none() {
                     if axes(self.def).iter().any(|(a, _, _)| axis_type(self.def, a) == owner) {
                         self.err(at, format!("its enum `{owner}` would clash with the sheet axis type of that name; bind the prop to the axis or rename one"));
                         return None;
@@ -674,13 +657,10 @@ impl Gen<'_> {
             }
             PropType::List(inner) => match &**inner {
                 PropType::Record(fields) => {
-                    let ty = format!("{owner}Item");
-                    self.record_struct(&ty, fields, "One item of", at)?;
-                    format!("Vec<{ty}>")
-                }
-                PropType::Choice(keys) => {
-                    let ty = format!("{owner}Item");
-                    self.choice_enum(&ty, keys, None, "", at)?;
+                    let (ty, declare) = self.named(&format!("{owner}Item"));
+                    if declare {
+                        self.record_struct(&ty, fields, "One item of", at)?;
+                    }
                     format!("Vec<{ty}>")
                 }
                 other => format!("Vec<{}>", self.value_type(other, &format!("{owner}Item"), at)?),
@@ -697,7 +677,7 @@ impl Gen<'_> {
         Some(match ty {
             PropType::Text => "String".into(),
             PropType::Bool => "bool".into(),
-            PropType::Number => "f32".into(),
+            PropType::Number => number_prop_type(false).into(),
             PropType::Icon => self.import_surface("IconData"),
             PropType::Image => self.import_surface("ImageSource"),
             PropType::Tone(_) => {
@@ -706,8 +686,11 @@ impl Gen<'_> {
                 t.rsplit("::").next().unwrap_or(&t).to_string()
             }
             PropType::Choice(keys) => {
-                self.choice_enum(owner, keys, None, "", at)?;
-                owner.to_string()
+                let (ty, declare) = self.named(owner);
+                if declare {
+                    self.choice_enum(&ty, keys, None, "", at)?;
+                }
+                ty
             }
             PropType::Token(kind) => {
                 self.err(at, format!("a `{kind}` token prop: no Rust type carries a token into a component yet"));
@@ -798,6 +781,7 @@ impl Gen<'_> {
     }
 
     fn choice(&mut self, ty: &str, key: &str, at: &str) -> Option<String> {
+        let (ty, _) = self.named(ty);
         match names::variant_of(key) {
             Ok(v) => Some(format!("{ty}::{v}")),
             Err(e) => {
@@ -1176,12 +1160,17 @@ impl Gen<'_> {
                     let incoming = target.map(|d| Incoming::of(&self.p.definitions, d, pname)).unwrap_or_default();
                     self.handler(v, incoming, sc, &pat)
                 }
-                None if pname.starts_with("on_") => self.handler(v, Incoming::default(), sc, &pat),
+                None if pname.starts_with("on_") => {
+                    let known = native.and_then(|p| self.p.options.native_events.get(p)).and_then(|e| e.get(pname));
+                    let incoming = known.map(|args| Incoming::native(args)).unwrap_or_default();
+                    self.handler(v, incoming, sc, &pat)
+                }
                 ty => {
                     let want = match (ty, target) {
                         (Some(PropType::Choice(_)), Some(d)) => {
                             let t = choice_type(d, pname);
-                            if d.name != self.def.name {
+                            // A shared one is imported where it's written.
+                            if d.name != self.def.name && self.shared.get(&t).is_none() {
                                 self.imports.add(&format!("super::{}::{t}", names::snake_case(&d.name)));
                             }
                             Want::Choice(t)
@@ -1287,15 +1276,19 @@ impl Gen<'_> {
             }
         };
         let used = list.iter().map(max_arg).max().unwrap_or(0);
-        let mut incoming = incoming;
         match incoming.arity {
             Some(n) if used > n => {
                 self.err(at, format!("reads argument {} of an event that has {n}", used - 1));
                 return String::new();
             }
             Some(_) => {}
-            // Not described by the design: as many as it reads, and maybe more.
-            None => incoming.args.resize(used, None),
+            // Nothing says how many it carries, so `payload` could be one
+            // of them or all of them.
+            None if used > 0 => {
+                self.err(at, "reads the values of an event the catalog gives no type for, so what it carries isn't known");
+                return String::new();
+            }
+            None => {}
         }
         let sc = Sc { incoming: Some(incoming), ..sc.clone() };
         let actions: Vec<String> = list.iter().map(|a| self.action(a, &sc, at)).collect();
@@ -1327,7 +1320,7 @@ impl Gen<'_> {
                 }
                 self.used_actions.insert(name.clone());
                 self.imports.add("crate::action");
-                format!("action::{}({})", segs.join("::"), self.args(args, sc, at))
+                format!("action::{}({})", segs.join("::"), self.typed_args(name, args, sc, at))
             }
             Action::Call { path, args } => self.call(path, args, sc, at),
             Action::Reserved { form, .. } => {
@@ -1352,6 +1345,9 @@ impl Gen<'_> {
         if args.is_empty() {
             if own.is_empty() {
                 return if incoming.arity == Some(0) { name } else { format!("{name}()") };
+            }
+            if incoming.arity.is_none() {
+                self.err(at, format!("passes on to `{event}` the values of an event the catalog gives no type for, so what it carries isn't known"));
             }
             if let Some(n) = incoming.arity.filter(|n| *n != own.len()) {
                 self.err(at, format!("passes {n} value(s) on to `{event}`, which carries {}; give it `args`", own.len()));
@@ -1386,8 +1382,8 @@ impl Gen<'_> {
     /// when it is a value of another one: the format compares shapes and
     /// Rust compares names.
     fn carries(&mut self, event: &str, i: usize, e: &Expr, sc: &Sc, at: &str) -> Option<RustType> {
-        let want = payload(&self.p.definitions, self.def, event, i)?;
-        let got = typed(&self.p.definitions, self.def, e, &sc.loops, sc.incoming.as_ref()?);
+        let want = self.resolved(payload(&self.p.definitions, self.def, event, i)?);
+        let got = typed(&self.p.definitions, self.def, e, &sc.loops, sc.incoming.as_ref()?).map(|(t, r)| (t, self.resolved(r)));
         if let Some((_, got)) = got.filter(|(_, got)| *got != want) {
             self.err(
                 at,
@@ -1424,7 +1420,7 @@ impl Gen<'_> {
             self.err(at, format!("`{path}` is not the path of a function: identifiers joined by `::`, the project's own under `app::`"));
             return String::new();
         }
-        format!("{root}::{}({})", rest.join("::"), self.args(args, sc, at))
+        format!("{root}::{}({})", rest.join("::"), self.typed_args(path, args, sc, at))
     }
 
     /// Report a prop or a loop item that hides the function `name`.
@@ -1436,6 +1432,36 @@ impl Gen<'_> {
 
     fn args(&mut self, args: &[Expr], sc: &Sc, at: &str) -> String {
         args.iter().map(|a| self.argument(a, &Want::Any, sc, at)).collect::<Vec<_>>().join(", ")
+    }
+
+    /// [`Self::args`] of a marked function or action, whose number
+    /// arguments have a Rust type: a literal is written in it, and a value
+    /// of another one is refused (there is no conversion to write).
+    fn typed_args(&mut self, callee: &str, args: &[Expr], sc: &Sc, at: &str) -> String {
+        let numbers = self.p.options.numbers.get(callee).cloned().unwrap_or_default();
+        let mut out = Vec::new();
+        for (i, a) in args.iter().enumerate() {
+            let Some(ty) = numbers.get(i).filter(|t| !t.is_empty()) else {
+                out.push(self.argument(a, &Want::Any, sc, at));
+                continue;
+            };
+            let mut values = vec![a];
+            while let Some(e) = values.pop() {
+                match e {
+                    Expr::Select(_, a, b) => values.extend([&**a, &**b]),
+                    Expr::Lit(_) => {}
+                    e => {
+                        let Some(got) = self.rust_type(e, sc) else { continue };
+                        let got = got.name.strip_prefix("Vec<").and_then(|g| g.strip_suffix('>')).unwrap_or(&got.name);
+                        if got != ty {
+                            self.err(at, format!("`{callee}` takes a `{ty}`, and `{}` is an `{got}` in Rust; change the function's argument to `{got}`", e.to_json()));
+                        }
+                    }
+                }
+            }
+            out.push(self.argument(a, &Want::Number(ty.clone()), sc, at));
+        }
+        out.join(", ")
     }
 
     /// An argument of a handler's call: the payload, a field of it, or a
@@ -1511,7 +1537,7 @@ impl Gen<'_> {
     fn rust_type(&self, e: &Expr, sc: &Sc) -> Option<RustType> {
         let incoming = sc.incoming.clone().unwrap_or_default();
         if let Some((_, t)) = typed(&self.p.definitions, self.def, e, &sc.loops, &incoming) {
-            return Some(t);
+            return Some(self.resolved(t));
         }
         Some(match e {
             Expr::Lit(Literal::Text(_)) => RustType::plain("String"),
@@ -1760,7 +1786,20 @@ impl Gen<'_> {
     fn literal(&mut self, l: &Literal, want: &Want, at: &str) -> String {
         match l {
             Literal::Text(s) => names::string(s),
-            Literal::Number(n) => number(n.as_f64().unwrap_or(0.0), matches!(want, Want::Int)),
+            Literal::Number(n) => {
+                let n = n.as_f64().unwrap_or(0.0);
+                let integer = match want {
+                    Want::Int => true,
+                    Want::Number(ty) => {
+                        if let Err(why) = literal_number(ty, n) {
+                            self.err(at, why);
+                        }
+                        !ty.starts_with('f')
+                    }
+                    _ => false,
+                };
+                number(n, integer)
+            }
             Literal::Bool(b) => b.to_string(),
             Literal::Choice(k) => match want {
                 Want::Choice(ty) => self.choice(ty, k, at).unwrap_or_default(),

@@ -38,8 +38,19 @@ fn root() -> PathBuf {
 fn catalogued() -> Catalogued {
     Catalogued {
         natives: BTreeMap::from([("idea_ui::Button".to_string(), vec!["label".into(), "tone".into(), "on_click".into()])]),
-        functions: BTreeMap::from([("app::actions::archive".to_string(), vec![PropType::Text, PropType::Bool])]),
+        functions: BTreeMap::from([
+            ("app::actions::archive".to_string(), vec![PropType::Text, PropType::Bool]),
+            ("app::actions::take_u32".to_string(), vec![PropType::Number]),
+            ("app::actions::take_i32".to_string(), vec![PropType::Number]),
+            ("app::actions::take_f32".to_string(), vec![PropType::Number, PropType::List(Box::new(PropType::Number))]),
+        ]),
+        numbers: ["u32", "i32"]
+            .iter()
+            .map(|t| (format!("app::actions::take_{t}"), vec![t.to_string()]))
+            .chain([("app::actions::take_f32".to_string(), vec!["f32".to_string(), "f32".to_string()])])
+            .collect(),
         actions: BTreeMap::from([("toast.show".to_string(), vec![PropType::Text])]),
+        native_events: BTreeMap::from([("idea_ui::Button".to_string(), BTreeMap::from([("on_click".to_string(), vec![])]))]),
         ..Catalogued::default()
     }
 }
@@ -48,7 +59,12 @@ fn catalogued() -> Catalogued {
 fn generate_all(project: &Project) -> BTreeMap<String, Generated> {
     let mut out = BTreeMap::new();
     for (path, _) in project.definitions() {
-        let (files, _) = format3::generate(project, path, &Default::default()).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let options = design_codegen::v3::Options {
+            numbers: catalogued().numbers,
+            native_events: catalogued().native_events,
+            ..Default::default()
+        };
+        let (files, _) = format3::generate(project, path, &options).unwrap_or_else(|e| panic!("{path}: {e}"));
         for f in files {
             out.insert(f.path.clone(), f);
         }
@@ -112,7 +128,7 @@ fn lowering_generated_rust_gives_each_definition_back() {
         );
         seen += 1;
     }
-    assert_eq!(seen, 10, "every fixture definition round-trips");
+    assert_eq!(seen, 12, "every fixture definition round-trips");
 }
 
 /// A registered action round-trips from Rust and back, with `uses`.

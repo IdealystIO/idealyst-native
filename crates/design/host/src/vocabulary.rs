@@ -102,7 +102,8 @@ pub fn build(project: &str) -> Vocabulary {
                 .zip(types)
                 .map(|(a, ty)| Some((a.name.to_string(), serde_json::from_value(ty).ok()?)))
                 .collect::<Option<Vec<_>>>()?;
-            Some(FnSpec { path: format!("{}::{}", f.module_path, f.name), action: f.action.into(), doc: f.doc.trim().into(), args })
+            let numbers = if f.args.iter().all(|a| a.number.is_empty()) { Vec::new() } else { f.args.iter().map(|a| a.number.to_string()).collect() };
+            Some(FnSpec { path: format!("{}::{}", f.module_path, f.name), action: f.action.into(), doc: f.doc.trim().into(), args, numbers })
         })
         .collect();
     let style_properties = cat.style_properties().iter().map(|p| (p.name.to_string(), p.value_type.to_string())).collect();

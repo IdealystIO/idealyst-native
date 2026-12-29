@@ -44,6 +44,10 @@ use crate::ReasonKind;
 const FORMS: &str = "a handler is an event (`remove`), a call (`change(checked.not())`, `save(id)`, \
                      `navigate(\"route\")`, `open_url(url)`) or a list of these";
 
+/// Added where a value sits in an `on_*` prop: a data prop named that way
+/// is read as an event, which the message alone wouldn't say.
+const DATA_HINT: &str = "an `on_` prop is read as an event's handler, so a data prop can't be named that way: rename it";
+
 /// Lower the value given to an event prop.
 pub fn lower_event(expr: &Expr, scope: &Scope, cx: &mut Cx, at: &str) -> Option<Json> {
     match expr {
@@ -100,7 +104,7 @@ fn action(expr: &Expr, scope: &Scope, cx: &mut Cx, at: &str) -> Option<Json> {
                 cx.refuse(at, ReasonKind::CodeExpression, "`payload` is what the event carries, not a handler", p.span());
                 None
             } else if names_value(&name, scope, cx) {
-                cx.refuse(at, ReasonKind::CodeExpression, format!("`{name}` is a value, not a handler"), p.span());
+                cx.refuse(at, ReasonKind::CodeExpression, format!("`{name}` is a value, not a handler; {DATA_HINT}"), p.span());
                 None
             } else {
                 uncalled(&name, expr, cx, at)
@@ -116,7 +120,7 @@ fn action(expr: &Expr, scope: &Scope, cx: &mut Cx, at: &str) -> Option<Json> {
             None
         }
         other => {
-            cx.refuse(at, ReasonKind::CodeExpression, format!("the handler `{}`; {FORMS}", tokens(other)), other.span());
+            cx.refuse(at, ReasonKind::CodeExpression, format!("the handler `{}`; {FORMS}. {DATA_HINT}", tokens(other)), other.span());
             None
         }
     }

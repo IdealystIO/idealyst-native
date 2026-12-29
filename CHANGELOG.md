@@ -155,6 +155,28 @@ releases.
   to keep hydration lined up with the new order.
   [Navigation](docs/primitives.md#navigation--swap--stack--the-outlet).
 
+- **Generated design modules compile wherever `design_check` is clean, and
+  the catalog resolves a handler's call by the file's imports** (`design-model`,
+  `design-codegen`, `design-host`, `design-mcp`, `mcp-catalog`,
+  `catalog-scan`, `runtime-macros-declarative`, `runtime-macros-expand`;
+  #4120, #4121, #4122).
+  - A choice or record list passed to a placed component is one Rust type,
+    declared by one module and imported by the rest.
+  - `design_check` refuses what has no Rust form: a choice two sheets each
+    pick an arm with, or whose keys differ or are reordered
+    (`shared-type`); a number of another Rust type than a
+    `#[declarative_fn]` argument (`number-type`); reading the values of a
+    native event whose type the catalog lacks (`native-payload`); a data
+    prop named `on_*` (`data-prop-name`). A native event with several
+    values is read as `payload.0`, `payload.1`.
+  - `DeclarativeFnArg` records a number's Rust type (`number`), and a
+    literal argument is written in it (`take_u32(3)`).
+  - A component that calls a renamed import (`use a::save as keep`) or a
+    renamed module is now listed as declarative, and one that calls its
+    own unmarked `save()` no longer passes because another module marks a
+    `save`. A catalog with no source to read answers `function_unresolved`
+    (unknown) instead of matching by name.
+
 - **design-mcp designs in format 3; format 2 and the kit tier are
   retired** (`design-mcp` major, `design-model` minor; #3879).
   `design_new`, `design_get`, `design_edit`, `design_check` and

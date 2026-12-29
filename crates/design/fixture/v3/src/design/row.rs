@@ -12,6 +12,9 @@ pub fn Row(
     #[prop(default = "")] id: String,
     #[prop(default = false)] checked: bool,
     #[prop(default = false)] open: bool,
+    #[prop(default = 0)] count: i32,
+    #[prop(default = 1.0)] ratio: f32,
+    #[prop(default = vec![], reactive)] weights: Vec<f32>,
     #[prop(default = "https://example.com")] url: String,
     /// Checked or not.
     #[prop(updates = checked)] change: Event<bool>,
@@ -37,6 +40,8 @@ pub fn Row(
             text_input(on_change = rename(id, payload), value = id)
             pressable(on_click = save(id))
             pressable(on_click = crate::actions::archive(id, true))
+            pressable(on_click = [crate::actions::take_u32(3), crate::actions::take_i32(count), crate::actions::take_i32(-2)])
+            pressable(on_click = [crate::actions::take_f32(2.0, weights), crate::actions::take_f32(ratio, weights)])
             pressable(on_click = navigate("settings"))
             pressable(on_click = open_url(url))
             pressable(on_click = action::toast::show("Saved"))
@@ -44,7 +49,7 @@ pub fn Row(
             pressable(on_click = [on_open])
             Picker(move_label = "Swapped move", on_kind = on_open(), on_move = moved(payload.1, payload.0), on_pick = [picked, log_pick(payload, payload.kind)])
             Picker(move_label = "Plain move", on_move = moved, on_pick = on_save(payload.id))
-            Button(label = "Done", on_click = remove())
+            Button(label = "Done", on_click = remove)
         }
     }
 }

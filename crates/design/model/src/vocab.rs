@@ -174,6 +174,10 @@ pub struct FnSpec {
     /// Each argument's name and type, in order.
     #[serde(default)]
     pub args: Vec<(String, crate::v3::PropType)>,
+    /// Each argument's Rust number type (`u32`), or empty; `args` says only
+    /// "number" ([`crate::v3::check::Scope::number_types`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub numbers: Vec<String>,
 }
 
 /// A project sheet with a native preview factory.

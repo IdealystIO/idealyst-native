@@ -51,7 +51,11 @@ impl Scope for Stub {
     }
 
     fn native(&self, path: &str) -> Option<Vec<String>> {
-        (path == "idea_ui::Tooltip").then(|| vec!["label".into()])
+        match path {
+            "idea_ui::Tooltip" => Some(vec!["label".into()]),
+            "idea_ui::Pad" => Some(vec!["on_move".into(), "on_grab".into()]),
+            _ => None,
+        }
     }
 
     fn action(&self, name: &str) -> Option<Vec<PropType>> {
@@ -64,6 +68,21 @@ impl Scope for Stub {
 
     fn route(&self, id: &str) -> Option<bool> {
         Some(["home", "settings"].contains(&id))
+    }
+
+    fn definitions(&self) -> Vec<&Definition> {
+        self.defs.values().collect()
+    }
+
+    fn native_event(&self, path: &str, prop: &str) -> Option<Vec<Option<PropType>>> {
+        (path == "idea_ui::Pad" && prop == "on_move").then(|| vec![Some(PropType::Number), Some(PropType::Number)])
+    }
+
+    fn number_types(&self, callee: &str) -> Vec<String> {
+        match callee {
+            "app::actions::save" => vec![String::new(), "u32".into()],
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -455,6 +474,8 @@ fn a_call_names_a_marked_function_or_one_of_the_definitions_own() {
     assert_eq!(codes(&call(json!({"call": "save", "args": [{"prop": "id"}, {"arg": 0}]}))), Vec::<String>::new());
     assert_eq!(codes(&call(json!({"slot_fn": "save"}))), Vec::<String>::new());
     assert_eq!(codes(&call(json!({"call": "app::actions::save", "args": [{"prop": "id"}, {"number": 2}]}))), Vec::<String>::new());
+    refused(&call(json!({"call": "app::actions::save", "args": [{"prop": "id"}, {"number": 2.5}]})), "number-type", "2.5 is not a `u32`");
+    refused(&call(json!({"call": "app::actions::save", "args": [{"prop": "id"}, {"number": -1}]})), "number-type", "-1 is not a `u32`");
     refused(&call(json!({"call": "app::actions::save", "args": [{"prop": "id"}]})), "emit-args", "takes 2 argument(s), not 1");
     refused(&call(json!({"call": "app::actions::save", "args": [{"arg": 0}, {"number": 2}]})), "type-mismatch", "expected a text, got a bool");
     refused(&call(json!({"call": "app::actions::other"})), "unknown-function", "marked `#[declarative_fn]`");
@@ -695,4 +716,92 @@ fn ops_edit_all_or_nothing() {
     assert_eq!(apply(&def, &bad).unwrap_err().0, 1);
     assert!(apply(&def, &[Op::Move { id: "root".into(), at: Place { parent: Some("label".into()), ..Place::default() } }]).is_err());
     assert!(apply(&def, &[Op::Insert { at: Place::default(), node: Node { id: "label".into(), c: Some("view".into()), ..Node::default() } }]).is_err());
+}
+
+// ---- shared types (#4120) and number arguments (#4121) -----------------
+
+/// A definition with `props`, sheets, and a body.
+fn def(name: &str, props: Json, sheets: Json, body: Json) -> Definition {
+    let v = json!({"format": 3, "kind": "component", "name": name, "props": props, "sheets": sheets, "body": body});
+    Definition::load(&v.to_string()).unwrap()
+}
+
+/// `name` with a `size` choice of `keys`, picking a sheet arm with it when
+/// `axis`.
+fn sized(name: &str, keys: &[&str], axis: bool, body: Json) -> Definition {
+    let props = json!([{"name": "size", "type": {"choice": keys}, "default": {"choice": keys[0]}}]);
+    let arms: serde_json::Map<String, Json> = keys.iter().map(|k| (k.to_string(), json!({}))).collect();
+    if !axis {
+        return def(name, props, json!({}), body);
+    }
+    let sheets = json!({"root": {"axes": {"size": {"default": keys[0], "arms": arms}}}});
+    let mut all = vec![json!({"id": "styled", "c": "view", "props": {"style": {"sheet": "root", "axes": {"size": {"prop": "size"}}}}})];
+    all.extend(body.as_array().cloned().unwrap_or_default());
+    def(name, props, sheets, Json::Array(all))
+}
+
+fn passes() -> Json {
+    json!([{"id": "child", "c": "app::Child", "props": {"size": {"prop": "size"}}}])
+}
+
+/// The check of `parent` in a project that has `child`.
+fn placing(parent: &Definition, child: Definition) -> Vec<Diagnostic> {
+    let stub = Stub { defs: BTreeMap::from([("app::Child".to_string(), child)]) };
+    check(parent, manifest(), &stub).into_iter().filter(|d| d.severity == Severity::Error).collect()
+}
+
+#[test]
+fn a_4120_choice_passed_down_is_one_type_when_one_can_be() {
+    for (parent_axis, child_axis) in [(false, false), (true, false), (false, true)] {
+        let parent = sized("Parent", &["sm", "lg"], parent_axis, passes());
+        let child = sized("Child", &["sm", "lg"], child_axis, json!([]));
+        assert_eq!(placing(&parent, child.clone()), Vec::new(), "{parent_axis} {child_axis}");
+        let shared = shared_types([&parent, &child]);
+        let owner = if parent_axis { "Parent" } else { "Child" };
+        for own in ["ParentSize", "ChildSize"] {
+            assert_eq!(shared.get(own), Some((owner, format!("{owner}Size").as_str())), "{parent_axis} {child_axis}");
+        }
+    }
+}
+
+#[test]
+fn a_4120_choice_with_no_single_type_is_refused() {
+    let check = |parent: Definition, child: Definition| {
+        let found = placing(&parent, child);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].code, "shared-type");
+        assert!(found[0].message.contains("`match` node"), "{}", found[0].message);
+        found[0].message.clone()
+    };
+    let two_axes = check(sized("Parent", &["sm", "lg"], true, passes()), sized("Child", &["sm", "lg"], true, json!([])));
+    assert!(two_axes.contains("`Child.size` takes `ChildSize`") && two_axes.contains("`Parent.size` takes `ParentSize`"), "{two_axes}");
+    for child in [&["sm", "md", "lg"][..], &["lg", "sm"][..]] {
+        let keys = check(sized("Parent", &["sm", "lg"], false, passes()), sized("Child", child, false, json!([])));
+        assert!(keys.contains("their keys differ"), "{keys}");
+    }
+}
+
+#[test]
+fn a_data_prop_named_like_an_event_is_refused() {
+    let data = def("Sale", json!([{"name": "on_sale", "type": "bool", "default": {"bool": false}}]), json!({}), json!([]));
+    refused(&data, "data-prop-name", "rename it");
+}
+
+/// A native component's event carries what its field type says, and one
+/// whose type the catalog lacks gives a handler nothing to read.
+#[test]
+fn a_native_events_values_come_from_its_field_type() {
+    let pad = |prop: &str, action: Json| {
+        def(
+            "Board",
+            json!([{"name": "on_moved", "type": {"event": ["number", "number"]}, "optional": true}]),
+            json!({}),
+            json!([{"id": "pad", "c": "idea_ui::Pad", "native": true, "props": {prop: action}}]),
+        )
+    };
+    let second = json!({"emit": "on_moved", "args": [{"arg": 1}, {"arg": 0}]});
+    assert_eq!(codes(&pad("on_move", second.clone())), Vec::<String>::new());
+    assert_eq!(codes(&pad("on_move", json!({"emit": "on_moved"}))), Vec::<String>::new());
+    refused(&pad("on_grab", second), "native-payload", "doesn't say what");
+    refused(&pad("on_grab", json!({"emit": "on_moved"})), "native-payload", "doesn't say what");
 }

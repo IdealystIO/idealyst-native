@@ -85,6 +85,28 @@ literal text in a body gets a `hard-coded-text` warning.
   `#[declarative_fn]` functions, with its argument types. The stock
   kit's catalog doesn't list them, so without `--project-host` a
   function it doesn't know is a warning.
+- A data prop named `on_*` is refused (`data-prop-name`): wherever it is
+  passed, an `on_` prop is read as an event's handler.
+- A number given to a function is checked in the argument's Rust type
+  (`number-type`): an `integer` prop is an `i32` and any other number an
+  `f32`, and a literal must be one the type holds (`3` for a `u32`, not
+  `2.5`). Nothing converts, so give the function the type it is passed.
+- A native component's event carries what its field type says
+  (`Event<(f32, f32)>` is two values, `payload.0` and `payload.1`). Where
+  the catalog's type doesn't say, a handler that reads or passes on those
+  values is refused (`native-payload`). The drawing passes none either
+  way.
+- A choice, or a list of records, passed to a placed component has one
+  Rust type on both sides. Where there can't be one, the pass is refused
+  (`shared-type`):
+  - both definitions pick a sheet arm with it, so each sheet makes its
+    own axis type;
+  - their keys differ, or are in another order. A choice otherwise goes
+    to a prop that has all its keys and more, but one `enum` has one list.
+
+  Instead, put a `match` node on the value and give the component a
+  literal choice in each arm. The interpreter draws the refused pass;
+  only the generated Rust can't say it.
 
 An event prop holds one action, or a list run in order:
 
@@ -129,7 +151,9 @@ still loads and is saved as `call`.
   drives (`BadgeTone`) or its own `#[derive(PropControl)]` enum
   (`BadgeSize`); a list of records takes a `#[derive(IdealystSchema)]`
   struct (`TabsTabsItem`). The project components it places are
-  generated too.
+  generated too. A choice or record list one definition passes to another
+  is declared by one module and imported by the rest: the one whose sheet
+  makes it, or else the placed component's.
 - Every generate also writes the token module (`app_tokens.rs`): a
   `#[derive(Tokens)]` struct per group and per tone group, the set's
   struct with `#[tokens(tones)] ToneGroup` fields, a constructor per theme

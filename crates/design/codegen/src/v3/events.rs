@@ -67,6 +67,12 @@ impl Incoming {
         Incoming { arity: Some(args.len()), args: args.iter().map(ty).collect() }
     }
 
+    /// A native component's event, of these values.
+    pub(super) fn native(args: &[Option<PropType>]) -> Self {
+        let ty = |t: &Option<PropType>| t.as_ref().and_then(|t| Some((t.clone(), scalar(t)?)));
+        Incoming { arity: Some(args.len()), args: args.iter().map(ty).collect() }
+    }
+
     /// The event `event` of the placed definition `def`.
     pub(super) fn of(defs: &Defs, def: &Definition, event: &str) -> Self {
         Self::seen(defs, def, event, &mut Vec::new())

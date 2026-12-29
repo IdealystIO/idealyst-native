@@ -1,0 +1,24 @@
+{
+  "format": 3, "kind": "component", "name": "Cell",
+  "doc": "One entry, or a list of them, drawn for Shelf: its types are the ones Shelf passes it.",
+  "props": [
+    { "name": "rows", "type": {"list": {"record": {"title": "text", "kind": {"choice": ["file", "folder"]}}}}, "default": {"list": []} },
+    { "name": "size", "type": {"choice": ["sm", "lg"]}, "default": {"choice": "sm"} },
+    { "name": "kind", "type": {"choice": ["file", "folder"]}, "default": {"choice": "file"} },
+    { "name": "mood", "type": {"choice": ["calm", "loud"]}, "default": {"choice": "calm"} },
+    { "name": "filters", "type": {"list": {"choice": ["new", "old"]}}, "default": {"list": []} },
+    { "name": "edge", "type": {"choice": ["flat", "round"]}, "default": {"choice": "flat"} }
+  ],
+  "sheets": {
+    "root": { "axes": { "mood": { "default": "calm", "arms": { "calm": {}, "loud": { "opacity": {"number": 0.5} } } } } }
+  },
+  "body": [
+    { "id": "root", "c": "view", "props": { "style": {"sheet": "root", "axes": {"mood": {"prop": "mood"}}} }, "children": [
+      { "id": "big", "if": {"eq": [{"prop": "size"}, {"choice": "lg"}]}, "then": [ { "id": "big_text", "c": "text", "props": { "content": {"text": "Big"} } } ] },
+      { "id": "round", "if": {"eq": [{"prop": "edge"}, {"choice": "round"}]}, "then": [ { "id": "round_text", "c": "text", "props": { "content": {"text": "Round"} } } ] },
+      { "id": "folder", "if": {"eq": [{"prop": "kind"}, {"choice": "folder"}]}, "then": [ { "id": "folder_text", "c": "text", "props": { "content": {"text": "Folder"} } } ] },
+      { "id": "rows", "for": {"prop": "rows"}, "as": "row", "key": {"item": "row", "field": "title"}, "body": [
+        { "id": "row_text", "c": "text", "props": { "content": {"item": "row", "field": "title"} } } ] }
+    ] }
+  ]
+}

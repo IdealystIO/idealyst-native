@@ -1,0 +1,23 @@
+{
+  "format": 3, "kind": "component", "name": "Shelf",
+  "doc": "Passes a record list and choices down, so both components share their types.",
+  "props": [
+    { "name": "rows", "type": {"list": {"record": {"title": "text", "kind": {"choice": ["file", "folder"]}}}}, "default": {"list": []} },
+    { "name": "size", "type": {"choice": ["sm", "lg"]}, "default": {"choice": "lg"} },
+    { "name": "mood", "type": {"choice": ["calm", "loud"]}, "default": {"choice": "loud"} },
+    { "name": "filters", "type": {"list": {"choice": ["new", "old"]}}, "default": {"list": []} },
+    { "name": "edge", "type": {"choice": ["flat", "round"]}, "default": {"choice": "flat"} }
+  ],
+  "sheets": {
+    "root": { "axes": { "edge": { "default": "flat", "arms": { "flat": {}, "round": { "border_top_left_radius": {"px": 8} } } } } }
+  },
+  "body": [
+    { "id": "root", "c": "view", "props": { "style": {"sheet": "root", "axes": {"edge": {"prop": "edge"}}} }, "children": [
+      { "id": "small", "if": {"eq": [{"prop": "size"}, {"choice": "sm"}]}, "then": [ { "id": "small_text", "c": "text", "props": { "content": {"text": "Small"} } } ] },
+      { "id": "all", "c": "app::Cell", "props": { "rows": {"prop": "rows"}, "size": {"prop": "size"}, "mood": {"prop": "mood"}, "filters": {"prop": "filters"}, "edge": {"prop": "edge"} } },
+      { "id": "literal", "c": "app::Cell", "props": { "size": {"choice": "lg"}, "kind": {"choice": "folder"}, "mood": {"choice": "loud"}, "edge": {"choice": "round"} } },
+      { "id": "each", "for": {"prop": "rows"}, "as": "row", "key": {"item": "row", "field": "title"}, "body": [
+        { "id": "one", "c": "app::Cell", "props": { "kind": {"item": "row", "field": "kind"} } } ] }
+    ] }
+  ]
+}

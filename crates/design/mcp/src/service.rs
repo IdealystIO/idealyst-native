@@ -1093,6 +1093,12 @@ impl DesignService {
             return fail(format!("{}: {report}", req.path));
         }
         let mut options = design_codegen::v3::Options::default();
+        // What the number literals in a handler's call are written as.
+        if design.definitions().any(|(_, d)| uses_catalogued(d)) {
+            let catalogued = self.catalogued().0;
+            options.numbers = catalogued.numbers;
+            options.native_events = catalogued.native_events;
+        }
         let mut text = String::new();
         match self.host() {
             Ok(host) => options.surface = host.lock().unwrap().project().surface.clone(),
