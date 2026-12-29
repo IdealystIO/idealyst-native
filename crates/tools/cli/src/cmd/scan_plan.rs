@@ -286,14 +286,14 @@ fn catalog_features<'a>(
     }
 }
 
-/// A package's library target: its crate name (`-` as `_`) and root file.
-/// Proc-macro crates register nothing and are skipped.
-/// The dependencies the resolve `node` renames, as `(name the code writes,
-/// the library's own name)`.
+/// The normal dependencies the resolve `node` renames, as `(name the code
+/// writes, the library's own name)`. The library code a catalog reads can't
+/// name a dev or build dependency.
 fn renames(node: Option<&Value>, packages: &HashMap<&str, &Value>) -> Vec<(String, String)> {
     node.and_then(|n| n["deps"].as_array())
         .into_iter()
         .flatten()
+        .filter(|d| d["dep_kinds"].as_array().is_some_and(|ks| ks.iter().any(|k| k["kind"].is_null())))
         .filter_map(|d| {
             let name = d["name"].as_str()?;
             let (krate, _) = lib_target(packages.get(d["pkg"].as_str()?)?)?;
@@ -302,6 +302,8 @@ fn renames(node: Option<&Value>, packages: &HashMap<&str, &Value>) -> Vec<(Strin
         .collect()
 }
 
+/// A package's library target: its crate name (`-` as `_`) and root file.
+/// Proc-macro crates register nothing and are skipped.
 fn lib_target(pkg: &Value) -> Option<(String, PathBuf)> {
     pkg["targets"].as_array()?.iter().find_map(|t| {
         let kinds: Vec<&str> = t["kind"].as_array()?.iter().filter_map(Value::as_str).collect();
@@ -429,6 +431,30 @@ mod tests {
         assert_eq!(plan.namespaces, BTreeMap::from([("app".into(), "app".into()), ("idea_ui".into(), "ui".into())]));
         let renames = &plan.crates.iter().find(|c| c.name == "app").unwrap().renames;
         assert_eq!(renames, &vec![("ui".to_string(), "idea_ui".to_string())]);
+    }
+
+    /// The code a catalog reads can't name a dev or build dependency, so a
+    /// rename of one is no namespace.
+    #[test]
+    fn regression_a_renamed_dev_or_build_dependency_is_no_namespace() {
+        let mut app = node("app", &[], &[]);
+        app["deps"] = json!([
+            { "name": "mock", "pkg": "idea-ui 0.1.0", "dep_kinds": [{ "kind": "dev" }] },
+            { "name": "codegen", "pkg": "idea-theme 0.1.0", "dep_kinds": [{ "kind": "build" }] },
+            { "name": "macros", "pkg": "runtime-vocabulary 0.1.0", "dep_kinds": [{ "kind": null }] }
+        ]);
+        let meta = json!({
+            "packages": [pkg("app", "/w/app"), pkg("idea-ui", "/w/idea-ui"), pkg("idea-theme", "/w/idea-theme"), pkg("runtime-vocabulary", "/reg/runtime-vocabulary")],
+            "workspace_members": ["app 0.1.0"],
+            "workspace_root": "/w",
+            "target_directory": "/w/target",
+            "resolve": { "nodes": [app, node("idea-ui", &[], &[]), node("idea-theme", &[], &[]), node("runtime-vocabulary", &[], &[])] },
+        });
+        let plan = plan_from_metadata(&meta, &[PathBuf::from("/w/app/Cargo.toml")], &Cfg::default()).unwrap();
+        assert_eq!(
+            plan.namespaces,
+            BTreeMap::from([("app".into(), "app".into()), ("runtime_vocabulary".into(), "macros".into())])
+        );
     }
 
     #[test]

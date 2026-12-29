@@ -11,6 +11,11 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A renamed dev or build dependency is no namespace** (`idealyst-cli`;
+  #4191). The catalog's scan plan took renames from every dependency kind, so
+  a dev dependency's alias could name a crate in `list`. Only normal
+  dependencies count now, as in `design-mcp`.
+
 - **The project's components answer to `app::` alone** (`design-mcp`,
   `design-live`; spec 3868 D-63, #4191). A path under the project's own crate
   name (`my_app::Card`, `my_app::actions::save`) used to work beside
