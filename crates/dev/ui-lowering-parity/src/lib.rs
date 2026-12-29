@@ -294,7 +294,6 @@ pub struct Mounted {
     pub realized: Realized<Node>,
 }
 
-#[cfg(feature = "ui-overlay")]
 /// A `stringify!`ed `ui!` body as one line of source, for the parser.
 ///
 /// `stringify!` wraps a long body where it likes, and `ui!` reads line
@@ -305,6 +304,7 @@ pub fn one_line(body: &str) -> String {
     body.replace('\n', " ")
 }
 
+#[cfg(feature = "ui-overlay")]
 impl Mounted {
     /// Mount `build` and keep everything alive.
     pub fn new(build: impl FnOnce() -> Element) -> Mounted {
