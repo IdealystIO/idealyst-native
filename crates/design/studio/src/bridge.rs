@@ -373,6 +373,14 @@ mod inert {
     #[cfg(test)]
     pub mod fake {
         use super::*;
+        std::thread_local! {
+            /// Each drawn frame's `control`, as the web bridge holds them.
+            pub(super) static FRAMES: std::cell::RefCell<Vec<Box<dyn Fn(&str) -> String>>> = Default::default();
+        }
+        /// A frame drew and handed over its `control`.
+        pub fn add_frame(control: impl Fn(&str) -> String + 'static) {
+            FRAMES.with(|f| f.borrow_mut().push(Box::new(control)));
+        }
         pub fn set_now(ms: f64) {
             NOW.with(|n| n.set(ms));
         }
@@ -391,6 +399,7 @@ mod inert {
             set_now(0.0);
             FRAME_INPUT.with(|t| t.set(f64::NEG_INFINITY));
             focus(None);
+            FRAMES.with(|f| f.borrow_mut().clear());
         }
     }
     std::thread_local! {
@@ -405,14 +414,23 @@ mod inert {
         REQUEST.with(|r| r.borrow().clone())
     }
     pub fn set_vocabulary(_: String) {}
-    pub fn forget_frames() {}
+    pub fn forget_frames() {
+        #[cfg(test)]
+        fake::FRAMES.with(|f| f.borrow_mut().clear());
+    }
     pub fn revise_all(_: &str) -> Vec<String> {
         Vec::new()
     }
     pub fn frame_count() -> usize {
+        #[cfg(test)]
+        return fake::FRAMES.with(|f| f.borrow().len());
+        #[cfg(not(test))]
         0
     }
-    pub fn control_all(_: &str) -> Vec<String> {
+    pub fn control_all(_message: &str) -> Vec<String> {
+        #[cfg(test)]
+        return fake::FRAMES.with(|f| f.borrow().iter().map(|control| control(_message)).collect());
+        #[cfg(not(test))]
         Vec::new()
     }
     pub fn fetch_text(_: &str, _: impl FnOnce(Result<String, String>) + 'static) {}

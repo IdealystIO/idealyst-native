@@ -9,6 +9,15 @@
 //! ran against (a wasm build doesn't generate one). [`Upload::parse`]
 //! reads it; [`Frame`] draws it and takes the page's controls.
 //!
+//! **Routes.** An app's page shows several frames, so it owns the current
+//! route: a `navigate` or `back` in a frame is handed to the page, which
+//! tells every frame (`{"route": id}`) and moves its route picker. A frame
+//! whose page doesn't take it (`design_preview`'s) goes there itself.
+//!
+//! **Paper.** Behind the drawing the page paints the theme's page colour,
+//! the [`PAPER_TOKEN`] token of the mode showing ([`paper_css`]), so a mode
+//! or theme switch repaints it with the rest.
+//!
 //! A frame holds four things the page changes in place, so a change keeps
 //! the drawing's state and scroll:
 //! - **the mode**: `light`, `dark` or `system` (or any mode by name), as
@@ -47,9 +56,18 @@ use design_live::v3::{self as live, DefinitionView, Host, Revision, V};
 use design_manifest::Manifest;
 use design_model::v3::{self, App, DefaultMode, Definition, Library, Literal, PropType, ResolvedTheme, Theme, TokenSet};
 use runtime_core::{signal, ui, Element, Signal};
-use runtime_shared::{FlexDirection, Length, StyleRules, StyleSheet, Tokenized};
+use runtime_shared::{Color, FlexDirection, Length, StyleRules, StyleSheet, TokenValue, Tokenized};
 use serde::Deserialize;
 use serde_json::{json, Value as Json};
+
+/// The token a theme names its page colour with.
+pub const PAPER_TOKEN: &str = "color-background";
+
+/// What the page paints behind a drawing: [`PAPER_TOKEN`] as the installed
+/// theme's CSS variable, clear when its token set has none.
+pub fn paper_css() -> String {
+    format!("var(--{PAPER_TOKEN}, transparent)")
+}
 
 /// Whether `source` is a format-3 upload.
 pub fn is_format3(source: &str) -> bool {
@@ -295,14 +313,17 @@ pub struct Frame {
     /// The mode chosen by the page, kept across theme switches.
     mode: RefCell<Option<String>>,
     on_emit: Rc<dyn Fn(Json)>,
+    /// Hands a navigation to the page; `false` when no page takes it.
+    ask_route: Rc<dyn Fn(&str) -> bool>,
 }
 
 impl Frame {
     /// Build the frame for `request`, installing its theme. Call inside the
     /// frame's world, before anything renders. `on_emit` hears each root
     /// `emit` as `{"event", "args"}` and each call that can't run as
-    /// `{"call", "args"}`.
-    pub fn new(request: &Request, on_emit: Rc<dyn Fn(Json)>) -> Result<Rc<Frame>, String> {
+    /// `{"call", "args"}`. `ask_route` is given each navigation (a route id,
+    /// or `back`) and answers whether the page takes it.
+    pub fn new(request: &Request, on_emit: Rc<dyn Fn(Json)>, ask_route: Rc<dyn Fn(&str) -> bool>) -> Result<Rc<Frame>, String> {
         let upload = Upload::parse(&request.source)?;
         let screen = upload.screen(request.route.as_deref())?;
         let name = request.theme.clone().filter(|t| upload.offered.contains(t)).or_else(|| upload.theme.clone());
@@ -338,11 +359,12 @@ impl Frame {
             theme: RefCell::new(installed),
             mode: RefCell::new(request.mode.clone()),
             on_emit,
+            ask_route,
         }))
     }
 
-    /// The frame's drawing. A `navigate` in an app's screen goes to that
-    /// route (`back` to the one before); a slot function or a navigate
+    /// The frame's drawing. A `navigate` in an app's screen asks for that
+    /// route (`back` for the one before); a slot function or a navigate
     /// outside an app is noted by the interpreter.
     pub fn view(self: &Rc<Self>) -> Element {
         let report = |key: &'static str| -> Rc<dyn Fn(&str, &[V])> {
@@ -381,8 +403,12 @@ impl Frame {
         upload.seat.filter(|_| upload.kind == "component")
     }
 
-    /// Go to route `id`, or `back`.
+    /// A navigation in this frame: the page's to make, else this frame's,
+    /// which then keeps the screens visited for `back`.
     fn navigate(&self, id: &str) {
+        if (self.ask_route)(id) {
+            return;
+        }
         let screen = {
             let mut history = self.history.borrow_mut();
             if id == "back" {
@@ -396,6 +422,11 @@ impl Frame {
             }
             history.last().cloned().expect("a frame always draws a screen")
         };
+        self.show(screen);
+    }
+
+    /// Draw `screen`.
+    fn show(&self, screen: String) {
         let mut rev = self.revision.peek();
         if rev.root != screen {
             rev.root = screen;
@@ -420,8 +451,19 @@ impl Frame {
         self.upload.borrow().definitions.get(&root).map(|d| d.nodes().iter().map(|n| n.id.clone()).collect()).unwrap_or_default()
     }
 
-    /// A control from the page: `{"mode"}`, `{"theme"}`, `{"props"}` and/or
-    /// `{"events"}`.
+    /// The page colour behind the drawing now ([`PAPER_TOKEN`]), `None`
+    /// without a theme or in a token set that has none. Call inside the
+    /// frame's world.
+    pub fn paper(&self) -> Option<String> {
+        self.theme.borrow().as_ref()?;
+        match runtime_core::token_value(PAPER_TOKEN)? {
+            TokenValue::Color(Color(c)) => Some(c.to_string()),
+            _ => None,
+        }
+    }
+
+    /// A control from the page: `{"mode"}`, `{"theme"}`, `{"props"}`,
+    /// `{"events"}` and/or `{"route"}`.
     /// Answers `{}` or `{"error"}`. Nothing rebuilds: modes and themes
     /// write tokens, props write the root's prop signal.
     pub fn control(&self, message: &Json) -> Json {
@@ -452,6 +494,10 @@ impl Frame {
             if self.events.peek() != events {
                 self.events.set(events);
             }
+        }
+        if let Some(id) = message.get("route").and_then(Json::as_str) {
+            let screen = self.upload.borrow().screen(Some(id))?;
+            self.show(screen);
         }
         Ok(())
     }
@@ -548,7 +594,7 @@ impl Frame {
     }
 }
 
-/// The seat's padding. Its background is the page's to paint.
+/// The seat's padding. Its background is the page's paper.
 fn seat_style(padding: f32) -> Rc<StyleSheet> {
     let side = Some(Tokenized::Literal(Length::Px(padding)));
     Rc::new(StyleSheet::r#static(StyleRules {

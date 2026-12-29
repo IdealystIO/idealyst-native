@@ -52,3 +52,7 @@ web-glue = { workspace = true }
 # the layout engine its nodes are laid out with (src/shell/layout_tests.rs).
 host-mock = { workspace = true }
 runtime-layout = { workspace = true }
+# `src/shell/navigate_tests.rs`: the renderer's real format-3 frames beside
+# the page, over the design-live fixtures.
+design-preview = { path = "../preview" }
+design-manifest = { workspace = true, features = ["generate"] }

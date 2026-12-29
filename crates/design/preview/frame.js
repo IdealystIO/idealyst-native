@@ -30,7 +30,18 @@ window.design_frame_after_draw = report => {
   run()
 }
 
-// A seat (S-8) is drawn on the theme's background.
-window.design_frame_seat = () => {
-  document.body.style.background = 'var(--color-background, transparent)'
+// The paper behind a drawing. `colour` is the theme's page colour as a CSS
+// variable, so a mode or theme switch repaints it.
+window.design_frame_paper = colour => {
+  document.body.style.background = colour
+}
+
+// A navigation in a frame, handed to the page that owns the current route, so
+// every frame and the route picker move together. False when no page takes it
+// (the drop page), and the frame goes there itself. Sent once the click has
+// returned, because the page calls back into this frame.
+window.design_frame_ask_route = id => {
+  if (typeof parent.design_event !== 'function') return false
+  queueMicrotask(() => parent.design_event(window, JSON.stringify({navigate: id})))
+  return true
 }

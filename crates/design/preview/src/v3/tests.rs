@@ -91,7 +91,8 @@ fn mount(request: Request) -> Mounted {
     let emitted: Rc<RefCell<Vec<Json>>> = Rc::default();
     let seen = emitted.clone();
     let (frame, element) = h.world.enter(|| {
-        let frame = Frame::new(&request, Rc::new(move |e| seen.borrow_mut().push(e))).unwrap_or_else(|e| panic!("{e}"));
+        // No page takes its navigations, as under `design_preview`.
+        let frame = Frame::new(&request, Rc::new(move |e| seen.borrow_mut().push(e)), Rc::new(|_| false)).unwrap_or_else(|e| panic!("{e}"));
         let element = frame.view();
         (frame, element)
     });
@@ -358,4 +359,36 @@ fn s8_a_component_is_drawn_in_the_uploads_seat() {
     assert_eq!(seated(badge_upload(), Json::Null), (0, None));
     let screen = json!({"format": 3, "kind": "screen", "name": "Home", "body": [{"id": "body", "c": "view"}]});
     assert_eq!(seated(upload_of("screen", "design/x.component.json", screen), json!(24)), (0, None));
+}
+
+/// The page's route control draws that route's screen; an unknown one is
+/// refused and the frame keeps its screen.
+#[test]
+fn the_route_control_draws_that_screen() {
+    let m = mount(request(showcase_upload(), BTreeMap::new()));
+    assert_eq!(m.frame.name(), "Home");
+    assert_eq!(m.control(json!({"route": "about"})), json!({}));
+    assert_eq!(m.frame.name(), "About");
+    assert!(m.control(json!({"route": "nowhere"}))["error"].as_str().unwrap().contains("nowhere"));
+    assert_eq!(m.frame.name(), "About");
+}
+
+/// UI-3: the paper behind a frame is the theme's page colour, in each mode.
+#[test]
+fn regression_4193_the_paper_is_the_themes_page_colour_in_each_mode() {
+    let mut upload = showcase_upload();
+    let mut contrast = upload["themes"][0]["modes"]["dark"].clone();
+    contrast.as_object_mut().unwrap().remove("scheme");
+    contrast["tokens"]["color-background"] = json!({"color": "#000000"});
+    upload["themes"][0]["modes"]["high-contrast"] = contrast;
+    let theme = upload["themes"][0].clone();
+    let page = |mode: &str| theme["modes"][mode]["tokens"]["color-background"]["color"].as_str().expect(mode).to_owned();
+    let m = mount(Request { mode: Some("light".into()), ..request(upload, BTreeMap::new()) });
+    let paper = |m: &Mounted| m.h.world.enter(|| m.frame.paper());
+    for mode in ["light", "dark", "high-contrast", "light"] {
+        assert_eq!(m.control(json!({"mode": mode})), json!({}));
+        assert_eq!(paper(&m), Some(page(mode)), "{mode}");
+    }
+    assert_ne!(page("light"), page("dark"));
+    assert_eq!(paper_css(), "var(--color-background, transparent)");
 }

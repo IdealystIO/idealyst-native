@@ -36,6 +36,8 @@ const HOLD_MS: f64 = 5000.0;
 /// How long without a connection before the footer says so, so a restart
 /// doesn't flash.
 const LOST_AFTER_MS: i32 = 2000;
+/// The navigation that returns to the route before.
+const BACK: &str = "back";
 
 /// The studio's own width (spec 3868 5.15): phone under 768, tablet to
 /// 1023, desktop from 1024.
@@ -70,9 +72,13 @@ pub(crate) struct Studio {
     /// The width choice ([`Mode`]) and Custom's width.
     pub(crate) mode: Signal<String>,
     pub(crate) custom: Signal<f32>,
-    /// The open app's routes (empty for a screen) and the chosen one.
+    /// The open app's routes (empty for a screen) and the current one: the
+    /// route every frame draws and the picker shows ([`Studio::show_route`]
+    /// moves them).
     pub(crate) routes: Signal<Vec<Route>>,
     pub(crate) route: Signal<String>,
+    /// The routes left for the current one, for `back`.
+    visited: Signal<Vec<String>>,
     /// Why the latest revision isn't drawn, if it isn't.
     pub(crate) problem: Signal<Option<Broken>>,
     /// Why the renderer can't start, if it can't.
@@ -142,6 +148,7 @@ impl Studio {
             custom: signal(logic::CUSTOM_WIDTH),
             routes: signal(Vec::new()),
             route: signal(String::new()),
+            visited: signal(Vec::new()),
             problem: signal(None),
             renderer: signal(None),
             lost: signal(false),
@@ -339,16 +346,50 @@ impl Studio {
         text.set(format!("{width}"));
     }
 
-    /// Show the open app's route `id`: rewrite the request the frames read
-    /// and mount fresh frames. The request is built from `id` itself, never
-    /// read back from `self.route`: the write is staged until the turn's
-    /// flush, so a read here would still see the previous route (#3912).
+    /// Go to the open app's route `id`, or `back` to the one before: the
+    /// one navigation, from the route picker, a link in any frame or Follow
+    /// edits. Every frame and the picker move together; the drawn frames
+    /// move in place, and with none drawn fresh ones are mounted.
+    ///
+    /// The request is built from the new route itself, never read back from
+    /// `self.route`: the write is staged until the turn's flush, so a read
+    /// here would still see the previous route (#3912).
     pub(crate) fn show_route(self, id: String) {
+        let routes = self.routes.peek();
+        let has = |id: &str| routes.iter().any(|r| r.id == id);
+        let current = self.route.peek();
+        let mut visited = self.visited.peek();
+        let next = if id == BACK {
+            // A route the app has since dropped is passed over.
+            let Some(before) = std::iter::from_fn(|| visited.pop()).find(|r| has(r)) else { return };
+            before
+        } else {
+            if !has(&id) {
+                return;
+            }
+            if id != current && !current.is_empty() {
+                visited.push(current);
+            }
+            id
+        };
+        self.visited.set(visited);
         if let Some(source) = bridge_source() {
-            bridge::set_request(self.d3.request(&source, Some(id.as_str()).filter(|r| !r.is_empty())));
+            bridge::set_request(self.d3.request(&source, Some(next.as_str())));
         }
-        self.route.set(id);
-        remount(self);
+        self.route.set(next.clone());
+        if !move_frames(&next) {
+            remount(self);
+        }
+    }
+
+    /// What a frame reported: a navigation (`{"navigate"}`), else a
+    /// format-3 `emit` or call for the event log.
+    pub(crate) fn on_frame_event(self, data: &str) {
+        let report: serde_json::Value = serde_json::from_str(data).unwrap_or_default();
+        match report["navigate"].as_str() {
+            Some(id) => self.show_route(id.to_owned()),
+            None => self.d3.on_event(data),
+        }
     }
 
     /// The mode picker's options for the theme drawn.
@@ -454,7 +495,7 @@ fn StudioScreen() -> Element {
             runtime_shared::host::request_flush();
         },
         move |event| {
-            s.d3.on_event(&event);
+            s.on_frame_event(&event);
             runtime_shared::host::request_flush();
         },
         move |blank| {
@@ -627,6 +668,11 @@ fn SettingsSeat(#[prop(required, static)] s: Studio) -> Element {
     }
 }
 
+/// Tell the drawn frames to draw route `id`; `false` when none took it.
+fn move_frames(id: &str) -> bool {
+    !bridge::control_all(&serde_json::json!({"route": id}).to_string()).is_empty()
+}
+
 /// Mount fresh frames: they read the current request as they load.
 fn remount(s: Studio) {
     bridge::forget_frames();
@@ -643,6 +689,7 @@ pub(crate) fn connect(s: Studio, path: String) {
     DESIGN_STREAM.with(|d| *d.borrow_mut() = None);
     s.routes.set(Vec::new());
     s.route.set(String::new());
+    s.visited.set(Vec::new());
     s.problem.set(None);
     s.has_source.set(false);
     // A renderer error is one design's: the next file gets a fresh try, and a
@@ -692,6 +739,11 @@ pub(crate) fn on_design(s: Studio, name: &str, data: &str) {
             // state, scroll and route it can.
             let answers: Vec<Revised> = bridge::revise_all(&source).iter().map(|a| Revised::parse(a)).collect();
             s.d3.send(&source);
+            // A frame keeps its screen across a revision, and the chosen
+            // route may be one this revision dropped.
+            if !route.is_empty() {
+                move_frames(&route);
+            }
             if answers.is_empty() || answers.contains(&Revised::Reload) {
                 return remount(s);
             }
@@ -831,5 +883,7 @@ stylesheet! {
 
 #[cfg(test)]
 mod layout_tests;
+#[cfg(test)]
+mod navigate_tests;
 #[cfg(test)]
 mod route_tests;

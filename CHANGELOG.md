@@ -11,6 +11,13 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A navigation in the design studio moves every frame** (`design-preview`,
+  `design-studio`; spec 3868 UI-3, #4193). A link or `back` in one frame
+  now takes the other frames and the route picker with it: the page holds
+  the current route and sends it to each frame. Each frame also paints the
+  theme's page colour (`color-background`) behind a design that paints no
+  page of its own, in the mode it shows; it was a fixed light grey.
+
 - **A record prop's fields keep their declared order** (`design-model`,
   `design-mcp`, `design-codegen`, `design-studio`; spec 3868 UI-7, #4190).
   **Breaking:** `design_model::v3::PropType::Record` holds an

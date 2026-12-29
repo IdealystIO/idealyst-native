@@ -241,7 +241,9 @@ a browser. Nothing else to run.
   stays.
 - **Stage.** One `<iframe>` of the renderer per width, each laid out at its
   real width and scaled down to fit, with a caption such as `Phone · 390 ·
-  50%`. When nothing can be drawn the stage says why: no file open, an
+  50%`. Behind a design that paints no page of its own, a frame shows the
+  theme's page colour (the `color-background` token) in the mode it draws.
+  When nothing can be drawn the stage says why: no file open, an
   empty project, a deleted file, a format 1 or 2 design, a renderer that
   won't start (with **Try again**; opening another file tries again too),
   or errors on the first load. A theme
@@ -280,7 +282,10 @@ a browser. Nothing else to run.
   select leads with an icon (`sun-moon`, `palette`).
 - **Apps.** Point the page at an `*.app.json` and it assembles the route
   screens itself, exactly as `design_preview` does. The footer's route
-  picker chooses the first screen, and navigation inside the render works.
+  picker chooses the screen. There is one current route for the page: a
+  `navigate` or `back` pressed in any render, the picker and Follow edits
+  each move every render and the picker together. A renderer with no page to
+  tell (`design_preview`'s) navigates itself.
 - **What the browser keeps.** Per project: the width choice, Custom's
   width, which side panes are open, Follow edits, and the revisions last
   seen. The mode, theme and prop values last while the page is open.
@@ -411,9 +416,16 @@ The data behind the studio design (spec 3868 §5.15, S-1 to S-8).
   runs.
 - **Nothing to see.** After each draw a frame reports `{"visible": bool}` to
   the page's `design_drawn` hook: whether anything in it shows with an area.
-- **Seat.** The studio's upload draws a component with 24 px of padding on
-  the theme's background. Screens, apps and `design_preview` are edge to
-  edge.
+- **Seat.** The studio's upload draws a component with 24 px of padding.
+  Screens, apps and `design_preview` are edge to edge.
+- **Paper.** A format-3 frame with a theme paints its page with the
+  `color-background` token of the mode showing, so a mode or theme switch
+  repaints it. A token set without that token leaves it clear, and a screen
+  or app with no theme keeps the renderer page's own colour.
+- **Routes.** A `navigate` or `back` in a frame reaches the page's
+  `design_event` hook as `{"navigate": id}` and changes nothing in the frame.
+  The page keeps the current route and the ones left for it, and sends
+  `{"route": id}` to every frame's `control`.
 
 The page is the `design-studio` web app (idea-ui and idea-ui-layout). Its
 words are [`DesignLabels`](studio/src/labels.rs), with the Images panel's

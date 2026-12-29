@@ -37,12 +37,14 @@ extern "C" {
     /// anything to see. Caught, as [`design_event`].
     #[wasm_bindgen(catch, js_namespace=parent)]
     fn design_drawn(child: &JsValue, drawn: String) -> Result<(), JsValue>;
-    /// The next three are `frame.js`, which `stage.py` loads in
+    /// The next four are `frame.js`, which `stage.py` loads in
     /// `render.html`. Page code goes there, never through `Function`: the
     /// page's policy allows no eval.
     fn design_frame_measure() -> String;
     fn design_frame_after_draw(report: &JsValue);
-    fn design_frame_seat();
+    fn design_frame_paper(colour: &str);
+    /// Hand a navigation to the page; `false` when no page takes it.
+    fn design_frame_ask_route(id: &str) -> bool;
     #[wasm_bindgen(thread_local_v2,js_name=window)]
     static CHILD: JsValue;
     /// This frame's window and its address, read for the `mode` the page
@@ -417,10 +419,12 @@ fn load_v3(input: &str) -> Result<Element, String> {
             let _ = design_event(child, event.to_string());
         })
     });
-    let frame = crate::v3::Frame::new(&request, on_emit)?;
+    let frame = crate::v3::Frame::new(&request, on_emit, Rc::new(design_frame_ask_route))?;
     let body = frame.view();
-    if frame.seat().is_some() {
-        design_frame_seat();
+    // The paper is the theme's page colour; a seat (S-8) with no theme is
+    // left clear, and an unthemed screen keeps the page's own.
+    if frame.showing().is_some() || frame.seat().is_some() {
+        design_frame_paper(&crate::v3::paper_css());
     }
     let name = frame.name();
     let title = match frame.showing() {

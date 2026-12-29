@@ -3793,6 +3793,8 @@ name = "design-studio"
 version = "1.5.2"
 dependencies = [
  "clipboard",
+ "design-manifest",
+ "design-preview",
  "file-picker",
  "host-mock",
  "icons-lucide",
