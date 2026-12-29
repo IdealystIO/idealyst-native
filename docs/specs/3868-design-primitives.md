@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.7.1 |
+| Version | 0.7.2 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
@@ -1457,8 +1457,11 @@ Nothing kept is needed to work: with storage refused, the defaults apply.
   the height. With one width, two frames side by side, or stacked when the
   stage is under 600 wide.
 - **What a frame draws:**
-  - A screen or app edge to edge. An app draws the route picked in the
-    footer; following a link in either frame moves both and the picker.
+  - A screen or app edge to edge, on the theme's page colour in that
+    frame's mode, so a screen that paints no page of its own still reads
+    in dark and high-contrast modes (D-65). An app draws the route picked
+    in the footer; following a link in either frame moves both and the
+    picker, `back` included.
   - A component in a *seat*: 24 px of padding on the theme's background, at
     the top left, taking the width it is given.
 - **Updating:** a save redraws in place. Scroll offset, props and slots
@@ -1594,7 +1597,9 @@ Nothing kept is needed to work: with storage refused, the defaults apply.
   - They fill only what would otherwise draw nothing: a `text` with an
     empty default, a list with an empty default, and required props with no
     default. A set value always wins. Optional props, props an event
-    `updates`, and `label` props with a default are never sampled.
+    `updates`, and `label` props with a default that isn't empty are
+    never sampled; an empty default is sampled whatever the prop is called
+    (D-64).
   - Values are made from names, so they need no data: a text is its prop's
     name in words ("Remove label"); a number is 1, within its limits; a
     choice or tone is the first; an icon is `lucide::star`; an image is the
@@ -3197,6 +3202,12 @@ runs the existing tests of the crates it touches.
 | WP-ST2 (#4150) | done | ce51ce799 |
 | WP-ST3 (#4151) | done. Deviations, agreed with the manager: `SelectOption` gained `icon` in idea-ui, so the icon search can draw each icon (past the WP's Owns). Also past Owns: the studio's `icons-lucide` takes `registry` (every icon name, a larger wasm) | 51d8d31e0, 98f36ecc7 |
 | WP-ST4 (#4152) | done. Deviations, each agreed with the manager: the token set's entry in the project stream gains `groups` (its file order) and each listed image gains `modified`, so UI-10's order and UI-12's newest first can be served (both in design-mcp, past the WP's Owns); the drop zone says "Release to add" with no number, since a file drag carries no count (#4163); a value copies in UI-14's form, `<theme file> › <token> = <value> (<mode>)`, not UI-10's `brand › …`, and both Copy buttons copy the file's path | 9c8d38d7d, 66474fd5d |
+| WP-R7 (#4188) | done (added in 0.7.2). Deviations, agreed with the manager: idea-ui's `Select` gains `leading_icon` and `SelectOption::rule_before` (an explicit divider, not an empty group name), and idea-ui-layout's `bare` Nav split drops its padding; "Light + dark" copies as `light and dark` (UI-14 didn't say) | d270643cd, cef12b752, 4793a7534, b5be0e58c |
+| WP-R8 (#4193) | added in 0.7.2; in progress | |
+| WP-R9 (#4189) | done (added in 0.7.2). The theme's entry carries `has_errors`, so the "{name} has errors" label needs no count; an image's Copy buttons sit under the whole row | d7d8ad369 |
+| WP-R10 (#4190) | done (added in 0.7.2). A record type's fields keep their declared order (`PropType::Record` is an ordered map, a breaking change in design-model) and the upload carries `field_order`. Still open: a record written through a `design_edit` op loses its order (#4203) | 66a07537c, 3796d6f3c |
+| WP-R11 (#4194) | added in 0.7.2; not started (after WP-R8) | |
+| WP-R12 (#4191) | done (added in 0.7.2). The project's own namespace is only `app`: `my_app::Card` is refused with "use app::Card" (breaking for design-mcp) | 873a5850c, 742038dba |
 | WP-ST5 (#4153) | added in 0.7.1; not started (after WP-X5) | |
 | WP-ST6 (#4154) | added in 0.7.1; not started, not scheduled (D-62) | |
 
@@ -3662,6 +3673,44 @@ today's props harness in the new pane.
 - **#4147:** none
 - **Notes:** `control` takes `{"slots": {name: "empty" | "placeholder"}}`.
   The placeholder uses the studio's fixed greys, never the design's theme.
+
+#### WP-R7 to WP-R12: rework from the studio review
+
+Added in 0.7.2, from the review of WP-ST1 to WP-ST4 and WP-X11 (verdict:
+ready after rework). Finding numbers are the review's. R7, R9, R10 and
+R12 own separate files and ran side by side; R8 follows R7; R11 goes last.
+
+- **WP-R7** Studio frame, files and footer (M, #4188). Findings 4, 5, 7,
+  11, 12, 16, 17, 19 (files and footer). UI-1, 2, 4, 5, 6, 14. Owns
+  `studio/src/{files,footer,shell,settings,logic}.rs`. Done when: tests
+  type three letters in the filter keeping focus, press Down after
+  clicking a row, open a good file after a renderer error, copy an app's
+  own name, and find no footer control overlapping another at 1440, 820,
+  700 and 390.
+- **WP-R8** A link moves every frame (S, #4193). Finding 6. UI-3, with
+  D-65's paper. Owns `preview/src/{v3,web}.rs` and the page side of
+  `studio/src/shell.rs`. Done when: a host test follows a link in one
+  frame and finds the other frame and the route picker on the new screen,
+  `back` included, and the paper matches the theme's page colour in
+  light, dark and high-contrast modes.
+- **WP-R9** Theme page and image thumbnails (M, #4189). Findings 2, 3, 8,
+  13, 14, 19 (theme). UI-10, 11, 12. Owns
+  `studio/src/{assets,theme_page,theme_data}.rs`. Done when: a thumbnail
+  and an alpha swatch lie inside their row; `full` reads "full" with a
+  round sample; "Not set in night" shows from an entry with errors; the
+  alert has a line per error and **Open**.
+- **WP-R10** Event log and record fields (S, #4190). Findings 10, 18, and
+  D-64. UI-7, 9. Owns `studio/src/design3.rs`. Done when: the empty log's
+  text lies inside the window at 1440x900 and 390x844, fields keep their
+  declared order, and an empty `label` default draws a sample.
+- **WP-R11** Chromium tests on format 3 (M, #4194). Finding 15. Owns the
+  tests in `mcp/src/browser.rs`. Done when: both tests pass with
+  `--ignored` against packaged assets, and one also checks finding 2's
+  thumbnail position and finding 4's overlap.
+- **WP-R12** One namespace for the project (S, #4191). Findings 9, 20.
+  D-63. Owns `mcp/src/{format3,service}.rs`, `live/src/v3/native.rs`,
+  `cli/src/cmd/scan_plan.rs`. Done when: `my_app::Card` is refused with
+  "use app::Card", and list and vocabulary show the project once.
 
 #### WP-ST6: point at a node and copy its reference
 
@@ -4337,6 +4386,14 @@ The studio design and its questions, 2026-12-29.
   namespace. WP-X11 builds it, before WP-U1, since idea-ui exporting
   declarative components is the case that needs it.
   - By: Nicho, 2026-12-29, relayed by the manager.
+- **D-64** Samples fill an empty default whatever the prop is called, a
+  `label` included (UI-7). A Badge whose `label` defaults to "" draws a
+  sample with Samples on (#4147 bug 5).
+  - By: Nicho, 2026-12-29, relayed by the manager.
+- **D-65** A frame's paper is the theme's page colour in that frame's
+  mode, not the renderer's fixed grey (UI-3), so white high-contrast text
+  stays readable on a screen that paints no page of its own.
+  - By: Nicho, 2026-12-29, relayed by the manager.
 
 **Questions.**
 
@@ -4591,3 +4648,8 @@ The studio design and its questions, 2026-12-29.
   #4154). WP-X9 takes UI-13 and grows to L. Section 4.2's "Preview"
   paragraph matches UI-6. Component namespaces (D-63, 5.5) and WP-X11
   (#4155), which WP-U1 now depends on.
+- 0.7.2 (2026-12-29): rework from the studio review. Added WP-R7 to
+  WP-R12 (#4188 to #4191, #4193, #4194) to 12.2c and 12.0; D-64 (UI-7
+  samples an empty `label`) and D-65 (UI-3 paper is the theme's page
+  colour). 12.0 records R7, R9, R10 and R12's agreed deviations; #4203
+  (op edits lose record order) is open.
