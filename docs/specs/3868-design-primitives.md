@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.6.3 |
+| Version | 0.6.4 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
@@ -1909,11 +1909,22 @@ Control flow on a handle, spelled as plain `ui!`:
 - `if c { … } else { … }` with `c: Reactive<bool>`, a combinator's
   result included, as today (`ReactiveCond`).
 - `match e { Size::Sm => …, _ => … }` with `e: Reactive<E>`: `ui!`
-  picks a reactive `switch` or a plain `match` from the scrutinee's
-  type (autoref specialization, as `__SwitchOn` and `ReactiveCond`
-  already do), not from its spelling. Arms are unit choice variants and
+  emits a reactive `switch` when the scrutinee is a name `#[component]`
+  knows is a handle, and a plain Rust `match` otherwise. Those names are
+  the component's wrapped props (the D-36 wrap rule above,
+  `#[prop(reactive)]` included) and parameters typed `Reactive<…>`; a
+  `let` annotated `Reactive<…>`, or bound to another handle, to a
+  combinator (or `.map`) called on one, or to a constructor such as
+  `Reactive::Static(…)`; and the `x` of an `if let Some(x)` on a handle,
+  inside its arm. Rebinding a name any other way makes it plain. A
+  combinator's call as the scrutinee is still followed by its type.
+  Outside a `#[component]`, and on a field, a bare `match` on a handle
+  doesn't compile (E0308): write `match e.get()` (D-39). Arms are unit choice variants and
   `_`, no guards (3.4). WP-V3 makes this dispatch.
-- `if let Some(x) = opt` with `opt: Reactive<Option<T>>`: the
+- `if let Some(x) = opt` with `opt: Reactive<Option<T>>`: the same
+  names count as handles as for `match`; elsewhere, write
+  `if let Some(x) = opt.get()`, where `x` is the value and the arm is
+  rebuilt when it changes. On a handle the
   condition is `is_set(opt)`, and `x` is a `Reactive<T>` handle that
   reads `opt`'s inner value (the lowering already reads `x` as `opt`).
   The arm is rebuilt only when `opt` goes from `None` to `Some` or
@@ -2616,7 +2627,7 @@ runs the existing tests of the crates it touches.
 | WP-X1 (#4077) | done: regions, with deprecated slot names; reviewed ready | a4b4d7d81 |
 | WP-X2 (#4078) | done: `Event<T>`, `handler!`, preview control and remote codec; reviewed: rework in WP-R5 | 26bc1580e, dd7c1062c, 2a39c83ea |
 | WP-X4 (#4080) | done: declarative events, `#[declarative_fn]`, `DeclarativeFnEntry`; closes G-8 and G-12; adds `DeclarativeCallsEntry` (9.1); reviewed: rework in WP-R6 | 5f1a49f6d, 7ca9b2a76, 479ed573a, c448152c6 |
-| WP-R4 (#4119) | added in 0.6.3; in progress; blocks the next release of the macro crates | |
+| WP-R4 (#4119) | done (added in 0.6.3): `#[component]` names the handles, each arm is emitted once (D-39's third rule) | 15f6910a7 |
 | WP-R5 (#4126), WP-R6 (#4120, #4121, #4122) | added in 0.6.3; not started | |
 | WP-X3, WP-X5 to WP-X10 | added in 0.6.0 (12.2b); LumiTask #4079, #4081 to #4086; not started | |
 
@@ -2651,7 +2662,7 @@ runs the existing tests of the crates it touches.
 | WP-R1 (#3990) | Stored-value hardening, from WP-V1's review: a hot patch that changes a function-local type's layout must not reuse the old slab; `Stored<T>` made invariant; decoding a `Reactive` inside data must not take a new slot each time; a once-per-site debug warning and a lint for a `Reactive` made in an effect body (ownership stays as `signal()`'s); Android world-id reuse during thread teardown. **Done** (12.0) | `crates/runtime/world/`, `crates/runtime/vocabulary/src/remote/mod.rs`, the lint | M | WP-V1 | tests for the layout-changing hot patch, the `Stored` coercion, the decode slot counts and the warning |
 | WP-R2 (#4029) | Live `icon` `data` swaps the glyph on macOS, iOS and Android, keeping colour, size and stroke progress (9.5, D-38). **Done** (85acdf196) | the three backends' icon and `newcore.rs` files, `coverage.toml`, `docs/primitives.md` | S | WP-V2 | T-17, the `icon` `data` row |
 | WP-R3 (#4030) | Live a11y state that clears (Android `DISABLED`, iOS `isAccessibilityElement`) and T-17's missing read-backs. **Done** (e425326a9; tests f2ece4f4b, 871b90bce) | Android and iOS `a11y.rs`, the backends' live-setter tests | S–M | WP-V2 | T-17, the a11y rows |
-| WP-R4 (#4119) | `ui!`'s type-directed `match` and `if let` stop moving locals out of an enclosing closure (9.2, D-39). Today both halves are emitted, and the live half's `move` closure makes any closure around the `ui!` take every local the arms name by value, for plain values too. The approach is the first deliverable, reviewed by the manager. Nested bare `match`/`if let` stop doubling the type-checking per level, and an unused binding in an arm warns again | `crates/runtime/macros-expand/src/ui.rs`, `__Scrut` in `crates/runtime/vocabulary/src/glue.rs`, their tests, `CHANGELOG.md` | M | WP-V3 | a regression test with #4119's four closure shapes; T-18 still passes; 12 nested levels check in time that isn't exponential |
+| WP-R4 (#4119) | `ui!`'s type-directed `match` and `if let` stop moving locals out of an enclosing closure (9.2, D-39). Today both halves are emitted, and the live half's `move` closure makes any closure around the `ui!` take every local the arms name by value, for plain values too. **Done** (15f6910a7): `#[component]` passes `ui!` the names that are handles, and `__Scrut` is gone. Nested bare `match`/`if let` stop doubling the type-checking per level, and an unused binding in an arm warns again | `crates/runtime/macros-expand/src/ui.rs`, `__Scrut` in `crates/runtime/vocabulary/src/glue.rs`, their tests, `CHANGELOG.md` | M | WP-V3 | a regression test with #4119's four closure shapes; T-18 still passes; 12 nested levels check in time that isn't exponential |
 | WP-R5 (#4126) | A `#[prop(required)]` event that a remote bundle doesn't send fails the component with the same error line as any other required prop (D-45, 5.13). `ui!`/`jsx!` take only the framework's `handler!` (D-46), not every macro of that name. `docs/remote-components.md` covers `Event`, whose shape differs from a callback's | the event parts of `crates/runtime/macros-expand/src/{inline_props,handler}.rs`, the decode in `crates/runtime/vocabulary/src/remote/`, `tests/remote_events.rs`, `docs/remote-components.md`, `CHANGELOG.md` | S | WP-X2 | `remote_events.rs` covers a missing required event, a missing optional one and a required one sent unset; an app's own `my::handler!` works in `ui!` |
 | WP-R6 (#4120, #4121, #4122) | Generated modules compile where the check is clean, and the catalog resolves calls by import (D-46, D-49, G-12): one type for a record list or choice passed to a child's matching prop, or a refusal; integer arguments of a `#[declarative_fn]`; renamed imports and same-named functions. Also: a data prop named `on_*` gets a message that says so, and a native component's event with several arguments isn't read as one payload | `crates/design/codegen/src/v3/`, `crates/design/model/src/v3/check/`, `crates/design/fixture/`, `crates/mcp/catalog/src/declarative.rs`, `crates/mcp/catalog-scan/`, the function entry's emit | M | WP-X4 | the fixture passes a record list and a choice to a child and calls integer and float functions with literals and `integer` props; a catalog-scan test covers #4122's cases |
 | WP-V3 (#3909) | Declarative components compile under D-36 to D-40, events excepted (WP-X4). The combinators on `Reactive` (D-39's table) and their lowering; the lowering's `is_none` arm removed; `ui!`'s type-directed `match` on a `Reactive<E>`, `if let Some(x)` on a `Reactive<Option<T>>` with an arm-scoped handle binding, and `Reactive` in the reactive `for` impls (9.2); per-axis setters on `SlotStyle` from `component_styles!` (on/off axes take a bool source); the refusal kinds `reactive_read` and `set_once_reactive` (7), the latter from a set-once table in `macros-declarative` tied to WP-V2's catalog flags by a test; codegen writing combinators and `#[prop(reactive)]` on list props (D-40); 9.2's Badge and Chip compiling. Nothing that passes or calls an event prop: D-45 and D-46 answer how, and WP-X2 and WP-X4 build it after this WP, since they change the same files | `crates/runtime/macros-declarative/`, `crates/runtime/macros-expand/src/{ui.rs,component_styles.rs}`, `crates/runtime/vocabulary/src/slot_style.rs`, the control-flow helpers in `crates/runtime/vocabulary/src/glue.rs` (`__SwitchOn`, `__IfLetArm`, the reactive `for` impls), the combinators beside `Reactive` (WP-V1's file), `crates/design/codegen/src/v3/`, `crates/design/fixture/`, `crates/mcp/catalog/` (reason kinds), `docs/reactivity.md` | M | WP-V1, WP-V2 | T-18; G-12 closed for event-free definitions: WP-H's ignored `generated_definition_modules_compile` runs (events excluded) and `design_generate check=true` passes on the demo's event-free definitions |
@@ -2997,7 +3008,12 @@ is a pass 3, not sized here.
   once the option goes `None`
   (`if_let_binding_outlives_arm_is_stale`); a per-axis setter takes a
   handle and an on/off axis takes a bool source; a list prop generated
-  with `#[prop(reactive)]` re-renders its `for`. Unit + trybuild.
+  with `#[prop(reactive)]` re-renders its `for`. A plain `match` or
+  `if let` inside a closure borrows and moves only what plain Rust would
+  (`regression_a_plain_match_in_a_closure_does_not_move_its_locals`); a
+  rebound prop name is plain; nesting them 12 deep grows the expansion
+  linearly. The `match` and `if let` cases run inside a `#[component]`.
+  Unit + trybuild.
 
 - **T-19** Region rename (WP-X1): the region tests pass under the new
   names, and a marker written with the deprecated ones (`impl Slot for M`,
@@ -3369,6 +3385,14 @@ small changes inside the feature's scope.
     refuses it, saying to put the prop first, and never reorders it, so
     the round trip stays exact.
     By: the manager, 2026-12-24.
+  - A third rule, from WP-R4 (#4119). `match` and `if let` on a handle
+    go by the names `#[component]` knows, not by the scrutinee's type
+    alone (9.2). Deciding by type meant emitting the arms twice, once in
+    a `'static` `move` closure, and Rust counts that closure's captures
+    even when it can't run, so a plain `match` inside a closure moved
+    the locals its arms named, and each nesting level doubled the
+    type-checking. `if c` and `for x in list` still go by type.
+    By: Nicho, 2026-12-29.
   - By: Nicho, 2026-12-23 (no `.get()`, combinators); the list,
     the std-collision rule and the spellings by this spec, accepted by
     the manager.
@@ -3742,3 +3766,7 @@ Nicho's answers to Q-12 to Q-18, 2026-12-24.
   - Added: WP-R4 (#4119), WP-R5 (#4126) and WP-R6 (#4120, #4121, #4122)
     (12.0, 12.2); `DeclarativeCallsEntry` (9.1).
   - Changed: 7 says which refusal a `let` gets, as 9.2 already did.
+- 0.6.4 (2026-12-29): WP-R4's approach, chosen by Nicho.
+  - Changed: `match` and `if let` on a handle are reactive for the names
+    `#[component]` knows are handles, and plain Rust elsewhere (9.2,
+    D-39's third rule, T-18). WP-R4 done.
