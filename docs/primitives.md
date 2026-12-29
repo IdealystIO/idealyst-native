@@ -605,8 +605,9 @@ widget, which gives all of that for free. Building it from a View
 + event handler would mean re-implementing native behavior, badly.
 
 A button's own style `color` and typography (`font_size` and the rest) reach
-its label and both icons on web and macOS; a style without them keeps the
-platform's colour and font.
+its label and both icons on web, macOS, Linux, iOS, Android and the GPU
+backend; a style without them keeps the platform's colour and font. Windows
+applies neither.
 
 ### `pressable` — a tappable container
 

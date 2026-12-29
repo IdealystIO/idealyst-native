@@ -75,8 +75,8 @@ fn regression_button_icons_drawn_3982() {
     let mut backend = LinuxBackend::new(window.clone());
     let a11y = AccessibilityProps::default();
     let click = || runtime_shared::IntoAction::into_action(|| {});
-    // GTK's own CSS: this backend applies no author `font_size` to a
-    // `GtkButton`, its label included, so set the button's font directly.
+    // GTK's own CSS, so both buttons get the font without a style.
+    // (`button_style.rs` covers the author's `font_size`.)
     let font = gtk4::CssProvider::new();
     font.load_from_data("button { font-size: 20px; }");
     gtk4::style_context_add_provider_for_display(

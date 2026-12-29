@@ -834,7 +834,7 @@ pub struct LinuxBackend {
     /// controller stops delivery at the source.
     input_controllers: HashMap<u64, Vec<gtk4::EventController>>,
     /// Per-node CSS providers for widgets GTK paints ITSELF (`GtkEntry`,
-    /// `GtkTextView`). See `apply_native_widget_css`.
+    /// `GtkTextView`) and `button`s. See `apply_native_widget_css`.
     native_css: HashMap<u64, gtk4::CssProvider>,
     /// Spinners by node id: whether each one's tint is its `color` prop or
     /// its own style's `color` (`runtime_shared::glyph_tint`), painted by
@@ -2277,6 +2277,10 @@ impl LinuxBackend {
     fn apply_native_widget_css(&mut self, id: u64, style: &StyleRules) {
         let Some(st) = self.nodes.get(&id) else { return };
         let node_widget = st.widget.clone();
+        if node_widget.is::<gtk4::Button>() {
+            self.apply_button_css(id, &node_widget);
+            return;
+        }
         let area_view = text_area_view(&node_widget);
         let widget: gtk4::Widget = if node_widget.is::<gtk4::Entry>() {
             node_widget.clone()
@@ -2384,10 +2388,49 @@ impl LinuxBackend {
             }
         }
 
+        let mut targets = vec![widget];
+        if area_view.is_some() {
+            targets.push(node_widget);
+        }
+        self.load_node_css(id, &css, &targets);
+    }
+
+    /// A button's `color` and typography: CSS on the `GtkButton`, which its
+    /// label and its `leading_icon` / `trailing_icon` inherit, as web applies
+    /// them. Only what the button's own style declares, so an unstyled one
+    /// keeps the desktop theme's.
+    fn apply_button_css(&mut self, id: u64, button: &gtk4::Widget) {
+        let Some(st) = self.nodes.get(&id) else { return };
+        let (own, layout) = (&st.own_text, st.layout);
+        let mut rules = text_area::DeclaredFont {
+            family: own.family.clone(),
+            size_px: own.size_px,
+            weight: own.weight,
+            italic: own.italic,
+        }
+        .css();
+        if let Some(color) = own.color {
+            rules.push_str(&format!("color: {}; ", css_rgba(color)));
+        }
+        if rules.is_empty() && !self.native_css.contains_key(&id) {
+            return;
+        }
+        let css = format!(".{CSS_CLASS_HOLE} {{ {rules}}}");
+        if self.load_node_css(id, &css, std::slice::from_ref(button)) {
+            // The font sizes the label and the 1em icons.
+            self.layout.mark_dirty(layout);
+            button.queue_resize();
+        }
+    }
+
+    /// Put `css`, written against [`CSS_CLASS_HOLE`], on `targets` through
+    /// node `id`'s own provider. Returns whether the rules changed.
+    fn load_node_css(&mut self, id: u64, css: &str, targets: &[gtk4::Widget]) -> bool {
+        let Some(first) = targets.first() else { return false };
         let provider = self.native_css.entry(id).or_insert_with(|| {
             let p = gtk4::CssProvider::new();
             gtk4::style_context_add_provider_for_display(
-                &gtk4::prelude::WidgetExt::display(&widget),
+                &gtk4::prelude::WidgetExt::display(first),
                 &p,
                 gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
             );
@@ -2407,15 +2450,11 @@ impl LinuxBackend {
         // keeps its class, so a re-apply costs no restyle.
         let prefix = format!("idealyst-native-{id}-css-");
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        std::hash::Hash::hash(&css, &mut hasher);
+        std::hash::Hash::hash(css, &mut hasher);
         let class = format!("{prefix}{:016x}", std::hash::Hasher::finish(&hasher));
-        let css = css.replace(CSS_CLASS_HOLE, &class);
-        provider.load_from_data(&css);
-        let mut targets = vec![widget];
-        if area_view.is_some() {
-            targets.push(node_widget);
-        }
-        for w in &targets {
+        let changed = !first.has_css_class(&class);
+        provider.load_from_data(&css.replace(CSS_CLASS_HOLE, &class));
+        for w in targets {
             for old in w.css_classes() {
                 if old.starts_with(&prefix) && old != class {
                     w.remove_css_class(&old);
@@ -2423,6 +2462,7 @@ impl LinuxBackend {
             }
             w.add_css_class(&class);
         }
+        changed
     }
 
     /// Tint a `GtkSpinner`, or with `None` give it back the theme's colour.

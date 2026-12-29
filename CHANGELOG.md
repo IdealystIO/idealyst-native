@@ -2468,6 +2468,10 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   written, such as `"a {{ b"`, now lowers as written too.
   [Design primitives spec](docs/specs/3868-design-primitives.md#92-the-subset-as-rust).
 
+- **Linux applies a `button`'s style `color` and font** (`backend-linux`
+  patch; #4074). Both were ignored: the label and icons stayed in the desktop
+  theme's colour and font. The button's measured size follows its font.
+
 - **macOS applies a `button`'s style `color` and font** (`backend-macos`
   patch; #4074). Both were ignored: the label and icons stayed in the system
   colour and font. The button's measured size follows its font.
