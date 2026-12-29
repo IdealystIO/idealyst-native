@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.6.2 |
+| Version | 0.6.3 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
@@ -1488,7 +1488,9 @@ report, for every component, whether it is declarative and why not.
   `closure_child`, `code_expression`, `event_returns_value`,
   `borrowed_event`, `generic_type`, `builder_primitive`,
   `sheet_not_data`, `unknown_primitive`, `impure_let` (a `let` that calls
-  a function or method other than a marked value function, 9.2), `choice_not_enumerable` (D-18),
+  a function, or a method that isn't a combinator, other than a marked
+  value function, 9.2; a `.get()` or an operator on a handle is
+  `reactive_read` there too), `choice_not_enumerable` (D-18),
   `animation` (an animation beyond transitions and presence, D-17),
   and, from WP-V3, `reactive_read` (a `.get()`, an operator or any
   method other than a combinator on a prop handle, D-39) and
@@ -1729,6 +1731,11 @@ type per new kind of data, never a field on `ComponentEntry`, as
 - `DeclarativeFnEntry { module_path, name, action, doc, args }`, to which
   WP-X6 adds `returns` (none for an action, D-55): a
   `#[declarative_fn]` (8.6, WP-X4).
+- `DeclarativeCallsEntry { module_path, name, calls }` (WP-X4): the
+  functions and actions a component's handlers call, as the source spells
+  them. Only for a component that lowers and calls something. The catalog
+  resolves them against `DeclarativeFnEntry` to give a component that isn't
+  opted in its `function_not_declarative` verdict, which a macro can't.
 - The part of each parameter (5.12) needs no entry: it is computed from
   the recorded type strings when the catalog is served. Argument names
   (`#[prop(args(…))]`) come with the definition for a declarative
@@ -2604,11 +2611,13 @@ runs the existing tests of the crates it touches.
 | WP-R1 (#3990) | done (added in 0.5.0); signal handles made invariant too (#4067) | db69e2f27, 76ed796d0, 258c2ba94, 7b573f7d9, ae56d4259, 785f4a87d; f4dc6adca |
 | WP-R2 (#4029) | done (added in 0.5.0) | 85acdf196 |
 | WP-R3 (#4030) | done (added in 0.5.0) | e425326a9, f2ece4f4b, 871b90bce |
-| WP-V3 (#3909) | done (added in 0.4.0): event-free definitions compile; deviations recorded as the 0.6.2 rules (13); review pending | c9bc82790, 838292dd8, 81cdafa7c |
+| WP-V3 (#3909) | done (added in 0.4.0): event-free definitions compile; deviations recorded as the 0.6.2 rules (13); reviewed: rework in WP-R4 | c9bc82790, 838292dd8, 81cdafa7c |
 | WP-K, WP-L, WP-U1 to WP-U4 | not started | |
-| WP-X1 (#4077) | done: regions, with deprecated slot names | a4b4d7d81 |
-| WP-X2 (#4078) | done: `Event<T>`, `handler!`, preview control and remote codec | 26bc1580e, dd7c1062c, 2a39c83ea |
-| WP-X4 (#4080) | done: declarative events, `#[declarative_fn]`, `DeclarativeFnEntry`; closes G-8 and G-12; adds `DeclarativeCallsEntry` (not in the spec, for the `function_not_declarative` verdict); review pending | 5f1a49f6d, 7ca9b2a76, 479ed573a, c448152c6 |
+| WP-X1 (#4077) | done: regions, with deprecated slot names; reviewed ready | a4b4d7d81 |
+| WP-X2 (#4078) | done: `Event<T>`, `handler!`, preview control and remote codec; reviewed: rework in WP-R5 | 26bc1580e, dd7c1062c, 2a39c83ea |
+| WP-X4 (#4080) | done: declarative events, `#[declarative_fn]`, `DeclarativeFnEntry`; closes G-8 and G-12; adds `DeclarativeCallsEntry` (9.1); reviewed: rework in WP-R6 | 5f1a49f6d, 7ca9b2a76, 479ed573a, c448152c6 |
+| WP-R4 (#4119) | added in 0.6.3; in progress; blocks the next release of the macro crates | |
+| WP-R5 (#4126), WP-R6 (#4120, #4121, #4122) | added in 0.6.3; not started | |
 | WP-X3, WP-X5 to WP-X10 | added in 0.6.0 (12.2b); LumiTask #4079, #4081 to #4086; not started | |
 
 ### 12.1 Phase 0: framework gaps (before phase 1, small)
@@ -2642,6 +2651,9 @@ runs the existing tests of the crates it touches.
 | WP-R1 (#3990) | Stored-value hardening, from WP-V1's review: a hot patch that changes a function-local type's layout must not reuse the old slab; `Stored<T>` made invariant; decoding a `Reactive` inside data must not take a new slot each time; a once-per-site debug warning and a lint for a `Reactive` made in an effect body (ownership stays as `signal()`'s); Android world-id reuse during thread teardown. **Done** (12.0) | `crates/runtime/world/`, `crates/runtime/vocabulary/src/remote/mod.rs`, the lint | M | WP-V1 | tests for the layout-changing hot patch, the `Stored` coercion, the decode slot counts and the warning |
 | WP-R2 (#4029) | Live `icon` `data` swaps the glyph on macOS, iOS and Android, keeping colour, size and stroke progress (9.5, D-38). **Done** (85acdf196) | the three backends' icon and `newcore.rs` files, `coverage.toml`, `docs/primitives.md` | S | WP-V2 | T-17, the `icon` `data` row |
 | WP-R3 (#4030) | Live a11y state that clears (Android `DISABLED`, iOS `isAccessibilityElement`) and T-17's missing read-backs. **Done** (e425326a9; tests f2ece4f4b, 871b90bce) | Android and iOS `a11y.rs`, the backends' live-setter tests | S–M | WP-V2 | T-17, the a11y rows |
+| WP-R4 (#4119) | `ui!`'s type-directed `match` and `if let` stop moving locals out of an enclosing closure (9.2, D-39). Today both halves are emitted, and the live half's `move` closure makes any closure around the `ui!` take every local the arms name by value, for plain values too. The approach is the first deliverable, reviewed by the manager. Nested bare `match`/`if let` stop doubling the type-checking per level, and an unused binding in an arm warns again | `crates/runtime/macros-expand/src/ui.rs`, `__Scrut` in `crates/runtime/vocabulary/src/glue.rs`, their tests, `CHANGELOG.md` | M | WP-V3 | a regression test with #4119's four closure shapes; T-18 still passes; 12 nested levels check in time that isn't exponential |
+| WP-R5 (#4126) | A `#[prop(required)]` event that a remote bundle doesn't send fails the component with the same error line as any other required prop (D-45, 5.13). `ui!`/`jsx!` take only the framework's `handler!` (D-46), not every macro of that name. `docs/remote-components.md` covers `Event`, whose shape differs from a callback's | the event parts of `crates/runtime/macros-expand/src/{inline_props,handler}.rs`, the decode in `crates/runtime/vocabulary/src/remote/`, `tests/remote_events.rs`, `docs/remote-components.md`, `CHANGELOG.md` | S | WP-X2 | `remote_events.rs` covers a missing required event, a missing optional one and a required one sent unset; an app's own `my::handler!` works in `ui!` |
+| WP-R6 (#4120, #4121, #4122) | Generated modules compile where the check is clean, and the catalog resolves calls by import (D-46, D-49, G-12): one type for a record list or choice passed to a child's matching prop, or a refusal; integer arguments of a `#[declarative_fn]`; renamed imports and same-named functions. Also: a data prop named `on_*` gets a message that says so, and a native component's event with several arguments isn't read as one payload | `crates/design/codegen/src/v3/`, `crates/design/model/src/v3/check/`, `crates/design/fixture/`, `crates/mcp/catalog/src/declarative.rs`, `crates/mcp/catalog-scan/`, the function entry's emit | M | WP-X4 | the fixture passes a record list and a choice to a child and calls integer and float functions with literals and `integer` props; a catalog-scan test covers #4122's cases |
 | WP-V3 (#3909) | Declarative components compile under D-36 to D-40, events excepted (WP-X4). The combinators on `Reactive` (D-39's table) and their lowering; the lowering's `is_none` arm removed; `ui!`'s type-directed `match` on a `Reactive<E>`, `if let Some(x)` on a `Reactive<Option<T>>` with an arm-scoped handle binding, and `Reactive` in the reactive `for` impls (9.2); per-axis setters on `SlotStyle` from `component_styles!` (on/off axes take a bool source); the refusal kinds `reactive_read` and `set_once_reactive` (7), the latter from a set-once table in `macros-declarative` tied to WP-V2's catalog flags by a test; codegen writing combinators and `#[prop(reactive)]` on list props (D-40); 9.2's Badge and Chip compiling. Nothing that passes or calls an event prop: D-45 and D-46 answer how, and WP-X2 and WP-X4 build it after this WP, since they change the same files | `crates/runtime/macros-declarative/`, `crates/runtime/macros-expand/src/{ui.rs,component_styles.rs}`, `crates/runtime/vocabulary/src/slot_style.rs`, the control-flow helpers in `crates/runtime/vocabulary/src/glue.rs` (`__SwitchOn`, `__IfLetArm`, the reactive `for` impls), the combinators beside `Reactive` (WP-V1's file), `crates/design/codegen/src/v3/`, `crates/design/fixture/`, `crates/mcp/catalog/` (reason kinds), `docs/reactivity.md` | M | WP-V1, WP-V2 | T-18; G-12 closed for event-free definitions: WP-H's ignored `generated_definition_modules_compile` runs (events excluded) and `design_generate check=true` passes on the demo's event-free definitions |
 | WP-K | Demo project and library (10.1), acceptance tests | new `examples/design-demo-library/` | M | WP-E, WP-F, WP-H, WP-V3 and WP-X4 (for "the generated crate compiles") | T-1 to T-8 on the demo |
 | WP-L | Docs (AGENTS.md §2): design README, the design guide, the idealyst-components skill on declarative components, `let` rules and the mapping (9.4), events and handlers included (5.13) | `crates/design/README.md`, `docs/design-live.md`, the design guide, `.claude/skills/idealyst-components/` | S–M | WP-K | an audit of the touched docs finds no format-2 instructions left |
@@ -2652,6 +2664,10 @@ every backend). All three are done (12.0).
 
 **WP-R1 to WP-R3** (added in 0.5.0) are rework from the WP-V1 and
 WP-V2 reviews. They are unrelated to WP-R (token sets).
+
+**WP-R4 to WP-R6** (added in 0.6.3) are rework from the reviews of
+WP-V3, WP-X1, WP-X2 and WP-X4. R4 and R5 come before the release that
+ships those four.
 
 **Total, phase 0 + phase 1:** about 50 working days single-threaded.
 Two tracks run side by side after WP-B: the run-time track (R, C, D, E,
@@ -3721,3 +3737,8 @@ Nicho's answers to Q-12 to Q-18, 2026-12-24.
     operand before a handle is refused by codegen (D-39, 9.2); codegen
     drops `#[prop(required)]` on data props whose type has a `Default`, so
     they stay handles (D-36, D-40).
+- 0.6.3 (2026-12-29): the review of WP-V3, WP-X1, WP-X2 and WP-X4; no
+  decisions.
+  - Added: WP-R4 (#4119), WP-R5 (#4126) and WP-R6 (#4120, #4121, #4122)
+    (12.0, 12.2); `DeclarativeCallsEntry` (9.1).
+  - Changed: 7 says which refusal a `let` gets, as 9.2 already did.
