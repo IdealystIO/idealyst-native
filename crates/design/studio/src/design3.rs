@@ -34,7 +34,7 @@ use idea_ui::{
     IconButtonVariant, List, ListItem, SegmentOption, SegmentedControl, Select, SelectOption, SelectSize, Stack, StackAlign,
     StackAxis, StackGap, StackJustify, Switch, Tag, Textarea, Tooltip, Typography, TypographyKind, MONO_FONT_STACK,
 };
-use idea_ui_layout::{Blank, ListPhase, ListStates, StateMessage};
+use idea_ui_layout::StateMessage;
 use runtime_core::{
     component, effect, memo, rx, signal, stylesheet, ui, untrack, Element, FlexDirection, FontFamily, Length, Signal,
 };
@@ -685,6 +685,7 @@ fn Editor(
     let name = prop.name.clone();
     let doc = prop.doc.clone();
     let unset = prop.optional.then(|| labels.unset.clone());
+    let mut state = state;
     let control: Element = match kind {
         ControlKind::Switch => {
             let on = signal(untrack(|| (binding.get)()).is_some_and(|v| v["bool"] == true));
@@ -760,7 +761,7 @@ fn Editor(
                 }
             }
         }
-        ControlKind::List => ui! { ListEditor(f = f, prop = prop.clone(), binding = binding.clone(), labels = labels.clone()) },
+        ControlKind::List => ui! { ListEditor(f = f, prop = prop.clone(), binding = binding.clone(), state = state.take(), labels = labels.clone()) },
         ControlKind::ReadOnly => {
             let get = binding.get.clone();
             let count = labels.item_count.clone();
@@ -786,9 +787,8 @@ fn Editor(
     let inline = kind == ControlKind::Switch;
     let titled = kind == ControlKind::List;
     let (beside, below) = if inline { (Some(control), None) } else { (None, Some(control)) };
-    let has_state = state.is_some();
-    let header = (!titled || has_state).then(|| {
-        let shown_name = if titled { String::new() } else { name };
+    let header = (!titled).then(|| {
+        let shown_name = name;
         let mut trailing: Vec<Element> = state.into_iter().collect();
         trailing.extend(beside);
         ui! {
@@ -907,9 +907,16 @@ fn ImageField(
     }
 }
 
-/// A list: its title, an item per row with one open at a time, **Add item**.
+/// A list: its title, with `state` at the end of its line, an item per row
+/// with one open at a time, **Add item**.
 #[component]
-fn ListEditor(#[prop(required, static)] f: Format3, #[prop(required, static)] prop: HarnessProp, #[prop(required, static)] binding: Binding, #[prop(static)] labels: PropsLabels) -> Element {
+fn ListEditor(
+    #[prop(required, static)] f: Format3,
+    #[prop(required, static)] prop: HarnessProp,
+    #[prop(required, static)] binding: Binding,
+    #[prop(static)] state: Option<Element>,
+    #[prop(static)] labels: PropsLabels,
+) -> Element {
     let item_ty = match &prop.ty {
         Ty::List(item) => (**item).clone(),
         _ => Ty::Unknown,
@@ -935,7 +942,10 @@ fn ListEditor(#[prop(required, static)] f: Format3, #[prop(required, static)] pr
     let (row_name, add_word) = (prop.name.clone(), labels.add_item.clone());
     ui! {
         Stack(gap = StackGap::Xs) {
-            Typography(content = title, kind = TypographyKind::BodySm)
+            Stack(axis = StackAxis::Row, gap = StackGap::Sm, align = StackAlign::Center, justify = StackJustify::Between, wrap = true) {
+                Typography(content = title, kind = TypographyKind::BodySm)
+                state
+            }
             match (count.get(), open.get()) {
                 (n, at) => {
                     ItemRows(f = f, name = row_name.clone(), ty = item_ty.clone(), binding = binding.clone(), count = *n, at = *at, open = open, labels = labels.clone())
@@ -1131,22 +1141,27 @@ pub(crate) fn EventLog(#[prop(required, static)] f: Format3, #[prop(static)] lab
                     Typography(content = labels.log_title.clone(), kind = TypographyKind::Overline, muted = true)
                     Button(label = labels.clear.clone(), on_click = clear, size = ButtonSize::Sm, variant = ButtonVariant::Ghost)
                 }
-                scroll_view(style = LogScroll()) {
-                    ListStates(
-                        phase = ListPhase::Ready,
-                        is_empty = rx!(events.get().is_empty()),
-                        blank = Blank::new(empty),
-                        rows = move || {
-                            let words = words.clone();
-                            ui! {
-                                Stack(gap = StackGap::None) {
-                                    for line in events, key = format!("{}-{}", line.n, line.count) {
-                                        LogRow(line = line.clone(), labels = words.clone())
-                                    }
-                                }
-                            }
-                        },
-                    )
+                // A line of text, not a `StateMessage`: the foot holds six
+                // lines, and a state's icon and padding push the words under
+                // the window's edge.
+                if events.get().is_empty() {
+                    Typography(content = empty.clone(), kind = TypographyKind::Caption, muted = true)
+                } else {
+                    LogLines(events = events, labels = words.clone())
+                }
+            }
+        }
+    }
+}
+
+/// The log's lines, scrolling past six.
+#[component]
+fn LogLines(#[prop(required, static)] events: Signal<Vec<LogLine>>, #[prop(static)] labels: PropsLabels) -> Element {
+    ui! {
+        scroll_view(style = LogScroll()) {
+            Stack(gap = StackGap::None) {
+                for line in events, key = format!("{}-{}", line.n, line.count) {
+                    LogRow(line = line.clone(), labels = labels.clone())
                 }
             }
         }
@@ -1399,6 +1414,22 @@ mod tests {
 
         m.act(|s| s.d3.set_samples(false));
         assert_eq!(m.request()["props"], json!({"tone": {"tone": "danger"}}));
+    }
+
+    /// #4147 bug 5: a `label` prop with an empty default drew a blank Badge
+    /// with Samples on. It is sampled like any other empty text; a label
+    /// that already says something is left alone.
+    #[test]
+    fn regression_4147_5_a_label_with_an_empty_default_is_sampled() {
+        let props = json!([
+            {"name": "label", "type": "text", "default": {"text": ""}, "label": true},
+            {"name": "remove_label", "type": "text", "default": {"text": "Remove"}, "label": true},
+        ]);
+        let m = Mounted::new(&upload(props, json!([])));
+        assert_eq!(m.request()["props"], json!({"label": {"text": "Label"}}));
+        assert!(m.says("Sample"));
+        m.act(|s| s.d3.set_samples(false));
+        assert_eq!(m.request()["props"], json!({}));
     }
 
     /// Required number, text and image samples, made from names.

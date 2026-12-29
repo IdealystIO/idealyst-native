@@ -306,8 +306,8 @@ a browser. Nothing else to run.
   prop and event. A screen or app has no props; **Placed here** lists the
   project components the open file places.
 - **Samples.** On at first. A prop that would otherwise draw nothing (a
-  `text` or `list` with an empty default, a required prop) holds a value made
-  from its name, such as "Remove label" or three list items. A set value wins
+  `text` or `list` with an empty default, `label` props included, or a
+  required prop) holds a value made from its name, such as "Remove label" or three list items. A set value wins
   over a sample, and **Copy for your agent** leaves samples out. When a
   drawing shows nothing and samples are off, the stage offers **Turn samples
   on**.

@@ -475,4 +475,5 @@ fn a_screen_with_one_light_theme_shows_no_pickers() {
 }
 
 mod frame;
+mod props;
 mod theme;

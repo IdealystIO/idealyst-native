@@ -11,6 +11,13 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **The design studio samples a `label` prop with an empty default**, and
+  its settings pane reads in the window (`design-studio`; spec 3868 UI-7,
+  UI-9, #4190). With Samples on, a Badge whose `label` defaults to `""` now
+  draws one. An empty event log is a line of text under its heading (it was
+  pushed under the window's edge), and a set list's **Reset** sits on the
+  list's title line.
+
 - **A renamed dev or build dependency is no namespace** (`idealyst-cli`;
   #4191). The catalog's scan plan took renames from every dependency kind, so
   a dev dependency's alias could name a crate in `list`. Only normal

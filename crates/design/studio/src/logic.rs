@@ -1252,13 +1252,13 @@ pub fn sample_item(ty: &Ty, name: &str, i: usize, cx: SampleContext) -> Option<J
 }
 
 /// The sample each prop holds: only what would otherwise draw nothing (a
-/// text or list with an empty default, a required prop with none). Optional
-/// props, props an event `updates` and label props with a default are never
-/// sampled.
+/// text or list with an empty default, a label's included, or a required
+/// prop with no default). Optional props and props an event `updates` are
+/// never sampled.
 pub fn samples(design: &Design3, cx: SampleContext) -> BTreeMap<String, Json> {
     design
         .values()
-        .filter(|p| !p.optional && design.updated_by(&p.name).is_none() && !(p.label && p.default.is_some()))
+        .filter(|p| !p.optional && design.updated_by(&p.name).is_none())
         .filter(|p| match (&p.ty, &p.default) {
             (_, None) => true,
             (Ty::Text, Some(d)) => d["text"] == "",
