@@ -16,7 +16,7 @@
 //! `Effect` attached to the surrounding scope.
 
 use std::cell::RefCell;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
 /// Opaque per-instance ID. Stable while the component is mounted; never

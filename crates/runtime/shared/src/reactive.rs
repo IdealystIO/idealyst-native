@@ -3526,7 +3526,7 @@ fn register_ref(id: RefId) -> bool {
 
 /// Snapshot of the reactive registration context — active-scope
 /// stack plus current Effect. Used by the deferred-scheduling helpers
-/// ([`crate::after_ms_scoped`], [`crate::raf_loop_scoped`]) so a
+/// ([`crate::after_ms_scoped`]) so a
 /// callback that fires later can re-enter the scope/effect it was
 /// registered under — otherwise nested `*_scoped` calls inside the
 /// callback see an empty stack with no CURRENT effect, their

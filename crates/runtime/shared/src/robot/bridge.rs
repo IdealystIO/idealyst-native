@@ -24,9 +24,10 @@
 //!   the MCP server to enumerate every live Idealyst app on the host.
 
 use std::cell::RefCell;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -692,6 +693,8 @@ pub fn start_auto_polling(default_port: u16) {
             write_app_registration(bound_port, &identity);
             write_project_port_file(bound_port, &identity);
         }
+        #[cfg(target_arch = "wasm32")]
+        let _ = bound_port;
         *slot.borrow_mut() = Some(handle);
     });
     schedule_periodic_poll();

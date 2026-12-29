@@ -33,7 +33,7 @@
 //! Entire module compiles only under the `robot` feature.
 
 use std::cell::RefCell;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use std::fmt::Debug;
 use std::rc::Rc;
 

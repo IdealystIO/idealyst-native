@@ -88,7 +88,7 @@ pub use components::{
 pub use watch::watch_signal;
 
 use std::cell::RefCell;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
 use crate::reactive::{Signal, Ref};

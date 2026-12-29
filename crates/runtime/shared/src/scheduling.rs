@@ -509,53 +509,6 @@ pub(crate) fn after_ms_scoped<F: FnOnce() + 'static>(delay_ms: i32, f: F) {
     });
 }
 
-/// Recurring animation-frame loop, anchored to the current reactive
-/// scope. When the scope cleans up the loop stops; further frames
-/// never fire.
-///
-/// Companion to [`raf_loop`] that doesn't make the caller choose
-/// between `mem::forget`'ing the handle (silent page-lifetime leak)
-/// and manually wiring `on_cleanup(move || drop(handle))`.
-///
-/// Per-frame invocations re-enter the registering scope and the loop
-/// is a no-op outside any reactive scope, both exactly as in
-/// [`after_ms_scoped`], which carries the rationale.
-///
-/// CRATE-INTERNAL for the same reason as [`after_ms_scoped`]: authors
-/// use the World-anchored `runtime_core::raf_loop_scoped`.
-pub(crate) fn raf_loop_scoped<F: FnMut() + 'static>(mut f: F) {
-    let ctx = crate::reactive::capture_reactive_ctx();
-    // Teardown-safety flag, as in `after_ms_scoped`. The case: a
-    // persistent per-frame loop reading a screen-scoped signal, where the
-    // navigator releases the screen scope while a rAF for THIS frame is
-    // already queued. Without the flag the queued frame fires after the
-    // scope's signals were dropped ("signal used after its scope was
-    // dropped" / "signal type mismatch"); without the busy-skip it can
-    // re-enter the arena while the navigator mount holds it mid-mutation
-    // ("RefCell already mutably borrowed").
-    let cancelled = std::rc::Rc::new(std::cell::Cell::new(false));
-    let cancelled_for_cb = cancelled.clone();
-    let loop_handle = raf_loop(move || {
-        if cancelled_for_cb.get() {
-            return;
-        }
-        // Mid-mutation arena: skip this frame and let the loop re-arm.
-        // The next frame, after the in-flight effect/mount has finished,
-        // will run the body normally (unless the scope was torn down, in
-        // which case `cancelled` is now set and we bail above).
-        if crate::reactive::is_reactive_busy() {
-            return;
-        }
-        // One reactive cycle per frame: all writes this frame coalesce
-        // into a single fan-out. See `reactive::cycle`.
-        crate::reactive::with_reactive_ctx(&ctx, || crate::cycle(|| f()));
-    });
-    crate::reactive::on_cleanup(move || {
-        cancelled.set(true);
-        drop(loop_handle);
-    });
-}
-
 // Gated to non-wasm: these tests use `std::thread`/`std::panic`, and
 // the no-scheduler fallback they exercise is now keyed on the runtime
 // `Platform` (not the compile target), so they run fully on the host.

@@ -413,9 +413,10 @@ pub use breakpoint::{
 pub use container_query::{
     container_axis_name, container_axis_threshold, CONTAINER_MIN_WIDTH_PREFIX,
 };
-// NOTE: `after_ms_scoped` / `raf_loop_scoped` are deliberately absent —
-// this crate's arena-scoped helpers are crate-internal (see their docs);
-// the author-facing versions are the vocabulary's World-anchored ones.
+// NOTE: `after_ms_scoped` is deliberately absent — this crate's arena-scoped
+// helper is crate-internal (see its docs), and there is no arena-scoped rAF
+// loop here; the author-facing `after_ms_scoped` / `raf_loop_scoped` are the
+// vocabulary's World-anchored ones.
 pub use scheduling::{
     after_animation_frame, after_ms, after_ms_detached, drain_buffered_microtasks,
     is_frame_active, raf_loop, schedule_microtask, set_frame_active, RafLoop, ScheduledTask,
