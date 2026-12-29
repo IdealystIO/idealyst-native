@@ -164,6 +164,19 @@ releases.
     and allocates no slot until a prop takes it. `let x: Reactive<T> =
     rx!(…)`, a fn returning `Reactive<T>` from `rx!`, and a props-struct
     literal field add `.into()`.
+  - *Migration:* four forms stop compiling. Each is a small fix.
+
+    | Before | Error | After |
+    |---|---|---|
+    | `let x: Reactive<T> = rx!(…)`, or a fn or match arm giving `Reactive<T>` from `rx!` | E0308 | `rx!(…).into()` |
+    | `Some(rx!(…))` for an `Option<Reactive<T>>` prop | E0277 | `Some(Reactive::from(rx!(…)))`; `.into()` inside `Some` can't always infer its target |
+    | `match &props.tone { Reactive::Static(v) => …, Reactive::Dynamic(f) => … }` | E0164 | `match props.tone.live() { LiveValue::Static(v) => …, LiveValue::Dynamic(f) => … }` |
+    | `Reactive::derive(f)` for a `LiveValue<T>`, as in `SegmentOption::new(id, …)` | E0277 | `LiveValue::derive(f)`; for a prop you already hold, `prop.live()` |
+
+    A match whose other arms are now `LiveValue` (from `rx!`) takes
+    `LiveValue::Static(v)` where it had `Reactive::Static(v)`. `LiveValue` is
+    exported beside `Reactive`. Turning one into a `Reactive` needs a world,
+    so not in a fetch continuation.
   - Cost (best of 9, median of 3 alternating rounds, ns/op; native =
     opt 3, web proxy = opt z, cgu 1). Static `get`: 0.31 → 3.0 native,
     1.6 → 7.5 web. Making a static prop: 0.40 → 22.6 native, 1.35 → 28.7
