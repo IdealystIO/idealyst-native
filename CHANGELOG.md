@@ -2582,6 +2582,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A bare Nav `SplitView` pads nothing beside its rule** (`idea-ui-layout`
+  minor; #4188). `bare = true`, which only an Inspector read, now also drops
+  the room a Nav split's list and destination keep on each side of the rule,
+  for content that brings its own padding and rules.
+
 - **`Select` takes a `leading_icon` and rules between rows** (`idea-ui`
   minor; #4188). `leading_icon` puts a glyph before the value and keeps the
   chevron (`icon` replaces the chevron). `SelectOption::rule_before()` draws a

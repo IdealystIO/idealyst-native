@@ -99,3 +99,55 @@ fn a_resizable_split_draws_its_side_at_the_signals_width_with_the_handle_on_the_
         assert_eq!((strip.y, strip.height), (0.0, HEIGHT), "{mode:?}: the split's full height");
     }
 }
+
+/// Where the list's and the destination's content stand in a Nav split.
+fn nav_edges(bare: bool) -> (f32, f32, f32, f32) {
+    let laid = lay_out(DESKTOP, HEIGHT, || {
+        ui! {
+            SplitView(
+                mode = SplitMode::Nav,
+                open = true,
+                bare = bare,
+                side_scrolls = false,
+                first = ui! { view(style = filling_column) {} },
+                second = ui! { view(style = filling_column) {} },
+            )
+        }
+    });
+    let columns: Vec<_> = {
+        let mut found: Vec<_> = laid
+            .styles
+            .iter()
+            .filter(|(_, rules)| rules.row_gap == Some(Tokenized::Literal(Length::Px(MARK))))
+            .map(|(n, _)| laid.frames[n])
+            .collect();
+        found.sort_by(|a, b| a.x.total_cmp(&b.x));
+        found
+    };
+    assert_eq!(columns.len(), 2, "{}", laid.h.tree(laid.root));
+    (columns[0].x, columns[0].x + columns[0].width, columns[1].x, columns[1].x + columns[1].width)
+}
+
+/// Marks [`filling_column`] so the test finds the two regions' content.
+const MARK: f32 = 3.0;
+
+fn filling_column() -> StyleRules {
+    StyleRules {
+        flex_direction: Some(FlexDirection::Column),
+        flex_grow: Some(Tokenized::Literal(1.0)),
+        row_gap: Some(Tokenized::Literal(Length::Px(MARK))),
+        ..Default::default()
+    }
+}
+
+/// `bare` on a Nav split drops the room each region keeps beside the rule
+/// between them, so content that rules itself meets it from both sides.
+#[test]
+fn a_bare_nav_split_leaves_no_gap_beside_its_rule() {
+    let (_, list_end, destination, _) = nav_edges(false);
+    assert!(destination - list_end > 20.0, "padded both sides by default: {list_end} to {destination}");
+    let (list, list_end, destination, end) = nav_edges(true);
+    assert_eq!(list, 0.0);
+    assert!(destination - list_end <= 1.0, "only the 1px rule between them: {list_end} to {destination}");
+    assert_eq!(end, DESKTOP);
+}

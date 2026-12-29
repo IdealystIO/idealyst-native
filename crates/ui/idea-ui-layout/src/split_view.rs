@@ -150,7 +150,9 @@ pub struct SplitViewProps {
     pub card: bool,
     /// Inspector: the pane's content brings its own head, rules and
     /// padding and fills the pane's height, so the split pads nothing
-    /// round it.
+    /// round it. Nav: the list and the destination bring their own
+    /// padding, so neither stands off the rule between them and what
+    /// their content rules reaches it.
     #[prop(static)]
     pub bare: bool,
     /// Whether the side region (Nav: the list; Detail: the panel;
@@ -282,7 +284,11 @@ pub fn SplitView(props: SplitViewProps) -> Element {
                 (Some(r), SplitMode::Nav) => drawn_width(r, split),
                 _ => SPLIT_NAV_WIDTH,
             };
-            pinned(region_rules(form, nav_width), form == RegionForm::Nav, frame)
+            let mut rules = region_rules(form, nav_width);
+            if bare && mode == SplitMode::Nav {
+                rules.padding_right = None;
+            }
+            pinned(rules, form == RegionForm::Nav, frame)
         }
     };
     let second_style = {
@@ -304,6 +310,9 @@ pub fn SplitView(props: SplitViewProps) -> Element {
             // under its own scroller instead (`SplitSideBody`).
             if mode == SplitMode::Detail && form == RegionForm::Side {
                 rules.padding_left = Some(tokens().spacing.xl());
+            }
+            if bare && mode == SplitMode::Nav {
+                rules.padding_left = None;
             }
             pinned(rules, form == RegionForm::Side, frame)
         }
