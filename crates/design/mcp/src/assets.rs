@@ -356,8 +356,10 @@ pub fn sniff_file(file: &Path) -> Option<Format> {
 }
 
 /// Every image under the project's `assets/`, by path (hidden files and
-/// files that aren't images skipped), each with the model nodes in
-/// `designs` (relative path, file) whose props name it.
+/// files that aren't images skipped), each with `modified` (its file's
+/// modification time in milliseconds since the Unix epoch, absent when the
+/// system won't say) and the model nodes in `designs` (relative path, file)
+/// whose props name it.
 pub fn list(root: &Path, designs: &[(String, PathBuf)]) -> Vec<Json> {
     let mut found = Vec::new();
     let files = files(root);
@@ -379,10 +381,15 @@ pub fn list(root: &Path, designs: &[(String, PathBuf)]) -> Vec<Json> {
             Format::Svg => svg_size(&head),
             _ => imagesize::size(&file).ok().map(|s| (s.width as u32, s.height as u32)),
         };
-        let bytes = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
+        let meta = std::fs::metadata(&file).ok();
+        let bytes = meta.as_ref().map_or(0, |m| m.len());
+        let modified = meta.and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
         let path = format!("{URL_PREFIX}{relative}");
         let asset = Asset { path: path.clone(), width: size.map(|s| s.0), height: size.map(|s| s.1), bytes, format };
         let mut entry = asset.to_json();
+        if let Some(modified) = modified {
+            entry["modified"] = json!(modified.as_millis() as u64);
+        }
         entry["references"] = Json::Array(references.remove(&path).unwrap_or_default());
         found.push(entry);
     }
@@ -563,7 +570,11 @@ mod tests {
         std::fs::write(dir.path().join("assets/.hidden.png"), png(1, 1))?;
         let screen = dir.path().join("home.screen.json");
         std::fs::write(&screen, json!({"tree":{"id":"root","children":[{"id":"photo","props":{"src":{"text":"/assets/hero.png"}}}]}}).to_string())?;
-        let listed = list(dir.path(), &[("design/home.screen.json".into(), screen)]);
+        let mut listed = list(dir.path(), &[("design/home.screen.json".into(), screen)]);
+        // The studio lists images newest first by this.
+        let modified = listed[0].as_object_mut().and_then(|o| o.remove("modified")).and_then(|m| m.as_u64());
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
+        assert!(modified.is_some_and(|m| m <= now && now - m < 60_000), "{modified:?}");
         assert_eq!(
             listed,
             vec![json!({"path":"/assets/hero.png","width":3,"height":2,"bytes":png(3, 2).len(),"format":"png",

@@ -25,7 +25,9 @@
 //!   token set and theme files apart, so they are never "written" designs to
 //!   follow: `{"path", "kind": "tokens" | "theme", "name"?, "format"?,
 //!   "revision", "errors", "problems"}`, `"unreadable": true` for one that
-//!   doesn't load, and on a theme that loads `"resolved"`
+//!   doesn't load, on a token set that loads `"groups"` (`[{"name",
+//!   "tokens": [runtime name]}]` in the file's order, which a JSON object
+//!   wouldn't keep), and on a theme that loads `"resolved"`
 //!   ([`design_mcp::format3::resolved_theme`], without its problems) and
 //!   `"default": true` on the project's default. An `assets` event, data `{"assets": [...]}` (the `GET
 //!   /assets?list` shape), comes after the first `models` event and again
@@ -36,7 +38,7 @@
 //!   404, the type comes from the content). Models name them
 //!   `/assets/<name>`.
 //! - `GET /assets?list`: `{"assets": [...]}`, every image under `assets/`
-//!   with `path`, `width`, `height`, `bytes`, `format` and the model nodes
+//!   with `path`, `width`, `height`, `bytes`, `format`, `modified` (ms) and the model nodes
 //!   (`references: [{"file","node"}]`) that name it, as `design_asset list`
 //!   reports them.
 //! - `POST /assets?name=<file name>`: the studio's upload. The body is the
@@ -774,6 +776,9 @@ fn listing(root: &Path, kinds: &Kinds, catalogued: &Catalogued) -> (Vec<Json>, V
         };
         entry["errors"] = json!(problems.iter().filter(|p| p.is_error()).count());
         entry["problems"] = json!(problems);
+        if let Some(File::Tokens(set)) = project.files.get(path) {
+            entry["groups"] = token_groups(set);
+        }
         if let Some(File::Theme(theme)) = project.files.get(path) {
             let mut resolved = format3::resolved_theme(&project, &theme.name);
             if let Some(fields) = resolved.as_object_mut() {
@@ -787,6 +792,18 @@ fn listing(root: &Path, kinds: &Kinds, catalogued: &Catalogued) -> (Vec<Json>, V
         themes.push(entry);
     }
     (models, themes)
+}
+
+/// A token set's groups with their tokens' runtime names, in the file's
+/// order: arrays, since `serde_json` sorts an object's keys.
+fn token_groups(set: &design_model::v3::TokenSet) -> Json {
+    set.groups
+        .iter()
+        .map(|(group, tokens)| {
+            let names: Vec<String> = tokens.iter().map(|(token, _)| design_model::v3::theme::set_token(group, token)).collect();
+            json!({"name": group, "tokens": names})
+        })
+        .collect()
 }
 
 /// Each JSON file's stamp and [`model_kind`], by relative path.
@@ -1353,7 +1370,7 @@ pub(crate) mod tests {
             format!("(()=>{{const f=[...document.querySelectorAll('iframe')];return f.length==={n}&&f.every(f=>f.contentDocument.body.innerText.includes({text:?}))}})()")
         };
         wait_for(&mut b, &frames_say(2, "Unchecked"), "phone and desktop renders")?;
-        wait_for(&mut b, "document.body.innerText.includes('No events yet')", "the props harness and event log")?;
+        wait_for(&mut b, "document.body.innerText.includes('Use the component in a frame')", "the props harness and event log")?;
         let page = b.evaluate("document.body.innerText")?.as_str().unwrap_or_default().to_owned();
         for text in ["Props", "checked", "label", "Events", "Both", "System"] {
             assert!(page.contains(text), "{text:?} in {page}");
@@ -1362,7 +1379,7 @@ pub(crate) mod tests {
         // The updates pairing: the render reports, the harness holds, every
         // render redraws.
         press(&mut b, Some(0), "Accept")?;
-        wait_for(&mut b, "document.body.innerText.includes('on_change(true) → checked')", "the event in the log")?;
+        wait_for(&mut b, "document.body.innerText.includes('on_change(true)')&&document.body.innerText.includes('→ checked')", "the event in the log")?;
         wait_for(&mut b, &frames_say(2, "Checked"), "both renders checked")?;
 
         // Dark re-tints in place: same frames, a new surface colour.
@@ -1548,6 +1565,21 @@ pub(crate) mod tests {
         let brand = find(&third["themes"], "design/themes/brand.theme.json");
         assert_eq!((brand["unreadable"].clone(), brand["problems"][0]["rule"].clone()), (json!(true), json!("json")), "{brand}");
         assert_eq!(brand["problems"][0]["line"], 2);
+        Ok(())
+    }
+
+    /// UI-10 groups a theme's values by the token set's groups in the file's
+    /// order, which only arrays keep through JSON.
+    #[test]
+    fn s2_the_token_set_lists_its_groups_in_file_order() -> Result<()> {
+        let set = r#"{"format":3,"kind":"tokens","name":"T","groups":{
+            "type":{"size_md":"length"},"color":{"surface":"color","accent":"color"}}}"#;
+        let project = Project::new(&[("design/tokens.json", set.to_string())]);
+        let first = read_named(&mut project.events_at("/live/project"), "models")?;
+        assert_eq!(
+            find(&first["themes"], "design/tokens.json")["groups"],
+            json!([{"name":"type","tokens":["type-size-md"]},{"name":"color","tokens":["color-surface","color-accent"]}]),
+        );
         Ok(())
     }
 
