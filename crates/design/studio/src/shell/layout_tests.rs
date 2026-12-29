@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use idea_ui::{install_idea_theme, light_theme};
-use runtime_core::{ui, viewport_size, Length, StyleRules, Tokenized, ViewportSize};
+use runtime_core::{ui, viewport_size, Length, Position, StyleRules, Tokenized, ViewportSize};
 use runtime_layout::{AvailableSpace, Frame, LayoutNode, LayoutTree, Size};
 
 use super::{on_project, watch_state, Studio, StudioPage};
@@ -38,7 +38,11 @@ struct Laid {
     root: u32,
     frames: HashMap<u32, Frame>,
     parent: HashMap<u32, u32>,
+    styles: HashMap<u32, StyleRules>,
     s: Studio,
+    /// The mounted tree: dropped, its effects stop and a later change to the
+    /// studio draws nothing.
+    _mounted: runtime_scene::Realized<u32>,
 }
 
 impl Laid {
@@ -157,7 +161,7 @@ fn lay_out_open((width, height): (f32, f32), open: &str, listed: impl FnOnce(Stu
         (ui! { StudioPage(s = s) }, s)
     });
     h.flush();
-    let _realized = h.mount(tree);
+    let mounted = h.mount(tree);
     h.flush();
     h.world.enter(|| change(s));
     h.flush();
@@ -204,20 +208,61 @@ fn lay_out_open((width, height): (f32, f32), open: &str, listed: impl FnOnce(Stu
     layout.compute(root_ln, width, height);
 
     let local: HashMap<u32, Frame> = ids.iter().map(|(n, ln)| (*n, layout.frame_of(*ln))).collect();
-    let frames = local
-        .iter()
-        .map(|(n, f)| {
-            let mut abs = *f;
-            let mut cur = *n;
-            while let Some(p) = parent.get(&cur) {
-                abs.x += local[p].x;
-                abs.y += local[p].y;
-                cur = *p;
+    let styles = styles.take();
+    let frames = window_frames(root, &local, &parent, &styles);
+    Laid { h, root, frames, parent, styles, s, _mounted: mounted }
+}
+
+/// Each node's frame in the window, placed as a browser places it. Taffy
+/// puts an absolute node against its direct parent; CSS against the nearest
+/// ancestor with a `position`, else the window, and the studio runs under
+/// CSS. Without this a thumbnail drawn over the Files tab laid out inside
+/// its row here (3868 review findings 2 and 3).
+fn window_frames(
+    root: u32,
+    local: &HashMap<u32, Frame>,
+    parent: &HashMap<u32, u32>,
+    styles: &HashMap<u32, StyleRules>,
+) -> HashMap<u32, Frame> {
+    fn px(length: &Option<Tokenized<Length>>) -> Option<f32> {
+        match length.as_ref()? {
+            Tokenized::Literal(Length::Px(v)) => Some(*v),
+            _ => None,
+        }
+    }
+    let mut frames: HashMap<u32, Frame> = HashMap::new();
+    let mut order = vec![root];
+    let mut i = 0;
+    while i < order.len() {
+        let n = order[i];
+        order.extend(local.keys().filter(|c| parent.get(c) == Some(&n)));
+        i += 1;
+    }
+    let positioned = |n: u32| styles.get(&n).is_some_and(|r| r.position.is_some());
+    for n in order {
+        let mut frame = local[&n];
+        if let Some(p) = parent.get(&n).copied() {
+            let at = frames[&p];
+            frame.x += at.x;
+            frame.y += at.y;
+            let rules = styles.get(&n);
+            if rules.is_some_and(|r| r.position == Some(Position::Absolute)) && !positioned(p) {
+                let mut block = Some(p);
+                while block.is_some_and(|b| !positioned(b)) {
+                    block = block.and_then(|b| parent.get(&b).copied());
+                }
+                let origin = block.map_or((0.0, 0.0), |b| (frames[&b].x, frames[&b].y));
+                if let Some(left) = rules.and_then(|r| px(&r.left)) {
+                    frame.x = origin.0 + left;
+                }
+                if let Some(top) = rules.and_then(|r| px(&r.top)) {
+                    frame.y = origin.1 + top;
+                }
             }
-            (*n, abs)
-        })
-        .collect();
-    Laid { h, root, frames, parent, s }
+        }
+        frames.insert(n, frame);
+    }
+    frames
 }
 
 /// The frames' nodes never mount; what the stage says while it waits.
@@ -371,7 +416,7 @@ fn regression_4147_4_errors_are_listed_and_warnings_counted() {
     let laid = lay_out(DESKTOP, |s| super::on_design(s, "problem", BROKEN));
     laid.shown("hello › go.on_click").expect("the place");
     laid.shown("no such token").expect("the message");
-    laid.shown("1 warnings").expect("the count");
+    laid.shown("1 warning").expect("the count");
     assert!(laid.text("the warning").is_none(), "warnings aren't listed");
 }
 
@@ -408,7 +453,8 @@ fn regression_4147_11_the_open_row_keeps_its_place_and_props_are_in_their_own_pa
     let props = laid.shown("checked").expect("the harness");
     assert!(props.x >= DESKTOP.0 - 320.0, "in the settings pane: {props:?}");
     let footer = laid.shown("Both").expect("the footer");
-    assert!(footer.x < 240.0 + 60.0, "starting at the stage's edge: {footer:?}");
+    // Past the files button and its gap, from the stage's edge at 240.
+    assert!(footer.x < 240.0 + 80.0, "starting at the stage's edge: {footer:?}");
 }
 
 #[test]

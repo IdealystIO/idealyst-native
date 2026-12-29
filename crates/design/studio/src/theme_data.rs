@@ -137,7 +137,15 @@ fn trim_number(n: f64) -> String {
     }
 }
 
+/// `{"full": true}`, a length that rounds any box fully.
+fn is_full(value: &Json) -> bool {
+    value.get("full").and_then(Json::as_bool) == Some(true)
+}
+
 fn length_px(value: &Json) -> Option<f32> {
+    if is_full(value) {
+        return Some(FULL_RADIUS);
+    }
     value.get("px").or_else(|| value.get("number")).and_then(Json::as_f64).map(|n| n as f32)
 }
 
@@ -167,7 +175,7 @@ fn group_is(group: &str, word: &str) -> bool {
 /// What a value reads as and its sample, by its kind and its group's name.
 /// Colours get their swatches from the theme's modes, not from here.
 pub(crate) fn sample_and_text(kind: &str, group: &str, value: &Json, full: &str) -> (Sample, String) {
-    let text = format_value(value);
+    let text = if is_full(value) { full.to_owned() } else { format_value(value) };
     if kind == "color" {
         return (Sample::None, text);
     }
@@ -415,12 +423,34 @@ pub(crate) fn mark_not_set(model: &mut ThemeModel, set: &[TokenGroup], themes: &
 }
 
 /// A theme's values to show: the newest that check clean, else the last
-/// that did (`stale`), with the problems that stand in the way.
+/// that did (`stale`), with the problems that stand in the way. The token
+/// set's page also shows values with errors in them when there is no clean
+/// save ([`Shown::or_as_it_is`]).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Shown {
     pub resolved: Option<Resolved>,
     pub stale: bool,
+    /// The values are an older save's: the newest can't be used.
+    pub last_good: bool,
     pub problems: Vec<Problem>,
+}
+
+impl Shown {
+    /// With no clean save to show, `entry`'s values as they resolve now:
+    /// what has a value is right, and what lacks one is what the token
+    /// set's page names.
+    pub(crate) fn or_as_it_is(mut self, entry: &Entry) -> Shown {
+        if self.resolved.is_none() {
+            self.resolved = current(entry);
+        }
+        self
+    }
+}
+
+/// What `entry` resolves to now, errors or not: `None` for a theme that
+/// doesn't load or has no `extends` chain to resolve.
+fn current(entry: &Entry) -> Option<Resolved> {
+    Resolved::of(entry).filter(|r| !entry.unreadable && !r.modes.is_empty())
 }
 
 /// Whether `entry` checks clean, so its values are the current ones.
@@ -430,9 +460,10 @@ pub(crate) fn is_good(entry: &Entry) -> bool {
 
 pub(crate) fn shown(entry: &Entry, good: &BTreeMap<String, Resolved>) -> Shown {
     if is_good(entry) {
-        Shown { resolved: Resolved::of(entry), stale: false, problems: Vec::new() }
+        Shown { resolved: Resolved::of(entry), stale: false, last_good: false, problems: Vec::new() }
     } else {
-        Shown { resolved: good.get(&entry.path).cloned(), stale: true, problems: entry.problems.clone() }
+        let resolved = good.get(&entry.path).cloned();
+        Shown { last_good: resolved.is_some(), resolved, stale: true, problems: entry.problems.clone() }
     }
 }
 
@@ -456,11 +487,13 @@ pub(crate) fn default_theme(themes: &[Entry]) -> Option<&Entry> {
     themes.iter().find(|e| e.kind == THEME && e.default).or_else(|| themes.iter().find(|e| e.kind == THEME))
 }
 
-/// Every theme with values, the default first.
+/// Every theme with values, the default first: as each resolves now, so a
+/// theme that lacks a value (which makes it an error) still says so, else
+/// its last good save.
 pub(crate) fn all_themes(themes: &[Entry], good: &BTreeMap<String, Resolved>) -> Vec<(String, Resolved)> {
     let mut entries: Vec<&Entry> = themes.iter().filter(|e| e.kind == THEME).collect();
     entries.sort_by_key(|e| !e.default);
-    entries.iter().filter_map(|e| Some((e.name.clone()?, shown(e, good).resolved?))).collect()
+    entries.iter().filter_map(|e| Some((e.name.clone()?, current(e).or_else(|| good.get(&e.path).cloned())?))).collect()
 }
 
 #[cfg(test)]

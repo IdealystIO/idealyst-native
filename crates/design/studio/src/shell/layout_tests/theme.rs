@@ -3,6 +3,8 @@
 
 use serde_json::{json, Value as Json};
 
+use runtime_core::Color;
+
 use super::*;
 use crate::assets::Why;
 
@@ -42,13 +44,17 @@ fn files() -> String {
 }
 
 fn files_with(brand: Json) -> String {
+    let night = json!({"path": NIGHT, "kind": "theme", "name": "night", "errors": 0, "resolved": resolved(&["space-md"])});
+    files_of(brand, night)
+}
+
+fn files_of(brand: Json, night: Json) -> String {
     let set = json!({"path": TOKENS, "kind": "tokens", "name": "AppTokens", "groups": [
         {"name": "space", "tokens": ["space-md"]},
         {"name": "radius", "tokens": ["radius-pill"]},
         {"name": "type", "tokens": ["type-line"]},
         {"name": "color", "tokens": ["color-surface", "color-muted"]},
     ]});
-    let night = json!({"path": NIGHT, "kind": "theme", "name": "night", "errors": 0, "resolved": resolved(&["space-md"])});
     format!("{set},{brand},{night}")
 }
 
@@ -80,7 +86,7 @@ fn the_theme_tab_lists_the_picked_themes_values_by_group() {
     for text in [
         "brand", "Follows the system", "Copy", "space", "radius", "type", "color · light · dark", "space-md", "12",
         "radius-pill", "full", "type-line", "1.45", "color-surface", "#FFFFFF", "mix(color-text, color-surface, 85%)",
-        "Intent · 1 tones", "info", "1 tokens",
+        "Intent · 1 tone", "info", "1 token",
     ] {
         assert!(laid.text(text).is_some(), "{text:?} among {:?}", laid.all());
     }
@@ -120,8 +126,8 @@ fn no_token_set_says_there_is_no_theme() {
 fn a_theme_page_has_the_default_tag_counts_cards_and_tones() {
     let laid = lay_out_open(DESKTOP, BRAND, listed, |_| {});
     for text in [
-        "brand", "Default", "Light and dark, follows the system · 5 tokens, 1 tones", BRAND, "color", "color-surface",
-        "#FFFFFF", "#101010", "space-md", "Intent · 1 tones", "Copy for your agent",
+        "brand", "Default", "Light and dark, follows the system · 5 tokens, 1 tone", BRAND, "color", "color-surface",
+        "#FFFFFF", "#101010", "space-md", "Intent · 1 tone", "Copy for your agent",
     ] {
         assert!(laid.text(text).is_some(), "{text:?} among {:?}", laid.all());
     }
@@ -133,6 +139,188 @@ fn the_token_set_page_says_which_theme_lacks_a_value() {
     for text in ["AppTokens", "The names every theme gives a value to.", "space-md: Not set in night", "#FFFFFF"] {
         assert!(laid.text(text).is_some(), "{text:?} among {:?}", laid.all());
     }
+}
+
+/// Every node whose kind or style `wanted` accepts, in tree order.
+fn nodes(laid: &Laid, node: u32, wanted: &dyn Fn(&str, Option<&StyleRules>) -> bool, out: &mut Vec<u32>) {
+    if wanted(&laid.h.kind_of(node).unwrap_or_default(), laid.styles.get(&node)) {
+        out.push(node);
+    }
+    for child in laid.h.children_of(node) {
+        nodes(laid, child, wanted, out);
+    }
+}
+
+fn matching(laid: &Laid, wanted: impl Fn(&str, Option<&StyleRules>) -> bool) -> Vec<u32> {
+    let mut out = Vec::new();
+    nodes(laid, laid.root, &wanted, &mut out);
+    out
+}
+
+/// The nearest ancestor both nodes share: the row or card holding them.
+fn holder(laid: &Laid, a: u32, b: u32) -> u32 {
+    let up = |mut n: u32| {
+        let mut all = vec![n];
+        while let Some(p) = laid.parent.get(&n) {
+            all.push(*p);
+            n = *p;
+        }
+        all
+    };
+    let of_b = up(b);
+    up(a).into_iter().find(|n| of_b.contains(n)).expect("one tree")
+}
+
+/// Whether `node` is drawn inside what holds it and the text `label`: it
+/// starts there and its middle is there. (A card's swatches, each with its
+/// border, run a few pixels past the card, which clips them.)
+fn assert_inside_row(laid: &Laid, node: u32, label: &str) {
+    let text = find(&laid.h, laid.root, label).unwrap_or_else(|| panic!("{label:?} among {:?}", laid.all()));
+    let (row, f) = (laid.frames[&holder(laid, node, text)], laid.frames[&node]);
+    assert!(f.width > 0.0 && f.height > 0.0, "{label}: no size {f:?}");
+    assert!(
+        f.x >= row.x && f.y >= row.y && f.x + f.width / 2.0 <= row.x + row.width && f.y + f.height / 2.0 <= row.y + row.height,
+        "{label}: {f:?} outside its row {row:?}"
+    );
+}
+
+/// 3868 review finding 2: the thumbnail's top layer is absolute and its
+/// seat had no `position`, so in the browser every thumbnail stacked at the
+/// window's top left, over the Files tab.
+#[test]
+fn regression_3868_2_a_thumbnail_lies_inside_its_row() {
+    let laid = lay_out(DESKTOP, |s| images(s, 3));
+    for name in ["img00.png", "img02.png"] {
+        let thumb = matching(&laid, |kind, _| kind.starts_with(&format!("image \"/assets/{name}")));
+        assert_eq!(thumb.len(), 1, "one thumbnail of {name}");
+        assert_inside_row(&laid, thumb[0], name);
+    }
+}
+
+/// 3868 review finding 3: the same for a colour with alpha, which drew over
+/// the theme's title.
+#[test]
+fn regression_3868_3_an_alpha_swatch_lies_inside_its_row() {
+    let page = lay_out_open(DESKTOP, BRAND, listed, |_| {});
+    let tab = lay_out_open(DESKTOP, FILE, listed, tab);
+    for (laid, swatches) in [(&page, 2), (&tab, 2)] {
+        let paint = matching(laid, |_, style| {
+            style.is_some_and(|r| r.background.as_ref().is_some_and(|b| *b == Tokenized::Literal(Color("#00000080".into()))))
+        });
+        assert_eq!(paint.len(), swatches, "one a mode");
+        for node in paint {
+            assert_inside_row(laid, node, "color-muted");
+            let seat = laid.parent[&laid.parent[&node]];
+            let under = matching(laid, |kind, _| kind.starts_with("image \"data:image/svg"));
+            let checker = under.iter().find(|n| laid.parent.get(n) == Some(&seat)).expect("a checkerboard beside it");
+            let (a, b) = (laid.frames[checker], laid.frames[&node]);
+            assert_eq!((a.x, a.y, a.width, a.height), (b.x, b.y, b.width, b.height), "the colour covers it");
+        }
+    }
+}
+
+/// The corner samples' radius and whether the rounded box has its border.
+fn corners(laid: &Laid) -> Vec<(f32, bool)> {
+    matching(laid, |_, style| {
+        style.is_some_and(|r| {
+            r.width == Some(Tokenized::Literal(Length::Px(26.0))) && r.height == Some(Tokenized::Literal(Length::Px(18.0)))
+        })
+    })
+    .into_iter()
+    .map(|n| {
+        let rules = &laid.styles[&n];
+        let radius = match rules.border_top_left_radius {
+            Some(Tokenized::Literal(Length::Px(r))) => r,
+            ref other => panic!("no radius on the sample: {other:?}"),
+        };
+        (radius, rules.border_top_width.is_some())
+    })
+    .collect()
+}
+
+/// 3868 review finding 13: `{"full": true}` read `true` with no sample, and
+/// the 4 and 8 px samples had their border on a square box around the
+/// rounded one.
+#[test]
+fn regression_3868_13_a_radius_sample_is_round_and_full_reads_full() {
+    for (value, radius) in [(r#"{"full":true}"#, 9.0), (r#"{"px":4}"#, 4.0)] {
+        let listing = files().replace(r#"{"px":9999}"#, value);
+        let laid = lay_out_open(DESKTOP, FILE, |s| on_project(s, "models", &models(HELLO, &listing, "")), tab);
+        assert!(laid.text("true").is_none(), "{:?}", laid.all());
+        assert_eq!(laid.text("full").is_some(), radius == 9.0, "{:?}", laid.all());
+        assert_eq!(corners(&laid), [(radius, true)], "the rounded box is the bordered one");
+    }
+}
+
+/// 3868 review finding 19: a bar, two swatches and no sample pushed each
+/// row's name to a different place.
+#[test]
+fn regression_3868_19_token_names_line_up() {
+    let laid = lay_out_open(DESKTOP, FILE, listed, tab);
+    let x = |name: &str| laid.must_text(name).x;
+    for name in ["radius-pill", "type-line", "color-surface"] {
+        assert_eq!(x(name), x("space-md"), "{name}");
+    }
+}
+
+fn broken_night() -> Json {
+    json!({"path": NIGHT, "kind": "theme", "name": "night", "errors": 1, "resolved": resolved(&["space-md"]), "problems": [
+        {"severity": "error", "rule": "missing-value", "file": NIGHT, "at": "night: modes.light",
+         "message": "mode `light` has no value for `space-md`"}]})
+}
+
+fn good_brand() -> Json {
+    json!({"path": BRAND, "kind": "theme", "name": "brand", "default": true, "errors": 0, "resolved": resolved(&[])})
+}
+
+/// 3868 review finding 8: a theme that lacks a value has `errors: 1`, so
+/// its values were skipped and "Not set in {theme}" never showed.
+#[test]
+fn regression_3868_8_the_token_set_page_names_a_theme_with_errors() {
+    let listing = files_of(good_brand(), broken_night());
+    let laid = lay_out_open(DESKTOP, TOKENS, |s| on_project(s, "models", &models(HELLO, &listing, "")), |_| {});
+    laid.shown("space-md: Not set in night").unwrap_or_else(|| panic!("{:?}", laid.all()));
+}
+
+/// The same when the default theme is the one lacking, on a fresh load: the
+/// page listed the tokens with no values.
+#[test]
+fn regression_3868_8_a_fresh_load_of_a_broken_default_theme_keeps_the_values() {
+    let mut brand = good_brand();
+    brand["errors"] = json!(1);
+    brand["resolved"] = resolved(&["space-md"]);
+    let mut set_errors = broken_night();
+    set_errors["errors"] = json!(0);
+    let listing = files_of(brand, set_errors).replacen(r#""groups""#, r#""errors":1,"groups""#, 1);
+    let laid = lay_out_open(DESKTOP, TOKENS, |s| on_project(s, "models", &models(HELLO, &listing, "")), |_| {});
+    for text in ["#FFFFFF", "1.45", "AppTokens has errors", "space-md: Not set in brand"] {
+        assert!(laid.shown(text).is_some(), "{text:?} among {:?}", laid.all());
+    }
+    assert!(laid.text("Showing the last good save").is_none(), "there is none");
+}
+
+/// 3868 review finding 14: the theme's errors ran together in one
+/// paragraph, without places, a warning count or **Open**.
+#[test]
+fn regression_3868_14_the_theme_alert_lists_each_error_with_open() {
+    let problem = |severity: &str, n: usize| {
+        json!({"severity": severity, "rule": "r", "file": NIGHT, "at": format!("night: tokens.t{n}"), "message": format!("message {n}")})
+    };
+    let set_problems: Vec<Json> = (0..4).map(|n| problem("error", n)).chain([problem("warning", 9)]).collect();
+    let listing = files().replacen(r#""groups""#, &format!(r#""errors":4,"problems":{},"groups""#, json!(set_problems)), 1);
+    let laid = lay_out_open(DESKTOP, TOKENS, |s| on_project(s, "models", &models(HELLO, &listing, "")), |_| {});
+    let mut last = 0.0;
+    for n in 0..3 {
+        let place = laid.shown(&format!("night › night: tokens.t{n}")).unwrap_or_else(|| panic!("{:?}", laid.all()));
+        let message = laid.shown(&format!("message {n}")).expect("its message on its own line");
+        assert!(place.y > last && message.y > place.y, "{place:?} {message:?}");
+        last = message.y;
+    }
+    assert!(laid.text("message 3").is_none(), "three at most");
+    laid.shown("and 1 more").expect("the rest");
+    laid.shown("1 warning").expect("the warnings");
+    let open = laid.shown("Open night").unwrap_or_else(|| panic!("{:?}", laid.all()));
+    assert!(open.y > last, "under the errors: {open:?}");
 }
 
 fn assets_json(n: usize) -> String {
@@ -163,6 +351,16 @@ fn images_are_newest_first_with_who_uses_them() {
     laid.must_text("4×4 · 10 B");
     laid.must_text("Copy for your agent");
     assert!(laid.text("Find an image").is_none());
+}
+
+/// 3868 review finding 19: beside the thumbnail, **Copy for your agent**
+/// wrapped to two lines; it sits under the whole row.
+#[test]
+fn regression_3868_19_an_images_copy_button_has_the_rows_width() {
+    let laid = lay_out(DESKTOP, |s| images(s, 1));
+    let thumb = matching(&laid, |kind, _| kind.starts_with("image \"/assets/"));
+    let (thumb, copy) = (laid.frames[&thumb[0]], laid.must_text("Copy for your agent"));
+    assert!(copy.x < thumb.x + thumb.width && copy.y >= thumb.y + thumb.height, "{copy:?} {thumb:?}");
 }
 
 #[test]

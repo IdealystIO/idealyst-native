@@ -11,6 +11,14 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **The studio's theme surfaces and thumbnails, as the browser draws them**
+  (`design-studio`, unpublished; #4189). Thumbnails and colours with alpha no
+  longer draw over the Files tab and the theme's title. "Not set in {theme}"
+  shows for a theme that lacks a value, `{"full": true}` reads "full" with a
+  round sample, token names line up, and a theme's errors are listed one by
+  one with **Open**. `ThemeLabels` gains `has_errors`. Package the preview
+  again (`crates/design/preview/package.sh`).
+
 - **Format 3 designs draw in the browser again** (`design-preview`,
   `design-mcp`; #4183). The renderer's frame ran `new Function` for its
   drawn report and seat background, which the page's Content-Security-Policy

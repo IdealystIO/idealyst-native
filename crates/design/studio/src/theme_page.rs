@@ -10,18 +10,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use idea_ui::{
-    tone, Alert, Button, ButtonSize, ButtonVariant, Field, FieldSize, Image, ListItem, ListItemSlotStyles, Stack, StackAlign,
+    tone, Button, ButtonSize, ButtonVariant, Field, FieldSize, Image, ListItem, ListItemSlotStyles, Stack, StackAlign,
     StackAxis, StackGap, StackJustify, StackPadding, Tag, Toast, Typography, TypographyKind, MONO_FONT_STACK,
 };
 use idea_ui_layout::StateMessage;
 use runtime_core::{
     component, effect, memo, signal, stylesheet, ui, untrack, Color, Element, FlexDirection, FlexWrap, FontFamily, Length,
-    Overflow, Position, Signal, StyleRules, Tokenized,
+    Overflow, Position, Signal, StyleApplication, StyleRules, Tokenized,
 };
 
 use crate::copy::{copy_then, CopyForAgent};
-use crate::logic::{self, Entry, Problem};
+use crate::logic::{self, Entry};
 use crate::shell::{Form, Studio};
+use crate::stage::ErrorAlert;
 use crate::theme_data::{self as data, Build, Group, Resolved, Row, Sample, ThemeModel, Tone, ToneSection};
 
 /// A word made from a name or a count.
@@ -65,6 +66,9 @@ pub struct ThemeLabels {
     pub set_names: String,
     /// A token a theme gives no value, from the theme's name.
     pub not_set: Text1,
+    /// The alert's title over values that have errors in them and no
+    /// earlier good save, from the file's name.
+    pub has_errors: Text1,
 }
 
 impl ThemeLabels {
@@ -86,12 +90,16 @@ impl ThemeLabels {
             changed: "Changed while the page was open".into(),
             type_sample: "Aa".into(),
             full: "full".into(),
-            tone_heading: Rc::new(|name, n| format!("{} · {n} tones", capitalized(name))),
-            tone_tokens: Rc::new(|n| format!("{n} tokens")),
+            tone_heading: Rc::new(|name, n| format!("{} · {n} {}", capitalized(name), if n == 1 { "tone" } else { "tones" })),
+            tone_tokens: Rc::new(|n| format!("{n} {}", if n == 1 { "token" } else { "tokens" })),
             default_tag: "Default".into(),
-            counts: Rc::new(|tokens, tones| format!("{tokens} tokens, {tones} tones")),
+            counts: Rc::new(|tokens, tones| {
+                let s = |n: usize| if n == 1 { "" } else { "s" };
+                format!("{tokens} token{}, {tones} tone{}", s(tokens), s(tones))
+            }),
             set_names: "The names every theme gives a value to.".into(),
             not_set: Rc::new(|theme| format!("Not set in {theme}")),
+            has_errors: Rc::new(|name| format!("{name} has errors")),
         }
     }
 }
@@ -207,22 +215,17 @@ fn ThemeProblems(
     #[prop(required, static)] s: Studio,
     #[prop(required, static)] path: String,
     #[prop(required, static)] name: String,
-    #[prop(required, static)] problems: Vec<Problem>,
-    #[prop(static)] has_values: bool,
+    #[prop(required, static)] shown: data::Shown,
 ) -> Element {
     let labels = s.labels.get();
-    let errors: Vec<Problem> = problems.iter().filter(|p| p.is_error()).cloned().collect();
-    let mut lines: Vec<String> = errors.iter().take(logic::SHOWN_ERRORS).map(|p| format!("{}: {}", p.place(), p.message)).collect();
-    if errors.len() > logic::SHOWN_ERRORS {
-        lines.push((labels.and_more)(errors.len() - logic::SHOWN_ERRORS));
-    }
-    let title = if has_values { labels.last_good_title.clone() } else { (labels.never_drawn_title)(&name) };
-    let reference = logic::error_reference(&path, &errors);
-    let copied: Rc<dyn Fn() -> String> = Rc::new(move || reference.clone());
-    let button = ui! { CopyForAgent(text = copied, labels = labels.clone()) };
-    ui! {
-        Alert(title = title, body = Some(lines.join("\n")), tone = tone::Danger, action = Some(button), test_id = Some("studio-theme-problems"))
-    }
+    let title = match (&shown.resolved, shown.last_good) {
+        (None, _) => (labels.never_drawn_title)(&name),
+        (Some(_), true) => labels.last_good_title.clone(),
+        (Some(_), false) => (labels.theme_words.has_errors)(&name),
+    };
+    let reference = logic::error_reference(&path, &shown.problems);
+    let reference: Rc<dyn Fn() -> String> = Rc::new(move || reference.clone());
+    ui! { ErrorAlert(s = s, title = title, problems = shown.problems.clone(), reference = reference, test_id = "studio-theme-problems") }
 }
 
 /// The settings pane's Theme tab: the picked theme.
@@ -250,7 +253,7 @@ pub(crate) fn ThemeTab(#[prop(required, static)] s: Studio) -> Element {
                     Stack(gap = StackGap::Sm) {
                         TabHead(s = s, entry = entry.clone(), resolved = shown.resolved.clone())
                         if shown.stale {
-                            ThemeProblems(s = s, path = entry.path.clone(), name = entry.name.clone().unwrap_or_default(), problems = shown.problems.clone(), has_values = shown.resolved.is_some())
+                            ThemeProblems(s = s, path = entry.path.clone(), name = entry.name.clone().unwrap_or_default(), shown = shown.clone())
                         }
                         if model.tokens > MANY_TOKENS {
                             TokenFilter(s = s, filter = filter)
@@ -469,12 +472,18 @@ fn TokenRow(#[prop(required, static)] s: Studio, #[prop(required, static)] path:
     let sample = row.sample.clone();
     let changed = row.was.is_some();
     let dot_label = words.changed.clone();
+    // The dot's place and the sample's are held in every row, so the names
+    // line up.
     let leading = ui! {
         Stack(axis = StackAxis::Row, gap = StackGap::Xs, align = StackAlign::Center) {
-            if changed {
-                view(style = ChangedDot(), test_id = "studio-token-changed") {}.a11y_label(dot_label.clone())
+            view(style = DotSeat()) {
+                if changed {
+                    view(style = ChangedDot(), test_id = "studio-token-changed") {}.a11y_label(dot_label.clone())
+                }
             }
-            SampleView(sample = sample.clone(), words = words.clone())
+            view(style = SampleSeat()) {
+                SampleView(sample = sample.clone(), words = words.clone())
+            }
         }
     };
     let value = row.value.clone();
@@ -495,6 +504,11 @@ fn TokenRow(#[prop(required, static)] s: Studio, #[prop(required, static)] path:
 const SWATCH: f32 = 16.0;
 const BAR_HEIGHT: f32 = 8.0;
 const CORNER_BOX: (f32, f32) = (26.0, 18.0);
+/// The changed dot's side.
+const DOT: f32 = 7.0;
+/// The widest sample: two swatches with their borders and the gap between,
+/// which the 40 px bar also fits.
+const SAMPLE_WIDTH: f32 = 40.0;
 
 /// The picture beside a value.
 #[component]
@@ -518,19 +532,17 @@ fn SampleView(#[prop(required, static)] sample: Sample, #[prop(static)] words: T
         }
         Sample::Corner(radius) => {
             let radius = radius.min(CORNER_BOX.1 / 2.0);
-            let corner = move || {
-                let r: Tokenized<Length> = Length::Px(radius).into();
-                StyleRules {
-                    width: Some(Length::Px(CORNER_BOX.0).into()),
-                    height: Some(Length::Px(CORNER_BOX.1).into()),
-                    border_top_left_radius: Some(r.clone()),
-                    border_top_right_radius: Some(r.clone()),
-                    border_bottom_left_radius: Some(r.clone()),
-                    border_bottom_right_radius: Some(r),
-                    ..Default::default()
-                }
+            let r: Tokenized<Length> = Length::Px(radius).into();
+            let rounded = StyleRules {
+                width: Some(Length::Px(CORNER_BOX.0).into()),
+                height: Some(Length::Px(CORNER_BOX.1).into()),
+                border_top_left_radius: Some(r.clone()),
+                border_top_right_radius: Some(r.clone()),
+                border_bottom_left_radius: Some(r.clone()),
+                border_bottom_right_radius: Some(r),
+                ..Default::default()
             };
-            ui! { view(style = Corner()) { view(style = corner) {} } }
+            ui! { view(style = StyleApplication::new(Corner::sheet()).with_inline(rounded.clone())) {} }
         }
         Sample::Type(size) => {
             let font = move || StyleRules { font_size: Some(Length::Px(size).into()), ..Default::default() };
@@ -550,6 +562,27 @@ pub(crate) fn checker(width: f32, height: f32) -> String {
     format!("data:image/svg+xml,{}", logic::query_escape(&svg))
 }
 
+/// `children` over a checkerboard of this size, both at its top left: how a
+/// colour or an image with alpha is drawn.
+#[component]
+pub(crate) fn OnChecker(#[prop(static)] width: f32, #[prop(static)] height: f32, children: Vec<Element>) -> Element {
+    // Positioned, or the absolute layer is placed against whatever ancestor
+    // is, the window for most of the studio (a browser's rule; the native
+    // layout engine places it against the parent either way).
+    let seat = move || StyleRules {
+        width: Some(Length::Px(width).into()),
+        height: Some(Length::Px(height).into()),
+        position: Some(Position::Relative),
+        ..Default::default()
+    };
+    ui! {
+        view(style = seat) {
+            Image(src = checker(width, height), width = Some(width), height = Some(height))
+            view(style = OverChecker()) { children }
+        }
+    }
+}
+
 /// A block of one colour, over a checkerboard when it lets it show.
 #[component]
 pub(crate) fn Swatch(
@@ -558,25 +591,19 @@ pub(crate) fn Swatch(
     #[prop(static)] height: f32,
 ) -> Element {
     let alpha = data::has_alpha(&color);
-    let size = move || StyleRules { width: Some(Length::Px(width).into()), height: Some(Length::Px(height).into()), ..Default::default() };
     let paint = move || StyleRules {
         width: Some(Length::Px(width).into()),
         height: Some(Length::Px(height).into()),
         background: Some(Tokenized::Literal(Color(color.clone()))),
-        position: Some(if alpha { Position::Absolute } else { Position::Relative }),
-        top: alpha.then(|| Length::Px(0.0).into()),
-        left: alpha.then(|| Length::Px(0.0).into()),
         ..Default::default()
     };
+    let painted = ui! { view(style = paint) {} };
+    let painted = match alpha {
+        true => ui! { OnChecker(width = width, height = height) { painted } },
+        false => painted,
+    };
     ui! {
-        view(style = SwatchSeat(), test_id = "studio-swatch") {
-            view(style = size) {
-                if alpha {
-                    Image(src = checker(width, height))
-                }
-                view(style = paint.clone()) {}
-            }
-        }
+        view(style = SwatchSeat(), test_id = "studio-swatch") { painted }
     }
 }
 
@@ -595,9 +622,15 @@ pub(crate) fn ThemeFilePage(#[prop(required, static)] s: Studio) -> Element {
         };
         let good = s.theming.good.get();
         let mut shown = data::shown(&of, &good);
-        if is_set && !data::is_good(&entry) && entry.errors > 0 {
-            shown.stale = true;
-            shown.problems.extend(entry.problems.clone());
+        if is_set {
+            shown = shown.or_as_it_is(&of);
+            // The set's check covers every theme that fills it, so it
+            // repeats the default theme's own findings.
+            if entry.errors > 0 {
+                shown.stale = true;
+                let own = std::mem::replace(&mut shown.problems, entry.problems.clone());
+                shown.problems.extend(own.into_iter().filter(|p| !entry.problems.contains(p)));
+            }
         }
         let labels = s.labels.get().theme_words;
         let mut model = model_of(s, &of, &shown, &labels);
@@ -615,7 +648,7 @@ pub(crate) fn ThemeFilePage(#[prop(required, static)] s: Studio) -> Element {
                         Some((entry, of, shown, model)) => {
                             PageHead(s = s, entry = entry.clone(), resolved = shown.resolved.clone(), tokens = model.tokens, tones = model.tone_count)
                             if shown.stale {
-                                ThemeProblems(s = s, path = entry.path.clone(), name = entry.name.clone().unwrap_or_default(), problems = shown.problems.clone(), has_values = shown.resolved.is_some())
+                                ThemeProblems(s = s, path = entry.path.clone(), name = entry.name.clone().unwrap_or_default(), shown = shown.clone())
                             }
                             PageBody(s = s, path = of.path.clone(), model = model.clone())
                         }
@@ -898,6 +931,35 @@ stylesheet! {
 }
 
 stylesheet! {
+    OverChecker<idea_ui::IdeaThemeRef> {
+        base(_t) {
+            position: Position::Absolute,
+            top: Length::Px(0.0),
+            left: Length::Px(0.0),
+        }
+    }
+}
+
+stylesheet! {
+    /// Where a row's changed dot goes.
+    DotSeat<idea_ui::IdeaThemeRef> {
+        base(_t) {
+            width: Length::Px(DOT),
+        }
+    }
+}
+
+stylesheet! {
+    /// Where a row's sample goes: wide enough for the widest.
+    SampleSeat<idea_ui::IdeaThemeRef> {
+        base(_t) {
+            width: Length::Px(SAMPLE_WIDTH),
+            flex_direction: FlexDirection::Row,
+        }
+    }
+}
+
+stylesheet! {
     Corner<idea_ui::IdeaThemeRef> {
         base(t) {
             border_width: 1.0,
@@ -909,8 +971,8 @@ stylesheet! {
 stylesheet! {
     ChangedDot<idea_ui::IdeaThemeRef> {
         base(t) {
-            width: Length::Px(7.0),
-            height: Length::Px(7.0),
+            width: Length::Px(DOT),
+            height: Length::Px(DOT),
             border_radius: t.radius.md(),
             background: t.intent.primary.solid_bg(),
         }

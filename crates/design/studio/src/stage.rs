@@ -321,14 +321,8 @@ fn ErrorPanel(#[prop(required, static)] s: Studio, #[prop(static)] never_drawn: 
 fn ErrorCard(#[prop(required, static)] s: Studio, #[prop(static)] never_drawn: bool, #[prop(required, static)] broken: crate::shell::Broken) -> Element {
     let labels = s.labels.get();
     let title = if never_drawn { (labels.never_drawn_title)(&s.open_name()) } else { labels.last_good_title.clone() };
-    let errors: Vec<logic::Problem> = broken.problems.iter().filter(|p| p.is_error()).cloned().collect();
-    let warnings: Vec<String> = broken.problems.iter().filter(|p| !p.is_error()).map(|p| format!("{}: {}", p.place(), p.message)).collect();
-    let warnings = (!warnings.is_empty()).then(|| ((labels.warnings)(warnings.len()), warnings.join("\n")));
-    let shown: Vec<logic::Problem> = errors.iter().take(logic::SHOWN_ERRORS).cloned().collect();
-    let more = errors.len() - shown.len();
     // Without records, the server's text.
-    let text = (errors.is_empty()).then(|| broken.error.clone());
-    let elsewhere = errors.iter().map(|p| p.file.clone()).find(|f| *f != s.current.peek() && s.listed_name(f).is_some());
+    let text = (!broken.problems.iter().any(|p| p.is_error())).then(|| broken.error.clone());
     let reference: Rc<dyn Fn() -> String> = {
         let broken = broken.clone();
         Rc::new(move || match broken.problems.is_empty() {
@@ -336,13 +330,37 @@ fn ErrorCard(#[prop(required, static)] s: Studio, #[prop(static)] never_drawn: b
             false => logic::error_reference(&s.head_reference(), &broken.problems),
         })
     };
+    ui! { ErrorAlert(s = s, title = title, text = text, problems = broken.problems.clone(), reference = reference, test_id = "studio-alert") }
+}
+
+/// UI-4's alert, for a design that can't be drawn and a theme with errors
+/// (UI-11): the title, three errors at most (each its place over its
+/// message), **Copy for your agent**, **Open** the file an error is in when
+/// that is another than the one open, and the warnings' count. `text` stands
+/// in for errors the server gave no records of.
+#[component]
+pub(crate) fn ErrorAlert(
+    #[prop(required, static)] s: Studio,
+    #[prop(required, static)] title: String,
+    #[prop(static)] text: Option<String>,
+    #[prop(required, static)] problems: Vec<logic::Problem>,
+    #[prop(required, static)] reference: Rc<dyn Fn() -> String>,
+    #[prop(required, static)] test_id: &'static str,
+) -> Element {
+    let labels = s.labels.get();
+    let errors: Vec<logic::Problem> = problems.iter().filter(|p| p.is_error()).cloned().collect();
+    let warnings: Vec<String> = problems.iter().filter(|p| !p.is_error()).map(|p| format!("{}: {}", p.place(), p.message)).collect();
+    let warnings = (!warnings.is_empty()).then(|| ((labels.warnings)(warnings.len()), warnings.join("\n")));
+    let shown: Vec<logic::Problem> = errors.iter().take(logic::SHOWN_ERRORS).cloned().collect();
+    let more = errors.len() - shown.len();
+    let elsewhere = errors.iter().map(|p| p.file.clone()).find(|f| *f != s.current.peek() && s.listed_name(f).is_some());
     let open = elsewhere.map(|file| {
         let label = (labels.open_file)(&s.listed_name(&file).unwrap_or_default());
         let press: Rc<dyn Fn()> = Rc::new(move || s.open_file(file.clone()));
         (label, press)
     });
     ui! {
-        view(style = ErrorBox(), test_id = "studio-alert") {
+        view(style = ErrorBox(), test_id = test_id) {
             Typography(content = title, kind = TypographyKind::BodyLg, tone = Some(tone::Danger.into()), weight = Some(runtime_core::FontWeight::SemiBold))
             if let Some(text) = text {
                 Typography(content = text, kind = TypographyKind::BodySm)

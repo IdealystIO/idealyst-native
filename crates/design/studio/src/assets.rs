@@ -29,7 +29,7 @@ use idea_ui::{
 use idea_ui_layout::{Blank, ListPhase, ListStates};
 use runtime_core::{
     component, effect, memo, rx, signal, stylesheet, ui, AlignItems, AnchorTarget, BorderStyle, Element, FlexDirection, FontFamily,
-    IconData, JustifyContent, Length, Overflow, Position, PressableHandle, Reactive, Ref, Signal, StyleApplication,
+    IconData, JustifyContent, Length, Overflow, PressableHandle, Reactive, Ref, Signal, StyleApplication,
 };
 
 use crate::bridge;
@@ -37,6 +37,7 @@ use crate::copy::{copy_then, CopyForAgent};
 use crate::labels::DesignLabels;
 use crate::logic::{self, Asset, Uploaded};
 use crate::shell::{Form, Studio};
+use crate::theme_page::OnChecker;
 
 /// The panel's words. Interpolated ones are functions, so a translation
 /// controls the word order.
@@ -460,16 +461,19 @@ fn AssetRow(#[prop(required, static)] s: Studio, #[prop(required, static)] asset
     let copied_text: Rc<dyn Fn() -> String> = Rc::new(move || reference.clone());
     let button_labels = DesignLabels { copy: labels.copy_reference.clone(), copied: labels.copied.clone(), ..s.labels.get() };
     ui! {
-        view(style = AssetRowStyle()) {
-            Thumbnail(src = asset.path.clone(), alt = alt, broken = labels.broken.clone())
-            view(style = AssetText()) {
-                Typography(content = name.clone(), kind = TypographyKind::BodySm, font = Some(FontFamily::System(MONO_FONT_STACK.into())))
-                Typography(content = details.clone(), kind = TypographyKind::Caption, muted = true)
-                UsedBy(s = s, asset = asset.clone(), labels = labels.clone())
-                Stack(axis = StackAxis::Row, gap = StackGap::Xs, align = StackAlign::Center, wrap = true) {
-                    CopyForAgent(text = copied_text, labels = button_labels.clone())
-                    CopyPath(images = images, path = asset.path.clone(), labels = labels.clone())
+        Stack(gap = StackGap::Xs) {
+            view(style = AssetRowStyle()) {
+                Thumbnail(src = asset.path.clone(), alt = alt, broken = labels.broken.clone())
+                view(style = AssetText()) {
+                    Typography(content = name.clone(), kind = TypographyKind::BodySm, font = Some(FontFamily::System(MONO_FONT_STACK.into())))
+                    Typography(content = details.clone(), kind = TypographyKind::Caption, muted = true)
+                    UsedBy(s = s, asset = asset.clone(), labels = labels.clone())
                 }
+            }
+            // Under the whole row: beside the thumbnail they wrap.
+            Stack(axis = StackAxis::Row, gap = StackGap::Xs, align = StackAlign::Center, wrap = true) {
+                CopyForAgent(text = copied_text, labels = button_labels.clone())
+                CopyPath(images = images, path = asset.path.clone(), labels = labels.clone())
             }
         }
     }
@@ -490,8 +494,7 @@ fn Thumbnail(#[prop(required, static)] src: String, #[prop(required, static)] al
                     Icon(data = IMAGE_OFF, size = 20.0)
                 }.a11y_label(broken.clone())
             } else {
-                Image(src = crate::theme_page::checker(THUMBNAIL, THUMBNAIL), width = Some(THUMBNAIL), height = Some(THUMBNAIL))
-                view(style = ThumbnailTop()) {
+                OnChecker(width = THUMBNAIL, height = THUMBNAIL) {
                     Image(src = src.clone(), alt = Some(alt.clone()), width = Some(THUMBNAIL), height = Some(THUMBNAIL), on_error = Some(on_error.clone()))
                 }
             }
@@ -656,16 +659,6 @@ stylesheet! {
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
             overflow: Overflow::Hidden,
-        }
-    }
-}
-
-stylesheet! {
-    ThumbnailTop<idea_ui::IdeaThemeRef> {
-        base(_t) {
-            position: Position::Absolute,
-            top: Length::Px(0.0),
-            left: Length::Px(0.0),
         }
     }
 }

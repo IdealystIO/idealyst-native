@@ -129,7 +129,7 @@ labels! {
         never_drawn_title: Text1 = Rc::new(|name| format!("{name} can't be drawn yet")),
         draws_nothing: Text1 = Rc::new(|name| format!("{name} draws nothing with these props.")),
         and_more: Count = Rc::new(|n| format!("and {n} more")),
-        warnings: Count = Rc::new(|n| format!("{n} warnings")),
+        warnings: Count = Rc::new(|n| if n == 1 { "1 warning".into() } else { format!("{n} warnings") }),
         open_file: Text1 = Rc::new(|name| format!("Open {name}")),
         opened: Text1 = Rc::new(|name| format!("Opened {name}")),
     }

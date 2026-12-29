@@ -311,18 +311,23 @@ a browser. Nothing else to run.
   values, grouped by the token set's groups in the file's order, then its
   tone groups (a tone opens to its tokens). A colour has a swatch per
   light and dark mode and shows the hex of the mode being drawn; a spacing
-  length has a bar, a radius a box with that corner (`full` from 999), a
-  type length "Aa" at its size. A derived value shows its formula, and one
+  length has a bar, a radius a box with that corner (`{"full": true}`, or 999
+  and up, reads `full`), a type length "Aa" at its size. A colour with
+  alpha sits on a checkerboard. A derived value shows its formula, and one
   that changed while the page was open says what it was. Over 60 tokens a
   field finds one. Pressing a row copies `<theme file> › <token> = <value>
   (<mode>)` for your agent; nothing can be edited. A theme that no longer
-  checks shows its last good values under its errors.
+  checks shows its last good values under an alert like the stage's: three
+  errors, each its place over its message, **Copy for your agent**, **Open**
+  the file an error is in when that is another one, and the warnings' count.
 - **Token and theme pages.** Opening a row under Themes draws a page on the
   stage: colours as cards split by mode, other groups as columns of the
   tab's rows, and the tone groups. A theme's page shows its summary and
   token counts (and **Default** on the project's default theme); the token
   set's page shows the default theme's values and names a theme that gives
-  a token none ("Not set in night"). Each value copies as it does in the
+  a token none ("Not set in night"), though that makes the theme fail its
+  check. A default theme with errors and no earlier good save shows its
+  values as they resolve, under "AppTokens has errors". Each value copies as it does in the
   tab, and **Copy for your agent** copies the file's path.
 - **Images.** The renders draw images from the project's `assets/`
   folder, named `/assets/<name>` in a model, and from any `https://`
@@ -335,8 +340,8 @@ a browser. Nothing else to run.
   drop zone. Files upload one at a time into the project's `assets/` folder,
   and each refusal stays until dismissed. Images are listed newest first,
   each with a thumbnail, its name, pixel size and file size, who uses it
-  ("Used by Home" opens Home; several open a menu), **Copy for your agent**
-  and a **Copy path** button. The reference reads like
+  ("Used by Home" opens Home; several open a menu), and under them **Copy for
+  your agent** and a **Copy path** button. The reference reads like
   `/assets/hero.jpg (1600×900)`. Over 20 images a field finds one.
   Uploading only stores the image: the agent places it, from the pasted
   reference or from `design_asset` (`{"op":"list"}`), which lists every
