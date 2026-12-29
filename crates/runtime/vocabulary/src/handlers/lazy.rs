@@ -91,23 +91,23 @@ use crate::style_attach::{attach_style, StyleProp, StyleServices};
 // already use for the same reason.
 // ---------------------------------------------------------------------------
 
-#[cfg(feature = "robot")]
+#[cfg(all(feature = "async-driver", feature = "robot"))]
 type RobotParent = crate::robot::CapturedParent;
-#[cfg(not(feature = "robot"))]
+#[cfg(all(feature = "async-driver", not(feature = "robot")))]
 type RobotParent = ();
 
-#[cfg(feature = "robot")]
+#[cfg(all(feature = "async-driver", feature = "robot"))]
 fn capture_robot_parent() -> RobotParent {
     crate::robot::capture_parent()
 }
-#[cfg(not(feature = "robot"))]
+#[cfg(all(feature = "async-driver", not(feature = "robot")))]
 fn capture_robot_parent() -> RobotParent {}
 
-#[cfg(feature = "robot")]
+#[cfg(all(feature = "async-driver", feature = "robot"))]
 fn with_robot_parent<R>(parent: &RobotParent, f: impl FnOnce() -> R) -> R {
     crate::robot::with_captured_parent(parent, f)
 }
-#[cfg(not(feature = "robot"))]
+#[cfg(all(feature = "async-driver", not(feature = "robot")))]
 fn with_robot_parent<R>(_parent: &RobotParent, f: impl FnOnce() -> R) -> R {
     f()
 }

@@ -7769,7 +7769,7 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 - **An app built against the framework checkout sees no framework warnings**
   (`runtime-world`, `runtime-shared`, `runtime-vocabulary`,
   `runtime-macros-expand`, `css`, `backend-web`, `dev-client`, `idealyst`;
-  #4071). A path dependency reports its rustc warnings (a registry one
+  #4071, #4138). A path dependency reports its rustc warnings (a registry one
   caps them), so `cargo check` of such an app listed dead code and unused
   imports from these crates, more of them for wasm32 and with
   `dev-session`. Code only one target or feature uses is now gated on it,
