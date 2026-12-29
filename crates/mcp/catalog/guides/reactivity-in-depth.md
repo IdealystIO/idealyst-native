@@ -85,7 +85,9 @@ the scope current when it was made, which frees it. Reads clone the value out
 (or run the closure) and subscribe only through the signals the closure reads.
 A read after the owning scope dropped panics with
 `idealyst[stale-signal-handle]`; making one outside any world panics with
-`idealyst[created-outside-build]`, as `signal()` does. Branch on
+`idealyst[created-outside-build]`, as `signal()` does: in an event handler not
+made with `handle(…)`, a timer or a task, keep an `rx!(…)` or the plain value
+(the `create-in-handler` lint flags the others). Branch on
 `r.live()` (`LiveValue::Static(v)` / `LiveValue::Dynamic(f)`), never on
 the handle; there is no `==` on a `Reactive`.
 
@@ -375,7 +377,10 @@ intended.
   flags all of it, through same-file helpers and methods too. A handler
   kept past its component (in an app-wide store) frees what it creates at
   once, so a signal it stores there panics with
-  `idealyst[stale-signal-handle]` when read later. Converting an existing
+  `idealyst[stale-signal-handle]` when read later. A timer or task callback
+  (`after_ms`, `spawn_then`) can't create state at all, even when a `handle`
+  started it: it runs later, with no world entered. The lint flags those too.
+  Converting an existing
   `Rc::new(move || …)` handler to `handle(move || …)` is otherwise safe:
   see `docs/reactivity.md`, "Converting existing handlers".
 - **`set` is equality-guarded — a same-value write wakes nobody.** The default

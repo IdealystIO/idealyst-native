@@ -137,7 +137,7 @@ pub fn all_rules() -> &'static [RuleInfo] {
         RuleInfo {
             id: create_in_handler::RULE,
             default_level: Level::Error,
-            summary: "reactive state created (`signal()`, `memo()`, `effect()`, `provide()`, …) or context injected inside an event handler — the handler runs after the build with nothing to own it, so it panics; create it in the component body and `.set()` it from the handler",
+            summary: "reactive state (`signal()`, `memo()`, `effect()`, `provide()`, …) or a `Reactive` created, or context injected, inside an event handler, timer or task callback — it runs after the build with nothing to own what it creates, so it panics; create state in the component body and `.set()` it, and use `rx!(…)` or a plain value for a `Reactive`",
         },
         RuleInfo {
             id: premint_crawl::STATE_KEYED_RULE,
@@ -185,6 +185,16 @@ pub(crate) fn collect(file: &syn::File) -> Vec<RawDiag> {
     // literal both as a call and as a field value: report it once.
     let mut seen = std::collections::HashSet::new();
     linter.diags.retain(|d| d.rule != theme_only::RULE || seen.insert((d.span.start().line, d.span.start().column)));
+    // `create-in-handler` sees a timer inside a handler as part of the
+    // handler and as a call of its own.
+    let mut seen = std::collections::HashSet::new();
+    linter.diags.retain(|d| {
+        let at = (d.span.start(), d.span.end());
+        // An empty span is generated code, which has no place to compare.
+        d.rule != create_in_handler::RULE
+            || at.0 == at.1
+            || seen.insert((at.0.line, at.0.column, at.1.line, at.1.column, d.message.clone()))
+    });
     linter.diags
 }
 
@@ -271,6 +281,7 @@ impl<'ast> Visit<'ast> for Linter {
         reactive_in_effect::check_macro(node, &mut self.diags);
         prefer_list_states::check_ui_macro(node, &mut self.diags);
         create_in_handler::check_ui_macro(node, &self.create_cx, &mut self.diags);
+        create_in_handler::check_effect_macro(node, &self.create_cx, &mut self.diags);
         theme_only::check_macro(node, &mut self.diags);
         visit_vec_elements(self, node);
         syn::visit::visit_macro(self, node);

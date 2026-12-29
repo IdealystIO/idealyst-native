@@ -11,6 +11,18 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **`create-in-handler` flags a `Reactive`, and looks into timers and tasks**
+  (`lint` minor; #4177). `Reactive::Static` / `Dynamic` / `derive` / `from` /
+  `default`, `let x: Reactive<…> = ….into()` and a same-file fn returning
+  either are errors in a handler not made with `handle(…)`: a `Reactive` is a
+  slot the world holds, and making one there panics. Use `rx!(…)`, a
+  `LiveValue` or the plain value. Every creation the rule knows (`signal()`,
+  `memo()`, `inject()`, …) is now also flagged in what a timer or task runs
+  (`after_ms`, `raf_loop`, `spawn_then`, `spawn_detached` and their variants),
+  inside `handle` too, because the callback runs after it. Code that already
+  panics there may lint with new errors.
+  [Lint rules](crates/tools/lint/README.md).
+
 - **BREAKING: an `i18n!` message returns `LiveValue<String>`, so any code
   can read one** (`i18n`, `i18n-macros` major, `runtime-vocabulary` minor;
   #4177). A message function returned a `Reactive`, which since #3942 is a

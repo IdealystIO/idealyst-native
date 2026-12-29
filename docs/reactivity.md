@@ -641,10 +641,22 @@ handler, but its answer is unreliable: a handler runs outside the tree, so
 `inject` returns whichever live component provided that type most
 recently, which need not be this one.
 
-The `create-in-handler` lint (an error by default) flags creation in a
-handler that isn't made with `handle`, including through same-file fns
-and methods (`draft.pick()` → `OptionDraft::new()` → `signal()`), and
-effects or context inside one that is. State made inside `unscope(…)` or
+A `Reactive` is one of the things a plain handler can't make:
+`Reactive::derive(…)`, `Reactive::from(…)` and `let x: Reactive<…> =
+v.into()` take a slot the world holds, and panic there as `signal()`
+does. Use `rx!(…)` or a `LiveValue`, which take none, or the plain value.
+A library fn that text or data may be asked of anywhere (an i18n message)
+returns a `LiveValue` for that reason.
+
+A timer or a task (`after_ms`, `raf_loop`, `spawn_then`,
+`spawn_detached`, …) runs outside every build too, also when it was started
+inside a `handle`, whose world is left by the time the callback runs.
+
+The `create-in-handler` lint (an error by default) flags creation, a
+`Reactive` included, in a timer, a task or a handler that isn't made with
+`handle`, through same-file fns and methods too (`draft.pick()` →
+`OptionDraft::new()` → `signal()`), and effects or context inside one that
+is. State made inside `unscope(…)` or
 `world_local(…)` is app-lifetime on purpose and is not flagged.
 
 Free fns that resolve ambient per-world state (the theme-install family,

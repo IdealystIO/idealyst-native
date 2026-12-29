@@ -53,6 +53,26 @@ pub(crate) const RULE: &str = "reactive-in-effect";
 /// The functions on `Reactive` that make one.
 const MAKERS: &[&str] = &["Static", "Dynamic", "derive", "from", "default"];
 
+/// The [`MAKERS`] fn `path` names, if it names one (`Reactive::derive`).
+pub(super) fn makes_reactive(path: &syn::Path) -> Option<&'static str> {
+    let mut names = path.segments.iter().rev();
+    let maker = names.next()?;
+    let maker = MAKERS.iter().copied().find(|m| maker.ident == m)?;
+    (names.next()?.ident == "Reactive").then_some(maker)
+}
+
+/// Whether `ty` is `Reactive<…>`, however it is qualified.
+pub(super) fn is_reactive_type(ty: &syn::Type) -> bool {
+    matches!(ty, syn::Type::Path(t) if t.path.segments.last().is_some_and(|s| s.ident == "Reactive"))
+}
+
+/// The `….into()` of a `let x: Reactive<…> = ….into()`.
+pub(super) fn converts_into_reactive(node: &syn::Local) -> Option<proc_macro2::Span> {
+    let (syn::Pat::Type(pat), Some(init)) = (&node.pat, &node.init) else { return None };
+    let converts = matches!(&*init.expr, syn::Expr::MethodCall(m) if m.method == "into");
+    (converts && is_reactive_type(&pat.ty)).then(|| init.expr.span())
+}
+
 /// `effect!({ … })` — its tokens parse as a block.
 pub(crate) fn check_macro(node: &syn::Macro, out: &mut Vec<RawDiag>) {
     if let Some(block) = super::signal_across_await::effect_body(node) {
@@ -107,10 +127,7 @@ impl<'ast> Visit<'ast> for BodyScan {
 
     fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
         if let syn::Expr::Path(p) = &*node.func {
-            let mut names = p.path.segments.iter().rev();
-            if names.next().is_some_and(|f| MAKERS.iter().any(|m| f.ident == m))
-                && names.next().is_some_and(|t| t.ident == "Reactive")
-            {
+            if makes_reactive(&p.path).is_some() {
                 self.made.push(node.span());
             }
         }
@@ -118,14 +135,7 @@ impl<'ast> Visit<'ast> for BodyScan {
     }
 
     fn visit_local(&mut self, node: &'ast syn::Local) {
-        if let (syn::Pat::Type(pat), Some(init)) = (&node.pat, &node.init) {
-            let to_reactive = matches!(&*pat.ty, syn::Type::Path(t)
-                if t.path.segments.last().is_some_and(|s| s.ident == "Reactive"));
-            let converts = matches!(&*init.expr, syn::Expr::MethodCall(m) if m.method == "into");
-            if to_reactive && converts {
-                self.made.push(init.expr.span());
-            }
-        }
+        self.made.extend(converts_into_reactive(node));
         visit::visit_local(self, node);
     }
 
