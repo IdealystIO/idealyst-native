@@ -1106,34 +1106,54 @@ mod tests {
         assert!(found.is_empty(), "{found:#?}");
     }
 
-    /// The generated app's own code, including what the framework's macros
-    /// expand into it, compiles with no warnings on the host and wasm32.
-    /// `-D warnings` is passed to the app's crates alone (`cargo rustc`):
-    /// a registry build caps every dependency's lints, so those are what a
-    /// user sees, while `RUSTFLAGS` would also police the path-sourced
-    /// framework crates this test builds against.
+    /// A generated app built against this checkout compiles with no
+    /// warnings at all — in its own code (including what the framework's
+    /// macros expand into it) and in the framework crates, which a
+    /// path dependency reports and a registry one caps. Checked for the
+    /// host and wasm32, each with and without `dev-session` (the features
+    /// `idealyst dev` turns on): a warning in cfg-gated code shows in only
+    /// some of the four.
+    ///
+    /// Also covers framework warnings in path-dependency builds (#4071).
     #[test]
     #[ignore = "compiles the framework for the host and wasm32; run with --ignored"]
     fn regression_generated_app_compiles_without_warnings_4041() {
         let (dir, root) = scaffold_app();
         for target in [None, Some("wasm32-unknown-unknown")] {
-            for unit in [&["--lib"][..], &["--bin", "my-app"]] {
+            for features in [None, Some("dev-session")] {
                 let mut cmd = std::process::Command::new(env!("CARGO"));
-                cmd.args(["rustc", "--profile", "check"])
-                    .args(unit)
+                cmd.args(["check", "--message-format=json"])
                     .current_dir(dir.path())
                     .env("CARGO_TARGET_DIR", root.join("target/scaffold-app-check"));
                 if let Some(t) = target {
                     cmd.args(["--target", t]);
                 }
-                let out = cmd.args(["--", "-D", "warnings"]).output().expect("run cargo rustc");
+                if let Some(f) = features {
+                    cmd.args(["--features", f]);
+                }
+                let out = cmd.output().expect("run cargo check");
+                let variant = format!("target {target:?}, features {features:?}");
                 assert!(
                     out.status.success(),
-                    "cargo rustc {unit:?} ({target:?}) failed:\n{}",
+                    "cargo check ({variant}) failed:\n{}",
                     String::from_utf8_lossy(&out.stderr)
                 );
+                // Cargo replays cached diagnostics, so a warm target dir
+                // still reports every warning.
+                let warnings = rustc_warnings(&String::from_utf8_lossy(&out.stdout));
+                assert!(warnings.is_empty(), "warnings ({variant}):\n{}", warnings.join("\n"));
             }
         }
+    }
+
+    /// The rendered rustc warnings in cargo's JSON message stream.
+    fn rustc_warnings(messages: &str) -> Vec<String> {
+        messages
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|m| m["reason"] == "compiler-message" && m["message"]["level"] == "warning")
+            .map(|m| m["message"]["rendered"].as_str().unwrap_or_default().to_string())
+            .collect()
     }
 
     /// End to end: the generated library type-checks for the host and for

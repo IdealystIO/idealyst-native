@@ -7722,6 +7722,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **An app built against the framework checkout sees no framework warnings**
+  (`runtime-world`, `runtime-shared`, `runtime-vocabulary`,
+  `runtime-macros-expand`, `css`, `backend-web`, `dev-client`, `idealyst`;
+  #4071). A path dependency reports its rustc warnings (a registry one
+  caps them), so `cargo check` of such an app listed dead code and unused
+  imports from these crates, more of them for wasm32 and with
+  `dev-session`. Code only one target or feature uses is now gated on it,
+  and dead code is gone.
+
 - **A `text_area` with no width style has a default width on the GPU
   engine** (`render-wgpu` patch; #4040). In a row it was laid out as wide as
   its padding and border, and its text wrapped a glyph at a time. Its content

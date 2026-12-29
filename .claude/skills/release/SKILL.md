@@ -323,8 +323,10 @@ cargo check -q -p backend-web --target wasm32-unknown-unknown
 # shipped backend-web 4.1.0 uncompilable there.
 cargo check -q -p backend-web --target wasm32-unknown-unknown --features runtime-server
 cargo check -q -p backend-ios-mobile --target aarch64-apple-ios
-# A fresh `idealyst init` app compiles with no warnings under -D warnings,
-# host and wasm32 (#4041). #[ignore]d: it compiles the framework twice.
+# A fresh `idealyst init` app built against the checkout compiles with no
+# warnings, its own or the framework crates', for the host and wasm32, with
+# and without `dev-session` (#4041, #4071). #[ignore]d: it compiles the
+# framework four times.
 cargo test -q -p idealyst-cli regression_generated_app -- --ignored
 ```
 
