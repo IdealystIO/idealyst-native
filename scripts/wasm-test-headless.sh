@@ -22,29 +22,28 @@
 # answers `no tests to run!` without serving a page); the script fails
 # only when the filters match no test in any binary. Example:
 #   scripts/wasm-test-headless.sh --filter regression_popstate_navigates_back -p backend-web --lib
-# Use a filter to keep the page clear of timer-driven tests (see the
-# limitation below) when you only need a few.
+# Use a filter when you only need a few.
 #
 # Why: `cargo test --target wasm32-unknown-unknown` drives the browser
 # through chromedriver, which must match the browser's major version. The
 # chromedriver wasm-pack caches often lags the Chrome Playwright installs,
 # and the session is refused. This script uses no driver: it starts the
 # test runner (`scripts/wasm-glue-test-runner.sh`'s wrapper, so web-glue
-# crates load) in serve-only mode (`NO_HEADLESS=1`), loads the page in
-# `chrome-headless-shell --dump-dom`, and reads the runner's output from
-# the dumped page. Nothing is installed, and no window opens.
+# crates load) in serve-only mode (`NO_HEADLESS=1`), and
+# `wasm-test-headless.py` loads the page in `chrome-headless-shell` over
+# the DevTools pipe and waits for its `test result:` line. Nothing is
+# installed, and no window opens.
+#
+# The page runs on the real clock and renders real frames, so tests may
+# await `requestAnimationFrame` or a `ResizeObserver` delivery. A run whose
+# output stays unchanged for WASM_BINDGEN_TEST_TIMEOUT seconds (default 60)
+# fails. Chrome also gets the `goog:chromeOptions` args of the crate's
+# `webdriver.json` (the -p package's directory, else the current one), as
+# under chromedriver.
 #
 # Needs: Playwright's `chrome-headless-shell` under
 # ~/Library/Caches/ms-playwright (or $PLAYWRIGHT_BROWSERS_PATH), installed
 # by any Playwright setup. Override the binary with HEADLESS_SHELL.
-#
-# Limitation: `--dump-dom` uses a virtual-time budget, so the page's
-# timers run on virtual time and the DOM is dumped when the budget runs
-# out. Tests that wait on real frames or a ResizeObserver (the
-# canvas-native `web_canvas` pixel tests) can read a canvas before it is
-# painted and fail here although they pass under chromedriver. Treat a
-# failure in such a timer-driven test as unconfirmed, and check it against
-# the code before your change.
 
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -71,7 +70,7 @@ free_port() {
 }
 
 usage() {
-    sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
 }
 
@@ -111,6 +110,7 @@ done
 [ $# -gt 0 ] || usage
 
 wasms=()
+webdriver="$PWD/webdriver.json"
 if [ "$1" = "-p" ]; then
     shift
     [ $# -gt 0 ] || usage
@@ -125,6 +125,9 @@ if [ "$1" = "-p" ]; then
     while read -r path; do
         wasms+=("$root/$path")
     done < <(echo "$list" | sed -n 's/.*Executable .*(\(.*\.wasm\)).*/\1/p')
+    # `path+file:///…/crate#name@version`
+    crate_dir=$(cd "$root" && cargo pkgid -p "$pkg" | sed 's/^path+file:\/\///; s/#.*//')
+    webdriver="$crate_dir/webdriver.json"
     if [ ${#wasms[@]} -eq 0 ]; then
         echo "no wasm32 test binaries built for $pkg" >&2
         exit 1
@@ -172,9 +175,10 @@ for wasm in "${wasms[@]}"; do
         fi
         sleep 1
     done
+    status=1
     if [ $up -eq 1 ]; then
-        "$shell" --headless=new --no-sandbox --disable-gpu --virtual-time-budget=60000 \
-            --timeout=90000 --dump-dom "http://127.0.0.1:$port/" >"$work/$name.html" 2>"$work/$name.shell.log"
+        python3 -I "$root/scripts/wasm-test-headless.py" "$shell" "http://127.0.0.1:$port/" "$webdriver"
+        status=$?
     fi
     # The wrapper runs wasm-bindgen-test-runner as a child: stop both.
     pkill -P "$serve_pid" 2>/dev/null
@@ -191,15 +195,7 @@ for wasm in "${wasms[@]}"; do
         failed=1
         continue
     fi
-    python3 - "$work/$name.html" <<'PY'
-import html, re, sys
-page = open(sys.argv[1]).read()
-m = re.search(r'<pre id="output">(.*?)</pre>', page, re.S)
-out = html.unescape(m.group(1)).strip() if m else ""
-print(out or "   no test output in the dumped page")
-sys.exit(0 if re.search(r"^test result: ok\.", out, re.M) else 1)
-PY
-    [ $? -eq 0 ] || failed=1
+    [ $status -eq 0 ] || failed=1
 done
 rm -rf "$work"
 if [ $matched -eq 0 ]; then
