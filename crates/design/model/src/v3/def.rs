@@ -179,7 +179,9 @@ pub enum PropType {
     /// A token of this kind (`color`, `length`, `number`).
     Token(String),
     List(Box<PropType>),
-    Record(BTreeMap<String, PropType>),
+    /// Fields by name, in the order declared: the studio's controls and the
+    /// generated struct follow it.
+    Record(OrderedMap<PropType>),
     /// An event called with these argument types.
     Event(Vec<PropType>),
 }

@@ -288,7 +288,9 @@ a browser. Nothing else to run.
   the project's token set and themes. The upload the page gets holds the
   file, every project component it places, the app it runs under, the
   token set, the themes and the framework manifest, and the page watches
-  every file under `design/`.
+  every file under `design/`. It also holds `field_order`, the declared
+  order of the root's record fields, which the sorted JSON of the
+  definitions loses.
 - **Copy for your agent.** The settings pane's head, the error alert and a
   format 1 or 2 file each copy a reference naming the file and definition,
   an app by its own name (with its theme and mode, Light + dark as
@@ -300,8 +302,8 @@ a browser. Nothing else to run.
   field with the prop's limits, segments or a select (`choice`, the picked
   theme's `tone` members, `token`), a searchable list of lucide names or of
   the project's images (`icon`, `image`; any other text is taken too), the
-  fields of a `record`, and a `list` of items that open one at a time. A
-  value set there goes to every render and is kept for that file while the
+  fields of a `record` in their declared order, and a `list` of items that
+  open one at a time. A value set there goes to every render and is kept for that file while the
   page is open; **Reset** returns one prop to unset and **Reset all** every
   prop and event. A screen or app has no props; **Placed here** lists the
   project components the open file places.

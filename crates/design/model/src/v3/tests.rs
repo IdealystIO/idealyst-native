@@ -857,3 +857,23 @@ fn a_path_that_could_mean_two_components_is_an_error_naming_both() {
     }
     assert!(could_mean("kit::Pill", ["kit::Pill"]).is_empty());
 }
+
+/// Review finding 18: a record's fields were sorted by name when a file was
+/// read, so an edit saved them back sorted. They keep their declared order
+/// through a load, the ops `design_edit` applies and the save.
+#[test]
+fn regression_review_18_record_fields_keep_their_declared_order() {
+    // Text, not `json!`, whose objects sort their keys.
+    let row = Definition::load(
+        r#"{"format": 3, "kind": "component", "name": "Row",
+            "props": [{"name": "people", "type": {"list": {"record": {"name": "text", "age": "number", "pet": {"record": {"nick": "text", "kind": "text"}}}}}, "default": {"list": []}}],
+            "body": []}"#,
+    )
+    .expect("loads");
+    let next = apply(&row, &[Op::SetField { field: "doc".into(), value: json!("People.") }]).expect("applies");
+    let saved = next.save();
+    let fields = &saved[saved.find("\"record\"").expect("the record")..];
+    let at = |key: &str| fields.find(&format!("\"{key}\":")).unwrap_or_else(|| panic!("no {key} in {saved}"));
+    assert!(at("name") < at("age") && at("nick") < at("kind"), "{saved}");
+    assert_eq!(Definition::load(&saved).unwrap(), next);
+}

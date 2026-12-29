@@ -519,6 +519,8 @@ pub(crate) fn source_files3(root: &Path, path: &str) -> Vec<PathBuf> {
 ///   places, directly or through another (an app: every route's screen and
 ///   theirs), keyed as the interpreter names them: a screen by its file
 ///   path, a component by `app::<Name>`;
+/// - `"field_order"`: the root's record fields in declared order
+///   ([`field_order`]), which the sorted JSON of `definitions` loses;
 /// - `"app"`: the app file the definition runs under (its routes, for
 ///   `navigate` and links, and its themes), or `null`;
 /// - `"tokens"`: the token set, or `null`; `"themes"`: the theme files
@@ -608,8 +610,8 @@ fn upload3(root: &Path, path: &str, catalogued: &Catalogued, seat: Option<u32>) 
         }
         return Err(Refusal { error: problems.join("\n"), problems: once });
     }
-    let root_key = match project.files.get(roots[0]) {
-        Some(File::Definition(d)) => key(roots[0], d),
+    let (root_key, root) = match project.files.get(roots[0]) {
+        Some(File::Definition(d)) => (key(roots[0], d), d),
         _ => return Err(Refusal::file("file", roots[0], format!("{}: not a definition under design/", roots[0]))),
     };
     // The app's themes, else every theme; each with the bases it extends,
@@ -642,6 +644,7 @@ fn upload3(root: &Path, path: &str, catalogued: &Catalogued, seat: Option<u32>) 
         "kind": project.files.get(path).map(|f| f.kind()),
         "root": root_key,
         "definitions": definitions,
+        "field_order": field_order(root),
         "app": app,
         "tokens": project.token_set().map(|(_, t)| t),
         "themes": themes,
@@ -656,6 +659,22 @@ fn upload3(root: &Path, path: &str, catalogued: &Catalogued, seat: Option<u32>) 
         return Err(Refusal::file("size", path, format!("{path}: the design and what it uses exceed {} bytes", stock::MAX_BYTES)));
     }
     Ok(body)
+}
+
+/// Each of the root's record props' fields in declared order, nested as the
+/// types are (`[[field, nested | null]]`, a list's being its item's). The
+/// definitions go through `serde_json::Value`, whose objects sort their
+/// keys, and the studio draws a control per field in declared order.
+fn field_order(def: &design_model::v3::Definition) -> Json {
+    fn of(ty: &design_model::v3::PropType) -> Json {
+        use design_model::v3::PropType;
+        match ty {
+            PropType::Record(fields) => fields.iter().map(|(k, t)| json!([k, of(t)])).collect(),
+            PropType::List(item) => of(item),
+            _ => Json::Null,
+        }
+    }
+    Json::Object(def.props.iter().map(|p| (p.name.clone(), of(&p.ty))).filter(|(_, order)| !order.is_null()).collect())
 }
 
 /// The JSON files under `dir` a design could be (`target`, `node_modules`
@@ -1241,6 +1260,24 @@ pub(crate) mod tests {
         assert_eq!(u["themes"][0]["name"], "brand");
         assert_eq!(u["tokens"]["name"], "AppTokens");
         assert!(u["manifest"]["primitives"].is_array());
+        Ok(())
+    }
+
+    /// Review finding 18: a record's fields reached the studio sorted by
+    /// name. The upload carries their declared order.
+    #[test]
+    fn regression_review_18_the_upload_carries_record_field_order() -> Result<()> {
+        // Text, not `json!`, whose objects sort their keys.
+        let component = r#"{"format": 3, "kind": "component", "name": "Row", "props": [
+            {"name": "people", "type": {"list": {"record": {"name": "text", "age": "number", "pet": {"record": {"nick": "text", "kind": "text"}}}}}, "default": {"list": []}},
+            {"name": "title", "type": "text", "default": {"text": ""}}
+        ], "body": [{"id": "t", "c": "text", "props": {"content": {"prop": "title"}}}]}"#;
+        let project = Project::new(&[("design/row.component.json", component.to_string())]);
+        let mut events = project.events("design/row.component.json");
+        let (name, event) = read_event(&mut events)?;
+        assert_eq!(name, "revision", "{event}");
+        let pet = json!([["nick", null], ["kind", null]]);
+        assert_eq!(upload(&event)["field_order"], json!({"people": [["name", null], ["age", null], ["pet", pet]]}));
         Ok(())
     }
 

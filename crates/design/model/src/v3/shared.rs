@@ -226,12 +226,12 @@ impl<'a> Walk<'a> {
             (PropType::Choice(x), PropType::Choice(y)) => (Shape::Keys(x.clone()), Shape::Keys(y.clone())),
             (PropType::List(x), PropType::List(y)) => match (&**x, &**y) {
                 (PropType::Record(x), PropType::Record(y)) => {
-                    for (field, a) in x {
+                    for (field, a) in x.iter() {
                         let Some(b) = y.get(field) else { continue };
-                        let sub = |s: &Slot| Slot { def: s.def.clone(), path: vec![s.path[0].clone(), field.clone()] };
+                        let sub = |s: &Slot| Slot { def: s.def.clone(), path: vec![s.path[0].clone(), field.to_string()] };
                         self.pass(sub(&from), a, sub(&to), b, node, prop);
                     }
-                    (Shape::Fields(x.keys().cloned().collect()), Shape::Fields(y.keys().cloned().collect()))
+                    (Shape::Fields(x.keys().map(str::to_string).collect()), Shape::Fields(y.keys().map(str::to_string).collect()))
                 }
                 (x, y) => return self.pass(from, x, to, y, node, prop),
             },

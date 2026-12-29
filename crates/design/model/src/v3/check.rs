@@ -232,7 +232,7 @@ impl Ty {
             PropType::Tone(g) => Ty::Tone(Some(g.clone())),
             PropType::Token(k) => Ty::Token(Some(k.clone())),
             PropType::List(t) => Ty::List(Box::new(Ty::of(t))),
-            PropType::Record(fields) => Ty::Record(fields.iter().map(|(k, v)| (k.clone(), Ty::of(v))).collect()),
+            PropType::Record(fields) => Ty::Record(fields.iter().map(|(k, v)| (k.to_string(), Ty::of(v))).collect()),
             PropType::Event(args) => Ty::Event(args.iter().map(Ty::of).collect()),
         }
     }

@@ -848,7 +848,12 @@ impl Design3 {
         let root_key = v["root"].as_str().unwrap_or_default();
         let root = v["definitions"][root_key].clone();
         let props = if kind == "component" {
-            root["props"].as_array().into_iter().flatten().filter_map(HarnessProp::read).collect()
+            let read = root["props"].as_array().into_iter().flatten().filter_map(HarnessProp::read);
+            read.map(|mut p| {
+                p.ty.order_fields(&v["field_order"][p.name.as_str()]);
+                p
+            })
+            .collect()
         } else {
             Vec::new()
         };
@@ -1077,6 +1082,24 @@ impl Ty {
             ("record", Json::Object(fields)) => Ty::Record(fields.iter().map(|(k, t)| (k.clone(), Ty::read(t))).collect()),
             ("event", args) => Ty::Event(types(args)),
             _ => Ty::Unknown,
+        }
+    }
+
+    /// Put each record's fields in the upload's `field_order`
+    /// (`[[field, nested | null]]`, a list's being its item's): the props'
+    /// own JSON has them sorted by name.
+    fn order_fields(&mut self, order: &Json) {
+        match self {
+            Ty::List(item) => item.order_fields(order),
+            Ty::Record(fields) => {
+                let Some(order) = order.as_array() else { return };
+                let at = |name: &str| order.iter().position(|o| o[0] == name).unwrap_or(order.len());
+                fields.sort_by_key(|(name, _)| at(name));
+                for (name, ty) in fields {
+                    ty.order_fields(&order.get(at(name)).map_or(Json::Null, |o| o[1].clone()));
+                }
+            }
+            _ => {}
         }
     }
 

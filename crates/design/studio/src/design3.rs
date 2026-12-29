@@ -1432,6 +1432,21 @@ mod tests {
         assert_eq!(m.request()["props"], json!({}));
     }
 
+    /// Review finding 18: a record's fields were drawn by letter (`age`
+    /// before `name`). They follow the upload's `field_order`, nested
+    /// records included.
+    #[test]
+    fn regression_review_18_record_fields_keep_their_declared_order() {
+        let props = json!([{"name": "who", "type": {"record": {"name": "text", "age": "number", "pet": {"record": {"nick": "text", "kind": "text"}}}}}]);
+        let mut source: Json = serde_json::from_str(&upload(props, json!([]))).expect("an upload");
+        source["field_order"] = json!({"who": [["name", null], ["age", null], ["pet", [["nick", null], ["kind", null]]]]});
+        let m = Mounted::new(&source.to_string());
+        let texts = m.texts();
+        let at = |name: &str| texts.iter().position(|t| t == name).unwrap_or_else(|| panic!("no {name} in {texts:?}"));
+        assert!(at("name") < at("age") && at("age") < at("pet"), "{texts:?}");
+        assert!(at("nick") < at("kind"), "{texts:?}");
+    }
+
     /// Required number, text and image samples, made from names.
     #[test]
     fn samples_are_made_from_names_and_stay_in_limits() {

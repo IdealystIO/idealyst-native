@@ -71,7 +71,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use design_manifest::{Manifest, PropKind};
 use design_model::v3::check::{literal_number, number_prop_type};
 use design_model::v3::shared::{axes, bound_axis};
-use design_model::v3::{shared_types, Action, Definition, Expr, Literal, Node, NodeKind, PropDecl, PropType, SharedTypes, StyleBinding, TemplatePart};
+use design_model::v3::{shared_types, Action, Definition, Expr, Literal, Node, NodeKind, OrderedMap, PropDecl, PropType, SharedTypes, StyleBinding, TemplatePart};
 use serde_json::Value as Json;
 
 use super::events::{own_type, param_name, payload, typed, Incoming, Loops, RustType};
@@ -739,9 +739,9 @@ impl Gen<'_> {
     }
 
     /// A struct for a record; `what` starts its doc line.
-    fn record_struct(&mut self, ty: &str, fields: &BTreeMap<String, PropType>, what: &str, at: &str) -> Option<()> {
+    fn record_struct(&mut self, ty: &str, fields: &OrderedMap<PropType>, what: &str, at: &str) -> Option<()> {
         let mut lines = Vec::new();
-        for (name, fty) in fields {
+        for (name, fty) in fields.iter() {
             if !names::is_ident(name) {
                 self.err(at, format!("the record field `{name}` is not an identifier"));
                 return None;
