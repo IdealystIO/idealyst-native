@@ -2628,7 +2628,8 @@ runs the existing tests of the crates it touches.
 | WP-X2 (#4078) | done: `Event<T>`, `handler!`, preview control and remote codec; reviewed: rework in WP-R5 | 26bc1580e, dd7c1062c, 2a39c83ea |
 | WP-X4 (#4080) | done: declarative events, `#[declarative_fn]`, `DeclarativeFnEntry`; closes G-8 and G-12; adds `DeclarativeCallsEntry` (9.1); reviewed: rework in WP-R6 | 5f1a49f6d, 7ca9b2a76, 479ed573a, c448152c6 |
 | WP-R4 (#4119) | done (added in 0.6.3): `#[component]` names the handles, each arm is emitted once (D-39's third rule) | 15f6910a7 |
-| WP-R5 (#4126), WP-R6 (#4120, #4121, #4122) | added in 0.6.3; not started | |
+| WP-R5 (#4126) | done (added in 0.6.3): a required event a bundle doesn't send fails the component; only the framework's `handler!` is read as one | 7d6106a04 |
+| WP-R6 (#4120, #4121, #4122) | added in 0.6.3; not started | |
 | WP-X3, WP-X5 to WP-X10 | added in 0.6.0 (12.2b); LumiTask #4079, #4081 to #4086; not started | |
 
 ### 12.1 Phase 0: framework gaps (before phase 1, small)
