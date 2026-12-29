@@ -33,6 +33,17 @@ extern "C" {
     /// that doesn't listen (the drop page) leaves it undefined.
     #[wasm_bindgen(catch, js_namespace=parent)]
     fn design_event(child: &JsValue, event: String) -> Result<(), JsValue>;
+    /// After a format-3 frame draws: `{"visible": bool}`, whether there is
+    /// anything to see. Caught, as [`design_event`].
+    #[wasm_bindgen(catch, js_namespace=parent)]
+    fn design_drawn(child: &JsValue, drawn: String) -> Result<(), JsValue>;
+    /// `new Function(argument, body)`, in this frame.
+    #[wasm_bindgen(js_name=Function)]
+    type Script;
+    #[wasm_bindgen(constructor, js_class="Function")]
+    fn new(argument: &str, body: &str) -> Script;
+    #[wasm_bindgen(method)]
+    fn call(this: &Script, this_arg: &JsValue, argument: &JsValue) -> JsValue;
     #[wasm_bindgen(thread_local_v2,js_name=window)]
     static CHILD: JsValue;
     /// This frame's window and its address, read for the `mode` the page
@@ -43,6 +54,52 @@ extern "C" {
     type FrameLocation;
     #[wasm_bindgen(method, getter)]
     fn search(this: &FrameLocation) -> String;
+}
+
+/// Calls its argument once the page has drawn, and again whenever an image
+/// or other resource finishes loading (its size is then known).
+const AFTER_DRAW: &str = "const run = () => requestAnimationFrame(() => requestAnimationFrame(report)); \
+    if (!report.listening) { report.listening = true; document.addEventListener('load', run, true) } run()";
+
+/// The body measured as [`crate::v3::Drawn`] trees, as JSON. The body and
+/// root element's own paint is the page's background, not the design's.
+const MEASURE: &str = r#"
+const clear = c => c === 'transparent' || c === 'rgba(0, 0, 0, 0)'
+const media = ['IMG','SVG','VIDEO','CANVAS','INPUT','TEXTAREA','SELECT','IFRAME']
+const walk = el => {
+  const style = getComputedStyle(el)
+  if (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity) === 0) return {hidden: true}
+  const box = el.getBoundingClientRect()
+  const text = [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())
+  const painted = el !== document.body && (!clear(style.backgroundColor) || style.backgroundImage !== 'none' || style.boxShadow !== 'none' ||
+    ['Top','Right','Bottom','Left'].some(k => parseFloat(style['border' + k + 'Width']) > 0 && !clear(style['border' + k + 'Color'])))
+  return {width: box.width, height: box.height, content: text || media.includes(el.tagName.toUpperCase()) || painted,
+    children: [...el.children].map(walk)}
+}
+return JSON.stringify(walk(document.body))
+"#;
+
+/// Tell the page whether the frame has anything to see (S-6), once it has
+/// drawn.
+fn report_drawn() {
+    thread_local! {
+        static REPORT: std::cell::OnceCell<JsValue> = const { std::cell::OnceCell::new() };
+    }
+    let report = REPORT.with(|r| {
+        r.get_or_init(|| {
+            Closure::<dyn Fn()>::new(|| {
+                let json = Script::new("", MEASURE).call(&JsValue::NULL, &JsValue::NULL);
+                let Some(drawn) = json.as_string().and_then(|j| serde_json::from_str::<crate::v3::Drawn>(&j).ok()) else { return };
+                let visible = crate::v3::visible(&drawn);
+                CHILD.with(|child| {
+                    let _ = design_drawn(child, json!({"visible": visible}).to_string());
+                })
+            })
+            .into_js_value()
+        })
+        .clone()
+    });
+    Script::new("report", AFTER_DRAW).call(&JsValue::NULL, &report);
 }
 
 /// The `mode` in this frame's address, if any: the studio mounts one frame
@@ -387,6 +444,10 @@ fn load_v3(input: &str) -> Result<Element, String> {
     });
     let frame = crate::v3::Frame::new(&request, on_emit)?;
     let body = frame.view();
+    if frame.seat().is_some() {
+        // The seat is on the theme's background.
+        Script::new("", "document.body.style.background = 'var(--color-background, transparent)'").call(&JsValue::NULL, &JsValue::NULL);
+    }
     let name = frame.name();
     let title = match frame.showing() {
         Some((theme, mode)) => format!("Format 3 · theme {theme} · {mode} · {name}"),
@@ -409,6 +470,7 @@ fn load_v3(input: &str) -> Result<Element, String> {
     let revise = Closure::<dyn Fn(String) -> String>::new(move |source: String| {
         let answer = revising.revise(&source).to_string();
         runtime_shared::host::request_flush();
+        report_drawn();
         answer
     })
     .into_js_value();
@@ -420,9 +482,11 @@ fn load_v3(input: &str) -> Result<Element, String> {
         };
         // A call from the page the backend never sees: commit its writes.
         runtime_shared::host::request_flush();
+        report_drawn();
         answer.to_string()
     })
     .into_js_value();
     CHILD.with(|child| design_ready_v3(child, json!({"title": title, "notes": [], "format": 3}).to_string(), inspect, revise, control));
+    report_drawn();
     Ok(body)
 }

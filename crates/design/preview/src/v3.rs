@@ -9,7 +9,7 @@
 //! ran against (a wasm build doesn't generate one). [`Upload::parse`]
 //! reads it; [`Frame`] draws it and takes the page's controls.
 //!
-//! A frame holds three things the page changes in place, so a change keeps
+//! A frame holds four things the page changes in place, so a change keeps
 //! the drawing's state and scroll:
 //! - **the mode**: `light`, `dark` or `system` (or any mode by name), as
 //!   `ThemeHandle::select` installs it: `update_tokens` with the tokens
@@ -17,11 +17,21 @@
 //! - **the theme**, from those the upload offers, as `ThemeHandle::set_theme`;
 //! - **the root's props**: the studio's harness (§5.2, D-15). Each is a
 //!   literal in the model's own form (`{"bool": true}`); a prop the harness
-//!   doesn't set takes its default.
+//!   doesn't set takes its default;
+//! - **the root's events** (`{"events": {name: bool}}`): `true` binds a
+//!   listener, so `is_set` of the event reads true; `false` leaves it unset
+//!   and unheard. An event not named is unset but still reported; a required
+//!   event is always bound.
 //!
 //! Every `emit` at the root goes to the page as `{"event", "args"}`, args
 //! as model literals: the harness logs it and, for an event with
-//! `updates`, holds the value it reports.
+//! `updates`, holds the value it reports. A call the interpreter can't make
+//! (a Rust function, an unregistered action) goes to the page as
+//! `{"call", "args"}` each time it runs.
+//!
+//! In the studio a component is drawn in a **seat** (the upload's `seat`,
+//! in pixels of padding); `design_preview`'s upload has none. The page asks
+//! whether a drawing has anything to see with [`visible`].
 //!
 //! A new revision of the upload ([`Frame::revise`]) is put in place when
 //! the app's routes are the same; the theme is re-installed with only the
@@ -37,6 +47,7 @@ use design_live::v3::{self as live, DefinitionView, Host, Revision, V};
 use design_manifest::Manifest;
 use design_model::v3::{self, App, DefaultMode, Definition, Library, Literal, PropType, ResolvedTheme, Theme, TokenSet};
 use runtime_core::{signal, ui, Element, Signal};
+use runtime_shared::{FlexDirection, Length, StyleRules, StyleSheet, Tokenized};
 use serde::Deserialize;
 use serde_json::{json, Value as Json};
 
@@ -61,6 +72,8 @@ pub struct Upload {
     pub offered: Vec<String>,
     /// The theme a fresh drawing starts in.
     pub theme: Option<String>,
+    /// The padding around a component in the studio, if any.
+    pub seat: Option<f32>,
     pub manifest: Rc<Manifest>,
 }
 
@@ -77,6 +90,8 @@ struct Raw {
     #[serde(default)]
     offered: Vec<String>,
     theme: Option<String>,
+    #[serde(default)]
+    seat: Option<f32>,
     manifest: Manifest,
 }
 
@@ -98,6 +113,7 @@ impl Upload {
             themes: raw.themes,
             offered: raw.offered,
             theme: raw.theme,
+            seat: raw.seat,
             manifest: Rc::new(raw.manifest),
         })
     }
@@ -141,7 +157,7 @@ impl Upload {
     /// What a drawn frame was built for: a revision that changes it is
     /// drawn in a fresh frame.
     fn shape(&self) -> Json {
-        json!({"kind": self.kind, "path": self.path, "app": self.app.as_ref().map(|a| (&a.routes, a.navigator.clone()))})
+        json!({"kind": self.kind, "path": self.path, "seat": self.seat, "app": self.app.as_ref().map(|a| (&a.routes, a.navigator.clone()))})
     }
 }
 
@@ -202,8 +218,33 @@ pub fn literal(v: &V) -> Json {
     }
 }
 
+/// One rendered element as the page measured it, for [`visible`].
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Drawn {
+    #[serde(default)]
+    pub width: f64,
+    #[serde(default)]
+    pub height: f64,
+    /// It shows something of its own: text, an image or control, a fill,
+    /// border or shadow.
+    #[serde(default)]
+    pub content: bool,
+    /// Not rendered (`display: none`, `visibility: hidden`, fully
+    /// transparent), with everything in it.
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(default)]
+    pub children: Vec<Drawn>,
+}
+
+/// Whether `drawn` or anything in it can be seen (S-6): something of its own
+/// with an area.
+pub fn visible(drawn: &Drawn) -> bool {
+    !drawn.hidden && ((drawn.content && drawn.width > 0.0 && drawn.height > 0.0) || drawn.children.iter().any(visible))
+}
+
 /// What the page asks a frame for at load: the upload, the route, and the
-/// mode, theme and props it starts with.
+/// mode, theme, props and events it starts with.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Request {
     pub source: String,
@@ -212,6 +253,8 @@ pub struct Request {
     pub theme: Option<String>,
     #[serde(default)]
     pub props: BTreeMap<String, Json>,
+    #[serde(default)]
+    pub events: BTreeMap<String, bool>,
 }
 
 /// The mode `choice` names in `theme`: `system`, `light` or `dark` (the
@@ -246,6 +289,8 @@ pub struct Frame {
     /// The harness's props as the page gave them, re-read against each
     /// revision's declarations.
     given: RefCell<BTreeMap<String, Json>>,
+    /// Which root events the page bound or unbound.
+    events: Signal<BTreeMap<String, bool>>,
     theme: RefCell<Option<(String, ThemeHandle)>>,
     /// The mode chosen by the page, kept across theme switches.
     mode: RefCell<Option<String>>,
@@ -255,7 +300,8 @@ pub struct Frame {
 impl Frame {
     /// Build the frame for `request`, installing its theme. Call inside the
     /// frame's world, before anything renders. `on_emit` hears each root
-    /// `emit` as `{"event", "args"}`.
+    /// `emit` as `{"event", "args"}` and each call that can't run as
+    /// `{"call", "args"}`.
     pub fn new(request: &Request, on_emit: Rc<dyn Fn(Json)>) -> Result<Rc<Frame>, String> {
         let upload = Upload::parse(&request.source)?;
         let screen = upload.screen(request.route.as_deref())?;
@@ -288,6 +334,7 @@ impl Frame {
             revision: signal(rev),
             props: signal(props),
             given: RefCell::new(request.props.clone()),
+            events: signal(request.events.clone()),
             theme: RefCell::new(installed),
             mode: RefCell::new(request.mode.clone()),
             on_emit,
@@ -298,9 +345,14 @@ impl Frame {
     /// route (`back` to the one before); a slot function or a navigate
     /// outside an app is noted by the interpreter.
     pub fn view(self: &Rc<Self>) -> Element {
-        let emit = self.on_emit.clone();
+        let report = |key: &'static str| -> Rc<dyn Fn(&str, &[V])> {
+            let emit = self.on_emit.clone();
+            Rc::new(move |name: &str, args: &[V]| emit(json!({key: name, "args": args.iter().map(literal).collect::<Vec<_>>()})))
+        };
         let host = Host {
-            on_emit: Some(Rc::new(move |name: &str, args: &[V]| emit(json!({"event": name, "args": args.iter().map(literal).collect::<Vec<_>>()})))),
+            on_emit: Some(report("event")),
+            on_call: Some(report("call")),
+            events: Some(self.events.read_only()),
             ..Host::default()
         };
         if self.upload.borrow().kind == "app" {
@@ -315,7 +367,18 @@ impl Frame {
         let revision = self.revision.read_only();
         let props = self.props.read_only();
         let manifest = self.upload.borrow().manifest.clone();
-        ui! { DefinitionView(revision = revision, manifest = manifest, props = props, host = host) }
+        let drawing = ui! { DefinitionView(revision = revision, manifest = manifest, props = props, host = host) };
+        match self.seat() {
+            Some(padding) => ui! { view(style = seat_style(padding), test_id = "design-seat") { drawing } },
+            None => drawing,
+        }
+    }
+
+    /// The padding this frame draws its component in: only a component sits
+    /// in a seat; screens and apps are edge to edge.
+    pub fn seat(&self) -> Option<f32> {
+        let upload = self.upload.borrow();
+        upload.seat.filter(|_| upload.kind == "component")
     }
 
     /// Go to route `id`, or `back`.
@@ -357,7 +420,8 @@ impl Frame {
         self.upload.borrow().definitions.get(&root).map(|d| d.nodes().iter().map(|n| n.id.clone()).collect()).unwrap_or_default()
     }
 
-    /// A control from the page: `{"mode"}`, `{"theme"}` and/or `{"props"}`.
+    /// A control from the page: `{"mode"}`, `{"theme"}`, `{"props"}` and/or
+    /// `{"events"}`.
     /// Answers `{}` or `{"error"}`. Nothing rebuilds: modes and themes
     /// write tokens, props write the root's prop signal.
     pub fn control(&self, message: &Json) -> Json {
@@ -382,6 +446,12 @@ impl Frame {
             let given: BTreeMap<String, Json> = serde_json::from_value(given.clone()).map_err(|e| format!("props: {e}"))?;
             *self.given.borrow_mut() = given;
             self.reprop();
+        }
+        if let Some(events) = message.get("events") {
+            let events: BTreeMap<String, bool> = serde_json::from_value(events.clone()).map_err(|e| format!("events: {e}"))?;
+            if self.events.peek() != events {
+                self.events.set(events);
+            }
         }
         Ok(())
     }
@@ -476,6 +546,19 @@ impl Frame {
         self.reprop();
         json!({"notes": []})
     }
+}
+
+/// The seat's padding. Its background is the page's to paint.
+fn seat_style(padding: f32) -> Rc<StyleSheet> {
+    let side = Some(Tokenized::Literal(Length::Px(padding)));
+    Rc::new(StyleSheet::r#static(StyleRules {
+        padding_top: side.clone(),
+        padding_right: side.clone(),
+        padding_bottom: side.clone(),
+        padding_left: side,
+        flex_direction: Some(FlexDirection::Column),
+        ..Default::default()
+    }))
 }
 
 #[cfg(test)]

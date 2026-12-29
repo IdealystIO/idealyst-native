@@ -11,6 +11,19 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **The design preview's data for the studio** (`design-mcp`, `design-live`;
+  spec 3868 S-1 to S-8, #4149). The studio's live upload now draws a
+  component with 24 px of padding (`design_preview` draws it edge to edge,
+  as before). `/live/project` entries gain `name`, `format`, `errors` and
+  `revision`, and list the token set and theme files apart; `problem` events
+  gain `problems` records; uploads gain `resolved` theme values. A frame's
+  `control` binds or unbinds a component's events (`{"events": {…}}`),
+  reports calls it can't make (`{"call", "args"}`) and says whether it drew
+  anything (`design_drawn`). A component's *required* events are now always
+  bound, so `is_set` of one reads true in a preview. New in `design-live`:
+  `v3::Host::events` and `v3::Host::on_call`. A struct literal of `Host`
+  without `..Default::default()` no longer compiles.
+
 - **A focused `host-winit` window animates at its display's refresh rate**
   (`host-winit`; #4141). `raf_loop` and `after_animation_frame` were paced by
   a fixed 16 ms timer, about 60 Hz on a 120 Hz display. On macOS 14+ a

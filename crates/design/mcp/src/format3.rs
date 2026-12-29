@@ -472,13 +472,73 @@ pub fn report(project: &Project, path: &str, catalogued: &Catalogued) -> (String
     match project.files.get(path) {
         None => {
             let why = project.unreadable.get(path).cloned().unwrap_or_else(|| "not a design file under design/".into());
-            return (format!("{path}: {why}"), true);
+            let problem = unreadable(&project.root, path, &why);
+            return Checked { text: format!("{path}: {why}"), errors: true, problems: vec![problem] };
         }
         Some(File::Definition(def)) => {
             let scope = project.scope(path, catalogued);
+/// One finding of a check as a record (S-4): what the studio lists.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct Problem {
+    /// `error` or `warning`.
+    pub severity: &'static str,
+    /// The check's stable slug (`unknown-token`); `json` or `format` for a
+    /// file that doesn't read.
+    pub rule: String,
+    /// The project-relative file it is in.
+    pub file: String,
+    /// The node it is about, and the prop or entry in it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    /// Where the parser stopped, for a file that isn't JSON.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub col: Option<usize>,
+    pub message: String,
+}
+
+impl Problem {
+    pub fn is_error(&self) -> bool {
+        self.severity == "error"
+    }
+
+    /// An error about `file` as a whole.
+    pub fn file_error(rule: &str, file: &str, message: impl Into<String>) -> Problem {
+        Problem { severity: "error", rule: rule.into(), file: file.into(), node: None, at: None, line: None, col: None, message: message.into() }
+    }
+}
+
+/// Why `path` doesn't read, as a record: `why` is the loader's reason. A
+/// file that isn't JSON is placed by line and column.
+pub fn unreadable(root: &Path, path: &str, why: &str) -> Problem {
+    let syntax = std::fs::read_to_string(root.join(path)).ok().and_then(|t| serde_json::from_str::<Json>(&t).err());
+    match syntax {
+        Some(e) => Problem { line: Some(e.line()), col: Some(e.column()), ..Problem::file_error("json", path, why) },
+        None => Problem::file_error("format", path, why),
+    }
+}
+
+/// A file's check: the text an agent reads, the same findings as records,
+/// and whether any is an error.
+#[derive(Clone, Debug)]
+pub struct Checked {
+    pub text: String,
+    pub errors: bool,
+    pub problems: Vec<Problem>,
+}
+
             notes.push(format!("Tokens and tone groups from {}.", scope.view.note));
             found.extend(v3::check(def, manifest(), &scope).into_iter().map(here));
         }
+    let c = check(project, path, catalogued);
+    (c.text, c.errors)
+}
+
+/// [`report`], with each finding also as a [`Problem`].
+pub fn check(project: &Project, path: &str, catalogued: &Catalogued) -> Checked {
         Some(File::Tokens(set)) => {
             found.extend(set.check(manifest()).into_iter().map(here));
             // A token set change reaches every theme that fills it.
@@ -522,7 +582,146 @@ pub fn report(project: &Project, path: &str, catalogued: &Catalogued) -> (String
     for note in notes {
         out += &format!("\n{note}");
     }
-    (out, errors > 0)
+    let problems = found
+        .into_iter()
+        .map(|(file, d)| Problem {
+            severity: if d.severity == Severity::Error { "error" } else { "warning" },
+            rule: d.code,
+            file: if file.is_empty() { path.to_owned() } else { file },
+            node: d.node,
+            at: d.at,
+            line: None,
+            col: None,
+            message: d.message,
+        })
+        .collect();
+    Checked { text: out, errors: errors > 0, problems }
+}
+
+/// Theme `name` resolved for the studio (S-3), with where each value comes
+/// from: `{"name", "extends", "default_mode": "system" | <mode>, "modes":
+/// [{"name", "scheme", "values": {<token>: {"value", "theme", "derive"?}}}],
+/// "kinds", "groups", "problems"}`. `value` is the token's value in that
+/// mode (a model literal), `theme` the theme in the `extends` chain that set
+/// it (or its formula), `derive` that formula. A theme that can't be
+/// resolved at all has only `name`, `extends` and `problems`.
+///
+/// The values are [`v3::resolve`]'s; only the attribution is worked out
+/// here.
+pub fn resolved_theme(project: &Project, name: &str) -> Json {
+    let lib = project.library();
+    let (resolved, diags) = v3::resolve(name, &lib, manifest());
+    let file = project.themes().find(|(_, t)| t.name == name).map(|(p, _)| p.to_owned()).unwrap_or_default();
+    let problems: Vec<Problem> = diags
+        .into_iter()
+        .map(|d| Problem {
+            severity: if d.severity == Severity::Error { "error" } else { "warning" },
+            rule: d.code,
+            file: file.clone(),
+            node: d.node,
+            at: d.at,
+            line: None,
+            col: None,
+            message: d.message,
+        })
+        .collect();
+    // Base first, as the resolver merges them.
+    let mut chain: Vec<&Theme> = Vec::new();
+    let mut next = Some(name.to_owned());
+    while let Some(n) = next.take() {
+        let Some((_, t)) = project.themes().find(|(_, t)| t.name == n) else { break };
+        if chain.iter().any(|c| c.name == t.name) {
+            break;
+        }
+        chain.push(t);
+        next = t.extends.clone();
+    }
+    chain.reverse();
+    let extends = chain.last().and_then(|t| t.extends.clone());
+    let Some(resolved) = resolved else {
+        return json!({"name": name, "extends": extends, "problems": problems});
+    };
+    let mut derive: v3::OrderedMap<(&str, &str)> = Default::default();
+    for t in &chain {
+        for (key, formula) in t.derive.iter() {
+            derive.insert(key, (formula.as_str(), t.name.as_str()));
+        }
+    }
+    let modes: Vec<Json> = resolved
+        .modes
+        .iter()
+        .map(|mode| {
+            // Who set each value: a mode's own entry beats a shared one.
+            let mut shared: BTreeMap<String, &str> = BTreeMap::new();
+            let mut own: BTreeMap<String, &str> = BTreeMap::new();
+            for t in &chain {
+                let by = t.name.as_str();
+                shared.extend(t.tokens.keys().map(|k| (k.clone(), by)));
+                for (g, group) in t.tones.iter() {
+                    for (member, values) in group.members.iter() {
+                        shared.extend(values.keys().map(|k| (v3::derive::tone_token(g, member, k), by)));
+                    }
+                }
+                if let Some(m) = t.modes.get(&mode.name) {
+                    own.extend(m.tokens.keys().map(|k| (k.clone(), by)));
+                    for (g, members) in &m.tones {
+                        for (member, values) in members {
+                            own.extend(values.keys().map(|k| (v3::derive::tone_token(g, member, k), by)));
+                        }
+                    }
+                }
+            }
+            let values: serde_json::Map<String, Json> = mode
+                .values
+                .iter()
+                .map(|(token, value)| {
+                    let entry = match own.get(token).or_else(|| shared.get(token)) {
+                        Some(theme) => json!({"value": value, "theme": theme}),
+                        // The later of the formulas that cover it wins, as
+                        // in the resolver.
+                        None => match derive.iter().filter(|(key, _)| covers(key, token, &resolved)).last() {
+                            Some((_, (formula, theme))) => json!({"value": value, "theme": theme, "derive": formula}),
+                            None => json!({"value": value}),
+                        },
+                    };
+                    (token.clone(), entry)
+                })
+                .collect();
+            json!({"name": mode.name, "scheme": mode.scheme, "values": values})
+        })
+        .collect();
+    let default_mode = match &resolved.default_mode {
+        v3::DefaultMode::System => "system".to_owned(),
+        v3::DefaultMode::Mode(m) => m.clone(),
+    };
+    let groups: serde_json::Map<String, Json> =
+        resolved.groups.iter().map(|(g, t)| (g.clone(), json!({"members": t.members, "tokens": t.tokens}))).collect();
+    json!({
+        "name": name,
+        "extends": extends,
+        "default_mode": default_mode,
+        "modes": modes,
+        "kinds": resolved.kinds,
+        "groups": groups,
+        "problems": problems,
+    })
+}
+
+/// Whether `derive` key `key` (a token, or `group.member-or-*.token`)
+/// computes `token`.
+fn covers(key: &str, token: &str, theme: &ResolvedTheme) -> bool {
+    let mut parts = key.split('.');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(t), None, _) => t == token,
+        (Some(group), Some(member), Some(part)) => {
+            let members = match member {
+                "*" => theme.groups.get(group).map(|g| g.members.clone()).unwrap_or_default(),
+                m => vec![m.to_owned()],
+            };
+            members.iter().any(|m| v3::derive::tone_token(group, m, part) == token)
+        }
+        _ => false,
+    }
 }
 
 fn lines(found: &[(String, Diagnostic)]) -> String {

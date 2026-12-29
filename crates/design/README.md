@@ -319,6 +319,35 @@ in [`mcp/src/live.rs`](mcp/src/live.rs).
 The sections headed Format 2 describe format-2 models, which
 `design_preview` still takes. `design_new` and
 `design_edit` no longer write them.
+### What the server and renderer give the page
+
+The data behind the studio design (spec 3868 §5.15, S-1 to S-8). The
+current page reads only part of it.
+
+- **The file list** (`/live/project`). Each design entry also has `name`,
+  `format`, `errors` and `revision` (it changes on each save). The token set
+  and theme files are listed apart, each with its problems and, for a theme,
+  its resolved values.
+- **Theme values.** A format-3 upload carries `resolved`: for every offered
+  theme, each mode's values, which theme of the `extends` chain set each one
+  and the `derive` formula of a computed one.
+- **Problems.** A `problem` event also carries `problems`, one record per
+  finding (`severity`, `rule`, `file`, `node` or `line`/`col`, `message`),
+  warnings included.
+- **Events.** A frame's `control` takes `{"events": {name: bool}}`. `true`
+  binds a listener to the component's optional event (its `is_set` reads
+  true), `false` leaves it unset and unheard, and a required event is always
+  bound. A frame starts with the optional events unbound unless its request
+  binds them, which is also how `design_preview` draws.
+- **Calls.** A call the interpreter can't make (a Rust function, an action
+  it doesn't register) reaches the page as `{"call", "args"}` each time it
+  runs.
+- **Nothing to see.** After each draw a frame reports `{"visible": bool}` to
+  the page's `design_drawn` hook: whether anything in it shows with an area.
+- **Seat.** The studio's upload draws a component with 24 px of padding on
+  the theme's background. Screens, apps and `design_preview` are edge to
+  edge.
+
 
 Open the hosted kit page. Choose or drop a single JSON file and select
 Phone (390), Desktop (1280) or Fit. The browser reads the file locally.

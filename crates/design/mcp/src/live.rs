@@ -15,9 +15,19 @@
 //!   files under the project, and the project's canonical directory, which
 //!   is how [`serves`] tells this project's server from another's.
 //! - `/live/project`: a `text/event-stream` of `models` events, data
-//!   `{"models", "written"}`: the list (first event, and whenever it
-//!   changes) and the files written since the last event, which the studio
-//!   follows. An `assets` event, data `{"assets": [...]}` (the `GET
+//!   `{"models", "written", "themes"}`: the list (first event, and whenever
+//!   it changes) and the designs written since the last event, which the
+//!   studio follows. A `models` entry is `{"path", "kind"}` plus `name` and
+//!   `format` as the file gives them, `errors` (the number of errors its
+//!   check finds; format-3 files under `design/` and files that aren't
+//!   JSON) and `revision`, the file's modification time in milliseconds, so
+//!   it changes on each save and survives a restart. `themes` lists the
+//!   token set and theme files apart, so they are never "written" designs to
+//!   follow: `{"path", "kind": "tokens" | "theme", "name"?, "format"?,
+//!   "revision", "errors", "problems"}`, `"unreadable": true` for one that
+//!   doesn't load, and on a theme that loads `"resolved"`
+//!   ([`design_mcp::format3::resolved_theme`], without its problems) and
+//!   `"default": true` on the project's default. An `assets` event, data `{"assets": [...]}` (the `GET
 //!   /assets?list` shape), comes after the first `models` event and again
 //!   whenever an image under `assets/` is added, changed or removed, by an
 //!   upload or anything else, so every open studio refreshes its panel.
@@ -42,7 +52,12 @@
 //!   (`"format": 3`: the definition, the components it places, the token
 //!   set, the themes and the manifest). A
 //!   `problem` event's data is `{"revision", "path", "error"}`: why the files
-//!   can't be drawn now (unreadable JSON, a missing screen, a failed check).
+//!   can't be drawn now (unreadable JSON, a missing screen, a failed check),
+//!   with `problems`, the same findings as records
+//!   ([`design_mcp::format3::Problem`]: `severity`, `rule`, `file`, `node` /
+//!   `at` or `line` / `col`, `message`), warnings included. A format-3
+//!   upload here carries `"seat"`: the padding the renderer draws a
+//!   component in (`design_preview` draws the same upload without it).
 //!   The first event describes the files as they are; each later one, a
 //!   change. A problem never ends the stream, so the next good save draws.
 //!
@@ -63,7 +78,7 @@
 //! platform watcher and costs one `stat` per file per [`POLL`]; a design
 //! is a handful of files.
 
-use design_mcp::format3::Catalogued;
+use design_mcp::format3::{self, Catalogued, Problem};
 use std::io::Write as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -90,6 +105,10 @@ const POLL: Duration = Duration::from_millis(200);
 /// How long an event stream stays silent before it writes a comment line:
 /// a write to a closed browser tab fails, which ends the stream's thread.
 const HEARTBEAT: Duration = Duration::from_secs(15);
+
+/// The padding, in CSS pixels, around a component drawn in the studio
+/// (§5.15 UI-3, S-8). Screens and apps are drawn edge to edge.
+const SEAT: u32 = 24;
 
 /// The most design files `/live` lists, and how deep it looks for them.
 const MAX_LISTED: usize = 500;
@@ -189,7 +208,7 @@ impl Site {
                 let _ = request.respond(Response::from_string(body).with_header(json_header()));
             }
             "/live/project" => self.stream(request, |site| {
-                let mut watch = ProjectWatch::new(site.service.stock_root().ok());
+                let mut watch = ProjectWatch::new(site.service.stock_root().ok(), catalogued(&site.service));
                 move || watch.poll()
             }),
             "/" => self.studio_page(request),
@@ -384,7 +403,7 @@ impl Watch {
         self.seen = now;
         let body = match snapshot(&self.service, &self.path) {
             Ok(source) => json!({"source": source}),
-            Err(error) => json!({"error": error}),
+            Err(refusal) => json!({"error": refusal.error, "problems": refusal.problems}),
         };
         // A save that leaves the design as it was (a touch, a no-op edit)
         // sends nothing.
@@ -404,30 +423,53 @@ impl Watch {
 /// The kind `/live/project` gives a design file that no longer parses.
 const UNREADABLE: &str = "unreadable";
 
+/// Why a design can't be drawn: the text, and the findings as records.
+pub(crate) struct Refusal {
+    pub(crate) error: String,
+    pub(crate) problems: Vec<Problem>,
+}
+
+impl Refusal {
+    fn file(rule: &str, file: &str, error: impl Into<String>) -> Refusal {
+        let error = error.into();
+        Refusal { problems: vec![Problem::file_error(rule, file, error.clone())], error }
+    }
+}
+
 /// The upload for `path`, checked as the page checks it before drawing, or
 /// why it can't be drawn.
-fn snapshot(service: &DesignService, path: &str) -> Result<String, String> {
+fn snapshot(service: &DesignService, path: &str) -> Result<String, Refusal> {
     if path.is_empty() {
-        return Err("no design file chosen".into());
+        return Err(Refusal::file("file", path, "no design file chosen"));
     }
     if service.file(path).is_ok_and(|f| !f.exists()) {
-        return Err(format!("{path} no longer exists (deleted or moved)"));
+        return Err(Refusal::file("missing", path, format!("{path} no longer exists (deleted or moved)")));
     }
     if let Ok(root) = service.stock_root() {
         if is_format3(&root.join(path)) {
-            return source3(&root, path, &catalogued(service));
+            return upload3(&root, path, &catalogued(service), Some(SEAT));
         }
     }
-    let source = service.stock_source(path, false).map_err(|e| format!("{e:#}"))?;
-    let vocab = service.stock_vocab().map_err(|e| format!("{e:#}"))?;
-    let (app, models) = stock::open(&source)?;
+    let source = service.stock_source(path, false).map_err(|e| broken(service, path, format!("{e:#}")))?;
+    let vocab = service.stock_vocab().map_err(|e| Refusal::file("kit", path, format!("{e:#}")))?;
+    let (app, models) = stock::open(&source).map_err(|e| Refusal::file("check", path, e))?;
     for (i, model) in models.iter().enumerate() {
         if let Err(e) = stock::check(model, &vocab, false, &Default::default()) {
             let file = app.as_ref().map_or(path, |a| a.routes[i].screen.as_str());
-            return Err(format!("{file}: {e}"));
+            return Err(Refusal::file("check", file, format!("{file}: {e}")));
         }
     }
     Ok(source)
+}
+
+/// A format-2 path's refusal, placed by line and column when the file isn't
+/// JSON.
+fn broken(service: &DesignService, path: &str, error: String) -> Refusal {
+    let problem = match service.stock_root() {
+        Ok(root) if service.file(path).is_ok() => format3::unreadable(&root, path, &error),
+        _ => Problem::file_error("file", path, error.clone()),
+    };
+    Refusal { error, problems: vec![problem] }
 }
 
 /// Whether `file` is a format-3 design (`"format": 3`). A file that doesn't
@@ -483,8 +525,18 @@ pub(crate) fn source_files3(root: &Path, path: &str) -> Vec<PathBuf> {
 ///   the first);
 /// - `"manifest"`: the framework manifest the check ran against. The
 ///   renderer is handed it because a wasm build doesn't generate one.
+/// - `"resolved"`: each offered theme's values per mode, with where each
+///   came from ([`format3::resolved_theme`]);
+/// - `"seat"`: only in the studio's upload (see the module docs), else
+///   `null`.
 pub(crate) fn source3(root: &Path, path: &str, catalogued: &Catalogued) -> Result<String, String> {
-    use design_mcp::format3::{self, File, PROJECT_PREFIX};
+    upload3(root, path, catalogued, None).map_err(|r| r.error)
+}
+
+/// [`source3`], drawn in a `seat`, with the check's findings as records
+/// when it can't be.
+fn upload3(root: &Path, path: &str, catalogued: &Catalogued, seat: Option<u32>) -> Result<String, Refusal> {
+    use design_mcp::format3::{File, PROJECT_PREFIX};
     use design_model::v3::{DefKind, Definition, NodeKind};
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -492,16 +544,22 @@ pub(crate) fn source3(root: &Path, path: &str, catalogued: &Catalogued) -> Resul
     let (app, roots): (Option<&design_model::v3::App>, Vec<&str>) = match project.files.get(path) {
         Some(File::Definition(_)) => (project.app_for(path), vec![path]),
         Some(File::App(a)) => (Some(a), a.routes.iter().map(|r| r.screen.as_str()).collect()),
-        Some(other) => return Err(format!("{path} is a {} file: open a screen, component or app to see it drawn", other.kind())),
-        None => return Err(format!("{path}: {}", project.unreadable.get(path).cloned().unwrap_or_else(|| "not a design file under design/".into()))),
+        Some(other) => return Err(Refusal::file("kind", path, format!("{path} is a {} file: open a screen, component or app to see it drawn", other.kind()))),
+        None => {
+            let why = project.unreadable.get(path).cloned().unwrap_or_else(|| "not a design file under design/".into());
+            return Err(Refusal { error: format!("{path}: {why}"), problems: vec![format3::unreadable(root, path, &why)] });
+        }
     };
     // The opened file's check first, then each definition the drawing
     // reaches, so a broken component it places is named.
     let mut problems = Vec::new();
-    let (report, errors) = format3::report(&project, path, catalogued);
+    let mut records: Vec<Problem> = Vec::new();
+    let checked_file = format3::check(&project, path, catalogued);
+    let errors = checked_file.errors;
     if errors {
-        problems.push(report);
+        problems.push(checked_file.text);
     }
+    records.extend(checked_file.problems);
     let by_path: BTreeMap<String, (&str, &Definition)> =
         project.definitions().map(|(p, d)| (format!("{PROJECT_PREFIX}{}", d.name), (p, d))).collect();
     let key = |file: &str, d: &Definition| if d.kind == DefKind::Screen { file.to_owned() } else { format!("{PROJECT_PREFIX}{}", d.name) };
@@ -513,7 +571,7 @@ pub(crate) fn source3(root: &Path, path: &str, catalogued: &Catalogued) -> Resul
             Some(File::Definition(d)) => queue.push((file.to_string(), d)),
             // The app's own check names a route whose screen is missing.
             _ if errors => {}
-            _ => return Err(format!("{file}: not a definition under design/")),
+            _ => return Err(Refusal::file("file", file, format!("{file}: not a definition under design/"))),
         }
     }
     while let Some((file, def)) = queue.pop() {
@@ -522,10 +580,11 @@ pub(crate) fn source3(root: &Path, path: &str, catalogued: &Catalogued) -> Resul
             continue;
         }
         if checked.insert(file.clone()) {
-            let (report, errors) = format3::report(&project, &file, catalogued);
-            if errors {
-                problems.push(format!("{file} (used by {path}): {report}"));
+            let used = format3::check(&project, &file, catalogued);
+            if used.errors {
+                problems.push(format!("{file} (used by {path}): {}", used.text));
             }
+            records.extend(used.problems);
         }
         for node in def.nodes() {
             if let Some(NodeKind::Component(c)) = node.kind() {
@@ -534,14 +593,22 @@ pub(crate) fn source3(root: &Path, path: &str, catalogued: &Catalogued) -> Resul
                 }
             }
         }
-        definitions.insert(name, serde_json::to_value(def).map_err(|e| e.to_string())?);
+        definitions.insert(name, serde_json::to_value(def).map_err(|e| Refusal::file("format", &file, e.to_string()))?);
     }
     if !problems.is_empty() {
-        return Err(problems.join("\n"));
+        // An app's check covers its screens, which are checked again as the
+        // drawing reaches them: each finding once.
+        let mut once: Vec<Problem> = Vec::new();
+        for p in records {
+            if !once.contains(&p) {
+                once.push(p);
+            }
+        }
+        return Err(Refusal { error: problems.join("\n"), problems: once });
     }
     let root_key = match project.files.get(roots[0]) {
         Some(File::Definition(d)) => key(roots[0], d),
-        _ => return Err(format!("{}: not a definition under design/", roots[0])),
+        _ => return Err(Refusal::file("file", roots[0], format!("{}: not a definition under design/", roots[0]))),
     };
     // The app's themes, else every theme; each with the bases it extends,
     // so the renderer resolves them alone.
@@ -579,10 +646,12 @@ pub(crate) fn source3(root: &Path, path: &str, catalogued: &Catalogued) -> Resul
         "offered": offered,
         "theme": start,
         "manifest": format3::manifest(),
+        "resolved": offered.iter().map(|n| format3::resolved_theme(&project, n)).collect::<Vec<_>>(),
+        "seat": seat.filter(|_| matches!(project.files.get(path), Some(File::Definition(d)) if d.kind == DefKind::Component)),
     })
     .to_string();
     if body.len() > stock::MAX_BYTES {
-        return Err(format!("{path}: the design and what it uses exceed {} bytes", stock::MAX_BYTES));
+        return Err(Refusal::file("size", path, format!("{path}: the design and what it uses exceed {} bytes", stock::MAX_BYTES)));
     }
     Ok(body)
 }
@@ -644,6 +713,85 @@ pub(crate) fn design_files(root: &Path) -> Vec<(String, PathBuf)> {
     files.into_iter().filter(|(_, file, _)| model_kind(file).is_some()).map(|(relative, file, _)| (relative, file)).collect()
 }
 
+/// The two lists a `models` event carries for the JSON files found under
+/// `root` (`kinds` is each one's [`model_kind`]): the designs (S-1) and the
+/// token and theme files (S-2).
+fn listing(root: &Path, kinds: &Kinds, catalogued: &Catalogued) -> (Vec<Json>, Vec<Json>) {
+    use design_mcp::format3::{File, Project, THEMES_DIR, TOKENS_FILE};
+    let project = Project::load(root);
+    let entry = |path: &str, kind: &str, stamp: &Stamp| {
+        let value = std::fs::read_to_string(root.join(path)).ok().and_then(|t| serde_json::from_str::<Json>(&t).ok());
+        let mut entry = json!({"path": path, "kind": kind});
+        if let Some(name) = value.as_ref().and_then(|v| v["name"].as_str()) {
+            entry["name"] = json!(name);
+        }
+        if let Some(format) = value.as_ref().and_then(|v| v["format"].as_u64()) {
+            entry["format"] = json!(format);
+        }
+        if let Some(revision) = stamp.and_then(|(t, _)| t.duration_since(SystemTime::UNIX_EPOCH).ok()) {
+            entry["revision"] = json!(revision.as_millis() as u64);
+        }
+        (entry, value)
+    };
+
+    let mut models = Vec::new();
+    for (path, (stamp, kind)) in kinds {
+        let Some(kind) = kind else { continue };
+        let (mut entry, value) = entry(path, kind, stamp);
+        let problems = if project.files.contains_key(path) {
+            Some(format3::check(&project, path, catalogued).problems)
+        } else {
+            // A file that isn't JSON; a format-1 or 2 design has no check.
+            value.is_none().then(|| vec![format3::unreadable(root, path, "not JSON")])
+        };
+        if let Some(problems) = problems {
+            entry["errors"] = json!(problems.iter().filter(|p| p.is_error()).count());
+        }
+        models.push(entry);
+    }
+
+    let default = project
+        .apps()
+        .find_map(|(_, a)| a.starting_theme(&project))
+        .or_else(|| project.themes().map(|(_, t)| t.name.clone()).min());
+    let mut themes = Vec::new();
+    for (path, (stamp, _)) in kinds {
+        let path = path.as_str();
+        let (kind, why) = match (project.files.get(path), project.unreadable.get(path)) {
+            (Some(File::Tokens(_)), _) => ("tokens", None),
+            (Some(File::Theme(_)), _) => ("theme", None),
+            (None, Some(why)) if path == TOKENS_FILE => ("tokens", Some(why)),
+            (None, Some(why)) if path.strip_prefix(THEMES_DIR).is_some_and(|r| r.starts_with('/')) => ("theme", Some(why)),
+            _ => continue,
+        };
+        let (mut entry, _) = entry(path, kind, stamp);
+        let problems = match why {
+            Some(why) => {
+                entry["unreadable"] = json!(true);
+                vec![format3::unreadable(root, path, why)]
+            }
+            None => format3::check(&project, path, catalogued).problems,
+        };
+        entry["errors"] = json!(problems.iter().filter(|p| p.is_error()).count());
+        entry["problems"] = json!(problems);
+        if let Some(File::Theme(theme)) = project.files.get(path) {
+            let mut resolved = format3::resolved_theme(&project, &theme.name);
+            if let Some(fields) = resolved.as_object_mut() {
+                fields.remove("problems");
+            }
+            entry["resolved"] = resolved;
+            if default.as_deref() == Some(theme.name.as_str()) {
+                entry["default"] = json!(true);
+            }
+        }
+        themes.push(entry);
+    }
+    (models, themes)
+}
+
+/// Each JSON file's stamp and [`model_kind`], by relative path.
+type Kinds = std::collections::BTreeMap<String, (Stamp, Option<String>)>;
+
 fn list_models(root: &Path, found: &mut Vec<Json>) {
     let mut files = Vec::new();
     json_files(root, root, 0, &mut files);
@@ -654,11 +802,13 @@ fn list_models(root: &Path, found: &mut Vec<Json>) {
     }
 }
 
-/// What one project stream has sent: each JSON file's stamp and kind, and
-/// each image's stamp.
+/// What one project stream has sent: each JSON file's stamp and kind, the
+/// lists last sent, and each image's stamp.
 struct ProjectWatch {
     root: Option<PathBuf>,
-    known: std::collections::BTreeMap<String, (Stamp, Option<String>)>,
+    catalogued: Catalogued,
+    known: Kinds,
+    sent: Option<(Vec<Json>, Vec<Json>)>,
     images: Option<Vec<(PathBuf, Stamp)>>,
     started: bool,
     last_poll: Option<Instant>,
@@ -672,8 +822,8 @@ struct ProjectWatch {
 const PROJECT_POLL: Duration = Duration::from_millis(500);
 
 impl ProjectWatch {
-    fn new(root: Option<PathBuf>) -> Self {
-        ProjectWatch { root, known: Default::default(), images: None, started: false, last_poll: None, pending: Default::default() }
+    fn new(root: Option<PathBuf>, catalogued: Catalogued) -> Self {
+        ProjectWatch { root, catalogued, known: Default::default(), sent: None, images: None, started: false, last_poll: None, pending: Default::default() }
     }
 
     fn poll(&mut self) -> Option<(&'static str, String)> {
@@ -726,17 +876,21 @@ impl ProjectWatch {
             };
             next.insert(relative, (stamp, kind));
         }
-        let listed = |m: &std::collections::BTreeMap<String, (Stamp, Option<String>)>| {
-            m.iter().filter_map(|(p, (_, k))| Some((p.clone(), k.clone()?))).collect::<Vec<_>>()
-        };
-        let changed = !self.started || listed(&self.known) != listed(&next);
+        // Checking every file costs more than the walk: only when a stamp
+        // moved.
+        let moved = !self.started || self.known.iter().map(|(p, (s, _))| (p, s)).ne(next.iter().map(|(p, (s, _))| (p, s)));
         self.known = next;
         self.started = true;
-        if !changed && written.is_empty() {
+        if !moved {
             return None;
         }
-        let models: Vec<Json> = listed(&self.known).into_iter().map(|(path, kind)| json!({"path": path, "kind": kind})).collect();
-        Some(("models", json!({"models": models, "written": written}).to_string()))
+        let lists = listing(root, &self.known, &self.catalogued);
+        if self.sent.as_ref() == Some(&lists) && written.is_empty() {
+            return None;
+        }
+        let data = json!({"models": lists.0, "written": written, "themes": lists.1}).to_string();
+        self.sent = Some(lists);
+        Some(("models", data))
     }
 }
 
@@ -1329,13 +1483,156 @@ pub(crate) mod tests {
         }
     }
 
+    /// The entry for `path` in a list the project stream sent.
+    fn find<'a>(list: &'a Json, path: &str) -> &'a Json {
+        list.as_array().into_iter().flatten().find(|e| e["path"] == path).unwrap_or_else(|| panic!("{path} in {list}"))
+    }
+
+    /// S-1: a list entry carries `name`, `format`, `errors` and `revision`,
+    /// and `revision` changes on a save.
+    #[test]
+    fn s1_a_list_entry_carries_name_format_errors_and_revision() -> Result<()> {
+        let mut files = showcase();
+        files.push(("design/old.screen.json", settings("Old")));
+        let project = Project::new(&files);
+        let mut events = project.events_at("/live/project");
+        let first = read_named(&mut events, "models")?;
+        let card = find(&first["models"], "design/card.component.json").clone();
+        assert_eq!((card["name"].clone(), card["format"].clone(), card["errors"].clone()), (json!("Card"), json!(3), json!(0)), "{card}");
+        assert!(card["revision"].as_u64().is_some_and(|r| r > 0), "{card}");
+        let old = find(&first["models"], "design/old.screen.json");
+        assert_eq!(old["format"], 2);
+        assert!(old.get("errors").is_none(), "no check for format 2: {old}");
+
+        let broken = showcase()[3].1.replace("color-surface", "color-nowhere");
+        project.write("design/card.component.json", &broken);
+        let second = read_named(&mut events, "models")?;
+        let saved = find(&second["models"], "design/card.component.json");
+        assert!(saved["errors"].as_u64().unwrap() > 0, "{saved}");
+        assert!(saved["revision"].as_u64() > card["revision"].as_u64(), "{saved} after {card}");
+        assert_eq!(second["written"], json!(["design/card.component.json"]));
+        Ok(())
+    }
+
+    /// S-2: the token set and themes are listed apart, each with its own
+    /// problems, and writing one never names a design to follow.
+    #[test]
+    fn s2_token_and_theme_files_are_listed_with_their_problems() -> Result<()> {
+        let project = Project::new(&showcase());
+        let mut events = project.events_at("/live/project");
+        let first = read_named(&mut events, "models")?;
+        assert!(first["models"].as_array().unwrap().iter().all(|m| !["tokens", "theme"].contains(&m["kind"].as_str().unwrap())), "{first}");
+        let tokens = find(&first["themes"], "design/tokens.json");
+        assert_eq!((tokens["kind"].clone(), tokens["name"].clone(), tokens["errors"].clone()), (json!("tokens"), json!("AppTokens"), json!(0)));
+        let brand = find(&first["themes"], "design/themes/brand.theme.json");
+        assert_eq!((brand["kind"].clone(), brand["default"].clone()), (json!("theme"), json!(true)), "{brand}");
+        assert_eq!(brand["problems"], json!([]));
+        assert!(brand["resolved"]["modes"][0]["values"].is_object(), "{brand}");
+
+        let theme = showcase()[1].1.replace("\"color-surface\"", "\"color-nowhere\"");
+        project.write("design/themes/brand.theme.json", &theme);
+        let second = read_named(&mut events, "models")?;
+        assert_eq!(second["written"], json!([]), "a theme is not a design to follow");
+        let brand = find(&second["themes"], "design/themes/brand.theme.json");
+        assert!(brand["errors"].as_u64().unwrap() > 0, "{brand}");
+        assert!(brand["problems"].to_string().contains("color-nowhere"), "{brand}");
+
+        project.write("design/themes/brand.theme.json", "{\n  \"format\": 3,");
+        let third = read_named(&mut events, "models")?;
+        let brand = find(&third["themes"], "design/themes/brand.theme.json");
+        assert_eq!((brand["unreadable"].clone(), brand["problems"][0]["rule"].clone()), (json!(true), json!("json")), "{brand}");
+        assert_eq!(brand["problems"][0]["line"], 2);
+        Ok(())
+    }
+
+    /// S-3: an upload gives every offered theme's values per mode, a derived
+    /// value's formula and the theme that set each.
+    #[test]
+    fn s3_an_upload_gives_each_themes_values_with_formula_and_source() {
+        let mut files = showcase();
+        files.retain(|(p, _)| *p != "design/showcase.app.json");
+        let night = json!({"format": 3, "kind": "theme", "name": "night", "extends": "brand",
+            "modes": {"light": {"tokens": {"color-surface": {"color": "#EEEEEE"}}}},
+            "derive": {"color-text-muted": "mix(color-text, color-surface, 50%)"}});
+        files.push(("design/themes/night.theme.json", night.to_string()));
+        // The formula computes a token the base leaves unset.
+        let mut brand: Json = serde_json::from_str(&files[1].1).unwrap();
+        for mode in brand["modes"].as_object_mut().unwrap().values_mut() {
+            mode["tokens"].as_object_mut().unwrap().remove("color-text-muted");
+        }
+        files[1].1 = brand.to_string();
+        let tokens: Json = serde_json::from_str(&files[0].1).unwrap();
+        assert!(tokens["groups"]["color"]["text_muted"].is_string(), "the fixture's token: {tokens}");
+
+        let project = Project::new(&files);
+        let source = source3(project.dir.path(), "design/card.component.json", &Default::default()).unwrap();
+        let u: Json = serde_json::from_str(&source).unwrap();
+        let themes = u["resolved"].as_array().unwrap();
+        assert_eq!(themes.iter().map(|t| t["name"].clone()).collect::<Vec<_>>(), [json!("brand"), json!("night")]);
+        let night = &themes[1];
+        assert_eq!(night["extends"], "brand");
+        let light = night["modes"].as_array().unwrap().iter().find(|m| m["name"] == "light").unwrap();
+        let values = &light["values"];
+        assert_eq!(values["color-surface"], json!({"value": {"color": "#EEEEEE"}, "theme": "night"}));
+        assert_eq!(values["color-text"]["theme"], "brand");
+        assert_eq!(values["color-text-muted"]["derive"], "mix(color-text, color-surface, 50%)");
+        assert_eq!(values["color-text-muted"]["theme"], "night");
+        assert!(values["color-text-muted"]["value"]["color"].as_str().unwrap().starts_with('#'));
+    }
+
+    /// S-4: a warning and an error arrive as two records.
+    #[test]
+    fn s4_a_warning_and_an_error_arrive_as_two_records() -> Result<()> {
+        let bad = json!({"format": 3, "kind": "component", "name": "Bad",
+            "body": [{"id": "root", "c": "view", "children": [
+                {"id": "words", "c": "text", "props": {"content": {"text": "Typed in"}}},
+                {"id": "gone", "c": "no_such_primitive"}]}]});
+        let mut files = showcase();
+        files.push(("design/bad.component.json", bad.to_string()));
+        let project = Project::new(&files);
+        let (name, event) = read_event(&mut project.events("design/bad.component.json"))?;
+        assert_eq!(name, "problem", "{event}");
+        let problems = event["problems"].as_array().unwrap();
+        let of = |severity: &str| problems.iter().find(|p| p["severity"] == severity).unwrap_or_else(|| panic!("a {severity}: {event}"));
+        for p in [of("error"), of("warning")] {
+            assert_eq!(p["file"], "design/bad.component.json", "{p}");
+            assert!(p["rule"].as_str().is_some_and(|r| !r.is_empty()) && p["message"].is_string(), "{p}");
+        }
+        assert_eq!((of("error")["node"].clone(), of("warning")["node"].clone()), (json!("gone"), json!("words")), "{event}");
+        assert!(event["error"].as_str().unwrap().contains("no_such_primitive"), "the text stays: {event}");
+
+        project.write("design/bad.component.json", "{\n  oops");
+        let (_, event) = read_event(&mut project.events("design/bad.component.json"))?;
+        let p = &event["problems"][0];
+        assert_eq!((p["line"].clone(), p["rule"].clone()), (json!(2), json!("json")), "{event}");
+        Ok(())
+    }
+
+    /// S-8: the studio's upload seats a component; `design_preview`'s upload
+    /// and a screen's don't.
+    #[test]
+    fn s8_only_the_studios_component_upload_has_a_seat() -> Result<()> {
+        let project = Project::new(&showcase());
+        let seat = |path: &str| -> Result<Json> {
+            let (_, event) = read_event(&mut project.events(path))?;
+            Ok(upload(&event)["seat"].clone())
+        };
+        assert_eq!(seat("design/card.component.json")?, 24);
+        assert_eq!(seat("design/home.screen.json")?, Json::Null);
+        assert_eq!(seat("design/showcase.app.json")?, Json::Null);
+        let still = source3(project.dir.path(), "design/card.component.json", &Default::default()).map_err(anyhow::Error::msg)?;
+        assert_eq!(serde_json::from_str::<Json>(&still)?["seat"], Json::Null);
+        Ok(())
+    }
+
     #[test]
     fn project_stream_lists_designs_and_names_the_file_just_written() -> Result<()> {
         let project = Project::new(&[("design/settings.screen.json", settings("Settings")), ("package.json", "{}".into())]);
         let mut events = project.events_at("/live/project");
         let (name, first) = read_event(&mut events)?;
         assert_eq!(name, "models", "the design list comes first");
-        assert_eq!(first["models"], json!([{"path":"design/settings.screen.json","kind":"screen"}]), "JSON that isn't a design is left out");
+        let listed: Vec<_> = first["models"].as_array().unwrap().iter().map(|m| (m["path"].clone(), m["kind"].clone())).collect();
+        assert_eq!(listed, [(json!("design/settings.screen.json"), json!("screen"))], "JSON that isn't a design is left out");
         assert_eq!(first["written"], json!([]));
 
         project.write("design/profile.screen.json", &settings("Profile"));
@@ -1350,7 +1647,8 @@ pub(crate) mod tests {
         // A save that breaks a design keeps it in the list, marked.
         project.write("design/settings.screen.json", "{\"format\":2,");
         let broken = read_named(&mut events, "models")?;
-        assert!(broken["models"].as_array().unwrap().contains(&json!({"path":"design/settings.screen.json","kind":"unreadable"})), "{broken}");
+        let entry = find(&broken["models"], "design/settings.screen.json");
+        assert_eq!((entry["kind"].clone(), entry["errors"].clone()), (json!("unreadable"), json!(1)), "{broken}");
         Ok(())
     }
 

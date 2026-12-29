@@ -251,3 +251,111 @@ fn an_app_frame_navigates_between_its_routes() {
     m.h.flush();
     assert_eq!(m.frame.name(), "About");
 }
+
+fn upload_of(kind: &str, name: &str, def: Json) -> Json {
+    json!({
+        "format": 3, "path": "design/x.component.json", "kind": kind, "root": name,
+        "definitions": {name: def},
+        "app": null, "tokens": fixture("tokens.json"), "themes": [fixture("brand.theme.json")],
+        "offered": ["brand"], "theme": "brand", "manifest": manifest(),
+    })
+}
+
+fn badge_upload() -> Json {
+    upload_of("component", "app::Badge", fixture("badge.component.json"))
+}
+
+/// S-5: Badge's remove button is there when the page binds `on_remove`, and
+/// gone again when it sends `false`.
+#[test]
+fn s5_control_binds_and_unbinds_a_root_event() {
+    let m = mount(request(badge_upload(), BTreeMap::new()));
+    let remove = || Robot::new().find_all(Query::test_id("remove")).len();
+    assert_eq!(remove(), 0, "an optional event nobody bound is unset");
+    assert_eq!(m.control(json!({"events": {"on_remove": true}})), json!({}));
+    assert_eq!(remove(), 1);
+    let button = Robot::new().find(Query::test_id("remove")).expect("the button");
+    m.h.world.enter(|| Robot::new().click(&button)).unwrap();
+    m.h.flush();
+    assert_eq!(*m.emitted.borrow(), [json!({"event": "on_remove", "args": []})]);
+    assert_eq!(m.control(json!({"events": {"on_remove": false}})), json!({}));
+    assert_eq!(remove(), 0, "`false` leaves the event unset");
+    assert!(m.control(json!({"events": {"on_remove": "yes"}}))["error"].as_str().unwrap().contains("events"));
+}
+
+/// S-5: the frame can be asked to start with a listener bound.
+#[test]
+fn s5_a_frame_starts_with_the_events_the_request_binds() {
+    let events = BTreeMap::from([("on_remove".to_string(), true)]);
+    let _m = mount(Request { events, ..request(badge_upload(), BTreeMap::new()) });
+    assert_eq!(Robot::new().find_all(Query::test_id("remove")).len(), 1);
+}
+
+/// S-5: a required event is always bound, and `false` for an optional one
+/// that emits without `is_set` reaches nobody.
+#[test]
+fn s5_required_events_stay_bound_and_an_unbound_one_is_not_heard() {
+    let def = |optional: bool| {
+        json!({"format": 3, "kind": "component", "name": "Go",
+            "props": [{"name": "on_go", "type": {"event": []}, "optional": optional}],
+            "body": [{"id": "root", "c": "view", "children": [
+                {"id": "set", "if": {"is_set": {"prop": "on_go"}}, "then": [{"id": "bound", "c": "view"}]},
+                {"id": "go", "c": "pressable", "props": {"on_click": {"emit": "on_go"}}}]}]})
+    };
+    for (optional, heard) in [(false, 1), (true, 0)] {
+        let m = mount(request(upload_of("component", "app::Go", def(optional)), BTreeMap::new()));
+        m.control(json!({"events": {"on_go": false}}));
+        assert_eq!(Robot::new().find_all(Query::test_id("bound")).len(), heard, "optional: {optional}");
+        let go = Robot::new().find(Query::test_id("go")).expect("the pressable");
+        m.h.world.enter(|| Robot::new().click(&go)).unwrap();
+        m.h.flush();
+        assert_eq!(m.emitted.borrow().len(), heard, "optional: {optional}");
+    }
+}
+
+/// S-6: what counts as something to see.
+#[test]
+fn s6_a_drawing_is_visible_only_with_content_that_has_an_area() {
+    let tree = |v: Json| visible(&serde_json::from_value::<Drawn>(v).unwrap());
+    // A Badge with an empty label: boxes with nothing in them.
+    assert!(!tree(json!({"width": 390, "height": 0, "children": [{"width": 390, "height": 0, "content": true}]})));
+    assert!(!tree(json!({"width": 390, "height": 48, "children": [{"width": 16, "height": 24}]})));
+    assert!(tree(json!({"width": 390, "height": 48, "children": [{"width": 16, "height": 24, "content": true}]})));
+    assert!(!tree(json!({"width": 390, "height": 48, "children": [
+        {"hidden": true, "children": [{"width": 16, "height": 24, "content": true}]}]})));
+    // An overlay outside a zero-high root is still seen.
+    assert!(tree(json!({"width": 390, "height": 0, "children": [{"width": 100, "height": 40, "content": true}]})));
+}
+
+/// S-7: a call the interpreter can't make reaches the page each time it
+/// runs, with its arguments.
+#[test]
+fn s7_a_call_the_interpreter_cant_make_reaches_the_page_each_time() {
+    let def = json!({"format": 3, "kind": "component", "name": "Save",
+        "body": [{"id": "save", "c": "pressable", "props": {"on_click": [
+            {"call": "app::actions::save", "args": [{"text": "a1"}]}]}}]});
+    let m = mount(request(upload_of("component", "app::Save", def), BTreeMap::new()));
+    let save = Robot::new().find(Query::test_id("save")).expect("the pressable");
+    for _ in 0..2 {
+        m.h.world.enter(|| Robot::new().click(&save)).unwrap();
+        m.h.flush();
+    }
+    let call = json!({"call": "app::actions::save", "args": [{"text": "a1"}]});
+    assert_eq!(*m.emitted.borrow(), [call.clone(), call]);
+}
+
+/// S-8: with a `seat` a component sits in 24 px of padding; without one, or
+/// for a screen, it is drawn edge to edge.
+#[test]
+fn s8_a_component_is_drawn_in_the_uploads_seat() {
+    let seated = |mut upload: Json, seat: Json| {
+        upload["seat"] = seat;
+        let m = mount(request(upload, BTreeMap::new()));
+        let seats = Robot::new().find_all(Query::test_id("design-seat")).len();
+        (seats, m.frame.seat())
+    };
+    assert_eq!(seated(badge_upload(), json!(24)), (1, Some(24.0)));
+    assert_eq!(seated(badge_upload(), Json::Null), (0, None));
+    let screen = json!({"format": 3, "kind": "screen", "name": "Home", "body": [{"id": "body", "c": "view"}]});
+    assert_eq!(seated(upload_of("screen", "design/x.component.json", screen), json!(24)), (0, None));
+}
