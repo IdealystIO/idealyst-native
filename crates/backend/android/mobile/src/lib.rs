@@ -302,6 +302,11 @@ mod live_setters_source_tests;
 /// `imp/style.rs` + `imp/mod.rs`.
 mod z_index_policy;
 
+/// Icon fill rule → `Path.FillType`. Un-gated like `z_index_policy`; the JNI
+/// half lives in `imp/primitives/icon.rs`.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod icon_fill_policy;
+
 #[cfg(not(target_os = "android"))]
 mod stub;
 

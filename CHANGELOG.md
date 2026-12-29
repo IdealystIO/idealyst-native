@@ -7717,6 +7717,10 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Android icons follow `IconData::fill_rule`** (`backend-android-mobile`
+  patch; #4032). An even-odd glyph filled as non-zero there, so its holes
+  were filled in.
+
 - **`idealyst init` no longer overwrites existing files without `--force`**
   (`idealyst-cli` patch; #4073). Its check named a hand-kept subset of what
   it writes, so an existing `src/main.rs`, `src/app.rs`, `dev.toml`,

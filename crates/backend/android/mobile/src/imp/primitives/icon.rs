@@ -227,6 +227,23 @@ fn build_path_shape<'a>(env: &mut jni::JNIEnv<'a>, data: &IconData) -> JObject<'
     let path_class = env.find_class("android/graphics/Path").unwrap();
     let path = env.new_object(&path_class, "()V", &[]).unwrap();
 
+    // `PathShape` draws the path with its own fill type (default non-zero).
+    let fill_type_class = env.find_class("android/graphics/Path$FillType").unwrap();
+    let fill_type = env
+        .get_static_field(
+            &fill_type_class,
+            crate::icon_fill_policy::path_fill_type(data.fill_rule),
+            "Landroid/graphics/Path$FillType;",
+        )
+        .and_then(|v| v.l())
+        .unwrap();
+    let _ = env.call_method(
+        &path,
+        "setFillType",
+        "(Landroid/graphics/Path$FillType;)V",
+        &[JValue::Object(&fill_type)],
+    );
+
     // Parse SVG path data using android.util.PathParser (API 21+).
     for path_d in data.paths {
         let d_str = env.new_string(path_d).unwrap();
