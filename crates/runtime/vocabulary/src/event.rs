@@ -167,7 +167,8 @@ spread_payload!(A, B, C);
 /// The type of a value written for a primitive's handler, for method
 /// dispatch: `(&&__handler_value(&v)).__handler(v)`. An event becomes a
 /// closure taking its payload as the setter does (nothing, one value, a
-/// tuple's fields), and any other value is passed as it is.
+/// tuple's fields), an `Rc` callback or an `Option` of one the closure it
+/// holds, and any other value is passed as it is.
 #[doc(hidden)]
 pub struct __HandlerValue<V>(::core::marker::PhantomData<fn() -> V>);
 
@@ -239,6 +240,44 @@ impl<T: 'static> __WholeHandler<Event<T>> for &__HandlerValue<Event<T>> {
     }
 }
 
+/// A callback, or an `Option` of one: what `handler!(on_remove)` names in a
+/// component that still takes callback props.
+macro_rules! callback_handler {
+    ($trait:ident, ($($level:tt)*), $($arg:ident),*) => {
+        #[allow(non_snake_case)]
+        impl<$($arg: 'static),*> $trait<Rc<dyn Fn($($arg),*)>> for $($level)* __HandlerValue<Rc<dyn Fn($($arg),*)>> {
+            type Handler = Box<dyn Fn($($arg),*)>;
+            fn __handler(self, f: Rc<dyn Fn($($arg),*)>) -> Self::Handler {
+                Box::new(move |$($arg),*| f($($arg),*))
+            }
+            fn __handler_opt(self, f: Rc<dyn Fn($($arg),*)>) -> Option<Self::Handler> {
+                Some(self.__handler(f))
+            }
+        }
+        #[allow(non_snake_case)]
+        impl<$($arg: 'static),*> $trait<Option<Rc<dyn Fn($($arg),*)>>>
+            for $($level)* __HandlerValue<Option<Rc<dyn Fn($($arg),*)>>>
+        {
+            type Handler = Box<dyn Fn($($arg),*)>;
+            #[allow(unused_variables)]
+            fn __handler(self, f: Option<Rc<dyn Fn($($arg),*)>>) -> Self::Handler {
+                Box::new(move |$($arg),*| {
+                    if let Some(f) = &f {
+                        f($($arg),*)
+                    }
+                })
+            }
+            fn __handler_opt(self, f: Option<Rc<dyn Fn($($arg),*)>>) -> Option<Self::Handler> {
+                f.is_some().then(|| self.__handler(f))
+            }
+        }
+    };
+}
+callback_handler!(__SpreadHandler, (&&),);
+callback_handler!(__WholeHandler, (&), A);
+callback_handler!(__SpreadHandler, (&&), A, B);
+callback_handler!(__SpreadHandler, (&&), A, B, C);
+
 impl<V> __PlainHandler<V> for __HandlerValue<V> {
     #[inline(always)]
     fn __handler(self, value: V) -> V {
@@ -261,3 +300,192 @@ pub fn __attach<B, F>(builder: B, handler: Option<F>, set: impl FnOnce(B, F) -> 
         None => builder,
     }
 }
+
+// ---------------------------------------------------------------------------
+// `handler!`: what its expansion calls. The macro makes every target and
+// value argument while the component builds; these run them when the event
+// fires.
+// ---------------------------------------------------------------------------
+
+/// Something `handler!` can call with `Args`: an event, whose payload the
+/// arguments make up, a callback, or a function that returns nothing.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`handler!` can't call this with these arguments",
+    label = "called with the wrong arguments, or it returns a value",
+    note = "an event is called with its payload: nothing for `Event<()>`, one value, or a tuple's fields \
+            one by one; a function is called with its parameters and must return nothing"
+)]
+pub trait __CallTarget<Args> {
+    fn __call(&self, args: Args);
+}
+
+/// Something `handler!(name)` can hand the event's payload `P` to.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "this doesn't take the event's payload, `{P}`",
+    label = "forwarding passes the payload on as it is",
+    note = "only an event or a callback prop can be named alone; to choose what is passed, or to call a \
+            function, write the call: `name()`, `name(value)`, `name(payload.0)`"
+)]
+pub trait __Forward<P> {
+    fn __forward(&self, payload: P);
+}
+
+impl<T: 'static> __Forward<T> for Event<T> {
+    fn __forward(&self, payload: T) {
+        self.emit(payload)
+    }
+}
+
+impl<T: 'static> __CallTarget<(T,)> for Event<T> {
+    fn __call(&self, (value,): (T,)) {
+        self.emit(value)
+    }
+}
+
+/// The parameter types of a [`__CallTarget`], known before its arguments
+/// are: each value is coerced to its parameter's type as a component prop
+/// is, by the `__arg` method for its place.
+#[doc(hidden)]
+pub struct __CallSig<Args>(::core::marker::PhantomData<fn() -> Args>);
+
+#[doc(hidden)]
+#[inline(always)]
+pub fn __call_sig<C: __CallTarget<Args>, Args>(_target: &C) -> __CallSig<Args> {
+    __CallSig(::core::marker::PhantomData)
+}
+
+macro_rules! call_targets {
+    ($($arg:ident $nth:ident),*) => {
+        #[allow(non_snake_case)]
+        impl<Func: Fn($($arg),*), $($arg),*> __CallTarget<($($arg,)*)> for Func {
+            fn __call(&self, ($($arg,)*): ($($arg,)*)) {
+                self($($arg),*)
+            }
+        }
+        impl<$($arg: 'static),*> __CallSig<($($arg,)*)> {
+            $(
+                #[inline(always)]
+                pub fn $nth(&self, value: crate::glue::Reactive<$arg>) -> crate::glue::Reactive<$arg> {
+                    value
+                }
+            )*
+        }
+    };
+}
+call_targets!();
+call_targets!(A __arg0);
+call_targets!(A __arg0, B __arg1);
+call_targets!(A __arg0, B __arg1, C __arg2);
+call_targets!(A __arg0, B __arg1, C __arg2, D __arg3);
+call_targets!(A __arg0, B __arg1, C __arg2, D __arg3, E __arg4);
+call_targets!(A __arg0, B __arg1, C __arg2, D __arg3, E __arg4, F __arg5);
+
+macro_rules! callback_targets {
+    ($($arg:ident),*) => {
+        #[allow(non_snake_case)]
+        impl<$($arg: 'static),*> __CallTarget<($($arg,)*)> for Rc<dyn Fn($($arg),*)> {
+            fn __call(&self, ($($arg,)*): ($($arg,)*)) {
+                self($($arg),*)
+            }
+        }
+        #[allow(non_snake_case, unused_variables)]
+        impl<$($arg: 'static),*> __CallTarget<($($arg,)*)> for Option<Rc<dyn Fn($($arg),*)>> {
+            fn __call(&self, args: ($($arg,)*)) {
+                if let Some(f) = self {
+                    let ($($arg,)*) = args;
+                    f($($arg),*)
+                }
+            }
+        }
+        // `Rc<dyn Fn(A)>` takes a payload whole, and every other one takes
+        // the fields of a tuple (none, for `()`).
+        #[allow(non_snake_case, unused_parens)]
+        impl<$($arg: 'static),*> __Forward<($($arg),*)> for Rc<dyn Fn($($arg),*)> {
+            fn __forward(&self, ($($arg),*): ($($arg),*)) {
+                self($($arg),*)
+            }
+        }
+        #[allow(unused_parens)]
+        impl<$($arg: 'static),*> __Forward<($($arg),*)> for Option<Rc<dyn Fn($($arg),*)>> {
+            fn __forward(&self, payload: ($($arg),*)) {
+                if let Some(f) = self {
+                    f.__forward(payload)
+                }
+            }
+        }
+    };
+}
+callback_targets!();
+callback_targets!(A);
+callback_targets!(A, B);
+callback_targets!(A, B, C);
+
+macro_rules! tuple_event_targets {
+    ($($arg:ident),*) => {
+        #[allow(non_snake_case)]
+        impl<$($arg: 'static),*> __CallTarget<($($arg),*)> for Event<($($arg),*)> {
+            fn __call(&self, payload: ($($arg),*)) {
+                self.emit(payload)
+            }
+        }
+    };
+}
+tuple_event_targets!();
+tuple_event_targets!(A, B);
+tuple_event_targets!(A, B, C);
+
+/// A component prop `handler!` can fill.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`handler!` fills an `Event` or a callback prop that returns nothing, not `{Self}`",
+    label = "this prop is not a handler"
+)]
+pub trait __HandlerField: Sized {
+    type Payload: 'static;
+    fn __from_handler(f: Rc<dyn Fn(Self::Payload)>) -> Self;
+}
+
+/// `field = handler!(…)` in a component call: `f` takes the payload whole,
+/// whatever the field's own signature.
+#[doc(hidden)]
+pub fn __handler_prop<T: __HandlerField>(_field: &T, f: impl Fn(T::Payload) + 'static) -> T {
+    T::__from_handler(crate::handle::handle::<(T::Payload,), _>(f))
+}
+
+impl<T: 'static> __HandlerField for Event<T> {
+    type Payload = T;
+    fn __from_handler(f: Rc<dyn Fn(T)>) -> Self {
+        f.into()
+    }
+}
+
+impl<T: __HandlerField> __HandlerField for Option<T> {
+    type Payload = T::Payload;
+    fn __from_handler(f: Rc<dyn Fn(T::Payload)>) -> Self {
+        Some(T::__from_handler(f))
+    }
+}
+
+impl<T: 'static> __HandlerField for Rc<dyn Fn(T)> {
+    type Payload = T;
+    fn __from_handler(f: Rc<dyn Fn(T)>) -> Self {
+        f
+    }
+}
+
+macro_rules! spread_handler_fields {
+    ($($arg:ident),*) => {
+        #[allow(non_snake_case)]
+        impl<$($arg: 'static),*> __HandlerField for Rc<dyn Fn($($arg),*)> {
+            type Payload = ($($arg),*);
+            fn __from_handler(f: Rc<dyn Fn(($($arg),*))>) -> Self {
+                Rc::new(move |$($arg),*| f(($($arg),*)))
+            }
+        }
+    };
+}
+spread_handler_fields!();
+spread_handler_fields!(A, B);
+spread_handler_fields!(A, B, C);

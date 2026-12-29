@@ -199,6 +199,20 @@ fn emit_component(
     let is_primitive = canonical.is_some();
     let supports_disabled = canonical == Some("button");
 
+    let rewritten: Vec<Prop>;
+    let props = if props.iter().any(|p| crate::handler::of_value(&p.value).is_some()) {
+        rewritten = props
+            .iter()
+            .map(|p| {
+                let value = crate::handler_props::written(&p.name, &p.value, is_primitive);
+                Prop { value: value.unwrap_or_else(|| p.value.clone()), ..p.clone() }
+            })
+            .collect();
+        &rewritten[..]
+    } else {
+        props
+    };
+
     // A prop the primitive does not accept is a compile error, spanned on
     // the prop name (see `check_primitive_props`). The placeholder keeps
     // the surrounding expression well-typed so the author sees the one
@@ -2056,7 +2070,7 @@ fn emit_user(
     // literal instead, once the field's type is known
     // (`handler_props::assign_closures`).
     let (closure_props, plain_props): (Vec<&Prop>, Vec<&Prop>) =
-        props.iter().partition(|p| crate::handler_props::is_closure_literal(&p.value));
+        props.iter().partition(|p| crate::handler_props::is_assigned(&p.value));
     let field_assignments = plain_props.iter().map(|p| {
         let n = &p.name;
         let v = crate::float_lit::coerce_prop_value(&p.value);

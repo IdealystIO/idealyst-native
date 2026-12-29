@@ -1,0 +1,29 @@
+error: `.toggle()` needs declarative signals (pass 2)
+  --> tests/event_ui/handler_not_data.rs:11:43
+   |
+11 |             pressable(on_click = handler!(open.toggle())) {}
+   |                                           ^^^^^^^^^^^^^
+
+error: a handler is an event (`remove`), a call (`change(checked.not())`, `save(id)`, `navigate("route")`, `open_url(url)`) or a list of these, not a closure; outside a declarative component, write the closure without `handler!`
+  --> tests/event_ui/handler_not_data.rs:12:43
+   |
+12 |             pressable(on_click = handler!(move || change.emit(true))) {}
+   |                                           ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: drop `.get()`: it would read once, while the component builds. The value itself is read when the event fires
+  --> tests/event_ui/handler_not_data.rs:13:55
+   |
+13 |             pressable(on_click = handler!(change(open.get()))) {}
+   |                                                       ^^^
+
+error: an argument is `payload`, one field of it (`payload.0`, `payload.name`), or a value expression without it. To compute something from the payload, call a function with it
+  --> tests/event_ui/handler_not_data.rs:14:62
+   |
+14 |             toggle(value = true, on_change = handler!(change(!payload)))
+   |                                                              ^^^^^^^^
+
+error: `.set()` needs declarative signals (pass 2)
+  --> tests/event_ui/handler_not_data.rs:15:40
+   |
+15 |             Child(on_change = handler!(open.set(payload)))
+   |                                        ^^^^^^^^^^^^^^^^^

@@ -399,13 +399,37 @@ What a caller can bind:
 | `move \|\| …` | ignores the payload |
 | `cb` | an `Rc<dyn Fn(f32, f32)>`, or an `Option` of one |
 | `dragged` | the component's own event of the same type |
+| `handler!(…)` | a handler written as data, below |
 
 An event also fills a callback prop (`Rc<dyn Fn(T)>` or an `Option` of
-one) and a primitive's handler, so components with either kind of prop
-compose. An unset one gives `None`, or leaves the primitive's optional
-handler (`on_hover`, `on_scroll`) unattached. A primitive's handler that
+one) and a primitive's handler, and a callback prop fills a primitive's
+handler, so components with either kind of prop compose. An unset event or
+a `None` leaves the primitive's optional handler (`on_hover`, `on_scroll`)
+unattached. A primitive's handler that
 borrows its payload (`on_touch`) or answers (`on_key_down`) takes a
 closure only.
+
+**Handlers as data.** A handler that only passes something on can be
+written with `handler!`, in the forms a declarative component uses:
+
+| `on_… = handler!(…)` | |
+|---|---|
+| `remove` | passes the payload on to an event or callback |
+| `change(checked.not())` | emits with a mapped payload |
+| `rename(id, payload)`, `payload.0`, `payload.name` | uses the incoming payload, whole or one field |
+| `save(form_id)`, `action::toast::show("Saved")` | calls a function that returns nothing |
+| `navigate("settings")` | calls the `navigate` in scope with a route id |
+| `open_url(url)` | opens a URL outside the app |
+| `[save(form_id), close]` | runs each in order |
+
+An argument is the payload or a value, never a mix of the two. A value is
+coerced as a component prop is and read when the event fires, so pass a
+prop or signal itself (`checked.not()`, `id`) with no `.get()`. It belongs
+to the component that wrote the handler. A name that takes the whole
+payload is written alone; write `close()` to call something and drop the
+payload. Anything that decides or computes from the payload is a function
+to call, or a closure. `open.toggle()` and `query.set(payload)` are
+reserved for declarative signals and refused for now.
 
 **Emit, busy, result.** When the parent does async work with an event, the
 outcome comes back down as props. `mutation` holds it:

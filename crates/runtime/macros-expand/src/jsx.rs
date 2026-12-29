@@ -127,6 +127,7 @@ struct Prop {
 /// A prop value is either a bare string literal (`title="hi"`) or a
 /// braced Rust expression (`value={signal}`). String literals get the
 /// implicit `.into()` for user components, mirroring `ui!`'s coercion.
+#[derive(Clone)]
 enum PropValue {
     Str(syn::LitStr),
     Expr(Expr),
@@ -500,6 +501,18 @@ fn emit_element(
     let canonical = crate::primitives::canonical_primitive(&name_str);
     let is_primitive = canonical.is_some();
 
+    let rewritten: Vec<Prop> = props
+        .iter()
+        .map(|p| {
+            let value = match &p.value {
+                PropValue::Expr(e) => crate::handler_props::written(&p.name, e, is_primitive).map(PropValue::Expr),
+                PropValue::Str(_) => None,
+            };
+            Prop { name: p.name.clone(), value: value.unwrap_or_else(|| p.value.clone()) }
+        })
+        .collect();
+    let props = &rewritten[..];
+
     // Same prop surface and the same loud failure as `ui!`: a prop the
     // primitive does not accept is a compile error spanned on its name
     // (`ui::check_primitive_props`). `jsx!` lowers four primitives; the
@@ -743,7 +756,7 @@ fn emit_user(name: &Ident, props: &[Prop], children: Option<&[JsxNode]>) -> Toke
     let mut plain: Vec<&Prop> = Vec::new();
     for p in props {
         match &p.value {
-            PropValue::Expr(e) if crate::handler_props::is_closure_literal(e) => closures.push((&p.name, e)),
+            PropValue::Expr(e) if crate::handler_props::is_assigned(e) => closures.push((&p.name, e)),
             _ => plain.push(p),
         }
     }

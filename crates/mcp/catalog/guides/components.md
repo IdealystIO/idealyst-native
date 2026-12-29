@@ -156,7 +156,8 @@ ui! { Checkbox(checked = done, on_change = move |v| done.set(v), on_dragged = mo
 - It is unset until bound, so never write `Option<Event<T>>`. `emit` on an unset event does nothing; `is_set()` says whether anyone listens. `#[prop(required)]` makes an unbound event a compile error.
 - A param that already starts with `on_` keeps its name (`open: bool` beside `on_open: Event<()>`). In an explicit `#[props]` struct, write the field as the caller binds it (`pub on_change: Event<bool>`).
 - It is `Copy`: use it in several closures without cloning.
-- The caller may bind a closure with the payload whole (`|p|`), a tuple by field (`|x, y|`) or no argument, an `Rc<dyn Fn(T)>` or an `Option` of one, or its own `Event<T>`. An event also fills an `Rc<dyn Fn(T)>` prop and a primitive's handler (`pressable(on_click = remove)`).
+- The caller may bind a closure with the payload whole (`|p|`), a tuple by field (`|x, y|`) or no argument, an `Rc<dyn Fn(T)>` or an `Option` of one, its own `Event<T>`, or a `handler!`. An event also fills an `Rc<dyn Fn(T)>` prop and a primitive's handler (`pressable(on_click = remove)`).
+- `handler!(…)` writes a handler as data: `remove` (pass the payload on), `change(checked.not())`, `rename(id, payload)` or `payload.0`, `save(form_id)`, `navigate("settings")`, `open_url(url)`, or a list `[save(form_id), close]`. Values are read when the event fires, so pass a prop or signal without `.get()`. For logic, write a closure.
 - A handler returns nothing. Send pending and failed states back down as props (`mutation` holds them). A callback that must answer stays an `Rc<dyn Fn(…) -> R>` prop.
 
 ### Reactive props — live text with `Reactive<T>` and `rx!`

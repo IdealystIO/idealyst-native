@@ -159,6 +159,38 @@ pub fn ui(input: TokenStream) -> TokenStream {
     expand::ui(input.into()).into()
 }
 
+/// `handler!(…)` — an event handler written as data, for a component's event
+/// or a primitive's handler. The forms a declarative component uses:
+///
+/// ```ignore
+/// ui! {
+///     pressable(on_click = handler!(remove))                      // pass the event on
+///     pressable(on_click = handler!(change(checked.not())))       // emit with a mapped payload
+///     TextField(on_change = handler!(rename(id, payload)))        // use the incoming payload
+///     Canvas(on_dragged = handler!(moved(payload.1, payload.0)))  // or a field of it
+///     Button(on_click = handler!([save(form_id), close]))         // call a function; run a list in order
+///     Button(on_click = handler!(navigate("settings")))
+///     Button(on_click = handler!(open_url(url)))
+///     Button(on_click = handler!(action::toast::show("Saved")))
+/// }
+/// ```
+///
+/// An argument is `payload`, one field of it, or a value expression without
+/// it. A value is coerced to the parameter's type as a component prop is,
+/// while the component builds, and read when the event fires: pass a prop or
+/// a signal itself, with no `.get()`. What is called returns nothing.
+/// `navigate(…)` calls the `navigate` in scope with the route id.
+///
+/// `open.toggle()` and `query.set(payload)` are reserved for declarative
+/// signals. For anything else, write a closure.
+///
+/// Outside `ui!` / `jsx!` it is a plain closure, taking the payload whole,
+/// or nothing when no action uses it; `handler!(remove)` is `remove`.
+#[proc_macro]
+pub fn handler(input: TokenStream) -> TokenStream {
+    expand::handler(input.into()).into()
+}
+
 /// `lazy! { … }` — inline code-splitting boundary. The block's UI
 /// is hoisted into a `#[wasm_split]` async fn so the build-time
 /// wasm-split step can extract it into a separate wasm chunk

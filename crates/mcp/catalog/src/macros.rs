@@ -63,7 +63,7 @@ inventory::submit! {
 // `utilities.rs` under `UtilityCategory::Reactive`.
 
 // ---------------------------------------------------------------------
-// Markup — element-tree construction (ui!/jsx!/lazy! are
+// Markup — element-tree construction (ui!/jsx!/handler!/lazy! are
 // runtime_macros proc-macros; node_ref!/children! are runtime_core)
 // ---------------------------------------------------------------------
 
@@ -89,6 +89,19 @@ inventory::submit! {
         docs: "Angle-bracket peer of `ui!` — same dispatch, same `BuildElement` semantics, JSX-familiar syntax. Pick `ui!` or `jsx!` per file and stay in it; don't mix the two (or hand-built `Element`) in one component without a reason. Like `ui!`, it evaluates to an `Element` — no `.into_element()` after it. See [[component-hygiene]].",
         expansion: "IntoElement::into_element(<the tree>) — an `Element`",
         snippet: "jsx! {\n\t$0\n}",
+        _seal: (),
+    }
+}
+
+inventory::submit! {
+    MacroEntry {
+        name: "handler",
+        invocation: "handler!(change(value))",
+        kind: MacroKind::Markup,
+        module_path: "idealyst",
+        docs: "An event handler written as data, for a component's event or a primitive's handler: `on_click = handler!(remove)` passes the payload on, `handler!(change(checked.not()))` emits with a mapped payload, `handler!(rename(id, payload))` uses the incoming one (`payload.0`, `payload.name` for a field), `handler!([save(form_id), close])` calls functions and events in order, and `navigate(\"id\")` / `open_url(url)` leave the screen. An argument is the payload or a value, never a mix; a value is read when the event fires, so pass a prop or signal itself with no `.get()`. What it calls returns nothing. For logic, write a `move |…|` closure. See [[components]].",
+        expansion: "",
+        snippet: "handler!(${1:event}(${2:payload}))",
         _seal: (),
     }
 }

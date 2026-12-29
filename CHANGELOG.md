@@ -2389,6 +2389,20 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   that also exports an `Event` makes the name ambiguous; import the one you
   mean. [Events](docs/component-patterns.md#events-data-going-up).
 
+- **`handler!`, an event handler written as data** (`runtime-macros`,
+  `runtime-macros-expand`, `runtime-vocabulary`, `runtime-core` minor;
+  #4078). `on_click = handler!(change(checked.not()))` emits with a mapped
+  payload, `handler!(rename(id, payload))` uses the incoming one, and
+  `handler!([save(form_id), close])` calls each in order; `navigate("id")`
+  and `open_url(url)` too. It fills an `Event`, a callback prop or a
+  primitive's handler, in `ui!` and `jsx!`. Values are read when the event
+  fires. [Events](docs/component-patterns.md#events-data-going-up).
+
+- **A callback prop fills a primitive's handler** (`runtime-vocabulary`,
+  `runtime-macros-expand` minor; #4078). `pressable(on_click = on_remove)`
+  takes an `Rc<dyn Fn()>` or an `Option` of one. `None` leaves an optional
+  handler unattached.
+
 - **`jsx!` infers a closure's types from the prop**
   (`runtime-macros-expand` minor; #4078). `<Tabs on_change={move |id| …}/>`
   compiles as it does in `ui!`, made with `handle`.

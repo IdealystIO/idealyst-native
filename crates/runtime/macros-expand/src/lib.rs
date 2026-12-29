@@ -62,6 +62,7 @@ extern crate proc_macro;
 
 mod component_attr;
 mod float_lit;
+mod handler;
 mod handler_props;
 // Always compiled (so its unit tests run on a default `cargo test`), but
 // its helpers are only *called* under `strict-docs` — suppress dead-code
@@ -396,6 +397,11 @@ pub fn ui(input: TokenStream) -> TokenStream {
         Ok(parsed) => finish(ui::emit(parsed, &input)),
         Err(err) => finish(recovery::emit_recovery(input, &err)),
     }
+}
+
+/// `handler! { … }`: an event handler written as data. See `handler`.
+pub fn handler(input: TokenStream) -> TokenStream {
+    finish(handler::expand(input))
 }
 
 /// `lazy!` (deprecated). Through `finish`: the emission's absolute

@@ -1,0 +1,128 @@
+error[E0277]: `handler!` can't call this with these arguments
+  --> tests/event_ui/handler_wrong_arguments.rs:14:43
+   |
+14 |             pressable(on_click = handler!(change())) {}
+   |                                           ^^^^^^ called with the wrong arguments, or it returns a value
+   |
+   = help: the trait `Fn()` is not implemented for `Event<bool>`
+   = note: an event is called with its payload: nothing for `Event<()>`, one value, or a tuple's fields one by one; a function is called with its parameters and must return nothing
+help: the trait `runtime_vocabulary::event::__CallTarget<()>` is implemented for `Event<()>`
+  --> src/event.rs
+   |
+   |         impl<$($arg: 'static),*> __CallTarget<($($arg),*)> for Event<($($arg),*)> {
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+   | tuple_event_targets!();
+   | ---------------------- in this macro invocation
+   = note: required for `Event<bool>` to implement `runtime_vocabulary::event::__CallTarget<()>`
+note: required by a bound in `runtime_vocabulary::event::__call_sig`
+  --> src/event.rs
+   |
+   | pub fn __call_sig<C: __CallTarget<Args>, Args>(_target: &C) -> __CallSig<Args> {
+   |                      ^^^^^^^^^^^^^^^^^^ required by this bound in `__call_sig`
+   = note: this error originates in the macro `ui` which comes from the expansion of the macro `tuple_event_targets` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0308]: mismatched types
+  --> tests/event_ui/handler_wrong_arguments.rs:14:43
+   |
+14 |             pressable(on_click = handler!(change())) {}
+   |                                           ^^^^^^
+   |                                           |
+   |                                           expected `(bool,)`, found `()`
+   |                                           arguments to this function are incorrect
+   |
+   = note:  expected tuple `(bool,)`
+           found unit type `()`
+note: method defined here
+  --> src/event.rs
+   |
+   |     fn __call(&self, args: Args);
+   |        ^^^^^^
+   = note: this error originates in the macro `ui` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `handler!` can't call this with these arguments
+  --> tests/event_ui/handler_wrong_arguments.rs:15:43
+   |
+15 |             pressable(on_click = handler!(moved(1.0, 2.0, 3.0))) {}
+   |                                           ^^^^^ called with the wrong arguments, or it returns a value
+   |
+   = help: the trait `Fn(_, _, _)` is not implemented for `Event<(f32, f32)>`
+   = note: an event is called with its payload: nothing for `Event<()>`, one value, or a tuple's fields one by one; a function is called with its parameters and must return nothing
+help: the following other types implement trait `runtime_vocabulary::event::__CallTarget<Args>`
+  --> src/event.rs
+   |
+   | impl<T: 'static> __CallTarget<(T,)> for Event<T> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Event<T>` implements `runtime_vocabulary::event::__CallTarget<(T,)>`
+...
+   |         impl<$($arg: 'static),*> __CallTarget<($($arg),*)> for Event<($($arg),*)> {
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |
+   |         `Event<()>` implements `runtime_vocabulary::event::__CallTarget<()>`
+   |         `Event<(A, B)>` implements `runtime_vocabulary::event::__CallTarget<(A, B)>`
+   |         `Event<(A, B, C)>` implements `runtime_vocabulary::event::__CallTarget<(A, B, C)>`
+...
+   | tuple_event_targets!();
+   | ---------------------- in this macro invocation
+   | tuple_event_targets!(A, B);
+   | -------------------------- in this macro invocation
+   | tuple_event_targets!(A, B, C);
+   | ----------------------------- in this macro invocation
+   = note: required for `Event<(f32, f32)>` to implement `runtime_vocabulary::event::__CallTarget<(_, _, _)>`
+note: required by a bound in `runtime_vocabulary::event::__call_sig`
+  --> src/event.rs
+   |
+   | pub fn __call_sig<C: __CallTarget<Args>, Args>(_target: &C) -> __CallSig<Args> {
+   |                      ^^^^^^^^^^^^^^^^^^ required by this bound in `__call_sig`
+   = note: this error originates in the macro `ui` which comes from the expansion of the macro `tuple_event_targets` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0271]: expected `count` to return `()`, but it returns `u32`
+  --> tests/event_ui/handler_wrong_arguments.rs:16:43
+   |
+16 |             pressable(on_click = handler!(count())) {}
+   |                                           ^^^^^ expected `()`, found `u32`
+   |
+   = note: required for `fn() -> u32 {count}` to implement `runtime_vocabulary::event::__CallTarget<()>`
+note: required by a bound in `runtime_vocabulary::event::__call_sig`
+  --> src/event.rs
+   |
+   | pub fn __call_sig<C: __CallTarget<Args>, Args>(_target: &C) -> __CallSig<Args> {
+   |                      ^^^^^^^^^^^^^^^^^^ required by this bound in `__call_sig`
+   = note: this error originates in the macro `ui` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `handler!` can't call this with these arguments
+  --> tests/event_ui/handler_wrong_arguments.rs:16:43
+   |
+16 |             pressable(on_click = handler!(count())) {}
+   |                                           ^^^^^ called with the wrong arguments, or it returns a value
+   |
+   = help: the trait `runtime_vocabulary::event::__CallTarget<_>` is not implemented for fn item `fn() -> u32 {count}`
+   = note: an event is called with its payload: nothing for `Event<()>`, one value, or a tuple's fields one by one; a function is called with its parameters and must return nothing
+   = help: the following other types implement trait `runtime_vocabulary::event::__CallTarget<Args>`:
+             `Event<()>` implements `runtime_vocabulary::event::__CallTarget<()>`
+             `Event<(A, B)>` implements `runtime_vocabulary::event::__CallTarget<(A, B)>`
+             `Event<(A, B, C)>` implements `runtime_vocabulary::event::__CallTarget<(A, B, C)>`
+             `Event<T>` implements `runtime_vocabulary::event::__CallTarget<(T,)>`
+             `Option<Rc<(dyn Fn() + 'static)>>` implements `runtime_vocabulary::event::__CallTarget<()>`
+             `Option<Rc<(dyn Fn(A) + 'static)>>` implements `runtime_vocabulary::event::__CallTarget<(A,)>`
+             `Option<Rc<(dyn Fn(A, B) + 'static)>>` implements `runtime_vocabulary::event::__CallTarget<(A, B)>`
+             `Option<Rc<(dyn Fn(A, B, C) + 'static)>>` implements `runtime_vocabulary::event::__CallTarget<(A, B, C)>`
+           and $N others
+   = note: this error originates in the macro `ui` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0308]: mismatched types
+  --> tests/event_ui/handler_wrong_arguments.rs:17:64
+   |
+17 |             toggle(value = true, on_change = handler!([picked, moved]))
+   |                                                                ^^^^^
+   |                                                                |
+   |                                                                expected `&(f32, f32)`, found `&bool`
+   |                                                                arguments to this function are incorrect
+   |
+   = note: expected reference `&(f32, f32)`
+              found reference `&bool`
+note: method defined here
+  --> $RUST/core/src/clone.rs
+   |
+   |     fn clone(&self) -> Self;
+   |        ^^^^^
+   = note: this error originates in the macro `ui` (in Nightly builds, run with -Z macro-backtrace for more info)
