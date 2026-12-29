@@ -3193,7 +3193,7 @@ runs the existing tests of the crates it touches.
 | WP-X3 (#4079) | done: `Slot<T>`, `Children`, `slot name(arg) { … }` fills; T-21 passes; a declarative body lowers only fills with no data | 5eb9dfa75 |
 | WP-X5 to WP-X10 | added in 0.6.0 (12.2b); LumiTask #4081 to #4086; not started | |
 | WP-X11 (#4155) | added in 0.7.1; not started | |
-| WP-ST1 (#4149) | added in 0.7.1; not started | |
+| WP-ST1 (#4149) | done | 5d7863884, 289da2dab |
 | WP-ST2 (#4150) | added in 0.7.1; not started | |
 | WP-ST3 (#4151) | added in 0.7.1; not started | |
 | WP-ST4 (#4152) | added in 0.7.1; not started | |
