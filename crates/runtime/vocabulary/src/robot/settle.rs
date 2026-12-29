@@ -293,7 +293,7 @@ fn subtree(selector: &serde_json::Value) -> Result<Look, String> {
             let mut direct = true;
             while let Some(scope) = cursor {
                 let boundary = outside.is_some_and(|outer| outer.same(scope));
-                if (boundary && !direct) || !owners.insert(scope.collector) {
+                if (boundary && !direct) || !owners.insert(scope.id) {
                     break;
                 }
                 let (live, starts) = scope.counts();

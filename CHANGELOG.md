@@ -7758,6 +7758,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `ui-overlay`, `runtime-scene` gains `MountCx::annotate_live` and
   `LiveOrigin::annotation`.
 
+- **`wait_settled` waits for a component's work in `remote-loopback`
+  builds** (`runtime-world`, `runtime-scene`, `runtime-vocabulary`; #3972).
+  The bridged engine has no `collector_id`, so no component had a Robot
+  owner there and a wait for one element reported settled with its work
+  pending. `robot_owner::Owner` now numbers components itself
+  (`Owner::id`, formerly `collector`), and `Owner::component` always
+  returns one.
+
 - **An app built against the framework checkout sees no framework warnings**
   (`runtime-world`, `runtime-shared`, `runtime-vocabulary`,
   `runtime-macros-expand`, `css`, `backend-web`, `dev-client`, `idealyst`;

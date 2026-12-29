@@ -347,3 +347,25 @@ fn regression_a_pending_debounce_holds_the_wait_until_it_runs_or_is_cancelled() 
     assert!(invoke_command("wait_settled", &json!({ "ids": ["presence-poll"] })).is_err());
     poll.cancel();
 }
+
+/// Fails under `--features remote-loopback` without the fix: the bridged
+/// engine has no `collector_id`, which component ownership was built on, so
+/// a component's own work never held its subtree's wait.
+#[test]
+fn regression_a_component_owns_its_work_on_the_bridged_engine_3972() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    Robot::new().reset();
+    let h = Harness::new();
+    let mut hold = None;
+    let _tree = h.world.enter(|| {
+        let component = runtime_scene::component_scope(|| {
+            hold = Some(runtime_vocabulary::robot::busy_owned());
+            view().test_id("owned").build()
+        });
+        realize(&h.backend, &h.registry, component)
+    });
+    let wait = || invoke_command("wait_settled", &json!({"selector":{"test_id":"owned"}}));
+    assert!(wait().unwrap_err().contains("component operations"));
+    drop(hold);
+    assert!(wait().is_ok());
+}

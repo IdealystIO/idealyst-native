@@ -3,14 +3,15 @@
 use std::{
     cell::RefCell,
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
         Arc,
     },
 };
 
 #[derive(Clone, Debug)]
 pub struct Owner {
-    pub collector: u64,
+    /// Which component build this is; clones of one owner share it.
+    pub id: u64,
     activity: Arc<Activity>,
     // Components can return another component directly. Both then own
     // the same mounted root even though only the inner one registers it.
@@ -37,12 +38,19 @@ pub fn enter(owner: Option<Owner>) -> Restore {
     Restore(CURRENT.with(|c| c.replace(owner)))
 }
 impl Owner {
-    pub fn component() -> Option<Self> {
-        Some(Self {
-            collector: crate::collector_id()?,
+    /// The identity is this module's own, never the kernel's
+    /// `collector_id()`: the bridged engine (a remote bundle, and
+    /// `loopback-engine`, which `--features remote-loopback` selects) cannot
+    /// see the host's collector stack and answers `None`, which left every
+    /// component ownerless and `wait_settled` for one element reporting
+    /// settled with its work pending.
+    pub fn component() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
             activity: Arc::default(),
             parent: current().map(Arc::new),
-        })
+        }
     }
     /// Children supplied as props are built before their container. The
     /// realization stack gives the actual parent even when that container

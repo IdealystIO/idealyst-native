@@ -526,7 +526,7 @@ pub fn component_scope(f: impl FnOnce() -> Element) -> Element {
     let (element, owned) = crate::id_frame::with_frame(seat, || runtime_world::component_scope(|| {
         #[cfg(feature = "robot")]
         let _restore = {
-            owner = runtime_world::robot_owner::Owner::component();
+            owner = Some(runtime_world::robot_owner::Owner::component());
             runtime_world::robot_owner::enter(owner.clone())
         };
         f()
