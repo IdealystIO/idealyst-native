@@ -39,6 +39,7 @@ mod theme_data;
 mod theme_page;
 
 pub use assets::AssetsLabels;
+pub use design3::PropsLabels;
 pub use labels::DesignLabels;
 pub use shell::app;
 pub use theme_page::ThemeLabels;

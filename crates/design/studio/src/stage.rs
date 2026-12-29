@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use icons_lucide::{FILE_CLOCK, FILE_X, MONITOR_X, MOUSE_POINTER_CLICK, SHAPES};
 use idea_ui::{
-    tone, variant, Button, ButtonSize, Spinner, Stack, StackAlign, StackAxis, StackGap, Tooltip, Typography, TypographyKind,
+    tone, variant, Button, ButtonSize, ButtonVariant, Spinner, Stack, StackAlign, StackAxis, StackGap, Tooltip, Typography, TypographyKind,
     MONO_FONT_STACK,
 };
 use idea_ui_layout::StateMessage;
@@ -184,6 +184,9 @@ fn Frames(#[prop(required, static)] s: Studio, #[prop(required, static)] stage_w
             }
             if s.blank.get() && !s.problem.get().is_some() {
                 Typography(content = (s.labels.get().draws_nothing)(&s.open_name()), kind = TypographyKind::BodySm, muted = true)
+                if !s.d3.samples.get() {
+                    Button(label = s.labels.get().props.turn_samples_on, on_click = Rc::new(move || s.d3.set_samples(true)) as Rc<dyn Fn()>, size = ButtonSize::Sm, variant = ButtonVariant::Ghost)
+                }
             }
         }
     }

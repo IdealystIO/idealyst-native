@@ -512,6 +512,11 @@ pub(crate) fn watch_state(s: Studio) {
             }
         });
     });
+    // Image samples and pickers read the project's images.
+    effect(move || {
+        let images = s.images.list.with(|l| l.iter().map(|a| a.path.clone()).collect());
+        untrack(|| s.d3.set_images(images));
+    });
     effect(move || {
         let kept = s.kept();
         let key = s.store.get();
@@ -632,7 +637,7 @@ pub(crate) fn connect(s: Studio, path: String) {
     s.route.set(String::new());
     s.problem.set(None);
     s.has_source.set(false);
-    s.d3.reset();
+    s.d3.open(&path);
     remount(s);
     if path.is_empty() {
         return;
@@ -670,6 +675,7 @@ pub(crate) fn on_design(s: Studio, name: &str, data: &str) {
             // Each drawn frame takes the revision in place, keeping the
             // state, scroll and route it can.
             let answers: Vec<Revised> = bridge::revise_all(&source).iter().map(|a| Revised::parse(a)).collect();
+            s.d3.send(&source);
             if answers.is_empty() || answers.contains(&Revised::Reload) {
                 return remount(s);
             }

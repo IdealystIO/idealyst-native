@@ -283,16 +283,30 @@ a browser. Nothing else to run.
   format 1 or 2 file each copy a reference naming the file (with its theme
   and mode, or its errors). When the clipboard refuses, a toast shows the
   text to select.
-- **Props harness and event log.** The settings pane's **Props** tab shows
-  the open component's props: a field, switch or picker per text, number,
-  icon, image, bool, choice and tone prop (lists, records, slots and tokens
-  keep their defaults). A value set there goes to every render; **Reset**
-  puts every prop back to its default. Under the props, **Events** lists
-  each event the component sends from a render, newest first, as
-  `on_change(true)`. An event whose prop declares `updates` (Checkbox's
-  `on_change` reports `checked`) also sets that prop, so a placed
-  controlled component responds to clicks (`on_change(true) → checked`).
-  The harness and log start empty for each file opened.
+- **Props.** The settings pane's **Props** tab lists the open component's
+  props in the definition's order, each with a control for its type: a field
+  (`text`), a switch (`bool`; an optional one is Unset, On or Off), a number
+  field with the prop's limits, segments or a select (`choice`, the picked
+  theme's `tone` members, `token`), a searchable list of lucide names or of
+  the project's images (`icon`, `image`; any other text is taken too), the
+  fields of a `record`, and a `list` of items that open one at a time. A
+  value set there goes to every render and is kept for that file while the
+  page is open; **Reset** returns one prop to unset and **Reset all** every
+  prop and event. A screen or app has no props; **Placed here** lists the
+  project components the open file places.
+- **Samples.** On at first. A prop that would otherwise draw nothing (a
+  `text` or `list` with an empty default, a required prop) holds a value made
+  from its name, such as "Remove label" or three list items. A set value wins
+  over a sample, and **Copy for your agent** leaves samples out. When a
+  drawing shows nothing and samples are off, the stage offers **Turn samples
+  on**.
+- **Events it sends.** Each optional event has a switch, all on at first:
+  off draws the component with nobody listening, as `is_set` reads it. A
+  required event is always bound. Below both tabs, **Events** logs what a
+  render reports, newest first, as `on_change(true)`, with `→ checked` when
+  the event's `updates` prop took the value (so a placed controlled
+  component responds to clicks), "not run here" for a call into Rust, and
+  `×n` for repeats. It keeps 100 lines.
 - **Theme tab.** The settings pane's other tab shows the picked theme's
   values, grouped by the token set's groups in the file's order, then its
   tone groups (a tone opens to its tokens). A colour has a swatch per
@@ -356,8 +370,7 @@ ops still apply to the newer file. Re-read it before more edits.
 
 ### What the server and renderer give the page
 
-The data behind the studio design (spec 3868 §5.15, S-1 to S-8). The
-page doesn't yet send `events` controls or show the resolved theme values.
+The data behind the studio design (spec 3868 §5.15, S-1 to S-8).
 
 - **The file list** (`/live/project`). Each design entry also has `name`,
   `format`, `errors` and `revision` (it changes on each save). The token set

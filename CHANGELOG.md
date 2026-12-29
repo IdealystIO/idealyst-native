@@ -11,6 +11,18 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **The design studio's props and events** (`design-studio`; spec 3868
+  UI-7 to UI-9, D-59, D-60, #4151). The settings pane's Props tab has a
+  control for every prop type, including records and lists; sample values
+  (on by default) for props that would draw nothing, with **Turn samples
+  on** under an empty drawing; an **Events it sends** section that binds
+  and unbinds optional root events; **Placed here**; and an event log at
+  the pane's foot that counts repeats and marks calls the preview can't
+  run. `DesignLabels` moved the harness words into its `props`
+  (`PropsLabels`) field. Fixes #4147's blank empty-default components (5),
+  always-unset root events (6), tone choices read from the starting theme
+  (7) and dropped bool and choice docs (10).
+
 - **The design studio shows themes, and its Images panel is rebuilt**
   (`design-studio`, `design-mcp`; spec 3868 §5.15, #4152). The settings
   pane's **Theme** tab and a token or theme file's page show the server's

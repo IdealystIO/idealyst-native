@@ -21,7 +21,7 @@ use runtime_layout::{AvailableSpace, Frame, LayoutNode, LayoutTree, Size};
 
 use super::{on_project, watch_state, Studio, StudioPage};
 use crate::bridge;
-use crate::logic::{Control, Design3, HarnessProp, ThemeChoice};
+use crate::logic::{Design3, HarnessProp, LogLine, ThemeChoice, Ty};
 
 const CHAR_ADVANCE: f32 = 8.0;
 const LINE_HEIGHT: f32 = 20.0;
@@ -279,21 +279,22 @@ fn regression_4147_2_a_phone_goes_back_to_the_files() {
 
 /// Two themes, one with a dark mode, and an app's routes: the widest footer.
 fn busy(s: Studio) {
-    let prop = |name: &str, control: Control| HarnessProp { name: name.into(), control, default: None, optional: false, updates: None, doc: String::new() };
+    let prop = HarnessProp::new;
     let theme = |name: &str| ThemeChoice {
         name: name.into(),
         default_mode: "system".into(),
         modes: vec![("light".into(), Some("light".into())), ("dark".into(), Some("dark".into()))],
+        ..ThemeChoice::default()
     };
     s.d3.design.set(Some(Design3 {
         kind: "component".into(),
         name: "Hello".into(),
-        props: vec![prop("checked", Control::Bool), prop("label", Control::Text)],
+        props: vec![prop("checked", Ty::Bool), prop("label", Ty::Text)],
         themes: vec![theme("brand"), theme("night_shift")],
         theme: Some("brand".into()),
         ..Design3::default()
     }));
-    s.d3.events.set(vec![(0, "on_change(true) → checked".into())]);
+    s.d3.events.set(vec![LogLine { n: 0, text: "on_change(true)".into(), updated: Some("checked".into()), not_run: false, count: 1 }]);
     s.mode.set("custom".into());
     s.lost.set(true);
 }
@@ -415,14 +416,16 @@ fn a_screen_with_one_light_theme_shows_no_pickers() {
     let laid = lay_out(DESKTOP, |s| {
         s.d3.design.set(Some(Design3 {
             kind: "screen".into(),
-            themes: vec![ThemeChoice { name: "brand".into(), default_mode: "light".into(), modes: vec![("light".into(), Some("light".into()))] }],
+            themes: vec![ThemeChoice { name: "brand".into(), default_mode: "light".into(), modes: vec![("light".into(), Some("light".into()))], ..ThemeChoice::default() }],
             theme: Some("brand".into()),
             ..Design3::default()
         }));
     });
-    for name in ["Light", "System", "brand", "Events"] {
+    for name in ["Light", "System", "brand"] {
         assert!(laid.shown(name).is_none(), "no {name:?}: {:?}", laid.all());
     }
+    // A screen keeps its event log, though it sends no events of its own.
+    assert!(laid.shown("Events").is_some(), "the log: {:?}", laid.all());
 }
 
 mod theme;

@@ -102,19 +102,12 @@ labels! {
         copied = "Copied",
         copy_failed = "Couldn't copy. Select it here:",
         go_back = "Go back",
-        // The props harness and event log (WP-ST3 rebuilds them).
-        props_title = "Props",
-        reset = "Reset",
-        fixed = "Its default (not set here)",
-        number_placeholder = "Number",
-        events_title = "Events",
-        clear = "Clear",
-        events_empty_title = "No events yet",
-        events_empty_body = "Use the component in a render: each event it sends shows here.",
     }
     named {
         /// The Images panel's words (UI-12).
         assets: crate::assets::AssetsLabels = crate::assets::AssetsLabels::english(),
+        /// The settings pane's props, events and event log (UI-7 to UI-9).
+        props: crate::design3::PropsLabels = crate::design3::PropsLabels::english(),
         /// The Theme tab's and theme pages' words (UI-10, UI-11).
         theme_words: crate::theme_page::ThemeLabels = crate::theme_page::ThemeLabels::english(),
         /// A route's option, from its label and path.

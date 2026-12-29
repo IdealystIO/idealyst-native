@@ -11,7 +11,7 @@
 //! lines ([`Emitted`]).
 //! Plain functions, so they are tested natively.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 use serde_json::{json, Value as Json};
@@ -773,19 +773,34 @@ pub struct Design3 {
     /// The opened definition's name and doc, for the settings head.
     pub name: String,
     pub doc: String,
-    /// The opened component's props, for the harness; empty for a screen
-    /// or an app (they have none, §5.1).
+    /// The opened component's props, events and slots, in the definition's
+    /// order; empty for a screen or an app (they have none, §5.1).
     pub props: Vec<HarnessProp>,
     /// The themes the theme picker offers, the project's default first and
-    /// the rest by name (UI-6), with each one's modes (S-3).
+    /// the rest by name (UI-6), with each one's modes, tone groups and
+    /// tokens (S-3).
     pub themes: Vec<ThemeChoice>,
     /// The default theme.
     pub theme: Option<String>,
     /// The definitions the drawing places (`app::Name`, or a screen's path).
     pub placed: Vec<String>,
+    /// The project components the opened file itself places, once each, by
+    /// name (UI-7's *Placed here*).
+    pub places: Vec<Placed>,
+    /// Whether the opened component's body calls anything (`call` or
+    /// `action`), so the event log has lines to expect.
+    pub calls: bool,
 }
 
-/// One offered theme and the modes it has.
+/// A project component the opened file places.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Placed {
+    pub name: String,
+    /// Hand-written Rust: not one of the upload's definitions.
+    pub rust: bool,
+}
+
+/// One offered theme and what it offers the harness.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ThemeChoice {
     pub name: String,
@@ -793,6 +808,10 @@ pub struct ThemeChoice {
     pub default_mode: String,
     /// Each mode's name and scheme (`light`, `dark` or none).
     pub modes: Vec<(String, Option<String>)>,
+    /// Each tone group's members, what a `tone` prop offers.
+    pub tones: BTreeMap<String, Vec<String>>,
+    /// Each token's kind by runtime name, what a `token` prop offers.
+    pub tokens: BTreeMap<String, String>,
 }
 
 impl Design3 {
@@ -818,66 +837,88 @@ impl Design3 {
             }
             out
         };
-        let started = theme.as_deref().map(chain).unwrap_or_default();
         let kind = v["kind"].as_str().unwrap_or_default().to_owned();
-        let root = v["definitions"][v["root"].as_str().unwrap_or_default()].clone();
-        // A tone prop offers the members its group has in the starting
-        // theme and the themes it extends.
-        let members = |group: &str| -> Vec<String> {
-            let mut out: Vec<String> = Vec::new();
-            for t in started.iter().rev() {
-                for key in t["tones"][group]["members"].as_object().into_iter().flatten().map(|(k, _)| k) {
-                    if !out.contains(key) {
-                        out.push(key.clone());
-                    }
-                }
-            }
-            out
-        };
+        let definitions = v["definitions"].as_object();
+        let root_key = v["root"].as_str().unwrap_or_default();
+        let root = v["definitions"][root_key].clone();
         let props = if kind == "component" {
-            root["props"].as_array().into_iter().flatten().filter_map(|p| HarnessProp::read(p, &members)).collect()
+            root["props"].as_array().into_iter().flatten().filter_map(HarnessProp::read).collect()
         } else {
             Vec::new()
         };
         let resolved: Vec<&Json> = v["resolved"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+        let strings = |v: &Json| -> Vec<String> { v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_owned)).collect() };
         let mut themes: Vec<ThemeChoice> = offered
             .iter()
             .map(|name| {
-                let r = resolved.iter().find(|r| r["name"] == name.as_str());
-                let modes: Vec<(String, Option<String>)> = match r {
-                    Some(r) => r["modes"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|m| Some((m["name"].as_str()?.to_owned(), m["scheme"].as_str().map(str::to_owned))))
-                        .collect(),
-                    // Without S-3: the files' own modes, base first.
+                let r = resolved.iter().find(|r| r["name"] == name.as_str()).filter(|r| r["modes"].is_array());
+                let (modes, tones, tokens) = match r {
+                    Some(r) => (
+                        r["modes"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|m| Some((m["name"].as_str()?.to_owned(), m["scheme"].as_str().map(str::to_owned))))
+                            .collect(),
+                        r["groups"].as_object().into_iter().flatten().map(|(g, t)| (g.clone(), strings(&t["members"]))).collect(),
+                        r["kinds"].as_object().into_iter().flatten().filter_map(|(t, k)| Some((t.clone(), k.as_str()?.to_owned()))).collect(),
+                    ),
+                    // Without S-3: the files' own modes and tone members,
+                    // base first.
                     None => {
-                        let mut out: Vec<(String, Option<String>)> = Vec::new();
+                        let mut modes: Vec<(String, Option<String>)> = Vec::new();
+                        let mut tones: BTreeMap<String, Vec<String>> = BTreeMap::new();
                         for t in chain(name).iter().rev() {
                             for (mode, m) in t["modes"].as_object().into_iter().flatten() {
-                                if !out.iter().any(|(n, _)| n == mode) {
-                                    out.push((mode.clone(), m["scheme"].as_str().map(str::to_owned)));
+                                if !modes.iter().any(|(n, _)| n == mode) {
+                                    modes.push((mode.clone(), m["scheme"].as_str().map(str::to_owned)));
+                                }
+                            }
+                            for (group, g) in t["tones"].as_object().into_iter().flatten() {
+                                let members = tones.entry(group.clone()).or_default();
+                                for key in g["members"].as_object().into_iter().flatten().map(|(k, _)| k) {
+                                    if !members.contains(key) {
+                                        members.push(key.clone());
+                                    }
                                 }
                             }
                         }
-                        out
+                        (modes, tones, BTreeMap::new())
                     }
                 };
                 let default_mode = r.and_then(|r| r["default_mode"].as_str()).unwrap_or("system").to_owned();
-                ThemeChoice { name: name.clone(), default_mode, modes }
+                ThemeChoice { name: name.clone(), default_mode, modes, tones, tokens }
             })
             .collect();
         themes.sort_by_key(|t| (Some(&t.name) != theme.as_ref(), t.name.to_lowercase()));
         let name = root["name"].as_str().unwrap_or_default().to_owned();
         let doc = root["doc"].as_str().unwrap_or_default().to_owned();
-        let placed = v["definitions"].as_object().into_iter().flatten().map(|(k, _)| k.clone()).collect();
-        Some(Design3 { kind, name, doc, props, themes, theme, placed })
+        let placed: Vec<String> = definitions.into_iter().flatten().map(|(k, _)| k.clone()).collect();
+        // An app's own file places nothing: its screens (keyed by path) do.
+        let opened: Vec<&Json> = match definitions {
+            Some(all) if kind == "app" => all.iter().filter(|(k, _)| !k.starts_with(PROJECT_PREFIX)).map(|(_, d)| d).collect(),
+            _ => vec![&root],
+        };
+        let mut used = BTreeSet::new();
+        let mut calls = false;
+        for def in opened {
+            walk(&def["body"], &mut used, &mut calls);
+        }
+        let places = used
+            .into_iter()
+            .map(|(name, native)| Placed { rust: native || !placed.contains(&format!("{PROJECT_PREFIX}{name}")), name })
+            .collect();
+        Some(Design3 { kind, name, doc, props, themes, theme, placed, places, calls })
     }
 
     /// The prop event `event` reports a new value for (its `updates`).
     pub fn updates(&self, event: &str) -> Option<&str> {
         self.props.iter().find(|p| p.name == event).and_then(|p| p.updates.as_deref())
+    }
+
+    /// The event that reports prop `name`, if one does.
+    pub fn updated_by(&self, name: &str) -> Option<&str> {
+        self.props.iter().find(|p| p.updates.as_deref() == Some(name)).map(|p| p.name.as_str())
     }
 
     /// The theme drawn: `picked` while it is offered, else the default.
@@ -891,6 +932,36 @@ impl Design3 {
 
     pub fn theme_choice(&self, name: &str) -> Option<&ThemeChoice> {
         self.themes.iter().find(|t| t.name == name)
+    }
+
+    /// The props the settings pane lists: everything but events and slots.
+    pub fn values(&self) -> impl Iterator<Item = &HarnessProp> {
+        self.props.iter().filter(|p| !matches!(p.ty, Ty::Event(_) | Ty::Slot))
+    }
+
+    pub fn events(&self) -> impl Iterator<Item = &HarnessProp> {
+        self.props.iter().filter(|p| matches!(p.ty, Ty::Event(_)))
+    }
+}
+
+/// The prefix a project component is named with.
+const PROJECT_PREFIX: &str = "app::";
+
+/// Every project component `body` places, with whether it is a native box,
+/// and whether anything in it calls.
+fn walk(node: &Json, used: &mut BTreeSet<(String, bool)>, calls: &mut bool) {
+    match node {
+        Json::Array(items) => items.iter().for_each(|n| walk(n, used, calls)),
+        Json::Object(map) => {
+            if let Some(name) = map.get("c").and_then(Json::as_str).and_then(|c| c.strip_prefix(PROJECT_PREFIX)) {
+                used.insert((name.to_owned(), map.get("native").and_then(Json::as_bool).unwrap_or(false)));
+            }
+            if ["call", "action", "slot_fn"].iter().any(|k| map.get(*k).is_some_and(Json::is_string)) {
+                *calls = true;
+            }
+            map.values().for_each(|n| walk(n, used, calls));
+        }
+        _ => {}
     }
 }
 
@@ -947,81 +1018,380 @@ pub fn frame_modes(choice: &str) -> Vec<String> {
     }
 }
 
-/// One prop of the opened component, as the harness shows it.
+/// A prop's type, as §5.2 writes it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ty {
+    Text,
+    Bool,
+    Number,
+    /// One of these keys.
+    Choice(Vec<String>),
+    /// Any member of this tone group of the theme.
+    Tone(String),
+    /// A token of this kind.
+    Token(String),
+    /// A catalog icon name (`lucide::x`).
+    Icon,
+    /// An image path or URL.
+    Image,
+    List(Box<Ty>),
+    Record(Vec<(String, Ty)>),
+    /// An event, with its argument types.
+    Event(Vec<Ty>),
+    /// A slot or `children`.
+    Slot,
+    /// One this studio doesn't know.
+    Unknown,
+}
+
+impl Ty {
+    pub fn read(v: &Json) -> Ty {
+        match v.as_str() {
+            Some("text") => return Ty::Text,
+            Some("bool") => return Ty::Bool,
+            Some("number") => return Ty::Number,
+            Some("icon") => return Ty::Icon,
+            Some("image") => return Ty::Image,
+            Some("slot" | "children") => return Ty::Slot,
+            Some(_) => return Ty::Unknown,
+            None => {}
+        }
+        let Some((kind, inner)) = v.as_object().and_then(|o| o.iter().next()) else { return Ty::Unknown };
+        let types = |v: &Json| -> Vec<Ty> { v.as_array().into_iter().flatten().map(Ty::read).collect() };
+        match (kind.as_str(), inner) {
+            ("choice", Json::Array(keys)) => Ty::Choice(keys.iter().filter_map(|k| k.as_str().map(str::to_owned)).collect()),
+            ("tone", Json::String(g)) => Ty::Tone(g.clone()),
+            ("token", Json::String(k)) => Ty::Token(k.clone()),
+            ("list", item) => Ty::List(Box::new(Ty::read(item))),
+            ("record", Json::Object(fields)) => Ty::Record(fields.iter().map(|(k, t)| (k.clone(), Ty::read(t))).collect()),
+            ("event", args) => Ty::Event(types(args)),
+            _ => Ty::Unknown,
+        }
+    }
+
+    /// The type's name, as an event's argument is shown without one.
+    pub fn name(&self) -> String {
+        match self {
+            Ty::Text => "text".into(),
+            Ty::Bool => "bool".into(),
+            Ty::Number => "number".into(),
+            Ty::Choice(_) => "choice".into(),
+            Ty::Tone(_) => "tone".into(),
+            Ty::Token(_) => "token".into(),
+            Ty::Icon => "icon".into(),
+            Ty::Image => "image".into(),
+            Ty::List(_) => "list".into(),
+            Ty::Record(_) => "record".into(),
+            Ty::Event(_) => "event".into(),
+            Ty::Slot => "slot".into(),
+            Ty::Unknown => "value".into(),
+        }
+    }
+}
+
+/// One prop of the opened component.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HarnessProp {
     pub name: String,
-    pub control: Control,
+    pub ty: Ty,
     /// The default as a model literal (`{"text": "Remove"}`), or `None`
     /// (required, optional or an event).
     pub default: Option<Json>,
     pub optional: bool,
+    /// Visible or accessibility text the caller can replace.
+    pub label: bool,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub integer: bool,
+    /// On an event: its arguments' names, when the definition gives them.
+    pub args: Vec<String>,
     /// On an event: the prop it reports a new value for (§5.2, D-15).
     pub updates: Option<String>,
     pub doc: String,
 }
 
-/// How the harness sets a prop.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Control {
-    Text,
-    Bool,
-    Number,
-    /// One of these keys (a `choice`, or a `tone` group's members).
-    Choice(Vec<String>),
-    Tone(Vec<String>),
-    /// A catalog icon name (`lucide::x`).
-    Icon,
-    /// An image path or URL.
-    Image,
-    /// An event: its calls show in the event log.
-    Event,
-    /// Not set from the harness (lists, records, slots, tokens): the
-    /// default stands.
-    Fixed,
-}
-
 impl HarnessProp {
-    fn read(p: &Json, members: &dyn Fn(&str) -> Vec<String>) -> Option<HarnessProp> {
-        let ty = &p["type"];
-        let control = match ty.as_str() {
-            Some("text") => Control::Text,
-            Some("bool") => Control::Bool,
-            Some("number") => Control::Number,
-            Some("icon") => Control::Icon,
-            Some("image") => Control::Image,
-            Some(_) => Control::Fixed,
-            None if ty.get("choice").is_some() => {
-                Control::Choice(ty["choice"].as_array()?.iter().filter_map(|k| k.as_str().map(str::to_owned)).collect())
-            }
-            None if ty.get("tone").is_some() => Control::Tone(members(ty["tone"].as_str()?)),
-            None if ty.get("event").is_some() => Control::Event,
-            None => Control::Fixed,
-        };
+    /// A prop of `name` and `ty` with nothing else said.
+    pub fn new(name: &str, ty: Ty) -> Self {
+        HarnessProp {
+            name: name.to_owned(),
+            ty,
+            default: None,
+            optional: false,
+            label: false,
+            min: None,
+            max: None,
+            integer: false,
+            args: Vec::new(),
+            updates: None,
+            doc: String::new(),
+        }
+    }
+
+    fn read(p: &Json) -> Option<HarnessProp> {
         Some(HarnessProp {
-            name: p["name"].as_str()?.to_owned(),
-            control,
             default: p.get("default").cloned(),
             optional: p["optional"].as_bool().unwrap_or(false),
+            label: p["label"].as_bool().unwrap_or(false),
+            min: p["min"].as_f64(),
+            max: p["max"].as_f64(),
+            integer: p["integer"].as_bool().unwrap_or(false),
+            args: p["args"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(str::to_owned)).collect(),
             updates: p["updates"].as_str().map(str::to_owned),
             doc: p["doc"].as_str().unwrap_or_default().to_owned(),
+            ..HarnessProp::new(p["name"].as_str()?, Ty::read(&p["type"]))
         })
     }
 
-    /// The literal the harness's text for this prop sets (a number field's
-    /// text, a choice key), or `None` when it doesn't read as one: the
-    /// prop then goes back to its default.
-    pub fn literal(&self, text: &str) -> Option<Json> {
-        match &self.control {
-            Control::Text => Some(json!({"text": text})),
-            Control::Bool => Some(json!({"bool": text == "true"})),
-            Control::Number => text.trim().parse::<f64>().ok().filter(|n| n.is_finite()).map(|n| json!({"number": n})),
-            Control::Choice(keys) => keys.iter().any(|k| k == text).then(|| json!({"choice": text})),
-            Control::Tone(keys) => keys.iter().any(|k| k == text).then(|| json!({"tone": text})),
-            Control::Icon => Some(text.trim()).filter(|t| !t.is_empty()).map(|t| json!({"icon": t})),
-            Control::Image => Some(text.trim()).filter(|t| !t.is_empty()).map(|t| json!({"image": t})),
-            Control::Event | Control::Fixed => None,
+    /// An event as its caller binds it: `on_change(text)`.
+    pub fn signature(&self) -> String {
+        let Ty::Event(types) = &self.ty else { return self.name.clone() };
+        let args: Vec<String> = types.iter().enumerate().map(|(i, t)| self.args.get(i).cloned().unwrap_or_else(|| t.name())).collect();
+        format!("{}({})", self.name, args.join(", "))
+    }
+}
+
+// ---- sample values (UI-7, D-59) --------------------------------------------
+
+/// The grey box an image sample is when the project has no image.
+pub const SAMPLE_IMAGE: &str =
+    "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='320'%20height='200'%3E%3Crect%20width='320'%20height='200'%20fill='%23bbbbbb'/%3E%3C/svg%3E";
+/// The icon a sample shows.
+pub const SAMPLE_ICON: &str = "lucide::star";
+/// How many items a sampled list holds.
+pub const SAMPLE_ITEMS: usize = 3;
+
+/// What samples are made against: the drawn theme and the project's images.
+#[derive(Clone, Copy)]
+pub struct SampleContext<'a> {
+    pub theme: Option<&'a ThemeChoice>,
+    pub images: &'a [String],
+}
+
+/// A name in words: `remove_label` is `Remove label`.
+pub fn words(name: &str) -> String {
+    let spaced = name.replace('_', " ");
+    let mut chars = spaced.trim().chars();
+    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
+/// A number sample: 1, moved within the limits.
+fn sample_number(min: Option<f64>, max: Option<f64>, integer: bool) -> f64 {
+    let mut n = 1.0_f64;
+    if let Some(min) = min {
+        n = n.max(if integer { min.ceil() } else { min });
+    }
+    if let Some(max) = max {
+        n = n.min(if integer { max.floor() } else { max });
+    }
+    n
+}
+
+fn number_literal(n: f64) -> Json {
+    if n.fract() == 0.0 && n.abs() < 1e15 {
+        json!({"number": n as i64})
+    } else {
+        json!({"number": n})
+    }
+}
+
+/// A value of `ty` made from the name `name`, or `None` when there is
+/// nothing to make one from (a slot, an unknown type, an empty group).
+pub fn sample(ty: &Ty, name: &str, cx: SampleContext) -> Option<Json> {
+    Some(match ty {
+        Ty::Text => json!({"text": words(name)}),
+        Ty::Bool => json!({"bool": false}),
+        Ty::Number => number_literal(1.0),
+        Ty::Choice(keys) => json!({"choice": keys.first()?}),
+        Ty::Tone(group) => json!({"tone": cx.theme?.tones.get(group)?.first()?}),
+        Ty::Token(kind) => json!({"token": cx.theme?.tokens.iter().find(|(_, k)| *k == kind)?.0}),
+        Ty::Icon => json!({"icon": SAMPLE_ICON}),
+        Ty::Image => json!({"image": cx.images.first().map_or(SAMPLE_IMAGE, String::as_str)}),
+        Ty::Record(_) => sample_item(ty, name, 1, cx)?,
+        Ty::List(item) => {
+            json!({"list": (1..=SAMPLE_ITEMS).filter_map(|i| sample_item(item, name, i, cx)).collect::<Vec<_>>()})
         }
+        Ty::Event(_) | Ty::Slot | Ty::Unknown => return None,
+    })
+}
+
+/// Item `i` (from 1) of the list `name`: texts read `{Field name} {i}`,
+/// and an `id` or `key` is `i`.
+pub fn sample_item(ty: &Ty, name: &str, i: usize, cx: SampleContext) -> Option<Json> {
+    match ty {
+        Ty::Text => Some(json!({"text": format!("{} {i}", words(name))})),
+        Ty::Record(fields) => {
+            let out: serde_json::Map<String, Json> = fields
+                .iter()
+                .filter_map(|(field, t)| {
+                    let key = field == "id" || field == "key";
+                    let value = match t {
+                        Ty::Text if key => json!({"text": i.to_string()}),
+                        Ty::Number if key => number_literal(i as f64),
+                        Ty::Text => sample_item(t, field, i, cx)?,
+                        _ => sample(t, field, cx)?,
+                    };
+                    Some((field.clone(), value))
+                })
+                .collect();
+            Some(json!({"record": out}))
+        }
+        _ => sample(ty, name, cx),
+    }
+}
+
+/// The sample each prop holds: only what would otherwise draw nothing (a
+/// text or list with an empty default, a required prop with none). Optional
+/// props, props an event `updates` and label props with a default are never
+/// sampled.
+pub fn samples(design: &Design3, cx: SampleContext) -> BTreeMap<String, Json> {
+    design
+        .values()
+        .filter(|p| !p.optional && design.updated_by(&p.name).is_none() && !(p.label && p.default.is_some()))
+        .filter(|p| match (&p.ty, &p.default) {
+            (_, None) => true,
+            (Ty::Text, Some(d)) => d["text"] == "",
+            (Ty::List(_), Some(d)) => d["list"].as_array().is_some_and(Vec::is_empty),
+            _ => false,
+        })
+        .filter_map(|p| {
+            let value = match p.ty {
+                Ty::Number => number_literal(sample_number(p.min, p.max, p.integer)),
+                _ => sample(&p.ty, &p.name, cx)?,
+            };
+            Some((p.name.clone(), value))
+        })
+        .collect()
+}
+
+/// The props the frames are sent: the samples (when on) under the values
+/// set.
+pub fn sent_props(design: &Design3, samples_on: bool, cx: SampleContext, set: &BTreeMap<String, Json>) -> BTreeMap<String, Json> {
+    let mut out = if samples_on { samples(design, cx) } else { BTreeMap::new() };
+    out.extend(set.iter().map(|(k, v)| (k.clone(), v.clone())));
+    out
+}
+
+/// The events the frames are told about: every optional event, bound unless
+/// turned off (all start on). A required event is always bound.
+pub fn bindings(design: &Design3, off: &BTreeSet<String>) -> BTreeMap<String, bool> {
+    design.events().filter(|e| e.optional).map(|e| (e.name.clone(), !off.contains(&e.name))).collect()
+}
+
+// ---- editing values ----------------------------------------------------------
+
+/// Field `key` of a record literal.
+pub fn field_of(record: Option<&Json>, key: &str) -> Option<Json> {
+    record?["record"].get(key).cloned()
+}
+
+/// `record` with field `key` set, or without it.
+pub fn with_field(record: Option<&Json>, key: &str, value: Option<Json>) -> Json {
+    let mut fields = record.and_then(|r| r["record"].as_object().cloned()).unwrap_or_default();
+    match value {
+        Some(v) => fields.insert(key.to_owned(), v),
+        None => fields.remove(key),
+    };
+    json!({"record": fields})
+}
+
+/// A list literal's items.
+pub fn items_of(list: Option<&Json>) -> Vec<Json> {
+    list.and_then(|l| l["list"].as_array().cloned()).unwrap_or_default()
+}
+
+/// The list literal of `items`.
+pub fn list_of(items: Vec<Json>) -> Json {
+    json!({"list": items})
+}
+
+/// An item's first text field (the item itself when it is a text), for its
+/// row's title.
+pub fn item_text(ty: &Ty, item: &Json) -> String {
+    match ty {
+        Ty::Record(fields) => fields
+            .iter()
+            .filter(|(name, t)| *t == Ty::Text && name != "id" && name != "key")
+            .find_map(|(name, _)| field_of(Some(item), name))
+            .or_else(|| fields.iter().find(|(_, t)| *t == Ty::Text).and_then(|(name, _)| field_of(Some(item), name)))
+            .map(|v| literal_text(&v))
+            .unwrap_or_default(),
+        _ => literal_text(item),
+    }
+}
+
+/// A `record`'s or `list`'s value in one line, read only inside a list item.
+pub fn one_line(value: &Json) -> String {
+    match value["record"].as_object() {
+        Some(fields) => fields.iter().map(|(k, v)| format!("{k}: {}", literal_shown(v))).collect::<Vec<_>>().join(", "),
+        None => literal_shown(value),
+    }
+}
+
+/// Why a number field's text isn't taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NumberError {
+    NotANumber,
+    Whole,
+    Range,
+}
+
+/// The literal a number field's text sets, or why not.
+pub fn number_value(text: &str, min: Option<f64>, max: Option<f64>, integer: bool) -> Result<Json, NumberError> {
+    let n = text.trim().parse::<f64>().ok().filter(|n| n.is_finite()).ok_or(NumberError::NotANumber)?;
+    if integer && n.fract() != 0.0 {
+        return Err(NumberError::Whole);
+    }
+    if min.is_some_and(|m| n < m) || max.is_some_and(|m| n > m) {
+        return Err(NumberError::Range);
+    }
+    Ok(number_literal(n))
+}
+
+/// The most keys, and characters in all, that a choice shows as segments.
+pub const SEGMENTS_MAX_KEYS: usize = 4;
+pub const SEGMENTS_MAX_CHARS: usize = 24;
+
+/// The control UI-7's table gives a type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlKind {
+    Text,
+    Switch,
+    /// An optional bool: Unset, On, Off.
+    BoolSelect,
+    Number,
+    Segments,
+    Select,
+    IconSearch,
+    ImageSearch,
+    Record,
+    List,
+    /// A `record` or `list` inside a list item.
+    ReadOnly,
+    Unknown,
+}
+
+/// The control for a prop of `ty` whose choices are `keys`.
+pub fn control_for(ty: &Ty, optional: bool, keys: &[String], in_item: bool) -> ControlKind {
+    match ty {
+        Ty::Text => ControlKind::Text,
+        Ty::Bool if optional => ControlKind::BoolSelect,
+        Ty::Bool => ControlKind::Switch,
+        Ty::Number => ControlKind::Number,
+        Ty::Choice(_) | Ty::Tone(_) => {
+            if keys.len() <= SEGMENTS_MAX_KEYS && keys.iter().map(|k| k.chars().count()).sum::<usize>() <= SEGMENTS_MAX_CHARS {
+                ControlKind::Segments
+            } else {
+                ControlKind::Select
+            }
+        }
+        Ty::Token(_) => ControlKind::Select,
+        Ty::Icon => ControlKind::IconSearch,
+        Ty::Image => ControlKind::ImageSearch,
+        Ty::Record(_) | Ty::List(_) if in_item => ControlKind::ReadOnly,
+        Ty::Record(_) => ControlKind::Record,
+        Ty::List(_) => ControlKind::List,
+        Ty::Event(_) | Ty::Slot | Ty::Unknown => ControlKind::Unknown,
     }
 }
 
@@ -1051,35 +1421,35 @@ pub fn literal_shown(value: &Json) -> String {
     }
 }
 
-/// A frame's root `emit`, as the page hears it (`{"event", "args"}`).
+/// What a frame reports: an `emit` at its root, or a call it can't run
+/// (`{"event", "args"}` or `{"call", "args"}`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Emitted {
     pub event: String,
     pub args: Vec<Json>,
+    /// A call the preview can't make (S-7).
+    pub call: bool,
 }
 
 impl Emitted {
     pub fn parse(data: &str) -> Option<Emitted> {
         let v: Json = serde_json::from_str(data).ok()?;
-        Some(Emitted { event: v["event"].as_str()?.to_owned(), args: v["args"].as_array().cloned().unwrap_or_default() })
+        let call = v["event"].is_null();
+        let name = v[if call { "call" } else { "event" }].as_str()?.to_owned();
+        Some(Emitted { event: name, args: v["args"].as_array().cloned().unwrap_or_default(), call })
     }
 
-    /// The event log's line: `on_change("usage")`, and the prop it
-    /// updated (`→ active`).
-    pub fn line(&self, updated: Option<&str>) -> String {
-        let args = self.args.iter().map(literal_shown).collect::<Vec<_>>().join(", ");
-        match updated {
-            Some(prop) => format!("{}({args}) → {prop}", self.event),
-            None => format!("{}({args})", self.event),
-        }
+    /// The event log's line: `on_change("usage")`.
+    pub fn line(&self) -> String {
+        format!("{}({})", self.event, self.args.iter().map(literal_shown).collect::<Vec<_>>().join(", "))
     }
 }
 
 /// The `updates` pairing (§5.2, D-15): after `emitted`, the harness's
 /// values with the reported prop set to the event's first argument.
 /// `None` when the event updates no prop (or reports no value).
-pub fn paired(design: &Design3, values: &std::collections::BTreeMap<String, Json>, emitted: &Emitted) -> Option<(String, std::collections::BTreeMap<String, Json>)> {
-    let prop = design.updates(&emitted.event)?;
+pub fn paired(design: &Design3, values: &BTreeMap<String, Json>, emitted: &Emitted) -> Option<(String, BTreeMap<String, Json>)> {
+    let prop = design.updates(&emitted.event).filter(|_| !emitted.call)?;
     let value = emitted.args.first().filter(|a| !a.is_null())?;
     let mut next = values.clone();
     next.insert(prop.to_owned(), value.clone());
@@ -1090,8 +1460,31 @@ pub fn paired(design: &Design3, values: &std::collections::BTreeMap<String, Json
 /// session of clicking without the sidebar growing without end.
 pub const EVENT_LOG_LINES: usize = 100;
 
-/// The log with `line` added first, trimmed to [`EVENT_LOG_LINES`].
-pub fn logged<T: Clone>(log: &[T], line: T) -> Vec<T> {
+/// One line of the event log (UI-9).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LogLine {
+    /// Counts up over the page's lines.
+    pub n: u64,
+    pub text: String,
+    /// The prop the event updated.
+    pub updated: Option<String>,
+    /// A call the preview only records.
+    pub not_run: bool,
+    /// How many times in a row it came.
+    pub count: u32,
+}
+
+/// The log with a line added first: a repeat of the newest counts up
+/// instead, and the log keeps [`EVENT_LOG_LINES`].
+pub fn logged(log: &[LogLine], text: String, updated: Option<String>, not_run: bool) -> Vec<LogLine> {
+    if let Some(first) = log.first() {
+        if first.text == text && first.updated == updated && first.not_run == not_run {
+            let mut out = log.to_vec();
+            out[0].count += 1;
+            return out;
+        }
+    }
+    let line = LogLine { n: log.first().map_or(0, |l| l.n + 1), text, updated, not_run, count: 1 };
     std::iter::once(line).chain(log.iter().take(EVENT_LOG_LINES - 1).cloned()).collect()
 }
 
@@ -1105,10 +1498,10 @@ pub fn render_url(mode: Option<&str>) -> String {
 }
 
 /// The request a format-3 frame reads at load: the upload, the route, the
-/// theme picked and the harness's props. The mode comes from the frame's
-/// own address ([`render_url`]).
-pub fn request3(source: &str, route: Option<&str>, theme: Option<&str>, props: &std::collections::BTreeMap<String, Json>) -> String {
-    json!({"source": source, "route": route, "theme": theme, "props": props}).to_string()
+/// theme picked, the harness's props and which events are bound. The mode
+/// comes from the frame's own address ([`render_url`]).
+pub fn request3(source: &str, route: Option<&str>, theme: Option<&str>, props: &BTreeMap<String, Json>, events: &BTreeMap<String, bool>) -> String {
+    json!({"source": source, "route": route, "theme": theme, "props": props, "events": events}).to_string()
 }
 
 #[cfg(test)]
@@ -1303,6 +1696,7 @@ mod tests {
             name: "brand".into(),
             default_mode: default_mode.into(),
             modes: modes.iter().map(|(n, s)| (n.to_string(), s.map(str::to_owned))).collect(),
+            ..ThemeChoice::default()
         }
     }
 
@@ -1384,7 +1778,6 @@ mod tests {
         assert_eq!(matching(&sorted, "OLD").len(), 1);
     }
 
-
     #[test]
     fn assets_events_and_how_an_image_reads() {
         let data = r#"{"assets":[{"path":"/assets/hero.jpg","width":1600,"height":900,"bytes":250880,"format":"jpg","references":[]}]}"#;
@@ -1450,45 +1843,45 @@ mod tests {
             {"name": "checked", "type": "bool", "default": {"bool": false}},
             {"name": "on_change", "type": {"event": ["bool"]}, "optional": true, "updates": "checked"},
             {"name": "items", "type": {"list": "text"}},
+            {"name": "lead", "type": "slot"},
         ]);
         let d = Design3::read(&upload3("component", props.clone())).unwrap();
         assert_eq!(d.themes.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["brand"]);
         assert_eq!(mode_choices(&d.themes[0]), ["system", "light", "dark", "both"], "dark from brand, light from the base it extends");
-        let controls: Vec<&Control> = d.props.iter().map(|p| &p.control).collect();
+        assert_eq!(d.themes[0].tones["intent"], ["primary", "brand"]);
+        let types: Vec<&Ty> = d.values().map(|p| &p.ty).collect();
         assert_eq!(
-            controls,
+            types,
             [
-                &Control::Text,
-                &Control::Choice(vec!["sm".into(), "md".into()]),
-                &Control::Tone(vec!["primary".into(), "brand".into()]),
-                &Control::Bool,
-                &Control::Event,
-                &Control::Fixed
+                &Ty::Text,
+                &Ty::Choice(vec!["sm".into(), "md".into()]),
+                &Ty::Tone("intent".into()),
+                &Ty::Bool,
+                &Ty::List(Box::new(Ty::Text)),
             ]
         );
+        assert_eq!(d.events().map(|p| p.signature()).collect::<Vec<_>>(), ["on_change(bool)"]);
         assert_eq!(d.updates("on_change"), Some("checked"));
+        assert_eq!(d.updated_by("checked"), Some("on_change"));
         assert!(Design3::read(&upload3("screen", props)).unwrap().props.is_empty(), "a screen has no harness");
         assert_eq!(Design3::read(r#"{"format":2}"#), None);
     }
 
     #[test]
-    fn harness_text_reads_as_the_props_literal() {
-        let prop = |control| HarnessProp { name: "p".into(), control, default: None, optional: false, updates: None, doc: String::new() };
-        assert_eq!(prop(Control::Number).literal("12.5"), Some(json!({"number": 12.5})));
-        assert_eq!(prop(Control::Number).literal("twelve"), None);
-        assert_eq!(prop(Control::Choice(vec!["sm".into()])).literal("sm"), Some(json!({"choice": "sm"})));
-        assert_eq!(prop(Control::Choice(vec!["sm".into()])).literal("xl"), None);
-        assert_eq!(prop(Control::Bool).literal("true"), Some(json!({"bool": true})));
-        assert_eq!(prop(Control::Image).literal(" /assets/a.png "), Some(json!({"image": "/assets/a.png"})));
+    fn number_text_reads_within_limits_or_says_why() {
+        assert_eq!(number_value("12.5", None, None, false), Ok(json!({"number": 12.5})));
+        assert_eq!(number_value("twelve", None, None, false), Err(NumberError::NotANumber));
+        assert_eq!(number_value("1.5", None, None, true), Err(NumberError::Whole));
+        assert_eq!(number_value("-1", Some(0.0), None, false), Err(NumberError::Range));
         assert_eq!(literal_text(&json!({"number": 12})), "12");
         assert_eq!(literal_text(&json!({"choice": "md"})), "md");
     }
 
     /// The `updates` pairing: an event that reports a prop sets it in the
-    /// harness; one that doesn't leaves the values alone. Each call is a
-    /// log line, newest first.
+    /// harness; one that doesn't leaves the values alone. A call is logged,
+    /// never paired.
     #[test]
-    fn an_emit_updates_its_paired_prop_and_is_logged() {
+    fn an_emit_updates_its_paired_prop_and_a_call_does_not() {
         let props = json!([
             {"name": "checked", "type": "bool", "default": {"bool": false}},
             {"name": "on_change", "type": {"event": ["bool"]}, "updates": "checked"},
@@ -1500,16 +1893,15 @@ mod tests {
         let (prop, next) = paired(&d, &values, &change).unwrap();
         assert_eq!(prop, "checked");
         assert_eq!(next["checked"], json!({"bool": true}));
-        assert_eq!(change.line(Some(&prop)), "on_change(true) → checked");
+        assert_eq!(change.line(), "on_change(true)");
         let remove = Emitted::parse(r#"{"event":"on_remove","args":[]}"#).unwrap();
         assert_eq!(paired(&d, &values, &remove), None);
-        assert_eq!(remove.line(None), "on_remove()");
-        let tab = Emitted { event: "on_change".into(), args: vec![json!({"text": "usage"}), json!({"list": [{"number": 1}]})] };
-        assert_eq!(tab.line(None), r#"on_change("usage", [1])"#);
-        let log = logged(&["older".to_string()], "newer".to_string());
-        assert_eq!(log, ["newer", "older"]);
-        let full: Vec<String> = (0..EVENT_LOG_LINES).map(|i| i.to_string()).collect();
-        assert_eq!(logged(&full, "x".to_string()).len(), EVENT_LOG_LINES);
+        assert_eq!(remove.line(), "on_remove()");
+        let call = Emitted::parse(r#"{"call":"on_change","args":[{"bool":true}]}"#).unwrap();
+        assert!(call.call);
+        assert_eq!(paired(&d, &values, &call), None);
+        let tab = Emitted { event: "on_change".into(), args: vec![json!({"text": "usage"}), json!({"list": [{"number": 1}]})], call: false };
+        assert_eq!(tab.line(), r#"on_change("usage", [1])"#);
     }
 
     #[test]
@@ -1518,8 +1910,8 @@ mod tests {
         assert_eq!(render_url(None), "/render.html");
         let props = BTreeMap::from([("checked".to_string(), json!({"bool": true}))]);
         assert_eq!(
-            serde_json::from_str::<Json>(&request3("{}", None, Some("brand"), &props)).unwrap(),
-            json!({"source": "{}", "route": null, "theme": "brand", "props": {"checked": {"bool": true}}})
+            serde_json::from_str::<Json>(&request3("{}", None, Some("brand"), &props, &BTreeMap::from([("on_x".to_string(), true)]))).unwrap(),
+            json!({"source": "{}", "route": null, "theme": "brand", "props": {"checked": {"bool": true}}, "events": {"on_x": true}})
         );
     }
 
