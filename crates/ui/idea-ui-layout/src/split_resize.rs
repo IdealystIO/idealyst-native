@@ -27,7 +27,7 @@ use std::rc::Rc;
 
 use idea_ui::tokens;
 use runtime_core::{
-    component, on_key, on_scope_drop, signal, ui, AppKeyEvent, Cursor, Element, IntoElement, KeyOutcome, LayoutSubscription, Length,
+    component, on_key, on_scope_drop, signal, ui, AppKeyEvent, Cursor, Element, KeyOutcome, LayoutSubscription, Length,
     PointerEvents, Position, Role, Signal, StyleRules, Tokenized, TouchEvent, TouchPhase, TouchResponse, ViewHandle,
 };
 
@@ -340,27 +340,25 @@ pub(crate) fn ResizeHandle(#[prop(required)] resize: SplitResize, #[prop(require
         move || strip_rules(shown(), drawn_width(&resize, split), side_on_left)
     };
     let line_style = move || line_rules(hovered.get() || dragging.get() || focused.get());
-    let grip = ui! {
-        view(style = grip_rules()) {
-            view(style = line_style) {}
-        }.on_touch(touch)
-    };
     let label = resize.label.clone().unwrap_or(seat_label);
-    // `pressable` is a builder, not a `ui!` tag: it is what makes the
-    // handle a Tab stop. Enter or Space on it resets, the keyboard's
-    // double press.
-    runtime_core::pressable(vec![grip], move || reset())
-        .with_style(strip_style)
-        .disabled({
-            let shown = shown.clone();
-            move || !shown()
-        })
-        .on_hover(move |on| hovered.set(on))
-        .on_focus(move |on| focused.set(on))
-        .a11y_role(Role::Separator)
-        .a11y_label(label)
-        .test_id(test_id)
-        .into_element()
+    // The pressable is what makes the handle a Tab stop. Enter or Space on
+    // it resets, the keyboard's double press.
+    ui! {
+        pressable(
+            on_click = move || reset(),
+            style = strip_style,
+            disabled = move || !shown(),
+            on_hover = move |on| hovered.set(on),
+            on_focus = move |on| focused.set(on),
+            a11y_role = Role::Separator,
+            a11y_label = label,
+            test_id = test_id,
+        ) {
+            view(style = grip_rules()) {
+                view(style = line_style) {}
+            }.on_touch(touch)
+        }
+    }
 }
 
 /// The strip: absolutely placed over the rule in the split's frame, the
