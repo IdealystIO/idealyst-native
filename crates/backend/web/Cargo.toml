@@ -134,7 +134,7 @@ wasm-bindgen-test = "0.3"
 # `Field(autofocus)` inside a Top `Modal` — portal + presence + focus trap —
 # must end up the document's active element. Dev-only; idea-ui does not
 # depend on backend-web, so there is no cycle.
-idea-ui = { workspace = true, default-features = false }
+idea-ui = { workspace = true }
 idea-theme = { workspace = true }
 # `src/table_layout_tests.rs`: idea-ui tables laid out by a real browser,
 # which needs the table SDK's web handlers registered.
