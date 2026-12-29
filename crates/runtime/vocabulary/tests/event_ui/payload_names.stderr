@@ -1,0 +1,11 @@
+error: the payload carries 2 values, but `args(…)` names 1
+ --> tests/event_ui/payload_names.rs:7:40
+  |
+7 | fn Pad(#[prop(args(x))] dragged: Event<(f32, f32)>) -> Element {
+  |                                        ^^^^^^^^^^
+
+error: `x` is named twice
+  --> tests/event_ui/payload_names.rs:13:24
+   |
+13 | fn Pad2(#[prop(args(x, x))] dragged: Event<(f32, f32)>) -> Element {
+   |                        ^

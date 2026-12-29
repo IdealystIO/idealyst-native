@@ -323,9 +323,9 @@ pub fn ItemList(
     /// both reads and writes it (the controlled-input pattern).
     query: Signal<String>,
 
-    /// Optional callback: the §9.6 shape. Defaults to None; bind only
-    /// when present — never wire a silent no-op closure.
-    on_activate: Option<Rc<dyn Fn(ItemId)>>,
+    /// Report-up as an event: the caller binds `on_activate`. Unset
+    /// when it doesn't, so there is no `Option`.
+    activate: Event<ItemId>,
 
     /// Receives the call site's `{ … }` children block.
     children: Vec<Element>,
@@ -345,6 +345,87 @@ ui! {
 }
 ```
 
+### Events: data going up
+
+Props carry data down. An `Event<T>` sends it up: the component declares
+a typed output and emits it, and the caller binds a handler.
+
+```rust
+#[component]
+pub fn Checkbox(
+    checked: bool,
+    change: Event<bool>,                              // bound as on_change
+    #[prop(args(x, y))] dragged: Event<(f32, f32)>,   // bound as on_dragged
+    remove: Event<()>,
+    #[prop(required)] submit: Event<CheckForm>,       // a call without on_submit doesn't compile
+) -> Element {
+    ui! {
+        pressable(on_click = move || change.emit(!checked.get())) { … }
+        if remove.is_set() {
+            button(label = "Remove", on_click = remove)
+        }
+    }
+}
+```
+
+- **One payload.** `Event<()>` carries nothing (`remove.emit(())`) and
+  several values travel as a tuple (`dragged.emit((x, y))`). `args(x, y)`
+  names the payload for tools and changes no type.
+- **The caller writes `on_<name>`.** The macro names the prop `on_change`
+  and the body keeps `change`. A parameter that already starts with `on_`
+  keeps its name: use that when the short one is taken (`open: bool` with
+  `on_open: Event<()>`) or is a keyword (`on_move`). In an explicit
+  `#[props]` struct, write the field as the caller binds it
+  (`pub on_change: Event<bool>`).
+- **Unset by default, never an `Option`.** Emitting an event nobody bound
+  does nothing. Draw a control that exists only for an event under
+  `if remove.is_set()`.
+- **Nothing comes back.** What the caller did with it (pending, failed,
+  done) returns as props, below. A callback that must answer (a filter, a
+  label, a key handler) stays an `Rc<dyn Fn(…) -> R>` prop.
+- **The direct caller only.** To pass an event further up, declare your
+  own and give it to the child: `Checkbox(on_change = change)`.
+- **A `Copy` handle**, like a `Reactive` prop: use it in as many closures
+  as you like, without `.clone()`. It belongs to the scope that bound it,
+  and emitting after that scope is gone panics with
+  `idealyst[stale-signal-handle]`.
+
+What a caller can bind:
+
+| `on_dragged = …` | |
+|---|---|
+| `move \|x, y\| …` | a tuple's fields, one by one |
+| `move \|(x, y)\| …`, `move \|p\| …` | the payload whole |
+| `move \|\| …` | ignores the payload |
+| `cb` | an `Rc<dyn Fn(f32, f32)>`, or an `Option` of one |
+| `dragged` | the component's own event of the same type |
+
+An event also fills a callback prop (`Rc<dyn Fn(T)>` or an `Option` of
+one) and a primitive's handler, so components with either kind of prop
+compose. An unset one gives `None`, or leaves the primitive's optional
+handler (`on_hover`, `on_scroll`) unattached. A primitive's handler that
+borrows its payload (`on_touch`) or answers (`on_key_down`) takes a
+closure only.
+
+**Emit, busy, result.** When the parent does async work with an event, the
+outcome comes back down as props. `mutation` holds it:
+
+```rust
+let save = mutation(|form: SignupForm| async move { api::sign_up(form).await })
+    .concurrency(Concurrency::IgnoreWhileBusy);
+let (run, busy, failed) = (save.clone(), save.clone(), save);
+ui! {
+    SignupForm(
+        on_submit = move |form| run.trigger(form),
+        busy = rx!(busy.loading()),
+        error = rx!(failed.error().map(|e| e.to_string())),
+    )
+}
+```
+
+`resource` fits a load that follows its inputs, and `async_reducer` an
+action that also folds its result into a store.
+
 ### The handler paradigm
 
 On **primitives**, handlers are plain `move` closures — as props in `ui!`
@@ -352,11 +433,13 @@ On **primitives**, handlers are plain `move` closures — as props in `ui!`
 the builder form (`.on_key_down(move |e: &KeyEvent| …)`, `.on_hover`,
 `.on_touch`). `Copy` signal handles make capture ceremony-free.
 
-On **components**, handlers are `Handler` props (`Handler<dyn Fn(Args)>`
-with arguments; `Handler` is an alias of `Rc<dyn Fn(…)>`), and the app
-makes them with `handle(move || …)`, which lets the handler create state
+On **components**, a handler is what binds an event. Older components
+take `Handler` props instead (`Handler<dyn Fn(Args)>` with arguments;
+`Handler` is an alias of `Rc<dyn Fn(…)>`); both are called the same way
+from `ui!`, where a closure written inline is made with `handle`. An app
+that names one makes it with `handle(move || …)`, which lets the handler create state
 its component then owns (see `reactivity.md`, "What `handle` does").
-Three rules:
+For `Handler` props, three rules:
 
 1. Required handlers are bare `Handler`; optional ones are
    `Option<Handler>`, bound **only when present** (§9.6) — never a

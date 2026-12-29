@@ -1,0 +1,5 @@
+error: `on_change` is already a prop: the event `change` is bound as `on_change`. Rename one of them
+ --> tests/event_ui/event_name_taken.rs:7:32
+  |
+7 | fn Toggle(change: Event<bool>, on_change: Event<bool>) -> Element {
+  |                                ^^^^^^^^^

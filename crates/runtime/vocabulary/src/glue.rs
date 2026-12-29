@@ -187,6 +187,9 @@ pub use runtime_shared::component_styles::{
 };
 pub use crate::slot_style::{AxisValues, SlotStyle};
 
+// A component's typed output, `change: Event<bool>`.
+pub use crate::event::Event;
+
 // The active-theme stash: a component library's typed theme object,
 // installed / swapped / read back generically (see `active_theme`).
 pub use crate::active_theme::{

@@ -30,6 +30,7 @@
 //! any type the table doesn't name (`generic_type`).
 
 use serde_json::{json, Map, Value as Json};
+use syn::ext::IdentExt;
 use syn::spanned::Spanned;
 use syn::{FnArg, GenericArgument, Pat, PathArguments, Type};
 
@@ -124,6 +125,12 @@ fn prop(name: &str, pt: &syn::PatType, attr_defaults: &[(String, syn::Expr)], cx
                 "static" | "required" => wrapped = Some(false),
                 "reactive" => wrapped = Some(true),
                 "tone_group" => tone_group = meta.value()?.parse::<syn::LitStr>()?.value(),
+                // `args(x, y)`: the names of an event's payload.
+                "args" => {
+                    let names;
+                    syn::parenthesized!(names in meta.input);
+                    let _ = names.parse_terminated(syn::Ident::parse_any, syn::Token![,])?;
+                }
                 _ => {
                     if meta.input.peek(syn::Token![=]) {
                         let _: syn::Expr = meta.value()?.parse()?;
@@ -393,11 +400,30 @@ pub fn should_wrap(ty: &Type) -> bool {
                 // Fn…>>` does not.
                 return option_inner(seg).map(should_wrap).unwrap_or(true);
             }
-            !NOT_WRAPPED.contains(&seg.ident.to_string().as_str())
+            !is_event_segment(seg) && !NOT_WRAPPED.contains(&seg.ident.to_string().as_str())
         }
         // Bare fn pointers, references and tuples are never data.
         _ => false,
     }
+}
+
+/// Whether `ty` is `Event<…>`, a component's typed output, by its spelling.
+/// The type argument is part of it: `runtime_core::Event` always has one, so
+/// an app's own data type named `Event` is still wrapped like any other.
+pub fn is_event(ty: &Type) -> bool {
+    matches!(ty, Type::Path(p) if p.path.segments.last().is_some_and(is_event_segment))
+}
+
+fn is_event_segment(seg: &syn::PathSegment) -> bool {
+    seg.ident == "Event" && matches!(&seg.arguments, PathArguments::AngleBracketed(a) if !a.args.is_empty())
+}
+
+/// Whether `ty` is `Option<Event<…>>`. An event has its own unset state, so
+/// the macros refuse the `Option`.
+pub fn is_optional_event(ty: &Type) -> bool {
+    matches!(ty, Type::Path(p) if p.path.segments.last().is_some_and(|seg| {
+        seg.ident == "Option" && option_inner(seg).is_some_and(is_event)
+    }))
 }
 
 /// The `T` in `Option<T>`.

@@ -219,14 +219,44 @@ pub fn __defaults<P: glue::BuildElement>() -> P {
 /// closure its parameter types, and every other field falls through
 /// (one autoref step later) to [`__ViaInto`], the `.into()` it always
 /// had (a `Reactive<T>` from `move || …`, a slot type's `From<F>`).
+///
+/// `N` is how the closure takes its arguments ([`__Args0`] and friends),
+/// which picks how it fills an [`Event`](event::Event): `|x, y|` gets a
+/// tuple payload field by field and `|p|` gets it whole. A callback field
+/// (`Rc<dyn Fn…>`) has one signature, so it ignores `N`.
 #[doc(hidden)]
-pub struct __ClosureSlot<T>(::core::marker::PhantomData<fn() -> T>);
+pub struct __ClosureSlot<T, N = __ArgsAny>(::core::marker::PhantomData<fn() -> (T, N)>);
 
+/// The slot macros released before `Event` emit.
 #[doc(hidden)]
 #[inline(always)]
 pub fn __closure_slot<T>(_field: &T) -> __ClosureSlot<T> {
     __ClosureSlot(::core::marker::PhantomData)
 }
+
+/// The slot `ui!` / `jsx!` emit, with the closure's argument count
+/// (`__closure_slot_of::<__Args2, _>(&p.on_moved)`).
+#[doc(hidden)]
+#[inline(always)]
+pub fn __closure_slot_of<N, T>(_field: &T) -> __ClosureSlot<T, N> {
+    __ClosureSlot(::core::marker::PhantomData)
+}
+
+/// A closure whose argument count wasn't looked at.
+#[doc(hidden)]
+pub struct __ArgsAny;
+/// `move || …`
+#[doc(hidden)]
+pub struct __Args0;
+/// `move |v| …`, `move |(x, y)| …`
+#[doc(hidden)]
+pub struct __Args1;
+/// `move |x, y| …`
+#[doc(hidden)]
+pub struct __Args2;
+/// `move |x, y, z| …`
+#[doc(hidden)]
+pub struct __Args3;
 
 /// A closure literal into a handler field ([`__ClosureSlot`]).
 #[doc(hidden)]
@@ -242,7 +272,7 @@ pub trait __ViaInto<F> {
     fn __closure_prop(self, f: F) -> Self::Field;
 }
 
-impl<F: Into<T>, T> __ViaInto<F> for &__ClosureSlot<T> {
+impl<F: Into<T>, T, N> __ViaInto<F> for &__ClosureSlot<T, N> {
     type Field = T;
     #[inline(always)]
     fn __closure_prop(self, f: F) -> T {
@@ -259,7 +289,7 @@ impl<F: Into<T>, T> __ViaInto<F> for &__ClosureSlot<T> {
 /// with `Rc::new`.
 macro_rules! closure_handler_slots {
     ($($arg:ident),*) => {
-        impl<F, R: 'static, $($arg: 'static),*> __ViaHandler<F> for &&__ClosureSlot<::std::rc::Rc<dyn Fn($($arg),*) -> R>>
+        impl<F, N, R: 'static, $($arg: 'static),*> __ViaHandler<F> for &&__ClosureSlot<::std::rc::Rc<dyn Fn($($arg),*) -> R>, N>
         where
             F: Fn($($arg),*) -> R + 'static,
         {
@@ -269,7 +299,7 @@ macro_rules! closure_handler_slots {
                 handle::handle::<($($arg,)*), F>(f)
             }
         }
-        impl<F, R: 'static, $($arg: 'static),*> __ViaHandler<F> for &&__ClosureSlot<Option<::std::rc::Rc<dyn Fn($($arg),*) -> R>>>
+        impl<F, N, R: 'static, $($arg: 'static),*> __ViaHandler<F> for &&__ClosureSlot<Option<::std::rc::Rc<dyn Fn($($arg),*) -> R>>, N>
         where
             F: Fn($($arg),*) -> R + 'static,
         {
@@ -285,6 +315,40 @@ closure_handler_slots!();
 closure_handler_slots!(A);
 closure_handler_slots!(A, B);
 closure_handler_slots!(A, B, C);
+
+/// `move || …` for an event: the payload is ignored.
+impl<F: Fn() + 'static, T: 'static> __ViaHandler<F> for &&__ClosureSlot<event::Event<T>, __Args0> {
+    type Field = event::Event<T>;
+    fn __closure_prop(self, f: F) -> Self::Field {
+        handle::handle::<(T,), _>(move |_: T| f()).into()
+    }
+}
+
+/// `move |v| …` for an event: the payload whole, a tuple included.
+impl<F: Fn(T) + 'static, T: 'static> __ViaHandler<F> for &&__ClosureSlot<event::Event<T>, __Args1> {
+    type Field = event::Event<T>;
+    fn __closure_prop(self, f: F) -> Self::Field {
+        handle::handle::<(T,), F>(f).into()
+    }
+}
+
+/// `move |x, y| …` for an event carrying a tuple: its fields one by one.
+macro_rules! closure_event_slots {
+    ($n:ident: $($arg:ident),*) => {
+        impl<F, $($arg: 'static),*> __ViaHandler<F> for &&__ClosureSlot<event::Event<($($arg),*)>, $n>
+        where
+            F: Fn($($arg),*) + 'static,
+        {
+            type Field = event::Event<($($arg),*)>;
+            #[allow(non_snake_case)]
+            fn __closure_prop(self, f: F) -> Self::Field {
+                handle::handle::<(($($arg),*),), _>(move |($($arg),*): ($($arg),*)| f($($arg),*)).into()
+            }
+        }
+    };
+}
+closure_event_slots!(__Args2: A, B);
+closure_event_slots!(__Args3: A, B, C);
 
 /// In a remote bundle build, the `BuildElement` overrides of an imported app
 /// component: `build_set` sends only the fields its call site set, and
@@ -404,7 +468,9 @@ macro_rules! __remote_native_body {
 
 /// `#[component]`'s registration bracket for the component registry (the
 /// inspector's component tree and Props table, `robot_methods`). The call is
-/// data, one entry per prop: `__inspect_component!("Name", [label: "String"])`,
+/// data, one entry per prop: `__inspect_component!("Name", [label: "String"])`
+/// (`change => on_change: "Event<bool>"` for an event, probed by its parameter
+/// and listed by the name the caller binds),
 /// or `__inspect_component!("Name", (props))` for the explicit-props form,
 /// which reads through the struct's `InspectProps`. In a robot build that
 /// expands to `__inspect::__inspect_component(name, file, line, || probes)`.
@@ -419,13 +485,13 @@ macro_rules! __remote_native_body {
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __inspect_component {
-    ($name:literal, [$($p:ident : $t:literal),* $(,)?]) => {
+    ($name:literal, [$($p:ident $(=> $bound:ident)? : $t:literal),* $(,)?]) => {
         $crate::glue::__inspect::__inspect_component($name, ::core::file!(), ::core::line!(), || {
             #[allow(unused_imports)]
             use $crate::glue::__inspect::probe::*;
             ::std::vec![$(
                 $crate::glue::__inspect::entry(
-                    ::core::stringify!($p),
+                    $crate::__inspect_prop_name!($p $(=> $bound)?),
                     $t,
                     (&&&&&$crate::glue::__inspect::PropProbe(&$p)).__probe(),
                 )
@@ -441,6 +507,19 @@ macro_rules! __inspect_component {
     };
     ($name:expr, $file:expr, $line:expr, $props:tt) => {
         $crate::glue::__inspect::__inspect_component($name, $file, $line, || $props)
+    };
+}
+/// A prop's name in the component registry: an event parameter `change` is
+/// listed as the caller binds it, `on_change`.
+#[cfg(feature = "robot")]
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __inspect_prop_name {
+    ($p:ident) => {
+        ::core::stringify!($p)
+    };
+    ($p:ident => $bound:ident) => {
+        ::core::stringify!($bound)
     };
 }
 #[cfg(not(feature = "robot"))]
@@ -704,6 +783,8 @@ pub mod scoped_spawn;
 pub mod scoped_scheduling;
 // `Debounce`: a debounced action the robot's settle waits for.
 pub mod debounce;
+// `Event<T>`: a component's typed output.
+pub mod event;
 pub mod slot_style;
 pub mod slots;
 // The dev-time overlay (`ui-overlay`): the per-node origin tag a patch

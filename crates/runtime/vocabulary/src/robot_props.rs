@@ -9,7 +9,7 @@
 //! | `Reactive<T>`                               | `Static` / `Live` (its arm)  |
 //! | `Signal<T>` / `ReadSignal<T>` / `Memo<T>`   | `Signal`                     |
 //! | `WriteSignal<T>`                            | `Signal` (no readable value) |
-//! | `Rc<dyn Fn(..)>` (0–2 args), `Option` of one | `Handler`                    |
+//! | `Rc<dyn Fn(..)>` (0–2 args), `Option` of one, `Event<T>` | `Handler`         |
 //! | `Vec<Element>`                              | `Children`                   |
 //! | any other `T: Debug + Clone`                | `Value`                      |
 //! | anything else                               | `Opaque`                     |
@@ -213,6 +213,14 @@ pub mod probe {
         )*};
     }
     handler_shapes!((), (A), (A, B));
+
+    /// An event reads as the optional callback it is.
+    impl<T: 'static> ProbeShape for &&PropProbe<'_, crate::event::Event<T>> {
+        fn __probe(&self) -> (PropMode, Option<PropReader>) {
+            let label = if self.0.is_set() { "Some(<callback>)" } else { "None" };
+            (PropMode::Handler, Some(Rc::new(move || label.to_string())))
+        }
+    }
 
     impl ProbeShape for &&PropProbe<'_, Vec<Element>> {
         fn __probe(&self) -> (PropMode, Option<PropReader>) {

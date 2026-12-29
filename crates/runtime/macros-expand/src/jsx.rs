@@ -546,6 +546,22 @@ fn emit_element(
             (None, Vec::new(), props.iter().collect())
         };
 
+    // As in `ui!`: an optional handler written as a value may be an unset
+    // `Event`, whose setter stays uncalled.
+    let (attached, other_props): (Vec<(&Ident, &Expr)>, Vec<&Prop>) = {
+        let mut attached = Vec::new();
+        let mut rest = Vec::new();
+        for p in other_props {
+            match &p.value {
+                PropValue::Expr(e) if is_primitive && crate::handler_props::is_attached(&p.name, e) => {
+                    attached.push((&p.name, e))
+                }
+                _ => rest.push(p),
+            }
+        }
+        (attached, rest)
+    };
+
     let inner = match canonical {
         Some("text") => emit_text(&other_props, children),
         Some("button") => emit_button(&other_props, children),
@@ -553,6 +569,9 @@ fn emit_element(
         Some("when") => emit_when(&other_props, children),
         _ => emit_user(name, props, children),
     };
+    let inner = attached
+        .iter()
+        .fold(inner, |b, (n, v)| crate::handler_props::attach_optional(b, n, v));
 
     let with_style = if let Some(v) = style_value {
         let val = emit_attr_value_raw(v);
@@ -656,7 +675,10 @@ fn emit_button(props: &[&Prop], _children: Option<&[JsxNode]>) -> TokenStream2 {
     let on_click = props
         .iter()
         .find(|p| p.name == "on_click")
-        .map(|p| emit_attr_value_raw(&p.value))
+        .map(|p| match &p.value {
+            PropValue::Expr(e) => crate::handler_props::required_handler(e),
+            v => emit_attr_value_raw(v),
+        })
         .unwrap_or_else(|| quote! { || {} });
     quote! { ::runtime_core::button(#label, #on_click) #setters }
 }
@@ -715,7 +737,17 @@ fn emit_user(name: &Ident, props: &[Prop], children: Option<&[JsxNode]>) -> Toke
     // real props), so `use …::Foo` imports keep working unchanged.
     let props_ty = name;
 
-    let field_assignments = props.iter().map(|p| {
+    // Closure literals are assigned after the literal, as in `ui!`
+    // (`handler_props::assign_closures`).
+    let mut closures: Vec<(&Ident, &Expr)> = Vec::new();
+    let mut plain: Vec<&Prop> = Vec::new();
+    for p in props {
+        match &p.value {
+            PropValue::Expr(e) if crate::handler_props::is_closure_literal(e) => closures.push((&p.name, e)),
+            _ => plain.push(p),
+        }
+    }
+    let field_assignments = plain.iter().map(|p| {
         let n = &p.name;
         let v = match &p.value {
             PropValue::Expr(e) => crate::float_lit::coerce_prop_value(e),
@@ -748,13 +780,19 @@ fn emit_user(name: &Ident, props: &[Prop], children: Option<&[JsxNode]>) -> Toke
 
     // `glue::__site` is `build_set`; `__remote_site!` spells the set for
     // this build (a slice, or a per-site type in a remote bundle build).
-    let call = quote! {
-        ::runtime_vocabulary::glue::__site(
+    let built = crate::handler_props::assign_closures(
+        quote! {
             #props_ty {
                 #(#field_assignments)*
                 #children_field
                 ..::runtime_vocabulary::__defaults()
-            },
+            }
+        },
+        &closures,
+    );
+    let call = quote! {
+        ::runtime_vocabulary::glue::__site(
+            #built,
             ::runtime_vocabulary::__remote_site!([#(#set),*]),
         )
     };

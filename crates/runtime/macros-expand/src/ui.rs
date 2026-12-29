@@ -260,6 +260,12 @@ fn emit_component(
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), props.iter().collect())
     };
 
+    // Optional handlers written as a value and not a closure: an `Event`,
+    // whose setter must stay uncalled when nobody bound it.
+    let (attached, other_props): (Vec<&Prop>, Vec<&Prop>) = other_props
+        .into_iter()
+        .partition(|p| is_primitive && crate::handler_props::is_attached(&p.name, &p.value));
+
     let other_props: Vec<Prop> = other_props
         .into_iter()
         .map(|p| Prop {
@@ -293,6 +299,9 @@ fn emit_component(
         (_, "DrawerNavigator") => emit_drawer_navigator(&other_props, children),
         _ => emit_user(name, props, children, node),
     };
+    let inner = attached
+        .iter()
+        .fold(inner, |b, p| crate::handler_props::attach_optional(b, &p.name, &p.value));
 
     let with_style = if let Some(p) = style_prop.first() {
         let v = &p.value;
@@ -874,7 +883,8 @@ pub(crate) fn button_on_click(props: &[Prop]) -> TokenStream2 {
     // on_click: three shapes, in priority order:
     //   1. `on_click = method(sig) => out_signal` — structured Action
     //   2. `on_click = method(sig)` — structured Action, fire-and-forget
-    //   3. `on_click = closure_expression` — opaque coercion via IntoAction
+    //   3. `on_click = closure_expression` — opaque coercion via IntoAction,
+    //      or an `Event<()>`
     match props.iter().find(|p| p.name == "on_click") {
         Some(p) => {
             // No structured `Action` wire metadata (method name, signal
@@ -887,7 +897,7 @@ pub(crate) fn button_on_click(props: &[Prop]) -> TokenStream2 {
                     None => quote! { move || { #call; } },
                 }
             } else {
-                p.value.to_token_stream()
+                crate::handler_props::required_handler(&p.value)
             }
         }
         None => quote! { || {} },
@@ -1086,7 +1096,7 @@ fn emit_text_input(props: &[Prop], _children: Option<&[UiNode]>) -> TokenStream2
     let on_change = props
         .iter()
         .find(|p| p.name == "on_change")
-        .map(|p| p.value.to_token_stream())
+        .map(|p| crate::handler_props::required_handler(&p.value))
         .unwrap_or_else(|| quote! { |_| {} });
     let placeholder_call = if let Some(p) = props.iter().find(|p| p.name == "placeholder") {
         // Passed as written: `placeholder` takes `impl IntoValue<String>`,
@@ -1118,7 +1128,7 @@ fn emit_text_area(props: &[Prop], _children: Option<&[UiNode]>) -> TokenStream2 
     let on_change = props
         .iter()
         .find(|p| p.name == "on_change")
-        .map(|p| p.value.to_token_stream())
+        .map(|p| crate::handler_props::required_handler(&p.value))
         .unwrap_or_else(|| quote! { |_| {} });
     let placeholder_call = if let Some(p) = props.iter().find(|p| p.name == "placeholder") {
         // Passed as written: `placeholder` takes `impl IntoValue<String>`,
@@ -1146,7 +1156,7 @@ fn emit_toggle(props: &[Prop], _children: Option<&[UiNode]>) -> TokenStream2 {
     let on_change = props
         .iter()
         .find(|p| p.name == "on_change")
-        .map(|p| p.value.to_token_stream())
+        .map(|p| crate::handler_props::required_handler(&p.value))
         .unwrap_or_else(|| quote! { |_| {} });
     // `disabled`.
     let setters = builder_calls(props, TOGGLE_BUILDER_PROPS);
@@ -1668,7 +1678,7 @@ fn emit_slider(props: &[Prop], _children: Option<&[UiNode]>) -> TokenStream2 {
     let on_change = props
         .iter()
         .find(|p| p.name == "on_change")
-        .map(|p| p.value.to_token_stream())
+        .map(|p| crate::handler_props::required_handler(&p.value))
         .unwrap_or_else(|| quote! { |_| {} });
     let range_call = match (
         props.iter().find(|p| p.name == "min"),
@@ -1706,7 +1716,7 @@ fn emit_graphics(props: &[Prop], _children: Option<&[UiNode]>) -> TokenStream2 {
     let on_ready = props
         .iter()
         .find(|p| p.name == "on_ready")
-        .map(|p| p.value.to_token_stream())
+        .map(|p| crate::handler_props::required_handler(&p.value))
         .unwrap_or_else(|| quote! { |_event| {} });
     let setters = builder_calls(props, GRAPHICS_BUILDER_PROPS);
     quote! {
@@ -2042,15 +2052,11 @@ fn emit_user(
     //
     // A CLOSURE LITERAL is the exception the other way: `.into()` gives a
     // closure no expected signature, and nothing converts a closure into a
-    // handler field's `Rc<dyn Fn(A) -> R>`, so `on_change = move |id| …`
-    // did not compile (and a parameter the body calls a method on needed
-    // its type written). It is assigned after the literal instead, through
-    // `__closure_slot`, which names the field by reference so its type is
-    // known before the closure is checked: a handler field gives the
-    // closure its signature and takes `Rc::new` of it, any other field
-    // keeps `.into()` (see `runtime_vocabulary::__ClosureSlot`).
+    // handler field's `Rc<dyn Fn(A) -> R>`, so it is assigned after the
+    // literal instead, once the field's type is known
+    // (`handler_props::assign_closures`).
     let (closure_props, plain_props): (Vec<&Prop>, Vec<&Prop>) =
-        props.iter().partition(|p| is_closure_literal(&p.value));
+        props.iter().partition(|p| crate::handler_props::is_closure_literal(&p.value));
     let field_assignments = plain_props.iter().map(|p| {
         let n = &p.name;
         let v = crate::float_lit::coerce_prop_value(&p.value);
@@ -2074,25 +2080,8 @@ fn emit_user(
             ..::runtime_vocabulary::__defaults()
         }
     };
-    let built = if closure_props.is_empty() {
-        literal
-    } else {
-        // Mixed-site: the author's closures can't name (or shadow) it.
-        let built_props = Ident::new("__idealyst_props", proc_macro2::Span::mixed_site());
-        let assigns = closure_props.iter().map(|p| {
-            let (n, v) = (&p.name, &p.value);
-            quote! {
-                #built_props.#n = (&&::runtime_vocabulary::__closure_slot(&#built_props.#n)).__closure_prop(#v);
-            }
-        });
-        quote! {{
-            #[allow(unused_imports)]
-            use ::runtime_vocabulary::{__ViaHandler as _, __ViaInto as _};
-            let mut #built_props = #literal;
-            #(#assigns)*
-            #built_props
-        }}
-    };
+    let closures: Vec<(&Ident, &Expr)> = closure_props.iter().map(|p| (&p.name, &p.value)).collect();
+    let built = crate::handler_props::assign_closures(literal, &closures);
     // The fields this call site set, by name: a remote bundle's import of
     // an app component sends only these (`BuildElement::build_set`).
     let mut set: Vec<String> = props.iter().map(|p| p.name.to_string()).collect();
@@ -2103,17 +2092,6 @@ fn emit_user(
     // address, which the generated `build` reads. A no-op otherwise.
     let call = crate::ui_overlay::component_props(built, name, node, &set);
     with_required_check(name, &set, call)
-}
-
-/// Whether a prop's value is a closure literal (seen through parentheses
-/// and the invisible group a `macro_rules!` fragment arrives in).
-fn is_closure_literal(value: &Expr) -> bool {
-    match value {
-        Expr::Closure(_) => true,
-        Expr::Paren(p) => is_closure_literal(&p.expr),
-        Expr::Group(g) => is_closure_literal(&g.expr),
-        _ => false,
-    }
 }
 
 /// `call` (a component's built `Element`), with a compile-time check that
@@ -4400,7 +4378,7 @@ mod tests {
     #[test]
     fn regression_3511_closure_literal_props_assign_through_the_field_slot() {
         let out = parse_and_emit(quote! { Tabs(active = active, on_change = move |key| active.set(key)) });
-        assert!(out.contains("__closure_slot (& __idealyst_props . on_change)"), "got: {out}");
+        assert!(out.contains("__closure_slot_of :: < :: runtime_vocabulary :: __Args1 , _ > (& __idealyst_props . on_change)"), "got: {out}");
         assert!(out.contains(". __closure_prop (move | key | active . set (key))"), "got: {out}");
         assert!(
             out.contains("Tabs { active : (__ui_s0) . into () , .. :: runtime_vocabulary :: __defaults () }"),

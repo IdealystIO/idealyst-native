@@ -1,0 +1,21 @@
+error[E0080]: evaluation panicked: `SignupForm` needs its event `on_submit` bound: it is `#[prop(required)]` — set `on_submit = …` at this call
+  --> tests/event_ui/required_event_unbound.rs:14:35
+   |
+14 |     let _unbound: Element = ui! { SignupForm(busy = true) };
+   |                                   ^^^^^^^^^^ evaluation of `main::_` failed inside this call
+   |
+note: inside `runtime_vocabulary::glue::__req::<SignupFormProps>`
+  --> src/glue.rs
+   |
+   |     __require_props(P::REQUIRED, set)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: inside `runtime_vocabulary::glue::__require_props`
+  --> $RUST/core/src/panic.rs
+   |
+   |         $crate::panicking::panic_display(&$arg);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+   |
+  ::: src/glue.rs
+   |
+   |             panic!("{}", required[i].message);
+   |             --------------------------------- in this macro invocation

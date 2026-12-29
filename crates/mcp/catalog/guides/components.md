@@ -139,6 +139,26 @@ ui! { MemberRow(member = m, note = "on shift") }
 
 A call that leaves `member` out does not compile, and the error names the prop and the component. A required prop is static (pass a `Signal`, `ReadSignal` or `Memo` type for a value that changes) and takes no `default`. A parameter whose type has no `Default` and has neither attribute gets an error that names both fixes.
 
+### Events — sending data up with `Event<T>`
+
+Props carry data down. To tell the caller something, declare an `Event<T>` and emit it; the caller binds `on_<name>`:
+
+```rust
+#[component]
+fn Checkbox(checked: bool, change: Event<bool>, #[prop(args(x, y))] dragged: Event<(f32, f32)>) -> Element {
+    ui! { pressable(on_click = move || change.emit(!checked.get())) { … } }
+}
+
+ui! { Checkbox(checked = done, on_change = move |v| done.set(v), on_dragged = move |x, y| place(x, y)) }
+```
+
+- `Event<()>` carries nothing (`e.emit(())`); several values are one tuple. `args(x, y)` names them for tools.
+- It is unset until bound, so never write `Option<Event<T>>`. `emit` on an unset event does nothing; `is_set()` says whether anyone listens. `#[prop(required)]` makes an unbound event a compile error.
+- A param that already starts with `on_` keeps its name (`open: bool` beside `on_open: Event<()>`). In an explicit `#[props]` struct, write the field as the caller binds it (`pub on_change: Event<bool>`).
+- It is `Copy`: use it in several closures without cloning.
+- The caller may bind a closure with the payload whole (`|p|`), a tuple by field (`|x, y|`) or no argument, an `Rc<dyn Fn(T)>` or an `Option` of one, or its own `Event<T>`. An event also fills an `Rc<dyn Fn(T)>` prop and a primitive's handler (`pressable(on_click = remove)`).
+- A handler returns nothing. Send pending and failed states back down as props (`mutation` holds them). A callback that must answer stays an `Rc<dyn Fn(…) -> R>` prop.
+
 ### Reactive props — live text with `Reactive<T>` and `rx!`
 
 A prop typed `Reactive<T>` can carry either a static value or a live one, decided by the value's TYPE (no `.get()` scanning):

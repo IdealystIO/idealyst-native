@@ -48,7 +48,7 @@ use syn::{
 /// Which field types wrap by default. Shared with `inline_props`, so inline
 /// fn parameters wrap by the same rule, and with the declarative lowering,
 /// which has to know which props are handles.
-pub(crate) use runtime_macros_declarative::props::should_wrap;
+pub(crate) use runtime_macros_declarative::props::{is_event, is_optional_event, should_wrap};
 
 /// `#[props]` with its arguments. The one argument is `styles = FieldStyles`
 /// (a `component_styles!` type): the struct gains a `styles:
@@ -189,6 +189,10 @@ pub(crate) fn emit(item: TokenStream2) -> TokenStream2 {
         }
         if let (Some(example), Some(ident)) = (prop.example, &field.ident) {
             examples.push((ident.clone(), example));
+        }
+
+        if is_optional_event(&field.ty) {
+            return syn::Error::new_spanned(&field.ty, crate::inline_props::OPTIONAL_EVENT).to_compile_error();
         }
 
         let wrap = prop.forced_wrap.unwrap_or_else(|| should_wrap(&field.ty));

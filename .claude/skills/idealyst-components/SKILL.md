@@ -21,6 +21,7 @@ pub fn Badge(label: String, #[prop(default = 3)] count: i32) -> Element {
 [Inline expansion](../../../crates/runtime/macros-expand/src/inline_props.rs) generates props, Default, BuildElement and the type alias that lets a tag and function share a name. The macro allows `non_snake_case`. Extend the macro for missing functionality. Avoid manual dispatch, custom builder glue, name conversion and central registries.
 
 - Ordinary data becomes `Reactive<T>`. [Wrapping rules](../../../crates/runtime/macros-declarative/src/props.rs) skip handlers, elements, vectors, handles and signals, looking through `Option`. Force a choice with `#[prop(static)]` or `#[prop(reactive)]`.
+- Send data up with `Event<T>`: `change: Event<bool>` is bound as `on_change` and emitted with `change.emit(v)`. It is unset until bound, so never an `Option`. See [Events](../../../docs/component-patterns.md#events-data-going-up).
 - Set inline defaults with `#[prop(default = expr)]`. For a model, element or memo without a default, use `#[prop(required)]`. It passes the declared type through and excludes a default. Both tag macros check required fields at compile time. A `children: Vec<Element>` parameter receives the block.
 - Use explicit props for schema derives, preview controls or custom defaults. Put `#[props]` above derives, document each field and derive or implement `Default`. The [dispatch glue](../../../crates/runtime/macros-expand/src/invocation_macro.rs) implements `BuildElement` and aliases the tag to the props type. `#[component(default(field = expr))]` customizes tag defaults. See `Divider(props: &DividerProps)` for a borrowed leaf and `#[component(children)]` with owned props in `Card`. The owned signature lets the body move children. The `children` attribute documents the intent. Use `#[component(external)]` for Web Component export. Direct function calls follow the actual Rust signature.
 
@@ -69,6 +70,8 @@ When already editing `websites/website/src/pages/further_reading.rs`, convert bo
 A file-local, zero-argument `fn phones() -> Element` used once can stay a plain helper, as in `websites/website/src/pages/targets.rs`. Promote it to a component as soon as it takes parameters, gains variants or has a second call site. Use named props such as `Phones(variant = choice)`.
 
 ## §9.6 Attach optional callbacks only when present
+
+For an `Event`, draw a control that exists only for it under `if remove.is_set()`. Passed as a value to a primitive's optional handler (`view(on_hover = hover)`), an unset event attaches nothing. The rest of this section is about callback props.
 
 Use `Handler` or `Handler<dyn Fn(String)>` (aliases over `Rc`). For handlers taking references, use `Rc::new`. For owned arguments, construct with `handle(move |value: String| …)` or use `handle(move || …)` for zero arguments during build to capture the owner for state created later. A closure written inline for a handler prop in `ui!` (`on_change = move |id| …`) is made with `handle` and takes its argument types from the prop. For an `Option<Handler>`, attach inside `if let Some(cb) = on_press`. A dummy listener can claim a hit or change event routing. Test the absent case.
 

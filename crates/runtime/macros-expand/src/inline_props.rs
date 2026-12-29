@@ -44,12 +44,21 @@
 //!   error that names both.
 //! - `static` / `reactive` — force the wrap decision, same as on
 //!   `#[props]` struct fields.
+//! - `args(x, y)` — name an event's payload fields. Changes no type.
 //! - `example = expr` — the value an `idealyst docs` preview starts the
 //!   prop at (coerced like `default`). Read only under the `previews`
 //!   feature; otherwise accepted and dropped.
 //! - `optional` / `into` — accepted no-ops for Leptos parity: every
 //!   idealyst prop is already optional (the `..defaults()` struct-update
 //!   base), and every `ui!` prop value is already coerced via `.into()`.
+//!
+//! ## Events
+//!
+//! A parameter typed `Event<…>` is an output. Its struct field is what the
+//! caller writes, `on_change` for `change: Event<bool>`, and the body keeps
+//! the parameter's name; `on_open: Event<()>` keeps its own. It starts
+//! unset, so it needs no `Option` (refused) and no `default`, and
+//! `required` makes an unbound one a compile error at the call.
 //!
 //! Doc comments on a parameter move onto the generated struct field, so
 //! hovering the prop at a `ui!` call site shows them. (rustc never sees
@@ -70,11 +79,15 @@ use syn::parse::{Parse, ParseStream};
 use syn::{Attribute, Expr, FnArg, Ident, ItemFn, Pat, Token, Type};
 
 use crate::component_attr::ComponentAttr;
-use crate::props_attr::should_wrap;
+use crate::props_attr::{is_event, is_optional_event, should_wrap};
 
 /// One generated props-struct field, harvested from a fn parameter.
 struct Field {
+    /// The field, as a call site writes it. For an event that is
+    /// `on_<name>` ([`event_field`]); for anything else the parameter's name.
     name: Ident,
+    /// The fn's parameter.
+    param: Ident,
     /// Post-wrap type (what the struct field AND the rewritten parameter
     /// share).
     ty: Type,
@@ -82,10 +95,13 @@ struct Field {
     default: Option<Expr>,
     /// `#[prop(example = …)]` — the docs preview's starting value.
     example: Option<Expr>,
-    /// `#[prop(required)]`: stored as `Option<T>` (`ty` is the `Option`),
-    /// `None` until a call site sets it, and listed in
-    /// `BuildElement::REQUIRED` so a `ui!` call without it does not compile.
+    /// `#[prop(required)]`: listed in `BuildElement::REQUIRED`, so a `ui!`
+    /// call without it does not compile. Stored as `Option<T>` (`ty` is the
+    /// `Option`), `None` until a call site sets it; an event is stored as it
+    /// is, since it has an unset state of its own.
     required: bool,
+    /// The parameter is an `Event<…>`.
+    event: bool,
     /// The parameter's written type's span: where a missing `Default` is
     /// reported.
     ty_span: proc_macro2::Span,
@@ -109,13 +125,22 @@ pub(crate) struct InlineGlue {
 /// field across as it is fails to compile (E0308).
 #[derive(Debug)]
 pub(crate) struct PropArg {
+    /// The struct field, as a call site writes it.
     pub(crate) name: Ident,
-    required: bool,
+    /// The fn's parameter: `change` for the event field `on_change`,
+    /// otherwise the same as `name`.
+    pub(crate) param: Ident,
+    /// Stored as `Option<T>`.
+    optional_storage: bool,
 }
 
 impl PropArg {
     fn of(field: &Field) -> Self {
-        Self { name: field.name.clone(), required: field.required }
+        Self {
+            name: field.name.clone(),
+            param: field.param.clone(),
+            optional_storage: field.required && !field.event,
+        }
     }
 
     /// The fn argument, read out of the props struct `props`. `missing` is
@@ -128,7 +153,7 @@ impl PropArg {
     ) -> TokenStream2 {
         let name = &self.name;
         let field = quote! { #props.#name };
-        if self.required {
+        if self.optional_storage {
             missing(field)
         } else {
             field
@@ -150,13 +175,15 @@ impl PropArg {
     }
 
     /// The struct-literal field that stores the fn's parameter, held in a
-    /// local of the same name.
+    /// local of the parameter's name.
     pub(crate) fn field_init(&self) -> TokenStream2 {
-        let name = &self.name;
-        if self.required {
-            quote! { #name: ::core::option::Option::Some(#name) }
-        } else {
+        let (name, param) = (&self.name, &self.param);
+        if self.optional_storage {
+            quote! { #name: ::core::option::Option::Some(#param) }
+        } else if name == param {
             quote! { #name }
+        } else {
+            quote! { #name: #param }
         }
     }
 }
@@ -223,7 +250,7 @@ pub(crate) fn try_expand(
                  (destructuring patterns can't name a props-struct field)",
             ));
         };
-        let name = pat_ident.ident.clone();
+        let param = pat_ident.ident.clone();
 
         // Partition the param's attributes: docs move to the struct
         // field, `#[prop(...)]` is consumed here, anything else stays on
@@ -243,9 +270,35 @@ pub(crate) fn try_expand(
         pt.attrs = kept;
 
         let ty_span = syn::spanned::Spanned::span(&*pt.ty);
+        if is_optional_event(&pt.ty) {
+            return Err(syn::Error::new_spanned(&pt.ty, OPTIONAL_EVENT));
+        }
+        if let Some(names) = &prop.args {
+            check_payload_names(names, &pt.ty)?;
+        }
+        if is_event(&pt.ty) {
+            if prop.forced_wrap == Some(true) {
+                return Err(syn::Error::new(ty_span, "an event isn't reactive data; drop `#[prop(reactive)]`"));
+            }
+            if let (Some(span), true) = (prop.required, prop.default.is_some()) {
+                return Err(syn::Error::new(span, REQUIRED_WITH_DEFAULT));
+            }
+            fields.push(Field {
+                name: event_field(&param),
+                param,
+                ty: (*pt.ty).clone(),
+                docs,
+                default: prop.default,
+                example: prop.example,
+                required: prop.required.is_some(),
+                event: true,
+                ty_span,
+            });
+            continue;
+        }
         if let Some(span) = prop.required {
             if prop.default.is_some() {
-                return Err(syn::Error::new(span, "a prop is either `required` or has a `default`, not both"));
+                return Err(syn::Error::new(span, REQUIRED_WITH_DEFAULT));
             }
             if prop.forced_wrap == Some(true) {
                 return Err(syn::Error::new(
@@ -258,12 +311,14 @@ pub(crate) fn try_expand(
             // no `Default` from `T` and takes `value.into()` at a call site.
             let inner = (*pt.ty).clone();
             fields.push(Field {
-                name,
+                name: param.clone(),
+                param,
                 ty: syn::parse_quote! { ::core::option::Option<#inner> },
                 docs,
                 default: None,
                 example: prop.example,
                 required: true,
+                event: false,
                 ty_span,
             });
             continue;
@@ -279,18 +334,77 @@ pub(crate) fn try_expand(
         }
 
         fields.push(Field {
-            name,
+            name: param.clone(),
+            param,
             ty: (*pt.ty).clone(),
             docs,
             default: prop.default,
             example: prop.example,
             required: false,
+            event: false,
             ty_span,
         });
+    }
+    for (i, f) in fields.iter().enumerate().filter(|(_, f)| f.name != f.param) {
+        if let Some((_, other)) = fields.iter().enumerate().find(|(j, o)| *j != i && o.name == f.name) {
+            return Err(syn::Error::new(
+                other.param.span(),
+                format!(
+                    "`{}` is already a prop: the event `{}` is bound as `{}`. Rename one of them",
+                    f.name, f.param, f.name
+                ),
+            ));
+        }
     }
 
     let args = fields.iter().map(PropArg::of).collect();
     Ok(Some(InlineGlue { tokens: emit_glue(item_fn, &fields, attr, import_key), args }))
+}
+
+pub(crate) const OPTIONAL_EVENT: &str =
+    "an event is never an `Option`: `Event<T>` starts unset, `emit` on an unset event does nothing, \
+     and `is_set()` says whether the caller bound it. Write `Event<T>`";
+
+const REQUIRED_WITH_DEFAULT: &str = "a prop is either `required` or has a `default`, not both";
+
+/// The name a call site binds an event parameter by: `on_change` for
+/// `change`, and `on_open` as it is, so `open: bool` can sit beside it.
+pub(crate) fn event_field(param: &Ident) -> Ident {
+    let name = param.unraw().to_string();
+    if name.starts_with("on_") {
+        param.clone()
+    } else {
+        Ident::new(&format!("on_{name}"), param.span())
+    }
+}
+
+/// `#[prop(args(x, y))]` names an event's payload (or a slot's data): one
+/// name per field of a tuple written out in the type, one for any other
+/// payload. A payload spelled as a name may be an alias of a tuple, which a
+/// macro can't see, so its count isn't checked.
+fn check_payload_names(names: &[Ident], ty: &Type) -> syn::Result<()> {
+    if let Some((_, name)) = names.iter().enumerate().find(|(i, n)| names[..*i].contains(n)) {
+        return Err(syn::Error::new(name.span(), format!("`{name}` is named twice")));
+    }
+    let payload = match ty {
+        Type::Path(p) if is_event(ty) => p.path.segments.last().and_then(|seg| match &seg.arguments {
+            syn::PathArguments::AngleBracketed(a) => a.args.iter().find_map(|a| match a {
+                syn::GenericArgument::Type(t) => Some(t),
+                _ => None,
+            }),
+            _ => None,
+        }),
+        _ => None,
+    };
+    let Some(Type::Tuple(tuple)) = payload else { return Ok(()) };
+    if tuple.elems.len() == names.len() {
+        return Ok(());
+    }
+    let fields = |n: usize| if n == 1 { "1 value".to_string() } else { format!("{n} values") };
+    Err(syn::Error::new(
+        syn::spanned::Spanned::span(tuple),
+        format!("the payload carries {}, but `args(…)` names {}", fields(tuple.elems.len()), names.len()),
+    ))
 }
 
 /// The classic explicit-props signature: exactly one parameter, no
@@ -363,7 +477,7 @@ fn emit_glue(item_fn: &ItemFn, fields: &[Field], attr: &ComponentAttr, import_ke
             // reached through the retargeted path), so OMITTING a
             // required signal prop reads a fresh default-valued signal
             // (glue docs).
-            None if f.required => quote! { #name: ::core::option::Option::None, },
+            None if f.required && !f.event => quote! { #name: ::core::option::Option::None, },
             None if is_signal_handle_type(&f.ty) => {
                 quote! { #name: ::runtime_core::__default_signal_prop(), }
             }
@@ -410,10 +524,14 @@ fn emit_glue(item_fn: &ItemFn, fields: &[Field], attr: &ComponentAttr, import_ke
     let build_args = fields.iter().map(|f| PropArg::of(f).pass_or_panic(fn_name, &quote!(self)));
     let required = fields.iter().filter(|f| f.required).map(|f| {
         let name_str = f.name.to_string();
-        let message = format!(
-            "`{fn_name}` needs the prop `{name_str}`: it is `#[prop(required)]` (its type has no \
-             default) — set `{name_str} = …` at this call"
-        );
+        let message = if f.event {
+            format!("`{fn_name}` needs its event `{name_str}` bound: it is `#[prop(required)]` — set `{name_str} = …` at this call")
+        } else {
+            format!(
+                "`{fn_name}` needs the prop `{name_str}`: it is `#[prop(required)]` (its type has no \
+                 default) — set `{name_str} = …` at this call"
+            )
+        };
         quote! { ::runtime_core::RequiredProp { name: #name_str, message: #message } }
     });
     let required_const = if fields.iter().any(|f| f.required) {
@@ -516,6 +634,9 @@ pub(crate) struct PropArgAttr {
     pub(crate) example: Option<Expr>,
     /// `required`: a call site must set it (inline props only).
     pub(crate) required: Option<proc_macro2::Span>,
+    /// `args(x, y)`: the names of an event's payload fields. They change no
+    /// type; tools read them.
+    pub(crate) args: Option<Vec<Ident>>,
 }
 
 impl PropArgAttr {
@@ -537,6 +658,7 @@ impl PropArgAttr {
                     self.example = Some(expr);
                 }
                 PropArgEntry::Required(span) => self.required = Some(span),
+                PropArgEntry::Args(names) => self.args = Some(names),
                 PropArgEntry::Static => self.forced_wrap = Some(false),
                 PropArgEntry::Reactive => self.forced_wrap = Some(true),
                 PropArgEntry::Noop => {}
@@ -550,6 +672,7 @@ enum PropArgEntry {
     Default(proc_macro2::Span, Expr),
     Example(proc_macro2::Span, Expr),
     Required(proc_macro2::Span),
+    Args(Vec<Ident>),
     Static,
     Reactive,
     /// `optional` / `into` — Leptos-parity spellings whose semantics are
@@ -577,6 +700,12 @@ impl Parse for PropArgList {
                     PropArgEntry::Example(ident.span(), input.parse()?)
                 }
                 "required" => PropArgEntry::Required(ident.span()),
+                "args" => {
+                    let names;
+                    syn::parenthesized!(names in input);
+                    let names = names.parse_terminated(Ident::parse_any, Token![,])?;
+                    PropArgEntry::Args(names.into_iter().collect())
+                }
                 "static" => PropArgEntry::Static,
                 "reactive" => PropArgEntry::Reactive,
                 "optional" | "into" => PropArgEntry::Noop,
@@ -601,8 +730,8 @@ impl Parse for PropArgList {
                         ident.span(),
                         format!(
                             "unknown prop argument `{other}`; supported: `default = expr`, \
-                             `example = expr`, `required`, `static`, `reactive`, `optional`, `into`, \
-                             `label`, `updates = prop`, `tone_group = \"…\"`"
+                             `example = expr`, `required`, `args(name, …)`, `static`, `reactive`, \
+                             `optional`, `into`, `label`, `updates = prop`, `tone_group = \"…\"`"
                         ),
                     ));
                 }
@@ -784,6 +913,38 @@ mod tests {
         let glue = glue.unwrap();
         assert!(glue.contains("pubon_open:Handler"), "{glue}");
         assert!(glue.contains("pubon_rename:Option<Handler<dynFn(String)>>"), "{glue}");
+    }
+
+    /// An event's field is what the caller binds; the fn keeps the short
+    /// name. `on_open` isn't doubled, and a raw identifier loses its `r#`.
+    #[test]
+    fn an_event_field_is_named_as_the_caller_binds_it() {
+        let (item_fn, glue) = expand(quote! {
+            fn Row(change: Event<bool>, on_open: rt::Event<()>, r#move: Event<(f32, f32)>) -> Element { body() }
+        });
+        let glue = glue.unwrap();
+        assert!(glue.contains("pubon_change:Event<bool>"), "{glue}");
+        assert!(glue.contains("pubon_open:rt::Event<()>"), "{glue}");
+        assert!(glue.contains("pubon_move:Event<(f32,f32)>"), "{glue}");
+        assert!(glue.contains("Row(self.on_change,self.on_open,self.on_move)"), "{glue}");
+        assert!(squash(quote! { #item_fn }).contains("fnRow(change:Event<bool>,"));
+    }
+
+    /// A required event keeps its own unset state: no `Option`, no `expect`.
+    #[test]
+    fn a_required_event_is_stored_as_it_is() {
+        let (_, glue) = expand(quote! { fn Form(#[prop(required)] submit: Event<Data>) -> Element { body() } });
+        let glue = glue.unwrap();
+        assert!(glue.contains("pubon_submit:Event<Data>"), "{glue}");
+        assert!(glue.contains("name:\"on_submit\""), "{glue}");
+        assert!(glue.contains("Form(self.on_submit)"), "{glue}");
+    }
+
+    /// `Event` with no type argument is an app's own data type.
+    #[test]
+    fn an_apps_own_event_type_is_data() {
+        let (_, glue) = expand(quote! { fn Row(event: Event) -> Element { body() } });
+        assert!(glue.unwrap().contains("pubevent:::runtime_core::Reactive<Event>"));
     }
 
     #[test]

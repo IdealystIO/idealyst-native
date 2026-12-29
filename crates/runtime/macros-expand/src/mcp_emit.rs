@@ -194,11 +194,15 @@ fn collect_params(sig: &syn::Signature) -> Vec<(String, String, String)> {
             // rather than panic if it does.
             continue;
         };
+        let ty = &*pat_type.ty;
         let name = match pat_type.pat.as_ref() {
+            // An event is listed as the caller binds it (`on_change`).
+            syn::Pat::Ident(pi) if crate::props_attr::is_event(ty) => {
+                crate::inline_props::event_field(&pi.ident).to_string()
+            }
             syn::Pat::Ident(pi) => pi.ident.to_string(),
             _ => "_".to_string(),
         };
-        let ty = &*pat_type.ty;
         let type_str = crate::token_text::token_text(&quote! { #ty });
         let short = type_short_name(ty).unwrap_or_default();
         out.push((name, type_str, short));

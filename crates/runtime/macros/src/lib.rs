@@ -314,6 +314,21 @@ pub fn props(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// }
 /// ```
 ///
+/// **Events** — a param typed `Event<T>` is an output. The body calls
+/// `change.emit(true)` and the caller binds `on_change = …`: the prop is
+/// named `on_<param>`, unless the param already starts with `on_`. It is
+/// unset until bound (never an `Option`), `#[prop(required)]` makes an
+/// unbound one a compile error, and `#[prop(args(x, y))]` names the
+/// payload's fields.
+///
+/// ```ignore
+/// #[component]
+/// fn Checkbox(checked: bool, change: Event<bool>) -> Element {
+///     ui! { pressable(on_click = move || change.emit(!checked.get())) { … } }
+/// }
+/// // ui! { Checkbox(checked = done, on_change = move |v| done.set(v)) }
+/// ```
+///
 /// **Explicit struct** — a single `props: &NameProps` / `props: NameProps`
 /// parameter referencing a hand-written (usually `#[props]`) struct. Used
 /// when the struct needs extra derives (`IdealystSchema`, doc-controls) or

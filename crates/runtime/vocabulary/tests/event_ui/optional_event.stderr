@@ -1,0 +1,5 @@
+error: an event is never an `Option`: `Event<T>` starts unset, `emit` on an unset event does nothing, and `is_set()` says whether the caller bound it. Write `Event<T>`
+ --> tests/event_ui/optional_event.rs:7:17
+  |
+7 | fn Chip(remove: Option<Event<()>>) -> Element {
+  |                 ^^^^^^^^^^^^^^^^^

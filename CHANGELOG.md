@@ -2365,6 +2365,24 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`Event<T>`, a component's typed output** (`runtime-vocabulary`,
+  `runtime-macros-expand`, `runtime-macros-declarative` minor; #4078).
+  Declare `change: Event<bool>`, call `change.emit(v)`, and the caller
+  binds `on_change = …`: a closure (a tuple payload whole or by field, or
+  ignored), an `Rc<dyn Fn(T)>` or an `Option` of one, or its own event. An
+  event also fills such a callback prop and a primitive's handler. It is
+  unset until bound, `Copy`, and `#[prop(required)]` makes an unbound one
+  a compile error. `#[prop(args(x, y))]` names the payload. Existing
+  callback props are unchanged. A parameter you already type as your own
+  generic `Event<…>` is now read as an output: spell it by an alias. `Event`
+  joins the `idealyst::*` and `runtime_core::*` globs, where a second glob
+  that also exports an `Event` makes the name ambiguous; import the one you
+  mean. [Events](docs/component-patterns.md#events-data-going-up).
+
+- **`jsx!` infers a closure's types from the prop**
+  (`runtime-macros-expand` minor; #4078). `<Tabs on_change={move |id| …}/>`
+  compiles as it does in `ui!`, made with `handle`.
+
 - **Generated declarative components compile, events excepted**
   (`design-codegen` minor; #3909). `design_generate` writes conditions and
   picked values as combinators, marks list props `#[prop(reactive)]`, and

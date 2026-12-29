@@ -57,9 +57,16 @@ pub(crate) fn render_type(ty: &Type) -> String {
     out
 }
 
-/// `name: "type"`, one entry of the macros' prop lists.
+/// `name: "type"`, one entry of the macros' prop lists. An event parameter is
+/// listed as the caller binds it, `change => on_change: "Event<bool>"`.
 fn prop_entry(name: &syn::Ident, ty: &Type) -> TokenStream2 {
     let ty_str = render_type(ty);
+    if crate::props_attr::is_event(ty) {
+        let bound = crate::inline_props::event_field(name);
+        if bound != *name {
+            return quote! { #name => #bound: #ty_str };
+        }
+    }
     quote! { #name: #ty_str }
 }
 
@@ -139,7 +146,10 @@ pub(crate) fn inspect_props_impl(input: &syn::DeriveInput, fields: &[(syn::Ident
         return TokenStream2::new();
     }
     let ident = &input.ident;
-    let entries = fields.iter().map(|(name, ty)| prop_entry(name, ty));
+    let entries = fields.iter().map(|(name, ty)| {
+        let ty_str = render_type(ty);
+        quote! { #name: #ty_str }
+    });
     quote! { ::runtime_vocabulary::__inspect_props!(#ident, [#(#entries),*]); }
 }
 
