@@ -320,7 +320,10 @@ async fn design_asset_lists_project_images_and_their_uses() -> Result<()> {
     assert_ne!(result.is_error, Some(true), "{result:?}");
     let text = &result.content[0].as_text().context("text")?.text;
     let (listing, hint) = text.rsplit_once("\n").context("a listing and a hint")?;
-    let listing: serde_json::Value = serde_json::from_str(listing)?;
+    let mut listing: serde_json::Value = serde_json::from_str(listing)?;
+    // The file's time, so only its type is pinned.
+    let modified = listing["assets"][0].as_object_mut().context("an asset")?.remove("modified");
+    assert!(modified.as_ref().is_some_and(serde_json::Value::is_u64), "{modified:?}");
     assert_eq!(
         listing,
         json!({"assets":[{"path":"/assets/hero.png","width":1,"height":1,"bytes":pixel.len(),"format":"png",
