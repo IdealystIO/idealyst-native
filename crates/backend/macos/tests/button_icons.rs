@@ -1,4 +1,5 @@
-//! `button`'s `leading_icon` / `trailing_icon` on real AppKit (#3982): read
+//! `button`'s `leading_icon` / `trailing_icon` (#3982) and its style's
+//! `color` / `font_size` (#4074) on real AppKit: read
 //! back from the button drawn into a bitmap, against the same button without
 //! icons. Web's row is the reference: 1em icons, a 0.4em gap,
 //! leading · title · trailing, centred.
@@ -30,7 +31,7 @@ mod imp {
     use runtime_scene::Host;
     use runtime_shared::accessibility::AccessibilityProps;
     use runtime_shared::primitives::icon::{FillRule, IconData};
-    use runtime_shared::{Action, AlignItems, StyleRules};
+    use runtime_shared::{Action, AlignItems, Color, Length, StyleRules};
     use runtime_vocabulary::caps::{ButtonOps, StyleOps, ViewOps};
 
     /// A solid square filling its box.
@@ -215,6 +216,71 @@ mod imp {
         println!("test button_icon_change_swaps_in_place_3982 ... ok");
     }
 
+    /// How many opaque pixels of `view` are close to `want`.
+    fn inked(view: &NSView, want: [f64; 3]) -> usize {
+        let (columns, _) = pixels(view);
+        columns
+            .iter()
+            .flatten()
+            .filter(|p| p[3] > 0.9 && want.iter().zip(p.iter()).all(|(w, c)| (w - c).abs() < 0.25))
+            .count()
+    }
+
+    fn regression_button_style_color_and_font_size_4074(mtm: MainThreadMarker, content: &NSView) {
+        let mut b = MacosBackend::new(mtm);
+        let a11y = AccessibilityProps::default();
+        let button = |b: &mut MacosBackend, title, icon| {
+            let node = b.create_button(title, &click(), icon, None, &a11y);
+            let view = view_of(&node);
+            unsafe { content.addSubview(&view) };
+            (node, view)
+        };
+        let styled = Rc::new(StyleRules {
+            color: Some(Color("#ff0000".into()).into()),
+            font_size: Some(Length::Px(20.0).into()),
+            ..Default::default()
+        });
+        const RED: [f64; 3] = [1.0, 0.0, 0.0];
+        let point_size = |view: &NSView| -> CGFloat {
+            let font: Retained<NSObject> = unsafe { msg_send_id![view, font] };
+            unsafe { msg_send![&font, pointSize] }
+        };
+        let width = |view: &NSView| -> CGFloat {
+            let size: CGSize = unsafe { msg_send![view, intrinsicContentSize] };
+            size.width
+        };
+
+        // The icon alone, then the title alone.
+        let (icon_node, icon) = button(&mut b, "", Some(&SQUARE));
+        let (title_node, title) = button(&mut b, "Save", None);
+        assert_eq!((inked(&icon, RED), inked(&title, RED)), (0, 0), "native colours first");
+        let bare = width(&title);
+
+        b.apply_style(&icon_node, &styled);
+        b.apply_style(&title_node, &styled);
+        // A 20pt square of solid ink: the icon at 1em of the styled font.
+        let (_, scale) = pixels(&icon);
+        let square = (400.0 * scale * scale) as usize;
+        let red = inked(&icon, RED);
+        assert!(red.abs_diff(square) <= square / 10, "a red 20pt icon: {red} of {square} pixels");
+        assert!(inked(&title, RED) > 0, "a red title");
+        assert_eq!(point_size(&title), 20.0);
+        assert!(width(&title) > bare, "the title grew: {bare} -> {}", width(&title));
+
+        // The colour is the drawn string's: the title itself stays plain,
+        // and a new label keeps the colour.
+        b.update_button_label(&title_node, "Done");
+        let got: Retained<NSString> = unsafe { msg_send_id![&title, title] };
+        assert_eq!(got.to_string(), "Done");
+        assert!(inked(&title, RED) > 0, "a new label keeps the colour");
+
+        // A style without them gives AppKit's back.
+        b.apply_style(&title_node, &Rc::new(StyleRules::default()));
+        assert_eq!(inked(&title, RED), 0, "the native colour is back");
+        assert_eq!(point_size(&title), em());
+        println!("test regression_button_style_color_and_font_size_4074 ... ok");
+    }
+
     pub fn run() {
         // SAFETY: `harness = false` — `main` IS the main thread.
         let mtm = unsafe { MainThreadMarker::new_unchecked() };
@@ -233,6 +299,7 @@ mod imp {
         window.setContentView(Some(&content));
         regression_button_icons_drawn_3982(mtm, &content);
         button_icon_change_swaps_in_place_3982(mtm, &content);
+        regression_button_style_color_and_font_size_4074(mtm, &content);
         window.close();
     }
 }

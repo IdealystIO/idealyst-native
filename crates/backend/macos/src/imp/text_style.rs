@@ -44,35 +44,7 @@ pub(crate) fn apply_text_style(
         );
     }
 
-    // Font: route through the registry first (custom typefaces),
-    // fall back to system font.
-    let has_typography = style.font_family.is_some()
-        || style.font_size.is_some()
-        || style.font_weight.is_some()
-        || style.font_style.is_some();
-    if has_typography {
-        let weight = style
-            .font_weight
-            .as_ref()
-            .copied()
-            .unwrap_or(FontWeight::Normal);
-        let fstyle = style
-            .font_style
-            .as_ref()
-            .copied()
-            .unwrap_or(FontStyle::Normal);
-        let size = match style.font_size.as_ref().map(|t| t.resolve()) {
-            Some(len) => {
-                let px = length_to_px(&len);
-                if px > 0.0 { px } else { 13.0 as CGFloat }
-            }
-            None => 13.0 as CGFloat,
-        };
-        // No explicit `font_family` still means the author-set weight, size
-        // and style must land, as web applies `font-weight`/`font-size`/
-        // `font-style` to any text regardless of family: `styled_nsfont`
-        // falls back to the weighted system font and then applies italic.
-        let font = styled_nsfont(font_registry, style.font_family.as_ref(), weight, fstyle, size);
+    if let Some(font) = declared_font(font_registry, style, 13.0) {
         backend_apple_core::style_reset::remember_natural_font(view);
         // Only on a change: every focus-ring and hover restyle reaches here.
         let current: Option<Retained<NSObject>> = unsafe { msg_send_id![view, font] };
@@ -94,6 +66,37 @@ pub(crate) fn apply_text_style(
     if is_label {
         apply_label_line_limit(view, style.max_lines);
     }
+}
+
+/// The font `style` asks for, `None` when it sets no typography.
+/// `default_size` stands in for an unset or non-pixel `font_size`: the
+/// control's own size.
+pub(crate) fn declared_font(
+    registry: &FontRegistry,
+    style: &StyleRules,
+    default_size: CGFloat,
+) -> Option<Retained<NSObject>> {
+    let has_typography = style.font_family.is_some()
+        || style.font_size.is_some()
+        || style.font_weight.is_some()
+        || style.font_style.is_some();
+    if !has_typography {
+        return None;
+    }
+    // Registry first (custom typefaces), then the system font.
+    let weight = style.font_weight.unwrap_or(FontWeight::Normal);
+    let fstyle = style.font_style.unwrap_or(FontStyle::Normal);
+    let size = style
+        .font_size
+        .as_ref()
+        .map(|t| length_to_px(&t.resolve()))
+        .filter(|px| *px > 0.0)
+        .unwrap_or(default_size);
+    // No explicit `font_family` still means the author-set weight, size
+    // and style must land, as web applies `font-weight`/`font-size`/
+    // `font-style` to any text regardless of family: `styled_nsfont`
+    // falls back to the weighted system font and then applies italic.
+    Some(styled_nsfont(registry, style.font_family.as_ref(), weight, fstyle, size))
 }
 
 /// The `NSTextAlignment` for a style's `text_align`. No alignment is

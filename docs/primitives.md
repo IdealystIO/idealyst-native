@@ -604,6 +604,10 @@ hit-target sizing. Each backend gets to use its native button
 widget, which gives all of that for free. Building it from a View
 + event handler would mean re-implementing native behavior, badly.
 
+A button's own style `color` and typography (`font_size` and the rest) reach
+its label and both icons on web and macOS; a style without them keeps the
+platform's colour and font.
+
 ### `pressable` — a tappable container
 
 ```rust

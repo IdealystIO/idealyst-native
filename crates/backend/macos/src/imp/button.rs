@@ -5,20 +5,27 @@
 //! around its title (`-drawRect:`, which AppKit runs even when the title is
 //! empty) and its cell moves the title over, as web lays out its row: each icon 1em of the button's font, a
 //! 0.4em gap (`css::BUTTON_CONTENT_STYLE`), leading · title · trailing,
-//! centred. They take the colour the title is drawn in, and the disabled
-//! text colour when the button is disabled. The title stays a plain title,
-//! so the accessibility label and introspection read the label alone.
+//! centred. They take the colour the title is drawn in: the style's `color`,
+//! else the control's text colour, or the disabled text colour when the
+//! button is disabled.
+//!
+//! A style's `color` and typography reach the button through [`set_style`].
+//! The colour is applied to the string the cell draws (`-drawTitle:…`), so
+//! the title stays a plain title: the accessibility label and introspection
+//! read the label alone, and a later label change keeps the colour.
 //!
 //! The button is built here rather than with `+buttonWithTitle:…` so its
 //! ivars are initialised; the settings applied are that constructor's.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, declare_class, msg_send, msg_send_id, mutability, ClassType, DeclaredClass};
-use objc2_app_kit::{NSButton, NSButtonCell, NSView};
-use objc2_foundation::{CGPoint, CGRect, CGSize, MainThreadMarker, NSAttributedString, NSString};
+use objc2_app_kit::{NSButton, NSButtonCell, NSColor, NSView};
+use objc2_foundation::{
+    CGPoint, CGRect, CGSize, MainThreadMarker, NSAttributedString, NSObject, NSRange, NSString,
+};
 use runtime_shared::primitives::icon::{FillRule, IconData};
 
 use backend_apple_core::icon_path::{parse_svg_path, PathEmitter};
@@ -41,10 +48,13 @@ impl Icons {
 #[derive(Default)]
 pub(crate) struct ButtonIvars {
     icons: Cell<Icons>,
+    /// The style's `color`; `None` leaves AppKit's.
+    color: RefCell<Option<Retained<NSColor>>>,
 }
 
 declare_class!(
-    /// `NSButton` with room in its ivars for the two icons.
+    /// `NSButton` with room in its ivars for the two icons and the style's
+    /// colour.
     pub(crate) struct IdealystButton;
 
     unsafe impl ClassType for IdealystButton {
@@ -69,7 +79,8 @@ declare_class!(
 );
 
 declare_class!(
-    /// Moves the title over to make room for the icons.
+    /// Moves the title over to make room for the icons, and draws it in the
+    /// style's colour.
     pub(crate) struct IdealystButtonCell;
 
     unsafe impl ClassType for IdealystButtonCell {
@@ -83,7 +94,10 @@ declare_class!(
     unsafe impl IdealystButtonCell {
         #[method(drawTitle:withFrame:inView:)]
         fn draw_title(&self, title: &NSAttributedString, frame: CGRect, view: &NSView) -> CGRect {
-            let frame = match as_button(view) {
+            let button = as_button(view);
+            let tinted = button.and_then(|b| tinted(b, title));
+            let title = tinted.as_deref().unwrap_or(title);
+            let frame = match button {
                 Some(button) if button.ivars().icons.get().count() > 0 => {
                     let row = Row::of(button, title);
                     // The cell centres the title in the frame and truncates
@@ -146,10 +160,56 @@ pub(crate) fn set_icons(
     true
 }
 
+/// `title` in the style's colour, when the style has one.
+fn tinted(button: &IdealystButton, title: &NSAttributedString) -> Option<Retained<NSAttributedString>> {
+    let color = button.ivars().color.borrow();
+    let color = color.as_ref()?;
+    let tinted: Retained<NSAttributedString> = unsafe {
+        let copy: Retained<NSObject> = msg_send_id![title, mutableCopy];
+        // `NSForegroundColorAttributeName`.
+        let name = NSString::from_str("NSColor");
+        let range = NSRange { location: 0, length: title.length() };
+        let _: () = msg_send![&copy, addAttribute: &*name, value: &**color, range: range];
+        Retained::cast(copy)
+    };
+    Some(tinted)
+}
+
+/// Give a button made by [`new`] its style's `color` and font; `None` gives
+/// back AppKit's. Returns whether the font changed, which changes the
+/// button's size.
+pub(crate) fn set_style(
+    button: &IdealystButton,
+    color: Option<Retained<NSColor>>,
+    font: Option<Retained<NSObject>>,
+) -> bool {
+    button.ivars().color.replace(color);
+    let font_changed = match font {
+        Some(font) => {
+            backend_apple_core::style_reset::remember_natural_font(button);
+            let current: Option<Retained<NSObject>> = unsafe { msg_send_id![button, font] };
+            let same: bool = current.is_some_and(|c| unsafe { msg_send![&c, isEqual: &*font] });
+            if !same {
+                let _: () = unsafe { msg_send![button, setFont: &*font] };
+            }
+            !same
+        }
+        None => backend_apple_core::style_reset::restore_natural_font(button),
+    };
+    let _: () = unsafe { msg_send![button, setNeedsDisplay: true] };
+    font_changed
+}
+
 /// The button's intrinsic size: AppKit's for the title, plus the icons and
-/// their gaps.
+/// their gaps. AppKit's height is fixed by the bezel, so a title whose font
+/// is taller than it asks for its own line height.
 pub(crate) fn intrinsic_size(button: &IdealystButton) -> CGSize {
-    let size: CGSize = unsafe { msg_send![button, intrinsicContentSize] };
+    let mut size: CGSize = unsafe { msg_send![button, intrinsicContentSize] };
+    let title: Retained<NSAttributedString> = unsafe { msg_send_id![button, attributedTitle] };
+    if title.length() > 0 {
+        let title: CGSize = unsafe { msg_send![&title, size] };
+        size.height = size.height.max(title.height.ceil());
+    }
     let count = button.ivars().icons.get().count();
     if count == 0 {
         return size;
@@ -161,7 +221,7 @@ pub(crate) fn intrinsic_size(button: &IdealystButton) -> CGSize {
     }
 }
 
-fn as_button(view: &NSView) -> Option<&IdealystButton> {
+pub(crate) fn as_button(view: &NSView) -> Option<&IdealystButton> {
     let is_ours: bool = unsafe { msg_send![view, isKindOfClass: IdealystButton::class()] };
     // SAFETY: just confirmed the dynamic class.
     is_ours.then(|| unsafe { &*(view as *const NSView as *const IdealystButton) })
@@ -222,7 +282,11 @@ fn draw_icons(button: &IdealystButton) {
 }
 
 /// The colour the title is drawn in.
-fn icon_color(title: &NSAttributedString, view: &NSView) -> Retained<AnyObject> {
+fn icon_color(title: &NSAttributedString, button: &IdealystButton) -> Retained<AnyObject> {
+    if let Some(color) = button.ivars().color.borrow().clone() {
+        return unsafe { Retained::cast(color) };
+    }
+    let view: &NSView = button;
     let enabled: bool = unsafe { msg_send![view, isEnabled] };
     if !enabled {
         return unsafe { msg_send_id![class!(NSColor), disabledControlTextColor] };

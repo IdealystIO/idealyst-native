@@ -5889,6 +5889,22 @@ impl MacosBackend {
         // cells, out of Taffy's reach): see `virtualizer::sync_padding`.
         virtualizer::sync_padding(&self.virtualizer_instances, view, style);
 
+        // A button's `color` and typography, on its title and icons
+        // (`button` module), as web applies them; unset ones leave AppKit's.
+        // A font change changes the button's measured size.
+        if let Some(button) = button::as_button(view) {
+            let color = style.color.as_ref().map(|c| color_to_nscolor(&c.resolve()));
+            let system_size: CGFloat =
+                unsafe { msg_send![objc2::class!(NSFont), systemFontSize] };
+            let font = text_style::declared_font(&self.font_registry, style, system_size);
+            if button::set_style(button, color, font) {
+                if let Some(layout_node) = self.layout_of(view) {
+                    self.layout.mark_dirty(layout_node);
+                }
+                measure_changed = true;
+            }
+        }
+
         // Per-node-type text styling. Labels and text views need
         // font/color/alignment applied directly to the AppKit
         // widget; generic views skip this. Mirrors the iOS
