@@ -3624,88 +3624,19 @@ impl<'a, S> __IfLetBorrow<'a, S> for &__IfLetArm<'a, S> {
 }
 
 // ============================================================================
-// __Scrut — `match x` / `if let Some(y) = x` on a bare path or field, where
-// `x`'s TYPE says whether it is a handle to follow or a plain value.
+// __Follow — `match x` / `if let Some(y) = x` in `ui!` on a handle.
 // ============================================================================
 
 /// How `ui!` lowers `match kind { … }` and `if let Some(x) = title { … }`
-/// over a bare path or field. Such a scrutinee reads no signal, so it is a
-/// plain Rust `match` unless it is a [`Reactive`], and only its type says
-/// which. The expansion holds both:
-///
-/// ```ignore
-/// let s = &__Scrut(&(kind));
-/// if s.__is_live() {
-///     s.__live().__switch(move |v| match *v { …arms… })
-/// } else {
-///     match *s.__plain().__place() { …arms… }
-/// }
-/// ```
-///
-/// Method resolution picks [`__ScrutLive`] for a `Reactive<E>` and
-/// [`__ScrutPlain`], one autoref step later, for everything else. Each
-/// gives a real value for its own half and an uninhabited one
-/// ([`__NotLive`], [`__NotPlain`]) for the other. The uninhabited half is
-/// what keeps a plain `match` exactly as capable as it is in Rust: its
-/// arms still type-check in the `move` closure the live half needs, but
-/// that code can't be reached, so borrow checking drops it, and an arm may
-/// borrow a local, or move out of one, that is used again afterwards.
+/// when `kind` / `title` is a [`Reactive`]:
+/// `__Follow(kind).__switch(move |v| match *v { …arms… })`. Which names are
+/// handles comes from `#[component]` (`handle_names` in
+/// `runtime-macros-expand`); the same spelling on any other name is a plain
+/// Rust `match`, whose arms may borrow and move locals.
 #[doc(hidden)]
-pub struct __Scrut<'a, S>(pub &'a S);
+pub struct __Follow<E>(pub Reactive<E>);
 
-/// No values: an expression of a type holding one is unreachable.
-#[doc(hidden)]
-pub enum __Never {}
-
-#[doc(hidden)]
-pub trait __ScrutLive {
-    type Live;
-    type Plain;
-    fn __is_live(&self) -> bool {
-        true
-    }
-    fn __live(&self) -> Self::Live;
-    fn __plain(&self) -> Self::Plain;
-}
-
-#[doc(hidden)]
-pub trait __ScrutPlain {
-    type Live;
-    type Plain;
-    fn __is_live(&self) -> bool {
-        false
-    }
-    fn __live(&self) -> Self::Live;
-    fn __plain(&self) -> Self::Plain;
-}
-
-impl<E: Clone + 'static> __ScrutLive for __Scrut<'_, Reactive<E>> {
-    type Live = __LiveScrut<E>;
-    type Plain = __NotPlain<E>;
-    fn __live(&self) -> __LiveScrut<E> {
-        __LiveScrut(*self.0)
-    }
-    fn __plain(&self) -> __NotPlain<E> {
-        unreachable!("a Reactive scrutinee takes the live half")
-    }
-}
-
-impl<'a, S> __ScrutPlain for &__Scrut<'a, S> {
-    type Live = __NotLive<S>;
-    type Plain = __PlainScrut<'a, S>;
-    fn __live(&self) -> __NotLive<S> {
-        unreachable!("a plain scrutinee takes the plain half")
-    }
-    fn __plain(&self) -> __PlainScrut<'a, S> {
-        __PlainScrut(self.0)
-    }
-}
-
-/// The live half of a [`Reactive`] scrutinee.
-#[doc(hidden)]
-pub struct __LiveScrut<E>(Reactive<E>);
-
-impl<E: Clone + PartialEq + 'static> __LiveScrut<E> {
+impl<E: Clone + PartialEq + 'static> __Follow<E> {
     /// `match`: the arm is rebuilt when the value changes. A fixed handle
     /// builds its arm once and leaves no effect behind.
     pub fn __switch(self, render: impl Fn(&E) -> Vec<Element> + 'static) -> Vec<Element> {
@@ -3716,7 +3647,7 @@ impl<E: Clone + PartialEq + 'static> __LiveScrut<E> {
     }
 }
 
-impl<T: Clone + 'static> __LiveScrut<Option<T>> {
+impl<T: Clone + 'static> __Follow<Option<T>> {
     /// `if let Some(x)`: keyed on whether there is a value, so the arm
     /// stays while the value inside changes and `x` follows it. `render`
     /// gets `Some(handle)` or `None`. The handle is made inside the arm's
@@ -3751,79 +3682,6 @@ impl<T: Clone + 'static> __LiveScrut<Option<T>> {
                 one_or_fragment(render(handle))
             },
         )]
-    }
-}
-
-/// The live half of a scrutinee that isn't a handle: never reached.
-#[doc(hidden)]
-pub enum __NotLive<S> {
-    __N(__Never, std::marker::PhantomData<S>),
-}
-
-impl<S> __NotLive<S> {
-    pub fn __switch(self, _render: impl FnOnce(&S) -> Vec<Element>) -> Vec<Element> {
-        match self {
-            __NotLive::__N(never, _) => match never {},
-        }
-    }
-
-    pub fn __if_some(self, _render: impl FnOnce(S) -> Vec<Element>) -> Vec<Element> {
-        match self {
-            __NotLive::__N(never, _) => match never {},
-        }
-    }
-}
-
-/// The plain half of a scrutinee that isn't a handle.
-#[doc(hidden)]
-pub struct __PlainScrut<'a, S>(&'a S);
-
-impl<'a, S> __PlainScrut<'a, S> {
-    /// The scrutinee's place, for arms that bind nothing.
-    pub fn __place(self) -> &'a S {
-        self.0
-    }
-
-    /// Gives up the borrow, so [`__PlainTaker::__take`] can move the
-    /// scrutinee.
-    pub fn __taker(self) -> __PlainTaker<S> {
-        __PlainTaker(std::marker::PhantomData)
-    }
-}
-
-#[doc(hidden)]
-pub struct __PlainTaker<S>(std::marker::PhantomData<S>);
-
-impl<S> __PlainTaker<S> {
-    /// The scrutinee itself, for `Some(x)` to take apart.
-    pub fn __take(self, value: S) -> S {
-        value
-    }
-}
-
-/// The plain half of a [`Reactive`] scrutinee: never reached.
-#[doc(hidden)]
-pub enum __NotPlain<E> {
-    __N(__Never, std::marker::PhantomData<E>),
-}
-
-impl<E: 'static> __NotPlain<E> {
-    pub fn __place(self) -> &'static E {
-        match self {
-            __NotPlain::__N(never, _) => match never {},
-        }
-    }
-}
-
-impl<T: 'static> __NotPlain<Option<T>> {
-    pub fn __taker(self) -> Self {
-        self
-    }
-
-    pub fn __take(self, _value: Reactive<Option<T>>) -> Option<Reactive<T>> {
-        match self {
-            __NotPlain::__N(never, _) => match never {},
-        }
     }
 }
 

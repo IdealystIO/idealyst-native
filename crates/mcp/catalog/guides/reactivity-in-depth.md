@@ -90,9 +90,9 @@ the handle; there is no `==` on a `Reactive`.
 **Expressions over props are combinators.** `a.not()`, `a.and(b)`, `a.or(b)`,
 `a.eq(b)`, `a.ne(b)`, `a.is_some()`, `a.is_empty()` and `on.select(x, y)` on a
 `Reactive` give a `Reactive` that follows its operands (each may be a plain
-value, a signal or another handle). In `ui!`, `if`, `if let Some(x) = title`,
-`match size { … }` and `for tab in tabs` (a `#[prop(reactive)]` list) take a
-prop as it is and follow it:
+value, a signal or another handle). In a component's `ui!`, `if`,
+`if let Some(x) = title`, `match size { … }` and `for tab in tabs` (a
+`#[prop(reactive)]` list) take a prop as it is and follow it:
 
 ```rust
 ui! {
@@ -101,6 +101,12 @@ ui! {
     TabButton(on = active.eq("home"), size = compact.select(TabSize::Sm, TabSize::Md))
 }
 ```
+
+`match` and `if let` do this for the names `#[component]` knows are handles:
+props, and `let`s typed `Reactive<…>` or bound to a handle or a combinator. On
+any other name they are plain Rust. In a helper fn, or on a field
+(`props.size`), write `match size.get() { … }`; a bare `match` on a handle
+there is a type error.
 
 Data that is built outside a build or kept past it (a `SelectOption` in a
 `Signal<Vec<…>>`, rows built when a fetch lands) holds `LiveValue<T>`, the

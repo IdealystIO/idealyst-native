@@ -2467,7 +2467,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   builds its branch while there is a value, with `x` a handle that follows
   it; `match prop { … }` switches arms by the prop's value; and `for x in
   prop, key = …` follows a `#[prop(reactive)]` list. The same spellings on
-  plain values are plain Rust, as before. A handle on a `T` also fills
+  plain values are plain Rust, as before, and so are their borrows and
+  moves in a closure (#4119). `match` and `if let` go by the names
+  `#[component]` knows are handles: its props, and `let`s typed
+  `Reactive<…>` or bound to a handle or a combinator. In a helper fn or on
+  a field, write `match kind.get() { … }`. A handle on a `T` also fills
   another component's `Option<T>` prop. [Reactivity](docs/reactivity.md).
 
 - **A setter per axis on `SlotStyle`** (`runtime-macros-expand`,

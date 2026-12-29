@@ -253,8 +253,8 @@ is made in.
 There is no `!a`, `a == b` or `a.is_none()`: write `a.not()`, `a.eq(b)`,
 `a.is_some().not()`.
 
-**`ui!` control flow** takes a handle where it takes a signal, by its
-type:
+**`ui!` control flow** in a component takes a prop as it is and follows
+it:
 
 ```rust
 #[component]
@@ -283,7 +283,17 @@ fn TabList(
   belongs to the branch, so a copy kept outside panics as a stale handle
   once the prop is `None`.
 - `match prop { … }` switches arms by value when no arm binds anything or
-  has a guard. The same spelling on a plain value is a Rust `match`.
+  has a guard.
+- `match` and `if let` follow the names `#[component]` knows are handles:
+  its wrapped props, parameters and `let`s typed `Reactive<…>`, a `let`
+  bound to a handle, to a combinator on one or to `Reactive::Static(…)`,
+  and the `x` of an `if let Some(x)` that follows. On any other name, one
+  rebound with `let size = size.get()` included, they are plain Rust, so
+  their arms borrow and move locals as usual. In a helper fn, or on a
+  field, a bare `match` on a handle doesn't compile: write
+  `match size.get() { … }` or `if let Some(x) = title.get()`, where `x` is
+  the value and the branch is rebuilt when it changes. `if` and `for` take
+  a handle anywhere.
 - `for x in prop, key = …` follows the list, reusing rows by key. A `Vec`
   prop is a plain `Vec` unless it says `#[prop(reactive)]`.
 - `x` in a `for` is the row's own value, so `.clone()` a field that is

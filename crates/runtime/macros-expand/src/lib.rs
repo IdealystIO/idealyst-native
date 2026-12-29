@@ -62,6 +62,7 @@ extern crate proc_macro;
 
 mod component_attr;
 mod float_lit;
+mod handle_names;
 mod handler;
 mod handler_props;
 // Always compiled (so its unit tests run on a default `cargo test`), but
@@ -393,9 +394,18 @@ pub fn doc_scope(input: TokenStream) -> TokenStream {
 /// so completion / hover / go-to-def die for the entire `ui! { … }`.
 /// `emit_recovery` keeps the diagnostic but also re-surfaces every
 /// complete sub-expr in a dead-but-typed position.
+///
+/// Inside a `#[component]` the tokens may start with a header naming the
+/// handles in scope (see `handle_names`), which is taken off first.
 pub fn ui(input: TokenStream) -> TokenStream {
+    let (handles, input) = handle_names::take_header(input);
     match syn::parse2::<runtime_macros_parse::Ui>(input.clone()) {
-        Ok(parsed) => finish(ui::emit(parsed, &input)),
+        Ok(mut parsed) => {
+            if let Some(mut handles) = handles {
+                handles.mark_nodes(&mut parsed.elements);
+            }
+            finish(ui::emit(parsed, &input))
+        }
         Err(err) => finish(recovery::emit_recovery(input, &err)),
     }
 }
@@ -584,6 +594,12 @@ fn emit_component_fn(
     // it (D-46).
     if as_authored && attr.declarative {
         runtime_macros_declarative::action::wrap_handlers(&mut item_fn.block);
+    }
+    // Tell each `ui!` in the body which names are handles to follow. Read
+    // off the fn as authored, whose `#[prop]` attributes are still there. A
+    // remote component takes its props as declared, so none is wrapped.
+    if as_authored {
+        handle_names::mark_component(&mut item_fn, !attr.remote);
     }
     // `#[component(remote)]`: split the body off by build kind, then run the
     // rewritten fn through this same emission as an ordinary component.

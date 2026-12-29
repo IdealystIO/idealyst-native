@@ -515,8 +515,9 @@ fn option_inner(seg: &syn::PathSegment) -> Option<&Type> {
     })
 }
 
-/// A prop declared `Reactive<T>` is a handle without being wrapped.
-fn is_reactive_type(ty: &Type) -> bool {
+/// Whether a type is written `Reactive<…>`: a prop declared so is a handle
+/// without being wrapped.
+pub fn is_reactive_type(ty: &Type) -> bool {
     matches!(ty, Type::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "Reactive"))
 }
 

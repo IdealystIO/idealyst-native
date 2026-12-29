@@ -44,6 +44,7 @@ use proc_macro2::{Span, TokenStream as TokenStream2};
 use quote::{quote, ToTokens};
 use syn::{Expr, Ident};
 
+use crate::handle_names::followed;
 
 /// Top-level emit: produce a single expression that yields a `Element`.
 /// If the `ui!` body has exactly one element, emit it directly. Otherwise
@@ -2195,6 +2196,13 @@ fn emit_if(
     //    Its bindings stay owned, as in a plain `if let` (`Bindings::Owned`),
     //    so a closure in the branch can keep them.
     if let Expr::Let(l) = cond {
+        // A handle, by the names `#[component]` passed in: the branch follows
+        // whether there is a value, and the pattern binds a handle on it.
+        if let Some(handle) = followed(&l.expr) {
+            let pat = &l.pat;
+            let arm = emit_plain_if(&syn::parse_quote!(let #pat = __o), then_body, else_body, Ctx::Child);
+            return emit_followed(handle, quote! { __if_some(move |__o| #arm) }, ctx);
+        }
         if condition_may_read_signal(&l.expr) || is_reactive_call_shape(&l.expr) {
             let wild: syn::Pat = syn::parse_quote!(_);
             let arms = vec![
@@ -2202,13 +2210,6 @@ fn emit_if(
                 MatchArm { pat: wild, guard: None, body: else_body.map(<[UiNode]>::to_vec).unwrap_or_default() },
             ];
             return emit_match_bindings(&l.expr, &arms, ctx, Bindings::Owned);
-        }
-        // A bare path or field may be a `Reactive<Option<T>>` prop: its type
-        // decides, as it does for `if open`.
-        if let Some(pat) = some_pattern(&l.pat) {
-            if is_bare_place(&l.expr) {
-                return emit_if_some(&l.expr, &l.pat, pat, then_body, else_body, ctx);
-            }
         }
         return emit_plain_if(cond, then_body, else_body, ctx);
     }
@@ -2327,79 +2328,28 @@ fn is_combinator_call(cond: &Expr) -> bool {
     }
 }
 
-/// A path or field access with nothing called on it: the scrutinee shapes
-/// that may be a `Reactive` prop, whose type then decides.
-fn is_bare_place(expr: &Expr) -> bool {
-    match expr {
-        Expr::Paren(p) => is_bare_place(&p.expr),
-        Expr::Group(g) => is_bare_place(&g.expr),
-        Expr::Path(_) => true,
-        Expr::Field(f) => is_bare_place(&f.base),
+/// `Some(x)` or `Some(_)`, the patterns an `if let` can follow a handle
+/// with. Any other pattern stays a plain `if let`.
+pub(crate) fn is_some_pattern(pat: &syn::Pat) -> bool {
+    let syn::Pat::TupleStruct(t) = pat else { return false };
+    if t.path.segments.last().is_none_or(|s| s.ident != "Some") || t.elems.len() != 1 {
+        return false;
+    }
+    match &t.elems[0] {
+        syn::Pat::Wild(_) => true,
+        syn::Pat::Ident(i) => i.by_ref.is_none() && i.mutability.is_none() && i.subpat.is_none(),
         _ => false,
     }
 }
 
-/// What `Some(x)` / `Some(_)` binds: `Some(true)` for a name, `Some(false)`
-/// for `_`. `None` for any other pattern, which stays a plain `if let`.
-fn some_pattern(pat: &syn::Pat) -> Option<bool> {
-    let syn::Pat::TupleStruct(t) = pat else { return None };
-    if t.path.segments.last()?.ident != "Some" || t.elems.len() != 1 {
-        return None;
-    }
-    match &t.elems[0] {
-        syn::Pat::Wild(_) => Some(false),
-        syn::Pat::Ident(i)
-            if i.by_ref.is_none() && i.mutability.is_none() && i.subpat.is_none() =>
-        {
-            Some(true)
-        }
-        _ => None,
-    }
-}
-
-/// `if let Some(x) = place`, where `place` may be an `Option<T>` (a plain
-/// `if let`) or a `Reactive<Option<T>>` (a branch that follows whether there
-/// is a value, with `x` a handle on it). See `glue::__Scrut` for the shape:
-/// both halves are emitted, and the one the type rules out is unreachable.
-fn emit_if_some(
-    place: &Expr,
-    pat: &syn::Pat,
-    binds: bool,
-    then_body: &[UiNode],
-    else_body: Option<&[UiNode]>,
-    ctx: Ctx,
-) -> TokenStream2 {
-    // `Some(x)` takes the value, as a plain `if let` does; `Some(_)` only
-    // looks at it, so it works on a place that can't be moved out of.
-    let plain_cond: Expr = if binds {
-        syn::parse_quote!(let #pat = __s.__plain().__taker().__take(#place))
-    } else {
-        syn::parse_quote!(let #pat = *__s.__plain().__place())
-    };
-    let plain = emit_plain_if(&plain_cond, then_body, else_body, Ctx::Child);
-    let live_cond: Expr = syn::parse_quote!(let #pat = __o);
-    let live = emit_plain_if(&live_cond, then_body, else_body, Ctx::Child);
-    emit_scrut(place, quote! { __if_some(move |__o| #live) }, plain, ctx)
-}
-
-/// The two halves of a scrutinee whose type decides: `live` is the call on
-/// the live half (`__switch(…)` / `__if_some(…)`), `plain` an expression
-/// over `__s`. Both give a `Vec<Element>`.
-fn emit_scrut(place: &Expr, live: TokenStream2, plain: TokenStream2, ctx: Ctx) -> TokenStream2 {
-    let both = quote! {{
-        #[allow(unused_imports)]
-        use ::runtime_core::{__ScrutLive as _, __ScrutPlain as _};
-        // The half the type rules out is unreachable, and says so.
-        #[allow(unreachable_code, unused_variables)]
-        {
-            let __p = &(#place);
-            let __s = &::runtime_core::__Scrut(__p);
-            if __s.__is_live() { __s.__live().#live } else { #plain }
-        }
-    }};
+/// A `match` or `if let` that follows a handle: `call` is the method on
+/// `glue::__Follow`, whose arms sit in a `'static` `move` closure. It gives
+/// a `Vec<Element>`.
+fn emit_followed(handle: &Ident, call: TokenStream2, ctx: Ctx) -> TokenStream2 {
+    let nodes = quote! { ::runtime_core::__Follow(#handle).#call };
     match ctx {
-        Ctx::Child => both,
-        Ctx::Single => quote! { ::runtime_core::one_or_fragment(#both) },
+        Ctx::Child => nodes,
+        Ctx::Single => quote! { ::runtime_core::one_or_fragment(#nodes) },
     }
 }
 
@@ -2723,16 +2673,11 @@ fn emit_match_bindings(
         }};
     }
 
-    // Type-driven: a bare path or field may be a `Reactive<E>` prop, whose
-    // arm follows the value. Only for arms that bind nothing: a binding
-    // would borrow from the live value and take from the plain one.
-    if is_bare_place(scrutinee)
-        && arms.iter().all(|arm| arm.guard.is_none() && binds_nothing(&arm.pat))
-    {
-        let plain =
-            emit_static_match(&quote! { *__s.__plain().__place() }, arms, Ctx::Child);
-        let live = emit_static_match(&quote! { *__v }, arms, Ctx::Child);
-        return emit_scrut(scrutinee, quote! { __switch(move |__v| #live) }, plain, ctx);
+    // A handle, by the names `#[component]` passed in: the arm follows the
+    // value.
+    if let Some(handle) = followed(scrutinee) {
+        let arm = emit_static_match(&quote! { *__v }, arms, Ctx::Child);
+        return emit_followed(handle, quote! { __switch(move |__v| #arm) }, ctx);
     }
 
     emit_static_match(&quote! { #scrutinee }, arms, ctx)
@@ -2740,8 +2685,9 @@ fn emit_match_bindings(
 
 /// Whether a pattern only tests: variants, constants and literals, with `_`
 /// for anything it leaves out. A lone name counts as a constant when it is
-/// written like one.
-fn binds_nothing(pat: &syn::Pat) -> bool {
+/// written like one. Only such a `match` follows a handle: its arms get the
+/// value behind a reference, and a binding would be one too.
+pub(crate) fn binds_nothing(pat: &syn::Pat) -> bool {
     match pat {
         syn::Pat::Wild(_) | syn::Pat::Rest(_) | syn::Pat::Path(_) | syn::Pat::Lit(_) => true,
         syn::Pat::Ident(i) => {

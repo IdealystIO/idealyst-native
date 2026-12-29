@@ -10,7 +10,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::Rc;
 
 use host_mock::Harness;
-use runtime_macros::ui;
+use runtime_macros::{component, ui};
 use runtime_vocabulary::glue::*;
 use runtime_world::World;
 
@@ -154,22 +154,24 @@ fn an_if_on_a_plain_method_of_the_same_name_still_works() {
     assert!(log.len() == 1 && log[0].ends_with("\"some\""), "{log:?}");
 }
 
+#[component]
+fn Arms(#[prop(default = Kind::Plain)] kind: Kind) -> Element {
+    ui! {
+        view() {
+            match kind {
+                Kind::Input => { text { "input" } }
+                Kind::Filter => { text { "filter" } text { "check" } }
+                _ => {}
+            }
+        }
+    }
+}
+
 #[test]
 fn a_match_on_a_handle_switches_arms() {
     let h = Harness::new();
     let kind = h.world.enter(|| signal(Kind::Input));
-    let _r = h.mount(h.world.enter(|| {
-        let kind: Reactive<Kind> = kind.into();
-        ui! {
-            view() {
-                match kind {
-                    Kind::Input => { text { "input" } }
-                    Kind::Filter => { text { "filter" } text { "check" } }
-                    _ => {}
-                }
-            }
-        }
-    }));
+    let _r = h.mount(h.world.enter(|| ui! { Arms(kind = kind) }));
     assert_eq!(texts(&h.take_log()), ["create n2 text \"input\""]);
     h.world.enter(|| kind.set(Kind::Filter));
     h.flush();
@@ -183,30 +185,33 @@ fn a_match_on_a_handle_switches_arms() {
     assert!(texts(&h.take_log()).is_empty(), "the empty arm builds nothing");
 }
 
+#[component]
+fn Fixed() -> Element {
+    let handle = Reactive::Static(Kind::Filter);
+    let plain = Kind::Plain;
+    ui! {
+        view() {
+            match handle { Kind::Filter => { text { "h" } } _ => {} }
+            match plain { Kind::Plain => { text { "p" } } _ => {} }
+        }
+    }
+}
+
 /// A fixed handle and a plain value both build their arm once, with no
 /// reactive region.
 #[test]
 fn a_match_on_a_fixed_scrutinee_is_static() {
     let h = Harness::new();
-    let _r = h.mount(h.world.enter(|| {
-        let handle = Reactive::Static(Kind::Filter);
-        let plain = Kind::Plain;
-        ui! {
-            view() {
-                match handle { Kind::Filter => { text { "h" } } _ => {} }
-                match plain { Kind::Plain => { text { "p" } } _ => {} }
-            }
-        }
-    }));
+    let _r = h.mount(h.world.enter(|| ui! { Fixed() }));
     let log = h.take_log();
     assert!(!log.iter().any(|l| l.contains("anchor")), "{log:?}");
     assert_eq!(texts(&log).len(), 2);
 }
 
-/// Regression guard for the lowering that decides by type: a `match` or an
-/// `if let` on a plain value keeps what Rust gives it. Its arms borrow and
-/// move locals that a `'static` closure could not take, and a local moved
-/// in one arm is still there for another. This test is that it compiles.
+/// A `match` or an `if let` on a plain value keeps what Rust gives it. Its
+/// arms borrow and move locals that a `'static` closure could not take, and
+/// a local moved in one arm is still there for another. This test is that
+/// it compiles.
 #[test]
 fn regression_a_plain_match_still_borrows_and_moves_locals() {
     // Neither `Clone` nor `PartialEq`, like a type a `switch` couldn't take.
@@ -256,18 +261,131 @@ fn regression_a_plain_match_still_borrows_and_moves_locals() {
     assert_eq!(local, "borrowed", "still this test's");
 }
 
+fn line(content: &str) -> Element {
+    text(content.to_string()).into_element()
+}
+
+/// Regression (#4119): a `ui!` inside a closure took every local its arms
+/// named by value, plain scrutinee or not, because the expansion also held
+/// the arms in the `move` closure a handle needs. The closure was `FnOnce`
+/// (E0525) and the locals were gone after it (E0382).
+#[test]
+fn regression_a_plain_match_in_a_closure_does_not_move_its_locals() {
+    fn twice(row: impl Fn() -> Element) -> Vec<Element> {
+        vec![row(), row()]
+    }
+
+    let h = Harness::new();
+    let (kind, note, name) = (Kind::Input, Some(1), String::from("x"));
+    let _r = h.mount(h.world.enter(|| {
+        // Borrowed by a closure that is then used by reference.
+        let by_ref = || ui! { view { match kind { Kind::Input => { { line(&name) } } _ => {} } } };
+        let borrowed: &dyn Fn() -> Element = &by_ref;
+        // Owned by a closure that is stored.
+        let own = name.clone();
+        let stored: Box<dyn Fn() -> Element> =
+            Box::new(move || ui! { view { match kind { Kind::Input => { { line(&own) } } _ => {} } } });
+        // The same through `if let`.
+        let if_let = || ui! { view { if let Some(n) = note { { line(&format!("{name}{n}")) } } } };
+        let mut rows = vec![borrowed(), stored(), stored(), if_let(), if_let()];
+        // Written where a builder closure goes.
+        rows.extend(twice(|| ui! { view { match kind { Kind::Input => { { line(&name) } } _ => {} } } }));
+        rows.push(line(&name));
+        fragment(rows)
+    }));
+    let log = texts(&h.take_log());
+    let said: Vec<&str> = log.iter().filter_map(|l| l.split('"').nth(1)).collect();
+    assert_eq!(said, ["x", "x", "x", "x1", "x1", "x", "x", "x"]);
+}
+
+/// What `#[component]` tells `ui!` goes by Rust's scoping: a prop's name
+/// bound to something else is plain, and a handle's other names follow it.
+#[component]
+fn Scoped(
+    #[prop(default = Kind::Plain)] kind: Kind,
+    #[prop(static, default = Kind::Plain)] fixed: Kind,
+    title: Option<String>,
+    compact: bool,
+) -> Element {
+    let alias = kind;
+    let picked = compact.select(Kind::Input, Kind::Filter);
+    let snapshot = {
+        let kind = kind.get();
+        let name = String::from("snapshot");
+        let row = || ui! { match kind { Kind::Input => { { line(&name) } } _ => {} } };
+        fragment(vec![row(), row()])
+    };
+    let rows: Vec<Element> = [Kind::Input]
+        .iter()
+        .map(|kind| ui! { match *kind { Kind::Input => { text { "row" } } _ => {} } })
+        .collect();
+    ui! {
+        view() {
+            snapshot
+            rows
+            match fixed { Kind::Input => { text { "fixed" } } _ => {} }
+            match alias { Kind::Input => { text { "alias" } } _ => {} }
+            match picked { Kind::Input => { text { "picked" } } _ => {} }
+            ui! { match kind { Kind::Input => { text { "nested" } } _ => {} } }
+            for kind in vec![Kind::Input] { match kind { Kind::Input => { text { "item" } } _ => {} } }
+            if let Some(title) = title {
+                match kind {
+                    Kind::Input => { text { title } }
+                    _ => { if let Some(kind) = Some(Kind::Input) { match kind { Kind::Input => { text { "inner" } } _ => {} } } }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_handle_is_followed_under_the_names_rust_gives_it() {
+    let h = Harness::new();
+    let kind = h.world.enter(|| signal(Kind::Input));
+    let compact = h.world.enter(|| signal(true));
+    let _r = h.mount(h.world.enter(|| {
+        // Not a literal: `ui-overlay` keeps one live, and live text is
+        // created empty.
+        let title = String::from("title");
+        ui! { Scoped(kind = kind, fixed = Kind::Input, title = title, compact = compact) }
+    }));
+    let said = |log: Vec<String>| -> Vec<String> {
+        texts(&log).iter().filter_map(|l| l.split('"').nth(1).map(str::to_string)).collect()
+    };
+    assert_eq!(
+        said(h.take_log()),
+        ["snapshot", "snapshot", "row", "fixed", "alias", "picked", "nested", "item", "title"]
+    );
+    h.world.enter(|| kind.set(Kind::Filter));
+    h.flush();
+    assert_eq!(said(h.take_log()), ["inner"], "every arm that follows `kind` left");
+    h.world.enter(|| kind.set(Kind::Input));
+    h.flush();
+    let mut back = said(h.take_log());
+    back.sort();
+    assert_eq!(back, ["alias", "nested", "title"]);
+    h.world.enter(|| compact.set(false));
+    h.flush();
+    assert!(said(h.take_log()).is_empty());
+    h.world.enter(|| compact.set(true));
+    h.flush();
+    assert_eq!(said(h.take_log()), ["picked"]);
+}
+
+#[component]
+fn Titled(title: Option<String>) -> Element {
+    ui! {
+        view() {
+            if let Some(x) = title { text { x } } else { text { "none" } }
+        }
+    }
+}
+
 #[test]
 fn if_let_on_a_handle_keeps_its_arm_and_rebuilds_on_none() {
     let h = Harness::new();
     let title = h.world.enter(|| signal(Some(String::from("one"))));
-    let _r = h.mount(h.world.enter(|| {
-        let title: Reactive<Option<String>> = title.into();
-        ui! {
-            view() {
-                if let Some(x) = title { text { x } } else { text { "none" } }
-            }
-        }
-    }));
+    let _r = h.mount(h.world.enter(|| ui! { Titled(title = title) }));
     let log = h.take_log();
     assert!(log.iter().any(|l| l.contains("\"one\"")), "{log:?}");
     h.world.enter(|| title.set(Some("two".into())));
@@ -283,6 +401,17 @@ fn if_let_on_a_handle_keeps_its_arm_and_rebuilds_on_none() {
     assert!(h.take_log().iter().any(|l| l.contains("\"three\"")));
 }
 
+#[component]
+fn Keeps(title: Option<String>, kept: Rc<RefCell<Option<Reactive<String>>>>) -> Element {
+    ui! {
+        view() {
+            if let Some(x) = title {
+                { *kept.borrow_mut() = Some(x); text(x) }
+            }
+        }
+    }
+}
+
 /// `x` belongs to the arm. A copy kept past it is stale once there is no
 /// value, and reading it says so, like any handle that outlived its scope.
 #[test]
@@ -290,17 +419,7 @@ fn if_let_binding_outlives_arm_is_stale() {
     let h = Harness::new();
     let title = h.world.enter(|| signal(Some(String::from("one"))));
     let kept: Rc<RefCell<Option<Reactive<String>>>> = Rc::default();
-    let _r = h.mount(h.world.enter(|| {
-        let title: Reactive<Option<String>> = title.into();
-        let kept = Rc::clone(&kept);
-        ui! {
-            view() {
-                if let Some(x) = title {
-                    { *kept.borrow_mut() = Some(x); text(x) }
-                }
-            }
-        }
-    }));
+    let _r = h.mount(h.world.enter(|| ui! { Keeps(title = title, kept = Rc::clone(&kept)) }));
     let x = kept.borrow().expect("the arm ran");
     assert_eq!(h.world.enter(|| x.get()), "one");
     h.world.enter(|| title.set(Some("two".into())));
@@ -318,6 +437,17 @@ fn if_let_binding_outlives_arm_is_stale() {
     assert!(said.contains("stale-signal-handle"), "{said}");
 }
 
+#[component]
+fn Watches(title: Option<i32>, seen: Rc<RefCell<Vec<i32>>>) -> Element {
+    ui! {
+        view() {
+            if let Some(x) = title {
+                { let seen = Rc::clone(&seen); effect(move || seen.borrow_mut().push(x.get())); text("t") }
+            }
+        }
+    }
+}
+
 /// An effect in the arm may run before the arm is taken down, in the very
 /// flush that ends it. It reads the last value rather than panicking.
 #[test]
@@ -325,17 +455,7 @@ fn an_effect_in_the_arm_survives_the_flush_that_ends_it() {
     let h = Harness::new();
     let title = h.world.enter(|| signal(Some(1i32)));
     let seen: Rc<RefCell<Vec<i32>>> = Rc::default();
-    let _r = h.mount(h.world.enter(|| {
-        let title: Reactive<Option<i32>> = title.into();
-        let seen = Rc::clone(&seen);
-        ui! {
-            view() {
-                if let Some(x) = title {
-                    { let seen = Rc::clone(&seen); effect(move || seen.borrow_mut().push(x.get())); text("t") }
-                }
-            }
-        }
-    }));
+    let _r = h.mount(h.world.enter(|| ui! { Watches(title = title, seen = Rc::clone(&seen)) }));
     h.world.enter(|| title.set(Some(2)));
     h.flush();
     h.world.enter(|| title.set(None));

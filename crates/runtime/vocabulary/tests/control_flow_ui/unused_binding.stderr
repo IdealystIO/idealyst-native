@@ -1,0 +1,17 @@
+error: unused variable: `live`
+  --> tests/control_flow_ui/unused_binding.rs:11:25
+   |
+11 |             if let Some(live) = title { text { "titled" } }
+   |                         ^^^^ help: if this is intentional, prefix it with an underscore: `_live`
+   |
+note: the lint level is defined here
+  --> tests/control_flow_ui/unused_binding.rs:2:9
+   |
+ 2 | #![deny(unused_variables)]
+   |         ^^^^^^^^^^^^^^^^
+
+error: unused variable: `plain`
+  --> tests/control_flow_ui/unused_binding.rs:12:25
+   |
+12 |             if let Some(plain) = note { text { "noted" } }
+   |                         ^^^^^ help: if this is intentional, prefix it with an underscore: `_plain`
