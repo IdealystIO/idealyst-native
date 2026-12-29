@@ -3206,7 +3206,7 @@ runs the existing tests of the crates it touches.
 | WP-R8 (#4193) | done (added in 0.7.2). The studio page holds the route and back stack and tells every frame; `design_preview`, with no page, navigates its own frame. Paper is the `color-background` token; a token set without it leaves the frame clear, and a design with no theme keeps the renderer's `#f7f8fb`. Browser checks are WP-R11's | c0de06dd4 |
 | WP-R9 (#4189) | done (added in 0.7.2). The theme's entry carries `has_errors`, so the "{name} has errors" label needs no count; an image's Copy buttons sit under the whole row | d7d8ad369 |
 | WP-R10 (#4190) | done (added in 0.7.2). A record type's fields keep their declared order (`PropType::Record` is an ordered map, a breaking change in design-model) and the upload carries `field_order`. Still open: a record written through a `design_edit` op loses its order (#4203) | 66a07537c, 3796d6f3c |
-| WP-R11 (#4194) | added in 0.7.2; in progress | |
+| WP-R11 (#4194) | done (added in 0.7.2): four Chromium tests on format 3 (redraw in place and the last good save; images with thumbnail and swatch positions; a link moves every frame, with the paper colour per mode; no footer overlap at 1440, 820, 700 and 390) | 068fcb6bf |
 | WP-R12 (#4191) | done (added in 0.7.2). The project's own namespace is only `app`: `my_app::Card` is refused with "use app::Card" (breaking for design-mcp) | 873a5850c, 742038dba |
 | WP-ST5 (#4153) | added in 0.7.1; not started (after WP-X5) | |
 | WP-ST6 (#4154) | added in 0.7.1; not started, not scheduled (D-62) | |
