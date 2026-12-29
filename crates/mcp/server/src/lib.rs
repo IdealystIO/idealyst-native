@@ -73,11 +73,22 @@ pub struct ServerOptions {
     /// `list_components` reads as "this project has no components", which
     /// is the confusion this whole path exists to prevent.
     unavailable_reason: Option<String>,
+    /// See [`Self::with_namespaces`].
+    namespaces: std::collections::BTreeMap<String, String>,
 }
 
 impl ServerOptions {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The namespace `list` groups a crate's components under, where it
+    /// isn't the crate's own name: `app` for the project, and the name the
+    /// project's `Cargo.toml` gives a dependency it renames (crate →
+    /// namespace).
+    pub fn with_namespaces(mut self, namespaces: std::collections::BTreeMap<String, String>) -> Self {
+        self.namespaces = namespaces;
+        self
     }
 
     /// Enable Robot tools. Routing reads `~/.idealyst/apps/`
@@ -150,7 +161,8 @@ pub async fn run_stdio_with_full_options(opts: ServerOptions) -> Result<()> {
     // behavior: Disabled → they return a "robot is off" error and no
     // discovery thread runs; Explicit → they hit the pinned bridge;
     // Discovery → per-call `~/.idealyst/apps/` routing.
-    let svc = CatalogService::with_robot_mode(opts.robot_enabled, opts.robot_addr.clone());
+    let mut svc = CatalogService::with_robot_mode(opts.robot_enabled, opts.robot_addr.clone());
+    svc.set_namespaces(opts.namespaces.clone());
 
     // Status is set BEFORE stdio binds, so the first `tools/call` after
     // connect already reports the truth rather than racing the task that

@@ -116,7 +116,7 @@ fn source_scan_reads_exactly_what_the_compiled_macros_register() {
     }
 
     let cfg = catalog_scan::Cfg::host_in(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))).expect("rustc --print cfg");
-    let krate = catalog_scan::ScanCrate { name: CRATE.into(), root: fixture.into(), cfg };
+    let krate = catalog_scan::ScanCrate { name: CRATE.into(), root: fixture.into(), cfg, renames: Vec::new() };
     let scanned = catalog_scan::scan(&[krate], &[]);
     assert!(scanned.refused.is_empty() && scanned.skipped.is_empty(), "{:?} {:?}", scanned.refused, scanned.skipped);
     let scanned = scanned.parts;

@@ -47,8 +47,7 @@ pub fn build(project: &str) -> Vocabulary {
             styles,
         });
     }
-    components.sort_by(|a, b| (a.tier, &a.path).cmp(&(b.tier, &b.path)));
-    components.dedup_by(|a, b| a.path == b.path);
+    name_apart(&mut components);
     let tokens = cat
         .style_tokens()
         .iter()
@@ -120,5 +119,48 @@ pub fn build(project: &str) -> Vocabulary {
         functions,
         style_properties,
         exports: BTreeMap::new(),
+    }
+}
+
+/// Sort the components and give two of one name in one crate their full
+/// module paths: `crate::Name` then names neither, and the check says which
+/// two it could mean (`design_model::v3::could_mean`).
+fn name_apart(components: &mut Vec<ComponentSpec>) {
+    components.sort_by(|a, b| (a.tier, &a.path, &a.module_path).cmp(&(b.tier, &b.path, &b.module_path)));
+    components.dedup_by(|a, b| a.path == b.path && a.module_path == b.module_path);
+    let mut count: BTreeMap<String, usize> = BTreeMap::new();
+    components.iter().for_each(|c| *count.entry(c.path.clone()).or_default() += 1);
+    for c in components.iter_mut().filter(|c| count[&c.path] > 1) {
+        c.path = format!("{}::{}", c.module_path, c.name);
+    }
+    components.sort_by(|a, b| (a.tier, &a.path).cmp(&(b.tier, &b.path)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(module_path: &str, name: &str) -> ComponentSpec {
+        let krate = module_path.split("::").next().unwrap_or(module_path);
+        ComponentSpec {
+            path: format!("{krate}::{name}"),
+            name: name.into(),
+            module_path: module_path.into(),
+            file: String::new(),
+            tier: Tier::Project,
+            doc: String::new(),
+            fields: Vec::new(),
+            styles: None,
+        }
+    }
+
+    /// The vocabulary kept one of two components of one name in a crate
+    /// and dropped the other without a word.
+    #[test]
+    fn regression_two_components_of_one_name_in_a_crate_are_both_listed() {
+        let mut list = vec![spec("kit::a", "Card"), spec("kit::b", "Card"), spec("kit::a", "Card"), spec("other", "Card")];
+        name_apart(&mut list);
+        let paths: Vec<&str> = list.iter().map(|c| c.path.as_str()).collect();
+        assert_eq!(paths, ["kit::a::Card", "kit::b::Card", "other::Card"]);
     }
 }

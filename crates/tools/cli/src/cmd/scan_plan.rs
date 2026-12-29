@@ -46,6 +46,10 @@ pub struct ScanPlan {
     /// change under an unchanged lockfile (a `[patch]` to a local
     /// framework checkout).
     pub deps_inputs: Option<Vec<PathBuf>>,
+    /// Each crate's namespace where it isn't the crate's own name: `app`
+    /// for the project (when there is one project), and the name a
+    /// project's `Cargo.toml` gives a dependency it renames.
+    pub namespaces: BTreeMap<String, String>,
 }
 
 /// The framework packages a crate must be, or reach, to register catalog
@@ -169,6 +173,7 @@ pub fn plan_from_metadata(meta: &Value, root_manifests: &[PathBuf], cfg: &Cfg) -
         member_dirs: Vec::new(),
         target_dir: PathBuf::from(meta["target_directory"].as_str().unwrap_or_default()),
         deps_inputs,
+        namespaces: BTreeMap::new(),
     };
     // Keyed by crate name: a stable scan order.
     let mut scanned: BTreeMap<String, (&str, PathBuf)> = BTreeMap::new();
@@ -189,11 +194,20 @@ pub fn plan_from_metadata(meta: &Value, root_manifests: &[PathBuf], cfg: &Cfg) -
     for (lib_name, (id, src_path)) in scanned {
         let pkg = packages[id];
         let dir = Path::new(pkg["manifest_path"].as_str().unwrap_or_default()).parent().map(Path::to_path_buf).unwrap_or_default();
-        plan.crates.push(ScanCrate { name: lib_name, root: src_path, cfg: cfg.with_features(features[id].iter().cloned()) });
+        let renames = renames(nodes.get(id).copied(), &packages);
+        plan.crates.push(ScanCrate { name: lib_name, root: src_path, cfg: cfg.with_features(features[id].iter().cloned()), renames });
         plan.packages.push(pkg["name"].as_str().unwrap_or_default().to_string());
         plan.member_dirs.push(dir);
     }
     plan.macro_deps.sort_by(|a, b| a.name.cmp(&b.name));
+    for id in &root_ids {
+        plan.namespaces.extend(renames(nodes.get(id).copied(), &packages).into_iter().map(|(name, krate)| (krate, name)));
+    }
+    if let [root] = root_ids[..] {
+        if let Some((lib, _)) = lib_target(packages[root]) {
+            plan.namespaces.insert(lib, "app".into());
+        }
+    }
     Ok(plan)
 }
 
@@ -274,6 +288,20 @@ fn catalog_features<'a>(
 
 /// A package's library target: its crate name (`-` as `_`) and root file.
 /// Proc-macro crates register nothing and are skipped.
+/// The dependencies the resolve `node` renames, as `(name the code writes,
+/// the library's own name)`.
+fn renames(node: Option<&Value>, packages: &HashMap<&str, &Value>) -> Vec<(String, String)> {
+    node.and_then(|n| n["deps"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|d| {
+            let name = d["name"].as_str()?;
+            let (krate, _) = lib_target(packages.get(d["pkg"].as_str()?)?)?;
+            (name != krate).then(|| (name.to_string(), krate))
+        })
+        .collect()
+}
+
 fn lib_target(pkg: &Value) -> Option<(String, PathBuf)> {
     pkg["targets"].as_array()?.iter().find_map(|t| {
         let kinds: Vec<&str> = t["kind"].as_array()?.iter().filter_map(Value::as_str).collect();
@@ -385,6 +413,24 @@ mod tests {
     /// With every dependency outside the workspace from a registry, the
     /// dependency catalog is a function of the lockfile, the workspace
     /// manifests and cargo's config — the inputs the cache keys on.
+    #[test]
+    fn a_renamed_dependency_and_the_project_get_their_namespaces() {
+        let mut app = node("app", &[], &[]);
+        app["deps"] = json!([{ "name": "ui", "pkg": "idea-ui 0.1.0", "dep_kinds": [{ "kind": null }] },
+            { "name": "runtime_macros", "pkg": "runtime-macros 0.1.0", "dep_kinds": [{ "kind": null }] }]);
+        let meta = json!({
+            "packages": [pkg("app", "/w/app"), pkg("idea-ui", "/w/idea-ui"), pkg("runtime-macros", "/reg/runtime-macros")],
+            "workspace_members": ["app 0.1.0", "idea-ui 0.1.0"],
+            "workspace_root": "/w",
+            "target_directory": "/w/target",
+            "resolve": { "nodes": [app, node("idea-ui", &["runtime-macros"], &[]), node("runtime-macros", &[], &[])] },
+        });
+        let plan = plan_from_metadata(&meta, &[PathBuf::from("/w/app/Cargo.toml")], &Cfg::default()).unwrap();
+        assert_eq!(plan.namespaces, BTreeMap::from([("app".into(), "app".into()), ("idea_ui".into(), "ui".into())]));
+        let renames = &plan.crates.iter().find(|c| c.name == "app").unwrap().renames;
+        assert_eq!(renames, &vec![("ui".to_string(), "idea_ui".to_string())]);
+    }
+
     #[test]
     fn registry_dependencies_make_the_dependency_catalog_cacheable() {
         let mut theme = pkg("idea-theme", "/reg/idea-theme");

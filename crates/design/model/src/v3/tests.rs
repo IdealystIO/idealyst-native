@@ -805,3 +805,55 @@ fn a_native_events_values_come_from_its_field_type() {
     refused(&pad("on_grab", second), "native-payload", "doesn't say what");
     refused(&pad("on_grab", json!({"emit": "on_moved"})), "native-payload", "doesn't say what");
 }
+
+// ---- component namespaces (§5.5, D-63) ---------------------------------
+
+fn placing_body(name: &str, c: &str) -> Definition {
+    def(name, json!([]), json!({}), json!([{"id": "n", "c": c}]))
+}
+
+/// The cycle check compared last segments, so a project `Card` placing
+/// idea-ui's `Card` was refused as placing itself.
+#[test]
+fn regression_app_card_placing_idea_ui_card_is_not_recursive() {
+    let card = placing_body("Card", "idea_ui::Card");
+    let theirs = placing_body("Card", "other::Card");
+    let scope = Stub { defs: BTreeMap::from([("app::Card".to_string(), card.clone()), ("idea_ui::Card".to_string(), theirs)]) };
+    let codes: Vec<String> = check(&card, manifest(), &scope).into_iter().map(|d| d.code).collect();
+    assert!(!codes.contains(&"recursive-component".to_string()), "{codes:?}");
+}
+
+#[test]
+fn a_bare_name_means_only_the_projects_component() {
+    let bare = placing_body("Page", "Child");
+    assert_eq!(bare.body[0].c.as_deref(), Some("app::Child"));
+    assert_eq!(placing(&bare, placing_body("Child", "view")), Vec::new());
+    let crates_only = Stub { defs: BTreeMap::from([("other::Child".to_string(), placing_body("Child", "view"))]) };
+    let codes: Vec<String> = check(&bare, manifest(), &crates_only).into_iter().map(|d| d.code).collect();
+    assert!(codes.contains(&"unknown-component".to_string()), "a crate's component isn't found by its bare name: {codes:?}");
+}
+
+#[test]
+fn a_path_that_could_mean_two_components_is_an_error_naming_both() {
+    struct Two;
+    impl Scope for Two {
+        fn token_kind(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn tone_group(&self, _: &str) -> Option<ToneGroup> {
+            None
+        }
+        fn ambiguous(&self, path: &str) -> Vec<String> {
+            could_mean(path, ["kit::a::Card", "kit::b::Card", "kit::Pill", "other::a::Card"])
+        }
+    }
+    for native in [false, true] {
+        let mut page = placing_body("Page", "kit::Card");
+        page.body[0].native = native;
+        let found: Vec<Diagnostic> = check(&page, manifest(), &Two).into_iter().filter(|d| d.severity == Severity::Error).collect();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].code, "ambiguous-component");
+        assert!(found[0].message.contains("`kit::a::Card` or `kit::b::Card`"), "{}", found[0].message);
+    }
+    assert!(could_mean("kit::Pill", ["kit::Pill"]).is_empty());
+}

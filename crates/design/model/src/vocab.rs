@@ -395,16 +395,26 @@ impl Vocabulary {
     /// that take them, a group control or a list of one, so the parts come
     /// from the first such prop and the path from its component's crate.
     pub fn record(&self, path: &str) -> Option<RecordSpec> {
-        let name = path.rsplit("::").next().unwrap_or(path);
-        let mut found: Option<RecordSpec> = None;
+        // A path names its crate first (`idea_ui_layout::action::Action`
+        // too): another crate's record of the same name is not this one. A
+        // bare name is the project's own record, or else the only crate's
+        // that has one.
+        let (asked, name) = match path.split_once("::") {
+            Some((krate, rest)) => (Some(krate), rest.rsplit_once("::").map_or(rest, |(_, n)| n)),
+            None => (None, path),
+        };
+        let mut found: BTreeMap<&str, RecordSpec> = BTreeMap::new();
         for c in &self.components {
+            let krate = c.path.split("::").next().unwrap_or_default();
+            if asked.is_some_and(|a| a != krate) {
+                continue;
+            }
             for f in &c.fields {
                 let Some(parts) = record_parts(&f.control) else { continue };
                 if record_name(&f.type_name).as_deref() != Some(name) {
                     continue;
                 }
-                let krate = c.path.split("::").next().unwrap_or_default();
-                let spec = found.get_or_insert_with(|| RecordSpec {
+                let spec = found.entry(krate).or_insert_with(|| RecordSpec {
                     path: format!("{krate}::{name}"),
                     parts: parts.clone(),
                     used_by: Vec::new(),
@@ -412,9 +422,28 @@ impl Vocabulary {
                 spec.used_by.push(format!("{}.{}", c.path, f.name));
             }
         }
-        // A path names its crate first (`idea_ui_layout::action::Action`
-        // too): another crate's record of the same name is not this one.
-        found.filter(|r| !path.contains("::") || path.split("::").next() == r.path.split("::").next())
+        match found.remove(self.project.as_str()) {
+            Some(own) => Some(own),
+            None if found.len() == 1 => found.into_values().next(),
+            None => None,
+        }
+    }
+
+    /// Rename each crate namespace in the component and function paths, from
+    /// the name the crate has to the name the app's `Cargo.toml` gives it
+    /// (`renames`: crate → the app's name). `module_path` keeps the crate's
+    /// own name: it is what the compiled previews are registered under.
+    pub fn rename_crates(&mut self, renames: &BTreeMap<String, String>) {
+        let rename = |path: &mut String| {
+            if let Some((krate, rest)) = path.split_once("::") {
+                if let Some(new) = renames.get(krate) {
+                    *path = format!("{new}::{rest}");
+                }
+            }
+        };
+        self.components.iter_mut().for_each(|c| rename(&mut c.path));
+        self.functions.iter_mut().for_each(|f| rename(&mut f.path));
+        self.components.sort_by(|a, b| (a.tier, &a.path).cmp(&(b.tier, &b.path)));
     }
 
     /// Component paths close to `path` (same name in another crate, or a
@@ -617,6 +646,18 @@ mod tests {
         }
         assert_eq!(vocab.record("other_crate::Action"), None, "another crate's Action is not this one");
         assert_eq!(vocab.record("PageHeader"), None, "a component is not a record");
+    }
+
+    #[test]
+    fn a_renamed_dependencys_components_are_listed_under_the_apps_name_for_it() {
+        let mut button = spec(&[]);
+        button.path = "idea_ui::Button".into();
+        button.module_path = "idea_ui::components::button".into();
+        let mut vocab = Vocabulary { components: vec![button], ..Default::default() };
+        vocab.rename_crates(&BTreeMap::from([("idea_ui".to_string(), "ui".to_string())]));
+        assert!(vocab.component("ui::Button").is_some());
+        assert_eq!(vocab.component("idea_ui::Button"), None, "the old name names nothing");
+        assert_eq!(vocab.components[0].module_path, "idea_ui::components::button", "the registry keeps the crate's own");
     }
 
     #[test]

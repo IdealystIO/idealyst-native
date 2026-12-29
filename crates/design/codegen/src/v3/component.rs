@@ -1127,18 +1127,16 @@ impl Gen<'_> {
                 format!("super::{}::{name}", names::snake_case(name))
             }
         };
-        let tag = path.rsplit("::").next().unwrap_or(&path).to_string();
-        match self.tags.get(&tag) {
-            Some(other) if *other != path => {
-                self.err(at, format!("`{path}` and `{other}` would both be `{tag}` in `ui!`"));
-                return Vec::new();
+        let own = path == format!("super::{}::{}", self.module, self.def.name);
+        let Some((tag, alias)) = self.tag(&path, own) else {
+            self.err(at, format!("`{path}`: no free name for it in `ui!`"));
+            return Vec::new();
+        };
+        if !own {
+            match alias {
+                false => self.imports.add(&path),
+                true => self.imports.add(&format!("{path} as {tag}")),
             }
-            _ => {
-                self.tags.insert(tag.clone(), path.clone());
-            }
-        }
-        if path != format!("super::{}::{}", self.module, self.def.name) {
-            self.imports.add(&path);
         }
         if !n.restyle.is_empty() {
             self.err(at, "a per-instance restyle: the lowering has no form for `styles = …` yet");
@@ -1225,6 +1223,32 @@ impl Gen<'_> {
         out.extend(self.nodes(&n.children, ind + 1, sc));
         out.push(format!("{pad}}}"));
         out
+    }
+
+    /// The `ui!` tag for the component at `path`, and whether it is an
+    /// import alias. Two namespaces may each have a `Card` (§5.5): one keeps
+    /// the name, and each other is imported as its namespace's (`IdeaUiCard`,
+    /// the project's `AppCard`). So is a crate's component named as this
+    /// definition is.
+    fn tag(&mut self, path: &str, own: bool) -> Option<(String, bool)> {
+        let name = path.rsplit_once("::").map_or(path, |(_, name)| name);
+        let namespace = match path.split("::").next() {
+            Some("super" | "crate") | None => "app",
+            Some(first) => first,
+        };
+        let free = |tag: &str| {
+            (own || tag != self.def.name) && self.tags.get(tag).is_none_or(|other| other == path)
+        };
+        let aliased = format!("{}{name}", names::pascal_case(namespace));
+        let found = if free(name) {
+            (name.to_string(), false)
+        } else if free(&aliased) {
+            (aliased, true)
+        } else {
+            return None;
+        };
+        self.tags.insert(found.0.clone(), path.to_string());
+        Some(found)
     }
 
     /// `style = BadgeStyles::root().set(tone)`, or `.active(active.eq(id))`.

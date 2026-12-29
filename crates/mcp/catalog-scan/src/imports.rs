@@ -39,6 +39,9 @@ struct Names {
 pub struct Imports {
     modules: HashMap<Vec<String>, Names>,
     crates: BTreeSet<String>,
+    /// Per scanned crate, the dependencies its `Cargo.toml` renames: the
+    /// name its code writes → the crate's own.
+    renames: HashMap<String, HashMap<String, String>>,
 }
 
 impl Imports {
@@ -93,41 +96,75 @@ impl Imports {
         }
     }
 
+    /// The names `krate`'s code gives dependencies that call themselves
+    /// otherwise (`cargo metadata`'s `rename`), as `(name, crate)`.
+    pub fn rename(&mut self, krate: &str, renames: &[(String, String)]) {
+        self.renames.entry(krate.to_string()).or_default().extend(renames.iter().cloned());
+    }
+
+    /// The component `tag`, written in the module `near`, names: its full
+    /// path, in the crates' own names. A path into a crate the scan didn't
+    /// read is followed as far as the `use` item naming it (a glob of such
+    /// a crate says nothing about which crate has the name).
+    pub fn component(&self, tag: &str, near: &str) -> Option<String> {
+        let near: Vec<String> = near.split("::").map(str::to_string).collect();
+        self.path(&near, &[tag.to_string()], 0, true).map(|p| p.join("::"))
+    }
+
     /// The function `call`, written in the module `near`, names: its full
     /// path. `None` when the scanned source doesn't say.
     pub fn resolve(&self, call: &str, near: &str) -> Option<String> {
         let near: Vec<String> = near.split("::").map(str::to_string).collect();
         let path: Vec<String> = call.split("::").map(str::to_string).collect();
-        self.path(&near, &path, 0).map(|p| p.join("::"))
+        self.path(&near, &path, 0, false).map(|p| p.join("::"))
     }
 
-    /// `path` as written in the module `at`.
-    fn path(&self, at: &[String], path: &[String], hops: usize) -> Option<Vec<String>> {
+    /// The crate `name` in code of the crate `at` is in.
+    fn crate_named<'a>(&'a self, at: &[String], name: &'a str) -> &'a str {
+        self.renames.get(&at[0]).and_then(|r| r.get(name)).map_or(name, String::as_str)
+    }
+
+    /// `path` as written in the module `at`. `external`: whether a path out
+    /// of the scanned crates is an answer.
+    fn path(&self, at: &[String], path: &[String], hops: usize, external: bool) -> Option<Vec<String>> {
         if hops > MAX_HOPS {
             return None;
         }
         let (first, rest) = path.split_first()?;
         match first.as_str() {
-            "crate" => self.walk(at[..1].to_vec(), rest, hops),
-            "self" => self.walk(at.to_vec(), rest, hops),
+            "crate" => self.walk(at[..1].to_vec(), rest, hops, external),
+            "self" => self.walk(at.to_vec(), rest, hops, external),
             "super" => {
                 let supers = path.iter().take_while(|s| *s == "super").count();
                 let up = at.len().checked_sub(supers).filter(|n| *n > 0)?;
-                self.walk(at[..up].to_vec(), &path[supers..], hops)
+                self.walk(at[..up].to_vec(), &path[supers..], hops, external)
             }
             // A leading `::`: a crate by name.
             "" => {
                 let (name, rest) = rest.split_first()?;
-                self.crates.contains(name).then(|| self.walk(vec![name.clone()], rest, hops))?
+                self.in_crate(self.crate_named(at, name), rest, hops, external)
             }
-            _ => self.walk(at.to_vec(), path, hops).or_else(|| {
-                self.crates.contains(first).then(|| self.walk(vec![first.clone()], rest, hops))?
+            _ => self.walk(at.to_vec(), path, hops, external).or_else(|| {
+                // A name declared here is not a crate's.
+                let here = self.modules.get(at);
+                if rest.is_empty() || here.is_some_and(|n| n.mods.contains(first) || n.uses.contains_key(first)) {
+                    return None;
+                }
+                self.in_crate(self.crate_named(at, first), rest, hops, external)
             }),
         }
     }
 
+    /// `rest` from the root of the crate `name`.
+    fn in_crate(&self, name: &str, rest: &[String], hops: usize, external: bool) -> Option<Vec<String>> {
+        if self.crates.contains(name) {
+            return self.walk(vec![name.to_string()], rest, hops, external);
+        }
+        (external && !rest.is_empty()).then(|| std::iter::once(name.to_string()).chain(rest.iter().cloned()).collect())
+    }
+
     /// `rest` from inside the module `at`.
-    fn walk(&self, mut at: Vec<String>, rest: &[String], hops: usize) -> Option<Vec<String>> {
+    fn walk(&self, mut at: Vec<String>, rest: &[String], hops: usize, external: bool) -> Option<Vec<String>> {
         let (seg, more) = rest.split_first()?;
         let names = self.modules.get(&at)?;
         if more.is_empty() && names.fns.contains(seg) {
@@ -136,15 +173,15 @@ impl Imports {
         }
         if !more.is_empty() && names.mods.contains(seg) {
             at.push(seg.clone());
-            return self.walk(at, more, hops);
+            return self.walk(at, more, hops, external);
         }
         if let Some(target) = names.uses.get(seg) {
             let full: Vec<String> = target.iter().chain(more).cloned().collect();
-            return self.path(&at, &full, hops + 1);
+            return self.path(&at, &full, hops + 1, external);
         }
         names.globs.iter().find_map(|glob| {
             let full: Vec<String> = glob.iter().chain(rest).cloned().collect();
-            self.path(&at, &full, hops + 1)
+            self.path(&at, &full, hops + 1, false)
         })
     }
 }

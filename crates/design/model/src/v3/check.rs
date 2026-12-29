@@ -52,6 +52,12 @@ pub trait Scope {
         None
     }
 
+    /// The components `path` could mean when it names no single one: each
+    /// by the full path that names it alone ([`could_mean`]).
+    fn ambiguous(&self, _path: &str) -> Vec<String> {
+        Vec::new()
+    }
+
     /// The values the event `prop` of the native component `path` carries,
     /// each with its type when it is one the format has; `None` when the
     /// catalog has no field type that says.
@@ -93,6 +99,24 @@ pub trait Scope {
 pub struct ToneGroup {
     pub members: Vec<String>,
     pub tokens: Vec<String>,
+}
+
+/// The components among `paths` that `path` (`crate::Name`) could mean: a
+/// vocabulary lists two components of one name in one crate under their
+/// full module paths, and the short path then names neither. Empty unless
+/// there are two or more.
+pub fn could_mean<'a>(path: &str, paths: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let Some((krate, name)) = path.split_once("::").filter(|(_, name)| !name.contains("::")) else { return Vec::new() };
+    let found: Vec<String> = paths
+        .into_iter()
+        .filter(|p| p.split_once("::").is_some_and(|(k, rest)| k == krate && rest.rsplit_once("::").is_some_and(|(_, n)| n == name)))
+        .map(str::to_string)
+        .collect();
+    if found.len() > 1 {
+        found
+    } else {
+        Vec::new()
+    }
 }
 
 /// The message every pass-2 refusal carries.
@@ -817,9 +841,23 @@ impl<'a> Cx<'a> {
         }
     }
 
+    /// Report a path that could mean two components, naming them.
+    fn ambiguous(&mut self, node: Option<&str>, path: &str) -> bool {
+        let could = self.scope.ambiguous(path);
+        if could.is_empty() {
+            return false;
+        }
+        let could = could.iter().map(|p| format!("`{p}`")).collect::<Vec<_>>().join(" or ");
+        self.err("ambiguous-component", node, Some("c"), format!("`{path}` could be {could}; name one by its full path"));
+        true
+    }
+
     fn component(&mut self, n: &Node, path: &str, env: &Env, depth: usize) {
         let id = Some(n.id.as_str());
         let Some(target) = self.scope.definition(path) else {
+            if self.ambiguous(id, path) {
+                return;
+            }
             if self.scope.native(path).is_some() {
                 return self.err("not-declarative", id, Some("c"), format!("`{path}` isn't declarative; place it with \"native\": true"));
             }
@@ -920,6 +958,9 @@ impl<'a> Cx<'a> {
     fn native(&mut self, n: &Node, path: &str, env: &Env, depth: usize) {
         let id = Some(n.id.as_str());
         let Some(props) = self.scope.native(path) else {
+            if self.ambiguous(id, path) {
+                return;
+            }
             return self.err("unknown-component", id, Some("c"), format!("no catalogued component `{path}`"));
         };
         for (name, value) in &n.props {
@@ -1338,27 +1379,29 @@ impl<'a> Cx<'a> {
 
     /// A component that places itself, directly or through others.
     fn recursion(&mut self) {
-        let mut stack = vec![self.def.name.clone()];
+        let mut stack = vec![format!("app::{}", self.def.name)];
         if let Some(path) = self.reaches_self(self.def, &mut stack) {
             self.err("recursive-component", None, None, format!("the component places itself: {path}"));
         }
     }
 
+    /// `stack` holds the full path of each definition entered. Only the
+    /// project's definitions can place this one again: a crate's component
+    /// of the same name is another component.
     fn reaches_self(&self, def: &Definition, stack: &mut Vec<String>) -> Option<String> {
         if stack.len() > MAX_INSTANCE_DEPTH {
             return Some(format!("{} (deeper than {MAX_INSTANCE_DEPTH})", stack.join(" → ")));
         }
         for n in def.nodes() {
             let Some(NodeKind::Component(path)) = n.kind() else { continue };
-            let last = path.rsplit("::").next().unwrap_or(path);
-            if last == self.def.name {
+            if path.strip_prefix("app::") == Some(self.def.name.as_str()) {
                 return Some(format!("{} → {path}", stack.join(" → ")));
             }
-            if stack.iter().any(|s| s == last) {
+            if stack.iter().any(|s| s == path) {
                 continue;
             }
             if let Some(inner) = self.scope.definition(path) {
-                stack.push(last.to_string());
+                stack.push(path.to_string());
                 if let Some(found) = self.reaches_self(inner, stack) {
                     return Some(found);
                 }

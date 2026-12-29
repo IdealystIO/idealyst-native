@@ -348,6 +348,7 @@ pub fn run(args: Args) -> Result<()> {
                     // change (`catalog-json --scan`).
                     managed = true;
                     managed_projects = source.watch_roots;
+                    opts = opts.with_namespaces(source.namespaces);
                     let exe = std::sync::Arc::new(source.exe);
                     let args = std::sync::Arc::new(source.args);
                     opts = opts.with_subprocess_catalog(move || {
@@ -441,6 +442,7 @@ struct ScannedCatalogSource {
     exe: std::path::PathBuf,
     args: Vec<std::ffi::OsString>,
     watch_roots: Vec<std::path::PathBuf>,
+    namespaces: std::collections::BTreeMap<String, String>,
 }
 
 fn scanned_catalog_source(projects: &[std::path::PathBuf]) -> Option<ScannedCatalogSource> {
@@ -466,7 +468,7 @@ fn scanned_catalog_source(projects: &[std::path::PathBuf]) -> Option<ScannedCata
             watch_roots.push(p.clone());
         }
     }
-    Some(ScannedCatalogSource { exe, args, watch_roots })
+    Some(ScannedCatalogSource { exe, args, watch_roots, namespaces: plan.namespaces })
 }
 
 /// How the server should obtain the project's catalog JSON, decided

@@ -361,8 +361,10 @@ pub struct Restyle {
 pub struct Node {
     /// Stable within the file, never reused.
     pub id: String,
-    /// A primitive (lowercase tag) or a component path.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// A primitive (lowercase tag) or a component path, whose first segment
+    /// is its namespace (§5.5). A bare component name is the project's own
+    /// and is read as `app::<Name>`, so every lookup sees a full path.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "component_path")]
     pub c: Option<String>,
     /// A catalogued Rust component placed as an opaque box (D-16).
     #[serde(default, skip_serializing_if = "is_false")]
@@ -491,8 +493,13 @@ impl Node {
     }
 }
 
-/// A primitive tag is lowercase snake case; a component path starts with
-/// an uppercase segment or holds `::`.
+/// A bare component name names the project's component (§5.5).
+fn component_path<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let c = Option::<String>::deserialize(d)?;
+    Ok(c.map(|c| if !c.contains("::") && c.starts_with(|ch: char| ch.is_ascii_uppercase()) { format!("app::{c}") } else { c }))
+}
+
+/// Whether a node's `c` names a builtin primitive: a bare lowercase tag.
 pub fn is_primitive_name(c: &str) -> bool {
     !c.contains("::") && c.chars().next().is_some_and(|ch| ch.is_ascii_lowercase())
 }

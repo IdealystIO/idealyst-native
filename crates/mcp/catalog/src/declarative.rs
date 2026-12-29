@@ -371,7 +371,42 @@ impl ResolvedCatalog {
                 }
             }
         }
+        if raw.declarative {
+            self.ambiguous_components(entry, &mut reasons);
+        }
         Some(Verdict { declarative: reasons.is_empty(), reasons })
+    }
+
+    /// A reason per component tag in `entry`'s definition that could name
+    /// more than one component.
+    fn ambiguous_components(&self, entry: &ComponentEntry, reasons: &mut Vec<VerdictReason>) {
+        fn tags<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
+            match v {
+                Value::Array(a) => a.iter().for_each(|x| tags(x, out)),
+                Value::Object(o) => {
+                    out.extend(o.get("c").and_then(Value::as_str).filter(|c| is_component_tag(c)));
+                    o.values().for_each(|x| tags(x, out));
+                }
+                _ => {}
+            }
+        }
+        let Some(raw) = self.declarative_entries().iter().find(|d| d.module_path == entry.module_path && d.name == entry.name) else { return };
+        let Ok(def) = serde_json::from_str::<Value>(raw.json) else { return };
+        let mut found = Vec::new();
+        tags(&def["body"], &mut found);
+        found.sort_unstable();
+        found.dedup();
+        for tag in found {
+            if let Err(could) = self.component_named(tag, entry) {
+                let could = could.iter().map(|r| format!("`{}::{}`", r.module_path, r.name)).collect::<Vec<_>>().join(" or ");
+                let shown = tag.strip_prefix(RESOLVED_CALL).unwrap_or(tag);
+                reasons.push(VerdictReason {
+                    at: shown.into(),
+                    kind: "component_ambiguous".into(),
+                    message: format!("`{shown}` could be {could}; `use` the one meant by its path"),
+                });
+            }
+        }
     }
 
     /// The definition of a `#[component(declarative)]`, resolved; `None`
@@ -518,8 +553,13 @@ impl ResolvedCatalog {
             Value::Array(a) => a.iter_mut().for_each(|n| self.resolve_nodes(n, host)),
             Value::Object(o) => {
                 if let Some(Value::String(c)) = o.get("c").cloned() {
-                    if c.starts_with(|ch: char| ch.is_ascii_uppercase()) || c.contains("::") {
-                        if let Some(target) = self.component_named(&c, host) {
+                    if is_component_tag(&c) {
+                        // A path the catalog holds no component for stays
+                        // as written, without the scan's mark.
+                        if let Some(path) = c.strip_prefix(RESOLVED_CALL) {
+                            o.insert("c".into(), path.into());
+                        }
+                        if let Ok(Some(target)) = self.component_named(&c, host) {
                             o.insert("c".into(), format!("{}::{}", target.module_path, target.name).into());
                             let declarative = self
                                 .entries()
@@ -610,15 +650,41 @@ impl ResolvedCatalog {
             .collect()
     }
 
-    /// The component a node's `c` names, resolved as the host's `composes`
-    /// edge of that name.
-    fn component_named(&self, c: &str, host: &ComponentEntry) -> Option<EntryRef> {
-        let last = c.rsplit("::").next().unwrap_or(c);
-        self.dependencies(&EntryRef::of(host)).iter().find_map(|e| match &e.status {
-            EdgeStatus::Resolved { target } if e.raw_name == last => Some(*target),
-            _ => None,
-        })
+    /// The component a node's `c` names, as written in `host`'s module: the
+    /// full path the source scan resolved ([`RESOLVED_CALL`]), or else the
+    /// host's `composes` edge of the bare tag. A path into a crate is its
+    /// component of that name when exactly one is (a re-export:
+    /// `idea_ui::Card`). `Err` names every component it could mean.
+    fn component_named(&self, c: &str, host: &ComponentEntry) -> Result<Option<EntryRef>, Vec<EntryRef>> {
+        let Some(path) = c.strip_prefix(RESOLVED_CALL) else {
+            let edge = self.dependencies(&EntryRef::of(host)).iter().find(|e| e.raw_name == c);
+            return match edge.map(|e| &e.status) {
+                Some(EdgeStatus::Resolved { target }) => Ok(Some(*target)),
+                Some(EdgeStatus::Ambiguous { candidates }) => Err(candidates.clone()),
+                _ => Ok(None),
+            };
+        };
+        let Some((module, name)) = path.rsplit_once("::") else { return Ok(None) };
+        let named: Vec<&&ComponentEntry> = self.entries().iter().filter(|e| e.name == name).collect();
+        if let Some(e) = named.iter().find(|e| e.module_path == module) {
+            return Ok(Some(EntryRef::of(e)));
+        }
+        if module.contains("::") {
+            return Ok(None);
+        }
+        let in_crate: Vec<EntryRef> =
+            named.iter().filter(|e| crate::origin_crate(e.module_path) == module).map(|e| EntryRef::of(e)).collect();
+        match in_crate[..] {
+            [] => Ok(None),
+            [one] => Ok(Some(one)),
+            _ => Err(in_crate),
+        }
     }
+}
+
+/// Whether a lowered node's `c` is a component rather than a primitive.
+fn is_component_tag(c: &str) -> bool {
+    c.starts_with(RESOLVED_CALL) || c.contains("::") || c.starts_with(|ch: char| ch.is_ascii_uppercase())
 }
 
 // ---------------------------------------------------------------------
@@ -1101,4 +1167,27 @@ mod tests {
         let stylesheet = json!({ "styles": "Panel", "sheets": { "panel": {} } });
         assert!(!attach_sheets(&mut def, &stylesheet), "a stylesheet! of the same name isn't the component's styles");
     }
+
+    /// Two crates each have a `Card`. The bare tag could mean either, so it
+    /// is refused naming both; the path the scan resolved names one.
+    #[test]
+    fn component_named_picks_by_full_path_when_two_crates_have_the_name() {
+        static EDGES: [EdgeRef; 1] = [EdgeRef { name: "Card", line: 1 }];
+        let in_module = |module_path: &'static str| {
+            let c: &'static ComponentEntry =
+                Box::leak(Box::new(ComponentEntry { module_path, ..*component("Card", &[]) }));
+            c
+        };
+        let host = component("Host", &EDGES);
+        let cat = ResolvedCatalog::build_from(vec![host, in_module("one::ui::card"), in_module("two::card")]);
+        let named = |c: &str| cat.component_named(c, host).map(|r| r.map(|r| r.module_path));
+        assert_eq!(named("=two::card::Card"), Ok(Some("two::card")));
+        assert_eq!(named("=one::Card"), Ok(Some("one::ui::card")), "a crate's public path");
+        assert_eq!(named("=three::Card"), Ok(None));
+        let could = named("Card").expect_err("a bare tag two crates answer to");
+        let mut modules: Vec<&str> = could.iter().map(|r| r.module_path).collect();
+        modules.sort_unstable();
+        assert_eq!(modules, ["one::ui::card", "two::card"]);
+    }
+
 }

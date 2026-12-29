@@ -33,6 +33,18 @@ field, not its name.
 | `design/<name>.screen.json` | `screen` | A definition with no props that a route mounts. |
 | `design/<name>.app.json` | `app` | `routes` (`id`, `path`, `label`, `screen`), `navigator` (`swap` or `stack`), `tokens` (the token set file), `themes` (theme files) and `default_theme` (a theme's name; the first theme when absent). |
 
+**Component names.** The first segment of a component path is its
+namespace: `app` is this project, and every other namespace is a crate the
+app depends on, spelled as Rust spells it, under the name the app's
+`Cargo.toml` gives it (`idea_ui::Button`; with `ui = { package = "idea-ui" }`,
+`ui::Button`, and `idea_ui::Button` names nothing). A bare name (`Badge`)
+means only the project's component. Every lookup takes the full path: an
+`app::Card` that places `idea_ui::Card` is not a component placing itself. A
+crate with two components of one name lists each by its full module path,
+and `crate::Card` is then an error (`ambiguous-component`) naming both.
+Generated code imports the second `Card` of a module under its namespace
+(`use idea_ui::Card as IdeaUiCard;`).
+
 **`design_new`** takes `kind` `screen` (default), `component`, `app`,
 `tokens` or `theme`.
 - A screen or component starts from the primitives scaffold: one `view`
@@ -135,7 +147,7 @@ still loads and is saved as `call`.
 - `token`: the token set and the tone groups;
 - `component`: the project's declarative components (`app::<Name>`) and
   the catalogued Rust components a definition places with
-  `"native": true`;
+  `"native": true`, grouped by namespace;
 - `icon`: icon names.
 `skill`, `recipe` and `rule` read the Rust design advice, as
 `design_guide` does.

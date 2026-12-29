@@ -75,6 +75,9 @@ pub struct ScanCrate {
     /// The configuration its `#[cfg]`s are evaluated against: the host
     /// set plus this crate's enabled features.
     pub cfg: Cfg,
+    /// The dependencies its `Cargo.toml` renames, as `(name the code
+    /// writes, the crate's own name)`.
+    pub renames: Vec<(String, String)>,
 }
 
 /// A dependency whose `#[macro_export]` `macro_rules!` a scanned crate
@@ -198,6 +201,9 @@ pub fn scan(crates: &[ScanCrate], macro_deps: &[MacroCrate]) -> Scanned {
     for m in &modules {
         imports.add(&m.module_path, &m.items, &crates[m.krate].cfg);
     }
+    for k in crates {
+        imports.rename(&k.name, &k.renames);
+    }
     let mut by_crate: Vec<Vec<Module>> = (0..crates.len()).map(|_| Vec::new()).collect();
     for m in modules {
         by_crate[m.krate].push(m);
@@ -215,7 +221,47 @@ pub fn scan(crates: &[ScanCrate], macro_deps: &[MacroCrate]) -> Scanned {
         }
     }
     resolve_calls(&mut out.parts, &imports);
+    resolve_components(&mut out.parts, &imports);
     out
+}
+
+/// Name each component a declarative definition places by the full path the
+/// source's imports give it (marked [`mcp_catalog::RESOLVED_CALL`]), where
+/// the catalog couldn't tell from the bare tag: two crates may have the name.
+/// A component of the same module stays as written, which the catalog picks
+/// by proximity.
+fn resolve_components(parts: &mut CatalogParts, imports: &imports::Imports) {
+    fn nodes(v: &mut serde_json::Value, near: &str, imports: &imports::Imports, changed: &mut bool) {
+        use serde_json::Value;
+        match v {
+            Value::Array(a) => a.iter_mut().for_each(|x| nodes(x, near, imports, changed)),
+            Value::Object(o) => {
+                let tag = o.get("c").and_then(Value::as_str).filter(|c| c.starts_with(|ch: char| ch.is_ascii_uppercase()) && !c.contains("::"));
+                if let Some(full) = tag.and_then(|t| imports.component(t, near)) {
+                    if full.rsplit_once("::").is_some_and(|(module, _)| module != near) {
+                        o.insert("c".into(), format!("{}{full}", mcp_catalog::RESOLVED_CALL).into());
+                        *changed = true;
+                    }
+                }
+                o.values_mut().for_each(|x| nodes(x, near, imports, changed));
+            }
+            _ => {}
+        }
+    }
+    for entry in parts.declarative.iter_mut() {
+        let Ok(mut def) = serde_json::from_str::<serde_json::Value>(entry.json) else { continue };
+        let mut changed = false;
+        if let Some(body) = def.get_mut("body") {
+            nodes(body, entry.module_path, imports, &mut changed);
+        }
+        if changed {
+            *entry = Box::leak(Box::new(mcp_catalog::DeclarativeEntry {
+                module_path: entry.module_path,
+                name: entry.name,
+                json: Box::leak(def.to_string().into_boxed_str()),
+            }));
+        }
+    }
 }
 
 /// Rewrite each handler's call that its spelling doesn't identify (see

@@ -14,8 +14,9 @@
 //! - A host that doesn't link the component (no preview registered under
 //!   its path) draws a labelled placeholder naming the path, and notes it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
+use std::sync::RwLock;
 
 use design_model::v3::{Action, Expr, Node};
 use runtime_core::previews::{Control, ControlValue, Fill, HandlerResolver, Preview};
@@ -27,23 +28,64 @@ use super::scope::Scope;
 use super::value::V;
 use super::Cx;
 
-/// The preview of the component at `path`: the registered
-/// `module::Name`, or else the one component of that name whose crate
-/// matches the path's first segment (`idea_ui::Card` for
-/// `idea_ui::components::card::Card`, the public path).
-pub(crate) fn find(path: &str) -> Option<fn() -> Preview> {
-    let (module, name) = path.rsplit_once("::")?;
+/// App name → crate, for the crates a host's project names otherwise than
+/// they name themselves, `app` (the project) among them.
+static RENAMES: RwLock<BTreeMap<String, String>> = RwLock::new(BTreeMap::new());
+
+/// Tell the interpreter which crate each of the app's namespaces is
+/// (`(name in the app, crate)`): a renamed dependency, and `app` for the
+/// project's own crate. A host calls it once before it draws.
+pub fn rename_crates(renames: &[(&str, &str)]) {
+    let mut held = RENAMES.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    held.extend(renames.iter().map(|(app, krate)| (app.to_string(), krate.to_string())));
+}
+
+/// The preview of the component at `path`: the one registered at exactly
+/// `module::Name`, or else, for a `crate::Name` (a crate's public path), the
+/// crate's one component of that name. The error names every component the
+/// path could mean.
+pub(crate) fn find(path: &str) -> Result<Option<fn() -> Preview>, Vec<String>> {
     let fns: Vec<_> = runtime_core::previews::preview_fns().collect();
-    if let Some(p) = fns.iter().find(|p| p.module_path == module && p.name == name) {
-        return Some(p.preview);
+    let registered: Vec<(&str, &str)> = fns.iter().map(|p| (p.module_path, p.name)).collect();
+    let renames = RENAMES.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+    Ok(choose(&registered, &renames, path)?.map(|i| fns[i].preview))
+}
+
+/// Which of the `registered` `(module_path, name)` components `path` names.
+fn choose(registered: &[(&str, &str)], renames: &BTreeMap<String, String>, path: &str) -> Result<Option<usize>, Vec<String>> {
+    let Some((namespace, rest)) = path.split_once("::") else { return Ok(None) };
+    let krate = match renames.get(namespace) {
+        Some(krate) => krate.as_str(),
+        // A crate the app renamed is no longer reached by its own name.
+        None if renames.iter().any(|(app, krate)| krate == namespace && app != "app") => return Ok(None),
+        None => namespace,
+    };
+    let full = format!("{krate}::{rest}");
+    let exact = |(module, name): &(&str, &str)| full.strip_prefix(*module).and_then(|p| p.strip_prefix("::")) == Some(*name);
+    if let Some(i) = registered.iter().position(exact) {
+        return Ok(Some(i));
     }
-    let krate = module.split("::").next()?;
-    let mut same: Vec<_> = fns.iter().filter(|p| p.name == name && p.module_path.split("::").next() == Some(krate)).collect();
-    (same.len() == 1).then(|| same.remove(0).preview)
+    if rest.contains("::") {
+        return Ok(None);
+    }
+    let same: Vec<usize> = (0..registered.len())
+        .filter(|&i| registered[i].1 == rest && registered[i].0.split("::").next() == Some(krate))
+        .collect();
+    match same[..] {
+        [] => Ok(None),
+        [i] => Ok(Some(i)),
+        _ => Err(same
+            .iter()
+            .map(|&i| {
+                let module = registered[i].0;
+                format!("{namespace}{}::{rest}", &module[krate.len()..])
+            })
+            .collect()),
+    }
 }
 
 pub(crate) fn build(cx: &Rc<Cx>, scope: &Scope, n: &Node, path: &str) -> Element {
-    let Some(preview) = find(path) else {
+    let Some(preview) = find(path).ok().flatten() else {
         super::note(&cx.notes, format!("`{}` places `{path}`, which this host doesn't link; it draws as a placeholder", n.id));
         let label = format!("⟨{path}⟩");
         return ui! { view { text { label } } };
@@ -147,5 +189,40 @@ fn control_value(control: &Control, v: &V) -> ControlValue {
             _ => ControlValue::List(Vec::new()),
         },
         _ => ControlValue::Text(v.text()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REGISTERED: &[(&str, &str)] = &[
+        ("idea_ui::components::card", "Card"),
+        ("kit::a", "Card"),
+        ("kit::b", "Card"),
+        ("my_app::cards", "Card"),
+    ];
+
+    fn renames(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
+    }
+
+    #[test]
+    fn a_path_through_a_renamed_dependency_resolves_under_its_new_name_only() {
+        let renames = renames(&[("ui", "idea_ui"), ("app", "my_app")]);
+        assert_eq!(choose(REGISTERED, &renames, "ui::Card"), Ok(Some(0)));
+        assert_eq!(choose(REGISTERED, &renames, "idea_ui::Card"), Ok(None));
+        assert_eq!(choose(REGISTERED, &renames, "app::Card"), Ok(Some(3)));
+        assert_eq!(choose(REGISTERED, &renames, "Card"), Ok(None));
+    }
+
+    /// Two components of one name in one crate used to draw a placeholder
+    /// that named neither.
+    #[test]
+    fn regression_a_path_that_could_mean_two_components_names_both() {
+        let none = BTreeMap::new();
+        assert_eq!(choose(REGISTERED, &none, "kit::Card"), Err(vec!["kit::a::Card".to_string(), "kit::b::Card".to_string()]));
+        assert_eq!(choose(REGISTERED, &none, "kit::b::Card"), Ok(Some(2)));
+        assert_eq!(choose(REGISTERED, &none, "kit::c::Card"), Ok(None), "a wrong module path names nothing");
     }
 }

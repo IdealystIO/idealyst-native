@@ -37,6 +37,8 @@ pub mod v3_design {
     pub mod cell;
     #[path = "chip.rs"]
     pub mod chip;
+    #[path = "duo.rs"]
+    pub mod duo;
     #[path = "home.rs"]
     pub mod home;
     #[path = "overview.rs"]

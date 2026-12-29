@@ -165,6 +165,15 @@ impl Catalogued {
             }
             out.functions.insert(f.path.clone(), args);
         }
+        // The project's own components are `app::…` too (§5.5).
+        for c in &vocab.components {
+            let Some(own) = c.path.strip_prefix(&format!("{}::", vocab.project)).filter(|_| !vocab.project.is_empty()) else { continue };
+            let own = format!("{PROJECT_PREFIX}{own}");
+            if let (Some(props), Some(events)) = (out.natives.get(&c.path).cloned(), out.native_events.get(&c.path).cloned()) {
+                out.natives.insert(own.clone(), props);
+                out.native_events.insert(own, events);
+            }
+        }
         out
     }
 }
@@ -448,6 +457,10 @@ impl Scope for ProjectScope<'_> {
 
     fn function(&self, path: &str) -> Option<Vec<PropType>> {
         self.catalogued.functions.get(path).cloned()
+    }
+
+    fn ambiguous(&self, path: &str) -> Vec<String> {
+        design_model::v3::could_mean(path, self.catalogued.natives.keys().map(String::as_str))
     }
 
     fn native_event(&self, path: &str, prop: &str) -> Option<Vec<Option<PropType>>> {

@@ -40,7 +40,7 @@ One slice of the catalog, chosen by `kind`, as light summaries. `kind` is singul
 
 ### component
 
-Returns `[{ app, name, fqn, summary, declarative }]` (summary = first doc line). `declarative` says whether a design can hold the component as data: `true`, `false` (a design places it as a native box), or `null` from a catalog built without verdicts. `declarative=true` (or `false`) keeps one side; on any other kind it is an error. Source: live apps over their Robot bridge, else the in-process / project catalog. Follow with `describe` for props, full docs, composes edges and the reasons a component isn't declarative.
+Returns `{ namespace: [{ app, name, fqn, summary, declarative }] }` (summary = first doc line), grouped by namespace: a component's crate, as `app` for the project's own crate and by the name the project's `Cargo.toml` gives a renamed dependency. `declarative` says whether a design can hold the component as data: `true`, `false` (a design places it as a native box), or `null` from a catalog built without verdicts. `declarative=true` (or `false`) keeps one side; on any other kind it is an error. Source: live apps over their Robot bridge, else the in-process / project catalog. Follow with `describe` for props, full docs, composes edges and the reasons a component isn't declarative.
 
 ### primitive
 
@@ -114,7 +114,7 @@ One catalog entry in full, by `kind` and `name` (see `name resolution`). The kin
 
 ### component
 
-Full record: docs, params, file/line, and its composes edges with resolution status. Also `declarative` (as in `list`), `placement` (`declarative`, or `native`: an opaque box drawn by its compiled preview) and, when it isn't declarative, `declarative_reasons`: `[{ at, kind, message }]`, where `kind` is one of `shape`, `needs_signals`, `handle`, `closure_child`, `code_expression`, `event_returns_value`, `function_not_declarative`, `function_unresolved` (unknown: the call may be an import only the source scan follows), `borrowed_event`, `generic_type`, `builder_primitive`, `sheet_not_data`, `unknown_primitive`, `impure_let`, `choice_not_enumerable`, `animation`, `reactive_read`, `set_once_reactive`. `#[component(declarative)]` makes a no a compile error.
+Full record: docs, params, file/line, and its composes edges with resolution status. Also `declarative` (as in `list`), `placement` (`declarative`, or `native`: an opaque box drawn by its compiled preview) and, when it isn't declarative, `declarative_reasons`: `[{ at, kind, message }]`, where `kind` is one of `shape`, `needs_signals`, `handle`, `closure_child`, `code_expression`, `event_returns_value`, `function_not_declarative`, `function_unresolved` (unknown: the call may be an import only the source scan follows), `borrowed_event`, `generic_type`, `component_ambiguous` (two components answer to a tag the definition places), `builder_primitive`, `sheet_not_data`, `unknown_primitive`, `impure_let`, `choice_not_enumerable`, `animation`, `reactive_read`, `set_once_reactive`. `#[component(declarative)]` makes a no a compile error.
 
 ### primitive
 

@@ -37,6 +37,7 @@ pub mod v3;
 pub mod vocabulary;
 
 pub use protocol::serve;
+pub use design_live::v3::rename_crates;
 pub use render::{render, RenderRequest, Rendered, ThemeChoice};
 
 /// What a project's host is built from.

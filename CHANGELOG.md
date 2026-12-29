@@ -11,6 +11,19 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A component path's first segment is its namespace** (`design-model`,
+  `design-codegen`, `design-live`, `design-host`, `design-mcp`, `mcp-catalog`,
+  `catalog-scan`, `mcp-server`, `idealyst-cli`; spec 3868 D-63, #4155).
+  `app` is the project; any other segment is a crate the app depends on,
+  under the name its `Cargo.toml` gives it, so a renamed dependency's
+  components are no longer named by the crate's own name. Lookups take the
+  full path: a bare name is the project's component, an `app::Card` placing
+  `idea_ui::Card` is no longer refused as recursive, and two components
+  answering to one path are an error naming both. MCP `list` returns
+  `{namespace: [rows]}` instead of a flat array, and `vocabulary` groups
+  components by namespace. `catalog_scan::ScanCrate` gains `renames`, and
+  `design_mcp::project::Project` gains `renames`.
+
 - **The design preview's data for the studio** (`design-mcp`, `design-live`;
   spec 3868 S-1 to S-8, #4149). The studio's live upload now draws a
   component with 24 px of padding (`design_preview` draws it edge to edge,

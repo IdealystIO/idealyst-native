@@ -26,7 +26,7 @@ fn host() -> Cfg {
 }
 
 fn krate(name: &str, root: &Path) -> ScanCrate {
-    ScanCrate { name: name.into(), root: root.join("src/lib.rs"), cfg: host().with_features(["on"]) }
+    ScanCrate { name: name.into(), root: root.join("src/lib.rs"), cfg: host().with_features(["on"]), renames: Vec::new() }
 }
 
 fn components(parts: &mcp_catalog::CatalogParts) -> Vec<String> {
@@ -457,5 +457,28 @@ fn a_4122_calls_are_resolved_through_imports() {
         let verdict = cat.declarative_verdict(entry).unwrap();
         let got = verdict.reasons.first().map(|r| r.kind.as_str());
         assert_eq!(got, want, "{module}: `{call}()`");
+    }
+}
+
+/// A declarative definition names each component it places by the path its
+/// `use` item gives, through a renamed dependency, so two crates' `Card`s
+/// stay apart. One of the same module stays as written.
+#[test]
+fn declarative_component_tags_are_resolved_through_imports_and_renames() {
+    let root = tree(
+        "component_paths",
+        &[(
+            "src/lib.rs",
+            "use ui::Card;\nuse kit::Pill as Chip;\n#[component]\npub fn Local() -> Element { ui! { view() } }\n\
+             #[component(declarative)]\npub fn Host() -> Element { ui! { view { Card() Chip() Local() } } }\n",
+        )],
+    );
+    let mut krate = krate("app", &root);
+    krate.renames = vec![("ui".to_string(), "idea_ui".to_string())];
+    let out = scan(&[krate], &[]);
+    assert!(out.refused.is_empty(), "{:?}", out.refused);
+    let def = out.parts.declarative.iter().find(|d| d.name == "Host").expect("Host's definition").json;
+    for tag in ["\"=idea_ui::Card\"", "\"=kit::Pill\"", "\"Local\""] {
+        assert!(def.contains(tag), "{tag} in {def}");
     }
 }

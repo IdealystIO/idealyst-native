@@ -37,7 +37,10 @@ fn root() -> PathBuf {
 
 fn catalogued() -> Catalogued {
     Catalogued {
-        natives: BTreeMap::from([("idea_ui::Button".to_string(), vec!["label".into(), "tone".into(), "on_click".into()])]),
+        natives: BTreeMap::from([
+            ("idea_ui::Button".to_string(), vec!["label".into(), "tone".into(), "on_click".into()]),
+            ("idea_ui::Card".to_string(), vec![]),
+        ]),
         functions: BTreeMap::from([
             ("app::actions::archive".to_string(), vec![PropType::Text, PropType::Bool]),
             ("app::actions::take_u32".to_string(), vec![PropType::Number]),
@@ -128,7 +131,7 @@ fn lowering_generated_rust_gives_each_definition_back() {
         );
         seen += 1;
     }
-    assert_eq!(seen, 12, "every fixture definition round-trips");
+    assert_eq!(seen, 13, "every fixture definition round-trips");
 }
 
 /// A registered action round-trips from Rust and back, with `uses`.
@@ -294,6 +297,9 @@ fn use_paths(tree: &syn::UseTree, prefix: String, out: &mut BTreeMap<String, Str
         syn::UseTree::Path(p) => use_paths(&p.tree, format!("{prefix}{}::", p.ident), out),
         syn::UseTree::Name(n) => {
             out.insert(n.ident.to_string(), format!("{prefix}{}", n.ident));
+        }
+        syn::UseTree::Rename(r) => {
+            out.insert(r.rename.to_string(), format!("{prefix}{}", r.ident));
         }
         syn::UseTree::Group(g) => g.items.iter().for_each(|t| use_paths(t, prefix.clone(), out)),
         _ => {}

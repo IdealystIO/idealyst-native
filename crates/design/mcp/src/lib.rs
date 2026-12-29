@@ -30,9 +30,11 @@ use design_model::Vocabulary;
 pub fn vocabulary(dir: &Path) -> Result<Vocabulary> {
     let project = project::Project::discover(dir)?;
     let surface = project.surface.clone();
+    let app_names = project.app_names();
     let mut host = host::Host::new(project);
     let (json, _) = host.request(serde_json::json!({"op": "vocabulary"}))?;
     let mut vocab: Vocabulary = serde_json::from_value(json).context("the host's vocabulary")?;
     vocab.surface = surface;
+    vocab.rename_crates(&app_names);
     Ok(vocab)
 }

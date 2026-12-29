@@ -1,0 +1,11 @@
+{
+  "format": 3, "kind": "component", "name": "Duo",
+  "doc": "Two components named `Card`: the project's, and idea-ui's.",
+  "body": [
+    { "id": "root", "c": "view", "children": [
+      { "id": "own", "c": "app::Card", "props": { "title": {"text": "Own"} } },
+      { "id": "kit", "c": "idea_ui::Card", "native": true, "children": [
+        { "id": "body", "c": "text", "props": { "content": {"text": "Kit"} } } ] }
+    ] }
+  ]
+}

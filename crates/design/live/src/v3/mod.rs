@@ -58,6 +58,7 @@ mod scope;
 mod style;
 pub mod value;
 
+pub use native::rename_crates;
 pub use pages::Pages;
 pub use value::V;
 
@@ -185,7 +186,11 @@ impl v3::Scope for CheckScope<'_> {
     }
 
     fn native(&self, path: &str) -> Option<Vec<String>> {
-        native::find(path).map(|p| p().fields.iter().map(|f| f.name.to_string()).collect())
+        native::find(path).ok().flatten().map(|p| p().fields.iter().map(|f| f.name.to_string()).collect())
+    }
+
+    fn ambiguous(&self, path: &str) -> Vec<String> {
+        native::find(path).err().unwrap_or_default()
     }
 
     fn exported_sheet(&self, path: &str) -> Option<&Sheet> {

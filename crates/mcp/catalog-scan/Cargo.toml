@@ -27,6 +27,5 @@ runtime-macros-expand = { workspace = true, features = ["catalog"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"
 syn = { version = "2", features = ["full", "visit", "extra-traits"] }
-
-[dev-dependencies]
+# A declarative definition's component paths are rewritten after the scan.
 serde_json = { workspace = true }

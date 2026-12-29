@@ -111,12 +111,13 @@ mod tests {
             fs::write(p, text).unwrap();
         }
         let plan = ScanPlan {
-            crates: vec![ScanCrate { name: "my_app".into(), root: dir.join("src/lib.rs"), cfg: Cfg::default() }],
+            crates: vec![ScanCrate { name: "my_app".into(), root: dir.join("src/lib.rs"), cfg: Cfg::default(), renames: Vec::new() }],
             packages: vec!["my-app".into()],
             macro_deps: Vec::new(),
             member_dirs: vec![dir.clone()],
             target_dir: dir.join("target"),
             deps_inputs: None,
+            namespaces: Default::default(),
         };
         (dir, plan)
     }
@@ -313,7 +314,7 @@ pub struct CardProps {
         assert_eq!(json["declarative_verdicts"][0]["name"], "Pill");
         assert_eq!(json["declarative_verdicts"][0]["declarative"], true);
         assert_eq!(json["declarative"][0]["name"], "Pill");
-        assert_eq!(json["choice_types"][0]["keys"], serde_json::json!(["Neutral", "Danger"]));
+        assert_eq!(json["choice_types"][0]["keys"], serde_json::json!(["neutral", "danger"]));
         let _ = fs::remove_dir_all(&dir);
     }
 }

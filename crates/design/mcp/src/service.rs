@@ -338,7 +338,12 @@ impl DesignService {
         let mut cache = self.vocab.lock().unwrap();
         if note.is_some() || cache.is_none() {
             let mut vocab: Vocabulary = serde_json::from_value(json)?;
-            vocab.surface = self.host()?.lock().unwrap().project().surface.clone();
+            {
+                let host = self.host()?;
+                let host = host.lock().unwrap();
+                vocab.surface = host.project().surface.clone();
+                vocab.rename_crates(&host.project().app_names());
+            }
             *cache = Some(vocab);
         }
         Ok(cache.clone().expect("set"))
@@ -759,7 +764,9 @@ impl DesignService {
             "component" => {
                 let project = tri!(self.design());
                 if let Some(name) = &req.name {
-                    if let Some(def) = name.strip_prefix(PROJECT_PREFIX).and_then(|n| project.definitions().find(|(_, d)| d.name == n)) {
+                    // A bare name is the project's own component (§5.5).
+                    let own = name.strip_prefix(PROJECT_PREFIX).or_else(|| Some(name.as_str()).filter(|n| !n.contains("::")));
+                    if let Some(def) = own.and_then(|n| project.definitions().find(|(_, d)| d.name == n)) {
                         let out = json!({
                             "component": name,
                             "declarative": true,
@@ -773,15 +780,18 @@ impl DesignService {
                     let (catalogued, note) = self.catalogued();
                     return match catalogued.natives.get(name) {
                         Some(props) => ok(serde_json::to_string_pretty(&json!({"component": name, "declarative": false, "placement": "native: {\"c\": path, \"native\": true, \"props\": …}", "props": props})).unwrap()),
-                        None => fail(format!("no component `{name}`{}", note.map(|n| format!(" ({n})")).unwrap_or_default())),
+                        None => {
+                            let could = v3::could_mean(name, catalogued.natives.keys().map(String::as_str));
+                            if !could.is_empty() {
+                                return fail(format!("`{name}` could be {}; name one by its full path", could.join(" or ")));
+                            }
+                            fail(format!("no component `{name}`{}", note.map(|n| format!(" ({n})")).unwrap_or_default()))
+                        }
                     };
                 }
-                let mut lines: Vec<String> = format3::component_list(&project).into_iter().filter(|l| keep(l)).collect();
+                let declarative: Vec<String> = format3::component_list(&project).into_iter().filter(|l| keep(l)).collect();
                 let (catalogued, note) = self.catalogued();
-                let native: Vec<&str> = catalogued.natives.keys().map(String::as_str).filter(|p| keep(p)).collect();
-                if !native.is_empty() {
-                    lines.push(format!("Native (catalogued Rust, placed with \"native\": true): {}", native.join(", ")));
-                }
+                let mut lines = by_namespace(declarative, catalogued.natives.keys().map(String::as_str).filter(|p| keep(p)));
                 if let Some(note) = note {
                     lines.push(note);
                 }
@@ -1098,10 +1108,25 @@ impl DesignService {
             let catalogued = self.catalogued().0;
             options.numbers = catalogued.numbers;
             options.native_events = catalogued.native_events;
+            // The project's own components are imported through `crate::`,
+            // under either name a design gives them.
+            if let Ok(vocab) = self.vocab() {
+                options.natives = own_imports(&vocab);
+            }
         }
         let mut text = String::new();
         match self.host() {
-            Ok(host) => options.surface = host.lock().unwrap().project().surface.clone(),
+            Ok(host) => {
+                let host = host.lock().unwrap();
+                options.surface = host.project().surface.clone();
+                // Generated code names a renamed crate as the app does.
+                let names = host.project().app_names();
+                for path in [&mut options.tone_module, &mut options.tone_ref] {
+                    if let Some(new) = path.split_once("::").and_then(|(krate, rest)| names.get(krate).map(|n| format!("{n}::{rest}"))) {
+                        *path = new;
+                    }
+                }
+            }
             Err(e) => text += &format!("Generated against runtime_core (the project couldn't be read: {e:#}).\n"),
         }
         let (files, notes) = match format3::generate(&design, &req.path, &options) {
@@ -1297,6 +1322,83 @@ design_guide reads the Rust design advice (skills, recipes, layout rules) for ha
 or show a file end with `Preview: <url>`: the project's live preview; give the person that URL once. Images: an \
 image primitive's src is a project image, /assets/<name> (design_asset list shows them with their sizes), or any \
 https:// address.";
+
+/// Where generated code imports each of the project's own components, by
+/// the paths a design gives it (`app::Card`, `my_app::Card`): a crate can't
+/// `use` itself by name.
+fn own_imports(vocab: &Vocabulary) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    for c in &vocab.components {
+        let Some(own) = c.path.strip_prefix(&format!("{}::", vocab.project)).filter(|_| !vocab.project.is_empty()) else { continue };
+        let Some(module) = c.module_path.strip_prefix(&vocab.project) else { continue };
+        let import = format!("crate{module}::{}", c.name);
+        out.insert(format!("{PROJECT_PREFIX}{own}"), import.clone());
+        out.insert(c.path.clone(), import);
+    }
+    out
+}
+
+/// `vocabulary`'s component list, grouped by namespace (§5.5): `app`, the
+/// project's declarative components, then each crate's catalogued Rust
+/// components.
+fn by_namespace<'a>(declarative: Vec<String>, native: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut lines = Vec::new();
+    if !declarative.is_empty() {
+        lines.push("app (this project):".to_string());
+        lines.extend(declarative.into_iter().map(|l| format!("  {l}")));
+    }
+    let mut crates: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
+    for path in native {
+        crates.entry(path.split("::").next().unwrap_or(path)).or_default().push(path);
+    }
+    for (namespace, paths) in crates {
+        lines.push(format!("{namespace} (native: catalogued Rust, placed with \"native\": true): {}", paths.join(", ")));
+    }
+    lines
+}
+
+#[cfg(test)]
+mod namespace_tests {
+    #[test]
+    fn a_projects_own_component_is_imported_through_crate() {
+        let spec = |path: &str, module_path: &str| design_model::vocab::ComponentSpec {
+            path: path.into(),
+            name: "Chart".into(),
+            module_path: module_path.into(),
+            file: String::new(),
+            tier: design_model::vocab::Tier::Project,
+            doc: String::new(),
+            fields: Vec::new(),
+            styles: None,
+        };
+        let vocab = design_model::Vocabulary {
+            project: "my_app".into(),
+            components: vec![spec("my_app::Chart", "my_app::charts"), spec("idea_ui::Chart", "idea_ui::chart")],
+            ..Default::default()
+        };
+        let imports = super::own_imports(&vocab);
+        assert_eq!(imports.len(), 2);
+        assert_eq!(imports["app::Chart"], "crate::charts::Chart");
+        assert_eq!(imports["my_app::Chart"], "crate::charts::Chart");
+        let catalogued = design_mcp::format3::Catalogued::of(&vocab);
+        assert!(catalogued.natives.contains_key("app::Chart") && !catalogued.natives.contains_key("app::idea_ui::Chart"));
+    }
+
+    #[test]
+    fn vocabulary_lists_components_grouped_by_namespace() {
+        let native = ["idea_ui::Button", "my_app::Chart", "idea_ui::Card"];
+        let lines = super::by_namespace(vec!["app::Card (declarative): a".into()], native.into_iter());
+        assert_eq!(
+            lines,
+            [
+                "app (this project):",
+                "  app::Card (declarative): a",
+                "idea_ui (native: catalogued Rust, placed with \"native\": true): idea_ui::Button, idea_ui::Card",
+                "my_app (native: catalogued Rust, placed with \"native\": true): my_app::Chart",
+            ]
+        );
+    }
+}
 
 #[cfg(test)]
 mod tests {

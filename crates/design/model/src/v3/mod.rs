@@ -35,7 +35,7 @@ pub mod theme_only;
 pub mod value;
 
 pub use app::{apply_app, App, AppFiles, AppOp, Route};
-pub use check::{check, used_actions, Scope, ToneGroup, NEEDS_SIGNALS};
+pub use check::{check, could_mean, used_actions, Scope, ToneGroup, NEEDS_SIGNALS};
 pub use def::{
     Arm, Axis, Compound, DefKind, Definition, Literal, Node, NodeKind, PropDecl, PropType, Restyle, Rules, Sheet,
     StyleBinding, FORMAT_3,

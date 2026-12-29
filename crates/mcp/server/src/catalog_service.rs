@@ -76,6 +76,8 @@ pub struct CatalogService {
     /// catalog tools fan out across every registered app without
     /// re-spawning the extractor on every call.
     catalog_cache: Arc<CatalogCache>,
+    /// Crate → the namespace `list` groups its components under.
+    namespaces: Arc<std::collections::BTreeMap<String, String>>,
     /// Live discovered-app table. Background thread polls
     /// `~/.idealyst/apps/<name>-<pid>.json` registration files the
     /// running app's Robot bridge writes on bind; tools consult this
@@ -1321,10 +1323,28 @@ impl CatalogService {
             robot,
             resolver: Arc::new(RobotResolver::default()),
             catalog_cache: Arc::new(CatalogCache::default()),
+            namespaces: Arc::default(),
             discovery,
             dev_runner: Arc::new(crate::dev_runner::DevRunner::new()),
             tool_router: Self::advertised_router(),
         }
+    }
+
+    /// See [`crate::ServerOptions::with_namespaces`].
+    pub fn set_namespaces(&mut self, namespaces: std::collections::BTreeMap<String, String>) {
+        self.namespaces = Arc::new(namespaces);
+    }
+
+    /// `rows` of components, each with its crate, as
+    /// `{namespace: [row, …]}` (§5.5): the crate under the project's name
+    /// for it.
+    fn by_namespace(&self, rows: Vec<(String, serde_json::Value)>) -> serde_json::Value {
+        let mut out: std::collections::BTreeMap<&str, Vec<serde_json::Value>> = Default::default();
+        for (krate, row) in &rows {
+            let namespace = self.namespaces.get(krate).map_or(krate.as_str(), String::as_str);
+            out.entry(namespace).or_default().push(row.clone());
+        }
+        serde_json::to_value(out).expect("rows serialize")
     }
 
     /// The macro-generated router with every input schema minified. The
@@ -1729,7 +1749,8 @@ impl CatalogService {
     ) -> Result<CallToolResult, McpError> {
         let verdict = |cat: &ResolvedCatalog, e: &ComponentEntry| cat.declarative_verdict(e).map(|v| v.declarative);
         let wanted = |v: Option<bool>| declarative.is_none() || v == declarative;
-        let mut json: Vec<serde_json::Value> = Vec::new();
+        // Each row with the crate its component is in.
+        let mut json: Vec<(String, serde_json::Value)> = Vec::new();
 
         let live = self.live_apps();
 
@@ -1762,13 +1783,14 @@ impl CatalogService {
                 if !matches_filter(&req.filter, &[e.name, &fqn]) || !wanted(v) {
                     continue;
                 }
-                json.push(serde_json::json!({
+                let krate = mcp_catalog::origin_crate(e.module_path).to_string();
+                json.push((krate, serde_json::json!({
                     "app": app.name,
                     "name": e.name,
                     "fqn": fqn,
                     "summary": doc_summary(e.docs),
                     "declarative": v,
-                }));
+                })));
             }
         }
 
@@ -1793,24 +1815,24 @@ impl CatalogService {
                 if !app_matches(req.app.as_deref(), origin) || !wanted(v) {
                     continue;
                 }
-                json.push(serde_json::json!({
+                json.push((origin.to_string(), serde_json::json!({
                     "app": origin,
                     "name": e.name,
                     "fqn": fqn,
                     "summary": doc_summary(e.docs),
                     "declarative": v,
-                }));
+                })));
             }
         } else {
             json.sort_by(|a, b| {
-                let ka = (a["app"].as_str().unwrap_or(""), a["fqn"].as_str().unwrap_or(""));
-                let kb = (b["app"].as_str().unwrap_or(""), b["fqn"].as_str().unwrap_or(""));
+                let ka = (a.1["app"].as_str().unwrap_or(""), a.1["fqn"].as_str().unwrap_or(""));
+                let kb = (b.1["app"].as_str().unwrap_or(""), b.1["fqn"].as_str().unwrap_or(""));
                 ka.cmp(&kb)
             });
         }
 
         Ok(self
-            .catalog_text(serde_json::to_string_pretty(&json).unwrap())
+            .catalog_text(serde_json::to_string_pretty(&self.by_namespace(json)).unwrap())
             .await)
     }
 
@@ -5688,9 +5710,9 @@ mod tests {
     #[tokio::test]
     async fn list_components_shows_and_filters_the_declarative_verdict() {
         let svc = CatalogService::with_robot_mode(false, None);
-        let rows = parse_array(&list_with(&svc, None).await.unwrap());
+        let rows = component_rows(&list_with(&svc, None).await.unwrap());
         let verdict = |name: &str| {
-            rows.as_array().unwrap().iter().find(|r| r["name"] == name).unwrap_or_else(|| panic!("no {name}: {rows}"))["declarative"].clone()
+            rows.iter().find(|r| r["name"] == name).unwrap_or_else(|| panic!("no {name}: {rows:?}"))["declarative"].clone()
         };
         assert_eq!(verdict("DeclarativeCanary"), serde_json::json!(true));
         assert_eq!(verdict("list_components_regression_canary"), serde_json::json!(false));
@@ -5732,9 +5754,8 @@ mod tests {
         assert!(kinds.contains(&"shape"), "{no}");
     }
 
-    /// Parse a `list_*` tool result into `(name, has_summary, keys)`
-    /// triples so tests can assert on shape + contents.
-    fn component_names(result: &CallToolResult) -> Vec<String> {
+    /// The rows of a component `list`, out of their namespace groups.
+    fn component_rows(result: &CallToolResult) -> Vec<serde_json::Value> {
         // Last text block — a freshness marker may precede the payload.
         let payload = result
             .content
@@ -5742,10 +5763,15 @@ mod tests {
             .filter_map(|c| c.as_text().map(|t| t.text.clone()))
             .next_back()
             .expect("tool result has a text content block");
-        let v: serde_json::Value =
-            serde_json::from_str(&payload).expect("response is valid JSON");
-        v.as_array()
-            .expect("response is a JSON array")
+        let v: serde_json::Value = serde_json::from_str(&payload).expect("response is valid JSON");
+        let groups = v.as_object().expect("rows are grouped by namespace");
+        groups.values().flat_map(|g| g.as_array().expect("a namespace's rows").clone()).collect()
+    }
+
+    /// Parse a `list_*` tool result into `(name, has_summary, keys)`
+    /// triples so tests can assert on shape + contents.
+    fn component_names(result: &CallToolResult) -> Vec<String> {
+        component_rows(result)
             .iter()
             .filter_map(|e| e["name"].as_str().map(str::to_string))
             .collect()
@@ -5790,8 +5816,8 @@ mod tests {
             .iter()
             .find_map(|c| c.as_text().map(|t| t.text.clone()))
             .unwrap();
-        let arr: serde_json::Value = serde_json::from_str(&payload).unwrap();
-        let first = &arr.as_array().unwrap()[0];
+        assert!(payload.starts_with('{'), "grouped by namespace: {payload}");
+        let first = &component_rows(&all)[0];
         assert!(first.get("summary").is_some(), "list entry has a summary");
         assert!(first.get("docs").is_none(), "list entry omits full docs");
         assert!(first.get("file").is_none(), "list entry omits file");
@@ -7035,8 +7061,7 @@ mod tests {
             .list_components(Parameters(FilterRequest::default()))
             .await
             .unwrap();
-        let rows = parse_array(&out);
-        let rows = rows.as_array().unwrap();
+        let rows = component_rows(&out);
         assert_eq!(rows.len(), 5, "{rows:#?}");
         for row in rows {
             let app = row["app"].as_str().unwrap_or("");
@@ -7045,6 +7070,16 @@ mod tests {
                 "every row must name its crate, got {row:#?}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn list_groups_components_by_namespace() {
+        let mut svc = multi_project_service().await;
+        svc.set_namespaces([("alpha_app".to_string(), "app".to_string()), ("shared_ui".to_string(), "ui".to_string())].into());
+        let out = svc.list_components(Parameters(FilterRequest::default())).await.unwrap();
+        let groups = parse_array(&out);
+        let namespaces: Vec<&str> = groups.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(namespaces, ["app", "beta_app", "ui"], "{groups:#}");
     }
 
     #[tokio::test]
@@ -8023,7 +8058,10 @@ mod folded_tool_tests {
         assert_eq!(kinds.len(), 16, "{kinds:?}");
         for kind in kinds {
             let one = svc.list(args(json!({ "kind": kind }))).await.unwrap_or_else(|e| panic!("list {kind}: {e:?}"));
-            assert!(json_of(&one).is_array(), "list {kind} answers an array");
+            // Components come grouped by namespace (§5.5).
+            let answer = json_of(&one);
+            let shaped = if kind == "component" { answer.is_object() } else { answer.is_array() };
+            assert!(shaped, "list {kind}: {answer}");
             let plural = if kind == "utility" { "utilities".to_string() } else { format!("{kind}s") };
             let many = svc.list(args(json!({ "kind": plural }))).await.unwrap();
             assert_eq!(text(&one), text(&many), "`{plural}` is the same slice as `{kind}`");
