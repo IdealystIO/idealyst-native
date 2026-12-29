@@ -38,7 +38,7 @@ mod sdks;
 pub mod declarative;
 pub use declarative::{
     attach_sheets, choice_types, declarative_calls, declarative_entries, declarative_fns, declarative_sheets,
-    declarative_verdicts, ChoiceTypeEntry, DeclarativeCallsEntry, DeclarativeEntry, DeclarativeFnArg, DeclarativeFnEntry,
+    call_paths, declarative_verdicts, ChoiceTypeEntry, DeclarativeCallsEntry, DeclarativeEntry, DeclarativeFnArg, DeclarativeFnEntry, RESOLVED_CALL,
     DeclarativeReason, DeclarativeSheetEntry, DeclarativeVerdict, Verdict, VerdictReason,
 };
 

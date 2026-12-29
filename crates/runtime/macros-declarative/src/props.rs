@@ -429,6 +429,24 @@ pub fn argument_type(ty: &Type) -> syn::Result<Json> {
     carried_type(ty, "", &mut Cx::new("")).map_err(|(_, message, span)| syn::Error::new(span, message))
 }
 
+/// The Rust number type of a `#[declarative_fn]` argument that is a number
+/// or a list of numbers (`u32` for `Vec<u32>`). The format's `"number"`
+/// doesn't say which, and a caller's generated Rust has to: a literal is
+/// written in this type, and a value of another one doesn't compile.
+pub fn number_type(ty: &Type) -> Option<&'static str> {
+    if let Type::Path(p) = ty {
+        let seg = p.path.segments.last()?;
+        if let (true, syn::PathArguments::AngleBracketed(a)) = (seg.ident == "Vec", &seg.arguments) {
+            return match a.args.first()? {
+                syn::GenericArgument::Type(inner) => number_type(inner),
+                _ => None,
+            };
+        }
+    }
+    let name = single_name(ty)?;
+    INTEGERS.iter().chain(&["f32", "f64"]).find(|n| **n == name).copied()
+}
+
 fn is_named(ty: &Type, name: &str) -> bool {
     single_name(ty).as_deref() == Some(name)
 }

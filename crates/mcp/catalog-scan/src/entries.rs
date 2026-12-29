@@ -241,7 +241,7 @@ pub fn add_submission(expr: &syn::Expr, site: &Site, parts: &mut CatalogParts) -
             name: f.str("name")?,
             action: f.str("action")?,
             doc: f.str("doc")?,
-            args: f.list("args", |mut a| Ok(DeclarativeFnArg { name: a.str("name")?, ty: a.str("ty")? }))?,
+            args: f.list("args", |mut a| Ok(DeclarativeFnArg { name: a.str("name")?, ty: a.str("ty")?, number: a.str("number")? }))?,
         })),
         "DeclarativeCallsEntry" => parts.declarative_calls.push(leak(DeclarativeCallsEntry {
             module_path: f.str("module_path")?,

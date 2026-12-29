@@ -416,3 +416,46 @@ fn records_a_declarative_verdict_per_refusal_kind() {
     let tone = out.parts.choice_types.iter().find(|c| c.name == "Tone").expect("derive(PropControl) registers its keys");
     assert_eq!((tone.module_path, tone.keys), ("app", &["neutral", "danger"][..]));
 }
+
+/// #4122: a handler's call is looked up by what the source's imports make
+/// it name, not by its last segment.
+#[test]
+fn a_4122_calls_are_resolved_through_imports() {
+    let lib = "mod actions;\nmod api;\nmod ui;\n";
+    let actions = "#[declarative_fn]\npub fn save() {}\n";
+    let api = "pub use crate::actions::save;\n";
+    let component = |name: &str, call: &str| {
+        format!("#[component]\npub fn {name}() -> Element {{ ui! {{ pressable(on_click = {call}()) }} }}\n")
+    };
+    let cases = [
+        ("renamed", "use crate::actions::save as keep;\n", "keep", None),
+        ("module_renamed", "use crate::actions as acts;\n", "acts::save", None),
+        ("shadowed", "pub fn save() {}\n", "save", Some("function_not_declarative")),
+        ("reexported", "use crate::api::save;\n", "save", None),
+        ("glob", "use crate::api::*;\n", "save", None),
+        ("through_super", "use super::super::actions::save as s;\n", "s", None),
+        ("elsewhere", "use other::save;\n", "save", Some("function_unresolved")),
+    ];
+    let ui: String = cases.iter().map(|(m, _, _, _)| format!("mod {m};\n")).collect();
+    let mut files = vec![
+        ("src/lib.rs".to_string(), lib.to_string()),
+        ("src/actions.rs".to_string(), actions.to_string()),
+        ("src/api.rs".to_string(), api.to_string()),
+        ("src/ui.rs".to_string(), ui),
+    ];
+    for (module, imports, call, _) in &cases {
+        files.push((format!("src/ui/{module}.rs"), format!("{imports}{}", component("Host", call))));
+    }
+    let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
+    let root = tree("declarative-imports", &files);
+    let out = scan(&[krate("app", &root)], &[]);
+    assert!(out.refused.is_empty(), "{:?}", out.refused);
+    let cat = mcp_catalog::ResolvedCatalog::build_from_json(&out.parts.to_json().to_string()).unwrap();
+    for (module, _, call, want) in cases {
+        let path = format!("app::ui::{module}");
+        let entry = cat.entries().iter().find(|e| e.module_path == path).unwrap();
+        let verdict = cat.declarative_verdict(entry).unwrap();
+        let got = verdict.reasons.first().map(|r| r.kind.as_str());
+        assert_eq!(got, want, "{module}: `{call}()`");
+    }
+}

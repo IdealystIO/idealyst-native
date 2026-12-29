@@ -467,7 +467,11 @@ pub fn show(message: String) { … }
 It takes owned values, is neither `async` nor generic, and returns
 nothing: what the work came to goes back into state the function writes,
 or down as props. A call to an unmarked function is a compile error
-(`function_not_declarative`). `navigate` and `open_url` need no mark. The
+(`function_not_declarative`). `navigate` and `open_url` need no mark. In
+the catalog's `declarative` verdict, `idealyst catalog` follows the file's
+`use` items to the function a call names; a catalog read from the running
+build has no imports, and says `function_unresolved` (unknown) for a call
+that isn't the full path of a marked function or one in the same module. The
 closure `move || archive(id)` reads as the same call, and any other
 closure keeps the component from being declarative.
 

@@ -34,7 +34,9 @@
 //! - a handler's `{"call": "save"}` holds the path as the source spells
 //!   it, and becomes the marked function's full path. A function or a
 //!   registered action no [`DeclarativeFnEntry`] lists makes the verdict
-//!   `function_not_declarative`;
+//!   `function_not_declarative`, and a call whose spelling doesn't say
+//!   which function it is (an import only the source scan can follow)
+//!   makes it `function_unresolved`;
 //! - a component node (`{"c": "Badge"}`) is resolved like a `composes`
 //!   edge and named by its full path; one whose own verdict is no gets
 //!   `"native": true`, a placement drawn through its compiled preview
@@ -133,6 +135,9 @@ pub struct DeclarativeFnArg {
     /// The format's type as JSON text (`"text"`, `{"list": "number"}`),
     /// with the placeholders the module docs list.
     pub ty: &'static str,
+    /// The Rust type of a number, or of a list's numbers (`u32`), which
+    /// `ty` doesn't say; empty for any other argument.
+    pub number: &'static str,
 }
 
 /// What a component's handlers call. Registered only for a component that
@@ -235,6 +240,30 @@ pub fn choice_types() -> impl Iterator<Item = &'static ChoiceTypeEntry> {
     inventory::iter::<ChoiceTypeEntry>()
 }
 
+/// Marks a [`DeclarativeCallsEntry`] call the source scan resolved: the
+/// rest is the full path of the function the source's imports name. No
+/// handler can spell it.
+pub const RESOLVED_CALL: char = '=';
+
+/// The full paths a call spelled `call` in the module `near` can name with
+/// no import: its own module's, or an absolute one (`crate::`, `self::`,
+/// `super::`, or a crate's name).
+pub fn call_paths(call: &str, near: &str) -> Vec<String> {
+    let segments: Vec<&str> = call.split("::").collect();
+    let module: Vec<&str> = near.split("::").collect();
+    let join = |base: &[&str], rest: &[&str]| base.iter().chain(rest).copied().collect::<Vec<_>>().join("::");
+    match segments.first().copied() {
+        Some("crate") => vec![join(&module[..1], &segments[1..])],
+        Some("self") => vec![join(&module, &segments[1..])],
+        Some("super") => {
+            let up = segments.iter().take_while(|s| **s == "super").count();
+            module.len().checked_sub(up).filter(|n| *n > 0).map(|n| join(&module[..n], &segments[up..])).into_iter().collect()
+        }
+        _ if segments.len() == 1 => vec![join(&module, &segments)],
+        _ => vec![join(&module, &segments), join(&[], &segments)],
+    }
+}
+
 /// Every registered [`DeclarativeFnEntry`].
 pub fn declarative_fns() -> impl Iterator<Item = &'static DeclarativeFnEntry> {
     inventory::iter::<DeclarativeFnEntry>()
@@ -316,15 +345,27 @@ impl ResolvedCatalog {
             }
             let calls = self.declarative_calls().iter().find(|c| c.module_path == entry.module_path && c.name == entry.name);
             for call in calls.into_iter().flat_map(|c| c.calls) {
+                // As written, without the scan's mark.
+                let shown = call.strip_prefix(RESOLVED_CALL).unwrap_or(call);
                 match self.declarative_fn_named(call, entry.module_path) {
-                    None => reasons.push(VerdictReason {
-                        at: (*call).into(),
+                    // An action's name and a resolved path each say which
+                    // function is meant; a spelled path may not.
+                    None if call.starts_with(RESOLVED_CALL) || call.contains('.') => reasons.push(VerdictReason {
+                        at: shown.into(),
                         kind: "function_not_declarative".into(),
-                        message: format!("a handler calls `{call}`, which no `#[declarative_fn]` marks"),
+                        message: format!("a handler calls `{shown}`, which no `#[declarative_fn]` marks"),
+                    }),
+                    None => reasons.push(VerdictReason {
+                        at: shown.into(),
+                        kind: "function_unresolved".into(),
+                        message: format!(
+                            "unknown: a handler calls `{shown}`, and no `#[declarative_fn]` is at that path. It may be an import or a \
+                             re-export of one, which only the source scan follows"
+                        ),
                     }),
                     Some(f) => {
                         if let Err(message) = self.declarative_fn_args(f) {
-                            reasons.push(VerdictReason { at: (*call).into(), kind: "generic_type".into(), message });
+                            reasons.push(VerdictReason { at: shown.into(), kind: "generic_type".into(), message });
                         }
                     }
                 }
@@ -524,37 +565,21 @@ impl ResolvedCatalog {
     }
 
     /// The marked function a handler in the module `near` calls as `call`:
-    /// a registered action's dotted name, or a path as the source spells
-    /// it. A path matches the functions whose own path ends with it (less
-    /// `crate`, `self` and `super`); of several, the nearest.
+    /// a registered action's dotted name, a call the source scan resolved
+    /// ([`RESOLVED_CALL`]), or a path as the source spells it, which names
+    /// a function only when one is at exactly that path ([`call_paths`]).
+    /// `None` for a resolved call means nothing marks that function; for a
+    /// spelled one, that the spelling doesn't say which function it is.
     pub fn declarative_fn_named(&self, call: &str, near: &str) -> Option<&'static DeclarativeFnEntry> {
         let fns = self.declarative_fns().iter().copied();
         if call.contains('.') {
             return crate::nearest_by_module(fns.filter(|f| f.action == call), |f| f.module_path, near);
         }
-        let (own_crate, segments): (bool, Vec<&str>) = (
-            matches!(call.split("::").next(), Some("crate" | "self" | "super")),
-            call.split("::").filter(|s| !matches!(*s, "crate" | "self" | "super")).collect(),
-        );
-        let (name, modules) = segments.split_last()?;
-        let fits = |f: &&'static DeclarativeFnEntry| {
-            let path: Vec<&str> = f.module_path.split("::").collect();
-            f.name == *name
-                && (!own_crate || crate::origin_crate(f.module_path) == crate::origin_crate(near))
-                && path.ends_with(modules)
-        };
-        // A re-exported function's module isn't in the path a caller
-        // spells (`toolkit::save` for `toolkit::actions::save`), so a path
-        // that ends no module still finds a function of the crate it
-        // starts with.
-        crate::nearest_by_module(fns.clone().filter(fits), |f| f.module_path, near).or_else(|| {
-            let krate = if own_crate { crate::origin_crate(near) } else { modules.first()? };
-            crate::nearest_by_module(
-                fns.filter(|f| f.name == *name && crate::origin_crate(f.module_path) == krate),
-                |f| f.module_path,
-                near,
-            )
-        })
+        let at = |path: &str| fns.clone().find(|f| path.strip_prefix(f.module_path).and_then(|p| p.strip_prefix("::")) == Some(f.name));
+        match call.strip_prefix(RESOLVED_CALL) {
+            Some(full) => at(full),
+            None => call_paths(call, near).iter().find_map(|p| at(p)),
+        }
     }
 
     /// The argument types of `f` in the format, choices and records
@@ -747,7 +772,10 @@ impl CatalogSlice for DeclarativeFnEntry {
         let args: Vec<Value> = self
             .args
             .iter()
-            .map(|a| json!({ "name": a.name, "type": serde_json::from_str::<Value>(a.ty).unwrap_or(Value::Null) }))
+            .map(|a| {
+                let ty = serde_json::from_str::<Value>(a.ty).unwrap_or(Value::Null);
+                json!({ "name": a.name, "type": ty, "number": a.number })
+            })
             .collect();
         json!({ "module_path": self.module_path, "name": self.name, "action": self.action, "doc": self.doc, "args": args })
     }
@@ -759,7 +787,13 @@ impl LeakFromJson for DeclarativeFnEntry {
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|a| Some(DeclarativeFnArg { name: leak(a["name"].as_str()?), ty: leak(&a["type"].to_string()) }))
+            .filter_map(|a| {
+                Some(DeclarativeFnArg {
+                    name: leak(a["name"].as_str()?),
+                    ty: leak(&a["type"].to_string()),
+                    number: leak(a["number"].as_str().unwrap_or("")),
+                })
+            })
             .collect();
         Some(Box::leak(Box::new(DeclarativeFnEntry {
             module_path: leak(v["module_path"].as_str()?),
@@ -980,8 +1014,9 @@ mod tests {
         assert_eq!(served["sheets"]["title"], sheets["sheets"]["title"]);
     }
 
-    /// A handler's calls are looked up in the marked functions: by the path
-    /// as spelled, nearest first, and by an action's dotted name. The
+    /// A handler's calls are looked up in the marked functions: by the
+    /// exact path a spelling or the scan names, and by an action's dotted
+    /// name. A spelling that names none is unknown, not guessed. The
     /// definition gets the full path; a function nothing marks, and one
     /// whose argument has no model form, make the verdict no.
     #[test]
@@ -989,8 +1024,8 @@ mod tests {
         let entry = |module_path: &'static str, name: &'static str, action: &'static str, args: &'static [DeclarativeFnArg]| {
             &*Box::leak(Box::new(DeclarativeFnEntry { module_path, name, action, doc: "", args }))
         };
-        static ID: [DeclarativeFnArg; 1] = [DeclarativeFnArg { name: "id", ty: "\"text\"" }];
-        static FORM: [DeclarativeFnArg; 1] = [DeclarativeFnArg { name: "form", ty: "{\"record_type\":\"Missing\"}" }];
+        static ID: [DeclarativeFnArg; 1] = [DeclarativeFnArg { name: "id", ty: "\"text\"", number: "" }];
+        static FORM: [DeclarativeFnArg; 1] = [DeclarativeFnArg { name: "form", ty: "{\"record_type\":\"Missing\"}", number: "" }];
         let host = |name: &'static str, calls: &'static [&'static str], body: Value| {
             let def = json!({ "format": 3, "kind": "component", "name": name, "body": [{ "id": "n0", "c": "pressable", "props": { "on_click": body } }] });
             (
@@ -1003,15 +1038,16 @@ mod tests {
         let hosts = [
             host(
                 "Saver",
-                &["save", "crate::actions::save", "toast.show", "kit::save"],
+                &["save", "crate::actions::save", "toast.show", "=kit::db::writes::save"],
                 json!([
                     { "call": "save" },
                     { "call": "crate::actions::save", "args": [{ "text": "x" }] },
                     { "action": "toast.show" },
-                    { "call": "kit::save" }
+                    { "call": "=kit::db::writes::save" }
                 ]),
             ),
-            host("Unmarked", &["close"], json!({ "call": "close" })),
+            host("Unmarked", &["=decl::ui::close"], json!({ "call": "=decl::ui::close" })),
+            host("Unknown", &["keep"], json!({ "call": "keep" })),
             host("Formless", &["submit"], json!({ "call": "submit" })),
         ];
         let parts = CatalogParts {
@@ -1020,9 +1056,9 @@ mod tests {
             declarative: hosts.iter().map(|h| h.2).collect(),
             declarative_calls: hosts.iter().map(|h| h.3).collect(),
             declarative_fns: vec![
-                entry("decl::ui::helpers", "save", "", &[]),
+                entry("decl::ui", "save", "", &[]),
                 entry("decl::actions", "save", "", &ID),
-                // Re-exported at `kit`'s root, which is how it is called.
+                // Re-exported elsewhere: the scan names where it is.
                 entry("kit::db::writes", "save", "", &[]),
                 entry("toaster", "show", "toast.show", &ID),
                 entry("decl::ui", "submit", "", &FORM),
@@ -1038,7 +1074,7 @@ mod tests {
         assert_eq!(
             def["body"][0]["props"]["on_click"],
             json!([
-                { "call": "decl::ui::helpers::save" },
+                { "call": "decl::ui::save" },
                 { "call": "decl::actions::save", "args": [{ "text": "x" }] },
                 { "action": "toast.show" },
                 { "call": "kit::db::writes::save" }
@@ -1049,7 +1085,8 @@ mod tests {
             assert!(!v.declarative, "{name}");
             (v.reasons[0].at.clone(), v.reasons[0].kind.clone())
         };
-        assert_eq!(reason("Unmarked"), ("close".into(), "function_not_declarative".into()));
+        assert_eq!(reason("Unmarked"), ("decl::ui::close".into(), "function_not_declarative".into()));
+        assert_eq!(reason("Unknown"), ("keep".into(), "function_unresolved".into()));
         assert_eq!(reason("Formless"), ("submit".into(), "generic_type".into()));
     }
 

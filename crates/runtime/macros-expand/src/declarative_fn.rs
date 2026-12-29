@@ -103,7 +103,7 @@ pub(crate) fn expand(attr: TokenStream2, func: ItemFn) -> syn::Result<TokenStrea
         ));
     }
 
-    let mut args: Vec<(String, String)> = Vec::new();
+    let mut args: Vec<(String, String, &'static str)> = Vec::new();
     for input in &sig.inputs {
         let pt = match input {
             FnArg::Receiver(r) => {
@@ -117,7 +117,8 @@ pub(crate) fn expand(attr: TokenStream2, func: ItemFn) -> syn::Result<TokenStrea
         let ty = runtime_macros_declarative::props::argument_type(&pt.ty).map_err(|e| {
             syn::Error::new(e.span(), format!("#[declarative_fn] argument `{}`: {e}", pi.ident))
         })?;
-        args.push((pi.ident.to_string(), ty.to_string()));
+        let number = runtime_macros_declarative::props::number_type(&pt.ty).unwrap_or("");
+        args.push((pi.ident.to_string(), ty.to_string(), number));
     }
 
     let ident = &sig.ident;
@@ -142,16 +143,16 @@ pub(crate) fn expand(attr: TokenStream2, func: ItemFn) -> syn::Result<TokenStrea
 }
 
 #[cfg(not(feature = "catalog"))]
-fn catalog_entry(_: &ItemFn, _: &str, _: &[(String, String)], _: &[&syn::Attribute]) -> TokenStream2 {
+fn catalog_entry(_: &ItemFn, _: &str, _: &[(String, String, &str)], _: &[&syn::Attribute]) -> TokenStream2 {
     TokenStream2::new()
 }
 
 #[cfg(feature = "catalog")]
-fn catalog_entry(func: &ItemFn, action: &str, args: &[(String, String)], cfgs: &[&syn::Attribute]) -> TokenStream2 {
+fn catalog_entry(func: &ItemFn, action: &str, args: &[(String, String, &str)], cfgs: &[&syn::Attribute]) -> TokenStream2 {
     let name = func.sig.ident.to_string();
     let doc = runtime_macros_declarative::doc_text(&func.attrs);
-    let args = args.iter().map(|(name, ty)| {
-        quote! { ::runtime_core::__mcp::DeclarativeFnArg { name: #name, ty: #ty } }
+    let args = args.iter().map(|(name, ty, number)| {
+        quote! { ::runtime_core::__mcp::DeclarativeFnArg { name: #name, ty: #ty, number: #number } }
     });
     quote! {
         #(#cfgs)*
@@ -208,6 +209,7 @@ mod tests {
         ] {
             assert!(s.contains(&format!("name:\"{name}\",ty:{ty}")), "{name}: {s}");
         }
+        assert!(s.contains(r#"name:"n",ty:"\"number\"",number:"u32""#), "the number's Rust type: {s}");
     }
 
     #[test]

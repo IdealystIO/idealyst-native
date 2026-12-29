@@ -45,6 +45,7 @@
 
 mod cfg;
 mod entries;
+mod imports;
 mod items;
 pub mod macro_rules;
 
@@ -193,6 +194,10 @@ pub fn scan(crates: &[ScanCrate], macro_deps: &[MacroCrate]) -> Scanned {
     }
     let table = MacroTable::build(crates, &modules, macro_deps);
     let mut out = Scanned { parts: CatalogParts::default(), refused: Vec::new(), skipped };
+    let mut imports = imports::Imports::default();
+    for m in &modules {
+        imports.add(&m.module_path, &m.items, &crates[m.krate].cfg);
+    }
     let mut by_crate: Vec<Vec<Module>> = (0..crates.len()).map(|_| Vec::new()).collect();
     for m in modules {
         by_crate[m.krate].push(m);
@@ -209,7 +214,37 @@ pub fn scan(crates: &[ScanCrate], macro_deps: &[MacroCrate]) -> Scanned {
             Err(error) => out.refused.push(Refused { krate: idx, error, partial: read }),
         }
     }
+    resolve_calls(&mut out.parts, &imports);
     out
+}
+
+/// Rewrite each handler's call that its spelling doesn't identify (see
+/// [`imports`]).
+fn resolve_calls(parts: &mut CatalogParts, imports: &imports::Imports) {
+    let marked: HashSet<String> = parts.declarative_fns.iter().map(|f| format!("{}::{}", f.module_path, f.name)).collect();
+    for entry in parts.declarative_calls.iter_mut() {
+        let near = entry.module_path;
+        let calls: Vec<&'static str> = entry
+            .calls
+            .iter()
+            .map(|&call| {
+                // A dotted name is a registered action's, not a path.
+                let Some(full) = (!call.contains('.')).then(|| imports.resolve(call, near)).flatten() else { return call };
+                if marked.contains(&full) && mcp_catalog::call_paths(call, near).contains(&full) {
+                    call
+                } else {
+                    &*Box::leak(format!("{}{full}", mcp_catalog::RESOLVED_CALL).into_boxed_str())
+                }
+            })
+            .collect();
+        if calls[..] != *entry.calls {
+            *entry = Box::leak(Box::new(mcp_catalog::DeclarativeCallsEntry {
+                module_path: entry.module_path,
+                name: entry.name,
+                calls: Box::leak(calls.into_boxed_slice()),
+            }));
+        }
+    }
 }
 
 // ---------------------------------------------------------------------
