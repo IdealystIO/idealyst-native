@@ -2582,6 +2582,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **The design studio's frame, files and footer after review**
+  (`design-studio`; spec 3868 UI-1, 2, 4, 5, 6, 14, #4188). No footer
+  control covers another at any width, a phone's footer is two rows, and the
+  mode and theme selects lead with their icons, named modes under a rule. The
+  filter and the file rows keep keyboard focus; a renderer error no longer
+  stays over the next design; an app is headed and copied by its own name,
+  and Light + dark as `light and dark`; the panes' rules meet and toasts sit
+  at the top.
+
 - **A bare Nav `SplitView` pads nothing beside its rule** (`idea-ui-layout`
   minor; #4188). `bare = true`, which only an Inspector read, now also drops
   the room a Nav split's list and destination keep on each side of the rule,

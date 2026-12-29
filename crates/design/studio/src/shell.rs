@@ -11,14 +11,14 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use idea_ui::{install_idea_theme, light_theme, Toast, ToastHost};
+use idea_ui::{install_idea_theme, light_theme, Toast, ToastHost, ToastPlacement};
 use idea_ui_layout::{install_layout_labels, layout_labels, InspectorPhone, Page, PageVariant, SplitMode, SplitView};
 use runtime_core::{
     component, current_breakpoint, effect, rx, signal, stylesheet, ui, untrack, Breakpoint, Element, FlexDirection, Length,
     ScheduledTask, Signal,
 };
 use runtime_vocabulary::key_input::on_key;
-use runtime_shared::primitives::key::{KeyOutcome, KeyPhase};
+use runtime_shared::primitives::key::{AppKeyEvent, KeyOutcome, KeyPhase};
 
 use crate::assets::Images;
 use crate::bridge;
@@ -309,6 +309,21 @@ impl Studio {
         }
     }
 
+    /// A key pressed with focus in the file side, outside its filter (which
+    /// takes its own). Enter is used only while the arrows have a row: the
+    /// focused row would otherwise open itself instead of the cursor's.
+    pub(crate) fn files_key_event(self, e: &AppKeyEvent) -> KeyOutcome {
+        let in_files = e.phase == KeyPhase::Down
+            && bridge::focus_within(&self.labels.peek().files)
+            && !runtime_shared::focus::text_entry_focused()
+            && matches!(e.key.as_str(), "ArrowUp" | "ArrowDown" | "Escape" | "Enter");
+        if in_files && self.file_key(&e.key) {
+            KeyOutcome::PreventDefault
+        } else {
+            KeyOutcome::Default
+        }
+    }
+
     pub(crate) fn pick_width(self, id: String) {
         if self.mode.peek() != id {
             self.mode.set(id);
@@ -367,8 +382,8 @@ impl Studio {
             let mode = self.d3.mode_choice().unwrap_or_default();
             let default_mode = design.theme.as_deref().and_then(|t| design.theme_choice(t)).map(|t| logic::mode_for(t, ""));
             let changed = design.theme.as_deref().is_some_and(|t| t != theme) || default_mode.is_some_and(|d| d != mode);
-            let mode = mode.strip_prefix("mode:").unwrap_or(&mode);
-            logic::design_reference(&path, &name, &self.d3.values.get(), changed.then_some((theme.as_str(), mode)))
+            let mode = logic::reference_mode(&mode);
+            logic::design_reference(&path, &name, &self.d3.values.get(), changed.then_some((theme.as_str(), mode.as_str())))
         })
     }
 
@@ -463,17 +478,7 @@ fn StudioScreen() -> Element {
         untrack(|| connect(s, path));
     });
     watch_state(s);
-    on_key(move |e| {
-        let in_files = e.phase == KeyPhase::Down
-            && bridge::focus_within(&s.labels.peek().files)
-            && !runtime_shared::focus::text_entry_focused()
-            && matches!(e.key.as_str(), "ArrowUp" | "ArrowDown" | "Escape");
-        if in_files && s.file_key(&e.key) {
-            KeyOutcome::PreventDefault
-        } else {
-            KeyOutcome::Default
-        }
-    });
+    on_key(move |e| s.files_key_event(e));
     ui! { StudioPage(s = s) }
 }
 
@@ -569,11 +574,14 @@ pub(crate) fn StudioPage(#[prop(required, static)] s: Studio) -> Element {
                         open = list_open,
                         full = full,
                         side_scrolls = false,
+                        bare = true,
                         grow = true,
                         first = ui! { Sidebar(s = s) },
                         second = ui! { Workbench(s = s) },
                     )
-                    ToastHost()
+                    // Clear of the file side's foot, the footer and the
+                    // settings head.
+                    ToastHost(placement = ToastPlacement::TopCenter)
                 }
                 .on_file_drop(zone.handler())
             },
@@ -637,6 +645,14 @@ pub(crate) fn connect(s: Studio, path: String) {
     s.route.set(String::new());
     s.problem.set(None);
     s.has_source.set(false);
+    // A renderer error is one design's: the next file gets a fresh try, and a
+    // vocabulary that never loaded is asked for again.
+    if s.renderer.peek().is_some() {
+        s.renderer.set(None);
+        if !s.vocabulary_ready.peek() {
+            load_vocabulary(s);
+        }
+    }
     s.d3.open(&path);
     remount(s);
     if path.is_empty() {

@@ -474,4 +474,5 @@ fn a_screen_with_one_light_theme_shows_no_pickers() {
     assert!(laid.shown("Events").is_some(), "the log: {:?}", laid.all());
 }
 
+mod frame;
 mod theme;

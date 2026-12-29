@@ -5,15 +5,16 @@ use std::rc::Rc;
 
 use icons_lucide::{CHEVRON_RIGHT, SEARCH, X};
 use idea_ui::{
-    tone, ToneRef, Adornment, ControlSize, ElementAlign, ElementSide, Field, FieldSize, Icon, List, ListItem, ListItemSlotStyles, SegmentOption,
-    SegmentedControl, Stack, StackAlign, StackAxis, StackGap, StackJustify, StackPadding, Switch, Tag, Tooltip, Typography,
-    TypographyKind,
+    tone, ToneRef, Adornment, ControlSize, ElementAlign, ElementSide, Field, FieldSize, FieldStyles, Icon, List, ListItem,
+    ListItemSlotStyles, SegmentOption, SegmentedControl, Stack, StackAlign, StackAxis, StackGap, StackJustify, StackPadding,
+    Switch, Tag, Tooltip, Typography, TypographyKind,
 };
 use idea_ui_layout::{Action, Blank, ListPhase, ListStates};
 use runtime_shared::primitives::key::{KeyEvent, KeyOutcome};
-use runtime_core::{component, rx, stylesheet, ui, Element, FlexDirection, FontWeight, Length, StyleRules};
+use runtime_core::{component, rx, stylesheet, ui, Element, FlexDirection, FontWeight, IconData, Length, StyleRules};
 
 use crate::assets::AssetsPanel;
+use crate::footer::FOOT_HEIGHT;
 use crate::logic::{self, Group, Mark, Row};
 use crate::shell::{Form, Studio};
 
@@ -23,6 +24,8 @@ pub(crate) const IMAGES_SIDE: &str = "images";
 /// A row's height with a mouse, and on a phone's touch.
 const ROW_HEIGHT: f32 = 28.0;
 const PHONE_ROW_HEIGHT: f32 = 44.0;
+/// An adornment's glyph on a small field, as the kit draws it.
+const ADORNMENT_PX: f32 = 14.0;
 /// The changed-since-opened dot.
 const DOT: f32 = 7.0;
 
@@ -97,7 +100,8 @@ fn Files(#[prop(required, static)] s: Studio) -> Element {
     }
 }
 
-/// The filter field: `search`, or ✕ once it has text.
+/// The filter field: `search`, or ✕ once it has text. One field for both, so
+/// typing never rebuilds it and loses focus.
 #[component]
 fn Filter(#[prop(required, static)] s: Studio) -> Element {
     let labels = s.labels.get();
@@ -109,22 +113,35 @@ fn Filter(#[prop(required, static)] s: Studio) -> Element {
             KeyOutcome::Default
         }
     });
-    let clear_label = labels.clear_filter.clone();
+    let end = Adornment::element(move || ui! { FilterEnd(s = s) });
     ui! {
-        match s.filter.get().is_empty() {
-            true => {
-                Field(value = s.filter, on_change = change.clone(), on_key_down = Some(key.clone()), placeholder = Some(labels.filter_placeholder.clone()),
-                    accessibility_label = Some(labels.filter_placeholder.clone()), trailing = Adornment::Icon(SEARCH), size = FieldSize::Sm,
-                    test_id = Some("studio-filter"))
-            }
-            false => {
-                Field(value = s.filter, on_change = change.clone(), on_key_down = Some(key.clone()), placeholder = Some(labels.filter_placeholder.clone()),
-                    accessibility_label = Some(labels.filter_placeholder.clone()),
-                    trailing = Adornment::labeled_button(X, clear_label.clone(), move || s.filter.set(String::new())), size = FieldSize::Sm,
-                    test_id = Some("studio-filter"))
+        Field(value = s.filter, on_change = change, on_key_down = Some(key), placeholder = Some(labels.filter_placeholder.clone()),
+            accessibility_label = Some(labels.filter_placeholder.clone()), trailing = end, size = FieldSize::Sm,
+            test_id = Some("studio-filter"))
+    }
+}
+
+/// The filter's trailing end, drawn like the kit's own adornments.
+#[component]
+fn FilterEnd(#[prop(required, static)] s: Studio) -> Element {
+    let name = s.labels.get().clear_filter;
+    ui! {
+        view(style = Unshrunk()) {
+            if s.filter.get().is_empty() {
+                Glyph(data = SEARCH)
+            } else {
+                pressable(on_click = move || s.filter.set(String::new()), style = FieldStyles::adornment()) {
+                    Glyph(data = X)
+                }.a11y_label(name.clone())
             }
         }
     }
+}
+
+/// An adornment's glyph, muted and at the small field's size.
+#[component]
+fn Glyph(#[prop(required, static)] data: IconData) -> Element {
+    ui! { Icon(data = data, size = ADORNMENT_PX, color = Some(idea_ui::tokens().color.text_muted().resolve())) }
 }
 
 /// One thing the list draws: a group's heading or a row.
@@ -134,26 +151,24 @@ struct Item {
     heading: Option<Group>,
     row: Option<Row>,
     mark: Option<Mark>,
-    open: bool,
-    cursor: bool,
     phone: bool,
 }
 
 #[component]
 fn Groups(#[prop(required, static)] s: Studio) -> Element {
-    // A memo of everything a row shows, so a row is rebuilt only when what
-    // it draws changes.
+    // A memo of everything a row is built from. Which row is open or under
+    // the arrow keys is not in it: a row reads that itself, so a press or an
+    // arrow restyles it in place and keyboard focus stays on it.
     let items = runtime_core::memo(move || {
         let (models, themes, seen) = (s.models.get(), s.themes.get(), s.seen.get());
-        let (open, cursor, phone) = (s.current.get(), s.cursor.get(), s.form() == Form::Phone);
+        let phone = s.form() == Form::Phone;
         let mut out = Vec::new();
         for (group, rows) in logic::grouped(&models, &themes, &s.filter.get()) {
-            out.push(Item { key: format!("{group:?}"), heading: Some(group), row: None, mark: None, open: false, cursor: false, phone });
+            out.push(Item { key: format!("{group:?}"), heading: Some(group), row: None, mark: None, phone });
             for row in rows {
                 let mark = models.iter().chain(&themes).find(|e| e.path == row.path).and_then(|e| logic::mark(e, &models, &seen));
-                let (open, cursor) = (open == row.path, cursor == row.path);
-                let key = format!("{}|{}|{mark:?}|{open}{cursor}{phone}", row.path, row.name);
-                out.push(Item { key, heading: None, row: Some(row), mark, open, cursor, phone });
+                let key = format!("{}|{}|{mark:?}|{phone}", row.path, row.name);
+                out.push(Item { key, heading: None, row: Some(row), mark, phone });
             }
         }
         out
@@ -177,40 +192,53 @@ fn ListEntry(#[prop(required, static)] s: Studio, #[prop(required, static)] item
             Some(Group::Components) => labels.components.clone(),
             _ => labels.themes.clone(),
         };
-        return ui! { Typography(content = heading, kind = TypographyKind::Overline, muted = true) };
+        return ui! {
+            view(style = GroupHeading()) {
+                Typography(content = heading, kind = TypographyKind::Overline, muted = true)
+            }
+        };
     };
     let height = if item.phone { PHONE_ROW_HEIGHT } else { ROW_HEIGHT };
-    let styles = ListItemSlotStyles::default()
-        .root(StyleRules {
-            min_height: Some(Length::Px(height).into()),
-            padding_top: Some(Length::Px(0.0).into()),
-            padding_bottom: Some(Length::Px(0.0).into()),
-            ..Default::default()
-        })
-        .label(StyleRules {
-            font_weight: item.open.then_some(FontWeight::SemiBold),
-            max_lines: Some(1),
-            flex_shrink: Some(1.0.into()),
-            min_width: Some(Length::Px(0.0).into()),
-            ..Default::default()
-        });
+    let styles = ListItemSlotStyles::default().root(StyleRules {
+        min_height: Some(Length::Px(height).into()),
+        padding_top: Some(Length::Px(0.0).into()),
+        padding_bottom: Some(Length::Px(0.0).into()),
+        ..Default::default()
+    });
     let target = row.path.clone();
     let press: Rc<dyn Fn()> = Rc::new(move || s.open_file(target.clone()));
     let mark = item.mark.clone();
     let phone = item.phone;
     let trailing = (mark.is_some() || phone).then(|| {
         ui! {
-            Stack(axis = StackAxis::Row, gap = StackGap::Xs, align = StackAlign::Center, justify = StackJustify::End) {
-                if let Some(mark) = mark { RowMark(s = s, mark = mark) }
-                if phone { Icon(data = CHEVRON_RIGHT, size = 16.0) }
+            view(style = Unshrunk()) {
+                Stack(axis = StackAxis::Row, gap = StackGap::Xs, align = StackAlign::Center, justify = StackJustify::End) {
+                    if let Some(mark) = mark { RowMark(s = s, mark = mark) }
+                    if phone { Icon(data = CHEVRON_RIGHT, size = 16.0) }
+                }
             }
         }
     });
+    let (path, name) = (row.path.clone(), row.name.clone());
+    let open_path = path.clone();
+    let open = move || s.current.get() == open_path;
+    let cursor_path = path.clone();
+    let is_open = open.clone();
+    // The name is the row's leading element: the label's style can't follow
+    // which row is open, and a rebuilt row would drop focus.
+    let leading = ui! {
+        view(style = NameSeat()) {
+            Typography(content = name, kind = TypographyKind::BodySm, lines = Some(1),
+                weight = rx!(is_open().then_some(FontWeight::SemiBold)))
+        }
+    };
+    let active = rx!(open() || s.cursor.get() == cursor_path);
     ui! {
-        Tooltip(text = row.path.clone(), side = ElementSide::Below, align = ElementAlign::Start) {
+        Tooltip(text = path, side = ElementSide::Below, align = ElementAlign::Start) {
             ListItem(
-                label = row.name.clone(),
-                active = item.open || item.cursor,
+                label = "",
+                leading = Some(leading),
+                active = active,
                 on_press = Some(press),
                 trailing = trailing,
                 styles = styles,
@@ -269,9 +297,46 @@ stylesheet! {
         base(t) {
             flex_direction: FlexDirection::Row,
             flex_shrink: 0.0,
-            padding: t.spacing.sm(),
+            align_items: runtime_core::AlignItems::Center,
+            min_height: Length::Px(FOOT_HEIGHT),
+            padding_left: t.spacing.sm(),
+            padding_right: t.spacing.sm(),
             border_top_width: 1.0,
             border_top_color: t.color.border(),
+        }
+    }
+}
+
+stylesheet! {
+    // The name gives way to the mark, and is cut with an ellipsis.
+    NameSeat<idea_ui::IdeaThemeRef> {
+        base(_t) {
+            flex_direction: FlexDirection::Column,
+            flex_shrink: 1.0,
+            min_width: Length::Px(0.0),
+        }
+    }
+}
+
+stylesheet! {
+    // A mark or glyph keeps its width: "Can't read" stays on one line.
+    Unshrunk<idea_ui::IdeaThemeRef> {
+        base(_t) {
+            flex_direction: FlexDirection::Row,
+            align_items: runtime_core::AlignItems::Center,
+            flex_shrink: 0.0,
+        }
+    }
+}
+
+stylesheet! {
+    // A group's heading stands on its rows' text column, off the card's edge.
+    GroupHeading<idea_ui::IdeaThemeRef> {
+        base(t) {
+            flex_direction: FlexDirection::Column,
+            padding_left: t.spacing.md(),
+            padding_right: t.spacing.md(),
+            padding_top: t.spacing.xs(),
         }
     }
 }

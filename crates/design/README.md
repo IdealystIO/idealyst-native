@@ -224,12 +224,16 @@ a browser. Nothing else to run.
   closed and lies over the stage, which keeps its size (below 640 it takes
   the whole screen). Below 768 the file list and the stage take turns: the
   list first when no file is open, and the footer's files button goes back
-  to it.
+  to it. The panes meet at one rule each. When the footer's two ends don't
+  fit on a row the pickers wrap under the widths, and on a phone they are
+  always the second row and share it: no control covers another, and a
+  picker's value is cut with an ellipsis before that would happen.
 - **File list.** The **Files** tab lists apps, screens, components and
   theme files in groups (up to 500, from four levels deep, skipping
   `target`, `node_modules` and hidden directories), with a filter field.
   Arrow keys move over the rows, Enter opens one and Escape clears the
-  filter. A row carries one mark, the first that applies: **Can't read**,
+  filter. Opening a row or moving the cursor keeps keyboard focus where it
+  is. A row carries one mark, the first that applies: **Can't read**,
   **Format 1** or **2**, **Error**, **JSON** (a JSON component in a project
   whose components are Rust), or a dot for a file written since it was
   last open here. The URL hash names the open file, so back, reload and a
@@ -239,7 +243,8 @@ a browser. Nothing else to run.
   real width and scaled down to fit, with a caption such as `Phone · 390 ·
   50%`. When nothing can be drawn the stage says why: no file open, an
   empty project, a deleted file, a format 1 or 2 design, a renderer that
-  won't start (with **Try again**), or errors on the first load. A theme
+  won't start (with **Try again**; opening another file tries again too),
+  or errors on the first load. A theme
   file has no frames.
 - **Errors.** A save that can't be drawn leaves the last good drawing up,
   dimmed, with an alert over its foot that moves nothing. The alert lists
@@ -258,7 +263,7 @@ a browser. Nothing else to run.
   when what was written is a component it places, and shows the open app's
   route when that route's screen changed. It holds still while a control in
   the settings pane has focus and for five seconds after a render is used.
-  After a jump, a toast offers **Go back**, which returns and turns Follow
+  After a jump, a toast at the top of the window offers **Go back**, which returns and turns Follow
   edits off.
 - **Widths.** The footer offers **Both** (the default: phone 390 and
   desktop 1280 side by side, one scale), **Phone**, **Desktop**, **Fit** and
@@ -267,11 +272,12 @@ a browser. Nothing else to run.
   starting choice.
 - **Modes and themes.** When the theme has a light and a dark mode, the
   footer's mode select offers **System** (the default, following the OS),
-  **Light**, **Dark**, **Light + dark** and then any other modes of the
-  theme by name. All but Light + dark re-tint the renders in place, so
+  **Light**, **Dark**, **Light + dark** and then, under a rule, any other
+  modes of the theme by name. All but Light + dark re-tint the renders in place, so
   state and scroll stay. Light + dark draws each width in both modes. When
   the design offers several themes (the app's, or every theme in a project
-  without an app), a theme select joins it and also switches in place.
+  without an app), a theme select joins it and also switches in place. Each
+  select leads with an icon (`sun-moon`, `palette`).
 - **Apps.** Point the page at an `*.app.json` and it assembles the route
   screens itself, exactly as `design_preview` does. The footer's route
   picker chooses the first screen, and navigation inside the render works.
@@ -284,8 +290,9 @@ a browser. Nothing else to run.
   token set, the themes and the framework manifest, and the page watches
   every file under `design/`.
 - **Copy for your agent.** The settings pane's head, the error alert and a
-  format 1 or 2 file each copy a reference naming the file (with its theme
-  and mode, or its errors). When the clipboard refuses, a toast shows the
+  format 1 or 2 file each copy a reference naming the file and definition,
+  an app by its own name (with its theme and mode, Light + dark as
+  `light and dark`, or its errors). When the clipboard refuses, a toast shows the
   text to select.
 - **Props.** The settings pane's **Props** tab lists the open component's
   props in the definition's order, each with a control for its type: a field

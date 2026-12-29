@@ -540,6 +540,12 @@ pub fn design_reference(path: &str, name: &str, props: &BTreeMap<String, Json>, 
     out
 }
 
+/// The picker's choice as a reference says it: a named mode by its name,
+/// and Light + dark as both the modes it draws.
+pub fn reference_mode(choice: &str) -> String {
+    frame_modes(choice).join(" and ")
+}
+
 /// From an error: the reference, then each error on its own line.
 pub fn error_reference(reference: &str, problems: &[Problem]) -> String {
     let mut out = reference.to_owned();
@@ -891,8 +897,13 @@ impl Design3 {
             })
             .collect();
         themes.sort_by_key(|t| (Some(&t.name) != theme.as_ref(), t.name.to_lowercase()));
-        let name = root["name"].as_str().unwrap_or_default().to_owned();
-        let doc = root["doc"].as_str().unwrap_or_default().to_owned();
+        // An app is its app file, not the screen drawn for it: it has a name
+        // and no doc.
+        let (name, doc) = match kind.as_str() {
+            "app" => (v["app"]["name"].as_str().unwrap_or_default(), ""),
+            _ => (root["name"].as_str().unwrap_or_default(), root["doc"].as_str().unwrap_or_default()),
+        };
+        let (name, doc) = (name.to_owned(), doc.to_owned());
         let placed: Vec<String> = definitions.into_iter().flatten().map(|(k, _)| k.clone()).collect();
         // An app's own file places nothing: its screens (keyed by path) do.
         let opened: Vec<&Json> = match definitions {
