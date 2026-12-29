@@ -3195,7 +3195,7 @@ runs the existing tests of the crates it touches.
 | WP-X11 (#4155) | done 2026-12-29 | 33976bb42 |
 | WP-ST1 (#4149) | done | 5d7863884, 289da2dab |
 | WP-ST2 (#4150) | done | ce51ce799 |
-| WP-ST3 (#4151) | added in 0.7.1; not started | |
+| WP-ST3 (#4151) | done. Deviations, agreed with the manager: `SelectOption` gained `icon` in idea-ui, so the icon search can draw each icon (past the WP's Owns). Also past Owns: the studio's `icons-lucide` takes `registry` (every icon name, a larger wasm) | 51d8d31e0, 98f36ecc7 |
 | WP-ST4 (#4152) | done. Deviations, each agreed with the manager: the token set's entry in the project stream gains `groups` (its file order) and each listed image gains `modified`, so UI-10's order and UI-12's newest first can be served (both in design-mcp, past the WP's Owns); the drop zone says "Release to add" with no number, since a file drag carries no count (#4163); a value copies in UI-14's form, `<theme file> › <token> = <value> (<mode>)`, not UI-10's `brand › …`, and both Copy buttons copy the file's path | 9c8d38d7d, 66474fd5d |
 | WP-ST5 (#4153) | added in 0.7.1; not started (after WP-X5) | |
 | WP-ST6 (#4154) | added in 0.7.1; not started, not scheduled (D-62) | |
