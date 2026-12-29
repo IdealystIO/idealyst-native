@@ -1651,7 +1651,7 @@ dependencies = [
 
 [[package]]
 name = "backend-web"
-version = "21.0.0"
+version = "21.0.1"
 dependencies = [
  "css",
  "dev-client",
@@ -6534,7 +6534,7 @@ dependencies = [
 
 [[package]]
 name = "i18n"
-version = "18.0.0"
+version = "19.0.0"
 dependencies = [
  "i18n-macros",
  "net",
@@ -6564,7 +6564,7 @@ dependencies = [
 
 [[package]]
 name = "i18n-macros"
-version = "1.5.2"
+version = "2.0.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -6853,7 +6853,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-layout"
-version = "13.0.0"
+version = "13.1.0"
 dependencies = [
  "host-mock",
  "icons-lucide",
@@ -6878,7 +6878,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-nav"
-version = "31.0.0"
+version = "31.1.0"
 dependencies = [
  "host-mock",
  "idea-theme",
@@ -7826,7 +7826,7 @@ dependencies = [
 
 [[package]]
 name = "lint"
-version = "1.14.0"
+version = "1.15.0"
 dependencies = [
  "anyhow",
  "proc-macro2",
@@ -8143,7 +8143,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-catalog"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "catalog-scan",
  "inventory",
@@ -11583,7 +11583,7 @@ version = "0.1.1"
 
 [[package]]
 name = "runtime-vocabulary"
-version = "19.0.0"
+version = "19.1.0"
 dependencies = [
  "cancel",
  "dev-hot",

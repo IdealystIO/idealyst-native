@@ -552,7 +552,7 @@ runtime-shared = { path = "crates/runtime/shared", version = "12.0.0", registry 
 runtime-world = { path = "crates/runtime/world", version = "3.0.0", registry = "idealyst" }
 runtime-tls = { path = "crates/runtime/tls", version = "0.1.1", registry = "idealyst" }
 runtime-scene = { path = "crates/runtime/scene", version = "4.0.0", registry = "idealyst" }
-runtime-vocabulary = { path = "crates/runtime/vocabulary", version = "19.0.0", registry = "idealyst" }
+runtime-vocabulary = { path = "crates/runtime/vocabulary", version = "19.1.0", registry = "idealyst" }
 runtime-template = { path = "crates/runtime/template", version = "1.6.0", registry = "idealyst" }
 # Fast non-cryptographic integer hasher (rustc's own FxHash). Used in the
 # reactive core's hot-path collections keyed by internal Signal/Effect ids,
@@ -590,7 +590,7 @@ runtime-macros-expand = { path = "crates/runtime/macros-expand", version = "12.0
 # definition (docs/specs/3868-design-primitives.md §9), shared by the macro
 # and the catalog scan.
 runtime-macros-declarative = { path = "crates/runtime/macros-declarative", version = "1.0.0", registry = "idealyst" }
-mcp-catalog = { path = "crates/mcp/catalog", version = "5.0.0", registry = "idealyst" }
+mcp-catalog = { path = "crates/mcp/catalog", version = "5.1.0", registry = "idealyst" }
 catalog-scan = { path = "crates/mcp/catalog-scan", version = "14.0.0", registry = "idealyst" }
 mcp-server = { path = "crates/mcp/server", version = "11.0.0", registry = "idealyst" }
 mcp-design-server = { path = "crates/mcp/design-server", version = "7.0.0", registry = "idealyst" }
@@ -651,7 +651,7 @@ run-linux = { path = "crates/tools/run/linux", version = "6.0.0", registry = "id
 build-windows = { path = "crates/tools/build/windows", version = "7.0.1", registry = "idealyst" }
 run-windows = { path = "crates/tools/run/windows", version = "7.0.0", registry = "idealyst" }
 dev-tui = { path = "crates/tools/dev-tui", version = "35.0.0", registry = "idealyst" }
-lint = { path = "crates/tools/lint", version = "1.14.0", registry = "idealyst" }
+lint = { path = "crates/tools/lint", version = "1.15.0", registry = "idealyst" }
 configure = { path = "crates/tools/configure", version = "1.6.2", registry = "idealyst" }
 icon-gen = { path = "crates/tools/icon-gen", version = "1.6.0", registry = "idealyst" }
 backend-apple-core = { path = "crates/backend/apple/core", version = "13.0.0", registry = "idealyst" }
@@ -669,7 +669,7 @@ backend-roku-macros = { path = "crates/backend/roku/macros", version = "1.5.2", 
 backend-roku-transpile = { path = "crates/backend/roku/transpile", version = "1.5.2", registry = "idealyst" }
 backend-terminal = { path = "crates/backend/terminal", version = "19.0.0", registry = "idealyst" }
 backend-cpu = { path = "crates/backend/cpu", version = "18.0.0", registry = "idealyst" }
-backend-web = { path = "crates/backend/web", version = "21.0.0", registry = "idealyst" }
+backend-web = { path = "crates/backend/web", version = "21.0.1", registry = "idealyst" }
 backend-ssr = { path = "crates/backend/ssr", version = "18.0.0", registry = "idealyst" }
 backend-email = { path = "crates/backend/email", version = "18.0.0", registry = "idealyst" }
 backend-windows = { path = "crates/backend/windows", version = "19.0.0", registry = "idealyst" }
@@ -708,8 +708,8 @@ idea-theme = { path = "crates/ui/idea-theme", version = "24.0.0", registry = "id
 idea-theme-editor = { path = "crates/ui/idea-theme-editor", version = "31.0.0", registry = "idealyst" }
 idea-ui = { path = "crates/ui/idea-ui", version = "34.0.0", registry = "idealyst" }
 idea-ui-mail = { path = "crates/ui/idea-ui-mail", version = "18.0.0", registry = "idealyst" }
-idea-ui-nav = { path = "crates/ui/idea-ui-nav", version = "31.0.0", registry = "idealyst" }
-idea-ui-layout = { path = "crates/ui/idea-ui-layout", version = "13.0.0", registry = "idealyst" }
+idea-ui-nav = { path = "crates/ui/idea-ui-nav", version = "31.1.0", registry = "idealyst" }
+idea-ui-layout = { path = "crates/ui/idea-ui-layout", version = "13.1.0", registry = "idealyst" }
 icons-lucide = { path = "crates/ui/icons-lucide", version = "18.0.0", registry = "idealyst" }
 pan = { path = "crates/sdk/client/pan", version = "18.0.0", registry = "idealyst" }
 zoom = { path = "crates/sdk/client/zoom", version = "18.0.0", registry = "idealyst" }
@@ -762,8 +762,8 @@ credentials = { path = "crates/sdk/client/credentials", version = "1.5.3", regis
 biometrics = { path = "crates/sdk/client/biometrics", version = "1.7.2", registry = "idealyst" }
 screen-recorder = { path = "crates/sdk/client/screen-recorder", version = "22.0.0", registry = "idealyst" }
 files = { path = "crates/sdk/client/files", version = "1.6.2", registry = "idealyst" }
-i18n = { path = "crates/sdk/client/i18n", version = "18.0.0", registry = "idealyst" }
-i18n-macros = { path = "crates/sdk/client/i18n/macros", version = "1.5.2", registry = "idealyst" }
+i18n = { path = "crates/sdk/client/i18n", version = "19.0.0", registry = "idealyst" }
+i18n-macros = { path = "crates/sdk/client/i18n/macros", version = "2.0.0", registry = "idealyst" }
 # Device / platform-integration capability SDKs (Tier 1). `permissions` is
 # the shared runtime-grant substrate; capability SDKs that prompt the user
 # (notifications, location, camera, microphone, …) depend on it rather than
