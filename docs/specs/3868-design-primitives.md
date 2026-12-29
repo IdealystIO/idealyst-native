@@ -3194,7 +3194,7 @@ runs the existing tests of the crates it touches.
 | WP-X5 to WP-X10 | added in 0.6.0 (12.2b); LumiTask #4081 to #4086; not started | |
 | WP-X11 (#4155) | done 2026-12-29 | 33976bb42 |
 | WP-ST1 (#4149) | done | 5d7863884, 289da2dab |
-| WP-ST2 (#4150) | added in 0.7.1; not started | |
+| WP-ST2 (#4150) | done | ce51ce799 |
 | WP-ST3 (#4151) | added in 0.7.1; not started | |
 | WP-ST4 (#4152) | added in 0.7.1; not started | |
 | WP-ST5 (#4153) | added in 0.7.1; not started (after WP-X5) | |
