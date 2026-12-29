@@ -696,7 +696,7 @@ pub(crate) fn option_group_heading(name: String, style_override: Option<&runtime
 /// The rule a row's [`SelectOption::rule_before`] draws: the same hairline
 /// as between list rows. Not a row: it never presses or takes the cursor.
 pub(crate) fn option_rule() -> Element {
-    runtime_core::view(Vec::new()).with_style(crate::components::divider::DividerStyles::root()).into_element()
+    ui! { view(style = crate::components::divider::DividerStyles::root()) {} }
 }
 
 /// The content of a menu row: the label alone, or — when the option has a
@@ -897,7 +897,7 @@ pub fn Select(props: SelectProps) -> Element {
             .size(SELECT_CHEVRON_PX)
             .color(|| tokens().color.text_muted().resolve())
             .into_element();
-        runtime_core::view(vec![glyph]).a11y_hidden(true).into_element()
+        ui! { view { glyph }.a11y_hidden(true) }
     });
 
     // Trailing chevron that rotates 180° while the menu is open.
