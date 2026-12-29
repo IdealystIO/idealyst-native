@@ -250,7 +250,9 @@ fn start_local<E: SceneExtensions, S: runtime_vocabulary::BuiltinSet>(
 }
 
 /// One `--app-env` variable off the `window.IDEALYST_APP_ENV` object the dev
-/// server injects (`runtime_core::app_env`).
+/// server injects (`runtime_core::app_env`). Local mode only: a runtime-server
+/// page runs no app code.
+#[cfg(not(feature = "runtime-server"))]
 fn read_app_env(key: &str) -> Option<String> {
     web_glue::JsValue::global().get("IDEALYST_APP_ENV").ok()?.get(key).ok()?.as_string()
 }
