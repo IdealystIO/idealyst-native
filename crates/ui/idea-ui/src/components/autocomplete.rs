@@ -59,8 +59,9 @@
 //!   subtle hover surface (`active: cursor`).
 //! - Typing filters the menu (case-insensitive substring on the option
 //!   label OR its optional `description`) and opens it. A row's
-//!   description draws as a muted second line under its label, exactly as
-//!   in `Select`; the input itself only ever shows the label.
+//!   description draws as a muted second line under its label, and an icon
+//!   (`SelectOption::with_icon`) before it, exactly as in `Select`; the
+//!   input itself only ever shows the label.
 //! - `ArrowDown`/`ArrowUp` move the keyboard cursor, `Enter` commits the
 //!   cursor row, `Escape` closes and reverts the text to the committed
 //!   selection's label.
@@ -1386,6 +1387,7 @@ fn row(
     let id = o.id.clone();
     let label = o.label.clone();
     let description = o.description.clone();
+    let icon = o.icon;
     let row_test_id = o.test_id;
     let mut kids = Vec::with_capacity(2);
     if let Some(sel) = selection {
@@ -1398,7 +1400,7 @@ fn row(
     // shared with `Select`'s rows. Multi rows never paint solid, so their
     // description never needs the solid-row contrast swap.
     let text_id = id.clone();
-    kids.push(option_text(label, description, move || {
+    kids.push(option_text(label, description, icon, move || {
         selection.is_none() && value.get() == text_id
     }));
     let press_id = id.clone();
@@ -1548,6 +1550,32 @@ mod tests {
                 panic!("an undescribed row's body is the label text alone");
             };
             assert_eq!(text.as_deref(), Some("Plain"));
+        });
+    }
+
+    /// A row whose option has an icon is [icon, text], the icon hidden from
+    /// assistive technology (the label names the row).
+    #[test]
+    fn row_draws_a_decorative_icon_before_its_label() {
+        with_test_world(|| {
+            idea_theme::theme::install_idea_theme(idea_theme::theme::light_theme());
+            let value: Signal<String> = runtime_core::signal(String::new());
+            let option = SelectOption::new("star", "Star").with_icon(crate::components::date_input::CLEAR_GLYPH);
+            let P::Pressable { mut children, .. } = classify(row(option, Rc::new(|_: &str| {}), || None, value, None)) else {
+                panic!("a menu row is a pressable");
+            };
+            let P::View { mut children, .. } = classify(children.remove(0)) else {
+                panic!("an icon row's body is an [icon, text] view");
+            };
+            assert_eq!(children.len(), 2);
+            let P::View { accessibility, .. } = classify(children.remove(0)) else {
+                panic!("the icon sits in its own wrapper");
+            };
+            assert!(accessibility.hidden);
+            let P::Text { text, .. } = classify(children.remove(0)) else {
+                panic!("then the label");
+            };
+            assert_eq!(text.as_deref(), Some("Star"));
         });
     }
 

@@ -28,6 +28,12 @@
 //! `SelectOption::new("pear", "Pear").with_description("Soft once ripe")`.
 //! It is drawn in the menu only; the trigger shows the label.
 //!
+//! A row can lead with an icon,
+//! `SelectOption::new("star", "Star").with_icon(icons_lucide::STAR)`. It is
+//! decorative (hidden from assistive technology, so the label names the row)
+//! and drawn in the menu only. Every row of both `Select` and `Autocomplete`
+//! is idea-ui's own composed views, so it looks the same on every backend.
+//!
 //! Consecutive rows that name the same group sit under one heading —
 //! `SelectOption::new("m", "Meters").group("Drilling")`. A heading can't be
 //! picked or take the keyboard cursor, and a group with no rows left (a filter
@@ -50,7 +56,7 @@ use runtime_core::stylesheet;
 use runtime_core::primitives::overlay::{overlay, BackdropMode};
 use runtime_core::primitives::portal::{AnchorTarget, ElementAlign, ElementSide, ViewportPlacement};
 use runtime_core::{
-    component, each_keyed, effect, signal, ui, EachKey, EachRowBuild, Color, Element, FillRule, IconData, IdealystSchema,
+    component, each_keyed, effect, rx, signal, ui, EachKey, EachRowBuild, Color, Element, FillRule, IconData, IdealystSchema,
     IntoElement, Length, Position, PressableHandle, Reactive, LiveValue, Ref, Signal, StyleApplication, StyleSheet, ViewHandle,
     component_styles, AlignItems, Cursor, FlexDirection, JustifyContent, TextAlign,
 };
@@ -59,6 +65,7 @@ use idea_theme::theme::IdeaThemeRef;
 
 // The `icon` primitive builder — the Select trigger's chevron.
 use runtime_core::icon;
+use crate::components::icon::Icon;
 
 component_styles! {
     /// The styled sections of [`Select`] — and of the whole dropdown
@@ -266,6 +273,16 @@ component_styles! {
             }
         }
 
+        /// Sets a row's icon ([`SelectOption::with_icon`]) beside its text;
+        /// a row without one never builds it.
+        slot option_lead {
+            base(t) {
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                gap: t.spacing.sm(),
+            }
+        }
+
         /// Stacks a row's label over its optional description
         /// (`SelectOption::with_description`); a row without one renders
         /// the bare label and never builds it.
@@ -366,6 +383,9 @@ pub(crate) fn option_active(selected: bool) -> SelectActive {
         SelectActive::Off
     }
 }
+
+/// The side of a menu row's option icon ([`SelectOption::with_icon`]).
+const OPTION_ICON_PX: f32 = 16.0;
 
 pub(crate) const CHEVRON_DOWN: IconData = IconData {
     view_box: (24, 24),
@@ -480,6 +500,12 @@ pub struct SelectOption {
     /// from [`SelectOption::new`]) draws no heading. Set it with
     /// [`SelectOption::group`].
     pub group: Option<String>,
+    /// Optional icon drawn before the label in the menu row, in `Select`
+    /// and `Autocomplete` alike (the trigger and the input show the label
+    /// alone). Decorative: hidden from assistive technology, so the label
+    /// must name the row by itself. `None` (the default) draws no icon.
+    /// Set it with [`SelectOption::with_icon`].
+    pub icon: Option<IconData>,
     /// Optional robot/E2E test id for this option's menu row (the
     /// pressable that picks it) — in `Select` and `Autocomplete` alike.
     /// Set it with [`SelectOption::test_id`]. Inert outside a robot build.
@@ -505,6 +531,7 @@ impl PartialEq for SelectOption {
         self.id == other.id
             && self.test_id == other.test_id
             && self.group == other.group
+            && self.icon == other.icon
             && live_text_eq(&self.label, &other.label)
             && match (&self.description, &other.description) {
                 (None, None) => true,
@@ -516,7 +543,7 @@ impl PartialEq for SelectOption {
 
 /// A design model and `idealyst docs` edit an option in a select as a
 /// record of its id, label, description and group heading; the code is the
-/// builder chain. A test id is the app's to set in code. Compiled only in a
+/// builder chain. A test id and an icon are the app's to set in code. Compiled only in a
 /// previews build (`#[prop_control]`).
 #[runtime_core::prop_control]
 impl runtime_core::previews::PropControl for SelectOption {
@@ -569,12 +596,18 @@ impl runtime_core::previews::PropControl for SelectOption {
 impl SelectOption {
     /// A row with an id and a label, and no description.
     pub fn new(id: impl Into<String>, label: impl Into<LiveValue<String>>) -> Self {
-        Self { id: id.into(), label: label.into(), description: None, group: None, test_id: None }
+        Self { id: id.into(), label: label.into(), description: None, group: None, icon: None, test_id: None }
     }
 
     /// Give this option's menu row a robot/E2E test id.
     pub fn test_id(mut self, id: &'static str) -> Self {
         self.test_id = Some(id);
+        self
+    }
+
+    /// Draw `icon` before the label in this option's menu row.
+    pub fn with_icon(mut self, icon: IconData) -> Self {
+        self.icon = Some(icon);
         self
     }
 
@@ -634,19 +667,21 @@ pub(crate) fn option_group_heading(name: String, style_override: Option<&runtime
         .into_element()
 }
 
-/// The text content of a menu row: the label alone, or — when the option
-/// has a description — a column of the label over the muted description.
-/// Shared by `Select`'s and `Autocomplete`'s rows so both draw the second
-/// line identically. `selected` is read live by both texts' styles: the
+/// The content of a menu row: the label alone, or — when the option has a
+/// description — a column of the label over the muted description, with
+/// the option's icon (if any) before either. Shared by `Select`'s and
+/// `Autocomplete`'s rows so both draw them identically. `selected` is read live by both texts' styles: the
 /// committed row paints solid primary, so the label and description take
 /// the solid text color there. Each text carries its own color because
 /// native text widgets don't inherit the row's.
 pub(crate) fn option_text(
     label: LiveValue<String>,
     description: Option<LiveValue<String>>,
+    icon: Option<IconData>,
     selected: impl Fn() -> bool + 'static,
 ) -> Element {
     let selected = Rc::new(selected);
+    let solid = selected.clone();
     let active = move || {
         let selected = selected.clone();
         Reactive::Dynamic(Rc::new(move || option_active(selected())))
@@ -656,14 +691,27 @@ pub(crate) fn option_text(
     let label = runtime_core::text(label)
         .with_style(SelectStyles::option_label().set(active()))
         .into_element();
-    let Some(description) = description else {
-        return label;
+    let body = match description {
+        None => label,
+        Some(description) => {
+            let description = runtime_core::text(description)
+                .with_style(SelectStyles::option_description().set(active()))
+                .into_element();
+            runtime_core::view(vec![label, description])
+                .with_style(SelectStyles::option_body())
+                .into_element()
+        }
     };
-    let description = runtime_core::text(description)
-        .with_style(SelectStyles::option_description().set(active()))
-        .into_element();
-    runtime_core::view(vec![label, description])
-        .with_style(SelectStyles::option_body())
+    let Some(data) = icon else {
+        return body;
+    };
+    // `None` paints in the theme's text color; the committed solid row
+    // needs the solid text color its label takes.
+    let color = rx!(solid().then(|| idea_theme::tokens().intent.primary.solid_text().resolve()));
+    let glyph = ui! { Icon(data = data, color = color, size = OPTION_ICON_PX) };
+    let glyph = runtime_core::view(vec![glyph]).a11y_hidden(true).into_element();
+    runtime_core::view(vec![glyph, body])
+        .with_style(SelectStyles::option_lead())
         .into_element()
 }
 
@@ -887,6 +935,7 @@ fn menu_row(
     opt_id: String,
     opt_label: LiveValue<String>,
     opt_description: Option<LiveValue<String>>,
+    opt_icon: Option<IconData>,
     opt_test_id: Option<&'static str>,
     value: Signal<String>,
     on_change: Rc<dyn Fn(String)>,
@@ -910,7 +959,7 @@ fn menu_row(
         .set(Reactive::Dynamic(Rc::new(move || option_active(value.get() == opt_id || lit.get()))))
         .overridden(styles.option.as_ref());
     let text_child =
-        option_text(opt_label, opt_description, move || value.get() == selected_id);
+        option_text(opt_label, opt_description, opt_icon, move || value.get() == selected_id);
     let row = runtime_core::pressable(vec![text_child], move || (on_click)()).with_style(row_style).bind(handle);
     with_test_id!(row, opt_test_id).into_element()
 }
@@ -945,6 +994,7 @@ fn option_rows(
                 let opt_id = option.id.clone();
                 let opt_label = option.label.clone();
                 let opt_description = option.description.clone();
+                let opt_icon = option.icon;
                 let opt_test_id = option.test_id;
                 let on_change = on_change.clone();
                 let menu_close = row_close.clone();
@@ -954,6 +1004,7 @@ fn option_rows(
                         opt_id,
                         opt_label,
                         opt_description,
+                        opt_icon,
                         opt_test_id,
                         value,
                         on_change,
@@ -1236,6 +1287,7 @@ mod tests {
                 LiveValue::Static("Address".to_string()),
                 Some(LiveValue::Static("as its one-line label".to_string())),
                 None,
+                None,
                 value,
                 Rc::new(|_| {}),
                 Rc::new(|| {}),
@@ -1259,6 +1311,7 @@ mod tests {
             let bare = menu_row(
                 "plain".to_string(),
                 LiveValue::Static("Plain".to_string()),
+                None,
                 None,
                 None,
                 value,
@@ -1305,6 +1358,7 @@ mod tests {
                     LiveValue::Static(id.to_uppercase()),
                     desc.map(|d| LiveValue::Static(d.to_string())),
                     None,
+                    None,
                     value,
                     Rc::new(|_| {}),
                     Rc::new(|| {}),
@@ -1340,6 +1394,7 @@ mod tests {
                 "a".to_string(),
                 LiveValue::Static("A".to_string()),
                 Some(LiveValue::Static("note".to_string())),
+                None,
                 None,
                 value,
                 Rc::new(|_| {}),

@@ -2483,6 +2483,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`SelectOption::with_icon`** (`idea-ui` minor; #4151). A menu row in
+  `Select` and `Autocomplete` can lead with an icon, hidden from assistive
+  technology since the label names the row. The trigger and the input still
+  show the label alone. `SelectOption` gained the public field `icon`.
+
 - **Slots: `Slot<T>`, `Children` and `slot name(arg) { … }`**
   (`runtime-vocabulary`, `runtime-macros`, `runtime-macros-parse`,
   `runtime-macros-expand`, `runtime-macros-declarative`, `idealyst`
