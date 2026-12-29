@@ -299,6 +299,44 @@ pub fn robot_fn(attr: TokenStream, item: TokenStream) -> TokenStream {
     expand::robot_fn(attr.into(), item.into()).into()
 }
 
+/// `#[declarative_fn]` / `#[declarative_fn(name = "toast.show")]`: a
+/// function a declarative component's handler may call.
+///
+/// ```ignore
+/// /// Save the profile form.
+/// #[declarative_fn]
+/// pub fn save_profile(id: String, name: String) { … }
+///
+/// #[component(declarative)]
+/// pub fn SaveButton(id: String, name: String) -> Element {
+///     ui! { pressable(on_click = save_profile(id, name)) { text { "Save" } } }
+/// }
+/// ```
+///
+/// A handler in a `#[component(declarative)]` is data, and a design tool or
+/// a running app finds what it calls by path, so the function opts in here.
+/// Calling one that doesn't is a compile error at the call
+/// (`function_not_declarative`).
+///
+/// `name = "toast.show"` gives an SDK's function a dotted **action** name,
+/// which a design calls as `{"action": "toast.show"}` and Rust as
+/// `action::toast::show(…)`, through an `action` module in scope.
+///
+/// The function is kept unchanged. It is a free function at module level,
+/// not generic, `async` or `unsafe`, with at most six owned arguments of
+/// types a definition holds: `String`, `bool`, numbers, `IconData`,
+/// `ImageSource`, `ToneRef`, a `#[derive(PropControl)]` enum, a
+/// `#[derive(IdealystSchema)]` struct, or a `Vec` of one. It returns
+/// nothing: an outcome comes back to the component as props.
+///
+/// The attribute adds a module of the function's name, as `#[robot_fn]` and
+/// `#[host_fn]` do, so one function carries only one of the three. Under
+/// the `catalog` feature it also registers a `DeclarativeFnEntry`.
+#[proc_macro_attribute]
+pub fn declarative_fn(attr: TokenStream, item: TokenStream) -> TokenStream {
+    expand::declarative_fn(attr.into(), item.into()).into()
+}
+
 /// `#[props]` — reactive-by-default props struct. Rewrites each scalar-data
 /// field `T` → `Reactive<T>` so a `ui!` call site can pass a `Signal`/`rx!`
 /// and have it carry through live, while plain values stay zero-overhead

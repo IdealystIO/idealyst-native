@@ -521,7 +521,22 @@ pub(crate) fn declarative(
         }
         _ => TokenStream2::new(),
     };
-    quote! { #verdict #entry }
+    let calls = match lowering {
+        Ok(l) if !l.calls.is_empty() => {
+            let calls = l.calls.iter().map(|c| &c.name);
+            quote! {
+                ::runtime_core::__mcp::inventory::submit! {
+                    ::runtime_core::__mcp::DeclarativeCallsEntry {
+                        module_path: module_path!(),
+                        name: #name,
+                        calls: &[ #(#calls),* ],
+                    }
+                }
+            }
+        }
+        _ => TokenStream2::new(),
+    };
+    quote! { #verdict #entry #calls }
 }
 
 /// A `#[derive(PropControl)]` enum's `ChoiceTypeEntry`: its keys, which is

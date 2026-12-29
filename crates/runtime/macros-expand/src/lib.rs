@@ -127,6 +127,7 @@ mod plugin_point;
 mod remote_derive;
 mod host_fn;
 mod robot_fn;
+mod declarative_fn;
 mod key_derive;
 mod stylesheet;
 mod tokens_derive;
@@ -507,6 +508,15 @@ pub fn robot_fn(attr: TokenStream, item: TokenStream) -> TokenStream {
     }
 }
 
+/// `#[declarative_fn]`. See `declarative_fn`.
+pub fn declarative_fn(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let func = parse_or_return!(item => ItemFn);
+    match declarative_fn::expand(attr, func) {
+        Ok(out) => finish(out),
+        Err(e) => e.to_compile_error(),
+    }
+}
+
 /// `#[props]`. See [`props_attr`].
 pub fn props(attr: TokenStream, item: TokenStream) -> TokenStream {
     finish(props_attr::emit_with(attr, item))
@@ -566,9 +576,15 @@ fn emit_component_fn(
     // `#[component(declarative)]`'s gate and the catalog's declarative
     // registrations, read off the fn as authored, once: the remote split
     // below re-enters with `authored` set.
-    let declarative = if authored.is_none() { declarative_tokens(&attr, &item_fn) } else { proc_macro2::TokenStream::new() };
+    let as_authored = authored.is_none();
+    let declarative = if as_authored { declarative_tokens(&attr, &item_fn) } else { proc_macro2::TokenStream::new() };
     #[cfg_attr(not(feature = "catalog"), allow(unused_variables))]
     let authored = authored.unwrap_or_else(|| (*item_fn.block).clone());
+    // A declarative handler is data, which is Rust once `handler!` is around
+    // it (D-46).
+    if as_authored && attr.declarative {
+        runtime_macros_declarative::action::wrap_handlers(&mut item_fn.block);
+    }
     // `#[component(remote)]`: split the body off by build kind, then run the
     // rewritten fn through this same emission as an ordinary component.
     if attr.remote {

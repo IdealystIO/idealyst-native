@@ -2375,6 +2375,24 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`#[component(declarative)]` can pass and call events**
+  (`runtime-macros`, `runtime-macros-expand`,
+  `runtime-macros-declarative`, `runtime-vocabulary`, `mcp-catalog`,
+  `catalog-scan`, `design-host`, `design-model`, `design-mcp` minor;
+  #4080). Its props may be `Event<T>`, and a handler is written as data:
+  `on_click = remove`, `change(checked.not())`, `rename(id, payload)`,
+  `save(id)`, `navigate("home")`, or a list. A function it calls is marked
+  `#[declarative_fn]` (or `#[declarative_fn(name = "toast.show")]` for an
+  action): owned arguments, no return value, not `async` or generic. A
+  call to an unmarked one is a compile error, and the catalog's verdict
+  gives the reason `function_not_declarative`. The catalog lists marked
+  functions (`declarative_fns`) with their arguments, and design-mcp
+  checks a design's `call` and `action` against them; without
+  `--project-host` an unknown one is a warning. `open.toggle()` and
+  `query.set(…)` are reserved. *Migration:* a component already marked
+  `declarative` marks the functions its closures call; an exhaustive
+  `design_model::Vocabulary` literal adds `functions`.
+
 - **A declarative design's handlers can be lists, pass a payload on, read
   a record payload by field, and call Rust functions by path**
   (`design-model`, `design-live` minor; #4080). In a format-3 file an event

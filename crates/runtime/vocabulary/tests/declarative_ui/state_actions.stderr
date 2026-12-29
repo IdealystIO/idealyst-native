@@ -1,0 +1,23 @@
+error: `.toggle()` needs declarative signals (pass 2)
+  --> tests/declarative_ui/state_actions.rs:11:34
+   |
+11 |             pressable(on_click = open.toggle())
+   |                                  ^^^^^^^^^^^^^
+
+error: `.set()` needs declarative signals (pass 2)
+  --> tests/declarative_ui/state_actions.rs:12:51
+   |
+12 |             text_input(value = query, on_change = query.set(payload))
+   |                                                   ^^^^^^^^^^^^^^^^^^
+
+error: `Opener` is not declarative: pressable.on_click: `.toggle()` sets state, which needs declarative signals (pass 2)
+  --> tests/declarative_ui/state_actions.rs:11:34
+   |
+11 |             pressable(on_click = open.toggle())
+   |                                  ^^^^
+
+error: `Opener` is not declarative: text_input.on_change: `.set()` sets state, which needs declarative signals (pass 2)
+  --> tests/declarative_ui/state_actions.rs:12:51
+   |
+12 |             text_input(value = query, on_change = query.set(payload))
+   |                                                   ^^^^^

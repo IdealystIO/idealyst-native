@@ -14,6 +14,8 @@
 //! | on plain values: `!`, `&&`, `\|\|`, `==`, `!=` | the same `not`, `and`, `or`, `eq`, `ne` |
 //! | on a plain value: `if c { a } else { b }` | the same `select` |
 //! | `.is_some()`, `.is_empty()` | `is_set`, `is_empty` |
+//! | `remove.is_set()` on an event prop | `{"is_set": {"prop": "on_remove"}}` |
+//! | a closure's argument, or a record argument's field | `{"arg": 0}`, `{"arg": 0, "field": "id"}` |
 //! | `Some(x)`, `x.into()` | `x` (a conversion, not a computation) |
 //!
 //! # Handles and plain values
@@ -42,7 +44,7 @@ use serde_json::{json, Value as Json};
 use syn::spanned::Spanned;
 use syn::{BinOp, Expr, Lit, UnOp};
 
-use crate::body::{Cx, Scope};
+use crate::body::{Cx, PropRole, Scope};
 use crate::ReasonKind;
 
 /// Where an expression is being lowered, which decides the refusal kind.
@@ -268,6 +270,10 @@ fn method(m: &syn::ExprMethodCall, scope: &Scope, cx: &mut Cx, at: &str, mode: M
         if name == "clone" && m.args.is_empty() && is_item_read(&m.receiver, scope) {
             return lower_val(&m.receiver, scope, cx, at, mode);
         }
+        if name == "is_set" && m.args.is_empty() && is_event(&m.receiver, scope, cx) {
+            let event = lower(&m.receiver, scope, cx, at, mode)?;
+            return Some(Val::plain(json!({ "is_set": event })));
+        }
         if combinator(&name) == Some(m.args.len()) {
             let recv = lower_val(&m.receiver, scope, cx, at, mode);
             let args: Vec<Option<Json>> = m.args.iter().map(|a| lower(a, scope, cx, at, mode)).collect();
@@ -371,6 +377,7 @@ fn respell(expr: &Expr, scope: &Scope, cx: &Cx) -> Option<Spelled> {
                 ("is_none", []) if recv.handle => sp(format!("{}.is_some().not()", recv.receiver()), true, true, true),
                 ("is_none", []) => sp(format!("!{}.is_some()", recv.receiver()), false, true, false),
                 ("into", []) => sp(format!("{}.into()", recv.receiver()), recv.handle, changed, true),
+                ("is_set", []) if is_event(&m.receiver, scope, cx) => sp(tokens(expr), false, false, true),
                 ("is_some" | "is_empty", []) => sp(format!("{}.{name}()", recv.receiver()), recv.handle, changed, true),
                 (_, _) if combinator(&name) == Some(args.len()) && recv.handle => {
                     let list: Vec<&str> = args.iter().map(|a| a.text.as_str()).collect();
@@ -463,6 +470,20 @@ fn is_item_read(expr: &Expr, scope: &Scope) -> bool {
         Expr::Paren(p) => is_item_read(&p.expr, scope),
         Expr::Field(f) => named(&f.base),
         _ => named(expr),
+    }
+}
+
+/// Whether `expr` names an event prop.
+fn is_event(expr: &Expr, scope: &Scope, cx: &Cx) -> bool {
+    match expr {
+        Expr::Paren(p) => is_event(&p.expr, scope, cx),
+        Expr::Path(p) => p.path.get_ident().map(|i| i.to_string()).is_some_and(|n| {
+            matches!(cx.props.get(&n), Some(PropRole::Event { .. }))
+                && !scope.args.contains_key(&n)
+                && !scope.items.contains(&n)
+                && !scope.aliases.contains_key(&n)
+        }),
+        _ => false,
     }
 }
 
@@ -569,7 +590,7 @@ fn path(p: &syn::Path, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) -> Opti
             return v.clone();
         }
         if cx.props.contains_key(&name) {
-            return Some(Val { handle: cx.handles.contains(&name), json: json!({ "prop": name }) });
+            return Some(Val { handle: cx.handles.contains(&name), json: json!({ "prop": cx.json_name(&name) }) });
         }
         if name == "None" {
             cx.refuse(at, mode.code_kind(), "`None`: leave an optional prop unset instead", ident.span());
@@ -653,12 +674,15 @@ fn field(f: &syn::ExprField, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) -
             if scope.items.iter().any(|i| *i == name) {
                 return Some(Val::plain(json!({ "item": name, "field": member.to_string() })));
             }
+            if let Some(i) = scope.args.get(&name) {
+                return Some(Val::plain(json!({ "arg": i, "field": member.to_string() })));
+            }
         }
     }
     cx.refuse(
         at,
         mode.code_kind(),
-        format!("`{}`: only a loop item's field can be read", tokens(f)),
+        format!("`{}`: only a loop item's field can be read, or in a handler its payload's", tokens(f)),
         f.span(),
     );
     None

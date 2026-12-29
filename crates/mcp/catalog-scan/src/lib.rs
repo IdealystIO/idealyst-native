@@ -16,7 +16,7 @@
 //! 2. **Expand** every item a catalog macro is attached to —
 //!    `#[component]`, `#[lazy_component]`, `#[props]`,
 //!    `#[derive(IdealystSchema)]`, `#[derive(PropControl)]`,
-//!    `#[idealyst_tool]`, `recipe!`, `doc_scope!`, `stylesheet!`,
+//!    `#[idealyst_tool]`, `#[declarative_fn]`, `recipe!`, `doc_scope!`, `stylesheet!`,
 //!    `component_styles!` — by calling the macro's own expansion in
 //!    `runtime-macros-expand`, then process the output again, just as
 //!    rustc would (a `#[props]` struct's output still carries its
@@ -106,7 +106,7 @@ impl std::error::Error for ScanError {}
 
 /// The attribute macros the scan expands, by the last segment of the
 /// path they are written with (`#[component]`, `#[runtime_core::props]`).
-const ATTR_MACROS: &[&str] = &["component", "lazy_component", "props", "idealyst_tool"];
+const ATTR_MACROS: &[&str] = &["component", "lazy_component", "props", "idealyst_tool", "declarative_fn"];
 
 /// Every catalog entry type. A macro body naming one registers catalog
 /// entries by hand (`register_style_token!`, a recipe table), so it is
@@ -135,6 +135,8 @@ pub(crate) const CATALOG_TYPES: &[&str] = &[
     "DeclarativeVerdict",
     "ChoiceTypeEntry",
     "DeclarativeSheetEntry",
+    "DeclarativeFnEntry",
+    "DeclarativeCallsEntry",
     "StylePropertySetEntry",
     "GuideEntry",
     "SdkEntry",
@@ -657,6 +659,7 @@ impl Scanner<'_> {
                 "lazy_component" => runtime_macros_expand::lazy_component(args, input),
                 "props" => runtime_macros_expand::props(args, input),
                 "idealyst_tool" => runtime_macros_expand::idealyst_tool(args, input),
+                "declarative_fn" => runtime_macros_expand::declarative_fn(args, input),
                 _ => unreachable!("ATTR_MACROS"),
             };
             return self.expansion(out, &ctx.inside(line));

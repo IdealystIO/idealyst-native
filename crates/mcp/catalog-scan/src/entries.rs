@@ -18,8 +18,8 @@ use std::collections::HashMap;
 use mcp_catalog::{
     AnimationEntry, CatalogParts, ComponentEntry, EdgeRef, MethodEntry, ParamSpec, PropFieldSpec, PropsSchemaEntry,
     RecipeEntry, ScopeEntry, StyleAxisSpec, StyleOverrideSpec, StyleSlotSpec, StylesheetEntry, ToolEntry, TypeEntry,
-    TypeShape, ValueEntry, VariantSpec, ComponentStylesEntry, ChoiceTypeEntry, DeclarativeEntry, DeclarativeReason,
-    DeclarativeSheetEntry, DeclarativeVerdict,
+    TypeShape, ValueEntry, VariantSpec, ComponentStylesEntry, ChoiceTypeEntry, DeclarativeCallsEntry, DeclarativeEntry,
+    DeclarativeFnArg, DeclarativeFnEntry, DeclarativeReason, DeclarativeSheetEntry, DeclarativeVerdict,
 };
 
 /// Where an entry's `module_path!()` / `file!()` / `line!()` point: the
@@ -61,6 +61,8 @@ const SCANNED: &[&str] = &[
     "DeclarativeVerdict",
     "ChoiceTypeEntry",
     "DeclarativeSheetEntry",
+    "DeclarativeFnEntry",
+    "DeclarativeCallsEntry",
     "ExternalEntry",
 ];
 
@@ -233,6 +235,18 @@ pub fn add_submission(expr: &syn::Expr, site: &Site, parts: &mut CatalogParts) -
             module_path: f.str("module_path")?,
             name: f.str("name")?,
             json: f.str("json")?,
+        })),
+        "DeclarativeFnEntry" => parts.declarative_fns.push(leak(DeclarativeFnEntry {
+            module_path: f.str("module_path")?,
+            name: f.str("name")?,
+            action: f.str("action")?,
+            doc: f.str("doc")?,
+            args: f.list("args", |mut a| Ok(DeclarativeFnArg { name: a.str("name")?, ty: a.str("ty")? }))?,
+        })),
+        "DeclarativeCallsEntry" => parts.declarative_calls.push(leak(DeclarativeCallsEntry {
+            module_path: f.str("module_path")?,
+            name: f.str("name")?,
+            calls: f.str_list("calls")?,
         })),
         // `idealyst export`'s manifest, not part of the catalog document.
         "ExternalEntry" => {}

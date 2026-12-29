@@ -1,7 +1,7 @@
 //! Declarative components in the catalog (docs/specs/3868-design-primitives.md
 //! §7, §9.1).
 //!
-//! Four registrations, each its own entry type (the catalog's version
+//! Six registrations, each its own entry type (the catalog's version
 //! rule: new data is a new type, never a field on [`ComponentEntry`]):
 //!
 //! - [`DeclarativeVerdict`], for every `#[component]` in a catalog build:
@@ -12,7 +12,11 @@
 //! - [`ChoiceTypeEntry`], for a `#[derive(PropControl)]` enum: its keys,
 //!   which is how a choice prop's keys are known (D-18);
 //! - [`DeclarativeSheetEntry`], for a `component_styles!` or `stylesheet!`
-//!   whose rules are all data: its sheets in the format's shape.
+//!   whose rules are all data: its sheets in the format's shape;
+//! - [`DeclarativeFnEntry`], for a `#[declarative_fn]`: a function a
+//!   definition's handler may call, with its argument types;
+//! - [`DeclarativeCallsEntry`], for a component whose handlers call
+//!   functions: what they call, which the verdict looks up.
 //!
 //! The macro sees type names only, so a verdict and a definition carry
 //! placeholders that [`ResolvedCatalog::declarative_verdict`] and
@@ -27,6 +31,10 @@
 //! - `{"record_type": "TabItem"}` becomes `{"record": {field: type}}` from
 //!   the struct's `#[derive(IdealystSchema)]` [`TypeEntry`] (or a choice,
 //!   for a list of an enum); otherwise the verdict is `generic_type`;
+//! - a handler's `{"call": "save"}` holds the path as the source spells
+//!   it, and becomes the marked function's full path. A function or a
+//!   registered action no [`DeclarativeFnEntry`] lists makes the verdict
+//!   `function_not_declarative`;
 //! - a component node (`{"c": "Badge"}`) is resolved like a `composes`
 //!   edge and named by its full path; one whose own verdict is no gets
 //!   `"native": true`, a placement drawn through its compiled preview
@@ -104,6 +112,44 @@ pub struct DeclarativeSheetEntry {
     pub json: &'static str,
 }
 
+/// A `#[declarative_fn]`: a function a definition's handler may call
+/// (docs/specs/3868-design-primitives.md §8.6).
+#[derive(Debug)]
+pub struct DeclarativeFnEntry {
+    pub module_path: &'static str,
+    /// The function's name (`save_profile`).
+    pub name: &'static str,
+    /// The dotted name of a registered action (`toast.show`), or empty for
+    /// a function called by its path.
+    pub action: &'static str,
+    pub doc: &'static str,
+    pub args: &'static [DeclarativeFnArg],
+}
+
+/// One parameter of a [`DeclarativeFnEntry`].
+#[derive(Debug)]
+pub struct DeclarativeFnArg {
+    pub name: &'static str,
+    /// The format's type as JSON text (`"text"`, `{"list": "number"}`),
+    /// with the placeholders the module docs list.
+    pub ty: &'static str,
+}
+
+/// What a component's handlers call. Registered only for a component that
+/// lowers and calls something.
+#[derive(Debug)]
+pub struct DeclarativeCallsEntry {
+    pub module_path: &'static str,
+    /// The component's name.
+    pub name: &'static str,
+    /// A function's path as the source spells it (`save`,
+    /// `crate::actions::save`), or a registered action's dotted name
+    /// (`toast.show`).
+    pub calls: &'static [&'static str],
+}
+
+inventory::collect!(DeclarativeFnEntry);
+inventory::collect!(DeclarativeCallsEntry);
 inventory::collect!(DeclarativeEntry);
 inventory::collect!(DeclarativeVerdict);
 inventory::collect!(ChoiceTypeEntry);
@@ -189,6 +235,16 @@ pub fn choice_types() -> impl Iterator<Item = &'static ChoiceTypeEntry> {
     inventory::iter::<ChoiceTypeEntry>()
 }
 
+/// Every registered [`DeclarativeFnEntry`].
+pub fn declarative_fns() -> impl Iterator<Item = &'static DeclarativeFnEntry> {
+    inventory::iter::<DeclarativeFnEntry>()
+}
+
+/// Every registered [`DeclarativeCallsEntry`].
+pub fn declarative_calls() -> impl Iterator<Item = &'static DeclarativeCallsEntry> {
+    inventory::iter::<DeclarativeCallsEntry>()
+}
+
 /// A verdict with the catalog's resolution applied.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Verdict {
@@ -258,6 +314,21 @@ impl ResolvedCatalog {
                     reasons.push(VerdictReason { at: (*name).into(), kind: "generic_type".into(), message });
                 }
             }
+            let calls = self.declarative_calls().iter().find(|c| c.module_path == entry.module_path && c.name == entry.name);
+            for call in calls.into_iter().flat_map(|c| c.calls) {
+                match self.declarative_fn_named(call, entry.module_path) {
+                    None => reasons.push(VerdictReason {
+                        at: (*call).into(),
+                        kind: "function_not_declarative".into(),
+                        message: format!("a handler calls `{call}`, which no `#[declarative_fn]` marks"),
+                    }),
+                    Some(f) => {
+                        if let Err(message) = self.declarative_fn_args(f) {
+                            reasons.push(VerdictReason { at: (*call).into(), kind: "generic_type".into(), message });
+                        }
+                    }
+                }
+            }
         }
         Some(Verdict { declarative: reasons.is_empty(), reasons })
     }
@@ -274,6 +345,7 @@ impl ResolvedCatalog {
         self.resolve_types(&mut def, entry.module_path);
         if let Some(body) = def.get_mut("body") {
             self.resolve_nodes(body, entry);
+            self.resolve_calls(body, entry.module_path);
         }
         let own = crate::nearest_by_module(
             self.declarative_sheets().iter().copied().filter(|s| {
@@ -435,6 +507,84 @@ impl ResolvedCatalog {
         }
     }
 
+    /// Name every called function by its full path.
+    fn resolve_calls(&self, v: &mut Value, near: &str) {
+        match v {
+            Value::Array(a) => a.iter_mut().for_each(|x| self.resolve_calls(x, near)),
+            Value::Object(o) => {
+                if let Some(Value::String(path)) = o.get_mut("call") {
+                    if let Some(f) = self.declarative_fn_named(path, near) {
+                        *path = format!("{}::{}", f.module_path, f.name);
+                    }
+                }
+                o.values_mut().for_each(|x| self.resolve_calls(x, near));
+            }
+            _ => {}
+        }
+    }
+
+    /// The marked function a handler in the module `near` calls as `call`:
+    /// a registered action's dotted name, or a path as the source spells
+    /// it. A path matches the functions whose own path ends with it (less
+    /// `crate`, `self` and `super`); of several, the nearest.
+    pub fn declarative_fn_named(&self, call: &str, near: &str) -> Option<&'static DeclarativeFnEntry> {
+        let fns = self.declarative_fns().iter().copied();
+        if call.contains('.') {
+            return crate::nearest_by_module(fns.filter(|f| f.action == call), |f| f.module_path, near);
+        }
+        let (own_crate, segments): (bool, Vec<&str>) = (
+            matches!(call.split("::").next(), Some("crate" | "self" | "super")),
+            call.split("::").filter(|s| !matches!(*s, "crate" | "self" | "super")).collect(),
+        );
+        let (name, modules) = segments.split_last()?;
+        let fits = |f: &&'static DeclarativeFnEntry| {
+            let path: Vec<&str> = f.module_path.split("::").collect();
+            f.name == *name
+                && (!own_crate || crate::origin_crate(f.module_path) == crate::origin_crate(near))
+                && path.ends_with(modules)
+        };
+        // A re-exported function's module isn't in the path a caller
+        // spells (`toolkit::save` for `toolkit::actions::save`), so a path
+        // that ends no module still finds a function of the crate it
+        // starts with.
+        crate::nearest_by_module(fns.clone().filter(fits), |f| f.module_path, near).or_else(|| {
+            let krate = if own_crate { crate::origin_crate(near) } else { modules.first()? };
+            crate::nearest_by_module(
+                fns.filter(|f| f.name == *name && crate::origin_crate(f.module_path) == krate),
+                |f| f.module_path,
+                near,
+            )
+        })
+    }
+
+    /// The argument types of `f` in the format, choices and records
+    /// filled in; the message names one the catalog can't resolve.
+    pub fn declarative_fn_args(&self, f: &DeclarativeFnEntry) -> Result<Vec<Value>, String> {
+        fn placeholder(v: &Value) -> Option<&str> {
+            match v {
+                Value::Object(o) => ["choice_type", "record_type"]
+                    .iter()
+                    .find_map(|k| o.get(*k).and_then(Value::as_str))
+                    .or_else(|| o.values().find_map(placeholder)),
+                _ => None,
+            }
+        }
+        f.args
+            .iter()
+            .map(|a| {
+                let mut ty: Value = serde_json::from_str(a.ty).map_err(|e| format!("`{}`'s argument `{}`: {e}", f.name, a.name))?;
+                self.resolve_types(&mut ty, f.module_path);
+                match placeholder(&ty) {
+                    Some(name) => Err(format!(
+                        "`{}`'s argument `{}: {name}` has no model form: derive PropControl on an enum, IdealystSchema on a record",
+                        f.name, a.name
+                    )),
+                    None => Ok(ty),
+                }
+            })
+            .collect()
+    }
+
     /// The component a node's `c` names, resolved as the host's `composes`
     /// edge of that name.
     fn component_named(&self, c: &str, host: &ComponentEntry) -> Option<EntryRef> {
@@ -577,6 +727,72 @@ impl LeakFromJson for DeclarativeSheetEntry {
             module_path: leak(v["module_path"].as_str()?),
             name: leak(v["name"].as_str()?),
             json: leak(&sheets.to_string()),
+        })))
+    }
+}
+
+impl CatalogSlice for DeclarativeFnEntry {
+    const KEY: &'static str = "declarative_fns";
+
+    fn registered() -> Vec<&'static Self> {
+        declarative_fns().collect()
+    }
+
+    fn sort(v: &mut [&'static Self]) {
+        v.sort_by_key(|e| (e.module_path, e.name));
+    }
+
+    /// An argument's type is written as JSON, not as a string of it.
+    fn to_json(&self) -> Value {
+        let args: Vec<Value> = self
+            .args
+            .iter()
+            .map(|a| json!({ "name": a.name, "type": serde_json::from_str::<Value>(a.ty).unwrap_or(Value::Null) }))
+            .collect();
+        json!({ "module_path": self.module_path, "name": self.name, "action": self.action, "doc": self.doc, "args": args })
+    }
+}
+
+impl LeakFromJson for DeclarativeFnEntry {
+    fn from_json(v: &Value) -> Option<&'static Self> {
+        let args: Vec<DeclarativeFnArg> = v["args"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|a| Some(DeclarativeFnArg { name: leak(a["name"].as_str()?), ty: leak(&a["type"].to_string()) }))
+            .collect();
+        Some(Box::leak(Box::new(DeclarativeFnEntry {
+            module_path: leak(v["module_path"].as_str()?),
+            name: leak(v["name"].as_str()?),
+            action: leak(v["action"].as_str().unwrap_or("")),
+            doc: leak(v["doc"].as_str().unwrap_or("")),
+            args: Box::leak(args.into_boxed_slice()),
+        })))
+    }
+}
+
+impl CatalogSlice for DeclarativeCallsEntry {
+    const KEY: &'static str = "declarative_calls";
+
+    fn registered() -> Vec<&'static Self> {
+        declarative_calls().collect()
+    }
+
+    fn sort(v: &mut [&'static Self]) {
+        v.sort_by_key(|e| (e.module_path, e.name));
+    }
+
+    fn to_json(&self) -> Value {
+        json!({ "module_path": self.module_path, "name": self.name, "calls": self.calls })
+    }
+}
+
+impl LeakFromJson for DeclarativeCallsEntry {
+    fn from_json(v: &Value) -> Option<&'static Self> {
+        Some(Box::leak(Box::new(DeclarativeCallsEntry {
+            module_path: leak(v["module_path"].as_str()?),
+            name: leak(v["name"].as_str()?),
+            calls: leak_strs(&v["calls"]),
         })))
     }
 }
@@ -762,6 +978,79 @@ mod tests {
         assert_eq!(served["body"][0]["children"][0]["props"]["style"], json!({"sheet": "ButtonStyles.label"}), "not its own");
         assert_eq!(served["sheets"]["root"]["base"]["gap"], json!({"token": "layout-space-md"}));
         assert_eq!(served["sheets"]["title"], sheets["sheets"]["title"]);
+    }
+
+    /// A handler's calls are looked up in the marked functions: by the path
+    /// as spelled, nearest first, and by an action's dotted name. The
+    /// definition gets the full path; a function nothing marks, and one
+    /// whose argument has no model form, make the verdict no.
+    #[test]
+    fn a_called_function_resolves_to_its_marked_entry_or_refuses_the_component() {
+        let entry = |module_path: &'static str, name: &'static str, action: &'static str, args: &'static [DeclarativeFnArg]| {
+            &*Box::leak(Box::new(DeclarativeFnEntry { module_path, name, action, doc: "", args }))
+        };
+        static ID: [DeclarativeFnArg; 1] = [DeclarativeFnArg { name: "id", ty: "\"text\"" }];
+        static FORM: [DeclarativeFnArg; 1] = [DeclarativeFnArg { name: "form", ty: "{\"record_type\":\"Missing\"}" }];
+        let host = |name: &'static str, calls: &'static [&'static str], body: Value| {
+            let def = json!({ "format": 3, "kind": "component", "name": name, "body": [{ "id": "n0", "c": "pressable", "props": { "on_click": body } }] });
+            (
+                component(name, &[]),
+                verdict(name, true, &[]),
+                &*Box::leak(Box::new(DeclarativeEntry { module_path: "decl::ui", name, json: leak(&def.to_string()) })),
+                &*Box::leak(Box::new(DeclarativeCallsEntry { module_path: "decl::ui", name, calls })),
+            )
+        };
+        let hosts = [
+            host(
+                "Saver",
+                &["save", "crate::actions::save", "toast.show", "kit::save"],
+                json!([
+                    { "call": "save" },
+                    { "call": "crate::actions::save", "args": [{ "text": "x" }] },
+                    { "action": "toast.show" },
+                    { "call": "kit::save" }
+                ]),
+            ),
+            host("Unmarked", &["close"], json!({ "call": "close" })),
+            host("Formless", &["submit"], json!({ "call": "submit" })),
+        ];
+        let parts = CatalogParts {
+            components: hosts.iter().map(|h| h.0).collect(),
+            declarative_verdicts: hosts.iter().map(|h| h.1).collect(),
+            declarative: hosts.iter().map(|h| h.2).collect(),
+            declarative_calls: hosts.iter().map(|h| h.3).collect(),
+            declarative_fns: vec![
+                entry("decl::ui::helpers", "save", "", &[]),
+                entry("decl::actions", "save", "", &ID),
+                // Re-exported at `kit`'s root, which is how it is called.
+                entry("kit::db::writes", "save", "", &[]),
+                entry("toaster", "show", "toast.show", &ID),
+                entry("decl::ui", "submit", "", &FORM),
+            ],
+            ..Default::default()
+        };
+        let doc = parts.to_json();
+        assert_eq!(CatalogParts::from_json(&doc).unwrap().to_json(), doc, "the slices round-trip");
+        let cat = ResolvedCatalog::build_from_json(&doc.to_string()).unwrap();
+        let find = |name: &str| *cat.entries().iter().find(|e| e.name == name).unwrap();
+
+        let def = cat.declarative_definition(find("Saver")).expect("every call is marked");
+        assert_eq!(
+            def["body"][0]["props"]["on_click"],
+            json!([
+                { "call": "decl::ui::helpers::save" },
+                { "call": "decl::actions::save", "args": [{ "text": "x" }] },
+                { "action": "toast.show" },
+                { "call": "kit::db::writes::save" }
+            ])
+        );
+        let reason = |name: &str| {
+            let v = cat.declarative_verdict(find(name)).unwrap();
+            assert!(!v.declarative, "{name}");
+            (v.reasons[0].at.clone(), v.reasons[0].kind.clone())
+        };
+        assert_eq!(reason("Unmarked"), ("close".into(), "function_not_declarative".into()));
+        assert_eq!(reason("Formless"), ("submit".into(), "generic_type".into()));
     }
 
     /// `attach_sheets` joins only the `component_styles!` named like the

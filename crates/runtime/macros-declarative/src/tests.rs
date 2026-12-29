@@ -228,7 +228,12 @@ fn each_reason_kind_has_a_refusal() {
     // the catalog's resolver. Here the prop records its type for both.
     let l = lower(quote! { fn A(size: Size) -> Element { ui! { view() } } }).unwrap();
     assert_eq!(l.choice_types.iter().map(|c| (c.at.as_str(), c.name.as_str())).collect::<Vec<_>>(), [("size", "Size")]);
-    assert_eq!(ReasonKind::ALL.len(), 16);
+    // `function_not_declarative` is decided the same way: by the check the
+    // macro emits per called function, and by the catalog's list of marked
+    // ones. The lowering records what is called.
+    let l = lower(quote! { fn A() -> Element { ui! { button(on_click = [actions::save(), action::toast::show("x"), actions::save()]) } } }).unwrap();
+    assert_eq!(l.calls.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["actions::save", "toast.show"]);
+    assert_eq!(ReasonKind::ALL.len(), 17);
     for k in ReasonKind::ALL {
         assert_eq!(ReasonKind::parse(k.as_str()), Some(k));
     }
@@ -262,11 +267,12 @@ fn graphics_and_when_are_refused_primitives() {
     assert_eq!(kinds(quote! { fn A() -> Element { ui! { graphics() } } }), [ReasonKind::Handle]);
 }
 
-/// §5.7: emit with a computed argument, pass-through arguments, an event
-/// argument from a loop item, navigate, open_url, a registered action
-/// (listed in `uses`) and a slot fn.
+/// The one-call closures of older components (§5.7): emit with a computed
+/// argument, an event argument from a loop item, navigate, open_url, a
+/// registered action (listed in `uses`) and a call; and a callback prop
+/// passed on by name.
 #[test]
-fn events_lower_to_actions() {
+fn closures_and_callback_props_lower_to_actions() {
     let def = ok(quote! {
         fn Tabs(tabs: Vec<TabItem>, active: String, on_change: Rc<dyn Fn(String)>, on_toggle: Rc<dyn Fn(bool)>,
                 #[prop(default = false)] checked: bool, url: String) -> Element {
@@ -297,11 +303,11 @@ fn events_lower_to_actions() {
     assert_eq!(press["on_click"], json!({"emit": "on_change", "args": [{"item": "tab", "field": "id"}]}));
     assert_eq!(press["a11y_role"], json!({"choice": "Tab"}));
     assert_eq!(press["style"]["axes"]["active"], json!({"eq": [{"prop": "active"}, {"item": "tab", "field": "id"}]}));
-    assert_eq!(kids[1]["props"]["on_change"], json!({"emit": "on_toggle", "args": [{"arg": 0}]}));
+    assert_eq!(kids[1]["props"]["on_change"], json!({"emit": "on_toggle"}));
     assert_eq!(kids[2]["props"]["on_click"], json!({"navigate": "settings"}));
     assert_eq!(kids[3]["props"]["on_click"], json!({"open_url": {"prop": "url"}}));
     assert_eq!(kids[4]["props"]["on_click"], json!({"action": "toast.show", "args": [{"text": "saved"}]}));
-    assert_eq!(kids[5]["props"]["on_click"], json!({"slot_fn": "save_profile"}));
+    assert_eq!(kids[5]["props"]["on_click"], json!({"call": "save_profile"}));
     assert_eq!(kids[6]["props"]["on_click"], json!({"emit": "on_toggle", "args": [{"not": {"prop": "checked"}}]}));
     assert_eq!(def["uses"], json!(["toast.show"]));
     assert_eq!(prop(&def, "tabs")["type"], json!({"list": {"record_type": "TabItem"}}));
@@ -314,7 +320,197 @@ fn a_handler_doing_two_things_is_refused() {
         fn A(on_a: Rc<dyn Fn()>) -> Element { ui! { button(on_click = move || { on_a(); on_a() }) } }
     });
     assert_eq!(r[0].1, ReasonKind::CodeExpression);
-    assert!(r[0].2.contains("more than one call"), "{}", r[0].2);
+    assert!(r[0].2.contains("write the calls as a list"), "{}", r[0].2);
+}
+
+/// Each row of 5.13's handler table, on `Event` props (§9.4 "Events").
+#[test]
+fn a_handler_written_as_data_lowers_to_its_actions() {
+    let def = ok(quote! {
+        fn Row(
+            #[prop(default = false)] checked: bool,
+            id: String,
+            url: String,
+            #[prop(updates = checked)] change: Event<bool>,
+            remove: Event<()>,
+            #[prop(args(id, name))] rename: Event<(String, String)>,
+            #[prop(args(x, y))] moved: Event<(f32, f32)>,
+            #[prop(required)] picked: Event<String>,
+            on_form: Event<SignupForm>,
+        ) -> Element {
+            ui! {
+                view {
+                    pressable(on_click = remove)
+                    pressable(on_click = change(checked.not()))
+                    toggle(value = checked, on_change = change)
+                    toggle(value = checked, on_change = change(payload))
+                    text_input(value = id, on_change = rename(id, payload))
+                    Pad(on_dragged = moved(payload.1, payload.0))
+                    Pad(on_dragged = moved(payload))
+                    SignupBox(on_submit = picked(payload.id))
+                    button(label = "Save", on_click = actions::save(id))
+                    button(label = "Go", on_click = navigate("settings"))
+                    button(label = "Web", on_click = open_url(url))
+                    button(label = "Toast", on_click = action::toast::show("Saved"))
+                    button(label = "Both", on_click = [actions::save(id), remove, change(true)])
+                    SignupBox(on_submit = on_form)
+                    pressable(on_click = [])
+                }
+            }
+        }
+    });
+    let kids = def["body"][0]["children"].as_array().unwrap();
+    let on = |i: usize, prop: &str| kids[i]["props"][prop].clone();
+    assert_eq!(on(0, "on_click"), json!({"emit": "on_remove"}));
+    assert_eq!(on(1, "on_click"), json!({"emit": "on_change", "args": [{"not": {"prop": "checked"}}]}));
+    assert_eq!(on(2, "on_change"), json!({"emit": "on_change"}), "named alone, the payload is passed through");
+    assert_eq!(on(3, "on_change"), json!({"emit": "on_change", "args": [{"arg": 0}]}));
+    assert_eq!(on(4, "on_change"), json!({"emit": "on_rename", "args": [{"prop": "id"}, {"arg": 0}]}));
+    assert_eq!(on(5, "on_dragged"), json!({"emit": "on_moved", "args": [{"arg": 1}, {"arg": 0}]}));
+    assert_eq!(on(6, "on_dragged"), json!({"emit": "on_moved"}), "a tuple given whole");
+    assert_eq!(on(7, "on_submit"), json!({"emit": "on_picked", "args": [{"arg": 0, "field": "id"}]}));
+    assert_eq!(on(8, "on_click"), json!({"call": "actions::save", "args": [{"prop": "id"}]}));
+    assert_eq!(on(9, "on_click"), json!({"navigate": "settings"}));
+    assert_eq!(on(10, "on_click"), json!({"open_url": {"prop": "url"}}));
+    assert_eq!(on(11, "on_click"), json!({"action": "toast.show", "args": [{"text": "Saved"}]}));
+    assert_eq!(
+        on(12, "on_click"),
+        json!([
+            {"call": "actions::save", "args": [{"prop": "id"}]},
+            {"emit": "on_remove"},
+            {"emit": "on_change", "args": [{"bool": true}]}
+        ])
+    );
+    assert_eq!(on(13, "on_submit"), json!({"emit": "on_form"}));
+    assert_eq!(on(14, "on_click"), json!([]));
+    assert_eq!(def["uses"], json!(["toast.show"]));
+
+    assert_eq!(
+        prop(&def, "on_change"),
+        &json!({"name": "on_change", "type": {"event": ["bool"]}, "optional": true, "updates": "checked"})
+    );
+    assert_eq!(prop(&def, "on_remove"), &json!({"name": "on_remove", "type": {"event": []}, "optional": true}));
+    assert_eq!(
+        prop(&def, "on_moved"),
+        &json!({"name": "on_moved", "type": {"event": ["number", "number"]}, "optional": true, "args": ["x", "y"]})
+    );
+    assert_eq!(prop(&def, "on_picked"), &json!({"name": "on_picked", "type": {"event": ["text"]}}), "required");
+    assert_eq!(prop(&def, "on_form")["type"], json!({"event": [{"record_type": "SignupForm"}]}));
+}
+
+/// The closure spelling of a call is the same data as the call.
+#[test]
+fn a_closure_lowers_to_what_its_call_does() {
+    let body = |handler: proc_macro2::TokenStream| {
+        ok(quote! {
+            fn A(id: String, rename: Event<(String, String)>, picked: Event<String>, remove: Event<()>) -> Element {
+                ui! { Field(on_change = #handler) }
+            }
+        })["body"][0]["props"]["on_change"]
+            .clone()
+    };
+    for (closure, data) in [
+        (quote!(move |v| rename(id, v)), quote!(rename(id, payload))),
+        (quote!(move |a, b| rename(b, a)), quote!(rename(payload.1, payload.0))),
+        (quote!(move |form| picked(form.id)), quote!(picked(payload.id))),
+        (quote!(move |_| remove()), quote!(remove())),
+        (quote!(move || save(id)), quote!(save(id))),
+        (quote!(move |v| { app::save(v) }), quote!(app::save(payload))),
+        (quote!(move || {}), quote!([])),
+        (quote!(handler!(picked(payload))), quote!(picked(payload))),
+    ] {
+        assert_eq!(body(closure.clone()), body(data.clone()), "`{closure}` and `{data}`");
+    }
+}
+
+/// An event's `is_set()` is a condition; a callback prop's is `if let`,
+/// through whose name the event is still called.
+#[test]
+fn an_events_is_set_is_a_condition() {
+    let def = ok(quote! {
+        fn A(open: bool, remove: Event<()>, on_close: Option<Rc<dyn Fn()>>) -> Element {
+            ui! {
+                view {
+                    if remove.is_set() { pressable(on_click = remove) }
+                    if open.and(remove.is_set()) { pressable(on_click = remove()) }
+                    if let Some(close) = on_close { pressable(on_click = close) }
+                }
+            }
+        }
+    });
+    let kids = &def["body"][0]["children"];
+    assert_eq!(kids[0]["if"], json!({"is_set": {"prop": "on_remove"}}));
+    assert_eq!(kids[1]["if"], json!({"and": [{"prop": "open"}, {"is_set": {"prop": "on_remove"}}]}));
+    assert_eq!(kids[2]["if"], json!({"is_set": {"prop": "on_close"}}));
+    for i in 0..3 {
+        let event = if i == 2 { "on_close" } else { "on_remove" };
+        assert_eq!(kids[i]["then"][0]["props"]["on_click"], json!({"emit": event}));
+    }
+}
+
+/// What a handler can't hold, and what it says instead. The state actions'
+/// spellings are pass 2's, never a function's (D-56).
+#[test]
+fn handlers_that_are_not_data_are_refused() {
+    let refusal = |handler: proc_macro2::TokenStream| {
+        let r = refused(quote! {
+            fn A(open: bool, tabs: Vec<Tab>, change: Event<bool>, moved: Event<(f32, f32)>, remove: Event<()>) -> Element {
+                ui! { Field(on_change = #handler) }
+            }
+        });
+        assert_eq!(r.len(), 1, "{handler}: {r:?}");
+        (r[0].1, r[0].2.clone())
+    };
+    for (handler, kind, says) in [
+        (quote!(open.toggle()), ReasonKind::NeedsSignals, "pass 2"),
+        (quote!(query.set(payload)), ReasonKind::NeedsSignals, "pass 2"),
+        (quote!([remove, open.toggle()]), ReasonKind::NeedsSignals, "pass 2"),
+        (quote!(move |v| query.set(v)), ReasonKind::NeedsSignals, "pass 2"),
+        (quote!(change.emit(true)), ReasonKind::CodeExpression, "call the event itself: `change(…)`"),
+        (quote!(save), ReasonKind::CodeExpression, "write a function's call: `save()`"),
+        (quote!(open), ReasonKind::CodeExpression, "a value, not a handler"),
+        (quote!(payload), ReasonKind::CodeExpression, "what the event carries"),
+        (quote!(change()), ReasonKind::CodeExpression, "carries one value"),
+        (quote!(remove(true)), ReasonKind::CodeExpression, "carries nothing"),
+        (quote!(moved(1.0)), ReasonKind::CodeExpression, "carries 2 values"),
+        (quote!(change(payload.not())), ReasonKind::CodeExpression, "without it"),
+        (quote!(change(payload.a.b)), ReasonKind::CodeExpression, "without it"),
+        (quote!(change(open.get())), ReasonKind::ReactiveRead, "reads a reactive value once"),
+        (quote!([remove, [remove]]), ReasonKind::CodeExpression, "no other list"),
+        (quote!([move || remove()]), ReasonKind::CodeExpression, "a closure in a list"),
+        (quote!(navigate(route)), ReasonKind::CodeExpression, "route id literal"),
+        (quote!(save::<u8>()), ReasonKind::CodeExpression, "by its path"),
+        (quote!(if open { remove } else { change }), ReasonKind::CodeExpression, "a handler is an event"),
+    ] {
+        let (got, message) = refusal(handler.clone());
+        assert_eq!(got, kind, "{handler}: {message}");
+        assert!(message.contains(says), "{handler}: {message}");
+    }
+}
+
+/// `handler!` goes around each event value of the `ui!` body, in nodes at any
+/// depth and in slots, and nothing else changes.
+#[test]
+fn the_macro_puts_handler_around_each_event_value() {
+    let wrapped = |body: proc_macro2::TokenStream| {
+        let mut block: syn::Block = syn::parse2(quote!({ #body })).unwrap();
+        crate::action::wrap_handlers(&mut block);
+        quote!(#block).to_string().replace(' ', "")
+    };
+    let out = wrapped(quote! {
+        let on_x = a;
+        ui! {
+            view(gap = 4.0, on_layout = [save(id), close], style = S::root()) {
+                if on_change == other { Row(on_change = change(checked.not()), header = ui! { pressable(on_click = remove) }) }
+                toggle(on_change = move |v| change(v))
+                toggle(on_change = handler!(change))
+            }
+        }
+    });
+    assert!(out.contains("leton_x=a;"), "{out}");
+    assert!(out.contains("view(gap=4.0,on_layout=handler!([save(id),close]),style=S::root())"), "{out}");
+    assert!(out.contains("ifon_change==other{Row(on_change=handler!(change(checked.not())),header=ui!{pressable(on_click=handler!(remove))})}"), "{out}");
+    assert!(out.contains("toggle(on_change=move|v|change(v))toggle(on_change=handler!(change))"), "{out}");
 }
 
 /// §5.3: slots placed by name, `if let Some(x) = slot`, a component's

@@ -10,6 +10,7 @@
 //! | `children`, a slot prop | `{"id", "slot": "children"}` |
 //! | `if c { … } else { … }` | `{"id", "if", "then", "else"}` |
 //! | `if let Some(x) = opt { … }` | `{"id", "if": {"is_set": opt}, "then"}`, `x` read as `opt` |
+//! | `if remove.is_set() { … }` (an event) | `{"id", "if": {"is_set": {"prop": "on_remove"}}, "then"}` |
 //! | `match size { Size::Sm => … , _ => … }` | `{"id", "match", "arms": {"sm": …, "_": …}}` (arms by choice key) |
 //! | `for tab in tabs, key = tab.id { … }` | `{"id", "for", "as", "key", "body"}` |
 //!
@@ -30,7 +31,7 @@ use syn::spanned::Spanned;
 use syn::{Expr, Pat, Stmt};
 
 use crate::value::{self, tokens, Mode, Val};
-use crate::{action, not_data, sheet, ChoiceUse, Reason, ReasonKind};
+use crate::{action, not_data, sheet, ChoiceUse, FnUse, Reason, ReasonKind};
 
 /// What a prop is to the body.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,7 +47,12 @@ pub enum PropRole {
 /// The lowering's state for one component.
 pub struct Cx {
     pub component: String,
+    /// By parameter name. An event's parameter is not its name in the
+    /// definition ([`Cx::json_name`]).
     pub props: BTreeMap<String, PropRole>,
+    /// What the definition calls each prop whose parameter has another
+    /// name: `change: Event<bool>` is `on_change`.
+    pub renamed: BTreeMap<String, String>,
     /// The props that are `Reactive` handles in the body (`props`' module
     /// docs), which only combinators may build an expression from.
     pub handles: BTreeSet<String>,
@@ -58,6 +64,8 @@ pub struct Cx {
     pub reasons: Vec<Reason>,
     /// Registered actions the body calls (`toast.show`), in first-use order.
     pub uses: Vec<String>,
+    /// Functions the body's handlers call, each once.
+    pub calls: Vec<FnUse>,
     pub choice_types: Vec<ChoiceUse>,
     pub record_types: Vec<String>,
     /// The styles types the body's style bindings name (`BadgeStyles`).
@@ -70,11 +78,13 @@ impl Cx {
         Cx {
             component: component.to_string(),
             props: BTreeMap::new(),
+            renamed: BTreeMap::new(),
             handles: BTreeSet::new(),
             lets: HashMap::new(),
             let_types: HashMap::new(),
             reasons: Vec::new(),
             uses: Vec::new(),
+            calls: Vec::new(),
             choice_types: Vec::new(),
             record_types: Vec::new(),
             style_types: Vec::new(),
@@ -84,6 +94,19 @@ impl Cx {
 
     pub fn refuse(&mut self, at: &str, kind: ReasonKind, message: impl Into<String>, span: Span) {
         self.reasons.push(Reason::new(at, kind, message, span));
+    }
+
+    /// The name the definition gives the prop whose parameter is `param`.
+    pub fn json_name<'a>(&'a self, param: &'a str) -> &'a str {
+        self.renamed.get(param).map_or(param, String::as_str)
+    }
+
+    /// Record a call to the function at `path`, which the definition writes
+    /// as `name`.
+    pub fn calls_fn(&mut self, name: &str, path: &syn::Path) {
+        if !self.calls.iter().any(|c| c.name == name) {
+            self.calls.push(FnUse { name: name.to_string(), path: path.clone() });
+        }
     }
 
     fn id(&mut self) -> String {

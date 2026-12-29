@@ -67,6 +67,10 @@ pub struct CatalogParts {
     pub choice_types: Vec<&'static crate::ChoiceTypeEntry>,
     /// Lowered `component_styles!`/`stylesheet!` sheets.
     pub declarative_sheets: Vec<&'static crate::DeclarativeSheetEntry>,
+    /// Every `#[declarative_fn]`.
+    pub declarative_fns: Vec<&'static crate::DeclarativeFnEntry>,
+    /// What components' handlers call.
+    pub declarative_calls: Vec<&'static crate::DeclarativeCallsEntry>,
 }
 
 /// One component's preview controls ([`crate::PreviewControlsEntry`]), as
@@ -139,6 +143,8 @@ impl CatalogParts {
             declarative_verdicts: crate::declarative_verdicts().collect(),
             choice_types: crate::choice_types().collect(),
             declarative_sheets: crate::declarative_sheets().collect(),
+            declarative_fns: crate::declarative_fns().collect(),
+            declarative_calls: crate::declarative_calls().collect(),
         }
     }
 
@@ -225,6 +231,8 @@ impl CatalogParts {
             declarative_verdicts: read(value),
             choice_types: read(value),
             declarative_sheets: read(value),
+            declarative_fns: read(value),
+            declarative_calls: read(value),
         })
     }
 
@@ -259,6 +267,8 @@ impl CatalogParts {
             declarative_verdicts,
             choice_types,
             declarative_sheets,
+            declarative_fns,
+            declarative_calls,
         } = other;
         self.components.extend(components);
         self.props_schemas.extend(props_schemas);
@@ -286,6 +296,8 @@ impl CatalogParts {
         self.declarative_verdicts.extend(declarative_verdicts);
         self.choice_types.extend(choice_types);
         self.declarative_sheets.extend(declarative_sheets);
+        self.declarative_fns.extend(declarative_fns);
+        self.declarative_calls.extend(declarative_calls);
     }
 
     /// [`extend`](Self::extend), but `other` wins: an entry of `self`
@@ -321,6 +333,8 @@ impl CatalogParts {
         drop_same(&mut self.declarative_verdicts, &other.declarative_verdicts, |e| (e.module_path, e.name));
         drop_same(&mut self.choice_types, &other.choice_types, |e| (e.module_path, e.name));
         drop_same(&mut self.declarative_sheets, &other.declarative_sheets, |e| (e.module_path, e.name));
+        drop_same(&mut self.declarative_fns, &other.declarative_fns, |e| (e.module_path, e.name));
+        drop_same(&mut self.declarative_calls, &other.declarative_calls, |e| (e.module_path, e.name));
         self.controls.retain(|c| !other.controls.iter().any(|o| o.module_path == c.module_path && o.name == c.name));
         self.extend(other);
     }
@@ -381,6 +395,8 @@ impl CatalogParts {
             "declarative_verdicts": write(&self.declarative_verdicts),
             "choice_types": write(&self.choice_types),
             "declarative_sheets": write(&self.declarative_sheets),
+            "declarative_fns": write(&self.declarative_fns),
+            "declarative_calls": write(&self.declarative_calls),
         })
     }
 }

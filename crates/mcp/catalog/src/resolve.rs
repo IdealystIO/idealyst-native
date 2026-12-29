@@ -141,6 +141,8 @@ pub struct ResolvedCatalog {
     declarative_verdicts: Vec<&'static crate::DeclarativeVerdict>,
     choice_types: Vec<&'static crate::ChoiceTypeEntry>,
     declarative_sheets: Vec<&'static crate::DeclarativeSheetEntry>,
+    declarative_fns: Vec<&'static crate::DeclarativeFnEntry>,
+    declarative_calls: Vec<&'static crate::DeclarativeCallsEntry>,
 }
 
 impl ResolvedCatalog {
@@ -172,6 +174,8 @@ impl ResolvedCatalog {
         cat.declarative_verdicts = crate::declarative_verdicts().collect();
         cat.choice_types = crate::choice_types().collect();
         cat.declarative_sheets = crate::declarative_sheets().collect();
+        cat.declarative_fns = crate::declarative_fns().collect();
+        cat.declarative_calls = crate::declarative_calls().collect();
         cat
     }
 
@@ -232,6 +236,8 @@ impl ResolvedCatalog {
         cat.declarative_verdicts = slice_vec::<crate::DeclarativeVerdict>(&value);
         cat.choice_types = slice_vec::<crate::ChoiceTypeEntry>(&value);
         cat.declarative_sheets = slice_vec::<crate::DeclarativeSheetEntry>(&value);
+        cat.declarative_fns = slice_vec::<crate::DeclarativeFnEntry>(&value);
+        cat.declarative_calls = slice_vec::<crate::DeclarativeCallsEntry>(&value);
         Ok(cat)
     }
 
@@ -369,6 +375,16 @@ impl ResolvedCatalog {
     /// [`ResolvedCatalog::declarative_sheet_json`] for the resolved one).
     pub fn declarative_sheets(&self) -> &[&'static crate::DeclarativeSheetEntry] {
         &self.declarative_sheets
+    }
+    /// Every `#[declarative_fn]`: the functions a definition's handlers may
+    /// call (see [`ResolvedCatalog::declarative_fn_args`] for the resolved
+    /// argument types).
+    pub fn declarative_fns(&self) -> &[&'static crate::DeclarativeFnEntry] {
+        &self.declarative_fns
+    }
+    /// What components' handlers call, as the source spells it.
+    pub fn declarative_calls(&self) -> &[&'static crate::DeclarativeCallsEntry] {
+        &self.declarative_calls
     }
     pub fn values(&self) -> &[&'static crate::ValueEntry] {
         &self.values

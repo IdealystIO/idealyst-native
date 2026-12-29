@@ -1,0 +1,11 @@
+error: #[declarative_fn] returns nothing: a handler calls it, and nothing answers a handler. Give the outcome back to the component as props
+ --> tests/declarative_ui/declarative_fn_marker.rs:6:29
+  |
+6 | pub fn money(cents: u32) -> String {
+  |                             ^^^^^^
+
+error: #[declarative_fn] argument `done`: the type `std::rc::Rc < dyn Fn() >` has no model form
+  --> tests/declarative_ui/declarative_fn_marker.rs:11:20
+   |
+11 | pub fn later(done: std::rc::Rc<dyn Fn()>) {
+   |                    ^^^

@@ -37,8 +37,9 @@ mod sdks;
 
 pub mod declarative;
 pub use declarative::{
-    attach_sheets, choice_types, declarative_entries, declarative_sheets, declarative_verdicts, ChoiceTypeEntry,
-    DeclarativeEntry, DeclarativeReason, DeclarativeSheetEntry, DeclarativeVerdict, Verdict, VerdictReason,
+    attach_sheets, choice_types, declarative_calls, declarative_entries, declarative_fns, declarative_sheets,
+    declarative_verdicts, ChoiceTypeEntry, DeclarativeCallsEntry, DeclarativeEntry, DeclarativeFnArg, DeclarativeFnEntry,
+    DeclarativeReason, DeclarativeSheetEntry, DeclarativeVerdict, Verdict, VerdictReason,
 };
 
 /// A single composition edge emitted by `#[component]` when it walked

@@ -19,7 +19,7 @@ description = "Lowering of an idealyst #[component] fn to the declarative format
 # The `ui!` parser and the primitive tag table: the body is read with the
 # same parser the macro expands it with.
 runtime-macros-parse = { workspace = true }
-syn = { version = "2", features = ["full", "visit", "extra-traits"] }
+syn = { version = "2", features = ["full", "visit", "visit-mut", "extra-traits"] }
 quote = "1"
 proc-macro2 = { version = "1", features = ["span-locations"] }
 serde_json = { workspace = true }

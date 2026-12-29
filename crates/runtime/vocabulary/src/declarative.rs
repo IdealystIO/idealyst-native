@@ -12,6 +12,10 @@
 //!   `component_styles!` implements it when every slot's rules are data,
 //!   and a binding to one that isn't fails with `sheet_not_data`'s
 //!   message.
+//! - [`DeclarativeFn`]: a function a handler calls. `#[declarative_fn]`
+//!   puts a [`MarkedFn`] constant in the module it adds beside the
+//!   function, and a call to a function without one fails with
+//!   `function_not_declarative`'s message, at the call.
 //!
 //! Always on, unlike `previews`: the gate runs in every build that
 //! compiles a `#[component(declarative)]`, not only design-live ones.
@@ -40,3 +44,30 @@ pub trait DeclarativeChoice {}
     note = "a declarative component's sheets hold literal values and token reads (`t.group.token()`); no `extend(…)` hooks, no computed values, and every axis has a `#[default]`"
 )]
 pub trait DeclarativeSheets {}
+
+/// What a function a declarative handler calls must be: marked
+/// `#[declarative_fn]` (docs/specs/3868-design-primitives.md §8.6).
+///
+/// A macro sees a call's path and not the function's attributes, so the
+/// check goes through names: the marker adds a module of the function's
+/// name holding [`MarkedFn`] as `__IDEALYST_DECLARATIVE_FN`, and
+/// `#[component(declarative)]` reads that constant beside each function it
+/// calls, with [`UnmarkedFn`] standing in where there is no such module.
+#[diagnostic::on_unimplemented(
+    message = "a declarative component calls a function that isn't marked `#[declarative_fn]` (function_not_declarative)",
+    label = "not a `#[declarative_fn]`",
+    note = "put `#[declarative_fn]` on the function, and import it by name or call it by path"
+)]
+pub trait DeclarativeFn {}
+
+/// The constant `#[declarative_fn]` puts beside a function.
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct MarkedFn;
+
+impl DeclarativeFn for MarkedFn {}
+
+/// What the check reads for a function with no marker.
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct UnmarkedFn;

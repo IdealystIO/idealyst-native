@@ -28,6 +28,10 @@
 //!   fails to compile with `choice type not enumerable` (D-18);
 //! - a record type's fields: `{"record_type": "TabItem"}`, filled from the
 //!   struct's `#[derive(IdealystSchema)]` entry;
+//! - a called function's full path, and whether it is marked
+//!   (`{"call": "save"}`, as the source spells it). The macro emits a
+//!   check per function here too ([`Lowered::calls`]), which fails with
+//!   `function_not_declarative`;
 //! - whether a component placed in the body is declarative itself or a
 //!   native placement (`"native": true`, D-16).
 //!
@@ -103,11 +107,13 @@ pub enum ReasonKind {
     /// A prop handle given to a primitive prop that is read once, at mount
     /// (D-38).
     SetOnceReactive,
+    /// A handler that calls a function without `#[declarative_fn]` (D-49).
+    FunctionNotDeclarative,
 }
 
 impl ReasonKind {
     /// Every kind, in §7's order.
-    pub const ALL: [ReasonKind; 16] = [
+    pub const ALL: [ReasonKind; 17] = [
         ReasonKind::Shape,
         ReasonKind::NeedsSignals,
         ReasonKind::Handle,
@@ -124,6 +130,7 @@ impl ReasonKind {
         ReasonKind::Animation,
         ReasonKind::ReactiveRead,
         ReasonKind::SetOnceReactive,
+        ReasonKind::FunctionNotDeclarative,
     ];
 
     /// The kind as the catalog and MCP spell it (`needs_signals`).
@@ -145,6 +152,7 @@ impl ReasonKind {
             ReasonKind::Animation => "animation",
             ReasonKind::ReactiveRead => "reactive_read",
             ReasonKind::SetOnceReactive => "set_once_reactive",
+            ReasonKind::FunctionNotDeclarative => "function_not_declarative",
         }
     }
 
@@ -187,6 +195,17 @@ pub struct ChoiceUse {
     pub name: String,
 }
 
+/// A function a handler calls, which the macro checks is marked
+/// `#[declarative_fn]`.
+#[derive(Clone, Debug)]
+pub struct FnUse {
+    /// As the definition writes it: the path as spelled
+    /// (`actions::save`), or a registered action's name (`toast.show`).
+    pub name: String,
+    /// The path the source calls.
+    pub path: syn::Path,
+}
+
 /// A component that lowers.
 #[derive(Clone, Debug)]
 pub struct Lowered {
@@ -199,6 +218,8 @@ pub struct Lowered {
     /// Every styles type a style binding names (`BadgeStyles`), whose
     /// sheets must be data.
     pub style_types: Vec<syn::Path>,
+    /// Every function a handler calls, `navigate` and `open_url` aside.
+    pub calls: Vec<FnUse>,
 }
 
 /// Lower `item` (the fn as the author wrote it) to its definition.
@@ -236,6 +257,7 @@ pub fn lower_component(item: &syn::ItemFn, attr_defaults: &[(String, syn::Expr)]
         choice_types: cx.choice_types,
         record_types: cx.record_types,
         style_types: cx.style_types,
+        calls: cx.calls,
     })
 }
 
@@ -259,13 +281,15 @@ pub fn doc_text(attrs: &[syn::Attribute]) -> String {
 
 /// What `#[component(declarative)]` adds to the component's expansion: one
 /// compile error per [`Reason`], spanned where the reason points, or, when
-/// the component lowers, a trait-bound check per choice prop type and per
-/// styles type its style bindings name:
+/// the component lowers, a trait-bound check per choice prop type, per
+/// styles type its style bindings name and per function its handlers call:
 /// - a choice type that can't list its keys fails with `choice type not
 ///   enumerable: derive PropControl` (D-18);
 /// - a styles type whose sheets aren't all data fails with
 ///   `sheet_not_data` (the `component_styles!` implements
-///   `DeclarativeSheets` only when [`sheet::check`] passes).
+///   `DeclarativeSheets` only when [`sheet::check`] passes);
+/// - a function without `#[declarative_fn]` fails with
+///   `function_not_declarative` ([`marked_check`]).
 ///
 /// Each message is the trait's `on_unimplemented`. The checks name
 /// `::runtime_vocabulary::declarative::…`, which the macro's path retarget
@@ -307,7 +331,41 @@ pub fn gate(component: &str, lowering: &Result<Lowered, Vec<Reason>>) -> proc_ma
                     };
                 }
             });
-            choices.chain(sheets).collect()
+            choices.chain(sheets).chain(lowered.calls.iter().map(|c| marked_check(&c.path))).collect()
         }
+    }
+}
+
+/// A check that the function at `path` is marked `#[declarative_fn]`.
+///
+/// The marker's constant is in a module of the function's name, beside the
+/// function. For `actions::save`, `use actions::*` in a block brings that
+/// module in over one of the same name in the block around it, which holds
+/// `UnmarkedFn`; without a marker the outer one is what the name finds.
+fn marked_check(path: &syn::Path) -> proc_macro2::TokenStream {
+    let span = syn::spanned::Spanned::span(path);
+    let mut beside: Vec<syn::Ident> = path.segments.iter().map(|s| s.ident.clone()).collect();
+    let Some(name) = beside.pop() else { return Default::default() };
+    // `save::save`: the module `save` is the one outside this block.
+    if beside.is_empty() || beside[0] == name {
+        beside.insert(0, syn::Ident::new("self", span));
+    }
+    let leading = path.leading_colon;
+    quote::quote_spanned! { span =>
+        const _: () = {
+            #[allow(dead_code, non_snake_case)]
+            mod #name {
+                pub const __IDEALYST_DECLARATIVE_FN: ::runtime_vocabulary::declarative::UnmarkedFn =
+                    ::runtime_vocabulary::declarative::UnmarkedFn;
+            }
+            #[allow(dead_code)]
+            fn __idealyst_declarative_fn<T: ::runtime_vocabulary::declarative::DeclarativeFn>(_: T) {}
+            #[allow(dead_code)]
+            fn __idealyst_declarative_check() {
+                #[allow(unused_imports)]
+                use #leading #(#beside)::* ::*;
+                __idealyst_declarative_fn(#name::__IDEALYST_DECLARATIVE_FN);
+            }
+        };
     }
 }

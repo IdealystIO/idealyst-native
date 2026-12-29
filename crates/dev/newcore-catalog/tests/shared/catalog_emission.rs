@@ -1675,6 +1675,13 @@ fn emitted_inventory_fingerprint() -> String {
     for c in cat.choice_types() {
         lines.push(format!("choice {}::{} keys=[{}]", c.module_path, c.name, c.keys.join(",")));
     }
+    for f in cat.declarative_fns() {
+        let args = f.args.iter().map(|a| format!("{}:{}", a.name, a.ty)).collect::<Vec<_>>().join(",");
+        lines.push(format!("declarative_fn {}::{} action={} args=[{}]", f.module_path, f.name, f.action, args));
+    }
+    for c in cat.declarative_calls() {
+        lines.push(format!("calls {}::{} [{}]", c.module_path, c.name, c.calls.join(",")));
+    }
     for s in cat.declarative_sheets() {
         lines.push(format!("sheets {}::{} json_bytes={}", s.module_path, s.name, s.json.len()));
     }
@@ -1690,12 +1697,14 @@ fn emitted_inventory_fingerprint() -> String {
 const EXPECTED_EMITTED_INVENTORY: &[&str] = &[
     "animation registers_component::fader_demo::_opacity initial=0.0_f32",
     "animation registers_component::fader_demo::_scale initial=1.0_f32",
+    "calls registers_component::DropChip [drop_chip]",
     "choice registers_component::ChipTone keys=[neutral,danger]",
     "component registers_component::Ambiguousname params=[] composes=[] docs=0",
     "component registers_component::ChildA params=[] composes=[] docs=1",
     "component registers_component::ChildB params=[] composes=[] docs=1",
     "component registers_component::ChildC params=[] composes=[] docs=1",
     "component registers_component::Chip params=[label:Reactive,tone:Reactive] composes=[text] docs=0",
+    "component registers_component::DropChip params=[label:Reactive,on_dropped:Event] composes=[button] docs=0",
     "component registers_component::Nest params=[props:NestProps] composes=[view] docs=1",
     "component registers_component::badge_host params=[_props:BadgeProps] composes=[] docs=0",
     "component registers_component::counter params=[initial:Reactive,bind_to:Option] composes=[] docs=0",
@@ -1719,6 +1728,9 @@ const EXPECTED_EMITTED_INVENTORY: &[&str] = &[
     "component registers_component::submodule::submodule_host params=[] composes=[Ambiguousname] docs=1",
     "component registers_component::ui_host params=[] composes=[ChildA,ChildB,ChildC] docs=0",
     "declarative registers_component::Chip json_bytes=243",
+    "declarative registers_component::DropChip json_bytes=381",
+    r#"declarative_fn registers_component::drop_chip action= args=[label:"text"]"#,
+    r#"declarative_fn registers_component::keep_chip action=chips.keep args=[label:"text",tones:{"list":{"record_type":"ChipTone"}}]"#,
     "method registers_component::counter::bump_by params=[n:i32]",
     "method registers_component::counter::reset params=[]",
     "recipe animated_toast target=presence uses=[button,text,view] source_bytes=2263",
@@ -1747,6 +1759,7 @@ const EXPECTED_EMITTED_INVENTORY: &[&str] = &[
     "verdict registers_component::ChildB declarative=0 reasons=[shape]",
     "verdict registers_component::ChildC declarative=0 reasons=[shape]",
     "verdict registers_component::Chip declarative=1 reasons=[]",
+    "verdict registers_component::DropChip declarative=1 reasons=[]",
     "verdict registers_component::Nest declarative=0 reasons=[impure_let,shape,code_expression]",
     "verdict registers_component::badge_host declarative=0 reasons=[shape,shape]",
     "verdict registers_component::counter declarative=0 reasons=[impure_let,needs_signals,handle,handle,shape]",
@@ -1802,6 +1815,23 @@ pub fn Chip(label: String, tone: ChipTone) -> Element {
     ui! { text { "{label}" } }
 }
 
+/// Keep a chip.
+#[runtime_core::declarative_fn(name = "chips.keep")]
+#[allow(unused_variables)]
+pub fn keep_chip(label: String, tones: Vec<ChipTone>) {}
+
+/// Drop a chip.
+#[runtime_core::declarative_fn]
+#[allow(unused_variables)]
+pub fn drop_chip(label: String) {}
+
+/// A chip that goes away.
+#[component(declarative)]
+#[allow(unused_variables)]
+pub fn DropChip(label: String, dropped: runtime_core::Event<ChipTone>) -> Element {
+    ui! { button(label = "x", on_click = [drop_chip(label), dropped(ChipTone::Danger)]) }
+}
+
 #[test]
 fn a_declarative_component_registers_its_definition_and_verdict() {
     let cat = catalog::ResolvedCatalog::build();
@@ -1815,6 +1845,18 @@ fn a_declarative_component_registers_its_definition_and_verdict() {
     let tone = def["props"].as_array().unwrap().iter().find(|p| p["name"] == "tone").unwrap();
     assert_eq!(tone["type"]["choice"][0], "neutral");
     assert_eq!(tone["type"]["choice"][1], "danger");
+
+    // What a handler calls is named by its full path, from the marked
+    // function's own entry, whose choice argument resolves too.
+    let def = cat.declarative_definition(find("DropChip")).expect("DropChip's definition");
+    let press = &def["body"][0]["props"]["on_click"];
+    assert_eq!(press[0]["call"], "registers_component::drop_chip");
+    assert_eq!(press[1]["emit"], "on_dropped");
+    assert_eq!(def["props"][1]["type"]["event"][0]["choice"][1], "danger");
+    let keep = cat.declarative_fn_named("chips.keep", "registers_component").expect("the action's function");
+    assert_eq!((keep.name, keep.doc, keep.args[1].name), ("keep_chip", "Keep a chip.", "tones"));
+    let args = cat.declarative_fn_args(keep).unwrap();
+    assert_eq!((args[0].as_str(), args[1]["list"]["choice"][0].as_str()), (Some("text"), Some("neutral")));
 
     // A component that didn't opt in still has a verdict, and no definition.
     assert!(cat.declarative_verdict(find("ui_host")).is_some());

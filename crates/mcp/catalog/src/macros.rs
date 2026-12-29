@@ -284,6 +284,19 @@ inventory::submit! {
 
 inventory::submit! {
     MacroEntry {
+        name: "declarative_fn",
+        invocation: "#[declarative_fn] / #[declarative_fn(name = \"toast.show\")]",
+        kind: MacroKind::Catalog,
+        module_path: "idealyst",
+        docs: "Attribute that lets a declarative component's handler call a function: `on_click = save_profile(id)` in a `#[component(declarative)]` compiles only when `save_profile` carries it (`function_not_declarative` otherwise). Keeps the function and registers its arguments for the design check. A free function at module level: not generic, `async` or `unsafe`, at most six owned arguments of types a definition holds (`String`, `bool`, numbers, `IconData`, `ImageSource`, `ToneRef`, a `PropControl` enum, an `IdealystSchema` struct, a `Vec` of one), and it returns nothing, since an outcome comes back as props. `name = \"toast.show\"` gives an SDK's function a dotted action name, called as `action::toast::show(…)`. One function carries only one of `#[declarative_fn]`, `#[robot_fn]` and `#[host_fn]`. See [[components]].",
+        expansion: "the fn, plus a hidden module of its name the check reads",
+        snippet: "/// ${1:What it does}.\n#[declarative_fn]\npub fn ${2:save}($3) {\n\t$0\n}",
+        _seal: (),
+    }
+}
+
+inventory::submit! {
+    MacroEntry {
         name: "robot_only",
         invocation: "robot_only! { … }",
         kind: MacroKind::Catalog,

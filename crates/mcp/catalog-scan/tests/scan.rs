@@ -383,6 +383,25 @@ fn records_a_declarative_verdict_per_refusal_kind() {
         assert!(!v.declarative, "{name}");
         assert!(v.reasons.iter().any(|r| r.kind == *kind), "{name}: {:?}", v.reasons.iter().map(|r| r.kind).collect::<Vec<_>>());
     }
+    // `function_not_declarative` takes the whole catalog: which functions
+    // are marked is known once every file is read.
+    let root = tree(
+        "declarative-calls",
+        &[(
+            "src/lib.rs",
+            "/// Saves.\n#[declarative_fn]\npub fn save(id: String) {}\npub fn close() {}\n\
+             #[component]\npub fn Saver(id: String) -> Element { ui! { button(on_click = save(id)) } }\n\
+             #[component]\npub fn Closer() -> Element { ui! { button(on_click = close()) } }\n",
+        )],
+    );
+    let called = scan(&[krate("app", &root)], &[]).parts;
+    let f = called.declarative_fns[0];
+    assert_eq!((f.module_path, f.name, f.action, f.doc, f.args[0].name, f.args[0].ty), ("app", "save", "", "Saves.", "id", "\"text\""));
+    let cat = mcp_catalog::ResolvedCatalog::build_from_json(&called.to_json().to_string()).unwrap();
+    let verdict = |name: &str| cat.declarative_verdict(cat.entries().iter().find(|e| e.name == name).unwrap()).unwrap();
+    assert!(verdict("Saver").declarative);
+    assert_eq!(verdict("Closer").reasons[0].kind, "function_not_declarative");
+
     let badge = verdicts.iter().find(|v| v.name == "Badge").unwrap();
     assert!(badge.declarative && badge.reasons.is_empty());
     assert_eq!(badge.choice_types, ["Tone"]);

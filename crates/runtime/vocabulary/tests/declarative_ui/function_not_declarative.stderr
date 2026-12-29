@@ -1,0 +1,30 @@
+error[E0277]: a declarative component calls a function that isn't marked `#[declarative_fn]` (function_not_declarative)
+  --> tests/declarative_ui/function_not_declarative.rs:18:43
+   |
+18 |     ui! { pressable(on_click = [marked(), close(), actions::save(id)]) }
+   |                                           ^^^^^ not a `#[declarative_fn]`
+   |
+   = help: the trait `DeclarativeFn` is not implemented for `runtime_vocabulary::declarative::UnmarkedFn`
+   = note: put `#[declarative_fn]` on the function, and import it by name or call it by path
+note: required by a bound in `_::__idealyst_declarative_fn`
+  --> tests/declarative_ui/function_not_declarative.rs:18:43
+   |
+18 |     ui! { pressable(on_click = [marked(), close(), actions::save(id)]) }
+   |                                           ^^^^^ required by this bound in `__idealyst_declarative_fn`
+
+error[E0277]: a declarative component calls a function that isn't marked `#[declarative_fn]` (function_not_declarative)
+  --> tests/declarative_ui/function_not_declarative.rs:18:52
+   |
+18 |     ui! { pressable(on_click = [marked(), close(), actions::save(id)]) }
+   |                                                    -------^^^^^^
+   |                                                    |
+   |                                                    not a `#[declarative_fn]`
+   |                                                    required by a bound introduced by this call
+   |
+   = help: the trait `DeclarativeFn` is not implemented for `runtime_vocabulary::declarative::UnmarkedFn`
+   = note: put `#[declarative_fn]` on the function, and import it by name or call it by path
+note: required by a bound in `_::__idealyst_declarative_fn`
+  --> tests/declarative_ui/function_not_declarative.rs:18:52
+   |
+18 |     ui! { pressable(on_click = [marked(), close(), actions::save(id)]) }
+   |                                                    ^^^^^^^ required by this bound in `__idealyst_declarative_fn`

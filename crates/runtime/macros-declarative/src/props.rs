@@ -14,7 +14,10 @@
 //! | `Vec<T>` | `{"list": T}`; a struct `T` is `{"record_type": "T"}`, fields filled by the catalog |
 //! | `Element`, `Option<Element>` | `"slot"` |
 //! | `Vec<Element>` / `Children` | `"children"` |
-//! | `Rc<dyn Fn(bool)>`, `Box<dyn Fn(…)>`, `impl Fn(…)` | `{"event": ["bool"]}` |
+//! | `change: Event<bool>` | `"name": "on_change"`, `{"event": ["bool"]}`, `"optional": true` unless `#[prop(required)]` |
+//! | `Event<()>`, `Event<(f32, f32)>`, `Event<Form>` | `[]`, `["number", "number"]`, `[{"record_type": "Form"}]` (a choice too, filled by the catalog) |
+//! | `#[prop(args(x, y))]` on an event | `"args": ["x", "y"]` |
+//! | `Rc<dyn Fn(bool)>`, `Box<dyn Fn(…)>`, `impl Fn(…)` | `{"event": ["bool"]}`, under the parameter's own name |
 //! | `#[prop(updates = checked)]` | `"updates": "checked"` |
 //! | `#[prop(label)]` | `"label": true` |
 //! | `///` on a parameter | `"doc"` |
@@ -107,6 +110,8 @@ fn prop(name: &str, pt: &syn::PatType, attr_defaults: &[(String, syn::Expr)], cx
     let mut tone_group = "intent".to_string();
     // What the attribute says of the prop's wrapping, over the type's rule.
     let mut wrapped: Option<bool> = None;
+    let mut required = false;
+    let mut args: Vec<String> = Vec::new();
     for attr in pt.attrs.iter().filter(|a| a.path().is_ident("prop")) {
         let parsed = attr.parse_nested_meta(|meta| {
             let key = meta.path.get_ident().map(|i| i.to_string()).unwrap_or_default();
@@ -122,14 +127,19 @@ fn prop(name: &str, pt: &syn::PatType, attr_defaults: &[(String, syn::Expr)], cx
                 }
                 "label" => label = true,
                 // A required prop is static: its field is the value itself.
-                "static" | "required" => wrapped = Some(false),
+                "static" => wrapped = Some(false),
+                "required" => {
+                    wrapped = Some(false);
+                    required = true;
+                }
                 "reactive" => wrapped = Some(true),
                 "tone_group" => tone_group = meta.value()?.parse::<syn::LitStr>()?.value(),
                 // `args(x, y)`: the names of an event's payload.
                 "args" => {
                     let names;
                     syn::parenthesized!(names in meta.input);
-                    let _ = names.parse_terminated(syn::Ident::parse_any, syn::Token![,])?;
+                    let names = names.parse_terminated(syn::Ident::parse_any, syn::Token![,])?;
+                    args = names.iter().map(|n| n.unraw().to_string()).collect();
                 }
                 _ => {
                     if meta.input.peek(syn::Token![=]) {
@@ -153,12 +163,18 @@ fn prop(name: &str, pt: &syn::PatType, attr_defaults: &[(String, syn::Expr)], cx
         }
     };
     cx.props.insert(name.to_string(), mapped.role.clone());
+    // An `Event` is named as the caller binds it, and starts unset.
+    let event = is_event(&pt.ty);
+    let json_name = if event { event_name(name) } else { name.to_string() };
+    if json_name != name {
+        cx.renamed.insert(name.to_string(), json_name.clone());
+    }
     if mapped.role == PropRole::Value && wrapped.unwrap_or_else(|| is_reactive_type(&pt.ty) || should_wrap(&pt.ty)) {
         cx.handles.insert(name.to_string());
     }
 
     let mut o = Map::new();
-    o.insert("name".into(), name.into());
+    o.insert("name".into(), json_name.into());
     o.insert("type".into(), mapped.ty);
     if let Some(d) = &default {
         match value::literal(d) {
@@ -180,11 +196,14 @@ fn prop(name: &str, pt: &syn::PatType, attr_defaults: &[(String, syn::Expr)], cx
             }
         }
     }
-    if mapped.optional {
+    if mapped.optional || (event && !required) {
         o.insert("optional".into(), true.into());
     }
     if mapped.integer {
         o.insert("integer".into(), true.into());
+    }
+    if !args.is_empty() {
+        o.insert("args".into(), args.into());
     }
     if let Some(u) = updates {
         o.insert("updates".into(), u.into());
@@ -243,6 +262,7 @@ fn map_type(ty: &Type, at: &str, tone_group: &str, cx: &mut Cx) -> Result<Mapped
             let id = seg.ident.to_string();
             let arg = one_arg(seg);
             match (id.as_str(), arg) {
+                ("Event", Some(payload)) => payload_types(payload, at, cx),
                 ("Option", Some(inner)) => {
                     let mut m = map_type(inner, at, tone_group, cx)?;
                     if m.optional {
@@ -318,6 +338,32 @@ fn map_type(ty: &Type, at: &str, tone_group: &str, cx: &mut Cx) -> Result<Mapped
     }
 }
 
+/// `Event<T>`'s payload as event argument types: none for `()`, one per
+/// field of a tuple, else one.
+fn payload_types(payload: &Type, at: &str, cx: &mut Cx) -> Result<Mapped, Refusal> {
+    let parts: Vec<&Type> = match payload {
+        Type::Tuple(t) => t.elems.iter().collect(),
+        Type::Paren(p) => vec![&p.elem],
+        other => vec![other],
+    };
+    let mut out = Vec::new();
+    for (i, part) in parts.into_iter().enumerate() {
+        out.push(carried_type(part, &format!("{at}.arg{i}"), cx)?);
+    }
+    let arity = out.len();
+    Ok(Mapped { ty: json!({ "event": out }), role: PropRole::Event { arity }, optional: false, integer: false })
+}
+
+/// The name a caller binds an event parameter by, and a definition gives
+/// it: `on_change` for `change`, and `on_open` as it is.
+pub fn event_name(param: &str) -> String {
+    if param.starts_with("on_") {
+        param.to_string()
+    } else {
+        format!("on_{param}")
+    }
+}
+
 /// `Fn(A, B)`'s arguments as event argument types.
 fn event(args: &PathArguments, at: &str, cx: &mut Cx) -> Result<Mapped, Refusal> {
     let PathArguments::Parenthesized(p) = args else {
@@ -347,6 +393,40 @@ fn event(args: &PathArguments, at: &str, cx: &mut Cx) -> Result<Mapped, Refusal>
     }
     let arity = out.len();
     Ok(Mapped { ty: json!({ "event": out }), role: PropRole::Event { arity }, optional: false, integer: false })
+}
+
+/// The format's type for one value an event carries or a
+/// `#[declarative_fn]` takes. A type of the crate's own is a record or a
+/// choice, which its name doesn't say, so it stays `{"record_type": T}` for
+/// the catalog to resolve to either.
+fn carried_type(ty: &Type, at: &str, cx: &mut Cx) -> Result<Json, Refusal> {
+    if let Some(name) = single_name(ty).filter(|n| is_record_name(n)) {
+        if !cx.record_types.contains(&name) {
+            cx.record_types.push(name.clone());
+        }
+        return Ok(json!({ "record_type": name }));
+    }
+    let m = map_type(ty, at, "intent", cx)?;
+    if m.role != PropRole::Value || m.optional {
+        return Err((ReasonKind::GenericType, format!("the type `{}` has no model form", tokens(ty)), ty.span()));
+    }
+    Ok(m.ty)
+}
+
+/// The format's type for a `#[declarative_fn]` argument, or why it has
+/// none.
+pub fn argument_type(ty: &Type) -> syn::Result<Json> {
+    let refuse = |message: &str| Err(syn::Error::new(ty.span(), message));
+    if matches!(ty, Type::Reference(_)) {
+        return refuse("take an owned value: a definition's argument is not borrowed from anything");
+    }
+    if matches!(ty, Type::ImplTrait(_)) {
+        return refuse("take one owned type: `impl Trait` makes the function generic");
+    }
+    if is_reactive_type(ty) {
+        return refuse("take the value itself: a handler reads its arguments when the event fires");
+    }
+    carried_type(ty, "", &mut Cx::new("")).map_err(|(_, message, span)| syn::Error::new(span, message))
 }
 
 fn is_named(ty: &Type, name: &str) -> bool {

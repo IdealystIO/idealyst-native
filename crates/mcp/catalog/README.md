@@ -25,8 +25,13 @@ extension's completions, and AI-assisted authoring. Design:
   (`"choice_types"`: its snake choice keys, `Md` → `md`), a
   `DeclarativeSheetEntry` per `component_styles!` / `stylesheet!` whose
   rules are data (`"declarative_sheets"`: each slot's format-3 sheet and
-  its token vocabulary); `ResolvedCatalog::declarative_verdict` and
-  `declarative_definition` resolve choice and record types, mark native
+  its token vocabulary), a `DeclarativeFnEntry` per `#[declarative_fn]`
+  (`"declarative_fns"`: a function handlers may call, its doc, dotted
+  action name and argument types) and a `DeclarativeCallsEntry` per
+  component whose handlers call functions (`"declarative_calls"`);
+  `ResolvedCatalog::declarative_verdict` and
+  `declarative_definition` resolve choice and record types and called
+  functions' paths, mark native
   children and attach the component's own sheets (`attach_sheets`), with
   token names given the vocabulary's `#[tokens(prefix)]`
   (`declarative_sheet_json`); and the locked

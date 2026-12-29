@@ -431,6 +431,41 @@ payload. Anything that decides or computes from the payload is a function
 to call, or a closure. `open.toggle()` and `query.set(payload)` are
 reserved for declarative signals and refused for now.
 
+In a `#[component(declarative)]` body the same forms are written without
+`handler!`, for `Event` props and callback props alike:
+
+```rust
+#[component(declarative)]
+pub fn Row(id: String, checked: bool, change: Event<bool>, remove: Event<()>) -> Element {
+    ui! {
+        view {
+            toggle(value = checked, on_change = change)
+            pressable(on_click = change(checked.not()))
+            if remove.is_set() { pressable(on_click = [actions::archive(id), remove]) }
+        }
+    }
+}
+```
+
+A function such a handler calls is marked, so a design tool can list it
+and check what it's given:
+
+```rust
+/// Move the row to the archive.
+#[declarative_fn]
+pub fn archive(id: String) { … }
+
+#[declarative_fn(name = "toast.show")]   // an action, called by this name in a design
+pub fn show(message: String) { … }
+```
+
+It takes owned values, is neither `async` nor generic, and returns
+nothing: what the work came to goes back into state the function writes,
+or down as props. A call to an unmarked function is a compile error
+(`function_not_declarative`). `navigate` and `open_url` need no mark. The
+closure `move || archive(id)` reads as the same call, and any other
+closure keeps the component from being declarative.
+
 **Emit, busy, result.** When the parent does async work with an event, the
 outcome comes back down as props. `mutation` holds it:
 

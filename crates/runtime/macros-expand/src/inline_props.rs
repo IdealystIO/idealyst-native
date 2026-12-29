@@ -371,10 +371,11 @@ const REQUIRED_WITH_DEFAULT: &str = "a prop is either `required` or has a `defau
 /// `change`, and `on_open` as it is, so `open: bool` can sit beside it.
 pub(crate) fn event_field(param: &Ident) -> Ident {
     let name = param.unraw().to_string();
-    if name.starts_with("on_") {
+    let bound = runtime_macros_declarative::props::event_name(&name);
+    if bound == name {
         param.clone()
     } else {
-        Ident::new(&format!("on_{name}"), param.span())
+        Ident::new(&bound, param.span())
     }
 }
 
