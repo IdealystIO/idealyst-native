@@ -431,6 +431,11 @@ payload. Anything that decides or computes from the payload is a function
 to call, or a closure. `open.toggle()` and `query.set(payload)` are
 reserved for declarative signals and refused for now.
 
+Inside `ui!` and `jsx!`, only a bare `handler!` or the framework's own path
+(`runtime_core::handler!`) is read as this one. An app's macro of the same
+name is written there with its path (`my::handler!`) and is an ordinary
+expression.
+
 In a `#[component(declarative)]` body the same forms are written without
 `handler!`, for `Event` props and callback props alike:
 

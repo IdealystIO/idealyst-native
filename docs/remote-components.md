@@ -167,6 +167,13 @@ asks the app for its own copy, by name, and the app renders it natively. So:
 - If the app doesn't have a component the bundle asks for (an older app with a
   newer bundle), that component shows an error in its place, and the rest of
   the screen renders.
+- The same happens when the app's component has a `#[prop(required)]` prop the
+  bundle didn't send (a newer app with an older bundle): the error names the
+  prop and says to rebuild the bundle. A required `Event` is no exception. A
+  bundle that passes on an event of its own that nobody bound did send it, so
+  the component renders and the event does nothing.
+- An `Event<T>` prop takes the bundle's handler, which runs when the app emits.
+  An event the call site leaves out is unset in the app.
 - A prop the call site sets must have a type that crosses: values (including
   `&'static str` test ids, re-created app-side as interned strings, and
   `ImageSource` — a URL stays live, an asset's bytes cross with it),
@@ -667,6 +674,12 @@ bundle needs what this app doesn't have:
 - **Types are compared by structure.** A `#[derive(Remote)]` struct that gained
   a field is a different type, even under the same name. Values cross in field
   order, so it would otherwise be misread.
+- **An `Event` is not the same type as a callback.** Turning a callback prop of
+  an app component into an `Event` changes its shape (`fn(bool)` to
+  `event<bool>`), so the app refuses older bundles that set it.
+- **A newly required prop isn't on the list**, since an older bundle never sets
+  it. That bundle loads, and the component shows the error
+  [above](#using-the-apps-components) when it is built.
 - **`remote_host::remote::provides(&host_fns)`** gives the app's side
   (`provides_with(&host_fns, &points)` with the plugin points it offers), and
   `remote_bundle::check(&requires, codec, &provides)` compares them. That's how

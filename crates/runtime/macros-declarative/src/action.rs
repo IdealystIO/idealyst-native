@@ -55,7 +55,7 @@ pub fn lower_event(expr: &Expr, scope: &Scope, cx: &mut Cx, at: &str) -> Option<
             Some(Json::Array(actions.into_iter().collect::<Option<_>>()?))
         }
         // `handler!(…)` written out is what the macro would add.
-        Expr::Macro(m) if m.mac.path.segments.last().is_some_and(|s| s.ident == "handler") => {
+        Expr::Macro(m) if is_framework_handler(&m.mac.path) => {
             match m.mac.parse_body::<Expr>() {
                 Ok(e) if !matches!(e, Expr::Closure(_) | Expr::Macro(_)) => lower_event(&e, scope, cx, at),
                 _ => {
@@ -66,6 +66,22 @@ pub fn lower_event(expr: &Expr, scope: &Scope, cx: &mut Cx, at: &str) -> Option<
         }
         other => action(other, scope, cx, at),
     }
+}
+
+/// Whether a macro path written inside `ui!` / `jsx!` names the framework's
+/// `handler!`: the bare name, or a path the framework exports it by. An app's
+/// own macro of the same name under its own path (`my::handler!`) is an
+/// ordinary expression, so matching on the last segment alone would take it
+/// over.
+pub fn is_framework_handler(path: &syn::Path) -> bool {
+    const PATHS: [&[&str]; 5] = [
+        &["handler"],
+        &["runtime_macros", "handler"],
+        &["runtime_core", "handler"],
+        &["idealyst", "handler"],
+        &["idealyst", "runtime_core", "handler"],
+    ];
+    PATHS.iter().any(|p| path.segments.len() == p.len() && path.segments.iter().zip(*p).all(|(s, name)| s.ident == name))
 }
 
 /// One action, as `handler!` spells it.

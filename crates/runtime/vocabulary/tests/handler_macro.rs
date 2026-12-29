@@ -332,3 +332,47 @@ fn on_its_own_a_handler_is_a_closure() {
     });
     assert_eq!(take_heard(), ["false", "true", "true"]);
 }
+
+/// An app's own macro that shares the framework's name. It gives the callback
+/// it is handed, tagged, so a test can see that this one ran.
+mod my {
+    macro_rules! handler {
+        ($tag:literal) => {
+            std::rc::Rc::new(|| crate::heard($tag)) as std::rc::Rc<dyn Fn()>
+        };
+    }
+    pub(crate) use handler;
+}
+
+#[component]
+fn OwnMacro(close: Event<()>) -> Element {
+    let _ = close;
+    ui! { Child(on_press = my::handler!("app's own")) }
+}
+
+/// `ui!` / `jsx!` matched any macro whose path ended in `handler`, so an
+/// app's `my::handler!` was parsed as the framework's and did not compile.
+#[test]
+fn regression_an_apps_own_handler_macro_works_in_ui_4126() {
+    let _w = build(|| ui! { OwnMacro() });
+    fire().press.emit(());
+    assert_eq!(take_heard(), ["app's own"]);
+
+    let _w = build(|| jsx! { <OwnMacro /> });
+    fire().press.emit(());
+    assert_eq!(take_heard(), ["app's own"]);
+}
+
+/// The framework's `handler!` by its own path is still the framework's.
+#[component]
+fn Pathed(close: Event<()>) -> Element {
+    ui! { Child(on_press = runtime_macros::handler!(close), on_typed = ::runtime_macros::handler!(close())) }
+}
+
+#[test]
+fn the_frameworks_path_is_still_its_handler() {
+    let _w = build(|| ui! { Pathed(on_close = move || heard("close")) });
+    fire().press.emit(());
+    fire().typed.emit(String::new());
+    assert_eq!(take_heard(), ["close", "close"]);
+}

@@ -1790,9 +1790,11 @@ pub trait ImportProps: Sized + 'static {
     /// were built without `ui!`, so which were set is unknown).
     #[cfg(any(idealyst_stream_guest, feature = "remote-loopback"))]
     fn send_props(self, set: Option<&[&str]>, out: &mut Vec<u8>);
-    /// Overwrite `base` (the app's defaults) with the fields that arrived.
+    /// Overwrite `base` (the app's defaults) with the fields that arrived,
+    /// and add each arrived field's name to `sent`.
     #[cfg(not(idealyst_stream_guest))]
-    fn receive_props(base: Self, input: &mut &[u8], cx: &host::ImportCx) -> Result<Self, String>;
+    fn receive_props(base: Self, input: &mut &[u8], cx: &host::ImportCx, sent: &mut Vec<String>)
+        -> Result<Self, String>;
     /// Each field's name and [shape](shape): what the release build checks
     /// a bundle's props against an app's.
     fn prop_shapes() -> Vec<(&'static str, String)> {
@@ -1809,7 +1811,8 @@ impl ImportProps for () {
         __send_value(&0u32, out)
     }
     #[cfg(not(idealyst_stream_guest))]
-    fn receive_props(base: Self, input: &mut &[u8], _cx: &host::ImportCx) -> Result<Self, String> {
+    fn receive_props(base: Self, input: &mut &[u8], _cx: &host::ImportCx, _sent: &mut Vec<String>)
+        -> Result<Self, String> {
         match __try_receive_value::<u32>(input)? {
             0 => Ok(base),
             n => Err(format!("the bundle sent {n} props to a component that takes none")),
@@ -1825,7 +1828,8 @@ pub trait ViaProps<T> {
     #[cfg(any(idealyst_stream_guest, feature = "remote-loopback"))]
     fn send_props(&self, v: T, set: Option<&[&str]>, out: &mut Vec<u8>);
     #[cfg(not(idealyst_stream_guest))]
-    fn receive_props(&self, base: T, input: &mut &[u8], cx: &host::ImportCx) -> Result<T, String>;
+    fn receive_props(&self, base: T, input: &mut &[u8], cx: &host::ImportCx, sent: &mut Vec<String>)
+        -> Result<T, String>;
     fn prop_shapes(&self) -> Vec<(&'static str, String)>;
     fn check_props(&self, c: &mut CrossCheck);
 }
@@ -1836,8 +1840,9 @@ impl<T: ImportProps> ViaProps<T> for Arg<T> {
         v.send_props(set, out)
     }
     #[cfg(not(idealyst_stream_guest))]
-    fn receive_props(&self, base: T, input: &mut &[u8], cx: &host::ImportCx) -> Result<T, String> {
-        T::receive_props(base, input, cx)
+    fn receive_props(&self, base: T, input: &mut &[u8], cx: &host::ImportCx, sent: &mut Vec<String>)
+        -> Result<T, String> {
+        T::receive_props(base, input, cx, sent)
     }
     fn prop_shapes(&self) -> Vec<(&'static str, String)> {
         T::prop_shapes()
@@ -1852,7 +1857,8 @@ pub trait ViaUnsupportedProps<T> {
     #[cfg(any(idealyst_stream_guest, feature = "remote-loopback"))]
     fn send_props(&self, v: T, set: Option<&[&str]>, out: &mut Vec<u8>);
     #[cfg(not(idealyst_stream_guest))]
-    fn receive_props(&self, base: T, input: &mut &[u8], cx: &host::ImportCx) -> Result<T, String>;
+    fn receive_props(&self, base: T, input: &mut &[u8], cx: &host::ImportCx, sent: &mut Vec<String>)
+        -> Result<T, String>;
     /// None known: the props can't cross anyway.
     fn prop_shapes(&self) -> Vec<(&'static str, String)> {
         Vec::new()
@@ -1868,11 +1874,56 @@ impl<T> ViaUnsupportedProps<T> for &Arg<T> {
     #[cfg(any(idealyst_stream_guest, feature = "remote-loopback"))]
     fn send_props(&self, _v: T, _set: Option<&[&str]>, _out: &mut Vec<u8>) {}
     #[cfg(not(idealyst_stream_guest))]
-    fn receive_props(&self, _base: T, _input: &mut &[u8], _cx: &host::ImportCx) -> Result<T, String> {
+    fn receive_props(&self, _base: T, _input: &mut &[u8], _cx: &host::ImportCx, _sent: &mut Vec<String>)
+        -> Result<T, String> {
         Err(format!(
             "props of type `{}` can't cross from a remote component (declare them with `#[props]`)",
             std::any::type_name::<T>()
         ))
+    }
+}
+
+/// [`Arg`]'s probe for a component's required props: [`ViaRequired`] when
+/// its props are a [`BuildElement`](crate::glue::BuildElement), else
+/// [`ViaNothingRequired`] (a component with no props, `()`).
+#[doc(hidden)]
+pub trait ViaRequired<T> {
+    fn required(&self) -> &'static [crate::glue::RequiredProp];
+}
+
+impl<T: crate::glue::BuildElement> ViaRequired<T> for Arg<T> {
+    fn required(&self) -> &'static [crate::glue::RequiredProp] {
+        T::REQUIRED
+    }
+}
+
+#[doc(hidden)]
+pub trait ViaNothingRequired<T> {
+    fn required(&self) -> &'static [crate::glue::RequiredProp] {
+        &[]
+    }
+}
+
+impl<T> ViaNothingRequired<T> for &Arg<T> {}
+
+/// The host-side half of `#[prop(required)]` for app component `component`
+/// (`module_path::Name`): a bundle's `ui!` can't leave a required prop out,
+/// but the installed bundle may be older than the app. It goes by the names
+/// that arrived, not the decoded values: an event holds its own unset state,
+/// so one the bundle never sent and one it sent unset decode alike.
+#[doc(hidden)]
+pub fn __require_sent(
+    component: &str,
+    required: &[crate::glue::RequiredProp],
+    sent: &[String],
+) -> Result<(), String> {
+    match required.iter().find(|r| sent.iter().all(|name| name != r.name)) {
+        None => Ok(()),
+        Some(missing) => Err(format!(
+            "`{}`'s required prop `{}` was not sent by the bundle — rebuild the bundle against this app",
+            component.rsplit("::").next().unwrap_or(component),
+            missing.name
+        )),
     }
 }
 
@@ -2513,6 +2564,7 @@ macro_rules! __remote_props_receive {
             #[allow(unused_mut)] mut __base: Self,
             __in: &mut &[u8],
             __cx: &$crate::remote::host::ImportCx,
+            __sent: &mut ::std::vec::Vec<::std::string::String>,
         ) -> ::core::result::Result<Self, ::std::string::String> {
             #[allow(unused_imports)]
             use $crate::remote::{ViaImport as _, ViaUnsupported as _};
@@ -2529,6 +2581,7 @@ macro_rules! __remote_props_receive {
                         ))
                     }
                 }
+                __sent.push(__name);
             }
             ::core::result::Result::Ok(__base)
         }
@@ -2776,7 +2829,12 @@ macro_rules! __remote_app_component {
                 use $crate::remote::{ViaProps as _, ViaUnsupportedProps as _};
                 // The app's own defaults; the bundle sent what its call
                 // site set.
-                let $p: $props = (&$crate::remote::Arg::<$props>::new()).receive_props($defaults, __in, __cx)?;
+                let mut __sent = ::std::vec::Vec::new();
+                let $p: $props =
+                    (&$crate::remote::Arg::<$props>::new()).receive_props($defaults, __in, __cx, &mut __sent)?;
+                #[allow(unused_imports)]
+                use $crate::remote::{ViaNothingRequired as _, ViaRequired as _};
+                $crate::remote::__require_sent($name, (&$crate::remote::Arg::<$props>::new()).required(), &__sent)?;
                 ::core::result::Result::Ok($call)
             }
             fn __props() -> ::std::vec::Vec<(&'static str, ::std::string::String)> {

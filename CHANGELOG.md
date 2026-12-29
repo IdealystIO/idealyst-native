@@ -2422,7 +2422,9 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   a compile error. `#[prop(args(x, y))]` names the payload. Existing
   callback props are unchanged. Previews and design tools attach or unset
   one as they do an optional callback, and a remote component can bind the
-  events of the app's components. A parameter you already type as your own
+  events of the app's components. A remote bundle that doesn't send an app
+  component's required event fails that component with the error any other
+  required prop gives (#4126). A parameter you already type as your own
   generic `Event<…>` is now read as an output: spell it by an alias. `Event`
   joins the `idealyst::*` and `runtime_core::*` globs, where a second glob
   that also exports an `Event` makes the name ambiguous; import the one you
@@ -2435,7 +2437,9 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `handler!([save(form_id), close])` calls each in order; `navigate("id")`
   and `open_url(url)` too. It fills an `Event`, a callback prop or a
   primitive's handler, in `ui!` and `jsx!`. Values are read when the event
-  fires. [Events](docs/component-patterns.md#events-data-going-up).
+  fires. Inside `ui!` and `jsx!` a bare `handler!` is this one, so an app's
+  own macro of that name is written with a path there (`my::handler!`,
+  #4126). [Events](docs/component-patterns.md#events-data-going-up).
 
 - **A callback prop fills a primitive's handler** (`runtime-vocabulary`,
   `runtime-macros-expand` minor; #4078). `pressable(on_click = on_remove)`

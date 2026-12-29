@@ -15,7 +15,7 @@ use std::rc::Rc;
 use host_mock::Harness;
 use runtime_macros::{component, ui};
 use runtime_vocabulary::glue::{Element, Event};
-use runtime_vocabulary::remote::host::{decode, uncrossable_app_props, Link};
+use runtime_vocabulary::remote::host::{decode, uncrossable_app_props, DecodeError, Link};
 use runtime_vocabulary::remote::{bundle, to_bytes, Cb};
 
 struct InProc;
@@ -93,4 +93,62 @@ fn an_event_prop_runs_the_bundles_handler_and_an_unset_one_stays_unset() {
     assert_eq!(*heard.borrow(), ["change true", "dragged 1.5 2", "submit form"]);
 
     assert!(uncrossable_app_props().iter().all(|(name, _)| *name != "remote_events::Panel"));
+}
+
+/// Send `Panel` from a bundle whose `ui!` set the props named in `set`, every
+/// event unbound, and decode it in the app.
+fn import_unbound(h: &Harness, set: &'static [&'static str]) -> Result<Element, DecodeError> {
+    let tree = h.world.enter(|| {
+        let props = PanelProps {
+            on_change: Event::default(),
+            on_dragged: Event::default(),
+            on_remove: Event::default(),
+            on_submit: Event::default(),
+        };
+        runtime_vocabulary::__remote_import!("remote_events::Panel", PanelProps, props, Some(set))
+    });
+    let bytes = h.world.enter(|| to_bytes(&bundle::tree(tree)));
+    h.world.enter(|| decode(Rc::new(InProc), &bytes))
+}
+
+/// The app's copy after mounting `element`.
+fn mounted(h: &Harness, element: Element) -> Received {
+    let realized = h.mount(element);
+    h.flush();
+    let shown = h.live_tree(realized.collect_nodes()[0]);
+    assert!(shown.contains("panel"), "{shown}");
+    RECEIVED.with(|r| r.borrow_mut().take()).expect("the app built its copy")
+}
+
+/// A bundle older than the app doesn't send a newly required event. An event
+/// holds its own unset state, so the app used to build the component with it
+/// unset and `emit` did nothing.
+#[test]
+fn regression_a_required_event_the_bundle_never_sent_fails_the_component_4126() {
+    let h = Harness::new();
+    match import_unbound(&h, &["on_change"]).err() {
+        Some(DecodeError::BadProps { reason, .. }) => assert_eq!(
+            reason,
+            "`Panel`'s required prop `on_submit` was not sent by the bundle — rebuild the bundle against this app"
+        ),
+        other => panic!("expected BadProps, got {other:?}"),
+    }
+}
+
+#[test]
+fn an_optional_event_the_bundle_never_sent_is_unset() {
+    let h = Harness::new();
+    let element = import_unbound(&h, &["on_submit"]).expect("decodes");
+    let got = mounted(&h, element);
+    assert!(!got.change.is_set() && !got.dragged.is_set() && !got.remove.is_set());
+}
+
+/// A bundle component passing its own unbound event on did send the prop.
+#[test]
+fn a_required_event_sent_unset_renders() {
+    let h = Harness::new();
+    let element = import_unbound(&h, &["on_submit"]).expect("decodes");
+    let got = mounted(&h, element);
+    assert!(!got.submit.is_set());
+    got.submit.emit("form".into());
 }

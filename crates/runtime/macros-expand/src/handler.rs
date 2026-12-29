@@ -346,7 +346,7 @@ impl Handler {
 /// `handler!` call.
 pub(crate) fn of_value(value: &Expr) -> Option<syn::Result<Handler>> {
     match value {
-        Expr::Macro(m) if m.mac.path.segments.last().is_some_and(|s| s.ident == "handler") => {
+        Expr::Macro(m) if runtime_macros_declarative::action::is_framework_handler(&m.mac.path) => {
             Some(syn::parse2(m.mac.tokens.clone()))
         }
         Expr::Paren(p) => of_value(&p.expr),
