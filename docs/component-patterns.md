@@ -327,8 +327,9 @@ pub fn ItemList(
     /// when it doesn't, so there is no `Option`.
     activate: Event<ItemId>,
 
-    /// Receives the call site's `{ … }` children block.
-    children: Vec<Element>,
+    /// Receives the call site's `{ … }` children block
+    /// (`Children` is `Vec<Element>`).
+    children: Children,
 ) -> Element {
     // …
 }
@@ -493,6 +494,70 @@ ui! {
 
 `resource` fits a load that follows its inputs, and `async_reducer` an
 action that also folds its result into a store.
+
+### Slots: UI passed in
+
+A slot is UI the caller hands to a component. `Slot<T>` is a builder the
+component places where it wants, on demand and as often as it wants,
+giving it a `T`. `Children` is the default slot.
+
+```rust
+use idealyst::slot::Slot;
+
+#[component]
+pub fn ContactList(
+    contacts: Vec<Contact>,
+    header: Slot,                                         // no data
+    #[prop(required, args(contact))] row: Slot<Contact>,  // receives one contact
+    children: Children,
+) -> Element {
+    ui! {
+        view {
+            if header.is_set() { header }
+            for contact in contacts, key = contact.id { row.build(contact) }
+            children
+        }
+    }
+}
+
+ui! {
+    ContactList(contacts = contacts) {
+        slot header { Heading(content = "Team") }
+        slot row(contact) { text { contact.name } }
+        text { "Everything else is children." }
+    }
+}
+```
+
+- **Placing one.** A `Slot` (no data) is placed by naming it: `header`.
+  One with data is built with it: `row.build(contact)`. An unset slot
+  draws nothing, and `is_set()` says whether the caller filled it, for
+  structure that exists only then. `#[prop(required)]` makes an unfilled
+  slot a compile error, and `args(name)` names the data for tools.
+- **Several values are a tuple** (`Slot<(usize, Contact)>`), bound field by
+  field (`slot cell(index, contact)`) or whole (`slot cell(pair)`). A block
+  that binds nothing ignores the data.
+- **The fill sits directly in the component's block**, once per name. Put a
+  condition or loop inside it. The rest of the block is `children`, and a
+  block of fills only sets none. `slot` is special only when a name follows
+  it, so a value or function called `slot` parses as before.
+- **A `Copy` handle**, like `Event`: it forwards to a child as it is
+  (`Card(header = header)`). What a fill creates when it is built belongs
+  to the scope that builds it, so a row's state goes with the row.
+- **The older slot props take the same syntax**: `Element`,
+  `Option<Element>`, `Rc<dyn Fn() -> Element>` (and `Option` of one, and
+  `Rc<dyn Fn(T) -> Element>` with data), and builder types with
+  `From<closure>` such as idea-ui-layout's `Slot` and `OptionalSlot`.
+  Writing them as props (`leading = ui! { … }`, `body = move || ui! { … }`)
+  keeps working, and a closure also fills a `Slot`.
+- **A fill is a `move` closure**, whatever the prop's type, so it takes the
+  values it names (an `Element` prop's fill runs at once). Signals and
+  events are `Copy`; clone a `String` the call also needs elsewhere.
+- `jsx!` fills slots as props (`header={move || jsx! { … }}`).
+- **The name.** `Slot` by itself is still the deprecated region trait
+  (§8), so import `idealyst::slot::Slot` until the next major. A prop
+  typed `Slot` or `Children` is never wrapped in `Reactive`; a data type of
+  your own with one of those names needs `#[prop(reactive)]` for that.
 
 ### The handler paradigm
 

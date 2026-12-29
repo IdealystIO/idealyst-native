@@ -213,6 +213,15 @@ impl Builder {
             UiNode::Expr(e) => {
                 Node::Opaque { expr: Some(squash(e).into()), children: [].as_slice().into() }
             }
+            // Its name and patterns are compiled code. As an `Opaque` it
+            // can't be added, removed, renamed or reordered by a patch;
+            // the nodes inside it are addressed as usual.
+            UiNode::Fill { name, args, body } => {
+                let children = self.scope(body)?;
+                let args: Vec<String> = args.iter().map(|a| squash(a)).collect();
+                let expr = format!("slot {name}({})", args.join(","));
+                Node::Opaque { expr: Some(expr.into()), children: children.into() }
+            }
         };
         self.nodes[index as usize] = Some(described);
         Ok(index)

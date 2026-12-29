@@ -316,6 +316,28 @@ closure_handler_slots!(A);
 closure_handler_slots!(A, B);
 closure_handler_slots!(A, B, C);
 
+/// A closure literal into a slot prop (`header = move || ui! { … }`,
+/// `row = move |contact| ui! { … }`): the slot builds with it. `Option` of
+/// one is how a `#[prop(required)]` slot is stored.
+macro_rules! closure_slot_slots {
+    ($n:ident, ($($bound:tt)*), $f:ident => $make:expr) => {
+        impl<F: $($bound)*, T: 'static> __ViaHandler<F> for &&__ClosureSlot<slot::Slot<T>, $n> {
+            type Field = slot::Slot<T>;
+            fn __closure_prop(self, $f: F) -> Self::Field {
+                $make
+            }
+        }
+        impl<F: $($bound)*, T: 'static> __ViaHandler<F> for &&__ClosureSlot<Option<slot::Slot<T>>, $n> {
+            type Field = Option<slot::Slot<T>>;
+            fn __closure_prop(self, $f: F) -> Self::Field {
+                Some($make)
+            }
+        }
+    };
+}
+closure_slot_slots!(__Args0, (Fn() -> glue::Element + 'static), f => slot::Slot::new(move |_| f()));
+closure_slot_slots!(__Args1, (Fn(T) -> glue::Element + 'static), f => slot::Slot::new(f));
+
 /// `move || …` for an event: the payload is ignored.
 impl<F: Fn() + 'static, T: 'static> __ViaHandler<F> for &&__ClosureSlot<event::Event<T>, __Args0> {
     type Field = event::Event<T>;
@@ -785,6 +807,8 @@ pub mod scoped_scheduling;
 pub mod debounce;
 // `Event<T>`: a component's typed output.
 pub mod event;
+// `Slot<T>`: UI passed into a component.
+pub mod slot;
 pub mod slot_style;
 pub mod regions;
 /// The old path of [`regions`].

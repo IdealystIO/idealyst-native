@@ -2427,6 +2427,27 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Slots: `Slot<T>`, `Children` and `slot name(arg) { … }`**
+  (`runtime-vocabulary`, `runtime-macros`, `runtime-macros-parse`,
+  `runtime-macros-expand`, `runtime-macros-declarative`, `idealyst`
+  minor; #4079). `Slot<T>` (`idealyst::slot::Slot`, by path until the next
+  major frees the name) is UI a component is handed: a `Copy` builder,
+  unset by default, with `is_set()`, `build(data)`, `#[prop(required)]`
+  and `#[prop(args(…))]`. A `Slot` with no data is placed by naming it.
+  `Children` names `Vec<Element>`, the default slot. A call fills a slot
+  inside the component's block with `slot name { … }` or
+  `slot name(arg) { … }`; the same syntax fills `Element`,
+  `Option<Element>`, `Rc<dyn Fn() -> Element>` and builder types such as
+  idea-ui-layout's `Slot`. Under hot reload an edit inside a fill is shown
+  in place; adding, removing, renaming or reordering fills rebuilds. A
+  declarative component lowers a fill with no data into `slots`; one with
+  data is refused. See
+  [component patterns](docs/component-patterns.md#slots-ui-passed-in).
+  *Migration:* an inline prop whose own data type is named `Slot` or
+  `Children` is no longer wrapped in `Reactive`; mark it
+  `#[prop(reactive)]`. Code that matches `runtime_macros_parse::UiNode`
+  exhaustively adds its `Fill` variant.
+
 - **`#[component(declarative)]` can pass and call events**
   (`runtime-macros`, `runtime-macros-expand`,
   `runtime-macros-declarative`, `runtime-vocabulary`, `mcp-catalog`,

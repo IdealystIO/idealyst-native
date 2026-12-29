@@ -161,6 +161,36 @@ ui! { Checkbox(checked = done, on_change = move |v| done.set(v), on_dragged = mo
 - `#[component(declarative)]` takes those forms without `handler!` (`on_click = [save(id), remove]`). A function it calls is marked `#[declarative_fn]`: owned arguments, not `async` or generic, returns nothing. `#[declarative_fn(name = "toast.show")]` names an action.
 - A handler returns nothing. Send pending and failed states back down as props (`mutation` holds them). A callback that must answer stays an `Rc<dyn Fn(…) -> R>` prop.
 
+### Slots — UI passed in with `Slot<T>`
+
+A `Slot<T>` parameter (`use idealyst::slot::Slot`) is a builder for UI the
+caller supplies; `Children` (`Vec<Element>`) takes the rest of the block.
+
+```rust
+#[component]
+fn ContactList(
+    contacts: Vec<Contact>,
+    header: Slot,                                  // place it: `header`
+    #[prop(args(contact))] row: Slot<Contact>,     // build it: `row.build(contact)`
+    children: Children,
+) -> Element { … }
+
+ui! {
+    ContactList(contacts = contacts) {
+        slot header { Heading(content = "Team") }
+        slot row(contact) { text { contact.name } }
+        text { "Everything else is children." }
+    }
+}
+```
+
+An unset slot draws nothing and `header.is_set()` says whether it was
+filled; `#[prop(required)]` makes an unfilled one a compile error. The
+same `slot name { … }` syntax fills `Element`, `Option<Element>`,
+`Rc<dyn Fn() -> Element>` and builder types with `From<closure>`. A fill is
+a `move` closure, so it takes the values it names. A tuple's fields bind
+one by one (`slot cell(row, column)`).
+
 ### Reactive props — live text with `Reactive<T>` and `rx!`
 
 A prop typed `Reactive<T>` can carry either a static value or a live one, decided by the value's TYPE (no `.get()` scanning):

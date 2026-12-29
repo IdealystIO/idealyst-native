@@ -76,6 +76,7 @@ fn number_node(node: &mut UiNode, next: &mut u32) {
                 number_nodes(body, next);
             }
         }
+        UiNode::Fill { body, .. } => number_nodes(body, next),
         UiNode::Expr(_) => {}
     }
 }

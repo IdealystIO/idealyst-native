@@ -1,0 +1,5 @@
+error: the slot `header` is filled twice
+  --> tests/slot_ui/filled_twice.rs:16:18
+   |
+16 |             slot header {}
+   |                  ^^^^^^

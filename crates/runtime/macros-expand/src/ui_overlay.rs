@@ -211,6 +211,7 @@ mod live {
                         collect_literals(&a.body, out);
                     }
                 }
+                UiNode::Fill { body, .. } => collect_literals(body, out),
                 UiNode::Expr(_) => {}
             }
         }

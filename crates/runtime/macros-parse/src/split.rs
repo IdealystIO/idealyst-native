@@ -679,6 +679,10 @@ fn rewrite_node(slots: &mut Vec<SlotDef>, node: &UiNode) -> UiNode {
             }
         }
 
+        // A fill's body is built inside its closure: a scope of its own,
+        // split when it is emitted.
+        UiNode::Fill { .. } => node.clone(),
+
         UiNode::Expr(e) => {
             let e = unbrace_tail_block(e);
             if classify_static(e).is_some() {

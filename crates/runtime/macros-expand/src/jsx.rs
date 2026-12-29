@@ -801,8 +801,7 @@ fn emit_user(name: &Ident, props: &[Prop], children: Option<&[JsxNode]>) -> Toke
                 ..::runtime_vocabulary::__defaults()
             }
         },
-        &closures,
-    );
+        &closures, &[]);
     let call = quote! {
         ::runtime_vocabulary::glue::__site(
             #built,

@@ -546,6 +546,29 @@ fn slots_matches_and_components() {
     assert_eq!(prop(&def, "tone"), &json!({"name": "tone", "type": {"tone": "category"}, "default": {"tone": "danger"}}));
 }
 
+/// A `slot name { … }` fill lowers to the component's `slots`, beside its
+/// children; one binding the slot's data has no form in the format yet.
+#[test]
+fn a_slot_fill_lowers_to_the_components_slots() {
+    let def = ok(quote! {
+        fn Card() -> Element {
+            ui! { Panel() { slot header { text { "Head" } } Divider() } }
+        }
+    });
+    let panel = &def["body"][0];
+    assert_eq!(panel["slots"]["header"][0]["props"]["content"], json!({"text": "Head"}));
+    assert_eq!(panel["children"].as_array().map(Vec::len), Some(1));
+    assert_eq!(panel["children"][0]["c"], "Divider");
+
+    let refusals = refused(quote! {
+        fn Card() -> Element {
+            ui! { List() { slot row(item) { text { "r" } } } }
+        }
+    });
+    assert_eq!(refusals[0].0, "List.row");
+    assert_eq!(refusals[0].1, ReasonKind::Shape);
+}
+
 /// REGRESSION: `ui!` unescapes braces only in a literal that has a hole and
 /// draws any other as written, but the lowering unescaped both, so the
 /// compiled text and the lowered one differed.

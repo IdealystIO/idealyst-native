@@ -309,6 +309,11 @@ pub use runtime_core::*;
 /// unless the app is built with `robot`.
 pub use runtime_vocabulary::{builders, caps, escape_dismiss, prims, robot, robot_fn, style_attach};
 
+/// `Slot<T>`, UI passed into a component (`use idealyst::slot::Slot`). By path
+/// only: the plain name `Slot` is the deprecated region trait until the next
+/// major.
+pub use runtime_vocabulary::slot;
+
 /// The builders written as plain calls rather than `ui!` tags: a portal
 /// or overlay is often made in a handler and mounted later.
 pub use runtime_vocabulary::{anchored_overlay, overlay, portal};

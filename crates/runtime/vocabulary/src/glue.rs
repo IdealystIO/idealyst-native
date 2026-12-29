@@ -192,6 +192,9 @@ pub use crate::slot_style::{AxisValues, SlotStyle};
 
 // A component's typed output, `change: Event<bool>`.
 pub use crate::event::Event;
+// The default slot, `children: Children`. The `Slot<T>` type beside it is
+// `crate::slot::Slot` only: `Slot` here is still the deprecated region trait.
+pub use crate::slot::Children;
 
 // The active-theme stash: a component library's typed theme object,
 // installed / swapped / read back generically (see `active_theme`).

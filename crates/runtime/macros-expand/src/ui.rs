@@ -164,6 +164,11 @@ pub(crate) fn emit_node(node: &UiNode, ctx: Ctx) -> TokenStream2 {
         }
         UiNode::Match { scrutinee, arms } => emit_match(scrutinee, arms, ctx),
         UiNode::Expr(e) => ui_split::unbrace_tail_block(e).to_token_stream(),
+        // `emit_user` takes fills out of a component's block, and the
+        // parser allows them nowhere else.
+        UiNode::Fill { name, .. } => {
+            quote::quote_spanned! {name.span()=> ::core::compile_error!("a `slot` fill outside a component's block") }
+        }
     }
 }
 
@@ -2081,8 +2086,25 @@ fn emit_user(
     // Children (from a `{ … }` block) flow into a `children` field as a
     // `Vec<Element>`. A component whose `children` field isn't that type
     // gets a type error at the call site — intentional.
-    let children_field = children.map(|kids| {
-        let parts = kids.iter().map(|n| emit_node(n, Ctx::Child));
+    //
+    // The block's `slot name { … }` fills are fields of their own, assigned
+    // after the literal. One pass in source order, so that the split pass's
+    // slot numbering matches the descriptor's walk. A block holding only
+    // fills sets no `children`: the component needs no such field.
+    let mut fills: Vec<crate::handler_props::Fill> = Vec::new();
+    let mut parts: Vec<TokenStream2> = Vec::new();
+    for node in children.unwrap_or_default() {
+        match node {
+            UiNode::Fill { name, args, body } => fills.push(crate::handler_props::Fill {
+                name,
+                takes_data: !args.is_empty(),
+                closure: emit_fill(args, body),
+            }),
+            other => parts.push(emit_node(other, Ctx::Child)),
+        }
+    }
+    let has_children = children.is_some() && (fills.is_empty() || !parts.is_empty());
+    let children_field = has_children.then(|| {
         quote! {
             children: ::runtime_core::__children() #( .child(#parts) )* .done(),
         }
@@ -2096,17 +2118,38 @@ fn emit_user(
         }
     };
     let closures: Vec<(&Ident, &Expr)> = closure_props.iter().map(|p| (&p.name, &p.value)).collect();
-    let built = crate::handler_props::assign_closures(literal, &closures);
+    let built = crate::handler_props::assign_closures(literal, &closures, &fills);
     // The fields this call site set, by name: a remote bundle's import of
     // an app component sends only these (`BuildElement::build_set`).
     let mut set: Vec<String> = props.iter().map(|p| p.name.to_string()).collect();
-    if children.is_some() {
+    if has_children {
         set.push("children".to_string());
     }
+    set.extend(fills.iter().map(|f| f.name.to_string()));
     // Under `ui-overlay`, brackets the whole BUILD with this node's
     // address, which the generated `build` reads. A no-op otherwise.
     let call = crate::ui_overlay::component_props(built, name, node, &set);
     with_required_check(name, &set, call)
+}
+
+/// A `slot` fill, as the value for the component's field of that name: a
+/// closure building its nodes, dispatched on the field's type
+/// (`runtime_vocabulary::slot::__FillSlot`). The closure is `move` for every
+/// field type, `Element` ones included, since the macro doesn't know the
+/// type and a builder must be `'static`.
+fn emit_fill(args: &[syn::Pat], body: &[UiNode]) -> TokenStream2 {
+    let body = emit_block_as_primitive(body);
+    match args {
+        [] => quote! { move || #body },
+        [one] => fill_taking(quote! { #one }, body),
+        many => fill_taking(quote! { (#(#many),*) }, body),
+    }
+}
+
+fn fill_taking(pattern: TokenStream2, body: TokenStream2) -> TokenStream2 {
+    // Mixed-site: the author's nodes can't name (or shadow) it.
+    let data = Ident::new("__idealyst_data", Span::mixed_site());
+    quote! { move |#data| { let #pattern = #data; #body } }
 }
 
 /// `call` (a component's built `Element`), with a compile-time check that

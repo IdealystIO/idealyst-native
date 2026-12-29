@@ -6,6 +6,7 @@
 //!              | 'if' rust_expr '{' node* '}' ('else' if_or_block)?
 //!              | 'for' pat 'in' rust_expr (',' 'key' '=' rust_expr)? '{' node* '}'
 //!              | 'match' rust_expr '{' arm* '}'
+//!              | fill           (only directly inside a component's `children`)
 //!              | rust_expr       (anything else parses as a Rust expression
 //!                                 and gets passed through to ChildList)
 //! component   := ident '(' prop_list? ')' children? chain*
@@ -14,7 +15,11 @@
 //! prop        := ident '=' rust_expr ('=>' rust_expr)?
 //! children    := '{' node* '}'
 //! chain       := '.' ident '(' args? ')'
+//! fill        := 'slot' ident ('(' (pat (',' pat)* ','?)? ')')? '{' node* '}'
 //! ```
+//!
+//! `slot` is contextual: it starts a fill only when a name and then `{` or
+//! `(` follow it, so `slot(…)` and a value called `slot` parse as ever.
 //!
 //! ## Component recognition
 //!
@@ -108,6 +113,18 @@ pub enum UiNode {
     },
     /// Arbitrary Rust expression to be flattened via ChildList.
     Expr(Expr),
+    /// `slot name { … }` / `slot name(arg) { … }`: what the component on
+    /// whose block it sits is handed for its slot `name`. The parser puts
+    /// one only directly in a component's `children`, among the other
+    /// nodes, once per name; its body is a template scope of its own
+    /// (built inside a closure).
+    Fill {
+        name: Ident,
+        /// The patterns binding the slot's data: none, one for the whole
+        /// value, or one per field of a tuple.
+        args: Vec<syn::Pat>,
+        body: Vec<UiNode>,
+    },
 }
 
 #[derive(Clone)]
@@ -170,7 +187,72 @@ fn parse_ui_nodes(input: ParseStream) -> syn::Result<Vec<UiNode>> {
     Ok(out)
 }
 
+/// Whether `input` starts a slot fill: `slot`, a name, then `{` or `(`.
+fn peeks_fill(input: ParseStream) -> bool {
+    let fork = input.fork();
+    fork.parse::<Ident>().is_ok_and(|i| i == "slot")
+        && fork.parse::<Ident>().is_ok()
+        && (fork.peek(syn::token::Brace) || fork.peek(syn::token::Paren))
+}
+
+fn parse_fill(input: ParseStream) -> syn::Result<(Ident, Vec<syn::Pat>, Vec<UiNode>)> {
+    let _slot: Ident = input.parse()?;
+    let name: Ident = input.parse()?;
+    let args = if input.peek(syn::token::Paren) {
+        let content;
+        parenthesized!(content in input);
+        Punctuated::<syn::Pat, Token![,]>::parse_terminated_with(&content, syn::Pat::parse_single)?
+            .into_iter()
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let content;
+    braced!(content in input);
+    Ok((name, args, parse_ui_nodes(&content)?))
+}
+
+/// A component's children block: nodes, and the slot fills among them.
+fn parse_component_block(
+    input: ParseStream,
+    component: &Ident,
+    props: &[Prop],
+) -> syn::Result<Vec<UiNode>> {
+    let primitive = crate::primitives::canonical_primitive(&component.to_string()).is_some();
+    let mut out = Vec::new();
+    let mut filled: Vec<Ident> = Vec::new();
+    while !input.is_empty() {
+        if peeks_fill(input) {
+            let (name, args, body) = parse_fill(input)?;
+            let fail = |message: String| Err(syn::Error::new(name.span(), message));
+            if primitive {
+                return fail(format!("`{component}` is a primitive and has no slots to fill"));
+            }
+            if name == "children" {
+                return fail("the block's other nodes are its `children`; write them without `slot`".into());
+            }
+            if filled.contains(&name) {
+                return fail(format!("the slot `{name}` is filled twice"));
+            }
+            if props.iter().any(|p| p.name == name) {
+                return fail(format!("`{name}` is set as a prop and filled by a `slot` block; keep one"));
+            }
+            filled.push(name.clone());
+            out.push(UiNode::Fill { name, args, body });
+        } else {
+            out.push(parse_ui_node(input)?);
+        }
+        let _ = input.parse::<Token![,]>();
+    }
+    Ok(out)
+}
+
 fn parse_ui_node(input: ParseStream) -> syn::Result<UiNode> {
+    if peeks_fill(input) {
+        return Err(input.error(
+            "a `slot` fill sits directly in a component's block; put a condition or loop inside it",
+        ));
+    }
     // Control flow keywords first.
     if input.peek(Token![if]) {
         return parse_if(input);
@@ -278,7 +360,7 @@ fn parse_component(input: ParseStream) -> syn::Result<UiNode> {
     // Where the head (`name` or `name(…)`) ends, for the children check.
     let mut head_end = name.span();
     let has_parens = input.peek(syn::token::Paren);
-    let props = if has_parens {
+    let props: Vec<Prop> = if has_parens {
         let content;
         let paren = parenthesized!(content in input);
         head_end = paren.span.close();
@@ -293,7 +375,7 @@ fn parse_component(input: ParseStream) -> syn::Result<UiNode> {
         let content;
         let brace = braced!(content in input);
         check_children_brace_placement(&name, has_parens, head_end, brace.span.open())?;
-        Some(parse_ui_nodes(&content)?)
+        Some(parse_component_block(&content, &name, &props)?)
     } else {
         None
     };
@@ -520,6 +602,7 @@ fn collect_from_nodes(nodes: &[UiNode], out: &mut Vec<(String, u32)>) {
                     collect_from_nodes(&arm.body, out);
                 }
             }
+            UiNode::Fill { body, .. } => collect_from_nodes(body, out),
             UiNode::Expr(_) => {}
         }
     }
@@ -563,6 +646,59 @@ mod tests {
             "view() {\n    view(a11y_hidden = true) {}\n    { label(item) }\n}",
         ] {
             parse(src).unwrap_or_else(|e| panic!("`{src}` must parse: {e}"));
+        }
+    }
+
+    /// The nodes of the one component in `src`.
+    fn block(src: &str) -> Vec<UiNode> {
+        match parse(src).unwrap_or_else(|e| panic!("`{src}`: {e}")).elements.remove(0) {
+            UiNode::Component { children: Some(c), .. } => c,
+            _ => panic!("`{src}` is not a component with a block"),
+        }
+    }
+
+    #[test]
+    fn fills_parse_among_the_children() {
+        let nodes = block(
+            "List() { slot header { Title() } slot row(c) { text { c } } Text() slot cell(a, b) {} }",
+        );
+        let shape: Vec<(String, usize)> = nodes
+            .iter()
+            .map(|n| match n {
+                UiNode::Fill { name, args, .. } => (name.to_string(), args.len()),
+                UiNode::Component { name, .. } => (name.to_string(), 99),
+                _ => panic!("unexpected node"),
+            })
+            .collect();
+        let expect = [("header", 0), ("row", 1), ("Text", 99), ("cell", 2)];
+        assert_eq!(shape, expect.map(|(n, a)| (n.to_string(), a)));
+    }
+
+    /// `slot` is only special when a name and `{` / `(` follow it.
+    #[test]
+    fn a_value_or_function_called_slot_still_parses() {
+        for src in [
+            "Card() { slot }",
+            "Card() { slot(a, b) }",
+            "Card() { slot.clone() }",
+            "Card() { slot, other }",
+        ] {
+            assert!(matches!(block(src)[0], UiNode::Expr(_)), "`{src}`");
+        }
+    }
+
+    #[test]
+    fn misplaced_and_repeated_fills_are_errors() {
+        for (src, wants) in [
+            ("Card() { slot a {} slot a {} }", "filled twice"),
+            ("Card(a = x) { slot a {} }", "set as a prop"),
+            ("Card() { slot children {} }", "without `slot`"),
+            ("view() { slot a {} }", "no slots to fill"),
+            ("Card() { if x { slot a {} } }", "directly in a component's block"),
+            ("slot a {}", "directly in a component's block"),
+        ] {
+            let err = parse(src).err().unwrap_or_else(|| panic!("`{src}` must fail")).to_string();
+            assert!(err.contains(wants), "`{src}`: {err}");
         }
     }
 }

@@ -365,6 +365,12 @@ fn node(n: &UiNode, scope: &Scope, cx: &mut Cx) -> Option<Json> {
             Some(Json::Object(o))
         }
         UiNode::Expr(e) => expr_child(e, scope, cx),
+        // `component` reads a block's fills; the parser allows them nowhere
+        // else.
+        UiNode::Fill { name, .. } => {
+            cx.refuse("slot", ReasonKind::Shape, "a `slot` fill outside a component's block", name.span());
+            None
+        }
     }
 }
 
@@ -714,7 +720,21 @@ fn component(tag: &str, props: &[Prop], children: Option<&[UiNode]>, scope: &Sco
             out.insert(pname, v);
         }
     }
-    let kids = children.map(|c| nodes(c, scope, cx)).unwrap_or_default();
+    let mut kids = Vec::new();
+    for child in children.unwrap_or_default() {
+        match child {
+            UiNode::Fill { name, args, body } if args.is_empty() => {
+                slots.insert(name.to_string(), Json::Array(nodes(body, scope, cx)));
+            }
+            UiNode::Fill { name, .. } => cx.refuse(
+                &format!("{tag}.{name}"),
+                ReasonKind::Shape,
+                "a `slot` fill that binds the slot's data isn't in the design format yet",
+                name.span(),
+            ),
+            other => kids.extend(self::node(other, scope, cx)),
+        }
+    }
     let mut node = Map::new();
     node.insert("id".into(), id.into());
     node.insert("c".into(), tag.into());

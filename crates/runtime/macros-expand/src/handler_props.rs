@@ -117,10 +117,23 @@ fn args_marker(value: &Expr) -> TokenStream2 {
     quote! { ::runtime_vocabulary::#name }
 }
 
-/// `literal` (a component's props struct literal) with its closure props
-/// assigned after it, each through the slot of its field's type.
-pub(crate) fn assign_closures(literal: TokenStream2, closures: &[(&Ident, &Expr)]) -> TokenStream2 {
-    if closures.is_empty() {
+/// A `slot` block of a component call: the field it fills and the closure
+/// that builds it, with one parameter when the block binds the slot's data.
+pub(crate) struct Fill<'a> {
+    pub(crate) name: &'a Ident,
+    pub(crate) takes_data: bool,
+    pub(crate) closure: TokenStream2,
+}
+
+/// `literal` (a component's props struct literal) with its closure props and
+/// slot fills assigned after it, each through the slot of its field's type.
+/// A [`Fill`] is the closure `ui!` made of a `slot` block.
+pub(crate) fn assign_closures(
+    literal: TokenStream2,
+    closures: &[(&Ident, &Expr)],
+    fills: &[Fill<'_>],
+) -> TokenStream2 {
+    if closures.is_empty() && fills.is_empty() {
         return literal;
     }
     // Mixed-site: the author's closures can't name (or shadow) it.
@@ -146,11 +159,20 @@ pub(crate) fn assign_closures(literal: TokenStream2, closures: &[(&Ident, &Expr)
             #props.#name = (&&::runtime_vocabulary::__closure_slot_of::<#args, _>(&#props.#name)).__closure_prop(#value);
         }
     });
+    let fills = fills.iter().map(|Fill { name, takes_data, closure }| {
+        let method = Ident::new(if *takes_data { "__fill_data" } else { "__fill" }, name.span());
+        quote::quote_spanned! {name.span()=>
+            #props.#name = (&&&::runtime_vocabulary::slot::__fill_slot_of(&#props.#name)).#method(#closure);
+        }
+    });
     quote! {{
         #[allow(unused_imports)]
         use ::runtime_vocabulary::{__ViaHandler as _, __ViaInto as _};
+        #[allow(unused_imports)]
+        use ::runtime_vocabulary::slot::{__FillData as _, __FillExact as _, __FillFrom as _, __FillOption as _};
         let mut #props = #literal;
         #(#assigns)*
+        #(#fills)*
         #props
     }}
 }

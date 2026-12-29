@@ -475,8 +475,8 @@ const NOT_WRAPPED: &[&str] = &[
     "Signal", "ReadSignal", "WriteSignal", "Reactive", "Rx",
     // Imperative handles.
     "Ref", "Bound", "Bindable", "RefFill", "Action",
-    // Children and collections.
-    "Element", "ChildList", "Vec", "HashMap", "BTreeMap", "HashSet",
+    // Children, slots and collections.
+    "Element", "ChildList", "Children", "Slot", "Vec", "HashMap", "BTreeMap", "HashSet",
     // Not data.
     "PhantomData",
 ];

@@ -266,6 +266,12 @@ impl Scope {
                 }
             }
             UiNode::Expr(e) => self.visit_expr_mut(e),
+            UiNode::Fill { args, body, .. } => self.scoped(|s| {
+                for pat in args {
+                    s.bind(pat, false);
+                }
+                s.mark_nodes(body);
+            }),
         }
     }
 

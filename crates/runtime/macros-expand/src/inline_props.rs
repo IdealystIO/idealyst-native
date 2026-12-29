@@ -388,7 +388,8 @@ fn check_payload_names(names: &[Ident], ty: &Type) -> syn::Result<()> {
         return Err(syn::Error::new(name.span(), format!("`{name}` is named twice")));
     }
     let payload = match ty {
-        Type::Path(p) if is_event(ty) => p.path.segments.last().and_then(|seg| match &seg.arguments {
+        // An event's payload, or the data of a `Slot<…>`.
+        Type::Path(p) if is_event(ty) || p.path.segments.last().is_some_and(|s| s.ident == "Slot") => p.path.segments.last().and_then(|seg| match &seg.arguments {
             syn::PathArguments::AngleBracketed(a) => a.args.iter().find_map(|a| match a {
                 syn::GenericArgument::Type(t) => Some(t),
                 _ => None,
