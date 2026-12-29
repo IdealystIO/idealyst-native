@@ -58,7 +58,6 @@ mod scope;
 mod style;
 pub mod value;
 
-pub use native::rename_crates;
 pub use pages::Pages;
 pub use value::V;
 
@@ -308,12 +307,12 @@ pub(crate) struct Cx {
     pub notes: Rc<RefCell<Vec<String>>>,
     pub actions: RefCell<HashMap<String, Handler>>,
     pub on_emit: Option<Rc<dyn Fn(&str, &[V])>>,
+    pub events: Option<ReadSignal<BTreeMap<String, bool>>>,
+    pub on_call: Option<Rc<dyn Fn(&str, &[V])>>,
     /// Live drawings: bumped once a new revision is in place.
     pub revision: Option<runtime_core::Signal<u64>>,
     /// Instances built, by definition path: what tests count rebuilds
     /// with.
-    pub events: Option<ReadSignal<BTreeMap<String, bool>>>,
-    pub on_call: Option<Rc<dyn Fn(&str, &[V])>>,
     pub builds: RefCell<HashMap<String, usize>>,
 }
 
@@ -325,12 +324,12 @@ impl Cx {
             notes,
             actions: RefCell::new(host.actions.iter().map(|(k, a)| (k.clone(), a.run.clone() as Handler)).collect()),
             on_emit: host.on_emit.clone(),
+            events: host.events,
+            on_call: host.on_call.clone(),
             revision: live.then(|| runtime_core::signal(0u64)),
             builds: RefCell::default(),
         })
     }
-            events: host.events,
-            on_call: host.on_call.clone(),
 
     pub fn compiled(&self) -> Rc<Compiled> {
         self.compiled.borrow().clone()

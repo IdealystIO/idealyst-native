@@ -307,18 +307,6 @@ preview off. The preview always draws with the stock kit, also under
 this session last read or wrote it (another agent, or an editor). The
 ops still apply to the newer file. Re-read it before more edits.
 
-The page is the `design-studio` web app (idea-ui and idea-ui-layout).
-Each render is its own `<iframe>` of the stock renderer, because a
-render must see its own viewport width for breakpoints, a design's theme
-must not recolour the page, and on web a component panic ends only the
-frame it happens in. Its server routes and event formats are documented
-in [`mcp/src/live.rs`](mcp/src/live.rs).
-
-## Format 2 (retired, D-5): Stock web preview
-
-The sections headed Format 2 describe format-2 models, which
-`design_preview` still takes. `design_new` and
-`design_edit` no longer write them.
 ### What the server and renderer give the page
 
 The data behind the studio design (spec 3868 §5.15, S-1 to S-8). The
@@ -348,6 +336,18 @@ current page reads only part of it.
   the theme's background. Screens, apps and `design_preview` are edge to
   edge.
 
+The page is the `design-studio` web app (idea-ui and idea-ui-layout).
+Each render is its own `<iframe>` of the stock renderer, because a
+render must see its own viewport width for breakpoints, a design's theme
+must not recolour the page, and on web a component panic ends only the
+frame it happens in. Its server routes and event formats are documented
+in [`mcp/src/live.rs`](mcp/src/live.rs).
+
+## Format 2 (retired, D-5): Stock web preview
+
+The sections headed Format 2 describe format-2 models, which
+`design_preview` still takes. `design_new` and
+`design_edit` no longer write them.
 
 Open the hosted kit page. Choose or drop a single JSON file and select
 Phone (390), Desktop (1280) or Fit. The browser reads the file locally.

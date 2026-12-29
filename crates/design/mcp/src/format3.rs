@@ -463,20 +463,6 @@ impl Scope for ProjectScope<'_> {
     }
 }
 
-/// The check of one file, as text an agent reads, and whether it has
-/// errors (an error blocks generation).
-pub fn report(project: &Project, path: &str, catalogued: &Catalogued) -> (String, bool) {
-    let mut found: Vec<(String, Diagnostic)> = Vec::new();
-    let mut notes: Vec<String> = Vec::new();
-    let here = |d: Diagnostic| (String::new(), d);
-    match project.files.get(path) {
-        None => {
-            let why = project.unreadable.get(path).cloned().unwrap_or_else(|| "not a design file under design/".into());
-            let problem = unreadable(&project.root, path, &why);
-            return Checked { text: format!("{path}: {why}"), errors: true, problems: vec![problem] };
-        }
-        Some(File::Definition(def)) => {
-            let scope = project.scope(path, catalogued);
 /// One finding of a check as a record (S-4): what the studio lists.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Problem {
@@ -530,15 +516,29 @@ pub struct Checked {
     pub problems: Vec<Problem>,
 }
 
-            notes.push(format!("Tokens and tone groups from {}.", scope.view.note));
-            found.extend(v3::check(def, manifest(), &scope).into_iter().map(here));
-        }
+/// The check of one file, as text an agent reads, and whether it has
+/// errors (an error blocks generation).
+pub fn report(project: &Project, path: &str, catalogued: &Catalogued) -> (String, bool) {
     let c = check(project, path, catalogued);
     (c.text, c.errors)
 }
 
 /// [`report`], with each finding also as a [`Problem`].
 pub fn check(project: &Project, path: &str, catalogued: &Catalogued) -> Checked {
+    let mut found: Vec<(String, Diagnostic)> = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
+    let here = |d: Diagnostic| (String::new(), d);
+    match project.files.get(path) {
+        None => {
+            let why = project.unreadable.get(path).cloned().unwrap_or_else(|| "not a design file under design/".into());
+            let problem = unreadable(&project.root, path, &why);
+            return Checked { text: format!("{path}: {why}"), errors: true, problems: vec![problem] };
+        }
+        Some(File::Definition(def)) => {
+            let scope = project.scope(path, catalogued);
+            notes.push(format!("Tokens and tone groups from {}.", scope.view.note));
+            found.extend(v3::check(def, manifest(), &scope).into_iter().map(here));
+        }
         Some(File::Tokens(set)) => {
             found.extend(set.check(manifest()).into_iter().map(here));
             // A token set change reaches every theme that fills it.
