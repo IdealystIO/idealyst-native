@@ -10,7 +10,6 @@
 //! draws a format-2 file as before; the other tools refuse one (D-5: no
 //! migration).
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -26,7 +25,7 @@ use rmcp::{schemars, tool, tool_handler, tool_router, ErrorData as McpError, Ser
 use serde::Deserialize;
 use serde_json::{json, Value as Json};
 
-use design_mcp::format3::{self, File, PROJECT_PREFIX};
+use design_mcp::format3::{self, Catalogued, File, PROJECT_PREFIX};
 use design_mcp::{host::Host, project};
 
 #[derive(Clone)]
@@ -190,12 +189,25 @@ fn parse_ops<T: serde::de::DeserializeOwned>(batch: Vec<Json>, kind: &str) -> Re
         .collect()
 }
 
-/// Whether a definition places something only the catalog knows: a
-/// native node, or a component path that isn't this project's.
-fn places_catalogued(def: &v3::Definition) -> bool {
-    def.nodes().iter().any(|n| match n.kind() {
-        Some(NodeKind::Native(_)) => true,
-        Some(NodeKind::Component(path)) => !path.starts_with(PROJECT_PREFIX),
+/// Whether a definition uses something only the catalog knows: a native
+/// node, a component path that isn't this project's, a registered action, or
+/// a function called by its path.
+fn uses_catalogued(def: &v3::Definition) -> bool {
+    !def.uses.is_empty()
+        || calls_function(def)
+        || def.nodes().iter().any(|n| match n.kind() {
+            Some(NodeKind::Native(_)) => true,
+            Some(NodeKind::Component(path)) => !path.starts_with(PROJECT_PREFIX),
+            _ => false,
+        })
+}
+
+/// Whether a handler calls a registered action, or a function outside the
+/// definition's own functions file.
+fn calls_function(def: &v3::Definition) -> bool {
+    def.nodes().iter().flat_map(|n| n.props.values()).filter_map(|v| v3::Action::parse_list(v).ok()).flatten().any(|a| match a {
+        v3::Action::Registered { .. } => true,
+        v3::Action::Call { path, .. } => path.contains("::"),
         _ => false,
     })
 }
@@ -462,29 +474,28 @@ impl DesignService {
         Ok((file, text, parsed))
     }
 
-    /// The catalogued components a definition may place with
-    /// `"native": true` (the project's in project-host mode, the stock
-    /// catalog's otherwise), by path with their prop names. Empty, with a
+    /// What a definition may use from compiled Rust (the project's in
+    /// project-host mode, the stock catalog's otherwise). Empty, with a
     /// note, when the catalog can't be read.
-    fn natives(&self) -> (BTreeMap<String, Vec<String>>, Option<String>) {
+    fn catalogued(&self) -> (Catalogued, Option<String>) {
         match self.vocab() {
-            Ok(v) => (v.components.iter().map(|c| (c.path.clone(), c.fields.iter().map(|f| f.name.clone()).collect())).collect(), None),
-            Err(e) => (BTreeMap::new(), Some(format!("Catalogued (native) components unavailable: {e:#}"))),
+            Ok(v) => (Catalogued { partial: !self.project_host, ..Catalogued::of(&v) }, None),
+            Err(e) => (Catalogued { partial: true, ..Catalogued::default() }, Some(format!("Catalogued (native) components and functions unavailable: {e:#}"))),
         }
     }
 
     /// The check of `path` as text, and whether it has errors. The catalog
-    /// is read only when a definition places something from it.
+    /// is read only when a definition uses something from it.
     fn report3(&self, project: &format3::Project, path: &str) -> (String, bool) {
         let needs = match project.files.get(path) {
-            Some(File::Definition(d)) => places_catalogued(d),
+            Some(File::Definition(d)) => uses_catalogued(d),
             Some(File::App(a)) => {
-                a.routes.iter().any(|r| matches!(project.files.get(&r.screen), Some(File::Definition(d)) if places_catalogued(d)))
+                a.routes.iter().any(|r| matches!(project.files.get(&r.screen), Some(File::Definition(d)) if uses_catalogued(d)))
             }
             _ => false,
         };
-        let (natives, note) = if needs { self.natives() } else { (BTreeMap::new(), None) };
-        let (mut text, errors) = format3::report(project, path, &natives);
+        let (catalogued, note) = if needs { self.catalogued() } else { (Catalogued::default(), None) };
+        let (mut text, errors) = format3::report(project, path, &catalogued);
         if let Some(note) = note {
             text += &format!("\n{note}");
         }
@@ -506,8 +517,8 @@ impl DesignService {
             None => None,
         };
         let root = tri!(self.root());
-        let natives = self.natives().0;
-        let source = tri!(crate::live::source3(&root, &req.path, &natives).map_err(anyhow::Error::msg));
+        let catalogued = self.catalogued().0;
+        let source = tri!(crate::live::source3(&root, &req.path, &catalogued).map_err(anyhow::Error::msg));
         let props = req.state.clone().unwrap_or(json!({}));
         let widths = req.widths.clone().unwrap_or_else(|| vec![390., 1280.]);
         let mut content = Vec::new();
@@ -759,15 +770,15 @@ impl DesignService {
                         });
                         return ok(serde_json::to_string_pretty(&out).unwrap());
                     }
-                    let (natives, note) = self.natives();
-                    return match natives.get(name) {
+                    let (catalogued, note) = self.catalogued();
+                    return match catalogued.natives.get(name) {
                         Some(props) => ok(serde_json::to_string_pretty(&json!({"component": name, "declarative": false, "placement": "native: {\"c\": path, \"native\": true, \"props\": …}", "props": props})).unwrap()),
                         None => fail(format!("no component `{name}`{}", note.map(|n| format!(" ({n})")).unwrap_or_default())),
                     };
                 }
                 let mut lines: Vec<String> = format3::component_list(&project).into_iter().filter(|l| keep(l)).collect();
-                let (natives, note) = self.natives();
-                let native: Vec<&str> = natives.keys().map(String::as_str).filter(|p| keep(p)).collect();
+                let (catalogued, note) = self.catalogued();
+                let native: Vec<&str> = catalogued.natives.keys().map(String::as_str).filter(|p| keep(p)).collect();
                 if !native.is_empty() {
                     lines.push(format!("Native (catalogued Rust, placed with \"native\": true): {}", native.join(", ")));
                 }
@@ -1321,14 +1332,22 @@ mod tests {
     }
 
     #[test]
-    fn only_a_catalogued_placement_reads_the_catalog() {
+    fn only_what_the_catalog_knows_reads_the_catalog() {
         let def = |c: &str, native: bool| {
             v3::Definition::load(&json!({"format": 3, "kind": "screen", "name": "S",
                 "body": [{"id": "a", "c": c, "native": native}]}).to_string()).unwrap()
         };
-        assert!(!places_catalogued(&def("view", false)));
-        assert!(!places_catalogued(&def("app::Badge", false)));
-        assert!(places_catalogued(&def("idea_ui::Tooltip", true)));
-        assert!(places_catalogued(&def("idea_ui::Tooltip", false)));
+        assert!(!uses_catalogued(&def("view", false)));
+        assert!(!uses_catalogued(&def("app::Badge", false)));
+        assert!(uses_catalogued(&def("idea_ui::Tooltip", true)));
+        assert!(uses_catalogued(&def("idea_ui::Tooltip", false)));
+        let calls = |handler: Json| {
+            v3::Definition::load(&json!({"format": 3, "kind": "screen", "name": "S",
+                "body": [{"id": "a", "c": "pressable", "props": {"on_click": handler}}]}).to_string()).unwrap()
+        };
+        assert!(!uses_catalogued(&calls(json!({"call": "save"}))), "a function of the definition's own file");
+        assert!(!uses_catalogued(&calls(json!({"navigate": "home"}))));
+        assert!(uses_catalogued(&calls(json!([{"navigate": "home"}, {"call": "app::actions::save"}]))));
+        assert!(uses_catalogued(&calls(json!({"action": "toast.show"}))));
     }
 }

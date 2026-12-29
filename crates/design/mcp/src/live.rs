@@ -63,6 +63,7 @@
 //! platform watcher and costs one `stat` per file per [`POLL`]; a design
 //! is a handful of files.
 
+use design_mcp::format3::Catalogued;
 use std::io::Write as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -414,7 +415,7 @@ fn snapshot(service: &DesignService, path: &str) -> Result<String, String> {
     }
     if let Ok(root) = service.stock_root() {
         if is_format3(&root.join(path)) {
-            return source3(&root, path, &natives(service));
+            return source3(&root, path, &catalogued(service));
         }
     }
     let source = service.stock_source(path, false).map_err(|e| format!("{e:#}"))?;
@@ -439,14 +440,11 @@ pub(crate) fn is_format3(file: &Path) -> bool {
         .is_some_and(|v| v.get("format").and_then(Json::as_u64) == Some(u64::from(design_model::v3::FORMAT_3)))
 }
 
-/// The catalogued components a format-3 definition may place with
-/// `"native": true`, by path with their prop names: the stock catalog's.
-/// Empty when it can't be read; the check then names each placement.
-fn natives(service: &DesignService) -> std::collections::BTreeMap<String, Vec<String>> {
-    service
-        .stock_vocab()
-        .map(|v| v.components.iter().map(|c| (c.path.clone(), c.fields.iter().map(|f| f.name.clone()).collect())).collect())
-        .unwrap_or_default()
+/// What a format-3 definition may use from compiled Rust: the stock
+/// catalog's components and functions. Empty when it can't be read; the
+/// check then names each component it doesn't know.
+fn catalogued(service: &DesignService) -> Catalogued {
+    Catalogued { partial: true, ..service.stock_vocab().map(|v| Catalogued::of(&v)).unwrap_or_default() }
 }
 
 /// The files a format-3 upload reads: every JSON file under `design/`
@@ -466,7 +464,7 @@ pub(crate) fn source_files3(root: &Path, path: &str) -> Vec<PathBuf> {
 
 /// The format-3 upload for `path`, what the renderer (design-preview's
 /// `v3` path) draws, checked as `design_check` checks it; or why it can't
-/// be drawn. `natives` are the catalogued components definitions may place.
+/// be drawn. `catalogued` is what definitions may use from compiled Rust.
 ///
 /// The upload is one JSON object:
 /// - `"format": 3`, `"path"` (the file opened) and `"kind"` (`component`,
@@ -485,7 +483,7 @@ pub(crate) fn source_files3(root: &Path, path: &str) -> Vec<PathBuf> {
 ///   the first);
 /// - `"manifest"`: the framework manifest the check ran against. The
 ///   renderer is handed it because a wasm build doesn't generate one.
-pub(crate) fn source3(root: &Path, path: &str, natives: &std::collections::BTreeMap<String, Vec<String>>) -> Result<String, String> {
+pub(crate) fn source3(root: &Path, path: &str, catalogued: &Catalogued) -> Result<String, String> {
     use design_mcp::format3::{self, File, PROJECT_PREFIX};
     use design_model::v3::{DefKind, Definition, NodeKind};
     use std::collections::{BTreeMap, BTreeSet};
@@ -500,7 +498,7 @@ pub(crate) fn source3(root: &Path, path: &str, natives: &std::collections::BTree
     // The opened file's check first, then each definition the drawing
     // reaches, so a broken component it places is named.
     let mut problems = Vec::new();
-    let (report, errors) = format3::report(&project, path, natives);
+    let (report, errors) = format3::report(&project, path, catalogued);
     if errors {
         problems.push(report);
     }
@@ -524,7 +522,7 @@ pub(crate) fn source3(root: &Path, path: &str, natives: &std::collections::BTree
             continue;
         }
         if checked.insert(file.clone()) {
-            let (report, errors) = format3::report(&project, &file, natives);
+            let (report, errors) = format3::report(&project, &file, catalogued);
             if errors {
                 problems.push(format!("{file} (used by {path}): {report}"));
             }

@@ -24,7 +24,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use design_mcp::format3::{self, Generated, Project};
+use design_mcp::format3::{self, Catalogued, Generated, Project};
 use design_model::v3::Definition;
 use runtime_macros_declarative::sheet::{attach, lower_sheets, SheetLowering};
 use serde_json::{json, Value as Json};
@@ -33,8 +33,11 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("v3")
 }
 
-fn natives() -> BTreeMap<String, Vec<String>> {
-    BTreeMap::from([("idea_ui::Button".to_string(), vec!["label".into(), "tone".into(), "on_click".into()])])
+fn catalogued() -> Catalogued {
+    Catalogued {
+        natives: BTreeMap::from([("idea_ui::Button".to_string(), vec!["label".into(), "tone".into(), "on_click".into()])]),
+        ..Catalogued::default()
+    }
 }
 
 /// Every file `design_generate` writes for the fixture, by path.
@@ -54,7 +57,7 @@ fn fixture_design_files_check_clean() {
     let project = Project::load(&root());
     assert!(project.unreadable.is_empty(), "{:?}", project.unreadable);
     for path in project.files.keys() {
-        let (text, errors) = format3::report(&project, path, &natives());
+        let (text, errors) = format3::report(&project, path, &catalogued());
         assert!(!errors, "{path}: {text}");
     }
 }

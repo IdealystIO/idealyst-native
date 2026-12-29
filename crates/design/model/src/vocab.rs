@@ -145,6 +145,9 @@ pub struct Vocabulary {
     pub sheets: BTreeMap<String, SheetSpec>,
     #[serde(default)]
     pub icons: Vec<IconSpec>,
+    /// Each `#[declarative_fn]`: what a format-3 handler may call.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub functions: Vec<FnSpec>,
     /// Each `StyleRules` property and the kind of value it takes
     /// (`Color`, `Length`, `Number`, …).
     #[serde(default)]
@@ -155,6 +158,22 @@ pub struct Vocabulary {
     /// crates' sources; a path missing here is imported as defined.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub exports: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+/// A function marked `#[declarative_fn]`, which a format-3 definition's
+/// handler calls as `{"call": path}` or `{"action": action}`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FnSpec {
+    /// Its defining path (`my_app::actions::save`).
+    pub path: String,
+    /// The dotted action name (`toast.show`), or empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub action: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub doc: String,
+    /// Each argument's name and type, in order.
+    #[serde(default)]
+    pub args: Vec<(String, crate::v3::PropType)>,
 }
 
 /// A project sheet with a native preview factory.

@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use design_model::vocab::{
-    ComponentSpec, FieldSpec, IconSpec, SlotSpec, StylesSpec, Tier, TokenSpec, Vocabulary, KIT_CRATES, VOCABULARY_FORMAT,
+    ComponentSpec, FieldSpec, FnSpec, IconSpec, SlotSpec, StylesSpec, Tier, TokenSpec, Vocabulary, KIT_CRATES, VOCABULARY_FORMAT,
 };
 use runtime_core::__mcp::{origin_crate, ResolvedCatalog};
 
@@ -90,6 +90,21 @@ pub fn build(project: &str) -> Vocabulary {
             )
         })
         .collect();
+    // One whose argument has no model form can't be called from a design.
+    let functions = cat
+        .declarative_fns()
+        .iter()
+        .filter_map(|f| {
+            let types = cat.declarative_fn_args(f).ok()?;
+            let args = f
+                .args
+                .iter()
+                .zip(types)
+                .map(|(a, ty)| Some((a.name.to_string(), serde_json::from_value(ty).ok()?)))
+                .collect::<Option<Vec<_>>>()?;
+            Some(FnSpec { path: format!("{}::{}", f.module_path, f.name), action: f.action.into(), doc: f.doc.trim().into(), args })
+        })
+        .collect();
     let style_properties = cat.style_properties().iter().map(|p| (p.name.to_string(), p.value_type.to_string())).collect();
     Vocabulary {
         format: VOCABULARY_FORMAT,
@@ -101,6 +116,7 @@ pub fn build(project: &str) -> Vocabulary {
         tokens,
         sheets,
         icons,
+        functions,
         style_properties,
         exports: BTreeMap::new(),
     }

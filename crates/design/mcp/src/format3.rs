@@ -17,7 +17,9 @@
 //! [`ProjectScope`]: the token kinds and tone groups of the theme it runs
 //! under, the project's other definitions (placed as `app::<Name>`), the
 //! catalogued components that aren't declarative (placed with
-//! `"native": true`), and the app's route ids. Which theme: the app's
+//! `"native": true`), the functions marked `#[declarative_fn]` that a
+//! handler may call, by path or by action name ([`Catalogued`]), and the
+//! app's route ids. Which theme: the app's
 //! starting theme when an app mounts the file (or the project has one
 //! app); with no app and one theme, that theme; with several themes and no
 //! app, only the tone groups and members every theme defines, so a
@@ -29,8 +31,9 @@ use std::sync::OnceLock;
 
 use design_manifest::Manifest;
 use design_model::v3::{
-    self, App, AppFiles, DefKind, Definition, Library, ResolvedTheme, Scope, Theme, TokenSet, ToneGroup, FORMAT_3,
+    self, App, AppFiles, DefKind, Definition, Library, PropType, ResolvedTheme, Scope, Theme, TokenSet, ToneGroup, FORMAT_3,
 };
+use design_model::vocab::Vocabulary;
 use design_model::{Diagnostic, Severity};
 use serde_json::{json, Value as Json};
 
@@ -103,6 +106,43 @@ pub fn parse(text: &str) -> Result<File, String> {
         Some("app") => App::load(text).map(File::App),
         Some(other) => Err(format!("unknown kind `{other}`: tokens, theme, component, screen or app")),
         None => Err("expected a \"kind\": tokens, theme, component, screen or app".into()),
+    }
+}
+
+/// What a definition may use from compiled Rust, by path.
+#[derive(Clone, Debug, Default)]
+pub struct Catalogued {
+    /// Components placed with `"native": true`, with their prop names.
+    pub natives: BTreeMap<String, Vec<String>>,
+    /// Functions marked `#[declarative_fn]`, with their argument types. The
+    /// project's own are listed as `app::…` too.
+    pub functions: BTreeMap<String, Vec<PropType>>,
+    /// The marked functions with an action name, by that name.
+    pub actions: BTreeMap<String, Vec<PropType>>,
+    /// Whether this is another catalog than the project's (the stock kit's),
+    /// which can't list the project's functions. A call it doesn't know is
+    /// then a warning: the design may be right, and the compiler checks the
+    /// function's marker once the definition is generated.
+    pub partial: bool,
+}
+
+impl Catalogued {
+    pub fn of(vocab: &Vocabulary) -> Catalogued {
+        let mut out = Catalogued {
+            natives: vocab.components.iter().map(|c| (c.path.clone(), c.fields.iter().map(|f| f.name.clone()).collect())).collect(),
+            ..Catalogued::default()
+        };
+        for f in &vocab.functions {
+            let args: Vec<PropType> = f.args.iter().map(|(_, ty)| ty.clone()).collect();
+            if !f.action.is_empty() {
+                out.actions.insert(f.action.clone(), args.clone());
+            }
+            if let Some(own) = f.path.strip_prefix(&format!("{}::", vocab.project)).filter(|_| !vocab.project.is_empty()) {
+                out.functions.insert(format!("{PROJECT_PREFIX}{own}"), args.clone());
+            }
+            out.functions.insert(f.path.clone(), args);
+        }
+        out
     }
 }
 
@@ -226,13 +266,13 @@ impl Project {
         }
     }
 
-    /// The scope a definition at `path` is checked in. `natives` are the
-    /// catalogued components that aren't declarative, with their props.
-    pub fn scope<'a>(&'a self, path: &str, natives: &'a BTreeMap<String, Vec<String>>) -> ProjectScope<'a> {
+    /// The scope a definition at `path` is checked in, with what it may use
+    /// from the catalog.
+    pub fn scope<'a>(&'a self, path: &str, catalogued: &'a Catalogued) -> ProjectScope<'a> {
         ProjectScope {
             view: self.theme_view(path),
             defs: self.definitions().map(|(_, d)| (format!("{PROJECT_PREFIX}{}", d.name), d)).collect(),
-            natives,
+            catalogued,
             app: self.app_for(path),
         }
     }
@@ -303,7 +343,7 @@ impl ThemeView {
 pub struct ProjectScope<'a> {
     pub view: ThemeView,
     defs: BTreeMap<String, &'a Definition>,
-    natives: &'a BTreeMap<String, Vec<String>>,
+    catalogued: &'a Catalogued,
     app: Option<&'a App>,
 }
 
@@ -321,7 +361,15 @@ impl Scope for ProjectScope<'_> {
     }
 
     fn native(&self, path: &str) -> Option<Vec<String>> {
-        self.natives.get(path).cloned()
+        self.catalogued.natives.get(path).cloned()
+    }
+
+    fn action(&self, name: &str) -> Option<Vec<PropType>> {
+        self.catalogued.actions.get(name).cloned()
+    }
+
+    fn function(&self, path: &str) -> Option<Vec<PropType>> {
+        self.catalogued.functions.get(path).cloned()
     }
 
     fn route(&self, id: &str) -> Option<bool> {
@@ -331,7 +379,7 @@ impl Scope for ProjectScope<'_> {
 
 /// The check of one file, as text an agent reads, and whether it has
 /// errors (an error blocks generation).
-pub fn report(project: &Project, path: &str, natives: &BTreeMap<String, Vec<String>>) -> (String, bool) {
+pub fn report(project: &Project, path: &str, catalogued: &Catalogued) -> (String, bool) {
     let mut found: Vec<(String, Diagnostic)> = Vec::new();
     let mut notes: Vec<String> = Vec::new();
     let here = |d: Diagnostic| (String::new(), d);
@@ -341,7 +389,7 @@ pub fn report(project: &Project, path: &str, natives: &BTreeMap<String, Vec<Stri
             return (format!("{path}: {why}"), true);
         }
         Some(File::Definition(def)) => {
-            let scope = project.scope(path, natives);
+            let scope = project.scope(path, catalogued);
             notes.push(format!("Tokens and tone groups from {}.", scope.view.note));
             found.extend(v3::check(def, manifest(), &scope).into_iter().map(here));
         }
@@ -367,10 +415,16 @@ pub fn report(project: &Project, path: &str, natives: &BTreeMap<String, Vec<Stri
             }
             for r in &app.routes {
                 if let Some(File::Definition(def)) = project.files.get(&r.screen) {
-                    let scope = project.scope(&r.screen, natives);
+                    let scope = project.scope(&r.screen, catalogued);
                     found.extend(v3::check(def, manifest(), &scope).into_iter().map(|d| (r.screen.clone(), d)));
                 }
             }
+        }
+    }
+    if catalogued.partial {
+        for (_, d) in found.iter_mut().filter(|(_, d)| matches!(d.code.as_ref(), "unknown-function" | "unknown-action")) {
+            d.severity = Severity::Warning;
+            d.message += " in the stock kit's catalog, which doesn't list the project's functions (--project-host does)";
         }
     }
     let errors = found.iter().filter(|(_, d)| d.severity == Severity::Error).count();
@@ -662,8 +716,8 @@ mod tests {
         (dir, p)
     }
 
-    fn natives() -> BTreeMap<String, Vec<String>> {
-        BTreeMap::new()
+    fn natives() -> Catalogued {
+        Catalogued::default()
     }
 
     #[test]
@@ -743,5 +797,54 @@ mod tests {
         let (text, errors) = report(&p, "design/chip.component.json", &natives());
         assert!(errors && text.contains("brand"), "{text}");
         assert!(text.contains("every theme defines"), "{text}");
+    }
+
+    /// G-8: a handler calls the functions the catalog lists as marked, by
+    /// path or by action name, each with its argument types.
+    #[test]
+    fn a_handler_calls_the_functions_the_vocabulary_lists() {
+        let function = |path: &str, action: &str, args: Json| -> design_model::vocab::FnSpec {
+            serde_json::from_value(json!({"path": path, "action": action, "args": args})).unwrap()
+        };
+        let vocab = Vocabulary {
+            project: "my_app".into(),
+            functions: vec![
+                function("my_app::actions::save", "", json!([["id", "text"]])),
+                function("toaster::show", "toast.show", json!([["message", "text"]])),
+            ],
+            ..Default::default()
+        };
+        let catalogued = Catalogued::of(&vocab);
+        let check = |handler: Json, uses: Json| {
+            let (_dir, p) = project(&[("design/row.component.json", json!({
+                "format": 3, "kind": "component", "name": "Row", "uses": uses,
+                "props": [{"name": "id", "type": "text"}],
+                "body": [{"id": "root", "c": "pressable", "props": {"on_click": handler}}]
+            }))]);
+            report(&p, "design/row.component.json", &catalogued)
+        };
+        let id = json!([{"prop": "id"}]);
+        for path in ["app::actions::save", "my_app::actions::save", "toaster::show"] {
+            let (text, errors) = check(json!({"call": path, "args": id}), json!([]));
+            assert!(!errors, "{path}: {text}");
+        }
+        let (text, errors) = check(json!({"action": "toast.show", "args": id}), json!(["toast.show"]));
+        assert!(!errors, "{text}");
+        for (handler, code) in [
+            (json!({"call": "app::actions::drop"}), "unknown-function"),
+            (json!({"action": "toast.hide"}), "unknown-action"),
+            (json!({"call": "app::actions::save"}), "emit-args"),
+            (json!({"call": "app::actions::save", "args": [{"bool": true}]}), "type"),
+        ] {
+            let (text, errors) = check(handler, json!([]));
+            assert!(errors && text.contains(code), "{code}: {text}");
+        }
+        // The stock kit's catalog can't know the project's functions.
+        let (_dir, p) = project(&[("design/row.component.json", json!({
+            "format": 3, "kind": "component", "name": "Row", "uses": ["camera.capture"],
+            "body": [{"id": "root", "c": "pressable", "props": {"on_click": [{"call": "app::a::b"}, {"action": "camera.capture"}]}}]
+        }))]);
+        let (text, errors) = report(&p, "design/row.component.json", &Catalogued { partial: true, ..Default::default() });
+        assert!(!errors && text.contains("warning [unknown-function]") && text.contains("--project-host"), "{text}");
     }
 }

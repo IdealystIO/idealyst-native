@@ -81,6 +81,10 @@ literal text in a body gets a `hard-coded-text` warning.
   completeness and `derive`.
 - An app's check covers its routes, screens, token set and themes, and
   checks each screen.
+- A `call` or an `action` is checked against the project's
+  `#[declarative_fn]` functions, with its argument types. The stock
+  kit's catalog doesn't list them, so without `--project-host` a
+  function it doesn't know is a warning.
 
 An event prop holds one action, or a list run in order:
 
