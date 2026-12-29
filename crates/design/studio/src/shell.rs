@@ -1,68 +1,122 @@
-//! The studio's one screen: the design files and the project's images
-//! beside the stage, and the stage's footer under the renders (the view mode and route at the
-//! start, the connection and **Follow edits** at the end). No header: the
-//! renders take the window's full height, which is what lets the page
-//! stand in a narrow preview pane.
+//! The studio's one screen (spec 3868 UI-1): the file side, the stage with
+//! its footer, and the settings pane, edge to edge with no header. The page's
+//! state is [`Studio`]; what arrives from the server and the frames changes
+//! it here.
+//!
+//! The panes follow the window: all three side by side from 1024, the
+//! settings pane over the stage under that, and under 768 one at a time,
+//! the files first.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use idea_ui::{
-    install_idea_theme, light_theme, tone, Alert, ControlSize, ElementAlign, Field, FieldSize, List, ListItem, SegmentOption,
-    SegmentedControl, Select, SelectOption, SelectSize, Stack, StackAlign, StackAxis, StackGap, StackPadding, Switch, Tooltip,
-    Typography, TypographyKind,
-};
-use idea_ui_layout::{Blank, ListPhase, ListStates, Page, PageVariant, SplitMode, SplitView, StateMessage, Toolbar};
+use idea_ui::{install_idea_theme, light_theme, Toast, ToastHost};
+use idea_ui_layout::{install_layout_labels, layout_labels, InspectorPhone, Page, PageVariant, SplitMode, SplitView};
 use runtime_core::{
-    after_animation_frame, component, effect, on_scope_drop, rx, signal, stylesheet, ui, untrack, Element,
-    AlignItems, FlexDirection, JustifyContent, LayoutSubscription, Length, Overflow, Position, Ref, Signal, StyleRules,
-    Transform, ViewHandle,
+    component, current_breakpoint, effect, rx, signal, stylesheet, ui, untrack, Breakpoint, Element, FlexDirection, Length,
+    ScheduledTask, Signal,
 };
+use runtime_vocabulary::key_input::on_key;
+use runtime_shared::primitives::key::{KeyOutcome, KeyPhase};
 
-use crate::assets::{AssetsPanel, Images};
+use crate::assets::Images;
 use crate::bridge;
-use crate::design3::{Format3, HarnessPanel, LookSwitch, ThemePicker};
-use crate::logic::{self, DesignEvent, Entry, Follow, Mode, Revised, Route, Width};
+use crate::design3::Format3;
+use crate::files::{Sidebar, FILES_SIDE};
+use crate::footer::StageFooter;
+use crate::labels::DesignLabels;
+use crate::logic::{self, DesignEvent, Entry, Follow, Kept, Mode, Problem, Revised, Route, Stage, StageInput};
+use crate::settings::{SettingsPane, PROPS_TAB};
+use crate::stage::StageArea;
+
+/// How long after a frame is used Follow edits holds still.
+const HOLD_MS: f64 = 5000.0;
+/// How long without a connection before the footer says so, so a restart
+/// doesn't flash.
+const LOST_AFTER_MS: i32 = 2000;
+
+/// The studio's own width (spec 3868 5.15): phone under 768, tablet to
+/// 1023, desktop from 1024.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Form {
+    Phone,
+    Tablet,
+    Desktop,
+}
+
+/// Why the latest save isn't drawn: the server's text and its records.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Broken {
+    pub(crate) error: String,
+    pub(crate) problems: Vec<Problem>,
+}
 
 /// The page's state. Every field is a signal, so the struct is a copy of
 /// handles that callbacks and components share.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Studio {
-    /// The project's design files, and whether the server has listed them yet.
-    models: Signal<Vec<Entry>>,
-    listed: Signal<bool>,
+    pub(crate) labels: Signal<DesignLabels>,
+    /// The project's designs and its token and theme files, and whether the
+    /// server has listed them yet.
+    pub(crate) models: Signal<Vec<Entry>>,
+    pub(crate) themes: Signal<Vec<Entry>>,
+    pub(crate) listed: Signal<bool>,
     /// The open file, `""` for none.
-    current: Signal<String>,
-    /// Open each file an agent writes (off: pinned to `current`).
-    follow: Signal<bool>,
-    mode: Signal<String>,
-    custom: Signal<String>,
+    pub(crate) current: Signal<String>,
+    /// Open each file an agent writes.
+    pub(crate) follow: Signal<bool>,
+    /// The width choice ([`Mode`]) and Custom's width.
+    pub(crate) mode: Signal<String>,
+    pub(crate) custom: Signal<f32>,
     /// The open app's routes (empty for a screen) and the chosen one.
-    routes: Signal<Vec<Route>>,
-    route: Signal<String>,
+    pub(crate) routes: Signal<Vec<Route>>,
+    pub(crate) route: Signal<String>,
     /// Why the latest revision isn't drawn, if it isn't.
-    problem: Signal<Option<String>>,
-    /// The open file's event stream dropped and is retrying: its edits
-    /// aren't arriving, so the footer says so.
-    lost: Signal<bool>,
-    /// Bumped to mount fresh renders.
+    pub(crate) problem: Signal<Option<Broken>>,
+    /// Why the renderer can't start, if it can't.
+    renderer: Signal<Option<String>>,
+    /// The server stopped answering.
+    pub(crate) lost: Signal<bool>,
+    /// Bumped to mount fresh frames.
     epoch: Signal<u64>,
     vocabulary_ready: Signal<bool>,
     /// Whether a revision has arrived for the open file.
     has_source: Signal<bool>,
-    /// Whether the mounted renders have drawn (so they take revisions in place).
+    /// Whether the mounted frames have drawn (so they take revisions in place).
     drawn: Signal<bool>,
+    /// Every frame drew nothing to see.
+    pub(crate) blank: Signal<bool>,
+    /// The panes: the file side and, at desktop width, the settings pane
+    /// (both kept); on a phone whether the files are on screen; under
+    /// desktop width whether the settings lie over the stage.
+    files: Signal<bool>,
+    settings: Signal<bool>,
+    phone_list: Signal<bool>,
+    settings_over: Signal<bool>,
+    /// The settings pane's tab, and the file side's (Files or Images).
+    pub(crate) tab: Signal<String>,
+    pub(crate) side: Signal<String>,
+    pub(crate) filter: Signal<String>,
+    /// The row the arrow keys are on, `""` for none.
+    pub(crate) cursor: Signal<String>,
+    /// Each file's revision when it was last open here.
+    pub(crate) seen: Signal<BTreeMap<String, u64>>,
+    /// Where the browser keeps this project's choices; `""` until the
+    /// project is known, so nothing is written over before it is read.
+    store: Signal<String>,
     /// The project's images and their panel's upload state.
-    images: Images,
-    /// A format-3 design's mode, theme, props harness and event log.
-    d3: Format3,
+    pub(crate) images: Images,
+    /// A format-3 design's theme, mode, props harness and event log.
+    pub(crate) d3: Format3,
 }
 
 std::thread_local! {
     /// The project's event stream and the open design's, held for as long
-    /// as they should listen.
+    /// as they should listen, and the wait before "Disconnected".
     static PROJECT_STREAM: RefCell<Option<bridge::Stream>> = const { RefCell::new(None) };
     static DESIGN_STREAM: RefCell<Option<bridge::Stream>> = const { RefCell::new(None) };
+    static LOST_TASK: RefCell<Option<ScheduledTask>> = const { RefCell::new(None) };
 }
 
 /// The studio, mounted by the web entry.
@@ -72,25 +126,299 @@ pub fn app() -> Element {
 
 impl Studio {
     /// A studio with nothing listed or drawn yet, open on `current`.
-    fn new(current: String) -> Self {
+    pub(crate) fn new(current: String) -> Self {
         Studio {
+            labels: signal(DesignLabels::english()),
             models: signal(Vec::new()),
+            themes: signal(Vec::new()),
             listed: signal(false),
+            phone_list: signal(current.is_empty()),
             current: signal(current),
             follow: signal(true),
             mode: signal(Mode::Both.id().to_string()),
-            custom: signal(String::from("768")),
+            custom: signal(logic::CUSTOM_WIDTH),
             routes: signal(Vec::new()),
             route: signal(String::new()),
             problem: signal(None),
+            renderer: signal(None),
             lost: signal(false),
             epoch: signal(0),
             vocabulary_ready: signal(false),
             has_source: signal(false),
             drawn: signal(false),
+            blank: signal(false),
+            files: signal(true),
+            settings: signal(true),
+            settings_over: signal(false),
+            tab: signal(PROPS_TAB.to_string()),
+            side: signal(FILES_SIDE.to_string()),
+            filter: signal(String::new()),
+            cursor: signal(String::new()),
+            seen: signal(BTreeMap::new()),
+            store: signal(String::new()),
             images: Images::new(),
             d3: Format3::new(),
         }
+    }
+
+    pub(crate) fn form(self) -> Form {
+        let at = current_breakpoint().get();
+        if at.is_at_least(Breakpoint::Lg) {
+            Form::Desktop
+        } else if at.is_at_least(Breakpoint::Md) {
+            Form::Tablet
+        } else {
+            Form::Phone
+        }
+    }
+
+    /// The listed entry at `path`, design or theme file.
+    fn entry(self, path: &str) -> Option<Entry> {
+        self.models.with(|m| m.iter().find(|e| e.path == path).cloned()).or_else(|| self.themes.with(|t| t.iter().find(|e| e.path == path).cloned()))
+    }
+
+    /// The name of the listed file at `path`.
+    pub(crate) fn listed_name(self, path: &str) -> Option<String> {
+        self.entry(path).map(|e| logic::entry_name(&e))
+    }
+
+    /// What the open file is called.
+    pub(crate) fn open_name(self) -> String {
+        let path = self.current.get();
+        self.listed_name(&path).unwrap_or_else(|| logic::stem(&path))
+    }
+
+    pub(crate) fn stage(self) -> Stage {
+        let current = self.current.get();
+        let renderer = self.renderer.get();
+        let has_source = self.has_source.get() && self.vocabulary_ready.get();
+        let problem = self.problem.with(Option::is_some);
+        self.models.with(|models| {
+            self.themes.with(|themes| {
+                logic::stage(StageInput {
+                    current: &current,
+                    listed: self.listed.get(),
+                    models,
+                    themes,
+                    renderer: renderer.as_deref(),
+                    has_source,
+                    problem,
+                })
+            })
+        })
+    }
+
+    /// What the stage's content is rebuilt for: everything but whether the
+    /// frames are stale, and each fresh mount and opened file.
+    pub(crate) fn stage_key(self) -> (Stage, u64, String) {
+        let stage = match self.stage() {
+            Stage::Frames { .. } => Stage::Frames { stale: false },
+            other => other,
+        };
+        (stage, self.epoch.get(), self.current.get())
+    }
+
+    /// Whether the footer offers widths and pickers: not for a theme or
+    /// token file, which has no frames.
+    pub(crate) fn has_frames_controls(self) -> bool {
+        self.stage() != Stage::Theme
+    }
+
+    /// Whether there is anything for the settings pane to show.
+    pub(crate) fn settings_available(self) -> bool {
+        let readable = self.entry(&self.current.get()).is_none_or(|e| e.kind != logic::UNREADABLE);
+        readable && matches!(self.stage(), Stage::Frames { .. } | Stage::Opening | Stage::NeverDrawn | Stage::Renderer(_))
+    }
+
+    pub(crate) fn files_open(self) -> bool {
+        self.form() != Form::Phone && self.files.get()
+    }
+
+    /// The footer's `panel-left`: on a phone, back to the files.
+    pub(crate) fn toggle_files(self) {
+        if untrack(|| self.form()) == Form::Phone {
+            self.phone_list.set(true);
+        } else {
+            self.files.update(|open| !open);
+        }
+    }
+
+    pub(crate) fn settings_open(self) -> bool {
+        match self.form() {
+            Form::Desktop => self.settings.get(),
+            _ => self.settings_over.get(),
+        }
+    }
+
+    pub(crate) fn toggle_settings(self) {
+        match untrack(|| self.form()) {
+            Form::Desktop => self.settings.update(|open| !open),
+            _ => self.settings_over.update(|open| !open),
+        }
+    }
+
+    /// Open `path` (empty: none), through the URL so back and reload agree.
+    pub(crate) fn open_file(self, path: String) {
+        bridge::set_hash(&path);
+        self.show_file(path);
+    }
+
+    fn show_file(self, path: String) {
+        self.phone_list.set(path.is_empty());
+        self.settings_over.set(false);
+        self.cursor.set(String::new());
+        self.current.set(path);
+    }
+
+    /// A key in the file side: the arrows move the cursor over the rows,
+    /// Enter opens it, Escape clears the filter. Whether the key was used.
+    pub(crate) fn file_key(self, key: &str) -> bool {
+        if key == "Escape" {
+            self.filter.set(String::new());
+            self.cursor.set(String::new());
+            return true;
+        }
+        let rows: Vec<String> = logic::grouped(&self.models.peek(), &self.themes.peek(), &self.filter.peek())
+            .into_iter()
+            .flat_map(|(_, rows)| rows.into_iter().map(|r| r.path))
+            .collect();
+        let cursor = self.cursor.peek();
+        let at = rows.iter().position(|p| *p == cursor).or_else(|| rows.iter().position(|p| *p == self.current.peek()));
+        match key {
+            "ArrowDown" | "ArrowUp" if !rows.is_empty() => {
+                let next = match (at, key) {
+                    (None, _) => 0,
+                    (Some(i), "ArrowDown") => (i + 1).min(rows.len() - 1),
+                    (Some(i), _) => i.saturating_sub(1),
+                };
+                self.cursor.set(rows[next].clone());
+                true
+            }
+            "Enter" => match rows.iter().find(|p| **p == cursor) {
+                Some(path) => {
+                    self.open_file(path.clone());
+                    true
+                }
+                None => false,
+            },
+            _ => false,
+        }
+    }
+
+    pub(crate) fn pick_width(self, id: String) {
+        if self.mode.peek() != id {
+            self.mode.set(id);
+            remount(self);
+        }
+    }
+
+    /// Custom's field was left or Enter was pressed: take its number, moved
+    /// into the limits, or put the last width back.
+    pub(crate) fn apply_custom_width(self, text: Signal<String>) {
+        let width = logic::custom_width(&text.peek()).unwrap_or_else(|| self.custom.peek());
+        self.custom.set(width);
+        text.set(format!("{width}"));
+    }
+
+    /// Show the open app's route `id`: rewrite the request the frames read
+    /// and mount fresh frames. The request is built from `id` itself, never
+    /// read back from `self.route`: the write is staged until the turn's
+    /// flush, so a read here would still see the previous route (#3912).
+    pub(crate) fn show_route(self, id: String) {
+        if let Some(source) = bridge_source() {
+            bridge::set_request(self.d3.request(&source, Some(id.as_str()).filter(|r| !r.is_empty())));
+        }
+        self.route.set(id);
+        remount(self);
+    }
+
+    /// The mode picker's options for the theme drawn.
+    pub(crate) fn mode_options(self) -> Vec<String> {
+        self.d3.theme_choice().map(|t| logic::mode_choices(&t)).unwrap_or_default()
+    }
+
+    pub(crate) fn mode_label(self, id: &str) -> String {
+        let labels = self.labels.get();
+        match id {
+            logic::SYSTEM => labels.system,
+            logic::LIGHT => labels.light,
+            logic::DARK => labels.dark,
+            logic::LIGHT_AND_DARK => labels.light_and_dark,
+            named => named.strip_prefix("mode:").unwrap_or(named).to_owned(),
+        }
+    }
+
+    /// The modes of the frames; empty before the design is read.
+    pub(crate) fn frame_modes(self) -> Vec<String> {
+        self.d3.mode_choice().map(|m| logic::frame_modes(&m)).unwrap_or_default()
+    }
+
+    /// What **Copy for your agent** writes for the open design (UI-14).
+    pub(crate) fn head_reference(self) -> String {
+        untrack(|| {
+            let path = self.current.get();
+            let design = self.d3.design.get().unwrap_or_default();
+            let name = Some(design.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| self.open_name());
+            let theme = self.d3.drawn_theme().unwrap_or_default();
+            let mode = self.d3.mode_choice().unwrap_or_default();
+            let default_mode = design.theme.as_deref().and_then(|t| design.theme_choice(t)).map(|t| logic::mode_for(t, ""));
+            let changed = design.theme.as_deref().is_some_and(|t| t != theme) || default_mode.is_some_and(|d| d != mode);
+            let mode = mode.strip_prefix("mode:").unwrap_or(&mode);
+            logic::design_reference(&path, &name, &self.d3.values.get(), changed.then_some((theme.as_str(), mode)))
+        })
+    }
+
+    /// The renderer's **Try again**.
+    pub(crate) fn retry_renderer(self) {
+        self.renderer.set(None);
+        load_vocabulary(self);
+        remount(self);
+    }
+
+    /// Listen to the server again, from the file list's **Try again**.
+    pub(crate) fn reconnect(self) {
+        self.lost.set(false);
+        listen(self);
+        connect(self, self.current.peek());
+    }
+
+    /// Follow edits holds still while a settings control has focus or a
+    /// frame was just used.
+    fn held(self) -> bool {
+        bridge::focus_within(&self.labels.peek().settings) || bridge::now_ms() - bridge::last_frame_input() < HOLD_MS
+    }
+
+    /// What is kept in the browser.
+    fn kept(self) -> Kept {
+        Kept {
+            width: self.mode.get(),
+            custom: self.custom.get(),
+            follow: self.follow.get(),
+            files: self.files.get(),
+            settings: self.settings.get(),
+            seen: self.seen.get(),
+        }
+    }
+
+    /// Take up the choices stored for the project at `root`.
+    pub(crate) fn restore(self, root: &str) {
+        let key = logic::storage_key(root);
+        let stored = bridge::storage_get(&key);
+        let mut kept = Kept::read(stored.as_deref());
+        // A phone starts at the screen's own width.
+        if stored.is_none() && untrack(|| self.form()) == Form::Phone {
+            kept.width = Mode::Fit.id().into();
+        }
+        if kept.width != self.mode.peek() {
+            self.mode.set(kept.width);
+            remount(self);
+        }
+        self.custom.set(kept.custom);
+        self.follow.set(kept.follow);
+        self.files.set(kept.files);
+        self.settings.set(kept.settings);
+        self.seen.set(kept.seen);
+        self.store.set(key);
     }
 }
 
@@ -98,6 +426,9 @@ impl Studio {
 fn StudioScreen() -> Element {
     install_idea_theme(light_theme());
     let s = Studio::new(logic::path_from_hash(&bridge::hash()).unwrap_or_default());
+    let mut kit = (*layout_labels()).clone();
+    kit.close = s.labels.peek().close_settings;
+    install_layout_labels(kit);
     bridge::install(
         move |metadata| {
             on_ready(s, &metadata);
@@ -107,93 +438,188 @@ fn StudioScreen() -> Element {
             s.d3.on_event(&event);
             runtime_shared::host::request_flush();
         },
+        move |blank| {
+            s.blank.set(blank);
+            runtime_shared::host::request_flush();
+        },
     );
-    bridge::fetch_text("/vocabulary.json", move |result| {
-        match result {
-            Ok(text) => {
-                bridge::set_vocabulary(text);
-                s.vocabulary_ready.set(true);
-            }
-            Err(error) => s.problem.set(Some(format!("The kit vocabulary didn't load: {error}"))),
-        }
+    load_vocabulary(s);
+    bridge::fetch_text("/live", move |result| {
+        let root = result.ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).and_then(|v| v["root"].as_str().map(str::to_owned));
+        s.restore(&root.unwrap_or_default());
         runtime_shared::host::request_flush();
     });
-    let project = bridge::Stream::open("/live/project", &["models", "assets"], move |name, data| {
-        on_project(s, name, &data);
-        runtime_shared::host::request_flush();
-    });
-    PROJECT_STREAM.with(|p| *p.borrow_mut() = project);
+    listen(s);
     bridge::on_hash_change(move |hash| {
-        s.current.set(logic::path_from_hash(&hash).unwrap_or_default());
+        s.show_file(logic::path_from_hash(&hash).unwrap_or_default());
         runtime_shared::host::request_flush();
     });
     effect(move || {
         let path = s.current.get();
         untrack(|| connect(s, path));
     });
+    watch_state(s);
+    on_key(move |e| {
+        let in_files = e.phase == KeyPhase::Down
+            && bridge::focus_within(&s.labels.peek().files)
+            && !runtime_shared::focus::text_entry_focused()
+            && matches!(e.key.as_str(), "ArrowUp" | "ArrowDown" | "Escape");
+        if in_files && s.file_key(&e.key) {
+            KeyOutcome::PreventDefault
+        } else {
+            KeyOutcome::Default
+        }
+    });
     ui! { StudioPage(s = s) }
 }
 
-/// The page: the file list beside the stage, edge to edge and the
-/// window's full height. It has no header and no toolbar: every row above
-/// the renders is height a preview pane can't spare. A narrow toolbar, if
-/// one comes, goes in the page's `toolbar` slot.
+/// The effects that keep derived state: the pickers' values, the frames'
+/// mode, what was seen, and what the browser keeps.
+pub(crate) fn watch_state(s: Studio) {
+    s.d3.watch_pickers();
+    // The frames' mode: switched in place, except to and from Light + dark,
+    // which changes how many there are.
+    let shown: Rc<RefCell<Vec<String>>> = Rc::default();
+    effect(move || {
+        let modes = s.frame_modes();
+        untrack(|| {
+            let was = shown.replace(modes.clone());
+            if was.is_empty() || modes.is_empty() || was == modes {
+                return;
+            }
+            if was.len() != modes.len() {
+                remount(s);
+            } else {
+                bridge::control_all(&serde_json::json!({"mode": modes[0]}).to_string());
+            }
+        });
+    });
+    effect(move || {
+        let path = s.current.get();
+        let revision = s.entry(&path).and_then(|e| e.revision);
+        untrack(|| {
+            if let Some(revision) = revision {
+                if s.seen.peek().get(&path) != Some(&revision) {
+                    let mut seen = s.seen.peek();
+                    seen.insert(path.clone(), revision);
+                    s.seen.set(seen);
+                }
+            }
+        });
+    });
+    effect(move || {
+        let kept = s.kept();
+        let key = s.store.get();
+        if !key.is_empty() {
+            bridge::storage_set(&key, &kept.write());
+        }
+    });
+}
+
+fn load_vocabulary(s: Studio) {
+    bridge::fetch_text("/vocabulary.json", move |result| {
+        match result {
+            Ok(text) => {
+                bridge::set_vocabulary(text);
+                s.vocabulary_ready.set(true);
+            }
+            Err(error) => s.renderer.set(Some(error)),
+        }
+        runtime_shared::host::request_flush();
+    });
+}
+
+/// Listen to the project's list, dropping any earlier stream.
+fn listen(s: Studio) {
+    PROJECT_STREAM.with(|p| *p.borrow_mut() = None);
+    let stream = bridge::Stream::open("/live/project", &["models", "assets"], move |name, data| {
+        on_project(s, name, &data);
+        runtime_shared::host::request_flush();
+    });
+    PROJECT_STREAM.with(|p| *p.borrow_mut() = stream);
+}
+
+/// The page: the file side, the stage with its footer, the settings pane.
 #[component]
-fn StudioPage(#[prop(required, static)] s: Studio) -> Element {
-    let open = rx!(!s.current.get().is_empty());
-    let close: Rc<dyn Fn()> = Rc::new(move || open_file(s, String::new()));
+pub(crate) fn StudioPage(#[prop(required, static)] s: Studio) -> Element {
+    let list_open = rx!(!s.phone_list.get());
+    let full = rx!(!s.files.get() && s.form() != Form::Phone);
     ui! {
         Page(
             variant = PageVariant::Blank,
             body = ui! {
-                SplitView(
-                    mode = SplitMode::Nav,
-                    open = open,
-                    on_close = Some(close),
-                    grow = true,
-                    first = ui! { Sidebar(s = s) },
-                    second = ui! { Stage(s = s) },
-                )
+                view(style = Root()) {
+                    SplitView(
+                        mode = SplitMode::Nav,
+                        open = list_open,
+                        full = full,
+                        side_scrolls = false,
+                        grow = true,
+                        first = ui! { Sidebar(s = s) },
+                        second = ui! { Workbench(s = s) },
+                    )
+                    ToastHost()
+                }
             },
         )
     }
 }
 
-/// Open `path` (empty: none), through the URL so back and reload agree.
-fn open_file(s: Studio, path: String) {
-    bridge::set_hash(&path);
-    s.current.set(path);
+/// The stage and footer beside the settings pane.
+#[component]
+fn Workbench(#[prop(required, static)] s: Studio) -> Element {
+    let open = rx!(s.settings_available() && s.settings_over.get());
+    // Beside the stage the pane is always there, so a closed one takes no
+    // width; over it, the kit's `open` hides it.
+    let width = rx!((s.form() == Form::Desktop && !(s.settings_available() && s.settings.get())).then_some(0.0_f32));
+    let close: Rc<dyn Fn()> = Rc::new(move || s.settings_over.set(false));
+    ui! {
+        SplitView(
+            mode = SplitMode::Inspector,
+            phone = InspectorPhone::Swap,
+            open = open,
+            width = width,
+            on_close = Some(close),
+            bare = true,
+            side_scrolls = false,
+            grow = true,
+            first = ui! {
+                view(style = StageColumn()) {
+                    StageArea(s = s)
+                    StageFooter(s = s)
+                }
+            },
+            second = ui! { SettingsSeat(s = s) },
+        )
+    }
 }
 
-/// Mount fresh renders: they read the current request as they load.
+#[component]
+fn SettingsSeat(#[prop(required, static)] s: Studio) -> Element {
+    ui! {
+        if s.settings_available() {
+            SettingsPane(s = s)
+        }
+    }
+}
+
+/// Mount fresh frames: they read the current request as they load.
 fn remount(s: Studio) {
     bridge::forget_frames();
     s.drawn.set(false);
+    s.blank.set(false);
     // `update`, not `set(peek() + 1)`: two remounts in one turn must both
     // count, and `peek` reads the committed value, not one staged earlier
     // in the same turn.
     s.epoch.update(|e| e + 1);
 }
 
-/// Show the open app's route `id`: rewrite the request the frames read
-/// and mount fresh renders. The request is built from `id` itself, never
-/// read back from `s.route`: the write is staged until the turn's flush,
-/// so a read here would still see the previous route (#3912).
-fn show_route(s: Studio, id: String) {
-    if let Some(source) = bridge_source() {
-        bridge::set_request(s.d3.request(&source, Some(id.as_str()).filter(|r| !r.is_empty())));
-    }
-    s.route.set(id);
-    remount(s);
-}
-
 /// Listen to `path`'s design stream, dropping the previous file's.
-fn connect(s: Studio, path: String) {
+pub(crate) fn connect(s: Studio, path: String) {
     DESIGN_STREAM.with(|d| *d.borrow_mut() = None);
     s.routes.set(Vec::new());
     s.route.set(String::new());
     s.problem.set(None);
-    s.lost.set(false);
     s.has_source.set(false);
     s.d3.reset();
     remount(s);
@@ -208,7 +634,7 @@ fn connect(s: Studio, path: String) {
     DESIGN_STREAM.with(|d| *d.borrow_mut() = stream);
 }
 
-fn on_design(s: Studio, name: &str, data: &str) {
+pub(crate) fn on_design(s: Studio, name: &str, data: &str) {
     match DesignEvent::parse(name, data) {
         Some(DesignEvent::Revision { source, .. }) => {
             let routes = logic::routes(&source);
@@ -222,7 +648,7 @@ fn on_design(s: Studio, name: &str, data: &str) {
                 s.route.set(route.clone());
             }
             s.routes.set(routes);
-            s.lost.set(false);
+            s.problem.set(None);
             // A design that changed format can't be taken in place.
             let flipped = s.d3.on_source(&source);
             bridge::set_request(s.d3.request(&source, Some(route.as_str()).filter(|r| !r.is_empty())));
@@ -230,426 +656,126 @@ fn on_design(s: Studio, name: &str, data: &str) {
             if flipped || !s.drawn.peek() || bridge::frame_count() == 0 {
                 return remount(s);
             }
-            // Each drawn render takes the revision in place, keeping the
+            // Each drawn frame takes the revision in place, keeping the
             // state, scroll and route it can.
             let answers: Vec<Revised> = bridge::revise_all(&source).iter().map(|a| Revised::parse(a)).collect();
             if answers.is_empty() || answers.contains(&Revised::Reload) {
                 return remount(s);
             }
-            match answers.into_iter().find_map(|a| if let Revised::Failed(e) = a { Some(e) } else { None }) {
-                Some(error) => s.problem.set(Some(error)),
-                None => s.problem.set(None),
+            if let Some(error) = answers.into_iter().find_map(|a| if let Revised::Failed(e) = a { Some(e) } else { None }) {
+                s.problem.set(Some(Broken { error, problems: Vec::new() }));
             }
         }
-        Some(DesignEvent::Problem { error, .. }) => {
-            s.lost.set(false);
-            s.problem.set(Some(error));
-        }
-        None => match name {
-            "lost" => s.lost.set(true),
-            "open" => s.lost.set(false),
-            _ => {}
-        },
+        Some(DesignEvent::Problem { error, problems, .. }) => s.problem.set(Some(Broken { error, problems })),
+        None => on_connection(s, name),
     }
 }
 
-/// A render's report after loading.
+/// A stream connected or dropped. The footer says "Disconnected" only after
+/// a moment, and on reconnecting everything reloads once.
+pub(crate) fn on_connection(s: Studio, name: &str) {
+    match name {
+        "lost" => {
+            if LOST_TASK.with(|t| t.borrow().is_none()) {
+                let task = runtime_core::after_ms(LOST_AFTER_MS, move || {
+                    s.lost.set(true);
+                    runtime_shared::host::request_flush();
+                });
+                LOST_TASK.with(|t| *t.borrow_mut() = Some(task));
+            }
+        }
+        "open" => {
+            LOST_TASK.with(|t| t.borrow_mut().take());
+            if s.lost.peek() {
+                s.lost.set(false);
+                // Fresh frames, with the props in their request.
+                s.drawn.set(false);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A frame's report after loading.
 fn on_ready(s: Studio, metadata: &str) {
     let value: serde_json::Value = serde_json::from_str(metadata).unwrap_or_default();
     match value["error"].as_str() {
-        Some(error) => s.problem.set(Some(error.to_owned())),
-        None => {
-            s.drawn.set(true);
-            s.problem.set(None);
-        }
+        // Frames that drew keep their last good drawing.
+        Some(error) if s.drawn.peek() => s.problem.set(Some(Broken { error: error.to_owned(), problems: Vec::new() })),
+        Some(error) => s.renderer.set(Some(error.to_owned())),
+        None => s.drawn.set(true),
     }
 }
 
-fn on_project(s: Studio, name: &str, data: &str) {
+pub(crate) fn on_project(s: Studio, name: &str, data: &str) {
     if name == "assets" {
         return s.images.on_event(data);
     }
     if name != "models" {
-        return;
+        return on_connection(s, name);
     }
     let Ok(event) = serde_json::from_str::<logic::Models>(data) else { return };
     s.models.set(event.models.clone());
+    s.themes.set(event.themes.clone());
     s.listed.set(true);
-    let open = s.current.peek();
-    if s.follow.peek() && !open.is_empty() && !event.models.iter().any(|m| m.path == open) {
-        // The open file went away: follow to what is left.
-        return open_file(s, logic::replacement(&event.models).unwrap_or_default());
-    }
-    if !s.follow.peek() || event.written.is_empty() {
+    if event.written.is_empty() {
         return;
     }
     let current = s.current.peek();
-    let current = Some(current.as_str()).filter(|c| !c.is_empty());
-    match logic::follow(current, &s.routes.peek(), &event.written, &event.models) {
+    // A file written while elsewhere is marked as changed, though it was
+    // never open here.
+    let written: Vec<String> = event.written.iter().filter(|w| **w != current).cloned().collect();
+    s.seen.update(|seen| {
+        let mut seen = seen.clone();
+        for path in &written {
+            seen.entry(path.clone()).or_insert(0);
+        }
+        seen
+    });
+    if !s.follow.peek() || s.held() {
+        return;
+    }
+    let open = Some(current.clone()).filter(|c| !c.is_empty());
+    let placed = s.d3.design.peek().map(|d| d.placed).unwrap_or_default();
+    match logic::follow(open.as_deref(), &s.routes.peek(), &event.written, &event.models, &placed) {
         Follow::Stay => {}
-        Follow::Open(path) => open_file(s, path),
-        Follow::Route(id) => show_route(s, id),
+        Follow::Open(path) => {
+            let name = event.models.iter().find(|m| m.path == path).map(logic::entry_name).unwrap_or_else(|| logic::stem(&path));
+            s.open_file(path);
+            announce(s, &name, move || s.open_file(current.clone()));
+        }
+        Follow::Route(id) => {
+            let label = s.routes.peek().iter().find(|r| r.id == id).map(|r| r.label.clone()).unwrap_or_else(|| id.clone());
+            let previous = s.route.peek();
+            s.show_route(id);
+            announce(s, &label, move || s.show_route(previous.clone()));
+        }
     }
 }
 
+/// Say that Follow edits moved the stage, with **Go back**, which returns
+/// and turns following off.
+fn announce(s: Studio, name: &str, back: impl Fn() + 'static) {
+    let labels = s.labels.peek();
+    Toast::new((labels.opened)(name))
+        .action_button(labels.go_back.clone(), move || go_back(s, &back))
+        .push();
+}
+
+pub(crate) fn go_back(s: Studio, back: &dyn Fn()) {
+    s.follow.set(false);
+    back();
+}
+
 /// The request's source, read back (the studio keeps one copy of it, in
-/// the bridge, for the renders).
+/// the bridge, for the frames).
 fn bridge_source() -> Option<String> {
     let request: serde_json::Value = serde_json::from_str(&bridge::request()).ok()?;
     request["source"].as_str().map(str::to_owned)
 }
 
-/// The stage's footer: the view mode, Custom's width and an app's route at
-/// the start; the connection, when it drops, and **Follow edits** at the
-/// end, away from the controls that change what is drawn. A
-/// [`Toolbar`] row, so on a narrow stage the end wraps under the start
-/// rather than squeezing the mode control.
-#[component]
-fn StageFooter(#[prop(required, static)] s: Studio) -> Element {
-    let options: Vec<SegmentOption> = Mode::ALL
-        .into_iter()
-        .map(|m| {
-            SegmentOption::new(
-                m.id(),
-                match m {
-                    Mode::Both => "Both",
-                    Mode::Phone => "Phone",
-                    Mode::Desktop => "Desktop",
-                    Mode::Fit => "Fit",
-                    Mode::Custom => "Custom",
-                },
-            )
-        })
-        .collect();
-    let pick: Rc<dyn Fn(String)> = Rc::new(move |id: String| {
-        if s.mode.peek() != id {
-            s.mode.set(id);
-            remount(s);
-        }
-    });
-    let width: Rc<dyn Fn(String)> = Rc::new(move |text: String| s.custom.set(text));
-    let follow: Rc<dyn Fn(bool)> = Rc::new(move |on: bool| s.follow.set(on));
-    let look: Rc<dyn Fn(String)> = Rc::new(move |id: String| {
-        if s.d3.pick_look(id) {
-            remount(s);
-        }
-    });
-    ui! {
-        view(style = FooterBar(), test_id = "studio-footer") {
-            Toolbar(
-                start = ui! {
-                    Stack(axis = StackAxis::Row, gap = StackGap::Sm, align = StackAlign::Center) {
-                        SegmentedControl(value = rx!(s.mode.get()), on_change = pick, options = options, size = ControlSize::Sm)
-                        if s.mode.get() == Mode::Custom.id() {
-                            Field(
-                                value = s.custom,
-                                on_change = width.clone(),
-                                placeholder = Some("Width".to_string()),
-                                accessibility_label = Some("Custom width in pixels".to_string()),
-                                size = FieldSize::Sm,
-                                width = Some(CUSTOM_WIDTH_FIELD),
-                            )
-                        }
-                        match s.routes.get() {
-                            routes => { RoutePicker(s = s, routes = routes.clone()) }
-                        }
-                        LookSwitch(f = s.d3, on_pick = look.clone())
-                        ThemePicker(f = s.d3)
-                    }
-                },
-                end = ui! {
-                    Stack(axis = StackAxis::Row, gap = StackGap::Md, align = StackAlign::Center) {
-                        if s.lost.get() {
-                            Typography(content = "Disconnected · retrying", kind = TypographyKind::BodySm, muted = true)
-                        }
-                        Tooltip(text = "Open each design file as it's written, so the preview follows the agent's edits", align = ElementAlign::End) {
-                            Switch(
-                                label = Some("Follow edits".to_string()),
-                                value = s.follow,
-                                on_change = follow,
-                                size = ControlSize::Sm,
-                                test_id = Some("studio-follow"),
-                            )
-                        }
-                    }
-                },
-            )
-        }
-    }
-}
-
-/// The open app's routes; nothing for a screen.
-#[component]
-fn RoutePicker(#[prop(required, static)] s: Studio, #[prop(static)] routes: Vec<Route>) -> Element {
-    let options: Vec<SelectOption> = routes.iter().map(|r| SelectOption::new(r.id.clone(), format!("{} · {}", r.label, r.path))).collect();
-    let choose: Rc<dyn Fn(String)> = Rc::new(move |id: String| show_route(s, id));
-    ui! {
-        if !routes.is_empty() {
-            Select(value = s.route, on_change = choose.clone(), options = options.clone(), size = SelectSize::Sm)
-        }
-    }
-}
-
-/// The project's design files, then its images.
-#[component]
-fn Sidebar(#[prop(required, static)] s: Studio) -> Element {
-    let models = s.models;
-    ui! {
-        Stack(gap = StackGap::Lg, padding = StackPadding::Sm) {
-            ListStates(
-                phase = rx!(if s.listed.get() { ListPhase::Ready } else { ListPhase::Loading }),
-                is_empty = rx!(models.get().is_empty()),
-                blank = Blank::new("No design files yet").body("design_new writes one."),
-                rows = move || ui! {
-                    List {
-                        for entry in models, key = entry.path.clone() {
-                            ModelRow(s = s, entry = entry.clone())
-                        }
-                    }
-                },
-            )
-            HarnessPanel(f = s.d3)
-            AssetsPanel(images = s.images)
-        }
-    }
-}
-
-#[component]
-fn ModelRow(#[prop(required, static)] s: Studio, #[prop(required, static)] entry: Entry) -> Element {
-    let path = entry.path.clone();
-    let active = rx!(s.current.get() == path);
-    let target = entry.path.clone();
-    let press: Rc<dyn Fn()> = Rc::new(move || open_file(s, target.clone()));
-    // Live: the row stays mounted (keyed by path) while its file's kind changes.
-    let models = s.models;
-    let named = entry.path.clone();
-    let label = rx!(logic::label_in(&models.get(), &named));
-    let shown = entry.path.clone();
-    ui! {
-        ListItem(
-            label = label,
-            active = active,
-            on_press = Some(press),
-            // The open file's mark leads the row, where a long name can't push it out.
-            leading = Some(ui! {
-                if s.current.get() == shown {
-                    Typography(content = "●", kind = TypographyKind::Caption, tone = Some(tone::Primary.into()))
-                }
-            }),
-        )
-    }
-}
-
-/// The renders, with the problem banner laid over their foot, and the
-/// footer under them.
-#[component]
-fn Stage(#[prop(required, static)] s: Studio) -> Element {
-    let body = rx!(s.problem.get());
-    ui! {
-        view(style = StageColumn()) {
-            view(style = StageArea(), test_id = "studio-stage") {
-                StageContent(s = s)
-                // Over the renders, not above them: a banner that took
-                // a row would shrink every render each time a save broke
-                // and grow them back on the next good one. At the foot,
-                // beside the footer, so it never covers the scale
-                // captions or the top of the design, where most edits land.
-                if s.problem.get().is_some() {
-                    view(style = BannerSeat(), test_id = "studio-banner") {
-                        Alert(
-                            title = rx!(if s.drawn.get() { "Showing the last good revision".to_string() } else { "Not drawn".to_string() }),
-                            body = body.clone(),
-                            tone = tone::Danger,
-                        )
-                    }
-                }
-            }
-            StageFooter(s = s)
-        }
-    }
-}
-
-/// What the stage shows: a prompt, the wait for the first revision, or
-/// the renders.
-#[component]
-fn StageContent(#[prop(required, static)] s: Studio) -> Element {
-    ui! {
-        match (s.epoch.get(), s.vocabulary_ready.get() && s.has_source.get(), s.current.get().is_empty()) {
-            (_, _, true) => {
-                // idealyst-lint-disable-next-line prefer-list-states -- the stage holds renders, not a list's rows
-                StateMessage(title = "Pick a design", body = Some("Choose a screen or app from the list. It redraws as the file changes.".to_string()), test_id = "studio-empty")
-            }
-            (_, false, false) => {
-                // idealyst-lint-disable-next-line prefer-list-states -- the stage holds renders, not a list's rows
-                StateMessage(title = "Waiting for the design", body = Some("The first revision draws here.".to_string()), test_id = "studio-waiting")
-            }
-            (epoch, true, false) => {
-                Renders(s = s, epoch = *epoch)
-            }
-        }
-    }
-}
-
-/// One render per width of the current mode, mounted afresh for each
-/// `epoch`.
-#[component]
-fn Renders(#[prop(required, static)] s: Studio, #[prop(static)] epoch: u64) -> Element {
-    let _ = epoch;
-    let mode = Mode::from_id(&s.mode.peek());
-    let widths = logic::widths(mode, &s.custom.peek());
-    // Format 3 with a light and a dark mode: each frame in the look's
-    // mode, every width twice for Both.
-    let frames = logic::frames(&widths, untrack(|| s.d3.look()));
-    let captioned = frames.len() > 1;
-    ui! {
-        view(style = RenderRow()) {
-            for frame in frames {
-                Render(s = s, width = frame.0, look = frame.1, captioned = captioned)
-            }
-        }
-    }
-}
-
-/// One `<iframe>` of the renderer. A fixed width shrinks with the stage
-/// (its box takes a share of the row in proportion to its width, up to the
-/// width itself) and the frame inside keeps the full width, scaled down to
-/// the box, so the design always lays out at its real viewport width.
-#[component]
-fn Render(
-    #[prop(required, static)] s: Studio,
-    #[prop(required, static)] width: Width,
-    #[prop(static)] look: Option<&'static str>,
-    #[prop(static)] captioned: bool,
-) -> Element {
-    let box_width = signal(0.0_f32);
-    let seat: Ref<ViewHandle> = Ref::new();
-    watch_width(seat.clone(), box_width);
-    let want = move || match width {
-        Width::Px(_) if Mode::from_id(&s.mode.get()) == Mode::Custom => Some(logic::custom_width(&s.custom.get())),
-        Width::Px(px) => Some(px),
-        Width::Fill => None,
-    };
-    let scale = move || match want() {
-        Some(px) if box_width.get() > 0.0 => (box_width.get() / px).clamp(MIN_SCALE, 1.0),
-        _ => 1.0,
-    };
-    let name = match width {
-        Width::Px(px) if px == logic::PHONE_WIDTH => "Phone",
-        _ => "Desktop",
-    };
-    // Side by side with its other mode (Both): the caption says which.
-    let name = match look {
-        Some(mode) if untrack(|| s.d3.look()) == Some(logic::Look::Both) => format!("{name} · {mode}"),
-        _ => name.to_string(),
-    };
-    // The width and, when shrunk to fit, how far.
-    let caption = rx!(match want() {
-        Some(px) => logic::caption(&name, px, scale()),
-        None => String::new(),
-    });
-    // The column takes a share of the row in proportion to its width,
-    // never wider than the width; a fill render takes the whole row.
-    let column_style = move || {
-        let mut rules = StyleRules {
-            flex_direction: Some(FlexDirection::Column),
-            flex_basis: Some(Length::Px(0.0).into()),
-            flex_shrink: Some(1.0.into()),
-            min_width: Some(Length::Px(0.0).into()),
-            ..Default::default()
-        };
-        match want() {
-            Some(px) => {
-                rules.flex_grow = Some(px.into());
-                rules.max_width = Some(Length::Px(px).into());
-            }
-            None => rules.flex_grow = Some(1.0.into()),
-        }
-        rules
-    };
-    let stale_style = move || StyleRules {
-        flex_grow: Some(1.0.into()),
-        overflow: Some(Overflow::Hidden),
-        opacity: Some(if s.problem.get().is_some() { STALE_OPACITY } else { 1.0 }.into()),
-        ..Default::default()
-    };
-    let frame_style = move || {
-        let k = scale();
-        StyleRules {
-            width: Some(match want() {
-                Some(px) => Length::Px(px),
-                None => Length::Percent(100.0),
-            }
-            .into()),
-            height: Some(Length::Percent(100.0 / k).into()),
-            // Taller than its box before scaling: a flex item would be
-            // shrunk back to the box's height.
-            flex_shrink: Some(0.0.into()),
-            transform: Some(vec![Transform::Scale(k)]),
-            transform_origin: Some((Length::Px(0.0), Length::Px(0.0))),
-            ..Default::default()
-        }
-    };
-    let frame = Element::from(
-        webview::WebView(webview::WebViewProps { url: webview::url(logic::render_url(look)), ..Default::default() }).with_style(frame_style),
-    );
-    ui! {
-        view(style = column_style, bind = seat) {
-            if captioned {
-                Typography(content = caption.clone(), kind = TypographyKind::Caption, muted = true)
-            }
-            view(style = RenderSeat()) {
-                view(style = stale_style) {
-                    frame
-                }
-            }
-        }
-    }
-}
-
-/// The smallest a side-by-side render shrinks, so a very narrow window
-/// still shows something legible to scroll to.
-const MIN_SCALE: f32 = 0.1;
-/// How faint a drawing is while the newest revision can't be drawn.
-const STALE_OPACITY: f32 = 0.45;
-/// The Custom width field's width: four digits and room to edit them.
-const CUSTOM_WIDTH_FIELD: f32 = 96.0;
-/// The widest the problem banner gets over a wide stage, so a long error
-/// wraps into a readable column instead of one line across the renders.
-const BANNER_MAX_WIDTH: f32 = 720.0;
-/// The banner over the renders.
-const BANNER_Z: i32 = 10;
-/// A width change smaller than this is layout noise, not a resize.
-const WIDTH_EPSILON: f32 = 0.5;
-
-/// Keep `into` at `view`'s width while the calling scope lives.
-fn watch_width(view: Ref<ViewHandle>, into: Signal<f32>) {
-    let held: Rc<RefCell<Option<LayoutSubscription>>> = Rc::new(RefCell::new(None));
-    let holder = held.clone();
-    // A frame later: the ref is filled at mount, after this runs.
-    let task = after_animation_frame(move || {
-        if let Some(width) = view.with(|h| h.frame().map(|r| r.width)).flatten() {
-            into.set(width);
-        }
-        let sub = view.with(|h| {
-            h.on_layout(move |width, _| {
-                if (into.peek() - width).abs() > WIDTH_EPSILON {
-                    into.set(width);
-                }
-            })
-        });
-        if let Some(sub) = sub {
-            *holder.borrow_mut() = Some(sub);
-        }
-    });
-    on_scope_drop(move || {
-        drop(task);
-        drop(held);
-    });
-}
-
 stylesheet! {
-    /// The stage: the renders filling the height, the footer under them.
-    StageColumn<idea_ui::IdeaThemeRef> {
+    Root<idea_ui::IdeaThemeRef> {
         base(_t) {
             flex_direction: FlexDirection::Column,
             flex_grow: 1.0,
@@ -660,81 +786,12 @@ stylesheet! {
 }
 
 stylesheet! {
-    /// Where the renders draw: everything the footer leaves. Relative, so
-    /// the banner lays over it.
-    StageArea<idea_ui::IdeaThemeRef> {
-        base(t) {
-            flex_direction: FlexDirection::Column,
-            flex_grow: 1.0,
-            flex_shrink: 1.0,
-            min_height: Length::Px(0.0),
-            position: Position::Relative,
-            padding: t.spacing.md(),
-        }
-    }
-}
-
-stylesheet! {
-    /// The problem banner, laid over the foot of the renders and centred,
-    /// so it moves nothing when it comes and goes.
-    BannerSeat<idea_ui::IdeaThemeRef> {
-        base(t) {
-            position: Position::Absolute,
-            left: t.spacing.md(),
-            right: t.spacing.md(),
-            bottom: t.spacing.md(),
-            max_width: Length::Px(BANNER_MAX_WIDTH),
-            margin_left: Length::Auto,
-            margin_right: Length::Auto,
-            z_index: BANNER_Z,
-        }
-    }
-}
-
-stylesheet! {
-    /// The footer: a compact band under the renders, ruled off from them.
-    FooterBar<idea_ui::IdeaThemeRef> {
-        base(t) {
-            flex_direction: FlexDirection::Column,
-            flex_shrink: 0.0,
-            padding_left: t.spacing.md(),
-            padding_right: t.spacing.md(),
-            padding_top: t.spacing.xs(),
-            padding_bottom: t.spacing.xs(),
-            border_top_width: 1.0,
-            border_top_color: t.color.border(),
-            background: t.color.surface(),
-        }
-    }
-}
-
-stylesheet! {
-    /// A render's frame: a surface with a border, so the phone's edge and
-    /// the desktop's stand out from the page.
-    RenderSeat<idea_ui::IdeaThemeRef> {
-        base(t) {
+    StageColumn<idea_ui::IdeaThemeRef> {
+        base(_t) {
             flex_direction: FlexDirection::Column,
             flex_grow: 1.0,
             min_height: Length::Px(0.0),
-            overflow: Overflow::Hidden,
-            background: t.color.surface(),
-            border_width: 1.0,
-            border_color: t.color.border(),
-            border_radius: t.radius.md(),
-        }
-    }
-}
-
-stylesheet! {
-    /// The renders side by side, centred, sharing the stage's height.
-    RenderRow<idea_ui::IdeaThemeRef> {
-        base(t) {
-            flex_direction: FlexDirection::Row,
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Stretch,
-            flex_grow: 1.0,
-            gap: t.spacing.lg(),
-            min_height: Length::Px(0.0),
+            min_width: Length::Px(0.0),
         }
     }
 }

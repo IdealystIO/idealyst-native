@@ -214,85 +214,103 @@ a browser. Nothing else to run.
   as long as the session that started it. When it goes, the next result
   from any session starts a new one on the same port, and an open tab
   reconnects by itself.
-- **Layout.** The file list runs down the left; the renders take the
-  rest of the window, top to bottom, with no title or header row. A
-  one-line footer under the renders holds the view mode (Both, Phone,
-  Desktop, Fit, Custom and Custom's width) and, for an app, the route
-  picker at its left, and **Follow edits** at its right. While the
-  server is unreachable the footer also says "Disconnected · retrying".
-  Below 768 pixels wide the list and the renders take turns, as the
-  kit's split view does.
-- **Live.** The page redraws within about half a second of each save,
-  from `design_edit` or any editor. The open render takes each revision
-  in place, keeping its state, scroll and in-app route where the model
-  still declares them. Changing an app's routes, navigator or theme
-  draws it fresh.
-- **Never blank.** A save that can't be drawn (JSON that doesn't parse, a
-  missing screen, a failed stock check) shows why in a banner laid over
-  the foot of the renders, just above the footer, and leaves the last
-  good drawing up, dimmed. The banner covers the renders rather than
-  taking a row, so they don't move or resize as it comes and goes. A
-  design file that stops parsing stays in the sidebar, marked "can't read", and the mark follows the live
-  push both ways: it appears when a save breaks the file and clears when
-  the file parses again or is deleted. The renders' browser-only
-  ResizeObserver warnings (a window resize) never raise the banner; real
-  model and render errors do. When the open file is
-  deleted, following moves to the project's first app or design. Pinned,
-  the banner says the file no longer exists.
-- **Follow edits.** The sidebar lists every screen, component and app
-  under the project (four levels deep, skipping `target`, `node_modules`
-  and hidden directories). By default the page opens each design file as
-  it is written. When the open app's own screen changes, it shows that
-  route instead. Turn off the **Follow edits** switch at the right of the
-  footer to stay on one file (hover it for what it does). The URL
-  hash names the open file, so back, reload and a shared link agree.
-- **Widths.** The footer's view mode picks them. Both (the default)
-  puts phone (390) and desktop (1280) side by side, framed and filling the window's height, scaled down together
-  when the window is narrower than both (each caption shows the scale). Phone, Desktop, Fit and Custom show one render. Every render lays
-  out at its real width and is clickable, like the drop page.
-- **Apps.** Point it at an `*.app.json` and it assembles the route
-  screens itself, exactly as `design_preview` does. The route picker
-  chooses the first screen, and navigation inside the render works.
-- **Format 3.** A format-3 file draws with design-live's interpreter,
-  with the project's token set and themes. The upload the page gets holds
-  the file, every project component it places, the app it runs under,
-  the token set, the themes and the framework manifest, and the page
-  watches every file under `design/`. When the theme has a light and a
-  dark mode, the footer adds a mode switch: Light, Dark, Both and System
-  (the default, following the OS). Light, Dark and System re-tint every
-  render in place, so state and scroll stay. Both shows every width twice,
-  light beside dark, each captioned with its mode. When the design
-  offers several themes (the app's, or every theme in a project without
-  an app) a theme picker joins it, and also switches in place.
-- **Props harness and event log.** Open a component and the sidebar
-  shows its props above the Images panel: a field, switch or picker per
-  text, number, icon, image, bool, choice and tone prop (lists, records,
-  slots and tokens keep their defaults). A value set there goes to every
-  render; **Reset** puts every prop back to its default. Under the props,
-  **Events** lists each event the component sends from a render, newest
-  first, as `on_change(true)`. An event whose prop declares `updates`
-  (Checkbox's `on_change` reports `checked`) also sets that prop, so a
-  placed controlled component responds to clicks (`on_change(true) →
-  checked`). The harness and log start empty for each file opened.
+- **Frame.** Three panes: the file side (240 wide), the stage with its
+  footer, and the settings pane (320). The footer's two panel buttons hide
+  and show the side panes. Below 1024 pixels the settings pane starts
+  closed and lies over the stage, which keeps its size (below 640 it takes
+  the whole screen). Below 768 the file list and the stage take turns: the
+  list first when no file is open, and the footer's files button goes back
+  to it.
+- **File list.** The **Files** tab lists apps, screens, components and
+  theme files in groups (up to 500, from four levels deep, skipping
+  `target`, `node_modules` and hidden directories), with a filter field.
+  Arrow keys move over the rows, Enter opens one and Escape clears the
+  filter. A row carries one mark, the first that applies: **Can't read**,
+  **Format 1** or **2**, **Error**, **JSON** (a JSON component in a project
+  whose components are Rust), or a dot for a file written since it was
+  last open here. The URL hash names the open file, so back, reload and a
+  shared link agree. A hash naming a file that isn't listed says so and
+  stays.
+- **Stage.** One `<iframe>` of the renderer per width, each laid out at its
+  real width and scaled down to fit, with a caption such as `Phone · 390 ·
+  50%`. When nothing can be drawn the stage says why: no file open, an
+  empty project, a deleted file, a format 1 or 2 design, a renderer that
+  won't start (with **Try again**), or errors on the first load. A theme
+  file has no frames.
+- **Errors.** A save that can't be drawn leaves the last good drawing up,
+  dimmed, with an alert over its foot that moves nothing. The alert lists
+  up to three errors with their places, counts the warnings, offers **Copy
+  for your agent**, and **Open** for the file the errors are in when it is
+  another. The renders' browser-only ResizeObserver warnings never raise it.
+- **Live.** The page redraws within about half a second of each save, from
+  `design_edit` or any editor. An open render takes each revision in
+  place, keeping its state, scroll and in-app route where the model still
+  declares them. Changing an app's routes, navigator or theme draws it
+  fresh. When the server stops answering for two seconds the footer says
+  "Disconnected · retrying", and everything reloads once it is back.
+- **Follow edits** (at the foot of the file side, on by default). The page
+  opens each design as it is written: an app before a screen before a
+  component. It stays on the open design when that was one of them, or
+  when what was written is a component it places, and shows the open app's
+  route when that route's screen changed. It holds still while a control in
+  the settings pane has focus and for five seconds after a render is used.
+  After a jump, a toast offers **Go back**, which returns and turns Follow
+  edits off.
+- **Widths.** The footer offers **Both** (the default: phone 390 and
+  desktop 1280 side by side, one scale), **Phone**, **Desktop**, **Fit** and
+  **Custom**, whose field takes 240 to 3840 pixels and applies on Enter or
+  on leaving it. On a phone, Both stacks the frames and **Fit** is the
+  starting choice.
+- **Modes and themes.** When the theme has a light and a dark mode, the
+  footer's mode select offers **System** (the default, following the OS),
+  **Light**, **Dark**, **Light + dark** and then any other modes of the
+  theme by name. All but Light + dark re-tint the renders in place, so
+  state and scroll stay. Light + dark draws each width in both modes. When
+  the design offers several themes (the app's, or every theme in a project
+  without an app), a theme select joins it and also switches in place.
+- **Apps.** Point the page at an `*.app.json` and it assembles the route
+  screens itself, exactly as `design_preview` does. The footer's route
+  picker chooses the first screen, and navigation inside the render works.
+- **What the browser keeps.** Per project: the width choice, Custom's
+  width, which side panes are open, Follow edits, and the revisions last
+  seen. The mode, theme and prop values last while the page is open.
+- **Format 3.** A format-3 file draws with design-live's interpreter, with
+  the project's token set and themes. The upload the page gets holds the
+  file, every project component it places, the app it runs under, the
+  token set, the themes and the framework manifest, and the page watches
+  every file under `design/`.
+- **Copy for your agent.** The settings pane's head, the error alert and a
+  format 1 or 2 file each copy a reference naming the file (with its theme
+  and mode, or its errors). When the clipboard refuses, a toast shows the
+  text to select.
+- **Props harness and event log.** The settings pane's **Props** tab shows
+  the open component's props: a field, switch or picker per text, number,
+  icon, image, bool, choice and tone prop (lists, records, slots and tokens
+  keep their defaults). A value set there goes to every render; **Reset**
+  puts every prop back to its default. Under the props, **Events** lists
+  each event the component sends from a render, newest first, as
+  `on_change(true)`. An event whose prop declares `updates` (Checkbox's
+  `on_change` reports `checked`) also sets that prop, so a placed
+  controlled component responds to clicks (`on_change(true) → checked`).
+  The harness and log start empty for each file opened. The **Theme** tab
+  and a theme file's page don't show the theme's values yet.
 - **Images.** The renders draw images from the project's `assets/`
   folder, named `/assets/<name>` in a model, and from any `https://`
   address. Set either as an `Image`'s `src` or the `image` primitive's
   `src`, for example `{"text": "/assets/hero.jpg"}`. Plain `http://`
   images and other pages' scripts stay blocked. `design_preview` draws the
   same images, and waits up to 5 seconds for them before taking its PNGs.
-- **Images panel.** Under the file list in the sidebar. Drop image files
-  on it, or use **Add image**, and the server stores them in the
-  project's `assets/` folder. Each image is listed with a thumbnail, its
-  path, its pixel size and file size, a **Copy path** button and a **Copy
-  reference for your agent** chip. The reference reads like
+- **Images panel.** The file side's **Images** tab. Drop image files on
+  it, or use **Add image**, and the server stores them in the project's
+  `assets/` folder. Each image is listed with a thumbnail, its path, its
+  pixel size and file size, a **Copy path** button and a **Copy reference
+  for your agent** chip. The reference reads like
   `assets › hero.jpg (1600×900 jpg, 245 KB) · set an Image or image src
   to {"text": "/assets/hero.jpg"}`. Uploading only stores the image: the
   agent places it, from the pasted reference or from `design_asset`
-  (`{"op":"list"}`), which lists every image under `assets/` with its
-  size and the nodes that already use it. The panel follows the folder,
-  so a file copied in by hand appears too. It sits in the sidebar, not
-  the footer, because a thumbnail list with a drop zone needs height and
-  the footer is one row of render controls.
+  (`{"op":"list"}`), which lists every image under `assets/` with its size
+  and the nodes that already use it. The panel follows the folder, so a
+  file copied in by hand appears too.
 - **Upload rules.** png, jpg, webp, gif, svg, avif and ico only, told by
   the file's content and not its name, at most 20 MiB. Names are
   lowercased, with every character outside `a-z 0-9 . _ -` turned into
@@ -322,7 +340,7 @@ ops still apply to the newer file. Re-read it before more edits.
 ### What the server and renderer give the page
 
 The data behind the studio design (spec 3868 §5.15, S-1 to S-8). The
-current page reads only part of it.
+page doesn't yet send `events` controls or show the resolved theme values.
 
 - **The file list** (`/live/project`). Each design entry also has `name`,
   `format`, `errors` and `revision` (it changes on each save). The token set
@@ -348,7 +366,9 @@ current page reads only part of it.
   the theme's background. Screens, apps and `design_preview` are edge to
   edge.
 
-The page is the `design-studio` web app (idea-ui and idea-ui-layout).
+The page is the `design-studio` web app (idea-ui and idea-ui-layout). Its
+words are [`DesignLabels`](studio/src/labels.rs) and the Images panel's
+`AssetsLabels`.
 Each render is its own `<iframe>` of the stock renderer, because a
 render must see its own viewport width for breakpoints, a design's theme
 must not recolour the page, and on web a component panic ends only the

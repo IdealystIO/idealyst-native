@@ -7,8 +7,9 @@
 //! `parent.vocabulary_input()` while it builds, then reports with
 //! `parent.design_ready(window, metadata, inspect, revise, control)`.
 //! A format-3 frame also calls `parent.design_event(window, event)` for
-//! each `emit` at its root (`{"event", "args"}`). [`install`] defines those
-//! four on this page's window; `revise` is how a drawn frame takes a new
+//! each `emit` at its root (`{"event", "args"}`) and, once drawn,
+//! `parent.design_drawn(window, {"visible"})`. [`install`] defines those
+//! five on this page's window; `revise` is how a drawn frame takes a new
 //! revision in place and `control` how it takes a mode, theme or props
 //! (format 3 only), both kept here until the frame goes away.
 //!
@@ -31,6 +32,64 @@ mod web {
         /// Each drawn frame's window, its `revise`, and its `control` (a
         /// format-3 frame's; `undefined` otherwise).
         static FRAMES: RefCell<Vec<(JsValue, JsValue, JsValue)>> = const { RefCell::new(Vec::new()) };
+        /// Whether each frame that said so has anything to see.
+        static DRAWN: RefCell<Vec<(JsValue, bool)>> = const { RefCell::new(Vec::new()) };
+        /// The listeners on the frames' windows, kept as long as they are.
+        static LISTENERS: RefCell<Vec<Closure>> = const { RefCell::new(Vec::new()) };
+        /// When a frame was last used.
+        static FRAME_INPUT: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::NEG_INFINITY) };
+    }
+
+    /// Note each use of `child`'s window, so Follow edits holds still.
+    fn watch_input(child: &JsValue) {
+        let listener = Closure::new(|_| FRAME_INPUT.with(|t| t.set(now_ms())));
+        for name in ["pointerdown", "keydown", "wheel", "input", "touchstart"] {
+            let _ = child.call_method("addEventListener", &[&JsValue::from_str(name), listener.as_js(), &JsValue::from_bool(true)]);
+        }
+        LISTENERS.with(|l| l.borrow_mut().push(listener));
+    }
+
+    fn open_child(child: &JsValue) -> bool {
+        !child.get("closed").map(|c| c.truthy()).unwrap_or(true)
+    }
+
+    /// Milliseconds since the epoch.
+    pub fn now_ms() -> f64 {
+        window().get("Date").and_then(|d| d.call_method("now", &[])).ok().and_then(|n| n.as_f64()).unwrap_or(0.0)
+    }
+
+    /// When a render was last used ([`now_ms`]'s clock).
+    pub fn last_frame_input() -> f64 {
+        FRAME_INPUT.with(std::cell::Cell::get)
+    }
+
+    /// Whether the focused element is inside the element labelled `label`
+    /// (the settings pane).
+    pub fn focus_within(label: &str) -> bool {
+        let Ok(mut node) = window().get("document").and_then(|d| d.get("activeElement")) else { return false };
+        while !node.is_null() && !node.is_undefined() {
+            let named = node.call_method("getAttribute", &[&JsValue::from_str("aria-label")]).ok().and_then(|a| a.as_string());
+            if named.as_deref() == Some(label) {
+                return true;
+            }
+            let Ok(parent) = node.get("parentElement") else { break };
+            node = parent;
+        }
+        false
+    }
+
+    /// The stored value of `key`; `None` also when storage is refused.
+    pub fn storage_get(key: &str) -> Option<String> {
+        let storage = window().get("localStorage").ok()?;
+        storage.call_method("getItem", &[&JsValue::from_str(key)]).ok()?.as_string()
+    }
+
+    /// Store `value`; a refusal (a private window, a full store) is nothing
+    /// to do about, and the defaults apply next time.
+    pub fn storage_set(key: &str, value: &str) {
+        if let Ok(storage) = window().get("localStorage") {
+            let _ = storage.call_method("setItem", &[&JsValue::from_str(key), &JsValue::from_str(value)]);
+        }
     }
 
     fn window() -> JsValue {
@@ -39,8 +98,9 @@ mod web {
 
     /// Define the frames' hooks on this window. `on_ready` gets each frame's
     /// report (`{"title","notes"}` or `{"error"}`), `on_event` each root
-    /// `emit` a format-3 frame reports.
-    pub fn install(on_ready: impl Fn(String) + 'static, on_event: impl Fn(String) + 'static) {
+    /// `emit` a format-3 frame reports, and `on_blank` whether every frame
+    /// that has drawn draws nothing to see.
+    pub fn install(on_ready: impl Fn(String) + 'static, on_event: impl Fn(String) + 'static, on_blank: impl Fn(bool) + 'static) {
         let w = window();
         let input = Closure::new_with_args(|_| REQUEST.with(|r| JsValue::from_str(&r.borrow())));
         let vocabulary = Closure::new_with_args(|_| VOCABULARY.with(|v| JsValue::from_str(&v.borrow())));
@@ -50,6 +110,7 @@ mod web {
                 if revise.is_function() {
                     let control = args.get(4).cloned().unwrap_or_else(JsValue::undefined);
                     FRAMES.with(|f| f.borrow_mut().push((child.clone(), revise.clone(), control)));
+                    watch_input(child);
                 }
             }
             on_ready(metadata);
@@ -61,7 +122,21 @@ mod web {
             }
             JsValue::undefined()
         });
+        let drawn = Closure::new_with_args(move |args: &[JsValue]| {
+            let visible = args.get(1).and_then(JsValue::as_string).and_then(|d| serde_json::from_str::<serde_json::Value>(&d).ok());
+            if let (Some(child), Some(visible)) = (args.first(), visible.and_then(|v| v["visible"].as_bool())) {
+                let blank = DRAWN.with(|d| {
+                    let mut drawn = d.borrow_mut();
+                    drawn.retain(|(other, _)| open_child(other) && other != child);
+                    drawn.push((child.clone(), visible));
+                    drawn.iter().all(|(_, v)| !v)
+                });
+                on_blank(blank);
+            }
+            JsValue::undefined()
+        });
         // The page's life: the window holds them.
+        let _ = w.set("design_drawn", &drawn.into_js_value());
         let _ = w.set("design_event", &event.into_js_value());
         let _ = w.set("design_input", &input.into_js_value());
         let _ = w.set("vocabulary_input", &vocabulary.into_js_value());
@@ -84,6 +159,8 @@ mod web {
     /// Forget every frame: the shell is about to mount new ones.
     pub fn forget_frames() {
         FRAMES.with(|f| f.borrow_mut().clear());
+        DRAWN.with(|d| d.borrow_mut().clear());
+        LISTENERS.with(|l| l.borrow_mut().clear());
     }
 
     /// Hand `source` to each drawn frame; each answer as the frame gave it.
@@ -264,7 +341,58 @@ pub use web::*;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod inert {
-    pub fn install(_: impl Fn(String) + 'static, _: impl Fn(String) + 'static) {}
+    pub fn install(_: impl Fn(String) + 'static, _: impl Fn(String) + 'static, _: impl Fn(bool) + 'static) {}
+    std::thread_local! {
+        /// What a browser would hold or answer, for the tests to set.
+        static STORAGE: std::cell::RefCell<std::collections::HashMap<String, String>> = Default::default();
+        static REFUSE_STORAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        static NOW: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+        static FRAME_INPUT: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::NEG_INFINITY) };
+        static FOCUSED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    }
+    pub fn now_ms() -> f64 {
+        NOW.with(std::cell::Cell::get)
+    }
+    pub fn last_frame_input() -> f64 {
+        FRAME_INPUT.with(std::cell::Cell::get)
+    }
+    pub fn focus_within(label: &str) -> bool {
+        FOCUSED.with(|f| f.borrow().as_deref() == Some(label))
+    }
+    pub fn storage_get(key: &str) -> Option<String> {
+        if REFUSE_STORAGE.with(std::cell::Cell::get) {
+            return None;
+        }
+        STORAGE.with(|s| s.borrow().get(key).cloned())
+    }
+    pub fn storage_set(key: &str, value: &str) {
+        if !REFUSE_STORAGE.with(std::cell::Cell::get) {
+            STORAGE.with(|s| s.borrow_mut().insert(key.to_owned(), value.to_owned()));
+        }
+    }
+    #[cfg(test)]
+    pub mod fake {
+        use super::*;
+        pub fn set_now(ms: f64) {
+            NOW.with(|n| n.set(ms));
+        }
+        pub fn use_frame() {
+            FRAME_INPUT.with(|t| t.set(now_ms()));
+        }
+        pub fn focus(label: Option<&str>) {
+            FOCUSED.with(|f| *f.borrow_mut() = label.map(str::to_owned));
+        }
+        pub fn refuse_storage(refuse: bool) {
+            REFUSE_STORAGE.with(|r| r.set(refuse));
+        }
+        pub fn reset() {
+            STORAGE.with(|s| s.borrow_mut().clear());
+            refuse_storage(false);
+            set_now(0.0);
+            FRAME_INPUT.with(|t| t.set(f64::NEG_INFINITY));
+            focus(None);
+        }
+    }
     std::thread_local! {
         /// The request the frames would read, kept so the page's own
         /// read-back (`request()`) and its tests see what it last wrote.

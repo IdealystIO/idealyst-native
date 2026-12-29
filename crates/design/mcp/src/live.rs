@@ -1336,9 +1336,9 @@ pub(crate) mod tests {
     /// The format-3 studio in Chromium (spec 3868 WP-F, T-7's format-3
     /// half): a component draws with its theme; a click in a render
     /// reports `on_change(true)`, which the harness holds as `checked` and
-    /// every render redraws with (the `updates` pairing); the mode switch
-    /// re-tints the renders in place; Both shows light and dark side by
-    /// side; and `design_preview`'s format-3 path draws the same upload.
+    /// every render redraws with (the `updates` pairing); the mode select
+    /// re-tints the renders in place; Light + dark shows each width in both
+    /// modes; and `design_preview`'s format-3 path draws the same upload.
     #[test]
     #[ignore = "requires packaged release and headless Chromium"]
     fn studio_drives_a_format3_component_with_the_harness_and_modes() -> Result<()> {
@@ -1355,7 +1355,7 @@ pub(crate) mod tests {
         wait_for(&mut b, &frames_say(2, "Unchecked"), "phone and desktop renders")?;
         wait_for(&mut b, "document.body.innerText.includes('No events yet')", "the props harness and event log")?;
         let page = b.evaluate("document.body.innerText")?.as_str().unwrap_or_default().to_owned();
-        for text in ["Props", "checked", "label", "Events", "Light", "Dark", "Both", "System"] {
+        for text in ["Props", "checked", "label", "Events", "Both", "System"] {
             assert!(page.contains(text), "{text:?} in {page}");
         }
 
@@ -1370,17 +1370,23 @@ pub(crate) mod tests {
             format!("getComputedStyle(document.querySelectorAll('iframe')[{i}].contentDocument.documentElement).getPropertyValue('--color-surface').trim().toLowerCase()")
         };
         b.evaluate("document.querySelectorAll('iframe').forEach(f=>f.contentWindow.__kept=1)")?;
+        // The mode select: its trigger reads the current mode, and its
+        // options are drawn once it is open.
+        press(&mut b, None, "System")?;
+        wait_for(&mut b, "document.body.innerText.includes('Light + dark')", "the mode options")?;
         press(&mut b, None, "Dark")?;
         wait_for(&mut b, &format!("{}==='#171a20'", surface(0)), "the dark surface")?;
         assert_eq!(b.evaluate("[...document.querySelectorAll('iframe')].every(f=>f.contentWindow.__kept===1)")?, true, "switched in place");
         assert_eq!(b.evaluate(&frames_say(2, "Checked"))?, true, "the harness's value stays");
 
-        // Both: every width twice, light beside dark.
-        press(&mut b, None, "Both")?;
+        // Light + dark: every width twice, a row of light over a row of dark.
+        press(&mut b, None, "Dark")?;
+        wait_for(&mut b, "document.body.innerText.includes('Light + dark')", "the mode options")?;
+        press(&mut b, None, "Light + dark")?;
         wait_for(&mut b, &frames_say(4, "Checked"), "four renders")?;
         assert_eq!(b.evaluate(&surface(0))?, "#ffffff");
-        assert_eq!(b.evaluate(&surface(1))?, "#171a20");
-        wait_for(&mut b, "document.body.innerText.includes('Phone · dark')", "the captions name the mode")?;
+        assert_eq!(b.evaluate(&surface(2))?, "#171a20");
+        wait_for(&mut b, "document.body.innerText.includes('Phone · Dark · 390')", "the captions name the mode")?;
 
         // design_preview's format-3 path: the same upload, still.
         let source = source3(project.dir.path(), "design/check.component.json", &Default::default()).map_err(anyhow::Error::msg)?;

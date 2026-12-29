@@ -2,12 +2,14 @@
 //!
 //! `design-mcp` serves it on 127.0.0.1 (`design-mcp serve`, or started by
 //! the first model tool call) with the project's design files behind it
-//! (crates/design/README.md, Live preview). The page lists the project's
-//! screens and apps, follows the file an agent just wrote unless pinned,
-//! and draws the open one with the stock kit: phone and desktop side by
-//! side, or one width (phone, desktop, fit, custom). Each change on disk
-//! arrives as a revision and is drawn in place; a revision that fails its
-//! check leaves the last good drawing up under the reason.
+//! (crates/design/README.md, Live preview; docs/specs/3868-design-primitives.md
+//! 5.15). The file side lists the project's apps, screens, components and
+//! themes; the stage draws the open one with the stock kit, follows what an
+//! agent writes unless told not to, and says why a save isn't drawn; the
+//! settings pane holds the props harness. Each change on disk arrives as a
+//! revision and is drawn in place; a revision that fails its check leaves
+//! the last good drawing up under its errors. The studio never edits a
+//! design.
 //!
 //! Each width is its own `<iframe>` of design-preview's renderer
 //! (`render.html`), never a `DesignView` in this page:
@@ -18,28 +20,25 @@
 //! - on web a panic in a component ends the app it runs in; a broken
 //!   design must not take the studio with it.
 //!
-//! The sidebar also holds the project's images (`assets/`): drop or pick
-//! one to upload it, then copy its path or a reference for the agent
-//! ([`assets`]).
-//!
-//! A format-3 design draws through the renderer's format-3 path
-//! (design-live's interpreter) and gets its controls ([`design3`]): a mode
-//! switch (Light, Dark, Both side by side, System) and a theme picker in
-//! the footer, and in the sidebar a props harness for the opened component
-//! that holds the values its `updates` events report, and an event log.
-//!
 //! The renders are still design-live's (`DesignView` for format 2, the
 //! interpreter's `DefinitionView` for format 3), so every node carries its
 //! model id as its test id: what a later node picker reads.
 
 mod assets;
 mod bridge;
+mod copy;
 mod design3;
+mod files;
+mod footer;
+mod labels;
 pub mod logic;
+mod settings;
 mod shell;
+mod stage;
+mod theme_page;
 
 pub use assets::AssetsLabels;
-pub use design3::DesignLabels;
+pub use labels::DesignLabels;
 pub use shell::app;
 
 /// The scene handlers the studio needs: the web view its renders sit in.

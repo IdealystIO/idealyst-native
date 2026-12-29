@@ -30,6 +30,8 @@ runtime-scene = { workspace = true }
 runtime-shared = { workspace = true }
 idea-ui = { workspace = true }
 idea-ui-layout = { workspace = true }
+# The studio's icons (lucide names, spec 3868 5.15).
+icons-lucide = { workspace = true }
 # Each width's render is an `<iframe>` of the stock renderer.
 webview = { workspace = true }
 # The Images panel: drop or pick image files to upload into the project.

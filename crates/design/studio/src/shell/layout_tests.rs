@@ -4,21 +4,12 @@
 //! Text gets a fixed advance per character in place of a platform
 //! measurer.
 //!
-//! It checks the page's contract at a narrow (900), wide (1440) and short
-//! (480 high) window: no header row, so the file list and the stage start
-//! at the top; the footer at the window's foot with the view mode at its
-//! start and **Follow edits** at its end; and a problem banner that lays
-//! over the renders without moving them. The renders' `<iframe>`s never
-//! mount here (the event streams are inert off wasm), so the stage holds
-//! its "Waiting for the design" message, which takes the renders' seat.
-//!
-//! A format-3 design adds the mode switch and theme picker to the footer
-//! and, for a component, the props harness and event log to the sidebar
-//! above the Images panel (spec 3868 WP-F).
-//!
-//! The Images panel (website builder UI-4) sits in the sidebar under the
-//! file list: its empty state, a listed image with its path, size and copy
-//! controls, an upload in progress and a failed one.
+//! It checks the frame's contract (spec 3868 5.15): the three panes at
+//! desktop, tablet and phone widths with a way back to the files, a footer
+//! that wraps without cutting anything off, what each stage state says, and
+//! the file list, the format-3 pickers and the Images panel. The renders'
+//! `<iframe>`s never mount here (the event streams are inert off wasm, and
+//! no test gives the stage a source).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -28,23 +19,18 @@ use idea_ui::{install_idea_theme, light_theme};
 use runtime_core::{ui, viewport_size, Length, StyleRules, Tokenized, ViewportSize};
 use runtime_layout::{AvailableSpace, Frame, LayoutNode, LayoutTree, Size};
 
-use super::{Studio, StudioPage};
+use super::{on_project, watch_state, Studio, StudioPage};
 use crate::assets::{Upload, Why};
-use crate::logic::{Control, Design3, Entry, HarnessProp};
+use crate::bridge;
+use crate::logic::{Control, Design3, HarnessProp, ThemeChoice};
 
 const CHAR_ADVANCE: f32 = 8.0;
 const LINE_HEIGHT: f32 = 20.0;
 
-/// The windows the layout must hold in: narrow, wide and short.
-const NARROW: (f32, f32) = (900.0, 700.0);
-const WIDE: (f32, f32) = (1440.0, 900.0);
-const SHORT: (f32, f32) = (1280.0, 480.0);
-
-/// The most the footer may take of the window's height: one compact row.
-const FOOTER_MAX_HEIGHT: f32 = 56.0;
-/// How near the window's top the file list's first row starts with no
-/// header above it (the sidebar's own padding and the row's).
-const TOP_SLACK: f32 = 40.0;
+/// The studio's widths: a phone, a tablet and a desktop.
+const PHONE: (f32, f32) = (390.0, 800.0);
+const TABLET: (f32, f32) = (820.0, 900.0);
+const DESKTOP: (f32, f32) = (1440.0, 900.0);
 
 const FILE: &str = "design/hello.screen.json";
 
@@ -52,12 +38,35 @@ struct Laid {
     h: host_mock::Harness,
     root: u32,
     frames: HashMap<u32, Frame>,
+    parent: HashMap<u32, u32>,
+    s: Studio,
 }
 
 impl Laid {
     /// The frame of the first text node reading exactly `content`.
     fn text(&self, content: &str) -> Option<Frame> {
         find(&self.h, self.root, content).map(|n| self.frames[&n])
+    }
+
+    /// [`Laid::text`] when it is on screen: a hidden pane stays mounted at
+    /// no size, clipping what it holds.
+    fn shown(&self, content: &str) -> Option<Frame> {
+        let node = find(&self.h, self.root, content)?;
+        let mut at = Some(node);
+        while let Some(n) = at {
+            let f = self.frames[&n];
+            if (f.width < 2.0 || f.height < 1.0) && self.h.kind_of(n).as_deref() != Some("anchor") {
+                return None;
+            }
+            at = self.parent.get(&n).copied();
+        }
+        Some(self.frames[&node])
+    }
+
+    fn all(&self) -> Vec<String> {
+        let mut all = Vec::new();
+        texts(&self.h, self.root, &mut all);
+        all
     }
 
     fn must_text(&self, content: &str) -> Frame {
@@ -110,17 +119,27 @@ fn text_measure(content: String) -> runtime_layout::MeasureFn {
     })
 }
 
-/// A studio open on [`FILE`] with it listed, before its first revision.
-fn studio() -> Studio {
-    let s = Studio::new(FILE.to_string());
-    s.models.set(vec![Entry { path: FILE.to_string(), kind: "screen".to_string() }]);
-    s.listed.set(true);
-    s
+/// An event listing `models` and `themes`, with `written` just saved.
+fn models(entries: &str, themes: &str, written: &str) -> String {
+    format!(r#"{{"models":[{entries}],"themes":[{themes}],"written":[{written}]}}"#)
+}
+
+const HELLO: &str = r#"{"path":"design/hello.screen.json","kind":"screen","format":3,"revision":1}"#;
+
+/// List `entries` to the studio, as the server's first event does.
+fn list(s: Studio, entries: &str) {
+    on_project(s, "models", &models(entries, "", ""));
 }
 
 /// Mount the page for `s` in a `width` × `height` window, apply `change`
 /// to the live studio, and lay the result out.
-fn lay_out((width, height): (f32, f32), change: impl FnOnce(Studio)) -> Laid {
+fn lay_out(window: (f32, f32), change: impl FnOnce(Studio)) -> Laid {
+    lay_out_open(window, FILE, |s| list(s, HELLO), change)
+}
+
+/// [`lay_out`] on the file `open`, listed by `listed`.
+fn lay_out_open((width, height): (f32, f32), open: &str, listed: impl FnOnce(Studio), change: impl FnOnce(Studio)) -> Laid {
+    bridge::fake::reset();
     let h = host_mock::Harness::new();
     let styles: Rc<RefCell<HashMap<u32, StyleRules>>> = Rc::default();
     {
@@ -133,7 +152,9 @@ fn lay_out((width, height): (f32, f32), change: impl FnOnce(Studio)) -> Laid {
     let (tree, s) = h.world.enter(|| {
         install_idea_theme(light_theme());
         viewport_size().set(ViewportSize::new(width, height));
-        let s = studio();
+        let s = Studio::new(open.to_string());
+        listed(s);
+        watch_state(s);
         (ui! { StudioPage(s = s) }, s)
     });
     h.flush();
@@ -197,167 +218,253 @@ fn lay_out((width, height): (f32, f32), change: impl FnOnce(Studio)) -> Laid {
             (*n, abs)
         })
         .collect();
-    Laid { h, root, frames }
+    Laid { h, root, frames, parent, s }
 }
 
-/// The page has no title and no revision line: the stage and the file
-/// list start at the window's top.
+/// The frames' nodes never mount; what the stage says while it waits.
+fn opening(name: &str) -> String {
+    format!("Opening {name}")
+}
+
 #[test]
-fn no_header_row_so_the_list_and_stage_start_at_the_top() {
-    for window in [NARROW, WIDE, SHORT] {
-        let laid = lay_out(window, |_| {});
-        let mut all = Vec::new();
-        texts(&laid.h, laid.root, &mut all);
-        assert!(!all.iter().any(|t| t.contains("Design Studio")), "no title at {window:?}: {all:?}");
-        assert!(!all.iter().any(|t| t.contains("Revision")), "no revision line at {window:?}: {all:?}");
-        let row = laid.must_text("hello.screen.json");
-        assert!(row.y < TOP_SLACK, "the file list starts at the top at {window:?}: {row:?}");
-        let waiting = laid.must_text("Waiting for the design");
-        let follow = laid.must_text("Follow edits");
-        assert!(waiting.y < follow.y, "the stage sits above the footer at {window:?}");
+fn three_panes_at_desktop_width_and_no_header() {
+    let laid = lay_out(DESKTOP, |_| {});
+    let files = laid.shown("Files").expect("the file side");
+    let row = laid.shown("hello").expect("the file's row");
+    let stage = laid.shown(&opening("hello")).expect("the stage");
+    let head = laid.shown("Copy for your agent").expect("the settings pane");
+    assert!(files.y < 60.0 && row.x < 240.0, "files first, at the top: {files:?} {row:?}");
+    assert!(stage.x > 240.0 && stage.x + stage.width < DESKTOP.0 - 320.0, "the stage between: {stage:?}");
+    assert!(head.x >= DESKTOP.0 - 320.0, "settings at the end: {head:?}");
+    let all = laid.all();
+    assert!(!all.iter().any(|t| t.contains("Design Studio") || t.contains("Revision")), "no header: {all:?}");
+}
+
+/// Under desktop width the settings are closed at first and lie over the
+/// stage, which keeps its size.
+#[test]
+fn a_tablet_opens_settings_over_the_stage() {
+    let closed = lay_out(TABLET, |_| {});
+    assert!(closed.shown("Copy for your agent").is_none(), "closed at first");
+    closed.shown("hello").expect("files beside the stage");
+    let open = lay_out(TABLET, |s| s.toggle_settings());
+    let head = open.shown("Copy for your agent").expect("the pane");
+    assert!(head.x >= TABLET.0 - 320.0, "from the right: {head:?}");
+    assert_eq!(closed.shown(&opening("hello")), open.shown(&opening("hello")), "the stage keeps its size");
+}
+
+/// One at a time on a phone: the files first when nothing is open, the
+/// drawing once picked, settings over it.
+#[test]
+fn a_phone_shows_one_pane_at_a_time() {
+    let listing = lay_out_open(PHONE, "", |s| list(s, HELLO), |_| {});
+    listing.shown("hello").expect("the files first");
+    assert!(listing.shown("Pick a design").is_none(), "and not the stage behind them");
+    let drawing = lay_out(PHONE, |_| {});
+    drawing.shown(&opening("hello")).expect("the drawing");
+    assert!(drawing.shown("Follow edits").is_none(), "without the files");
+    let settings = lay_out(PHONE, |s| s.toggle_settings());
+    settings.shown("Copy for your agent").expect("the settings");
+    assert!(settings.shown(&opening("hello")).is_none(), "full screen");
+}
+
+/// #4147 bug 2: on a phone there was no visible way from the drawing back to
+/// the files.
+#[test]
+fn regression_4147_2_a_phone_goes_back_to_the_files() {
+    let laid = lay_out(PHONE, |s| s.toggle_files());
+    laid.shown("Follow edits").expect("the files again");
+    assert!(laid.shown(&opening("hello")).is_none());
+    assert_eq!(laid.h.world.enter(|| laid.s.current.peek()), FILE, "the file stays open");
+}
+
+/// Two themes, one with a dark mode, and an app's routes: the widest footer.
+fn busy(s: Studio) {
+    let prop = |name: &str, control: Control| HarnessProp { name: name.into(), control, default: None, optional: false, updates: None, doc: String::new() };
+    let theme = |name: &str| ThemeChoice {
+        name: name.into(),
+        default_mode: "system".into(),
+        modes: vec![("light".into(), Some("light".into())), ("dark".into(), Some("dark".into()))],
+    };
+    s.d3.design.set(Some(Design3 {
+        kind: "component".into(),
+        name: "Hello".into(),
+        props: vec![prop("checked", Control::Bool), prop("label", Control::Text)],
+        themes: vec![theme("brand"), theme("night_shift")],
+        theme: Some("brand".into()),
+        ..Design3::default()
+    }));
+    s.d3.events.set(vec![(0, "on_change(true) → checked".into())]);
+    s.mode.set("custom".into());
+    s.lost.set(true);
+}
+
+/// #4147 bug 1: the footer cut off the theme picker at 820 and the mode
+/// switch at 390. It wraps instead: every control is inside the window.
+#[test]
+fn regression_4147_1_the_footer_wraps_with_nothing_cut_off() {
+    for window @ (width, height) in [TABLET, PHONE] {
+        let laid = lay_out(window, busy);
+        for name in ["Both", "Phone", "Desktop", "Fit", "Custom", "px", "Disconnected · retrying", "System", "brand"] {
+            let f = laid.shown(name).unwrap_or_else(|| panic!("{name} at {window:?}: {:?}", laid.all()));
+            assert!(f.x >= 0.0 && f.x + f.width <= width + 0.5, "{name} cut off at {window:?}: {f:?}");
+            assert!(f.y + f.height <= height + 0.5, "{name} below the window at {window:?}: {f:?}");
+        }
     }
 }
 
-/// The view mode sits at the footer's start and **Follow edits** at its
-/// end, in one compact band along the window's foot.
 #[test]
-fn footer_holds_the_view_mode_at_its_start_and_follow_edits_at_its_end() {
-    for window @ (width, height) in [NARROW, WIDE, SHORT] {
-        let laid = lay_out(window, |_| {});
-        let both = laid.must_text("Both");
-        let custom = laid.must_text("Custom");
-        let follow = laid.must_text("Follow edits");
-        for (name, f) in [("Both", both), ("Follow edits", follow)] {
-            assert!(f.y + f.height <= height + 0.5, "{name} inside the window at {window:?}: {f:?}");
-            assert!(f.y >= height - FOOTER_MAX_HEIGHT, "{name} in the footer band at {window:?}: {f:?}");
-        }
-        assert!(custom.x + custom.width < follow.x, "the mode control ends before Follow edits at {window:?}");
-        assert!(follow.x > width / 2.0, "Follow edits at the far end at {window:?}: {follow:?}");
-    }
+fn a_theme_or_token_file_has_no_widths_and_no_settings() {
+    let theme = r#"{"path":"design/themes/brand.theme.json","kind":"theme","name":"brand"}"#;
+    let laid = lay_out_open(DESKTOP, "design/themes/brand.theme.json", |s| on_project(s, "models", &models("", theme, "")), |_| {});
+    laid.shown("A theme has no frames. Open a design to see it in use.").expect("the footer's line");
+    assert!(laid.shown("Both").is_none());
+    assert!(laid.shown("Copy for your agent").is_none(), "no settings pane");
+    laid.shown("Themes").expect("its group");
 }
 
-/// A problem banner lays over the renders: the stage's content and the
-/// footer keep their places when it comes.
+/// Each full-stage state says what it is.
 #[test]
-fn problem_banner_lays_over_the_renders_without_moving_them() {
-    for window in [NARROW, WIDE, SHORT] {
-        let calm = lay_out(window, |_| {});
-        let broken = lay_out(window, |s| s.problem.set(Some("The model doesn't parse".to_string())));
-        broken.must_text("The model doesn't parse");
-        for name in ["Waiting for the design", "Both", "Follow edits"] {
-            assert_eq!(calm.must_text(name), broken.must_text(name), "{name} moved under the banner at {window:?}");
-        }
+fn every_stage_state_says_what_it_is() {
+    let at = |open: &str, entries: &str| lay_out_open(DESKTOP, open, |s| list(s, entries), |_| {});
+    at("", HELLO).shown("Pick a design").expect("nothing open");
+    at("", "").shown("Nothing to draw yet").expect("an empty project");
+    let gone = at("design/gone.screen.json", HELLO);
+    gone.shown("gone was deleted or moved").expect("removed");
+    gone.shown("design/gone.screen.json is gone. Pick another design.").expect("and where");
+    let failed = lay_out(DESKTOP, |s| s.renderer.set(Some("render.html is missing".into())));
+    failed.shown("The preview can't start").expect("renderer");
+    failed.shown("render.html is missing").expect("why");
+    failed.shown("Try again").expect("its button");
+}
+
+/// #4147 bug 9: a format 1 or 2 file showed advice meant for the MCP tool
+/// and had no mark in the list.
+#[test]
+fn regression_4147_9_an_old_format_says_so_and_is_marked() {
+    let old = r#"{"path":"design/old.screen.json","kind":"screen","format":2,"revision":1}"#;
+    let laid = lay_out_open(DESKTOP, "design/old.screen.json", |s| list(s, old), |_| {});
+    laid.shown("old is a format 2 design").expect("the state");
+    laid.shown("The design tools read format 3 only. Ask your agent to make it again with design_new.").expect("the advice");
+    laid.shown("Format 2").expect("the list's mark");
+    assert!(!laid.all().iter().any(|t| t.contains("try_legacy") || t.contains("kit")), "{:?}", laid.all());
+}
+
+const BROKEN: &str = r#"{"revision":4,"error":"- warning [hard-coded-text]: w\n- error [unknown-token]: e","problems":[
+    {"severity":"warning","rule":"hard-coded-text","file":"design/hello.screen.json","message":"the warning"},
+    {"severity":"error","rule":"unknown-token","file":"design/hello.screen.json","node":"go","at":"on_click","message":"no such token"}]}"#;
+
+/// #4147 bug 3: "Waiting for the design" showed behind the "Not drawn"
+/// banner. A first load with errors is the alert alone.
+#[test]
+fn regression_4147_3_nothing_waits_behind_a_design_that_cant_be_drawn() {
+    let laid = lay_out(DESKTOP, |s| super::on_design(s, "problem", BROKEN));
+    laid.shown("hello can't be drawn yet").expect("the alert");
+    let all = laid.all();
+    assert!(!all.iter().any(|t| t.starts_with("Waiting") || t.starts_with("Opening")), "{all:?}");
+}
+
+/// #4147 bug 4: errors and warnings ran together in one banner. Errors are
+/// listed with their place; warnings are a count.
+#[test]
+fn regression_4147_4_errors_are_listed_and_warnings_counted() {
+    let laid = lay_out(DESKTOP, |s| super::on_design(s, "problem", BROKEN));
+    laid.shown("hello › go.on_click").expect("the place");
+    laid.shown("no such token").expect("the message");
+    laid.shown("1 warnings").expect("the count");
+    assert!(laid.text("the warning").is_none(), "warnings aren't listed");
+}
+
+/// #4147 bug 7 (mode): the mode switch read the project's starting theme,
+/// not the picked one.
+#[test]
+fn regression_4147_7_the_mode_picker_reads_the_picked_theme() {
+    let laid = lay_out(DESKTOP, busy);
+    laid.h.world.enter(|| {
+        let mut d = laid.s.d3.design.peek().expect("a design");
+        d.themes[1].modes = vec![("light".into(), Some("light".into())), ("high_contrast".into(), None)];
+        laid.s.d3.design.set(Some(d));
+    });
+    laid.h.flush();
+    laid.h.world.enter(|| assert_eq!(laid.s.mode_options(), ["system", "light", "dark", "both"]));
+    laid.h.world.enter(|| laid.s.d3.pick_theme("night_shift".into()));
+    laid.h.flush();
+    laid.h.world.enter(|| {
+        assert_eq!(laid.s.mode_options(), ["light", "mode:high_contrast"]);
+        assert_eq!(laid.s.d3.mode_value.get(), "light");
+        assert_eq!(laid.s.d3.theme_value.get(), "night_shift");
+    });
+}
+
+/// #4147 bug 11: the open row's leading dot shifted its name, the props sat
+/// under the whole file list, and the footer's rule started right of the
+/// sidebar's.
+#[test]
+fn regression_4147_11_the_open_row_keeps_its_place_and_props_are_in_their_own_pane() {
+    let two = format!(r#"{HELLO},{{"path":"design/other.screen.json","kind":"screen","format":3}}"#);
+    let laid = lay_out_open(DESKTOP, FILE, |s| list(s, &two), busy);
+    let (open, other) = (laid.must_text("hello"), laid.must_text("other"));
+    assert_eq!(open.x, other.x, "the open row's name stays put");
+    let props = laid.shown("checked").expect("the harness");
+    assert!(props.x >= DESKTOP.0 - 320.0, "in the settings pane: {props:?}");
+    let footer = laid.shown("Both").expect("the footer");
+    assert!(footer.x < 240.0 + 60.0, "starting at the stage's edge: {footer:?}");
+}
+
+#[test]
+fn a_screen_with_one_light_theme_shows_no_pickers() {
+    let laid = lay_out(DESKTOP, |s| {
+        s.d3.design.set(Some(Design3 {
+            kind: "screen".into(),
+            themes: vec![ThemeChoice { name: "brand".into(), default_mode: "light".into(), modes: vec![("light".into(), Some("light".into()))] }],
+            theme: Some("brand".into()),
+            ..Design3::default()
+        }));
+    });
+    for name in ["Light", "System", "brand", "Events"] {
+        assert!(laid.shown(name).is_none(), "no {name:?}: {:?}", laid.all());
     }
 }
 
 /// An `assets` event listing `/assets/hero.jpg` (1600×900, 245 KB).
 const ONE_IMAGE: &str = r#"{"assets":[{"path":"/assets/hero.jpg","width":1600,"height":900,"bytes":250880,"format":"jpg","references":[]}]}"#;
 
-/// The Images panel follows the file list in the sidebar, beside the
-/// stage, and says what to do while the project has no images.
-#[test]
-fn images_panel_sits_under_the_file_list_and_starts_empty() {
-    for window in [NARROW, WIDE, SHORT] {
-        let laid = lay_out(window, |s| s.images.on_event(r#"{"assets":[]}"#));
-        let file = laid.must_text("hello.screen.json");
-        let heading = laid.must_text("Images");
-        let waiting = laid.must_text("Waiting for the design");
-        assert!(heading.y > file.y, "the panel under the file list at {window:?}");
-        assert!(heading.x + heading.width < waiting.x, "the panel in the sidebar, beside the stage, at {window:?}");
-        laid.must_text("Add image");
-        laid.must_text("Drop images here to add them to the project");
-        laid.must_text("No images yet");
-    }
+fn images(s: Studio) {
+    s.side.set(crate::files::IMAGES_SIDE.to_string());
 }
 
-/// Each listed image shows its path, its size and both copy controls,
-/// and the stage and footer don't move for it.
+/// The Images panel is the file side's other tab.
 #[test]
 fn images_panel_lists_an_image_with_its_path_size_and_copy_controls() {
-    for window in [NARROW, WIDE] {
-        let empty = lay_out(window, |s| s.images.on_event(r#"{"assets":[]}"#));
-        let laid = lay_out(window, |s| s.images.on_event(ONE_IMAGE));
-        let path = laid.must_text("/assets/hero.jpg");
-        let details = laid.must_text("1600×900 · 245 KB");
-        assert!(details.y > path.y, "the size under the path at {window:?}");
-        laid.must_text("Copy path");
-        laid.must_text("Copy reference for your agent");
-        assert!(laid.text("No images yet").is_none());
-        for name in ["Waiting for the design", "Follow edits"] {
-            assert_eq!(empty.must_text(name), laid.must_text(name), "{name} moved for the list at {window:?}");
-        }
-    }
+    let empty = lay_out(DESKTOP, |s| {
+        images(s);
+        s.images.on_event(r#"{"assets":[]}"#)
+    });
+    empty.shown("No images yet").expect("empty");
+    empty.shown("Add image").expect("the button");
+    let laid = lay_out(DESKTOP, |s| {
+        images(s);
+        s.images.on_event(ONE_IMAGE)
+    });
+    let path = laid.must_text("/assets/hero.jpg");
+    let details = laid.must_text("1600×900 · 245 KB");
+    assert!(details.y > path.y);
+    laid.must_text("Copy path");
+    laid.must_text("Copy reference for your agent");
 }
 
 /// An upload shows its file while it goes, and says why when it fails.
 #[test]
 fn images_panel_shows_an_upload_and_why_one_failed() {
-    let sending = lay_out(WIDE, |s| s.images.upload.set(Upload::Sending { name: "hero.jpg".into(), share: 0.5 }));
+    let sending = lay_out(DESKTOP, |s| {
+        images(s);
+        s.images.upload.set(Upload::Sending { name: "hero.jpg".into(), share: 0.5 })
+    });
     sending.must_text("Adding hero.jpg");
-    let failed = lay_out(WIDE, |s| s.images.upload.set(Upload::Failed { name: "notes.txt".into(), why: Why::NotImage }));
+    let failed = lay_out(DESKTOP, |s| {
+        images(s);
+        s.images.upload.set(Upload::Failed { name: "notes.txt".into(), why: Why::NotImage })
+    });
     failed.must_text("notes.txt wasn't added");
     failed.must_text("It isn't an image: use png, jpg, webp, gif, svg, avif or ico.");
-}
-
-/// A format-3 component with a light and a dark mode, two themes, a bool
-/// prop its `on_change` updates, a text prop, and one logged event.
-fn format3(s: Studio) {
-    let prop = |name: &str, control: Control, updates: Option<&str>| HarnessProp {
-        name: name.into(),
-        control,
-        default: None,
-        optional: false,
-        updates: updates.map(str::to_owned),
-        doc: String::new(),
-    };
-    s.d3.design.set(Some(Design3 {
-        kind: "component".into(),
-        props: vec![prop("checked", Control::Bool, None), prop("label", Control::Text, None), prop("on_change", Control::Event, Some("checked"))],
-        themes: vec!["brand".into(), "night".into()],
-        theme: Some("brand".into()),
-        light_and_dark: true,
-    }));
-    s.d3.theme.set("brand".into());
-    s.d3.events.set(vec![(0, "on_change(true) → checked".into())]);
-}
-
-/// The format-3 controls (spec 3868 WP-F): the mode switch and theme
-/// picker join the footer's start, **Follow edits** stays at its end;
-/// the props harness and the event log sit in the sidebar above the
-/// Images panel; and the stage doesn't move for any of them.
-#[test]
-fn format3_controls_join_the_footer_and_the_sidebar() {
-    for window @ (width, height) in [NARROW, WIDE] {
-        let plain = lay_out(window, |_| {});
-        let laid = lay_out(window, format3);
-        for name in ["Light", "Dark", "System", "Theme: brand"] {
-            let f = laid.must_text(name);
-            assert!(f.y >= height - FOOTER_MAX_HEIGHT * 2.0 && f.y + f.height <= height + 0.5, "{name} in the footer at {window:?}: {f:?}");
-        }
-        let follow = laid.must_text("Follow edits");
-        assert!(follow.x > width / 2.0, "Follow edits still at the far end at {window:?}: {follow:?}");
-        let props = laid.must_text("Props");
-        let checked = laid.must_text("checked");
-        laid.must_text("label");
-        let events = laid.must_text("Events");
-        let line = laid.must_text("on_change(true) → checked");
-        let images = laid.must_text("Images");
-        assert!(props.y < checked.y && checked.y < events.y && events.y < line.y && line.y < images.y, "props, then events, then images at {window:?}");
-        let waiting = laid.must_text("Waiting for the design");
-        assert!(props.x + props.width < waiting.x, "the harness in the sidebar, beside the stage, at {window:?}");
-        assert_eq!(plain.must_text("Waiting for the design").x, waiting.x, "the stage keeps its place at {window:?}");
-    }
-}
-
-/// A screen has no props: no harness, no log; and a design with one theme
-/// and no dark mode shows neither the mode switch nor the theme picker.
-#[test]
-fn a_screen_with_one_light_theme_shows_no_format3_controls() {
-    let laid = lay_out(WIDE, |s| {
-        s.d3.design.set(Some(Design3 { kind: "screen".into(), themes: vec!["brand".into()], theme: Some("brand".into()), ..Design3::default() }));
-        s.d3.theme.set("brand".into());
-    });
-    for name in ["Props", "Events", "Dark", "System", "Theme: brand"] {
-        assert!(laid.text(name).is_none(), "no {name:?} for a screen with one light theme");
-    }
 }

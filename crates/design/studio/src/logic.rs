@@ -1,31 +1,99 @@
 //! What the studio decides, apart from the browser: the server's events
 //! read into values, which file to follow after a write, an app's routes,
-//! the frame widths of each viewport mode and the request a frame reads,
+//! the file list's groups and marks, what the stage shows, the frame widths
+//! and captions, what is remembered in the browser, the text **Copy for your
+//! agent** writes, the request a frame reads,
 //! and the project's images: the server's list, what the panel shows of
 //! each, and how an upload's answer reads. For a format-3 design also the
-//! controls around the renders ([`Design3`]): the mode switch's frames
-//! ([`Look`], [`frames`]), the theme picker's themes, the props harness's
+//! controls around the renders ([`Design3`]): the mode and theme pickers'
+//! choices ([`ThemeChoice`], [`mode_choices`]), the props harness's
 //! controls and the `updates` pairing ([`paired`]), and the event log's
 //! lines ([`Emitted`]).
 //! Plain functions, so they are tested natively.
 
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
 use serde_json::{json, Value as Json};
 
-/// One design file the server lists (`/live/project`).
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+/// One file the server lists (`/live/project`): a design (`models`) or a
+/// token set or theme (`themes`), with what S-1 and S-2 say about it.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct Entry {
     /// Relative to the project, `/`-separated.
     pub path: String,
-    /// `screen`, `component` or `app`.
+    /// `screen`, `component`, `app`, `unreadable`, `tokens` or `theme`.
     pub kind: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub format: Option<u64>,
+    /// Errors its check finds.
+    #[serde(default)]
+    pub errors: usize,
+    /// Changes on each save.
+    #[serde(default)]
+    pub revision: Option<u64>,
+    /// A token or theme file's findings.
+    #[serde(default)]
+    pub problems: Vec<Problem>,
+    /// A token or theme file that doesn't load.
+    #[serde(default)]
+    pub unreadable: bool,
 }
 
-/// A `models` event: the project's design files, and the ones written
-/// since the last event (empty on the first).
+/// One finding of a check (S-4).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct Problem {
+    /// `error` or `warning`.
+    pub severity: String,
+    #[serde(default)]
+    pub rule: String,
+    /// The project-relative file it is in.
+    #[serde(default)]
+    pub file: String,
+    #[serde(default)]
+    pub node: Option<String>,
+    #[serde(default)]
+    pub at: Option<String>,
+    #[serde(default)]
+    pub line: Option<u64>,
+    #[serde(default)]
+    pub col: Option<u64>,
+    pub message: String,
+}
+
+impl Problem {
+    pub fn is_error(&self) -> bool {
+        self.severity == "error"
+    }
+
+    /// Where it is: `panel › go.on_click`, `src/ui/panel.rs:41:17`, or the
+    /// file alone.
+    pub fn place(&self) -> String {
+        if let (Some(line), Some(col)) = (self.line, self.col) {
+            return format!("{}:{line}:{col}", self.file);
+        }
+        let inside = match (&self.node, &self.at) {
+            (Some(node), Some(at)) => Some(format!("{node}.{at}")),
+            (Some(node), None) => Some(node.clone()),
+            (None, Some(at)) => Some(at.clone()),
+            (None, None) => None,
+        };
+        match inside {
+            Some(inside) => format!("{} › {inside}", stem(&self.file)),
+            None => self.file.clone(),
+        }
+    }
+}
+
+/// A `models` event: the project's designs, its token and theme files, and
+/// the designs written since the last event (empty on the first).
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Models {
     pub models: Vec<Entry>,
+    #[serde(default)]
+    pub themes: Vec<Entry>,
     #[serde(default)]
     pub written: Vec<String>,
 }
@@ -35,8 +103,8 @@ pub struct Models {
 pub enum DesignEvent {
     /// The upload to draw (what design_preview draws), at a revision.
     Revision { revision: u64, source: String },
-    /// Why the files can't be drawn now.
-    Problem { revision: u64, error: String },
+    /// Why the files can't be drawn now, and the findings as records.
+    Problem { revision: u64, error: String, problems: Vec<Problem> },
 }
 
 impl DesignEvent {
@@ -46,7 +114,11 @@ impl DesignEvent {
         let revision = value["revision"].as_u64()?;
         match name {
             "revision" => Some(DesignEvent::Revision { revision, source: value["source"].as_str()?.to_owned() }),
-            "problem" => Some(DesignEvent::Problem { revision, error: value["error"].as_str()?.to_owned() }),
+            "problem" => Some(DesignEvent::Problem {
+                revision,
+                error: value["error"].as_str()?.to_owned(),
+                problems: serde_json::from_value(value["problems"].clone()).unwrap_or_default(),
+            }),
             _ => None,
         }
     }
@@ -83,28 +155,40 @@ pub enum Follow {
     Route(String),
 }
 
-/// After `written` changed on disk: stay on the open design when it is one
-/// of them, show the open app's route whose screen changed, or open the
-/// written file, an app first (writing an app's files writes the app and
-/// its screens together).
-pub fn follow(current: Option<&str>, routes: &[Route], written: &[String], models: &[Entry]) -> Follow {
+/// After `written` changed on disk (UI-14): stay on the open design when it
+/// is one of them, or when what was written is only a component it places
+/// (its own stream redraws it); show the open app's route whose screen
+/// changed; else open a written file, an app first, then a screen, then a
+/// component, the first by name. Token and theme files are never written
+/// designs, so they never move the stage.
+pub fn follow(current: Option<&str>, routes: &[Route], written: &[String], models: &[Entry], placed: &[String]) -> Follow {
     if current.is_some_and(|c| written.iter().any(|w| w == c)) {
         return Follow::Stay;
     }
     if let Some(route) = routes.iter().find(|r| written.contains(&r.screen)) {
         return Follow::Route(route.id.clone());
     }
-    let listed = |w: &&String| models.iter().any(|m| &m.path == *w);
-    let app = written.iter().filter(listed).find(|w| models.iter().any(|m| &m.path == *w && m.kind == "app"));
-    match app.or_else(|| written.iter().find(listed)) {
-        Some(path) => Follow::Open(path.clone()),
+    let rank = |m: &Entry| match m.kind.as_str() {
+        "app" => 0,
+        "screen" => 1,
+        _ => 2,
+    };
+    let is_placed = |m: &Entry| m.kind == "component" && placed.contains(&format!("app::{}", entry_name(m)));
+    let best = written
+        .iter()
+        .filter_map(|w| models.iter().find(|m| &m.path == w))
+        .filter(|m| !is_placed(m))
+        .min_by_key(|m| (rank(m), entry_name(m), m.path.clone()));
+    match best {
+        Some(entry) => Follow::Open(entry.path.clone()),
         None => Follow::Stay,
     }
 }
 
-/// The viewport modes of the toolbar.
+/// The footer's width choices (UI-5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
+    /// Phone and desktop.
     Both,
     Phone,
     Desktop,
@@ -134,9 +218,15 @@ impl Mode {
 pub const PHONE_WIDTH: f32 = 390.0;
 /// The desktop render's width.
 pub const DESKTOP_WIDTH: f32 = 1280.0;
-/// The narrowest and widest custom width, as design_preview accepts.
-pub const MIN_WIDTH: f32 = 200.0;
-pub const MAX_WIDTH: f32 = 4096.0;
+/// The narrowest and widest custom width.
+pub const MIN_WIDTH: f32 = 240.0;
+pub const MAX_WIDTH: f32 = 3840.0;
+/// Custom's width before one is typed.
+pub const CUSTOM_WIDTH: f32 = 768.0;
+/// A frame drawn narrower than this says only its name.
+pub const CAPTION_MIN_WIDTH: f32 = 140.0;
+/// Under this stage width, light and dark at one width stack.
+pub const STACK_BELOW: f32 = 600.0;
 
 /// One render's width: a number of CSS pixels, or the stage's width.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -145,74 +235,316 @@ pub enum Width {
     Fill,
 }
 
-/// The renders `mode` shows; `custom` is the custom width field's text.
-pub fn widths(mode: Mode, custom: &str) -> Vec<Width> {
+/// The renders `mode` shows; `custom` is Custom's width.
+pub fn widths(mode: Mode, custom: f32) -> Vec<Width> {
     match mode {
         Mode::Both => vec![Width::Px(PHONE_WIDTH), Width::Px(DESKTOP_WIDTH)],
         Mode::Phone => vec![Width::Px(PHONE_WIDTH)],
         Mode::Desktop => vec![Width::Px(DESKTOP_WIDTH)],
         Mode::Fit => vec![Width::Fill],
-        Mode::Custom => vec![Width::Px(custom_width(custom))],
+        Mode::Custom => vec![Width::Px(custom)],
     }
 }
 
-/// The custom width field's value, clamped; the desktop width while the
-/// field holds no number.
-pub fn custom_width(text: &str) -> f32 {
-    text.trim().parse::<f32>().ok().filter(|w| w.is_finite()).map_or(DESKTOP_WIDTH, |w| w.clamp(MIN_WIDTH, MAX_WIDTH))
+/// The custom width field's text, moved into the limits; `None` when it
+/// holds no number.
+pub fn custom_width(text: &str) -> Option<f32> {
+    text.trim().parse::<f32>().ok().filter(|w| w.is_finite()).map(|w| w.round().clamp(MIN_WIDTH, MAX_WIDTH))
+}
+
+/// The renders as rows: with two widths and two modes (Both widths, Light +
+/// dark), one row per mode, light above dark; else one row.
+pub fn rows(widths: &[Width], modes: &[Option<String>]) -> Vec<Vec<(Width, Option<String>)>> {
+    let of = |mode: &Option<String>| widths.iter().map(|w| (*w, mode.clone())).collect::<Vec<_>>();
+    if widths.len() > 1 && modes.len() > 1 {
+        modes.iter().map(of).collect()
+    } else {
+        vec![widths.iter().flat_map(|w| modes.iter().map(move |m| (*w, m.clone()))).collect()]
+    }
+}
+
+/// Whether a row's frames stand under each other: on a phone the two widths
+/// (phone first), and under [`STACK_BELOW`] light and dark at one width.
+pub fn stacked(phone: bool, widths: usize, modes: usize, stage: f32) -> bool {
+    (phone && widths > 1) || (widths == 1 && modes > 1 && stage > 0.0 && stage < STACK_BELOW)
+}
+
+/// A frame's caption parts: its name, the mode (only beside its other one),
+/// its width and its scale when shrunk; a frame drawn under
+/// [`CAPTION_MIN_WIDTH`] says its name only.
+pub fn caption_parts(name: &str, mode: Option<&str>, width: f32, scale: f32) -> Vec<String> {
+    let mut parts = vec![name.to_owned()];
+    if width * scale < CAPTION_MIN_WIDTH {
+        return parts;
+    }
+    parts.extend(mode.map(str::to_owned));
+    parts.push(format!("{}", width.round()));
+    if scale < 0.995 {
+        parts.push(format!("{}%", (scale * 100.0).round()));
+    }
+    parts
 }
 
 /// The kind the server gives a design file that no longer parses.
 pub const UNREADABLE: &str = "unreadable";
 
-/// What to open when the open file goes away: the first app, else the first
-/// design that parses.
-pub fn replacement(models: &[Entry]) -> Option<String> {
-    let readable = || models.iter().filter(|m| m.kind != UNREADABLE);
-    readable().find(|m| m.kind == "app").or_else(|| readable().next()).map(|m| m.path.clone())
+/// The file list's groups, in their order (UI-2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    Apps,
+    Screens,
+    Components,
+    Themes,
 }
 
-/// A sidebar row's text: the path without the conventional `design/`
-/// folder, marked when the file doesn't parse.
-pub fn row_label(entry: &Entry) -> String {
-    let name = entry.path.strip_prefix("design/").unwrap_or(&entry.path);
-    if entry.kind == UNREADABLE {
-        format!("{name} · can't read")
-    } else {
-        name.to_owned()
+impl Group {
+    pub const ALL: [Group; 4] = [Group::Apps, Group::Screens, Group::Components, Group::Themes];
+
+    /// An entry's group. A file that doesn't parse is grouped by its name.
+    pub fn of(entry: &Entry) -> Group {
+        match entry.kind.as_str() {
+            "app" => Group::Apps,
+            "screen" => Group::Screens,
+            "tokens" | "theme" => Group::Themes,
+            UNREADABLE if entry.path.ends_with(".app.json") => Group::Apps,
+            UNREADABLE if entry.path.ends_with(".screen.json") => Group::Screens,
+            _ => Group::Components,
+        }
     }
 }
 
-/// The sidebar label of `path` as the latest list has it. The rows are keyed
-/// by path, so an existing row is not rebuilt when its file's kind changes
-/// (a save that breaks it, the next that fixes it); each row reads its label
-/// from the list instead of from the entry it was mounted with.
-pub fn label_in(models: &[Entry], path: &str) -> String {
-    match models.iter().find(|m| m.path == path) {
-        Some(entry) => row_label(entry),
-        None => row_label(&Entry { path: path.to_owned(), kind: String::new() }),
+/// A design file's name without its suffix: `design/badge.component.json`
+/// is `badge`.
+pub fn stem(path: &str) -> String {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    for suffix in [".app.json", ".screen.json", ".component.json", ".theme.json", ".json", ".rs"] {
+        if let Some(stem) = file.strip_suffix(suffix) {
+            return stem.to_owned();
+        }
+    }
+    file.to_owned()
+}
+
+/// What a row and a title call an entry: its definition's name, else its
+/// file name without the suffix. A file that doesn't parse shows its file
+/// name.
+pub fn entry_name(entry: &Entry) -> String {
+    if entry.kind == UNREADABLE || entry.unreadable {
+        return entry.path.rsplit('/').next().unwrap_or(&entry.path).to_owned();
+    }
+    entry.name.clone().unwrap_or_else(|| stem(&entry.path))
+}
+
+/// One row of the file list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub path: String,
+    pub name: String,
+}
+
+/// The rows of each group that has any, matching `filter` in name or path.
+/// Rows sort by name, the token set first among themes; a name used twice in
+/// a group is shown with its folder.
+pub fn grouped(models: &[Entry], themes: &[Entry], filter: &str) -> Vec<(Group, Vec<Row>)> {
+    let needle = filter.trim().to_lowercase();
+    Group::ALL
+        .into_iter()
+        .filter_map(|group| {
+            let mut entries: Vec<&Entry> = models.iter().chain(themes).filter(|e| Group::of(e) == group).collect();
+            let names: Vec<String> = entries.iter().map(|e| entry_name(e)).collect();
+            entries.sort_by_key(|e| (e.kind != "tokens", entry_name(e).to_lowercase(), e.path.clone()));
+            let rows: Vec<Row> = entries
+                .into_iter()
+                .filter_map(|e| {
+                    let mut name = entry_name(e);
+                    if names.iter().filter(|n| **n == name).count() > 1 {
+                        let folder = e.path.rsplit('/').nth(1);
+                        if let Some(folder) = folder {
+                            name = format!("{folder}/{name}");
+                        }
+                    }
+                    let hit = needle.is_empty() || name.to_lowercase().contains(&needle) || e.path.to_lowercase().contains(&needle);
+                    hit.then(|| Row { path: e.path.clone(), name })
+                })
+                .collect();
+            (!rows.is_empty()).then_some((group, rows))
+        })
+        .collect()
+}
+
+/// The mark at a row's end: one at most, the first that applies (UI-2).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Mark {
+    /// Not valid JSON or Rust; with the parser's first line when the list
+    /// carries it.
+    Unreadable(Option<String>),
+    /// A format 1 or 2 design.
+    Format(u64),
+    /// Its last check has errors.
+    Errors(usize),
+    /// A JSON definition in a project whose components are Rust (D-53).
+    Json,
+    /// Saved since it was last open here.
+    Changed,
+}
+
+pub fn mark(entry: &Entry, models: &[Entry], seen: &BTreeMap<String, u64>) -> Option<Mark> {
+    if entry.kind == UNREADABLE || entry.unreadable {
+        let why = entry.problems.first().map(|p| p.message.lines().next().unwrap_or_default().to_owned());
+        return Some(Mark::Unreadable(why));
+    }
+    let theme = matches!(entry.kind.as_str(), "tokens" | "theme");
+    if let Some(format) = entry.format.filter(|f| !theme && *f < FORMAT) {
+        return Some(Mark::Format(format));
+    }
+    if entry.errors > 0 {
+        return Some(Mark::Errors(entry.errors));
+    }
+    let rust = |m: &Entry| m.path.ends_with(".rs");
+    if entry.kind == "component" && entry.path.ends_with(".json") && models.iter().any(rust) {
+        return Some(Mark::Json);
+    }
+    match (entry.revision, seen.get(&entry.path)) {
+        (Some(now), Some(then)) if now > *then => Some(Mark::Changed),
+        _ => None,
     }
 }
 
-/// A render's caption: its name and width, and its scale when shrunk.
-pub fn caption(name: &str, width: f32, scale: f32) -> String {
-    if scale < 0.995 {
-        format!("{name} · {width} · {}%", (scale * 100.0).round())
-    } else {
-        format!("{name} · {width}")
+/// The design format the studio draws.
+pub const FORMAT: u64 = 3;
+
+/// The server's limit on listed files.
+pub const MAX_LISTED: usize = 500;
+
+/// What the studio remembers per project in the browser (5.15).
+#[derive(Clone, Debug, PartialEq, Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct Kept {
+    /// The width choice (a [`Mode`] id) and Custom's width.
+    pub width: String,
+    pub custom: f32,
+    pub follow: bool,
+    /// Which panes are open.
+    pub files: bool,
+    pub settings: bool,
+    /// Each file's revision when it was last open here.
+    pub seen: BTreeMap<String, u64>,
+}
+
+impl Default for Kept {
+    fn default() -> Self {
+        Kept { width: Mode::Both.id().into(), custom: CUSTOM_WIDTH, follow: true, files: true, settings: true, seen: BTreeMap::new() }
     }
 }
 
-/// How much side-by-side renders shrink to share `room` CSS pixels with
-/// `gap` between them; never above 1.
-pub fn scale(widths: &[Width], room: f32, gap: f32) -> f32 {
-    let total: f32 = widths.iter().map(|w| if let Width::Px(px) = w { *px } else { 0.0 }).sum();
-    let room = room - gap * widths.len().saturating_sub(1) as f32;
-    if total <= 0.0 || room <= 0.0 {
-        return 1.0;
+impl Kept {
+    /// Read what was stored, or the defaults.
+    pub fn read(stored: Option<&str>) -> Kept {
+        let mut kept: Kept = stored.and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
+        kept.custom = kept.custom.clamp(MIN_WIDTH, MAX_WIDTH);
+        kept
     }
-    (room / total).min(1.0)
+
+    pub fn write(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
 }
+
+/// The storage key of the project at `root`.
+pub fn storage_key(root: &str) -> String {
+    format!("design-studio:{root}")
+}
+
+/// What the stage shows (UI-3, UI-4).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Stage {
+    /// No file open.
+    Idle,
+    /// No file open and the project has no designs.
+    Empty,
+    /// The URL names a file that isn't listed.
+    Removed,
+    /// A token or theme file.
+    Theme,
+    /// A format 1 or 2 design.
+    Old(u64),
+    /// The renderer is missing or won't start, with why.
+    Renderer(String),
+    /// Waiting for the first revision.
+    Opening,
+    /// The first load has errors: nothing to stand behind the alert.
+    NeverDrawn,
+    /// Frames; `stale` when the last save had errors.
+    Frames { stale: bool },
+}
+
+/// What [`stage`] reads.
+pub struct StageInput<'a> {
+    pub current: &'a str,
+    pub listed: bool,
+    pub models: &'a [Entry],
+    pub themes: &'a [Entry],
+    pub renderer: Option<&'a str>,
+    pub has_source: bool,
+    pub problem: bool,
+}
+
+pub fn stage(i: StageInput) -> Stage {
+    if i.current.is_empty() {
+        return if i.listed && i.models.is_empty() { Stage::Empty } else { Stage::Idle };
+    }
+    if i.themes.iter().any(|t| t.path == i.current) {
+        return Stage::Theme;
+    }
+    match i.models.iter().find(|m| m.path == i.current) {
+        Some(m) => {
+            if let Some(format) = m.format.filter(|f| *f < FORMAT) {
+                return Stage::Old(format);
+            }
+        }
+        None if i.listed => return Stage::Removed,
+        None => {}
+    }
+    if let Some(why) = i.renderer {
+        return Stage::Renderer(why.to_owned());
+    }
+    match (i.has_source, i.problem) {
+        (false, true) => Stage::NeverDrawn,
+        (false, false) => Stage::Opening,
+        (true, stale) => Stage::Frames { stale },
+    }
+}
+
+/// The text **Copy for your agent** puts on the clipboard from the settings
+/// head (UI-14): the file and definition, the props set, and the theme and
+/// mode when not the default.
+pub fn design_reference(path: &str, name: &str, props: &BTreeMap<String, Json>, look: Option<(&str, &str)>) -> String {
+    let mut out = format!("{path} › {name}");
+    if !props.is_empty() {
+        out.push_str(&format!(" with {}", serde_json::to_string(props).unwrap_or_default()));
+    }
+    if let Some((theme, mode)) = look {
+        out.push_str(&format!(" in {theme}, {mode}"));
+    }
+    out
+}
+
+/// From an error: the reference, then each error on its own line.
+pub fn error_reference(reference: &str, problems: &[Problem]) -> String {
+    let mut out = reference.to_owned();
+    for p in problems.iter().filter(|p| p.is_error()) {
+        out.push_str(&format!("\n{}: {}", p.place(), p.message));
+    }
+    out
+}
+
+/// From a format 1 or 2 design.
+pub fn old_reference(path: &str, format: u64) -> String {
+    format!("{path} is format {format}; make it again with design_new")
+}
+
+/// The most errors the alert lists.
+pub const SHOWN_ERRORS: usize = 3;
 
 /// The request a render frame reads at load (`design_input`): the upload,
 /// and the route to open first.
@@ -391,26 +723,39 @@ pub fn query_escape(text: &str) -> String {
 pub struct Design3 {
     /// `component`, `screen` or `app`.
     pub kind: String,
+    /// The opened definition's name and doc, for the settings head.
+    pub name: String,
+    pub doc: String,
     /// The opened component's props, for the harness; empty for a screen
     /// or an app (they have none, §5.1).
     pub props: Vec<HarnessProp>,
-    /// The themes the theme picker offers, and the one a fresh frame
-    /// starts in.
-    pub themes: Vec<String>,
+    /// The themes the theme picker offers, the project's default first and
+    /// the rest by name (UI-6), with each one's modes (S-3).
+    pub themes: Vec<ThemeChoice>,
+    /// The default theme.
     pub theme: Option<String>,
-    /// Whether the starting theme has a light and a dark mode, so the
-    /// mode switch is worth showing.
-    pub light_and_dark: bool,
+    /// The definitions the drawing places (`app::Name`, or a screen's path).
+    pub placed: Vec<String>,
+}
+
+/// One offered theme and the modes it has.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ThemeChoice {
+    pub name: String,
+    /// `system`, or a mode's name.
+    pub default_mode: String,
+    /// Each mode's name and scheme (`light`, `dark` or none).
+    pub modes: Vec<(String, Option<String>)>,
 }
 
 impl Design3 {
     /// Read `source`, or `None` when it isn't a format-3 upload.
     pub fn read(source: &str) -> Option<Design3> {
         let v: Json = serde_json::from_str(source).ok()?;
-        if v["format"].as_u64() != Some(3) {
+        if v["format"].as_u64() != Some(FORMAT) {
             return None;
         }
-        let themes: Vec<String> = v["offered"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(str::to_owned)).collect();
+        let offered: Vec<String> = v["offered"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(str::to_owned)).collect();
         let theme = v["theme"].as_str().map(str::to_owned);
         let files: Vec<&Json> = v["themes"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
         let chain = |name: &str| -> Vec<&Json> {
@@ -427,11 +772,6 @@ impl Design3 {
             out
         };
         let started = theme.as_deref().map(chain).unwrap_or_default();
-        let schemes: Vec<&str> = started
-            .iter()
-            .flat_map(|t| t["modes"].as_object().into_iter().flatten().filter_map(|(_, m)| m["scheme"].as_str()))
-            .collect();
-        let light_and_dark = schemes.contains(&"light") && schemes.contains(&"dark");
         let kind = v["kind"].as_str().unwrap_or_default().to_owned();
         let root = v["definitions"][v["root"].as_str().unwrap_or_default()].clone();
         // A tone prop offers the members its group has in the starting
@@ -452,12 +792,111 @@ impl Design3 {
         } else {
             Vec::new()
         };
-        Some(Design3 { kind, props, themes, theme, light_and_dark })
+        let resolved: Vec<&Json> = v["resolved"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+        let mut themes: Vec<ThemeChoice> = offered
+            .iter()
+            .map(|name| {
+                let r = resolved.iter().find(|r| r["name"] == name.as_str());
+                let modes: Vec<(String, Option<String>)> = match r {
+                    Some(r) => r["modes"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|m| Some((m["name"].as_str()?.to_owned(), m["scheme"].as_str().map(str::to_owned))))
+                        .collect(),
+                    // Without S-3: the files' own modes, base first.
+                    None => {
+                        let mut out: Vec<(String, Option<String>)> = Vec::new();
+                        for t in chain(name).iter().rev() {
+                            for (mode, m) in t["modes"].as_object().into_iter().flatten() {
+                                if !out.iter().any(|(n, _)| n == mode) {
+                                    out.push((mode.clone(), m["scheme"].as_str().map(str::to_owned)));
+                                }
+                            }
+                        }
+                        out
+                    }
+                };
+                let default_mode = r.and_then(|r| r["default_mode"].as_str()).unwrap_or("system").to_owned();
+                ThemeChoice { name: name.clone(), default_mode, modes }
+            })
+            .collect();
+        themes.sort_by_key(|t| (Some(&t.name) != theme.as_ref(), t.name.to_lowercase()));
+        let name = root["name"].as_str().unwrap_or_default().to_owned();
+        let doc = root["doc"].as_str().unwrap_or_default().to_owned();
+        let placed = v["definitions"].as_object().into_iter().flatten().map(|(k, _)| k.clone()).collect();
+        Some(Design3 { kind, name, doc, props, themes, theme, placed })
     }
 
     /// The prop event `event` reports a new value for (its `updates`).
     pub fn updates(&self, event: &str) -> Option<&str> {
         self.props.iter().find(|p| p.name == event).and_then(|p| p.updates.as_deref())
+    }
+
+    /// The theme drawn: `picked` while it is offered, else the default.
+    pub fn theme_for(&self, picked: &str) -> String {
+        if self.themes.iter().any(|t| t.name == picked) {
+            picked.to_owned()
+        } else {
+            self.theme.clone().unwrap_or_default()
+        }
+    }
+
+    pub fn theme_choice(&self, name: &str) -> Option<&ThemeChoice> {
+        self.themes.iter().find(|t| t.name == name)
+    }
+}
+
+/// The mode picker's ids besides a named mode's (`mode:<name>`).
+pub const SYSTEM: &str = "system";
+pub const LIGHT: &str = "light";
+pub const DARK: &str = "dark";
+/// Light and dark side by side.
+pub const LIGHT_AND_DARK: &str = "both";
+
+/// The mode picker's options for `theme`, in order (UI-6): System and Light
+/// + dark only with both schemes, Light and Dark only with that scheme's
+/// mode, then every other mode by its name.
+pub fn mode_choices(theme: &ThemeChoice) -> Vec<String> {
+    let serving = |scheme: &str| theme.modes.iter().find(|(_, s)| s.as_deref() == Some(scheme));
+    let (light, dark) = (serving(LIGHT), serving(DARK));
+    let mut out = Vec::new();
+    if light.is_some() && dark.is_some() {
+        out.push(SYSTEM.to_owned());
+    }
+    out.extend(light.map(|_| LIGHT.to_owned()));
+    out.extend(dark.map(|_| DARK.to_owned()));
+    if light.is_some() && dark.is_some() {
+        out.push(LIGHT_AND_DARK.to_owned());
+    }
+    out.extend(theme.modes.iter().filter(|m| Some(*m) != light && Some(*m) != dark).map(|(name, _)| format!("mode:{name}")));
+    out
+}
+
+/// The mode drawn for `theme`: `picked` while the theme offers it, else
+/// System when offered, else the theme's default mode.
+pub fn mode_for(theme: &ThemeChoice, picked: &str) -> String {
+    let choices = mode_choices(theme);
+    if choices.iter().any(|c| c == picked) {
+        return picked.to_owned();
+    }
+    if choices.iter().any(|c| c == SYSTEM) {
+        return SYSTEM.to_owned();
+    }
+    let default = &theme.default_mode;
+    let scheme = theme.modes.iter().find(|(n, _)| n == default).and_then(|(_, s)| s.as_deref());
+    [format!("mode:{default}"), scheme.unwrap_or_default().to_owned()]
+        .into_iter()
+        .find(|c| choices.contains(c))
+        .or_else(|| choices.first().cloned())
+        .unwrap_or_else(|| SYSTEM.to_owned())
+}
+
+/// The modes of the frames for the picker's `choice`, as a frame names them.
+pub fn frame_modes(choice: &str) -> Vec<String> {
+    match choice {
+        LIGHT_AND_DARK => vec![LIGHT.to_owned(), DARK.to_owned()],
+        other => vec![other.strip_prefix("mode:").unwrap_or(other).to_owned()],
     }
 }
 
@@ -609,53 +1048,6 @@ pub fn logged<T: Clone>(log: &[T], line: T) -> Vec<T> {
     std::iter::once(line).chain(log.iter().take(EVENT_LOG_LINES - 1).cloned()).collect()
 }
 
-/// The footer's mode switch (§4.2 Preview): which of the theme's modes
-/// the renders show.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Look {
-    Light,
-    Dark,
-    /// Light and dark side by side: every width twice.
-    Both,
-    /// Whatever the OS prefers, followed live.
-    System,
-}
-
-impl Look {
-    pub const ALL: [Look; 4] = [Look::Light, Look::Dark, Look::Both, Look::System];
-
-    pub fn id(self) -> &'static str {
-        match self {
-            Look::Light => "light",
-            Look::Dark => "dark",
-            Look::Both => "both",
-            Look::System => "system",
-        }
-    }
-
-    pub fn from_id(id: &str) -> Look {
-        Look::ALL.into_iter().find(|l| l.id() == id).unwrap_or(Look::System)
-    }
-
-    /// The modes of the frames at one width: one, or light then dark.
-    pub fn modes(self) -> Vec<&'static str> {
-        match self {
-            Look::Both => vec![Look::Light.id(), Look::Dark.id()],
-            other => vec![other.id()],
-        }
-    }
-}
-
-/// The renders to mount: each width of the view mode, once per mode of the
-/// look (twice for **Both**), as (width, the frame's mode). A format-2
-/// design has no modes: one frame per width, `None`.
-pub fn frames(widths: &[Width], look: Option<Look>) -> Vec<(Width, Option<&'static str>)> {
-    match look {
-        None => widths.iter().map(|w| (*w, None)).collect(),
-        Some(look) => widths.iter().flat_map(|w| look.modes().into_iter().map(move |m| (*w, Some(m)))).collect(),
-    }
-}
-
 /// The renderer's address for a frame drawn in `mode` (`?mode=dark`): the
 /// one thing frames of one request differ in.
 pub fn render_url(mode: Option<&str>) -> String {
@@ -677,7 +1069,7 @@ mod tests {
     use super::*;
 
     fn entry(path: &str, kind: &str) -> Entry {
-        Entry { path: path.into(), kind: kind.into() }
+        Entry { path: path.into(), kind: kind.into(), ..Entry::default() }
     }
 
     fn app_source() -> String {
@@ -695,7 +1087,7 @@ mod tests {
         );
         assert_eq!(
             DesignEvent::parse("problem", r#"{"revision":4,"error":"bad"}"#),
-            Some(DesignEvent::Problem { revision: 4, error: "bad".into() })
+            Some(DesignEvent::Problem { revision: 4, error: "bad".into(), problems: Vec::new() })
         );
         assert_eq!(DesignEvent::parse("other", r#"{"revision":1}"#), None);
         assert_eq!(DesignEvent::parse("revision", "not json"), None);
@@ -715,49 +1107,217 @@ mod tests {
         assert_eq!(routes(&component.to_string()).len(), 2);
     }
 
+    fn strings(w: &[&str]) -> Vec<String> {
+        w.iter().map(|s| s.to_string()).collect()
+    }
+
     #[test]
     fn follow_stays_shows_a_route_or_opens_the_written_file() {
         let models = [entry("design/shop.app.json", "app"), entry("design/home.screen.json", "screen"), entry("design/other.screen.json", "screen")];
         let app = routes(&app_source());
-        let written = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(follow(Some("design/other.screen.json"), &[], &written(&["design/other.screen.json"]), &models), Follow::Stay);
-        assert_eq!(follow(Some("design/shop.app.json"), &app, &written(&["design/setup.screen.json"]), &models), Follow::Route("setup".into()));
-        assert_eq!(follow(Some("design/home.screen.json"), &[], &written(&["design/other.screen.json"]), &models), Follow::Open("design/other.screen.json".into()));
-        // An app and its screens written together open the app.
+        assert_eq!(follow(Some("design/other.screen.json"), &[], &strings(&["design/other.screen.json"]), &models, &[]), Follow::Stay);
+        assert_eq!(follow(Some("design/shop.app.json"), &app, &strings(&["design/setup.screen.json"]), &models, &[]), Follow::Route("setup".into()));
         assert_eq!(
-            follow(None, &[], &written(&["design/home.screen.json", "design/shop.app.json"]), &models),
+            follow(Some("design/home.screen.json"), &[], &strings(&["design/other.screen.json"]), &models, &[]),
+            Follow::Open("design/other.screen.json".into())
+        );
+        // An app first, then a screen, then a component; the first by name.
+        assert_eq!(
+            follow(None, &[], &strings(&["design/home.screen.json", "design/shop.app.json"]), &models, &[]),
             Follow::Open("design/shop.app.json".into())
         );
-        // A JSON file that isn't a design is not followed.
-        assert_eq!(follow(None, &[], &written(&["package.json"]), &models), Follow::Stay);
+        assert_eq!(
+            follow(None, &[], &strings(&["design/other.screen.json", "design/home.screen.json"]), &models, &[]),
+            Follow::Open("design/home.screen.json".into())
+        );
+        // A JSON file that isn't a design is not followed, and neither is a
+        // token or theme file (they are listed apart).
+        assert_eq!(follow(None, &[], &strings(&["package.json", "design/tokens.json"]), &models, &[]), Follow::Stay);
+    }
+
+    /// Writing a component the open design places redraws it and stays.
+    #[test]
+    fn follow_stays_on_a_design_whose_component_was_written() {
+        let mut card = entry("design/card.component.json", "component");
+        card.name = Some("Card".into());
+        let models = [entry("design/home.screen.json", "screen"), card];
+        let placed = strings(&["app::Card", "design/home.screen.json"]);
+        let written = strings(&["design/card.component.json"]);
+        assert_eq!(follow(Some("design/home.screen.json"), &[], &written, &models, &placed), Follow::Stay);
+        assert_eq!(follow(Some("design/home.screen.json"), &[], &written, &models, &[]), Follow::Open("design/card.component.json".into()));
     }
 
     #[test]
-    fn a_deleted_file_falls_back_to_an_app_then_a_readable_design() {
-        let models = [entry("design/a.screen.json", "screen"), entry("design/b.app.json", "app"), entry("design/c.json", UNREADABLE)];
-        assert_eq!(replacement(&models).as_deref(), Some("design/b.app.json"));
-        assert_eq!(replacement(&models[..1]).as_deref(), Some("design/a.screen.json"));
-        assert_eq!(replacement(&models[2..]), None);
-        assert_eq!(row_label(&models[0]), "a.screen.json");
-        assert_eq!(row_label(&models[2]), "c.json · can't read");
-        // A row follows its file's kind as the list changes.
-        assert_eq!(label_in(&models, "design/c.json"), "c.json · can't read");
-        assert_eq!(label_in(&[entry("design/c.json", "screen")], "design/c.json"), "c.json");
-        assert_eq!(label_in(&[], "design/gone.json"), "gone.json");
-        assert_eq!(caption("Phone", 390.0, 1.0), "Phone · 390");
-        assert_eq!(caption("Desktop", 1280.0, 0.42), "Desktop · 1280 · 42%");
+    fn rows_group_sort_and_name_themselves() {
+        let named = |path: &str, kind: &str, name: &str| Entry { name: Some(name.into()), ..entry(path, kind) };
+        let models = [
+            named("design/settings/row.component.json", "component", "Row"),
+            named("design/home/row.component.json", "component", "Row"),
+            entry("design/badge.component.json", "component"),
+            entry("design/broken.screen.json", UNREADABLE),
+            named("design/shop.app.json", "app", "Shop"),
+        ];
+        let themes = [named("design/themes/brand.theme.json", "theme", "brand"), named("design/tokens.json", "tokens", "AppTokens")];
+        let grouped_rows: Vec<(Group, Vec<String>)> =
+            grouped(&models, &themes, "").into_iter().map(|(g, rows)| (g, rows.into_iter().map(|r| r.name).collect())).collect();
+        assert_eq!(
+            grouped_rows,
+            [
+                (Group::Apps, strings(&["Shop"])),
+                (Group::Screens, strings(&["broken.screen.json"])),
+                (Group::Components, strings(&["badge", "home/Row", "settings/Row"])),
+                (Group::Themes, strings(&["AppTokens", "brand"])),
+            ]
+        );
+        // The filter matches name and path, ignoring case, and hides empty groups.
+        let hit = grouped(&models, &themes, "SETTINGS");
+        assert_eq!(hit.iter().map(|(g, r)| (*g, r.len())).collect::<Vec<_>>(), [(Group::Components, 1)]);
+        assert!(grouped(&models, &themes, "nothing").is_empty());
+    }
+
+    /// One mark at most, the first that applies.
+    #[test]
+    fn a_row_takes_its_first_mark_in_order() {
+        let seen = BTreeMap::from([("design/a.screen.json".to_string(), 1)]);
+        let base = Entry { revision: Some(2), ..entry("design/a.screen.json", "screen") };
+        let all = |e: &Entry| mark(e, std::slice::from_ref(e), &seen);
+        assert_eq!(all(&base), Some(Mark::Changed));
+        let errors = Entry { errors: 2, ..base.clone() };
+        assert_eq!(all(&errors), Some(Mark::Errors(2)));
+        let old = Entry { format: Some(2), ..errors.clone() };
+        assert_eq!(all(&old), Some(Mark::Format(2)), "the format mark before the errors");
+        let unreadable = Entry { kind: UNREADABLE.into(), ..old };
+        assert_eq!(all(&unreadable), Some(Mark::Unreadable(None)));
+        // Not newer than when it was open, or never open: no dot.
+        assert_eq!(all(&Entry { revision: Some(1), ..base.clone() }), None);
+        assert_eq!(mark(&base, &[], &BTreeMap::new()), None);
+        // A JSON component in a project whose components are Rust.
+        let json = Entry { revision: Some(1), ..entry("design/b.component.json", "component") };
+        let rust = entry("src/ui/c.rs", "component");
+        assert_eq!(mark(&json, &[json.clone(), rust], &seen), Some(Mark::Json));
+        assert_eq!(mark(&json, std::slice::from_ref(&json), &seen), None);
     }
 
     #[test]
-    fn widths_per_mode_and_side_by_side_scale() {
-        assert_eq!(widths(Mode::Both, ""), [Width::Px(PHONE_WIDTH), Width::Px(DESKTOP_WIDTH)]);
-        assert_eq!(widths(Mode::Fit, ""), [Width::Fill]);
-        assert_eq!(widths(Mode::Custom, "768"), [Width::Px(768.0)]);
-        assert_eq!(custom_width("12"), MIN_WIDTH);
-        assert_eq!(custom_width("abc"), DESKTOP_WIDTH);
-        assert_eq!(scale(&widths(Mode::Both, ""), 4000.0, 24.0), 1.0);
-        let s = scale(&widths(Mode::Both, ""), 1000.0, 24.0);
-        assert!((s * (PHONE_WIDTH + DESKTOP_WIDTH) + 24.0 - 1000.0).abs() < 0.01, "{s}");
+    fn every_stage_state() {
+        let screen = entry("design/a.screen.json", "screen");
+        let old = Entry { format: Some(2), ..entry("design/old.screen.json", "screen") };
+        let theme = entry("design/themes/brand.theme.json", "theme");
+        let tokens = entry("design/tokens.json", "tokens");
+        let (models, themes) = ([screen, old], [theme, tokens]);
+        let at = |current: &str, renderer: Option<&str>, has_source: bool, problem: bool| {
+            stage(StageInput { current, listed: true, models: &models, themes: &themes, renderer, has_source, problem })
+        };
+        assert_eq!(at("", None, false, false), Stage::Idle);
+        assert_eq!(stage(StageInput { current: "", listed: true, models: &[], themes: &[], renderer: None, has_source: false, problem: false }), Stage::Empty);
+        assert_eq!(at("design/gone.screen.json", None, false, false), Stage::Removed);
+        assert_eq!(at("design/themes/brand.theme.json", None, false, true), Stage::Theme);
+        assert_eq!(at("design/tokens.json", None, false, false), Stage::Theme);
+        assert_eq!(at("design/old.screen.json", None, true, false), Stage::Old(2));
+        assert_eq!(at("design/a.screen.json", Some("no wasm"), true, false), Stage::Renderer("no wasm".into()));
+        assert_eq!(at("design/a.screen.json", None, false, false), Stage::Opening);
+        assert_eq!(at("design/a.screen.json", None, false, true), Stage::NeverDrawn);
+        assert_eq!(at("design/a.screen.json", None, true, false), Stage::Frames { stale: false });
+        assert_eq!(at("design/a.screen.json", None, true, true), Stage::Frames { stale: true });
+        // Before the list arrives nothing is said to be removed.
+        let early = stage(StageInput { current: "design/x.json", listed: false, models: &[], themes: &[], renderer: None, has_source: false, problem: false });
+        assert_eq!(early, Stage::Opening);
+    }
+
+    #[test]
+    fn widths_custom_limits_and_frame_rows() {
+        assert_eq!(widths(Mode::Both, 768.0), [Width::Px(PHONE_WIDTH), Width::Px(DESKTOP_WIDTH)]);
+        assert_eq!(widths(Mode::Fit, 768.0), [Width::Fill]);
+        assert_eq!(widths(Mode::Custom, 500.0), [Width::Px(500.0)]);
+        assert_eq!(custom_width("12"), Some(MIN_WIDTH));
+        assert_eq!(custom_width("9000"), Some(MAX_WIDTH));
+        assert_eq!(custom_width("abc"), None);
+        let modes = [Some("light".to_string()), Some("dark".to_string())];
+        let shape = |w: &[Width], m: &[Option<String>]| rows(w, m).iter().map(Vec::len).collect::<Vec<_>>();
+        assert_eq!(shape(&widths(Mode::Both, 0.0), &modes), [2, 2], "light above dark");
+        assert_eq!(shape(&widths(Mode::Phone, 0.0), &modes), [2], "side by side");
+        assert_eq!(shape(&widths(Mode::Both, 0.0), &[None]), [2]);
+        assert!(stacked(true, 2, 1, 390.0), "a phone's Both stacks");
+        assert!(stacked(false, 1, 2, 500.0), "light and dark stack under 600");
+        assert!(!stacked(false, 1, 2, 700.0));
+        assert!(!stacked(false, 2, 1, 500.0));
+    }
+
+    #[test]
+    fn captions_name_the_width_scale_and_mode() {
+        assert_eq!(caption_parts("Phone", None, 390.0, 0.5), ["Phone", "390", "50%"]);
+        assert_eq!(caption_parts("Phone", Some("light"), 390.0, 0.5), ["Phone", "light", "390", "50%"]);
+        assert_eq!(caption_parts("Fit", None, 812.0, 1.0), ["Fit", "812"]);
+        assert_eq!(caption_parts("Phone", Some("light"), 390.0, 0.3), ["Phone"], "under 140 drawn");
+    }
+
+    fn theme(modes: &[(&str, Option<&str>)], default_mode: &str) -> ThemeChoice {
+        ThemeChoice {
+            name: "brand".into(),
+            default_mode: default_mode.into(),
+            modes: modes.iter().map(|(n, s)| (n.to_string(), s.map(str::to_owned))).collect(),
+        }
+    }
+
+    #[test]
+    fn mode_options_for_one_scheme_both_and_a_named_mode() {
+        let one = theme(&[("light", Some("light"))], "light");
+        assert_eq!(mode_choices(&one), ["light"]);
+        let both = theme(&[("light", Some("light")), ("dark", Some("dark"))], "system");
+        assert_eq!(mode_choices(&both), ["system", "light", "dark", "both"]);
+        let named = theme(&[("light", Some("light")), ("dark", Some("dark")), ("high_contrast", None)], "system");
+        assert_eq!(mode_choices(&named), ["system", "light", "dark", "both", "mode:high_contrast"]);
+        // The pick holds while the theme has it, else System, else the default.
+        assert_eq!(mode_for(&named, "mode:high_contrast"), "mode:high_contrast");
+        assert_eq!(mode_for(&both, "mode:high_contrast"), "system");
+        assert_eq!(mode_for(&one, "dark"), "light");
+        assert_eq!(mode_for(&theme(&[("night", Some("dark")), ("dim", None)], "dim"), ""), "mode:dim");
+        assert_eq!(frame_modes("both"), ["light", "dark"]);
+        assert_eq!(frame_modes("mode:dim"), ["dim"]);
+    }
+
+    #[test]
+    fn references_for_the_agent() {
+        let props = BTreeMap::from([("label".to_string(), json!({"text": "Overdue"}))]);
+        assert_eq!(design_reference("design/badge.component.json", "Badge", &BTreeMap::new(), None), "design/badge.component.json › Badge");
+        assert_eq!(
+            design_reference("design/badge.component.json", "Badge", &props, Some(("night_shift", "dark"))),
+            r#"design/badge.component.json › Badge with {"label":{"text":"Overdue"}} in night_shift, dark"#
+        );
+        let problem = |severity: &str, node: Option<&str>, line: Option<u64>| Problem {
+            severity: severity.into(),
+            file: "design/panel.screen.json".into(),
+            node: node.map(str::to_owned),
+            at: node.map(|_| "on_click".into()),
+            line,
+            col: line,
+            message: "no such token".into(),
+            ..Problem::default()
+        };
+        assert_eq!(problem("error", Some("go"), None).place(), "panel › go.on_click");
+        assert_eq!(problem("error", None, Some(4)).place(), "design/panel.screen.json:4:4");
+        let text = error_reference("ref", &[problem("error", Some("go"), None), problem("warning", None, None)]);
+        assert_eq!(text, "ref\npanel › go.on_click: no such token", "warnings are left out");
+        assert_eq!(old_reference("design/a.screen.json", 2), "design/a.screen.json is format 2; make it again with design_new");
+    }
+
+    #[test]
+    fn problems_arrive_as_records() {
+        let data = r#"{"revision":4,"error":"text","problems":[
+            {"severity":"warning","rule":"hard-coded-text","file":"a","message":"w"},
+            {"severity":"error","rule":"unknown-token","file":"a","node":"go","message":"e"}]}"#;
+        let Some(DesignEvent::Problem { problems, .. }) = DesignEvent::parse("problem", data) else { panic!("a problem") };
+        assert_eq!(problems.iter().filter(|p| p.is_error()).map(|p| p.message.as_str()).collect::<Vec<_>>(), ["e"]);
+    }
+
+    #[test]
+    fn what_is_kept_reads_back_and_defaults_when_unreadable() {
+        let mut kept = Kept { width: "custom".into(), custom: 500.0, follow: false, files: false, ..Kept::default() };
+        kept.seen.insert("design/a.json".into(), 7);
+        assert_eq!(Kept::read(Some(&kept.write())), kept);
+        assert_eq!(Kept::read(None), Kept::default());
+        assert_eq!(Kept::read(Some("not json")), Kept::default());
+        assert_eq!(storage_key("/p"), "design-studio:/p");
     }
 
     fn asset(path: &str, size: Option<(u32, u32)>, bytes: u64) -> Asset {
@@ -830,8 +1390,8 @@ mod tests {
             {"name": "items", "type": {"list": "text"}},
         ]);
         let d = Design3::read(&upload3("component", props.clone())).unwrap();
-        assert_eq!(d.themes, ["brand"]);
-        assert!(d.light_and_dark, "dark from brand, light from the base it extends");
+        assert_eq!(d.themes.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["brand"]);
+        assert_eq!(mode_choices(&d.themes[0]), ["system", "light", "dark", "both"], "dark from brand, light from the base it extends");
         let controls: Vec<&Control> = d.props.iter().map(|p| &p.control).collect();
         assert_eq!(
             controls,
@@ -873,7 +1433,7 @@ mod tests {
             {"name": "on_remove", "type": {"event": []}},
         ]);
         let d = Design3::read(&upload3("component", props)).unwrap();
-        let values = std::collections::BTreeMap::new();
+        let values = BTreeMap::new();
         let change = Emitted::parse(r#"{"event":"on_change","args":[{"bool":true}]}"#).unwrap();
         let (prop, next) = paired(&d, &values, &change).unwrap();
         assert_eq!(prop, "checked");
@@ -891,27 +1451,14 @@ mod tests {
     }
 
     #[test]
-    fn both_doubles_the_frames_and_each_frame_names_its_mode() {
-        let widths = widths(Mode::Both, "");
-        assert_eq!(frames(&widths, None).len(), 2);
-        let both = frames(&widths, Some(Look::Both));
-        assert_eq!(
-            both,
-            [
-                (Width::Px(PHONE_WIDTH), Some("light")),
-                (Width::Px(PHONE_WIDTH), Some("dark")),
-                (Width::Px(DESKTOP_WIDTH), Some("light")),
-                (Width::Px(DESKTOP_WIDTH), Some("dark"))
-            ]
-        );
-        assert_eq!(frames(&[Width::Fill], Some(Look::Dark)), [(Width::Fill, Some("dark"))]);
+    fn a_frame_names_its_mode_and_the_request_its_theme() {
         assert_eq!(render_url(Some("dark")), "/render.html?mode=dark");
         assert_eq!(render_url(None), "/render.html");
-        assert_eq!(Look::from_id("nope"), Look::System);
-        let props = std::collections::BTreeMap::from([("checked".to_string(), json!({"bool": true}))]);
+        let props = BTreeMap::from([("checked".to_string(), json!({"bool": true}))]);
         assert_eq!(
             serde_json::from_str::<Json>(&request3("{}", None, Some("brand"), &props)).unwrap(),
             json!({"source": "{}", "route": null, "theme": "brand", "props": {"checked": {"bool": true}}})
         );
     }
+
 }

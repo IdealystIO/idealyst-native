@@ -11,6 +11,22 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **The design studio's new frame** (`design-studio`; spec 3868 §5.15,
+  #4150). The page is three panes: the file side (**Files | Images**, a
+  filter, designs grouped with status marks, **Follow edits** at its foot),
+  the stage with its footer, and a settings pane with **Copy for your
+  agent** and the props harness. The mode switch is a select (System,
+  Light, Dark, Light + dark, then the theme's other modes), Both now means
+  only phone and desktop, and the width, open panes and Follow edits are
+  kept per project in the browser. Follow edits gives a **Go back** toast
+  and holds still while a setting has focus or a render was just used.
+  `DesignLabels` has new fields and no longer has `theme_option` or
+  `theme_placeholder`. Fixes #4147's footer cut-off (1), missing way back
+  to the files on a phone (2), "Waiting" under the error banner (3), errors
+  mixed with warnings (4), the mode switch reading the wrong theme (7),
+  Follow edits jumping from a missing file (8), old-format files showing
+  tool advice with no mark (9) and the shifting open row (11).
+
 - **A component path's first segment is its namespace** (`design-model`,
   `design-codegen`, `design-live`, `design-host`, `design-mcp`, `mcp-catalog`,
   `catalog-scan`, `mcp-server`, `idealyst-cli`; spec 3868 D-63, #4155).
