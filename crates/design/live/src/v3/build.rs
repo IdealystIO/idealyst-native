@@ -69,7 +69,7 @@ pub(crate) fn root(cx: &Rc<Cx>, given: Rc<dyn Fn(&str) -> Option<V>>) -> Element
         .iter()
         .map(|p| {
             let v = given(&p.name).unwrap_or_else(|| default_of(p));
-            (p.name.clone(), root_prop(p, Rc::new(move || v.clone()), true))
+            (p.name.clone(), root_prop(cx, p, Rc::new(move || v.clone()), true))
         })
         .collect();
     let scope = root_scope(cx, &def, &path, props, false);
@@ -87,9 +87,10 @@ pub(crate) fn live_root(cx: &Rc<Cx>, given: ReadSignal<BTreeMap<String, V>>) -> 
             revision.get();
             let c = key_cx.compiled();
             let decls = c.defs.get(&c.rev.root).map(|d| serde_json::to_string(&d.def.props).unwrap_or_default());
-            (c.rev.root.clone(), decls)
+            let events = key_cx.events.map(|e| e.get()).unwrap_or_default();
+            (c.rev.root.clone(), decls, events)
         },
-        move |(path, _): &(String, Option<String>)| {
+        move |(path, _, _): &(String, Option<String>, BTreeMap<String, bool>)| {
             let Some(def) = build_cx.def(path) else { return fragment(Vec::new()) };
             let props = def
                 .def
@@ -99,7 +100,7 @@ pub(crate) fn live_root(cx: &Rc<Cx>, given: ReadSignal<BTreeMap<String, V>>) -> 
                     let name = p.name.clone();
                     let default = default_of(p);
                     let held = runtime_core::memo(move || given.with(|g| g.get(&name).cloned()).unwrap_or_else(|| default.clone()));
-                    (p.name.clone(), root_prop(p, Rc::new(move || held.get()), false))
+                    (p.name.clone(), root_prop(&build_cx, p, Rc::new(move || held.get()), false))
                 })
                 .collect();
             let scope = root_scope(&build_cx, &def, path, props, true);
@@ -108,12 +109,28 @@ pub(crate) fn live_root(cx: &Rc<Cx>, given: ReadSignal<BTreeMap<String, V>>) -> 
     )
 }
 
-fn root_prop(p: &design_model::v3::PropDecl, read: super::scope::Read, constant: bool) -> PropIn {
+fn root_prop(cx: &Rc<Cx>, p: &design_model::v3::PropDecl, read: super::scope::Read, constant: bool) -> PropIn {
     match p.ty {
-        PropType::Event(_) => PropIn::Event(None),
+        PropType::Event(_) => PropIn::Event(root_listener(cx, p)),
         PropType::Slot | PropType::Children => PropIn::Slot(None),
         _ => PropIn::Value { read, constant },
     }
+}
+
+/// The root's listener for event `p`: a required event always has one, an
+/// optional one only when the host binds it ([`super::Host::events`]). It
+/// hands the call to the host's `on_emit`.
+fn root_listener(cx: &Rc<Cx>, p: &design_model::v3::PropDecl) -> Option<expr::Handler> {
+    let bound = !p.optional || cx.events.is_some_and(|e| e.with_untracked(|m| m.get(&p.name) == Some(&true)));
+    if !bound {
+        return None;
+    }
+    let (hear, name) = (cx.on_emit.clone(), p.name.clone());
+    Some(Rc::new(move |args: &[V]| {
+        if let Some(hear) = &hear {
+            hear(&name, args)
+        }
+    }))
 }
 
 fn root_scope(cx: &Rc<Cx>, def: &Def, path: &str, props: HashMap<String, PropIn>, patch: bool) -> Scope {

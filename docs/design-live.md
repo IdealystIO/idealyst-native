@@ -140,7 +140,14 @@ ui! { DefinitionView(revision = revision.read_only(), manifest = manifest, props
   route links call an injected `Rc<dyn Fn(&str)>`; with none, a click is
   noted. `open_url` opens the address. A registered action runs from
   `Host::actions`. One the host doesn't link and a called Rust function
-  (`call`) only note their name.
+  (`call`) only note their name, once; `Host::on_call` hears each run of
+  them with its arguments.
+- **Root events.** A required event prop of the drawn definition is always
+  bound. An optional one is bound while `Host::events` says `true`, so
+  `is_set` of it reads true and its `emit` reaches `on_emit`. `false`
+  leaves it unset and nobody hears it. An event the map doesn't name is
+  unset, and its `emit` still reaches `on_emit`. A change rebuilds the
+  root.
 - **Sheets** build per revision with the theme's starting mode as token
   fallbacks. An axis bound to an expression re-resolves only when its arm
   changes.

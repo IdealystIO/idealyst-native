@@ -299,6 +299,7 @@ fn handlers_carry_their_payload_through_an_instance() {
     let host = Host {
         actions: BTreeMap::from([("toast.show".to_string(), toast)]),
         on_emit: Some(Rc::new(move |name: &str, args: &[V]| emitted.borrow_mut().push((name.into(), args.to_vec())))),
+        ..Host::default()
     };
     let rev = Revision {
         definitions: BTreeMap::from([("app::Field".to_string(), field), ("app::Row".to_string(), row)]),

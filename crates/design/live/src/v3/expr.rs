@@ -164,6 +164,18 @@ pub(crate) fn actions(cx: &Rc<Cx>, list: &[Action], scope: &Scope, at: &str) -> 
     })
 }
 
+/// A call of `name` the drawing can't make: noted (once), and reported to
+/// the host each time it runs ([`super::Host::on_call`]).
+fn unrun(cx: &Rc<Cx>, name: &str, args: Vec<Ex>, note: String) -> Handler {
+    let (notes, hear, name) = (cx.notes.clone(), cx.on_call.clone(), name.to_string());
+    Rc::new(move |incoming| {
+        super::note(&notes, note.clone());
+        if let Some(hear) = &hear {
+            hear(&name, &args.iter().map(|a| (a.f)(incoming)).collect::<Vec<_>>());
+        }
+    })
+}
+
 fn action(cx: &Rc<Cx>, a: &Action, scope: &Scope, at: &str) -> Handler {
     let eval = |xs: &[Expr]| -> Vec<Ex> { xs.iter().map(|x| compile(x, scope)).collect() };
     match a {
@@ -179,14 +191,16 @@ fn action(cx: &Rc<Cx>, a: &Action, scope: &Scope, at: &str) -> Handler {
                 _ => None,
             };
             // A root instance's events go to whoever placed it: the studio's
-            // harness (`updates` pairing, D-15) or nobody.
+            // harness (`updates` pairing, D-15) or nobody. One the harness
+            // turned off (`Host::events` false) reaches nobody.
             let root = if scope.depth == 0 { cx.on_emit.clone() } else { None };
+            let events = cx.events;
             let event = event.clone();
             Rc::new(move |incoming| {
                 let vals: Vec<V> = if whole { incoming.to_vec() } else { args.iter().map(|a| (a.f)(incoming)).collect() };
                 if let Some(h) = &target {
                     h(&vals);
-                } else if let Some(root) = &root {
+                } else if let Some(root) = root.as_ref().filter(|_| !events.is_some_and(|e| e.with_untracked(|m| m.get(&event) == Some(&false)))) {
                     root(&event, &vals);
                 }
             })
@@ -212,20 +226,15 @@ fn action(cx: &Rc<Cx>, a: &Action, scope: &Scope, at: &str) -> Handler {
                     let vals: Vec<V> = args.iter().map(|a| (a.f)(incoming)).collect();
                     run(&vals)
                 }),
-                None => {
-                    let notes = cx.notes.clone();
-                    let msg = format!("{at}: action `{name}` isn't registered in this host; it does nothing here");
-                    Rc::new(move |_| super::note(&notes, msg.clone()))
-                }
+                None => unrun(cx, name, args, format!("{at}: action `{name}` isn't registered in this host; it does nothing here")),
             }
         }
-        Action::Call { path, .. } => {
+        Action::Call { path, args } => {
             // A Rust function: the interpreter reaches none, so it notes the
             // call and does nothing.
             super::note(&cx.notes, format!("{at}: function `{path}` runs only in the app; a preview does nothing"));
-            let notes = cx.notes.clone();
-            let msg = format!("{at}: called function `{path}`");
-            Rc::new(move |_| super::note(&notes, msg.clone()))
+            let args = eval(args);
+            unrun(cx, path, args, format!("{at}: called function `{path}`"))
         }
         Action::Reserved { .. } => unreachable!("the check refuses pass-2 actions before the interpreter runs"),
     }

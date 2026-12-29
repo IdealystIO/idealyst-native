@@ -58,6 +58,7 @@ mod scope;
 mod style;
 pub mod value;
 
+pub use native::rename_crates;
 pub use pages::Pages;
 pub use value::V;
 
@@ -114,16 +115,31 @@ pub struct Host {
     /// Where the root instance's `emit`s go: the studio's harness, which
     /// holds the value an `updates` event reports (D-15).
     pub on_emit: Option<Rc<dyn Fn(&str, &[V])>>,
+    /// Which of the root definition's optional events have a listener, by
+    /// event name. `true` binds it: the root's `is_set` reads true. `false`
+    /// leaves it unset and nobody hears it. An event not named is unset
+    /// (`is_set` false) while its `emit` still reaches `on_emit`. A required
+    /// event is always bound. A change rebuilds the root (live drawings).
+    pub events: Option<ReadSignal<BTreeMap<String, bool>>>,
+    /// Each run of a call the drawing can't make (a `call` of a Rust
+    /// function, an action this host doesn't register), by name with its
+    /// arguments. The same call is also noted once.
+    pub on_call: Option<Rc<dyn Fn(&str, &[V])>>,
 }
 
 impl PartialEq for Host {
     fn eq(&self, other: &Host) -> bool {
-        self.actions.keys().eq(other.actions.keys())
-            && match (&self.on_emit, &other.on_emit) {
+        fn same(a: &Option<Rc<dyn Fn(&str, &[V])>>, b: &Option<Rc<dyn Fn(&str, &[V])>>) -> bool {
+            match (a, b) {
                 (Some(a), Some(b)) => Rc::ptr_eq(a, b),
                 (None, None) => true,
                 _ => false,
             }
+        }
+        self.actions.keys().eq(other.actions.keys())
+            && same(&self.on_emit, &other.on_emit)
+            && same(&self.on_call, &other.on_call)
+            && self.events.is_some() == other.events.is_some()
     }
 }
 
@@ -296,6 +312,8 @@ pub(crate) struct Cx {
     pub revision: Option<runtime_core::Signal<u64>>,
     /// Instances built, by definition path: what tests count rebuilds
     /// with.
+    pub events: Option<ReadSignal<BTreeMap<String, bool>>>,
+    pub on_call: Option<Rc<dyn Fn(&str, &[V])>>,
     pub builds: RefCell<HashMap<String, usize>>,
 }
 
@@ -311,6 +329,8 @@ impl Cx {
             builds: RefCell::default(),
         })
     }
+            events: host.events,
+            on_call: host.on_call.clone(),
 
     pub fn compiled(&self) -> Rc<Compiled> {
         self.compiled.borrow().clone()
