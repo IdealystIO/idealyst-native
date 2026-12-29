@@ -2375,6 +2375,20 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A declarative design's handlers can be lists, pass a payload on, read
+  a record payload by field, and call Rust functions by path**
+  (`design-model`, `design-live` minor; #4080). In a format-3 file an event
+  prop takes a list of actions run in order; `{"emit": "on_change"}` with
+  no `args` hands the payload on as it is (it was an `emit-args` error);
+  `{"arg": 0, "field": "id"}` reads a record payload. `{"call": "save"}`
+  replaces `{"slot_fn": "save"}`: old files load and save as `call`, and a
+  longer path (`app::actions::save`) names a function marked
+  `#[declarative_fn]`. An event names its arguments with `"args": ["x",
+  "y"]`; one with several and no names, or a name without `on_`, gets a
+  warning. A live drawing does nothing for an action it doesn't link and
+  notes it, where it refused to draw. `Expr::Arg` is now a struct variant
+  and `Action::SlotFn` is `Action::Call`.
+
 - **`Event<T>`, a component's typed output** (`runtime-vocabulary`,
   `runtime-macros-expand`, `runtime-macros-declarative` minor; #4078).
   Declare `change: Event<bool>`, call `change.emit(v)`, and the caller

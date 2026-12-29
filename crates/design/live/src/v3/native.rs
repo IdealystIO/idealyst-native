@@ -127,7 +127,7 @@ fn wrap(control: &Control, v: ControlValue) -> ControlValue {
 
 fn reads_arg(e: &Expr) -> bool {
     let mut found = false;
-    e.walk(&mut |x| found |= matches!(x, Expr::Arg(_)));
+    e.walk(&mut |x| found |= matches!(x, Expr::Arg { .. }));
     found
 }
 

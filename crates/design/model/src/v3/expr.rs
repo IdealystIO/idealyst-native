@@ -20,8 +20,9 @@ pub enum Expr {
     Prop(String),
     /// Read the loop item named `name`, or one of its fields.
     Item { name: String, field: Option<String> },
-    /// An event's argument, inside an action.
-    Arg(usize),
+    /// One of the event's own arguments, inside an action, or a field of it
+    /// when it is a record.
+    Arg { index: usize, field: Option<String> },
     /// Text with holes: the data form of a `ui!` f-string.
     Template(Vec<TemplatePart>),
     Not(Box<Expr>),
@@ -52,15 +53,20 @@ pub enum TemplatePart {
 /// What an event runs (§5.7).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
-    /// Call the component's own event prop.
+    /// Call the component's own event prop. With no `args`, an event that
+    /// takes some is given the incoming payload as it is
+    /// (`{"emit": "on_change"}`).
     Emit { event: String, args: Vec<Expr> },
     /// An app route id, or `back`.
     Navigate(String),
     OpenUrl(Expr),
     /// A named action from the action registry.
     Registered { name: String, args: Vec<Expr> },
-    /// A named hand-written Rust function (a no-op in the preview).
-    SlotFn { name: String, args: Vec<Expr> },
+    /// A Rust function its author marked `#[declarative_fn]`, by path. A
+    /// one-segment path is a function of the definition's own functions
+    /// file. Read from `slot_fn` too, the key files written before `call`
+    /// hold; always written as `call`.
+    Call { path: String, args: Vec<Expr> },
     /// Reserved (pass 2): `set`, `toggle`, `push`, `remove_at`, `set_at`.
     Reserved { form: String, raw: Json },
 }
@@ -104,6 +110,17 @@ impl Expr {
             }
             return Ok(Expr::Item { name, field });
         }
+        if let Some(index) = obj.get("arg") {
+            let index = index.as_u64().ok_or("`arg` takes an index")? as usize;
+            let field = match obj.get("field") {
+                Some(f) => Some(f.as_str().ok_or("`field` is a name")?.to_string()),
+                None => None,
+            };
+            if obj.keys().any(|k| k != "arg" && k != "field") {
+                return Err(format!("`arg` takes only `field`: `{v}`"));
+            }
+            return Ok(Expr::Arg { index, field });
+        }
         if let Some(op) = obj.get("op") {
             let op = op.as_str().ok_or("`op` is a name")?.to_string();
             let args = match obj.get("args") {
@@ -119,7 +136,6 @@ impl Expr {
                 Expr::Lit(serde_json::from_value(v.clone()).map_err(|e| format!("literal `{v}`: {e}"))?)
             }
             "prop" => Expr::Prop(text(val)?),
-            "arg" => Expr::Arg(val.as_u64().ok_or("`arg` takes an index")? as usize),
             "template" => Expr::Template(
                 val.as_array()
                     .ok_or("`template` takes a list")?
@@ -160,7 +176,8 @@ impl Expr {
             Expr::Prop(p) => json!({ "prop": p }),
             Expr::Item { name, field: Some(f) } => json!({ "item": name, "field": f }),
             Expr::Item { name, field: None } => json!({ "item": name }),
-            Expr::Arg(i) => json!({ "arg": i }),
+            Expr::Arg { index, field: Some(f) } => json!({ "arg": index, "field": f }),
+            Expr::Arg { index, field: None } => json!({ "arg": index }),
             Expr::Template(parts) => json!({ "template": parts.iter().map(|p| match p {
                 TemplatePart::Text(s) => Json::String(s.clone()),
                 TemplatePart::Expr(e) => e.to_json(),
@@ -243,9 +260,11 @@ impl Action {
             only(&["action", "args"])?;
             return Ok(Action::Registered { name: name("action")?, args: args_of(obj)? });
         }
-        if obj.contains_key("slot_fn") {
-            only(&["slot_fn", "args"])?;
-            return Ok(Action::SlotFn { name: name("slot_fn")?, args: args_of(obj)? });
+        for key in ["call", "slot_fn"] {
+            if obj.contains_key(key) {
+                only(&[key, "args"])?;
+                return Ok(Action::Call { path: name(key)?, args: args_of(obj)? });
+            }
         }
         if obj.contains_key("navigate") {
             only(&["navigate"])?;
@@ -282,7 +301,7 @@ impl Action {
         match self {
             Action::Emit { event, args } => with_args("emit", event, args),
             Action::Registered { name, args } => with_args("action", name, args),
-            Action::SlotFn { name, args } => with_args("slot_fn", name, args),
+            Action::Call { path, args } => with_args("call", path, args),
             Action::Navigate(r) => json!({ "navigate": r }),
             Action::OpenUrl(e) => json!({ "open_url": e.to_json() }),
             Action::Reserved { raw, .. } => raw.clone(),
@@ -292,7 +311,7 @@ impl Action {
     /// The expressions this action evaluates.
     pub fn exprs(&self) -> Vec<&Expr> {
         match self {
-            Action::Emit { args, .. } | Action::Registered { args, .. } | Action::SlotFn { args, .. } => {
+            Action::Emit { args, .. } | Action::Registered { args, .. } | Action::Call { args, .. } => {
                 args.iter().collect()
             }
             Action::OpenUrl(e) => vec![e],
@@ -304,7 +323,7 @@ impl Action {
 /// Whether a JSON prop value is written as an action (or a list of them)
 /// rather than an expression.
 pub fn looks_like_action(v: &Json) -> bool {
-    const KEYS: &[&str] = &["emit", "action", "slot_fn", "navigate", "open_url"];
+    const KEYS: &[&str] = &["emit", "action", "call", "slot_fn", "navigate", "open_url"];
     match v {
         Json::Array(items) => !items.is_empty() && items.iter().all(looks_like_action),
         Json::Object(o) => o.keys().any(|k| KEYS.contains(&k.as_str()) || RESERVED_ACTIONS.contains(&k.as_str())),
@@ -322,6 +341,8 @@ mod tests {
             json!({"prop": "label"}),
             json!({"item": "tab", "field": "id"}),
             json!({"item": "tab"}),
+            json!({"arg": 1}),
+            json!({"arg": 0, "field": "id"}),
             json!({"template": ["Hi ", {"prop": "name"}]}),
             json!({"not": {"prop": "checked"}}),
             json!({"eq": [{"prop": "active"}, {"item": "tab", "field": "id"}]}),
@@ -343,7 +364,8 @@ mod tests {
             json!({"emit": "on_remove"}),
             json!({"navigate": "back"}),
             json!({"action": "toast.show", "args": [{"text": "Saved"}]}),
-            json!({"slot_fn": "save_profile"}),
+            json!({"call": "save_profile"}),
+            json!({"call": "app::actions::save", "args": [{"arg": 0, "field": "id"}]}),
             json!({"open_url": {"prop": "href"}}),
         ] {
             assert_eq!(Action::parse(&c).unwrap().to_json(), c, "{c}");
@@ -354,8 +376,17 @@ mod tests {
         assert!(!looks_like_action(&json!({"prop": "on_change"})));
     }
 
+    /// Files written before `call` name the same action `slot_fn`.
+    #[test]
+    fn slot_fn_loads_as_call() {
+        let old = json!({"slot_fn": "save_profile", "args": [{"prop": "id"}]});
+        assert!(looks_like_action(&old));
+        assert_eq!(Action::parse(&old).unwrap().to_json(), json!({"call": "save_profile", "args": [{"prop": "id"}]}));
+    }
+
     #[test]
     fn malformed_expressions_say_why() {
+        assert!(Expr::parse(&json!({"arg": 0, "of": "x"})).unwrap_err().contains("only `field`"));
         assert!(Expr::parse(&json!({"eq": [{"prop": "a"}]})).unwrap_err().contains("two values"));
         assert!(Expr::parse(&json!({"prop": "a", "text": "b"})).unwrap_err().contains("one key"));
         assert!(Expr::parse(&json!({"frobnicate": 1})).unwrap_err().contains("unknown expression"));

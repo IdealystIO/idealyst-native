@@ -1221,7 +1221,7 @@ impl Gen<'_> {
         // An event passed straight through: `on_click = on_remove`.
         if let Action::Emit { event, args } = action {
             if let Some(PropType::Event(own)) = self.decl(event).map(|d| &d.ty) {
-                let through = args.len() == own.len() && args.iter().enumerate().all(|(i, a)| *a == Expr::Arg(i));
+                let through = args.len() == own.len() && args.iter().enumerate().all(|(i, a)| *a == Expr::Arg { index: i, field: None });
                 if through && arity.is_none_or(|a| a == own.len()) {
                     return event.clone();
                 }
@@ -1254,7 +1254,7 @@ impl Gen<'_> {
                 self.imports.add("crate::action");
                 format!("action::{}({})", segs.join("::"), self.args(args, &inner, at))
             }
-            Action::SlotFn { name, args } => {
+            Action::Call { path: name, args } => {
                 let reserved = ["navigate", "open_url", "action"];
                 if !names::is_ident(name) || reserved.contains(&name.as_str()) || self.decl(name).is_some() {
                     self.err(at, format!("the hand-written fn `{name}` must be an identifier that isn't a prop, `navigate`, `open_url` or `action`"));
@@ -1526,7 +1526,11 @@ impl Gen<'_> {
                     format!("{read}.clone()")
                 }
             }
-            Expr::Arg(i) => {
+            Expr::Arg { field: Some(_), .. } => {
+                self.err(at, "a record argument's field has no Rust spelling yet");
+                String::new()
+            }
+            Expr::Arg { index: i, field: None } => {
                 if *i >= sc.args {
                     self.err(at, format!("reads argument {i} outside a handler that has it"));
                 }
@@ -1672,13 +1676,13 @@ fn max_arg(a: &Action) -> usize {
     let mut max = 0;
     let mut see = |e: &Expr| {
         e.walk(&mut |x| {
-            if let Expr::Arg(i) = x {
+            if let Expr::Arg { index: i, .. } = x {
                 max = max.max(i + 1);
             }
         })
     };
     match a {
-        Action::Emit { args, .. } | Action::Registered { args, .. } | Action::SlotFn { args, .. } => args.iter().for_each(&mut see),
+        Action::Emit { args, .. } | Action::Registered { args, .. } | Action::Call { args, .. } => args.iter().for_each(&mut see),
         Action::OpenUrl(e) => see(e),
         Action::Navigate(_) | Action::Reserved { .. } => {}
     }

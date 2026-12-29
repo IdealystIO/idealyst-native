@@ -56,6 +56,12 @@ pub trait Scope {
         None
     }
 
+    /// The argument types of a function marked `#[declarative_fn]`, by its
+    /// path (`app::actions::save`).
+    fn function(&self, _path: &str) -> Option<Vec<PropType>> {
+        None
+    }
+
     /// Whether an app route id exists; `None` when no app is known.
     fn route(&self, _id: &str) -> Option<bool> {
         None
@@ -290,6 +296,21 @@ impl<'a> Cx<'a> {
             }
             if let Some(u) = &p.updates {
                 self.updates(p, u);
+            }
+            match &p.ty {
+                PropType::Event(args) => {
+                    let named: BTreeSet<_> = p.args.iter().collect();
+                    if !p.args.is_empty() && (p.args.len() != args.len() || named.len() != p.args.len()) {
+                        self.err("event-args", None, at, format!("`args` gives one distinct name per argument; `{}` has {} argument(s)", p.name, args.len()));
+                    } else if p.args.is_empty() && args.len() > 1 {
+                        self.warn("event-args", None, at, format!("name `{}`'s {} arguments with `args`, so a caller knows which is which", p.name, args.len()));
+                    }
+                    if !p.name.starts_with("on_") {
+                        self.warn("event-name", None, at, format!("an event is named as the caller binds it: `on_{}`", p.name));
+                    }
+                }
+                _ if !p.args.is_empty() => self.err("event-args", None, at, "`args` names an event's arguments"),
+                _ => {}
             }
         }
     }
@@ -887,12 +908,25 @@ impl<'a> Cx<'a> {
                 let Some(PropType::Event(want)) = self.def.prop(event).map(|p| p.ty.clone()) else {
                     return self.err("unknown-event", node, Some(at), format!("`{event}` is not an event prop of this definition"));
                 };
-                if want.len() != args.len() {
-                    return self.err("emit-args", node, Some(at), format!("`{event}` takes {} argument(s), not {}", want.len(), args.len()));
+                // No `args`: the incoming payload is passed on as it is.
+                if args.is_empty() && !want.is_empty() {
+                    let want: Vec<Ty> = want.iter().map(Ty::of).collect();
+                    let got = env.args.clone().unwrap_or_default();
+                    if want.len() != got.len() || !want.iter().zip(&got).all(|(w, g)| fits(w, g)) {
+                        let list = |ts: &[Ty]| match ts {
+                            [] => "nothing".to_string(),
+                            ts => ts.iter().map(Ty::name).collect::<Vec<_>>().join(", "),
+                        };
+                        self.err(
+                            "emit-args",
+                            node,
+                            Some(at),
+                            format!("`{event}` takes {}, and the payload passed on is {}; write its `args`", list(&want), list(&got)),
+                        );
+                    }
+                    return;
                 }
-                for (w, e) in want.iter().zip(args) {
-                    self.expect(e, &Ty::of(w), env, node, at);
-                }
+                self.arguments(event, &want, args, env, node, at);
             }
             Action::Navigate(route) => {
                 if route != "back" && self.scope.route(route) == Some(false) {
@@ -902,26 +936,44 @@ impl<'a> Cx<'a> {
             Action::OpenUrl(e) => self.expect(e, &Ty::Text, env, node, at),
             Action::Registered { name, args } => match self.scope.action(name) {
                 None => self.err("unknown-action", node, Some(at), format!("unknown action `{name}`")),
-                Some(want) => {
-                    if want.len() != args.len() {
-                        return self.err("emit-args", node, Some(at), format!("`{name}` takes {} argument(s), not {}", want.len(), args.len()));
-                    }
-                    for (w, e) in want.iter().zip(args) {
-                        self.expect(e, &Ty::of(w), env, node, at);
-                    }
-                }
+                Some(want) => self.arguments(name, &want, args, env, node, at),
             },
-            Action::SlotFn { name, args } => {
-                if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || name.starts_with(|c: char| c.is_ascii_digit()) {
-                    self.err("slot-fn", node, Some(at), format!("`{name}` is not a Rust function name"));
+            Action::Call { path, args } => {
+                let segments: Vec<&str> = path.split("::").collect();
+                if !segments.iter().all(|s| is_rust_name(s)) {
+                    return self.err("call-path", node, Some(at), format!("`{path}` is not the path of a Rust function"));
                 }
-                for e in args {
-                    self.infer(e, env, node, at);
+                // One segment: a function of the definition's functions
+                // file, whose signature codegen writes from this call.
+                if segments.len() == 1 {
+                    for e in args {
+                        self.infer(e, env, node, at);
+                    }
+                    return;
+                }
+                match self.scope.function(path) {
+                    Some(want) => self.arguments(path, &want, args, env, node, at),
+                    None => self.err(
+                        "unknown-function",
+                        node,
+                        Some(at),
+                        format!("no function `{path}` marked `#[declarative_fn]`; a definition calls only marked functions"),
+                    ),
                 }
             }
             Action::Reserved { form, .. } => {
                 self.err("needs-signals", node, Some(at), format!("the `{form}` action {NEEDS_SIGNALS}"));
             }
+        }
+    }
+
+    /// The arguments given to `callee`, one per parameter and of its type.
+    fn arguments(&mut self, callee: &str, want: &[PropType], args: &[Expr], env: &Env, node: Option<&str>, at: &str) {
+        if want.len() != args.len() {
+            return self.err("emit-args", node, Some(at), format!("`{callee}` takes {} argument(s), not {}", want.len(), args.len()));
+        }
+        for (w, e) in want.iter().zip(args) {
+            self.expect(e, &Ty::of(w), env, node, at);
         }
     }
 
@@ -987,28 +1039,20 @@ impl<'a> Cx<'a> {
                     self.err("unknown-item", node, Some(at), format!("no loop item `{name}` here"));
                     return Ty::Any;
                 };
-                match (field, t) {
-                    (None, t) => t.clone(),
-                    (Some(f), Ty::Record(fields)) => fields.get(f).cloned().unwrap_or_else(|| {
-                        self.err("unknown-item", node, Some(at), format!("`{name}` has no field `{f}`"));
-                        Ty::Any
-                    }),
-                    (Some(_), Ty::Any) => Ty::Any,
-                    (Some(f), other) => {
-                        self.err("unknown-item", node, Some(at), format!("`{name}` is a {}, with no field `{f}`", other.name()));
-                        Ty::Any
-                    }
-                }
+                self.field(name, t.clone(), field.as_deref(), "unknown-item", node, at)
             }
-            Expr::Arg(i) => match &env.args {
+            Expr::Arg { index, field } => match &env.args {
                 None => {
                     self.err("arg-outside-action", node, Some(at), "`arg` reads an event's argument, inside an action");
                     Ty::Any
                 }
-                Some(args) => args.get(*i).cloned().unwrap_or_else(|| {
-                    self.err("arg-outside-action", node, Some(at), format!("the event has {} argument(s); no `arg` {i}", args.len()));
-                    Ty::Any
-                }),
+                Some(args) => match args.get(*index).cloned() {
+                    Some(t) => self.field(&format!("arg {index}"), t, field.as_deref(), "unknown-arg-field", node, at),
+                    None => {
+                        self.err("arg-outside-action", node, Some(at), format!("the event has {} argument(s); no `arg` {index}", args.len()));
+                        Ty::Any
+                    }
+                },
             },
             Expr::Template(parts) => {
                 for p in parts {
@@ -1098,6 +1142,22 @@ impl<'a> Cx<'a> {
         }
     }
 
+    /// The type of `field` of a value `name` of type `t`, or `t` itself.
+    fn field(&mut self, name: &str, t: Ty, field: Option<&str>, code: &str, node: Option<&str>, at: &str) -> Ty {
+        let Some(f) = field else { return t };
+        match t {
+            Ty::Any => Ty::Any,
+            Ty::Record(fields) => fields.get(f).cloned().unwrap_or_else(|| {
+                self.err(code, node, Some(at), format!("`{name}` has no field `{f}`"));
+                Ty::Any
+            }),
+            other => {
+                self.err(code, node, Some(at), format!("`{name}` is a {}, with no field `{f}`", other.name()));
+                Ty::Any
+            }
+        }
+    }
+
     fn hard_coded_text(&mut self, e: &Expr, node: Option<&str>, at: &str) {
         let mut found = None;
         e.walk(&mut |x| match x {
@@ -1167,6 +1227,11 @@ impl<'a> Cx<'a> {
             }
         }
     }
+}
+
+/// Whether `s` can name a Rust function.
+fn is_rust_name(s: &str) -> bool {
+    !s.is_empty() && !s.starts_with(|c: char| c.is_ascii_digit()) && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// The expression type a primitive prop kind takes.

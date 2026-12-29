@@ -248,6 +248,97 @@ fn an_emit_at_the_root_reaches_the_host() {
     assert_eq!(*seen.borrow(), [("on_change".to_string(), vec![V::Text("usage".into())])]);
 }
 
+/// T-22: every kind of handler runs with its payload, from a primitive's
+/// event through a component's own to the root: a payload passed on as it
+/// is, mapped, swapped and read by field, and a list run in order.
+#[test]
+fn handlers_carry_their_payload_through_an_instance() {
+    let load = |j: serde_json::Value| Definition::load(&j.to_string()).unwrap();
+    let field = load(serde_json::json!({
+        "format": 3, "kind": "component", "name": "Field",
+        "props": [
+            {"name": "on_rename", "type": {"event": ["text"]}, "optional": true},
+            {"name": "on_pick", "type": {"event": [{"record": {"id": "text", "count": "number"}}]}, "optional": true},
+            {"name": "on_move", "type": {"event": ["number", "number"]}, "args": ["x", "y"], "optional": true}
+        ],
+        "body": [{"id": "r", "c": "view", "children": [
+            {"id": "input", "c": "text_input", "props": {"value": {"text": ""}, "on_change": {"emit": "on_rename"}}},
+            {"id": "pick", "c": "pressable", "props": {"on_click":
+                {"emit": "on_pick", "args": [{"record": {"id": {"text": "p1"}, "count": {"number": 2}}}]}}},
+            {"id": "move", "c": "pressable", "props": {"on_click": {"emit": "on_move", "args": [{"number": 1}, {"number": 2}]}}}
+        ]}]
+    }));
+    let row = load(serde_json::json!({
+        "format": 3, "kind": "component", "name": "Row", "uses": ["toast.show", "camera.open"],
+        "props": [
+            {"name": "id", "type": "text"},
+            {"name": "on_renamed", "type": {"event": ["text", "text"]}, "args": ["id", "name"], "optional": true},
+            {"name": "on_picked", "type": {"event": ["text"]}, "optional": true},
+            {"name": "on_moved", "type": {"event": ["number", "number"]}, "args": ["y", "x"], "optional": true},
+            {"name": "on_close", "type": {"event": []}, "optional": true}
+        ],
+        "body": [{"id": "f", "c": "app::Field", "props": {
+            "on_rename": {"emit": "on_renamed", "args": [{"prop": "id"}, {"arg": 0}]},
+            "on_pick": {"emit": "on_picked", "args": [{"arg": 0, "field": "id"}]},
+            "on_move": [
+                {"action": "toast.show", "args": [{"prop": "id"}]},
+                {"emit": "on_moved", "args": [{"arg": 1}, {"arg": 0}]},
+                {"action": "camera.open"},
+                {"call": "app::actions::save", "args": [{"prop": "id"}]},
+                {"slot_fn": "export"},
+                {"emit": "on_close"}
+            ]
+        }}]
+    }));
+    let seen: Rc<RefCell<Vec<(String, Vec<V>)>>> = Rc::default();
+    let (emitted, toasted) = (seen.clone(), seen.clone());
+    let toast = live::RegisteredAction {
+        args: vec![v3::PropType::Text],
+        run: Rc::new(move |args| toasted.borrow_mut().push(("toast.show".into(), args.to_vec()))),
+    };
+    let host = Host {
+        actions: BTreeMap::from([("toast.show".to_string(), toast)]),
+        on_emit: Some(Rc::new(move |name: &str, args: &[V]| emitted.borrow_mut().push((name.into(), args.to_vec())))),
+    };
+    let rev = Revision {
+        definitions: BTreeMap::from([("app::Field".to_string(), field), ("app::Row".to_string(), row)]),
+        root: "app::Row".into(),
+        theme: Some(brand()),
+        routes: BTreeMap::new(),
+    };
+    let m = mount(rev, BTreeMap::from([("id".to_string(), V::Text("a".into()))]), host);
+    let robot = Robot::new();
+    let find = |id: &str| robot.find(Query::test_id(id)).unwrap_or_else(|| panic!("{id}: {:?}", m.h.ops()));
+    let text = |s: &str| V::Text(s.into());
+
+    m.h.world.enter(|| robot.type_text(&find("f/input"), "New")).unwrap();
+    m.h.flush();
+    assert_eq!(seen.take(), [("on_renamed".to_string(), vec![text("a"), text("New")])]);
+
+    // A value argument is read when the event fires.
+    m.set_prop("id", text("b"));
+    m.h.world.enter(|| robot.type_text(&find("f/input"), "Newer")).unwrap();
+    m.h.flush();
+    assert_eq!(seen.take(), [("on_renamed".to_string(), vec![text("b"), text("Newer")])]);
+
+    m.h.world.enter(|| robot.click(&find("f/pick"))).unwrap();
+    m.h.flush();
+    assert_eq!(seen.take(), [("on_picked".to_string(), vec![text("p1")])]);
+
+    // The action and the functions this host lacks do nothing, and the list
+    // goes on past them.
+    m.h.world.enter(|| robot.click(&find("f/move"))).unwrap();
+    m.h.flush();
+    assert_eq!(
+        seen.take(),
+        [
+            ("toast.show".to_string(), vec![text("b")]),
+            ("on_moved".to_string(), vec![V::Number(2.0), V::Number(1.0)]),
+            ("on_close".to_string(), vec![]),
+        ]
+    );
+}
+
 #[test]
 fn a_navigate_reaches_the_provided_navigator() {
     let went: Rc<RefCell<Vec<String>>> = Rc::default();

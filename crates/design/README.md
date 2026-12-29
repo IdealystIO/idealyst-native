@@ -82,6 +82,24 @@ literal text in a body gets a `hard-coded-text` warning.
 - An app's check covers its routes, screens, token set and themes, and
   checks each screen.
 
+An event prop holds one action, or a list run in order:
+
+| Action | Does |
+|---|---|
+| `{"emit": "on_remove"}` | calls the definition's own event, passing the payload on as it is |
+| `{"emit": "on_change", "args": [{"not": {"prop": "checked"}}]}` | calls it with a payload built here |
+| `{"navigate": "settings"}`, `{"open_url": {"prop": "url"}}` | goes to a route id, opens a URL |
+| `{"action": "toast.show", "args": [{"text": "Saved"}]}` | runs a registered action, listed in `uses` |
+| `{"call": "app::actions::save", "args": [{"prop": "id"}]}` | calls a Rust function marked `#[declarative_fn]`; one segment (`"save"`) is a function of the definition's own functions file |
+
+`args` read props, loop items, and the event's own payload: `{"arg": 0}`,
+or `{"arg": 0, "field": "id"}` for a record. The drawing does nothing for
+a function or action it doesn't link, and notes it. An event is declared
+as the caller binds it (`on_change`), and one with several arguments names
+them: `{"name": "on_drag", "type": {"event": ["number", "number"]},
+"args": ["x", "y"]}`. Files written before `call` say `slot_fn`, which
+still loads and is saved as `call`.
+
 **`vocabulary`** reads the framework manifest and the project:
 - `primitive` (default): the placeable primitives, and with `name` one
   primitive's props, events and what isn't data;

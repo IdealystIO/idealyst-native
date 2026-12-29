@@ -127,6 +127,10 @@ impl PartialEq for Host {
     }
 }
 
+/// Check errors that say what this host links, not what is wrong with a
+/// definition. A call to code the host lacks does nothing and is noted.
+const HOST_LACKS: &[&str] = &["unknown-action", "unknown-function"];
+
 /// Why `rev` can't be drawn: each definition's check errors, named by
 /// path, or a missing root. Empty when it can.
 pub fn problems(rev: &Revision, m: &Manifest, host: &Host) -> Vec<String> {
@@ -137,7 +141,7 @@ pub fn problems(rev: &Revision, m: &Manifest, host: &Host) -> Vec<String> {
     let mut out = Vec::new();
     for (path, def) in &rev.definitions {
         for d in v3::check(def, m, &scope) {
-            if d.severity == design_model::Severity::Error {
+            if d.severity == design_model::Severity::Error && !HOST_LACKS.contains(&d.code.as_str()) {
                 let at = [d.node.as_deref(), d.at.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(".");
                 out.push(if at.is_empty() { format!("{path}: {}", d.message) } else { format!("{path} {at}: {}", d.message) });
             }

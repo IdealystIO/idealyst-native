@@ -68,13 +68,15 @@ impl Definition {
     }
 
     /// Expand every sheet's shorthand properties into the per-side fields
-    /// `StyleRules` has, as `stylesheet!` does.
+    /// `StyleRules` has, as `stylesheet!` does, and rename the `slot_fn`
+    /// actions of files written before `call`, so a save writes `call`.
     pub fn normalize(&mut self) {
         for (_, sheet) in self.sheets.iter_mut() {
             sheet.normalize();
         }
         for node in &mut self.body {
             node.visit_mut(&mut |n| {
+                n.props.values_mut().for_each(rename_slot_fn);
                 for layer in n.restyle.values_mut() {
                     expand(&mut layer.base);
                     for arms in layer.axes.values_mut() {
@@ -133,6 +135,10 @@ pub struct PropDecl {
     /// On a `number`: whole numbers only (an integer Rust type).
     #[serde(default, skip_serializing_if = "is_false")]
     pub integer: bool,
+    /// On an event: the names of its arguments, one each, for the catalog
+    /// and design tools.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
     /// On an event: the prop it reports a new value for (§5.2, D-15).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updates: Option<String>,
@@ -289,6 +295,30 @@ pub const SHORTHANDS: &[(&str, &[&str])] = &[
     ("border_width", &["border_top_width", "border_right_width", "border_bottom_width", "border_left_width"]),
     ("border_color", &["border_top_color", "border_right_color", "border_bottom_color", "border_left_color"]),
 ];
+
+/// `slot_fn` → `call` in a prop's action, its list of actions, or its named
+/// actions (`a11y_actions`).
+fn rename_slot_fn(value: &mut Json) {
+    fn action(v: &mut Json) {
+        if let Json::Object(o) = v {
+            // An action names its function; a named action called `slot_fn`
+            // holds one.
+            if o.get("slot_fn").is_some_and(Json::is_string) {
+                let name = o.remove("slot_fn").expect("just read");
+                o.insert("call".into(), name);
+            }
+        }
+    }
+    action(value);
+    match value {
+        Json::Array(items) => items.iter_mut().for_each(action),
+        Json::Object(o) => o.values_mut().for_each(|v| match v {
+            Json::Array(items) => items.iter_mut().for_each(action),
+            v => action(v),
+        }),
+        _ => {}
+    }
+}
 
 /// Replace each shorthand in `rules` by the fields it sets. A field set
 /// directly wins over a shorthand that would set it.

@@ -58,6 +58,10 @@ impl Scope for Stub {
         (name == "toast.show").then(|| vec![PropType::Text])
     }
 
+    fn function(&self, path: &str) -> Option<Vec<PropType>> {
+        (path == "app::actions::save").then(|| vec![PropType::Text, PropType::Number])
+    }
+
     fn route(&self, id: &str) -> Option<bool> {
         Some(["home", "settings"].contains(&id))
     }
@@ -364,6 +368,121 @@ fn events_emit_declared_events_with_matching_args() {
     assert_eq!(codes(&def), Vec::<String>::new());
     let def = edit(|j| j["body"][0]["children"][2]["then"][0]["props"]["on_click"] = json!({"navigate": "nowhere"}));
     refused(&def, "unknown-route", "nowhere");
+}
+
+/// A definition with a toggle, whose `on_change` runs `action`, and with
+/// `events` beside its `id` prop.
+fn toggled(events: Json, action: Json) -> Definition {
+    let mut props = vec![json!({"name": "id", "type": "text"})];
+    props.extend(events.as_array().unwrap().iter().cloned());
+    Definition::load(
+        &json!({
+            "format": 3, "kind": "component", "name": "Row", "props": props,
+            "body": [{"id": "t", "c": "toggle", "props": {"value": {"bool": false}, "on_change": action}}]
+        })
+        .to_string(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn an_emit_with_no_args_passes_the_payload_on() {
+    let change = json!([{"name": "on_change", "type": {"event": ["bool"]}, "optional": true}]);
+    assert_eq!(codes(&toggled(change.clone(), json!({"emit": "on_change"}))), Vec::<String>::new());
+    assert_eq!(codes(&toggled(change, json!({"emit": "on_change", "args": [{"arg": 0}]}))), Vec::<String>::new());
+    // The payload must be what the event takes.
+    let renamed = json!([{"name": "on_change", "type": {"event": ["text"]}, "optional": true}]);
+    refused(&toggled(renamed, json!({"emit": "on_change"})), "emit-args", "takes text, and the payload passed on is bool");
+    let two = json!([{"name": "on_move", "type": {"event": ["number", "number"]}, "args": ["x", "y"], "optional": true}]);
+    refused(&toggled(two, json!({"emit": "on_move"})), "emit-args", "takes number, number");
+    // An event with no arguments ignores it.
+    let close = json!([{"name": "on_close", "type": {"event": []}, "optional": true}]);
+    assert_eq!(codes(&toggled(close, json!({"emit": "on_close"}))), Vec::<String>::new());
+}
+
+#[test]
+fn a_record_payload_is_read_by_field() {
+    let scope = Stub {
+        defs: BTreeMap::from([(
+            "app::Picker".to_string(),
+            Definition::load(
+                &json!({
+                    "format": 3, "kind": "component", "name": "Picker",
+                    "props": [{"name": "on_pick", "type": {"event": [{"record": {"id": "text", "count": "number"}}]}, "optional": true}],
+                    "body": [{"id": "r", "c": "view"}]
+                })
+                .to_string(),
+            )
+            .unwrap(),
+        )]),
+    };
+    let run = |arg: Json| {
+        let def = Definition::load(
+            &json!({
+                "format": 3, "kind": "component", "name": "Host",
+                "props": [{"name": "on_picked", "type": {"event": ["text"]}, "optional": true}],
+                "body": [{"id": "p", "c": "app::Picker", "props": {"on_pick": {"emit": "on_picked", "args": [arg]}}}]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        check(&def, manifest(), &scope).into_iter().map(|d| format!("{}: {}", d.code, d.message)).collect::<Vec<_>>()
+    };
+    assert_eq!(run(json!({"arg": 0, "field": "id"})), Vec::<String>::new());
+    assert!(run(json!({"arg": 0, "field": "count"}))[0].contains("expected a text, got a number"));
+    assert!(run(json!({"arg": 0, "field": "nope"}))[0].starts_with("unknown-arg-field"));
+}
+
+#[test]
+fn an_events_arguments_are_named_one_each() {
+    let of = |event: Json| run(&toggled(json!([event]), json!([])));
+    assert_eq!(of(json!({"name": "on_move", "type": {"event": ["number", "number"]}, "args": ["x", "y"]})), vec![]);
+    let warned = of(json!({"name": "on_move", "type": {"event": ["number", "number"]}}));
+    assert_eq!((warned[0].code.as_str(), warned[0].severity), ("event-args", Severity::Warning));
+    let warned = of(json!({"name": "change", "type": {"event": ["bool"]}}));
+    assert_eq!((warned[0].code.as_str(), warned[0].severity), ("event-name", Severity::Warning));
+    for args in [json!(["x"]), json!(["x", "x"])] {
+        let bad = toggled(json!([{"name": "on_move", "type": {"event": ["number", "number"]}, "args": args}]), json!([]));
+        refused(&bad, "event-args", "one distinct name per argument");
+    }
+    refused(&toggled(json!([{"name": "n", "type": "number", "args": ["x"]}]), json!([])), "event-args", "an event's arguments");
+}
+
+#[test]
+fn a_call_names_a_marked_function_or_one_of_the_definitions_own() {
+    let call = |action: Json| toggled(json!([]), action);
+    // The definition's own functions file: any arguments.
+    assert_eq!(codes(&call(json!({"call": "save", "args": [{"prop": "id"}, {"arg": 0}]}))), Vec::<String>::new());
+    assert_eq!(codes(&call(json!({"slot_fn": "save"}))), Vec::<String>::new());
+    assert_eq!(codes(&call(json!({"call": "app::actions::save", "args": [{"prop": "id"}, {"number": 2}]}))), Vec::<String>::new());
+    refused(&call(json!({"call": "app::actions::save", "args": [{"prop": "id"}]})), "emit-args", "takes 2 argument(s), not 1");
+    refused(&call(json!({"call": "app::actions::save", "args": [{"arg": 0}, {"number": 2}]})), "type-mismatch", "expected a text, got a bool");
+    refused(&call(json!({"call": "app::actions::other"})), "unknown-function", "marked `#[declarative_fn]`");
+    refused(&call(json!({"call": "app::2"})), "call-path", "not the path");
+}
+
+/// Files written before `call` hold `slot_fn`; they load, and save as
+/// `call`.
+#[test]
+fn a_file_with_slot_fn_loads_and_saves_as_call() {
+    let def = Definition::load(
+        &json!({
+            "format": 3, "kind": "component", "name": "Row",
+            "body": [{"id": "p", "c": "pressable", "props": {
+                "on_click": {"slot_fn": "save", "args": [{"text": "x"}]},
+                "on_hover": [{"slot_fn": "peek"}, {"navigate": "home"}],
+                "a11y_actions": {"slot_fn": {"slot_fn": "remove"}}
+            }}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert_eq!(codes(&def), Vec::<String>::new());
+    let props = &def.body[0].props;
+    assert_eq!(props["on_click"], json!({"call": "save", "args": [{"text": "x"}]}));
+    assert_eq!(props["on_hover"], json!([{"call": "peek"}, {"navigate": "home"}]));
+    assert_eq!(props["a11y_actions"], json!({"slot_fn": {"call": "remove"}}));
+    assert!(def.save().contains("\"call\": \"save\""));
 }
 
 #[test]

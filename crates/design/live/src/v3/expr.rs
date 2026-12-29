@@ -8,7 +8,7 @@
 
 use std::rc::Rc;
 
-use design_model::v3::{Action, Expr, TemplatePart};
+use design_model::v3::{Action, Expr, PropType, TemplatePart};
 
 use super::scope::{PropIn, Scope};
 use super::value::V;
@@ -56,9 +56,16 @@ pub(crate) fn compile(e: &Expr, scope: &Scope) -> Ex {
                 None => item,
             })
         }
-        Expr::Arg(i) => {
-            let i = *i;
-            Ex { f: Rc::new(move |args| args.get(i).cloned().unwrap_or(V::Unset)), constant: false }
+        Expr::Arg { index, field } => {
+            let (i, field) = (*index, field.clone());
+            let f = move |args: &[V]| {
+                let v = args.get(i).cloned().unwrap_or(V::Unset);
+                match &field {
+                    Some(f) => v.field(f),
+                    None => v,
+                }
+            };
+            Ex { f: Rc::new(f), constant: false }
         }
         Expr::Template(parts) => {
             let parts: Vec<Result<String, Ex>> = parts
@@ -161,6 +168,11 @@ fn action(cx: &Rc<Cx>, a: &Action, scope: &Scope, at: &str) -> Handler {
     let eval = |xs: &[Expr]| -> Vec<Ex> { xs.iter().map(|x| compile(x, scope)).collect() };
     match a {
         Action::Emit { event, args } => {
+            // No `args` on an event that takes some: the payload as it came.
+            let whole = args.is_empty()
+                && cx.def(&scope.path).is_some_and(|d| {
+                    d.def.prop(event).is_some_and(|p| matches!(&p.ty, PropType::Event(own) if !own.is_empty()))
+                });
             let args = eval(args);
             let target = match scope.props.get(event) {
                 Some(PropIn::Event(h)) => h.clone(),
@@ -171,7 +183,7 @@ fn action(cx: &Rc<Cx>, a: &Action, scope: &Scope, at: &str) -> Handler {
             let root = if scope.depth == 0 { cx.on_emit.clone() } else { None };
             let event = event.clone();
             Rc::new(move |incoming| {
-                let vals: Vec<V> = args.iter().map(|a| (a.f)(incoming)).collect();
+                let vals: Vec<V> = if whole { incoming.to_vec() } else { args.iter().map(|a| (a.f)(incoming)).collect() };
                 if let Some(h) = &target {
                     h(&vals);
                 } else if let Some(root) = &root {
@@ -207,12 +219,12 @@ fn action(cx: &Rc<Cx>, a: &Action, scope: &Scope, at: &str) -> Handler {
                 }
             }
         }
-        Action::SlotFn { name, .. } => {
-            // A hand-written Rust function: it exists only in generated code
-            // (§5.7), so a preview notes the call and does nothing.
-            super::note(&cx.notes, format!("{at}: slot function `{name}` runs only in the app; a preview does nothing"));
+        Action::Call { path, .. } => {
+            // A Rust function: the interpreter reaches none, so it notes the
+            // call and does nothing.
+            super::note(&cx.notes, format!("{at}: function `{path}` runs only in the app; a preview does nothing"));
             let notes = cx.notes.clone();
-            let msg = format!("{at}: called slot function `{name}`");
+            let msg = format!("{at}: called function `{path}`");
             Rc::new(move |_| super::note(&notes, msg.clone()))
         }
         Action::Reserved { .. } => unreachable!("the check refuses pass-2 actions before the interpreter runs"),
