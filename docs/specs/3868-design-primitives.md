@@ -3,11 +3,11 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.6.4 |
+| Version | 0.7.0 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
-| Design | Pending design (studio panels: token sets, themes and modes, component props) |
+| Design | Section 5.15, UI-1 to UI-14. [Mockups](https://claude.ai/artifact/RXdJ47HGou1fhTAhJtZvxt) |
 
 This is an architecture spec. It leads with the model and the spike
 evidence; the work breakdown (section 12) uses the tech-spec layout.
@@ -1311,6 +1311,552 @@ ui! {
   the region marker, and a trait and a type can't share a name. Until the
   next major version removes the deprecated trait, the new type is
   imported as `idealyst::slot::Slot` (D-51).
+
+### 5.15 The studio
+
+The studio is the web page `design-mcp serve` prints. An agent edits the
+design through the tools; a person watches it here, tries it, and hands
+work back. **The studio never edits a design.** The one thing it writes is
+an uploaded image. Its settings (props, mode, theme, width) change the
+drawing only and are never saved into a file.
+
+Mockups: [Design studio mockups][m], private to Nicho until he shares it.
+They were drawn as format 3 screens in a scratch project. Each item below
+stands without them; where they differ, this text wins.
+
+[m]: https://claude.ai/artifact/RXdJ47HGou1fhTAhJtZvxt
+
+**Rules for every item**
+- The studio is an idea-ui app on the kit's Workbench shape
+  (`idea-ui-layout/RULES.md`), in idea-theme's light mode always, so a
+  dark design is never confused with the studio around it.
+- All words are fields of `DesignLabels` or `AssetsLabels`. The copy below
+  is the defaults. `{x}` is filled in.
+- Controls are the kit's `Sm` size with a mouse and grow to 44 px targets
+  on touch, as the kit does already.
+- Icons are lucide names. An icon-only button has the tooltip given as its
+  accessible label too.
+- Colour never carries a state alone: each dot has a label for assistive
+  technology and each error has a word.
+- "Phone", "tablet" and "desktop" in *Responsive* are the studio's own
+  width: under 768, 768 to 1023, and 1024 up.
+- Items marked **needs S-n** use data the page doesn't get today. The
+  table at the end of this section lists it, with what to show without it.
+- Q-20 to Q-23 (section 13) hold the choices that go past layout.
+
+**Kept per project in the browser:** width choice, Follow edits, which
+panes are open, and the revisions last seen (UI-2). **Kept while the page
+is open:** mode, theme, and each component's props, slots and events.
+Nothing kept is needed to work: with storage refused, the defaults apply.
+
+#### UI-1 The studio's frame
+
+- **Serves:** D-34, WP-F; 8.5's live studio row. Mockup: [UI-1][m1].
+- **Layout:** no header bar, so frames get the full height.
+  1. `SplitView(mode = Nav)`, 240 wide, `surface`: the file side
+     (UI-2, UI-12).
+  2. The stage, `background`: frames (UI-3) or a state (UI-4), with the
+     footer (UI-5, UI-6) under it on `surface`.
+  3. `SplitView(mode = Inspector)`, 320 wide, `surface`: the settings
+     pane. Each pane meets the stage at a 1 px `border` rule, and the
+     footer's rule runs the stage's full width.
+- **The settings pane**, top to bottom: a head that doesn't scroll, a
+  scrolling body, and the event log (UI-9) fixed at the foot.
+  - Head: the definition's name (`body-lg`, semibold) with
+    **Copy for your agent** at its end; its `doc` in muted `caption`, if
+    it has one; its place in muted mono `overline`; then a full-width
+    `SegmentedControl` **Props | Theme** (UI-7, UI-10).
+- **Actions:**
+  - `panel-left` at the footer's start shows and hides the file side.
+    Tooltip "Show files" / "Hide files".
+  - `panel-right` at its end does the same for the settings. Tooltip "Show
+    settings" / "Hide settings".
+  - A button is filled (`surface-alt`) while its pane is open.
+- **States:** the settings pane and its button are absent when nothing is
+  open, when a theme or token file is open (UI-11), and for a file that
+  can't be read. The last tab chosen stays chosen across files.
+- **Responsive:**
+  - Desktop: all three side by side.
+  - Tablet: files beside the stage; settings are closed at first and open
+    *over* the stage from the right, with the kit's ✕ (`Close settings`).
+    Frames don't resize when it opens.
+  - Phone: one at a time. The page opens on the files. Picking one shows
+    the drawing; `panel-left` goes back to the files; `panel-right` opens
+    the settings full screen (`InspectorPhone::Swap`), ✕ returns. The
+    browser's back button goes to the file open before, as today.
+
+#### UI-2 File list
+
+- **Serves:** WP-F, WP-X9; D-53. Mockup: [UI-2][m2].
+- **Layout:** in the file side:
+  1. A full-width `SegmentedControl` **Files | Images**.
+  2. The filter `Field`, placeholder "Find a design", with `search`, or ✕
+     once it has text. It doesn't take over Ctrl/Cmd-F.
+  3. Groups, in this order, each shown only when it has rows: **Apps**,
+     **Screens**, **Components**, **Themes**. Rows sort by name. In Themes
+     the token set comes first.
+  4. Fixed at the foot: **Follow edits** and its `Switch` (UI-14).
+- **A row** is a 28 px `ListItem`: the definition's `name` (needs S-1;
+  until then the file name without its suffix), one line, cut with an
+  ellipsis. Its tooltip is the path. A name used twice in a group is shown
+  with its folder: `settings/Row`. The open row is semibold on
+  `surface-alt`, with no accent colour and nothing added before its name.
+- **Marks** go at the end of a row, one at most, the first that applies:
+
+| Mark | When | Tooltip |
+|---|---|---|
+| `Tag` "Can't read", danger | not valid JSON or Rust; the row shows the file name | the parser's first line |
+| `Tag` "Format {n}", neutral | a design in format 1 or 2 | "The design tools read format 3 only" |
+| `Tag` "Error", danger | its last check has an error (needs S-1) | "{n} error(s)" |
+| `Tag` "JSON", warning | a JSON definition in a project whose components are Rust (D-53) | "This project's components are Rust. Generate this one, then delete the JSON file." |
+| 7 px primary dot | its revision is newer than when it was last open here | "Changed since you opened it" |
+
+- **Actions:** a row opens the file and puts its path in the URL's hash.
+  The filter matches name and path, ignoring case, and hides empty groups.
+  Up and Down move between rows; Enter opens. Escape clears the filter.
+- **States:**
+  - *Loading* (no list yet): `ListStates` loading rows.
+  - *Empty project:* no filter field. "No designs yet" / "Ask your agent
+    to design a screen or a component. It shows here as soon as the file
+    is written." Token and theme files alone don't count as empty.
+  - *No match:* "No design matches “{query}”", button **Clear search**.
+  - *Server not reached, no list yet:* "Can't reach the preview server" /
+    "It runs with your agent's session. This page reconnects by itself.",
+    button **Try again**. Once a list has arrived it stays, and only the
+    footer says so (UI-5).
+  - *Over 500 files* (the server's limit): a muted last line, "Showing the
+    first 500 files."
+- **Responsive:** phone rows are 44 px with `chevron-right` after the mark.
+
+#### UI-3 Frames
+
+- **Serves:** D-34, T-7; 4.2's preview. Mockup: [UI-3][m3].
+- **Layout:** the stage's centred frames, 16 apart, 12 from its edges. All
+  frames share one scale, so sizes can be compared: the largest that fits
+  every frame's width, never over 100%. Height fills the stage; content
+  taller than its frame scrolls inside it.
+- **Caption** above each frame, muted `overline`, one line:
+  `Phone · 390 · 50%`. The mode joins it only in "Light + dark":
+  `Phone · light · 390 · 50%`. A frame drawn under 140 px wide says only
+  `Phone`.
+- **Widths:** Phone 390, Desktop 1280. Fit is the stage's own width at
+  100%, captioned `Fit · 812`.
+- **Light + dark:** with **Both**, two rows, light above dark, each half
+  the height. With one width, two frames side by side, or stacked when the
+  stage is under 600 wide.
+- **What a frame draws:**
+  - A screen or app edge to edge. An app draws the route picked in the
+    footer; following a link in either frame moves both and the picker.
+  - A component in a *seat*: 24 px of padding on the theme's background, at
+    the top left, taking the width it is given.
+- **Updating:** a save redraws in place. Scroll offset, props and slots
+  stay; a prop that was removed or changed type drops its set value.
+- **States:** UI-4.
+- **Responsive:** on phone the default width is Fit, and Both stacks its
+  frames, phone first, each scaled to the screen's width.
+
+#### UI-4 Stage states
+
+- **Serves:** WP-F, WP-X9; 5.11's checks. Mockup: [UI-4][m4].
+- Full-stage states are a `StateMessage`: icon, title, body (300 px at
+  most), one button at most. The footer stays.
+
+| State | Icon | Title | Body | Button |
+|---|---|---|---|---|
+| Nothing open | `mouse-pointer-click` | Pick a design | Choose one from the list. It redraws each time your agent saves it. | |
+| Empty project | `shapes` | Nothing to draw yet | Ask your agent: “Design a settings screen.” It opens here by itself. | |
+| Opening, after 300 ms | `Spinner` | Opening {name} | | |
+| Format 1 or 2 | `file-clock` | {name} is a format {n} design | The design tools read format 3 only. Ask your agent to make it again with design_new. | Copy for your agent |
+| File removed | `file-x` | {name} was deleted or moved | {path} is gone. Pick another design. | |
+| Renderer missing or won't start | `monitor-x` | The preview can't start | the server's message | Try again |
+
+- **Never drawn** (the first load has errors): an `Alert`, danger, 480 wide
+  at most, centred. Title "{name} can't be drawn yet". Nothing is behind it.
+- **Last good save** (it drew, then a save had errors): the frames stay at
+  45% opacity and still work, and the same `Alert` lies over the stage's
+  foot, 16 from its edges and 720 wide at most. Title "Showing the last
+  good save". The next good save removes it.
+- **The error `Alert`'s body,** in both:
+  - Errors only (needs S-4), three at most, then "and {n} more". Each is
+    its place in mono (`panel › go.on_click`, or `src/ui/panel.rs:41:17`)
+    over its message.
+  - **Copy for your agent**. **Open {name}** when the error is in another
+    file. At the end, muted: "{n} warnings", when there are any, with the
+    list as its tooltip.
+  - An error in the token set or theme reads the same, and
+    **Open {theme}** opens it.
+- **Draws nothing:** when every frame's root is zero high or has no
+  visible content (needs S-6), one line under the frames: "{name} draws
+  nothing with these props." and **Turn samples on**, or no button if
+  samples are on.
+- **Disconnected:** the last drawing stays and still works. The footer
+  carries the message (UI-5). On reconnecting, everything reloads once and
+  props are sent again.
+- **A URL whose hash names a missing file** shows *File removed*. It never
+  opens another file instead, whatever Follow edits says.
+
+#### UI-5 Footer: widths, screens and status
+
+- **Serves:** D-34, WP-F. Mockup: [UI-5][m5].
+- **Layout:** `Toolbar`, 42 high.
+  - Start: `panel-left`; `SegmentedControl` **Both | Phone | Desktop | Fit
+    | Custom**; with Custom, an 84 px number `Field` ending in "px".
+  - End: status; route `Select`; mode and theme (UI-6); `panel-right`.
+- **Actions:**
+  - Custom takes 240 to 3840, starts at the last width used (768 at
+    first), and applies on Enter or on leaving the field. A value outside
+    is moved to the nearest limit.
+  - The route `Select` lists the app's routes as "{label} · {path}".
+- **States:**
+  - Route picker: only for an app with two or more routes.
+  - Disconnected: `Tag`, warning, "Disconnected · retrying". Tooltip: "The
+    preview server stopped answering. It runs with your agent's session."
+    It appears after 2 s without a connection, so a restart doesn't flash.
+  - A theme or token file: the widths and pickers give way to "A theme has
+    no frames. Open a design to see it in use."
+- **Responsive:** when start and end don't fit on one row, the pickers and
+  status wrap to a second row and share its width. Nothing is ever cut off
+  or scrolled sideways. On phone the pickers have no captions, only icons
+  and values.
+
+#### UI-6 Mode switch and theme picker
+
+- **Serves:** 4.2 (modes, selection), 4.3, D-34. Mockup: [UI-6][m5].
+- **Mode** is a 134 px `Select` with `sun-moon`. It replaces the segments,
+  which can't hold named modes. Its options, in order:
+  1. **System**, **Light**, **Dark**, **Light + dark**. System and Light +
+     dark appear only when the theme has both schemes; Light and Dark only
+     when it has that scheme's mode. ("Both" already means both widths.)
+  2. Under a rule, every other mode by its own name: `high_contrast`.
+- **Theme** is a 128 px `Select` with `palette`, listing the offered
+  themes by name with the default first, then alphabetically. Tooltip: the
+  full name.
+- **Actions:** either redraws the frames without reloading them, so props
+  and scroll stay. Neither changes the project's default. The footer's
+  theme, the Theme tab (UI-10) and the choices of every `tone` prop always
+  follow the *picked* theme.
+- **States:**
+  - Opening a project: its default theme; System if offered, else the
+    theme's default mode.
+  - One theme: no theme picker. One mode: no mode picker.
+  - The picked theme lacks the current mode: System if offered, else that
+    theme's default mode.
+  - The picked theme is deleted: the project's default.
+  - Many themes: the menu scrolls after ten rows and typing jumps to a
+    name.
+  - A theme with errors stays in the list; picking it keeps the last good
+    drawing under UI-4's `Alert`.
+- **Responsive:** UI-5.
+
+#### UI-7 Props
+
+- **Serves:** D-15, D-34, T-7; 5.2. Mockup: [UI-7][m7].
+- **Layout:** the Props tab's body: the heading **Props** with, at its end,
+  the `Switch` **Samples** and **Reset all**; then the props in the
+  definition's order; then UI-8's sections.
+- **A prop** is its name as declared (`remove_label`), its state at the
+  end of that line, its control, and its doc in muted `overline`. The state
+  is **Reset** when the person set it, "Sample" when it holds one, and
+  otherwise nothing.
+
+| Type | Control |
+|---|---|
+| `text` | `Field`; it grows to five lines when the value has a line break |
+| `bool` | `Switch` on the name's own line; doc below |
+| `number` | number `Field` with the prop's `min`, `max` and whole-number step |
+| `choice` | full-width segments when there are at most 4 keys and 24 characters in all; else `Select` |
+| `tone` | `Select` of the picked theme's tones; segments by the same rule |
+| `icon` | `Autocomplete` of lucide names, showing each icon; other text is allowed |
+| `image` | `Autocomplete` of the project's images (UI-12); any path or `https://` address is allowed |
+| `token` | `Select` of the tokens of that kind |
+| `record` | its fields as props, indented 8 under the name |
+| `list` | "{name} · {n} items", then an item each: a bordered row "{i} · {first text field}" that opens to its fields, with ✕ (`Remove item {i}`); then **Add item**. One item is open at a time |
+| `list` or `record` inside a list item | read only: "{n} items", or its fields in one line |
+
+- **Optional props** show "Unset" as their placeholder, and **Reset**
+  returns them to it. An optional `bool` is a `Select`: Unset, On, Off.
+- **`updates` pairs:** the prop an event reports shows "Follows
+  {event}". Using the component in a frame sets the prop, which redraws
+  every frame and shows **Reset**, exactly as if it had been typed.
+- **Samples** (Q-20), on at first:
+  - They fill only what would otherwise draw nothing: a `text` with an
+    empty default, a list with an empty default, and required props with no
+    default. A set value always wins. Optional props, props an event
+    `updates`, and `label` props with a default are never sampled.
+  - Values are made from names, so they need no data: a text is its prop's
+    name in words ("Remove label"); a number is 1, within its limits; a
+    choice or tone is the first; an icon is `lucide::star`; an image is the
+    project's first, or a grey box; a list has three items, whose texts are
+    "{Field name} {i}" and whose `id` or `key` is "{i}".
+  - Samples aren't kept, and **Copy for your agent** leaves them out.
+- **Actions:** each change redraws as it is made, typing included. A
+  number that isn't one, or is out of limits, keeps the last good value and
+  the `Field` shows the reason: "Between 0 and 100", "Not a number",
+  "Whole numbers only". **Reset all** clears set props, slots and events
+  and leaves Samples as it is; it is disabled with nothing set.
+- **States:**
+  - *A component with no props, slots or events:* "No props to set" /
+    "This component draws the same wherever it is placed. Its look still
+    follows the theme." No Samples, no Reset all.
+  - *No props, but slots or events:* only those sections.
+  - *A screen:* "A screen takes no props" / "Open a component it places to
+    try that component's props." *An app:* the same with "An app". Then
+    **Placed here**.
+  - *Placed here* lists the project components the open file places, once
+    each, by name; a row opens it. It follows the props for a component
+    too. Hand-written Rust carries the tag "Rust" (UI-13).
+  - *A type this studio doesn't know:* the value as muted mono text, "Can't
+    be set here".
+  - *Last good save:* controls belong to the definition being drawn, and
+    still work.
+- **Responsive:** same content; full width on phone.
+
+#### UI-8 Slots and the events a component sends
+
+- **Serves:** D-42, D-43, D-45; 5.3, 5.13, 5.14; WP-X3 to WP-X5. Needs S-5
+  and Q-21. Mockup: [UI-7][m7].
+- **Slots** follows the props under a rule, when the definition has any:
+  - Named as declared, `children` last. A slot that takes data shows its
+    arguments: `row(contact)`.
+  - Segments **Empty | Placeholder**. Optional slots start Empty,
+    `children` starts Placeholder. A required slot has the one segment
+    Placeholder and the line "Required, so it is always filled."
+  - A slot placed inside a repeat adds "Drawn once per {item}."
+  - **The placeholder** is a dashed box, 1 px `border-strong`, radius 6,
+    at least 40 high and as wide as its place allows, with the slot's name
+    centred. With arguments it adds the first text one: `row · Name 1`. It
+    uses the studio's fixed greys, so it never looks like design.
+  - The studio offers no other fill. To see real content, the agent places
+    the component in a screen.
+- **Events it sends** follows, when there are any: the event as its caller
+  binds it with its argument names or types, `on_change(text)`, its doc,
+  and a `Switch`.
+  - On means a listener is bound, off means unset, as `is_set(on_x)` reads
+    it (5.7). All start on.
+  - An optional event adds "Optional. Off draws it with nobody listening."
+    A required event has no switch.
+- **Actions:** each redraws the frames and counts as set for **Reset all**.
+- **States:** neither section shows when empty. Without S-5 both sections
+  are left out, not disabled.
+
+#### UI-9 Event log
+
+- **Serves:** D-34, T-7; 8.6 (what doesn't run). Mockup: [UI-7][m7].
+- **Layout:** at the settings pane's foot, under both tabs: the heading
+  **Events** with **Clear** at its end, then lines newest first in mono
+  `overline`. It is as tall as its lines up to six, then scrolls. It keeps
+  the newest 100, as today.
+- **A line** is `on_change("2")`, with literals as the format's values
+  read. Then, muted:
+  - `→ active` when the event updated a prop;
+  - "not run here" for a call the interpreter can't make (needs S-7):
+    `save("a1")`. Tooltip: "This calls your app's Rust. The preview only
+    records it.";
+  - `×18` at the end when the same line repeats with nothing between.
+  - A long line is cut; its tooltip is the whole of it.
+- **States:** empty, "Use the component in a frame. Each event it sends
+  shows here."; for a screen or app, "Use the screen in a frame. Each
+  action it runs shows here." Opening another file empties it; a save
+  doesn't. It is absent for a component that sends no events and runs no
+  calls.
+- **Actions:** **Clear** empties it. Lines from both frames share it.
+
+#### UI-10 Theme tab
+
+- **Serves:** 4.2, 4.3, G-8's token groups. Needs S-3. Mockup:
+  [UI-10][m3].
+- **Layout:** the settings pane's second tab, the picked theme's values:
+  - Head: the theme's name; "Extends {base} · follows the system", or
+    "Light only", "Dark only", "Light and dark"; and **Copy** at its end.
+  - One group per token group, in the token set's order, headed by its
+    name. Rows are 26 px: a sample, the token's runtime name in mono
+    (`color-text-muted`), its value at the end.
+- **Samples and values:**
+
+| Kind | Sample | Value |
+|---|---|---|
+| `color` | a 16 px swatch per scheme mode, light then dark; the group's heading ends "light · dark" | the hex in the mode being drawn; light's in "Light + dark" |
+| `length` in a group named for spacing | a bar that long, 40 at most | `12` |
+| `length` in a group named for radius | a 26×18 box with that corner | `8`, or `full` |
+| `length` or `number` in `type` | "Aa" at that size, 28 at most; none for a number | `15`, `1.45` |
+| any other | none | as written |
+
+  - A colour with alpha sits on a checkerboard.
+  - A derived value adds its formula on a second line, muted:
+    `mix(color-text, color-surface, 85%)`.
+  - A value that changed while the page was open has the primary dot and
+    "was #3355FF" on the second line. Opening the page again clears it.
+- **Tone groups** (4.3) come last: "Intent · {n} tones", then a row a tone
+  with its first three swatches, its name and "{n} tokens". It opens to its
+  tokens.
+- **Actions:** a row copies a reference for the agent (UI-14): `brand ›
+  color-primary = #0E7490 (light)`. A toast says "Copied color-primary".
+  Nothing here can be edited.
+- **States:**
+  - *Theme with errors:* the last good values under an `Alert`, "Showing
+    the last good save", with UI-4's body.
+  - *No token set:* "No theme yet" / "Ask your agent to add tokens and a
+    theme. Designs draw with the starter theme until then."
+  - *Over 60 tokens:* a `Field` "Find a token" above the groups.
+- **Responsive:** same content on phone.
+
+#### UI-11 Theme and token files
+
+- **Serves:** 4.2, 4.3. Needs S-2 and S-3. Mockup: [UI-11][m11].
+- **Layout:** opening a row under Themes draws a page across the stage, on
+  `surface`, 24 from its edges and scrolling:
+  1. The name, with a `Tag` "Default" for the project's default theme, and
+     **Copy for your agent** at the end; "Light and dark, follows the
+     system · {n} tokens, {n} tones"; the path.
+  2. Colour groups as a grid of 214 px cards: a 56 px swatch split by
+     mode, the name, the hexes, and a formula if it has one. More than two
+     modes: one part and one hex each.
+  3. The other groups as columns of UI-10's rows, 360 wide at least.
+  4. Tone groups, two columns.
+- **The token set's page** has the same shape with the default theme's
+  values and the line "The names every theme gives a value to." A token
+  whose value is missing from a theme says "Not set in {theme}", in danger.
+- **Actions:** clicking a value copies it as UI-10 does.
+- **States:** never drawn and last good save as UI-4. A theme has no
+  settings pane and no frames; the footer says so (UI-5). Opening one
+  doesn't change the picked theme.
+- **Responsive:** two cards a row on phone, and one column of rows.
+
+#### UI-12 Images
+
+- **Serves:** website-builder.md's UI-4 for format 3, whose empty,
+  uploading, failed and many-images states these are. Mockup:
+  [UI-12][m12].
+- **Layout:** the file side's **Images** tab: "assets/" with **Add image**
+  (`plus`, soft) at its end; the drop zone, 64 high and dashed, "Drop
+  images here"; then the images, newest first.
+- **An image** is a 48 px thumbnail on a checkerboard, its name in mono,
+  "1600×900 · 245 KB" (no size in pixels when it has none), and "Used by
+  Home", "Used by {n} designs" or "Not used yet", from the `references`
+  the server sends already. Below: **Copy for your agent**, and an icon
+  button `link`, tooltip "Copy path". Either becomes `check` and "Copied"
+  for 2 s.
+- **Actions:**
+  - **Add image** opens the file picker, several at once. Dropping files
+    anywhere on the studio adds them too and opens this tab.
+  - "Used by Home" opens Home. With several, a menu lists them.
+  - Uploads go one at a time to `POST /assets`; the new image comes first
+    and isn't placed anywhere.
+- **States:**
+  - *Empty:* "No images yet" / "Drop one above or add it, then copy it for
+    your agent to place."
+  - *Dragging over:* the zone grows to 220, solid primary-soft, "Release to
+    add {n} images" ("Release to add 1 image").
+  - *Uploading:* "Adding hero.jpg · 2 of 3" and a `Progress` bar. The rest
+    keeps working.
+  - *Refused:* an `Alert`, danger, per file, "{file} wasn't added", with a
+    ✕ and the reason. The other files still upload.
+
+| Server says | Reason shown |
+|---|---|
+| 415 | It isn't an image. Use png, jpg, webp, gif, svg, avif or ico. |
+| 413 | It's over 20 MB. |
+| 400 | Its name can't be used. Rename it and try again. |
+| 403 | This page is out of date. Reload it and try again. |
+| no answer | The preview server didn't answer. Try again when it's back. |
+
+  - *Many (over 20):* the filter `Field` "Find an image".
+  - *Thumbnail won't load:* the `image-off` icon in its place.
+- **Responsive:** on phone, dropping isn't offered: no zone, and **Add
+  image** is full width.
+
+#### UI-13 When the source is Rust
+
+- **Serves:** D-47, D-53; 9.6; WP-X8, WP-X9. Mockup: [UI-13][m13].
+- Everything above holds. These are the only differences:
+  - **Rows are components, not files.** Each `#[component(declarative)]`
+    in the project is a row under Components, or Screens when the app file
+    routes to it. A file with three gives three rows. Private ones are
+    listed. Ordinary components aren't.
+  - **A row's identity** is path and name: the hash is
+    `#src/ui/badge.rs::Badge`, its tooltip `src/ui/badge.rs:12`. Renaming a
+    component removes one row and adds another.
+  - **Two of one name** show their module: `settings::Row`.
+  - **Places are `path:line`** in the pane's head, and `path:line:col` in
+    errors, whose message is the lowering's refusal (9.2) word for word.
+  - **A file that doesn't parse** keeps its rows, each with "Error", and
+    their last good drawing. If it never parsed, it is one row with the
+    file name and "Can't read".
+  - **No compiler runs.** A save shows as fast as a JSON one, and an error
+    that only `cargo` would find isn't shown here.
+  - **Hand-written Rust** a design places draws as UI-8's dashed box with
+    its path, `app::SalesChart`, at its own size props if it has any, else
+    70 high. It carries "Rust" under **Placed here**, its row there does
+    nothing, and one line follows: "SalesChart is Rust, so it draws as a
+    labelled box here. Your app and design_preview --project-host draw
+    it." Once WP-X6 links a real one in, the box, tag and line go.
+  - **Token sets and themes** are still JSON (G-13), so UI-10 and UI-11 are
+    unchanged. A `#[derive(Tokens)]` struct isn't listed.
+  - **A JSON definition left behind** is listed, drawn, and tagged "JSON".
+    If a Rust component has its name, the Rust one is drawn wherever the
+    name is placed.
+- **An empty Rust project** says what UI-2's empty state says.
+
+#### UI-14 Working with the agent
+
+- **Serves:** section 1's agent-driven design; WP-X9. Mockup: [UI-14][m1].
+- **Copy for your agent** puts text on the clipboard that the design tools
+  take as it is. It is the same button everywhere: outlined, `copy`, then
+  `check` and "Copied" for 2 s.
+
+| From | Text |
+|---|---|
+| The settings head | `design/badge.component.json › Badge`, or `src/ui/badge.rs › Badge` |
+| …with props set | the same, then ` with {"label":{"text":"Overdue"},"tone":{"tone":"danger"}}`: the set props only, as `design_preview`'s `state` takes them |
+| …in a theme or mode other than the default | then ` in night_shift, dark` |
+| An error | the reference, then each error on its own line as `place: message` |
+| Format 1 or 2 | the path, then `is format 2; make it again with design_new` |
+| A token | `design/themes/brand.theme.json › color-primary = #0E7490 (light)` |
+| An image | `/assets/hero.jpg (1600×900)` |
+
+  - *Clipboard refused:* a toast, "Couldn't copy. Select it here:", with
+    the text in a read-only `Field`.
+- **Follow edits**, on at first. Tooltip: "Opens each design as your agent
+  writes it."
+  - Writing a screen, component or app opens it. In an open app, writing a
+    screen it routes to moves to that route instead.
+  - Writing a component the open design places redraws it and stays.
+  - Writing a token set or theme redraws and stays, always.
+  - Several files at once: an app first, then a screen, then a component;
+    the first by name.
+  - The stage doesn't move while a control in the settings pane has focus
+    or a frame is being used (input in the last 5 s). The row's dot shows
+    the change instead.
+  - When it does move, a toast says "Opened {name}" with **Go back**, which
+    returns and turns Follow edits off.
+  - Off: nothing moves; dots mark what changed.
+- **Two people or tabs** are independent. Nothing here is shared.
+
+#### What the studio needs from the server and renderer
+
+| ID | Data | Used by | Without it |
+|---|---|---|---|
+| S-1 | on each list entry: `name`, `format`, `errors` (count), `revision` | UI-2 marks and names, "Format n" | file names; no Error tag; the dot from `written` only |
+| S-2 | token and theme files in the list, each with its own problems | UI-2, UI-11 | Themes group from the open file's upload |
+| S-3 | every offered theme's resolved values per mode, with `derive` formula and which theme set it | UI-10, UI-11, `tone` choices | values resolved in the page from the uploaded tokens and themes |
+| S-4 | problems as records: `severity`, `rule`, `file`, `node` or `line`/`col`, `message` | UI-4, UI-14 | today's text, keeping lines that aren't `warning` |
+| S-5 | renderer: `control` takes `{"slots": {name: "empty" \| "placeholder"}}` and `{"events": {name: bool}}` | UI-8 | both sections left out |
+| S-6 | renderer: after drawing, whether the root has visible content | UI-4 "draws nothing" | the line isn't shown |
+| S-7 | interpreter notes sent to the page as events are | UI-9 "not run here" | only events are logged |
+| S-8 | the root component's seat (24 px) in the renderer, off for `design_preview` | UI-3 | components sit at the edge |
+
+Who builds these is Q-22. Every "without it" column is a complete studio,
+so S-1 to S-8 can land one at a time.
+
+[m1]: https://claude.ai/artifact/RXdJ47HGou1fhTAhJtZvxt#ui-1
+[m2]: https://claude.ai/artifact/RXdJ47HGou1fhTAhJtZvxt#ui-2
+[m3]: https://claude.ai/artifact/RXdJ47HGou1fhTAhJtZvxt#ui-3
+[m4]: https://claude.ai/artifact/RXdJ47HGou1fhTAhJtZvxt#ui-4
+[m5]: https://claude.ai/artifact/RXdJ47HGou1fhTAhJtZvxt#ui-5
+[m7]: https://claude.ai/artifact/RXdJ47HGou1fhTAhJtZvxt#ui-7
+[m11]: https://claude.ai/artifact/RXdJ47HGou1fhTAhJtZvxt#ui-11
+[m12]: https://claude.ai/artifact/RXdJ47HGou1fhTAhJtZvxt#ui-12
+[m13]: https://claude.ai/artifact/RXdJ47HGou1fhTAhJtZvxt#ui-13
 
 ## 6 The spike: evidence
 
@@ -3572,6 +4118,35 @@ Nicho's answers to Q-12 to Q-18, 2026-12-24.
   - Pick: (a) for source files, after WP-X9 has landed and G-13 and a form
     for the app file are settled, in its own spec revision.
   - Owner: Nicho. Blocks: nothing in this phase.
+- **Q-20** Does the studio fill empty props with sample values by default
+  (UI-7)? Today it draws the declared defaults, so a component whose
+  defaults are empty, such as Badge or Tabs, opens as a blank frame.
+  Options: (a) samples on, marked "Sample", with a switch; (b) the switch,
+  off at first; (c) no samples: the definition says what to show, in a new
+  `"example"` field on a prop.
+  - Pick: (a). It changes no file and no format.
+  - Owner: Nicho. Blocks: the Samples part of UI-7.
+- **Q-21** May the studio fill a component's slots with a placeholder and
+  bind or unbind its events (UI-8)? The renderer always leaves the root's
+  events unset and its slots empty, so anything under `is_set(on_remove)`,
+  such as Badge's remove button, can't be previewed. Options: (a) both, in
+  the renderer's `control` (S-5); (b) events only, always bound; (c)
+  neither: the agent places the component in a screen to show it.
+  - Pick: (a), slots after WP-X5.
+  - Owner: Nicho. Blocks: UI-8.
+- **Q-22** Which work package builds this design? WP-F is done and WP-X9
+  owns only the studio's file watcher. Options: (a) a new WP for the
+  studio's layout and panels (UI-1 to UI-12, UI-14) and one for S-1 to S-8,
+  with UI-13 in WP-X9; (b) all of it in WP-X9, which makes it L.
+  - Pick: (a). Neither new WP waits on WP-X8.
+  - Owner: the manager. Blocks: building 5.15.
+- **Q-23** Can a person point at a node in a frame and copy its reference
+  for the agent ("this button")? 5.15 leaves it out: references name a
+  definition, never a node. It needs the renderer to answer "which node is
+  here" and an overlay on the frames.
+  - Pick: later, as its own WP after WP-X9, since node ids in Rust files
+    come from position (9.6).
+  - Owner: Nicho. Blocks: nothing.
 
 ## 14 Alternatives considered
 
@@ -3771,3 +4346,6 @@ Nicho's answers to Q-12 to Q-18, 2026-12-24.
   - Changed: `match` and `if let` on a handle are reactive for the names
     `#[component]` knows are handles, and plain Rust elsewhere (9.2,
     D-39's third rule, T-18). WP-R4 done.
+- 0.7.0 (2026-12-29): design filled by Claude Opus 5.6.
+  - Added: 5.15, the studio (UI-1 to UI-14 and the data it needs, S-1 to
+    S-8). Q-20 to Q-23 opened.
