@@ -136,22 +136,31 @@ still loads and is saved as `call`.
   mode (`brand_light()`) with every value a literal (derived values
   computed now) and `install_<theme>()`. A token set or theme file on its
   own generates only this module.
-- `navigate` and hand-written fns are imported from the definition's
-  slot module (`badge_slots.rs`), written once as stubs and yours from
-  then on; registered actions are called as `crate::action::<area>::<name>`.
+- An event prop `on_change` is the parameter `change: Event<bool>`, or
+  `on_change` when `change` is another prop, a function a handler calls
+  or a Rust keyword. Its payload keeps the type its value has (a tab's
+  record is `TabsTabsItem`, a placed component's payload is that
+  component's), and gets one of its own only when no value gives it one.
+- A handler is written as data: `on_click = remove`,
+  `change(checked.not())`, `rename(id, payload)`, `[save(id), close]`.
+  `payload` is what the event carries, `payload.0` one of several values,
+  `payload.id` a record's field.
+- `navigate` and a one-segment `call` are imported from the definition's
+  slot module (`badge_slots.rs`), written once as stubs marked
+  `#[declarative_fn]` and yours from then on. `app::actions::save` is
+  called as `crate::actions::save`, and a registered action as
+  `crate::action::<area>::<name>`; you write both.
 - An app generates its routed screens as components; the app's own
   navigator has no format-3 codegen yet, and the result says so.
 - What has no Rust spelling that reads back the same is refused with the
   node or prop named: local state, a token-typed prop, a number prop's
   `min`/`max`, a single record prop, literal images, colours and tokens
-  in a body, a `{tone}` template in a sheet, a per-instance restyle, more
-  than one action on an event.
-- The generated definition modules don't compile yet: inline props are
-  reactive, and the simple subset needs `#[component(declarative)]` to
-  emit the reactive Rust itself. The token module compiles, so
-  `check=true` reports the definition modules' errors until then. The
-  round trip, `lower(codegen(D)) == D`, is tested on
-  `crates/design/fixture/v3/` (`tests/round_trip.rs`).
+  in a body, a `{tone}` template in a sheet, a per-instance restyle, a
+  payload inside a larger value, and one value passed to two events or
+  components whose generated Rust types differ.
+- `check=true` compiles the result. The round trip,
+  `lower(codegen(D)) == D`, is tested on `crates/design/fixture/v3/`
+  (`tests/round_trip.rs`), whose modules are part of that crate.
 
 ## Live preview
 

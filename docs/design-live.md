@@ -135,11 +135,12 @@ ui! { DefinitionView(revision = revision.read_only(), manifest = manifest, props
 - **Expressions** compile once per revision. A template rewrites its
   text, an `if` swaps through `when`, a `match` through `switch`, and a
   `for` diffs its rows by key.
-- **Actions**: `emit` calls the caller's handler, or `Host::on_emit` at
-  the root. `navigate` and route links call an injected
-  `Rc<dyn Fn(&str)>`; with none, a click is noted. `open_url` opens the
-  address. A registered action runs from `Host::actions`. A slot function
-  only notes its name.
+- **Actions** run in order, each with the event's payload. `emit` calls
+  the caller's handler, or `Host::on_emit` at the root. `navigate` and
+  route links call an injected `Rc<dyn Fn(&str)>`; with none, a click is
+  noted. `open_url` opens the address. A registered action runs from
+  `Host::actions`. One the host doesn't link and a called Rust function
+  (`call`) only note their name.
 - **Sheets** build per revision with the theme's starting mode as token
   fallbacks. An axis bound to an expression re-resolves only when its arm
   changes.

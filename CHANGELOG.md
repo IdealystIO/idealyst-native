@@ -2388,10 +2388,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   gives the reason `function_not_declarative`. The catalog lists marked
   functions (`declarative_fns`) with their arguments, and design-mcp
   checks a design's `call` and `action` against them; without
-  `--project-host` an unknown one is a warning. `open.toggle()` and
-  `query.set(…)` are reserved. *Migration:* a component already marked
-  `declarative` marks the functions its closures call; an exhaustive
-  `design_model::Vocabulary` literal adds `functions`.
+  `--project-host` an unknown one is a warning. `design_generate`
+  (`design-codegen` minor) writes these forms and `Event<T>` props, so a
+  definition with events compiles; it can hold a list of actions. An
+  event's payload takes the type its value has, and a hand-written fn's
+  stub is marked. `open.toggle()` and `query.set(…)` are reserved.
+  *Migration:* regenerate a definition that has events and add
+  `#[declarative_fn]` to the functions in its slot module; do the same
+  for the functions a hand-written `declarative` component calls; add
+  `functions` to an exhaustive `design_model::Vocabulary` literal.
 
 - **A declarative design's handlers can be lists, pass a payload on, read
   a record payload by field, and call Rust functions by path**

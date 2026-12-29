@@ -19,13 +19,15 @@
 //!
 //! The generated modules are committed under `v3/src/design/`;
 //! `generated_modules_are_the_committed_ones` fails when codegen's output
-//! changes. Rerun it with `UPDATE_GENERATED=1` to rewrite them.
+//! changes. Rerun it with `UPDATE_GENERATED=1` to rewrite them. This crate
+//! compiles them too, so when the committed ones don't build, empty the
+//! files first.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use design_mcp::format3::{self, Catalogued, Generated, Project};
-use design_model::v3::Definition;
+use design_model::v3::{Definition, PropType};
 use runtime_macros_declarative::sheet::{attach, lower_sheets, SheetLowering};
 use serde_json::{json, Value as Json};
 
@@ -36,6 +38,8 @@ fn root() -> PathBuf {
 fn catalogued() -> Catalogued {
     Catalogued {
         natives: BTreeMap::from([("idea_ui::Button".to_string(), vec!["label".into(), "tone".into(), "on_click".into()])]),
+        functions: BTreeMap::from([("app::actions::archive".to_string(), vec![PropType::Text, PropType::Bool])]),
+        actions: BTreeMap::from([("toast.show".to_string(), vec![PropType::Text])]),
         ..Catalogued::default()
     }
 }
@@ -95,7 +99,8 @@ fn lowering_generated_rust_gives_each_definition_back() {
     let mut seen = 0;
     for (path, def) in project.definitions() {
         let module = &files[&format!("{}/{}.rs", format3::GENERATED_DIR, design_model::snake_case(&def.name))];
-        let lowered = lower(&module.text, &project);
+        let modules: Vec<&str> = files.values().map(|f| f.text.as_str()).collect();
+        let lowered = lower(&module.text, &project, &modules);
         let want = normalize(serde_json::to_value(def).unwrap(), true);
         let got = normalize(serde_json::to_value(Definition::load(&lowered.to_string()).unwrap()).unwrap(), false);
         assert!(
@@ -107,11 +112,10 @@ fn lowering_generated_rust_gives_each_definition_back() {
         );
         seen += 1;
     }
-    assert_eq!(seen, 8, "every fixture definition round-trips");
+    assert_eq!(seen, 10, "every fixture definition round-trips");
 }
 
-/// A registered action (which the project scope can't list yet, so no
-/// fixture file holds one) round-trips from Rust and back, with `uses`.
+/// A registered action round-trips from Rust and back, with `uses`.
 #[test]
 fn a_registered_action_round_trips() {
     let source = r#"
@@ -143,7 +147,7 @@ fn a_let_select_is_written_back_inline() {
 /// of `spelled` and no `let`, and lower it again: the same definition.
 fn round_trip(source: &str, spelled: &[&str]) {
     let project = Project::default();
-    let first = lower(source, &project);
+    let first = lower(source, &project, &[]);
     let def = Definition::load(&first.to_string()).unwrap();
     let defs = BTreeMap::from([(def.name.clone(), &def)]);
     let cg = design_codegen::v3::Project {
@@ -158,20 +162,24 @@ fn round_trip(source: &str, spelled: &[&str]) {
     for s in spelled {
         assert!(module.text.contains(s), "`{s}` in\n{}", module.text);
     }
-    let second = lower(&module.text, &project);
+    let second = lower(&module.text, &project, &[]);
     assert_eq!(normalize(second, false), normalize(first, false), "{}", module.text);
 }
 
 // ---- lowering a generated module, as the macros and the catalog do -----
 
 /// The definition `text`'s `#[component]` fn lowers to, its placeholders
-/// resolved and its `component_styles!` attached.
-fn lower(text: &str, project: &Project) -> Json {
+/// resolved and its `component_styles!` attached. `modules` are the other
+/// generated ones, whose types it may import.
+fn lower(text: &str, project: &Project, modules: &[&str]) -> Json {
     let file = syn::parse_file(text).unwrap_or_else(|e| panic!("the generated module doesn't parse: {e}\n{text}"));
     let mut def = None;
     let mut sheets = None;
-    let mut enums: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut structs: BTreeMap<String, Vec<(String, syn::Type)>> = BTreeMap::new();
+    let mut types = Types::default();
+    for other in modules {
+        types.read(&syn::parse_file(other).unwrap());
+    }
+    types.read(&file);
     let mut uses: BTreeMap<String, String> = BTreeMap::new();
     for item in &file.items {
         match item {
@@ -182,23 +190,12 @@ fn lower(text: &str, project: &Project) -> Json {
                 def = Some(l.definition);
             }
             syn::Item::Macro(m) if m.mac.path.is_ident("component_styles") => {
-                for (axis, keys) in axis_decls(m.mac.tokens.clone()) {
-                    enums.insert(axis, keys);
-                }
                 match lower_sheets(m.mac.tokens.clone()) {
                     SheetLowering::Sheets(s) => sheets = Some(s.to_json()),
                     SheetLowering::Refused(r) => {
                         panic!("the generated sheets don't lower: {:?}\n{text}", r.iter().map(|r| (&r.at, &r.message)).collect::<Vec<_>>())
                     }
                 }
-            }
-            syn::Item::Enum(e) => {
-                let keys = e.variants.iter().map(|v| design_manifest::choice_key(&v.ident.to_string()).unwrap()).collect();
-                enums.insert(e.ident.to_string(), keys);
-            }
-            syn::Item::Struct(s) => {
-                let fields = s.fields.iter().map(|f| (f.ident.as_ref().unwrap().to_string(), f.ty.clone())).collect();
-                structs.insert(s.ident.to_string(), fields);
             }
             syn::Item::Use(u) => use_paths(&u.tree, String::new(), &mut uses),
             _ => {}
@@ -208,10 +205,11 @@ fn lower(text: &str, project: &Project) -> Json {
     if let Some(s) = &sheets {
         assert!(attach(&mut def, s), "the sheets attach");
     }
-    let types = Types { enums, structs };
     for p in def.get_mut("props").and_then(Json::as_array_mut).into_iter().flatten() {
         types.resolve(&mut p["type"]);
     }
+    // A project's own function is `app::…` in a design, whatever its crate.
+    in_calls(&mut def["body"]);
     let names: Vec<String> = project.definitions().map(|(_, d)| d.name.clone()).collect();
     visit_nodes(&mut def["body"], &mut |n| {
         let Some(c) = n.get("c").and_then(Json::as_str).map(str::to_string) else { return };
@@ -226,6 +224,20 @@ fn lower(text: &str, project: &Project) -> Json {
         }
     });
     def
+}
+
+fn in_calls(v: &mut Json) {
+    match v {
+        Json::Object(o) => {
+            if let Some(path) = o.get("call").and_then(Json::as_str).and_then(|p| p.strip_prefix("crate::")) {
+                let path = format!("{}{path}", format3::PROJECT_PREFIX);
+                o.insert("call".into(), path.into());
+            }
+            o.values_mut().for_each(in_calls);
+        }
+        Json::Array(a) => a.iter_mut().for_each(in_calls),
+        _ => {}
+    }
 }
 
 /// The `axis name { #[default] a, b }` declarations of a
@@ -272,12 +284,32 @@ fn use_paths(tree: &syn::UseTree, prefix: String, out: &mut BTreeMap<String, Str
     }
 }
 
+#[derive(Default)]
 struct Types {
     enums: BTreeMap<String, Vec<String>>,
     structs: BTreeMap<String, Vec<(String, syn::Type)>>,
 }
 
 impl Types {
+    fn read(&mut self, file: &syn::File) {
+        for item in &file.items {
+            match item {
+                syn::Item::Macro(m) if m.mac.path.is_ident("component_styles") => {
+                    self.enums.extend(axis_decls(m.mac.tokens.clone()));
+                }
+                syn::Item::Enum(e) => {
+                    let keys = e.variants.iter().map(|v| design_manifest::choice_key(&v.ident.to_string()).unwrap()).collect();
+                    self.enums.insert(e.ident.to_string(), keys);
+                }
+                syn::Item::Struct(s) => {
+                    let fields = s.fields.iter().map(|f| (f.ident.as_ref().unwrap().to_string(), f.ty.clone())).collect();
+                    self.structs.insert(s.ident.to_string(), fields);
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// `{"choice_type": T}` / `{"record_type": T}` → the type's keys or
     /// fields, as the catalog resolves them.
     fn resolve(&self, ty: &mut Json) {
@@ -286,7 +318,12 @@ impl Types {
             *ty = self.named(&name);
             return;
         }
-        o.values_mut().for_each(|v| self.resolve(v));
+        for v in o.values_mut() {
+            match v {
+                Json::Array(items) => items.iter_mut().for_each(|v| self.resolve(v)),
+                other => self.resolve(other),
+            }
+        }
     }
 
     fn named(&self, name: &str) -> Json {
@@ -467,18 +504,11 @@ fn g7_the_starter_token_set_generates_a_module_that_compiles() {
     assert_eq!(AppTokens::tokens().r#type.body_size().name(), Some("type-body-size"));
 }
 
-/// G-12: every generated definition that carries no event is compiled into
-/// this crate (`v3_design`), so a build of this test is the proof that the
-/// module compiles. One that declares, passes or calls an event, or places
-/// a definition that does, sits behind `generated-v3`: a handler prop is an
-/// `Rc<dyn Fn>` where a primitive takes a closure (spec D-45, D-46).
+/// G-12: every generated definition is a module of this crate
+/// (`v3_design`), so a build of this test is the proof that it compiles.
 #[test]
 fn generated_definition_modules_compile() {
     let project = Project::load(&root());
-    let carries: BTreeMap<String, bool> =
-        project.definitions().map(|(_, d)| (d.name.clone(), carries_event(d, &project))).collect();
-    assert!(carries.values().filter(|e| !**e).count() >= 4, "{carries:?}");
-
     let lib = syn::parse_file(include_str!("../src/lib.rs")).unwrap();
     let modules = lib.items.iter().find_map(|i| match i {
         syn::Item::Mod(m) if m.ident == "v3_design" => m.content.as_ref().map(|(_, items)| items),
@@ -492,23 +522,128 @@ fn generated_definition_modules_compile() {
             _ => None,
         })
         .collect();
-    for (name, event) in &carries {
-        assert_eq!(gated.get(&design_model::snake_case(name)), Some(event), "`{name}`: gated exactly when it carries an event");
+    for (_, def) in project.definitions() {
+        assert_eq!(gated.get(&design_model::snake_case(&def.name)), Some(&false), "`{}` is compiled, and always", def.name);
     }
 }
 
-fn carries_event(def: &Definition, project: &Project) -> bool {
-    use design_model::v3::PropType;
-    if def.props.iter().any(|p| matches!(p.ty, PropType::Event(_))) {
-        return true;
+/// T-22: a definition's handlers come out in 5.13's forms, each event under
+/// the name an author would give it.
+#[test]
+fn t22_handlers_are_written_as_data() {
+    let project = Project::load(&root());
+    let files = generate_all(&project);
+    let module = |name: &str| &files[&format!("{}/{name}.rs", format3::GENERATED_DIR)].text;
+    for line in [
+        "#[prop(updates = checked)] change: Event<bool>,",
+        "remove: Event<()>,",
+        // `open` is a prop and `save` a function: the event keeps its prefix.
+        "on_open: Event<()>,",
+        "#[prop(required)] on_save: Event<String>,",
+        "#[prop(args(id, name))] rename: Event<(String, String)>,",
+        // The payload keeps the type of the component it comes from.
+        "picked: Event<PickerOptionsItem>,",
+        "if remove.is_set() {",
+        "if open.and(!remove.is_set()) {",
+        "on_click = remove",
+        "on_click = change(checked.not())",
+        "toggle(on_change = change, value = checked)",
+        "toggle(on_change = change(payload), value = checked)",
+        "toggle(on_change = remove(), value = checked)",
+        "on_change = rename(id, payload)",
+        "pressable(on_click = save(id))",
+        "pressable(on_click = crate::actions::archive(id, true))",
+        "pressable(on_click = navigate(\"settings\"))",
+        "pressable(on_click = open_url(url))",
+        "pressable(on_click = action::toast::show(\"Saved\"))",
+        "on_click = [save(id), on_save(id), remove]",
+        "pressable(on_click = [on_open])",
+        "on_pick = [picked, log_pick(payload, payload.kind)]",
+        "on_move = moved(payload.1, payload.0)",
+        "on_pick = on_save(payload.id)",
+        "on_move = moved, ",
+    ] {
+        assert!(module("row").contains(line), "`{line}` in\n{}", module("row"));
     }
-    let mut body = serde_json::to_value(&def.body).unwrap();
-    let mut found = false;
-    visit_nodes(&mut body, &mut |n| {
-        let on = n.get("props").and_then(Json::as_object).is_some_and(|p| p.keys().any(|k| k.starts_with("on_")));
-        let placed = n.get("c").and_then(Json::as_str).and_then(|c| c.strip_prefix(format3::PROJECT_PREFIX)).map(str::to_string);
-        let placed = placed.and_then(|name| project.definitions().find(|(_, d)| d.name == name).map(|(_, d)| carries_event(d, project)));
-        found |= on || placed == Some(true);
-    });
-    found
+    for line in [
+        "pick: Event<PickerOptionsItem>,",
+        "kind: Event<PickerOptionsItemKind>,",
+        "#[prop(updates = size)] resize: Event<PickerSize>,",
+        "#[prop(updates = count)] on_count: Event<i32>,",
+        // `move` is a keyword.
+        "#[prop(args(x, y))] on_move: Event<(f32, f32)>,",
+        "draft: Event<PickerOnDraftArg0>,",
+        "on_click = on_move(1.0, 2.5)",
+        "on_click = on_count(0)",
+    ] {
+        assert!(module("picker").contains(line), "`{line}` in\n{}", module("picker"));
+    }
+    assert!(module("panel").contains("pressable(on_click = [])"), "{}", module("panel"));
+    let slots = module("row_slots");
+    assert!(slots.contains("#[declarative_fn]\npub fn log_pick(_arg0: PickerOptionsItem, _arg1: PickerOptionsItemKind)"), "{slots}");
+    assert!(!slots.contains("#[declarative_fn]\npub fn navigate"), "{slots}");
+}
+
+/// T-22, for the callback props of older components and the closures those
+/// write: the definition is the same, and comes back out as events.
+#[test]
+fn t22_callback_props_and_closures_round_trip_as_events() {
+    let source = r#"
+        #[component(declarative)]
+        pub fn Old(
+            #[prop(default = false)] checked: bool,
+            #[prop(default = "")] id: String,
+            on_change: Option<Rc<dyn Fn(bool)>>,
+            #[prop(required)] on_remove: Rc<dyn Fn()>,
+            on_rename: Option<Rc<dyn Fn(String, String)>>,
+        ) -> Element {
+            ui! {
+                view {
+                    if let Some(on_change) = on_change { pressable(on_click = move || on_change(checked.not())) }
+                    toggle(value = checked, on_change = move |v| on_change(v))
+                    text_input(value = id, on_change = move |v: String| on_rename(id, v))
+                    pressable(on_click = on_remove)
+                    pressable(on_click = move || {})
+                }
+            }
+        }
+    "#;
+    round_trip(
+        source,
+        &[
+            "change: Event<bool>,",
+            "#[prop(required)] remove: Event<()>,",
+            "rename: Event<(String, String)>,",
+            "if change.is_set() {",
+            "on_click = change(checked.not())",
+            "on_change = change(payload)",
+            "on_change = rename(id, payload)",
+            "on_click = remove",
+            "on_click = []",
+        ],
+    );
+}
+
+/// T-22: a format-3 file released before `call` says `slot_fn`. It loads,
+/// and generates the same module.
+#[test]
+fn t22_slot_fn_generates_as_call() {
+    let text = |form: &str| {
+        let def = Definition::load(&format!(
+            r#"{{"format":3,"kind":"component","name":"Old","props":[{{"name":"id","type":"text"}}],"body":[
+                {{"id":"p","c":"pressable","props":{{"on_click":{{"{form}":"save","args":[{{"prop":"id"}}]}}}}}}]}}"#
+        ))
+        .unwrap();
+        let cg = design_codegen::v3::Project {
+            manifest: format3::manifest(),
+            tokens: None,
+            themes: &[],
+            definitions: BTreeMap::from([(def.name.clone(), &def)]),
+            options: Default::default(),
+        };
+        design_codegen::v3::generate_definition(&def, &cg, &["old.component.json"]).unwrap()
+    };
+    let old = text("slot_fn");
+    assert!(old.module.text.contains("on_click = save(id)"), "{}", old.module.text);
+    assert_eq!(old, text("call"));
 }

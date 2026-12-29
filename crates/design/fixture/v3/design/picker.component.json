@@ -1,0 +1,28 @@
+{
+  "format": 3, "kind": "component", "name": "Picker",
+  "doc": "A list to pick from, telling its caller everything that happens.\n\nIts events carry each kind of payload: a record, a choice, a whole number, two values, and one the design gives no value to.",
+  "props": [
+    { "name": "options", "type": {"list": {"record": {"id": "text", "kind": {"choice": ["file", "folder"]}, "label": "text"}}}, "default": {"list": []} },
+    { "name": "size", "type": {"choice": ["sm", "lg"]}, "default": {"choice": "sm"} },
+    { "name": "count", "type": "number", "integer": true, "default": {"number": 0} },
+    { "name": "move_label", "type": "text", "default": {"text": "Move"}, "label": true },
+    { "name": "on_pick", "type": {"event": [{"record": {"id": "text", "kind": {"choice": ["file", "folder"]}, "label": "text"}}]}, "optional": true, "doc": "One was pressed." },
+    { "name": "on_kind", "type": {"event": [{"choice": ["file", "folder"]}]}, "optional": true },
+    { "name": "on_resize", "type": {"event": [{"choice": ["sm", "lg"]}]}, "updates": "size", "optional": true },
+    { "name": "on_count", "type": {"event": ["number"]}, "updates": "count", "optional": true },
+    { "name": "on_move", "type": {"event": ["number", "number"]}, "args": ["x", "y"], "optional": true },
+    { "name": "on_draft", "type": {"event": [{"record": {"name": "text", "tags": {"list": "text"}}}]}, "optional": true }
+  ],
+  "body": [
+    { "id": "root", "c": "view", "children": [
+      { "id": "options", "for": {"prop": "options"}, "as": "option", "key": {"item": "option", "field": "id"}, "body": [
+        { "id": "option", "c": "pressable", "props": { "a11y_label": {"item": "option", "field": "label"}, "on_click": [{"emit": "on_pick", "args": [{"item": "option"}]}, {"emit": "on_kind", "args": [{"item": "option", "field": "kind"}]}] },
+          "children": [ { "id": "option_label", "c": "text", "props": { "content": {"item": "option", "field": "label"} } } ] } ] },
+      { "id": "grow", "c": "pressable", "props": { "a11y_label": {"text": "Grow"}, "on_click": {"emit": "on_resize", "args": [{"select": [{"eq": [{"prop": "size"}, {"choice": "sm"}]}, {"choice": "lg"}, {"choice": "sm"}]}]} } },
+      { "id": "same", "c": "pressable", "props": { "a11y_label": {"text": "Same"}, "on_click": {"emit": "on_count", "args": [{"prop": "count"}]} } },
+      { "id": "reset", "c": "pressable", "props": { "a11y_label": {"text": "Reset"}, "on_click": {"emit": "on_count", "args": [{"number": 0}]} } },
+      { "id": "move", "c": "pressable", "props": { "a11y_label": {"prop": "move_label"}, "on_click": {"emit": "on_move", "args": [{"number": 1}, {"number": 2.5}]} } },
+      { "id": "draft_if", "if": {"is_set": {"prop": "on_draft"}}, "then": [ { "id": "draft", "c": "text", "props": { "content": {"text": "Drafts on"} } } ] }
+    ] }
+  ]
+}

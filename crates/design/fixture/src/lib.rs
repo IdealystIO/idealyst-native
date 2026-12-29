@@ -4,6 +4,8 @@
 //! and generated into `design::settings_screen`, with its hand-written
 //! slots beside it.
 
+pub mod action;
+pub mod actions;
 pub mod brand;
 pub mod charts;
 pub mod tiles;
@@ -22,34 +24,33 @@ pub mod v3_app_tokens;
 #[path = "../v3/starter/app_tokens.rs"]
 pub mod v3_starter_tokens;
 
-/// The generated format-3 definition modules. The ones that declare, pass
-/// or call an event are behind `generated-v3`: a handler prop is an
-/// `Rc<dyn Fn>` where a primitive takes a closure, so they don't compile
-/// (spec D-45, D-46).
+/// The generated format-3 definition modules, and the functions they call
+/// (`panel_slots`, `row_slots`: stubs the developer owns).
 #[path = "../v3/src/design"]
 pub mod v3_design {
     pub use super::v3_app_tokens as app_tokens;
-    #[cfg(feature = "generated-v3")]
     #[path = "badge.rs"]
     pub mod badge;
     #[path = "card.rs"]
     pub mod card;
     #[path = "chip.rs"]
     pub mod chip;
-    #[cfg(feature = "generated-v3")]
     #[path = "home.rs"]
     pub mod home;
     #[path = "overview.rs"]
     pub mod overview;
-    #[cfg(feature = "generated-v3")]
     #[path = "panel.rs"]
     pub mod panel;
-    #[cfg(feature = "generated-v3")]
     #[path = "panel_slots.rs"]
     pub mod panel_slots;
+    #[path = "picker.rs"]
+    pub mod picker;
+    #[path = "row.rs"]
+    pub mod row;
+    #[path = "row_slots.rs"]
+    pub mod row_slots;
     #[path = "summary.rs"]
     pub mod summary;
-    #[cfg(feature = "generated-v3")]
     #[path = "tabs.rs"]
     pub mod tabs;
 }

@@ -46,7 +46,7 @@
               { "id": "item_label", "c": "text", "props": { "content": {"item": "item", "field": "label"} } } ] } ] },
         { "id": "go", "c": "pressable", "props": { "on_click": {"navigate": "settings"} } },
         { "id": "help", "c": "pressable", "props": { "on_click": {"open_url": {"prop": "help_url"}} } },
-        { "id": "export", "c": "pressable", "props": { "on_click": {"slot_fn": "export_csv", "args": [{"prop": "title"}, {"prop": "count"}]} } },
+        { "id": "export", "c": "pressable", "props": { "on_click": {"call": "export_csv", "args": [{"prop": "title"}, {"prop": "count"}]} } },
         { "id": "nothing", "c": "pressable", "props": { "on_click": [] } },
         { "id": "badge", "c": "app::Badge", "props": { "label": {"prop": "title"}, "tone": {"choice": "danger"}, "size": {"select": [{"is_set": {"prop": "subtitle"}}, {"choice": "md"}, {"choice": "sm"}]} } },
         { "id": "card", "c": "app::Card", "props": { "title": {"text": "Inside"}, "elevated": {"not": {"is_set": {"prop": "subtitle"}}} },

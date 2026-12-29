@@ -376,18 +376,30 @@ async fn regression_quoted_ops_array_or_entry_explains_shape_without_writing() -
 }
 
 /// G-12 (docs/specs/3868-design-primitives.md): `design_generate` with
-/// `check=true` on the fixture's definitions that carry no event: the
-/// modules it writes into an app compile there.
+/// `check=true` on every definition of the fixture, events included: the
+/// modules and slot stubs it writes into an app compile there, beside the
+/// functions and actions the app has.
 #[tokio::test]
 #[ignore = "runs cargo check on a scratch app, with a build directory of its own"]
-async fn design_generate_check_passes_on_event_free_definitions() -> Result<()> {
+async fn design_generate_check_passes_on_every_definition() -> Result<()> {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(3).context("the repo")?;
     let dir = tempfile::tempdir()?;
     let designs = dir.path().join("design");
     std::fs::create_dir_all(designs.join("themes"))?;
     std::fs::create_dir_all(dir.path().join("src"))?;
     let from = repo.join("crates/design/fixture/v3/design");
-    let files = ["card.component.json", "chip.component.json", "summary.component.json", "overview.screen.json"];
+    let files = [
+        "badge.component.json",
+        "card.component.json",
+        "chip.component.json",
+        "panel.component.json",
+        "picker.component.json",
+        "row.component.json",
+        "summary.component.json",
+        "tabs.component.json",
+        "home.screen.json",
+        "overview.screen.json",
+    ];
     for f in files.iter().chain(&["tokens.json", "themes/brand.theme.json"]) {
         std::fs::copy(from.join(f), designs.join(f))?;
     }
@@ -409,7 +421,10 @@ async fn design_generate_check_passes_on_event_free_definitions() -> Result<()> 
         dir.path().join(".cargo/config.toml"),
         "[registries.idealyst]\nindex = \"sparse+https://crates.idealyst.io/index/\"\n",
     )?;
-    std::fs::write(dir.path().join("src/lib.rs"), "pub mod design;\n")?;
+    std::fs::write(dir.path().join("src/lib.rs"), "pub mod action;\npub mod actions;\npub mod design;\n")?;
+    for f in ["action.rs", "actions.rs"] {
+        std::fs::copy(repo.join("crates/design/fixture/src").join(f), dir.path().join("src").join(f))?;
+    }
 
     let client = serve(dir.path()).await?;
     for f in files {

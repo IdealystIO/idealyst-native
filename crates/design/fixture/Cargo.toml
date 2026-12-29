@@ -41,10 +41,6 @@ proc-macro2 = { workspace = true }
 [features]
 # Run the annotated functions in process in the fixture.
 default = ["server"]
-# Also compile the generated format-3 definitions that declare, pass or
-# call an event (`v3/src/design/`). They don't compile: a handler prop is
-# an `Rc<dyn Fn>` where a primitive takes a closure (spec D-45, D-46).
-generated-v3 = []
 server = ["server/server"]
 
 [dependencies.server]

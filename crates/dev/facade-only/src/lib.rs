@@ -4,7 +4,7 @@
 //! `cargo check -p facade-only [--target wasm32-unknown-unknown]`.
 
 use idealyst::scene::{Host, Registry};
-use idealyst::{component, effect, handle, memo, signal, ui, Element, Handler, Signal};
+use idealyst::{component, declarative_fn, effect, handle, memo, signal, ui, Element, Event, Handler, Signal};
 
 /// A component with inline props, one optional handler.
 #[component]
@@ -21,6 +21,21 @@ fn Badge(label: String, on_press: Option<Handler>) -> Element {
             text { "[ {label} ]" }
             button(label = "press".to_string(), on_click = press)
             text { move || format!("pressed {}", pressed.get()) }
+        }
+    }
+}
+
+#[declarative_fn]
+fn archive(_id: String) {}
+
+/// A declarative component: its handlers and the check of the function one
+/// calls resolve through the facade too.
+#[component(declarative)]
+fn Row(id: String, checked: bool, change: Event<bool>) -> Element {
+    ui! {
+        view {
+            toggle(value = checked, on_change = change)
+            pressable(on_click = [archive(id), change(checked.not())])
         }
     }
 }
@@ -55,6 +70,7 @@ fn Root() -> Element {
             Badge(label = "facade".to_string())
             text { move || note.get() }
             button(label = "add".to_string(), on_click = add)
+            Row(id = "a", checked = false, on_change = move |_: bool| note.set("changed".into()))
             if total.get() > 5 {
                 text { "big" }
             }

@@ -9,17 +9,22 @@
 //! | a prop | an inline prop: `#[prop(default = "Remove", label)] label: String`, `Option<T>` when optional, `///` docs; see "Handles" |
 //! | `{"choice": [...]}` prop | the sheet axis type it binds (`BadgeTone`), or `#[derive(PropControl)] enum <Name><Prop>` |
 //! | `{"list": {"record": …}}` prop | `#[prop(reactive)] items: Vec<<Name><Prop>Item>`, a `#[derive(IdealystSchema)]` struct |
-//! | `{"event": [...]}` prop | `Rc<dyn Fn(…)>` |
+//! | `on_change`, an `{"event": [...]}` prop | `change: Event<bool>` (`on_change: …` when `change` is taken), `Event<()>`, `#[prop(args(x, y))] Event<(f32, f32)>` |
 //! | primitive / component node | `view(gap = …) { … }` / `Badge(tone = BadgeTone::Danger, header = ui! { … }) { … }` |
 //! | `{"slot": "leading"}` | `leading` |
 //! | `{"if": {"is_set": {"prop": "icon"}}}` | `if let Some(icon) = icon { … }` |
 //! | `if` / `match` / `for` | `if c { … } else { … }`, `match size { Size::Sm => { … } _ => {} }`, `for tab in tabs, key = tab.id { … }` |
+//! | `{"if": {"is_set": {"prop": "on_remove"}}}` | `if remove.is_set() { … }` |
 //! | an expression over a prop | combinators: `checked.not()`, `a.and(b)`, `active.eq(tab.id.clone())`, `title.is_some().not()`, `compact.select(a, b)`, written inline where it's used |
 //! | an expression over loop items | plain Rust: `!tab.on`, `tab.a == tab.b`, `if c { a } else { b }` |
 //! | a loop item or its field | `tab.id.clone()`, or `tab.on` when the type is `Copy` |
 //! | a template in `text` | an f-string: `text { "Hi {name}" }` |
 //! | `{"sheet": "root", "axes": {"tone": e}}` | `style = BadgeStyles::root().set(e)` when `e` has the axis type, else `.tone(e)` |
-//! | actions | `on_click = on_remove`, `move \|\| on_change(checked.not())`, `move \|\| navigate("home")`, `move \|\| open_url(url)`, `move \|\| action::toast::show(m)`, `move \|\| save()` |
+//! | `{"emit": "on_change"}`, with `"args"` | `on_click = change`, `change(checked.not())`; `remove()` where the event it answers carries something and `remove` nothing |
+//! | `{"arg": 0}`, `{"arg": 1}`, `{"arg": 0, "field": "id"}` | `payload` (of one value) or `payload.0`, `payload.1`, `payload.id` |
+//! | `{"call": "save"}`, `{"call": "app::actions::save"}` | `save(id)` from the slot module, `crate::actions::save(id)` |
+//! | the other actions | `navigate("home")`, `open_url(url)`, `action::toast::show(m)` |
+//! | a list of actions | `[save(id), close]`, and `[]` for none |
 //!
 //! # Handles
 //!
@@ -48,14 +53,17 @@
 //! them), a choice literal whose Rust type isn't known (a native
 //! component's prop), a template outside `text` or with a hole other
 //! than a prop or a loop item, a per-instance restyle (the lowering
-//! refuses `styles = …` until it has a form), more than one action on
-//! an event, a binding to another component's sheet, and anything a
+//! refuses `styles = …` until it has a form), a payload inside a larger
+//! value, a payload passed on to an event that carries another Rust type
+//! (`events.rs`), a binding to another component's sheet, and anything a
 //! name can't spell as an identifier.
 //!
-//! `navigate` (by route id) and hand-written fns (`slot_fn`) are imported
+//! `navigate` (by route id) and hand-written fns (a one-segment `call`) are imported
 //! from the definition's slot module, `<module>_slots.rs`, written once as
 //! a stub ([`DefinitionFiles::slots`]) and owned by the developer after
-//! that; registered actions are called as `action::<a>::<b>` from the
+//! that; a longer path is called where it is, `app::` being the project's
+//! crate. A function a handler calls carries `#[declarative_fn]`, which its
+//! stub is written with. Registered actions are called as `action::<a>::<b>` from the
 //! app's `crate::action` module.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -64,6 +72,7 @@ use design_manifest::{Manifest, PropKind};
 use design_model::v3::{Action, Definition, Expr, Literal, Node, NodeKind, PropDecl, PropType, StyleBinding, TemplatePart};
 use serde_json::Value as Json;
 
+use super::events::{own_type, param_name, payload, typed, Incoming, Loops, RustType};
 use super::value::TokenNames;
 use super::{header, names, sheets, File, Imports, Project};
 
@@ -272,11 +281,13 @@ fn walk(list: &[Node], f: &mut dyn FnMut(&Node)) {
     }
 }
 
-/// Whether `e`, a plain condition, calls a method. `ui!` takes any call for
-/// a possible signal read and builds the `if` as a reactive one.
-fn calls(e: &Expr) -> bool {
+/// Whether `e`, a plain condition, calls a method: `.is_empty()`, or an
+/// event's `.is_set()`. `ui!` takes any call for a possible signal read and
+/// builds the `if` as a reactive one.
+fn calls(e: &Expr, def: &Definition) -> bool {
+    let event = |x: &Expr| matches!(x, Expr::Prop(p) if def.prop(p).is_some_and(|d| matches!(d.ty, PropType::Event(_))));
     let mut found = false;
-    e.walk(&mut |x| found |= matches!(x, Expr::IsEmpty(_)));
+    e.walk(&mut |x| found |= matches!(x, Expr::IsEmpty(_)) || matches!(x, Expr::IsSet(inner) if event(inner)));
     found
 }
 
@@ -308,12 +319,12 @@ struct Sc {
     /// Optional props read inside `if let Some(p) = p`, where `p` is the
     /// value.
     set: Vec<String>,
-    /// Inside a handler, which may pass an unset optional on.
-    handler: bool,
+    /// The loop items again, each with the list prop it comes from.
+    loops: Loops,
     /// An operand of a plain comparison, which borrows an item it reads.
     in_place: bool,
-    /// Inside a handler: its parameters, by position.
-    args: usize,
+    /// Inside a handler: what the event it answers carries.
+    incoming: Option<Incoming>,
 }
 
 impl Sc {
@@ -332,7 +343,7 @@ struct Gen<'a> {
     /// Enums and structs the props need, in order.
     items: Vec<String>,
     /// Hand-written fns the handlers call, with their parameter types.
-    slot_fns: BTreeMap<String, Vec<String>>,
+    slot_fns: BTreeMap<String, Vec<RustType>>,
     /// `ui!` tag → the component path it names, so two can't share a tag.
     tags: BTreeMap<String, String>,
     /// Prop name → its Rust type, without the `Option`.
@@ -514,9 +525,12 @@ impl Gen<'_> {
 
     fn param(&mut self, p: &PropDecl) -> Option<String> {
         let at = format!("prop `{}`", p.name);
-        if !names::is_ident(&p.name) || p.name.starts_with("arg") && p.name[3..].chars().all(|c| c.is_ascii_digit()) {
-            self.err(&at, "the name must be a snake_case identifier other than `argN` (handler parameters)");
+        if !names::is_ident(&p.name) || p.name == "payload" {
+            self.err(&at, "the name must be a snake_case identifier other than `payload` (what a handler is given)");
             return None;
+        }
+        if let PropType::Event(args) = &p.ty {
+            return self.event(p, args, &at);
         }
         if p.min.is_some() || p.max.is_some() {
             self.err(&at, "`min`/`max` have no `#[prop]` form, so they wouldn't survive the trip through Rust");
@@ -535,7 +549,7 @@ impl Gen<'_> {
         let mut attrs: Vec<String> = Vec::new();
         if let Some(d) = &p.default {
             attrs.push(format!("default = {}", self.default_value(p, d, &inner, &at)?));
-        } else if !p.optional && matches!(p.ty, PropType::Slot | PropType::Event(_)) {
+        } else if !p.optional && p.ty == PropType::Slot {
             attrs.push("required".into());
         }
         match reach(self.def, p, self.p.manifest) {
@@ -543,12 +557,6 @@ impl Gen<'_> {
             Reach::MarkedReactive => attrs.push("reactive".into()),
             Reach::MarkedStatic => attrs.push("static".into()),
             Reach::Handle | Reach::Part => {}
-        }
-        if let Some(u) = &p.updates {
-            if !names::is_ident(u) {
-                self.err(&at, format!("`updates` names `{u}`, not an identifier"));
-            }
-            attrs.push(format!("updates = {u}"));
         }
         if p.label {
             attrs.push("label".into());
@@ -558,13 +566,85 @@ impl Gen<'_> {
                 attrs.push(format!("tone_group = {}", names::string(group)));
             }
         }
-        let mut out = String::new();
-        for line in p.doc.lines() {
-            out.push_str(&doc_line("    ", line));
+        Some(param_line(p, &attrs, &p.name, &ty))
+    }
+
+    /// `#[prop(updates = checked)] change: Event<bool>`. An event whose name
+    /// lacks `on_` keeps the callback type it was written with: `Event`
+    /// would name the prop `on_<name>`.
+    fn event(&mut self, p: &PropDecl, args: &[PropType], at: &str) -> Option<String> {
+        let mut attrs: Vec<String> = Vec::new();
+        if p.default.is_some() {
+            self.err(at, "an event has no default; one nobody binds does nothing");
         }
-        let attr = if attrs.is_empty() { String::new() } else { format!("#[prop({})] ", attrs.join(", ")) };
-        out.push_str(&format!("    {attr}{}: {ty},\n", p.name));
-        Some(out)
+        if !p.optional {
+            attrs.push("required".into());
+        }
+        if let Some(u) = &p.updates {
+            if !names::is_ident(u) {
+                self.err(at, format!("`updates` names `{u}`, not an identifier"));
+            }
+            attrs.push(format!("updates = {u}"));
+        }
+        if !p.args.is_empty() {
+            if let Some(bad) = p.args.iter().find(|a| !names::is_ident(a)) {
+                self.err(at, format!("the argument name `{bad}` is not an identifier"));
+            }
+            attrs.push(format!("args({})", p.args.join(", ")));
+        }
+        let mut tys = Vec::new();
+        for (i, a) in args.iter().enumerate() {
+            tys.push(self.payload_type(p, a, i, at)?);
+        }
+        let ty = if p.name.starts_with("on_") {
+            self.import_surface("Event");
+            match tys.as_slice() {
+                [one] => format!("Event<{one}>"),
+                many => format!("Event<({})>", many.join(", ")),
+            }
+        } else {
+            self.imports.add("std::rc::Rc");
+            let callback = format!("Rc<dyn Fn({})>", tys.join(", "));
+            if p.optional { format!("Option<{callback}>") } else { callback }
+        };
+        self.props.insert(p.name.clone(), ty.clone());
+        Some(param_line(p, &attrs, &param_name(self.def, &p.name), &ty))
+    }
+
+    /// The Rust type of argument `i` of the event `p`, declaring it here when
+    /// no value gives it one.
+    fn payload_type(&mut self, p: &PropDecl, ty: &PropType, i: usize, at: &str) -> Option<String> {
+        let own = own_type(self.def, &p.name, i);
+        let Some(t) = payload(&self.p.definitions, self.def, &p.name, i) else {
+            return match ty {
+                PropType::List(item) => {
+                    let of = format!("{own}Item");
+                    if let PropType::Record(fields) = &**item {
+                        self.record_struct(&of, fields, "One item of what", at)?;
+                        return Some(format!("Vec<{of}>"));
+                    }
+                    Some(format!("Vec<{}>", self.value_type(item, &of, at)?))
+                }
+                other => self.value_type(other, &own, at),
+            };
+        };
+        if t.name != own {
+            return Some(self.type_name(&t));
+        }
+        match ty {
+            PropType::Record(fields) => self.record_struct(&own, fields, "What", at)?,
+            PropType::Choice(keys) => self.choice_enum(&own, keys, None, "", at)?,
+            _ => {}
+        }
+        Some(own)
+    }
+
+    /// `t` as this module names it, imported when another declares it.
+    fn type_name(&mut self, t: &RustType) -> String {
+        if let Some(owner) = t.owner.as_ref().filter(|o| **o != self.def.name) {
+            self.imports.add(&format!("super::{}::{}", names::snake_case(owner), t.name));
+        }
+        t.name.clone()
     }
 
     /// A prop's Rust type (without `Option`), generating the enum or
@@ -595,7 +675,7 @@ impl Gen<'_> {
             PropType::List(inner) => match &**inner {
                 PropType::Record(fields) => {
                     let ty = format!("{owner}Item");
-                    self.record_struct(&ty, fields, at)?;
+                    self.record_struct(&ty, fields, "One item of", at)?;
                     format!("Vec<{ty}>")
                 }
                 PropType::Choice(keys) => {
@@ -605,14 +685,6 @@ impl Gen<'_> {
                 }
                 other => format!("Vec<{}>", self.value_type(other, &format!("{owner}Item"), at)?),
             },
-            PropType::Event(args) => {
-                let mut tys = Vec::new();
-                for (i, a) in args.iter().enumerate() {
-                    tys.push(self.value_type(a, &format!("{owner}Arg{i}"), at)?);
-                }
-                self.imports.add("std::rc::Rc");
-                format!("Rc<dyn Fn({})>", tys.join(", "))
-            }
             PropType::Slot => self.import_surface("Element"),
             PropType::Children => format!("Vec<{}>", self.import_surface("Element")),
             other => self.value_type(other, &owner, at)?,
@@ -683,7 +755,8 @@ impl Gen<'_> {
         Some(())
     }
 
-    fn record_struct(&mut self, ty: &str, fields: &BTreeMap<String, PropType>, at: &str) -> Option<()> {
+    /// A struct for a record; `what` starts its doc line.
+    fn record_struct(&mut self, ty: &str, fields: &BTreeMap<String, PropType>, what: &str, at: &str) -> Option<()> {
         let mut lines = Vec::new();
         for (name, fty) in fields {
             if !names::is_ident(name) {
@@ -699,8 +772,9 @@ impl Gen<'_> {
         }
         self.import_surface("IdealystSchema");
         self.items.push(format!(
-            "/// One item of [`{}`]'s list.\n#[derive(Clone, Debug, PartialEq, IdealystSchema)]\npub struct {ty} {{\n{}\n}}",
+            "/// {what} [`{}`]{}.\n#[derive(Clone, Debug, PartialEq, IdealystSchema)]\npub struct {ty} {{\n{}\n}}",
             self.def.name,
+            if what == "One item of" { "'s list" } else { "'s event carries" },
             lines.join("\n")
         ));
         Some(())
@@ -798,15 +872,16 @@ impl Gen<'_> {
             }
             NodeKind::If => {
                 let cond = n.cond.as_ref().expect("an if node");
-                // `if let` on a slot or an event is a plain one.
+                // `if let` on a slot is a plain one.
                 let set = match cond {
                     Expr::IsSet(inner) => match &**inner {
-                        Expr::Prop(p) if sc.item(p).is_none() && self.decl(p).is_some_and(|d| d.optional) => Some(p.clone()),
+                        // An `Event` says so itself: `remove.is_set()`.
+                        Expr::Prop(p) if sc.item(p).is_none() && self.decl(p).is_some_and(|d| d.optional && !is_event(d)) => Some(p.clone()),
                         _ => None,
                     },
                     _ => None,
                 };
-                let live = self.live(cond, sc) || calls(cond);
+                let live = self.live(cond, sc) || calls(cond, self.def);
                 let mut then_sc = sc.clone();
                 let head = match &set {
                     Some(p) => {
@@ -885,8 +960,8 @@ impl Gen<'_> {
                     self.err(&at, "a `for` names its item with `as`");
                     return Vec::new();
                 };
-                if !names::is_ident(&item) || self.decl(&item).is_some() {
-                    self.err(&at, format!("the item name `{item}` must be an identifier that isn't a prop"));
+                if !names::is_ident(&item) || self.decl(&item).is_some() || item == "payload" {
+                    self.err(&at, format!("the item name `{item}` must be an identifier that isn't a prop or `payload`"));
                 }
                 let item_ty = match each {
                     Expr::Prop(p) => match self.decl(p).map(|d| d.ty.clone()) {
@@ -908,6 +983,9 @@ impl Gen<'_> {
                 let each_s = self.expr(each, &Want::Any, sc, &at);
                 let mut inner = sc.clone();
                 inner.items.push((item.clone(), item_ty));
+                if let Expr::Prop(p) = each {
+                    inner.loops.push((item.clone(), p.clone()));
+                }
                 let key = n.key.as_ref().map(|k| format!(", key = {}", self.expr(k, &Want::Any, &inner, &at))).unwrap_or_default();
                 let mut out = vec![format!("{pad}for {item} in {each_s}{key} {{")];
                 out.extend(self.taking(|g| {
@@ -961,7 +1039,7 @@ impl Gen<'_> {
             };
             let s = match &prop.kind {
                 PropKind::Style => self.binding(v, sc, &pat),
-                PropKind::Event { args } => self.handler(v, Some(args.len()), sc, &pat),
+                PropKind::Event { args } => self.handler(v, Incoming::primitive(args), sc, &pat),
                 kind => {
                     let want = match kind {
                         PropKind::Choice { of } => Want::Variant(of.clone()),
@@ -1091,8 +1169,14 @@ impl Gen<'_> {
                 continue;
             }
             let s = match decl.map(|d| &d.ty) {
-                Some(PropType::Event(args)) => self.handler(v, Some(args.len()), sc, &pat),
-                None if pname.starts_with("on_") => self.handler(v, None, sc, &pat),
+                Some(PropType::Event(_)) => {
+                    if !pname.starts_with("on_") {
+                        self.err(&pat, format!("a call can't bind the event `{pname}` of `{name}`: name it `on_{pname}`"));
+                    }
+                    let incoming = target.map(|d| Incoming::of(&self.p.definitions, d, pname)).unwrap_or_default();
+                    self.handler(v, incoming, sc, &pat)
+                }
+                None if pname.starts_with("on_") => self.handler(v, Incoming::default(), sc, &pat),
                 ty => {
                     let want = match (ty, target) {
                         (Some(PropType::Choice(_)), Some(d)) => {
@@ -1192,9 +1276,9 @@ impl Gen<'_> {
 
     // ---- handlers ---------------------------------------------------
 
-    /// An event prop's value. `arity` is the event's argument count when
-    /// known.
-    fn handler(&mut self, v: &Json, arity: Option<usize>, sc: &Sc, at: &str) -> String {
+    /// An event prop's value, as the data `#[component(declarative)]` wraps
+    /// in `handler!`. `incoming` is what the event carries.
+    fn handler(&mut self, v: &Json, incoming: Incoming, sc: &Sc, at: &str) -> String {
         let list = match Action::parse_list(v) {
             Ok(l) => l,
             Err(e) => {
@@ -1202,47 +1286,38 @@ impl Gen<'_> {
                 return String::new();
             }
         };
-        if list.len() > 1 {
-            self.err(at, "more than one action: a handler is one call, so split the work into a registered action or a hand-written fn");
-            return String::new();
-        }
-        let used = list.first().map(max_arg).unwrap_or(0);
-        let n = match arity {
-            Some(a) if used > a => {
-                self.err(at, format!("reads argument {} of an event that has {a}", used - 1));
+        let used = list.iter().map(max_arg).max().unwrap_or(0);
+        let mut incoming = incoming;
+        match incoming.arity {
+            Some(n) if used > n => {
+                self.err(at, format!("reads argument {} of an event that has {n}", used - 1));
                 return String::new();
             }
-            Some(a) => a,
-            None => used,
-        };
-        let Some(action) = list.first() else {
-            return format!("{} {{}}", params(n, 0));
-        };
-        // An event passed straight through: `on_click = on_remove`.
-        if let Action::Emit { event, args } = action {
-            if let Some(PropType::Event(own)) = self.decl(event).map(|d| &d.ty) {
-                let through = args.len() == own.len() && args.iter().enumerate().all(|(i, a)| *a == Expr::Arg { index: i, field: None });
-                if through && arity.is_none_or(|a| a == own.len()) {
-                    return event.clone();
-                }
-            }
+            Some(_) => {}
+            // Not described by the design: as many as it reads, and maybe more.
+            None => incoming.args.resize(used, None),
         }
-        let inner = Sc { args: n, handler: true, ..sc.clone() };
-        let call = match action {
-            Action::Emit { event, args } => {
-                if !matches!(self.decl(event).map(|d| &d.ty), Some(PropType::Event(_))) {
-                    self.err(at, format!("emits `{event}`, which is not an event prop of `{}`", self.def.name));
-                    return String::new();
-                }
-                format!("{event}({})", self.args(args, &inner, at))
-            }
+        let sc = Sc { incoming: Some(incoming), ..sc.clone() };
+        let actions: Vec<String> = list.iter().map(|a| self.action(a, &sc, at)).collect();
+        // One action in a list stays in one, as the design wrote it.
+        if v.is_array() {
+            format!("[{}]", actions.join(", "))
+        } else {
+            actions.join(", ")
+        }
+    }
+
+    fn action(&mut self, action: &Action, sc: &Sc, at: &str) -> String {
+        match action {
+            Action::Emit { event, args } => self.emit(event, args, sc, at),
             Action::Navigate(route) => {
-                self.slot_fns.insert("navigate".into(), vec!["&str".into()]);
+                self.callable("navigate", sc, at);
+                self.slot_fns.insert("navigate".into(), vec![RustType::plain("&str")]);
                 format!("navigate({})", names::string(route))
             }
             Action::OpenUrl(e) => {
-                self.import_surface("open_url");
-                format!("open_url({})", self.expr(e, &Want::Any, &inner, at))
+                self.callable("open_url", sc, at);
+                format!("open_url({})", self.argument(e, &Want::Any, sc, at))
             }
             Action::Registered { name, args } => {
                 let segs: Vec<&str> = name.split('.').collect();
@@ -1252,39 +1327,131 @@ impl Gen<'_> {
                 }
                 self.used_actions.insert(name.clone());
                 self.imports.add("crate::action");
-                format!("action::{}({})", segs.join("::"), self.args(args, &inner, at))
+                format!("action::{}({})", segs.join("::"), self.args(args, sc, at))
             }
-            Action::Call { path: name, args } => {
-                let reserved = ["navigate", "open_url", "action"];
-                if !names::is_ident(name) || reserved.contains(&name.as_str()) || self.decl(name).is_some() {
-                    self.err(at, format!("the hand-written fn `{name}` must be an identifier that isn't a prop, `navigate`, `open_url` or `action`"));
-                    return String::new();
-                }
-                let mut tys = Vec::new();
-                for (i, a) in args.iter().enumerate() {
-                    match self.rust_type(a, &inner) {
-                        Some(t) => tys.push(t),
-                        None => self.err(at, format!("can't tell the Rust type of `{name}`'s argument {i}, for its stub")),
-                    }
-                }
-                if let Some(prev) = self.slot_fns.get(name) {
-                    if *prev != tys {
-                        self.err(at, format!("`{name}` is called with different argument types in two places"));
-                    }
-                }
-                self.slot_fns.insert(name.clone(), tys);
-                format!("{name}({})", self.args(args, &inner, at))
-            }
+            Action::Call { path, args } => self.call(path, args, sc, at),
             Action::Reserved { form, .. } => {
-                self.err(at, format!("the `{form}` action is pass 2 (declarative signals)"));
+                self.err(at, format!("the `{form}` action needs declarative signals (pass 2)"));
+                String::new()
+            }
+        }
+    }
+
+    fn emit(&mut self, event: &str, args: &[Expr], sc: &Sc, at: &str) -> String {
+        let Some(PropType::Event(own)) = self.decl(event).map(|d| d.ty.clone()) else {
+            self.err(at, format!("emits `{event}`, which is not an event prop of `{}`", self.def.name));
+            return String::new();
+        };
+        let name = param_name(self.def, event);
+        if sc.item(&name).is_some() {
+            self.err(at, format!("emits `{event}` inside a loop whose item is named `{name}`"));
+        }
+        let incoming = sc.incoming.clone().unwrap_or_default();
+        // No arguments: the payload passes through as it is, or, when the
+        // event carries nothing, is dropped.
+        if args.is_empty() {
+            if own.is_empty() {
+                return if incoming.arity == Some(0) { name } else { format!("{name}()") };
+            }
+            if let Some(n) = incoming.arity.filter(|n| *n != own.len()) {
+                self.err(at, format!("passes {n} value(s) on to `{event}`, which carries {}; give it `args`", own.len()));
+            }
+            for i in 0..own.len() {
+                self.carries(event, i, &Expr::Arg { index: i, field: None }, sc, at);
+            }
+            return name;
+        }
+        if args.len() != own.len() {
+            self.err(at, format!("gives `{event}` {} argument(s), and it carries {}", args.len(), own.len()));
+            return String::new();
+        }
+        let mut out = Vec::new();
+        for (i, a) in args.iter().enumerate() {
+            let want = match self.carries(event, i, a, sc, at) {
+                Some(t) if t.name == "i32" => Want::Int,
+                Some(t) if t.owner.is_some() && matches!(own[i], PropType::Choice(_)) => {
+                    // Named here only where a key is written out.
+                    let mut keyed = false;
+                    a.walk(&mut |x| keyed |= matches!(x, Expr::Lit(Literal::Choice(_))));
+                    Want::Choice(if keyed { self.type_name(&t) } else { t.name })
+                }
+                _ => Want::Any,
+            };
+            out.push(self.argument(a, &want, sc, at));
+        }
+        format!("{name}({})", out.join(", "))
+    }
+
+    /// The type argument `i` of the own event `event` carries, reporting `e`
+    /// when it is a value of another one: the format compares shapes and
+    /// Rust compares names.
+    fn carries(&mut self, event: &str, i: usize, e: &Expr, sc: &Sc, at: &str) -> Option<RustType> {
+        let want = payload(&self.p.definitions, self.def, event, i)?;
+        let got = typed(&self.p.definitions, self.def, e, &sc.loops, sc.incoming.as_ref()?);
+        if let Some((_, got)) = got.filter(|(_, got)| *got != want) {
+            self.err(
+                at,
+                format!("gives a Rust `{}` to `{event}`, which carries a `{}`; use an event of its own for each", got.name, want.name),
+            );
+        }
+        Some(want)
+    }
+
+    fn call(&mut self, path: &str, args: &[Expr], sc: &Sc, at: &str) -> String {
+        let segs: Vec<&str> = path.split("::").collect();
+        if let [name] = segs.as_slice() {
+            if !names::is_ident(name) || ["navigate", "open_url", "action", "payload"].contains(name) {
+                self.err(at, format!("the hand-written fn `{name}` must be an identifier other than `navigate`, `open_url`, `action` and `payload`"));
                 return String::new();
             }
-        };
-        format!("{} {call}", params(n, used))
+            self.callable(name, sc, at);
+            let mut tys = Vec::new();
+            for (i, a) in args.iter().enumerate() {
+                match self.rust_type(a, sc) {
+                    Some(t) => tys.push(t),
+                    None => self.err(at, format!("can't tell the Rust type of `{name}`'s argument {i}, for its stub")),
+                }
+            }
+            if self.slot_fns.get(*name).is_some_and(|prev| *prev != tys) {
+                self.err(at, format!("`{name}` is called with different argument types in two places"));
+            }
+            self.slot_fns.insert(name.to_string(), tys);
+            return format!("{name}({})", self.args(args, sc, at));
+        }
+        // `app::` is the project, whatever its crate is called.
+        let (root, rest) = if segs[0] == "app" { ("crate", &segs[1..]) } else { (segs[0], &segs[1..]) };
+        if root == "action" || !rest.iter().all(|s| names::is_ident(s)) || (root != "crate" && !names::is_ident(root)) {
+            self.err(at, format!("`{path}` is not the path of a function: identifiers joined by `::`, the project's own under `app::`"));
+            return String::new();
+        }
+        format!("{root}::{}({})", rest.join("::"), self.args(args, sc, at))
+    }
+
+    /// Report a prop or a loop item that hides the function `name`.
+    fn callable(&mut self, name: &str, sc: &Sc, at: &str) {
+        if self.decl(name).is_some() || sc.item(name).is_some() {
+            self.err(at, format!("calls `{name}` where a prop or a loop item has that name; rename one"));
+        }
     }
 
     fn args(&mut self, args: &[Expr], sc: &Sc, at: &str) -> String {
-        args.iter().map(|a| self.expr(a, &Want::Any, sc, at)).collect::<Vec<_>>().join(", ")
+        args.iter().map(|a| self.argument(a, &Want::Any, sc, at)).collect::<Vec<_>>().join(", ")
+    }
+
+    /// An argument of a handler's call: the payload, a field of it, or a
+    /// value.
+    fn argument(&mut self, e: &Expr, want: &Want, sc: &Sc, at: &str) -> String {
+        let Expr::Arg { index, field } = e else { return self.expr(e, want, sc, at) };
+        let several = sc.incoming.as_ref().is_some_and(|i| i.arity.unwrap_or(i.args.len()) > 1);
+        match field {
+            None if several => format!("payload.{index}"),
+            None => "payload".into(),
+            Some(f) if several || !names::is_ident(f) => {
+                self.err(at, format!("reads the field `{f}` of one of several values; call a function with the value instead"));
+                String::new()
+            }
+            Some(f) => format!("payload.{f}"),
+        }
     }
 
     // ---- expressions ------------------------------------------------
@@ -1341,39 +1508,17 @@ impl Gen<'_> {
     }
 
     /// `e`'s Rust type, for a hand-written fn's stub.
-    fn rust_type(&self, e: &Expr, sc: &Sc) -> Option<String> {
+    fn rust_type(&self, e: &Expr, sc: &Sc) -> Option<RustType> {
+        let incoming = sc.incoming.clone().unwrap_or_default();
+        if let Some((_, t)) = typed(&self.p.definitions, self.def, e, &sc.loops, &incoming) {
+            return Some(t);
+        }
         Some(match e {
-            Expr::Lit(Literal::Text(_)) | Expr::Template(_) => "String".into(),
-            Expr::Lit(Literal::Number(_)) => "f32".into(),
-            Expr::Lit(Literal::Bool(_)) => "bool".into(),
-            Expr::Prop(p) => {
-                let t = self.props.get(p)?.clone();
-                if self.decl(p)?.optional {
-                    format!("Option<{t}>")
-                } else {
-                    t
-                }
-            }
-            Expr::Item { name, field } => match (sc.item(name)?, field) {
-                (ItemTy::Choice(t), None) | (ItemTy::Plain(t), None) => t.clone(),
-                (ItemTy::Record(prop), None) => format!("{}{}Item", self.def.name, names::pascal_case(prop)),
-                (ItemTy::Record(prop), Some(f)) => match &self.decl(prop)?.ty {
-                    PropType::List(inner) => match &**inner {
-                        PropType::Record(fields) => match fields.get(f)? {
-                            PropType::Text => "String".into(),
-                            PropType::Bool => "bool".into(),
-                            PropType::Number => "f32".into(),
-                            PropType::Choice(_) => format!("{}{}Item{}", self.def.name, names::pascal_case(prop), names::pascal_case(f)),
-                            _ => return None,
-                        },
-                        _ => return None,
-                    },
-                    _ => return None,
-                },
-                _ => return None,
-            },
-            Expr::Not(_) | Expr::And(_) | Expr::Or(_) | Expr::Eq(..) | Expr::Ne(..) | Expr::IsSet(_) | Expr::IsEmpty(_) => "bool".into(),
-            Expr::Select(_, a, _) => self.rust_type(a, sc)?,
+            Expr::Lit(Literal::Text(_)) => RustType::plain("String"),
+            Expr::Lit(Literal::Number(_)) => RustType::plain("f32"),
+            Expr::Lit(Literal::Bool(_)) => RustType::plain("bool"),
+            Expr::Prop(p) => RustType::plain(self.props.get(p)?),
+            Expr::Select(_, a, b) => self.rust_type(a, sc).or_else(|| self.rust_type(b, sc))?,
             _ => return None,
         })
     }
@@ -1410,7 +1555,7 @@ impl Gen<'_> {
 
     /// Report the optional prop `p` read as a value where it may be unset.
     fn needs_value(&mut self, p: &str, sc: &Sc, at: &str) {
-        if !sc.handler && self.decl(p).is_some_and(|d| d.optional) && !sc.set.iter().any(|s| s == p) {
+        if self.decl(p).is_some_and(|d| d.optional) && !sc.set.iter().any(|s| s == p) {
             self.err(at, format!("reads the optional prop `{p}` where it may be unset; put the node in an `if` on `is_set` of `{p}`"));
         }
     }
@@ -1517,7 +1662,7 @@ impl Gen<'_> {
                 // The row holds its item by value, so a second read of a
                 // type that isn't `Copy` needs its own.
                 let copy = self.is_copy(name, field.as_deref(), sc);
-                if !copy && !sc.handler {
+                if !copy {
                     self.item_read(name, field.as_deref(), false, at);
                 }
                 if sc.in_place || copy {
@@ -1526,15 +1671,9 @@ impl Gen<'_> {
                     format!("{read}.clone()")
                 }
             }
-            Expr::Arg { field: Some(_), .. } => {
-                self.err(at, "a record argument's field has no Rust spelling yet");
+            Expr::Arg { .. } => {
+                self.err(at, "a payload inside a larger value: an argument is the payload, a field of it, or a value without it. Call a function with it instead");
                 String::new()
-            }
-            Expr::Arg { index: i, field: None } => {
-                if *i >= sc.args {
-                    self.err(at, format!("reads argument {i} outside a handler that has it"));
-                }
-                format!("arg{i}")
             }
             Expr::Template(_) => {
                 self.err(at, "a template outside `text`: f-strings are `text` content only");
@@ -1563,7 +1702,11 @@ impl Gen<'_> {
                     if sc.set.contains(p) {
                         self.err(at, format!("tests `{p}` again where it is already known to be set; drop the inner test"));
                     }
-                    format!("{p}.is_some()")
+                    if self.decl(p).is_some_and(is_event) {
+                        format!("{}.is_set()", param_name(self.def, p))
+                    } else {
+                        format!("{p}.is_some()")
+                    }
                 }
                 x => format!("{}.is_some()", self.atom(x, &Want::Any, sc, at)),
             },
@@ -1648,16 +1791,33 @@ impl Gen<'_> {
     // ---- the slot module --------------------------------------------
 
     fn slots_file(&self) -> File {
+        let mut imports = Imports::default();
+        let surface = self.surface();
+        if self.slot_fns.keys().any(|n| n != "navigate") {
+            imports.add(&format!("{surface}::declarative_fn"));
+        }
+        for ty in self.slot_fns.values().flatten() {
+            match (&ty.owner, ty.name.as_str()) {
+                (Some(owner), name) if *owner != self.def.name => imports.add(&format!("super::{}::{name}", names::snake_case(owner))),
+                (None, "IconData" | "ImageSource") => imports.add(&format!("{surface}::{}", ty.name)),
+                (None, name) if self.p.options.tone_ref.ends_with(&format!("::{name}")) => imports.add(&self.p.options.tone_ref),
+                _ => {}
+            }
+        }
         let mut out = format!(
-            "//! Hand-written functions [`super::{m}`] calls. design-mcp writes this file once, as stubs, and never again: it's yours.\n\n#[allow(unused_imports)]\nuse super::{m}::*;\n",
+            "//! Hand-written functions [`super::{m}`] calls. design-mcp writes this file once, as stubs, and never again: it's yours.\n\n",
             m = self.module
         );
+        for line in imports.lines() {
+            out.push_str(&format!("{line}\n"));
+        }
+        out.push_str(&format!("#[allow(unused_imports)]\nuse super::{}::*;\n", self.module));
         for (name, tys) in &self.slot_fns {
-            let params: Vec<String> = tys.iter().enumerate().map(|(i, t)| format!("_arg{i}: {t}")).collect();
+            let params: Vec<String> = tys.iter().enumerate().map(|(i, t)| format!("_arg{i}: {}", t.name)).collect();
             let doc = if name == "navigate" {
                 "/// Go to the app route with this id (`\"back\"` goes back).".to_string()
             } else {
-                format!("/// Called by [`super::{}::{}`].", self.module, self.def.name)
+                format!("/// Called by [`super::{}::{}`].\n#[declarative_fn]", self.module, self.def.name)
             };
             out.push_str(&format!("\n{doc}\npub fn {name}({}) {{\n    todo!(\"{name}\")\n}}\n", params.join(", ")));
         }
@@ -1665,10 +1825,20 @@ impl Gen<'_> {
     }
 }
 
-/// `move |arg0, _|`: `n` parameters, the first `used` read by name.
-fn params(n: usize, used: usize) -> String {
-    let ps: Vec<String> = (0..n).map(|i| if i < used { format!("arg{i}") } else { "_".into() }).collect();
-    format!("move |{}|", ps.join(", "))
+/// One parameter, with its docs.
+fn param_line(p: &PropDecl, attrs: &[String], name: &str, ty: &str) -> String {
+    let mut out = String::new();
+    for line in p.doc.lines() {
+        out.push_str(&doc_line("    ", line));
+    }
+    let attr = if attrs.is_empty() { String::new() } else { format!("#[prop({})] ", attrs.join(", ")) };
+    out.push_str(&format!("    {attr}{name}: {ty},\n"));
+    out
+}
+
+/// Whether `p` is an `Event` in the generated Rust.
+fn is_event(p: &PropDecl) -> bool {
+    matches!(p.ty, PropType::Event(_)) && p.name.starts_with("on_")
 }
 
 /// One more than the highest argument index `a` reads.
@@ -1776,11 +1946,6 @@ mod tests {
                 {"id":"b","c":"x::Button","native":true,"props":{"size":{"choice":"md"}}}]}"#,
             "has no Rust type to spell it with",
         );
-        refused(
-            r#"{"format":3,"kind":"component","name":"A","props":[],"body":[
-                {"id":"p","c":"pressable","props":{"on_click":[{"navigate":"a"},{"navigate":"b"}]}}]}"#,
-            "more than one action",
-        );
     }
 
     /// A sheet that reads a `{tone}` template has no compilable
@@ -1810,6 +1975,65 @@ mod tests {
         assert!(text.contains("pub enum ChipSize {\n    Sm,\n    #[default]\n    Md,\n}"), "{text}");
         assert!(text.contains("axis tone { #[default] plain, loud }"), "{text}");
         assert!(text.contains("view(style = ChipStyles::root().set(tone))"), "{text}");
+    }
+
+    /// The short name of an event is used only where nothing else has it, and
+    /// an event declared without `on_` stays a callback prop, whose name
+    /// `Event` would change.
+    #[test]
+    fn an_event_takes_the_short_name_when_it_is_free() {
+        let event = |name: &str| format!(r#"{{"name":"{name}","type":{{"event":["text"]}},"optional":true}}"#);
+        let text = body_of(
+            &[event("on_change"), event("on_open"), event("on_type"), event("on_save"), event("on_tag"), event("on_navigate"), event("pick"),
+              r#"{"name":"open","type":"bool"},{"name":"tags","type":{"list":"text"}}"#.into()].join(","),
+            r#"{"id":"a","c":"pressable","props":{"on_click":[{"call":"save"},{"emit":"pick","args":[{"text":"x"}]}]}},
+               {"id":"f","for":{"prop":"tags"},"as":"tag","body":[]}"#,
+        )
+        .unwrap();
+        for line in [
+            "    change: Event<String>,",
+            "    on_open: Event<String>,",
+            "    on_type: Event<String>,",
+            "    on_save: Event<String>,",
+            "    on_tag: Event<String>,",
+            "    on_navigate: Event<String>,",
+            "    pick: Option<Rc<dyn Fn(String)>>,",
+            "pressable(on_click = [save(), pick(\"x\")])",
+        ] {
+            assert!(text.contains(line), "{line} in\n{text}");
+        }
+    }
+
+    /// What a handler can't be written as is refused by name, never written
+    /// as code that doesn't compile.
+    #[test]
+    fn handlers_with_no_rust_spelling_are_refused() {
+        let events = r#"{"name":"rows","type":{"list":{"record":{"id":"text"}}},"default":{"list":[]}},
+            {"name":"count","type":"number","integer":true},{"name":"save","type":"text"},{"name":"nick","type":"text","optional":true},
+            {"name":"on_pick","type":{"event":[{"record":{"id":"text"}}]}},{"name":"on_count","type":{"event":["number"]},"updates":"count"},
+            {"name":"on_flag","type":{"event":["bool"]}},{"name":"on_text","type":{"event":["text"]}}"#;
+        let refused = |control: &str, handler: &str, why: &str| {
+            let e = body_of(events, &format!(r#"{{"id":"a","c":"{control}","props":{{{handler}}}}}"#)).expect_err(handler);
+            assert!(e.contains(why), "{e}");
+        };
+        refused("toggle", r#""on_change":{"emit":"on_flag","args":[{"not":{"arg":0}}]}"#, "a payload inside a larger value");
+        refused("slider", r#""on_change":{"emit":"on_count"}"#, "gives a Rust `f32` to `on_count`, which carries a `i32`");
+        refused("pressable", r#""on_click":{"call":"save"}"#, "calls `save` where a prop or a loop item has that name");
+        refused("pressable", r#""on_click":{"call":"action::x"}"#, "is not the path of a function");
+        refused("pressable", r#""on_click":{"emit":"on_text","args":[{"prop":"nick"}]}"#, "reads the optional prop `nick`");
+        refused("pressable", r#""on_click":{"toggle":{"state":"open"}}"#, "pass 2");
+    }
+
+    /// Two components that place each other and pass an event on still end
+    /// with a type.
+    #[test]
+    fn events_passed_around_in_a_circle_have_a_type() {
+        let text = body_of(
+            r#"{"name":"on_pick","type":{"event":[{"record":{"id":"text"}}]},"optional":true}"#,
+            r#"{"id":"a","c":"app::A","props":{"on_pick":{"emit":"on_pick"}}}"#,
+        )
+        .unwrap();
+        assert!(text.contains("pick: Event<AOnPickArg0>,") && text.contains("A(on_pick = pick)"), "{text}");
     }
 
     /// A definition of `props` and `body`, generated.

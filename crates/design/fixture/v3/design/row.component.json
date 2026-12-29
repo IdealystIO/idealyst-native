@@ -1,0 +1,48 @@
+{
+  "format": 3, "kind": "component", "name": "Row",
+  "doc": "A row with every kind of handler a definition has.",
+  "uses": ["toast.show"],
+  "props": [
+    { "name": "id", "type": "text", "default": {"text": ""} },
+    { "name": "checked", "type": "bool", "default": {"bool": false} },
+    { "name": "open", "type": "bool", "default": {"bool": false} },
+    { "name": "url", "type": "text", "default": {"text": "https://example.com"} },
+    { "name": "on_change", "type": {"event": ["bool"]}, "updates": "checked", "optional": true, "doc": "Checked or not." },
+    { "name": "on_remove", "type": {"event": []}, "optional": true },
+    { "name": "on_open", "type": {"event": []}, "optional": true },
+    { "name": "on_save", "type": {"event": ["text"]} },
+    { "name": "on_rename", "type": {"event": ["text", "text"]}, "args": ["id", "name"], "optional": true },
+    { "name": "on_picked", "type": {"event": [{"record": {"id": "text", "kind": {"choice": ["file", "folder"]}, "label": "text"}}]}, "optional": true },
+    { "name": "on_moved", "type": {"event": ["number", "number"]}, "args": ["x", "y"], "optional": true }
+  ],
+  "body": [
+    { "id": "root", "c": "view", "children": [
+      { "id": "remove_if", "if": {"is_set": {"prop": "on_remove"}}, "then": [
+        { "id": "remove", "c": "pressable", "props": { "a11y_label": {"text": "Remove"}, "on_click": {"emit": "on_remove"} } } ] },
+      { "id": "open_if", "if": {"and": [{"prop": "open"}, {"not": {"is_set": {"prop": "on_remove"}}}]}, "then": [
+        { "id": "open", "c": "pressable", "props": { "a11y_label": {"text": "Open"}, "on_click": {"emit": "on_open"} } } ] },
+      { "id": "flip", "c": "pressable", "props": { "a11y_label": {"text": "Flip"}, "on_click": {"emit": "on_change", "args": [{"not": {"prop": "checked"}}]} } },
+      { "id": "toggle", "c": "toggle", "props": { "value": {"prop": "checked"}, "on_change": {"emit": "on_change"} } },
+      { "id": "toggle_mapped", "c": "toggle", "props": { "value": {"prop": "checked"}, "on_change": {"emit": "on_change", "args": [{"arg": 0}]} } },
+      { "id": "toggle_drop", "c": "toggle", "props": { "value": {"prop": "checked"}, "on_change": {"emit": "on_remove"} } },
+      { "id": "name", "c": "text_input", "props": { "value": {"prop": "id"}, "on_change": {"emit": "on_rename", "args": [{"prop": "id"}, {"arg": 0}]} } },
+      { "id": "save", "c": "pressable", "props": { "on_click": {"call": "save", "args": [{"prop": "id"}]} } },
+      { "id": "archive", "c": "pressable", "props": { "on_click": {"call": "app::actions::archive", "args": [{"prop": "id"}, {"bool": true}]} } },
+      { "id": "settings", "c": "pressable", "props": { "on_click": {"navigate": "settings"} } },
+      { "id": "help", "c": "pressable", "props": { "on_click": {"open_url": {"prop": "url"}} } },
+      { "id": "toast", "c": "pressable", "props": { "on_click": {"action": "toast.show", "args": [{"text": "Saved"}]} } },
+      { "id": "several", "c": "pressable", "props": { "a11y_label": {"text": "Finish"}, "on_click": [{"call": "save", "args": [{"prop": "id"}]}, {"emit": "on_save", "args": [{"prop": "id"}]}, {"emit": "on_remove"}] } },
+      { "id": "one", "c": "pressable", "props": { "on_click": [{"emit": "on_open"}] } },
+      { "id": "picker", "c": "app::Picker", "props": {
+        "move_label": {"text": "Swapped move"},
+        "on_pick": [{"emit": "on_picked"}, {"call": "log_pick", "args": [{"arg": 0}, {"arg": 0, "field": "kind"}]}],
+        "on_kind": {"emit": "on_open"},
+        "on_move": {"emit": "on_moved", "args": [{"arg": 1}, {"arg": 0}]} } },
+      { "id": "picker_ids", "c": "app::Picker", "props": {
+        "move_label": {"text": "Plain move"},
+        "on_pick": {"emit": "on_save", "args": [{"arg": 0, "field": "id"}]},
+        "on_move": {"emit": "on_moved"} } },
+      { "id": "done", "c": "idea_ui::Button", "native": true, "props": { "label": {"text": "Done"}, "on_click": {"emit": "on_remove"} } }
+    ] }
+  ]
+}

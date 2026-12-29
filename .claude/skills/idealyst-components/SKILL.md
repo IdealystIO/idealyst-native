@@ -71,7 +71,7 @@ A file-local, zero-argument `fn phones() -> Element` used once can stay a plain 
 
 ## §9.6 Attach optional callbacks only when present
 
-For an `Event`, draw a control that exists only for it under `if remove.is_set()`. Passed as a value to a primitive's optional handler (`view(on_hover = hover)`), an unset event attaches nothing. The rest of this section is about callback props.
+For an `Event`, draw a control that exists only for it under `if remove.is_set()`. Passed as a value to a primitive's optional handler (`view(on_hover = hover)`), an unset event attaches nothing. In a `#[component(declarative)]` body, bind handlers as data (`on_click = change(checked.not())`, `[save(id), remove]`) and mark each function they call `#[declarative_fn]`; see "Handlers as data" in `docs/component-patterns.md`. The rest of this section is about callback props.
 
 Use `Handler` or `Handler<dyn Fn(String)>` (aliases over `Rc`). For handlers taking references, use `Rc::new`. For owned arguments, construct with `handle(move |value: String| …)` or use `handle(move || …)` for zero arguments during build to capture the owner for state created later. A closure written inline for a handler prop in `ui!` (`on_change = move |id| …`) is made with `handle` and takes its argument types from the prop. For an `Option<Handler>`, attach inside `if let Some(cb) = on_press`. A dummy listener can claim a hit or change event routing. Test the absent case.
 

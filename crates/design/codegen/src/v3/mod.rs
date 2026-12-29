@@ -20,9 +20,7 @@
 //! The generated fn is the §9.2 subset: props are `Reactive` handles and
 //! expressions over them are combinators, so it is ordinary `ui!` and
 //! follows its caller's values (`component.rs`'s "Handles"). The token
-//! module compiles as it is. A definition that declares, passes or calls
-//! an event round-trips but doesn't compile: a handler prop is an
-//! `Rc<dyn Fn>` where a primitive takes a closure (spec D-45, D-46).
+//! module compiles as it is.
 //!
 //! # Names
 //!
@@ -40,6 +38,7 @@
 pub mod names;
 
 mod component;
+mod events;
 mod sheets;
 mod tokens;
 mod value;
