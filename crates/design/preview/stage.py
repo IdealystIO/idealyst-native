@@ -12,7 +12,9 @@ html = index.read_text().replace('<base href="/"', '<base href="./"').replace('"
 # project's assets/ at /assets/), from data: and blob: URLs, and from any
 # https:// address a design names (website builder D-11). Nothing else is
 # fetched: no scripts, frames or connections beyond the page's own origin,
-# and no plain-http images, however deeply a prop nests the URL.
+# and no plain-http images, however deeply a prop nests the URL. No
+# 'unsafe-eval' either: page code goes in a file (frame.js), never through
+# `Function` or `eval`.
 policy = "default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'unsafe-inline' 'self'; img-src 'self' data: blob: https:; font-src 'self' data:"
 guard = f'<meta http-equiv="Content-Security-Policy" content="{policy}">'
 guard += """<script>
@@ -25,10 +27,12 @@ function report(message) {
 const benign = /^ResizeObserver loop (completed with undelivered notifications|limit exceeded)/
 window.addEventListener("error", e => { if (!benign.test(String(e.message))) report(e.message) })
 window.addEventListener("unhandledrejection", e => report(e.reason))
-</script>"""
+</script>
+<script src="./frame.js"></script>"""
 (out / "render.html").write_text(html.replace("<head>", "<head>" + guard))
 shutil.copyfile(source / "shell.html", index)
 shutil.copyfile(source / "preview.js", out / "preview.js")
+shutil.copyfile(source / "frame.js", out / "frame.js")
 
 # design-mcp serves the studio's page at / (the live preview URL stays
 # short); its scripts stay under studio/.

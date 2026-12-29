@@ -11,6 +11,14 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **Format 3 designs draw in the browser again** (`design-preview`,
+  `design-mcp`; #4183). The renderer's frame ran `new Function` for its
+  drawn report and seat background, which the page's Content-Security-Policy
+  refuses, so the studio and `design_preview` answered every format 3 file
+  with "The preview can't start". That script is now `preview/frame.js`; the
+  policy still allows no eval. Package the preview again
+  (`crates/design/preview/package.sh`).
+
 - **`create-in-handler` flags a `Reactive`, and looks into timers and tasks**
   (`lint` minor; #4177). `Reactive::Static` / `Dynamic` / `derive` / `from` /
   `default`, `let x: Reactive<…> = ….into()` and a same-file fn returning

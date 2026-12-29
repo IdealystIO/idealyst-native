@@ -475,6 +475,11 @@ Serve wasm as `application/wasm`. The native vocabulary generator and
 web renderer must use the same checkout. After packaging, exercise the
 installed app with `cargo test -p design-mcp -- --ignored --nocapture`.
 
+The renderer's page (`render.html`) draws uploaded designs, so
+`preview/stage.py` gives it a Content-Security-Policy with no eval:
+`new Function` and `eval` throw there. Page script that `src/web.rs` needs
+goes in `preview/frame.js`, which `stage.py` copies and loads.
+
 Pass an array of objects to `design_edit`, for example
 `"ops":[{"op":"remove","id":"s1"}]`. Quoting the array or an entry
 rejects the entire request before any file changes.
