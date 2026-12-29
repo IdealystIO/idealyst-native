@@ -3,11 +3,11 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.7.0 |
+| Version | 0.7.1 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
-| Design | Section 5.15, UI-1 to UI-14. [Mockups](https://claude.ai/artifact/RXdJ47HGou1fhTAhJtZvxt) |
+| Design | Section 5.15, UI-1 to UI-14, approved (D-58); built by WP-ST1 to WP-ST5 and WP-X9 (12.2c). [Mockups](https://claude.ai/artifact/RXdJ47HGou1fhTAhJtZvxt) |
 
 This is an architecture spec. It leads with the model and the spike
 evidence; the work breakdown (section 12) uses the tech-spec layout.
@@ -29,6 +29,9 @@ Q-11; declarative files are ordinary `.rs` modules. Sections 5.12 to
 Nicho answered Q-12 to Q-18 the same day (D-50 to D-57, section 13).
 The design JSON format is to be retired in favour of declarative `.rs`
 modules, as a direction with no work package yet (D-54, Q-19).
+
+On 2026-12-29 Nicho approved the studio design (5.15, D-58) and settled
+its questions (D-59 to D-62). Section 12.2c holds its work packages.
 
 ## 1 Summary
 
@@ -558,11 +561,11 @@ resolved CSS string (`TokenValue::Color(Color("#RRGGBB"))`), since
 `TokenValue::Color` takes a string and `derive` already gives
 `#RRGGBB[AA]`. A switch writes only the tokens whose value changes.
 
-**Preview.** The studio footer gains a mode switch (Light, Dark, Both
-side by side, System) and a theme picker when the app has several
-themes. "Both" doubles the frames; the existing view modes multiply
-with it. A mode or theme switch is `update_tokens` in each frame, so it
-keeps state and scroll.
+**Preview.** The studio footer has a mode `Select` (System, Light, Dark,
+Light + dark, then any other mode by name; UI-6) and a theme picker when
+the app has several themes. "Light + dark" doubles the frames, and the
+width choices multiply with it (UI-3, UI-5). A mode or theme switch is
+`update_tokens` in each frame, so it keeps state and scroll.
 
 **Relation to idea-theme.** None is required. A project that wants
 idea-ui's look uses idea-theme's token set, theme and tone groups as
@@ -901,6 +904,15 @@ an action (5.7). A primitive prop takes the same value forms as a sheet
 expression (`{"choice": "Tab"}`, or a prop read of that choice); a prop
 over an enum with payload variants takes `{"<snake_variant>": payload}`
 (`Easing` as `{"ease_out": true}`).
+
+**Namespaces** (D-63, built by WP-X11). The first segment of a component
+path (a node's `c`, a sheet path, a `call` path) is its namespace. `app`
+is this project; every other namespace is a crate the app depends on,
+under the name the app's `Cargo.toml` gives it, spelled as Rust spells it
+(`idea_ui::Button`; a renamed dependency uses its new name). The studio
+and MCP may show it as `idea-ui`. Every lookup resolves the full path: a
+bare name means only the project's own component, and a path that could
+mean two components is an error that names both.
 
 ### 5.6 Expressions (pass 1: closed)
 
@@ -1342,7 +1354,7 @@ stands without them; where they differ, this text wins.
   width: under 768, 768 to 1023, and 1024 up.
 - Items marked **needs S-n** use data the page doesn't get today. The
   table at the end of this section lists it, with what to show without it.
-- Q-20 to Q-23 (section 13) hold the choices that go past layout.
+- D-59 to D-62 (section 13) settle the choices that go past layout.
 
 **Kept per project in the browser:** width choice, Follow edits, which
 panes are open, and the revisions last seen (UI-2). **Kept while the page
@@ -1578,7 +1590,7 @@ Nothing kept is needed to work: with storage refused, the defaults apply.
 - **`updates` pairs:** the prop an event reports shows "Follows
   {event}". Using the component in a frame sets the prop, which redraws
   every frame and shows **Reset**, exactly as if it had been typed.
-- **Samples** (Q-20), on at first:
+- **Samples** (D-59), on at first:
   - They fill only what would otherwise draw nothing: a `text` with an
     empty default, a list with an empty default, and required props with no
     default. A set value always wins. Optional props, props an event
@@ -1613,8 +1625,9 @@ Nothing kept is needed to work: with storage refused, the defaults apply.
 
 #### UI-8 Slots and the events a component sends
 
-- **Serves:** D-42, D-43, D-45; 5.3, 5.13, 5.14; WP-X3 to WP-X5. Needs S-5
-  and Q-21. Mockup: [UI-7][m7].
+- **Serves:** D-42, D-43, D-45, D-60; 5.3, 5.13, 5.14; WP-X3 to WP-X5.
+  Needs S-5. Events come first; slot placeholders follow WP-X5 (D-60,
+  WP-ST5). Mockup: [UI-7][m7].
 - **Slots** follows the props under a rule, when the definition has any:
   - Named as declared, `children` last. A slot that takes data shows its
     arguments: `row(contact)`.
@@ -1845,8 +1858,9 @@ Nothing kept is needed to work: with storage refused, the defaults apply.
 | S-7 | interpreter notes sent to the page as events are | UI-9 "not run here" | only events are logged |
 | S-8 | the root component's seat (24 px) in the renderer, off for `design_preview` | UI-3 | components sit at the edge |
 
-Who builds these is Q-22. Every "without it" column is a complete studio,
-so S-1 to S-8 can land one at a time.
+WP-ST1 builds these (D-61; the slot half of S-5 is WP-ST5). Every
+"without it" column is a complete studio, which is what a UI item shows
+when the data is absent.
 
 [m1]: https://claude.ai/artifact/RXdJ47HGou1fhTAhJtZvxt#ui-1
 [m2]: https://claude.ai/artifact/RXdJ47HGou1fhTAhJtZvxt#ui-2
@@ -3139,7 +3153,7 @@ may change; two WPs that run at the same time own disjoint files. Every
 WP updates the docs that describe what it changes (AGENTS.md §2) and
 runs the existing tests of the crates it touches.
 
-### 12.0 Progress (2026-12-24)
+### 12.0 Progress (2026-12-29)
 
 | WP | State | Commit |
 |---|---|---|
@@ -3177,6 +3191,13 @@ runs the existing tests of the crates it touches.
 | WP-R5 (#4126) | done (added in 0.6.3): a required event a bundle doesn't send fails the component; only the framework's `handler!` is read as one | 7d6106a04 |
 | WP-R6 (#4120, #4121, #4122) | added in 0.6.3; not started | |
 | WP-X3, WP-X5 to WP-X10 | added in 0.6.0 (12.2b); LumiTask #4079, #4081 to #4086; not started | |
+| WP-X11 (#4155) | added in 0.7.1; not started | |
+| WP-ST1 (#4149) | added in 0.7.1; not started | |
+| WP-ST2 (#4150) | added in 0.7.1; not started | |
+| WP-ST3 (#4151) | added in 0.7.1; not started | |
+| WP-ST4 (#4152) | added in 0.7.1; not started | |
+| WP-ST5 (#4153) | added in 0.7.1; not started (after WP-X5) | |
+| WP-ST6 (#4154) | added in 0.7.1; not started, not scheduled (D-62) | |
 
 ### 12.1 Phase 0: framework gaps (before phase 1, small)
 
@@ -3242,7 +3263,7 @@ component files and can run side by side.
 |---|---|---|---|---|---|
 | WP-S | idea-theme as data: its token set, theme (light and dark) and tone groups `intent` and `palette` (4.3, D-29), with `derive` formulas reproducing every Rust-computed shade, adding `over` for the soft hover and pressed fills (D-21); registered Rust tones install their tone tokens under both group names | `crates/ui/idea-theme/` (a data export module and the registry's install), new `crates/ui/idea-theme/design/` data files; may touch `crates/design/model/src/v3/derive.rs` to add `over` | M | WP-R, WP-D, WP-Y | T-11 |
 | WP-T | The gap list (10.3): `idealyst catalog gaps --crate <name>` and `docs/declarative-gaps.md`, seeded with 10.3's rows and every "not attempted" component | new `crates/tools/cli/src/cmd/catalog_gaps.rs`, its registration in `cmd/mod.rs` and `main.rs`, new `docs/declarative-gaps.md` | S–M | WP-I | T-13 |
-| WP-U1 | Migrate the layout and text batch (10.2) and add the snapshot harness | those component files, new `crates/ui/idea-ui/tests/declarative_snapshots/` | M | WP-I, WP-J, WP-Y, WP-S | T-12 for each migrated component; gap rows for the rest |
+| WP-U1 | Migrate the layout and text batch (10.2) and add the snapshot harness | those component files, new `crates/ui/idea-ui/tests/declarative_snapshots/` | M | WP-I, WP-J, WP-Y, WP-S, WP-X11 | T-12 for each migrated component; gap rows for the rest |
 | WP-U2 | Migrate the display batch | those component files, their snapshot files | M | WP-U1, WP-0b, #3857; WP-Y2 for `tag` | as WP-U1 |
 | WP-U3 | Migrate the pressable-controls batch | those component files, their snapshot files | L | WP-U1, WP-0b, #3857, WP-Y2 (`button`'s tone × variant) | as WP-U1 |
 | WP-U4 | Migrate the overlay and text-entry batch | those component files, their snapshot files | M | WP-U1, #3857 | as WP-U1 |
@@ -3253,8 +3274,7 @@ costs little: its rewrite is dropped and a gap row is written.
 ### 12.2b Phase 1c: the contract, events and declarative files
 
 Added in 0.6.0 for D-42 to D-49. Sized for a routine implementer (Claude
-Sonnet) working from this spec, except WP-X10. No LumiTask items exist
-yet; the manager files them once Nicho has read this version.
+Sonnet) working from this spec, except WP-X10.
 
 #### WP-X1: rename the region mechanism
 
@@ -3416,17 +3436,28 @@ yet; the manager files them once Nicho has read this version.
 
 #### WP-X9: design tools edit `.rs` components
 
-- **Implements:** D-47 and D-53 in design-mcp, T-28
+- **Implements:** D-47 and D-53 in design-mcp, UI-13 (D-61), T-28
 - **Owns:** `crates/design/mcp/src/` (project loading, get, edit, check,
-  generate), the studio's file watcher, the design guide
-- **Depends on:** WP-X8
-- **Size:** M
-- **Done when:** T-28
+  generate, the studio's file watcher), the design guide; for UI-13, the
+  Rust rows in `crates/design/studio/src/`, the hand-written-Rust box in
+  `crates/design/preview/src/v3.rs`
+- **Depends on:** WP-X8; WP-ST2 and WP-ST3 for UI-13
+- **Size:** L
+- **Done when:** T-28; and UI-13, each by a test: one row per declarative
+  component with a `path.rs::Name` identity, two of one name shown with
+  their module; places as `path:line[:col]` with the lowering's refusal
+  word for word; a file that stops parsing keeps its rows and last good
+  drawing; hand-written Rust draws as the labelled box with its line under
+  **Placed here**; a JSON definition left behind is listed, drawn and
+  tagged "JSON", and the Rust one wins by name
 - **Notes:** in a project with Rust, the `.rs` file is the source: get,
   edit, check and preview work on it, and no JSON definition is written
   beside it (D-53). JSON definitions stay only for projects with no Rust,
   where `design_generate` turns one into a `.rs` file once. Don't add new
   uses of the JSON source format (D-54); retiring it is not in this WP.
+  No compiler runs on a save (UI-13). `design-live` already draws an
+  unlinked native placement as a placeholder
+  (`live/src/v3/native.rs`); restyle that, don't add a second one.
 
 #### WP-X10: definition patches in hot reload
 
@@ -3443,7 +3474,42 @@ yet; the manager files them once Nicho has read this version.
   happens to its handles), reviewed by the manager before the rest. It
   changes no production build.
 
-**Total:** about 26 to 35 working days single-threaded, plus review.
+#### WP-X11: component namespaces
+
+- **Implements:** D-63; 5.5's namespace rule
+- **Owns:** the component-path lookups in
+  `crates/design/model/src/{v3/check.rs,v3/shared.rs,vocab.rs}`,
+  `crates/design/codegen/src/v3/`, `crates/design/live/src/v3/native.rs`,
+  `crates/design/mcp/src/`, `crates/mcp/catalog/src/declarative.rs`,
+  `crates/mcp/catalog-scan/`, and `list`/`vocabulary` in the MCP server
+  and design-mcp
+- **Depends on:** WP-R6
+- **Size:** M
+- **Done when:** tests named for each case: an `app::Card` that places
+  `idea_ui::Card` isn't a recursive component; `component_named` picks the
+  component by full path when two crates have the name; a path through a
+  renamed dependency resolves under its new name, and the old name doesn't;
+  a bare name finds only the project's component; a path that could mean two
+  components is an error naming both (today `native::find` returns nothing
+  and draws a placeholder); generated Rust places two crates' `Card`s in one
+  component and compiles; `list` and `vocabulary` group by namespace
+- **Notes:** known last-segment lookups: the cycle check in
+  `v3/check.rs` (`reaches_self`, `path.rsplit("::")`) and `component_named`
+  in `catalog/src/declarative.rs`. Also check `Vocabulary::record`
+  (`vocab.rs`), the native tag in `codegen/src/v3/component.rs` and the
+  crate fallback in `live/src/v3/native.rs`; search for more (`rsplit("::")`
+  and `strip_prefix("app::")`). Labels for people (`host/src/{v3,render}.rs`)
+  and "did you mean" suggestions may keep the short name. Build on WP-R6
+  (#4122): `catalog-scan/src/imports.rs` already follows `use` items and
+  re-exports, and records a handler's call as its resolved full path
+  (`RESOLVED_CALL`). Don't redo call resolution; reuse that resolver for
+  component paths, and add the step it lacks, from a crate's own name to
+  the name the app's `Cargo.toml` gives it (`cargo metadata`'s `rename`).
+  The studio has no component picker today and 5.15 adds none; whatever
+  lists components to a person groups them by namespace.
+
+**Total:** about 26 to 35 working days single-threaded (WP-X1 to WP-X10),
+plus 2 or 3 for WP-X11, plus review.
 **Why it can't be one smaller piece:** the parts have hard order. X4
 needs X2's type, X5 needs X3 and X4, and tools and hot reload need all of
 them. It can be cut, and each cut leaves something whole:
@@ -3453,6 +3519,162 @@ them. It can be cut, and each cut leaves something whole:
    catalog and steered by lint.
 3. **Then X6, X8, X9, X10** (13 to 17 days). Tools edit `.rs` files, and
    saves reload without a compiler. X6 and X8 can run side by side.
+
+### 12.2c The studio (5.15)
+
+Added in 0.7.1 for D-58 to D-62. Sized for a routine implementer (Claude
+Sonnet) working from this spec. ST1 first, then ST2; ST3 and ST4 can then
+run side by side; ST5 waits for WP-X5. UI-13 is WP-X9's (12.2b). The bug
+numbers below are the list in LumiTask #4147; its bug 12 (format-3 files
+outside `design/` are listed but don't open) isn't covered by the design
+and stays there. Each fix lands with a regression test named after the
+bug, or a note on #4147 that a fresh build no longer shows it. The
+design-mcp gaps in #4148 are separate and nothing here depends on them.
+
+For every studio WP: the words are fields of `DesignLabels` or
+`AssetsLabels` (5.15's rules); controls come from idea-ui and
+idea-ui-layout; `crates/design/README.md`'s live preview section is
+updated; **Done when** includes the crate's tests and
+`cargo check -p design-studio --target wasm32-unknown-unknown`. The
+Chromium tests in `mcp/src/live.rs` and `preview/tests/stock.rs` are the
+reviewer's, but a WP that renames a label they press updates them.
+
+**Total:** about 10 to 14 working days single-threaded (WP-ST1 to WP-ST5),
+plus review and WP-X9's UI-13 part. It can't be much smaller: the design
+replaces the studio's frame and adds a settings pane, two new pages and
+eight kinds of data. It can be cut after ST2, leaving a whole studio with
+today's props harness in the new pane.
+
+#### WP-ST1: studio data from the server and renderer
+
+- **Implements:** S-1, S-2, S-3, S-4, S-5 (events only), S-6, S-7, S-8;
+  D-61
+- **Owns:** `crates/design/mcp/src/{live.rs,format3.rs}`,
+  `crates/design/preview/src/{v3.rs,v3/,web.rs}`,
+  `crates/design/live/src/v3/{mod.rs,expr.rs}`; may touch
+  `crates/design/studio/src/{logic.rs,bridge.rs}` only so today's studio
+  keeps working
+- **Depends on:** none (WP-F and WP-X4 are done)
+- **Size:** L
+- **Done when:** one host test per item. S-1: a list entry carries `name`,
+  `format`, `errors` and `revision`, and `revision` changes on a save. S-2:
+  token and theme files are listed with their own problems. S-3: an upload
+  gives every offered theme's values per mode, a derived value's formula
+  and the theme that set each. S-4: a warning and an error arrive as two
+  records with `severity`, `rule`, `file`, `node` or `line`/`col`, and
+  `message`. S-5: `control` with `{"events": {name: false}}` leaves that
+  event unset (Badge's remove button appears when it is bound). S-6: a
+  frame says whether its root drew visible content. S-7: a call the
+  interpreter can't make reaches the page each time it runs. S-8: a
+  component is drawn in a 24 px seat in the studio and not in
+  `design_preview`
+- **Notes:** add fields and events; don't change the shape of what the
+  current studio reads until ST2 lands. `list_models` and `model_kind`
+  list only screens, components and apps: listing themes and token sets
+  must not make today's Follow edits open one (`logic.rs`'s `follow`).
+  `format3::report` already has `Diagnostic`s before it joins them into
+  text; send those for S-4 and keep the text. Theme values resolve with
+  `design_model::v3::resolve`, not a second implementation. Controls go
+  through `Frame::control`/`apply`. Interpreter `note()` drops repeats, so
+  S-7 needs its own callback on `Host`, beside `on_emit`. WP-X6 also
+  edits `live/src/v3/`: don't run the two at once.
+
+#### WP-ST2: studio frame, file list, stage, footer and Follow edits
+
+- **Implements:** UI-1, UI-2, UI-3, UI-4, UI-5, UI-6, UI-14; D-58; 5.15's
+  rules and what is kept in the browser
+- **Owns:** `crates/design/studio/src/`
+- **Depends on:** WP-ST1
+- **Size:** L
+- **Done when:** host tests (`shell/layout_tests.rs`,
+  `shell/route_tests.rs`, unit tests in `logic.rs`) cover: the three panes
+  at desktop, tablet and phone widths, with a way back to the files on a
+  phone; the footer wrapping with nothing cut off at 820 and 390; the row
+  marks in their order; every UI-4 state; a hash naming a missing, theme or
+  token file opening no other file; the mode `Select`'s options for a theme
+  with one scheme, both, and a named mode; Follow edits holding still while
+  a settings control has focus or a frame was used in the last 5 s, and
+  **Go back** turning it off; width, panes and Follow edits read back from
+  storage, and defaults when storage refuses
+- **#4147:** fixes 1 (footer clips), 2 (no way back on a phone), 3
+  (waiting text behind "Not drawn"), 4 (errors and warnings in one banner,
+  with S-4), 7's mode half (the mode switch reads the picked theme), 8 (a
+  URL jumping to the first app), 9 (format 1 or 2 advice and mark) and 11
+  (the row's dot, the props panel under the file list, the footer rule)
+- **Notes:** `SplitView` (`idea-ui-layout`) has the `Nav` and `Inspector`
+  modes and `InspectorPhone::Swap`. Move today's props list and event log
+  (`design3.rs`) into the new settings pane unchanged; WP-ST3 rebuilds
+  them. Put the settings pane in its own module and the theme page in
+  another, wired here, so ST3 and ST4 touch disjoint files. `Mode` and
+  `widths` in `logic.rs` hold today's "Both"; "Both" means both widths from
+  now on. **Copy for your agent** is one component here, used by ST3 and
+  ST4.
+
+#### WP-ST3: studio settings pane, props, events and event log
+
+- **Implements:** UI-7, UI-8 (events), UI-9; D-59, D-60
+- **Owns:** `crates/design/studio/src/{design3.rs,` the settings pane
+  module WP-ST2 made`}`, the harness parts of `logic.rs`
+- **Depends on:** WP-ST2
+- **Size:** M
+- **Done when:** host tests cover: a control per row of UI-7's type table;
+  sample values by the rules of UI-7, a set value winning and samples left
+  out of the copied reference; **Reset all**; an `updates` prop showing
+  "Follows {event}"; an invalid number keeping the last good value; the
+  events section binding and unbinding; the log's lines, repeat count,
+  "not run here" and 100-line cap
+- **#4147:** fixes 5 (empty defaults draw blank), 6 (root events always
+  unset, with S-5), 7's tone half (tone choices from the picked theme, with
+  S-3) and 10 (bool and choice docs dropped)
+- **Notes:** `HarnessProp`, `PropsList`, `PropRow` and `EventLog` in
+  `design3.rs` are what this grows from; values travel as
+  `{"props": …}` controls and uploads are re-requested with them
+  (`rerequest`). Build no slot controls (WP-ST5).
+
+#### WP-ST4: studio Theme tab, theme and token pages, Images
+
+- **Implements:** UI-10, UI-11, UI-12
+- **Owns:** `crates/design/studio/src/{assets.rs,` the theme module WP-ST2
+  made`}` and new files beside them
+- **Depends on:** WP-ST2
+- **Size:** M
+- **Done when:** host tests cover: a sample and value per row of UI-10's
+  kind table; the changed-value dot; tone groups; the token set page's "Not
+  set in {theme}"; the Images list's order and "Used by" lines, the filter
+  over 20, and each refusal reason in UI-12's table
+- **#4147:** none
+- **Notes:** values come from S-3, never resolved again in the page.
+  Upload, token and drop handling already work in `assets.rs`; restyle
+  them.
+
+#### WP-ST5: studio slot placeholders
+
+- **Implements:** UI-8 (slots), S-5 (slot fills); D-60
+- **Owns:** the slot parts of `crates/design/preview/src/v3.rs`,
+  `crates/design/live/src/v3/` and the settings pane in
+  `crates/design/studio/src/`
+- **Depends on:** WP-ST1, WP-ST3, WP-X5
+- **Size:** S
+- **Done when:** a host test fills a plain slot and one that takes data
+  with the placeholder (`row · Name 1`), and empties an optional one; the
+  Slots section shows the states of UI-8
+- **#4147:** none
+- **Notes:** `control` takes `{"slots": {name: "empty" | "placeholder"}}`.
+  The placeholder uses the studio's fixed greys, never the design's theme.
+
+#### WP-ST6: point at a node and copy its reference
+
+Not started and not scheduled (D-62).
+
+- **Implements:** D-62. 5.15 has no UI item for it; a spec revision writes
+  one before the WP starts
+- **Owns:** to be set by that revision (the renderer and an overlay on the
+  frames)
+- **Depends on:** WP-X9, WP-ST2
+- **Size:** M
+- **Done when:** set by that revision
+- **Notes:** every node's test id is its model id (`studio/src/lib.rs`).
+  Node ids in Rust files come from position (9.6), so it follows WP-X9.
 
 ### 12.3 Pass 2: declarative signals (separate, after phase 1)
 
@@ -4080,6 +4302,41 @@ Nicho's answers to Q-12 to Q-18, 2026-12-24.
   `#[prop(args(x, y))] dragged: Event<(f32, f32)>`.
   - By: Nicho, 2026-12-24.
 
+The studio design and its questions, 2026-12-29.
+
+- **D-58** The studio design (5.15, 0.7.0, with its mockups) is approved
+  as written, including what it changes for a person using the studio:
+  props move to a right-hand pane; the mode switch becomes a `Select`,
+  with "Light + dark" in place of "Both"; Follow edits moves to the file
+  list, doesn't move the stage while the person is using it, and offers
+  "Go back"; a bad URL no longer jumps to the first app; root components
+  get 24 px of padding; the width, the open panes and Follow edits are kept
+  in the browser. Section 4.2's "Preview" paragraph follows it.
+  - By: Nicho, 2026-12-29.
+- **D-59** (was Q-20) Sample values are on by default.
+  - By: Nicho, 2026-12-29.
+- **D-60** (was Q-21) The studio may fill slots with a placeholder and
+  bind or unbind events. Event binding comes now; slot placeholders come
+  after WP-X5.
+  - By: Nicho, 2026-12-29.
+- **D-61** (was Q-22) The studio UI and the server and renderer data (S-1
+  to S-8) get their own work packages; UI-13 (Rust sources) goes into
+  WP-X9. The UI is split by area into WP-ST2 to WP-ST4, with the slot
+  placeholders (D-60) as WP-ST5.
+  - By: manager, 2026-12-29.
+- **D-62** (was Q-23) Pointing at a node in a frame to copy its reference
+  comes later, as its own work package (WP-ST6): not started, not
+  scheduled.
+  - By: Nicho, 2026-12-29.
+
+- **D-63** Component namespaces: the rule in 5.5. A component path's first
+  segment is its namespace, `app` or a dependency crate as the app's
+  `Cargo.toml` names it; every lookup resolves the full path; MCP's
+  `list`/`vocabulary` and the studio's component picker group by
+  namespace. WP-X11 builds it, before WP-U1, since idea-ui exporting
+  declarative components is the case that needs it.
+  - By: Nicho, 2026-12-29, relayed by the manager.
+
 **Questions.**
 
 - ~~**Q-10**~~ Should `#[component(declarative)]` emit the reactive
@@ -4118,35 +4375,14 @@ Nicho's answers to Q-12 to Q-18, 2026-12-24.
   - Pick: (a) for source files, after WP-X9 has landed and G-13 and a form
     for the app file are settled, in its own spec revision.
   - Owner: Nicho. Blocks: nothing in this phase.
-- **Q-20** Does the studio fill empty props with sample values by default
-  (UI-7)? Today it draws the declared defaults, so a component whose
-  defaults are empty, such as Badge or Tabs, opens as a blank frame.
-  Options: (a) samples on, marked "Sample", with a switch; (b) the switch,
-  off at first; (c) no samples: the definition says what to show, in a new
-  `"example"` field on a prop.
-  - Pick: (a). It changes no file and no format.
-  - Owner: Nicho. Blocks: the Samples part of UI-7.
-- **Q-21** May the studio fill a component's slots with a placeholder and
-  bind or unbind its events (UI-8)? The renderer always leaves the root's
-  events unset and its slots empty, so anything under `is_set(on_remove)`,
-  such as Badge's remove button, can't be previewed. Options: (a) both, in
-  the renderer's `control` (S-5); (b) events only, always bound; (c)
-  neither: the agent places the component in a screen to show it.
-  - Pick: (a), slots after WP-X5.
-  - Owner: Nicho. Blocks: UI-8.
-- **Q-22** Which work package builds this design? WP-F is done and WP-X9
-  owns only the studio's file watcher. Options: (a) a new WP for the
-  studio's layout and panels (UI-1 to UI-12, UI-14) and one for S-1 to S-8,
-  with UI-13 in WP-X9; (b) all of it in WP-X9, which makes it L.
-  - Pick: (a). Neither new WP waits on WP-X8.
-  - Owner: the manager. Blocks: building 5.15.
-- **Q-23** Can a person point at a node in a frame and copy its reference
-  for the agent ("this button")? 5.15 leaves it out: references name a
-  definition, never a node. It needs the renderer to answer "which node is
-  here" and an overlay on the frames.
-  - Pick: later, as its own WP after WP-X9, since node ids in Rust files
-    come from position (9.6).
-  - Owner: Nicho. Blocks: nothing.
+- ~~**Q-20**~~ Does the studio fill empty props with sample values by
+  default? Closed by D-59.
+- ~~**Q-21**~~ May the studio fill slots with a placeholder and bind or
+  unbind events? Closed by D-60.
+- ~~**Q-22**~~ Which work package builds the studio design? Closed by
+  D-61.
+- ~~**Q-23**~~ Can a person point at a node in a frame and copy its
+  reference? Closed by D-62.
 
 ## 14 Alternatives considered
 
@@ -4349,3 +4585,8 @@ Nicho's answers to Q-12 to Q-18, 2026-12-24.
 - 0.7.0 (2026-12-29): design filled by Claude Opus 5.6.
   - Added: 5.15, the studio (UI-1 to UI-14 and the data it needs, S-1 to
     S-8). Q-20 to Q-23 opened.
+- 0.7.1 (2026-12-29): Nicho approved the studio design (D-58) and answered
+  Q-20 to Q-23 (D-59 to D-62). Added 12.2c, WP-ST1 to WP-ST6 (#4149 to
+  #4154). WP-X9 takes UI-13 and grows to L. Section 4.2's "Preview"
+  paragraph matches UI-6. Component namespaces (D-63, 5.5) and WP-X11
+  (#4155), which WP-U1 now depends on.
