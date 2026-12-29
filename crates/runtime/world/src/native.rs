@@ -258,11 +258,9 @@ pub(crate) fn arena_of(world: WorldId) -> Option<Rc<WorldArena>> {
     TLS.try_with(|t| t.borrow().lookup(world)).ok().flatten()
 }
 
-/// Run `f` against the ambient world's arena, or panic with the canonical
-/// "outside enter" message. Only *creation*-side APIs (free `signal()`,
-/// `effect()`, `provide()`, …) consult the ambient world; handle *use*
-/// routes through the handle's own world id.
-/// The ambient world's arena, if code is running inside a live one.
+/// The ambient world's arena, if code is running inside a live one. Only the
+/// bridged engine asks without panicking.
+#[cfg(any(test, feature = "bridge", feature = "loopback-engine", idealyst_stream_guest))]
 pub(crate) fn try_ambient() -> Option<Rc<WorldArena>> {
     TLS.try_with(|t| {
         let t = t.borrow();
@@ -274,7 +272,9 @@ pub(crate) fn try_ambient() -> Option<Rc<WorldArena>> {
 
 /// Run `f` against the ambient world, or panic with
 /// [`outside_world_message`] naming `what` (`"signal()"`, `"inject()"`, …)
-/// when no world is entered.
+/// when no world is entered. Only *creation*-side APIs (free `signal()`,
+/// `effect()`, `provide()`, …) consult the ambient world; handle *use*
+/// routes through the handle's own world id.
 pub(crate) fn with_ambient<R>(what: &str, f: impl FnOnce(&Rc<WorldArena>) -> R) -> R {
     let arena = TLS.with(|t| {
         let t = t.borrow();

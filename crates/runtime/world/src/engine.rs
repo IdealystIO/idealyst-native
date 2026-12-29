@@ -58,7 +58,7 @@ pub(crate) trait AnySignal: Any {
     fn as_any_mut(&mut self) -> &mut dyn Any;
     /// Whether this slot holds a stored value rather than a signal's (the
     /// bridged engine keeps both in signal slots). For `stored_count`.
-    #[cfg(debug_assertions)]
+    #[cfg(all(debug_assertions, any(test, feature = "bridge", feature = "loopback-engine", idealyst_stream_guest)))]
     fn is_stored(&self) -> bool {
         false
     }
