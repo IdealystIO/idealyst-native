@@ -421,11 +421,14 @@ impl ThemeCtx {
         self.version
     }
 
-    /// Ctx-based [`sheet_is_registered`] — for per-fire hot paths
-    /// (style binding effects) that captured the ctx at attach time:
-    /// skips the per-call `inject` world-context lookup the free fn
-    /// pays (measured: 3 context lookups per node per fire on the
-    /// dynamic style path — the js-framework-bench gate work).
+    /// Pointer-keyed fast path: `true` iff this exact `StyleSheet` instance
+    /// is live-registered in this world. Steady-state style-effect re-fires
+    /// use it to skip [`ensure_sheet_registered`]'s sweep/flush prologue.
+    ///
+    /// A method on the ctx the binding captured at attach time, so a re-fire
+    /// pays no `inject` world-context lookup (measured: 3 context lookups
+    /// per node per fire on the dynamic style path — the js-framework-bench
+    /// gate work).
     pub(crate) fn sheet_is_registered(&self, sheet: &Rc<StyleSheet>) -> bool {
         self.state
             .borrow()
@@ -647,16 +650,6 @@ impl ThemeCtx {
 /// then also publishes the default text font at the document level.
 pub(crate) fn mark_premint_used() {
     theme_ctx().state.borrow_mut().premint_used = true;
-}
-
-/// Pointer-keyed fast path: `true` iff this exact
-/// `StyleSheet` instance is live-registered in the ambient world.
-/// Steady-state style-effect re-fires use it to skip
-/// [`ensure_sheet_registered`]'s sweep/flush prologue.
-pub(crate) fn sheet_is_registered(sheet: &Rc<StyleSheet>) -> bool {
-    let ctx = theme_ctx();
-    let s = ctx.state.borrow();
-    s.registrations.contains_key(&(Rc::as_ptr(sheet) as usize))
 }
 
 /// Ensure the backend has pre-generated state for `sheet`, on public

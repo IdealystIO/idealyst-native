@@ -1248,6 +1248,7 @@ pub mod inbound {
     /// no shown screen has, so it never counts. Where several navigators
     /// sit at one level (a navigator inside an index screen shares its
     /// parent's base), the one whose path leads toward `full` wins.
+    #[cfg(feature = "robot")]
     pub fn progress(full: &str) -> (String, bool) {
         let (path, query) = split_query(full);
         let target = url_key(path);

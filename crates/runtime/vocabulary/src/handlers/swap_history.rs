@@ -120,6 +120,7 @@ impl SwapHistory {
     }
 
     /// The visits behind, oldest first, then the current one.
+    #[cfg(any(test, feature = "robot"))]
     pub(crate) fn visits(&self) -> impl Iterator<Item = &SwapVisit> {
         self.behind.iter().chain(std::iter::once(&self.current)).map(|e| &e.visit)
     }

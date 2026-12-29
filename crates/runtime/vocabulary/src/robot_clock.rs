@@ -14,7 +14,7 @@
 //! first time a test lists or calls a function, so every robot build has
 //! them with no `register_robot_controls()` call.
 
-use runtime_shared::__serde_json::{self as serde_json, json, Value};
+use runtime_shared::__serde_json::{json, Value};
 use runtime_shared::time;
 use std::rc::Rc;
 
@@ -110,6 +110,7 @@ pub(crate) fn register_all() {
 mod tests {
     use super::*;
     use crate::robot::bridge::invoke_command;
+    use runtime_shared::__serde_json as serde_json;
 
     fn call(name: &str, args: Value) -> Result<Value, String> {
         let reply = invoke_command("call_function", &json!({ "name": name, "args": args }))?;

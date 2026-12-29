@@ -19,6 +19,9 @@ use super::initial_of;
 
 /// The trigger may disappear before the portal finishes fading. Keep the
 /// measurement on this mount so a reused target starts fresh on reopen.
+/// The mount itself keeps the memory across target updates
+/// ([`remembering_anchor`]); this one-shot form is what the tests drive.
+#[cfg(test)]
 fn mounted_anchor(source: AnchorTarget) -> AnchorTarget {
     remembering_anchor(source, Default::default())
 }
@@ -26,8 +29,8 @@ fn mounted_anchor(source: AnchorTarget) -> AnchorTarget {
 /// The last usable rect of one mount's anchor.
 type LastRect = std::rc::Rc<std::cell::Cell<Option<ViewportRect>>>;
 
-/// [`mounted_anchor`] over a memory the caller owns, so a live target keeps
-/// it across updates.
+/// `source` over a memory the caller owns: the last usable rect outlives the
+/// trigger, and a live target keeps it across updates.
 fn remembering_anchor(source: AnchorTarget, last: LastRect) -> AnchorTarget {
     AnchorTarget::from_fn(move || {
         let current = source.rect();
