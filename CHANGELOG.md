@@ -11,6 +11,15 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **`SelectOption` has two new fields, and the stock kit is idea-ui 35.0.0**
+  (`idea-ui` major, `design-model`, `design-mcp`, `design-preview`).
+  `SelectOption` gained `icon` and `rule_before`, so a struct literal
+  `SelectOption { id, label }` no longer compiles. *Migration:* use
+  `SelectOption::new(id, label)`. New design files pin kit 35.0.0, and a
+  format 1 or 2 design pinned to 34.x is refused: set its `kit` and recheck
+  it. The preview assets live in `preview/35.0.0/`, so package them again
+  (`crates/design/preview/package.sh`).
+
 - **A navigation in the design studio moves every frame** (`design-preview`,
   `design-studio`; spec 3868 UI-3, #4193). A link or `back` in one frame
   now takes the other frames and the route picker with it: the page holds

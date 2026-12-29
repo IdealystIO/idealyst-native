@@ -456,7 +456,7 @@ jq -n --slurpfile app design/workspace.app.json \
   '{app:$app[0],screens:{"design/projects.screen.json":$projects[0],"design/setup.screen.json":$setup[0]}}' > workspace.json
 ```
 
-New models use `"format":2,"kit":"34.0.0"`: the kit is the
+New models use `"format":2,"kit":"35.0.0"`: the kit is the
 idea-ui release (`design_model::stock::KIT`). A design for an earlier minor
 or patch of the same major opens silently: a minor release only adds to
 the kit. Other releases (a later kit, another major) require the matching
