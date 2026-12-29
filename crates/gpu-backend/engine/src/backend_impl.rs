@@ -610,7 +610,10 @@ impl WgpuBackend {
     /// `max_rows` lines (`resolve_text_area_height`, the rows→px rule every
     /// backend follows): layout adds its padding and border, as a browser
     /// adds them to a `<textarea>`'s rows. A skin that draws its own frame
-    /// insets by a fixed amount. Width has no intrinsic answer.
+    /// insets by a fixed amount. An unconstrained width is the one a text
+    /// input takes (`measured_width`), a stable box as a browser's
+    /// `<textarea cols=20>` is: a styled width or a column's stretch wins,
+    /// and the text never sizes it.
     pub(crate) fn install_text_area_measure(&mut self, id: LayoutNode, min_rows: Option<u32>, max_rows: Option<u32>) {
         let text_weak: Weak<RefCell<TextStore>> = Rc::downgrade(&self.text);
         let fs_weak: Weak<RefCell<FontSystem>> = Rc::downgrade(&self.font_system);
@@ -631,9 +634,15 @@ impl WgpuBackend {
                 // is known. Wrapping at the border box measured the lines
                 // as wider than they draw, so the area grew a few
                 // characters after its text wrapped.
+                //
+                // With no known width the box takes the default, so the
+                // lines wrap there, or at a smaller `max_width` (which
+                // Taffy has already clamped `available` to).
+                let unsized_width = runtime_shared::primitives::text_input::measured_width(None);
                 let width = match available.width {
-                    runtime_layout::AvailableSpace::Definite(w) => Some(w),
-                    _ => None,
+                    runtime_layout::AvailableSpace::Definite(w) if known.width.is_some() => Some(w),
+                    runtime_layout::AvailableSpace::Definite(w) => Some(w.min(unsized_width)),
+                    _ => known.width.is_none().then_some(unsized_width),
                 };
                 let h_pad = if skin_frames { crate::widgets::TEXT_INPUT_HPAD } else { 0.0 };
                 let (line, content) = text_weak
@@ -661,7 +670,7 @@ impl WgpuBackend {
                     content, line, v_pad, min_rows, max_rows,
                 );
                 runtime_layout::Size {
-                    width: known.width.unwrap_or(0.0),
+                    width: runtime_shared::primitives::text_input::measured_width(known.width),
                     height: known.height.unwrap_or(height),
                 }
             }),

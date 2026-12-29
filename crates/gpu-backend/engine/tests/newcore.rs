@@ -30,9 +30,9 @@ use render_wgpu::newcore::{self, NewCoreApp};
 use render_wgpu::{NativeSkin, NodeKind, WgpuBackend, WgpuNode};
 use runtime_scene::keyed;
 use runtime_shared::scheduling::{install_scheduler, ScheduleHandle, Scheduler};
-use runtime_shared::{ColorScheme, FlexDirection, Length, Platform, StyleRules, Tokenized};
+use runtime_shared::{AlignItems, ColorScheme, FlexDirection, Length, Platform, StyleRules, Tokenized};
 use runtime_vocabulary::builders::IntoSceneElement;
-use runtime_vocabulary::{button, pressable, slider, text, text_input, toggle, view};
+use runtime_vocabulary::{button, pressable, slider, text, text_area, text_input, toggle, view};
 use runtime_world::signal;
 
 // ===========================================================================
@@ -1541,4 +1541,39 @@ fn regression_unstyled_text_input_has_default_width_3660() {
     // it; the unstyled field's own padding (8) and border (1) go around it.
     assert_eq!(width_in(true), runtime_shared::primitives::text_input::DEFAULT_WIDTH_PX + 18.0);
     assert_eq!(width_in(false), 600.0, "a column stretches the field, default or not");
+}
+
+/// An unstyled `text_area` in a row was laid out as wide as its padding, as
+/// `text_input` was in #3660, and its text wrapped a glyph at a time. It takes
+/// the same default width, wraps there, and a column still stretches it.
+#[test]
+fn regression_4040_unstyled_text_area_has_default_width() {
+    let frame_in = |row: bool, value: &'static str| {
+        let backend = make_backend();
+        let app = newcore::start(backend.clone(), |_| {}, move || {
+            let field = view().child(text_area().value(value)).child(text().content("x"));
+            let style = StyleRules {
+                flex_direction: Some(if row { FlexDirection::Row } else { FlexDirection::Column }),
+                align_items: row.then_some(AlignItems::FlexStart),
+                ..Default::default()
+            };
+            field.style(style).build()
+        });
+        drain();
+        render_wgpu::lay_out(&backend, [600.0, 400.0]);
+        let area = find_node(&root_of(&app), &|k| matches!(k, NodeKind::TextArea { .. })).expect("text area");
+        let frame = backend.borrow().layout_frame(&area);
+        app.stop();
+        (frame.width, frame.height)
+    };
+    // The default content box, plus the unstyled padding (8) and border (1).
+    let width = runtime_shared::primitives::text_input::DEFAULT_WIDTH_PX + 18.0;
+    let (short_width, one_line) = frame_in(true, "bee");
+    assert_eq!(short_width, width);
+    // Longer than the default box, shorter than the 600px row: it wraps in
+    // the box instead of widening it, and the area grows to hold the lines.
+    let (long_width, wrapped) = frame_in(true, "one two three four five six seven eight nine ten eleven twelve");
+    assert_eq!(long_width, width);
+    assert!(wrapped > one_line, "{wrapped} should be taller than {one_line}");
+    assert_eq!(frame_in(false, "bee").0, 600.0, "a column stretches the area");
 }

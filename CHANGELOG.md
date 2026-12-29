@@ -7722,6 +7722,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A `text_area` with no width style has a default width on the GPU
+  engine** (`render-wgpu` patch; #4040). In a row it was laid out as wide as
+  its padding and border, and its text wrapped a glyph at a time. Its content
+  box now takes `DEFAULT_WIDTH_PX` (200), as a `text_input` does; a styled
+  width or a column's stretch still wins.
+
 - **Android icons follow `IconData::fill_rule`** (`backend-android-mobile`
   patch; #4032). An even-odd glyph filled as non-zero there, so its holes
   were filled in.
