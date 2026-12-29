@@ -21,7 +21,8 @@
 //! - Callbacks (`Rc<dyn Fn()>`, one or two arguments) get
 //!   [`Control::Handler`]: an optional callback prop can be attached (a
 //!   no-op handler) or left out, which changes what a component renders (a
-//!   close button, a pressable row).
+//!   close button, a pressable row). An [`Event`] prop is the same control,
+//!   unset when left out.
 //! - A type with no `PropControl` impl that is a [`VariantEnum`] (every
 //!   `stylesheet!` / `component_styles!` axis) gets a [`Control::Choice`]
 //!   over its built-in values. Anything else has no control and keeps the
@@ -61,7 +62,7 @@ use runtime_shared::primitives::portal::{AnchorTarget, ViewportRect};
 use runtime_shared::VariantEnum;
 use runtime_world::{signal, untrack, ReadSignal, Signal};
 
-use crate::glue::{BuildElement, Reactive};
+use crate::glue::{BuildElement, Event, Reactive};
 
 // =============================================================================
 // Controls
@@ -677,6 +678,41 @@ handler_controls!(
     [A] => "Rc::new(|_| {})", bound: bound_writer,
     [A, B] => "Rc::new(|_, _| {})", bound: bound_none2,
 );
+
+/// An event is edited as the optional callback it holds: attached or left
+/// unset. Bound to state of its payload's type, it writes each payload there.
+impl<T: 'static> PropControl for Event<T> {
+    fn control() -> Control {
+        <Option<Rc<dyn Fn(T)>>>::control()
+    }
+    fn to_value(&self) -> ControlValue {
+        ControlValue::Optional(self.is_set().then(|| Box::new(ControlValue::Handler)))
+    }
+    fn from_value(value: &ControlValue) -> Option<Self> {
+        <Option<Rc<dyn Fn(T)>>>::from_value(value).map(Event::from)
+    }
+    fn from_bound(state: &State) -> Option<Self> {
+        <Rc<dyn Fn(T)>>::from_bound(state).map(Event::from)
+    }
+    fn code(&self) -> Option<String> {
+        Self::value_code(&self.to_value())
+    }
+    /// The closure a caller binds, which takes any payload. Spelled from the
+    /// control's value: an event is a handle, and making one needs a world.
+    fn value_code(value: &ControlValue) -> Option<String> {
+        match value {
+            ControlValue::Optional(Some(_)) => Some("|| {}".to_string()),
+            ControlValue::Optional(None) => Some("Event::default()".to_string()),
+            _ => None,
+        }
+    }
+    fn imports(value: &ControlValue) -> Vec<String> {
+        match value {
+            ControlValue::Optional(None) => vec!["runtime_core::Event".to_string()],
+            _ => Vec::new(),
+        }
+    }
+}
 
 /// The text an element slot's preview starts with.
 const ELEMENT_EXAMPLE_TEXT: &str = "Action";

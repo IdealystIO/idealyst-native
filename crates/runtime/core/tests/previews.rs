@@ -584,6 +584,35 @@ fn optional_callback_can_be_attached_and_fields_carry_type_and_default() {
     assert_eq!(preview.code(1, &ControlValue::Optional(Some(Box::new(ControlValue::Handler)))).as_deref(), Some("Some(Rc::new(|| {}))"));
 }
 
+#[component]
+fn Closable(close: runtime_core::Event<()>, change: runtime_core::Event<bool>) -> Element {
+    record(format!("closable={} changes={}", close.is_set(), change.is_set()));
+    ui! { view() }
+}
+
+/// An event is the "attach a handler" control under the name a caller
+/// binds. Its code is a closure, and spelling it needs no world.
+#[test]
+fn an_event_is_attached_or_left_unset() {
+    let preview = preview_of!(Closable);
+    let on_close = field(&preview, "on_close");
+    assert_eq!(on_close.control, Control::Optional { inner: Box::new(Control::Handler), example: Some(Box::new(ControlValue::Handler)) });
+    assert_eq!(on_close.initial, ControlValue::Optional(None));
+
+    let attached = ControlValue::Optional(Some(Box::new(ControlValue::Handler)));
+    let unset = ControlValue::Optional(None);
+    take();
+    runtime_core::__with_fresh_world(|| {
+        let _ = preview.render(&[attached.clone(), unset.clone()]);
+    });
+    assert_eq!(take(), ["closable=true changes=false"]);
+
+    assert_eq!(preview.code(0, &attached).as_deref(), Some("|| {}"));
+    assert_eq!(preview.code(0, &unset).as_deref(), Some("Event::default()"));
+    assert!(<runtime_core::Event<()>>::imports(&attached).is_empty());
+    assert_eq!(<runtime_core::Event<()>>::imports(&unset), ["runtime_core::Event"]);
+}
+
 /// What a spelled value needs in scope: the macros pass each field
 /// type's `PropControl::imports` (or an axis type's own path) through the
 /// same dispatch as its adapter.
@@ -882,5 +911,11 @@ fn a_bound_callback_writes_its_state() {
         assert!(<Rc<dyn Fn(String)> as PropControl>::from_bound(&state).is_none(), "another type writes nothing");
         assert!(<Rc<dyn Fn()> as PropControl>::from_bound(&state).is_none(), "no argument, nothing to write");
         assert!(<Option<Rc<dyn Fn(bool)>> as PropControl>::from_bound(&state).is_some());
+
+        let change = <runtime_core::Event<bool> as PropControl>::from_bound(&state).expect("an event writes too");
+        change.emit(false);
+        runtime_core::__flush_test_world();
+        assert!(!flag.with_untracked(|v| *v));
+        assert!(<runtime_core::Event<String> as PropControl>::from_bound(&state).is_none());
     });
 }

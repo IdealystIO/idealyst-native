@@ -66,7 +66,7 @@ Nothing has to be registered. A component gets a preview because it is a
 | `IconData` | a picker over the icons the docs site registers (a set of common Lucide glyphs) |
 | `children: Vec<Element>` | a text field, rendered as one `text` child |
 | `Element` (a slot like `action: Option<Element>`) | a text field, rendered as a `text` element |
-| `Option<Rc<dyn Fn(..)>>` (zero to two arguments) | an "Attach handler" checkbox; attaching passes a no-op, so a component that renders differently with a handler (a close button) shows it |
+| `Event<T>`, `Option<Rc<dyn Fn(..)>>` (zero to two arguments) | an "Attach handler" checkbox; attaching passes a no-op, so a component that renders differently with a handler (a close button) shows it |
 | `Reactive<T>`, `Signal<T>`, `ReadSignal<T>` | `T`'s control |
 | a type that implements `PropControl` | the control it describes |
 
@@ -204,7 +204,7 @@ A control is plain data, and the docs site decides how to draw it:
   switching it on starts from (`Option<T>` fills it from `T::example()`).
 - `Control::Group(parts)` — a struct edited part by part, each part a
   labelled control; its value is `ControlValue::Group`, one value per part.
-- `Control::Handler` — a callback; inside `Optional` it is the "Attach
+- `Control::Handler` — a callback; inside `Optional`, and for an `Event`, it is the "Attach
   handler" checkbox. Use it for your own callback-carrying type (idea-ui's
   `AlertClose` maps "attached" to its close button).
 

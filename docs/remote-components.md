@@ -138,7 +138,7 @@ Props are taken exactly as declared:
 
 A plain value doesn't change after mount. For a live value, declare
 `ReadSignal<T>`. To report something back to the app, take a `Signal<T>` and
-write it: callbacks and children aren't props a remote component can take.
+write it: callbacks, events and children aren't props a remote component can take.
 
 ### Your own types: `#[derive(Remote)]`
 
@@ -170,7 +170,7 @@ asks the app for its own copy, by name, and the app renders it natively. So:
 - A prop the call site sets must have a type that crosses: values (including
   `&'static str` test ids, re-created app-side as interned strings, and
   `ImageSource` — a URL stays live, an asset's bytes cross with it),
-  callbacks, `Reactive`, signals, children, refs and `#[derive(Remote)]`
+  callbacks, events, `Reactive`, signals, children, refs and `#[derive(Remote)]`
   types. A predicate (`Field(trailing_when)`, a `Fn() -> bool`) crosses as a
   live getter, so the app re-reads it as the signals it reads change; a
   paste handler (`Field(on_paste)`, `Textarea(on_paste)`) runs in the bundle
@@ -765,7 +765,7 @@ file to serve and cache.
 - **`graphics` can't be used in remote code.** It hands your code a GPU
   surface, which interpreted code can't drive. Draw in an app component and use
   that from the remote component.
-- **No callbacks or children as remote component props.** Pass signals, and
+- **No callbacks, events or children as remote component props.** Pass signals, and
   have the component write a `Signal<T>` the app watches.
 - **One bundle can't use another bundle's remote component.** Both run in
   the same app, side by side, but a remote component's tree can only hold app

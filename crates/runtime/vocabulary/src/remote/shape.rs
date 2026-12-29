@@ -19,6 +19,7 @@
 //! | `Result<T, E>` / tuples | `result<T,E>` / `(A,B)` |
 //! | `Reactive<T>` / `Signal<T>` / `ReadSignal<T>` | `reactive<T>` / `signal<T>` / `read<T>` |
 //! | callbacks | `fn(A,B)->R`, `fn(A)` |
+//! | `Event<T>` | `event<T>` |
 //! | `#[derive(Remote)]` | `Name{a:T,b:U}`, `Name(T)`, `Name`, enums `Name[A,B(T),C{x:T}]` |
 //! | a value crossing by key (`ToneRef`) | `key<ToneRef>` |
 //! | the framework's own value types | their name (`Color`, `Element`) |
@@ -261,6 +262,12 @@ impl<T: RemoteShape> RemoteShape for crate::glue::LiveValue<T> {
     }
 }
 
+impl<T: RemoteShape> RemoteShape for crate::glue::Event<T> {
+    fn shape(s: &mut Shaper) {
+        s.wrap::<T>("event")
+    }
+}
+
 impl<T: RemoteShape> RemoteShape for runtime_world::Signal<T> {
     fn shape(s: &mut Shaper) {
         s.wrap::<T>("signal")
@@ -332,6 +339,7 @@ mod tests {
         assert_eq!(shape_of::<Result<String, i64>>(), "result<str,i64>");
         assert_eq!(shape_of::<crate::glue::Reactive<String>>(), "reactive<str>");
         assert_eq!(shape_of::<std::rc::Rc<dyn Fn(u32) -> bool>>(), "fn(u32)->bool");
+        assert_eq!(shape_of::<crate::glue::Event<(f32, f32)>>(), "event<(f32,f32)>");
     }
 
     struct NoShape;

@@ -2300,6 +2300,23 @@ impl<A: RemoteValue, R: RemoteValue + Default> ImportArg for std::rc::Rc<dyn Fn(
     }
 }
 
+/// An event prop (`change: Event<bool>`) crosses as the optional callback it
+/// holds. The bundle runs the handler, and an event it left unset is unset in
+/// the app.
+impl<T: RemoteValue> ImportArg for crate::glue::Event<T> {
+    #[cfg(any(idealyst_stream_guest, feature = "remote-loopback"))]
+    fn send(self, out: &mut Vec<u8>) {
+        <Option<std::rc::Rc<dyn Fn(T)>>>::from(self).send(out)
+    }
+    #[cfg(not(idealyst_stream_guest))]
+    fn receive(input: &mut &[u8], cx: &host::ImportCx) -> Result<Self, String> {
+        <Option<std::rc::Rc<dyn Fn(T)>>>::receive(input, cx).map(Into::into)
+    }
+    fn check_import(c: &mut CrossCheck) {
+        T::check_value(c)
+    }
+}
+
 /// A key handler prop (`on_key_down: Fn(&KeyEvent) -> KeyOutcome`): the
 /// event crosses by value, the bundle answers. Concrete, not a generic
 /// `Fn(&A) -> R`: that would overlap `Fn(A) -> R` for higher-ranked

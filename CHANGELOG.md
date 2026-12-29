@@ -2383,7 +2383,9 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   event also fills such a callback prop and a primitive's handler. It is
   unset until bound, `Copy`, and `#[prop(required)]` makes an unbound one
   a compile error. `#[prop(args(x, y))]` names the payload. Existing
-  callback props are unchanged. A parameter you already type as your own
+  callback props are unchanged. Previews and design tools attach or unset
+  one as they do an optional callback, and a remote component can bind the
+  events of the app's components. A parameter you already type as your own
   generic `Event<…>` is now read as an output: spell it by an alias. `Event`
   joins the `idealyst::*` and `runtime_core::*` globs, where a second glob
   that also exports an `Event` makes the name ambiguous; import the one you
