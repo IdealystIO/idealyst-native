@@ -6,7 +6,7 @@
 //! affected text in place with no manual refresh. An agent that doesn't see
 //! the loop wires up a hand-rolled string map + a manual re-render. This
 //! recipe compiles the real `i18n!` macro against the live generated API
-//! (`Locale`, `set_locale`, `current_locale`, one `Reactive<String>` fn per
+//! (`Locale`, `set_locale`, `current_locale`, one `LiveValue<String>` fn per
 //! message), so the served example can't rot.
 //!
 //! `recipe!` self-gates on the `catalog` feature: with it off (every
@@ -20,8 +20,8 @@ recipe!(
     i18n,
     /// A two-locale message catalog plus a button that switches language at
     /// runtime. The `i18n! { … }` macro generates a typed `Locale` enum and
-    /// one function per message returning `Reactive<String>`; pass those
-    /// straight to any reactive-text prop (`text(content = …)`,
+    /// one function per message returning `LiveValue<String>`; pass those
+    /// straight to any text prop (`text(content = …)`,
     /// `button(label = …)`) and they re-render IN PLACE when the locale
     /// changes — no manual refresh, same code on every backend.
     ///
@@ -57,7 +57,7 @@ recipe!(
 
         ui! {
             view {
-                // `greeting` returns a `Reactive<String>` — the text updates
+                // `greeting` returns a `LiveValue<String>` — the text updates
                 // itself when the locale changes.
                 text(content = t::greeting("Ada"))
                 // Toggle between the two bundled locales. The label is itself

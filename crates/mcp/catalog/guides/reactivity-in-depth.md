@@ -71,6 +71,8 @@ unified `Signal<T>` stays the right type for genuinely two-way props
 `LiveValue::derive(move || expr)`, an owned closure that converts into any
 `Reactive<T>` prop and into any `LiveValue<T>` data field. Because it makes no
 arena slot, `rx!` also works outside a build (a fetch continuation, a handler).
+A `LiveValue<String>` fills an optional-text prop (`Reactive<Option<String>>`)
+as it is, so `error = rx!(message.get())` needs no `Some`.
 A `let x: Reactive<T> = rx!(…)` or a fn returning `Reactive<T>` adds `.into()`.
 It's the reactive-prop analog of an f-string text slot:
 reach for it when a component's `Reactive<T>` prop should track a *computed*

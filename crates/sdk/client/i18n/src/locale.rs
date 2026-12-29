@@ -16,10 +16,12 @@
 //! being adopted by whichever transient subtree happens to read a locale
 //! first (that scope's drop would recycle their slots).
 //!
-//! Reads/writes from an event handler are safe: handlers run outside
-//! `World::enter`, so the ambient lookup falls back to the thread's last
-//! ambient ctx — signal handles carry their own world, and writes to a dead
-//! world are silent no-ops, so a stale capture is inert rather than wrong.
+//! Reads and writes work with no world entered (an event handler, a request
+//! continuation, a timer). The lookup then uses the thread's last ambient
+//! ctx, whose signal handles carry their own world. With no such ctx, or one
+//! whose world has dropped, a read answers from the SEED below and a write
+//! sets only the seed. A read never creates the signals outside a world:
+//! that panics.
 //!
 //! The *code* additionally lives in a thread-local SEED that a freshly created
 //! world's signal starts from. That is what keeps the SSG loop working —
@@ -54,8 +56,8 @@ pub(crate) struct I18nCtx {
 runtime_tls::thread_local! {
     /// The most recent ambient world's ctx — the HANDLER fallback, refreshed
     /// on every ambient lookup and consulted only when no world is entered.
-    /// Safe when stale: handles route to their own world and dead-world
-    /// writes no-op.
+    /// `try_ctx` skips it once its world has dropped: reading a dead
+    /// world's signal panics.
     static LAST_CTX: Cell<Option<I18nCtx>> = const { Cell::new(None) };
 
     /// The code a newly created world's locale signal starts at. Plain data,
@@ -70,12 +72,14 @@ fn seed_code() -> Rc<str> {
 }
 
 /// The ambient world's i18n context, created (and `provide`d) on first use.
-/// Outside `World::enter` this returns the thread's last ambient ctx; with
-/// no ctx ever created it panics through the creation path with the kernel's
-/// canonical outside-`enter` message, which is the correct diagnosis.
-fn ctx() -> I18nCtx {
+/// Outside `World::enter` this is the thread's last ambient ctx while its
+/// world lives, else `None`: there is no world to create one in.
+fn ctx() -> Option<I18nCtx> {
     if let Some(found) = try_ctx() {
-        return found;
+        return Some(found);
+    }
+    if !runtime_core::__world_is_entered() {
+        return None;
     }
     let seed = seed_code();
     // The provision is world-root alongside the signals it carries — a
@@ -89,15 +93,16 @@ fn ctx() -> I18nCtx {
         fresh
     });
     LAST_CTX.with(|c| c.set(Some(fresh)));
-    fresh
+    Some(fresh)
 }
 
-/// The ambient (or last-ambient) ctx **without creating one**. Used by the
-/// notify side: with no ctx there is nothing subscribed, so there is nothing
-/// to notify and a missing world is not an error.
+/// The ambient (or last-ambient, while its world lives) ctx **without
+/// creating one**. Used by the notify side: with no ctx there is nothing
+/// subscribed, so there is nothing to notify and a missing world is not an
+/// error.
 pub(crate) fn try_ctx() -> Option<I18nCtx> {
     if !runtime_core::__world_is_entered() {
-        return LAST_CTX.with(|c| c.get());
+        return LAST_CTX.with(|c| c.get()).filter(|ctx| ctx.code.is_alive());
     }
     let found = inject::<I18nCtx>()?;
     LAST_CTX.with(|c| c.set(Some(found)));
@@ -116,12 +121,16 @@ impl I18nCtx {
     }
 }
 
-/// The active locale code. Reading this inside a reactive scope (a
-/// `Reactive::derive` / effect / memo) subscribes the scope to **both**
+/// The active locale code. Reading this inside a reactive scope (an
+/// `rx!` in a prop / effect / memo) subscribes the scope to **both**
 /// locale changes and opt-in pack installs, so generated message functions
 /// re-render when either happens.
+///
+/// Callable anywhere. With no world entered it answers for the last one this
+/// thread rendered, and with none alive it gives the code last set (or
+/// `"en"`), which is what the next world starts at.
 pub fn current_locale_code() -> Rc<str> {
-    let ctx = ctx();
+    let Some(ctx) = ctx() else { return seed_code() };
     // Subscribe to pack installs too: a fetched opt-in pack arriving must
     // recompute the very derives that read the locale, upgrading them from
     // the default-locale fallback to the localized string.

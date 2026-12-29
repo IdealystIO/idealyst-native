@@ -243,6 +243,35 @@ fn rx_builds_a_live_value_that_converts_into_a_prop() {
     });
 }
 
+/// A `LiveValue<String>` (an i18n message, `rx!` over a `String`) in the
+/// optional text props a `Reactive<String>` fits: a field's label, hint and
+/// error, an option's description.
+#[test]
+fn regression_4177_a_live_value_fills_an_optional_prop() {
+    let world = World::new();
+    world.enter(|| {
+        let n = signal(1i32);
+        let prop: Reactive<Option<String>> = runtime_vocabulary::rx!(format!("n={}", n.get())).into();
+        let data: LiveValue<Option<String>> = runtime_vocabulary::rx!(format!("n={}", n.get())).into();
+        assert!(prop.is_dynamic() && data.is_dynamic());
+        assert_eq!(prop.get().as_deref(), Some("n=1"));
+        n.set(2);
+        world.flush();
+        assert_eq!(prop.get().as_deref(), Some("n=2"));
+        assert_eq!(data.get().as_deref(), Some("n=2"));
+
+        let fixed: Reactive<Option<String>> = LiveValue::Static("a".to_string()).into();
+        assert_eq!(fixed.static_value(), Some(Some("a".into())));
+        // An optional live value still goes in as it is, its type inferred.
+        let same: Reactive<Option<String>> = runtime_vocabulary::rx!(if n.get() > 9 { Some("b".into()) } else { None }).into();
+        assert_eq!(same.get(), None);
+        // And `rx!` still learns what `.into()` makes from any other
+        // optional prop: one more source for every `T` would leave it open.
+        let other: Reactive<Option<u64>> = runtime_vocabulary::rx!(7u64.into()).into();
+        assert_eq!(other.get(), Some(7));
+    });
+}
+
 #[test]
 fn live_value_conversions_and_reads() {
     let s: LiveValue<String> = "a".into();

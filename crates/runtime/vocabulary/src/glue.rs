@@ -4453,6 +4453,32 @@ impl<T: 'static> From<LiveValue<T>> for Reactive<T> {
     }
 }
 
+/// Live text fills an optional-text field: set, and following it (an i18n
+/// message as an option's `description`).
+///
+/// For `String`, not every `T`: with a second `LiveValue` source for each
+/// `Option<T>` the compiler could no longer tell what
+/// `tone = rx!(if ok.get() { Success.into() } else { Danger.into() })`
+/// converts into.
+impl From<LiveValue<String>> for LiveValue<Option<String>> {
+    fn from(v: LiveValue<String>) -> Self {
+        match v {
+            LiveValue::Static(s) => LiveValue::Static(Some(s)),
+            LiveValue::Dynamic(f) => LiveValue::Dynamic(Rc::new(move || Some(f()))),
+        }
+    }
+}
+
+/// Live text fills a component's optional-text prop (a field's `label`,
+/// `placeholder` or `error`), as a `Reactive<String>` handle does. For
+/// `String` only, as above.
+impl From<LiveValue<String>> for Reactive<Option<String>> {
+    #[cfg_attr(debug_assertions, track_caller)]
+    fn from(v: LiveValue<String>) -> Self {
+        Reactive { slot: runtime_world::stored(v.into()) }
+    }
+}
+
 /// A `LiveValue` forwards into any builder prop slot, like a `Reactive`.
 impl<T: Clone + 'static> IntoValue<T> for LiveValue<T> {
     fn into_value(self) -> Value<T> {

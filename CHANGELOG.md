@@ -11,6 +11,33 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **BREAKING: an `i18n!` message returns `LiveValue<String>`, so any code
+  can read one** (`i18n`, `i18n-macros` major, `runtime-vocabulary` minor;
+  #4177). A message function returned a `Reactive`, which since #3942 is a
+  slot in the ambient world. `t::saved().get()` in an event handler, a
+  request continuation or a timer compiled and then panicked with
+  `idealyst[created-outside-build]`. A `LiveValue` (what `rx!` makes) takes
+  no slot. It still goes straight into a text prop, `text(…)`, a `{…}` text
+  hole and `rx!`, and now into data too: `SelectOption::new(id, t::red())`.
+  - A message can also be read before any world has read a locale, and after
+    the last one dropped: a first toast from a handler, labels filled in
+    before mounting, a server thread between requests. Those panicked before
+    #3942 as well. It answers in the locale last set.
+  - A `LiveValue<String>` fills an optional-text prop
+    (`Reactive<Option<String>>`, `LiveValue<Option<String>>`), so
+    `Field(error = t::required())` and `error = rx!(message.get())` need no
+    `Some`.
+  - *Migration:*
+
+    | Before | Error | After |
+    |---|---|---|
+    | `let x: Reactive<String> = t::a()`, or a fn, match arm or struct field giving `Reactive<String>` from a message | E0308 | `t::a().into()` in a build, or declare it `LiveValue<String>` |
+    | one message value moved into several closures | E0382 | `.clone()` it (an `Rc`), or call the function again |
+    | `t::a().eq(…)`, `.is_empty()` and the other combinators | E0599, E0308 | `Reactive::from(t::a()).is_empty()`, or `rx!(t::a().get().is_empty())` |
+    | `rx!(x.into())` for an optional-text prop, with nothing else saying what `.into()` makes | E0283 | name it: `rx!(Some(x.to_string()))` |
+
+    [i18n](crates/mcp/catalog/guides/i18n.md).
+
 - **The stock kit is idea-ui 34.0.0** (`design-model`, `design-mcp`,
   `design-preview`; #4160). `design_model::stock::KIT` still said 32.2.0
   after idea-ui 33 and 34. New files pin 34.0.0, and a format 1 or 2 design

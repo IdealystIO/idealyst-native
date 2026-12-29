@@ -1,7 +1,7 @@
 //! Code generation: the typed `Locale` enum + one function per message.
 //!
 //! Generated code references the `i18n` crate as `::i18n` (the runtime
-//! half re-exports everything the output needs, including `Reactive`), so
+//! half re-exports everything the output needs, including `LiveValue`), so
 //! a call site only needs `i18n` in scope.
 
 use crate::parse::{I18nInput, Message};
@@ -130,11 +130,14 @@ fn emit_message_fn(input: &I18nInput, model: &Model, msg: &Message) -> TokenStre
         .expect("validation guarantees the default translation exists")
         .template;
 
+    // A `LiveValue`, not a `Reactive`: a `Reactive` is a slot in the ambient
+    // world, so making one panics in an event handler, a request
+    // continuation or a timer, and a message is wanted in all of them.
     quote! {
         #[allow(dead_code)]
-        pub fn #name( #( #params ),* ) -> ::i18n::Reactive<String> {
+        pub fn #name( #( #params ),* ) -> ::i18n::LiveValue<String> {
             #( #bindings )*
-            ::i18n::Reactive::derive(move || {
+            ::i18n::LiveValue::derive(move || {
                 let __code = ::i18n::current_locale_code();
                 let __tmpl: ::std::borrow::Cow<'static, str> = match &*__code {
                     #( #bundled_arms , )*

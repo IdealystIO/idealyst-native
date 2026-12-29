@@ -13,9 +13,12 @@
 //! ```
 //!
 //! The macro emits a strongly-typed `Locale` enum and one function per
-//! message returning [`Reactive<String>`](runtime_core::Reactive), so the
+//! message returning [`LiveValue<String>`](runtime_core::LiveValue), so the
 //! result is *live*: calling [`set_locale_code`] (or the generated typed
-//! `set_locale`) re-renders affected `text()` in place. A bundled locale
+//! `set_locale`) re-renders affected `text()` in place. It goes straight
+//! into any text prop, and `t::greeting("Ada").get()` reads it anywhere: a
+//! message needs no component building, so handlers, request continuations
+//! and timers can call one. A bundled locale
 //! that's missing a message — or a `{placeholder}` that doesn't match a
 //! declared argument — is a **compile error**.
 //!
@@ -64,8 +67,9 @@ pub use packs::{
 pub use packs::net_pack_loader;
 
 /// Re-exported so generated message functions (and call sites) need only
-/// the `i18n` crate in scope, not `runtime-core` directly.
-pub use runtime_core::Reactive;
+/// the `i18n` crate in scope, not `runtime-core` directly. A message is a
+/// `LiveValue`; `Reactive` is the prop it converts into.
+pub use runtime_core::{LiveValue, Reactive};
 
 /// The `i18n! { … }` translation macro. See the crate-level docs.
 pub use i18n_macros::i18n;
