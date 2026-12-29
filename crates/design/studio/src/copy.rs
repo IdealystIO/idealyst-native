@@ -6,20 +6,20 @@ use std::rc::Rc;
 
 use icons_lucide::{CHECK, COPY};
 use idea_ui::{push_toast_node, variant, Button, ButtonSize, Field, Stack, StackGap, Typography, TypographyKind};
-use runtime_core::{component, effect, rx, signal, ui, Element, IconData, Reactive, Signal};
+use runtime_core::{component, effect, rx, signal, ui, Element, IconData, Reactive};
 
 use crate::labels::DesignLabels;
 
 /// How long the button says it copied.
 const COPIED_MS: i32 = 2000;
 
-/// Put `text` on the clipboard, then say so through `copied`; a refusal
-/// shows the text in a toast. A button torn down meanwhile says nothing.
-fn copy(text: String, copied: Signal<bool>, refused: String) {
+/// Put `text` on the clipboard and run `done`; a refusal shows the text in
+/// a toast. A caller torn down meanwhile says nothing.
+pub(crate) fn copy_then(text: String, refused: String, done: impl FnOnce() + 'static) {
     let write = text.clone();
     runtime_core::spawn_then(async move { clipboard::set_text(&write).await.is_ok() }, move |put| {
         if put {
-            copied.set(true);
+            done();
         } else {
             push_toast_node(move |_| {
                 ui! { RefusedCopy(title = refused.clone(), text = text.clone()) }
@@ -60,7 +60,7 @@ pub(crate) fn CopyForAgent(
     };
     let icon: Reactive<Option<IconData>> = rx!(Some(if copied.get() { CHECK } else { COPY })).into();
     let refused = labels.copy_failed.clone();
-    let press: Rc<dyn Fn()> = Rc::new(move || copy(text(), copied, refused.clone()));
+    let press: Rc<dyn Fn()> = Rc::new(move || copy_then(text(), refused.clone(), move || copied.set(true)));
     ui! {
         Button(label = label, on_click = press, variant = variant::Outlined, size = ButtonSize::Sm, leading_icon = icon, test_id = test_id)
     }

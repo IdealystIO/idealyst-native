@@ -20,7 +20,6 @@ use runtime_core::{ui, viewport_size, Length, StyleRules, Tokenized, ViewportSiz
 use runtime_layout::{AvailableSpace, Frame, LayoutNode, LayoutTree, Size};
 
 use super::{on_project, watch_state, Studio, StudioPage};
-use crate::assets::{Upload, Why};
 use crate::bridge;
 use crate::logic::{Control, Design3, HarnessProp, ThemeChoice};
 
@@ -319,7 +318,7 @@ fn a_theme_or_token_file_has_no_widths_and_no_settings() {
     let laid = lay_out_open(DESKTOP, "design/themes/brand.theme.json", |s| on_project(s, "models", &models("", theme, "")), |_| {});
     laid.shown("A theme has no frames. Open a design to see it in use.").expect("the footer's line");
     assert!(laid.shown("Both").is_none());
-    assert!(laid.shown("Copy for your agent").is_none(), "no settings pane");
+    assert!(laid.shown("Props").is_none(), "no settings pane");
     laid.shown("Themes").expect("its group");
 }
 
@@ -426,45 +425,4 @@ fn a_screen_with_one_light_theme_shows_no_pickers() {
     }
 }
 
-/// An `assets` event listing `/assets/hero.jpg` (1600×900, 245 KB).
-const ONE_IMAGE: &str = r#"{"assets":[{"path":"/assets/hero.jpg","width":1600,"height":900,"bytes":250880,"format":"jpg","references":[]}]}"#;
-
-fn images(s: Studio) {
-    s.side.set(crate::files::IMAGES_SIDE.to_string());
-}
-
-/// The Images panel is the file side's other tab.
-#[test]
-fn images_panel_lists_an_image_with_its_path_size_and_copy_controls() {
-    let empty = lay_out(DESKTOP, |s| {
-        images(s);
-        s.images.on_event(r#"{"assets":[]}"#)
-    });
-    empty.shown("No images yet").expect("empty");
-    empty.shown("Add image").expect("the button");
-    let laid = lay_out(DESKTOP, |s| {
-        images(s);
-        s.images.on_event(ONE_IMAGE)
-    });
-    let path = laid.must_text("/assets/hero.jpg");
-    let details = laid.must_text("1600×900 · 245 KB");
-    assert!(details.y > path.y);
-    laid.must_text("Copy path");
-    laid.must_text("Copy reference for your agent");
-}
-
-/// An upload shows its file while it goes, and says why when it fails.
-#[test]
-fn images_panel_shows_an_upload_and_why_one_failed() {
-    let sending = lay_out(DESKTOP, |s| {
-        images(s);
-        s.images.upload.set(Upload::Sending { name: "hero.jpg".into(), share: 0.5 })
-    });
-    sending.must_text("Adding hero.jpg");
-    let failed = lay_out(DESKTOP, |s| {
-        images(s);
-        s.images.upload.set(Upload::Failed { name: "notes.txt".into(), why: Why::NotImage })
-    });
-    failed.must_text("notes.txt wasn't added");
-    failed.must_text("It isn't an image: use png, jpg, webp, gif, svg, avif or ico.");
-}
+mod theme;

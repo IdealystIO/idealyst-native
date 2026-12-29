@@ -1,6 +1,7 @@
 //! The studio's words ([`DesignLabels`]), English by default. Interpolated
 //! ones are functions, so a translation controls the word order. The
-//! Images panel's words are [`crate::AssetsLabels`].
+//! Images panel's words are [`crate::AssetsLabels`], the theme surfaces'
+//! [`crate::ThemeLabels`].
 
 use std::rc::Rc;
 
@@ -96,8 +97,6 @@ labels! {
         close_settings = "Close settings",
         props_tab = "Props",
         theme_tab = "Theme",
-        theme_tab_pending = "The theme's values aren't shown here yet.",
-        theme_file_pending = "Its values aren't shown here yet.",
         // Copy for your agent (UI-14).
         copy = "Copy for your agent",
         copied = "Copied",
@@ -114,6 +113,10 @@ labels! {
         events_empty_body = "Use the component in a render: each event it sends shows here.",
     }
     named {
+        /// The Images panel's words (UI-12).
+        assets: crate::assets::AssetsLabels = crate::assets::AssetsLabels::english(),
+        /// The Theme tab's and theme pages' words (UI-10, UI-11).
+        theme_words: crate::theme_page::ThemeLabels = crate::theme_page::ThemeLabels::english(),
         /// A route's option, from its label and path.
         route_option: Text2 = Rc::new(|label, path| format!("{label} · {path}")),
         /// A list mark's tag for an older format, and its stage state.

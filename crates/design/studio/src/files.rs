@@ -40,7 +40,7 @@ pub(crate) fn Sidebar(#[prop(required, static)] s: Studio) -> Element {
             scroll_view(style = SideScroll()) {
                 Stack(padding = StackPadding::Sm, gap = StackGap::Sm) {
                     if s.side.get() == IMAGES_SIDE {
-                        AssetsPanel(images = s.images)
+                        AssetsPanel(s = s)
                     } else {
                         Files(s = s)
                     }

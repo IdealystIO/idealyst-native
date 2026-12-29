@@ -11,6 +11,20 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **The design studio shows themes, and its Images panel is rebuilt**
+  (`design-studio`, `design-mcp`; spec 3868 §5.15, #4152). The settings
+  pane's **Theme** tab and a token or theme file's page show the server's
+  resolved values, grouped as the token set writes them, with derive
+  formulas, what changed while the page was open, and copy references. The
+  Images tab lists images newest first with the designs that use them, takes
+  files dropped anywhere on the studio, uploads one at a time and keeps each
+  refusal with its reason. The copied image reference is now
+  `/assets/hero.jpg (1600×900)`. The project stream's token set entry gains
+  `groups` (the file's order) and each listed image gains `modified` (ms).
+  `AssetsLabels` has new fields, `uploading` takes the file's place in the
+  run, and it and the new `ThemeLabels` are fields of `DesignLabels`
+  (`assets`, `theme_words`).
+
 - **The design studio's new frame** (`design-studio`; spec 3868 §5.15,
   #4150). The page is three panes: the file side (**Files | Images**, a
   filter, designs grouped with status marks, **Follow edits** at its foot),

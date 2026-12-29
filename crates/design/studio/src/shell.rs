@@ -29,6 +29,7 @@ use crate::labels::DesignLabels;
 use crate::logic::{self, DesignEvent, Entry, Follow, Kept, Mode, Problem, Revised, Route, Stage, StageInput};
 use crate::settings::{SettingsPane, PROPS_TAB};
 use crate::stage::StageArea;
+use crate::theme_page::Theming;
 
 /// How long after a frame is used Follow edits holds still.
 const HOLD_MS: f64 = 5000.0;
@@ -109,6 +110,8 @@ pub(crate) struct Studio {
     pub(crate) images: Images,
     /// A format-3 design's theme, mode, props harness and event log.
     pub(crate) d3: Format3,
+    /// What the theme surfaces keep while the page is open.
+    pub(crate) theming: Theming,
 }
 
 std::thread_local! {
@@ -158,6 +161,7 @@ impl Studio {
             store: signal(String::new()),
             images: Images::new(),
             d3: Format3::new(),
+            theming: Theming::new(),
         }
     }
 
@@ -477,6 +481,7 @@ fn StudioScreen() -> Element {
 /// mode, what was seen, and what the browser keeps.
 pub(crate) fn watch_state(s: Studio) {
     s.d3.watch_pickers();
+    s.theming.watch(s.themes);
     // The frames' mode: switched in place, except to and from Light + dark,
     // which changes how many there are.
     let shown: Rc<RefCell<Vec<String>>> = Rc::default();
@@ -544,6 +549,11 @@ fn listen(s: Studio) {
 pub(crate) fn StudioPage(#[prop(required, static)] s: Studio) -> Element {
     let list_open = rx!(!s.phone_list.get());
     let full = rx!(!s.files.get() && s.form() != Form::Phone);
+    // Files dropped anywhere on the studio are added to the project.
+    let zone = s.images.drop_zone(move || {
+        s.side.set(crate::files::IMAGES_SIDE.to_string());
+        s.phone_list.set(true);
+    });
     ui! {
         Page(
             variant = PageVariant::Blank,
@@ -560,6 +570,7 @@ pub(crate) fn StudioPage(#[prop(required, static)] s: Studio) -> Element {
                     )
                     ToastHost()
                 }
+                .on_file_drop(zone.handler())
             },
         )
     }

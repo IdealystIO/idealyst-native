@@ -16,6 +16,8 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::{json, Value as Json};
 
+pub use crate::theme_data::TokenGroup;
+
 /// One file the server lists (`/live/project`): a design (`models`) or a
 /// token set or theme (`themes`), with what S-1 and S-2 say about it.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -40,6 +42,15 @@ pub struct Entry {
     /// A token or theme file that doesn't load.
     #[serde(default)]
     pub unreadable: bool,
+    /// A theme's values as the server resolves them (S-3).
+    #[serde(default)]
+    pub resolved: Option<Json>,
+    /// The project's default theme.
+    #[serde(default)]
+    pub default: bool,
+    /// A token set's groups, in the file's order.
+    #[serde(default)]
+    pub groups: Vec<TokenGroup>,
 }
 
 /// One finding of a check (S-4).
@@ -609,6 +620,44 @@ pub struct Asset {
     pub height: Option<u32>,
     pub bytes: u64,
     pub format: String,
+    /// When its file last changed, in milliseconds (an upload's answer has
+    /// none until the server lists it).
+    #[serde(default)]
+    pub modified: Option<u64>,
+    /// The design nodes that name it.
+    #[serde(default)]
+    pub references: Vec<Reference>,
+}
+
+/// One design node that uses an image.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Reference {
+    pub file: String,
+}
+
+/// The images, newest first: by their files' time, then by path.
+pub fn newest_first(mut assets: Vec<Asset>) -> Vec<Asset> {
+    assets.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.path.cmp(&b.path)));
+    assets
+}
+
+/// The designs that use `asset`, each once, as (path, name): the listed
+/// design's name, else the file's.
+pub fn used_by(asset: &Asset, models: &[Entry]) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for r in &asset.references {
+        if !out.iter().any(|(path, _)| *path == r.file) {
+            let name = models.iter().find(|m| m.path == r.file).map(entry_name).unwrap_or_else(|| stem(&r.file));
+            out.push((r.file.clone(), name));
+        }
+    }
+    out
+}
+
+/// The images whose file name holds `filter`, ignoring case.
+pub fn matching(assets: &[Asset], filter: &str) -> Vec<Asset> {
+    let needle = filter.trim().to_lowercase();
+    assets.iter().filter(|a| asset_name(a).to_lowercase().contains(&needle)).cloned().collect()
 }
 
 /// The images in an `assets` event's data, or `None` when it doesn't read.
@@ -647,16 +696,13 @@ pub fn byte_size(bytes: u64) -> String {
     }
 }
 
-/// The reference the panel copies for an agent, in the shape of the
-/// studio's node references (`file › node (component)`): the image's place
-/// and what it is, then the value to set. An agent reading it knows the
-/// path, the size and that it goes in a `src`.
+/// The text the panel copies for an agent (UI-14): the image's address,
+/// which a `src` takes, and its pixel size when known.
 pub fn reference(asset: &Asset) -> String {
-    let what = match pixel_size(asset) {
-        Some(size) => format!("{size} {}", asset.format),
-        None => asset.format.clone(),
-    };
-    format!("assets › {} ({what}, {}) · set an Image or image src to {{\"text\": \"{}\"}}", asset_name(asset), byte_size(asset.bytes), asset.path)
+    match pixel_size(asset) {
+        Some(size) => format!("{} ({size})", asset.path),
+        None => asset.path.clone(),
+    }
 }
 
 /// The upload address for a file named `name`.
@@ -684,20 +730,21 @@ pub enum Uploaded {
     NotImage,
     /// 413: over [`MAX_UPLOAD_BYTES`].
     TooLarge,
+    /// 400: no usable file name.
+    BadName,
+    /// The server didn't answer.
+    NoAnswer,
     /// Anything else, with the server's reason.
     Failed(String),
 }
 
 impl Uploaded {
     pub fn read(status: u16, body: &str) -> Uploaded {
-        let error = || {
-            serde_json::from_str::<Json>(body).ok().and_then(|v| v["error"].as_str().map(str::to_owned)).unwrap_or_else(|| match status {
-                0 => "the preview server isn't answering".to_owned(),
-                _ => format!("HTTP {status}"),
-            })
-        };
+        let error = || serde_json::from_str::<Json>(body).ok().and_then(|v| v["error"].as_str().map(str::to_owned)).unwrap_or_else(|| format!("HTTP {status}"));
         match status {
             200 => serde_json::from_str(body).map_or_else(|e| Uploaded::Failed(format!("unreadable answer: {e}")), Uploaded::Stored),
+            0 => Uploaded::NoAnswer,
+            400 => Uploaded::BadName,
             403 => Uploaded::StaleToken,
             413 => Uploaded::TooLarge,
             415 => Uploaded::NotImage,
@@ -1321,8 +1368,22 @@ mod tests {
     }
 
     fn asset(path: &str, size: Option<(u32, u32)>, bytes: u64) -> Asset {
-        Asset { path: path.into(), width: size.map(|s| s.0), height: size.map(|s| s.1), bytes, format: "jpg".into() }
+        Asset { path: path.into(), width: size.map(|s| s.0), height: size.map(|s| s.1), bytes, format: "jpg".into(), modified: None, references: Vec::new() }
     }
+
+    #[test]
+    fn images_come_newest_first_with_each_design_that_uses_them_once() {
+        let at = |path: &str, modified| Asset { modified, ..asset(path, None, 1) };
+        let sorted = newest_first(vec![at("/assets/old.png", Some(1)), at("/assets/b.png", None), at("/assets/new.png", Some(9)), at("/assets/a.png", None)]);
+        assert_eq!(sorted.iter().map(asset_name).collect::<Vec<_>>(), ["new.png", "old.png", "a.png", "b.png"]);
+        let used = Asset { references: ["design/home.screen.json", "design/home.screen.json", "design/gone.screen.json"]
+            .iter().map(|f| Reference { file: f.to_string() }).collect(), ..asset("/assets/x.png", None, 1) };
+        let models = [Entry { name: Some("Home".into()), ..entry("design/home.screen.json", "screen") }];
+        let names = used_by(&used, &models).into_iter().map(|(_, name)| name).collect::<Vec<_>>();
+        assert_eq!(names, ["Home", "gone"]);
+        assert_eq!(matching(&sorted, "OLD").len(), 1);
+    }
+
 
     #[test]
     fn assets_events_and_how_an_image_reads() {
@@ -1336,7 +1397,8 @@ mod tests {
         assert_eq!(byte_size(820), "820 B");
         assert_eq!(byte_size(250880), "245 KB");
         assert_eq!(byte_size(3_355_443), "3.2 MB");
-        assert_eq!(reference(&list[0]), r#"assets › hero.jpg (1600×900 jpg, 245 KB) · set an Image or image src to {"text": "/assets/hero.jpg"}"#);
+        assert_eq!(reference(&list[0]), "/assets/hero.jpg (1600×900)");
+        assert_eq!(reference(&asset("/assets/x.svg", None, 1)), "/assets/x.svg");
         assert_eq!(upload_url("My Photo.png"), "/assets?name=My%20Photo.png");
     }
 
@@ -1347,9 +1409,9 @@ mod tests {
         assert_eq!(Uploaded::read(403, r#"{"error":"missing or stale upload token"}"#), Uploaded::StaleToken);
         assert_eq!(Uploaded::read(415, r#"{"error":"not an image"}"#), Uploaded::NotImage);
         assert_eq!(Uploaded::read(413, ""), Uploaded::TooLarge);
-        assert_eq!(Uploaded::read(400, r#"{"error":"no usable file name"}"#), Uploaded::Failed("no usable file name".into()));
+        assert_eq!(Uploaded::read(400, r#"{"error":"no usable file name"}"#), Uploaded::BadName);
         assert_eq!(Uploaded::read(500, ""), Uploaded::Failed("HTTP 500".into()));
-        assert_eq!(Uploaded::read(0, ""), Uploaded::Failed("the preview server isn't answering".into()));
+        assert_eq!(Uploaded::read(0, ""), Uploaded::NoAnswer);
         let page = r#"<html><head><meta name="design-token" content="ab12"><title>x</title>"#;
         assert_eq!(token_in_page(page).as_deref(), Some("ab12"));
         assert_eq!(token_in_page("<html><head></head>"), None);

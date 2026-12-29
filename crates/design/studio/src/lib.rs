@@ -35,11 +35,13 @@ pub mod logic;
 mod settings;
 mod shell;
 mod stage;
+mod theme_data;
 mod theme_page;
 
 pub use assets::AssetsLabels;
 pub use labels::DesignLabels;
 pub use shell::app;
+pub use theme_page::ThemeLabels;
 
 /// The scene handlers the studio needs: the web view its renders sit in.
 pub fn register_scene_extensions<H>(registry: &mut runtime_scene::Registry<H>)

@@ -292,25 +292,42 @@ a browser. Nothing else to run.
   `on_change(true)`. An event whose prop declares `updates` (Checkbox's
   `on_change` reports `checked`) also sets that prop, so a placed
   controlled component responds to clicks (`on_change(true) → checked`).
-  The harness and log start empty for each file opened. The **Theme** tab
-  and a theme file's page don't show the theme's values yet.
+  The harness and log start empty for each file opened.
+- **Theme tab.** The settings pane's other tab shows the picked theme's
+  values, grouped by the token set's groups in the file's order, then its
+  tone groups (a tone opens to its tokens). A colour has a swatch per
+  light and dark mode and shows the hex of the mode being drawn; a spacing
+  length has a bar, a radius a box with that corner (`full` from 999), a
+  type length "Aa" at its size. A derived value shows its formula, and one
+  that changed while the page was open says what it was. Over 60 tokens a
+  field finds one. Pressing a row copies `<theme file> › <token> = <value>
+  (<mode>)` for your agent; nothing can be edited. A theme that no longer
+  checks shows its last good values under its errors.
+- **Token and theme pages.** Opening a row under Themes draws a page on the
+  stage: colours as cards split by mode, other groups as columns of the
+  tab's rows, and the tone groups. A theme's page shows its summary and
+  token counts (and **Default** on the project's default theme); the token
+  set's page shows the default theme's values and names a theme that gives
+  a token none ("Not set in night"). Each value copies as it does in the
+  tab, and **Copy for your agent** copies the file's path.
 - **Images.** The renders draw images from the project's `assets/`
   folder, named `/assets/<name>` in a model, and from any `https://`
   address. Set either as an `Image`'s `src` or the `image` primitive's
   `src`, for example `{"text": "/assets/hero.jpg"}`. Plain `http://`
   images and other pages' scripts stay blocked. `design_preview` draws the
   same images, and waits up to 5 seconds for them before taking its PNGs.
-- **Images panel.** The file side's **Images** tab. Drop image files on
-  it, or use **Add image**, and the server stores them in the project's
-  `assets/` folder. Each image is listed with a thumbnail, its path, its
-  pixel size and file size, a **Copy path** button and a **Copy reference
-  for your agent** chip. The reference reads like
-  `assets › hero.jpg (1600×900 jpg, 245 KB) · set an Image or image src
-  to {"text": "/assets/hero.jpg"}`. Uploading only stores the image: the
-  agent places it, from the pasted reference or from `design_asset`
-  (`{"op":"list"}`), which lists every image under `assets/` with its size
-  and the nodes that already use it. The panel follows the folder, so a
-  file copied in by hand appears too.
+- **Images panel.** The file side's **Images** tab. Drop image files
+  anywhere on the page (the tab opens), or use **Add image**; a phone has no
+  drop zone. Files upload one at a time into the project's `assets/` folder,
+  and each refusal stays until dismissed. Images are listed newest first,
+  each with a thumbnail, its name, pixel size and file size, who uses it
+  ("Used by Home" opens Home; several open a menu), **Copy for your agent**
+  and a **Copy path** button. The reference reads like
+  `/assets/hero.jpg (1600×900)`. Over 20 images a field finds one.
+  Uploading only stores the image: the agent places it, from the pasted
+  reference or from `design_asset` (`{"op":"list"}`), which lists every
+  image under `assets/` with its size and the nodes that already use it.
+  The panel follows the folder, so a file copied in by hand appears too.
 - **Upload rules.** png, jpg, webp, gif, svg, avif and ico only, told by
   the file's content and not its name, at most 20 MiB. Names are
   lowercased, with every character outside `a-z 0-9 . _ -` turned into
@@ -344,8 +361,9 @@ page doesn't yet send `events` controls or show the resolved theme values.
 
 - **The file list** (`/live/project`). Each design entry also has `name`,
   `format`, `errors` and `revision` (it changes on each save). The token set
-  and theme files are listed apart, each with its problems and, for a theme,
-  its resolved values.
+  and theme files are listed apart, each with its problems, a theme with its
+  resolved values and the token set with its `groups` in the file's order.
+  Each image in an `assets` event has its file's `modified` time.
 - **Theme values.** A format-3 upload carries `resolved`: for every offered
   theme, each mode's values, which theme of the `extends` chain set each one
   and the `derive` formula of a computed one.
@@ -367,8 +385,8 @@ page doesn't yet send `events` controls or show the resolved theme values.
   edge.
 
 The page is the `design-studio` web app (idea-ui and idea-ui-layout). Its
-words are [`DesignLabels`](studio/src/labels.rs) and the Images panel's
-`AssetsLabels`.
+words are [`DesignLabels`](studio/src/labels.rs), with the Images panel's
+`AssetsLabels` and the theme surfaces' `ThemeLabels` among its fields.
 Each render is its own `<iframe>` of the stock renderer, because a
 render must see its own viewport width for breakpoints, a design's theme
 must not recolour the page, and on web a component panic ends only the
