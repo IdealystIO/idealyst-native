@@ -34,6 +34,12 @@
 //! and drawn in the menu only. Every row of both `Select` and `Autocomplete`
 //! is idea-ui's own composed views, so it looks the same on every backend.
 //!
+//! `SelectOption::new("night", "Night").rule_before()` draws a rule above that
+//! row, parting it from the ones before without naming them.
+//!
+//! `leading_icon` puts a glyph before the value in the trigger, naming what
+//! is picked; `icon` replaces the chevron instead.
+//!
 //! Consecutive rows that name the same group sit under one heading —
 //! `SelectOption::new("m", "Meters").group("Drilling")`. A heading can't be
 //! picked or take the keyboard cursor, and a group with no rows left (a filter
@@ -506,6 +512,12 @@ pub struct SelectOption {
     /// must name the row by itself. `None` (the default) draws no icon.
     /// Set it with [`SelectOption::with_icon`].
     pub icon: Option<IconData>,
+    /// Draw a rule above this row in the menu, setting it and the rows after
+    /// it apart from those before; above its group's heading when the group
+    /// starts here. Nothing is drawn above the menu's first row, so a list
+    /// filtered down to this row has no stray rule. Set it with
+    /// [`SelectOption::rule_before`].
+    pub rule_before: bool,
     /// Optional robot/E2E test id for this option's menu row (the
     /// pressable that picks it) — in `Select` and `Autocomplete` alike.
     /// Set it with [`SelectOption::test_id`]. Inert outside a robot build.
@@ -532,6 +544,7 @@ impl PartialEq for SelectOption {
             && self.test_id == other.test_id
             && self.group == other.group
             && self.icon == other.icon
+            && self.rule_before == other.rule_before
             && live_text_eq(&self.label, &other.label)
             && match (&self.description, &other.description) {
                 (None, None) => true,
@@ -596,7 +609,7 @@ impl runtime_core::previews::PropControl for SelectOption {
 impl SelectOption {
     /// A row with an id and a label, and no description.
     pub fn new(id: impl Into<String>, label: impl Into<LiveValue<String>>) -> Self {
-        Self { id: id.into(), label: label.into(), description: None, group: None, icon: None, test_id: None }
+        Self { id: id.into(), label: label.into(), description: None, group: None, icon: None, rule_before: false, test_id: None }
     }
 
     /// Give this option's menu row a robot/E2E test id.
@@ -608,6 +621,12 @@ impl SelectOption {
     /// Draw `icon` before the label in this option's menu row.
     pub fn with_icon(mut self, icon: IconData) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// Draw a rule above this row in the menu.
+    pub fn rule_before(mut self) -> Self {
+        self.rule_before = true;
         self
     }
 
@@ -632,6 +651,9 @@ pub(crate) enum MenuEntry {
     /// A heading. `key` is unique within the menu: the same group name can
     /// head two separate runs of rows.
     Heading { name: String, key: String },
+    /// The rule above a row that asked for one
+    /// ([`SelectOption::rule_before`]).
+    Rule { key: String },
     /// A row: an index into the options.
     Row(usize),
 }
@@ -646,6 +668,10 @@ pub(crate) fn menu_entries(options: &[SelectOption], shown: &[usize]) -> Vec<Men
     let mut runs: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     for &i in shown {
         let Some(option) = options.get(i) else { continue };
+        // Never above the first thing in the menu.
+        if option.rule_before && !entries.is_empty() {
+            entries.push(MenuEntry::Rule { key: format!("__rule/{i}") });
+        }
         let group = option.group.as_deref();
         if group != current {
             if let Some(name) = group {
@@ -665,6 +691,12 @@ pub(crate) fn option_group_heading(name: String, style_override: Option<&runtime
     runtime_core::text(name)
         .with_style(SelectStyles::option_group().overridden(style_override))
         .into_element()
+}
+
+/// The rule a row's [`SelectOption::rule_before`] draws: the same hairline
+/// as between list rows. Not a row: it never presses or takes the cursor.
+pub(crate) fn option_rule() -> Element {
+    runtime_core::view(Vec::new()).with_style(crate::components::divider::DividerStyles::root()).into_element()
 }
 
 /// The content of a menu row: the label alone, or — when the option has a
@@ -753,6 +785,12 @@ pub struct SelectProps {
     /// Defaults to a chevron when `None`; pass `Some(icons_lucide::…)` to
     /// customize it.
     pub icon: Option<IconData>,
+    /// A glyph before the value, naming what the picker picks (a palette for
+    /// a theme). Decorative: hidden from assistive technology, so the value
+    /// or `placeholder` must still name the choice. The chevron stays. `None`
+    /// (the default) draws nothing and leaves the trigger as it was.
+    #[prop(static)]
+    pub leading_icon: Option<IconData>,
     /// Make the Select read-only. While `true` the trigger does not open
     /// the menu (mouse, keyboard and programmatic presses alike), is out of
     /// keyboard focus, and dims (the trigger sheet's `state disabled`
@@ -787,6 +825,7 @@ impl Default for SelectProps {
             size: Reactive::Static(SelectSize::default()),
             placeholder: Reactive::Static(None),
             icon: Reactive::Static(None),
+            leading_icon: None,
             disabled: Reactive::Static(false),
             max_width: None,
             test_id: None,
@@ -839,9 +878,27 @@ pub fn Select(props: SelectProps) -> Element {
             .or_else(|| label_placeholder.get())
             .unwrap_or_default()
     };
+    let mut label_style = SelectStyles::label().set(size.clone());
+    // The trigger spreads its children apart, so with a glyph before it the
+    // value takes the room between and stays next to the glyph.
+    if props.leading_icon.is_some() {
+        label_style = label_style.inline(runtime_core::StyleRules {
+            flex_grow: Some(1.0.into()),
+            flex_shrink: Some(1.0.into()),
+            min_width: Some(Length::Px(0.0).into()),
+            ..Default::default()
+        });
+    }
     let label_child = runtime_core::text(label_source)
-        .with_style(SelectStyles::label().set(size.clone()).overridden(props.styles.label.as_ref()))
+        .with_style(label_style.overridden(props.styles.label.as_ref()))
         .into_element();
+    let lead = props.leading_icon.map(|data| {
+        let glyph = icon(data)
+            .size(SELECT_CHEVRON_PX)
+            .color(|| tokens().color.text_muted().resolve())
+            .into_element();
+        runtime_core::view(vec![glyph]).a11y_hidden(true).into_element()
+    });
 
     // Trailing chevron that rotates 180° while the menu is open.
     let chevron = rotating_chevron(test_id, icon_data, SELECT_CHEVRON_PX, open);
@@ -860,7 +917,8 @@ pub fn Select(props: SelectProps) -> Element {
         sheet_open.set(sheet_choice.now());
         open.set(true);
     });
-    let trigger = runtime_core::pressable(vec![label_child, chevron], move || (on_open)())
+    let parts: Vec<Element> = lead.into_iter().chain([label_child, chevron]).collect();
+    let trigger = runtime_core::pressable(parts, move || (on_open)())
         .with_style(trigger_style)
         .bind(trigger_ref);
     let trigger = with_test_id!(trigger, props.test_id);
@@ -987,6 +1045,10 @@ fn option_rows(
                         let group_style = row_styles.option_group.clone();
                         let build: EachRowBuild =
                             Box::new(move || vec![option_group_heading(name, group_style.as_ref())]);
+                        return (EachKey::new(key), build);
+                    }
+                    MenuEntry::Rule { key } => {
+                        let build: EachRowBuild = Box::new(|| vec![option_rule()]);
                         return (EachKey::new(key), build);
                     }
                     MenuEntry::Row(i) => &options[i],
@@ -1116,6 +1178,7 @@ mod tests {
             .iter()
             .map(|e| match e {
                 MenuEntry::Heading { name, .. } => format!("# {name}"),
+                MenuEntry::Rule { .. } => "---".to_string(),
                 MenuEntry::Row(i) => i.to_string(),
             })
             .collect()
@@ -1149,10 +1212,27 @@ mod tests {
                 .into_iter()
                 .filter_map(|e| match e {
                     MenuEntry::Heading { key, .. } => Some(key),
-                    MenuEntry::Row(_) => None,
+                    MenuEntry::Rule { .. } | MenuEntry::Row(_) => None,
                 })
                 .collect();
             assert_eq!(keys.len(), 3);
+        });
+    }
+
+    #[test]
+    fn a_rule_before_a_row_parts_it_from_the_rows_above() {
+        with_test_world(|| {
+            let mut options = grouped();
+            options[0] = options[0].clone().rule_before();
+            options[3] = options[3].clone().rule_before();
+            assert_eq!(
+                shape(&menu_entries(&options, &[0, 1, 2, 3])),
+                ["0", "# Drilling", "1", "2", "---", "# Work hours", "3"],
+                "above its group's heading, and nothing above the first row",
+            );
+            assert_eq!(shape(&menu_entries(&options, &[3])), ["# Work hours", "3"], "no stray rule once filtered");
+            let plain = SelectOption::new("a", "A");
+            assert!(plain.clone().rule_before() != plain, "a signal write adding a rule must not be skipped");
         });
     }
 

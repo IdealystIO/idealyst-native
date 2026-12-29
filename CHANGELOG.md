@@ -2562,6 +2562,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`Select` takes a `leading_icon` and rules between rows** (`idea-ui`
+  minor; #4188). `leading_icon` puts a glyph before the value and keeps the
+  chevron (`icon` replaces the chevron). `SelectOption::rule_before()` draws a
+  rule above a row, in `Select` and `Autocomplete`.
+
 - **`AppFrame`'s sidebar is resized by dragging its edge**
   (`idea-ui-layout`, `idea-ui-nav` minor; #3951).
   `resize = Some(SplitResize::new(width))` gives the pinned sidebar the

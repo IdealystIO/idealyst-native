@@ -173,7 +173,7 @@ use crate::components::date_input::CLEAR_GLYPH;
 use crate::components::field::{adornment_icon_color, adornment_icon_px_for};
 use crate::components::icon::Icon;
 use crate::components::select::{
-    live_options, menu_entries, option_active, option_group_heading, option_text, rotating_chevron, MenuEntry,
+    live_options, menu_entries, option_active, option_group_heading, option_rule, option_text, rotating_chevron, MenuEntry,
     SelectActive, SelectMulti, SelectOption, SelectSize, SelectStyles, CHEVRON_DOWN,
 };
 
@@ -1228,6 +1228,10 @@ pub fn Autocomplete(props: AutocompleteProps) -> Element {
                     let o = match entry {
                         MenuEntry::Heading { name, key } => {
                             let build: EachRowBuild = Box::new(move || vec![option_group_heading(name, None)]);
+                            return (EachKey::new(key), build);
+                        }
+                        MenuEntry::Rule { key } => {
+                            let build: EachRowBuild = Box::new(|| vec![option_rule()]);
                             return (EachKey::new(key), build);
                         }
                         MenuEntry::Row(i) => opts[i].clone(),
