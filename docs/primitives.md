@@ -951,8 +951,11 @@ ui! {
 | Web | a `--idealyst-placeholder-color` custom property read by one shared `::placeholder` rule (at full opacity: Firefox dims placeholders) |
 | GPU (wgpu) | the engine hands it to the skin (`TextFieldPaint::placeholder_color`), which draws the placeholder in it; unset, the skin's own (a faded text color) |
 
-Linux, Windows and the other drawn backends (terminal, CPU) keep their
-own placeholder color. Over a remote bundle it crosses as a field of the
+Linux doesn't apply `placeholder_color`: it draws the placeholder in the
+field's text color (the style's `color`, or the inherited one) at 55%
+opacity, on `text_input` and `text_area` alike, so it follows the app's
+theme. Windows, terminal and CPU don't apply it either and keep their own
+placeholder color. Over a remote bundle it crosses as a field of the
 node (`CODEC_VERSION` 15), and under runtime-server dev as
 `Command::UpdateTextInputPlaceholderColor` /
 `UpdateTextAreaPlaceholderColor` (`PROTOCOL_VERSION` 27).
