@@ -3192,7 +3192,7 @@ runs the existing tests of the crates it touches.
 | WP-R6 (#4120, #4121, #4122) | done (added in 0.6.3). Deviations: a choice or record list passed to a child is refused (`shared-type`), not shared, in two cases: two sheets each pick an arm with it (a `component_styles!` axis type can't convert to another), and the two sides' keys differ or are reordered; matching it and passing literals is the way round both | 4a9fbaf35, 4a02d20ae |
 | WP-X3 (#4079) | done: `Slot<T>`, `Children`, `slot name(arg) { … }` fills; T-21 passes; a declarative body lowers only fills with no data | 5eb9dfa75 |
 | WP-X5 to WP-X10 | added in 0.6.0 (12.2b); LumiTask #4081 to #4086; not started | |
-| WP-X11 (#4155) | added in 0.7.1; not started | |
+| WP-X11 (#4155) | done 2026-12-29 | 33976bb42 |
 | WP-ST1 (#4149) | done | 5d7863884, 289da2dab |
 | WP-ST2 (#4150) | added in 0.7.1; not started | |
 | WP-ST3 (#4151) | added in 0.7.1; not started | |
