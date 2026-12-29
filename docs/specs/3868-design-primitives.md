@@ -2458,11 +2458,11 @@ this spec. Each needs a WP or a D item before it is closed.
 | G-5 | codegen refuses a single record prop (the lowering reads only a list of records) and a non-empty list or record default. WP-X4 and WP-X5 add records as event payloads and slot arguments, not as props | | WP-H |
 | G-6 | codegen refuses a token prop: no `Token<T>` Rust type exists | 5.2's `token` type is data-only | WP-H |
 | G-7 | **Closed** (b687e064f, fixture b8b8e7472): codegen refused names that are Rust keywords, including token groups such as `type`. It now writes them as raw fields (`r#type`, 4.2); `self`, `Self`, `super` and `crate` are still refused by name | was: 4.2's example and `design_new`'s starter token set have a `type` group, so a starter project's token module didn't generate | WP-H |
-| G-8 | format 3's `ProjectScope` lists no registered actions | every `{"action": …}` in a project definition is refused as unknown until an action registry feeds the scope. WP-X4 closes it with the catalog's `DeclarativeFnEntry` | WP-G |
+| G-8 | **Closed** by WP-X4 (#4080; 479ed573a). format 3's `ProjectScope` lists no registered actions | every `{"action": …}` in a project definition is refused as unknown until an action registry feeds the scope. WP-X4 closes it with the catalog's `DeclarativeFnEntry` | WP-G |
 | G-9 | **Closed** (74a285c28, #3902): the catalog's primitive table lacked text styled runs, view `container`, and text_input `placeholder_color` and `content_sensitivity`, so the manifest did too. It now lists every inline prop (`regression_3902_catalog_props_match_the_inline_prop_surface`); styled runs are listed as not data until #3920 (3.2) | was: those props in 3.2 weren't in the model | WP-A |
 | G-10 | no app or navigator module codegen for a format-3 app | `design_generate` writes definitions and tokens, not the app | WP-H |
 | G-11 | codegen refuses a number prop's `min`/`max`: `#[prop]` has no range | | WP-H |
-| G-12 | the generated definition modules don't compile (9.2). Q-10 is decided (D-36 to D-40): WP-V1 to WP-V3 make event-free definitions compile. Q-11 is decided (D-45, D-46): WP-X4 does the ones with events | `design_generate check=true`, WP-K's "generated crate compiles", and write-back to source (9.6) | WP-H; WP-V3 closed it for event-free definitions (`generated_definition_modules_compile` runs, `design_generate check=true` passes on the four event-free ones; 81cdafa7c); WP-X4 closes the remainder |
+| G-12 | **Closed** by WP-X4 (#4080; c448152c6: the `generated-v3` gate is gone and every fixture definition compiles). the generated definition modules don't compile (9.2). Q-10 is decided (D-36 to D-40): WP-V1 to WP-V3 make event-free definitions compile. Q-11 is decided (D-45, D-46): WP-X4 does the ones with events | `design_generate check=true`, WP-K's "generated crate compiles", and write-back to source (9.6) | WP-H; WP-V3 closed it for event-free definitions (`generated_definition_modules_compile` runs, `design_generate check=true` passes on the four event-free ones; 81cdafa7c); WP-X4 closes the remainder |
 | G-13 | a theme's values have no declarative Rust form: codegen writes constructor fns with derived values as literals, and nothing lowers them back, so `extends` and `derive` are lost | a theme can't live in a declarative file (9.6); it stays JSON or ordinary Rust | 0.6.0 |
 | G-14 | an expression can't call a Rust function, so a declarative file can't use a formatter (`money(price)`) | Decided by D-55, built by WP-X6; until then the caller passes formatted text | 0.6.0 |
 
@@ -2606,7 +2606,10 @@ runs the existing tests of the crates it touches.
 | WP-R3 (#4030) | done (added in 0.5.0) | e425326a9, f2ece4f4b, 871b90bce |
 | WP-V3 (#3909) | done (added in 0.4.0): event-free definitions compile; deviations recorded as the 0.6.2 rules (13); review pending | c9bc82790, 838292dd8, 81cdafa7c |
 | WP-K, WP-L, WP-U1 to WP-U4 | not started | |
-| WP-X1 to WP-X10 | added in 0.6.0 (12.2b); LumiTask #4077 to #4086; not started | |
+| WP-X1 (#4077) | done: regions, with deprecated slot names | a4b4d7d81 |
+| WP-X2 (#4078) | done: `Event<T>`, `handler!`, preview control and remote codec | 26bc1580e, dd7c1062c, 2a39c83ea |
+| WP-X4 (#4080) | done: declarative events, `#[declarative_fn]`, `DeclarativeFnEntry`; closes G-8 and G-12; adds `DeclarativeCallsEntry` (not in the spec, for the `function_not_declarative` verdict); review pending | 5f1a49f6d, 7ca9b2a76, 479ed573a, c448152c6 |
+| WP-X3, WP-X5 to WP-X10 | added in 0.6.0 (12.2b); LumiTask #4079, #4081 to #4086; not started | |
 
 ### 12.1 Phase 0: framework gaps (before phase 1, small)
 
