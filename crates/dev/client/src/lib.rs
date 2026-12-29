@@ -1953,13 +1953,6 @@ where
             .ok_or(ReplayError::UnknownNode(id))
     }
 
-    fn lookup_style(&self, id: StyleId) -> Result<Rc<StyleRules>, ReplayError> {
-        self.styles
-            .get(&id)
-            .cloned()
-            .ok_or(ReplayError::UnknownStyle(id))
-    }
-
     fn apply_create_navigator(
         &mut self,
         id: NodeId,
