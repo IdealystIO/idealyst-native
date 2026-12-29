@@ -5,6 +5,9 @@
 //!
 //!   cargo test -p runtime-core --features previews --test previews
 //!
+//! Props are arena handles, so a test that builds a value or a preview runs
+//! in `__with_fresh_world`, as the docs page does inside a component's build.
+//!
 //! The symbol itself is linked through an `extern "Rust"` block generated
 //! from the catalog; that path is exercised by docs-app's tests, which
 //! link idea-ui's components by their recorded symbols.
@@ -187,91 +190,101 @@ fn field<'a>(preview: &'a Preview, name: &str) -> &'a runtime_core::previews::Fi
 
 #[test]
 fn builtin_controls_round_trip() {
-    assert_eq!(String::control(), Control::Text);
-    assert_eq!(String::from_value(&"hi".to_string().to_value()), Some("hi".to_string()));
-    assert_eq!(bool::from_value(&true.to_value()), Some(true));
-    assert_eq!(
-        u8::control(),
-        Control::Number { min: Some(0.0), max: Some(255.0), step: 1.0, integer: true }
-    );
-    assert_eq!(u8::from_value(&ControlValue::Number(300.0)), Some(255), "saturates");
-    assert_eq!(i32::from_value(&ControlValue::Number(2.6)), Some(3), "rounds");
-    assert_eq!(f32::from_value(&ControlValue::Number(0.5)), Some(0.5));
-    assert_eq!(
-        <Option<String>>::control(),
-        Control::Optional { inner: Box::new(Control::Text), example: None },
-        "String has no example, so switching an optional one on starts empty"
-    );
-    assert_eq!(<Option<String>>::from_value(&ControlValue::Optional(None)), Some(None));
-    assert_eq!(
-        <Option<i32>>::from_value(&ControlValue::Optional(Some(Box::new(ControlValue::Number(4.0))))),
-        Some(Some(4))
-    );
-    let r = <Reactive<String>>::from_value(&ControlValue::Text("x".into())).unwrap();
-    assert!(r.is_static());
-    assert_eq!(r.get(), "x");
-    assert_eq!(
-        runtime_core::TextAlign::from_value(&runtime_core::TextAlign::Center.to_value()),
-        Some(runtime_core::TextAlign::Center)
-    );
-    assert_eq!(String::from_value(&ControlValue::Bool(true)), None, "wrong variant is rejected");
+    runtime_core::__with_fresh_world(|| {
+        assert_eq!(String::control(), Control::Text);
+        assert_eq!(String::from_value(&"hi".to_string().to_value()), Some("hi".to_string()));
+        assert_eq!(bool::from_value(&true.to_value()), Some(true));
+        assert_eq!(
+            u8::control(),
+            Control::Number { min: Some(0.0), max: Some(255.0), step: 1.0, integer: true }
+        );
+        assert_eq!(u8::from_value(&ControlValue::Number(300.0)), Some(255), "saturates");
+        assert_eq!(i32::from_value(&ControlValue::Number(2.6)), Some(3), "rounds");
+        assert_eq!(f32::from_value(&ControlValue::Number(0.5)), Some(0.5));
+        assert_eq!(
+            <Option<String>>::control(),
+            Control::Optional { inner: Box::new(Control::Text), example: None },
+            "String has no example, so switching an optional one on starts empty"
+        );
+        assert_eq!(<Option<String>>::from_value(&ControlValue::Optional(None)), Some(None));
+        assert_eq!(
+            <Option<i32>>::from_value(&ControlValue::Optional(Some(Box::new(ControlValue::Number(4.0))))),
+            Some(Some(4))
+        );
+        let r = <Reactive<String>>::from_value(&ControlValue::Text("x".into())).unwrap();
+        assert!(r.is_static());
+        assert_eq!(r.get(), "x");
+        assert_eq!(
+            runtime_core::TextAlign::from_value(&runtime_core::TextAlign::Center.to_value()),
+            Some(runtime_core::TextAlign::Center)
+        );
+        assert_eq!(String::from_value(&ControlValue::Bool(true)), None, "wrong variant is rejected");
+    });
 }
 
 #[test]
 fn inline_props_preview_picks_a_control_per_field_type() {
-    let preview = preview_of!(Badge);
-    let names: Vec<_> = preview.fields.iter().map(|f| f.name).collect();
-    // `opaque` has no control and keeps its default; the optional
-    // `on_press` callback gets an "attach a handler" control.
-    assert_eq!(names, ["label", "count", "size", "rating", "on_press"]);
-    assert_eq!(field(&preview, "label").control, Control::Text);
-    assert_eq!(
-        field(&preview, "size").control,
-        Control::Choice(vec!["sm".into(), "md".into(), "lg".into()]),
-        "a VariantEnum without PropControl becomes a choice over all_variants"
-    );
-    assert_eq!(
-        field(&preview, "rating").control,
-        Control::Number { min: Some(0.0), max: Some(5.0), step: 1.0, integer: true },
-        "an app type's #[prop_control] impl is used"
-    );
+    runtime_core::__with_fresh_world(|| {
+        let preview = preview_of!(Badge);
+        let names: Vec<_> = preview.fields.iter().map(|f| f.name).collect();
+        // `opaque` has no control and keeps its default; the optional
+        // `on_press` callback gets an "attach a handler" control.
+        assert_eq!(names, ["label", "count", "size", "rating", "on_press"]);
+        assert_eq!(field(&preview, "label").control, Control::Text);
+        assert_eq!(
+            field(&preview, "size").control,
+            Control::Choice(vec!["sm".into(), "md".into(), "lg".into()]),
+            "a VariantEnum without PropControl becomes a choice over all_variants"
+        );
+        assert_eq!(
+            field(&preview, "rating").control,
+            Control::Number { min: Some(0.0), max: Some(5.0), step: 1.0, integer: true },
+            "an app type's #[prop_control] impl is used"
+        );
+    });
 }
 
 #[test]
 fn preview_starts_from_defaults_with_examples_applied() {
-    let preview = preview_of!(Badge);
-    assert_eq!(field(&preview, "label").initial, ControlValue::Text("New".into()), "example wins");
-    assert_eq!(field(&preview, "count").initial, ControlValue::Number(3.0), "#[prop(default)] kept");
-    assert_eq!(field(&preview, "size").initial, ControlValue::Choice("md".into()));
+    runtime_core::__with_fresh_world(|| {
+        let preview = preview_of!(Badge);
+        assert_eq!(field(&preview, "label").initial, ControlValue::Text("New".into()), "example wins");
+        assert_eq!(field(&preview, "count").initial, ControlValue::Number(3.0), "#[prop(default)] kept");
+        assert_eq!(field(&preview, "size").initial, ControlValue::Choice("md".into()));
+    });
 }
 
 #[test]
 fn preview_renders_the_component_with_the_control_values() {
-    let preview = preview_of!(Badge);
-    take();
-    let _ = preview.render(&preview.initial_values());
-    assert_eq!(take(), ["label=New count=3 size=Md rating=Rating(0)"]);
+    runtime_core::__with_fresh_world(|| {
+        let preview = preview_of!(Badge);
+        take();
+        let _ = preview.render(&preview.initial_values());
+        assert_eq!(take(), ["label=New count=3 size=Md rating=Rating(0)"]);
 
-    let edited = vec![
-        ControlValue::Text("Sale".into()),
-        ControlValue::Number(9.0),
-        ControlValue::Choice("lg".into()),
-        ControlValue::Number(4.0),
-    ];
-    let _ = preview.render(&edited);
-    assert_eq!(take(), ["label=Sale count=9 size=Lg rating=Rating(4)"]);
+        let edited = vec![
+            ControlValue::Text("Sale".into()),
+            ControlValue::Number(9.0),
+            ControlValue::Choice("lg".into()),
+            ControlValue::Number(4.0),
+        ];
+        let _ = preview.render(&edited);
+        assert_eq!(take(), ["label=Sale count=9 size=Lg rating=Rating(4)"]);
+    });
 }
 
 #[test]
 fn explicit_props_struct_preview_and_children_placeholder() {
-    let preview = preview_of!(Panel);
-    let names: Vec<_> = preview.fields.iter().map(|f| f.name).collect();
-    assert_eq!(names, ["title", "open", "children"]);
-    assert_eq!(field(&preview, "title").initial, ControlValue::Text("Settings".into()));
-    assert_eq!(field(&preview, "children").control, Control::Text);
-    take();
-    let _ = preview.render(&preview.initial_values());
-    assert_eq!(take(), ["title=Settings open=false children=1"], "children get one text child");
+    runtime_core::__with_fresh_world(|| {
+        let preview = preview_of!(Panel);
+        let names: Vec<_> = preview.fields.iter().map(|f| f.name).collect();
+        assert_eq!(names, ["title", "open", "children"]);
+        assert_eq!(field(&preview, "title").initial, ControlValue::Text("Settings".into()));
+        assert_eq!(field(&preview, "children").control, Control::Text);
+        take();
+        let _ = preview.render(&preview.initial_values());
+        assert_eq!(take(), ["title=Settings open=false children=1"], "children get one text child");
+    });
 }
 
 #[test]
@@ -353,14 +366,16 @@ fn catalog_registers_the_exported_preview_symbol() {
 /// builds it from data, in the same build that records the catalog.
 #[test]
 fn a_components_preview_fn_is_found_by_its_catalog_key() {
-    let badge = runtime_core::previews::preview_fn(module_path!(), "Badge").expect("Badge registers its preview fn");
-    let names: Vec<_> = badge().fields.iter().map(|f| f.name).collect();
-    assert_eq!(names, preview_of!(Badge).fields.iter().map(|f| f.name).collect::<Vec<_>>());
-    assert!(names.contains(&"label"), "the registered fn is Badge's own preview: {names:?}");
-    assert!(runtime_core::previews::preview_fn(module_path!(), "NoSuchComponent").is_none());
-    let registered = runtime_core::previews::preview_fns().filter(|p| p.module_path == module_path!()).count();
-    let components = runtime_core::__mcp::entries().filter(|e| e.module_path == module_path!()).count();
-    assert_eq!(registered, components, "one preview fn per component in this module");
+    runtime_core::__with_fresh_world(|| {
+        let badge = runtime_core::previews::preview_fn(module_path!(), "Badge").expect("Badge registers its preview fn");
+        let names: Vec<_> = badge().fields.iter().map(|f| f.name).collect();
+        assert_eq!(names, preview_of!(Badge).fields.iter().map(|f| f.name).collect::<Vec<_>>());
+        assert!(names.contains(&"label"), "the registered fn is Badge's own preview: {names:?}");
+        assert!(runtime_core::previews::preview_fn(module_path!(), "NoSuchComponent").is_none());
+        let registered = runtime_core::previews::preview_fns().filter(|p| p.module_path == module_path!()).count();
+        let components = runtime_core::__mcp::entries().filter(|e| e.module_path == module_path!()).count();
+        assert_eq!(registered, components, "one preview fn per component in this module");
+    });
 }
 
 /// A layout-style component: content comes in as regions.
@@ -445,8 +460,10 @@ fn catalog_records_each_components_controls_as_data() {
 /// component — idea-ui's Button included — previewed with no controls.
 #[test]
 fn regression_preview_props_outranks_the_uncontrolled_fallback() {
-    assert!(!preview_of!(Badge).fields.is_empty());
-    assert!(!preview_of!(Panel).fields.is_empty());
+    runtime_core::__with_fresh_world(|| {
+        assert!(!preview_of!(Badge).fields.is_empty());
+        assert!(!preview_of!(Panel).fields.is_empty());
+    });
 }
 
 #[test]
@@ -529,24 +546,26 @@ fn icon_control_offers_the_registered_icons() {
 /// into `ui!`, so each spelling must be what a prop of that type takes.
 #[test]
 fn values_are_written_as_ui_prop_code() {
-    use std::rc::Rc;
-    assert_eq!("Save".to_string().code().as_deref(), Some("\"Save\""));
-    assert_eq!(true.code().as_deref(), Some("true"));
-    assert_eq!(3i32.code().as_deref(), Some("3"));
-    assert_eq!(2.0f32.code().as_deref(), Some("2.0"), "a float keeps its decimal point");
-    assert_eq!(
-        Some("x".to_string()).code().as_deref(),
-        Some("Some(String::from(\"x\"))"),
-        "Some(\"x\") would be an Option<&str>"
-    );
-    assert_eq!(Some(4u8).code().as_deref(), Some("Some(4)"));
-    assert_eq!(<Option<String>>::None.code().as_deref(), Some("None"));
-    assert_eq!(Reactive::Static("x".to_string()).code().as_deref(), Some("\"x\""));
-    assert_eq!(runtime_core::TextAlign::Center.code().as_deref(), Some("TextAlign::Center"));
-    let handler: Rc<dyn Fn()> = Rc::new(|| {});
-    assert_eq!(handler.code().as_deref(), Some("Rc::new(|| {})"));
-    let one: Rc<dyn Fn(String)> = Rc::new(|_| {});
-    assert_eq!(one.code().as_deref(), Some("Rc::new(|_| {})"));
+    runtime_core::__with_fresh_world(|| {
+        use std::rc::Rc;
+        assert_eq!("Save".to_string().code().as_deref(), Some("\"Save\""));
+        assert_eq!(true.code().as_deref(), Some("true"));
+        assert_eq!(3i32.code().as_deref(), Some("3"));
+        assert_eq!(2.0f32.code().as_deref(), Some("2.0"), "a float keeps its decimal point");
+        assert_eq!(
+            Some("x".to_string()).code().as_deref(),
+            Some("Some(String::from(\"x\"))"),
+            "Some(\"x\") would be an Option<&str>"
+        );
+        assert_eq!(Some(4u8).code().as_deref(), Some("Some(4)"));
+        assert_eq!(<Option<String>>::None.code().as_deref(), Some("None"));
+        assert_eq!(Reactive::Static("x".to_string()).code().as_deref(), Some("\"x\""));
+        assert_eq!(runtime_core::TextAlign::Center.code().as_deref(), Some("TextAlign::Center"));
+        let handler: Rc<dyn Fn()> = Rc::new(|| {});
+        assert_eq!(handler.code().as_deref(), Some("Rc::new(|| {})"));
+        let one: Rc<dyn Fn(String)> = Rc::new(|_| {});
+        assert_eq!(one.code().as_deref(), Some("Rc::new(|_| {})"));
+    });
 }
 
 /// An axis value is written as its type's PascalCase const, through the
@@ -569,19 +588,21 @@ fn Dismissable(#[prop(example = "Hi")] text: String, on_close: Option<std::rc::R
 /// default (what a Usage snippet leaves out).
 #[test]
 fn optional_callback_can_be_attached_and_fields_carry_type_and_default() {
-    let preview = preview_of!(Dismissable);
-    let on_close = field(&preview, "on_close");
-    assert_eq!(on_close.control, Control::Optional { inner: Box::new(Control::Handler), example: Some(Box::new(ControlValue::Handler)) });
-    assert_eq!(on_close.initial, ControlValue::Optional(None));
-    let text = field(&preview, "text");
-    assert_eq!(text.default, ControlValue::Text(String::new()), "the default, not the example");
-    assert_eq!(text.initial, ControlValue::Text("Hi".into()));
-    assert!(text.type_name.contains("Reactive") && text.type_name.contains("String"), "{}", text.type_name);
+    runtime_core::__with_fresh_world(|| {
+        let preview = preview_of!(Dismissable);
+        let on_close = field(&preview, "on_close");
+        assert_eq!(on_close.control, Control::Optional { inner: Box::new(Control::Handler), example: Some(Box::new(ControlValue::Handler)) });
+        assert_eq!(on_close.initial, ControlValue::Optional(None));
+        let text = field(&preview, "text");
+        assert_eq!(text.default, ControlValue::Text(String::new()), "the default, not the example");
+        assert_eq!(text.initial, ControlValue::Text("Hi".into()));
+        assert!(text.type_name.contains("Reactive") && text.type_name.contains("String"), "{}", text.type_name);
 
-    take();
-    let _ = preview.render(&[ControlValue::Text("Hi".into()), ControlValue::Optional(Some(Box::new(ControlValue::Handler)))]);
-    assert_eq!(take(), ["text=Hi closable=true"]);
-    assert_eq!(preview.code(1, &ControlValue::Optional(Some(Box::new(ControlValue::Handler)))).as_deref(), Some("Some(Rc::new(|| {}))"));
+        take();
+        let _ = preview.render(&[ControlValue::Text("Hi".into()), ControlValue::Optional(Some(Box::new(ControlValue::Handler)))]);
+        assert_eq!(take(), ["text=Hi closable=true"]);
+        assert_eq!(preview.code(1, &ControlValue::Optional(Some(Box::new(ControlValue::Handler)))).as_deref(), Some("Some(Rc::new(|| {}))"));
+    });
 }
 
 #[component]
@@ -618,23 +639,25 @@ fn an_event_is_attached_or_left_unset() {
 /// same dispatch as its adapter.
 #[test]
 fn values_report_the_imports_their_code_needs() {
-    use std::rc::Rc;
-    let attached = ControlValue::Optional(Some(Box::new(ControlValue::Handler)));
-    assert_eq!(<Option<Rc<dyn Fn()>>>::imports(&attached), ["std::rc::Rc"]);
-    assert!(<Option<Rc<dyn Fn()>>>::imports(&ControlValue::Optional(None)).is_empty());
-    assert_eq!(<Signal<bool>>::imports(&ControlValue::Bool(true)), ["runtime_core::signal"]);
-    assert_eq!(runtime_core::TextAlign::imports(&ControlValue::Choice("Center".into())), ["runtime_core::TextAlign"]);
-    assert!(String::imports(&ControlValue::Text("x".into())).is_empty());
+    runtime_core::__with_fresh_world(|| {
+        use std::rc::Rc;
+        let attached = ControlValue::Optional(Some(Box::new(ControlValue::Handler)));
+        assert_eq!(<Option<Rc<dyn Fn()>>>::imports(&attached), ["std::rc::Rc"]);
+        assert!(<Option<Rc<dyn Fn()>>>::imports(&ControlValue::Optional(None)).is_empty());
+        assert_eq!(<Signal<bool>>::imports(&ControlValue::Bool(true)), ["runtime_core::signal"]);
+        assert_eq!(runtime_core::TextAlign::imports(&ControlValue::Choice("Center".into())), ["runtime_core::TextAlign"]);
+        assert!(String::imports(&ControlValue::Text("x".into())).is_empty());
 
-    let preview = preview_of!(Badge);
-    let size = preview.fields.iter().position(|f| f.name == "size").unwrap();
-    assert_eq!(
-        preview.imports(size, &ControlValue::Choice("lg".into())),
-        [format!("{}::Size", module_path!())],
-        "an axis enum without its own impl imports its type"
-    );
-    let on_press = preview.fields.iter().position(|f| f.name == "on_press").unwrap();
-    assert_eq!(preview.imports(on_press, &attached), ["std::rc::Rc"]);
+        let preview = preview_of!(Badge);
+        let size = preview.fields.iter().position(|f| f.name == "size").unwrap();
+        assert_eq!(
+            preview.imports(size, &ControlValue::Choice("lg".into())),
+            [format!("{}::Size", module_path!())],
+            "an axis enum without its own impl imports its type"
+        );
+        let on_press = preview.fields.iter().position(|f| f.name == "on_press").unwrap();
+        assert_eq!(preview.imports(on_press, &attached), ["std::rc::Rc"]);
+    });
 }
 
 /// A plain unit enum (no stylesheet axis): `#[derive(PropControl)]` gives
@@ -654,20 +677,22 @@ fn Folds(expand: Expand) -> Element {
 
 #[test]
 fn derived_unit_enum_control_is_a_choice_of_its_variants() {
-    assert_eq!(Expand::control(), Control::Choice(vec!["Single".into(), "Multi".into()]));
-    assert_eq!(Expand::Multi.to_value(), ControlValue::Choice("Multi".into()));
-    assert_eq!(Expand::from_value(&ControlValue::Choice("Multi".into())), Some(Expand::Multi));
-    assert_eq!(Expand::from_value(&ControlValue::Choice("multi".into())), None);
-    assert_eq!(Expand::Multi.code().as_deref(), Some("Expand::Multi"));
-    assert_eq!(Expand::imports(&ControlValue::Choice("Multi".into())), [format!("{}::Expand", module_path!())]);
+    runtime_core::__with_fresh_world(|| {
+        assert_eq!(Expand::control(), Control::Choice(vec!["Single".into(), "Multi".into()]));
+        assert_eq!(Expand::Multi.to_value(), ControlValue::Choice("Multi".into()));
+        assert_eq!(Expand::from_value(&ControlValue::Choice("Multi".into())), Some(Expand::Multi));
+        assert_eq!(Expand::from_value(&ControlValue::Choice("multi".into())), None);
+        assert_eq!(Expand::Multi.code().as_deref(), Some("Expand::Multi"));
+        assert_eq!(Expand::imports(&ControlValue::Choice("Multi".into())), [format!("{}::Expand", module_path!())]);
 
-    // Reached through a `Reactive` prop by the same dispatch as any other.
-    let preview = preview_of!(Folds);
-    let expand = field(&preview, "expand");
-    assert_eq!(expand.initial, ControlValue::Choice("Single".into()));
-    take();
-    let _ = preview.render(&[ControlValue::Choice("Multi".into())]);
-    assert_eq!(take(), ["expand=Multi"]);
+        // Reached through a `Reactive` prop by the same dispatch as any other.
+        let preview = preview_of!(Folds);
+        let expand = field(&preview, "expand");
+        assert_eq!(expand.initial, ControlValue::Choice("Single".into()));
+        take();
+        let _ = preview.render(&[ControlValue::Choice("Multi".into())]);
+        assert_eq!(take(), ["expand=Multi"]);
+    });
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -689,21 +714,23 @@ fn Trail(
 /// editable children text with the elements it builds.
 #[test]
 fn examples_without_a_control_are_fixed_as_written() {
-    let preview = preview_of!(Trail);
-    let names: Vec<_> = preview.fields.iter().map(|f| f.name).collect();
-    assert_eq!(names, ["current", "children"], "items has no control; the children example fixes the slot");
-    assert!(preview.fields[1].fixed_children(), "a fill-only slot, not an editor");
-    let fixed: Vec<_> = preview.fixed.iter().map(|e| (e.name, e.code, e.children)).collect();
-    assert_eq!(
-        fixed,
-        [
-            ("items", r#"vec![Crumb("Home".into()), Crumb("Docs".into())]"#, false),
-            ("children", r#"ui! { text { "First" } text { "Second" } }"#, true),
-        ]
-    );
-    take();
-    let _ = preview.render(&preview.initial_values());
-    assert_eq!(take(), ["items=2 current=Docs children=1"], "the ui! block is one (fragment) child");
+    runtime_core::__with_fresh_world(|| {
+        let preview = preview_of!(Trail);
+        let names: Vec<_> = preview.fields.iter().map(|f| f.name).collect();
+        assert_eq!(names, ["current", "children"], "items has no control; the children example fixes the slot");
+        assert!(preview.fields[1].fixed_children(), "a fill-only slot, not an editor");
+        let fixed: Vec<_> = preview.fixed.iter().map(|e| (e.name, e.code, e.children)).collect();
+        assert_eq!(
+            fixed,
+            [
+                ("items", r#"vec![Crumb("Home".into()), Crumb("Docs".into())]"#, false),
+                ("children", r#"ui! { text { "First" } text { "Second" } }"#, true),
+            ]
+        );
+        take();
+        let _ = preview.render(&preview.initial_values());
+        assert_eq!(take(), ["items=2 current=Docs children=1"], "the ui! block is one (fragment) child");
+    });
 }
 
 /// Regression: a children slot fixed by its example had no preview field,
@@ -712,22 +739,24 @@ fn examples_without_a_control_are_fixed_as_written() {
 /// the example; a region fills it.
 #[test]
 fn regression_a_children_example_still_takes_a_models_children() {
-    let preview = preview_of!(Trail);
-    let at = preview.fields.iter().position(|f| f.name == "children").expect("the slot is a field");
-    let mut values = preview.initial_values();
-    values[at] = ControlValue::Text("ignored".into());
-    take();
-    let _ = preview.render(&values);
-    assert_eq!(take(), ["items=2 current=Docs children=1"], "a value leaves the example in place");
-    let built = Rc::new(std::cell::Cell::new(false));
-    let mark = built.clone();
-    let fill = Fill::Region(Rc::new(move || {
-        mark.set(true);
-        ui! { text { "Model" } }
-    }));
-    let _ = preview.render_filled(&preview.initial_values(), &[(at, fill)]);
-    assert!(built.get(), "the model's children are what the slot holds");
-    take();
+    runtime_core::__with_fresh_world(|| {
+        let preview = preview_of!(Trail);
+        let at = preview.fields.iter().position(|f| f.name == "children").expect("the slot is a field");
+        let mut values = preview.initial_values();
+        values[at] = ControlValue::Text("ignored".into());
+        take();
+        let _ = preview.render(&values);
+        assert_eq!(take(), ["items=2 current=Docs children=1"], "a value leaves the example in place");
+        let built = Rc::new(std::cell::Cell::new(false));
+        let mark = built.clone();
+        let fill = Fill::Region(Rc::new(move || {
+            mark.set(true);
+            ui! { text { "Model" } }
+        }));
+        let _ = preview.render_filled(&preview.initial_values(), &[(at, fill)]);
+        assert!(built.get(), "the model's children are what the slot holds");
+        take();
+    });
 }
 
 /// Regression: an `f32` reached the number field widened to `f64`, so a
@@ -918,4 +947,23 @@ fn a_bound_callback_writes_its_state() {
         assert!(!flag.with_untracked(|v| *v));
         assert!(<runtime_core::Event<String> as PropControl>::from_bound(&state).is_none());
     });
+}
+
+/// Regression (#4113): the docs page's Copy button spells the Usage snippet
+/// in a press handler, where no world is entered. Spelling a changed signal
+/// or image prop built the value first (a signal, a `Reactive` URL) and
+/// panicked with `created-outside-build`.
+#[test]
+fn regression_4113_spelling_a_value_needs_no_world() {
+    let toggle = runtime_core::__with_fresh_world(|| preview_of!(Toggle));
+    assert_eq!(toggle.code(0, &ControlValue::Bool(true)).as_deref(), Some("signal(true)"));
+    assert_eq!(
+        <runtime_core::ReadSignal<bool>>::value_code(&ControlValue::Bool(true)).as_deref(),
+        Some("signal(true).read_only()")
+    );
+    let url = ControlValue::Optional(Some(Box::new(ControlValue::Text("https://x/y.png".into()))));
+    assert_eq!(
+        <Option<runtime_core::ImageSource>>::value_code(&url).as_deref(),
+        Some(r#"Some(String::from("https://x/y.png"))"#)
+    );
 }

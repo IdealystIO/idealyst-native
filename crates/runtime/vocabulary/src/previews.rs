@@ -209,9 +209,11 @@ pub trait PropControl: Sized {
         None
     }
     /// The control's `value` as `ui!` prop code — what the Usage snippet
-    /// calls. Defaults to [`from_value`](Self::from_value) then
-    /// [`code`](Self::code); override only when the built value can't say
-    /// what it was made from (an element's text).
+    /// calls, from a press handler (its Copy buttons), where no world is
+    /// entered. Defaults to [`from_value`](Self::from_value) then
+    /// [`code`](Self::code); override when the built value can't say what
+    /// it was made from (an element's text), or when building it makes
+    /// reactive state (a signal, a `Reactive`), which panics there.
     fn value_code(value: &ControlValue) -> Option<String> {
         Self::from_value(value)?.code()
     }
@@ -578,6 +580,9 @@ impl<T: PropControl + Clone + PartialEq + 'static> PropControl for Signal<T> {
     fn code(&self) -> Option<String> {
         Some(format!("signal({})", untrack(|| self.get()).code()?))
     }
+    fn value_code(value: &ControlValue) -> Option<String> {
+        Some(format!("signal({})", T::value_code(value)?))
+    }
     fn imports(value: &ControlValue) -> Vec<String> {
         let mut paths = T::imports(value);
         paths.push("runtime_core::signal".to_string());
@@ -606,6 +611,9 @@ impl<T: PropControl + Clone + PartialEq + 'static> PropControl for ReadSignal<T>
     }
     fn code(&self) -> Option<String> {
         Some(format!("signal({}).read_only()", untrack(|| self.get()).code()?))
+    }
+    fn value_code(value: &ControlValue) -> Option<String> {
+        Some(format!("signal({}).read_only()", T::value_code(value)?))
     }
     fn imports(value: &ControlValue) -> Vec<String> {
         let mut paths = T::imports(value);
@@ -841,6 +849,13 @@ impl PropControl for runtime_shared::ImageSource {
     fn code(&self) -> Option<String> {
         match self {
             runtime_shared::ImageSource::Url(url) => Some(format!("{:?}", url.get_untracked())),
+            _ => None,
+        }
+    }
+    /// From the control's text: the URL source holds a `Reactive`.
+    fn value_code(value: &ControlValue) -> Option<String> {
+        match value {
+            ControlValue::Text(url) => Some(format!("{url:?}")),
             _ => None,
         }
     }
