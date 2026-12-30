@@ -1848,6 +1848,13 @@ mod tests {
         web_glue::dom::window().unwrap().document().unwrap().body().unwrap().unchecked_into()
     }
 
+    /// The open detail's text field, beside its menu button. Tests share the
+    /// page, and others leave fields of their own on it.
+    fn detail_field() -> web_glue::dom::Element {
+        let screen = button_named("open menu").parent_element().expect("the detail screen");
+        screen.query_selector("input").unwrap().expect("the detail's field")
+    }
+
     /// The button named `label`, anywhere on the page (a portal is outside
     /// the mount).
     fn button_named(label: &str) -> web_glue::dom::HtmlElement {
@@ -1920,7 +1927,7 @@ mod tests {
             row.click();
             crate::newcore::flush_sync();
             sleep_ms(20).await;
-            let field = body().query_selector("input").unwrap().expect("the detail's field");
+            let field = detail_field();
             field.clone().unchecked_into::<web_glue::dom::HtmlElement>().focus().unwrap();
             assert!(has_focus(&field), "{name}: test setup");
             assert!(row.is_connected(), "{name}: presented, with the list beneath");
@@ -1949,7 +1956,7 @@ mod tests {
             sleep_ms(20).await;
             assert!(row.is_connected(), "{name}: presented, with the list beneath");
             let field: web_glue::dom::HtmlInputElement =
-                body().query_selector("input").unwrap().expect("the detail's field").unchecked_into();
+                detail_field().unchecked_into();
             field.focus().unwrap();
             field.set_selection_range(2, 6).unwrap();
             let in_dialog = || field.closest("[data-portal-id]").unwrap().is_some();
