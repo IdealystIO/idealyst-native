@@ -11,5 +11,6 @@ out="${1:-$PWD/target/debug/preview/$kit}"
 idealyst build --web "$app" --out-dir "$out"
 # The live preview's studio (design-studio), served at / by design-mcp.
 idealyst build --web crates/design/studio --out-dir "$out/studio"
-python3 "$app/stage.py" "$out"
 cargo run --quiet -p design-preview > "$out/vocabulary.json"
+# Also fails when the renderer lacks a preview the vocabulary lists.
+python3 "$app/stage.py" "$out"

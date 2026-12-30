@@ -309,10 +309,8 @@ is published without idea-ui. It must equal the idea-ui version **this run
 will publish**, so set it before publishing:
 
 1. Read idea-ui's new version off the plan.
-2. Set `KIT` to it. For a new major, also retarget the `"kit"` pins in
-   `crates/design/fixture/design/*.json`, the example in
-   `crates/design/README.md`, and add a CHANGELOG entry: designs pinned to the
-   old major are refused.
+2. Set `KIT` to it. Design files (format 3) don't name a kit, so none need
+   editing.
 3. Commit as `fix(design-model): kit <version>` and plan again. design-model
    is now in the set.
 

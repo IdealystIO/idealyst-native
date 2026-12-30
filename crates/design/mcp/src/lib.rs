@@ -1,7 +1,7 @@
 //! design-mcp's project and preview-host machinery, as a library: the
 //! `design-mcp` server uses it, and so does `idealyst design vocabulary`,
-//! which writes a project's vocabulary for a live design palette
-//! and for anything that checks designs against it.
+//! which writes a project's vocabulary for anything that checks designs
+//! against it.
 //!
 //! [`format3`] is the format-3 side (docs/specs/3868-design-primitives.md):
 //! a project's token set, themes, definitions and apps, and their check.

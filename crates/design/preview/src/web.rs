@@ -1,3 +1,8 @@
+// Link the kit crates: rustc links only a dependency something names, and an
+// unlinked crate's previews are missing from the wasm, so its components
+// draw as placeholders (`package.sh` fails on that).
+use idea_ui as _;
+use idea_ui_layout as _;
 use idea_ui_nav as _;
 use runtime_core::{Element, ui};
 use runtime_vocabulary::robot::{Query, Robot};

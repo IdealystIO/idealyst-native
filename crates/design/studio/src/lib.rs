@@ -12,7 +12,7 @@
 //! design.
 //!
 //! Each width is its own `<iframe>` of design-preview's renderer
-//! (`render.html`), never a `DesignView` in this page:
+//! (`render.html`), never design-live's `DefinitionView` in this page:
 //! - breakpoints follow the window's viewport, one per world, so a phone
 //!   render only sees 390 pixels from inside its own window;
 //! - a design installs its own theme (its brand tokens), which would
@@ -20,9 +20,9 @@
 //! - on web a panic in a component ends the app it runs in; a broken
 //!   design must not take the studio with it.
 //!
-//! The renders are still design-live's (`DesignView` for format 2, the
-//! interpreter's `DefinitionView` for format 3), so every node carries its
-//! model id as its test id: what a later node picker reads.
+//! The renders are still design-live's (the interpreter's
+//! `DefinitionView`), so every node carries its model id as its test id:
+//! what a later node picker reads.
 
 mod assets;
 mod bridge;

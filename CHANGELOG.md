@@ -11,6 +11,31 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **Design formats 1 and 2 are removed** (`design-model`, `design-codegen`,
+  `design-host`, `design-live`, `design-preview` and `design-mcp` major;
+  #4278). Format 3 is the only design format. There is no migration:
+  `design_new`, `design_edit`, `design_check`, `design_get` and
+  `design_preview` refuse a format-2 file. `design-rules` and
+  `design-live-web` are removed, and `design-rules` is no longer published.
+  - `design-model`: the format-2 model, check, ops, scaffold, lowering,
+    migration and spelling (`Model`, `Node`, `Op`, `Value`, `check`,
+    `rules`, `lower`, `migrate`, `scaffold`, `spell`) and the `app` types
+    except `Navigator`. `Diagnostic`, `Severity`, `has_errors`,
+    `snake_case` and `Vocabulary` remain.
+  - `design-codegen`: `generate`, `generate_app`, `Speller`, `Output`,
+    `SlotFn`, `GENERATED_MARK` and `FRAME`.
+  - `design-host`: `render`'s format-2 functions, `ThemeChoice`,
+    `RenderRequest::theme` and its `state`, the `probe`, `spell` and
+    server-fn modules, and the `probe`, `spell`, `export_site` and format-2
+    `render` protocol ops.
+  - `design-live`: `DesignView`, `Palette`, `problems` and the kit walker.
+  - `design-preview`: the format-2 renderer.
+  - `design-mcp`: the starters, `try_legacy` and `theme=probe`.
+  - The studio and the live preview list only the files under `design/`, as
+    every tool reads them.
+  - The live preview server refuses a path outside `--project` before it
+    reads the file.
+
 - **`markdown` and `codeblock` text takes the theme's colour and font on a
   native host** (`runtime-vocabulary` minor, `markdown` and `codeblock`
   patch; #4291). Both styled their text on the backend, past the theme fill,

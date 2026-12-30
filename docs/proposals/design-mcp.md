@@ -61,8 +61,8 @@ because each session re-learns the spelling rules.
 
 A model describes one **component** or **screen**. An **app** names
 a navigator and routes pointing at screen files. The
-[settings fixture](../../crates/design/fixture/design/settings.screen.json)
-is an untargeted format 1 file. This shorter example shows the kit
+settings fixture this proposal was built on was an untargeted format 1
+file. This shorter example shows the kit
 target (§2.5) and marks the chart as a project component (§4.1).
 
 ```jsonc
@@ -409,7 +409,7 @@ survives revisions by id.
 
 Use an optional `preview` field on a call action with a canned result such as `{"error":"Offline"}` or
 `{"ok":true,"rows":["Ada","Sam"]}`. Rows require a `refresh` target.
-For the [invite fixture](../../crates/design/fixture/design/invite.screen.json),
+For the invite fixture,
 a failure sets `failure` to “Offline”. Retrying with a success clears it
 and can replace `members` with sample rows including the new name.
 Mirror the generated handler's `busy` guard and completion, leaving
@@ -440,10 +440,8 @@ against the destination project's full vocabulary. Resolve every
 placeholder to the original declaration, check sheets and server
 signatures and report any kit mismatch. Never emit the preview copy.
 
-The [settings model](../../crates/design/fixture/design/settings.screen.json),
-[generated module](../../crates/design/fixture/src/design/settings_screen.rs)
-and [filled slots](../../crates/design/fixture/src/design/settings_screen_slots.rs)
-show the boundary.
+The settings model, its generated module and its filled slots showed
+the boundary.
 
 - `design-codegen` writes a `#[component]` with `ui!`, inline children,
   bindings and handler wiring. The host's `spell` request uses
@@ -462,10 +460,10 @@ show the boundary.
 Keep the generator accountable to [idealyst-components](../../.claude/skills/idealyst-components/SKILL.md) §9. Leave default props
 and absent optional handlers out, use the narrowest signal capability
 and key reactive loops. The
-[fixture proof](../../crates/design/fixture/tests/proof.rs) compares the
-committed module with fresh output, lints the screen and slots, and
-checks compiled SSR against the project preview at both widths. A
-stock placeholder cannot stand in for that check.
+fixture proof compared the committed module with fresh output, linted
+the screen and slots, and checked compiled SSR against the project
+preview at both widths. A stock placeholder could not stand in for that
+check.
 
 ---
 
@@ -682,8 +680,8 @@ and a `Dialog`, plus one project component.
    that take it). Two more, fixed after the runs: a `bind` on a kit control left its
    `on_change` at the no-op default, so a generated `Field` or `Switch`
    ignored input (the design agent wrote a setter slot per control
-   around it; `crates/design/fixture/tests/input.rs` now types and
-   presses); and the design arm's app never installed a theme while its
+   around it; a fixture test then typed and
+   pressed); and the design arm's app never installed a theme while its
    previews ran under idea-ui's light theme, with nothing saying so
    (`design_check`, `design_preview` and `design_generate` now warn
    `theme-install`). Both
@@ -971,8 +969,8 @@ and a `Dialog`, plus one project component.
 **Phase 2 (built).** Apps with `AppFrame`, swap and stack navigation,
 routes, `SplitView` and `Flow` screens, themed primitives, collections,
 server calls, recipe starters, `design_guide` and CLI forwarding.
-The [fixture tests](../../crates/design/fixture/tests/) cover the nine
-recipes' 27 render cases, resource states, retry, navigation and input.
+Its fixture tests covered the nine recipes' 27 render cases, resource
+states, retry, navigation and input.
 
 ### What the Arena runs tell us
 

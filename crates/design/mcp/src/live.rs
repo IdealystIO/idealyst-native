@@ -1355,6 +1355,26 @@ pub(crate) mod tests {
         Ok(())
     }
 
+    /// Pick `to` in the studio's mode select, which reads `from`, and wait
+    /// for the select to read `to`. The menu is first drawn below its
+    /// trigger, past the foot of the window, and then placed above it, so
+    /// its option is pressed only once it has held one position and is what
+    /// the page would hit there. A press sent earlier hits nothing.
+    fn choose_mode(b: &mut crate::browser::Browser, from: &str, to: &str) -> Result<()> {
+        press(b, None, from)?;
+        let option = format!("[...document.querySelectorAll('*')].reverse().find(e=>e.textContent.trim()==={to:?})");
+        wait_for(b, "document.body.innerText.includes('Light + dark')", "the mode options")?;
+        wait_for(b, &format!(
+            "(()=>{{const e={option},r=e.getBoundingClientRect(),at=r.x+','+r.y,held=window.__at===at;window.__at=at;\
+             return held&&e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}})()"
+        ), "the placed option")?;
+        press(b, None, to)?;
+        // Only the open menu has a **Light** row, and the closed select's
+        // text is the one element that reads `to`.
+        let leaves = "[...document.querySelectorAll('*')].filter(e=>!e.children.length).map(e=>e.textContent.trim())";
+        wait_for(b, &format!("(t=>t.includes({to:?})&&!t.includes('Light'))({leaves})"), "the select to read the picked mode")
+    }
+
     /// The format-3 studio in Chromium (spec 3868 WP-F, T-7's format-3
     /// half): a component draws with its theme; a click in a render
     /// reports `on_change(true)`, which the harness holds as `checked` and
@@ -1369,8 +1389,12 @@ pub(crate) mod tests {
         let project = Project::new(&files);
         // The packaged studio and renderer, served as `design-mcp serve` does.
         let live = Live::start(DesignService::new(project.dir.path().to_owned(), false), Live::assets()?, Some(0), false)?;
-        let mut b = crate::browser::Browser::launch_at(Some(&live.url(Some("design/check.component.json"))))?;
+        let mut b = crate::browser::Browser::launch_at(Some("about:blank"))?;
         b.call("Emulation.setDeviceMetricsOverride", json!({"width":1600,"height":1000,"deviceScaleFactor":1,"mobile":false}))?;
+        // **System** must draw light whatever this machine is set to, or
+        // picking **Dark** changes no colour and proves nothing.
+        b.call("Emulation.setEmulatedMedia", json!({"features":[{"name":"prefers-color-scheme","value":"light"}]}))?;
+        b.call("Page.navigate", json!({"url": live.url(Some("design/check.component.json"))}))?;
         let frames_say = |n: usize, text: &str| {
             format!("(()=>{{const f=[...document.querySelectorAll('iframe')];return f.length==={n}&&f.every(f=>f.contentDocument.body.innerText.includes({text:?}))}})()")
         };
@@ -1394,17 +1418,13 @@ pub(crate) mod tests {
         b.evaluate("document.querySelectorAll('iframe').forEach(f=>f.contentWindow.__kept=1)")?;
         // The mode select: its trigger reads the current mode, and its
         // options are drawn once it is open.
-        press(&mut b, None, "System")?;
-        wait_for(&mut b, "document.body.innerText.includes('Light + dark')", "the mode options")?;
-        press(&mut b, None, "Dark")?;
+        choose_mode(&mut b, "System", "Dark")?;
         wait_for(&mut b, &format!("{}==='#171a20'", surface(0)), "the dark surface")?;
         assert_eq!(b.evaluate("[...document.querySelectorAll('iframe')].every(f=>f.contentWindow.__kept===1)")?, true, "switched in place");
         assert_eq!(b.evaluate(&frames_say(2, "Checked"))?, true, "the harness's value stays");
 
         // Light + dark: every width twice, a row of light over a row of dark.
-        press(&mut b, None, "Dark")?;
-        wait_for(&mut b, "document.body.innerText.includes('Light + dark')", "the mode options")?;
-        press(&mut b, None, "Light + dark")?;
+        choose_mode(&mut b, "Dark", "Light + dark")?;
         wait_for(&mut b, &frames_say(4, "Checked"), "four renders")?;
         assert_eq!(b.evaluate(&surface(0))?, "#ffffff");
         assert_eq!(b.evaluate(&surface(2))?, "#171a20");
@@ -1417,6 +1437,25 @@ pub(crate) mod tests {
         let (outline, _) = still.render(&request, 390, false)?;
         assert!(outline.contains("Checked") && outline.contains("Accept"), "{outline}");
         assert!(outline.contains("Format 3 · theme brand · dark · Check"), "{outline}");
+        Ok(())
+    }
+
+    /// The stock renderer linked no idea-ui-layout preview, so a design
+    /// placing one of its components drew the placeholder
+    /// `⟨idea_ui_layout::…⟩` while the vocabulary offered all of them.
+    #[test]
+    #[ignore = "requires packaged release and headless Chromium"]
+    fn regression_stock_renderer_draws_idea_ui_layout_components() -> Result<()> {
+        const PATH: &str = "design/empty.screen.json";
+        let screen = json!({"format": 3, "kind": "screen", "name": "Empty", "body": [
+            {"id": "state", "c": "idea_ui_layout::StateMessage", "native": true,
+             "props": {"title": {"text": "Nothing here yet"}}}]});
+        let project = Project::new(&[(PATH, screen.to_string())]);
+        let catalogued = catalogued(&DesignService::new(project.dir.path().to_owned(), false));
+        let source = source3(project.dir.path(), PATH, &catalogued).map_err(anyhow::Error::msg)?;
+        let mut still = crate::browser::Browser::launch(None)?;
+        let (outline, _) = still.render(&json!({"source": source}), 390, false)?;
+        assert!(outline.contains("Nothing here yet") && !outline.contains('⟨'), "{outline}");
         Ok(())
     }
 
@@ -1498,6 +1537,27 @@ pub(crate) mod tests {
         let mut status = String::new();
         BufReader::new(project.request("/live", Some("attacker.example:80"))).read_line(&mut status)?;
         assert!(status.starts_with("HTTP/1.1 403"), "{status}");
+        Ok(())
+    }
+
+    /// D-75: a path outside `--project` is refused before the file is
+    /// opened, so nothing in it reaches the page. The file exists and is a
+    /// format-3 design: asking for a missing one would not show whether the
+    /// server opened it.
+    #[test]
+    fn regression_serve_refuses_an_existing_file_outside_the_project_unread() -> Result<()> {
+        let project = Project::new(&[("design/settings.screen.json", settings("Settings"))]);
+        let parent = project.dir.path().parent().context("the project's parent")?;
+        let mut outside = tempfile::Builder::new().suffix(".screen.json").tempfile_in(parent)?;
+        outside.write_all(json!({"format": 3, "kind": "screen", "name": "OutsideSecret", "body": [
+            {"id": "secret_node", "c": "secret_primitive"}]}).to_string().as_bytes())?;
+        let path = format!("../{}", outside.path().file_name().context("a file name")?.to_string_lossy());
+
+        let (name, problem) = read_event(&mut project.events(&path))?;
+        assert_eq!(name, "problem", "{problem}");
+        assert_eq!(problem["error"], "expected a relative JSON path under --project", "{problem}");
+        let sent = problem.to_string();
+        assert!(!sent.contains("secret") && !sent.contains("Secret"), "{sent}");
         Ok(())
     }
 

@@ -474,7 +474,9 @@ preview sends its renders); the browser reads the file locally.
 
 For a release, run `crates/design/preview/package.sh` at the workspace
 root with the Idealyst CLI on PATH. It builds the renderer and the live
-preview's studio (`studio/`). Serve the resulting
+preview's studio (`studio/`), and fails when the vocabulary lists a
+component whose preview the renderer's wasm doesn't export (its crate must
+be named in `preview/src/web.rs`). Serve the resulting
 `target/debug/preview/<kit>/` as a static site and install the same
 directory as `preview/<kit>/` beside the design-mcp executable, where
 `<kit>` is the idea-ui release (`design_model::stock::KIT`). Serve wasm as
