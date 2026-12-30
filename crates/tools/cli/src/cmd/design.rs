@@ -5,10 +5,9 @@
 //! ```
 //!
 //! `vocabulary` builds the project's preview host (as design-mcp does) and
-//! writes its vocabulary: every component the project links, in model
-//! terms. A live design palette (`design_live::Palette::new(set,
-//! Vocabulary::parse(…))`) reads it, and so can anything that checks models
-//! for that app (Lumicode's daemon). See `docs/design-live.md`.
+//! writes its vocabulary: every component the project links, with its
+//! public path, props and controls, for tools that read an app's
+//! components without building it (Lumicode's daemon).
 
 use std::path::PathBuf;
 

@@ -1,5 +1,10 @@
 # Proposal: a design-model MCP and a stock preview app
 
+> **Historical.** The model this proposes (formats 1 and 2, the kit tier,
+> `design-rules`) is removed. design-mcp now writes format 3:
+> [3868-design-primitives.md](../specs/3868-design-primitives.md) and the
+> [design README](../../crates/design/README.md).
+
 **Ship one preview app per kit release.** Open it in a browser, upload
 the design JSON and try the screen at phone and desktop widths. Change
 a field, flip a switch, open the dialog. A teammate with just the file

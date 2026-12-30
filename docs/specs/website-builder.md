@@ -1,5 +1,9 @@
 # Website builder on the design tool
 
+> Formats 1 and 2, `design-rules` and their preview path are removed
+> ([3868-design-primitives.md](3868-design-primitives.md), WP-Z). Text here
+> that names them describes code that is gone.
+
 | | |
 |---|---|
 | Status | Draft |

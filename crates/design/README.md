@@ -9,18 +9,13 @@ For one release `idealyst mcp design` forwards to the same binary.
 design-mcp writes and checks format 3: components, screens, token sets,
 themes and apps as data, in the framework's own vocabulary
 (docs/specs/3868-design-primitives.md). Format 2 and its kit tier are
-retired with no migration (D-5). `design_new`, `design_get`,
-`design_edit` and `design_check` refuse a format-2 file by name.
-`design_preview` and the live preview draw format 3 with design-live's
-interpreter (the renderer's format-3 path). For a format-3 file
-`design_preview`'s `theme` picks the mode (`light`, `dark` or `system`)
+retired with no migration (D-5): every tool refuses a format-2 file by
+name. `design_preview` and the live preview draw with design-live's
+interpreter. `design_preview`'s `theme` picks the mode (`light`, `dark` or `system`)
 and `state` sets a component's props as model literals
-(`{"checked": {"bool": true}}`). `design_preview --project-host` draws a
-format-3 file natively: the project host's render op takes the same
-upload and controls and draws it with the project's own components
-linked. The format-2 sections below describe what
-`design_preview` does for a format-2 file. `design_generate` takes format
-3 only.
+(`{"checked": {"bool": true}}`). `design_preview --project-host` draws the file
+natively: the project host's render op takes the same upload and controls
+and draws it with the project's own components linked.
 
 The files live under `design/`. Each file's kind comes from its `kind`
 field, not its name.
@@ -67,7 +62,7 @@ Generated code imports the second `Card` of a module under its namespace
 **`design_edit`** applies ops all or none, and what an op adds (a record
 type's fields, a sheet and its axes) is written in the order sent. The
 file's kind picks the op set:
-- Definitions mirror format 2's node ops: `insert`, `remove`, `move`,
+- Definitions take node ops: `insert`, `remove`, `move`,
   `wrap`, `set`, `unset`, `rename`, `set_field`. Whole parts change with
   `set_prop_decl`, `remove_prop_decl`, `set_sheet`, `remove_sheet` and
   `set_restyle`. The edit keeps `uses` filled with the registered actions
@@ -242,7 +237,8 @@ that starts the server also opens that page in your default browser
   always the second row and share it: no control covers another, and a
   picker's value is cut with an ellipsis before that would happen.
 - **File list.** The **Files** tab lists apps, screens, components and
-  theme files in groups (up to 500, from four levels deep, skipping
+  theme files under `design/` in groups (up to 500, from four levels deep
+  below it, skipping
   `target`, `node_modules` and hidden directories), with a filter field.
   Arrow keys move over the rows, Enter opens one and Escape clears the
   filter. Opening a row or moving the cursor keeps keyboard focus where it
@@ -302,7 +298,7 @@ that starts the server also opens that page in your default browser
 - **What the browser keeps.** Per project: the width choice, Custom's
   width, which side panes are open, Follow edits, and the revisions last
   seen. The mode, theme and prop values last while the page is open.
-- **Format 3.** A format-3 file draws with design-live's interpreter, with
+- **Drawing.** A file draws with design-live's interpreter, with
   the project's token set and themes. The upload the page gets holds the
   file, every project component it places, the app it runs under, the
   token set, the themes and the framework manifest, and the page watches
@@ -450,242 +446,50 @@ must not recolour the page, and on web a component panic ends only the
 frame it happens in. Its server routes and event formats are documented
 in [`mcp/src/live.rs`](mcp/src/live.rs).
 
-## Format 2 (retired, D-5): Stock web preview
+## Arguments, project mode and the preview's assets
 
-The sections headed Format 2 describe format-2 models, which
-`design_preview` still takes. `design_new` and
-`design_edit` no longer write them.
+Pass an array of objects to `design_edit`, for example
+`"ops":[{"op":"remove","id":"title"}]`. Quoting the array or an entry
+rejects the entire request before any file changes.
 
-Open the hosted kit page. Choose or drop a single JSON file and select
-Phone (390), Desktop (1280) or Fit. The browser reads the file locally.
-Each upload starts fresh. A screen or component is a single model.
-For an app, put its JSON under `app` and put each screen object under
-`screens`, keyed by the exact path in `routes[].screen`. For example,
-assemble the fixture from the fixture directory with
+`--project DIR` sets the project (default current directory). Without
+`--project-host` the tools read and check files without Cargo, and know
+the stock kit's components. `design_preview` needs Chromium: install it or
+point `IDEALYST_BROWSER` at its executable. It takes `path`, and
+optionally `route` (an app's route id or path), `widths` (default 390 and
+1280), `theme` (the mode), `state` (the opened component's props) and
+`image:false` to leave out the PNGs.
 
-```sh
-jq -n --slurpfile app design/workspace.app.json \
-  --slurpfile projects design/projects.screen.json \
-  --slurpfile setup design/setup.screen.json \
-  '{app:$app[0],screens:{"design/projects.screen.json":$projects[0],"design/setup.screen.json":$setup[0]}}' > workspace.json
-```
+Use `design-mcp --project-host --project DIR` for the real app
+components, source checks, theme and native previews. The first project
+operation runs `cargo metadata`. If discovery fails, project tools report
+the cause and include Cargo's stderr when available. If the client
+launches with a reduced environment, set `CARGO_HOME` and `RUSTUP_HOME` to
+your toolchain directories in the client's MCP server `env` and ensure its
+`PATH` includes Cargo. Restart the server after correcting the project
+path or environment.
 
-New models use `"format":2,"kit":"35.0.0"`: the kit is the
-idea-ui release (`design_model::stock::KIT`). A design for an earlier minor
-or patch of the same major opens silently: a minor release only adds to
-the kit. Other releases (a later kit, another major) require the matching
-previewer or an explicit kit edit and recheck. To try an untargeted
-format 1 design, confirm in the browser or pass `try_legacy:true` to
-`design_preview`. Opening leaves the source alone. To pin it, use
-`set_file` on `kit` and declare any custom paths in `project_components`
-with the `project` palette tier in the same batch. A kit change checks
-the resulting file before writing it. Pin the screens first, then the app.
-Use one target across an app.
-
-Set `theme` on a standalone model or on the app. A route can omit it
-or repeat the same theme. For example,
-
-```json
-{"base":"light","tokens":{"color.surface":{"color":"#f8f9ff"},"spacing.md":{"px":16}}}
-```
-
-The base defaults to light. Dark is also available. Use catalog token
-paths and typed `color` (#RRGGBB or #RRGGBBAA), `px` (0–10000) or
-`number` values. Install the corresponding brand in Rust for export.
-The player labels project components, code slots and images it can't
-load: an `image` primitive draws `/assets/…` and `https://` sources, and
-any other source shows a labelled placeholder. The hosted drop page has no
-`assets/` folder behind it, so there only `https://` images draw.
-It lists deferred server and slot checks, omitted project sheets and
-unapplied restyles. Kit typos are errors. A handler slot reports its
-name on press. The player never invokes project Rust, writes output
-paths or fetches missing screens. Uploads are limited to 4 MiB, 2,000
-nodes and 64 levels per screen with at most 10,000 expanded nodes.
-
-The MCP defaults to these same assets. `--project DIR` sets the JSON
-root (default current directory). It reads and checks files without
-Cargo. For previews, including outlines and probes, install Chromium
-or point `IDEALYST_BROWSER` at its executable. The MCP assembles app
-files automatically. Use `route` and `state` to select a destination and
-force values. `image:false` omits PNGs. A probe compares mounted nodes
-that expose styles and skips placeholders.
+The renderer's drop page takes one format-3 upload (the JSON the live
+preview sends its renders); the browser reads the file locally.
 
 For a release, run `crates/design/preview/package.sh` at the workspace
 root with the Idealyst CLI on PATH. It builds the renderer and the live
 preview's studio (`studio/`). Serve the resulting
 `target/debug/preview/<kit>/` as a static site and install the same
-directory as `preview/<kit>/` beside the design-mcp executable.
-Serve wasm as `application/wasm`. The native vocabulary generator and
-web renderer must use the same checkout. After packaging, exercise the
-installed app with `cargo test -p design-mcp -- --ignored --nocapture`.
-The Chromium tests among them (`src/browser.rs`, `src/live.rs`) read the
-assets at `target/debug/preview/<kit>/`, so package into the default
-output directory first, and again after changing the studio or renderer.
-They drive headless Chromium (`IDEALYST_BROWSER` picks one).
+directory as `preview/<kit>/` beside the design-mcp executable, where
+`<kit>` is the idea-ui release (`design_model::stock::KIT`). Serve wasm as
+`application/wasm`. The native vocabulary generator and web renderer must
+use the same checkout. After packaging, exercise the installed app with
+`cargo test -p design-mcp -- --ignored --nocapture`. The Chromium tests
+among them (`src/browser.rs`, `src/live.rs`) read the assets at
+`target/debug/preview/<kit>/`, so package into the default output
+directory first, and again after changing the studio or renderer. They
+drive headless Chromium (`IDEALYST_BROWSER` picks one).
 
 The renderer's page (`render.html`) draws uploaded designs, so
 `preview/stage.py` gives it a Content-Security-Policy with no eval:
 `new Function` and `eval` throw there. Page script that `src/web.rs` needs
 goes in `preview/frame.js`, which `stage.py` copies and loads.
-
-Pass an array of objects to `design_edit`, for example
-`"ops":[{"op":"remove","id":"s1"}]`. Quoting the array or an entry
-rejects the entire request before any file changes.
-
-## Format 2 (retired, D-5): Project mode
-
-Use `design-mcp --project-host --project DIR` for the real app components,
-sheets, source checks, theme and native SSR previews. Export always uses
-the project host. The first project operation runs `cargo metadata`.
-If discovery fails, project tools report the cause and include Cargo's
-stderr when available. If the client launches with a reduced environment,
-set `CARGO_HOME` and `RUSTUP_HOME` to your toolchain directories in the
-client's MCP server `env` and ensure its `PATH` includes Cargo. Restart the
-server after correcting the project path or environment.
-
-## Format 2 (retired, D-5): Screen layouts
-
-Use `design_new` with `kind: "screen"`, a PascalCase name and a layout.
-Each screen starts with a Page and a PageHeader. Use the stable node ids
-below as targets for `design_edit`.
-
-| Layout | Where to put content |
-| --- | --- |
-| `content` (default) | Add sections to `body`. The page scrolls. |
-| `table` | Put a scrolling collection in `body`. |
-| `blank` | Give `body` its own layout and scrolling. |
-| `split_nav` | Put destinations in `first` and the selection in `second`. Set `split.open` to show the selection on phones. |
-| `split_detail` | Put the record in `first` and its companion panel in `second`. |
-| `inspector` | Put the canvas in `first` and its inspector in `second`. Drive `split.open` from the selection. |
-| `flow` | Set `flow.steps` to a list of FlowStep records and `flow.current` to a zero-based index. Put the current step in `body` and its pinned controls in `actions`. |
-
-SplitView and Flow occupy a Blank page. They control their own scrolling
-and breakpoints. See the [layout rules](../ui/idea-ui-layout/RULES.md)
-and the [fixture models](fixture/design).
-
-Run `cargo test -p design-fixture --test records` to check the layout
-models and generated screens. Set `DESIGN_FIXTURE_WRITE=1` to regenerate
-these files from the test cases, then rerun without it to check the result.
-
-## Format 2 (retired, D-5): Apps
-
-Create each screen first. Pass `kind: "app"`, a PascalCase name, a
-`navigator` and `routes` to `design_new`. For example, the fixture's
-[workspace](fixture/design/workspace.app.json) opens Projects first.
-
-```json
-{
-  "kind": "app",
-  "name": "Workspace",
-  "navigator": "swap",
-  "routes": [
-    {"id":"projects", "path":"/", "label":"Projects", "screen":"design/projects.screen.json"},
-    {"id":"setup", "path":"/setup", "label":"Setup", "screen":"design/setup.screen.json"}
-  ]
-}
-```
-
-Each route references a distinct screen under the project root, with
-its default generated module in `src/design`. Use unique ids and static
-paths. The first destination is the initial screen. A deep link selects
-its matching screen. AppFrame pins the sidebar on desktop. On smaller
-screens `swap` shows tabs and keeps selection history, while
-[`stack`](fixture/design/portfolio.app.json) shows a drawer toggle and
-pushes each selection.
-
-A screen handler can use `{"navigate":"setup"}` or `{"navigate":"back"}`.
-Check the app to validate the targets across files. A standalone screen
-has no navigator. Use `design_edit` with `set_file` for the app's
-`routes`, `navigator` or `name`, and edit screen nodes in their own file.
-Pass a route id or path as `route` to `design_preview` for a still of the
-selected screen in the frame. A theme probe inspects the selected screen.
-Generating the app generates all referenced screens and the frame together,
-preserving existing slot modules. The app crate needs `runtime-vocabulary`
-for navigator builders alongside the kit and framework author surface.
-
-Run `cargo test -p design-fixture --test apps --test input` to exercise
-deep links, preview parity, invalid references and Back.
-
-## Format 2 (retired, D-5): Themed primitives
-
-Opt in with `"palette":["kit","primitives"]`. Use `vocabulary` with
-`kind: "sheet"` for project paths and their token vocabularies. Declare
-a public or crate-visible `stylesheet!` in a module accessible from
-`src/design`, over a registered vocabulary such as `IdeaThemeRef`.
-The generated module calls the sheet's default builder.
-
-```json
-{
-  "id": "title", "c": "text",
-  "props": {
-    "content": {"text": "Roadmap"},
-    "style": {"sheet": "crate::tiles::ProjectTitle"}
-  }
-}
-```
-
-`view` and `scroll_view` accept children. `text` takes text in `content`,
-`image` takes a URL in `src` (a project image `/assets/<name>`, or an
-`https://` address; see Live preview, Images) and text in `alt`, and
-`icon` takes a catalog icon in
-`data` (for example `{"icon":"icons-lucide::house"}`). Include the icon
-pack in the app's dependencies. Style is optional and accepts only a
-sheet reference. Primitive nodes cannot use kit restyles or raw styles.
-The host renders the real sheets and supports Lucide icons. A minimal
-live build without `previews` omits the sheet registry and reports a
-note when a sheet cannot be applied.
-
-See the [tile model](fixture/design/tile.screen.json) and its
-[sheets](fixture/src/tiles.rs). Run `cargo test -p design-fixture --test
-primitives` for preview and generation checks.
-
-## Format 2 (retired, D-5): Collections
-
-Use `set_file` on `resources` to declare a collection as in
-[members](fixture/design/members.screen.json). Its `query` names String
-state. Its `fetch` slot takes that String and asynchronously returns
-`Result<Vec<String>, String>`. Return unique strings because the row
-value is its key. Set `resource` on a ListStates node, put a list with
-`for` over the resource id and `key: "self"` in `regions.rows`, and
-optionally supply `regions.loading`. The declaration supplies the words
-for blank, failed, retry and no results. ListStates owns its props.
-
-Enable the author crate’s `async-driver` feature. The app fetches on mount and query changes, discards superseded results
-and refetches on retry. Previews use only the declaration's `preview`
-(`"loading"`, `{"failed":"Offline"}`, or `{"rows":["Ada"]}`). To see no
-results use empty rows and force a nonempty query. The fixture tests
-`resources` and `retry` cover previews, SSR and mounted input.
-
-## Format 2 (retired, D-5): Server calls
-
-`vocabulary(kind: "server_fn")` discovers public and crate-visible
-`#[server]` async functions in the app library's ordinary module tree.
-It reads Rust signatures from source, so keep the functions and their
-modules visible to the generated client. Feature conditions, re-exports,
-custom module paths and type aliases aren't resolved. Use String, bool,
-i32, u32 or f64 arguments. The host skips `#[ctx]` extractors.
-Return a Result with a displayable error.
-
-Use a function taking one String and returning a string list as the
-resource's `fetch` path. For a mutation use a handler like this one from
-[invite](fixture/design/invite.screen.json).
-
-```json
-{"id":"send","do":[{"call":"crate::directory::invite",
-  "args":{"name":{"read":"name"},"notify":{"bool":true}},
-  "busy":"busy","error":"failure","refresh":"members"}]}
-```
-
-The named arguments are literals or state reads. Declare bool `busy`
-and String `failure` state. The screen ignores repeat presses while busy,
-clears the error on retry and optionally refetches `refresh` on success.
-Completion runs in the component scope. Other actions in the same handler
-run immediately. Stock previews play the optional `preview` on a call, such as
-`{"error":"Offline"}` or `{"ok":true,"rows":["Ada","Sam"]}`. Rows must
-be unique and require a refresh target. Omitting a sample leaves state
-alone and reports the unplayed call. Export ignores samples. Native
-stills have inert handlers. The fixture
-uses the server feature for local tests (`server` and `invite`).
 
 ## Design guidance
 
@@ -699,30 +503,3 @@ Guidance is embedded and needs no preview host build.
 When changing the kit rules, copy `crates/ui/idea-ui-layout/RULES.md`
 to `crates/design/mcp/RULES.md` for packaging. The fixture's `guide`
 test checks the files match.
-
-## Format 2 (retired, D-5): Starting from a recipe or model
-
-Pass `from` and a fresh PascalCase `name` to `design_new`. For example,
-`{"from":"settings_form","name":"TeamSettings"}` creates an editable
-settings screen. A screen or component copied from a project JSON path
-starts with its own default output path. A copied app keeps references
-to the original screens. To start with independent destinations, use
-one of the app recipes. The tool checks all destination paths before
-writing and never replaces existing models.
-
-| Recipe | Starting model |
-| --- | --- |
-| `settings_form` | Profile fields, live notification switch and a confirmation dialog |
-| `sign_in` | Sign-in form with secure password entry |
-| `page_layout` | Billing page with plan and invoice sections |
-| `dashboard` | Responsive StatGrid and account list |
-| `brand_module` | Product demo with light ramp and radii. Install the brand in Rust at export. |
-| `app_shell_sidebar` | Three stack destinations with a drawer on phones |
-| `app_shell_tabs` | Three swap destinations and a pinned sidebar title on desktop |
-| `list_detail_adaptive` | SplitView with project and missing-project routes |
-| `collection_states` | Populated, empty and failed routes with a searchable ListStates |
-
-These are design starting points. Wire product actions such as saving,
-authentication and deletion before shipping. In collection_states fill
-each generated fetch slot to match the sample data. Run the fixture's
-`recipes` test for every recipe's declared render cases.

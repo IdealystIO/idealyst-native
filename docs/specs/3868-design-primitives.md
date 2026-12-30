@@ -3219,7 +3219,7 @@ runs the existing tests of the crates it touches.
 | G-3 (codegen and lowering half), G-7 (10.4) | done; fixture cases in the format-3 round trip | d20519e84, b687e064f, b8b8e7472 |
 | G-9 (10.4) | done (#3902) | 74a285c28 |
 | WP-Y2 (#3908) | added in 0.3.0; not started | |
-| WP-Z (#4278) | added in 0.8.0; not started | |
+| WP-Z (#4278) | done (added in 0.8.0). Deviations: `ThemeChoice` and `RenderRequest::theme` are removed whole; `export_site_v3`'s loop takes `v3::Route` itself; design-live no longer depends on idea-ui or idea-ui-layout. A stock frame now gives an icon-choice control no choices (`previews::set_icon_choices` lost its caller) | 34f4e345d, e9ddccbbc |
 | WP-V1 (#3942) | done; reviewed ready (added in 0.4.0, D-37) | b1ed158c9, 97296e180 |
 | WP-V2 (#3943) | done, with review fixes and rework (added in 0.4.0, D-38) | be61d8051, c6752a13c, 7c16ef65b, 03e9744bf; 6fdb87ef4, 7be8a9ab7, b9603164f, 0db3a8e76, e1eeeee8a; 85acdf196, e425326a9 |
 | WP-R1 (#3990) | done (added in 0.5.0); signal handles made invariant too (#4067) | db69e2f27, 76ed796d0, 258c2ba94, 7b573f7d9, ae56d4259, 785f4a87d; f4dc6adca |

@@ -1,5 +1,9 @@
 # Proposal: plugins (remote bundles from anyone, on every target)
 
+> `design_live::DesignView`, `Palette` and `design-rules`, which this text
+> builds on, are removed: design-live draws format-3 definitions
+> ([design-live.md](../design-live.md)).
+
 > **Status: approved; phases 1 (the sandbox, #3192), 2 (points, #3191), and
 > 0 and 3 (the web table and web loader, #3190) built.** Nicho approved the
 > proposal and its §9 answers on 2026-12-14.
