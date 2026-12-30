@@ -111,11 +111,11 @@ pub(crate) const FOCUSABLE_ATTR: &str = "data-iy-focusable";
 web_glue::import! {
     /// Every marked element within `m` px of (`x`, `y`), flattened to
     /// `[element, left, top, width, height, top slop, right slop, bottom
-    /// slop, left slop, min size, overflow-x, overflow-y]` with the five
+    /// slop, left slop, min size, overflow-x, overflow-y, tag name]` with the five
     /// slop values as the computed custom properties (strings). Empty
     /// without `@property`: unregistered properties inherit, so reading them
     /// would give a child its parent's slop.
-    fn js_hit_scan(sel: usize, sel_len: usize, x: f32, y: f32, m: f32) -> u32 = "(p, l, x, y, m) => { const out = []; if (typeof CSSPropertyRule === 'undefined') return G.add(out); const els = document.querySelectorAll(G.str(p, l)); for (let i = 0; i < els.length; i++) { const e = els[i]; const r = e.getBoundingClientRect(); if (x < r.left - m || x > r.right + m || y < r.top - m || y > r.bottom + m) continue; const s = getComputedStyle(e); out.push(e, r.left, r.top, r.width, r.height, s.getPropertyValue('--iy-hit-t'), s.getPropertyValue('--iy-hit-r'), s.getPropertyValue('--iy-hit-b'), s.getPropertyValue('--iy-hit-l'), s.getPropertyValue('--iy-hit-min'), s.overflowX, s.overflowY); } return G.add(out); }";
+    fn js_hit_scan(sel: usize, sel_len: usize, x: f32, y: f32, m: f32) -> u32 = "(p, l, x, y, m) => { const out = []; if (typeof CSSPropertyRule === 'undefined') return G.add(out); const els = document.querySelectorAll(G.str(p, l)); for (let i = 0; i < els.length; i++) { const e = els[i]; const r = e.getBoundingClientRect(); if (x < r.left - m || x > r.right + m || y < r.top - m || y > r.bottom + m) continue; const s = getComputedStyle(e); out.push(e, r.left, r.top, r.width, r.height, s.getPropertyValue('--iy-hit-t'), s.getPropertyValue('--iy-hit-r'), s.getPropertyValue('--iy-hit-b'), s.getPropertyValue('--iy-hit-l'), s.getPropertyValue('--iy-hit-min'), s.overflowX, s.overflowY, e.tagName.toLowerCase()); } return G.add(out); }";
     /// Dispatch a copy of event `ev` at `target`, flagged as a copy; 1 when
     /// the copy was cancelled.
     fn js_hit_copy(ev: u32, target: u32) -> u32 = "(ev, t) => { const e = G.get(ev); const init = {}; for (const k of ['bubbles', 'cancelable', 'composed', 'view', 'detail', 'screenX', 'screenY', 'clientX', 'clientY', 'ctrlKey', 'shiftKey', 'altKey', 'metaKey', 'button', 'buttons', 'pointerId', 'width', 'height', 'pressure', 'tangentialPressure', 'tiltX', 'tiltY', 'twist', 'pointerType', 'isPrimary']) { if (k in e) init[k] = e[k]; } const c = new e.constructor(e.type, init); c.__iyHitSlopCopy = true; G.get(t).dispatchEvent(c); return c.defaultPrevented ? 1 : 0; }";
@@ -201,14 +201,14 @@ impl HitSlopTree for Dom<'_> {
         let (sel, len) = web_glue::string::abi(policy::CANDIDATE_SELECTOR);
         let scan = unsafe { JsValue::from_raw(js_hit_scan(sel, len, p.x, p.y, policy::SCAN_REACH_PX)) };
         let scan: web_glue::js::Array = scan.unchecked_into();
-        const STRIDE: u32 = 12;
+        const STRIDE: u32 = 13;
         let num = |i: u32| scan.get(i).as_f64().unwrap_or(0.0) as f32;
         let text = |i: u32| scan.get(i).as_string().unwrap_or_default();
         let mut out = Vec::new();
         for k in 0..scan.length() / STRIDE {
             let at = k * STRIDE;
             let own = HitRect::new(num(at + 1), num(at + 2), num(at + 3), num(at + 4));
-            if !policy::has_area(&own) || policy::is_scroller(&text(at + 10), &text(at + 11)) {
+            if !policy::has_area(&own) || policy::is_scroller(&text(at + 12), &text(at + 10), &text(at + 11)) {
                 continue;
             }
             let slop = HitSlop {
@@ -369,7 +369,7 @@ fn on_pointer_down(s: &Rc<Shared>, e: Event) {
         inert,
         awaiting_mousedown: true,
         area,
-        started_ms: e.time_stamp(),
+        released_ms: None,
     });
     e.stop_propagation();
     if inert {
@@ -431,8 +431,10 @@ fn on_click(s: &Rc<Shared>, e: Event) {
 }
 
 fn on_pointer_end(s: &Rc<Shared>, e: Event, cancelled: bool) {
+    let time = e.time_stamp();
     let pe: PointerEvent = e.unchecked_into();
-    let ours = s.tracker.borrow().is_pointer(pe.pointer_id());
+    let pe_id = pe.pointer_id();
+    let ours = s.tracker.borrow().is_pointer(pe_id);
     if !ours {
         return;
     }
@@ -440,6 +442,8 @@ fn on_pointer_end(s: &Rc<Shared>, e: Event, cancelled: bool) {
     if cancelled {
         // A scroll took the touch: no compatibility events or click follow.
         s.tracker.borrow_mut().clear();
+    } else {
+        s.tracker.borrow_mut().released(pe_id, time);
     }
 }
 
@@ -699,6 +703,52 @@ mod tests {
         let el = page.place(&node, 100.0, 100.0, 120.0, 30.0, "--iy-hit-t:10px;");
         tap(150.0, 95.0);
         assert!(doc().active_element().is_some_and(|a| a.as_js().strict_eq(el.as_js())), "the field is focused");
+    }
+
+    web_glue::import! {
+        /// Give event `ev` the time stamp `ms`: a synthetic event is stamped
+        /// when it is built, so a long press needs its stamps set.
+        fn js_stamp(ev: u32, ms: f32) -> u32 = "(ev, ms) => { Object.defineProperty(G.get(ev), 'timeStamp', { value: ms }); return 0; }";
+    }
+
+    fn stamped(ev: Event, ms: f32) -> Event {
+        unsafe { js_stamp(ev.as_js().raw(), ms) };
+        ev
+    }
+
+    /// Bug: a press held longer than the click window was passed to
+    /// whatever was under the finger, so holding a button's slop for a
+    /// while and releasing pressed the row behind it.
+    #[wasm_bindgen_test]
+    fn hit_slop_regression_a_slow_press_still_goes_to_the_button() {
+        let mut page = Page::new();
+        let (row, row_n) = page.pressable(50.0, 50.0, 300.0, 120.0, "");
+        let n = Rc::new(Cell::new(0));
+        let n2 = n.clone();
+        let inner = page.backend.create_pressable_impl(Rc::new(move || n2.set(n2.get() + 1)), &Default::default());
+        let inner = page.place(&inner, 50.0, 50.0, 28.0, 28.0, SLOP);
+        row.append_child(inner.unchecked_ref::<Node>()).unwrap();
+        let under = doc().element_from_point(133.0, 114.0).expect("the row");
+        fire(&under, &stamped(synth("PointerEvent", "pointerdown", 133.0, 114.0, &[]), 0.0));
+        fire(&under, &stamped(synth("PointerEvent", "pointerup", 133.0, 114.0, &[]), 8000.0));
+        fire(&under, &stamped(synth("MouseEvent", "mousedown", 133.0, 114.0, &[]), 8001.0));
+        fire(&under, &stamped(synth("MouseEvent", "mouseup", 133.0, 114.0, &[]), 8002.0));
+        fire(&under, &stamped(synth("MouseEvent", "click", 133.0, 114.0, &[("detail", num(1.0))]), 8003.0));
+        assert_eq!((n.get(), row_n.get()), (1, 0), "held 8 s, released inside the button's tap area");
+    }
+
+    /// A `<textarea>` scrolls its own text (`overflow: auto`) and is still a
+    /// press owner: a press just outside it focuses it and the page's
+    /// pressable beside it hears nothing.
+    #[wasm_bindgen_test]
+    fn hit_slop_a_text_area_takes_slop() {
+        let mut page = Page::new();
+        let (_other, other_n) = page.pressable(300.0, 300.0, 40.0, 40.0, "");
+        let area = page.backend.create_text_area_impl("", None, true, None, None, Rc::new(|_| {}), None, &Default::default());
+        let el = page.place(&area, 100.0, 100.0, 120.0, 60.0, "--iy-hit-t:10px;");
+        tap(150.0, 95.0);
+        assert!(doc().active_element().is_some_and(|a| a.as_js().strict_eq(el.as_js())), "the text area is focused");
+        assert_eq!(other_n.get(), 0, "nothing else is pressed");
     }
 
     /// UC-2. Two neighbours 10 px apart: a press 4 px from the left one goes

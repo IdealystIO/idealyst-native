@@ -43,8 +43,14 @@ pub(crate) fn has_area(r: &HitRect) -> bool {
 }
 
 /// Whether a computed `overflow` pair makes the element a scroller: `auto`
-/// or `scroll` on either axis. A scroller takes no slop.
-pub(crate) fn is_scroller(overflow_x: &str, overflow_y: &str) -> bool {
+/// or `scroll` on either axis. A scroller takes no slop, except a text
+/// field or text area (`tag` is its lower-case tag name), which scrolls its
+/// own text (`overflow: auto` is a `<textarea>`'s default) and is still a
+/// press owner.
+pub(crate) fn is_scroller(tag: &str, overflow_x: &str, overflow_y: &str) -> bool {
+    if matches!(tag, "textarea" | "input") {
+        return false;
+    }
     [overflow_x, overflow_y].iter().any(|o| matches!(o.trim(), "auto" | "scroll" | "overlay"))
 }
 
@@ -125,8 +131,10 @@ pub(crate) struct SlopPress<N> {
     /// The element the press's events are sent to: the control, or what
     /// the ordinary hit test finds inside it at the probe point.
     pub target: N,
-    /// `Event.timeStamp` of the `pointerdown`, in ms.
-    pub started_ms: f64,
+    /// `Event.timeStamp` of the pointer's release, in ms; `None` while the
+    /// pointer is down. A held press never expires: only the click that
+    /// follows a release has a window.
+    pub released_ms: Option<f64>,
 }
 
 /// The slop press in flight, if any. One at a time: a later press replaces
@@ -175,8 +183,15 @@ impl<N: Clone> Tracker<N> {
         }
     }
 
-    /// The pointer `pointer_id` lifted or was cancelled; returns whether it
-    /// is the slop press's.
+    /// The pointer `pointer_id` lifted at `now_ms`: starts the window in
+    /// which the press's click may still come.
+    pub(crate) fn released(&mut self, pointer_id: i32, now_ms: f64) {
+        if let Some(press) = self.current.as_mut().filter(|p| p.pointer_id == pointer_id) {
+            press.released_ms = Some(now_ms);
+        }
+    }
+
+    /// Whether `pointer_id` is the slop press's pointer.
     pub(crate) fn is_pointer(&self, pointer_id: i32) -> bool {
         self.current.as_ref().is_some_and(|p| p.pointer_id == pointer_id)
     }
@@ -199,7 +214,7 @@ impl<N: Clone> Tracker<N> {
         let Some(press) = self.current.take() else {
             return (Click::Pass, None);
         };
-        if now_ms - press.started_ms > CLICK_WINDOW_MS {
+        if press.released_ms.is_some_and(|released| now_ms - released > CLICK_WINDOW_MS) {
             return (Click::Pass, None);
         }
         if inside_control(&press.node) {
@@ -226,7 +241,7 @@ mod tests {
             inert: false,
             awaiting_mousedown: true,
             area: HitRect::new(10.0, 10.0, 40.0, 40.0),
-            started_ms: 100.0,
+            released_ms: None,
         }
     }
 
@@ -257,10 +272,12 @@ mod tests {
         assert!(has_area(&HitRect::new(100.0, 100.0, 20.0, 20.0)));
         assert!(!has_area(&HitRect::new(0.0, 0.0, 0.0, 10.0)));
         assert!(!has_area(&HitRect::new(0.0, 0.0, 10.0, 0.0)));
-        assert!(is_scroller("auto", "visible"));
-        assert!(is_scroller("visible", "scroll"));
-        assert!(!is_scroller("visible", "visible"));
-        assert!(!is_scroller("hidden", "hidden"), "a clip is not a scroller");
+        assert!(is_scroller("div", "auto", "visible"));
+        assert!(is_scroller("div", "visible", "scroll"));
+        assert!(!is_scroller("div", "visible", "visible"));
+        assert!(!is_scroller("div", "hidden", "hidden"), "a clip is not a scroller");
+        assert!(!is_scroller("textarea", "auto", "auto"), "a text area scrolls its own text");
+        assert!(!is_scroller("input", "auto", "auto"));
     }
 
     #[wasm_bindgen_test]
@@ -334,8 +351,10 @@ mod tests {
         t.begin(press(false));
         let (action, node) = t.click(0, |_| false, TouchPoint::new(20.0, 20.0), 200.0);
         assert_eq!((action, node.is_none()), (Click::Pass, true), "`click()` and assistive tech have detail 0");
+        t.begin(press(false));
+        t.released(7, 100.0);
         let (action, node) = t.click(1, |_| false, TouchPoint::new(20.0, 20.0), 100.0 + CLICK_WINDOW_MS + 1.0);
-        assert_eq!((action, node.is_none()), (Click::Pass, true), "too late");
+        assert_eq!((action, node.is_none()), (Click::Pass, true), "too late after the release");
         let (action, _) = t.click(1, |_| false, TouchPoint::new(20.0, 20.0), 200.0);
         assert_eq!(action, Click::Pass, "the late click ended the press");
     }
@@ -349,5 +368,17 @@ mod tests {
         assert!(t.clear().is_some());
         assert!(t.clear().is_none());
         assert!(!t.is_pointer(7));
+    }
+
+    /// Bug: a press held longer than the click window went to whatever was
+    /// under the finger, because the window ran from the pointerdown.
+    #[wasm_bindgen_test]
+    fn regression_a_slow_slop_press_is_still_redirected() {
+        let mut t = Tracker::default();
+        t.begin(press(false));
+        t.released(7, 100.0 + 5.0 * CLICK_WINDOW_MS);
+        let at = TouchPoint::new(20.0, 20.0);
+        let (action, _) = t.click(1, |_| false, at, 100.0 + 5.0 * CLICK_WINDOW_MS + 10.0);
+        assert_eq!(action, Click::Redirect, "held for 7.5 s, released 10 ms before the click");
     }
 }

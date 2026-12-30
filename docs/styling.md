@@ -1000,9 +1000,6 @@ Known limits on web:
   caret where the finger is.
 - A browser without `@property` (Safari before 16.4, Firefox before 128)
   uses boxes only.
-- A length that isn't `Px` but computes to px in the browser (a viewport
-  unit) counts there; the shared decision treats it as 0 on other backends.
-  Use `Px`.
 
 ### `z_index` — sibling stacking
 
