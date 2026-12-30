@@ -5,7 +5,7 @@
 //! (centering a loading spinner, an empty-state illustration, etc.)
 //! doesn't need a one-off stylesheet.
 
-use runtime_core::{component, component_styles, ui, AlignItems, ChildList, Element, FlexDirection, IdealystSchema, JustifyContent};
+use runtime_core::{component, component_styles, ui, AlignItems, Element, FlexDirection, JustifyContent};
 
 use crate::theme::IdeaThemeRef;
 
@@ -22,27 +22,16 @@ component_styles! {
     }
 }
 
-// Reactive-by-default: `#[props]` wraps scalar-DATA fields → `Reactive<T>`.
-// `Center` has only `children` (the children category — left bare), so this is
-// a no-op for reactivity; the attribute keeps the component uniform with its
-// siblings and ready for future data props.
-#[runtime_core::props(styles = CenterStyles)]
-#[derive(Default)]
-#[derive(IdealystSchema)]
-pub struct CenterProps {
-    /// Children to center on both axes. Incoming fragments are flattened
-    /// into the centered container.
-    pub children: Vec<Element>,
-}
-
 /// Renders a container that centers its children on both axes (a `view`
 /// with `align_items: center` + `justify_content: center`).
-#[component(children)]
-pub fn Center(props: CenterProps) -> Element {
-    let style = CenterStyles::root().overridden(props.styles.root.as_ref());
-    let mut children: Vec<Element> = Vec::with_capacity(props.children.len());
-    for c in props.children {
-        ChildList::append_to(c, &mut children);
-    }
-    ui! { view(style = style) { children } }
+#[component(declarative, children)]
+pub fn Center(
+    /// Children to center on both axes. Incoming fragments are flattened
+    /// into the centered container.
+    children: Vec<Element>,
+    /// Per-instance slot overrides — one optional override per slot of [`CenterStyles`], layered over that slot's style on this element (after the theme, every restyle and every state).
+    #[prop(static)]
+    styles: CenterSlotStyles,
+) -> Element {
+    ui! { view(style = CenterStyles::root().overridden(styles.root.as_ref())) { children } }
 }

@@ -10,8 +10,8 @@ use idea_ui::{
 };
 use runtime_core::Tokens as _;
 use runtime_core::{
-    component, pressable, rx, signal, stylesheet, ui, AlignItems, AlignSelf, ChildList, Cursor, Element,
-    FlexDirection, IdealystSchema, IntoElement, JustifyContent, Length, Overflow, Reactive, Ref,
+    component, component_styles, rx, signal, stylesheet, ui, AlignItems, AlignSelf, ChildList, Cursor, Element,
+    FlexDirection, IdealystSchema, JustifyContent, Length, Overflow, Reactive, Ref,
     StyleRules, Tokenized, ViewHandle,
 };
 
@@ -31,7 +31,6 @@ const FLOW_PROGRESS_HEIGHT: f32 = 3.0;
 const FLOW_BADGE_PX: f32 = 24.0;
 const FLOW_BADGE_CHECK_PX: f32 = 14.0;
 /// A step row's least height in the phone's sheet: a touch target.
-const FLOW_TOUCH_ROW_MIN_HEIGHT: f32 = 44.0;
 
 /// One step of a [`Flow`]: what the step list and the heading say about
 /// it.
@@ -716,50 +715,6 @@ fn FlowStepList(props: &FlowStepListProps) -> Element {
     }
 }
 
-#[runtime_core::props]
-#[derive(IdealystSchema)]
-struct FlowStepRowProps {
-    /// The step's number, from one.
-    #[prop(static)]
-    pub number: usize,
-    /// The step's name.
-    #[prop(static)]
-    pub title: String,
-    /// The answer the step holds so far.
-    #[prop(static)]
-    pub status: Option<String>,
-    /// The optional step's tag; `None` for a step that wants an answer.
-    #[prop(static)]
-    pub tag: Option<String>,
-    /// The step is behind the one on show.
-    #[prop(static)]
-    pub done: bool,
-    /// The step is the one on show.
-    #[prop(static)]
-    pub active: bool,
-    /// Back to this step; `Some` only for a done step.
-    #[prop(static)]
-    pub on_jump: Option<Rc<dyn Fn()>>,
-    /// A touch-height row, for the step sheet.
-    #[prop(static)]
-    pub touch: bool,
-}
-
-impl Default for FlowStepRowProps {
-    fn default() -> Self {
-        Self {
-            number: 1,
-            title: String::new(),
-            status: None,
-            tag: None,
-            done: false,
-            active: false,
-            on_jump: None,
-            touch: false,
-        }
-    }
-}
-
 /// One step's row. Every row draws the same badge, title and status, so
 /// a half-walked list lines up; what differs is the wrapper: a done row
 /// is a press target with a hover wash, the rest are labels.
@@ -767,33 +722,45 @@ impl Default for FlowStepRowProps {
 /// ```ignore
 /// FlowStepRow(number = 2_usize, title = "Shifts".to_string(), done = true, on_jump = Some(back_to_shifts))
 /// ```
-#[component]
-fn FlowStepRow(props: &FlowStepRowProps) -> Element {
-    let (done, active) = (props.done, props.active);
-    let (done_size, size) = if props.touch {
-        (FlowStepRowDoneSize::Touch, FlowStepRowFrameSize::Touch)
-    } else {
-        (FlowStepRowDoneSize::Compact, FlowStepRowFrameSize::Compact)
-    };
-    let state = if props.active { FlowStepRowFrameState::Active } else { FlowStepRowFrameState::Idle };
-    let number = props.number;
-    let title = props.title.clone();
-    let status = props.status.clone();
-    let tag = props.tag.clone();
-    match props.on_jump.clone() {
-        // `pressable` takes its children by value: `ui!` owns no
-        // pressable tag, so the vec is the primitive's signature.
-        Some(jump) => pressable(
-            vec![ui! { FlowStepRowBody(number = number, title = title, status = status, tag = tag, done = done, active = active) }],
-            move || jump(),
-        )
-        .with_style(FlowStepRowDone().size(done_size).into_style_application())
-        .into_element(),
-        None => ui! {
-            view(style = FlowStepRowFrame().size(size).state(state)) {
+#[component(declarative)]
+fn FlowStepRow(
+    /// The step's number, from one.
+    #[prop(static, default = 1usize)]
+    number: usize,
+    /// The step's name.
+    #[prop(static)]
+    title: String,
+    /// The answer the step holds so far.
+    #[prop(static)]
+    status: Option<String>,
+    /// The optional step's tag; `None` for a step that wants an answer.
+    #[prop(static)]
+    tag: Option<String>,
+    /// The step is behind the one on show.
+    #[prop(static)]
+    done: bool,
+    /// The step is the one on show.
+    #[prop(static)]
+    active: bool,
+    /// Back to this step; `Some` only for a done step.
+    #[prop(static)]
+    on_jump: Option<Rc<dyn Fn()>>,
+    /// A touch-height row, for the step sheet.
+    #[prop(static)]
+    touch: bool,
+) -> Element {
+    let size = if touch { FlowStepRowSize::Touch } else { FlowStepRowSize::Compact };
+    let state = if active { FlowStepRowState::Active } else { FlowStepRowState::Idle };
+    ui! {
+        if let Some(jump) = on_jump {
+            pressable(on_click = jump, style = FlowStepRowStyles::done().set(size)) {
                 FlowStepRowBody(number = number, title = title, status = status, tag = tag, done = done, active = active)
             }
-        },
+        } else {
+            view(style = FlowStepRowStyles::frame().set(size).set(state)) {
+                FlowStepRowBody(number = number, title = title, status = status, tag = tag, done = done, active = active)
+            }
+        }
     }
 }
 
@@ -1214,56 +1181,58 @@ stylesheet! {
     }
 }
 
-stylesheet! {
-    // A step's row that does not respond: the step on show takes a soft
-    // fill.
-    FlowStepRowFrame<idea_ui::IdeaThemeRef> {
-        base(t) {
-            flex_direction: FlexDirection::Row,
-            align_items: AlignItems::FlexStart,
-            padding_top: t.spacing.xs(),
-            padding_bottom: t.spacing.xs(),
-            padding_left: t.spacing.sm(),
-            padding_right: t.spacing.sm(),
-            border_radius: t.radius.md(),
+component_styles! {
+    FlowStepRow<idea_ui::IdeaThemeRef> {
+        // A step's row that does not respond: the step on show takes a
+        // soft fill.
+        slot frame {
+            base(t) {
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::FlexStart,
+                padding_top: t.spacing.xs(),
+                padding_bottom: t.spacing.xs(),
+                padding_left: t.spacing.sm(),
+                padding_right: t.spacing.sm(),
+                border_radius: t.radius.md(),
+            }
+            variant size {
+                #[default]
+                compact(_t) {}
+                // 44px: a finger's row, for the step sheet.
+                touch(_t) { min_height: Length::Px(44.0), align_items: AlignItems::Center }
+            }
+            variant state {
+                #[default]
+                idle(_t) {}
+                active(t) { background: t.color.surface_alt() }
+            }
         }
-        variant size {
-            #[default]
-            compact(_t) {}
-            touch(_t) { min_height: Length::Px(FLOW_TOUCH_ROW_MIN_HEIGHT), align_items: AlignItems::Center }
-        }
-        variant state {
-            #[default]
-            idle(_t) {}
-            active(t) { background: t.color.surface_alt() }
-        }
-    }
-}
 
-stylesheet! {
-    // A done step's row: the same geometry as `FlowStepRowFrame`, as a
-    // link back. Its own sheet because a `state` block cannot see a
-    // variant, and a hover wash on the rows ahead would light rows that
-    // do not respond.
-    FlowStepRowDone<idea_ui::IdeaThemeRef> {
-        base(t) {
-            flex_direction: FlexDirection::Row,
-            align_items: AlignItems::FlexStart,
-            padding_top: t.spacing.xs(),
-            padding_bottom: t.spacing.xs(),
-            padding_left: t.spacing.sm(),
-            padding_right: t.spacing.sm(),
-            border_radius: t.radius.md(),
-            cursor: Cursor::Pointer,
+        // A done step's row: the same geometry as `frame`, as a link
+        // back. Its own slot because a `state` block cannot see a
+        // variant, and a hover wash on the rows ahead would light rows
+        // that do not respond.
+        slot done {
+            base(t) {
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::FlexStart,
+                padding_top: t.spacing.xs(),
+                padding_bottom: t.spacing.xs(),
+                padding_left: t.spacing.sm(),
+                padding_right: t.spacing.sm(),
+                border_radius: t.radius.md(),
+                cursor: Cursor::Pointer,
+            }
+            variant size {
+                #[default]
+                compact(_t) {}
+                // 44px: a finger's row, for the step sheet.
+                touch(_t) { min_height: Length::Px(44.0), align_items: AlignItems::Center }
+            }
+            state hovered(t) { background: t.color.surface_alt() }
+            state pressed(t) { background: t.color.surface_alt(), opacity: 0.8 }
+            transitions { background: 120ms EaseOut }
         }
-        variant size {
-            #[default]
-            compact(_t) {}
-            touch(_t) { min_height: Length::Px(FLOW_TOUCH_ROW_MIN_HEIGHT), align_items: AlignItems::Center }
-        }
-        state hovered(t) { background: t.color.surface_alt() }
-        state pressed(t) { background: t.color.surface_alt(), opacity: 0.8 }
-        transitions { background: 120ms EaseOut }
     }
 }
 

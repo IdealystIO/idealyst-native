@@ -13,7 +13,7 @@
 //! }
 //! ```
 
-use runtime_core::{component, component_styles, ui, Element, IdealystSchema};
+use runtime_core::{component, component_styles, ui, Element};
 
 use crate::theme::IdeaThemeRef;
 
@@ -28,18 +28,14 @@ component_styles! {
     }
 }
 
-/// Props for [`Spacer`]: configuration-free beyond the per-instance
-/// `styles` override. `#[props]` is also what lets remote code use the
-/// app's `Spacer`.
-#[runtime_core::props(styles = SpacerStyles)]
-#[derive(Default, IdealystSchema)]
-pub struct SpacerProps;
-
 /// An empty `flex-grow: 1` item. Drop it between siblings in a row/
 /// column `Stack` to push them to opposite ends without computing
 /// margins.
-#[component]
-pub fn Spacer(props: &SpacerProps) -> Element {
-    let style = SpacerStyles::root().overridden(props.styles.root.as_ref());
-    ui! { view(style = style) {} }
+#[component(declarative)]
+pub fn Spacer(
+    /// Per-instance slot overrides — one optional override per slot of [`SpacerStyles`], layered over that slot's style on this element (after the theme, every restyle and every state).
+    #[prop(static)]
+    styles: SpacerSlotStyles,
+) -> Element {
+    ui! { view(style = SpacerStyles::root().overridden(styles.root.as_ref())) {} }
 }

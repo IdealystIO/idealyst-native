@@ -42,8 +42,8 @@ One that passes `styles = …` to another component still can't move
 
 | Batch | What | Waits for |
 |---|---|---|
-| A | 13 Easy components of `idea-ui-layout` | nothing; the seven of the pilot are done |
-| B | 6 Easy components of `idea-ui` | nothing; Link #4242 |
+| A | 13 Easy components of `idea-ui-layout` | done, but StateMessage, HelpHint and CrumbChevron stay Rust ([gaps](declarative-gaps.md)) |
+| B | 6 Easy components of `idea-ui` | Center, Spacer, Divider and Spinner are done; Stack stays Rust; Link waits for #4242 |
 | C | Medium: small lowering fixes and value functions | #4240, #4242, #4243, or a `declarative_fn` each |
 | D | Medium in `idea-ui`: sheets that aren't data yet | WP-Y2 (#3908), a touch floor as data, or a per-slot sheet check |
 | E | Medium: a prop or helper type has to change shape | a decision per component |
@@ -76,6 +76,16 @@ the look for an app that restyles `Icon`.
 The pilot proves the regression check, but it doesn't touch the most-used
 components: Stack (671 sites), Divider, Spacer and Center, which should
 follow it.
+
+## The second batch (done)
+
+Center, Spacer, Divider and Spinner of `idea-ui`, and FlowStepRow,
+MenuHeading and LiveMenuLabel of `idea-ui-layout`, are declarative (#3887,
+#3888, #4290). The check is the pilot's; `idea-ui` has its own copy in
+`crates/ui/idea-ui/tests/declarative_snapshots.rs`, and the private rows are
+checked beside their source. Stack, StateMessage, HelpHint and CrumbChevron
+stay Rust for the reasons in [declarative-gaps.md](declarative-gaps.md),
+whatever the table below says about them.
 
 ## Easy
 

@@ -1,6 +1,6 @@
 //! `Divider` — thin separator line, horizontal or vertical.
 
-use runtime_core::{component, component_styles, ui, Element, IdealystSchema, Length};
+use runtime_core::{component, component_styles, ui, Element, Length};
 
 use crate::theme::IdeaThemeRef;
 
@@ -40,27 +40,21 @@ component_styles! {
     }
 }
 
-// Reactive-by-default: `#[props]` wraps `axis` → `Reactive<DividerAxis>`. The
-// derived `Default` still works (`Reactive::default()` = `Static(Default)`).
-// `axis` routes into the style sink, read `.get()` INSIDE so the apply-style
-// Effect subscribes when it's live; a bare value stays the static fast path.
-#[runtime_core::props(styles = DividerStyles)]
-#[derive(Default, IdealystSchema)]
-pub struct DividerProps {
-    /// Robot id for the surface and its work. Parts use the same id with a suffix.
-    #[prop(static)]
-    pub test_id: Option<&'static str>,
-    /// Orientation of the separator line. Horizontal spans the parent's
-    /// width (1px tall); Vertical spans its height (1px wide).
-    pub axis: DividerAxis,
-}
-
 /// Thin themed separator line. Renders as a 1px rule along the chosen
 /// `axis`, picking up the theme's border color.
-#[component]
-pub fn Divider(props: &DividerProps) -> Element {
+#[component(declarative)]
+pub fn Divider(
+    /// Robot id for the surface and its work. Parts use the same id with a suffix.
+    #[prop(static)]
+    test_id: Option<&'static str>,
+    /// Orientation of the separator line. Horizontal spans the parent's
+    /// width (1px tall); Vertical spans its height (1px wide).
+    axis: DividerAxis,
+    /// Per-instance slot overrides — one optional override per slot of [`DividerStyles`], layered over that slot's style on this element (after the theme, every restyle and every state).
+    #[prop(static)]
+    styles: DividerSlotStyles,
+) -> Element {
     // A static `axis` takes the build-time fast path; a live one re-resolves
     // the axis in place.
-    let style = DividerStyles::root().set(props.axis.clone()).overridden(props.styles.root.as_ref());
-    crate::testing::tag(ui! { view(style = style) {} }, props.test_id)
+    ui! { view(style = DividerStyles::root().set(axis).overridden(styles.root.as_ref()), test_id = test_id) {} }
 }

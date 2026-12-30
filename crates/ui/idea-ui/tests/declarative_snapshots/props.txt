@@ -14,7 +14,7 @@ Thin themed separator line. Renders as a 1px rule along the chosen
 
 test_id: Option < & 'static str > = (no control)
   Robot id for the surface and its work. Parts use the same id with a suffix.
-axis: :: runtime_vocabulary :: glue :: Reactive < DividerAxis > = Choice("horizontal")
+axis: :: runtime_core :: Reactive < DividerAxis > = Choice("horizontal")
   Orientation of the separator line. Horizontal spans the parent's
   width (1px tall); Vertical spans its height (1px wide).
 styles: DividerSlotStyles = (no control)
@@ -34,7 +34,7 @@ framework's `activity_indicator` primitive with a small/large size knob.
 
 test_id: Option < & 'static str > = (no control)
   Robot id for the surface and its work. Parts use the same id with a suffix.
-size: :: runtime_vocabulary :: glue :: Reactive < SpinnerSize > = Choice("small")
+size: :: runtime_core :: Reactive < SpinnerSize > = Choice("Small")
   Spinner scale (`Small`/`Large`). Default `Small`.
 styles: SpinnerSlotStyles = (no control)
   Per-instance slot overrides — one optional override per slot of [`SpinnerStyles`], layered over that slot's style on this element (after the theme, every restyle and every state).

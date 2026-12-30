@@ -281,45 +281,20 @@ pub(crate) fn trigger_activation(asked: Option<PressActivation>, pointer: Pointe
     })
 }
 
-#[runtime_core::props]
-#[derive(IdealystSchema)]
-struct MenuHeadingProps {
-    /// The live heading; nothing is drawn while it reads `None`.
-    pub source: Option<String>,
-}
-
-impl Default for MenuHeadingProps {
-    fn default() -> Self {
-        Self { source: Reactive::Static(None) }
-    }
-}
-
 /// The label row over the entries, drawn only while there is one.
 ///
 /// ```ignore
 /// MenuHeading(source = heading.clone())
 /// ```
-#[component]
-fn MenuHeading(props: &MenuHeadingProps) -> Element {
-    let gate = props.source.clone();
-    let text = props.source.clone();
+#[component(declarative)]
+fn MenuHeading(
+    /// The live heading; nothing is drawn while it reads `None`.
+    source: Option<String>,
+) -> Element {
     ui! {
-        if gate.get().is_some() {
-            LiveMenuLabel(source = text.clone())
+        if source.is_some() {
+            LiveMenuLabel(source = source)
         }
-    }
-}
-
-#[runtime_core::props]
-#[derive(IdealystSchema)]
-struct LiveMenuLabelProps {
-    /// The live label text; `None` reads as empty.
-    pub source: Option<String>,
-}
-
-impl Default for LiveMenuLabelProps {
-    fn default() -> Self {
-        Self { source: Reactive::Static(None) }
     }
 }
 
@@ -328,11 +303,17 @@ impl Default for LiveMenuLabelProps {
 /// ```ignore
 /// LiveMenuLabel(source = text.clone())
 /// ```
-#[component]
-fn LiveMenuLabel(props: &LiveMenuLabelProps) -> Element {
-    let source = props.source.clone();
+#[component(declarative)]
+fn LiveMenuLabel(
+    /// The live label text; `None` reads as empty.
+    source: Option<String>,
+) -> Element {
     ui! {
-        MenuLabel(text = rx!(source.get().unwrap_or_default()))
+        if let Some(text) = source {
+            MenuLabel(text = text)
+        } else {
+            MenuLabel(text = "")
+        }
     }
 }
 

@@ -11,6 +11,19 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **`Center`, `Spacer`, `Divider` and `Spinner` are declarative** (`idea-ui`
+  major; #3887, #3888). The design tools can read them as data. Their look and
+  `ui!` calls are unchanged. Each function now takes its props as parameters,
+  so code that calls one outside `ui!` (`Spinner(&SpinnerProps { .. })`,
+  `Spacer(&SpacerProps)`) has to use `ui!`, and `SpacerProps` is a struct with
+  a `styles` field, no longer a unit value. `SpinnerSize` derives
+  `PropControl`, so its keys in an `idealyst docs` or design preview are
+  `Small` and `Large` (were `small` and `large`). The catalog prints a live
+  prop's type as `runtime_core::Reactive<T>`, the same type it printed as
+  `runtime_vocabulary::glue::Reactive<T>`. Three private `idea-ui-layout` rows
+  (the flow step and the two menu headings) are declarative too, with nothing
+  to change.
+
 - **Design formats 1 and 2 are removed** (`design-model`, `design-codegen`,
   `design-host`, `design-live`, `design-preview` and `design-mcp` major;
   #4278). Format 3 is the only design format. There is no migration:
