@@ -930,14 +930,27 @@ impl World {
     /// Commit all staged writes and run affected effects, glitch-free.
     ///
     /// Effects carry a class: **Derivation** (memo recomputes) or
-    /// **Reaction** (everything else). Per outer round:
+    /// **Reaction** (everything else). Per round:
     ///
     /// 1. drain + commit staged signals, collecting dirty effects (dedup);
-    /// 2. run dirty Derivations — their writes stage; commit and run newly
-    ///    dirty Derivations until none is dirty (Reactions collected along
-    ///    the way are HELD);
+    /// 2. run dirty Derivations one at a time, lowest **rank** first, and
+    ///    commit each one's writes as soon as it returns, so the next one
+    ///    reads them. Derivations those commits dirty join the queue;
+    ///    Reactions collected along the way are HELD;
     /// 3. then run each held Reaction exactly once;
-    /// 4. Reactions may stage → next outer round.
+    /// 4. Reactions may stage → next round.
+    ///
+    /// A memo's rank comes from creation order: a memo can only read memos
+    /// that existed when its body first ran, so it outranks everything it
+    /// read then, and a memo that later starts reading an older memo still
+    /// runs after it. One that starts reading a NEWER memo (through a
+    /// handle it was given) is checked before each run against what it read
+    /// last time and moved after that memo. So a memo body sees its inputs
+    /// settled, runs once per round however deep the chain, and a memo
+    /// reading both `S` and `memo(S)` never sees the fresh `S` with the old
+    /// memo. The one exception: a memo whose body reads a newer memo for
+    /// the first time may see that memo's previous value in that one run,
+    /// and runs again once it has settled.
     ///
     /// **Glitch-freedom argument**: a Reaction only runs after step 2 has
     /// settled, i.e. after every Derivation reachable from this round's
@@ -949,8 +962,11 @@ impl World {
     /// classes together lets a reaction observe the stale pair and run
     /// twice.)
     ///
-    /// A round limit (100) turns cyclic updates (reaction A stages what
-    /// reaction B reads and vice versa) into a panic instead of a hang.
+    /// Two limits turn cyclic updates into a panic instead of a hang: 100
+    /// rounds (reaction A stages what reaction B reads and vice versa), and
+    /// 100 runs of one memo in one round (a memo that writes a signal it
+    /// reads). A long chain of memos is not a cycle and settles in one
+    /// round.
     ///
     /// Calling `flush` on world A from inside world B's effect is legal
     /// (worlds are independent); calling it re-entrantly on the SAME world
@@ -2713,7 +2729,8 @@ impl<T: 'static> Stored<T> {
 // by a Derivation-class effect. Because the result commits like any signal,
 // a memo gets the PartialEq cut for free (recompute lands on an equal value
 // → downstream effects don't run), and because the recompute is a
-// Derivation, every memo settles before any Reaction runs (glitch-free).
+// Derivation, memos settle in rank order before any Reaction runs
+// (glitch-free; see `World::flush`).
 // ============================================================================
 
 /// A cached derivation. `Copy`, like every handle: the cache signal and the

@@ -1402,9 +1402,9 @@ fn diamond_effect_runs_once_with_consistent_pair() {
 
 #[test]
 fn memo_chain_settles_in_one_flush_with_one_reaction_run() {
-    // Two-level derivation chain: memo of memo. Derivations settle in
-    // dependency order within the inner loop; the reaction still runs once,
-    // seeing a consistent (s, m1, m2) triple.
+    // Two-level derivation chain: memo of memo. Derivations settle in rank
+    // order before any reaction; the reaction still runs once, seeing a
+    // consistent (s, m1, m2) triple.
     let world = World::new();
     let runs = counter();
     let triples: Rc<RefCell<Vec<(i32, i32, i32)>>> = Rc::new(RefCell::new(Vec::new()));
@@ -1429,6 +1429,184 @@ fn memo_chain_settles_in_one_flush_with_one_reaction_run() {
         assert_eq!(m1v, sv * 10, "m1 stale relative to s");
         assert_eq!(m2v, m1v + 1, "m2 stale relative to m1");
     }
+}
+
+#[test]
+fn regression_memo_diamond_never_sees_inconsistent_inputs() {
+    // S → M = memo(S·10), and P = memo reading BOTH S and M. P must never
+    // run with the fresh S and the old M: derivations run in rank order and
+    // each one's value commits before the next one runs.
+    let world = World::new();
+    let seen: Rc<RefCell<Vec<(i32, i32)>>> = Rc::default();
+    let s = world.enter(|| {
+        let s = signal(1i32);
+        let m = memo(move || s.get() * 10);
+        let seen = Rc::clone(&seen);
+        let p = memo(move || {
+            let pair = (s.get(), m.get());
+            seen.borrow_mut().push(pair);
+            pair.0 * 10 == pair.1
+        });
+        effect(move || {
+            let _ = p.get();
+        });
+        s
+    });
+    world.flush();
+    seen.borrow_mut().clear();
+    s.set(2);
+    world.flush();
+    assert_eq!(*seen.borrow(), vec![(2, 20)], "P ran once, with the settled pair");
+}
+
+#[test]
+fn regression_memo_indexing_by_another_memo_never_reads_past_the_end() {
+    // The diamond's real-world shape: `sel` clamps a raw index to the list,
+    // `picked` indexes the list with `sel`. Shrinking the list must not run
+    // `picked` with the new list and the old index.
+    let world = World::new();
+    let (items, picked) = world.enter(|| {
+        let items = signal(vec![10, 20, 30]);
+        let raw = signal(2usize);
+        let sel = memo(move || raw.get().min(items.with(|v| v.len()) - 1));
+        let picked = memo(move || items.with(|v| v[sel.get()]));
+        (items, picked)
+    });
+    world.flush();
+    assert_eq!(world.enter(|| picked.get()), 30);
+    items.set(vec![7]);
+    world.flush();
+    assert_eq!(world.enter(|| picked.get()), 7);
+}
+
+#[test]
+fn regression_deep_memo_chain_settles_without_cycle_panic() {
+    // A chain of memos is not a cycle: its length must not count against
+    // the flush's round limit (running totals over a long list build one).
+    let world = World::new();
+    let (s, last) = world.enter(|| {
+        let s = signal(0i64);
+        let mut prev: Memo<i64> = memo(move || s.get());
+        for _ in 0..150 {
+            let p = prev;
+            prev = memo(move || p.get() + 1);
+        }
+        (s, prev)
+    });
+    world.flush();
+    s.set(1);
+    world.flush();
+    assert_eq!(world.enter(|| last.get()), 151);
+}
+
+#[test]
+fn memo_reading_a_source_and_its_memo_runs_once_per_flush() {
+    let world = World::new();
+    let runs = counter();
+    let s = world.enter(|| {
+        let s = signal(1i32);
+        let m1 = memo(move || s.get() * 10);
+        let runs = Rc::clone(&runs);
+        let m2 = memo(move || {
+            bump(&runs);
+            s.get() + m1.get()
+        });
+        effect(move || {
+            let _ = m2.get();
+        });
+        s
+    });
+    let before = runs.get();
+    s.set(2);
+    world.flush();
+    assert_eq!(runs.get(), before + 1, "m2's body runs exactly once per flush");
+}
+
+#[test]
+fn memo_that_starts_reading_an_older_memo_sees_it_settled() {
+    // P reads the chain's end only once `flag` is set, and the same flush
+    // changes the chain's source. The chain was created before P, so it
+    // ranks below P and settles first even though P never read it before.
+    let world = World::new();
+    let seen: Rc<RefCell<Vec<(i32, i32)>>> = Rc::default();
+    let (s, flag) = world.enter(|| {
+        let s = signal(1i32);
+        let flag = signal(false);
+        let m1 = memo(move || s.get() + 1);
+        let m2 = memo(move || m1.get() + 1);
+        let m3 = memo(move || m2.get() + 1);
+        let seen = Rc::clone(&seen);
+        let p = memo(move || {
+            let pair = if flag.get() { (s.get(), m3.get()) } else { (s.get(), s.get() + 3) };
+            seen.borrow_mut().push(pair);
+            pair
+        });
+        effect(move || {
+            let _ = p.get();
+        });
+        (s, flag)
+    });
+    world.flush();
+    flag.set(true);
+    s.set(5);
+    world.flush();
+    for &(sv, end) in seen.borrow().iter() {
+        assert_eq!(end, sv + 3, "P saw the chain's end out of step with its source: ({sv}, {end})");
+    }
+}
+
+#[test]
+fn memo_reading_a_newer_memo_runs_after_it() {
+    // P is created before Q and reads it later (through a handle it is
+    // given), so creation order ranks P below Q. Once P has read Q, a change
+    // to their shared source must still run Q first.
+    type Seen = Rc<RefCell<Vec<(i32, Option<i32>)>>>;
+    let world = World::new();
+    let seen: Seen = Rc::default();
+    let given: Rc<Cell<Option<Memo<i32>>>> = Rc::default();
+    let (s, nudge) = world.enter(|| {
+        let s = signal(1i32);
+        let nudge = signal(0u32);
+        let seen = Rc::clone(&seen);
+        let given = Rc::clone(&given);
+        let p = memo(move || {
+            nudge.get();
+            let pair = (s.get(), given.get().map(|q| q.get()));
+            seen.borrow_mut().push(pair);
+            pair
+        });
+        effect(move || {
+            let _ = p.get();
+        });
+        (s, nudge)
+    });
+    let q = world.enter(|| memo(move || s.get() * 10));
+    given.set(Some(q));
+    nudge.set(1);
+    world.flush();
+    seen.borrow_mut().clear();
+    s.set(2);
+    world.flush();
+    assert_eq!(*seen.borrow(), vec![(2, Some(20))], "P ran once, after Q settled");
+}
+
+#[test]
+#[should_panic(expected = "did not settle")]
+fn memo_that_feeds_itself_panics_instead_of_hanging() {
+    // A memo body that writes a signal it reads never settles. The flush
+    // must stop it the way it stops a cycle between effects.
+    let world = World::new();
+    let s = world.enter(|| {
+        let s = signal(0i32);
+        let _m = memo(move || {
+            let v = s.get();
+            s.set(v + 1);
+            v
+        });
+        s
+    });
+    s.set(1);
+    world.flush();
 }
 
 // ============================================================================

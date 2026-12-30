@@ -508,8 +508,10 @@ intended.
   silences the lint; `.get_untracked()` is the same intent on a
   `Reactive<T>` prop and does not exist on a signal).
 - **A mutual write-loop panics, it doesn't hang.** A > B > A cascade trips the
-  flush's round limit (100 outer rounds) with a recognizable backtrace instead
-  of spinning forever.
+  flush's round limit (100 rounds) with a recognizable backtrace instead of
+  spinning forever. A memo that sets a signal it reads trips the same panic
+  after 100 runs in one round. A long chain of memos is not a loop: memos
+  settle in order, each after the memos it reads, in one round.
 - **Reactive text interpolation is an f-string literal** (`text { "count:
   {count}" }`) — slots are live by TYPE. For a live prop value, use `rx!` or
   pass the signal itself.

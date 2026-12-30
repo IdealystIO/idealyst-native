@@ -329,6 +329,17 @@ pub(crate) struct WorldArena {
     /// id identifies one provision for the world's whole life.
     next_ctx_id: Cell<u64>,
     flushing: Cell<bool>,
+    /// The rank the next Derivation gets (see `DerivationState::rank`). Starts
+    /// at 1, so every derivation outranks the plain signals' 0.
+    next_rank: Cell<u64>,
+    /// Counts flush rounds for the world's whole life, so a per-round tally
+    /// (`DerivationState::settle`) can tell a new round from the last one without
+    /// being reset.
+    round: Cell<u64>,
+    /// Bumped whenever a signal that has readers gets a higher rank, so a
+    /// derivation's cached rank check (`DerivationState::ranked_at`) knows to
+    /// look again.
+    rank_epoch: Cell<u64>,
     /// Stored values (`Stored<T>`, the storage of `Reactive<T>`), one slab
     /// per value type. See [`StoredArena`].
     stored: RefCell<StoredArena>,
@@ -366,6 +377,11 @@ pub(crate) struct SignalSlot {
     /// stale subscription (and `free_effect` eagerly unlinks, keeping lists
     /// tight).
     subscribers: Vec<EffectKey>,
+    /// The highest rank of a Derivation that wrote this signal: 0 for a
+    /// plain signal, its memo's rank for a memo's cache. A derivation that
+    /// reads this signal runs only once its own rank is above this (see
+    /// `flush_arena`).
+    rank: u64,
     /// The typed value storage, `None` when the slot is free or mid-op.
     data: Option<Box<dyn AnySignal>>,
     /// Where this signal was created — the staged-read warning names it so
@@ -388,7 +404,6 @@ struct EffectData {
     /// Self-identity, for subscriber entries and liveness checks.
     slot: u32,
     gen: u32,
-    class: EffectClass,
     /// The context frame the effect was created in; every run re-enters
     /// it, so an `inject` in the body (or in a subtree a driver effect
     /// realizes) sees the provisions around the effect's creation, not
@@ -421,6 +436,47 @@ struct EffectData {
     /// during the latest run. Run before the next re-run, or at teardown —
     /// whichever comes first.
     cleanups: RefCell<Vec<Box<dyn FnOnce()>>>,
+    /// Set for a Derivation (a memo's recompute), `None` for a Reaction:
+    /// the effect's class. See [`DerivationState`].
+    derivation: Option<Box<DerivationState>>,
+}
+
+/// What only a Derivation carries: where it runs in a flush and what it
+/// writes. Boxed, so a Reaction (by far the commoner effect) pays one
+/// pointer for it.
+struct DerivationState {
+    /// Derivations run lowest rank first, and one runs only once it
+    /// outranks every signal it read last time. Set from the world's
+    /// creation counter, so a memo outranks every memo that existed when it
+    /// first ran (all it could read then). Raised in a flush when the memo
+    /// has since read a newer one.
+    rank: Cell<u64>,
+    /// The signals it writes, so raising its rank raises theirs and their
+    /// readers keep running after it. A memo writes exactly one (its
+    /// cache), held in `output`; `more_outputs` holds any others (a memo
+    /// body that sets a signal) and stays unallocated otherwise.
+    output: Cell<Option<(u32, u32)>>,
+    more_outputs: RefCell<Vec<(u32, u32)>>,
+    /// The `rank_epoch` at which it last outranked everything it read:
+    /// until its reads change or a signal's rank rises, the flush skips the
+    /// check. `NOT_RANKED` when it must look.
+    ranked_at: Cell<u64>,
+    /// Runs and rank raises in the current flush round, for the cycle
+    /// guard in `flush_arena`.
+    settle: Cell<SettleCount>,
+}
+
+/// `DerivationState::ranked_at` before a check, or after its reads changed. No
+/// epoch reaches it: one bump per rank rise would take centuries.
+const NOT_RANKED: u64 = u64::MAX;
+
+/// How often one Derivation ran, and how often its rank was raised, in one
+/// flush round (`round` names it; a stale `round` means zero of each).
+#[derive(Clone, Copy, Default)]
+struct SettleCount {
+    round: u64,
+    runs: u16,
+    raises: u16,
 }
 
 fn run_cleanups(data: &EffectData) {
@@ -444,6 +500,7 @@ pub(crate) fn create_signal(arena: &Rc<WorldArena>, data: Box<dyn AnySignal>, si
             debug_assert!(s.data.is_none(), "free-listed slot still occupied");
             s.data = Some(data);
             s.created_at = site;
+            s.rank = 0;
             (slot, s.gen)
         } else {
             let slot = signals.len() as u32;
@@ -452,6 +509,7 @@ pub(crate) fn create_signal(arena: &Rc<WorldArena>, data: Box<dyn AnySignal>, si
                 queued: false,
                 forced: false,
                 subscribers: Vec::new(),
+                rank: 0,
                 data: Some(data),
                 created_at: site,
             });
@@ -529,15 +587,29 @@ pub(crate) fn create_effect(arena: &Rc<WorldArena>, class: EffectClass, f: Box<d
             (slot, 0)
         };
         let frame = with_tls(|t| t.ctx_frame.clone());
+        let derivation = match class {
+            EffectClass::Derivation => {
+                let rank = arena.next_rank.get();
+                arena.next_rank.set(rank + 1);
+                Some(Box::new(DerivationState {
+                    rank: Cell::new(rank),
+                    output: Cell::new(None),
+                    more_outputs: RefCell::new(Vec::new()),
+                    ranked_at: Cell::new(NOT_RANKED),
+                    settle: Cell::new(SettleCount::default()),
+                }))
+            }
+            EffectClass::Reaction => None,
+        };
         let data = Rc::new(EffectData {
             slot,
             gen,
-            class,
             frame,
             f: RefCell::new(Some(f)),
             queued: Cell::new(false),
             deps: RefCell::new(Vec::new()),
             cleanups: RefCell::new(Vec::new()),
+            derivation,
         });
         effects[slot as usize].data = Some(Rc::clone(&data));
         (slot, gen, data)
@@ -1327,6 +1399,9 @@ fn run_effect(arena: &Rc<WorldArena>, data: &Rc<EffectData>) {
         }
     }
     let mut guard = Guard { saved_untrack, saved_frame: Some(saved_frame), completed: false };
+    // A Derivation's writes are what it stages during its body: nothing
+    // commits while a body runs, so they are the entries past this mark.
+    let staged_from = data.derivation.as_ref().map(|_| arena.staged.borrow().len());
     // The body borrow is held across the run; a re-entrant run of the SAME
     // effect is impossible by construction (only flush runs effects, and a
     // world's flush cannot re-enter itself — see the reentrant-flush guard).
@@ -1358,6 +1433,90 @@ fn run_effect(arena: &Rc<WorldArena>, data: &Rc<EffectData>) {
         return;
     }
     reconcile_deps(arena, data, new_deps);
+    if let (Some(from), Some(dv)) = (staged_from, data.derivation.as_deref()) {
+        note_outputs(arena, dv, from);
+    }
+}
+
+/// Record what a Derivation's run wrote (the staged entries from `from`
+/// on) as its outputs, and rank each at least as high as the derivation, so
+/// whatever reads them ranks above it.
+fn note_outputs(arena: &WorldArena, data: &DerivationState, from: usize) {
+    let staged = arena.staged.borrow();
+    let Some(written) = staged.get(from..).filter(|w| !w.is_empty()) else { return };
+    if let ([slot], Some((known, _))) = (written, data.output.get()) {
+        if *slot == known {
+            // The steady state: a memo wrote its cache again. The cache
+            // took the memo's rank on the first run and `raise_rank` keeps
+            // it there.
+            return;
+        }
+    }
+    let rank = data.rank.get();
+    let mut signals = arena.signals.borrow_mut();
+    for &slot in written {
+        let Some(s) = signals.get_mut(slot as usize) else { continue };
+        if s.rank < rank {
+            s.rank = rank;
+            // Nobody reads a memo's cache on its first run; a signal that
+            // has readers must make their cached checks look again.
+            if !s.subscribers.is_empty() {
+                arena.rank_epoch.set(arena.rank_epoch.get() + 1);
+            }
+        }
+        let key = (slot, s.gen);
+        let live = |&(o, g): &(u32, u32)| signals.get(o as usize).is_some_and(|s| s.gen == g);
+        match data.output.get() {
+            Some(first) if first == key => {}
+            Some(first) if live(&first) => {
+                let mut more = data.more_outputs.borrow_mut();
+                if !more.contains(&key) {
+                    // Drop entries for signals since freed before it grows.
+                    more.retain(live);
+                    more.push(key);
+                }
+            }
+            _ => data.output.set(Some(key)),
+        }
+    }
+}
+
+/// Every signal `data` writes, as `note_outputs` recorded them.
+fn for_each_output(data: &DerivationState, mut f: impl FnMut((u32, u32))) {
+    if let Some(first) = data.output.get() {
+        f(first);
+        data.more_outputs.borrow().iter().copied().for_each(f);
+    }
+}
+
+/// The rank `data` must have to run after everything it read last run:
+/// one above the highest-ranked of those signals. Its own outputs don't
+/// count: a memo that reads what it writes can't run after itself, and the
+/// cycle guard deals with it.
+fn rank_needed(arena: &WorldArena, data: &EffectData, dv: &DerivationState) -> u64 {
+    let signals = arena.signals.borrow();
+    let more = dv.more_outputs.borrow();
+    let output = dv.output.get();
+    data.deps
+        .borrow()
+        .iter()
+        .filter(|&dep| Some(*dep) != output && !more.contains(dep))
+        .filter_map(|&(slot, gen)| signals.get(slot as usize).filter(|s| s.gen == gen))
+        .map(|s| s.rank + 1)
+        .max()
+        .unwrap_or(0)
+}
+
+/// Raise a Derivation to `rank`, and its outputs with it.
+fn raise_rank(arena: &WorldArena, data: &DerivationState, rank: u64) {
+    data.rank.set(rank);
+    arena.rank_epoch.set(arena.rank_epoch.get() + 1);
+    let mut signals = arena.signals.borrow_mut();
+    for_each_output(data, |(slot, gen)| {
+        if let Some(s) = signals.get_mut(slot as usize).filter(|s| s.gen == gen) {
+            s.rank = s.rank.max(rank);
+        }
+    });
 }
 
 /// Swap an effect's dependency set to `new_deps`, adjusting subscriber
@@ -1371,6 +1530,9 @@ fn reconcile_deps(arena: &WorldArena, data: &EffectData, new_deps: Vec<(u32, u32
     let mut old = data.deps.borrow_mut();
     if *old == new_deps {
         return;
+    }
+    if let Some(dv) = data.derivation.as_deref() {
+        dv.ranked_at.set(NOT_RANKED);
     }
     let mut signals = arena.signals.borrow_mut();
     for &(slot, dep_gen) in old.iter() {
@@ -1439,9 +1601,99 @@ fn retract_context(arena: &WorldArena, key: CtxKey, id: u64) {
 // Reactions once each. See World::flush for the full algorithm docs.
 // ============================================================================
 
-/// Safety valve for cyclic updates (effect A sets a signal effect B reads,
-/// B sets a signal A reads, values never settle).
+/// Safety valve for cyclic updates: the most outer rounds one flush runs
+/// (reaction A sets a signal reaction B reads, B sets one A reads, values
+/// never settle), and the most times one Derivation runs, or has its rank
+/// raised, in one round (a memo that writes what it, or a memo upstream of
+/// it, reads). Either limit panics instead of hanging.
 const FLUSH_ROUND_LIMIT: usize = 100;
+
+/// A dirty Derivation waiting for its turn in `flush_arena`, ordered lowest
+/// rank first, then first queued first.
+struct Pending {
+    rank: u64,
+    seq: u64,
+    data: Rc<EffectData>,
+}
+
+impl PartialEq for Pending {
+    fn eq(&self, other: &Self) -> bool {
+        (self.rank, self.seq) == (other.rank, other.seq)
+    }
+}
+impl Eq for Pending {}
+impl PartialOrd for Pending {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for Pending {
+    /// Reversed, so `BinaryHeap` (a max-heap) pops the lowest rank.
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (other.rank, other.seq).cmp(&(self.rank, self.seq))
+    }
+}
+
+/// The flush's queues: dirty Derivations by rank, and the Reactions held
+/// until every derivation has settled. A Reaction's `queued` flag stays set
+/// while it is held, deduplicating it across commits.
+///
+/// Derivations live in two places. Those a round's first commit dirties
+/// arrive together and nearly in rank order (a signal's subscribers are in
+/// the order they subscribed, which is mostly creation order), so they go
+/// in `batch`, sorted once. Those dirtied while the round settles arrive
+/// one or a few at a time and go in the `later` heap. Measured on a
+/// hundred memos of one signal, a heap for all of them spent about a fifth
+/// of the flush in `BinaryHeap::pop`.
+#[derive(Default)]
+struct FlushQueues {
+    /// Sorted so the next to run is LAST (`Pending`'s order is reversed).
+    batch: Vec<Pending>,
+    later: std::collections::BinaryHeap<Pending>,
+    reactions: Vec<Rc<EffectData>>,
+    seq: u64,
+}
+
+impl FlushQueues {
+    fn pending(&mut self, rank: u64, data: Rc<EffectData>) -> Pending {
+        let p = Pending { rank, seq: self.seq, data };
+        self.seq += 1;
+        p
+    }
+
+    /// Queue a derivation dirtied (or raised) while the round settles.
+    fn push_later(&mut self, rank: u64, data: Rc<EffectData>) {
+        let p = self.pending(rank, data);
+        self.later.push(p);
+    }
+
+    /// Sort what a commit dirtied. `first` is the round's first commit.
+    fn take_dirty(&mut self, dirty: &mut Vec<Rc<EffectData>>, first: bool) {
+        for e in dirty.drain(..) {
+            match e.derivation.as_ref().map(|dv| dv.rank.get()) {
+                Some(rank) if first => {
+                    let p = self.pending(rank, e);
+                    self.batch.push(p);
+                }
+                Some(rank) => self.push_later(rank, e),
+                None => self.reactions.push(e),
+            }
+        }
+        if first {
+            self.batch.sort_unstable();
+        }
+    }
+
+    /// The lowest-ranked queued derivation.
+    fn pop_derivation(&mut self) -> Option<Pending> {
+        // `Pending` orders lowest rank greatest: take the greater.
+        match (self.batch.last(), self.later.peek()) {
+            (Some(b), Some(l)) if l > b => self.later.pop(),
+            (Some(_), _) => self.batch.pop(),
+            (None, _) => self.later.pop(),
+        }
+    }
+}
 
 fn flush_arena(arena: &Rc<WorldArena>) {
     if arena.flushing.get() {
@@ -1464,106 +1716,151 @@ fn flush_arena(arena: &Rc<WorldArena>) {
     }
     let _guard = Guard(Rc::clone(arena));
 
-    let mut rounds = 0usize;
-    // Reactions dirtied during derivation settling are HELD here (their
-    // `queued` flag stays set, deduplicating across commits) and released
-    // only once no Derivation is dirty.
-    let mut reactions: Vec<Rc<EffectData>> = Vec::new();
-    loop {
-        // Inner loop: settle every Derivation. A derivation's writes stage;
-        // the next iteration commits them, possibly dirtying further
-        // derivations (memo-of-memo chains settle here, in dependency
-        // order by construction: a derivation only becomes dirty after its
-        // input committed).
-        loop {
-            rounds += 1;
-            if rounds > FLUSH_ROUND_LIMIT {
+    let mut queues = FlushQueues::default();
+    let mut dirty: Vec<Rc<EffectData>> = Vec::new();
+    for _ in 0..FLUSH_ROUND_LIMIT {
+        let round = arena.round.get() + 1;
+        arena.round.set(round);
+        commit_staged(arena, &mut dirty);
+        queues.take_dirty(&mut dirty, true);
+        // Settle every Derivation, lowest rank first. Each one's writes
+        // commit as soon as it returns, so the next derivation reads them:
+        // a memo reading a source AND a memo of that source runs once, with
+        // both fresh, and a chain of any length settles in this one round.
+        while let Some(Pending { data: d, .. }) = queues.pop_derivation() {
+            if !effect_is_live(arena, &d) {
+                d.queued.set(false);
+                continue;
+            }
+            let dv = d.derivation.as_deref().expect("only Derivations are queued here");
+            let mut count = dv.settle.get();
+            if count.round != round {
+                count = SettleCount { round, ..SettleCount::default() };
+            }
+            // It last read a signal that ranks as high as it does (a memo
+            // created after it): run it after that signal's memo instead.
+            // Past the limit (a cycle among memos, which no rank satisfies)
+            // it runs where it is, and the run limit below decides.
+            let epoch = arena.rank_epoch.get();
+            if dv.ranked_at.get() != epoch {
+                let need = rank_needed(arena, &d, dv);
+                if need > dv.rank.get() && (count.raises as usize) < FLUSH_ROUND_LIMIT {
+                    count.raises += 1;
+                    dv.settle.set(count);
+                    raise_rank(arena, dv, need);
+                    queues.push_later(need, d);
+                    continue;
+                }
+                dv.ranked_at.set(epoch);
+            }
+            count.runs += 1;
+            if count.runs as usize > FLUSH_ROUND_LIMIT {
                 panic!(
-                    "flush did not settle after {FLUSH_ROUND_LIMIT} rounds — cyclic signal updates?"
+                    "flush did not settle: a memo ran {FLUSH_ROUND_LIMIT} times in one round — \
+                     cyclic signal updates? (a memo that writes a signal it reads, directly or \
+                     through other memos)"
                 );
             }
-            let dirty = commit_staged(arena);
-            let mut derivations = Vec::new();
-            for e in dirty {
-                match e.class {
-                    EffectClass::Derivation => derivations.push(e),
-                    EffectClass::Reaction => reactions.push(e),
-                }
-            }
-            if derivations.is_empty() {
-                break;
-            }
-            for d in derivations {
-                d.queued.set(false);
-                if effect_is_live(arena, &d) {
-                    run_effect(arena, &d);
-                }
+            dv.settle.set(count);
+            d.queued.set(false);
+            run_effect(arena, &d);
+            commit_derivation_writes(arena, &mut dirty);
+            if !dirty.is_empty() {
+                queues.take_dirty(&mut dirty, false);
             }
         }
-        if reactions.is_empty() {
+        if queues.reactions.is_empty() {
             return; // settled: nothing staged, nothing to run
         }
         // Every derivation has settled: run each held Reaction exactly once
         // against the fully consistent snapshot. Their writes stage for the
-        // next outer round.
-        for r in std::mem::take(&mut reactions) {
+        // next round.
+        for r in std::mem::take(&mut queues.reactions) {
             r.queued.set(false);
             if effect_is_live(arena, &r) {
                 run_effect(arena, &r);
             }
         }
     }
+    panic!("flush did not settle after {FLUSH_ROUND_LIMIT} rounds — cyclic signal updates?");
 }
 
-/// Drain the staged queue, commit each signal, and collect the deduplicated
-/// dirty effects. No user code runs here except `T: PartialEq` and old-value
-/// `Drop` — both executed with the storage box moved out of the arena.
-fn commit_staged(arena: &Rc<WorldArena>) -> Vec<Rc<EffectData>> {
-    let staged: Vec<u32> = std::mem::take(&mut *arena.staged.borrow_mut());
-    let mut dirty: Vec<Rc<EffectData>> = Vec::new();
-    for slot in staged {
-        // Phase 1: pull staging metadata + the storage box out.
-        let (mut data, gen, forced) = {
-            let mut signals = arena.signals.borrow_mut();
-            let Some(s) = signals.get_mut(slot as usize) else { continue };
-            s.queued = false;
-            let forced = std::mem::take(&mut s.forced);
-            match s.data.take() {
-                Some(d) => (d, s.gen, forced),
-                None => continue, // freed while staged: nothing to commit
+/// Drain the staged queue, commit each signal, and push the deduplicated
+/// dirty effects onto `dirty`. No user code runs here except `T: PartialEq`
+/// and old-value `Drop` — both executed with the storage box moved out of
+/// the arena.
+fn commit_staged(arena: &Rc<WorldArena>, dirty: &mut Vec<Rc<EffectData>>) {
+    let mut staged: Vec<u32> = std::mem::take(&mut *arena.staged.borrow_mut());
+    for &slot in &staged {
+        commit_slot(arena, slot, dirty);
+    }
+    // Hand the buffer back: a flush commits after every Derivation, and the
+    // next write should not allocate. Unless an old value's `Drop` staged
+    // something meanwhile, in which case that queue stays.
+    staged.clear();
+    let mut queue = arena.staged.borrow_mut();
+    if queue.is_empty() {
+        *queue = staged;
+    }
+}
+
+/// `commit_staged` after a Derivation's run. Almost every run staged one
+/// signal (a memo's cache), so that one commits directly, without the
+/// queue's take and hand-back (measured: a tenth of a flush over a hundred
+/// memos whose values didn't change).
+fn commit_derivation_writes(arena: &Rc<WorldArena>, dirty: &mut Vec<Rc<EffectData>>) {
+    let one = {
+        let mut queue = arena.staged.borrow_mut();
+        if queue.len() == 1 { queue.pop() } else { None }
+    };
+    match one {
+        Some(slot) => commit_slot(arena, slot, dirty),
+        None => commit_staged(arena, dirty),
+    }
+}
+
+/// Commit one staged signal and push the effects it wakes onto `dirty`.
+fn commit_slot(arena: &Rc<WorldArena>, slot: u32, dirty: &mut Vec<Rc<EffectData>>) {
+    // Phase 1: pull staging metadata + the storage box out.
+    let (mut data, gen, forced) = {
+        let mut signals = arena.signals.borrow_mut();
+        let Some(s) = signals.get_mut(slot as usize) else { return };
+        s.queued = false;
+        let forced = std::mem::take(&mut s.forced);
+        match s.data.take() {
+            Some(d) => (d, s.gen, forced),
+            None => return, // freed while staged: nothing to commit
+        }
+    };
+    // Phase 2: commit borrow-free (runs T::eq; drops the old value).
+    let changed = data.commit(forced);
+    // Phase 3: put the box back and snapshot subscribers if notifying.
+    // The gen guard covers the pathological case of the slot being freed
+    // by a T::eq / Drop side effect during phase 2.
+    let subs: Vec<EffectKey> = {
+        let mut signals = arena.signals.borrow_mut();
+        match signals.get_mut(slot as usize) {
+            Some(s) if s.gen == gen && s.data.is_none() => {
+                s.data = Some(data);
+                if changed { s.subscribers.clone() } else { Vec::new() }
             }
+            _ => Vec::new(),
+        }
+    };
+    for (eslot, egen) in subs {
+        let ed = {
+            let effects = arena.effects.borrow();
+            effects
+                .get(eslot as usize)
+                .and_then(|e| if e.gen == egen { e.data.clone() } else { None })
         };
-        // Phase 2: commit borrow-free (runs T::eq; drops the old value).
-        let changed = data.commit(forced);
-        // Phase 3: put the box back and snapshot subscribers if notifying.
-        // The gen guard covers the pathological case of the slot being freed
-        // by a T::eq / Drop side effect during phase 2.
-        let subs: Vec<EffectKey> = {
-            let mut signals = arena.signals.borrow_mut();
-            match signals.get_mut(slot as usize) {
-                Some(s) if s.gen == gen && s.data.is_none() => {
-                    s.data = Some(data);
-                    if changed { s.subscribers.clone() } else { Vec::new() }
-                }
-                _ => Vec::new(),
-            }
-        };
-        for (eslot, egen) in subs {
-            let ed = {
-                let effects = arena.effects.borrow();
-                effects
-                    .get(eslot as usize)
-                    .and_then(|e| if e.gen == egen { e.data.clone() } else { None })
-            };
-            if let Some(ed) = ed {
-                if !ed.queued.get() {
-                    ed.queued.set(true);
-                    dirty.push(ed);
-                }
+        if let Some(ed) = ed {
+            if !ed.queued.get() {
+                ed.queued.set(true);
+                dirty.push(ed);
             }
         }
     }
-    dirty
 }
 
 /// Is this effect's slot still occupied by this exact effect? Guards against
@@ -1728,6 +2025,9 @@ fn world_new() -> WorldId {
             context: RefCell::new(FxHashMap::default()),
             next_ctx_id: Cell::new(0),
             flushing: Cell::new(false),
+            next_rank: Cell::new(1),
+            round: Cell::new(0),
+            rank_epoch: Cell::new(0),
             stored: RefCell::new(StoredArena::default()),
         });
         t.worlds.insert(id, arena);

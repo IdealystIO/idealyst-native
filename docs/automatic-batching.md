@@ -64,25 +64,42 @@ count.update(|n| n + 1);
 ## `flush` — the turn boundary
 
 `World::flush` is the primitive (`crates/runtime/world/src/lib.rs`).
-Its algorithm, per outer round:
+Its algorithm, per round:
 
 1. drain + commit the staged queue, collecting dirty effects (deduped);
-2. run dirty **Derivations** (memo recomputes) to settlement — their
-   own writes stage, commit, and wake further derivations, while
-   Reactions collected along the way are held;
+2. run dirty **Derivations** (memo recomputes) one at a time, lowest
+   rank first, committing each one's writes as soon as it returns; the
+   derivations those commits wake join the queue, while Reactions
+   collected along the way are held;
 3. run each held **Reaction** exactly once;
-4. a Reaction that staged writes opens the next outer round.
+4. a Reaction that staged writes opens the next round.
+
+A memo's rank comes from its creation order. A memo can only read memos
+that existed when its body first ran, so ranking by creation runs every
+memo after what it reads, and one that later starts reading an older
+memo still runs after it. A memo that reads a newer memo (through a
+handle it was given) is checked against what it read last time before
+each run, and moved after that memo. So a memo body sees settled inputs
+and runs once per round however long the chain: a memo reading both `s`
+and `memo(s)` never sees the fresh `s` with the old memo
+(`regression_memo_diamond_never_sees_inconsistent_inputs`,
+`memo_reading_a_newer_memo_runs_after_it`). The exception is the run in
+which a memo first reads a newer memo: it may see that memo's previous
+value, and it runs again once that memo has settled.
 
 The Derivation/Reaction split is what makes the flush glitch-free: a
 reaction only runs after every memo reachable from this round's commits
 has recomputed, so an effect reading both `s` and `memo(|| s.get() * 10)`
 can never see a fresh `s` with a stale memo
 (`tests.rs::diamond_effect_runs_once_with_consistent_pair`,
-`memo_chain_settles_in_one_flush_with_one_reaction_run`). A round limit
-of 100 turns a cyclic update into a panic rather than a hang
-(`cyclic_updates_panic_instead_of_hanging`), and re-entering `flush` on
-the same world from inside its own effect panics — writes staged during
-a flush are committed by that flush's next round
+`memo_chain_settles_in_one_flush_with_one_reaction_run`). Two limits
+turn a cyclic update into a panic rather than a hang: 100 rounds
+(`cyclic_updates_panic_instead_of_hanging`) and 100 runs of one memo in
+one round (`memo_that_feeds_itself_panics_instead_of_hanging`). A chain
+of memos is not a cycle, whatever its length
+(`regression_deep_memo_chain_settles_without_cycle_panic`). Re-entering
+`flush` on the same world from inside its own effect panics — writes
+staged during a flush are committed by that flush's next round
 (`reentrant_flush_panics`).
 
 ## Where the framework flushes automatically

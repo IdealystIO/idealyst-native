@@ -8240,6 +8240,25 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A memo no longer sees one input fresh and another stale, and a long
+  memo chain no longer panics as a cycle** (`runtime-world`; #4253). A flush
+  ran every dirty memo against the same snapshot, so a memo reading a signal
+  and a memo of that signal first ran with the new signal and the old memo,
+  then again. `sel = memo(clamp(raw, items.len()))` with `memo(items[sel])`
+  indexed past the end when the list shrank. Every memo in a chain also counted
+  against the flush's 100-round limit, so 100 or more chained memos panicked with
+  "flush did not settle … cyclic signal updates?". Memos now run in rank order,
+  their creation order, corrected when a memo reads a newer one. Each memo's
+  value commits before the next memo runs, so a memo body runs once per flush
+  with settled inputs. The exception is the one run in which a memo first reads
+  a memo created after it: it may see that memo's previous value, and it runs
+  again once that memo settles. The 100-round limit counts rounds only, and a memo that
+  sets a signal it reads panics after 100 runs in one round. Measured against
+  the old kernel: a diamond flush is 28–32% faster and a 50-memo chain 24–30%
+  faster. A hundred memos of one signal are 6–10% slower to flush, and making a
+  memo is 7% slower. See "`flush` — the turn boundary" in
+  `docs/automatic-batching.md`.
+
 - **Script in SVG markup no longer runs on web** (`svg`; #4252). The web leg
   wrote the markup as `innerHTML`, so an uploaded avatar's `onload`, an
   `<image onerror>`, an HTML `<img onerror>` beside the `<svg>` or a

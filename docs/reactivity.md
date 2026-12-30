@@ -362,7 +362,13 @@ effect (`crates/runtime/world/src/lib.rs`).
 Memos are a distinct effect class — **Derivations** — and the flush
 settles every dirty Derivation before running any user effect, which is
 what makes the diamond glitch-free
-(`tests.rs::diamond_effect_runs_once_with_consistent_pair`). They are
+(`tests.rs::diamond_effect_runs_once_with_consistent_pair`). Memos also
+settle among themselves in order: each runs after the memos it reads and
+sees their new values, so a memo reading both a signal and a memo of that
+signal runs once and never sees one fresh and the other stale, and a
+chain of any length settles in one flush. The order is creation order,
+corrected when a memo reads one created after it. See
+[automatic batching](automatic-batching.md). They are
 equality-guarded: a recompute producing an equal value does not wake
 consumers (`memo_equality_cut_stops_propagation`).
 
