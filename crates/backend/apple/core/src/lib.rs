@@ -163,6 +163,11 @@ pub mod border;
 /// `runtime_shared` logic, unit-tested on the host.
 pub mod clip;
 
+/// The corner-radius clamp shared by the iOS and macOS backends: the radius
+/// follows the size layout gives the view. NOT OS-gated: pure
+/// `runtime_shared` logic, unit-tested on the host.
+pub mod corner_radius;
+
 /// Where a view's box shadow gets painted — its own layer, or a synthesized
 /// sibling layer in the parent when the view's own layer is bounds-masked and
 /// would clip the shadow away. NOT OS-gated: pure `runtime_shared` logic,

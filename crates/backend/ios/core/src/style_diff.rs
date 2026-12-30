@@ -7,15 +7,8 @@
 //! host tests:
 //!
 //!   1. [`resolve_corner_radius`] — what `apply_style` should do with a
-//!      requested corner radius given the px clamp it can (or can't)
-//!      compute and the view's *current* laid-out bounds. The bug this
-//!      guards: if a reactive re-style on an already-laid-out percent-sized
-//!      view resets `cornerRadius` to 0 and defers the real value to the
-//!      next layout pass, nothing restores it — a paint-only re-style
-//!      produces no frame change, so `apply_frames`' frame-key cache
-//!      skips the view and `sync_corner_radius` never re-fires. The
-//!      rounded corner goes square after any press. See
-//!      `regression_ios_corner_radius_survives_restyle`.
+//!      requested corner radius. Shared with macOS, so it lives (and is
+//!      tested) in `backend_apple_core::corner_radius`.
 //!
 //!   2. [`is_layout_affecting`] — whether a style change touches any
 //!      property that can change a node's size or position, and thus
@@ -33,6 +26,12 @@
 //!      `regression_ios_dropped_transform_axis_kept_its_old_value`.
 
 use runtime_shared::{Color, Length, StyleRules, Tokenized};
+
+// The radius clamp is shared with macOS (`backend_apple_core::corner_radius`).
+// Re-exported for this crate's `style` module.
+pub use backend_apple_core::corner_radius::{
+    px_cap_from_style, resolve_corner_radius, CornerRadiusDecision,
+};
 
 // The unstyled-`text()` color decision is shared by every native backend
 // and lives once in `runtime_shared::text_defaults` (CLAUDE.md §7 — the
@@ -61,88 +60,6 @@ pub fn effective_input_background(explicit: Option<&Tokenized<Color>>) -> Tokeni
 /// identical to [`effective_text_color`]'s by design (§7).
 pub fn effective_input_text_color(explicit: Option<&Tokenized<Color>>) -> Tokenized<Color> {
     backend_apple_core::text_control_style::effective_input_text_color(explicit)
-}
-
-/// What to do with a requested corner radius at `apply_style` time.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum CornerRadiusDecision {
-    /// No rounding requested (or it resolved to zero). Leave the layer
-    /// alone.
-    None,
-    /// Apply this clamped radius to the layer immediately. The clamp is
-    /// known either from an explicit px width/height in the style, or
-    /// from the view's already-known bounds.
-    Apply(f64),
-    /// We have a positive requested radius but no clamp value yet
-    /// (percent-sized view, bounds still 0×0 pre-first-layout). Stash
-    /// the requested radius for the layout pass's `sync_corner_radius`
-    /// to clamp once bounds arrive, and set the live `cornerRadius` to
-    /// 0 in the meantime so UIKit doesn't render the "999 on a tiny
-    /// view → blank" state.
-    Defer(f64),
-}
-
-/// Decide how to apply `requested` corner radius.
-///
-/// - `px_cap`: half the smaller explicit px width/height, when the
-///   style supplies explicit pixel dimensions. `None` for percent /
-///   auto sizing.
-/// - `bounds_min_half`: half the smaller of the view's *current*
-///   laid-out width/height (`min(w, h) / 2`), or `None`/`<= 0.0` when
-///   the view hasn't been laid out yet (bounds 0×0).
-///
-/// Precedence: an explicit px cap wins (it's the author's declared
-/// size and is stable across relayout). Otherwise, if the view already
-/// has real bounds, clamp against them *now* — this is the fix that
-/// lets a reactive re-style keep its corner instead of zeroing it and
-/// waiting for a layout pass that the frame-key cache may skip. Only
-/// when neither a px cap nor real bounds exist do we `Defer`.
-///
-/// UIKit invariant: a
-/// `cornerRadius > min(w, h) / 2` makes the layer render *nothing* —
-/// the clamp is mandatory, not cosmetic.
-pub fn resolve_corner_radius(
-    requested: f64,
-    px_cap: Option<f64>,
-    bounds_min_half: Option<f64>,
-) -> CornerRadiusDecision {
-    if requested <= 0.0 {
-        return CornerRadiusDecision::None;
-    }
-    if let Some(cap) = px_cap {
-        return CornerRadiusDecision::Apply(requested.min(cap.max(0.0)));
-    }
-    match bounds_min_half {
-        // View is already laid out — clamp against live bounds now so
-        // the radius survives a paint-only re-style (no frame change →
-        // `apply_frames` skips this view → `sync_corner_radius` won't
-        // re-fire). This is the visible-bug fix.
-        Some(half) if half > 0.0 => CornerRadiusDecision::Apply(requested.min(half)),
-        // Pre-layout: bounds 0×0. Stash + zero, let the layout pass
-        // clamp once Taffy assigns a real frame.
-        _ => CornerRadiusDecision::Defer(requested),
-    }
-}
-
-/// Compute the half-the-smaller-px-dimension clamp from explicit
-/// `width`/`height` style fields. Only `Px` lengths yield a clamp;
-/// `Percent`/`Auto` resolve at layout time and have no useful value
-/// here. Returns `None` when neither axis is an explicit px length.
-pub fn px_cap_from_style(style: &StyleRules) -> Option<f64> {
-    fn px_half(t: &Tokenized<Length>) -> Option<f64> {
-        match t.resolve() {
-            Length::Px(v) => Some(v as f64 / 2.0),
-            _ => None,
-        }
-    }
-    let half_w = style.width.as_ref().and_then(px_half);
-    let half_h = style.height.as_ref().and_then(px_half);
-    match (half_w, half_h) {
-        (Some(w), Some(h)) => Some(w.min(h)),
-        (Some(w), None) => Some(w),
-        (None, Some(h)) => Some(h),
-        (None, None) => None,
-    }
 }
 
 /// The maximum requested corner radius (in px) across the four corners,
@@ -464,75 +381,6 @@ mod tests {
 
     fn px(v: f32) -> Tokenized<Length> {
         Tokenized::Literal(Length::Px(v))
-    }
-
-    // === Corner radius (the visible bug) ===============================
-
-    // Explicit px dims → clamp against them, regardless of bounds.
-    #[test]
-    fn px_dims_clamp_immediately() {
-        // requested 999 on a 200px-wide box → clamp to 100 (half).
-        assert_eq!(
-            resolve_corner_radius(999.0, Some(100.0), None),
-            CornerRadiusDecision::Apply(100.0),
-        );
-        // px cap wins even if bounds are also known.
-        assert_eq!(
-            resolve_corner_radius(999.0, Some(100.0), Some(40.0)),
-            CornerRadiusDecision::Apply(100.0),
-        );
-    }
-
-    // The regression: a reactive re-style of an already-laid-out
-    // percent-sized view. Zeroing cornerRadius and deferring to a
-    // layout pass loses the corner (the frame-key cache skips a
-    // paint-only re-style). Real bounds are present, so we clamp NOW
-    // and the corner survives.
-    #[test]
-    fn regression_ios_corner_radius_survives_restyle() {
-        // No px cap (percent-sized), but the view is already laid out
-        // at 80×40 → min half = 20. A "make it a pill" 999 request must
-        // clamp to 20 immediately, NOT defer/zero.
-        let decision = resolve_corner_radius(999.0, None, Some(20.0));
-        assert_eq!(decision, CornerRadiusDecision::Apply(20.0));
-        assert_ne!(decision, CornerRadiusDecision::Apply(0.0));
-        assert_ne!(decision, CornerRadiusDecision::Defer(999.0));
-    }
-
-    // First apply, pre-layout (bounds 0×0): still defer so we don't
-    // paint the "999 on a 0×0 view → blank" state. The layout pass's
-    // sync_corner_radius clamps once bounds arrive.
-    #[test]
-    fn pre_layout_percent_view_defers() {
-        assert_eq!(
-            resolve_corner_radius(999.0, None, None),
-            CornerRadiusDecision::Defer(999.0),
-        );
-        assert_eq!(
-            resolve_corner_radius(999.0, None, Some(0.0)),
-            CornerRadiusDecision::Defer(999.0),
-        );
-    }
-
-    #[test]
-    fn zero_request_is_none() {
-        assert_eq!(resolve_corner_radius(0.0, Some(100.0), Some(20.0)), CornerRadiusDecision::None);
-    }
-
-    #[test]
-    fn px_cap_from_explicit_dims() {
-        let mut s = StyleRules::default();
-        s.width = Some(px(200.0));
-        s.height = Some(px(80.0));
-        // min(100, 40) = 40
-        assert_eq!(px_cap_from_style(&s), Some(40.0));
-    }
-
-    #[test]
-    fn px_cap_none_for_percent() {
-        let mut s = StyleRules::default();
-        s.width = Some(Tokenized::Literal(Length::Percent(100.0)));
-        assert_eq!(px_cap_from_style(&s), None);
     }
 
     // === Paint-only vs layout-affecting (the perf bug) =================

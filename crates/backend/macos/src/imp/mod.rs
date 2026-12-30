@@ -1988,20 +1988,6 @@ fn apply_style_to_view(view: &NSView, style: &StyleRules) {
     .fold(0.0_f64, f64::max);
     if radius > 0.0 {
         backend_apple_core::style_reset::remember_natural_clip(&layer);
-        fn px_half(t: &runtime_shared::Tokenized<runtime_shared::Length>) -> Option<f64> {
-            match t.resolve() {
-                runtime_shared::Length::Px(v) => Some(v as f64 / 2.0),
-                _ => None,
-            }
-        }
-        let half_w = style.width.as_ref().and_then(px_half);
-        let half_h = style.height.as_ref().and_then(px_half);
-        let cap = match (half_w, half_h) {
-            (Some(w), Some(h)) => Some(w.min(h)),
-            (Some(w), None) => Some(w),
-            (None, Some(h)) => Some(h),
-            (None, None) => None,
-        };
         // Stash the requested value as an associated `NSNumber` whichever branch
         // runs: the layout pass (`sync_corner_radius`) reads it back and clamps
         // against the real bounds (and re-clamps on resize), and a style that
@@ -2012,27 +1998,22 @@ fn apply_style_to_view(view: &NSView, style: &StyleRules) {
         let number: Retained<NSObject> =
             unsafe { msg_send_id![objc2::class!(NSNumber), numberWithDouble: radius] };
         let _: () = unsafe { msg_send![&layer, setValue: &*number, forKey: &*key] };
-        match cap {
-            Some(c) => {
-                let effective = radius.min(c);
-                set_corner_radius(view, &layer, effective);
+        // The clamp follows the size the view has
+        // (`backend_apple_core::corner_radius`), as on iOS: live bounds once
+        // laid out, so a re-style with no layout pass to follow (a FOCUSED
+        // state change) keeps the right curve; the style's declared size
+        // before that; with neither, 0 until `sync_corner_radius`.
+        let bounds: CGRect = unsafe { msg_send![view, bounds] };
+        let min_half = (bounds.size.width.min(bounds.size.height) as f64) / 2.0;
+        use backend_apple_core::corner_radius::{
+            px_cap_from_style, resolve_corner_radius, CornerRadiusDecision,
+        };
+        match resolve_corner_radius(radius as f64, px_cap_from_style(style), Some(min_half)) {
+            CornerRadiusDecision::Apply(effective) => {
+                set_corner_radius(view, &layer, effective as _);
             }
-            None => {
-                // Without explicit px dimensions we can't know `min(W, H)/2`
-                // until Taffy assigns a frame.
-                //
-                // If the view is ALREADY laid out (real bounds), clamp against
-                // those and apply NOW. A re-apply with no layout pass to follow —
-                // e.g. a FOCUSED state change re-running `apply_style` — would
-                // otherwise reset the corners to 0 (square) and never recover,
-                // since state re-renders don't relayout. Only before the first
-                // layout (bounds 0×0) do we defer with `cornerRadius = 0` (avoids
-                // the "999 on a 0-size view → blank" first-paint glitch).
-                let bounds: CGRect = unsafe { msg_send![view, bounds] };
-                let min_half = (bounds.size.width.min(bounds.size.height) as f64) / 2.0;
-                let effective = if min_half > 0.0 { radius.min(min_half) } else { 0.0 };
-                set_corner_radius(view, &layer, effective);
-            }
+            CornerRadiusDecision::Defer(_) => set_corner_radius(view, &layer, 0.0),
+            CornerRadiusDecision::None => {}
         }
         // NOTE: we deliberately do NOT force `masksToBounds = true` here.
         // `cornerRadius` alone already rounds the layer's background AND the

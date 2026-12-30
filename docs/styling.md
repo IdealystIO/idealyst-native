@@ -39,6 +39,11 @@ A `Length` is px (`Length::Px`), a percent of the parent
 viewport unit: `Length::vw`, `vh`, `vmin`, `vmax`, `dvh`, `svh`, `lvh`,
 each a percent of the window (`vmin`/`vmax` of its shorter/longer side).
 
+A `border_radius` of `Full`, or any radius over half the box's shorter
+side, rounds to a pill of the size layout gives the node: `min_*`,
+`max_*`, flex grow, shrink and stretch all count, not only `width` and
+`height`. A 34×34 button with `min_width`/`min_height` 44 is a 44px circle.
+
 ```rust
 stylesheet! {
     pub Hero<IdeaThemeRef> {

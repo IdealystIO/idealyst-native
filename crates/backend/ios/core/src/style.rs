@@ -744,34 +744,19 @@ pub fn apply_style_to_view(view: &UIView, style: &StyleRules) {
     // Opacity is the caller's: `alpha` is one field for static and animated values,
     // and the caller holds the per-view state that tells them apart.
 
-    // Corner radius. Clamp to half the view's explicit width/height if
-    // either is supplied — UIKit's `cornerRadius` is NOT clamped to
-    // the view's dimensions, so the CSS-idiomatic `border-radius:
-    // 999px` (meaning "make it a circle") makes the layer render
-    // *nothing at all* on a 200pt-wide view. Clamping here lets the
-    // 999 idiom work the way authors expect.
+    // Corner radius. UIKit's `cornerRadius` is NOT clamped to the view's
+    // dimensions, so the CSS-idiomatic `border-radius: 999px` ("make it a
+    // circle") makes the layer render *nothing at all*. Clamping here and in
+    // `sync_corner_radius` lets the idiom work the way authors expect.
     let radius = crate::style_diff::requested_corner_radius_px(style);
     if radius > 0.0 {
-        // The clamp source, in precedence order (see
-        // `style_diff::resolve_corner_radius`):
-        //   1. explicit px width/height in the style (stable across
-        //      relayout) → clamp now.
-        //   2. else the view's CURRENT laid-out bounds — clamp now if
-        //      it already has real bounds. This is the fix for the
-        //      "rounded corner goes square after any button press" bug:
-        //      a reactive paint-only re-style produces NO frame change,
-        //      so `apply_frames`' frame-key cache skips this view and
-        //      `sync_corner_radius` never re-fires. Reading live bounds
-        //      here lets the radius survive the re-style without
-        //      depending on a layout pass that won't run.
-        //   3. else (pre-first-layout, bounds 0×0) defer to the layout
-        //      pass via the stashed NSNumber + `sync_corner_radius`.
+        // The clamp follows the size the view has
+        // (`backend_apple_core::corner_radius`): live bounds once laid out,
+        // the style's declared size before that, and with neither, deferred
+        // to the layout pass.
         //
-        // We ALWAYS stash the requested value (every branch), so a
-        // later resize — which DOES change the frame and therefore runs
-        // `sync_corner_radius` — re-clamps against the new bounds.
-        // UIKit invariant: an unclamped
-        // `cornerRadius > min(w, h)/2` makes the layer render nothing.
+        // The requested value is stashed in every branch, so a resize (which
+        // changes the frame and runs `sync_corner_radius`) re-clamps it.
         let px_cap = crate::style_diff::px_cap_from_style(style);
         let bounds: CGRect = unsafe { msg_send![view, bounds] };
         let bounds_min_half = {
@@ -798,7 +783,7 @@ pub fn apply_style_to_view(view: &UIView, style: &StyleRules) {
                 let _: () = unsafe { msg_send![&layer, setCornerRadius: effective] };
             }
             crate::style_diff::CornerRadiusDecision::Defer(_) => {
-                // Bounds still 0×0 and no px clamp. Set 0 in the
+                // Bounds still 0×0 and no px size. Set 0 in the
                 // meantime so we don't render the "999 on a 0×0 view →
                 // blank" state; `sync_corner_radius` clamps once Taffy
                 // assigns a real frame.
