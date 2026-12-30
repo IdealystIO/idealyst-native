@@ -135,6 +135,20 @@ impl ViewFacts {
     /// A web view, surface or texture.
     pub(crate) const EMBEDDED: u32 = 32;
     pub(crate) const CLIPS_OUTLINE: u32 = 64;
+    /// A host view that is never the hit itself: a portal container, a plain
+    /// `android.view.View` backdrop (status or navigation bar background).
+    /// Its children are hit as usual; a press beside them goes through to
+    /// what is beneath.
+    pub(crate) const PASSIVE: u32 = 128;
+    /// Can take a horizontal drag from a gesture that starts on a view
+    /// beneath it (a scroller that can scroll sideways, a drawer).
+    pub(crate) const SCROLLS_X: u32 = 256;
+    /// Can take a vertical drag from a gesture that starts on a view beneath
+    /// it.
+    pub(crate) const SCROLLS_Y: u32 = 512;
+    /// A `RustView` that takes focus when pressed (`focusable` without a
+    /// press handler).
+    pub(crate) const FOCUS_TARGET: u32 = 1024;
 
     fn has(self, bit: u32) -> bool {
         self.0 & bit != 0
@@ -144,7 +158,7 @@ impl ViewFacts {
 /// Whether Android's own dispatch hands a press to this view when nothing
 /// below it takes it.
 pub(crate) fn is_press_owner(f: ViewFacts) -> bool {
-    f.has(ViewFacts::CLICKABLE) || f.has(ViewFacts::EDIT_TEXT) || f.has(ViewFacts::TOUCH_LISTENER) || f.has(ViewFacts::SLIDER)
+    f.has(ViewFacts::CLICKABLE) || f.has(ViewFacts::EDIT_TEXT) || f.has(ViewFacts::TOUCH_LISTENER) || f.has(ViewFacts::SLIDER) || f.has(ViewFacts::FOCUS_TARGET)
 }
 
 /// Whether a view's tap area may reach past its box: an owner, but not a
@@ -275,7 +289,13 @@ pub(crate) fn hit_from_walk(entries: &[WalkEntry]) -> Option<HitAt<i32>> {
     match owner {
         Some(i) => Some(HitAt { owner: Some(entries[i].node), layer: layer_node(entries, i) }),
         None => {
-            let topmost = entries.iter().enumerate().find(|(i, e)| e.depth >= 1 && accepts[*i])?.0;
+            // A passive host (a portal container filling the window) is never
+            // the hit itself, so a point beside its content falls to the app.
+            let topmost = entries
+                .iter()
+                .enumerate()
+                .find(|(i, e)| e.depth >= 1 && accepts[*i] && !e.facts.has(ViewFacts::PASSIVE))?
+                .0;
             Some(HitAt { owner: None, layer: layer_node(entries, topmost) })
         }
     }
@@ -387,6 +407,10 @@ pub(crate) struct SlopShift {
     pub own: HitRect,
     /// Its tap area (box plus reach).
     pub tap: HitRect,
+    /// An ancestor can take a horizontal drag of this gesture.
+    pub free_x: bool,
+    /// An ancestor can take a vertical drag of this gesture.
+    pub free_y: bool,
 }
 
 /// Where a press at `p` goes through slop: `None` when the ordinary hit test
@@ -395,7 +419,18 @@ pub(crate) fn resolve_press<S: TreeSource>(source: S, p: TouchPoint) -> Option<S
     let tree = FactTree::new(source);
     let press = resolve(&tree, p)?;
     let c = tree.seen.borrow().iter().find(|c| c.node == press.node).copied()?;
-    Some(SlopShift { node: press.node, dx: press.at.x - p.x, dy: press.at.y - p.y, own: c.own, tap: c.slop.reach(c.own) })
+    let ancestors = tree.ancestors_of(press.node);
+    let free_x = ancestors.iter().any(|a| a.facts.has(ViewFacts::SCROLLS_X));
+    let free_y = ancestors.iter().any(|a| a.facts.has(ViewFacts::SCROLLS_Y));
+    Some(SlopShift {
+        node: press.node,
+        dx: press.at.x - p.x,
+        dy: press.at.y - p.y,
+        own: c.own,
+        tap: c.slop.reach(c.own),
+        free_x,
+        free_y,
+    })
 }
 
 // ---- The registry -----------------------------------------------------------
@@ -465,18 +500,31 @@ mod shift_model {
         pub tap: HitRect,
         /// `ViewConfiguration.getScaledTouchSlop`.
         pub touch_slop: f32,
+        /// An ancestor can take a drag on this axis: the whole gesture
+        /// keeps the plain shift there, so a scroll that starts in slop
+        /// follows the finger.
+        pub free_x: bool,
+        pub free_y: bool,
     }
 
     impl PointerShift {
+        pub(super) fn from_shift(s: &SlopShift, touch_slop: f32) -> Self {
+            Self { dx: s.dx, dy: s.dy, own: s.own, tap: s.tap, touch_slop, free_x: s.free_x, free_y: s.free_y }
+        }
+
         pub(super) fn map(&self, p: TouchPoint) -> TouchPoint {
             TouchPoint::new(
-                axis(p.x, self.dx, self.tap.x, self.tap.x + self.tap.width, self.own.x, self.own.x + self.own.width, self.touch_slop),
-                axis(p.y, self.dy, self.tap.y, self.tap.y + self.tap.height, self.own.y, self.own.y + self.own.height, self.touch_slop),
+                axis(p.x, self.dx, self.free_x, self.tap.x, self.tap.x + self.tap.width, self.own.x, self.own.x + self.own.width, self.touch_slop),
+                axis(p.y, self.dy, self.free_y, self.tap.y, self.tap.y + self.tap.height, self.own.y, self.own.y + self.own.height, self.touch_slop),
             )
         }
     }
 
-    fn axis(v: f32, shift: f32, tap_lo: f32, tap_hi: f32, own_lo: f32, own_hi: f32, touch_slop: f32) -> f32 {
+    #[allow(clippy::too_many_arguments)]
+    fn axis(v: f32, shift: f32, free: bool, tap_lo: f32, tap_hi: f32, own_lo: f32, own_hi: f32, touch_slop: f32) -> f32 {
+        if free {
+            return v + shift;
+        }
         let inside = (touch_slop - 1.0).max(0.0);
         if v < tap_lo {
             v.min(own_lo - touch_slop - 1.0)
@@ -1000,6 +1048,34 @@ mod tests {
         assert_eq!(pressed(&s, 100.0, 95.0), Some(field), "5 dp above the field");
     }
 
+    #[test]
+    fn regression_a_mounted_portal_container_does_not_become_the_layer() {
+        // An always-mounted portal (a toast host): its container is a plain
+        // full-window view above the app, which takes no press. With no
+        // owner at the point it must not be the topmost view, or the app's
+        // controls would all fail the layer rule.
+        let (mut s, _, button) = app();
+        let container = s.add(0, rect(0.0, 0.0, 400.0, 800.0), ViewFacts::PASSIVE, None);
+        let strip = s.add(container, rect(0.0, 0.0, 400.0, 100.0), 0, None);
+        s.add(strip, rect(20.0, 20.0, 200.0, 60.0), 0, None);
+        assert_eq!(pressed(&s, 114.0, 134.0), Some(button));
+    }
+
+    #[test]
+    fn a_hit_on_portal_content_still_makes_the_portal_the_layer() {
+        let (mut s, _, button) = app();
+        let container = s.add(0, rect(0.0, 0.0, 400.0, 800.0), ViewFacts::PASSIVE, None);
+        s.add(container, rect(80.0, 132.0, 200.0, 100.0), 0, None);
+        assert_eq!(pressed(&s, 114.0, 134.0), None, "a card over the point blocks the page");
+        let _ = button;
+    }
+
+    #[test]
+    fn a_focus_only_view_owns_the_press() {
+        assert!(is_press_owner(facts(ViewFacts::FOCUS_TARGET)));
+        assert!(takes_slop(facts(ViewFacts::FOCUS_TARGET)));
+    }
+
     // ---- the registry
 
     #[test]
@@ -1029,7 +1105,7 @@ mod tests {
     /// pressed 6 px below its box.
     fn shift_for_near_miss() -> PointerShift {
         let s = resolve_press(&app().0, pt(114.0, 134.0)).unwrap();
-        PointerShift { dx: s.dx, dy: s.dy, own: s.own, tap: s.tap, touch_slop: 8.0 }
+        PointerShift::from_shift(&s, 8.0)
     }
 
     fn inside_box_plus_slop(s: &PointerShift, p: TouchPoint) -> bool {
@@ -1084,6 +1160,8 @@ mod tests {
             own: rect(100.0, 100.0, 28.0, 28.0),
             tap: rect(98.0, 98.0, 32.0, 32.0),
             touch_slop: 8.0,
+            free_x: false,
+            free_y: false,
         };
         assert!(inside_box_plus_slop(&s, s.map(pt(114.0, 129.5))));
         assert!(!inside_box_plus_slop(&s, s.map(pt(114.0, 130.5))), "0.5 past the tap area");
@@ -1110,6 +1188,8 @@ mod tests {
             own: rect(100.0, y, 28.0, 28.0),
             tap: rect(92.0, y - 8.0, 44.0, 44.0),
             touch_slop: 8.0,
+            free_x: false,
+            free_y: false,
         }
     }
 
@@ -1142,6 +1222,61 @@ mod tests {
         book.before(Action::Up, None);
         book.after(Action::Up);
         assert!(book.is_empty());
+    }
+
+    /// A 20 dp box that asks for a 44 dp tap area, inside a list that
+    /// scrolls up and down when `scroller` is set.
+    fn short_button_in_list(scroller: bool) -> PointerShift {
+        let mut s = FakeSource::new(400.0, 800.0);
+        let app = s.add(0, rect(0.0, 0.0, 400.0, 800.0), 0, None);
+        let host = if scroller { s.add(app, rect(0.0, 0.0, 400.0, 800.0), ViewFacts::SCROLLER | ViewFacts::SCROLLS_Y, None) } else { app };
+        let hs = HitSlop { top: 0.0, right: 0.0, bottom: 0.0, left: 0.0, min_size: 44.0 };
+        s.add(host, rect(100.0, 100.0, 28.0, 20.0), OWNER, Some(hs));
+        let shift = resolve_press(&s, pt(114.0, 130.0)).expect("10 dp under the box");
+        PointerShift::from_shift(&shift, 8.0)
+    }
+
+    #[test]
+    fn regression_a_swipe_from_slop_moves_the_mapped_point_with_the_finger() {
+        // A press 10 dp below a short box, then a swipe up. The list around
+        // it must see the finger's own movement at every step.
+        let s = short_button_in_list(true);
+        let down = s.map(pt(114.0, 130.0));
+        let mut y = 130.0;
+        while y > 60.0 {
+            y -= 1.0;
+            let at = s.map(pt(114.0, y));
+            assert_eq!(at.y - down.y, y - 130.0, "the mapped point left the finger at y {y}");
+        }
+        // Down, too.
+        let mut y = 130.0;
+        while y < 200.0 {
+            y += 1.0;
+            assert_eq!(s.map(pt(114.0, y)).y - down.y, y - 130.0);
+        }
+    }
+
+    #[test]
+    fn an_axis_no_ancestor_can_scroll_keeps_the_clamp() {
+        let s = short_button_in_list(false);
+        assert!(!s.free_y && !s.free_x);
+        let down = s.map(pt(114.0, 130.0));
+        let part = s.map(pt(114.0, 100.0));
+        assert_eq!(part.y - down.y, -22.0, "the clamp holds the press at the box's edge plus the touch slop");
+        assert!(s.own.contains(down));
+    }
+
+    #[test]
+    fn only_the_axis_an_ancestor_can_scroll_is_free() {
+        let s = short_button_in_list(true);
+        assert!(s.free_y);
+        assert!(!s.free_x, "the list does not scroll sideways");
+        // Sideways, the clamp still holds the press on the box.
+        let a = s.map(pt(114.0, 130.0));
+        let b = s.map(pt(135.0, 130.0));
+        assert!(b.x <= s.own.x + s.own.width + 7.0 && a.x >= s.own.x, "{a:?} {b:?}");
+        let c = s.map(pt(140.0, 130.0));
+        assert!(c.x > s.own.x + s.own.width + 8.0, "past the tap area the press is pushed out: {c:?}");
     }
 
     #[test]
@@ -1191,6 +1326,10 @@ mod tests {
     #[test]
     fn kotlin_source_matches() {
         assert_eq!(kotlin_const("CLICKABLE"), ViewFacts::CLICKABLE);
+        assert_eq!(kotlin_const("PASSIVE"), ViewFacts::PASSIVE);
+        assert_eq!(kotlin_const("SCROLLS_X"), ViewFacts::SCROLLS_X);
+        assert_eq!(kotlin_const("SCROLLS_Y"), ViewFacts::SCROLLS_Y);
+        assert_eq!(kotlin_const("FOCUS_TARGET"), ViewFacts::FOCUS_TARGET);
         assert_eq!(kotlin_const("EDIT_TEXT"), ViewFacts::EDIT_TEXT);
         assert_eq!(kotlin_const("TOUCH_LISTENER"), ViewFacts::TOUCH_LISTENER);
         assert_eq!(kotlin_const("SLIDER"), ViewFacts::SLIDER);

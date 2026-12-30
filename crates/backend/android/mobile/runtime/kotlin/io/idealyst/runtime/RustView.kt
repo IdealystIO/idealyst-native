@@ -56,6 +56,10 @@ class RustView(context: Context) : FrameLayout(context) {
     /** The view has `on_text`: a text client while it holds focus. */
     private var takesText = false
 
+    /** `view(focusable = …)` is on: a press on this view takes focus, so it
+     *  owns the press even with no press handler. */
+    fun isFocusTarget(): Boolean = focusTarget
+
     fun getFocusPtr(): Long = focusPtr
 
     fun setFocusPtr(ptr: Long) {

@@ -118,6 +118,12 @@ pub(crate) fn mark_touch_owner(env: &mut JNIEnv, node: &JObject) {
     call_void(env, "markTouchOwner", "(Landroid/view/View;)V", &[JValue::Object(node)]);
 }
 
+/// `node` is a host view that fills the window without being a hit target
+/// (a portal container).
+pub(crate) fn mark_passive(env: &mut JNIEnv, node: &JObject) {
+    call_void(env, "markPassive", "(Landroid/view/View;)V", &[JValue::Object(node)]);
+}
+
 fn clear_slop(env: &mut JNIEnv, node: &GlobalRef) {
     call_void(env, "clearSlop", "(Landroid/view/View;)V", &[JValue::Object(node.as_obj())]);
 }
@@ -263,6 +269,9 @@ pub(crate) fn resolve<'l>(
         px(shift.own.y),
         px(shift.own.x + shift.own.width),
         px(shift.own.y + shift.own.height),
+        // Axes an ancestor can scroll: the plain shift holds there.
+        f32::from(u8::from(shift.free_x)),
+        f32::from(u8::from(shift.free_y)),
     ];
     let env = source.env.borrow();
     let Ok(array) = env.new_float_array(answer.len() as i32) else {

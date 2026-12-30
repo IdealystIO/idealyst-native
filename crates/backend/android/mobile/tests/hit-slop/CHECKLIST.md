@@ -72,3 +72,18 @@ pressed state while the finger is down.
     in the control's own space.
 20. **No cost without slop.** With no view asking for slop, a swipe and a tap
     behave as before, and no touch is delayed.
+21. **Swipe that starts in slop.** In a vertical list, put the finger 6 to
+    10 dp below a small button (inside its tap area) and swipe up: the list
+    follows the finger from the first pixel, with no stall and no jump. Repeat
+    with the finger above the button, swiping down. In a horizontal pager the
+    same, sideways. The button does not fire when the swipe ends.
+22. **Toast host mounted.** On a page with a `ToastHost` mounted and no toast
+    showing, a tap in a small button's slop still presses it. Show a toast: a
+    tap beside the card still reaches the page, a tap on the card does not
+    press the button beneath it.
+23. **Split screen and the keyboard.** In split screen (and freeform), focus a
+    text field, then tap in the slop of a button: the button fires and the
+    keyboard closes as for a tap on its box. Tap in the field's own slop: the
+    keyboard stays.
+24. **Focus-only view.** A `view(focusable = true)` with no handler, a small
+    box and `min_hit_size`: a tap in its slop focuses it.

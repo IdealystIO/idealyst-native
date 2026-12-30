@@ -15,6 +15,7 @@ import android.widget.AbsListView
 import android.widget.CompoundButton
 import android.widget.EditText
 import android.widget.SeekBar
+import androidx.drawerlayout.widget.DrawerLayout
 import java.util.IdentityHashMap
 import java.util.WeakHashMap
 
@@ -79,6 +80,10 @@ object RustHitSlop {
     const val SCROLLER = 16
     const val EMBEDDED = 32
     const val CLIPS_OUTLINE = 64
+    const val PASSIVE = 128
+    const val SCROLLS_X = 256
+    const val SCROLLS_Y = 512
+    const val FOCUS_TARGET = 1024
 
     /** `hit_slop_policy::ExplicitPointerEvents` codes (0 is unset). */
     const val POINTER_EVENTS_AUTO = 1
@@ -88,6 +93,7 @@ object RustHitSlop {
      *  framework reserves. */
     private const val TAG_TOUCH_OWNER = 0x1DEAF0C6
     private const val TAG_POINTER_EVENTS = 0x1DEAF0C7
+    private const val TAG_PASSIVE = 0x1DEAF0C8
 
     /** Views whose style asks for slop: top, right, bottom, left, min size,
      *  in dp. */
@@ -121,6 +127,13 @@ object RustHitSlop {
     @JvmStatic
     fun markTouchOwner(view: View) {
         view.setTag(TAG_TOUCH_OWNER, true)
+    }
+
+    /** The view is a host that fills the window without being a hit target
+     *  (a portal container): it is never the hit itself, its children are. */
+    @JvmStatic
+    fun markPassive(view: View) {
+        view.setTag(TAG_PASSIVE, true)
     }
 
     /** The view's own `pointer_events` ([POINTER_EVENTS_AUTO],
@@ -232,14 +245,21 @@ object RustHitSlop {
                 answer[0], answer[1],
                 answer[2], answer[3], answer[4], answer[5],
                 answer[6], answer[7], answer[8], answer[9],
+                answer[10] != 0f, answer[11] != 0f,
                 touchSlop,
             ),
         )
     }
 
     /** A copy of [event] with every remapped pointer's coordinates moved,
-     *  history included. */
+     *  history included. `getX` of the copy is the mapped window point and
+     *  `getRawX` the mapped screen point: `MotionEvent.obtain` takes window
+     *  coordinates and makes the raw ones equal to them, so the window's
+     *  offset on the screen (split screen, freeform) is added going in and
+     *  taken off again with `offsetLocation`, which moves only `getX`. */
     private fun rebuild(event: MotionEvent): MotionEvent {
+        val offsetX = event.rawX - event.getX(0)
+        val offsetY = event.rawY - event.getY(0)
         val count = event.pointerCount
         val props = Array(count) { PointerProperties() }
         for (i in 0 until count) event.getPointerProperties(i, props[i])
@@ -250,12 +270,14 @@ object RustHitSlop {
             for (i in 0 until count) {
                 if (sample < history) event.getHistoricalPointerCoords(i, sample, coords[i])
                 else event.getPointerCoords(i, coords[i])
-                val shift = shifts.get(props[i].id) ?: continue
+                val shift = shifts.get(props[i].id)
                 val realX = coords[i].x
                 val realY = coords[i].y
-                coords[i].x = shift.mapX(realX)
-                coords[i].y = shift.mapY(realY)
-                if (sample == history) shift.setDelta(realX - coords[i].x, realY - coords[i].y)
+                val mappedX = shift?.mapX(realX) ?: realX
+                val mappedY = shift?.mapY(realY) ?: realY
+                coords[i].x = mappedX + offsetX
+                coords[i].y = mappedY + offsetY
+                if (shift != null && sample == history) shift.setDelta(realX - mappedX, realY - mappedY)
             }
             return coords
         }
@@ -266,6 +288,7 @@ object RustHitSlop {
             event.deviceId, event.edgeFlags, event.source, event.flags,
         )
         for (s in 1..history) out.addBatch(timeOf(s), samples(s), event.metaState)
+        out.offsetLocation(-offsetX, -offsetY)
         return out
     }
 
@@ -287,7 +310,25 @@ object RustHitSlop {
         if (RustViewStyle.clipsByDefault(view) || view is AbsListView) f = f or SCROLLER
         if (view is WebView || view is SurfaceView || view is TextureView) f = f or EMBEDDED
         if (view.clipToOutline) f = f or CLIPS_OUTLINE
+        // A plain `View` is a backdrop (status or navigation bar background,
+        // a shield): it fills a window edge and takes no press.
+        if (view.getTag(TAG_PASSIVE) != null || view.javaClass == View::class.java) f = f or PASSIVE
+        if (canTakeDrag(view, horizontal = true)) f = f or SCROLLS_X
+        if (canTakeDrag(view, horizontal = false)) f = f or SCROLLS_Y
+        if (view is RustView && view.isFocusTarget()) f = f or FOCUS_TARGET
         return f
+    }
+
+    /** Whether the view can take over a drag on one axis from a gesture
+     *  that starts on a view beneath it: a scroller that can scroll that
+     *  way, a drawer (sideways), a pull-to-refresh container (vertically). */
+    private fun canTakeDrag(view: View, horizontal: Boolean): Boolean {
+        if (horizontal) {
+            if (view.canScrollHorizontally(-1) || view.canScrollHorizontally(1)) return true
+            return view is DrawerLayout
+        }
+        if (view.canScrollVertically(-1) || view.canScrollVertically(1)) return true
+        return view.javaClass.name.endsWith("SwipeRefreshLayout")
     }
 
     private fun pointerEventsOf(view: View): Int = (view.getTag(TAG_POINTER_EVENTS) as? Int) ?: 0
@@ -471,6 +512,11 @@ internal class PointerShift(
     private val ownTop: Float,
     private val ownRight: Float,
     private val ownBottom: Float,
+    /** An ancestor can take a drag on this axis, so the whole gesture keeps
+     *  the plain shift there: a scroll that starts in the reach follows the
+     *  finger. Decided once, at the down. */
+    private val freeX: Boolean,
+    private val freeY: Boolean,
     private val touchSlop: Float,
 ) {
     /** Finger minus remapped point, of the latest event [RustHitSlop.prepare]
@@ -485,11 +531,14 @@ internal class PointerShift(
         deltaY = y
     }
 
-    fun mapX(x: Float): Float = axis(x, dx, tapLeft, tapRight, ownLeft, ownRight, touchSlop)
+    fun mapX(x: Float): Float = axis(x, dx, freeX, tapLeft, tapRight, ownLeft, ownRight, touchSlop)
 
-    fun mapY(y: Float): Float = axis(y, dy, tapTop, tapBottom, ownTop, ownBottom, touchSlop)
+    fun mapY(y: Float): Float = axis(y, dy, freeY, tapTop, tapBottom, ownTop, ownBottom, touchSlop)
 
-    private fun axis(v: Float, shift: Float, tapLo: Float, tapHi: Float, ownLo: Float, ownHi: Float, touchSlop: Float): Float {
+    private fun axis(
+        v: Float, shift: Float, free: Boolean, tapLo: Float, tapHi: Float, ownLo: Float, ownHi: Float, touchSlop: Float,
+    ): Float {
+        if (free) return v + shift
         val inside = maxOf(touchSlop - 1f, 0f)
         return if (v < tapLo) {
             minOf(v, ownLo - touchSlop - 1f)

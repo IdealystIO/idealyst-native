@@ -1014,17 +1014,28 @@ long press and an ancestor scroller's interception run as for a press on the
 box. A second finger resolves on its own down. The press completes only if
 the finger lifts within the tap area: inside it the moved position stays
 within the box, outside it the position lies past the box and Android's touch
-slop, so the press ends. `apply_style` resolves the numbers and hands them
+slop, so the press ends. On an axis where an ancestor can take the drag (a
+scroller that can scroll that way, a drawer, a pull-to-refresh container),
+the shift stays plain for the whole gesture, so a scroll that starts in the
+reach follows the finger; the axes are decided once, at the down, and a press
+lifted within the touch slop just past the tap area on such an axis may still
+complete. The rebuilt events keep their screen coordinates (the window's
+offset in split screen or freeform), so the keyboard's outside-tap check sees
+the mapped point. `apply_style` resolves the numbers and hands them
 to Kotlin, which keeps them weakly by view; the view tree is read when the
 press begins, in the order `ViewGroup` offers the touch to its children
 (highest `View.z` first, through each child's matrix and the parent's
 scroll, skipping views that aren't visible). An owner is a clickable or
-long-clickable view (a disabled one still takes the press), an `EditText` or
-a view with `on_touch`; a `SeekBar` is an owner that gets no slop. A view
+long-clickable view (a disabled one still takes the press), an `EditText`,
+a view with `on_touch` or a view that is `focusable`; a `SeekBar` is an owner that gets no slop. A view
 clips its descendants' slop with `clipToOutline` or by being a scroller.
 `on_touch` handlers and `RustPressDownLayout` hear the finger's own position.
 Android doesn't implement `pointer_events` elsewhere; the slop walk alone
-reads it, so an always-mounted `None` overlay doesn't count as a layer.
+reads it, so an always-mounted `None` overlay doesn't count as a layer. A
+portal's container fills the window above the app without taking presses, so
+it is never itself the hit, and neither is a plain `android.view.View`
+backdrop (a status or navigation bar background); content inside a portal
+that is under the point still makes the portal the layer.
 
 Known limits on web:
 
@@ -1044,8 +1055,6 @@ Known limits on Android:
   there does the same.
 - A press the activity window never sees (a system dialog, the screen
   recorder's private layer window) uses boxes only.
-- A view that is only focusable, with no click handler or `on_touch`, owns no
-  press and gets no slop.
 - Text with links (`RustLabel`, selectable text) finds a link at the box
   position the press was moved to, not where the finger is.
 

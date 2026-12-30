@@ -2873,11 +2873,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   control's box but inside its tap area (`hit_slop_*`, `min_hit_size`) goes
   to the control as a press on its box, for a pressable, a press-down
   pressable, a link, a button, a toggle, a text field and a view with
-  `on_touch`. The activity window's callback decides once when the press
-  begins, and moves that pointer's coordinates into the control's box until
-  the pointer's up or the gesture's cancel, so pressed state, focus, long
-  press and an ancestor scroller's interception work as on the box;
-  `on_touch` handlers still hear the finger's own position. The press
+  `on_touch`, and a focusable view. The activity window's callback decides
+  once when the press begins, and moves that pointer's coordinates into the
+  control's box until the pointer's up or the gesture's cancel, so pressed
+  state, focus, long press and an ancestor scroller's interception work as on
+  the box; `on_touch` handlers still hear the finger's own position. On an
+  axis an ancestor can scroll, the gesture keeps the finger's own movement,
+  so a scroll that starts in the reach doesn't stall. Rebuilt events keep
+  their screen coordinates, and a mounted portal container (a toast host)
+  doesn't turn slop off for the page. The press
   completes only if the finger lifts within the tap area. Hover, wheel,
   `ACTION_BUTTON_PRESS` and secondary-button presses use the box. A press in a
   system dialog or the screen recorder's private window uses boxes only. The

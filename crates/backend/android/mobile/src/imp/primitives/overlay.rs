@@ -341,6 +341,10 @@ fn make_overlay_view(
             let _ = env.call_method(&overlay, setter, "(Z)V", &[JValue::Bool(0)]);
         }
 
+        // The container fills the window above the app but is never the hit
+        // itself: hit slop must not count it as the topmost layer.
+        crate::imp::hit_slop::mark_passive(env, &overlay);
+
         // Add the overlay on top of the app content in the SAME window.
         // FrameLayout paints children in add order, so this later child
         // paints above everything the decor view already holds: the content
