@@ -15,6 +15,9 @@
 //! `hit_slop` or `min_hit_size`. Each press must fire once; the pressed
 //! style comes on at touch-down and goes off on release.
 //!
+//! `examples/hit-slop-demo` is the screen for this list: its sections 1 to 13 hold
+//! every step below, each control with a press counter and a `test_id`.
+//!
 //! - UC-1: a 28 pt pressable with `min_hit_size: 44`. Press 6 pt below it,
 //!   on empty space: it shows pressed and fires on release. Lift 6 pt
 //!   below it too (still inside the tap area): fires. Lift 30 pt away:

@@ -489,6 +489,7 @@ members = [
     "examples/pull-refresh-demo",
     "examples/user-activity",
     "examples/press-down-demo",
+    "examples/hit-slop-demo",
     "examples/spawn-anchor-repro",
     "examples/virtual-table-demo",
     "examples/rich-text-demo",

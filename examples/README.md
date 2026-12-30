@@ -50,6 +50,7 @@ on the registry internally, so one generic seam serves every target;
 | `sdk-gallery` | One panel per client SDK (SVG, clipboard, connectivity, notifications, web view, video, audio, location, share sheet, camera, screen recording) for checking each on a platform by hand. | web, macos, windows |
 | `user-activity` | A kiosk-style idle clock driven by `user_activity()`: every interaction anywhere in the app restarts it, with no handlers of the app's own. See `docs/user-activity.md`. | web, ios, android, macos |
 | `press-down-demo` | `PressActivation`: two Buttons open the same `Menu`, one on release and one as the pointer goes down. | web, macos, ios, android |
+| `hit-slop-demo` | Hit slop checklist: one numbered section per check (near miss, neighbours, row buttons, scroller edge, swipe, toast, fields, idea-ui defaults, native controls, touch kinds, disabled, focus, popover), each control with a press counter and a `test_id`. | web, ios, android |
 | `virtual-table-demo` | `Table(virtualized = …)`: 100,000 rows on the two-axis grid, header and edge columns frozen while the rest scrolls both ways. | web, macos, ios, android |
 | `virtual-table-reorder-demo` | `Table(virtualized = …, on_reorder = …)`: drag rows of a 5,000-task backlog by their grips, autoscrolling near the edges. | web, macos, ios, android |
 | `chat-list` | A chat: an end-anchored `flat_list` of 300 measured rows whose 48 pt estimate is twice their real size. Fling toward the top: it must coast through the offset corrections as rows are measured. | web, macos, ios, android |

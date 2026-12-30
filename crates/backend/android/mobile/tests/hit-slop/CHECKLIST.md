@@ -8,6 +8,8 @@ may pick a kiosk tablet. Inject touches with `adb shell input` (`tap`,
 virtual mouse. Read the result off the screen (a press counter and the pressed
 style), not off the logs.
 
+The probe app is `examples/hit-slop-demo`: sections 1 to 13 hold the steps below, each control with a press counter and a `test_id` (sections 1 to 7 are UC-1 to UC-7).
+
 Every press that should reach a control fires exactly once and shows the
 pressed state while the finger is down.
 

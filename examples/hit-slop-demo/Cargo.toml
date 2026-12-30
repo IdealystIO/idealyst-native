@@ -1,0 +1,25 @@
+[package]
+name = "hit-slop-demo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Hit slop checklist app: one screen per check (near miss, neighbours, row buttons, edges, lists, toasts, fields, idea-ui defaults, native controls, touch kinds, disabled, focus, popover)."
+# Not published to the idealyst registry: this crate is workspace-internal
+# (tooling, demo, smoke test, or benchmark). Consumers never name it.
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+idealyst = { workspace = true }
+runtime-core = { workspace = true }
+runtime-vocabulary = { workspace = true }
+runtime-scene = { workspace = true }
+idea-ui = { workspace = true }
+
+[package.metadata.idealyst.app]
+name      = "Hit Slop Demo"
+bundle_id = "io.idealyst.hitslopdemo"
+version   = "0.0.1"
+targets   = ["web", "ios", "android"]
