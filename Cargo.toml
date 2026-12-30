@@ -912,6 +912,15 @@ split-debuginfo = "unpacked"
 [profile.dev.package."*"]
 debug = false
 
+# Test builds keep no incremental cache. Each `cargo test -p A -p B` mix
+# resolves features differently, so each mix gets a cache of its own under
+# target/debug/incremental. With several workers testing different mixes
+# these grew to 83 GB in three hours (2026-12-29), and the prune keeps any
+# cache under three hours old. A test run is mostly one-off, so it gains
+# little from the cache. `cargo build` and `cargo check` keep it.
+[profile.test]
+incremental = false
+
 # Size-tuned release profile. We optimize for size rather than speed —
 # UI workloads aren't CPU-bound, but bytes-over-the-wire matter for the
 # WASM target. `format!` and friends are kept; they're too useful.
