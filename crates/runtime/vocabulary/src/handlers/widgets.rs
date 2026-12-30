@@ -24,13 +24,22 @@ use super::{bind_dyn, bind_value, initial_of};
 /// re-runs over a node that survives (a keyed list edit) and would clear
 /// a field that still holds focus. A toolkit need not blur a field it is
 /// removing, so the release can't wait for one. The update itself is not
-/// scope-guarded: it touches only the app-wide count, and a blur that
+/// scope-guarded: it touches only the app-wide record, and a blur that
 /// arrives during teardown must still land.
-pub(crate) fn text_entry_focus(then: Option<Rc<dyn Fn(bool)>>) -> Rc<dyn Fn(bool)> {
-    let entry = Rc::new(runtime_shared::focus::TextEntryFocus::new());
+///
+/// `blur` is the node's own blur, what
+/// [`runtime_shared::focus::dismiss_keyboard`] calls while the entry holds
+/// focus. Called untracked: `dismiss_keyboard` may run in an effect, and
+/// the author's focus handlers a blur runs may read signals, which must not
+/// become that effect's dependencies. The release drops it, or the node
+/// would hold itself alive through the handler it stores.
+pub(crate) fn text_entry_focus(blur: impl Fn() + 'static, then: Option<Rc<dyn Fn(bool)>>) -> Rc<dyn Fn(bool)> {
+    let entry = Rc::new(runtime_shared::focus::TextEntryFocus::with_blur(Rc::new(move || {
+        runtime_world::untrack(&blur)
+    })));
     {
         let entry = entry.clone();
-        runtime_world::on_owned_drop(move || entry.set(false));
+        runtime_world::on_owned_drop(move || entry.release());
     }
     Rc::new(move |focused: bool| {
         entry.set(focused);
@@ -752,7 +761,15 @@ where
     // blur DURING the teardown that frees the scope (the web does this
     // synchronously on DOM removal), and that handler writes the scope's
     // signals.
-    let on_focus = text_entry_focus(on_focus.map(|f| alive.wrap1(f)));
+    let blur = {
+        let (b, n) = (backend.clone(), node.clone());
+        move || {
+            // The handle outlives the borrow: see the robot's `blur` above.
+            let handle = b.borrow().make_text_input_handle(&n);
+            handle.blur();
+        }
+    };
+    let on_focus = text_entry_focus(blur, on_focus.map(|f| alive.wrap1(f)));
     backend.borrow_mut().set_text_input_focus_handler(&node, on_focus);
     if let Some(on_paste) = prim.on_paste {
         let handler = gate_paste(&disabled_gate, alive.wrap_paste(on_paste));

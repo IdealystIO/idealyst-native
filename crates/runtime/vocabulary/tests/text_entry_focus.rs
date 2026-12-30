@@ -9,6 +9,10 @@
 //! keyed list edit that keeps a focused row does not release it. The
 //! platform sources (DOM focus events, AppKit first responder, …) call
 //! exactly the handlers fired here.
+//!
+//! And `dismiss_keyboard()`, which blurs whichever entry holds focus: each
+//! backend's own `blur()` does the platform half (`resignFirstResponder`,
+//! `clearFocus` and hiding the IME, `HTMLElement.blur`).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -16,7 +20,7 @@ use std::rc::Rc;
 use host_mock::Harness;
 use runtime_scene::realize;
 use runtime_vocabulary::builders::{text_area, text_input, view};
-use runtime_vocabulary::glue::text_entry_focused;
+use runtime_vocabulary::glue::{dismiss_keyboard, text_entry_focused};
 use runtime_world::signal;
 
 fn harness() -> Harness {
@@ -104,4 +108,54 @@ fn a_keyed_edit_keeps_a_surviving_rows_focus() {
     list.set(vec![2, 3]);
     h.world.flush();
     assert!(!text_entry_focused());
+}
+
+/// The `blur`s the backend was asked for since the last drain.
+fn blurs() -> Vec<String> {
+    host_mock::take_handle_log().into_iter().filter(|l| l.contains("blur ")).collect()
+}
+
+/// #4314: an app could only blur a field it held a `Ref` to, so nothing
+/// that covers the page could put the keyboard away.
+#[test]
+fn regression_4314_dismiss_keyboard_blurs_the_focused_field_with_no_handle_to_it() {
+    let h = harness();
+    let realized = h.world.enter(|| {
+        realize(
+            &h.backend,
+            &h.registry,
+            view().child(text_input().build()).child(text_input().build()).child(text_area().build()).build(),
+        )
+    });
+    blurs();
+    dismiss_keyboard();
+    assert_eq!(blurs(), Vec::<String>::new(), "nothing holds focus");
+
+    // Nodes: the view is 0, the inputs 1 and 2, the area 3.
+    h.text_input_focus_handler(1)(true);
+    dismiss_keyboard();
+    assert_eq!(blurs(), ["blur n2"], "the second input, and only it");
+    h.text_input_focus_handler(1)(false);
+
+    let (_, area) = h.focus_within_handler(0);
+    area(true);
+    dismiss_keyboard();
+    assert_eq!(blurs(), ["blur n3"], "a text area too");
+    area(false);
+    dismiss_keyboard();
+    assert_eq!(blurs(), Vec::<String>::new());
+    drop(realized);
+}
+
+/// A field removed while focused is never blurred afterwards: its node is
+/// gone.
+#[test]
+fn dismiss_keyboard_leaves_a_removed_field_alone() {
+    let h = harness();
+    let realized = h.world.enter(|| realize(&h.backend, &h.registry, text_input().build()));
+    h.text_input_focus_handler(0)(true);
+    drop(realized);
+    blurs();
+    dismiss_keyboard();
+    assert_eq!(blurs(), Vec::<String>::new());
 }

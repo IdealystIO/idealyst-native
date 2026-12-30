@@ -988,8 +988,9 @@ pub use crate::key_input::{add_key_listener, key_state, on_key, KeyState};
 pub use crate::handle::{handle, Handler, IntoHandler};
 pub use runtime_shared::key_input::KeyListener;
 /// Whether a text field holds keyboard focus — what an app-wide shortcut
-/// checks before acting on a bare key (see `on_key`).
-pub use runtime_shared::focus::{text_entry_focused, TextEntryFocus};
+/// checks before acting on a bare key (see `on_key`) — and the call that
+/// takes it away, putting the soft keyboard away with it.
+pub use runtime_shared::focus::{dismiss_keyboard, text_entry_focused, TextEntryFocus};
 pub use runtime_shared::primitives::key::{AppKeyEvent, KeyPhase};
 pub use runtime_shared::set_app_key_handler;
 // App situation signals (focus, visibility, reduce-motion, primary

@@ -629,7 +629,7 @@ pub(crate) fn mount(
         .into_owned_by(owner)
     });
     let on_focus = {
-        let f = crate::text_entry_focus(prim.on_focus_change.clone().map(flushing1));
+        let f = crate::text_entry_focus(weak.clone(), prim.on_focus_change.clone().map(flushing1));
         Closure::new(move |v: JsValue| f(v.as_bool().unwrap_or(false)))
         .into_owned_by(owner)
     };

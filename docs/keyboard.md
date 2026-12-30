@@ -3,13 +3,14 @@
 > For hardware key presses and releases (game controls, shortcuts), see
 > [`keyboard-input.md`](keyboard-input.md).
 
-Two pieces:
+Three pieces:
 
 - **`keyboard_avoiding_view`** is a core primitive. Content inside it stays
   clear of the on-screen keyboard, moving **in step with the platform's own
   keyboard animation**.
 - **`keyboard_inset()`** is a reactive value for app code that reacts to the
   keyboard itself.
+- **`dismiss_keyboard()`** puts it away, whichever field has it up.
 
 Nothing avoids the keyboard unless you wrap it. The app viewport never
 changes for the keyboard. `examples/keyboard-avoid` is the runnable demo.
@@ -102,6 +103,40 @@ drawn keyboard follows the field's `keyboard` and `return_key` like a
 phone's: a digit pad for a number or phone field, `@` on an email
 field, the return key labelled "Go" or "Next".
 `viewport_size()` is unaffected by the keyboard.
+
+## `dismiss_keyboard()`
+
+`dismiss_keyboard()` takes focus off whichever text field holds it, and the
+soft keyboard goes with it. Use it for what covers the page without knowing
+which field the user was in:
+
+```rust
+effect!({
+    if filters_open.get() {
+        dismiss_keyboard();
+    }
+});
+```
+
+`AppShell` calls it when its drawer opens (`dismiss_keyboard = false` turns
+that off).
+
+- It is the focused field's own `blur()`, on every backend. The field's
+  `on_blur` may return `BlurOutcome::Keep`, and then focus and keyboard stay.
+- Only text entry is affected. Focus on a button or link stays where it is.
+- On a desktop there is no soft keyboard, and the field loses focus.
+- It finds what [`text_entry_focused()`](keyboard-input.md) finds. A field
+  inside a web page shown in a web view is not one of them, and a remote
+  component's own call does nothing: call it from the app.
+- For one field you hold a `Ref` to, `blur()` on its handle does the same.
+
+On iOS and Android a tap outside a field dismisses the keyboard with no call
+at all, on blank space, a `button`, a `pressable` or a `link`. A tap on
+another text field moves focus there, and one inside a
+`preserves_focus(true)` view or pressable leaves it alone: mark a send button
+or a formatting bar that works on the field being typed in. On iOS a tap on
+a `toggle`, a `slider` or a native navigation bar's button also leaves the
+keyboard up, because UIKit gives the tap to that control alone.
 
 ## Per-backend mechanism
 

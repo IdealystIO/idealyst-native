@@ -168,6 +168,9 @@ fn a_text_view_counts_as_typing_until_it_unmounts() {
     assert!(!text_entry_focused());
     report(true);
     assert!(text_entry_focused());
+    host_mock::take_handle_log();
+    runtime_shared::dismiss_keyboard();
+    assert_eq!(host_mock::take_handle_log(), ["view_blur n0"], "and is what `dismiss_keyboard` blurs (#4314)");
     report(false);
     assert!(!text_entry_focused());
     report(true);

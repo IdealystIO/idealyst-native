@@ -248,10 +248,10 @@ struct FocusKeys {
 /// (and follow a reactive `focusable`).
 ///
 /// The own-focus handler is installed when anything needs the view's focus:
-/// the author's `on_focus_change`, `text_entry_focused` (a view with
-/// `on_text` counts as typing while it has focus; a keys-only one doesn't,
-/// so a game board's bare-key shortcuts keep working), and in robot builds
-/// the element's `focused` state. Repeats are dropped
+/// the author's `on_focus_change`, `text_entry_focused` and
+/// `dismiss_keyboard` (a view with `on_text` counts as typing while it has
+/// focus; a keys-only one doesn't, so a game board's bare-key shortcuts
+/// keep working), and in robot builds the element's `focused` state. Repeats are dropped
 /// (`focus_transitions`), as for `on_focus`.
 fn install_focus_keys<H>(
     backend: &Rc<std::cell::RefCell<H>>,
@@ -263,7 +263,16 @@ fn install_focus_keys<H>(
     H: ViewOps + InputOps,
 {
     let FocusKeys { down, up, text, focus_change } = keys;
-    let typing = text.is_some().then(|| super::widgets::text_entry_focus(None));
+    let typing = text.is_some().then(|| {
+        let (b, n) = (backend.clone(), node.clone());
+        let blur = move || {
+            // The handle outlives the borrow: a blur runs author handlers
+            // synchronously, and those may re-enter the backend.
+            let handle = b.borrow().make_view_handle(&n);
+            handle.blur();
+        };
+        super::widgets::text_entry_focus(blur, None)
+    });
     #[cfg(feature = "robot")]
     let robot = Some(robot_focused);
     #[cfg(not(feature = "robot"))]

@@ -134,6 +134,22 @@ fn regression_the_editor_counts_as_a_text_entry_while_focused() {
     assert!(!runtime_shared::focus::text_entry_focused());
 }
 
+/// #4314: the editor counts as a text entry, so `dismiss_keyboard()` has to
+/// be able to blur it as it does a `text_area`.
+#[test]
+fn regression_4314_dismiss_keyboard_blurs_the_editor() {
+    let h = Harness::with_registry(|r| rich_text::register(r));
+    h.record_all();
+    let src = h.world.enter(|| signal(String::from("notes")));
+    let _mounted = h.mount(rich_text_editor(src, move |v| src.set(v)).into_element());
+    let node = text_area_node(&h);
+    let focus = h.shared.focus_handlers.borrow().iter().find(|(n, _)| *n == node).map(|(_, f)| f.clone());
+    h.world.enter(|| focus.expect("the editor watches its focus")(true));
+    host_mock::take_handle_log();
+    runtime_shared::focus::dismiss_keyboard();
+    assert!(host_mock::take_handle_log().contains(&format!("blur n{node}")));
+}
+
 /// The editor had no accessible name on any backend: a screen reader read
 /// an anonymous text box and a robot could not find it by label. The name
 /// reaches the text view the native backends mount.

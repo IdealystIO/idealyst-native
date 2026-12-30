@@ -159,8 +159,8 @@ pub fn register_text_input<H: TextInputOps + StyleServices + IntrospectionOps + 
 }
 /// Register the `text_area` primitive handler.
 ///
-/// Its focus feeds `text_entry_focused` only on a backend with a keyboard
-/// focus model, which these bounds don't ask for: [`register_builtins`]
+/// Its focus feeds `text_entry_focused` (and `dismiss_keyboard` finds it)
+/// only on a backend with a keyboard focus model, which these bounds don't ask for: [`register_builtins`]
 /// registers [`register_text_area_with_focus`] instead.
 pub fn register_text_area<H: TextInputOps + StyleServices + IntrospectionOps + A11yOps + 'static>(registry: &mut Registry<H>) {
     registry.register::<PrimCell<TextAreaPrim>, _>(|cx, p, children| mount_text_area(cx, p.take(), children));
@@ -177,7 +177,16 @@ pub fn register_text_area_with_focus<H: TextInputOps + InputOps + StyleServices 
 ) {
     registry.register::<PrimCell<TextAreaPrim>, _>(|cx, p, children| {
         let node = mount_text_area(cx, p.take(), children);
-        let on_focus = widgets::text_entry_focus(None);
+        let blur = {
+            let (b, n) = (cx.backend().clone(), node.clone());
+            move || {
+                // The handle outlives the borrow: a blur runs author
+                // handlers synchronously, and those may re-enter the backend.
+                let handle = b.borrow().make_text_area_handle(&n);
+                handle.blur();
+            }
+        };
+        let on_focus = widgets::text_entry_focus(blur, None);
         cx.backend().borrow_mut().install_focus_handler(&node, on_focus);
         node
     });

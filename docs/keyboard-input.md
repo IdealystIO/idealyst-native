@@ -43,6 +43,7 @@ fn Game() -> Element {
 | `key_state()` | A `KeyState` handle: `is_down(code)`, `any_down(&[codes])`, `keys_down()`. Tracks held keys while the component lives. |
 | `add_key_listener(f) -> KeyListener` | Same as `on_key` with an explicit lifetime: the listener lives until the guard drops, and hears every key whichever screen is on show. Use it outside a component (e.g. from a button's `on_click`); `on_key` there registers nothing and logs a warning. |
 | `text_entry_focused() -> bool` | Whether a text field holds keyboard focus, so a shortcut on a bare key can stand down while keys are typing. See below. |
+| `dismiss_keyboard()` | Take focus off the text field that holds it, which puts the soft keyboard away. See [`keyboard.md`](keyboard.md#dismiss_keyboard). |
 | `set_app_key_handler(Option<handler>)` | The older single-slot hook: key-downs only, one handler app-wide. Kept for existing code. |
 
 Every listener sees every event. A key's default is prevented if any
@@ -92,8 +93,10 @@ built on `text_area`) — so no screen has to wire up its fields. A field
 removed while focused releases its claim even if the toolkit never blurs
 it. It is read where the key arrives, not reactive. An editor drawn some
 other way (a canvas, a web view) holds a `TextEntryFocus` and calls
-`set(focused)` on its own focus changes. A backend with no keyboard-focus
-model reports nothing, and it stays `false`.
+`set(focused)` on its own focus changes. Make it with
+`TextEntryFocus::with_blur(f)`, where `f` blurs the editor, so
+`dismiss_keyboard()` reaches it, and call `release()` when it unmounts. A
+backend with no keyboard-focus model reports nothing, and it stays `false`.
 
 ## `AppKeyEvent`
 
