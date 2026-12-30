@@ -2881,6 +2881,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   - A design places a `#[component(declarative)]` one like its own, with no
     `"native": true` (`{"c": "idea_ui::Divider"}`), and the previews draw it
     from its definition. Saving its `.rs` file redraws it.
+  - A placement may leave out what a Rust call may: a prop with no default
+    that isn't `#[prop(required)]` starts from its type's `Default`, so a bare
+    `{"c": "idea_ui::Divider"}` checks clean. For it, a declarative
+    definition's registration records `required`, and `ChoiceTypeEntry` its
+    `#[default]` key (`runtime-macros-declarative` and
+    `runtime-macros-expand` minor, released together with `mcp-catalog`: an
+    older macro crate doesn't write the field).
   - `vocabulary` has a new kind, `declarative`: every declarative component of
     the project and its dependencies, with its file and line.
   - The live preview's file list has a group per dependency crate, whose

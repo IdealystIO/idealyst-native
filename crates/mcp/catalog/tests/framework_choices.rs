@@ -27,3 +27,24 @@ fn regression_link_target_choice_not_enumerable() {
     }
     assert!(manifest.variants("Role").is_some(), "Role, which the compiler can't check, is traced");
 }
+
+/// Every framework choice type but the two with no `Default`.
+#[test]
+fn framework_choice_defaults_are_the_types_own() {
+    use runtime_core::{
+        ContentSensitivity, ElementAlign, ElementSide, FetchPriority, FontWeight, ImageLoading, KeyboardKind, LinkTarget,
+        PressActivation, ReturnKey, TextAlign,
+    };
+    macro_rules! defaults {
+        ($($ty:ident)+) => {
+            vec![$((stringify!($ty), design_manifest::choice_key(&format!("{:?}", $ty::default())).unwrap())),+]
+        };
+    }
+    let want: Vec<(&str, String)> = defaults!(ContentSensitivity ElementAlign ElementSide FetchPriority FontWeight ImageLoading
+        KeyboardKind LinkTarget PressActivation ReturnKey TextAlign);
+    let listed: Vec<(&str, String)> = mcp_catalog::FRAMEWORK_CHOICE_DEFAULTS.iter().map(|(n, key)| (*n, key.to_string())).collect();
+    assert_eq!(listed, want);
+    let none: Vec<&str> =
+        mcp_catalog::FRAMEWORK_CHOICES.iter().map(|(n, _)| *n).filter(|n| !listed.iter().any(|(l, _)| l == n)).collect();
+    assert_eq!(none, ["Breakpoint", "Role"]);
+}

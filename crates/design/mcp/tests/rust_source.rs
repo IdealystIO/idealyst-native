@@ -43,6 +43,8 @@ async fn regression_4317_a_library_declarative_component_places_without_native()
     std::fs::copy(repo.join("Cargo.lock"), dir.path().join("Cargo.lock"))?;
     write(dir.path(), "src/lib.rs", "");
     write(dir.path(), "design/home.screen.json", &screen("Home", json!([{"id": "line", "c": "idea_ui::Divider", "props": {"axis": {"choice": "vertical"}}}])));
+    // Rust takes both with no props: each axis has a default.
+    write(dir.path(), "design/bare.screen.json", &screen("Bare", json!([{"id": "line", "c": "idea_ui::Divider"}, {"id": "wait", "c": "idea_ui::Spinner"}])));
     write(dir.path(), "design/button.screen.json", &screen("Buttons", json!([{"id": "go", "c": "idea_ui::Button", "props": {"label": {"text": "Go"}}}])));
 
     let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_design-mcp"));
@@ -51,6 +53,8 @@ async fn regression_4317_a_library_declarative_component_places_without_native()
 
     let (text, _) = call(&client, "design_check", json!({"path": "design/home.screen.json"})).await?;
     assert!(text.starts_with("0 error(s), 1 warning(s)") && text.contains("[library-token] line"), "{text}");
+    let (text, _) = call(&client, "design_check", json!({"path": "design/bare.screen.json"})).await?;
+    assert!(text.starts_with("0 error(s)") && !text.contains("missing-prop"), "{text}");
     let (text, _) = call(&client, "design_check", json!({"path": "design/button.screen.json"})).await?;
     assert!(text.contains("error [not-declarative] go"), "a Rust one still says it is: {text}");
     let (text, error) = call(&client, "design_check", json!({"path": "idea_ui::Divider"})).await?;

@@ -232,6 +232,7 @@ pub fn add_submission(expr: &syn::Expr, site: &Site, parts: &mut CatalogParts) -
             module_path: f.str("module_path")?,
             name: f.str("name")?,
             keys: f.str_list("keys")?,
+            default: f.str("default")?,
         })),
         "DeclarativeSheetEntry" => parts.declarative_sheets.push(leak(DeclarativeSheetEntry {
             module_path: f.str("module_path")?,

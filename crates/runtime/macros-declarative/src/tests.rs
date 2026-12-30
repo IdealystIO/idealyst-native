@@ -398,6 +398,26 @@ fn a_handler_written_as_data_lowers_to_its_actions() {
     assert_eq!(prop(&def, "on_form")["type"], json!({"event": [{"record_type": "SignupForm"}]}));
 }
 
+/// The catalog can't see an attribute, and a data prop without it may be
+/// left out.
+#[test]
+fn a_required_data_prop_says_so() {
+    let def = ok(quote! {
+        fn Tile(
+            #[prop(required)] glyph: IconData,
+            #[prop(required)] note: Option<String>,
+            #[prop(required)] lead: Element,
+            size: TileSize,
+        ) -> Element {
+            ui! { view { lead } }
+        }
+    });
+    assert_eq!(prop(&def, "glyph"), &json!({"name": "glyph", "type": "icon", "required": true}));
+    assert_eq!(prop(&def, "note"), &json!({"name": "note", "type": "text", "optional": true}));
+    assert_eq!(prop(&def, "lead"), &json!({"name": "lead", "type": "slot"}));
+    assert_eq!(prop(&def, "size"), &json!({"name": "size", "type": {"choice_type": "TileSize"}}));
+}
+
 /// The closure spelling of a call is the same data as the call.
 #[test]
 fn a_closure_lowers_to_what_its_call_does() {

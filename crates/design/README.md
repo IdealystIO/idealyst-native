@@ -51,7 +51,11 @@ graph. A folder with no `Cargo.toml` has the kit's, from the stock
 vocabulary.
 - A `#[component(declarative)]` one is placed like a design file's, without
   `"native": true`: `{"c": "idea_ui::Divider"}`. The previews draw it from
-  its definition, in the project's theme.
+  its definition, in the project's theme. A placement may leave out what a
+  Rust call may: a prop with no default that isn't `#[prop(required)]` starts
+  from its type's `Default` (a sheet axis's `#[default]`). Where only code
+  knows that default (a struct, a hand-written `impl Default`), the check
+  asks for the prop (`missing-prop`).
 - Any other is placed with `"native": true` (`not-declarative` without it).
   The stock renderer draws the kit's and shows the rest as a labelled box.
 - A placement can name a public component of a direct dependency. A private

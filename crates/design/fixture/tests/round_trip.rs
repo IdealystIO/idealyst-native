@@ -226,6 +226,8 @@ fn lower(text: &str, project: &Project, modules: &[&str]) -> Json {
     }
     for p in def.get_mut("props").and_then(Json::as_array_mut).into_iter().flatten() {
         types.resolve(&mut p["type"]);
+        // The catalog's to read; a definition doesn't have it.
+        p.as_object_mut().unwrap().remove("required");
     }
     // A project's own function is `app::…` in a design, whatever its crate.
     in_calls(&mut def["body"]);

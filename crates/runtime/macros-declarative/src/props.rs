@@ -20,6 +20,7 @@
 //! | `Rc<dyn Fn(bool)>`, `Box<dyn Fn(…)>`, `impl Fn(…)` | `{"event": ["bool"]}`, under the parameter's own name |
 //! | `#[prop(updates = checked)]` | `"updates": "checked"` |
 //! | `#[prop(label)]` | `"label": true` |
+//! | `#[prop(required)]` on a data prop | `"required": true`, for the catalog: the format has no such key, and `declarative_definition` takes it out |
 //! | `///` on a parameter | `"doc"` |
 //! | `#[prop(static)] styles: BadgeSlotStyles` | nothing: see below |
 //!
@@ -31,8 +32,9 @@
 //!
 //! A data prop is a `Reactive` handle in the body unless it is
 //! `#[prop(static)]` or `#[prop(required)]`, or its type is one
-//! [`should_wrap`] leaves alone (a list, unless `#[prop(reactive)]`). It
-//! changes no JSON; [`value`] needs it to tell a handle from a plain value.
+//! [`should_wrap`] leaves alone (a list, unless `#[prop(reactive)]`).
+//! That changes no JSON; [`value`] needs it to tell a handle from a plain
+//! value.
 //!
 //! Refused: a generic component (`generic_type`), `Signal`-family props
 //! (`needs_signals`), `Ref` props (`handle`), handlers taking a borrowed
@@ -254,6 +256,9 @@ fn prop(name: &str, pt: &syn::PatType, attr_defaults: &[(String, syn::Expr)], cx
     }
     if mapped.optional || (event && !required) {
         o.insert("optional".into(), true.into());
+    }
+    if required && !mapped.optional && mapped.role == PropRole::Value {
+        o.insert("required".into(), true.into());
     }
     if mapped.integer {
         o.insert("integer".into(), true.into());

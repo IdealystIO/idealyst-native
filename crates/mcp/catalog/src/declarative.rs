@@ -98,6 +98,8 @@ pub struct ChoiceTypeEntry {
     pub name: &'static str,
     /// Its variants' choice keys (`Md` → `md`), in declaration order.
     pub keys: &'static [&'static str],
+    /// The key of its `#[default]` variant; empty when it marks none.
+    pub default: &'static str,
 }
 
 /// The framework's own unit-only enums a component prop may be typed with,
@@ -131,6 +133,22 @@ pub const FRAMEWORK_CHOICES: &[(&str, &[&str])] = &[
         ],
     ),
     ("TextAlign", &["left", "right", "center", "justify"]),
+];
+
+/// The key of each [`FRAMEWORK_CHOICES`] enum's `Default`, for those that
+/// have one. `tests/framework_choices.rs` holds it to the types.
+pub const FRAMEWORK_CHOICE_DEFAULTS: &[(&str, &str)] = &[
+    ("ContentSensitivity", "auto"),
+    ("ElementAlign", "start"),
+    ("ElementSide", "below"),
+    ("FetchPriority", "auto"),
+    ("FontWeight", "normal"),
+    ("ImageLoading", "eager"),
+    ("KeyboardKind", "default"),
+    ("LinkTarget", "auto"),
+    ("PressActivation", "release"),
+    ("ReturnKey", "default"),
+    ("TextAlign", "left"),
 ];
 
 /// A `component_styles!` or `stylesheet!` whose rules are all data
@@ -451,6 +469,9 @@ impl ResolvedCatalog {
         }
         let raw = self.declarative_entries().iter().find(|d| d.module_path == entry.module_path && d.name == entry.name)?;
         let mut def: Value = serde_json::from_str(raw.json).ok()?;
+        for prop in def.get_mut("props").and_then(Value::as_array_mut).into_iter().flatten().filter_map(Value::as_object_mut) {
+            prop.remove("required");
+        }
         self.resolve_types(&mut def, entry.module_path);
         if let Some(body) = def.get_mut("body") {
             self.resolve_nodes(body, entry);
@@ -468,6 +489,51 @@ impl ResolvedCatalog {
             attach_sheets(&mut def, &sheets);
         }
         Some(def)
+    }
+
+    /// [`Self::declarative_definition`] as a Rust caller meets it: a data
+    /// prop with no default that isn't `#[prop(required)]` has its type's
+    /// `Default` as one. A type whose default only code knows (a record, an
+    /// enum with a hand-written `Default`) adds none.
+    pub fn declarative_definition_with_defaults(&self, entry: &ComponentEntry) -> Option<Value> {
+        let mut def = self.declarative_definition(entry)?;
+        let raw = self.declarative_entries().iter().find(|d| d.module_path == entry.module_path && d.name == entry.name)?;
+        let raw: Value = serde_json::from_str(raw.json).ok()?;
+        for (prop, raw) in def.get_mut("props").and_then(Value::as_array_mut).into_iter().flatten().zip(raw["props"].as_array().into_iter().flatten()) {
+            if raw["required"] == true || raw["optional"] == true || raw.get("default").is_some() {
+                continue;
+            }
+            if let Some(default) = self.type_default(&raw["type"], entry.module_path) {
+                prop["default"] = default;
+            }
+        }
+        Some(def)
+    }
+
+    /// The `Default` of a prop type as the macros write it, as a literal.
+    fn type_default(&self, ty: &Value, near: &str) -> Option<Value> {
+        Some(match ty.as_str() {
+            Some("text") => json!({ "text": "" }),
+            Some("bool") => json!({ "bool": false }),
+            Some("number") => json!({ "number": 0 }),
+            Some(_) => return None,
+            None if ty.get("list").is_some() => json!({ "list": [] }),
+            // `ToneRef`'s.
+            None if ty.get("tone").is_some() => json!({ "tone": "primary" }),
+            None => json!({ "choice": self.choice_default(ty["choice_type"].as_str()?, near)? }),
+        })
+    }
+
+    /// The key of the choice type `name`'s `Default`, for the type whose keys
+    /// [`Self::choice_keys`] gives.
+    fn choice_default(&self, name: &str, near: &str) -> Option<&'static str> {
+        let own = crate::nearest_by_module(self.choice_types().iter().copied().filter(|c| c.name == name), |c| c.module_path, near);
+        let axis = || {
+            let styles = self.component_styles().iter().copied().filter(|s| s.axes.iter().any(|a| a.type_name == name));
+            crate::nearest_by_module(styles, |s| s.module_path, near)?.axes.iter().find(|a| a.type_name == name).map(|a| a.default)
+        };
+        let framework = || FRAMEWORK_CHOICE_DEFAULTS.iter().find(|(n, _)| *n == name).map(|(_, key)| *key);
+        own.map(|c| c.default).or_else(axis).or_else(framework).filter(|key| !key.is_empty())
     }
 
     /// A sheet entry's JSON with every token named as its vocabulary
@@ -863,7 +929,7 @@ impl CatalogSlice for ChoiceTypeEntry {
     }
 
     fn to_json(&self) -> Value {
-        json!({ "module_path": self.module_path, "name": self.name, "keys": self.keys })
+        json!({ "module_path": self.module_path, "name": self.name, "keys": self.keys, "default": self.default })
     }
 }
 
@@ -977,6 +1043,7 @@ impl LeakFromJson for ChoiceTypeEntry {
             module_path: leak(v["module_path"].as_str()?),
             name: leak(v["name"].as_str()?),
             keys: leak_strs(&v["keys"]),
+            default: leak(v["default"].as_str().unwrap_or_default()),
         })))
     }
 }
@@ -1017,7 +1084,7 @@ mod tests {
     /// `component_styles!` axis, one from `derive(PropControl)`, a record
     /// list, a declarative child and a native one; and a component whose
     /// choice type the catalog can't enumerate.
-    fn catalog() -> ResolvedCatalog {
+    fn host_parts() -> CatalogParts {
         static AXES: [StyleAxisSpec; 1] =
             [StyleAxisSpec { name: "tone", type_name: "HostTone", values: &["neutral", "danger_zone"], default: "neutral" }];
         static STYLES: crate::ComponentStylesEntry = crate::ComponentStylesEntry {
@@ -1038,7 +1105,7 @@ mod tests {
         ];
         static TAB: TypeEntry =
             TypeEntry { short_name: "TabItem", module_path: "decl::ui", docs: "", shape: TypeShape::Struct { fields: &FIELDS } };
-        static SIZE: ChoiceTypeEntry = ChoiceTypeEntry { module_path: "decl::ui", name: "Size", keys: &["small", "large"] };
+        static SIZE: ChoiceTypeEntry = ChoiceTypeEntry { module_path: "decl::ui", name: "Size", keys: &["small", "large"], default: "small" };
         static HOST_EDGES: [EdgeRef; 2] = [EdgeRef { name: "Pill", line: 3 }, EdgeRef { name: "Gauge", line: 4 }];
         let host_def = json!({
             "format": 3, "kind": "component", "name": "Host",
@@ -1052,7 +1119,7 @@ mod tests {
         let entry = |name: &'static str, def: Value| -> &'static DeclarativeEntry {
             Box::leak(Box::new(DeclarativeEntry { module_path: "decl::ui", name, json: leak(&def.to_string()) }))
         };
-        let parts = CatalogParts {
+        CatalogParts {
             components: vec![component("Host", &HOST_EDGES), component("Pill", &[]), component("Gauge", &[]), component("Odd", &[])],
             types: vec![&TAB],
             component_styles: vec![&STYLES],
@@ -1065,8 +1132,11 @@ mod tests {
             ],
             declarative: vec![entry("Host", host_def), entry("Odd", json!({ "format": 3, "kind": "component", "name": "Odd", "body": [] }))],
             ..Default::default()
-        };
-        let doc = parts.to_json();
+        }
+    }
+
+    fn catalog() -> ResolvedCatalog {
+        let doc = host_parts().to_json();
         assert_eq!(CatalogParts::from_json(&doc).unwrap().to_json(), doc, "the slices round-trip");
         ResolvedCatalog::build_from_json(&doc.to_string()).unwrap()
     }
@@ -1083,6 +1153,40 @@ mod tests {
         let kids = &def["body"][0]["children"];
         assert_eq!(kids[0], json!({ "id": "n1", "c": "decl::ui::Pill" }));
         assert_eq!(kids[1], json!({ "id": "n2", "c": "decl::ui::Gauge", "native": true }), "a native child is marked");
+    }
+
+    #[test]
+    fn a_definition_with_defaults_fills_what_rust_lets_a_caller_leave_out() {
+        let mut parts = host_parts();
+        let def = json!({
+            "format": 3, "kind": "component", "name": "Host", "body": [],
+            "props": [
+                { "name": "size", "type": { "choice_type": "Size" } },
+                { "name": "side", "type": { "choice_type": "ElementSide" } },
+                { "name": "title", "type": "text", "required": true },
+                { "name": "note", "type": "text", "optional": true },
+                { "name": "count", "type": "number", "default": { "number": 3 } },
+                { "name": "tab", "type": { "choice_type": "TabItem" } },
+                { "name": "lead", "type": "slot" }
+            ]
+        });
+        parts.declarative = vec![Box::leak(Box::new(DeclarativeEntry { module_path: "decl::ui", name: "Host", json: leak(&def.to_string()) }))];
+        let cat = ResolvedCatalog::build_from_json(&parts.to_json().to_string()).unwrap();
+        let host = *cat.entries().iter().find(|e| e.name == "Host").unwrap();
+        let read = cat.declarative_definition(host).unwrap();
+        assert_eq!(read["props"][2], json!({ "name": "title", "type": "text" }), "the format has no `required`");
+        assert_eq!(read["props"][0].get("default"), None);
+        let bare = json!({ "format": 3, "kind": "component", "name": "Host", "body": [] });
+        let mut none = host_parts();
+        none.declarative = vec![Box::leak(Box::new(DeclarativeEntry { module_path: "decl::ui", name: "Host", json: leak(&bare.to_string()) }))];
+        let none = ResolvedCatalog::build_from_json(&none.to_json().to_string()).unwrap();
+        let bare_host = *none.entries().iter().find(|e| e.name == "Host").unwrap();
+        assert_eq!(none.declarative_definition_with_defaults(bare_host), Some(bare), "no props, no key");
+
+        let filled = cat.declarative_definition_with_defaults(host).unwrap();
+        let defaults: Vec<Option<&Value>> = filled["props"].as_array().unwrap().iter().map(|p| p.get("default")).collect();
+        let (small, below, three) = (json!({ "choice": "small" }), json!({ "choice": "below" }), json!({ "number": 3 }));
+        assert_eq!(defaults, [Some(&small), Some(&below), None, None, Some(&three), None, None]);
     }
 
     #[test]

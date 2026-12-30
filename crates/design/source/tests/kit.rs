@@ -50,7 +50,7 @@ fn every_kit_declarative_component_reads_as_its_compiled_catalog_has_it() {
         if !["idea_ui", "idea_ui_layout"].contains(&krate) {
             continue;
         }
-        let Some(want) = compiled.declarative_definition(entry) else { continue };
+        let Some(want) = compiled.declarative_definition_with_defaults(entry) else { continue };
         seen += 1;
         let full = format!("{}::{}", entry.module_path, entry.name);
         let found = source.component(&format!("{krate}::{}", entry.name)).unwrap_or_else(|| panic!("{full} isn't read"));
@@ -95,6 +95,25 @@ fn every_kit_definition_passes_the_check_with_its_librarys_tokens() {
     // idea-ui-layout's own theme ships no design data (WP-X8c reads it).
     unread.retain(|token, _| !token.starts_with("layout-"));
     assert!(unread.is_empty(), "{unread:?}");
+}
+
+/// A design may leave out what Rust may: a prop with no `default` of its own
+/// that isn't `#[prop(required)]` starts from its type's `Default`.
+#[test]
+fn a_kit_prop_left_out_has_its_types_default() {
+    use design_model::v3::Literal;
+    let catalog = read();
+    let default = |path: &str, prop: &str| {
+        let def = catalog.component(path).unwrap().definition.as_ref().unwrap();
+        def.prop(prop).unwrap_or_else(|| panic!("{path} has no {prop}")).default.clone()
+    };
+    let choice = |key: &str| Some(Literal::Choice(key.into()));
+    assert_eq!(default("idea_ui::Divider", "axis"), choice("horizontal"), "a sheet axis");
+    assert_eq!(default("idea_ui::Spinner", "size"), choice("small"));
+    assert_eq!(default("idea_ui::Link", "target"), choice("auto"), "a framework enum");
+    assert_eq!(default("idea_ui::Link", "label"), Some(Literal::Text(String::new())));
+    // What the catalog gives a `ToneRef` prop.
+    assert_eq!(idea_ui::ToneRef::default().key(), "primary");
 }
 
 /// What `design_generate` writes for a placed component.

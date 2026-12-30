@@ -314,7 +314,10 @@ pub fn derive_prop_control(input: TokenStream) -> TokenStream {
                     .unwrap_or_else(|_| runtime_macros_declarative::design_manifest::snake_case(v))
             })
             .collect();
-        mcp_emit::choice_type(&ty_str, &choice_keys)
+        // `derive(Default)`'s variant. A hand-written `Default` is code, and
+        // leaves it empty.
+        let default = data.variants.iter().position(|v| v.attrs.iter().any(|a| a.path().is_ident("default")));
+        mcp_emit::choice_type(&ty_str, &choice_keys, default.map_or("", |i| &choice_keys[i]))
     };
     #[cfg(not(feature = "catalog"))]
     let catalog = TokenStream::new();

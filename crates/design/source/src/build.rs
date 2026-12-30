@@ -163,7 +163,7 @@ fn component(
     let mut errors: Vec<String> = Vec::new();
     let mut definition = None;
     if declarative {
-        match catalog.declarative_definition(entry) {
+        match catalog.declarative_definition_with_defaults(entry) {
             Some(json) => match define(json, names) {
                 Ok(def) => definition = Some(def),
                 Err(e) => errors.push(e),
@@ -237,7 +237,8 @@ fn component(
     }
 }
 
-/// The catalog's definition with every component and function named as a
+/// The catalog's definition (each prop a caller may leave out having its
+/// type's default) with every component and function named as a
 /// design names them.
 fn define(json: Json, names: &Names) -> Result<Definition, String> {
     // As text: the model's ordered maps keep a document's order.

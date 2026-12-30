@@ -454,13 +454,14 @@ mod emission_tests {
     /// and under `catalog` registers its keys.
     #[test]
     fn prop_control_registers_its_choice_keys() {
-        let out: String = crate::derive_prop_control(quote! { pub enum Tone { Neutral, Danger } })
-            .to_string()
-            .chars()
-            .filter(|c| !c.is_whitespace())
-            .collect();
+        let derive = |item: proc_macro2::TokenStream| -> String {
+            crate::derive_prop_control(item).to_string().chars().filter(|c| !c.is_whitespace()).collect()
+        };
+        let out = derive(quote! { pub enum Tone { Neutral, Danger } });
         assert!(out.contains("declarative::DeclarativeChoiceforTone"), "{out}");
-        assert!(out.contains(r#"ChoiceTypeEntry{module_path:module_path!(),name:"Tone",keys:&["neutral","danger"]"#), "{out}");
+        assert!(out.contains(r#"ChoiceTypeEntry{module_path:module_path!(),name:"Tone",keys:&["neutral","danger"],default:"""#), "{out}");
+        let out = derive(quote! { pub enum Tone { Neutral, #[default] Danger } });
+        assert!(out.contains(r#"keys:&["neutral","danger"],default:"danger""#), "{out}");
     }
 }
 
@@ -540,15 +541,17 @@ pub(crate) fn declarative(
 }
 
 /// A `#[derive(PropControl)]` enum's `ChoiceTypeEntry`: its keys, which is
-/// how the catalog lists a choice prop's keys (D-18).
+/// how the catalog lists a choice prop's keys (D-18), and its `#[default]`
+/// variant's ("" for none).
 #[cfg_attr(not(feature = "catalog"), allow(dead_code))]
-pub(crate) fn choice_type(name: &str, keys: &[String]) -> TokenStream2 {
+pub(crate) fn choice_type(name: &str, keys: &[String], default: &str) -> TokenStream2 {
     quote! {
         ::runtime_core::__mcp::inventory::submit! {
             ::runtime_core::__mcp::ChoiceTypeEntry {
                 module_path: module_path!(),
                 name: #name,
                 keys: &[ #(#keys),* ],
+                default: #default,
             }
         }
     }

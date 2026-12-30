@@ -125,6 +125,30 @@ fn a_project_reads_across_files_crates_and_a_renamed_dependency() {
     assert_eq!((krate("store_ui").version.as_str(), krate("store_ui").direct), ("1.2.0", true));
 }
 
+/// Only a prop Rust insists on is needed: the rest start from their type's
+/// `Default`, where the source says what it is.
+#[test]
+fn a_prop_is_required_only_when_rust_requires_it() {
+    let f = Fixture::new();
+    f.write(
+        "app/src/ui/badge.rs",
+        "/// A size.\n#[derive(PropControl, Default)]\npub enum BadgeSize { Sm, #[default] Lg }\n#[derive(PropControl)]\npub enum Kind { A, B }\n\
+         #[component(declarative)]\npub fn Badge(#[prop(required)] title: String, #[prop(required)] kind: Kind, size: BadgeSize, count: i32, \
+         live: bool, tags: Vec<String>, tone: ToneRef, other: Kind) -> Element { ui! { view() } }\n",
+    );
+    let s = f.reader().read();
+    let badge = definition(&s, "app::Badge");
+    let needed: Vec<&str> = badge.props.iter().filter(|p| p.required()).map(|p| p.name.as_str()).collect();
+    // `Kind` marks no default, so nothing in the source says what `other` is.
+    assert_eq!(needed, ["title", "kind", "other"]);
+    let default = |name: &str| serde_json::to_value(&badge.prop(name).unwrap().default).unwrap();
+    assert_eq!(default("size"), serde_json::json!({"choice": "lg"}));
+    assert_eq!(default("count"), serde_json::json!({"number": 0}));
+    assert_eq!(default("live"), serde_json::json!({"bool": false}));
+    assert_eq!(default("tags"), serde_json::json!({"list": []}));
+    assert_eq!(default("tone"), serde_json::json!({"tone": "primary"}));
+}
+
 /// A Rust component is known by its props, those the format has with their
 /// types.
 #[test]
