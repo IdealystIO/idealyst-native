@@ -3722,7 +3722,7 @@ dependencies = [
 
 [[package]]
 name = "design-mcp"
-version = "6.0.1"
+version = "6.1.0"
 dependencies = [
  "anyhow",
  "base64",

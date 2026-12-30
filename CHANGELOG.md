@@ -11,6 +11,14 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **`design-mcp` opens the live preview in your browser** (`design-mcp`;
+  #4235). The session that starts the project's preview server opens the page
+  once, in the default browser; before, it only ended results with the link.
+  A headless or scripted run should pass `--no-open` or set
+  `DESIGN_MCP_OPEN=off`; the preview itself stays on. Turning the preview off
+  (`--no-preview`, `DESIGN_MCP_PREVIEW=off`) opens nothing, and `serve` never
+  opens a browser.
+
 - **`design_edit` writes what an op adds in the order sent** (`design-mcp`,
   `idealyst-cli`; #4203). A record type's fields, a sheet and its axes
   arrived sorted by name. `design-mcp` now turns on `serde_json`'s
@@ -8048,6 +8056,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   nested expressions stay rust-analyzer's.
 
 ### Fixed
+
+- **Text in a new design project no longer draws wrapped lines on top of each
+  other** (`design-mcp`). The starter theme set `type-body-line` to 1.45, but
+  `line_height` is in points; it is now 22. Only newly written starter themes
+  change: in an existing one, edit `design/themes/*.theme.json` and set
+  `type-body-line` to 22.
 
 - **A `Select` or `Autocomplete` with live `options` no longer logs a
   `staged-read` warning as it mounts** (`idea-ui` patch; #4196). It published
