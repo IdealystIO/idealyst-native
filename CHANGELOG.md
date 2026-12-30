@@ -8290,6 +8290,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A remote bundle can no longer grow the app's memory with token names**
+  (`runtime-shared`, feature `remote-serde`; #4301). Decoding a bundle's
+  styles copied every new token name it sent for the life of the process, and
+  resolving one added a token signal that was never freed. A name the app
+  registered now decodes to the app's own string. Up to 4096 other names of
+  at most 256 bytes are kept; past that a name decodes as its fallback value.
+
 - **A branch's bindings no longer run on the state that closes the branch**
   (`runtime-world`; #4254). In `if user.get().is_some() { text {
   user.get().unwrap().name } }`, setting `user` to `None` ran the text binding

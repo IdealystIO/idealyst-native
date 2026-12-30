@@ -43,6 +43,30 @@ fn interned_token_names_are_shared_not_leaked_per_decode() {
 }
 
 #[test]
+fn a_token_name_the_app_registered_decodes_to_the_apps_own_string() {
+    static HOST_NAME: &str = "color.host-registered";
+    runtime_shared::install_tokens(&[runtime_shared::TokenEntry {
+        name: HOST_NAME,
+        value: runtime_shared::TokenValue::Color(Color("#123456".into())),
+    }]);
+    let json = r##"{"Token":{"name":"color.host-registered","fallback":"#000000"}}"##;
+    let decoded: Tokenized<Color> = serde_json::from_str(json).unwrap();
+    match decoded {
+        Tokenized::Token { name, .. } => {
+            assert_eq!(name.as_ptr(), HOST_NAME.as_ptr(), "no copy kept for a name the app owns")
+        }
+        other => panic!("token lost: {other:?}"),
+    }
+}
+
+#[test]
+fn regression_an_over_long_token_name_decodes_as_its_fallback() {
+    let json = format!(r##"{{"Token":{{"name":"{}","fallback":"#abcdef"}}}}"##, "n".repeat(4096));
+    let decoded: Tokenized<Color> = serde_json::from_str(&json).unwrap();
+    assert_eq!(decoded, Tokenized::Literal(Color("#abcdef".into())), "a bundle can't make the app keep a huge name");
+}
+
+#[test]
 fn variant_sets_round_trip() {
     let mut v = VariantSet::new();
     v.0.insert("tone".into(), "danger".into());

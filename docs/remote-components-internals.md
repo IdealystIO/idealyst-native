@@ -107,7 +107,11 @@ data:
 - **Styles keep token names.** A stylesheet crosses as its shape: its variant
   axes, and functions that live in the bundle. The app rebuilds the same sheet,
   so its state, breakpoint and container overlays work exactly as for a native
-  sheet. Token names resolve against the app's theme.
+  sheet. Token names resolve against the app's theme. A name the app has
+  registered decodes to the app's own string. Any other name is copied once and
+  kept for the life of the process, up to 4096 names of at most 256 bytes. Past
+  that, a style decodes the name as its fallback value, so bundles can't grow
+  the app's memory by sending new names.
 - **App components cross by name.** A stub sends only the props its call site
   set, by name. The app starts from its own defaults and overwrites those. A
   prop the app's version of the component doesn't have fails, naming it, rather

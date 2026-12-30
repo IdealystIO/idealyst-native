@@ -312,8 +312,12 @@ pub enum Tokenized<T> {
 /// Serde for `Tokenized`, for remote components (feature `remote-serde`):
 /// a bundle's style rules cross to the host app with their TOKEN NAMES
 /// intact, so the app's own theme resolves them — the bundle never needs the
-/// theme. A token name is `&'static str`; deserializing interns it (leaking
-/// once per distinct name — a set bounded by the app's token vocabulary).
+/// theme. A token name is `&'static str`, so a decoded name has to live for
+/// the rest of the process: a name the app registered decodes to the app's
+/// own string, and any other name is copied once into a capped set. The
+/// bundle chooses the names, so without
+/// the cap each new name a bundle sends would grow the app's memory, and each
+/// one it resolves would add a thread-lifetime token signal.
 #[cfg(feature = "remote-serde")]
 mod tokenized_serde {
     use super::Tokenized;
@@ -341,23 +345,111 @@ mod tokenized_serde {
         fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
             Ok(match Repr::<T>::deserialize(d)? {
                 Repr::Literal(v) => Tokenized::Literal(v),
-                Repr::Token { name, fallback } => Tokenized::Token { name: intern(&name), fallback },
+                Repr::Token { name, fallback } => match intern(&name) {
+                    Some(name) => Tokenized::Token { name, fallback },
+                    // Past the cap the name can't be kept. The fallback is
+                    // what an uninstalled token resolves to anyway; what the
+                    // style loses is a later install of that name.
+                    None => Tokenized::Literal(fallback),
+                },
             })
         }
     }
 
-    /// One `&'static str` per distinct token name, process-wide.
-    fn intern(name: &str) -> &'static str {
-        use std::collections::HashSet;
-        use std::sync::{Mutex, OnceLock};
-        static NAMES: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
-        let mut names = NAMES.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(n) = names.get(name) {
-            return n;
+    /// The most distinct names [`Interned`] keeps. An app's own theme is a
+    /// few hundred tokens at most, and names the app registered never count
+    /// (they decode to the app's string), so 4096 leaves room for many
+    /// bundles' own names while bounding what bundles can make a process
+    /// keep, together with [`MAX_DECODED_NAME_LEN`], to about 1 MiB of names
+    /// and 4096 token signals.
+    const MAX_DECODED_NAMES: usize = 4096;
+
+    /// The longest name, in bytes, [`Interned`] keeps. Token names are
+    /// dotted paths of a few words (`color.surface.raised`), so 256 bytes is
+    /// far past any real one.
+    const MAX_DECODED_NAME_LEN: usize = 256;
+
+    /// The `&'static str` for a decoded token name, or `None` when the name
+    /// can't be kept (see [`Interned::intern`]).
+    fn intern(name: &str) -> Option<&'static str> {
+        if let Some(registered) = super::registered_token_name(name) {
+            return Some(registered);
         }
-        let leaked: &'static str = Box::leak(name.to_string().into_boxed_str());
-        names.insert(leaked);
-        leaked
+        use std::sync::{Mutex, OnceLock};
+        static NAMES: OnceLock<Mutex<Interned>> = OnceLock::new();
+        NAMES.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner()).intern(name)
+    }
+
+    /// The token names decoded bundles brought that the app hadn't
+    /// registered, process-wide. Each is copied once and kept for the rest
+    /// of the process, because a `Tokenized` name is `&'static str`.
+    #[derive(Default)]
+    struct Interned {
+        names: std::collections::HashSet<&'static str>,
+        warned_full: bool,
+        warned_long: bool,
+    }
+
+    impl Interned {
+        /// `name`'s kept copy, made on first sight. `None` for a name over
+        /// [`MAX_DECODED_NAME_LEN`] bytes, or a new name once the set holds
+        /// [`MAX_DECODED_NAMES`]; each case is logged once per process.
+        fn intern(&mut self, name: &str) -> Option<&'static str> {
+            if let Some(kept) = self.names.get(name) {
+                return Some(kept);
+            }
+            if name.len() > MAX_DECODED_NAME_LEN {
+                if !std::mem::replace(&mut self.warned_long, true) {
+                    crate::log_warn!(
+                        "a decoded token name of {} bytes is over the {MAX_DECODED_NAME_LEN}-byte limit; \
+                         its style uses the fallback value",
+                        name.len()
+                    );
+                }
+                return None;
+            }
+            if self.names.len() >= MAX_DECODED_NAMES {
+                if !std::mem::replace(&mut self.warned_full, true) {
+                    crate::log_warn!(
+                        "decoded bundles have sent {MAX_DECODED_NAMES} token names the app's theme \
+                         doesn't define; new ones (first: {name:?}) use their fallback values"
+                    );
+                }
+                return None;
+            }
+            let kept: &'static str = Box::leak(name.into());
+            self.names.insert(kept);
+            Some(kept)
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn regression_a_bundle_cannot_grow_the_token_name_set_without_bound() {
+            let mut interned = Interned::default();
+            let kept: Vec<_> = (0..MAX_DECODED_NAMES + 10)
+                .map(|i| interned.intern(&format!("bundle.token-{i}")))
+                .collect();
+            assert!(kept[..MAX_DECODED_NAMES].iter().all(Option::is_some), "names under the cap are kept");
+            assert!(kept[MAX_DECODED_NAMES..].iter().all(Option::is_none), "names past the cap are refused");
+            assert_eq!(interned.names.len(), MAX_DECODED_NAMES);
+            assert_eq!(
+                interned.intern("bundle.token-0").map(str::as_ptr),
+                kept[0].map(str::as_ptr),
+                "a name kept before the cap filled still decodes to its copy"
+            );
+        }
+
+        #[test]
+        fn an_over_long_token_name_is_never_kept() {
+            let mut interned = Interned::default();
+            assert!(interned.intern(&"x".repeat(MAX_DECODED_NAME_LEN)).is_some());
+            assert!(interned.intern(&"x".repeat(MAX_DECODED_NAME_LEN + 1)).is_none());
+            assert_eq!(interned.names.len(), 1);
+        }
     }
 }
 
@@ -5461,6 +5553,17 @@ where
         r.borrow_mut().insert(name, sig);
     });
     Some(sig)
+}
+
+/// The app's own `&'static str` for a token name it registered
+/// (installed, or reached by a resolve), so decoding a remote style that
+/// names one keeps no copy of its own.
+#[cfg(feature = "remote-serde")]
+fn registered_token_name(name: &str) -> Option<&'static str> {
+    TOKEN_REGISTRY
+        .try_with(|r| r.try_borrow().ok()?.get_key_value(name).map(|(k, _)| *k))
+        .ok()
+        .flatten()
 }
 
 /// Debug-only warning when a token's installed `TokenValue` variant
