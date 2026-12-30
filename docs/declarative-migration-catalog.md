@@ -141,7 +141,8 @@ component is counted once, under its main blocker; many have several.
 
 | Class | Count | Components | What would unlock it |
 |---|---|---|---|
-| Keeps its own state, or writes a `Signal` the caller passes | 26 | Breadcrumbs, Calendar, RangeCalendar, Checkbox, Radio, RadioGroup, Tabs, Pagination, TablePager, GroupToggle, Select, DatePicker, DateTimePicker, DateRangePicker, DateInput, DateTimeInput, TimeInput, Autocomplete, SidebarToggle, SidebarItem, AppFrame, Flow, ListStates, AppShell, Drawer, TabBar | declarative signals (pass 2) |
+| Keeps its own state, or writes a `Signal` the caller passes | 21 | Breadcrumbs, Calendar, RangeCalendar, TablePager, GroupToggle, Select, DatePicker, DateTimePicker, DateRangePicker, DateInput, DateTimeInput, TimeInput, Autocomplete, SidebarToggle, SidebarItem, AppFrame, Flow, ListStates, AppShell, Drawer, TabBar | declarative signals (pass 2) |
+| Is controlled, but takes its value or list as a `Signal`, which it only reads | 5 | Checkbox, Radio, RadioGroup, Tabs, Pagination | a plain live prop (`bool` for `Signal<bool>`), a public type change; then each one's other gaps |
 | Needs hold of a real element: to focus it, anchor a popup to it, or handle its keys | 15 | Button, IconButton, Field, Textarea, Menu, MenuItem, SubMenu, Popover, Tooltip, HoverCard, ActionMenu, ActionMenuSurface, AdaptivePopover, ToolbarButton, ToolbarSearch | element handles as data; key actions that return an outcome (pass 2 and later) |
 | Computes a style from a prop, such as a free width, a colour or a column count | 15 | Typography, Icon, Image, Grid, Surface, Skeleton, FlowLine, EmailBody (mail), EmailContainer (mail), Section (mail), Heading (mail), Text (mail), Button (mail), Divider (mail), Spacer (mail) | style values bound to a prop |
 | Is driven by dragging, animation or measuring | 13 | Slider, Switch, Modal, Progress, Collapsible, Accordion, ColumnResizeHandle, ResizeHandle, SplitView, TabsFit, ToolbarTabs, Page, PinnedPane | drag, animation and measuring forms (pass 3 and later) |
@@ -169,7 +170,7 @@ is the only one for Grid, FlowLine and six of the eight mail components.
 | Tooltip | `components/tooltip.rs` | 44 / 17, type named | `needs_signals`, `handle`, `event_returns_value`, `borrowed_event`, `code_expression` | TooltipIntent::new holds the open signal, delay timers and a warm window shared by all tooltips. | declarative signals; a timer primitive; element handles as data. |
 | MenuItem | `components/menu.rs` | 40 / 16 | `needs_signals`, `handle`, `code_expression`, `sheet_not_data` | The row keeps a local lit signal that press-drag and arrow keys set by reading its Ref's rect. | declarative signals; element handles as data; press-drag and roving-focus primitives. |
 | Modal | `components/modal.rs` | 32 / 19, struct call | `animation`, `handle`, `needs_signals`, `closure_child`, `code_expression`, `sheet_not_data` | sheet_slide is a public AnimatedValue<f32> prop, and the fade and slide run on AnimatedValues bound to Refs, driven by an effect. | declarative animation (enter and exit driven by open); element handles as data; an animator as data for sheet_slide; viewport and safe-area sizes. |
-| Checkbox | `components/checkbox.rs` | 31 / 15, type named | `needs_signals`, `event_returns_value`, `borrowed_event`, `sheet_not_data`, `code_expression` | The public value prop is a Signal<bool>, which the subset refuses. | declarative signals for the Signal prop; a tap on a plain view as data; WP-Y2; a data form for the touch floor. |
+| Checkbox | `components/checkbox.rs` | 31 / 15, type named | `needs_signals`, `event_returns_value`, `borrowed_event`, `sheet_not_data`, `code_expression` | `value` is a `Signal<bool>` prop, which the subset refuses though it is only read; the label toggles through a tap on a plain view; the tone fills come from an `extend` hook. | `value` as a plain live `bool` (a type change); a tap on a plain view as data; WP-Y2; a data form for the touch floor. |
 | Select | `components/select.rs` | 31 / 22, type named | `needs_signals`, `handle`, `animation`, `code_expression`, `sheet_not_data` | open and sheet_open are local signals and the menu anchors to a Ref. | declarative signals; element handles as data; declarative rotation; a viewport condition. |
 | Alert | `components/alert.rs` | 29 / 15 | `sheet_not_data`, `choice_not_enumerable`, `code_expression` | `close: AlertClose` carries an element or a closure in its variants, and `auto_glyph` picks an icon by calling a function on the tone key. | WP-Y2; data forms for `AlertIcon` and `AlertClose`; a tone to icon lookup. |
 | Progress | `components/progress.rs` | 28 / 12 | `needs_signals`, `handle`, `animation` | Local signals, timers, a `Ref` and an `AnimatedValue` sweep; the fill width is `value * 100%`. | signals; timers; declarative animation; style values bound to a prop. |
@@ -296,9 +297,11 @@ Its hand table should change in these places:
 
 - **MenuLabel, MenuSeparator:** "a rewrite only" is wrong. They share
   `MenuStyles`, which isn't data as a whole.
-- **Checkbox, Switch, Tabs, Collapsible, Accordion:** "uncontrolled" is
-  imprecise. The host owns the value and passes a `Signal`, which the
-  component writes; the subset refuses `Signal` props.
+- **Checkbox, Switch, Tabs, Collapsible:** "uncontrolled" is wrong. They
+  hold no checked, active or open value: the host does, and gets
+  `on_change`. The refused part is a prop typed `Signal`, which they only
+  read. A plain live prop would do, but that changes a public type (rule
+  1). Accordion does write its `Signal`.
 - **TimeInput:** it has no `open`, `date_part` or `time_part`.
 - **Popover, Select, MenuItem:** they need more than signals, as listed
   above.
