@@ -1,0 +1,205 @@
+# Review of adaptive presentation (#4302), WP-1 to WP-4
+
+Reviewed 2026-12-30 against
+[spec 4302](../4302-adaptive-presentation.md) 0.3.3. Commits: WP-1
+25d730997 (#4303), WP-2 645ae6cbb (#4304), WP-3 b7380b42a (#4305), WP-4
+d12c2a5a1 (#4306).
+
+**Verdict: ready.** No rework packages. The review found two bugs in how
+Back reaches a stack and fixed both here. T-20, the checks on real devices,
+still waits for Nicho, and one gap in the spec needs a decision (see Spec
+changes needed).
+
+## Conformance
+
+### Business rules
+
+| ID | Verdict | Note |
+|---|---|---|
+| BR-1 | Met | Width only, through the breakpoint table. Default `Lg`, `.wide_from` per route |
+| BR-2 | Met | With no presentation the plain stack code runs. The root is a base in `plan()` |
+| BR-3 | Met | T-2 compares the native calls with a plain stack's |
+| BR-4 | Met | `plan()` groups by presenter identity |
+| BR-5 | Met | T-10 |
+| BR-6 | Met | Both retentions, T-1 |
+| BR-7 | Met | T-1, T-18, and `navigator_kept_screens.rs` for portals |
+| BR-8 | Met | T-3 on the recording host, T-15 in a browser. On iOS and Android, T-20 |
+| BR-9 | Met | T-3 sees no URL-sync call |
+| BR-10 | Met | T-5 |
+| BR-11 | Met | Back pops one, Escape and close take the surface. System Back had no test; added |
+| BR-12 | Met as written | Links and `show` hold too (D-18). The bar's back arrow isn't in the rule and ignores the lock (Spec changes needed) |
+| BR-13 | Met | T-9, both halves |
+| BR-14 | Met after fixes | Findings 1 and 2 |
+| BR-15 | Met | T-6 |
+| BR-16 | Met | T-6, modal and not |
+| BR-17 | Met | T-7, T-13 |
+| BR-18 | Met | T-8 |
+| BR-19 | Met | Web in a browser (T-15). iOS, Android and macOS by reading and compiling; T-20 |
+| BR-20 | Met | T-17. macOS portals have no focus trap, as section 4 says |
+| BR-21 | Met | `UiLabels::{close, back}` and per-presenter labels |
+| BR-22 | Met | T-11 |
+| BR-23 | Met | T-12. Also fixes reloads of ordinary pushed screens |
+| BR-24 | Met | T-14 |
+
+### Use cases
+
+| ID | Verdict | Note |
+|---|---|---|
+| UC-1 | Met | T-1, T-9, T-15 |
+| UC-2 | Met | T-2, T-4 for the locked detail. Native gestures: T-20 |
+| UC-3 | Met | T-7, T-18, T-6 for J/K |
+| UC-4 | Met | T-3, T-15. Rotation on an iPad: T-20 |
+| UC-5 | Met | T-11, T-12, T-14 |
+| UC-6 | Met | T-4, T-7, T-17 |
+| UC-7 | Met | T-3 keeps the nested stack. That Back takes its steps first had no test; added |
+| UC-8 | Met | T-4, and `a_locked_screen_keeps_the_surface_open` for the ready-made presenters |
+| UC-9 | Met | The core tests' presenter is an author's own |
+
+### Data, API and design
+
+| ID | Verdict | Note |
+|---|---|---|
+| DB-1 | Met | The form is worked out in `plan()`, never stored |
+| DB-2 | Met | `Surface` in `present.rs` |
+| DB-3 | Met | No new field in the tag |
+| DB-4 | Met | `CODEC_VERSION` 35, `HANDLE_CALL_LEVEL` 7. The changelog didn't say so; added |
+| API-1 | Met | |
+| API-2 | Met | Both error cases have tests |
+| API-3 | Met | |
+| API-4 | Met | |
+| API-5 | Met | |
+| API-6 | Met | Robot `visible` and its `depth` check have a test under the `robot` feature |
+| API-7 | Met | |
+| API-8 | Met | Off-device; T-20 for the native side |
+| API-9 | Met | |
+| API-10 | Met | Leading is left and Trailing right (0.3.3) |
+| UI-1 to UI-3 | Met | Sizes, motion, roles and slots read against section 5. Not looked at on a screen |
+
+### Tests
+
+| ID | Verdict | Where |
+|---|---|---|
+| T-1 to T-5, T-7, T-10 | Met | `navigator_presentation.rs` |
+| T-6 | Met | `navigator_kept_screens.rs`, `a_screen_beneath_a_presented_one_stays_on_show` |
+| T-8 | Met | stack SDK `tests/navigator.rs` |
+| T-9 | Met | Unit half by WP-1. Browser half written in this review: `one_escape_closes_the_menu_then_the_region` |
+| T-11 | Met | `inbound_links.rs` |
+| T-12, T-13 | Met | `newcore_url_sync.rs`. On the suite's history fake, so entry counts stand in for `history.length` |
+| T-14 | Met | stack SDK `ssr.rs` and `hydration_web.rs` |
+| T-15 | Met | Written in this review: `focus_returns_to_the_row_when_the_detail_closes`, `a_field_keeps_focus_and_selection_across_a_crossing`, each for a region and a trapping dialog |
+| T-16 | Partial | The off-device half passes: iOS `stack_policy`, `walker_ports`, and the native container tests here. The device half is in T-20 |
+| T-17, T-18 | Met | `idea-ui-nav/tests/present.rs` |
+| T-19 | Met | stream-spike `remote_attr.rs` |
+| T-20 | Not run | Waits for Nicho and a free device |
+
+### Work packages, decisions and section 6
+
+| ID | Verdict | Note |
+|---|---|---|
+| WP-1 | Met | Its new portal methods weren't in the capability coverage list (finding 4) |
+| WP-2 | Met | |
+| WP-3 | Met | Bar the nested-stack limit it wrote into `accessibility.md` (finding 2) |
+| WP-4 | Partial | `lint_project` is clean on `present/` and the recipes. It still warns on older code in files the WP touched (`modal.rs`, nav-showcase). Accepted: that code isn't part of this feature |
+| D-1 to D-18 | Met | Each one is followed in the code |
+| Security and privacy | Met | Params stay parsed by the route. Each screen reads its own query |
+| Performance | Met | No surface, breakpoint read or key listener without a presentation |
+| Logging | Met | One warning, for a presenter with no outlet |
+| Rollout, existing users | Met | The changelog names the breaking fields and what changes for apps that present nothing |
+| Docs | Met | Every file section 6 names was updated |
+
+Extra: nothing out of scope. The files outside Owns are in the WP reports
+and approved.
+
+## Findings
+
+All fixed in this review. The tests for findings 1 to 3 failed before their
+fixes.
+
+1. **Medium. `handlers/navigator/present.rs`, `presented_native_pop`: a
+   native back over several screens popped the wrong number (BR-14).** The
+   native container reports each popped screen before the flush runs any,
+   and each report counted from the stack as it was before the first.
+   - Failing case: list, three settings screens, a detail over the last. A
+     back over two screens (iOS's back-button menu) left the list, not the
+     first settings screen. Passing a screen that a surface lies over left
+     one screen too many.
+   - Fix: it counts from the stack with the queued commands applied.
+   - Tests: `regression_a_native_back_over_two_screens_pops_two`,
+     `regression_a_native_back_past_a_covered_surface_pops_to_the_root`.
+2. **Medium. `handlers/navigator.rs`, `StackBackFallback`, and
+   `back_override`: a stack nested in the screen beneath took system Back
+   (BR-11, BR-14).** It had registered last, so Back popped a screen under
+   the open detail and the detail stayed. `accessibility.md` recorded this
+   as a limit. The same order let a stack or swap history in a hidden tab
+   take Back, which is older than this feature.
+   - Fix: a navigator whose enclosing screen isn't in front passes Back on.
+     Beneath a surface, a native container hands it to the topmost surface.
+   - Tests: `regression_system_back_closes_a_detail_over_a_nested_stack`,
+     `regression_a_native_stack_beneath_a_detail_gives_it_back`,
+     `regression_a_stack_in_a_hidden_tab_leaves_system_back_alone`. The
+     native one is checked off-device only.
+3. **Low. `host-mock`, `forget_handlers` kept portals' Back handlers**, so
+   leak checks saw a presented screen as leaked. Cleared, with
+   `regression_forget_handlers_drops_portal_back_handlers`. The spike test no
+   longer clears them by hand.
+4. **Low. `capability-coverage` failed.** `save_focus`, `restore_focus` and
+   `set_portal_on_back` were in no list. `on_back` applies to Android only.
+   The focus pair is now a recorded gap on Linux, Windows and GPU, which
+   section 4's table already says.
+5. **Low. Tests missing:** T-9's browser half, T-15, and system Back through
+   a nested stack (UC-7). Written.
+6. **Low. The changelog** didn't say that remote bundles and apps must be
+   rebuilt together, or that a link puts its parent beneath it. Added.
+7. **Low. The recipe check failed** on `CHECKED_AGAINST_IDEA_UI` (30, now
+   35) and on `crates/mcp/README.md`, which had lost the names of 13 of the
+   14 skills, not only `principles`. Both older than this feature.
+8. **Nit.** `Presented::chrome` warned as unused in builds without `remote`,
+   and T-13's comment cited BR-24 for BR-17.
+
+**Left as they are**
+
+- Reopening a detail from the keyboard while the last one is still playing
+  its exit can save the leaving surface's close button as the place to
+  return focus to. It needs a press within 240 ms, and focus then falls to
+  the page.
+- VoiceOver always has focus on something, so iOS can't tell that a person
+  moved on. `accessibility.md` says so.
+
+## Verification
+
+Run once, on a snapshot of 96ee9533a plus this review's changes, because
+another session's edits kept the shared tree from compiling.
+
+| What | Result |
+|---|---|
+| runtime-vocabulary, stack-navigator, swap-navigator, host-mock | 1185 passed |
+| runtime-vocabulary with `robot` | 1156 passed |
+| idea-ui, idea-ui-nav | 1086 passed |
+| mcp-catalog, mcp-design-server, recipe check | 113 passed |
+| stream-spike `remote_attr` | 39 passed |
+| backend-android-mobile, ios-navigator-helpers, backend-ssr | 444 passed |
+| scene-parity, capability-coverage | 58 passed, after finding 4 |
+| Browser: backend-web | 358 passed, T-9, T-12, T-13 and T-15 among them |
+| Browser: stack-navigator `hydration_web` | 2 passed, T-14 |
+| `cargo check` for the iOS simulator, Android and macOS | clean |
+| `lint_project` on `present/` and the recipes | clean |
+
+Not run: anything on a device, simulator or emulator, and any look at the
+presenters on a screen. The rest of stream-spike (#4315) and the
+remote-loopback panic (#4313) are filed apart.
+
+## Rework
+
+None.
+
+## Spec changes needed
+
+- **BR-12, BR-18 and API-6: the bar's back arrow over a locked detail.** With
+  an inline region open over a pushed list, the list's back arrow still
+  works. API-6 says it removes the base and everything above it, and BR-12
+  doesn't list it, so it drops a detail that locks Back and any unsaved work
+  in it. D-18 exists to prevent that for a row press. Suggested rule: while
+  the front screen locks Back, the arrow does nothing.
+- **T-20** should add: Android Back over a detail whose list screen holds a
+  stack of its own, and iOS's back-button menu over two screens with a
+  detail open (findings 1 and 2).

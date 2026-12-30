@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | Implementing |
-| Version | 0.3.3 |
+| Status | Built and [reviewed](reviews/4302-adaptive-presentation.md). Open: T-20 on devices, and the bar's back arrow over a locked detail |
+| Version | 0.3.4 |
 | Author | Adaptive presentation spec session (Opus), 2026-12-30 |
 | LumiTask | [#4302](https://lumitask.app/lumi/idealyst/t/4302) |
 | Design | Section 5, UI-1 to UI-3. [Mockups](https://claude.ai/artifact/JLoQ6YMFMCxPsohAfeh5Ak), private to Nicho |
@@ -974,3 +974,6 @@ No open questions.
   Status Implementing.
 - 0.3.3 2026-12-30: API-10 says Leading is left and Trailing right, since the
   framework has no reading direction (WP-4 question).
+- 0.3.4 2026-12-30: reviewed, verdict ready, no rework packages. The rules
+  didn't change. The review suggests one for the bar's back arrow over a
+  detail that locks Back.
