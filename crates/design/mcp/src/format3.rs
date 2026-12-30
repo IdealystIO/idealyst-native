@@ -807,7 +807,11 @@ pub fn starter_tokens() -> TokenSet {
 }
 
 /// The theme `design_new` writes beside [`starter_tokens`]: light and dark
-/// modes over shared sizes, following the OS.
+/// modes over shared sizes, following the OS. `type-body-line` is a
+/// `line_height`, which the framework reads in points (idea-ui's body text
+/// uses `line_height: 24.0`), not a multiple of the font size: 22 is about
+/// 1.45 × the 15pt body size. A multiplier here gave 1.45pt lines and
+/// wrapped text drawn on top of itself.
 pub fn starter_theme() -> Theme {
     Theme::load(
         &json!({
@@ -816,7 +820,7 @@ pub fn starter_theme() -> Theme {
                 "spacing-xs": {"px": 4}, "spacing-sm": {"px": 8}, "spacing-md": {"px": 12},
                 "spacing-lg": {"px": 16}, "spacing-xl": {"px": 24},
                 "radius-sm": {"px": 4}, "radius-md": {"px": 8}, "radius-pill": {"full": true},
-                "type-body-size": {"px": 15}, "type-heading-size": {"px": 28}, "type-body-line": {"number": 1.45}
+                "type-body-size": {"px": 15}, "type-heading-size": {"px": 28}, "type-body-line": {"number": 22}
             },
             "modes": {
                 "light": { "scheme": "light", "tokens": {
@@ -1010,6 +1014,17 @@ pub fn generate(project: &Project, path: &str, options: &design_codegen::v3::Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The starter theme's body line height is a `line_height` in points,
+    /// at least the body font size. It was 1.45, a CSS-style multiplier, so
+    /// a paragraph using it drew every wrapped line over the one before.
+    #[test]
+    fn starter_body_line_is_points_not_a_multiplier() {
+        let theme: Json = serde_json::from_str(&starter_theme().save()).unwrap();
+        let line = theme["tokens"]["type-body-line"]["number"].as_f64().unwrap();
+        let size = theme["tokens"]["type-body-size"]["px"].as_f64().unwrap();
+        assert!(line >= size, "type-body-line {line} is shorter than the {size}pt body text");
+    }
 
     fn project(files: &[(&str, Json)]) -> (tempfile::TempDir, Project) {
         let dir = tempfile::tempdir().unwrap();

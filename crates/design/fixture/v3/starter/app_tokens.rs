@@ -79,7 +79,7 @@ pub fn default_light() -> AppTokens {
         r#type: AppTokensType {
             body_size: Length::Px(15.0),
             heading_size: Length::Px(28.0),
-            body_line: 1.45,
+            body_line: 22.0,
         },
     }
 }
@@ -112,7 +112,7 @@ pub fn default_dark() -> AppTokens {
         r#type: AppTokensType {
             body_size: Length::Px(15.0),
             heading_size: Length::Px(28.0),
-            body_line: 1.45,
+            body_line: 22.0,
         },
     }
 }

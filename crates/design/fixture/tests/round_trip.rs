@@ -517,7 +517,7 @@ fn g7_the_starter_token_set_generates_a_module_that_compiles() {
     use runtime_vocabulary::glue::{TokenTheme, Tokens};
     let light = default_light();
     assert_eq!(light.r#type.body_size, Length::Px(15.0));
-    assert_eq!(light.r#type.body_line, 1.45);
+    assert_eq!(light.r#type.body_line, 22.0);
     assert_eq!(default_dark().color.surface.0, "#171A20");
     let names = AppTokens::NAMES;
     assert!(names.contains(&"type-body-size") && names.contains(&"type-body-line"), "{names:?}");

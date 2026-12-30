@@ -484,7 +484,10 @@ tokens and their kinds, grouped, and is what styles may reference.
   (`g7_the_starter_token_set_generates_a_module_that_compiles`).
 
 **Theme** (`design/themes/<name>.theme.json`): values for the token set,
-with modes.
+with modes. A `line_height` token such as `type-body-line` is in points,
+like every `line_height`, so this example's 22 is about 1.45 × its 15pt
+body size; a multiplier like 1.45 would draw wrapped lines on top of each
+other.
 
 ```json
 {
@@ -495,7 +498,7 @@ with modes.
     "spacing-xs": {"px": 4}, "spacing-sm": {"px": 8}, "spacing-md": {"px": 12},
     "spacing-lg": {"px": 16}, "spacing-xl": {"px": 24},
     "radius-sm": {"px": 4}, "radius-md": {"px": 8}, "radius-pill": {"full": true},
-    "type-body-size": {"px": 15}, "type-heading-size": {"px": 28}, "type-body-line": {"number": 1.45}
+    "type-body-size": {"px": 15}, "type-heading-size": {"px": 28}, "type-body-line": {"number": 22}
   },
   "modes": {
     "light": { "scheme": "light", "tokens": {
