@@ -365,6 +365,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
             common,
             safe_area,
             preserves_focus,
+            keeps_keyboard,
             is_container,
             keyboard_avoid,
             on_touch,
@@ -415,6 +416,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                     preserves_focus: Some(value(conn, preserves_focus))
                         .filter(|v| !matches!(v, Value::Const(false)))
                         .map(Box::new),
+                    keeps_keyboard,
                     is_container,
                     keyboard_avoid: keyboard_avoid.map(|(behavior, animated)| {
                         Box::new(crate::prims::KeyboardAvoidProp {

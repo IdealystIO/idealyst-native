@@ -148,6 +148,7 @@ button(label = "Search".to_string(), on_click = move || {
 | a `button`, `pressable`, `link`, a link run of a styled text, a `toggle`, a `slider` or a native navigation bar's button | stays up, and the field keeps focus |
 | blank space, on the page or in a modal, sheet or popover | is dismissed: the field loses focus |
 | another text field | stays up, and focus moves there |
+| inside a `keeps_keyboard(true)` view | stays up |
 | inside a `preserves_focus(true)` view or pressable | stays up |
 
 `preserves_focus(true)` opts a region out of the blank-space dismissal: put
@@ -157,12 +158,20 @@ phone. It does on web and desktop, where pressing a control can take focus.
 
 A pressable whose role is `Role::Dialog` (a modal's card, which swallows
 taps) or that is hidden from assistive technology (a backdrop's hit area)
-counts as blank space. A view that only watches touches (`on_touch`) is not a
-control either. One that acts as a control marks itself
-`preserves_focus(true)`, as the labelled row of an idea-ui `Checkbox`, `Radio`
-or `Switch` does, so a tap on the label keeps the keyboard like a tap on the
-box, ring or track. On web and desktop the mark also means a click anywhere in
-that row, the box, ring or track included, leaves focus in the text field.
+counts as blank space.
+
+A view that only watches touches (`on_touch`) is not a control either. One
+that acts as a control marks itself `keeps_keyboard(true)`, as the labelled
+row of an idea-ui `Checkbox`, `Radio` or `Switch` does, so a tap on the
+label keeps the keyboard like a tap on the box, ring or track. The mark is
+read by iOS and Android only and fixed at mount.
+
+The two marks differ off the phone:
+
+| Mark | iOS, Android | Web, desktop |
+| --- | --- | --- |
+| `keeps_keyboard(true)` (`view`) | a tap inside keeps the keyboard | ignored: a press moves focus as usual, so a click on a checkbox row takes focus off the field |
+| `preserves_focus(true)` (`view`, `pressable`) | a tap inside keeps the keyboard | a press inside leaves focus in the field |
 
 The field's `on_blur` may return `BlurOutcome::Keep`, and then focus and
 keyboard stay.

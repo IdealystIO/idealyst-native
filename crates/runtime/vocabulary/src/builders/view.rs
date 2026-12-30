@@ -34,6 +34,7 @@ pub fn view() -> ViewBuilder {
             on_focus_change: None,
             on_file_drop: None,
             preserves_focus: None,
+            keeps_keyboard: false,
             is_container: false,
             keyboard_avoid: None,
             a11y: Default::default(),
@@ -148,6 +149,21 @@ impl ViewBuilder {
     /// A press inside this view keeps keyboard focus where it was. Live.
     pub fn preserves_focus(mut self, preserve: impl IntoValue<bool>) -> Self {
         self.prim.preserves_focus = Some(Box::new(preserve.into_value()));
+        self
+    }
+
+    /// This view acts as a control for the soft keyboard: on iOS and
+    /// Android a tap on it or anything in it leaves the keyboard up, as a
+    /// tap on a button does, where a tap on blank space dismisses it. Web
+    /// and desktop ignore it, so a press there moves focus as usual.
+    ///
+    /// For a view that handles a press itself (`on_touch`), such as a row
+    /// whose label toggles a checkbox. `button` and `pressable` are
+    /// controls already. [`preserves_focus`](Self::preserves_focus) also
+    /// keeps focus on web and desktop. Fixed at mount. See
+    /// `docs/keyboard.md`.
+    pub fn keeps_keyboard(mut self, keeps: bool) -> Self {
+        self.prim.keeps_keyboard = keeps;
         self
     }
 

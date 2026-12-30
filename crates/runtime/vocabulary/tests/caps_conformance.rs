@@ -134,6 +134,7 @@ fn primitive_ops_record() {
     let (mut m, s) = mock();
     let node = <HostMock as caps::ViewOps>::create_view(&mut m, &a11y());
 
+    <HostMock as caps::InputOps>::mark_keeps_keyboard(&mut m, &node);
     <HostMock as caps::InputOps>::mark_preserves_focus(&mut m, &node);
     <HostMock as caps::PressableOps>::create_pressable(&mut m, Rc::new(|| {}), &a11y());
     <HostMock as caps::TextOps>::update_text(&mut m, &node, "hi");
@@ -178,6 +179,7 @@ fn primitive_ops_record() {
         take(&s),
         vec![
             "create n0 view",
+            "mark_keeps_keyboard n0",
             "mark_preserves_focus n0",
             "create n1 pressable",
             "update_text n0 \"hi\"",

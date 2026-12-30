@@ -68,7 +68,7 @@ pub use payload_serde::{
 /// [`WireStyleRules`] carries every `StyleRules` property; the
 /// conversions on both ends are exhaustive destructures, so a new
 /// property cannot compile until it crosses (see `WireStyleRules`).
-pub const PROTOCOL_VERSION: u32 = 40;
+pub const PROTOCOL_VERSION: u32 = 41;
 
 
 /// Alias retained for code/docs that reference `WIRE_VERSION` rather
@@ -1075,6 +1075,12 @@ pub enum Command {
         node: NodeId,
         behavior: u8,
         animated: bool,
+    },
+
+    /// `view(keeps_keyboard = true)` (PROTOCOL_VERSION 41): the client
+    /// backend applies it to its own tap-outside keyboard dismissal.
+    MarkKeepsKeyboard {
+        node: NodeId,
     },
 
     // --- Styles ---

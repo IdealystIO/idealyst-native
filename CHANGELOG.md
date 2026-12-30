@@ -8432,9 +8432,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 - **Tapping the label of a `Checkbox`, `Radio` or `Switch` keeps the soft
   keyboard up** (`idea-ui` patch; #4319). On iOS and Android it dismissed the
-  keyboard, while a tap on the box, ring or track kept it. The labelled row is
-  now `preserves_focus`, so on web and desktop a click anywhere in it also
-  leaves focus in the text field.
+  keyboard, while a tap on the box, ring or track kept it. On web and desktop
+  a click in the row still moves focus, as for any checkbox.
+- **`view(keeps_keyboard = true)`** (#4319): on iOS and Android a tap on the
+  view, or anything in it, leaves the soft keyboard up, as a tap on a button
+  does. Web and desktop ignore it, unlike `preserves_focus`. It is for a view
+  that acts as a control through `on_touch`. New
+  `InputOps::mark_keeps_keyboard` and `ViewPrim::keeps_keyboard`; the remote
+  codec (`CODEC_VERSION` 36) and the runtime-server wire (`PROTOCOL_VERSION`
+  41, `Command::MarkKeepsKeyboard`) carry it. Levels: `runtime-vocabulary`,
+  `runtime-macros-expand`, `backend-ios-mobile`, `backend-android-mobile`,
+  `wire`, `dev-server` and `dev-client` minor; `mcp-catalog` and
+  `design-live` patch.
 
 - **`ui!` takes `on_back` on `overlay` and `anchored_overlay`**
   (`runtime-macros-expand` and `mcp-catalog` patch; #4326). The setter existed

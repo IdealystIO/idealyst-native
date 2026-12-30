@@ -2676,6 +2676,31 @@ fn regression_web_preserves_focus_lets_a_press_focus_a_text_field_inside_it() {
     );
 }
 
+/// #4319: the labelled Checkbox/Radio/Switch rows are `keeps_keyboard`, a
+/// phone-only mark. Web keeps the browser's focus move, so a click on the
+/// row takes focus off a text field, as a click on a checkbox does.
+#[wasm_bindgen_test]
+fn regression_4319_web_keeps_keyboard_leaves_the_focus_move() {
+    use runtime_vocabulary::caps::InputOps as _;
+
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let doc = web_glue::dom::window().unwrap().document().unwrap();
+
+    let row = doc.create_element("div").unwrap();
+    doc.body().unwrap().append_child(&row).unwrap();
+    backend.mark_keeps_keyboard(&row.clone().unchecked_into());
+
+    let init = web_glue::dom::PointerEventInit::new();
+    init.set_bubbles(true);
+    init.set_cancelable(true);
+    let ev = web_glue::dom::PointerEvent::new_with_event_init_dict("pointerdown", &init)
+        .expect("construct bubbling pointerdown");
+    row.dispatch_event(&ev).expect("dispatch pointerdown");
+
+    assert!(!ev.default_prevented(), "the focus move is pointerdown's default");
+}
+
 /// REGRESSION TEST.
 ///
 /// A node's tracked listeners must be DETACHED when its teardown record is

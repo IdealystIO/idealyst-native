@@ -49,6 +49,9 @@ pub struct ViewPrim {
     pub on_focus_change: Option<FocusWithinHandler>,
     pub on_file_drop: Option<Box<FileDropHandler>>,
     pub preserves_focus: Option<Box<Value<bool>>>,
+    /// The view acts as a control for the phones' blank-tap keyboard
+    /// dismissal — `InputOps::mark_keeps_keyboard`. Fixed at mount.
+    pub keeps_keyboard: bool,
     pub is_container: bool,
     /// `Some` for a `keyboard_avoiding_view`: the backend keeps this view's
     /// content clear of the soft keyboard (`SafeAreaOps::mark_keyboard_avoiding`).

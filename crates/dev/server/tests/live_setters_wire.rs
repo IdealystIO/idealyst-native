@@ -75,3 +75,19 @@ fn live_setters_cross_the_wire() {
         assert!(log.contains(op), "{op} did not reach the device backend:\n{log}");
     }
 }
+
+/// #4319: the phone's tap-outside dismissal is the client's, so the mark has
+/// to reach its backend, including a client that joins late.
+#[test]
+fn regression_4319_keeps_keyboard_crosses_the_wire() {
+    let recorder = WireRecordingBackend::new();
+    let _session = SceneSession::mount(&recorder, |_r| {}, || view().keeps_keyboard(true).build());
+
+    let shared: Rc<Shared> = Rc::new(Shared::default());
+    shared.verbose.set(true);
+    let (tx, _outbound) = mpsc::channel::<AppToDev>();
+    let mut client = WireBackend::new_with_shared(Rc::new(RefCell::new(HostMock::new(shared.clone()))), tx);
+    client.apply_batch(recorder.drain_commands()).expect("mount applies");
+    let log = shared.log.borrow().join("\n");
+    assert!(log.contains("mark_keeps_keyboard"), "{log}");
+}

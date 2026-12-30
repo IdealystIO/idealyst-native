@@ -131,6 +131,8 @@ pub struct SceneModel {
     /// `Create*` so a late-joining client re-applies the device inset
     /// (the opt-in is idempotent and resolved client-side).
     node_safe_area: HashMap<NodeId, Command>,
+    /// Per-node `MarkKeepsKeyboard`, replayed after `Create*`.
+    node_keeps_keyboard: HashMap<NodeId, Command>,
     /// Per-node `MarkKeyboardAvoiding`, replayed after `Create*` like the
     /// safe-area opt-in (the client observes its own keyboard).
     node_keyboard_avoid: HashMap<NodeId, Command>,
@@ -764,6 +766,9 @@ impl SceneModel {
             | Command::ApplyScrollViewSafeAreaInset { node, .. } => {
                 self.node_safe_area.insert(*node, cmd.clone());
             }
+            Command::MarkKeepsKeyboard { node } => {
+                self.node_keeps_keyboard.insert(*node, cmd.clone());
+            }
             Command::MarkKeyboardAvoiding { node, .. } => {
                 self.node_keyboard_avoid.insert(*node, cmd.clone());
             }
@@ -866,6 +871,7 @@ impl SceneModel {
         self.node_icon_anim.remove(&node);
         self.node_a11y.remove(&node);
         self.node_safe_area.remove(&node);
+        self.node_keeps_keyboard.remove(&node);
         self.node_keyboard_avoid.remove(&node);
         self.node_text_input_keyboard.remove(&node);
         self.node_content_sensitivity.remove(&node);
@@ -1152,6 +1158,9 @@ impl SceneModel {
         // none). Idempotent — replaying it just re-sets the same extra.
         for id in &node_ids {
             if let Some(cmd) = self.node_safe_area.get(id) {
+                out.push(cmd.clone());
+            }
+            if let Some(cmd) = self.node_keeps_keyboard.get(id) {
                 out.push(cmd.clone());
             }
             if let Some(cmd) = self.node_keyboard_avoid.get(id) {
@@ -1729,6 +1738,21 @@ mod tests {
             !model.snapshot_commands().iter().any(|c| matches!(c, Command::UpdateTextInputPlaceholderColor { .. })),
             "a released node's ink is dropped"
         );
+    }
+
+    /// #4319: a late-joining client gets the `keeps_keyboard` mark after
+    /// the node it marks, and a released node drops it.
+    #[test]
+    fn regression_4319_keeps_keyboard_replays_in_snapshot_after_create() {
+        let mut model = SceneModel::new();
+        let node = wire::NodeId(1);
+        model.apply(&Command::CreateView { id: node, a11y: Default::default() });
+        model.apply(&Command::MarkKeepsKeyboard { node });
+        model.apply(&Command::Finish { root: node });
+        let snap = model.snapshot_commands();
+        let create = snap.iter().position(|c| matches!(c, Command::CreateView { .. })).expect("create");
+        let mark = snap.iter().position(|c| matches!(c, Command::MarkKeepsKeyboard { .. })).expect("mark");
+        assert!(mark > create, "{snap:?}");
     }
 
     /// A late-joining client must get the text input's soft-keyboard hint:

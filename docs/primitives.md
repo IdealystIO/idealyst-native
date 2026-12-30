@@ -394,6 +394,13 @@ like a field: `click` and `focus` focus it, `key` runs its handlers, and
 | Linux (GTK) | the widget is focusable (a Tab stop), and a primary press on or inside it grabs focus; while it is the focus widget the window's app-level key controller steps aside and the view's capture-phase controller runs its handlers, then the app's `on_key` listeners; a prevented key stops there (no Escape for an overlay, no Tab move) | with `on_text` the view owns a `GtkIMMulticontext`: an unprevented key goes through `filter_keypress`, so a character arrives as `Typed` and a dead key's letter or an input method's commit as `Ime` (the preedit is held, not drawn); a line break is a key; Ctrl+V, Ctrl+Shift+V and Shift+Insert read the clipboard as `Paste` |
 | Windows | views have no HWNDs, so the backend holds the focus: a primary press on or inside the view focuses it (and takes focus back from a field), a field taking focus blurs it; while it is focused the host's message pump runs its handlers, then the app's `on_key` listeners, and a prevented key is never translated or dispatched (no Escape dismissal); the backend has no Tab traversal for any control, so the view is no Tab stop | an unprevented key's `WM_CHAR` is `Typed` (surrogate pairs joined, control characters stay keys), the character a dead key completes is `Ime`, an input method's result string (`WM_IME_COMPOSITION`, `GCS_RESULTSTR`) is one `Ime` event; Ctrl+V and Shift+Insert read the clipboard as `Paste` |
 
+**A view that stands in for a control — `keeps_keyboard`.** On iOS and
+Android a tap on blank space puts the soft keyboard away, and a view that
+only handles touches (`on_touch`) counts as blank. `view(keeps_keyboard =
+true)` makes a tap on it, or on anything in it, leave the keyboard up, as a
+tap on a button does. Web and desktop ignore it. `pressable` needs no mark.
+See [`keyboard.md`](keyboard.md#when-a-tap-dismisses-it).
+
 **A section a URL can scroll to — `anchor`.** `view(anchor = "team")`
 names the view, and `scroll_margin_top = px` leaves a gap above it when a
 `#team` URL scrolls to it. SSR and web write it as `id="team"`. See

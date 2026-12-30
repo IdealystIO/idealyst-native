@@ -440,6 +440,7 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
             common: common(p.test_id, p.style, p.a11y).with_fill(fill),
             safe_area: val_map(p.safe_area.map_or(Value::Const(runtime_shared::SafeAreaSides::NONE), |v| *v), |s| s.0),
             preserves_focus: val(p.preserves_focus.map_or(Value::Const(false), |v| *v)),
+            keeps_keyboard: p.keeps_keyboard,
             is_container: p.is_container,
             keyboard_avoid: p.keyboard_avoid.map(|k| (val(k.behavior), val(k.animated))),
             on_touch: p.on_touch.map(|f| handler(move |e| f(e))),

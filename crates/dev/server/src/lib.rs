@@ -3009,6 +3009,11 @@ impl WireRecordingBackend {
         state.emit_release_node(*node);
     }
 
+    /// The client's backend reads the mark; nothing happens on this side.
+    pub fn mark_keeps_keyboard(&mut self, node: &NodeId) {
+        self.inner.borrow_mut().emit(Command::MarkKeepsKeyboard { node: *node });
+    }
+
     pub fn set_preserves_focus(&mut self, node: &NodeId, preserve: bool) {
         self.inner.borrow_mut().emit(Command::SetPreservesFocus { node: *node, preserve });
     }

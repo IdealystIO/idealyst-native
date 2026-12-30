@@ -1130,6 +1130,10 @@ mod native {
             AndroidBackend::claim_touch_impl(self, node, touch_id)
         }
 
+        fn mark_keeps_keyboard(&mut self, node: &Self::Node) {
+            AndroidBackend::mark_keeps_keyboard_impl(self, node)
+        }
+
         fn mark_preserves_focus(&mut self, node: &Self::Node) {
             AndroidBackend::mark_preserves_focus_impl(self, node)
         }

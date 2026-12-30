@@ -166,6 +166,19 @@ pub trait InputOps: Host {
         // default: no-op
     }
 
+    /// `view(keeps_keyboard = true)`: on a phone, a tap on `node` or
+    /// anything in it leaves the soft keyboard up, as a tap on a button
+    /// does. Called once at mount.
+    ///
+    /// Only the backends with a tap-outside keyboard dismissal (iOS and
+    /// Android) read it. It says nothing about focus, so a backend where a
+    /// press moves focus keeps the default no-op and the press moves focus
+    /// as usual.
+    #[allow(unused_variables)]
+    fn mark_keeps_keyboard(&mut self, node: &Self::Node) {
+        // default: no-op
+    }
+
     /// Wire `handler` to the OS file drag-and-drop machinery.
     #[allow(unused_variables)]
     fn install_file_drop_handler(&mut self, node: &Self::Node, handler: FileDropHandler) {

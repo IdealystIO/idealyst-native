@@ -418,6 +418,10 @@ impl caps::ViewOps for WireRecordingBackend {
 }
 
 impl caps::InputOps for WireRecordingBackend {
+    fn mark_keeps_keyboard(&mut self, node: &Self::Node) {
+        WireRecordingBackend::mark_keeps_keyboard(self, node)
+    }
+
     fn set_preserves_focus(&mut self, node: &Self::Node, preserve: bool) {
         WireRecordingBackend::set_preserves_focus(self, node, preserve)
     }

@@ -124,6 +124,12 @@ pub(crate) fn mark_passive(env: &mut JNIEnv, node: &JObject) {
     call_void(env, "markPassive", "(Landroid/view/View;)V", &[JValue::Object(node)]);
 }
 
+/// A tap on `node` or anything in it keeps the keyboard up
+/// (`crate::keyboard_dismiss_policy`).
+pub(crate) fn mark_keeps_keyboard(env: &mut JNIEnv, node: &JObject) {
+    call_void(env, "markKeepsKeyboard", "(Landroid/view/View;)V", &[JValue::Object(node)]);
+}
+
 /// `node` is a pressable that only swallows taps (a dialog surface, a
 /// backdrop's hit area): a tap on it dismisses the keyboard
 /// (`crate::keyboard_dismiss_policy`).

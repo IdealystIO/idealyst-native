@@ -399,20 +399,18 @@ pub fn Switch(props: &SwitchProps) -> Element {
     // flips the switch (the HTML `<label for=…>` affordance). The track's
     // own press recognizer consumes its taps before they reach this
     // handler, so a tap on the pill toggles exactly once.
-    //
-    // Builder form, not `ui!`: the `ui!` `view` emitter takes only
-    // `style`/`test_id`/a11y props and DROPS anything else, so an
-    // `on_touch = …` attribute there would silently never attach.
     let row_tap = tap(TapRecognizer::new(), move || (toggle)());
-    // `preserves_focus`: a row that only watches touches is blank space to
+    // `keeps_keyboard`: a row that only watches touches is blank space to
     // the phone backends, so a tap on the label would put the soft keyboard
     // away, unlike a tap on the track (`docs/keyboard.md`).
-    // idealyst-lint-disable-next-line prefer-ui-macro -- `ui!`'s `view` drops `on_touch`
-    runtime_core::view(vec![label, track])
-        .with_style(SwitchStyles::row().values(&values).overridden(styles.row.as_ref()))
-        .preserves_focus(true)
-        .on_touch(move |ev| row_tap(ev))
-        .into_element()
+    let row_style = SwitchStyles::row().values(&values).overridden(styles.row.as_ref());
+    runtime_core::ui! {
+        view(style = row_style, keeps_keyboard = true, on_touch = move |ev| row_tap(ev)) {
+            label
+            track
+        }
+    }
+    .into_element()
 }
 
 #[cfg(test)]
@@ -572,17 +570,20 @@ mod tests {
 
     /// Regression (#4319): the labelled row only watches touches, which the
     /// phone backends read as blank space, so a tap on the label dismissed
-    /// the soft keyboard. A tap on the track kept it.
+    /// the soft keyboard. A tap on the track kept it. The mark is
+    /// phone-only: a click on the row still moves focus on web and desktop.
     #[test]
     fn regression_4319_switch_label_row_keeps_the_keyboard() {
         with_test_world(|| {
             install_idea_theme(light_theme());
             let props = SwitchProps { label: Reactive::Static(Some("Email".into())), ..Default::default() };
             let kept = match classify(Switch(&props)) {
-                P::View { preserves_focus, .. } => preserves_focus,
+                P::View { keeps_keyboard, preserves_focus, .. } => (keeps_keyboard, preserves_focus),
                 _ => panic!("a labelled Switch renders a plain View row"),
             };
-            assert!(kept, "a press on the label must not take focus off a text field");
+            // A control to the phones, and nothing more: web and desktop move
+            // focus to what is clicked, so no `preserves_focus`.
+            assert_eq!(kept, (true, false), "(keeps_keyboard, preserves_focus)");
         });
     }
 }

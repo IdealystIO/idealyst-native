@@ -86,6 +86,7 @@ object RustHitSlop {
     const val FOCUS_TARGET = 1024
     const val PRESS_ACTION = 2048
     const val SURFACE = 4096
+    const val KEEPS_KEYBOARD = 8192
 
     /** `hit_slop_policy::ExplicitPointerEvents` codes (0 is unset). */
     const val POINTER_EVENTS_AUTO = 1
@@ -97,6 +98,7 @@ object RustHitSlop {
     private const val TAG_POINTER_EVENTS = 0x1DEAF0C7
     private const val TAG_PASSIVE = 0x1DEAF0C8
     private const val TAG_SURFACE = 0x1DEAF0C9
+    private const val TAG_KEEPS_KEYBOARD = 0x1DEAF0CA
 
     /** Views whose style asks for slop: top, right, bottom, left, min size,
      *  in dp. */
@@ -145,6 +147,13 @@ object RustHitSlop {
     @JvmStatic
     fun markSurface(view: View) {
         view.setTag(TAG_SURFACE, true)
+    }
+
+    /** `view(keeps_keyboard = true)`: a tap on it or anything in it leaves
+     *  the soft keyboard up. */
+    @JvmStatic
+    fun markKeepsKeyboard(view: View) {
+        view.setTag(TAG_KEEPS_KEYBOARD, true)
     }
 
     /** The view's own `pointer_events` ([POINTER_EVENTS_AUTO],
@@ -329,6 +338,7 @@ object RustHitSlop {
         if (view is RustView && view.isFocusTarget()) f = f or FOCUS_TARGET
         if (view.hasOnClickListeners() || view is CompoundButton) f = f or PRESS_ACTION
         if (view.getTag(TAG_SURFACE) != null) f = f or SURFACE
+        if (view.getTag(TAG_KEEPS_KEYBOARD) != null) f = f or KEEPS_KEYBOARD
         return f
     }
 

@@ -328,10 +328,6 @@ fn radio_row(
     // No label — the indicator IS the whole control; skip the wrapper row.
     let Some(label_el) = label else { return indicator };
 
-    // Builder form, not `ui!`: the `ui!` `view` emitter takes only
-    // `style`/`test_id`/a11y props and DROPS anything else, so an
-    // `on_touch = …` attribute there would silently never attach.
-    //
     // The row is a plain view, not a pressable, so it has no disabled
     // binding of its own — the tap checks the live `disabled` itself.
     let row_tap = tap(TapRecognizer::new(), move || {
@@ -339,14 +335,17 @@ fn radio_row(
             (on_select)()
         }
     });
-    // `preserves_focus`: a row that only watches touches is blank space to
+    // `keeps_keyboard`: a row that only watches touches is blank space to
     // the phone backends, so a tap on the label would put the soft keyboard
     // away, unlike a tap on the ring (`docs/keyboard.md`).
-    runtime_core::view(vec![indicator, label_el])
-        .with_style(RadioStyles::row().values(&values).overridden(styles.row.as_ref()))
-        .preserves_focus(true)
-        .on_touch(move |ev| row_tap(ev))
-        .into_element()
+    let row_style = RadioStyles::row().values(&values).overridden(styles.row.as_ref());
+    runtime_core::ui! {
+        view(style = row_style, keeps_keyboard = true, on_touch = move |ev| row_tap(ev)) {
+            indicator
+            label_el
+        }
+    }
+    .into_element()
 }
 
 // =============================================================================
@@ -791,17 +790,20 @@ mod tests {
 
     /// Regression (#4319): the labelled row only watches touches, which the
     /// phone backends read as blank space, so a tap on the label dismissed
-    /// the soft keyboard. A tap on the ring kept it.
+    /// the soft keyboard. A tap on the ring kept it. The mark is
+    /// phone-only: a click on the row still moves focus on web and desktop.
     #[test]
     fn regression_4319_radio_label_row_keeps_the_keyboard() {
         with_test_world(|| {
             install_idea_theme(light_theme());
             let props = RadioProps { label: Reactive::Static(Some("Email".into())), ..Default::default() };
             let kept = match classify(Radio(&props)) {
-                P::View { preserves_focus, .. } => preserves_focus,
+                P::View { keeps_keyboard, preserves_focus, .. } => (keeps_keyboard, preserves_focus),
                 _ => panic!("a labelled Radio renders a plain View row"),
             };
-            assert!(kept, "a press on the label must not take focus off a text field");
+            // A control to the phones, and nothing more: web and desktop move
+            // focus to what is clicked, so no `preserves_focus`.
+            assert_eq!(kept, (true, false), "(keeps_keyboard, preserves_focus)");
         });
     }
 }

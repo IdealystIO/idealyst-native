@@ -159,6 +159,8 @@ impl ViewFacts {
     /// swallows taps and is no control to the user. Read by
     /// `keyboard_dismiss_policy` only.
     pub(crate) const SURFACE: u32 = 4096;
+    /// A `keeps_keyboard` view. Read by `keyboard_dismiss_policy` only.
+    pub(crate) const KEEPS_KEYBOARD: u32 = 8192;
 
     fn has(self, bit: u32) -> bool {
         self.0 & bit != 0
@@ -1342,6 +1344,7 @@ mod tests {
         assert_eq!(kotlin_const("FOCUS_TARGET"), ViewFacts::FOCUS_TARGET);
         assert_eq!(kotlin_const("PRESS_ACTION"), ViewFacts::PRESS_ACTION);
         assert_eq!(kotlin_const("SURFACE"), ViewFacts::SURFACE);
+        assert_eq!(kotlin_const("KEEPS_KEYBOARD"), ViewFacts::KEEPS_KEYBOARD);
         assert_eq!(kotlin_const("EDIT_TEXT"), ViewFacts::EDIT_TEXT);
         assert_eq!(kotlin_const("TOUCH_LISTENER"), ViewFacts::TOUCH_LISTENER);
         assert_eq!(kotlin_const("SLIDER"), ViewFacts::SLIDER);

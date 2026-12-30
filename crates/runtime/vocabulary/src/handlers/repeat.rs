@@ -18,7 +18,7 @@
 //!
 //! ## Batchable shape
 //!
-//! - Row is a `view` with no `safe_area`, no `preserves_focus`, no
+//! - Row is a `view` with no `safe_area`, no `preserves_focus` or `keeps_keyboard`, no
 //!   `on_focus`, no `is_container`, no `ref_fill`, and style `None` or a static sheet
 //!   application (`StyleProp::Sheet`) with NO state overlays.
 //! - Children are exclusively `text` with `Value::Const` content, no
@@ -346,6 +346,7 @@ where
     // which the deferred batched-row handler install below doesn't model.
     if prim.ref_fill.is_some()
         || prim.preserves_focus.is_some()
+        || prim.keeps_keyboard
         || prim.on_focus.is_some()
         || prim.is_container
         || prim.safe_area.is_some()

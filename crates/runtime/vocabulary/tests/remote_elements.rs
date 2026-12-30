@@ -2193,3 +2193,15 @@ fn anchor_and_scroll_offsets_cross_from_a_bundle() {
     h.flush();
     assert!(h.take_log().iter().any(|l| l.starts_with("set_scroll_margin_top") && l.ends_with(" 12")), "the margin stays live");
 }
+
+#[test]
+fn regression_4319_keeps_keyboard_crosses_the_codec() {
+    let h = Harness::new();
+    h.record_all();
+    let tree = h.world.enter(|| cross(view().keeps_keyboard(true).build()));
+    let realized = h.mount(tree);
+    h.flush();
+    let log = h.take_log().join("\n");
+    assert!(log.contains("mark_keeps_keyboard"), "{log}");
+    drop(realized);
+}

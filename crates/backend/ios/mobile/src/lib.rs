@@ -105,6 +105,19 @@ mod image_position_policy;
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 mod hit_slop_policy;
 
+/// The `keeps_keyboard` mark is read inside UIKit's dispatch, which no test
+/// process can drive: pin the two halves.
+#[cfg(test)]
+mod keeps_keyboard_source_tests {
+    #[test]
+    fn regression_4319_the_dismiss_recognizer_skips_keeps_keyboard_views() {
+        let callbacks = include_str!("imp/callbacks.rs");
+        assert!(callbacks.contains(".is_some_and(|v| v.keeps_keyboard())"));
+        assert!(include_str!("imp/mod.rs").contains("view.set_keeps_keyboard();"));
+        assert!(include_str!("newcore.rs").contains("IosBackend::mark_keeps_keyboard_impl"));
+    }
+}
+
 // `runtime_scene::Host` + the `runtime_vocabulary::caps` traits on
 // `IosBackend`, the mount path (`newcore::run_in_view`), and its
 // dispatch-site flush driver. NOT target-gated as a whole (unlike

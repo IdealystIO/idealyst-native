@@ -1278,6 +1278,7 @@ const VIEW_BUILDER_PROPS: &[&str] = &[
     "on_focus_change",
     "on_file_drop",
     "preserves_focus",
+    "keeps_keyboard",
     "anchor",
     "scroll_margin_top",
     "bind",
@@ -3318,6 +3319,7 @@ mod tests {
                 on_file_drop = |e| r,
                 safe_area = SafeAreaSides::all(),
                 preserves_focus = true,
+                keeps_keyboard = true,
                 bind = my_ref,
             ) {}
         });
@@ -3329,6 +3331,7 @@ mod tests {
             ". on_file_drop (",
             ". safe_area (",
             ". preserves_focus (",
+            ". keeps_keyboard (",
             ". bind (",
         ] {
             assert!(out.contains(call), "missing `{call}` in:\n{out}");

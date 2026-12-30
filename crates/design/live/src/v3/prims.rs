@@ -405,6 +405,9 @@ fn build_one(p: &P) -> Element {
             if let Some(b) = p.bool("preserves_focus") {
                 w = w.preserves_focus(b);
             }
+            if let Some(b) = p.bool("keeps_keyboard") {
+                w = w.keeps_keyboard(b);
+            }
             if p.bool("container") == Some(true) {
                 w = w.container();
             }

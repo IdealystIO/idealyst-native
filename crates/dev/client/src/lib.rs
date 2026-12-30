@@ -1251,6 +1251,10 @@ where
             Command::ApplyScrollViewSafeAreaInset { node, sides } => {
                 self.register_safe_area(node, sides, true)?;
             }
+            Command::MarkKeepsKeyboard { node } => {
+                let n = self.nodes.get(&node).ok_or(ReplayError::UnknownNode(node))?.clone();
+                self.backend.borrow_mut().mark_keeps_keyboard(&n);
+            }
             Command::MarkKeyboardAvoiding { node, behavior, animated } => {
                 let n = self.nodes.get(&node).ok_or(ReplayError::UnknownNode(node))?.clone();
                 self.backend.borrow_mut().mark_keyboard_avoiding(&n, keyboard_avoid(behavior, animated));

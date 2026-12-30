@@ -156,6 +156,9 @@ where
         );
     }
     mount_preserves_focus(&backend, &node, prim.preserves_focus.map_or(Value::Const(false), |v| *v));
+    if prim.keeps_keyboard {
+        backend.borrow_mut().mark_keeps_keyboard(&node);
+    }
     if let Some(fill) = prim.ref_fill {
         let handle = backend.borrow().make_view_handle(&node);
         fill(handle);

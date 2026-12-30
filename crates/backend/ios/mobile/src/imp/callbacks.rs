@@ -1601,7 +1601,10 @@ declare_class!(
         /// combobox's anchored option menu or an input adornment must be
         /// tappable without the tap blurring the field it belongs to (a
         /// close-on-blur would unmount the row mid-tap). A touch let through
-        /// here still dismisses only if no control takes the tap: a
+        /// here still dismisses only if no control takes the tap. A
+        /// `keeps_keyboard` view ([`IdealystTouchView::keeps_keyboard`]) and
+        /// its subtree are skipped too: it acts as a control through
+        /// `on_touch`, which UIKit's arbitration doesn't see. A
         /// pressable's, link's or `UIControl`'s own recognition beats this
         /// one, so pressing a control keeps the keyboard up.
         #[method(gestureRecognizer:shouldReceiveTouch:)]
@@ -1625,6 +1628,13 @@ declare_class!(
             while !cur.is_null() {
                 let tag: isize = unsafe { msg_send![cur, tag] };
                 if tag == PRESERVES_FOCUS_TAG {
+                    return objc2::runtime::Bool::new(false);
+                }
+                // SAFETY: `cur` is a live view in the touched view's chain.
+                let ancestor = unsafe { &*cur.cast::<UIView>() };
+                if super::touch::IdealystTouchView::of_view(ancestor)
+                    .is_some_and(|v| v.keeps_keyboard())
+                {
                     return objc2::runtime::Bool::new(false);
                 }
                 cur = unsafe { msg_send![cur, superview] };

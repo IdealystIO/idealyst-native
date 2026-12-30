@@ -1150,6 +1150,9 @@ impl caps::InputOps for HostMock {
         self.s.own_focus_handlers.borrow_mut().push((*node, handler));
     }
 
+    fn mark_keeps_keyboard(&mut self, node: &Node) {
+        self.s.rec_v("mark_keeps_keyboard", format!("mark_keeps_keyboard n{node}"));
+    }
     fn mark_preserves_focus(&mut self, node: &Node) {
         self.s
             .rec_v("mark_preserves_focus", format!("mark_preserves_focus n{node}"));

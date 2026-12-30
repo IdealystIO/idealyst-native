@@ -909,6 +909,20 @@ fn preserves_focus_marks_view_and_pressable() {
     drop(realized);
 }
 
+/// #4319: a phone-only mark, so it must not arrive as `preserves_focus`,
+/// which web and desktop read.
+#[test]
+fn regression_4319_keeps_keyboard_marks_only_itself() {
+    let h = harness();
+    let realized = h.world.enter(|| {
+        realize(&h.backend, &h.registry, view().keeps_keyboard(true).child(view().build()).build())
+    });
+    let log = h.take_log();
+    assert_eq!(ops_named(&log, "mark_keeps_keyboard").len(), 1, "{log:?}");
+    assert!(ops_named(&log, "mark_preserves_focus").is_empty(), "{log:?}");
+    drop(realized);
+}
+
 #[test]
 fn unmarked_nodes_are_not_marked() {
     let h = harness();

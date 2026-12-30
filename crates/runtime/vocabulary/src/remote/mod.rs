@@ -157,7 +157,8 @@ pub mod wasm;
 ///   `screen_behavior`, its `WireStackNav` carries `presented`,
 ///   [`Node::Portal`] carries `on_back`, [`Node::App`] is new, and a
 ///   navigator handle takes `NavShow`.
-pub const CODEC_VERSION: u32 = 35;
+/// - 36: [`Node::View`] carries `keeps_keyboard`.
+pub const CODEC_VERSION: u32 = 36;
 
 /// A bundle-side callback id. Local to one bundle: a host serving several
 /// bundles holds one [`host::Link`] per bundle.
@@ -202,6 +203,8 @@ pub enum Node {
         common: Common,
         safe_area: Val<u8>,
         preserves_focus: Val<bool>,
+        /// `keeps_keyboard = true` (CODEC_VERSION 36).
+        keeps_keyboard: bool,
         is_container: bool,
         /// `Some` for a `keyboard_avoiding_view` (CODEC_VERSION 3).
         /// `(behavior, animated)`.

@@ -3331,7 +3331,7 @@ impl IosBackend {
     /// the root). `cancelsTouchesInView = NO` so the tap still reaches what is
     /// under it; the target's `shouldReceiveTouch:` skips text inputs, so
     /// field→field focus transfer stays a clean native handoff, and
-    /// `preserves_focus` regions. The field's `on_blur` veto still applies via
+    /// `preserves_focus` regions and `keeps_keyboard` views. The field's `on_blur` veto still applies via
     /// `textFieldShouldEndEditing:`.
     fn install_keyboard_dismiss(&mut self, view: &UIView) {
         let mtm = self.mtm;
@@ -3493,6 +3493,16 @@ impl IosBackend {
         let touch_view: &touch::IdealystTouchView =
             unsafe { &*(view as *const UIView as *const touch::IdealystTouchView) };
         touch_view.set_handler(handler);
+    }
+
+    /// `InputOps::mark_keeps_keyboard`: read per touch by the dismiss
+    /// recognizer's `shouldReceiveTouch:`. An ivar rather than `tag`, which
+    /// holds `preserves_focus`: a view can carry both, and turning one off
+    /// must leave the other.
+    pub(crate) fn mark_keeps_keyboard_impl(&mut self, node: &IosNode) {
+        if let Some(view) = touch::IdealystTouchView::of_node(node) {
+            view.set_keeps_keyboard();
+        }
     }
 
     pub(crate) fn mark_preserves_focus_impl(&mut self, node: &IosNode) {

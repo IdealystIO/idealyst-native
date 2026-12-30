@@ -92,6 +92,7 @@ pub(crate) fn set_literal(data: &dyn Any, name: &str, value: &LiteralValue) -> b
             (Some(v), Some(b)) => set_const_bool(v, b),
             _ => false,
         },
+        "keeps_keyboard" => set_field_bool(&mut p.keeps_keyboard, value),
         "is_container" => set_field_bool(&mut p.is_container, value),
         _ => set_a11y(&mut p.a11y, name, value),
     });

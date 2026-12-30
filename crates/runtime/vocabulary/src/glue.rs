@@ -1924,6 +1924,14 @@ impl GlueView {
         self
     }
 
+    /// On iOS and Android, a tap on this view leaves the soft keyboard up,
+    /// as a tap on a button does. Web and desktop ignore it. See
+    /// [`ViewBuilder::keeps_keyboard`](crate::builders::view::ViewBuilder::keeps_keyboard).
+    pub fn keeps_keyboard(mut self, keeps: bool) -> Self {
+        self.b = self.b.keeps_keyboard(keeps);
+        self
+    }
+
     /// Name this view as an in-page anchor (`anchor = "team"`): a link or
     /// `navigate()` to `path#team` scrolls the nearest vertical scroller
     /// so this view sits at its top. Web and SSR write it as the element's

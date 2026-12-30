@@ -140,6 +140,12 @@ inventory::submit! {
                 constraint: "inline prop or builder method `.preserves_focus(true)` — also available on `pressable`",
             },
             PropFieldSpec {
+                name: "keeps_keyboard",
+                type_str: "bool",
+                doc: "This view acts as a control for the soft keyboard: on iOS and Android a tap on it or anything in it leaves the keyboard up, as a tap on a button does, where a tap on blank space dismisses it. Web and desktop ignore it, so a press there moves focus as usual (use `preserves_focus` to keep focus there too). For a view that handles a press with `on_touch`, such as a row whose label toggles a checkbox; `button` and `pressable` need no mark. Fixed at mount.",
+                constraint: "inline prop or builder method `.keeps_keyboard(true)`",
+            },
+            PropFieldSpec {
                 name: "focusable",
                 type_str: "impl IntoValue<bool>",
                 doc: "Make this view a keyboard focus target: a tab stop, and a pointer press on it takes focus. Without it the view can't be focused, so `on_key_down`, `on_key_up`, `on_text` and `on_focus_change` never fire. Reactive: turning it off while the view has focus blurs it. Move focus from code with `ViewHandle::focus` (`bind = r`, then `r.with(|h| h.focus())`).",

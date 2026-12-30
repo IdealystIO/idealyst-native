@@ -3292,6 +3292,12 @@ impl AndroidBackend {
         primitives::touch::install(self, node, handler)
     }
 
+    /// `InputOps::mark_keeps_keyboard`: a fact `RustHitSlop.walk` reports,
+    /// read by `crate::keyboard_dismiss_policy`.
+    pub(crate) fn mark_keeps_keyboard_impl(&mut self, node: &GlobalRef) {
+        with_env(|env| hit_slop::mark_keeps_keyboard(env, node.as_obj()));
+    }
+
     pub(crate) fn mark_preserves_focus_impl(&mut self, node: &GlobalRef) {
         // Read back by the tap-outside dismiss, `RustKeyboardDismiss`.
         with_env(|env| {

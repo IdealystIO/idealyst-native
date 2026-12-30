@@ -52,6 +52,9 @@ pub(crate) struct TouchViewIvars {
     /// because the UIKit flag disables the WHOLE subtree with no way
     /// for a descendant `Auto` to re-enable.
     pointer_events: Cell<Option<runtime_shared::PointerEvents>>,
+    /// `view(keeps_keyboard = true)`: read by the keyboard-dismiss
+    /// recognizer (`callbacks::KeyboardDismissTarget`).
+    keeps_keyboard: Cell<bool>,
     /// A `pressable`'s action, set by `create_pressable` /
     /// `create_pressable_on_down`: what VoiceOver activation
     /// (`accessibilityActivate`) and the handle's `PressableOps::click` run.
@@ -313,6 +316,21 @@ impl IdealystTouchView {
     /// activate action (pressable) or focusability.
     pub(crate) fn takes_press(&self) -> bool {
         self.has_handler() || self.ivars().activate.borrow().is_some() || self.ivars().focus_keys.is_focusable()
+    }
+
+    pub(crate) fn set_keeps_keyboard(&self) {
+        self.ivars().keeps_keyboard.set(true);
+    }
+
+    pub(crate) fn keeps_keyboard(&self) -> bool {
+        self.ivars().keeps_keyboard.get()
+    }
+
+    /// `view` as an `IdealystTouchView`, when it is one.
+    pub(crate) fn of_view(view: &UIView) -> Option<&IdealystTouchView> {
+        let is_touch: bool = unsafe { msg_send![view, isKindOfClass: IdealystTouchView::class()] };
+        // SAFETY: dynamic class confirmed `IdealystTouchView`.
+        is_touch.then(|| unsafe { &*(view as *const UIView as *const IdealystTouchView) })
     }
 
     /// A `view` node's `IdealystTouchView`, the one a focusable view's
@@ -649,6 +667,7 @@ impl IdealystTouchView {
             active_touches: RefCell::new(HashSet::new()),
             observing: RefCell::new(HashSet::new()),
             pointer_events: Cell::new(None),
+            keeps_keyboard: Cell::new(false),
             activate: RefCell::new(None),
             focus_keys: Default::default(),
         });
