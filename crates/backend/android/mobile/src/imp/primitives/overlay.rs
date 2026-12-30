@@ -58,6 +58,12 @@
 //!     "hamburger dead" regression can't recur, because a view overlay
 //!     never steals touches it doesn't have an interactive child for.
 //!
+//! ### Focus and accessibility
+//!
+//! A shown modal overlay shuts out what is under it in the same window:
+//! keyboard focus (Tab, D-pad) and TalkBack stay in it and in whatever was
+//! opened over it (`sync_confinement`, `crate::modal_confinement_policy`).
+//!
 //! ### Back button
 //!
 //! A `Dialog` gave hardware/gesture back dismissal for free via
@@ -156,6 +162,9 @@ pub(crate) struct PortalInstance {
     /// shown. The first reveal (`run_layout_pass`'s `pending_reveal`)
     /// leaves a hidden overlay `INVISIBLE`.
     pub(crate) hidden: bool,
+    /// The portal traps focus: while shown it shuts out what is under it
+    /// ([`sync_confinement`]).
+    pub(crate) modal: bool,
 }
 
 /// All live portals, keyed by the content-holder node's raw pointer
@@ -229,6 +238,7 @@ fn create_overlay_portal(
             host: PortalHost::ViewOverlay { overlay: overlay.clone(), placement },
             dismiss_cb_ptr,
             hidden: false,
+            modal: trap_focus,
         },
     );
 
@@ -254,6 +264,7 @@ fn create_overlay_portal(
     // exist. No deferred `show()` is needed — the overlay is already in
     // the view tree and simply paints on the next frame.
 
+    sync_confinement(b);
     overlay
 }
 
@@ -587,6 +598,7 @@ fn create_anchored_portal(
             host: PortalHost::Anchored { overlay: overlay.clone(), state, _tracker: tracker },
             dismiss_cb_ptr,
             hidden: false,
+            modal: trap_focus,
         },
     );
 
@@ -596,6 +608,7 @@ fn create_anchored_portal(
     let node = b.layout_for_view(&overlay);
     b.layout
         .set_style(node, &anchored_container_rules(&runtime_shared::StyleRules::default()));
+    sync_confinement(b);
     overlay
 }
 
@@ -700,6 +713,103 @@ fn set_focus_trap(env: &mut JNIEnv, overlay: &JObject, trap: bool) {
     let _ = env.exception_clear();
 }
 
+/// A decor child shut out by a modal, with what to give it back.
+struct Confined {
+    view: GlobalRef,
+    importance: i32,
+    /// `None` for a view that isn't a `ViewGroup`.
+    focusability: Option<i32>,
+}
+
+thread_local! {
+    static CONFINED: RefCell<Vec<Confined>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Make what is shut out match the portals as they are now: the window's
+/// views under the topmost shown modal overlay
+/// (`modal_confinement_policy`), everything else as it was.
+fn sync_confinement(b: &AndroidBackend) {
+    let modals: Vec<&GlobalRef> = b
+        .portal_instances
+        .values()
+        .filter(|p| p.modal && !p.hidden)
+        .map(PortalInstance::overlay)
+        .collect();
+    if modals.is_empty() && CONFINED.with(|c| c.borrow().is_empty()) {
+        return;
+    }
+    with_env(|env| {
+        // The parent `make_overlay_view` added the overlays to.
+        let Some(parent) = window_decor_view(env, b.context.as_obj()).or_else(|| env.new_local_ref(b.root.as_obj()).ok())
+        else {
+            return;
+        };
+        let count = env.call_method(&parent, "getChildCount", "()I", &[]).and_then(|v| v.i()).unwrap_or(0);
+        let mut children = Vec::with_capacity(count.max(0) as usize);
+        let mut is_modal = Vec::with_capacity(count.max(0) as usize);
+        for index in 0..count {
+            let child = env
+                .call_method(&parent, "getChildAt", "(I)Landroid/view/View;", &[JValue::Int(index)])
+                .and_then(|v| v.l());
+            let Ok(child) = child else { continue };
+            is_modal.push(modals.iter().any(|m| env.is_same_object(&child, m.as_obj()).unwrap_or(false)));
+            children.push(child);
+        }
+        let shut = &children[..crate::modal_confinement_policy::confined_below(&is_modal)];
+
+        CONFINED.with(|confined| {
+            let mut confined = confined.borrow_mut();
+            confined.retain(|held| {
+                let keep = shut.iter().any(|v| env.is_same_object(v, held.view.as_obj()).unwrap_or(false));
+                if !keep {
+                    write_reach(env, held.view.as_obj(), held.importance, held.focusability);
+                }
+                keep
+            });
+            for view in shut {
+                if !confined.iter().any(|h| env.is_same_object(view, h.view.as_obj()).unwrap_or(false)) {
+                    let importance = env
+                        .call_method(view, "getImportantForAccessibility", "()I", &[])
+                        .and_then(|v| v.i())
+                        .unwrap_or(crate::a11y_policy::IMPORTANT_AUTO);
+                    let focusability = env
+                        .is_instance_of(view, "android/view/ViewGroup")
+                        .unwrap_or(false)
+                        .then(|| {
+                            env.call_method(view, "getDescendantFocusability", "()I", &[])
+                                .and_then(|v| v.i())
+                                .ok()
+                        })
+                        .flatten();
+                    let _ = env.exception_clear();
+                    let Ok(view) = env.new_global_ref(view) else { continue };
+                    confined.push(Confined { view, importance, focusability });
+                }
+            }
+            // Written every time: a live accessibility update on a shut-out
+            // overlay writes its importance again.
+            for held in confined.iter() {
+                write_reach(
+                    env,
+                    held.view.as_obj(),
+                    crate::a11y_policy::IMPORTANT_NO_HIDE_DESCENDANTS,
+                    held.focusability.map(|_| crate::modal_confinement_policy::FOCUS_BLOCK_DESCENDANTS),
+                );
+            }
+        });
+        let _ = env.exception_clear();
+    });
+}
+
+/// Set how far keyboard focus and accessibility reach into `view`.
+fn write_reach(env: &mut JNIEnv, view: &JObject, importance: i32, focusability: Option<i32>) {
+    let _ = env.call_method(view, "setImportantForAccessibility", "(I)V", &[JValue::Int(importance)]);
+    if let Some(focusability) = focusability {
+        let _ = env.call_method(view, "setDescendantFocusability", "(I)V", &[JValue::Int(focusability)]);
+    }
+    let _ = env.exception_clear();
+}
+
 /// `PortalOps::update_portal_target`: place the portal again. The variant and
 /// an anchor's target element stay the ones it was created with.
 pub(crate) fn update_target(b: &mut AndroidBackend, node: &GlobalRef, target: PortalTarget) {
@@ -753,7 +863,8 @@ pub(crate) fn set_on_back(b: &mut AndroidBackend, node: &GlobalRef, on_back: Rc<
 /// `PortalOps::update_portal_trap_focus`.
 pub(crate) fn update_trap_focus(b: &mut AndroidBackend, node: &GlobalRef, trap: bool) {
     let key = AndroidBackend::node_key_of(node);
-    let Some(instance) = b.portal_instances.get(&key) else { return };
+    let Some(instance) = b.portal_instances.get_mut(&key) else { return };
+    instance.modal = trap;
     // An overlay still waiting for its reveal takes focus there.
     let shown = !instance.hidden && !b.pending_reveal.iter().any(|o| AndroidBackend::node_key_of(o) == key);
     with_env(|env| {
@@ -767,6 +878,7 @@ pub(crate) fn update_trap_focus(b: &mut AndroidBackend, node: &GlobalRef, trap: 
         }
         let _ = env.exception_clear();
     });
+    sync_confinement(b);
 }
 
 // ---------------------------------------------------------------------------
@@ -789,6 +901,7 @@ pub(crate) fn set_hidden(b: &mut AndroidBackend, node: &GlobalRef, hidden: bool)
         return;
     };
     instance.hidden = hidden;
+    sync_confinement(b);
     let awaiting_reveal = b.pending_reveal.iter().any(|o| AndroidBackend::node_key_of(o) == key);
     if awaiting_reveal {
         return;
@@ -849,6 +962,8 @@ pub(crate) fn release(b: &mut AndroidBackend, node: &GlobalRef) {
         }
         let _ = env.exception_clear();
     });
+    // Before any focus restore: a shut-out view refuses `requestFocus`.
+    sync_confinement(b);
     let layout_node = b.layout_for_view(&overlay);
     // The content realize inserted into the overlay is registered like any
     // other subtree. Queue it before `remove_node` orphans it, or every

@@ -8401,6 +8401,10 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **On Android, keyboard focus and TalkBack stay in a modal**
+  (`backend-android-mobile` patch; #4331). Tab and TalkBack reached the page
+  behind any modal portal, so behind every `Modal` and drawer.
+
 - **On Android, Back over a modal or drawer pops a stack inside it first**
   (`backend-android-mobile` patch; #4330). It closed the whole surface.
 

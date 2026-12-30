@@ -281,6 +281,12 @@ mod hosted_root_policy;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod system_back_route;
 
+/// Which of the window's views a modal portal takes out of keyboard focus
+/// and the accessibility tree. Un-gated so the tests run on the host; the
+/// JNI half is in `imp/primitives/overlay.rs`.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod modal_confinement_policy;
+
 /// Which Android view backs each `ScrollAxis` (`ScrollView`,
 /// `HorizontalScrollView`, `RustTwoAxisScrollView`), the set the sticky walk
 /// recognises, and the inner content container's layout rules. Un-gated like

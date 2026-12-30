@@ -440,6 +440,11 @@ trap it doesn't count.
 | macOS | first responder (the field, for a field being typed into) | restored | none |
 | Linux, Windows, GPU, CPU, terminal, SSR | no | | as their portals do |
 
+On Android the trap covers TalkBack too: while a modal portal is shown,
+everything under it in the window takes no keyboard focus and is out of the
+accessibility tree. What was opened over it, such as a menu, stays
+reachable.
+
 VoiceOver always has focus on something, so it can't tell whether the user
 moved on: the element it was on takes it back while it is still on screen.
 

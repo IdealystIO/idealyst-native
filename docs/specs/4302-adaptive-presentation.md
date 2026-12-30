@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Built and [reviewed](reviews/4302-adaptive-presentation.md). T-20 failed on 2026-12-30. Open: #4327 to #4331 |
-| Version | 0.3.6 |
+| Version | 0.3.7 |
 | Author | Adaptive presentation spec session (Opus), 2026-12-30 |
 | LumiTask | [#4302](https://lumitask.app/lumi/idealyst/t/4302) |
 | Design | Section 5, UI-1 to UI-3. [Mockups](https://claude.ai/artifact/JLoQ6YMFMCxPsohAfeh5Ak), private to Nicho |
@@ -885,6 +885,23 @@ leaving out WP-2 or WP-3 would break reload on web or Back on Android.
       is a split pane, which an inline region doesn't have. Write
       `list_detail.rs` beside it, with no `is_wide()` in it.
 
+- **WP-5 Android T-20 rework** (#4330, #4331)
+  - Implements: BR-11 and UC-7 (Back inside a modal or drawer), BR-20 (the
+    trap, on Android)
+  - Owns: `crates/backend/android/mobile/` (`RustModalOverlay.kt`,
+    `RustStackPresenter.kt`, `imp/primitives/overlay.rs`,
+    `modal_confinement_policy.rs`), `docs/accessibility.md`,
+    `docs/primitives.md`
+  - Depends on: WP-3
+  - Done when: the two regression tests pass, the Android target and the
+    Kotlin compile, and the failed Android checks of T-20 pass on a device
+  - Notes: built 2026-12-30; the device checks are still to run.
+    - The overlay takes Back as a key before the Activity's dispatcher, so
+      it asks the stacks inside it first
+      (`RustStackPresenter.backWithin`), by containment.
+    - The trap shuts out every view under the topmost shown modal overlay,
+      for every modal portal and not only presented screens.
+
 At verification: T-9's browser half, T-12 to T-15, then T-20 when Nicho
 says a device is free.
 
@@ -984,3 +1001,5 @@ No open questions.
 - 0.3.5 2026-12-30: that rule added as D-19, in BR-12 and API-6, and built.
 - 0.3.6 2026-12-30: T-20 run on an iPad simulator and an Android emulator;
   it failed (see the review). The rules didn't change.
+- 0.3.7 2026-12-30: WP-5 added and built (the Android T-20 failures).
+  The rules didn't change.
