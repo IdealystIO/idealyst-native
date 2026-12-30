@@ -81,6 +81,7 @@ classes! {
     Window: EventTarget = "Window";
     MediaQueryList: EventTarget = "MediaQueryList";
     DocumentFragment: Node, EventTarget = "DocumentFragment";
+    ShadowRoot: DocumentFragment, Node, EventTarget = "ShadowRoot";
     HtmlHeadElement: HtmlElement, Element, Node, EventTarget = "HTMLHeadElement";
     HtmlStyleElement: HtmlElement, Element, Node, EventTarget = "HTMLStyleElement";
     HtmlCanvasElement: HtmlElement, Element, Node, EventTarget = "HTMLCanvasElement";

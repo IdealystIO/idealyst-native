@@ -40,6 +40,8 @@ crate::js_class! {
     pub struct MediaQueryList: EventTarget = "MediaQueryList";
     /// `DocumentFragment`.
     pub struct DocumentFragment: Node, EventTarget = "DocumentFragment";
+    /// `ShadowRoot`.
+    pub struct ShadowRoot: DocumentFragment, Node, EventTarget = "ShadowRoot";
     /// `HTMLHeadElement`.
     pub struct HtmlHeadElement: HtmlElement, Element, Node, EventTarget = "HTMLHeadElement";
     /// `HTMLStyleElement`.

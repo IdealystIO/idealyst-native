@@ -260,12 +260,67 @@ fn serialize_live_state(window: &Window, target: &Element) -> Result<String, Str
         .map_err(|_| "cloned capture subtree is not an element".to_string())?;
     mirror_input_props_into_attributes(target, &clone);
     mirror_canvas_pixels(window, target, &clone);
+    // Paired while the trees are still index-aligned, inlined after the
+    // scroll bake restructures the clone (it never moves a host's handle).
+    let shadow = ShadowHosts::collect(target, &clone);
     bake_scroll_offsets(window, target, &clone);
+    shadow.inline();
     let serializer =
         web_glue::dom::XmlSerializer::new().map_err(|_| "XMLSerializer unavailable".to_string())?;
     serializer
         .serialize_to_string(&clone)
         .map_err(|_| "serializing the DOM subtree failed".to_string())
+}
+
+web_glue::import! {
+    fn js_shadow_hosts(live: u32, clone: u32) -> u32 = r#"(live, clone) => {
+        const ls = G.get(live).querySelectorAll('*'), cs = G.get(clone).querySelectorAll('*');
+        const pairs = [];
+        for (let i = 0; i < ls.length && i < cs.length; i++) {
+            if (ls[i].shadowRoot) pairs.push([ls[i].shadowRoot, cs[i]]);
+        }
+        return G.add(pairs);
+    }"#;
+    fn js_inline_shadow_roots(pairs: u32) = r#"(pairs) => {
+        for (const [root, host] of G.get(pairs)) {
+            const copy = document.createDocumentFragment();
+            for (const c of root.childNodes) copy.appendChild(c.cloneNode(true));
+            for (const s of copy.querySelectorAll('style')) s.textContent = '@scope {' + s.textContent + '}';
+            host.replaceChildren(copy);
+        }
+    }"#;
+}
+
+/// The open shadow roots in the captured tree, each paired with its host's
+/// clone. A deep clone carries no shadow root and XMLSerializer writes
+/// none, so without this a shadow tree (the `svg` crate's drawing, mounted
+/// in one so its `<style>` stays its own) is blank in the capture.
+///
+/// [`inline`](Self::inline) puts a copy of each root's tree into its host's
+/// clone, in place of the host's light children, which the root hides. Each
+/// `<style>` in the copy is wrapped in a prelude-less `@scope`, which
+/// scopes its rules to the style's parent element, as the root scoped them
+/// live; a browser without `@scope` drops the block, so the capture loses
+/// those rules and never lets them style the rest of it. Slots are not
+/// resolved and a shadow root inside a shadow tree is not copied: the
+/// framework's roots have neither.
+struct ShadowHosts(web_glue::JsValue);
+
+impl ShadowHosts {
+    /// Pair the roots by index: call while the clone is still a plain copy.
+    fn collect(live_root: &Element, clone_root: &Element) -> Self {
+        // SAFETY: handles only; the snippet reads both trees and returns a
+        // fresh slot holding the pairs.
+        let pairs = unsafe { js_shadow_hosts(live_root.as_js().raw(), clone_root.as_js().raw()) };
+        // SAFETY: `G.add` handed back an owned slot for the array.
+        Self(unsafe { web_glue::JsValue::from_raw(pairs) })
+    }
+
+    fn inline(self) {
+        // SAFETY: a handle to the array `collect` built; the snippet only
+        // writes into the clone.
+        unsafe { js_inline_shadow_roots(self.0.raw()) }
+    }
 }
 
 /// Walk the live tree and its deep clone in parallel and write each live
@@ -727,6 +782,33 @@ mod tests {
         let root = d.create_element("div").unwrap();
         d.body().unwrap().append_child(&root).unwrap();
         root
+    }
+
+    web_glue::import! {
+        fn js_attach_open_shadow(host: u32, p: usize, l: usize) =
+            "(h, p, l) => { G.get(h).attachShadow({ mode: 'open' }).innerHTML = G.str(p, l); }";
+    }
+
+    /// A shadow tree (how the `svg` crate mounts its drawing on web) reaches
+    /// the capture, its `<style>` scoped to its parent there as it is live,
+    /// and the live root is left as it was.
+    #[wasm_bindgen_test]
+    fn screenshot_carries_shadow_root_content_with_its_style_scoped() {
+        let root = scratch_root();
+        let host = doc().create_element("div").unwrap();
+        root.append_child(&host).unwrap();
+        let markup = r#"<svg xmlns="http://www.w3.org/2000/svg"><style>rect { fill: red }</style><rect id="in-shadow" width="4" height="4"/></svg>"#;
+        let (p, l) = web_glue::string::abi(markup);
+        // SAFETY: `p`/`l` borrow `markup` for the call.
+        unsafe { js_attach_open_shadow(host.as_js().raw(), p, l) };
+
+        let xhtml = serialize_live_state(&web_glue::dom::window().unwrap(), &root).unwrap();
+        assert!(xhtml.contains("in-shadow"), "the shadow tree is in the capture: {xhtml}");
+        assert!(xhtml.contains("@scope {rect { fill: red }}"), "its style stays scoped: {xhtml}");
+        let live_style = host.shadow_root().unwrap().query_selector("style").unwrap().unwrap();
+        assert_eq!(live_style.text_content().as_deref(), Some("rect { fill: red }"), "the live root is untouched");
+        assert!(host.first_element_child().is_none(), "the live host gains no light children");
+        root.remove();
     }
 
     /// Regression: the web `robot screenshot` rendered a toggled checkbox as

@@ -11,7 +11,8 @@ web_glue::import! {
     // Parse the markup into an inert `<template>` (the HTML parser
     // `innerHTML` uses, so the same markup parses the same way, but
     // nothing in it runs, loads or fires), strip it to what
-    // `set_svg_markup` documents, then move it into the wrapper.
+    // `set_svg_markup` documents, then move it into the wrapper's shadow
+    // root, attached on first use and reused after.
     fn js_set_svg_markup(el: u32, p: usize, l: usize) = r#"(el, p, l) => {
         const SVG = 'http://www.w3.org/2000/svg';
         const t = document.createElement('template');
@@ -47,7 +48,8 @@ web_glue::import! {
             }
         };
         clean(t.content);
-        G.get(el).replaceChildren(t.content);
+        const w = G.get(el);
+        (w.shadowRoot || w.attachShadow({ mode: 'open' })).replaceChildren(t.content);
     }"#;
 }
 
@@ -70,7 +72,12 @@ web_glue::import! {
 ///   `http(s)`. A link (`<a>`) may also be `mailto:`, `tel:` or `sms:`,
 ///   and an `<image>` or `<feImage>` may be a `data:image/…` URL.
 ///
-/// Text, comments and the SVG's own `<style>` stay.
+/// Text, comments and the SVG's own `<style>` stay. The markup goes into an
+/// open shadow root on the wrapper, so that `<style>` styles this SVG only,
+/// as usvg scopes it on native; in the page's own DOM its rules styled the
+/// whole app, and two SVGs' class rules styled each other. The page's CSS
+/// doesn't reach in either, and inherited properties (`color`, for
+/// `currentColor`) still do.
 pub(crate) fn set_svg_markup(wrapper: &Element, markup: &str) {
     let (p, l) = web_glue::string::abi(markup);
     // SAFETY: `p`/`l` borrow `markup`, alive across the call; the snippet
@@ -80,12 +87,13 @@ pub(crate) fn set_svg_markup(wrapper: &Element, markup: &str) {
 
 /// Walk from the type-erased backend node (the wrapper `<div>` as a
 /// `web_glue::dom::Node`, the web backend's `Host::Node`) to the first
-/// `<svg>` descendant and read its intrinsic size. This is the whole body
+/// `<svg>` in its shadow root ([`set_svg_markup`]) and read its intrinsic
+/// size. This is the whole body
 /// of `SvgOps::intrinsic_size` on web, shared by the crate's web ops impls.
 pub(crate) fn intrinsic_size_of_node(node: &dyn Any) -> Option<(f32, f32)> {
     let wrapper = node.downcast_ref::<Node>()?;
     let wrapper_el: &Element = wrapper.dyn_ref::<Element>()?;
-    let svg = wrapper_el.query_selector("svg").ok().flatten()?;
+    let svg = wrapper_el.shadow_root()?.query_selector("svg").ok().flatten()?;
     parse_svg_intrinsic_size(&svg)
 }
 

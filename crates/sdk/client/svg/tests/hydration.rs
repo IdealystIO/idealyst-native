@@ -71,7 +71,8 @@ mod browser {
 
         let adopted: Node = host.query_selector("[data-external-kind='svg::SvgProps']").unwrap().expect("the node after hydration").into();
         assert!(adopted.is_same_node(Some(&served_node)), "the web leg adopted the server's node: {}", host.inner_html());
-    assert!(adopted.unchecked_ref::<web_glue::dom::Element>().inner_html().contains("<svg"), "the markup lands in the adopted host");
+        let drawing = adopted.unchecked_ref::<web_glue::dom::Element>().shadow_root().expect("the markup's shadow root");
+        assert!(drawing.query_selector("svg").unwrap().is_some(), "the markup lands in the adopted host");
         for (i, node) in served.iter().enumerate() {
             assert!(host.contains(Some(node)), "server element {i} was replaced: {}", host.inner_html());
         }

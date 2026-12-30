@@ -198,3 +198,22 @@ fn pointer_lock_and_page_state_accessors() {
     let me: MouseEvent = new_event("MouseEvent", "mousemove", &init).unwrap();
     assert_eq!((me.movement_x(), me.movement_y()), (4.0, -2.0));
 }
+
+/// `Element::shadow_root` reads an open root, and a `DocumentFragment`
+/// (which a shadow root is) queries the tree under it, which the light
+/// DOM's `query_selector` never reaches.
+#[wasm_bindgen_test]
+fn shadow_root_and_fragment_query_selector() {
+    let d = doc();
+    let host = d.create_element("div").unwrap();
+    assert!(host.shadow_root().is_none(), "no root until one is attached");
+    js_fn("h", "h.attachShadow({ mode: 'open' }).innerHTML = '<p class=\"in\">x</p>';")
+        .call(&JsValue::NULL, &[host.as_js()])
+        .unwrap();
+    let root = host.shadow_root().expect("an open root reads back");
+    assert!(root.query_selector(".in").unwrap().is_some(), "the fragment queries its tree");
+    assert!(host.query_selector(".in").unwrap().is_none(), "the light DOM doesn't reach it");
+    let closed = d.create_element("div").unwrap();
+    js_fn("h", "h.attachShadow({ mode: 'closed' });").call(&JsValue::NULL, &[closed.as_js()]).unwrap();
+    assert!(closed.shadow_root().is_none(), "a closed root reads as None");
+}

@@ -646,6 +646,8 @@ props!(Element {
     inner_html: String = "innerHTML";
     set_inner_html <= &str = "innerHTML";
     outer_html: String = "outerHTML";
+    // Only an open root: a closed one reads as `None`, as in the DOM.
+    shadow_root: Option<ShadowRoot> = "shadowRoot";
     first_element_child: Option<Element> = "firstElementChild";
     last_element_child: Option<Element> = "lastElementChild";
     next_element_sibling: Option<Element> = "nextElementSibling";
@@ -668,6 +670,13 @@ props!(Element {
     client_top: i32 = "clientTop";
     client_left: i32 = "clientLeft";
 });
+
+impl DocumentFragment {
+    pub fn query_selector(&self, sel: &str) -> Result<Option<Element>, JsError> {
+        let (p, l) = string::abi(sel);
+        unsafe { js_query_selector(h(self), p, l) }.map(opt)
+    }
+}
 
 impl Element {
     pub fn request_fullscreen(&self) -> Result<(), JsError> {

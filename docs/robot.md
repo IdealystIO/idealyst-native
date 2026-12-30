@@ -806,7 +806,8 @@ the page already has changes nothing.
 used in the result:
 
 - `dom` — `backend-web/src/robot_screenshot.rs` copies the DOM (live input
-  state, scroll offsets and 2D canvas pixels included) into an SVG
+  state, scroll offsets, 2D canvas pixels and open shadow roots, such as an
+  `Svg`'s drawing, included) into an SVG
   `<foreignObject>` and rasterizes it. No user step; WebGL, plugin content
   (a PDF viewer) and exact font rendering can differ. The GPU engine's
   in-page canvas (`host-web`) is the exception among WebGL canvases: it

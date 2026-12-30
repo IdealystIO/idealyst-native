@@ -45,7 +45,7 @@ output. The *mechanism* differs per platform:
 
 | Target | Mechanism |
 | --- | --- |
-| Web (wasm32) | the markup, parsed as `innerHTML` would parse it and stripped of anything that runs script (see below), into a wrapper `<div>` (built with web-glue, the framework's own JS bindings) — the browser is the SVG renderer |
+| Web (wasm32) | the markup, parsed as `innerHTML` would parse it and stripped of anything that runs script (see below), into a shadow root on a wrapper `<div>` (built with web-glue, the framework's own JS bindings) — the browser is the SVG renderer |
 | iOS | `usvg` parse → replay into a `UIView` subclass's `drawRect:` `CGContext` (resolution-independent; only a filter's blurred layers are rasterized) |
 | macOS | the same Core Graphics painter as iOS (`src/cg.rs`), from a flipped `NSView`'s `drawRect:`; redraws on resize and on a backing-scale change |
 | Android | `usvg` parse → walk into a `Picture` → `PictureDrawable` on an `ImageView` (scales with bounds; only a filter's blurred layers are rasterized) |
@@ -72,9 +72,13 @@ SVG and drops, before anything loads:
   also be `mailto:`, `tel:` or `sms:`, and an `<image>` or `<feImage>` a
   `data:image/…` URL.
 
-The SVG's own `<style>` stays, and its rules apply to the whole page, as
-any inline SVG's do. `currentColor`, `overflow: visible` and CSS animations
-work as before.
+The SVG's own `<style>` stays. The markup is mounted in an open shadow root
+on the wrapper, so its rules style that SVG only, as the native renderers
+scope them, and two SVGs' class rules no longer style each other. The page's
+CSS doesn't reach inside either; inherited properties such as `color` do, so
+`currentColor` follows the app's text colour. To reach the drawing from
+script, go through `wrapper.shadowRoot`. The web Robot's `dom` screenshot
+copies the shadow tree into its capture.
 
 ## Filters
 
@@ -154,7 +158,7 @@ item as you exercise it.
 
 **Automated**
 - [ ] `cargo build -p svg --target wasm32-unknown-unknown` — web target
-- [x] `cargo test -p svg --target wasm32-unknown-unknown` (headless Chrome through the workspace runner) — `tests/web_svg.rs`: the wrapper mounts the markup, `intrinsic_size` reads viewBox / width+height through the host node, reactive markup re-renders and skips identical strings, and no script in the markup runs
+- [x] `cargo test -p svg --target wasm32-unknown-unknown` (headless Chrome through the workspace runner) — `tests/web_svg.rs`: the wrapper mounts the markup, `intrinsic_size` reads viewBox / width+height through the host node, reactive markup re-renders and skips identical strings, no script in the markup runs, and an SVG's `<style>` styles only that SVG
 
 **Rendering / behavior**
 - [ ] **Web** — a known SVG renders crisp inline (the browser's own SVG

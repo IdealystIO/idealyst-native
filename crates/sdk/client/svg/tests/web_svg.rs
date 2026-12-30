@@ -1,7 +1,7 @@
 //! Browser tests for the web `Svg` handler: the wrapper `<div>` holding
-//! the markup (with nothing in it that runs script), the reactive markup
-//! effect, and the `intrinsic_size` op reading the mounted `<svg>` through
-//! the host node.
+//! the markup in its shadow root (with nothing in it that runs script, and
+//! its `<style>` styling only itself), the reactive markup effect, and the
+//! `intrinsic_size` op reading the mounted `<svg>` through the host node.
 //!
 //! Run with `cargo test -p svg --target wasm32-unknown-unknown` (the
 //! workspace runner supplies web-glue's JS; `wasm-pack test` cannot).
@@ -16,7 +16,7 @@ use runtime_vocabulary::glue::IntoElement;
 use runtime_world::signal;
 use svg::prelude::*;
 use wasm_bindgen_test::*;
-use web_glue::dom::{window, Element};
+use web_glue::dom::{window, Element, ShadowRoot};
 use web_glue::js::Promise;
 use web_glue::{JsCast, JsFuture};
 
@@ -47,6 +47,19 @@ fn fresh_host() -> Element {
     host
 }
 
+/// The wrapper's shadow root, which holds the drawing (`set_svg_markup`).
+fn drawing(host: &Element) -> ShadowRoot {
+    host.query_selector("[data-external-kind='svg::SvgProps']")
+        .unwrap()
+        .expect("the svg wrapper is mounted")
+        .shadow_root()
+        .expect("the markup's shadow root")
+}
+
+fn computed(el: &Element, property: &str) -> String {
+    window().unwrap().get_computed_style(el).unwrap().unwrap().get_property_value(property).unwrap()
+}
+
 const SQUARE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 32"><rect width="48" height="32" fill="red"/></svg>"#;
 const WIDE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="120px" height="20px"><rect width="120" height="20"/></svg>"#;
 
@@ -66,11 +79,7 @@ async fn mounts_markup_and_reads_intrinsic_size_through_the_host_node() {
     });
     next_frames().await;
 
-    let wrapper = host
-        .query_selector("[data-external-kind='svg::SvgProps']")
-        .unwrap()
-        .expect("the svg wrapper is mounted");
-    assert!(wrapper.query_selector("svg rect").unwrap().is_some(), "markup became DOM");
+    assert!(drawing(&host).query_selector("svg rect").unwrap().is_some(), "markup became DOM");
     let size = r.with(|h| h.intrinsic_size()).expect("ref filled at mount");
     assert_eq!(size, Some((48.0, 32.0)), "viewBox extents");
     backend_web::newcore::stop();
@@ -101,14 +110,14 @@ async fn reactive_markup_updates_and_skips_identical_markup() {
     });
     next_frames().await;
     assert_eq!(loads.get(), 1, "first render fires on_load once");
-    let first_svg = host.query_selector("svg").unwrap().expect("svg");
+    let first_svg = drawing(&host).query_selector("svg").unwrap().expect("svg");
 
     let m = src.get().expect("signal created");
     m.set(SQUARE.to_string());
     backend_web::newcore::flush_sync();
     next_frames().await;
     assert_eq!(loads.get(), 1, "identical markup is not re-applied");
-    let same_svg = host.query_selector("svg").unwrap().expect("svg");
+    let same_svg = drawing(&host).query_selector("svg").unwrap().expect("svg");
     assert!(same_svg.is_same_node(Some(&first_svg)), "the DOM was not rebuilt");
 
     m.set(WIDE.to_string());
@@ -146,10 +155,7 @@ async fn regression_script_in_svg_markup_never_runs() {
         Svg(SvgProps { markup: markup(HOSTILE), ..Default::default() }).into_element()
     });
     next_frames().await;
-    let wrapper = host
-        .query_selector("[data-external-kind='svg::SvgProps']")
-        .unwrap()
-        .expect("the svg wrapper is mounted");
+    let wrapper = drawing(&host);
     for sel in ["rect", "#js", "#anim"] {
         let init = web_glue::dom::MouseEventInit::new();
         init.set_bubbles(true);
@@ -170,5 +176,55 @@ async fn regression_script_in_svg_markup_never_runs() {
     assert_eq!(rect.get_attribute("fill").as_deref(), Some("currentColor"));
     let web = wrapper.query_selector("#web").unwrap().expect("a web link stays");
     assert_eq!(web.get_attribute("href").as_deref(), Some("https://example.com/"));
+    backend_web::newcore::stop();
+}
+
+/// #4308: the markup sat in the page's own DOM, where an SVG's `<style>` is
+/// a stylesheet for the whole document. `* { outline: … }` outlined the app,
+/// and one SVG's `.a` rule filled another SVG's `.a` shapes. On native,
+/// usvg scopes the same CSS to its one SVG. Now it styles its own drawing
+/// and nothing else, and `currentColor` still inherits from the page.
+#[wasm_bindgen_test]
+async fn regression_an_svg_style_never_styles_the_page() {
+    const STYLED: &str = concat!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">"#,
+        r#"<style>* { outline: 5px solid red } .a { fill: rgb(255, 0, 0) }</style>"#,
+        r#"<rect class="a" width="10" height="10"/></svg>"#,
+    );
+    const PLAIN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" overflow="visible"><rect class="a" width="10" height="10" fill="currentColor"/></svg>"#;
+    let host = fresh_host();
+    host.set_attribute("style", "color: rgb(0, 128, 0)").unwrap();
+    backend_web::newcore::start_in("#app", svg::register, || {
+        runtime_vocabulary::builders::view()
+            .child(Svg(SvgProps { markup: markup(STYLED), ..Default::default() }).into_element())
+            .child(Svg(SvgProps { markup: markup(PLAIN), ..Default::default() }).into_element())
+            .child(runtime_vocabulary::builders::text().content("outside").build())
+            .build()
+    });
+    next_frames().await;
+
+    let doc = window().unwrap().document().unwrap();
+    for (name, el) in [("body", doc.body().unwrap().unchecked_into::<Element>()), ("#app", host.clone())] {
+        assert_eq!(computed(&el, "outline-style"), "none", "{name} is outlined by an SVG's <style>");
+    }
+    let all = host.query_selector_all("*").unwrap();
+    for i in 0..all.length() {
+        let el: Element = all.item(i).unwrap().unchecked_into();
+        assert_eq!(computed(&el, "outline-style"), "none", "{} is outlined by an SVG's <style>", el.local_name());
+    }
+    let wrappers = host.query_selector_all("[data-external-kind='svg::SvgProps']").unwrap();
+    assert_eq!(wrappers.length(), 2);
+    let root_of = |i: u32| -> ShadowRoot {
+        let w: Element = wrappers.item(i).unwrap().unchecked_into();
+        w.shadow_root().expect("the markup's shadow root")
+    };
+    let styled_rect = root_of(0).query_selector("rect").unwrap().unwrap();
+    let plain_rect = root_of(1).query_selector("rect").unwrap().unwrap();
+    assert_eq!(computed(&styled_rect, "fill"), "rgb(255, 0, 0)", "the style styles its own SVG");
+    assert_eq!(computed(&styled_rect, "outline-style"), "solid");
+    assert_eq!(computed(&plain_rect, "fill"), "rgb(0, 128, 0)", "the other SVG keeps currentColor");
+    assert_eq!(computed(&plain_rect, "outline-style"), "none", "nor reaches another SVG");
+    let plain_svg = root_of(1).query_selector("svg").unwrap().unwrap();
+    assert_eq!(computed(&plain_svg, "overflow"), "visible", "overflow=\"visible\" still lets it draw past its box");
     backend_web::newcore::stop();
 }
