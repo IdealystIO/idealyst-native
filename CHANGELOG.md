@@ -11,14 +11,6 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
-- **`AppShell` rules its sidebar panel off from the page** (`idea-ui-nav`
-  minor, `idea-ui-layout` patch; #4311). The new `panel_edge` prop draws the
-  theme's border colour down the panel's trailing side, pinned and as a
-  drawer, under the status bar and home indicator. It is on by default: a
-  sidebar with its own trailing border passes `panel_edge = false`, or
-  drops the border. `AppFrame`'s rule moved there, so it now runs the full
-  height and shows on a `Raised` drawer too.
-
 - **Adaptive presentation: a stack route can open over the screen beneath**
   (`runtime-vocabulary` major, `stack-navigator` major, `idea-ui` and
   `idea-ui-nav` minor; #4302). A route with a `Presentation` is pushed on a
