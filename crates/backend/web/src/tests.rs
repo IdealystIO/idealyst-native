@@ -6410,6 +6410,32 @@ fn regression_a_script_link_url_never_reaches_the_href() {
     assert_eq!(anchor.get_attribute(css::LINK_TARGET_ATTR).as_deref(), Some("file:///etc/passwd"));
 }
 
+/// #4251: the theme's `:root` rule and the app-background rule went in
+/// with `insertRule(...).expect(...)`, and a colour from data went into
+/// them as written, so `red} body { display: none` made `insertRule` throw
+/// and aborted the app (or, as one valid rule, hid the page). The value
+/// goes out as `unset` and the inserts never panic.
+#[wasm_bindgen_test]
+fn regression_a_hostile_theme_colour_does_not_abort_the_app() {
+    use runtime_shared::{Color, TokenEntry, TokenValue, Tokenized};
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let hostile = Color("red} body { display: none".into());
+    backend.impl_install_theme_variables(&[
+        TokenEntry { name: "accent", value: TokenValue::Color(hostile.clone()) },
+        TokenEntry { name: "x;}", value: TokenValue::Color(Color("#fff".into())) },
+    ]);
+    backend.impl_set_app_background(&Tokenized::Literal(hostile.clone()));
+    // The re-insert path, at the same index.
+    backend.impl_set_app_background(&Tokenized::Literal(hostile));
+    let rules = backend.sheet().css_rules().unwrap();
+    let text: Vec<String> = (0..rules.length()).filter_map(|i| rules.get(i)).map(|r| r.css_text()).collect();
+    // (The framework's own resets hold a `display: none`; these two don't.)
+    assert!(text.iter().any(|r| r.starts_with(":root") && r.contains("--accent: unset")), "{text:?}");
+    assert!(text.iter().any(|r| r == "html, body { background: unset; }"), "{text:?}");
+    assert!(!text.iter().any(|r| r.contains("background: red") || r.contains("--accent: red")), "{text:?}");
+}
+
 /// REGRESSION TEST: `open_url` opened a new tab with a live
 /// `window.opener` back into the app (`window.open(url, "_blank")` does
 /// NOT imply noopener the way an anchor's `target=_blank` does), so any

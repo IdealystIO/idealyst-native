@@ -13,6 +13,7 @@
 //! it so a node's first-paint CSS is byte-identical across the two.
 
 use runtime_shared::StyleRules;
+use std::fmt::Write as _;
 
 // ---------------------------------------------------------------------------
 // Base reset + per-primitive default styles — single source of truth
@@ -510,8 +511,9 @@ fn font_size_scales(t: &runtime_shared::Tokenized<runtime_shared::Length>) -> bo
 }
 
 /// The CSS `font-family` value for a resolved [`runtime_shared::FontFamily`]
-/// — `System` names pass through raw (they can be full fallback stacks),
-/// `Typeface` family names are quoted and followed by their declared
+/// — `System` names are full fallback stacks, written family by family
+/// (`system_font_stack_css`), `Typeface` family names are quoted
+/// ([`css_string`]) and followed by their declared
 /// [`SystemFallback`](runtime_shared::assets::SystemFallback) as a generic
 /// stack. Single source for `rules_to_css`, the styled-text run emitter,
 /// and `StyleOps::apply_default_text_font` impls, so a family formats
@@ -523,10 +525,10 @@ fn font_size_scales(t: &runtime_shared::Tokenized<runtime_shared::Length>) -> bo
 /// in Times until its weight arrived.
 pub fn font_family_css_value(ff: &runtime_shared::FontFamily) -> String {
     match ff {
-        runtime_shared::FontFamily::System(name) => name.clone(),
+        runtime_shared::FontFamily::System(name) => system_font_stack_css(name),
         runtime_shared::FontFamily::Monospace => MONOSPACE_STACK.to_string(),
         runtime_shared::FontFamily::Typeface(tf) => {
-            format!("\"{}\", {}", tf.family_name, generic_font_stack(tf.fallback))
+            format!("{}, {}", css_string(tf.family_name), generic_font_stack(tf.fallback))
         }
     }
 }
@@ -840,6 +842,229 @@ impl core::fmt::Display for CssNum {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Values from data: colours, token names, font names, URLs
+// ---------------------------------------------------------------------------
+//
+// A colour, a token name, a font family or a font URL can come from data: a
+// stored accent colour, a theme-editor token, a remote bundle's styles. Each
+// lands in CSS text: an inline `style` attribute, a rule `insertRule` parses,
+// SSR's `<style>` element. Written as given, `red;position:fixed;inset:0`
+// adds declarations, `red}…{` adds rules, an `insertRule` of the result
+// throws, and `</style><script>` ends the SSR style element. Every such
+// value reaches CSS text through one of the helpers below.
+
+/// What [`color_value_css`] writes for a colour that is not safe to write:
+/// `unset`, as if the declaration were absent (an inherited property
+/// inherits, `background-color` is transparent, and a token holding it
+/// makes `var(--token, fallback)` take the fallback).
+pub const UNSAFE_COLOR_CSS: &str = "unset";
+
+/// The functions a colour value may call: CSS colour functions, plus `var`
+/// and the math functions they nest. No other function can fetch, read or
+/// run anything from a colour (`url()`, `image-set()`, `attr()`, `env()`).
+const COLOR_FUNCTIONS: [&str; 17] = [
+    "rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color", "color-mix",
+    "light-dark", "var", "calc", "min", "max", "clamp",
+];
+
+/// Whether `value` can be written into CSS text as a colour as it is: ASCII
+/// letters, digits, whitespace and `# ( ) , . % + - _ /` only, parentheses
+/// balanced, and every function one of [`COLOR_FUNCTIONS`]. That admits
+/// every colour CSS accepts (`#rgb`, `rgb(0 0 0 / 50%)`, `white`,
+/// `currentColor`, `hsl()`, `var(--accent)`, `color-mix()`) and nothing
+/// that ends a declaration, a rule, a string, a comment or an HTML element.
+/// It does not check the value is a colour: the browser still drops an
+/// invalid one, as before.
+pub fn is_css_safe_color(value: &str) -> bool {
+    let mut depth = 0usize;
+    let mut word_start: Option<usize> = None;
+    for (i, c) in value.char_indices() {
+        match c {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_' => {
+                word_start.get_or_insert(i);
+            }
+            '(' => {
+                // A bare `(` (inside `calc()`) calls nothing.
+                if let Some(start) = word_start.take() {
+                    let name = &value[start..i];
+                    if !COLOR_FUNCTIONS.iter().any(|f| f.eq_ignore_ascii_case(name)) {
+                        return false;
+                    }
+                }
+                depth += 1;
+            }
+            ')' => {
+                let Some(d) = depth.checked_sub(1) else { return false };
+                depth = d;
+                word_start = None;
+            }
+            '#' | ',' | '.' | '%' | '+' | '/' | ' ' | '\t' | '\n' | '\r' | '\x0c' => word_start = None,
+            _ => return false,
+        }
+    }
+    depth == 0 && !value.trim().is_empty()
+}
+
+/// A colour as CSS text: as written when [`is_css_safe_color`], else
+/// [`UNSAFE_COLOR_CSS`].
+pub fn color_value_css(color: &runtime_shared::Color) -> &str {
+    if is_css_safe_color(&color.0) {
+        &color.0
+    } else {
+        UNSAFE_COLOR_CSS
+    }
+}
+
+/// A token's custom property name (without the leading `--`) as CSS text:
+/// letters, digits, `-`, `_` and non-ASCII as written, anything else
+/// escaped (`color.surface` becomes `color\.surface`, which names the same
+/// property `setProperty("--color.surface", …)` sets). A remote bundle's
+/// styles bring their token names across as text, so a name can hold `)`,
+/// `;` or `}`.
+pub fn custom_property_name_css(name: &str) -> std::borrow::Cow<'_, str> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_' || !c.is_ascii();
+    if name.chars().all(plain) {
+        return std::borrow::Cow::Borrowed(name);
+    }
+    let mut out = String::with_capacity(name.len() + 8);
+    for c in name.chars() {
+        if plain(c) {
+            out.push(c);
+        } else if c.is_ascii_punctuation() && c != '<' {
+            out.push('\\');
+            out.push(c);
+        } else {
+            // `<`, whitespace and control characters: a hex escape, ended
+            // by the space CSS reads as part of it (no `<` in the text, as
+            // in `css_string`).
+            let _ = write!(out, "\\{:x} ", c as u32);
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+/// `s` as a double-quoted CSS string: `"` and `\` escaped, and `<`, line
+/// breaks and control characters as hex escapes, so the text can't end the
+/// string, the declaration or an HTML `<style>` element around it.
+pub fn css_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            '<' | '\u{0}'..='\u{1f}' | '\u{7f}' => {
+                let _ = write!(out, "\\{:x} ", c as u32);
+            }
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// A token reference or a literal colour as CSS text, with no fallback:
+/// `var(--<name>)` for a token, so a later `:root` change repaints it, else
+/// [`color_value_css`]. What the host-surface rules (app background,
+/// scrollbar) write on web and SSR alike.
+pub fn color_ref_css(color: &runtime_shared::Tokenized<runtime_shared::Color>) -> String {
+    match color.name() {
+        Some(name) => format!("var(--{})", custom_property_name_css(name)),
+        None => color_value_css(color.value()).to_string(),
+    }
+}
+
+/// CSS text made safe to put in an HTML `<style>` element: every `</`
+/// becomes `<\/`, so no `</style` can end the element (the HTML tokenizer
+/// reads a `<style>` body without regard to CSS strings). Inside a CSS
+/// string `\/` is `/`; outside one a `<` is never valid CSS. Borrowed when
+/// there is nothing to change.
+pub fn style_element_text(css: &str) -> std::borrow::Cow<'_, str> {
+    if css.contains("</") {
+        std::borrow::Cow::Owned(css.replace("</", "<\\/"))
+    } else {
+        std::borrow::Cow::Borrowed(css)
+    }
+}
+
+/// A [`runtime_shared::FontFamily::System`] stack as CSS: each family as
+/// written when it is plain identifiers (`Georgia`, `Courier New`,
+/// `-apple-system`), otherwise as a [`css_string`] (a family written in
+/// quotes keeps them), joined by `, `. The stacks the framework ships come
+/// out byte for byte; a name holding `;`, `}` or a quote can't end the
+/// declaration.
+fn system_font_stack_css(stack: &str) -> String {
+    let mut out = String::with_capacity(stack.len() + 4);
+    let mut push = |family: &str, quoted: bool| {
+        let family = if quoted { family } else { family.trim() };
+        if family.is_empty() {
+            return;
+        }
+        if !out.is_empty() {
+            out.push_str(", ");
+        }
+        if !quoted && family.split(' ').all(is_css_ident) {
+            out.push_str(family);
+        } else {
+            out.push_str(&css_string(family));
+        }
+    };
+    let mut chars = stack.chars().peekable();
+    let mut name = String::new();
+    loop {
+        while chars.next_if(|c| c.is_whitespace()).is_some() {}
+        match chars.peek().copied() {
+            None => break,
+            Some(q @ ('"' | '\'')) => {
+                chars.next();
+                while let Some(c) = chars.next() {
+                    match c {
+                        '\\' => name.extend(chars.next()),
+                        c if c == q => break,
+                        c => name.push(c),
+                    }
+                }
+                push(&name, true);
+                // Anything between the closing quote and the next comma is
+                // not part of a family.
+                for c in chars.by_ref() {
+                    if c == ',' {
+                        break;
+                    }
+                }
+            }
+            Some(_) => {
+                for c in chars.by_ref() {
+                    if c == ',' {
+                        break;
+                    }
+                    name.push(c);
+                }
+                push(&name, false);
+            }
+        }
+        name.clear();
+    }
+    out
+}
+
+/// Whether `word` is a CSS identifier: a letter, `_` or non-ASCII first (or
+/// `-` and one of those, or `--`), then those, digits and `-`.
+fn is_css_ident(word: &str) -> bool {
+    let start = |c: char| c.is_ascii_alphabetic() || c == '_' || !c.is_ascii();
+    let rest = |c: char| start(c) || c.is_ascii_digit() || c == '-';
+    let mut chars = word.chars();
+    let ok_start = match chars.next() {
+        Some('-') => chars.next().is_some_and(|c| start(c) || c == '-'),
+        Some(c) => start(c),
+        None => false,
+    };
+    ok_start && chars.all(rest)
+}
+
 /// Format a single theme token value as a CSS value string. Shared by
 /// the web backend (`setProperty` on `:root`) and the SSR backend
 /// (`:root { … }` in the document head) so a token resolves identically
@@ -847,7 +1072,7 @@ impl core::fmt::Display for CssNum {
 pub fn token_value_css(v: &runtime_shared::TokenValue) -> String {
     use runtime_shared::TokenValue;
     match v {
-        TokenValue::Color(c) => c.0.clone(),
+        TokenValue::Color(c) => color_value_css(c).to_string(),
         TokenValue::Length(l) => length_css(*l),
         TokenValue::Number(n) => css_num(*n).to_string(),
     }
@@ -867,7 +1092,7 @@ pub fn tokens_to_root_css(tokens: &[runtime_shared::TokenEntry]) -> String {
     out.push_str(":root{");
     for entry in tokens {
         out.push_str("--");
-        out.push_str(entry.name);
+        out.push_str(&custom_property_name_css(entry.name));
         out.push(':');
         out.push_str(&token_value_css(&entry.value));
         out.push(';');
@@ -1005,7 +1230,7 @@ fn palette_delta_css(
             continue;
         }
         out.push_str("--");
-        out.push_str(entry.name);
+        out.push_str(&custom_property_name_css(entry.name));
         out.push(':');
         out.push_str(&value);
         out.push(';');
@@ -1113,7 +1338,8 @@ pub fn data_uri(mime: &str, bytes: &[u8]) -> String {
 /// Format one `@font-face { … }` rule for a single weight/style face,
 /// linking the served `url`. Used by both the web backend (injected at
 /// `register_typeface`) and the SSR backend (emitted in `<head>`), so a
-/// face resolves identically across the two.
+/// face resolves identically across the two. The family name and the URL
+/// go out as [`css_string`]s.
 pub fn font_face_css(
     family_name: &str,
     face: &runtime_shared::assets::TypefaceFace,
@@ -1123,9 +1349,9 @@ pub fn font_face_css(
     let style = font_style_css(face.style);
     let format_hint = font_format_hint(&face.source);
     let mut s = String::with_capacity(family_name.len() + url.len() + 96);
-    s.push_str("@font-face{font-family:\"");
-    s.push_str(family_name);
-    s.push_str("\";font-style:");
+    s.push_str("@font-face{font-family:");
+    s.push_str(&css_string(family_name));
+    s.push_str(";font-style:");
     s.push_str(style);
     s.push_str(";font-weight:");
     s.push_str(weight);
@@ -1134,9 +1360,9 @@ pub fn font_face_css(
     // file arrives. The browser default (`auto`, ~`block`) hides the text
     // for up to 3s per weight, then shows the fallback anyway.
     s.push_str(";font-display:swap");
-    s.push_str(";src:url(\"");
-    s.push_str(url);
-    s.push_str("\")");
+    s.push_str(";src:url(");
+    s.push_str(&css_string(url));
+    s.push(')');
     if let Some(format) = format_hint {
         s.push_str(" format(\"");
         s.push_str(format);
@@ -1195,9 +1421,9 @@ pub fn length_css(l: runtime_shared::Length) -> String {
 pub fn tokenized_color_css(t: &runtime_shared::Tokenized<runtime_shared::Color>) -> String {
     use runtime_shared::Tokenized;
     match t {
-        Tokenized::Literal(c) => c.0.clone(),
+        Tokenized::Literal(c) => color_value_css(c).to_string(),
         Tokenized::Token { name, fallback } => {
-            format!("var(--{}, {})", name, fallback.0)
+            format!("var(--{}, {})", custom_property_name_css(name), color_value_css(fallback))
         }
     }
 }
@@ -2469,6 +2695,134 @@ mod tests {
             styled.style.as_deref(),
             Some("color: inherit; text-decoration: inherit; text-decoration-line: underline; text-decoration-style: solid")
         );
+    }
+
+    /// #4251: a colour went into CSS text as written, so one from data
+    /// (a stored accent colour, a theme-editor token) added declarations
+    /// (`red;position:fixed`), rules (`red}…{`), or ended SSR's `<style>`. A
+    /// colour that isn't safe CSS goes out as `unset`; every colour CSS
+    /// accepts goes out as written.
+    #[test]
+    fn regression_a_hostile_colour_never_reaches_css_text() {
+        use runtime_shared::{Color, TokenValue, Tokenized};
+        for ok in [
+            "#fff",
+            "#11223344",
+            "rgba(0, 0, 0, 0.5)",
+            "RGB(0 0 0 / 50%)",
+            "white",
+            "currentColor",
+            "transparent",
+            "hsl(120deg 50% 50%)",
+            "var(--accent, #fff)",
+            "color-mix(in srgb, red 50%, blue)",
+            "oklch(70% 0.1 200)",
+            " #fff\n",
+        ] {
+            assert!(is_css_safe_color(ok), "{ok:?}");
+            assert_eq!(color_value_css(&Color(ok.into())), ok);
+        }
+        for bad in [
+            "red;position:fixed;inset:0",
+            "red}</style><script>alert(1)</script>",
+            "url(//evil.example/x.png)",
+            "red url(x)",
+            "image-set(x)",
+            "attr(data-x)",
+            "red/**/",
+            "\"red\"",
+            "\\72 ed",
+            "rgba(1, 2, 3, 4))",
+            "rgba(1, 2, 3",
+            "red !important",
+            "",
+            "  ",
+        ] {
+            assert!(!is_css_safe_color(bad), "{bad:?}");
+            assert_eq!(color_value_css(&Color(bad.into())), UNSAFE_COLOR_CSS, "{bad:?}");
+        }
+        let bad = Color("red;position:fixed".into());
+        assert_eq!(tokenized_color_css(&Tokenized::Literal(bad.clone())), "unset");
+        assert_eq!(
+            tokenized_color_css(&Tokenized::Token { name: "accent", fallback: bad.clone() }),
+            "var(--accent, unset)"
+        );
+        assert_eq!(token_value_css(&TokenValue::Color(bad.clone())), "unset");
+        assert_eq!(color_ref_css(&Tokenized::Literal(bad)), "unset");
+        let rules = StyleRules {
+            background: Some(Tokenized::Literal(Color("red}body{display:none".into()))),
+            ..Default::default()
+        };
+        let css = rules_to_css(&rules);
+        assert!(css.contains("background: unset") && !css.contains("display:none"), "{css}");
+    }
+
+    /// #4251: a token name went into `var(--…)` and `:root{--…}` as
+    /// written, and a remote bundle's styles carry their token names as
+    /// text. A name keeps its letters, digits, `-` and `_`; anything else is
+    /// escaped, `<` as a hex escape.
+    #[test]
+    fn regression_a_token_name_cannot_end_var_or_the_root_rule() {
+        use runtime_shared::{Color, TokenEntry, TokenValue, Tokenized};
+        assert_eq!(custom_property_name_css("color-accent_2"), "color-accent_2");
+        assert_eq!(custom_property_name_css("color.surface"), r"color\.surface");
+        let hostile = "x, red);}</style>";
+        let escaped = r"x\,\20 red\)\;\}\3c \/style\>";
+        assert_eq!(custom_property_name_css(hostile), escaped);
+        assert_eq!(
+            tokenized_color_css(&Tokenized::Token { name: hostile, fallback: Color("#fff".into()) }),
+            format!("var(--{escaped}, #fff)")
+        );
+        assert_eq!(color_ref_css(&Tokenized::Token { name: hostile, fallback: Color("#fff".into()) }), format!("var(--{escaped})"));
+        assert_eq!(
+            tokens_to_root_css(&[TokenEntry { name: hostile, value: TokenValue::Color(Color("#fff".into())) }]),
+            format!(":root{{--{escaped}:#fff;}}")
+        );
+    }
+
+    /// #4251: a `System` font stack went out as written and a typeface's
+    /// family name and font URL sat in quotes unescaped, so a `"` or `;`
+    /// in one ended the string or the declaration. The stacks the
+    /// framework ships come out byte for byte.
+    #[test]
+    fn regression_a_font_name_or_url_cannot_end_its_string() {
+        use runtime_shared::assets::{AssetId, AssetSource, SystemFallback, Typeface, TypefaceFace};
+        use runtime_shared::{FontFamily, FontStyle, FontWeight};
+        let system = |stack: &str| font_family_css_value(&FontFamily::System(stack.into()));
+        for stack in [
+            "Georgia",
+            "Courier New, monospace",
+            "system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+            MONOSPACE_STACK,
+        ] {
+            assert_eq!(system(stack), stack);
+        }
+        assert_eq!(system("'Segoe UI',Arial"), "\"Segoe UI\", Arial");
+        assert_eq!(system("Inter; color: red"), r#""Inter; color: red""#);
+        assert_eq!(system(r#""A\"B", x"#), r#""A\"B", x"#);
+        assert_eq!(system("Inter, x;}</style>"), r#"Inter, "x;}\3c /style>""#);
+        assert_eq!(system("2x, Arial"), r#""2x", Arial"#, "an identifier can't start with a digit");
+
+        assert_eq!(css_string("a\"b\\c\nd<"), r#""a\"b\\c\a d\3c ""#);
+        let tf = Typeface { id: runtime_shared::assets::TypefaceId(1), family_name: "A\";}", faces: &[], fallback: SystemFallback::Serif };
+        assert_eq!(font_family_css_value(&FontFamily::Typeface(tf)), r#""A\";}", serif"#);
+        let face = TypefaceFace {
+            weight: FontWeight::Bold,
+            style: FontStyle::Normal,
+            asset: AssetId(1),
+            source: AssetSource::Bundled { path: "fonts/x.ttf" },
+        };
+        let rule = font_face_css("A\"}", &face, "/f.ttf\");}x");
+        assert!(rule.contains(r#"font-family:"A\"}";"#), "{rule}");
+        assert!(rule.contains(r#"src:url("/f.ttf\");}x")"#), "{rule}");
+    }
+
+    /// #4251: SSR's `<style>` body is written once more through
+    /// `style_element_text`, so even CSS from code can't end the element.
+    #[test]
+    fn style_element_text_breaks_every_closing_tag() {
+        assert_eq!(style_element_text("a{}</style><b>"), r"a{}<\/style><b>");
+        assert!(matches!(style_element_text("a{}"), std::borrow::Cow::Borrowed("a{}")));
     }
 
     /// #4250: a run's target went into `href` whatever it was, so a

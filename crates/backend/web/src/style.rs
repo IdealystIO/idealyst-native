@@ -536,9 +536,9 @@ impl WebBackend {
         }
         let sheet = self.sheet();
         let end = sheet.css_rules().map(|r| r.length()).unwrap_or(0);
-        let idx = sheet
-            .insert_rule_with_index(&rule, end)
-            .expect("insert :root rule (append)");
+        // Never `.expect`: a token value the engine rejects must not abort
+        // the app (`insert_rule_or_placeholder`).
+        let idx = insert_rule_or_placeholder(&sheet, &rule, end);
         self.theme_root_rule_index = Some(idx);
     }
 
@@ -554,24 +554,16 @@ impl WebBackend {
     /// changing IS the `var()` reference (not the resolved color),
     /// and only the reference changes when the SDK re-targets.
     pub(crate) fn impl_set_app_background(&mut self, color: &runtime_shared::Tokenized<runtime_shared::Color>) {
-        let value = match color.name() {
-            Some(name) => format!("var(--{name})"),
-            None => color.value().0.clone(),
-        };
-        let rule = format!("html, body {{ background: {value}; }}");
+        // `css::color_ref_css`: the value SSR writes for the same rule, and
+        // never text that ends the declaration or the rule.
+        let rule = format!("html, body {{ background: {}; }}", css::color_ref_css(color));
         let sheet = self.sheet();
         if let Some(idx) = self.app_bg_rule_index {
             let _ = sheet.delete_rule(idx);
-            let new_idx = sheet
-                .insert_rule_with_index(&rule, idx)
-                .expect("re-insert app-bg rule");
-            self.app_bg_rule_index = Some(new_idx);
+            self.app_bg_rule_index = Some(insert_rule_or_placeholder(&sheet, &rule, idx));
         } else {
             let end = sheet.css_rules().map(|r| r.length()).unwrap_or(0);
-            let idx = sheet
-                .insert_rule_with_index(&rule, end)
-                .expect("insert app-bg rule (append)");
-            self.app_bg_rule_index = Some(idx);
+            self.app_bg_rule_index = Some(insert_rule_or_placeholder(&sheet, &rule, end));
         }
     }
 
@@ -601,14 +593,8 @@ impl WebBackend {
         thumb: &runtime_shared::Tokenized<runtime_shared::Color>,
         track: &runtime_shared::Tokenized<runtime_shared::Color>,
     ) {
-        let thumb_v = match thumb.name() {
-            Some(n) => format!("var(--{n})"),
-            None => thumb.value().0.clone(),
-        };
-        let track_v = match track.name() {
-            Some(n) => format!("var(--{n})"),
-            None => track.value().0.clone(),
-        };
+        let thumb_v = css::color_ref_css(thumb);
+        let track_v = css::color_ref_css(track);
         let rules = [
             format!("html {{ scrollbar-color: {thumb_v} {track_v}; }}"),
             "::-webkit-scrollbar { width: 10px; height: 10px; }".to_string(),

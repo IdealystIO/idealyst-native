@@ -204,7 +204,7 @@ pub(crate) fn update_placeholder_color(node: &Node, color: Option<&runtime_share
             if let Some(doc) = el.owner_document() {
                 ensure_placeholder_color_style(&doc);
             }
-            let _ = el.style().set_property(PLACEHOLDER_COLOR_VAR, &c.0);
+            let _ = el.style().set_property(PLACEHOLDER_COLOR_VAR, css::color_value_css(c));
             let _ = el.set_attribute(PLACEHOLDER_COLOR_ATTR, "");
         }
         None => {

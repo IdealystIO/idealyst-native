@@ -32,7 +32,9 @@ pub(crate) fn create(
         ActivityIndicatorSize::Small => 16,
         ActivityIndicatorSize::Large => 36,
     };
-    let accent = color.map(|c| c.0.as_str()).unwrap_or("currentColor");
+    // `css::color_value_css`: the colour goes into the `style` string, where
+    // a `;` in it would add declarations.
+    let accent = color.map(css::color_value_css).unwrap_or("currentColor");
     // Inline style: thin ring, accent on top, animated rotation.
     // Authors can override via .with_style(...) — these are just
     // defaults so the spinner renders meaningfully without one.
@@ -50,7 +52,7 @@ pub(crate) fn create(
 /// Re-color the spinner's arc for a live `color`.
 pub(crate) fn update_color(node: &Node, color: Option<&runtime_shared::Color>) {
     if let Ok(el) = node.clone().dyn_into::<web_glue::dom::HtmlElement>() {
-        let accent = color.map(|c| c.0.as_str()).unwrap_or("currentColor");
+        let accent = color.map(css::color_value_css).unwrap_or("currentColor");
         let _ = el.style().set_property("border-top-color", accent);
     }
 }

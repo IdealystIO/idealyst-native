@@ -809,6 +809,31 @@ Author code never touches any of this. The two paths — declarative
 of the same author-side stylesheet declaration, and the backend
 opts into whichever it can support.
 
+### Colours, token names and fonts from data
+
+A colour, a token name or a font stack can come from data: a stored accent
+colour, a theme-editor token, a remote bundle's styles. On web, SSR and
+email the `css` crate writes each one into CSS text, and it never writes
+one that could end a declaration, a rule or the page's `<style>`:
+
+- A colour goes out as written when it holds only letters, digits,
+  whitespace and `# ( ) , . % + - _ /`, its parentheses balance, and it
+  calls only colour functions (`rgb`, `hsl`, `oklch`, `color-mix`, …),
+  `var` and the math functions (`css::is_css_safe_color`). Every colour CSS
+  accepts passes. Anything else goes out as `unset`: an inherited property
+  inherits, any other takes its initial value, and a token holding one
+  makes `var(--token, fallback)` use the fallback.
+- A token name keeps its letters, digits, `-` and `_`. Anything else is
+  escaped (`css::custom_property_name_css`), so `color.surface` names the
+  same property on the page and in `setProperty`.
+- A `FontFamily::System` stack keeps each family made of plain identifiers
+  (`Courier New`, `-apple-system`) and quotes the rest. Typeface names and
+  font URLs are quoted and escaped (`css::css_string`).
+- SSR writes its `<style>` text with every `</` as `<\/`.
+
+Native backends parse colours (`runtime_shared::color::parse`), so no
+colour reaches them as CSS text.
+
 ### What a text inherits, and what an unstyled one looks like
 
 On the web a text inherits colour and font from its ancestors through CSS.

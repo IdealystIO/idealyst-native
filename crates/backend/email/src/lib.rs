@@ -362,19 +362,24 @@ impl EmailBackend {
     }
 
     /// The resolved `<body>` background CSS value, if `set_app_background`
-    /// was called (tokens baked to a literal — no `var(--…)`).
+    /// was called (tokens baked to a literal — no `var(--…)`). It goes into
+    /// the `<body style>` attribute, so through `css::color_value_css`: no
+    /// `"` or `;` from a colour can end the attribute or add declarations.
     fn body_bg(&self) -> Option<String> {
-        self.app_bg.as_ref().map(|c| match c {
-            runtime_shared::Tokenized::Literal(color) => color.0.clone(),
-            runtime_shared::Tokenized::Token { name, fallback } => self
-                .tokens
-                .iter()
-                .find(|e| e.name == *name)
-                .and_then(|e| match &e.value {
-                    runtime_shared::TokenValue::Color(c) => Some(c.0.clone()),
-                    _ => None,
-                })
-                .unwrap_or_else(|| fallback.0.clone()),
+        self.app_bg.as_ref().map(|c| {
+            let color = match c {
+                runtime_shared::Tokenized::Literal(color) => color,
+                runtime_shared::Tokenized::Token { name, fallback } => self
+                    .tokens
+                    .iter()
+                    .find(|e| e.name == *name)
+                    .and_then(|e| match &e.value {
+                        runtime_shared::TokenValue::Color(c) => Some(c),
+                        _ => None,
+                    })
+                    .unwrap_or(fallback),
+            };
+            css::color_value_css(color).to_string()
         })
     }
 }

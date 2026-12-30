@@ -376,9 +376,7 @@ impl caps::IconOps for EmailBackend {
         svg.attrs.push(("xmlns", "http://www.w3.org/2000/svg".to_string()));
         svg.attrs.push(("width", "1em".to_string()));
         svg.attrs.push(("height", "1em".to_string()));
-        let icon_color = color
-            .map(|c| c.0.clone())
-            .unwrap_or_else(|| "currentColor".to_string());
+        let icon_color = color.map(css::color_value_css).unwrap_or("currentColor").to_string();
         if data.filled {
             svg.attrs.push(("fill", icon_color));
             svg.attrs.push(("stroke", "none".to_string()));

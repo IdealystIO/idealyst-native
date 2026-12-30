@@ -752,14 +752,10 @@ impl SsrBackend {
 
 /// Render a `Tokenized<Color>` to its CSS value form: `var(--<name>)`
 /// for a token reference (so live-reactive after hydration via `:root`
-/// setProperty), the raw color string for a literal. Shared by SSR's
-/// host-surface rules so the emitted CSS matches what the web backend
-/// installs at runtime.
+/// setProperty), the colour for a literal (`css::color_ref_css`, which the
+/// web backend's host-surface rules write too).
 fn color_css_value(color: &runtime_shared::Tokenized<runtime_shared::Color>) -> String {
-    match color.name() {
-        Some(name) => format!("var(--{name})"),
-        None => color.value().0.clone(),
-    }
+    css::color_ref_css(color)
 }
 
 
@@ -1166,7 +1162,8 @@ pub fn render_document_with(page: &RenderedPage, opts: &DocumentOptions<'_>) -> 
     // first paint matches and there's no style-flash on hydration.
     if !page.head_css.is_empty() {
         doc.push_str("<style>");
-        doc.push_str(&page.head_css);
+        // No `</style` from a value can end the element early.
+        doc.push_str(&css::style_element_text(&page.head_css));
         doc.push_str("</style>");
     }
     if let Some(title) = &m.title {

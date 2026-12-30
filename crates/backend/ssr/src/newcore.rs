@@ -691,7 +691,7 @@ fn icon_svg(
     // icon color and disable the stroke; outlined icons stroke the
     // outline and leave the interior empty. Must match
     // `backend_web::primitives::icon::create` for hydration parity.
-    let icon_color = color.map(|c| c.0.clone()).unwrap_or_else(|| "currentColor".to_string());
+    let icon_color = color.map(css::color_value_css).unwrap_or("currentColor").to_string();
     if data.filled {
         svg.attrs.push(("fill", icon_color));
         svg.attrs.push(("stroke", "none".to_string()));

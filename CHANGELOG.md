@@ -8169,6 +8169,27 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A colour, token name or font from data can't break out of CSS**
+  (`css`, `backend-web`, `backend-ssr`, `backend-email`; #4251). Each went
+  into CSS text as written. A stored accent colour of
+  `red}</style><script>…</script>` ended an SSR or SSG page's `<style>` and
+  ran in every visitor's browser. `red;position:fixed;inset:0` added
+  declarations. On web the theme's `:root` rule and the app-background
+  rule went in through `insertRule(...).expect(...)`, so such a value
+  aborted the app.
+  - A colour goes out as written when it is safe CSS
+    (`css::is_css_safe_color`: every colour CSS accepts, `currentColor`
+    and `var()` included), else as `unset`.
+  - Token names are escaped (`css::custom_property_name_css`), so a name
+    such as `color.surface` now also resolves in `var()`.
+  - `System` font stacks quote any family that isn't plain identifiers;
+    typeface names and font URLs are quoted and escaped (`css::css_string`).
+  - SSR writes its `<style>` text with every `</` as `<\/`.
+  - Web inserts both rules without panicking. Email's `<body>` background
+    goes through the same colour check.
+
+  See "Colours, token names and fonts from data" in `docs/styling.md`.
+
 - **A pill radius follows the size layout gives the view on iOS, tvOS and
   macOS** (`backend-apple-core` minor, `backend-ios-core` and
   `backend-macos` patch; #4293). The radius was clamped to half the style's
