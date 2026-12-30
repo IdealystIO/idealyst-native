@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | Review |
-| Version | 0.1.1 |
+| Status | Approved, 2026-12-30 |
+| Version | 0.2.0 |
 | Author | Hit slop coordinator session (Opus), 2026-12-30 |
 | LumiTask | [#3956](https://lumitask.app/lumi/idealyst/t/3956); later backends [#4298](https://lumitask.app/lumi/idealyst/t/4298) |
 | Design | None needed: nothing is drawn |
@@ -23,7 +23,8 @@ apps.
 - A press that lands just past a control's edge presses that control.
 - Layout, painting and scroll extents stay exactly as they were.
 - The same press gives the same result on web, iOS and Android.
-- idea-ui's Button and IconButton get a 44 pt tap area on phones.
+- idea-ui's Button, IconButton, Checkbox and Radio get a 44 pt tap area on
+  phones by default.
 
 **Non-goals.**
 - Press retention: how far a finger may drift before a press cancels.
@@ -212,8 +213,10 @@ No database. The new `StyleRules` fields, placed right after
 
 - **API-6 `idea_ui::touch::tap_area(slot)`** and `no_tap_area()`:
   `min_hit_size` 44 on the base, 0 from `touch_target_release()` up, and
-  the opt-out rules. Button and IconButton roots call `tap_area`. Serves
-  UC-1.
+  the opt-out rules. Four slots call `tap_area`: the Button and IconButton
+  roots, Checkbox's `indicator` and Radio's `ring` (the pressable parts).
+  Labelled Checkbox and Radio rows keep their 44 pt box; near the square or
+  ring, its slop wins over the row (BR-3) and toggles once. Serves UC-1.
 
 ## 5 Design
 
@@ -227,8 +230,8 @@ slop press as for any other (BR-9).
   the app, iOS and Android do one empty-registry check. Web queries press
   owners each press; WP-2 measures it with 1,000 of them.
 - Offline and sync, logging: none.
-- Rollout: no flag. Unset fields mean today's behaviour, except Button and
-  IconButton on phones (API-6).
+- Rollout: no flag. Unset fields mean today's behaviour, except the
+  four controls in API-6 on phones.
 - Known limit, web: a drag handle pressed in its slop by a finger, inside
   a scroller, can't stop the browser's scroll. The scroll wins and the
   handle hears `Cancelled`. Touch events stay with the element first
@@ -277,8 +280,10 @@ Others:
 - **T-15** Android, unit: px and dp conversion, press-owner decision, and
   pointer shifts over a two-finger gesture.
 - **T-16** Android, emulator, only on Nicho's go: UC-1 to UC-7.
-- **T-17** idea-ui: Button and IconButton carry `min_hit_size` 44 below the
-  release and 0 above, with no `min_width` or `min_height` at any width.
+- **T-17** idea-ui: the four slots in API-6 carry `min_hit_size` 44 below
+  the release and 0 above, and none of them has a `min_width` or
+  `min_height` floor. Labelled Checkbox and Radio rows still have theirs.
+  Text fields, Select and the other controls carry no `min_hit_size`.
 
 ## 8 Work breakdown
 
@@ -304,7 +309,8 @@ CHANGELOG entry and docs ship in the same commit.
     `tests/style_parity.rs`; `dev/client/src/convert.rs`;
     `dev/server/src/convert_out.rs`; a test in `runtime/layout/tests/`;
     `docs/styling.md`; `crates/mcp/catalog/guides/styling.md`.
-  - Depends on: none. Ask the coordinator before `design/model` (WP-Z).
+  - Depends on: none. In `design/model`, change only the shorthand table;
+    its review may still add rework there.
   - Done when: those crates build, their tests and T-1 to T-9 pass.
   - Notes: the layout engine needs no change. The exhaustive destructures
     fail to compile until each new field is handled; that is the list of
@@ -422,10 +428,12 @@ CHANGELOG entry and docs ship in the same commit.
 - **WP-5 idea-ui**
   - Implements: API-6, T-17.
   - Owns: `crates/ui/idea-ui/src/touch.rs`, `components/button.rs`,
-    `components/icon_button.rs`, their touch tests, and the touch-target
-    lines in `crates/mcp/catalog/guides/`.
+    `components/icon_button.rs`, `components/checkbox.rs`,
+    `components/radio.rs`, their touch tests, and the touch-target lines in
+    `crates/mcp/catalog/guides/`.
   - Depends on: WP-1 to WP-4, and session 9fb7bde7's commit that drops the
-    44 pt floor from Button and IconButton.
+    44 pt floor from Button and IconButton. Ask the coordinator first if
+    the declarative migration has checkbox.rs or radio.rs open.
   - Done when: idea-ui tests pass and `lint_project` is clean on touched
     files.
   - Notes: `size` arms don't set `min_hit_size`, so the base holds for all
@@ -455,12 +463,14 @@ everything against this spec and asks Nicho before T-14 and T-16.
   against. So the layout engine needs no containing-block rule. By:
   author.
 - **D-5** Press retention is out of scope. By: Nicho's approved scope.
-- **D-6** Only Button and IconButton get the invisible tap area.
-  `touch_target` keeps growing the box for the controls that use it, and
-  `tap_area` is a separate function. Checkbox, Radio, Switch and
-  Pagination cells sit in tight groups, where neighbours share the gap, so
-  switching them would shrink their real targets below 44 pt. By: Nicho,
-  2026-12-30, choosing "Button and IconButton" (answers Q-1).
+- **D-6** Button, IconButton, Checkbox and Radio get the tap area by
+  default; inputs and similar controls don't. By: Nicho, 2026-12-30:
+  "Checkboxes, Radio, Buttons, Icon Buttons - not inputs and the likes",
+  replacing an earlier answer of Button and IconButton only.
+  `touch_target` keeps growing the box for the controls that use it,
+  labelled Checkbox and Radio rows included, because rows in a tight group
+  would share the gap and end up under 44 pt. By: author. Switch wasn't
+  named, so it keeps only its 44 pt row.
 - **D-7** macOS and the GPU, CPU, Windows and Linux backends come later,
   tracked in #4298. By: Nicho, who approved the phone-first part on
   2026-12-30.
@@ -482,3 +492,5 @@ everything against this spec and asks Nicho before T-14 and T-16.
 
 - 0.1.0 2026-12-30: first draft.
 - 0.1.1 2026-12-30: Nicho answered Q-1 (D-6).
+- 0.2.0 2026-12-30: approved by the manager. Checkbox and Radio added (D-6,
+  API-6, T-17, WP-5).
