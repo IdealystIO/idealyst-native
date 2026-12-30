@@ -91,6 +91,7 @@ fn mount_counted(h: &Harness, c: Counters, retention: StackRetention) -> App {
                     can_go_back,
                     pop,
                     screen_chrome,
+                    ..
                 } = nav_ctx;
                 // Keep the signal half; splat the one-shot outlet.
                 *ctx.borrow_mut() = Some(StackContext {
@@ -101,6 +102,7 @@ fn mount_counted(h: &Harness, c: Counters, retention: StackRetention) -> App {
                     can_go_back,
                     pop,
                     screen_chrome,
+                    presented: view().build(),
                 });
                 view().child(outlet).build()
             })

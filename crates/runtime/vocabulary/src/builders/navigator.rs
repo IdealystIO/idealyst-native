@@ -14,11 +14,11 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use runtime_shared::accessibility::AccessibilityProps;
-use runtime_shared::primitives::navigator::{Route, RouteParams};
+use runtime_shared::primitives::navigator::{Route, RouteParams, StackHeaderState};
 use runtime_scene::{item, Element};
 
 use crate::prims::{
-    MountPolicy, NavConfig, NavHandle, NavScreenEntry, NavigatorOutletPrim, PrimCell, Screen,
+    MountPolicy, NavConfig, NavHandle, NavScreenEntry, NavigatorOutletPrim, Presentation, PrimCell, Screen,
     ScreenBehavior, StackNavigatorPrim, StackRetention, SwapNavigatorPrim,
 };
 use crate::style_attach::IntoStyleProp;
@@ -150,6 +150,8 @@ pub fn stack_navigator(initial: &Route<()>) -> StackNavigatorBuilder {
             layout: None,
             retention: StackRetention::default(),
             screen_behavior: None,
+            presentations: HashMap::new(),
+            screen_header: None,
             style: None,
             a11y: AccessibilityProps::default(),
             on_handle: None,
@@ -203,6 +205,21 @@ impl StackNavigatorBuilder {
         self
     }
 
+    /// How `route` is drawn: pushed, or over the screen beneath by a
+    /// [`Presenter`](crate::prims::Presenter). See [`Presentation`]. The
+    /// route must also be registered with [`screen`](Self::screen).
+    pub fn present<P: RouteParams>(mut self, route: Route<P>, presentation: Presentation) -> Self {
+        self.prim.presentations.insert(route.name(), presentation);
+        self
+    }
+
+    /// How to read a header (title, buttons) out of a screen's SDK-defined
+    /// options, for [`Presented::header`](crate::prims::Presented::header).
+    pub fn screen_header(mut self, f: impl Fn(&dyn Any) -> StackHeaderState + 'static) -> Self {
+        self.prim.screen_header = Some(Rc::new(f));
+        self
+    }
+
     /// How to read a [`ScreenBehavior`] (back lock, full-screen) out of a
     /// screen's SDK-defined options. Screens without options get the
     /// default.
@@ -235,6 +252,13 @@ impl StackNavigatorBuilder {
     }
 
     pub fn build(self) -> Element {
+        #[cfg(debug_assertions)]
+        for route in self.prim.presentations.keys() {
+            assert!(
+                self.prim.config.screens.contains_key(route),
+                "stack_navigator: `.present(..)` names the route `{route}`, which has no `.screen(..)`"
+            );
+        }
         item(PrimCell::new(self.prim), Vec::new())
     }
 }
@@ -248,6 +272,7 @@ pub fn navigator_outlet() -> NavigatorOutletBuilder {
         prim: NavigatorOutletPrim {
             style: None,
             a11y: AccessibilityProps::default(),
+            surface: None,
         },
     }
 }
@@ -264,6 +289,12 @@ impl NavigatorOutletBuilder {
 
     pub fn a11y(mut self, a11y: AccessibilityProps) -> Self {
         self.prim.a11y = a11y;
+        self
+    }
+
+    /// See [`NavigatorOutletPrim::surface`].
+    pub(crate) fn surface(mut self, surface: Rc<dyn Any>) -> Self {
+        self.prim.surface = Some(surface);
         self
     }
 

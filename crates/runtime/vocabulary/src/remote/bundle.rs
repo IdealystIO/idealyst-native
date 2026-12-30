@@ -1236,6 +1236,7 @@ fn import_stack_nav(w: &WireStackNav) -> crate::prims::StackNav {
             pop(&[]);
         }),
         screen_chrome: import_signal(w.screen_chrome, nav_codecs::chrome()),
+        presented: Rc::new(|| runtime_scene::fragment(Vec::new())),
     }
 }
 

@@ -28,10 +28,11 @@ use std::rc::Rc;
 
 use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::primitives::navigator::{
-    split_query, NavCommand, QueryParams, Route, RouteParams, ScreenState,
+    split_query, NavCommand, QueryParams, Route, RouteParams, ScreenState, StackHeaderState,
 };
+use runtime_shared::Breakpoint;
 use runtime_scene::Element;
-use runtime_world::Signal;
+use runtime_world::{ReadSignal, Signal};
 
 use crate::style_attach::StyleProp;
 
@@ -297,6 +298,13 @@ pub struct SwapNav {
 }
 
 /// Stack-navigator context (`inject::<StackNav>()`).
+///
+/// `active_route`, `active_path`, `query` and `depth` describe the front
+/// entry and the whole stack. `can_go_back`, `pop` and `screen_chrome`
+/// describe the BASE screen: the one the layout's own bar sits over, which
+/// is the front screen too unless a presentation has something open above
+/// it (see [`Presentation`]). So a bar behind an open modal keeps the
+/// list's title and back arrow.
 #[derive(Clone)]
 pub struct StackNav {
     /// The active (top) screen's route name.
@@ -308,15 +316,23 @@ pub struct StackNav {
     pub query: Signal<QueryParams>,
     /// Stack depth (1 at the root).
     pub depth: Signal<usize>,
-    /// Whether a pop is possible (depth > 1).
+    /// Whether the base screen has one below it to go back to. With
+    /// nothing presented, that is depth > 1.
     pub can_go_back: Signal<bool>,
-    /// Pop the top screen (no-op at the root). Handler-safe.
+    /// Pop the base screen and everything above it (no-op at the root).
+    /// With nothing presented the base is the top screen. Handler-safe.
     pub pop: Rc<dyn Fn()>,
-    /// The active screen's chrome payload (its [`Screen`] options),
+    /// The base screen's chrome payload (its [`Screen`] options),
     /// republished on EVERY navigation. The stack SDK's
     /// `header_state` downcasts it to `StackScreenOptions` and derives
     /// the `StackHeaderState` an author `StackHeader` renders.
     pub screen_chrome: Signal<ScreenChrome>,
+    /// Builds the slot the open surfaces mount in (see [`Presentation`]).
+    /// Place it once in the layout, where an inline region should sit; it
+    /// adds no box of its own, so each presenter's root is a direct child
+    /// of the element around it. A layout that places none gets its
+    /// surfaces after the layout. Empty on a stack that presents nothing.
+    pub presented: Rc<dyn Fn() -> Element>,
 }
 
 // ===========================================================================
@@ -331,13 +347,16 @@ pub struct StackNav {
 #[derive(Clone)]
 pub struct NavHandle {
     dispatch: Rc<dyn Fn(NavCommand)>,
+    /// How [`show`](NavHandle::show) runs its `Push` on this navigator.
+    /// `None`: it has no presentations, so a show is a push.
+    show: Option<Rc<dyn Fn(NavCommand)>>,
 }
 
 /// Pointer identity on the dispatcher — a `NavHandle` names ONE live
 /// navigator, so clones of it are equal and handles onto two different
 /// navigators never are.
 ///
-/// The sole field is `Rc<dyn Fn(NavCommand)>`, a closure over the
+/// `dispatch` is an `Rc<dyn Fn(NavCommand)>`, a closure over the
 /// navigator's driver. Closures have no equality, so the address is not
 /// merely the best answer available — it is the only one, and it happens
 /// to be the right question: "does this handle drive the same navigator?"
@@ -359,7 +378,14 @@ impl Eq for NavHandle {}
 
 impl NavHandle {
     pub(crate) fn new(dispatch: Rc<dyn Fn(NavCommand)>) -> Self {
-        NavHandle { dispatch }
+        NavHandle { dispatch, show: None }
+    }
+
+    /// Give the handle its navigator's [`show`](Self::show), which turns a
+    /// `Push` into whatever puts that route over the base screen.
+    pub(crate) fn with_show(mut self, show: Rc<dyn Fn(NavCommand)>) -> Self {
+        self.show = Some(show);
+        self
     }
 
     /// Dispatch a raw command.
@@ -431,6 +457,36 @@ impl NavHandle {
             params: Box::new(params),
             query,
         });
+    }
+
+    /// Open `route` over the base screen, replacing whatever is presented
+    /// there: what a list row does with its detail. With nothing presented
+    /// (always so without a [`Presentation`]) it is a [`push`](Self::push).
+    /// So opening row 2 while row 1 is open leaves one detail, and Back
+    /// closes it.
+    ///
+    /// It does nothing while the screen it would replace locks Back
+    /// ([`ScreenBehavior::back_enabled`]), which guards unsaved work.
+    ///
+    /// A route link in the list does the same by itself. Use `show` in an
+    /// `on_click`.
+    pub fn show<P: RouteParams>(&self, route: &Route<P>, params: P) {
+        self.show_with_state(route, params, ())
+    }
+
+    /// [`show`](Self::show), carrying `state` as the screen's query params.
+    pub fn show_with_state<P: RouteParams, S: ScreenState>(
+        &self,
+        route: &Route<P>,
+        params: P,
+        state: S,
+    ) {
+        let (url, query) = Self::route_url(route, &params, &state);
+        let cmd = NavCommand::Push { name: route.name(), url, params: Box::new(params), query };
+        match &self.show {
+            Some(show) => show(cmd),
+            None => self.dispatch(cmd),
+        }
     }
 
     /// Pop the top screen (no-op at the root).
@@ -567,6 +623,12 @@ pub struct StackNavigatorPrim {
     /// (the stack SDK downcasts its `StackScreenOptions`). `None`: every
     /// screen gets the default behavior.
     pub screen_behavior: Option<Rc<dyn Fn(&dyn Any) -> ScreenBehavior>>,
+    /// How each route is drawn, by route name; a route without an entry is
+    /// pushed. See [`Presentation`].
+    pub presentations: HashMap<&'static str, Presentation>,
+    /// Reads the header (title, buttons) out of a screen's SDK-defined
+    /// options, for [`Presented::header`]. `None`: every header is empty.
+    pub screen_header: Option<Rc<dyn Fn(&dyn Any) -> StackHeaderState>>,
     pub style: Option<StyleProp>,
     pub a11y: AccessibilityProps,
     pub on_handle: Option<Box<dyn FnOnce(NavHandle)>>,
@@ -575,6 +637,218 @@ pub struct StackNavigatorPrim {
     pub nav_label: Option<&'static str>,
     /// See [`SwapNavigatorPrim::scroll_restoration`].
     pub scroll_restoration: bool,
+}
+
+// ===========================================================================
+// Presentation — how a stack route is drawn
+// ===========================================================================
+
+/// How a stack route is drawn, by the window's width: pushed, or over the
+/// screen beneath in a surface the author draws ([`Presenter`]).
+///
+/// The stack is the same list of entries at every width. Only the place a
+/// screen is drawn changes, so Back, the URL and the screen's state don't
+/// depend on the form, and crossing the threshold moves the live screen
+/// instead of rebuilding it.
+///
+/// ```ignore
+/// Presentation::push()                    // the default
+/// Presentation::over(presenter)           // at every width
+/// Presentation::adaptive(presenter)       // wide: presenter; compact: push
+///     .compact(sheet)                     // compact: another presenter
+///     .wide_from(Breakpoint::Md)          // default Lg
+/// ```
+///
+/// "Wide" is a window at or above the threshold in the app's breakpoint
+/// table. The platform has no say. The stack's root is drawn as a pushed
+/// screen whatever its route says.
+#[derive(Clone)]
+pub struct Presentation {
+    wide: Option<Presenter>,
+    compact: Option<Presenter>,
+    from: Breakpoint,
+}
+
+impl Default for Presentation {
+    fn default() -> Self {
+        Self::push()
+    }
+}
+
+impl Presentation {
+    /// Pushed at every width.
+    pub fn push() -> Self {
+        Self { wide: None, compact: None, from: Breakpoint::Lg }
+    }
+
+    /// Drawn by `presenter` at every width.
+    pub fn over(presenter: Presenter) -> Self {
+        Self { wide: Some(presenter.clone()), compact: Some(presenter), from: Breakpoint::Lg }
+    }
+
+    /// Drawn by `presenter` on a wide window and pushed on a compact one.
+    pub fn adaptive(presenter: Presenter) -> Self {
+        Self { wide: Some(presenter), compact: None, from: Breakpoint::Lg }
+    }
+
+    /// Drawn by `presenter` on a compact window (a sheet, say).
+    pub fn compact(mut self, presenter: Presenter) -> Self {
+        self.compact = Some(presenter);
+        self
+    }
+
+    /// The narrowest breakpoint that counts as wide (default
+    /// [`Breakpoint::Lg`]).
+    pub fn wide_from(mut self, from: Breakpoint) -> Self {
+        self.from = from;
+        self
+    }
+
+    /// The presenter at `breakpoint`, or `None` for a push. No breakpoint
+    /// yet (a server render, a browser before its first frame) is a push
+    /// too: those draw the detail as a page of its own.
+    pub(crate) fn presenter_at(&self, breakpoint: Option<Breakpoint>) -> Option<&Presenter> {
+        match breakpoint? {
+            bp if bp.is_at_least(self.from) => self.wide.as_ref(),
+            _ => self.compact.as_ref(),
+        }
+    }
+}
+
+/// An author's function that draws a surface around a presented screen: a
+/// modal, a drawer, a region beside the list. It places
+/// [`Presented::outlet`] where the screen goes, as `.layout(..)` places the
+/// navigator's outlet.
+///
+/// Cheap to clone, and equal by identity: consecutive entries whose routes
+/// share one presenter share one surface, which shows the last of them. So
+/// build a presenter once and clone it into the routes that should stack
+/// in the same surface.
+#[derive(Clone)]
+pub struct Presenter(Rc<PresenterInner>);
+
+struct PresenterInner {
+    build: Rc<dyn Fn(Presented) -> Element>,
+    modal: bool,
+    exit_ms: u32,
+}
+
+impl PartialEq for Presenter {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Presenter {}
+
+impl Presenter {
+    /// A presenter drawing its surface with `build`, modal and without an
+    /// exit animation.
+    pub fn new(build: impl Fn(Presented) -> Element + 'static) -> Self {
+        Self(Rc::new(PresenterInner { build: Rc::new(build), modal: true, exit_ms: 0 }))
+    }
+
+    /// Whether the surface blocks the screen beneath (default `true`). It
+    /// decides one thing here: `on_key` handlers of the screen beneath run
+    /// only under surfaces that aren't modal. Trapping focus and catching
+    /// presses are the presenter's own work.
+    ///
+    /// The result is a new presenter, not equal to `self`.
+    pub fn modal(self, modal: bool) -> Self {
+        Self(Rc::new(PresenterInner { build: self.0.build.clone(), modal, exit_ms: self.0.exit_ms }))
+    }
+
+    /// How long the exit animation takes (default 0). A dismissed surface
+    /// stays mounted that long, with [`Presented::open`] `false`.
+    ///
+    /// The result is a new presenter, not equal to `self`.
+    pub fn exit_ms(self, exit_ms: u32) -> Self {
+        Self(Rc::new(PresenterInner { build: self.0.build.clone(), modal: self.0.modal, exit_ms }))
+    }
+
+    pub(crate) fn build(&self, presented: Presented) -> Element {
+        (self.0.build)(presented)
+    }
+
+    pub(crate) fn is_modal(&self) -> bool {
+        self.0.modal
+    }
+
+    pub(crate) fn exit_duration_ms(&self) -> u32 {
+        self.0.exit_ms
+    }
+}
+
+/// An open surface, as its presenter sees it. A [`Presenter`] receives one,
+/// and `inject::<Presented>()` finds it anywhere inside the surface the
+/// presenter draws.
+///
+/// The SCREEN of a presented route injects one too, for a screen that
+/// draws its own close button. That one belongs to the screen and lives as
+/// long as it does: `depth`, `can_dismiss`, `header`, `dismiss` and `back`
+/// follow whichever surface the screen is in, also after a breakpoint
+/// crossing moves it. `open` is `false` while the screen is drawn as a push
+/// (or its surface is closing), so show the button while `open` is `true`;
+/// `dismiss` and `back` both pop a pushed screen. Only a presenter places
+/// the outlet: a screen's `outlet()` is empty.
+#[derive(Clone)]
+pub struct Presented {
+    /// `true` while the surface is open. It turns `false` when the last
+    /// entry is popped and stays so until the surface unmounts, after the
+    /// presenter's [`exit_ms`](Presenter::exit_ms).
+    pub open: ReadSignal<bool>,
+    /// Close the surface: pop every entry in it. Escape, a close button
+    /// and a press outside call this. Does nothing while the front screen
+    /// locks Back. Handler-safe.
+    pub dismiss: Rc<dyn Fn()>,
+    /// Pop one entry: a back arrow, Android's Back. The last one closes the
+    /// surface. Does nothing while the front screen locks Back.
+    /// Handler-safe.
+    pub back: Rc<dyn Fn()>,
+    /// `false` while the front screen locks Back.
+    pub can_dismiss: ReadSignal<bool>,
+    /// How many entries the surface holds. Show a back arrow above 1.
+    pub depth: ReadSignal<usize>,
+    /// Whether the surface should play its enter animation: `true` when a
+    /// navigation opened it. `false` when it opened with the window (a
+    /// link, a reload), when a breakpoint crossing drew an open screen in
+    /// it, and when a pop brought it back. It then mounts at rest.
+    pub enter: bool,
+    outlet: Rc<dyn Fn() -> Element>,
+    header: Rc<dyn Fn() -> StackHeaderState>,
+}
+
+impl Presented {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        open: ReadSignal<bool>,
+        can_dismiss: ReadSignal<bool>,
+        depth: ReadSignal<usize>,
+        enter: bool,
+        dismiss: Rc<dyn Fn()>,
+        back: Rc<dyn Fn()>,
+        outlet: Rc<dyn Fn() -> Element>,
+        header: Rc<dyn Fn() -> StackHeaderState>,
+    ) -> Self {
+        Self { open, dismiss, back, can_dismiss, depth, enter, outlet, header }
+    }
+
+    /// Where the screen goes. Place exactly one: two at once panic in debug
+    /// builds. It may be called again once the last one unmounted, so a
+    /// presenter may rebuild its content.
+    ///
+    /// It fills its parent, which must have a height of its own. When the
+    /// navigator's screens grow with their content (its outlet sits in a
+    /// page scroller), the outlet scrolls vertically by itself.
+    pub fn outlet(&self) -> Element {
+        (self.outlet)()
+    }
+
+    /// The title and buttons of the screen the surface shows. Tracked: read
+    /// it in a reactive region to follow the entries.
+    pub fn header(&self) -> StackHeaderState {
+        (self.header)()
+    }
 }
 
 /// What a stack screen asks of the platform while it is on top. The
@@ -606,4 +880,8 @@ impl Default for ScreenBehavior {
 pub struct NavigatorOutletPrim {
     pub style: Option<StyleProp>,
     pub a11y: AccessibilityProps,
+    /// Set by the stack handler on the outlet of a surface
+    /// ([`Presented::outlet`]), to lead it back there. `None`: the outlet of
+    /// the navigator whose layout it is in.
+    pub(crate) surface: Option<Rc<dyn Any>>,
 }

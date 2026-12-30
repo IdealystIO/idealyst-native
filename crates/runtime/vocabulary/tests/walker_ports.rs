@@ -1688,6 +1688,8 @@ impl StackPresenter for ProbePresenter {
                 let p = p.clone();
                 Rc::new(move |enabled| p.back.borrow_mut().push(enabled))
             },
+            restack: Rc::new(|_| {}),
+            set_back_override: Rc::new(|_| {}),
         })
     }
 }

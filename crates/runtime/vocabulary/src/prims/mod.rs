@@ -37,9 +37,10 @@ pub use lazy::LazyPrim;
 pub use media::{IconPrim, ImagePrim, LinkPrim, RouteLink};
 pub use navigator::{
     LinkActivator, MountPolicy, NavConfig, NavHandle, NavScreenEntry, NavigatorOutletPrim,
-    ParamsFromSegments, Screen, ScreenBehavior, ScreenChrome, SelectArgs, StackNav, StackNavigatorPrim,
+    ParamsFromSegments, Presentation, Presented, Presenter, Screen, ScreenBehavior, ScreenChrome, SelectArgs, StackNav, StackNavigatorPrim,
     StackRetention, SwapNav, SwapNavigatorPrim, NavHandleType, ParamsFromUrl,
 };
+pub(crate) use portal::{normalize_screen_path, BeneathScreen};
 pub use portal::{PortalPrim, ScreenNav};
 pub use presence::PresencePrim;
 pub use repeat::RepeatPrim;

@@ -2747,6 +2747,12 @@ pub mod primitives {
                 self
             }
 
+            /// See [`PortalBuilder::on_back`](builders::PortalBuilder::on_back).
+            pub fn on_back(mut self, f: impl Fn() + 'static) -> Self {
+                self.b = self.b.on_back(f);
+                self
+            }
+
             pub fn trap_focus(mut self, t: impl IntoValue<bool>) -> Self {
                 self.b = self.b.trap_focus(t);
                 self
@@ -2844,6 +2850,12 @@ pub mod primitives {
 
             pub fn on_dismiss(mut self, f: impl Fn() + 'static) -> Self {
                 self.b = self.b.on_dismiss(f);
+                self
+            }
+
+            /// See [`PortalBuilder::on_back`](builders::PortalBuilder::on_back).
+            pub fn on_back(mut self, f: impl Fn() + 'static) -> Self {
+                self.b = self.b.on_back(f);
                 self
             }
 

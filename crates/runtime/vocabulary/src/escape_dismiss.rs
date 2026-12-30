@@ -31,23 +31,48 @@
 //! is the most recently mounted, the same rule macOS's `field_keys` and
 //! the web's portal stack use: an overlay opened from inside another one
 //! mounts after it and sits above it.
+//!
+//! # Surfaces a navigator presents
+//!
+//! A screen presented over another
+//! ([`Presentation`](crate::prims::Presentation)) is in the stack too, in
+//! the same order, so a menu inside a detail closes before the detail does.
+//! A surface needs no portal (a region beside the list has none), so no
+//! toolkit routes an Escape to it: while one is open, one app key listener
+//! ([`listen`]) closes the surface when it is the topmost live entry, and
+//! leaves the key alone when a portal is.
+//!
+//! The listener and a backend's own portal routing both see one press, in
+//! either order, and one press must close one thing. So whichever acts
+//! first [claims](claim) the press and the other stands down. A field that
+//! used the Escape (`on_key_down` returned `PreventDefault`) claims it as
+//! well. The claim ends with the key's release or in a timer task,
+//! whichever is first: a microtask can run between the browser's two
+//! listeners. Without an open surface there is nothing to claim.
 
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
+
+use runtime_shared::key_input::KeyListener;
+use runtime_shared::primitives::key::{AppKeyEvent, KeyOutcome, KeyPhase};
 
 struct Entry {
     id: u64,
-    hidden: Rc<Cell<bool>>,
+    hidden: Rc<dyn Fn() -> bool>,
     /// Set once the portal's subtree starts leaving ([`Registration::leave`]).
     leaving: bool,
     dismiss: Rc<dyn Fn()>,
+    /// What the system Back calls, when that isn't `dismiss`.
+    back: Option<Rc<dyn Fn()>>,
+    /// A navigator's surface: [`listen`] closes it.
+    surface: bool,
 }
 
 impl Entry {
     /// Does an Escape stop here? Not while the portal's screen is hidden,
     /// and not once it is on its way out.
     fn live(&self) -> bool {
-        !self.leaving && !self.hidden.get()
+        !self.leaving && !(self.hidden)()
     }
 }
 
@@ -59,6 +84,10 @@ struct Stack {
 
 thread_local! {
     static STACK: RefCell<Stack> = RefCell::new(Stack::default());
+    /// The app key listener every open surface shares ([`listen`]).
+    static LISTENER: RefCell<Weak<EscapeListener>> = const { RefCell::new(Weak::new()) };
+    /// The Escape being dispatched has been used (module docs, "Surfaces").
+    static CLAIMED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// A portal's place in the stack; dropping it removes the portal.
@@ -96,13 +125,109 @@ impl Drop for Registration {
 /// "not shown" flag (its screen is not the active route); while it is
 /// set, Escape passes over the portal to the one beneath.
 pub fn register(dismiss: Rc<dyn Fn()>, hidden: Rc<Cell<bool>>) -> Registration {
+    register_with_back(dismiss, None, hidden)
+}
+
+/// [`register`] for a portal whose system Back is not its dismissal.
+pub(crate) fn register_with_back(
+    dismiss: Rc<dyn Fn()>,
+    back: Option<Rc<dyn Fn()>>,
+    hidden: Rc<Cell<bool>>,
+) -> Registration {
+    push(Rc::new(move || hidden.get()), dismiss, back, false)
+}
+
+/// Put a navigator's surface on top of the stack. `hidden` answers when an
+/// Escape arrives: a surface that isn't open is passed over.
+pub(crate) fn register_surface(
+    dismiss: Rc<dyn Fn()>,
+    back: Rc<dyn Fn()>,
+    hidden: impl Fn() -> bool + 'static,
+) -> Registration {
+    push(Rc::new(hidden), dismiss, Some(back), true)
+}
+
+fn push(
+    hidden: Rc<dyn Fn() -> bool>,
+    dismiss: Rc<dyn Fn()>,
+    back: Option<Rc<dyn Fn()>>,
+    surface: bool,
+) -> Registration {
     STACK.with(|s| {
         let mut s = s.borrow_mut();
         s.next_id += 1;
         let id = s.next_id;
-        s.entries.push(Entry { id, hidden, leaving: false, dismiss });
+        s.entries.push(Entry { id, hidden, leaving: false, dismiss, back, surface });
         Registration { id }
     })
+}
+
+/// Keeps the app key listener for open surfaces installed. Every surface
+/// holds the same one; the last to go removes it.
+pub(crate) struct EscapeListener {
+    _keys: KeyListener,
+}
+
+/// Hear Escape for the open surfaces, while the returned value lives.
+pub(crate) fn listen() -> Rc<EscapeListener> {
+    LISTENER.with(|l| {
+        if let Some(live) = l.borrow().upgrade() {
+            return live;
+        }
+        let new = Rc::new(EscapeListener { _keys: runtime_shared::key_input::add_listener(on_app_key) });
+        *l.borrow_mut() = Rc::downgrade(&new);
+        new
+    })
+}
+
+fn on_app_key(e: &AppKeyEvent) -> KeyOutcome {
+    if e.key != ESCAPE {
+        return KeyOutcome::Default;
+    }
+    if e.phase == KeyPhase::Up {
+        CLAIMED.with(|c| c.set(false));
+        return KeyOutcome::Default;
+    }
+    // A held key repeats, and must not close one surface after another.
+    if e.repeat {
+        return KeyOutcome::Default;
+    }
+    let surface = STACK.with(|s| {
+        let s = s.borrow();
+        let top = s.entries.iter().rev().find(|e| e.live())?;
+        top.surface.then(|| top.dismiss.clone())
+    });
+    match surface {
+        // A surface whose screen locks Back uses the key too, so nothing
+        // beneath it closes.
+        Some(dismiss) if claim() => {
+            dismiss();
+            KeyOutcome::PreventDefault
+        }
+        _ => KeyOutcome::Default,
+    }
+}
+
+const ESCAPE: &str = "Escape";
+
+/// Claim the Escape being dispatched. `false`: something already used it.
+pub(crate) fn claim() -> bool {
+    if LISTENER.with(|l| l.borrow().strong_count()) == 0 {
+        return true;
+    }
+    if CLAIMED.with(|c| c.replace(true)) {
+        return false;
+    }
+    runtime_shared::scheduling::after_ms_detached(0, || CLAIMED.with(|c| c.set(false)));
+    true
+}
+
+/// Note what a field's or a focused view's own key handler did, so an
+/// Escape it used closes no surface.
+pub(crate) fn note_field_key(key: &str, outcome: KeyOutcome) {
+    if key == ESCAPE && outcome == KeyOutcome::PreventDefault {
+        claim();
+    }
 }
 
 /// Whether a shown portal with an `on_dismiss` is open — what an Escape
@@ -116,10 +241,20 @@ pub fn has_dismissable() -> bool {
 /// path swallows it. The handler runs with no borrow of the stack held: it
 /// closes the portal, whose teardown unregisters it.
 pub fn dismiss_topmost() -> bool {
-    let top = STACK.with(|s| s.borrow().entries.iter().rev().find(|e| e.live()).map(|e| e.dismiss.clone()));
+    act_on_topmost(|e| e.dismiss.clone())
+}
+
+/// [`dismiss_topmost`] for the system Back: the topmost portal's `on_back`,
+/// or its `on_dismiss` when it has none.
+pub(crate) fn back_topmost() -> bool {
+    act_on_topmost(|e| e.back.as_ref().unwrap_or(&e.dismiss).clone())
+}
+
+fn act_on_topmost(action: impl Fn(&Entry) -> Rc<dyn Fn()>) -> bool {
+    let top = STACK.with(|s| s.borrow().entries.iter().rev().find(|e| e.live()).map(action));
     match top {
-        Some(dismiss) => {
-            dismiss();
+        Some(act) => {
+            act();
             true
         }
         None => false,

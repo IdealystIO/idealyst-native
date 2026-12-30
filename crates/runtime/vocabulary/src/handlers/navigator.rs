@@ -114,6 +114,8 @@
 //!   as `ScreenNav` (world context has no scoping).
 //! - Native stacks (UIKit push animations, swipe-back, system Back): see
 //!   [`native_push`].
+//! - Presented routes (`StackNavigatorPrim::presentations`): a stack that
+//!   draws some screens in surfaces over the one beneath. See `present`.
 //!
 //! # Scroll
 //!
@@ -168,7 +170,7 @@ use runtime_shared::StyleRules;
 use runtime_scene::{component_scope, realize, Element, MountCx, Realized, Registry};
 use runtime_world::{collect_owned, effect, provide, signal, Owned, Signal};
 
-use crate::caps::{IntrospectionOps, LifecycleOps, ScrollOps, ViewOps};
+use crate::caps::{IntrospectionOps, LifecycleOps, PortalOps, ScrollOps, ViewOps};
 use super::nav_scroll::{self, NavScroll, ScrollSurface, ScrollTarget};
 use super::swap_history::{SwapHistory, SwapStep, SwapVisit};
 use crate::prims::{
@@ -178,15 +180,21 @@ use crate::prims::{
 };
 use crate::style_attach::{attach_style, StyleProp, StyleServices};
 
+mod present;
+
+use present::{Presenting, ScreenSeat};
+
 /// The capability bundle both navigator handlers need: view creation for
 /// the root, the style service for fill rules + author styles, the
 /// lifecycle hook for the post-navigation layout pass, and (robot
 /// builds) the introspection surface the element-registry registration
 /// closes over — bounded unconditionally like every other handler
 /// (`mount_view`), since `IntrospectionOps` is data-only defaults.
-/// Structural ops come from the `Host` supertrait.
-pub trait NavCaps: ViewOps + ScrollOps + StyleServices + LifecycleOps + IntrospectionOps {}
-impl<T: ViewOps + ScrollOps + StyleServices + LifecycleOps + IntrospectionOps> NavCaps for T {}
+/// `PortalOps` is here for its focus methods: a stack gives focus back when
+/// a presented screen closes. Structural ops come from the `Host`
+/// supertrait.
+pub trait NavCaps: ViewOps + ScrollOps + StyleServices + LifecycleOps + IntrospectionOps + PortalOps {}
+impl<T: ViewOps + ScrollOps + StyleServices + LifecycleOps + IntrospectionOps + PortalOps> NavCaps for T {}
 
 /// Carry the screen's navigator context (base, screen state, route,
 /// ambient navigator) into every later realization of a reactive region
@@ -594,6 +602,9 @@ struct LiveScreen<N> {
 /// it. The whole realize runs in a [`runtime_world::context_scope`], so
 /// one driver run that realizes several screens keeps them apart.
 ///
+/// `extend` may add to the screen's `ScreenNav` and `provide` more for the
+/// screen; it runs in the scope the screen owns.
+///
 /// Must run with the owning world ambient (mount handlers and driver
 /// effects both qualify) — the handler-safety invariant in the module
 /// docs.
@@ -612,6 +623,7 @@ fn realize_screen<H: NavCaps + 'static>(
     query: QueryParams,
     overlay: Option<&Rc<StyleRules>>,
     frame: Option<runtime_world::ContextFrame>,
+    extend: Option<&dyn Fn(crate::prims::ScreenNav) -> crate::prims::ScreenNav>,
 ) -> LiveScreen<H::Node> {
     let entry = screens
         .get(name)
@@ -641,14 +653,18 @@ fn realize_screen<H: NavCaps + 'static>(
     // wraps only the provides: everything the builder creates belongs to
     // `component_scope`'s nested collector below.
     let ((), ctx_scope) = collect_owned(|| {
-        provide(crate::prims::ScreenNav::new(
+        let nav = crate::prims::ScreenNav::new(
             active_route.read_only(),
             name,
             active_query.read_only(),
             screen_path.to_string(),
             active_path.read_only(),
             enclosing,
-        ));
+        );
+        provide(match extend {
+            Some(extend) => extend(nav),
+            None => nav,
+        });
         // The ambient route-link seam: a `link(route = …)` mounted in
         // THIS screen's subtree resolves to THIS navigator's dispatch —
         // push-vs-select decided by the navigator kind. Owned by the screen so a
@@ -1315,9 +1331,10 @@ pub mod inbound {
 pub mod native_push {
     use super::*;
 
-    /// What a presenter hands back: the content host plus the five
-    /// direction-tagged reveals the handler drives, plus the reverse
-    /// channel for a user-initiated back.
+    /// What a presenter hands back: the content host, the five
+    /// direction-tagged reveals the handler drives (and `restack` for what
+    /// none of them says), and the reverse channel for a user-initiated
+    /// back.
     ///
     /// Every reveal takes the screen node the handler wants visible,
     /// erased to `Rc<dyn Any>` (an `Rc<H::Node>`). A presenter downcasts
@@ -1352,6 +1369,19 @@ pub mod native_push {
         /// [`ScreenBehavior::back_enabled`](crate::prims::ScreenBehavior),
         /// so the presenter only has to apply the flag it is handed.
         pub set_back_enabled: Rc<dyn Fn(bool)>,
+        /// Show exactly these screens, bottom first, unanimated. Any of
+        /// them may be in the container already, or have been in it
+        /// before. Called when a step isn't one of the five moves above: a
+        /// breakpoint crossing takes a screen out of the container (it goes
+        /// into a surface) or puts it back, and closing a base screen can
+        /// uncover several levels at once.
+        pub restack: Rc<dyn Fn(Vec<Rc<dyn Any>>)>,
+        /// While `Some`, system Back calls it and pops nothing natively: a
+        /// surface is open over the container's top screen, and Back is for
+        /// the surface. A platform whose back gesture acts on that top
+        /// screen itself (iOS) may ignore it, since the handler closes the
+        /// surface along with the screen.
+        pub set_back_override: Rc<dyn Fn(Option<Rc<dyn Fn()>>)>,
     }
 
     /// The per-host presenter, installed once at boot.
@@ -1480,6 +1510,11 @@ struct Arrival {
     walk: Option<url_sync::HistoryWalk>,
     /// Swap: the entry of its [`SwapHistory`] the command lands on.
     entry: Option<u64>,
+    /// Stack: the next staged command belongs to the same step, and the
+    /// driver runs them as one (a `show` is its pops and a replace).
+    more: bool,
+    /// Stack: the first pop of a step the native container already made.
+    popped_natively: bool,
 }
 
 /// The handler-safe dispatch half: commands queue here (plain interior
@@ -1999,6 +2034,7 @@ impl<H: NavCaps + 'static> SwapShared<H> {
                         query,
                         None,
                         self.outlet_frame.borrow().clone(),
+                        None,
                     )
                 },
             );
@@ -2145,6 +2181,7 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
                     depth: stack.len(),
                     can_go_back: stack.len() > 1,
                     base: base.clone(),
+                    visible: vec![active_path.peek()],
                     stack,
                 })
             }),
@@ -2202,7 +2239,7 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
             can_go_back.set(back_history && history.borrow().can_go_back());
             // Going back, or the platform replaying its own history (web
             // Back/Forward through URL sync), returns to a screen.
-            channel.dispatch(cmd, suppress, link, Arrival { returning: back || suppress, walk, entry });
+            channel.dispatch(cmd, suppress, link, Arrival { returning: back || suppress, walk, entry, ..Arrival::default() });
         })
     };
     let dispatch: Rc<dyn Fn(NavCommand)> = {
@@ -2463,6 +2500,7 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
                 initial_query,
                 None,
                 shared.outlet_frame.borrow().clone(),
+                None,
             )
         },
     );
@@ -2544,13 +2582,30 @@ struct StackEntry<N> {
     /// The scroll offset this screen was covered at, restored when a pop
     /// reveals it again (`nav_scroll`).
     scroll: (f32, f32),
+    /// The params it was opened with, until it first mounts. `None` for a
+    /// cold entry: its URL has them.
+    params: Option<Box<dyn Any>>,
+    /// What stays with the entry while its screen moves between outlets.
+    /// `None` on a stack that presents nothing.
+    seat: Option<Rc<ScreenSeat>>,
+    /// What had keyboard focus before this entry opened a surface
+    /// (`PortalOps::save_focus`).
+    return_focus: Option<Box<dyn Any>>,
+}
+
+impl<N> StackEntry<N> {
+    /// Whether this is the screen `route` at `path`: going there again only
+    /// changes its query.
+    fn shows(&self, route: &str, path: &str) -> bool {
+        self.route == route && self.path == path
+    }
 }
 
 /// A stack without a native presenter taking the system Back through the
 /// app-level handlers (`runtime_shared::system_back`). See the
 /// screen-behavior effect in `mount_stack_navigator`.
 struct StackBackFallback<H: NavCaps + 'static> {
-    /// The top screen locks Back (`ScreenBehavior::back_enabled == false`).
+    /// The front screen locks Back (`ScreenBehavior::back_enabled == false`).
     locked: Rc<std::cell::Cell<bool>>,
     /// The registered handler, `Some` while the top is locked or pushed.
     guard: Rc<RefCell<Option<runtime_shared::system_back::BackHandler>>>,
@@ -2653,9 +2708,23 @@ struct StackShared<H: NavCaps + 'static> {
     /// push drops them, as a browser push drops its forward entries; a
     /// replace or reset keeps them, as a browser replace does.
     ahead: RefCell<Vec<(String, (f32, f32))>>,
+    /// The surfaces, on a stack that presents routes.
+    presenting: Option<Presenting<H>>,
 }
 
 impl<H: NavCaps + 'static> StackShared<H> {
+    /// Run one command on a stack that shows no surface, before or after.
+    fn run(&self, cmd: NavCommand, arrival: Arrival) {
+        match cmd {
+            NavCommand::Push { name, params, query, url } => self.push(name, params, query, url, arrival.walk),
+            NavCommand::Pop => self.pop(),
+            NavCommand::Replace { name, params, query, url } => self.replace(name, params, query, url),
+            NavCommand::Reset { name, params, query, url } => self.reset(name, params, query, url),
+            // A stack never receives Select; ignore.
+            NavCommand::Select { .. } | NavCommand::Custom(_) => {}
+        }
+    }
+
     /// This navigator's link activator (filled at mount).
     fn activator(&self) -> LinkActivator {
         self.link_activator
@@ -2668,8 +2737,32 @@ impl<H: NavCaps + 'static> StackShared<H> {
     /// base for any navigator nested in this screen (see
     /// `realize_screen`), so it must be the URL the entry actually
     /// carries, never the registered pattern.
-    fn mount(&self, name: &'static str, path: &str, params: Box<dyn Any>, query: QueryParams) -> LiveScreen<H::Node> {
-        let _enclosing = self.scroll.enclose_screen();
+    fn mount(
+        &self,
+        name: &'static str,
+        path: &str,
+        params: Box<dyn Any>,
+        query: QueryParams,
+        seat: Option<&Rc<ScreenSeat>>,
+    ) -> LiveScreen<H::Node> {
+        if let Some(seat) = seat {
+            self.prepare_seat(seat, name);
+        }
+        let _enclosing = match seat {
+            Some(seat) => self.enclose_seat(seat, name),
+            None => self.scroll.enclose_screen(),
+        };
+        let activator = match seat {
+            Some(seat) => self.seat_activator(seat.id),
+            None => self.activator(),
+        };
+        let extend = seat.map(|seat| {
+            move |nav| {
+                self.provide_seat(seat, name);
+                self.seat_nav(nav)
+            }
+        });
+        let extend = extend.as_ref().map(|f| f as &dyn Fn(crate::prims::ScreenNav) -> crate::prims::ScreenNav);
         // The flow fill follows the outlet: one that grows with its
         // screen needs a screen that grows with its content.
         let overlay = if self.scroll.screens_are_scroll_content() {
@@ -2677,43 +2770,82 @@ impl<H: NavCaps + 'static> StackShared<H> {
         } else {
             self.screen_overlay.clone()
         };
+        let build = || {
+            realize_screen(
+                &self.backend,
+                &self.registry,
+                &self.screens,
+                path,
+                self.active_route,
+                self.active_path,
+                self.active_query,
+                self.enclosing.clone(),
+                &activator,
+                name,
+                params,
+                query,
+                Some(&overlay),
+                self.outlet_frame.borrow().clone(),
+                extend,
+            )
+        };
         at_outlet(
             #[cfg(feature = "robot")]
             &self.robot_at,
-            || {
-                realize_screen(
-                    &self.backend,
-                    &self.registry,
-                    &self.screens,
-                    path,
-                    self.active_route,
-                    self.active_path,
-                    self.active_query,
-                    self.enclosing.clone(),
-                    &self.activator(),
-                    name,
-                    params,
-                    query,
-                    Some(&overlay),
-                    self.outlet_frame.borrow().clone(),
-                )
+            || match seat {
+                Some(seat) => self.at_seat(seat, build),
+                None => build(),
             },
         )
     }
 
-    /// Publish the top screen's options into the scoped `screen_chrome`
+    /// An entry whose screen isn't built yet: with `params`, it builds from
+    /// them, without, from its URL.
+    fn cold_entry(
+        &self,
+        route: &'static str,
+        path: String,
+        query: QueryParams,
+        params: Option<Box<dyn Any>>,
+    ) -> StackEntry<H::Node> {
+        StackEntry {
+            route,
+            path,
+            query,
+            live: None,
+            scroll: (0.0, 0.0),
+            params,
+            seat: self.presenting.as_ref().map(Presenting::new_seat),
+            return_focus: None,
+        }
+    }
+
+    /// An entry with its screen built.
+    fn mounted_entry(
+        &self,
+        route: &'static str,
+        path: String,
+        query: QueryParams,
+        params: Box<dyn Any>,
+    ) -> StackEntry<H::Node> {
+        let mut entry = self.cold_entry(route, path, query, None);
+        entry.live = Some(self.mount(route, &entry.path, params, entry.query.clone(), entry.seat.as_ref()));
+        entry
+    }
+
+    /// Publish the base screen's options into the scoped `screen_chrome`
     /// signal so an author `StackHeader` re-renders for the current
     /// screen, rev-stamped (module docs on [`ScreenChrome`]). Called after every stack mutation.
     fn sync_chrome(&self) {
-        let options = self
-            .stack
-            .borrow()
-            .last()
-            .and_then(|e| e.live.as_ref())
-            .and_then(|l| l.options.clone());
         let rev = self.chrome_rev.get() + 1;
         self.chrome_rev.set(rev);
-        self.screen_chrome.set(ScreenChrome { rev, options });
+        self.screen_chrome.set(ScreenChrome { rev, options: self.options_at(self.base_index()) });
+        self.sync_presented_chrome(rev);
+    }
+
+    /// The options of the entry at `at`, if its screen is built.
+    fn options_at(&self, at: usize) -> Option<Rc<dyn Any>> {
+        self.stack.borrow().get(at)?.live.as_ref()?.options.clone()
     }
 
     /// Reveal the top entry's node, tagged with the direction the
@@ -2811,30 +2943,40 @@ impl<H: NavCaps + 'static> StackShared<H> {
     }
 
     fn publish_depth(&self) {
-        let len = self.stack.borrow().len();
-        self.depth.set(len);
-        self.can_go_back.set(len > 1);
+        self.depth.set(self.stack.borrow().len());
+        self.can_go_back.set(self.base_index() > 0);
     }
 
-    /// Ensure the top entry has a live surface, re-mounting a cold entry
-    /// from its URL exactly like a fresh navigation (browser-refresh
-    /// semantics). The unit fallback covers paths that no longer
-    /// resolve; every entry minted by a real navigation round-trips.
+    /// Ensure the top entry has a live surface.
     fn materialize_top(&self) {
+        let len = self.stack.borrow().len();
+        if len > 0 {
+            self.materialize(len - 1);
+        }
+    }
+
+    /// Build the screen of a cold entry: from the params it was opened with
+    /// if it never mounted, else from its URL exactly like a fresh
+    /// navigation (browser-refresh semantics). The unit fallback covers
+    /// paths that no longer resolve; every entry minted by a real
+    /// navigation round-trips.
+    fn materialize(&self, at: usize) {
         let cold = {
-            let s = self.stack.borrow();
-            match s.last() {
-                Some(e) if e.live.is_none() => Some((e.route, e.path.clone(), e.query.clone())),
+            let mut s = self.stack.borrow_mut();
+            match s.get_mut(at) {
+                Some(e) if e.live.is_none() => {
+                    Some((e.route, e.path.clone(), e.query.clone(), e.params.take(), e.seat.clone()))
+                }
                 _ => None,
             }
         };
-        let Some((route, path, query)) = cold else { return };
-        let params = match_path(&self.screens, &self.base, &path)
-            .map(|(_, p)| p)
+        let Some((route, path, query, params, seat)) = cold else { return };
+        let params = params
+            .or_else(|| match_path(&self.screens, &self.base, &path).map(|(_, p)| p))
             .unwrap_or_else(|| Box::new(()));
-        let live = self.mount(route, &path, params, query);
-        if let Some(top) = self.stack.borrow_mut().last_mut() {
-            top.live = Some(live);
+        let live = self.mount(route, &path, params, query, seat.as_ref());
+        if let Some(entry) = self.stack.borrow_mut().get_mut(at) {
+            entry.live = Some(live);
         }
     }
 
@@ -2854,44 +2996,25 @@ impl<H: NavCaps + 'static> StackShared<H> {
     /// initial BELOW it so Back returns to the index — live (`Retain`)
     /// or cold (`Rebuild`: the parent was never visited; it must not run
     /// effects until a pop reveals it).
-    fn seat_initial(
-        &self,
-        route: &'static str,
-        path: String,
-        query: QueryParams,
-        live: LiveScreen<H::Node>,
-    ) {
-        if route != self.initial_route {
+    fn seat_initial(&self, entry: StackEntry<H::Node>) {
+        let synthesized_index = entry.route != self.initial_route;
+        if synthesized_index {
             // The screen seated UNDERNEATH gets the CONFIGURED initial's
             // own query, not the deep link's: the link's state describes
             // the screen it addressed, and leaking it onto the index below
             // would make Back land on an index filtered by the detail
             // screen's parameters.
+            let (route, path, query) = (self.initial_route, self.initial_path.clone(), self.initial_query.clone());
             let under = match self.retention.get() {
-                StackRetention::Rebuild => None,
-                _ => Some(self.mount(
-                    self.initial_route,
-                    &self.initial_path.clone(),
-                    Box::new(()),
-                    self.initial_query.clone(),
-                )),
+                StackRetention::Rebuild => self.cold_entry(route, path, query, None),
+                _ => self.mounted_entry(route, path, query, Box::new(())),
             };
-            self.stack.borrow_mut().push(StackEntry {
-                route: self.initial_route,
-                path: self.initial_path.clone(),
-                query: self.initial_query.clone(),
-                live: under,
-                scroll: (0.0, 0.0),
-            });
+            self.stack.borrow_mut().push(under);
         }
-        let synthesized_index = route != self.initial_route;
-        self.stack.borrow_mut().push(StackEntry {
-            route,
-            path,
-            query,
-            live: Some(live),
-            scroll: (0.0, 0.0),
-        });
+        self.stack.borrow_mut().push(entry);
+        if self.seat_presented() {
+            return;
+        }
         // A cold-start deep link synthesized an index BELOW the linked
         // screen. With a presenter the native back-stack has to be given
         // both, or the container holds one entry while the logical stack
@@ -2935,9 +3058,9 @@ impl<H: NavCaps + 'static> StackShared<H> {
     ) {
         self.remember_top_scroll();
         let to = self.take_ahead(&url, walk).unwrap_or((0.0, 0.0));
-        let live = self.mount(name, &url, params, query.clone());
+        let entry = self.mounted_entry(name, url, query, params);
         self.dispose_covered_top();
-        self.stack.borrow_mut().push(StackEntry { route: name, path: url, query, live: Some(live), scroll: (0.0, 0.0) });
+        self.stack.borrow_mut().push(entry);
         self.reveal(Reveal::Push);
         self.scroll_to(to);
         self.publish_depth();
@@ -2963,8 +3086,13 @@ impl<H: NavCaps + 'static> StackShared<H> {
     /// may cancel), not a defect — holding the popped subtree alive
     /// across the gesture would be the alternative, and it would leak
     /// for as long as the user hesitates mid-swipe.
+    ///
+    /// What the container popped is the base screen. Surfaces open over it
+    /// go with it.
     fn pop_logical(&self) {
-        self.pop_inner(false);
+        if !self.presented_native_pop() {
+            self.pop_inner(false);
+        }
     }
 
     fn pop_inner(&self, drive_presenter: bool) {
@@ -3026,17 +3154,17 @@ impl<H: NavCaps + 'static> StackShared<H> {
             .stack
             .borrow()
             .last()
-            .is_some_and(|top| top.route == name && top.path == url && top.live.is_some());
+            .is_some_and(|top| top.shows(name, &url) && top.live.is_some());
         if same_screen {
             if let Some(top) = self.stack.borrow_mut().last_mut() {
                 top.query = query;
             }
             return;
         }
-        let live = self.mount(name, &url, params, query.clone());
+        let entry = self.mounted_entry(name, url, query, params);
         let old = self.stack.borrow_mut().pop();
         release_and_drop(&self.backend, old.and_then(|e| e.live));
-        self.stack.borrow_mut().push(StackEntry { route: name, path: url, query, live: Some(live), scroll: (0.0, 0.0) });
+        self.stack.borrow_mut().push(entry);
         self.reveal(Reveal::Replace);
         self.scroll_to((0.0, 0.0));
         self.publish_depth();
@@ -3049,8 +3177,8 @@ impl<H: NavCaps + 'static> StackShared<H> {
         for entry in old {
             release_and_drop(&self.backend, entry.live);
         }
-        let live = self.mount(name, &url, params, query.clone());
-        self.stack.borrow_mut().push(StackEntry { route: name, path: url, query, live: Some(live), scroll: (0.0, 0.0) });
+        let entry = self.mounted_entry(name, url, query, params);
+        self.stack.borrow_mut().push(entry);
         self.reveal(Reveal::Reset);
         self.scroll_to((0.0, 0.0));
         self.publish_depth();
@@ -3141,6 +3269,13 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
         link_activator: RefCell::new(None),
         scroll: NavScroll::new(prim.scroll_restoration),
         ahead: RefCell::new(Vec::new()),
+        presenting: Presenting::new(
+            &backend,
+            &root,
+            prim.presentations,
+            prim.screen_behavior.clone(),
+            prim.screen_header,
+        ),
     });
 
     // Robot nav registry: the stack's snapshot reads the live back-stack
@@ -3169,6 +3304,7 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
                     depth: depth.peek(),
                     can_go_back: can_go_back.peek(),
                     base: base.clone(),
+                    visible: live.visible_paths(),
                     stack,
                 })
             }),
@@ -3184,36 +3320,51 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
         tick: signal(0u64),
     });
     let sync = SyncSlot::default();
-    // `dispatch_linked` additionally carries an inbound link's full path
-    // through to the driver (see [`inbound`]); every other caller rides
-    // `dispatch`, which carries none.
-    let dispatch_linked: Rc<dyn Fn(NavCommand, Option<Rc<str>>)> = {
+    // Every navigation comes through here: commands that make one step (a
+    // `show` is its pops and a replace), and for an inbound link its full
+    // path, carried through to the driver (see [`inbound`]).
+    let dispatch_group: Rc<dyn Fn(Vec<NavCommand>, Option<Rc<str>>)> = {
         let channel = channel.clone();
         let base = base.clone();
         let sync = sync.clone();
         let screens = shared.screens.clone();
-        Rc::new(move |cmd, link| {
+        let weak = Rc::downgrade(&shared);
+        Rc::new(move |cmds, link| {
             // A navigation with a fragment arms its anchor; any other
             // supersedes an armed one (`nav_anchor`).
             super::nav_anchor::note_dispatch();
             // Last-driven navigator = the inspector's "current".
             #[cfg(feature = "robot")]
             crate::robot::mark_active_navigator(nav_id);
-            let Some(cmd) = params_from_url(&screens, cmd) else { return };
-            let cmd = compose_url(&base, cmd);
-            mirror_command(&cmd, active_route, active_path, active_query);
-            let suppress = sync.before(&cmd);
-            // A stack returns by popping, whatever asked for it; a walk
-            // forward is a push the driver matches against what pops
-            // left ahead.
-            let walk = suppress.then(|| sync.walk());
-            channel.dispatch(cmd, suppress, link, Arrival { returning: false, walk, entry: None });
+            // One refused command refuses the step: its pops alone would
+            // close a screen nobody asked to close.
+            let cmds: Option<Vec<NavCommand>> =
+                cmds.into_iter().map(|cmd| Some(compose_url(&base, params_from_url(&screens, cmd)?))).collect();
+            let Some(cmds) = cmds else { return };
+            if let Some(shared) = weak.upgrade() {
+                shared.mirror_beneath(&cmds);
+            }
+            let last = cmds.len().saturating_sub(1);
+            for (i, cmd) in cmds.into_iter().enumerate() {
+                mirror_command(&cmd, active_route, active_path, active_query);
+                let suppress = sync.before(&cmd);
+                // A stack returns by popping, whatever asked for it; a walk
+                // forward is a push the driver matches against what pops
+                // left ahead.
+                let walk = suppress.then(|| sync.walk());
+                channel.dispatch(cmd, suppress, link.clone(), Arrival { walk, more: i < last, ..Arrival::default() });
+            }
         })
+    };
+    let dispatch_linked: Rc<dyn Fn(NavCommand, Option<Rc<str>>)> = {
+        let dispatch_group = dispatch_group.clone();
+        Rc::new(move |cmd, link| dispatch_group(vec![cmd], link))
     };
     let dispatch: Rc<dyn Fn(NavCommand)> = {
         let dispatch_linked = dispatch_linked.clone();
         Rc::new(move |cmd| dispatch_linked(cmd, None))
     };
+    shared.wire_presenting(&channel, Rc::new(move |cmds| dispatch_group(cmds, None)));
 
     // Route links inside this navigator's screens/chrome PUSH.
     // Handler-safe: rides the staged dispatch.
@@ -3241,7 +3392,9 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
                 use crate::robot::NavAction;
                 let cmd = match action {
                     NavAction::Pop => {
-                        if !can_go_back.peek() {
+                        // Not `can_go_back`, which is about the base
+                        // screen: a detail over the root pops.
+                        if depth.peek() <= 1 {
                             return Err("the navigator is at its root screen".to_string());
                         }
                         NavCommand::Pop
@@ -3272,32 +3425,43 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
         let sync = sync.clone();
         let _driver = effect(move || {
             let _ = tick.get();
+            shared.before_commands();
             loop {
-                let next = queue.borrow_mut().pop_front();
-                let Some((cmd, suppress_sync, link, arrival)) = next else { break };
-                let kind = CommittedKind::of(&cmd);
+                // One step: a command, or a group that goes together.
+                let mut step: Vec<(NavCommand, Arrival)> = Vec::new();
+                let mut committed: Vec<CommittedKind> = Vec::new();
+                let mut step_link: Option<Rc<str>> = None;
+                loop {
+                    let next = queue.borrow_mut().pop_front();
+                    let Some((cmd, suppress_sync, link, arrival)) = next else { break };
+                    if !suppress_sync {
+                        committed.push(CommittedKind::of(&cmd));
+                    }
+                    step_link = step_link.or(link);
+                    step.push((cmd, arrival));
+                    if !arrival.more {
+                        break;
+                    }
+                }
+                if step.is_empty() {
+                    break;
+                }
                 // Screens this commit mounts resolve the rest of an
                 // inbound link from here (restored at the end of the
                 // iteration — the commit is synchronous).
-                let _link = link.map(inbound::LinkPathGuard::set);
-                match cmd {
-                    NavCommand::Push { name, params, query, url } => {
-                        shared.push(name, params, query, url, arrival.walk)
+                let _link = step_link.map(inbound::LinkPathGuard::set);
+                if shared.presents(&step) {
+                    shared.present(step);
+                } else {
+                    for (cmd, arrival) in step {
+                        shared.run(cmd, arrival);
                     }
-                    NavCommand::Pop => shared.pop(),
-                    NavCommand::Replace { name, params, query, url } => {
-                        shared.replace(name, params, query, url)
-                    }
-                    NavCommand::Reset { name, params, query, url } => {
-                        shared.reset(name, params, query, url)
-                    }
-                    // A stack never receives Select; ignore.
-                    NavCommand::Select { .. } | NavCommand::Custom(_) => {}
                 }
-                if !suppress_sync {
+                for kind in committed {
                     sync.after(kind);
                 }
             }
+            shared.sync_mirrors();
             H::schedule_layout_pass();
             shared.scroll.after_layout::<H>();
             // After the restore above: an anchor named by the navigation
@@ -3309,12 +3473,30 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
     if let Some(style) = prim.style {
         attach_style(&backend, &root, style);
     }
+    let presents = shared.presenting.is_some();
     if let Some(fill) = prim.on_handle {
-        fill(NavHandle::new(dispatch.clone()));
+        let handle = NavHandle::new(dispatch.clone());
+        fill(if presents {
+            let weak = Rc::downgrade(&shared);
+            handle.with_show(Rc::new(move |push| {
+                if let Some(shared) = weak.upgrade() {
+                    shared.show(push);
+                }
+            }))
+        } else {
+            handle
+        });
     }
 
     // Author layout with StackNav provided (save/restore for nesting).
-    let pop: Rc<dyn Fn()> = {
+    let pop: Rc<dyn Fn()> = if presents {
+        let weak = Rc::downgrade(&shared);
+        Rc::new(move || {
+            if let Some(shared) = weak.upgrade() {
+                shared.pop_base();
+            }
+        })
+    } else {
         let dispatch = dispatch.clone();
         Rc::new(move || dispatch(NavCommand::Pop))
     };
@@ -3327,6 +3509,7 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
         can_go_back,
         pop,
         screen_chrome: shared.screen_chrome,
+        presented: shared.slot_builder(),
     });
     // Chrome links target this navigator too — same ownership.
     provide(link_activator.clone());
@@ -3382,7 +3565,7 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
     // cursor into the reserved outlet and back. See
     // `LifecycleOps::hydrate_nav_screen_begin`.
     backend.borrow_mut().hydrate_nav_screen_begin(&root, &base);
-    let initial = shared.mount(initial_route, &initial_path, initial_params, initial_query.clone());
+    let initial = shared.mounted_entry(initial_route, initial_path.clone(), initial_query, initial_params);
     backend.borrow_mut().hydrate_nav_screen_end();
     // Root: clear the launch slot, holding an unreached path for late
     // navigators (see the swap mount).
@@ -3421,17 +3604,24 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
         }
     }
 
-    shared.seat_initial(initial_route, initial_path.clone(), initial_query, initial);
+    shared.seat_initial(initial);
 
-    // What the top screen asks of the platform — the back lock and
+    // What the front screen asks of the platform — the back lock and
     // full-screen — re-applied on every publish of its chrome (push,
     // pop, replace, a user swipe-back), so a lock always describes the
-    // screen actually on top. Full-screen is driven only on a change, and
+    // screen actually in front. Full-screen is driven only on a change, and
     // only on the touch platforms, so an app's own `set_fullscreen`
     // stands between full-screen screens.
-    if let Some(behavior_of) = prim.screen_behavior.clone() {
-        let set_back = shared.presenter.borrow().as_ref().map(|h| h.set_back_enabled.clone());
-        let chrome = shared.screen_chrome;
+    if prim.screen_behavior.is_some() || presents {
+        let behavior_of = move |chrome: &ScreenChrome| match (&prim.screen_behavior, chrome.options.as_deref()) {
+            (Some(behavior_of), Some(options)) => behavior_of(options),
+            _ => Default::default(),
+        };
+        let native = shared.presenter.borrow().as_ref().map(|h| (h.set_back_enabled.clone(), h.set_back_override.clone()));
+        // The native container holds the base, and its gesture acts on it.
+        let base_chrome = shared.screen_chrome;
+        let front_chrome = shared.presenting.as_ref().map(|p| p.front_chrome);
+        let weak = Rc::downgrade(&shared);
         let touch = matches!(
             runtime_shared::host::platform(),
             runtime_shared::host::Platform::Ios | runtime_shared::host::Platform::Android
@@ -3440,12 +3630,12 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
         let fullscreen_driver = fullscreen_on.clone();
         // No presenter: nothing native routes the system Back to this
         // stack, so it takes Back through the app-level system-Back
-        // handlers instead (`runtime_shared::system_back`) — a locked top
-        // consumes it and a pushed screen pops, the same outcomes a
+        // handlers instead (`runtime_shared::system_back`) — a locked front
+        // screen consumes it and a pushed screen pops, the same outcomes a
         // presenter gives. Registered only while one of the two applies,
         // so an unlocked root leaves Back to the platform (and an Android
         // app keeps its predictive back-to-home).
-        let fallback = set_back.is_none().then(|| StackBackFallback {
+        let fallback = native.is_none().then(|| StackBackFallback {
             locked: Rc::new(std::cell::Cell::new(false)),
             guard: Rc::new(RefCell::new(None)),
             shared: Rc::downgrade(&shared),
@@ -3453,10 +3643,16 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
         });
         let fallback_teardown = fallback.as_ref().map(|f| f.guard.clone());
         let _behavior = effect(move || {
-            let published = chrome.get();
-            let behavior = published.options.as_deref().map(|o| behavior_of(o)).unwrap_or_default();
-            if let Some(set_back) = &set_back {
-                set_back(behavior.back_enabled);
+            let base = behavior_of(&base_chrome.get());
+            let behavior = match front_chrome {
+                Some(front) => behavior_of(&front.get()),
+                None => base,
+            };
+            if let Some((set_back, set_override)) = &native {
+                set_back(behavior.back_enabled && base.back_enabled);
+                if let Some(shared) = weak.upgrade().filter(|s| s.presenting.is_some()) {
+                    set_override(shared.back_override());
+                }
             }
             if let Some(fallback) = &fallback {
                 fallback.sync(behavior.back_enabled);
@@ -3521,10 +3717,46 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
 // navigator_outlet
 // ===========================================================================
 
+/// The style of an outlet the author gave none: `content` grows with its
+/// screen, otherwise it fills its parent (see [`mount_navigator_outlet`]).
+///
+/// It rides the STATIC-SHEET path (not a raw `StyleProp::Static` apply) so
+/// it resolves through `apply_sheet` — which enrolls the outlet in the
+/// theme cohort AND fills the theme's default text font.
+///
+/// The rules sit in the sheet's BASE layer, not behind
+/// `with_computed("__navigator_outlet_fill", …)`. `outlet_fill_rules` is a
+/// pure constant — no theme read, no runtime input — and
+/// `computed.is_some()` is a premint disqualifier (the dump cannot
+/// enumerate an arbitrary closure's key), so a computed wrapper would send
+/// EVERY navigator outlet in every app to the live style engine. As a plain
+/// constant sheet it premints, and the class it wears is identical on SSR
+/// and on the client because both mint it from this one definition.
+fn outlet_default_style(content: bool) -> StyleProp {
+    fn outlet_sheet() -> Rc<runtime_shared::StyleSheet> {
+        static KEY: u8 = 0;
+        runtime_shared::cached_stylesheet(&KEY as *const u8 as usize, || {
+            runtime_shared::StyleSheet::r#static(outlet_fill_rules()).premint_as("__navigator_outlet_fill")
+        })
+    }
+    fn outlet_content_sheet() -> Rc<runtime_shared::StyleSheet> {
+        static KEY: u8 = 0;
+        runtime_shared::cached_stylesheet(&KEY as *const u8 as usize, || {
+            runtime_shared::StyleSheet::r#static(outlet_scroll_content_rules())
+                .premint_as("__navigator_outlet_scroll_content")
+        })
+    }
+    let sheet = if content { outlet_content_sheet() } else { outlet_sheet() };
+    crate::style_attach::IntoStyleProp::into_style_prop(runtime_shared::StyleApplication::new(sheet))
+}
+
 /// Mount a `navigator_outlet`: an empty container view (`mark_container`, like a plain container
 /// view) whose sole child the enclosing navigator swaps. Style-less
 /// outlets get the bounded, fillable flex default (`outlet_fill_rules`);
 /// an author style REPLACES it entirely.
+///
+/// The outlet of a presented surface (`Presented::outlet`) is one too, with
+/// the surface's screen as its child.
 pub fn mount_navigator_outlet<H: NavCaps + 'static>(
     cx: &mut MountCx<'_, H>,
     prim: NavigatorOutletPrim,
@@ -3534,45 +3766,17 @@ pub fn mount_navigator_outlet<H: NavCaps + 'static>(
     let mut node = backend.borrow_mut().create_view(&prim.a11y);
     backend.borrow_mut().mark_container(&node);
     cx.realize_children_into(&mut node, children);
-    // The default rides the STATIC-SHEET path (not a raw
-    // `StyleProp::Static` apply) so it resolves through `apply_sheet` —
-    // which enrolls the outlet in the theme cohort AND fills the theme's
-    // default text font.
-    //
-    // The rules sit in the sheet's BASE layer, not behind
-    // `with_computed("__navigator_outlet_fill", …)`. `outlet_fill_rules`
-    // is a pure constant — no theme read, no runtime input — and
-    // `computed.is_some()` is a premint disqualifier (the dump cannot
-    // enumerate an arbitrary closure's key), so a computed wrapper would
-    // send EVERY navigator outlet in every app to the live style engine.
-    // As a plain constant sheet it premints, and the class it wears is
-    // identical on SSR and on the client because both mint it from this
-    // one definition.
-    //
     // Two defaults, one per placement (`outlet_fill_rules`): filling a
     // bounded parent, or, in scroll content (an outlet in a page
     // scroller with a footer after it), growing with its screen. An
     // author style replaces either and opts out of the choice.
     let content = prim.style.is_none() && nav_scroll::in_scroll_content();
-    let style = prim.style.unwrap_or_else(|| {
-        fn outlet_sheet() -> Rc<runtime_shared::StyleSheet> {
-            static KEY: u8 = 0;
-            runtime_shared::cached_stylesheet(&KEY as *const u8 as usize, || {
-                runtime_shared::StyleSheet::r#static(outlet_fill_rules())
-                    .premint_as("__navigator_outlet_fill")
-            })
-        }
-        fn outlet_content_sheet() -> Rc<runtime_shared::StyleSheet> {
-            static KEY: u8 = 0;
-            runtime_shared::cached_stylesheet(&KEY as *const u8 as usize, || {
-                runtime_shared::StyleSheet::r#static(outlet_scroll_content_rules())
-                    .premint_as("__navigator_outlet_scroll_content")
-            })
-        }
-        let sheet = if content { outlet_content_sheet() } else { outlet_sheet() };
-        crate::style_attach::IntoStyleProp::into_style_prop(runtime_shared::StyleApplication::new(sheet))
-    });
+    let style = prim.style.unwrap_or_else(|| outlet_default_style(content));
     attach_style(&backend, &node, style);
+    if let Some(surface) = prim.surface {
+        present::seat_surface_outlet::<H>(&backend, &node, surface);
+        return node;
+    }
     // Record into the innermost active capture cell so the enclosing
     // navigator can address this node for screen swaps.
     outlet_capture_record::<H::Node>(&node);

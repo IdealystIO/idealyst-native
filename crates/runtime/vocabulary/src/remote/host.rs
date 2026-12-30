@@ -739,6 +739,8 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                 PrimCell::new(PortalPrim {
                     target: portal_target(conn, target),
                     on_dismiss: on_dismiss.map(|id| fire(conn, id)),
+                    // Not in the codec: a remote portal's Back dismisses it.
+                    on_back: None,
                     trap_focus: value(conn, trap_focus),
                     style: st.map(|st| style(conn, *st)),
                     a11y: a.map(|a| a11y_prop(conn, *a)).unwrap_or_default(),
@@ -886,6 +888,9 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                     // A remote stack's screen options live in the bundle;
                     // its screens get the default behavior.
                     screen_behavior: None,
+                    // Not in the codec: a remote stack pushes every route.
+                    presentations: Default::default(),
+                    screen_header: None,
                     style: st.map(|s| style(conn, *s)),
                     a11y: a.map(|a| a11y(conn, *a)).unwrap_or_default(),
                     on_handle: fill_handle(conn, on_handle, Held::Nav),
@@ -934,6 +939,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
             PrimCell::new(NavigatorOutletPrim {
                 style: st.map(|s| style(conn, *s)),
                 a11y: a.map(|a| a11y(conn, *a)).unwrap_or_default(),
+                surface: None,
             }),
             Vec::new(),
         ),

@@ -1563,7 +1563,8 @@ ui! {
 ```
 
 A route link dispatches through the enclosing navigator (a swap selects,
-a stack pushes); an `external` link leaves the app. On web both are a real
+a stack pushes, or replaces a [detail presented over the link's
+screen](#navigation--swap--stack--the-outlet)); an `external` link leaves the app. On web both are a real
 `<a href>`, so middle-click, "copy link address" and the link role are the
 browser's own; native backends render a tappable container with the link
 role and hand an external URL to the OS.
@@ -1725,6 +1726,97 @@ so after a reload Back starts each earlier entry at its top. Under
 `idealyst dev` the client reports each scroll view's offset to the dev
 side, and a restore crosses back, so this works there too (and a scroll
 view's `on_scroll` runs).
+
+**Presented screens.** A stack route can be drawn over the screen beneath
+instead of pushed, by the window's width. The usual case is a list whose
+row opens a detail: pushed on a phone, a dialog or a panel over the list on
+a wide window.
+
+```rust
+// Build a presenter once: routes that share it share its surface.
+let panel = Presenter::new(|p: Presented| {
+    let (close, outlet) = (p.dismiss.clone(), p.outlet());
+    ui! {
+        view(style = PanelSheet()) {
+            text(move || p.header().title)
+            button(label = "Close", on_click = move || close())
+            { outlet }
+        }
+    }
+})
+.modal(false);
+
+StackNavigator::new(&PROJECTS)
+    .screen(PROJECTS, |_| Screen::new(ui! { ProjectList() }).title("Projects"))
+    .screen(PROJECT, |p| Screen::new(ui! { ProjectDetail(id = p.id) }).title("Project"))
+    .screen(TASK, |p| Screen::new(ui! { TaskDetail(id = p.id) }).title("Task"))
+    .present(PROJECT, Presentation::adaptive(panel.clone()))
+    .present(TASK, Presentation::adaptive(panel))
+    .layout(|nav| ui! {
+        view(style = RowSheet()) { { nav.outlet } { nav.presented } }
+    })
+```
+
+| `Presentation` | Wide window | Compact window |
+| --- | --- | --- |
+| `push()` (default) | pushed | pushed |
+| `adaptive(presenter)` | the presenter | pushed |
+| `adaptive(presenter).compact(sheet)` | the presenter | another presenter |
+| `over(presenter)` | the presenter | the presenter |
+
+Wide starts at `Breakpoint::Lg`; `.wide_from(bp)` moves it. Only the width
+decides, never the platform. The stack's root is always drawn as pushed.
+
+- **It stays one stack.** The entries, the URL, `depth` and Back are the
+  same at every width. Crossing the threshold moves the live screen between
+  the outlet and the surface, so its signals, fields and nested navigators
+  survive.
+- **Surfaces.** Consecutive entries whose routes share a presenter share one
+  surface, which shows the last of them. An entry with another presenter
+  opens a second surface above. A pushed route on top hides the surfaces
+  under it, and popping it brings them back.
+- **Where a surface mounts.** `{ nav.presented }` is a slot with no box of
+  its own, so the presenter's root is a direct child of the element around
+  it. A layout that places no slot gets its surfaces after the layout, which
+  suits a presenter that draws in an overlay. Place it where it is there
+  from the start: one that first mounts after a surface has opened stays
+  empty, with a warning.
+- **`Presented`** is what the presenter gets. `outlet()` is where the screen
+  goes: place exactly one, in a parent with a height. `dismiss` closes the
+  surface (every entry in it) and `back` pops one. `header()`, `depth` and
+  `can_dismiss` follow the entry on show. `enter` is `true` only when a
+  forward navigation opened the surface, so a cold link, a crossing or a pop
+  shows it at rest. With `Presenter::exit_ms(ms)` a closed surface stays
+  mounted that long with `open` at `false`, for an exit animation. The stack
+  and the URL have changed by then.
+- **In the screen.** A presented route's screen can
+  `inject::<Presented>()` to draw its own close button. That value follows
+  the screen: `open` is `false` while it is drawn as a push. Its `outlet()`
+  is empty.
+- **Opening one from a list.** A route link in the screen beneath replaces
+  what is presented over it, and a link inside the surface pushes. From an
+  `on_click`, `handle.show(&PROJECT, params)` does what the link does. With
+  nothing presented, both push.
+- **The layout's bar.** `can_go_back`, `pop` and `screen_chrome` describe
+  the screen in the outlet, so a bar behind an open detail keeps the list's
+  title. `active_route`, `active_path`, `query` and `depth` describe the
+  front entry and the whole stack.
+- **The screen beneath** is still on show: its overlays stay up,
+  `ScreenNav::is_shown()` is `true` and `active_query()` is its own.
+  `ScreenNav::is_front()` is `false`. Its `on_key` handlers run only when
+  every surface over it is `.modal(false)`. Trapping focus and catching
+  presses outside are the presenter's own work.
+- **Escape** closes the topmost thing: a menu opened in the detail first,
+  then the surface. An Escape a field used closes nothing. A presenter drawn
+  in an `overlay` calls `p.dismiss` from the overlay's `on_dismiss` and
+  `p.back` from its `on_back`, so Back goes one step while Escape closes all
+  of it. An overlay without `on_back` runs `on_dismiss` for Back too.
+- **Locked screens.** `back_enabled(false)` on the front screen stops
+  `dismiss`, `back`, Escape, and a link or `show` that would replace it.
+  `pop`, `push` and `replace` from code still work, and so does the browser's
+  Back.
+- On web the detail is a page of its own until the first animation frame.
+  Then it is presented, with the same screen.
 
 The reason navigation is a primitive at all: retention policy, screen
 scope lifetime, and the outlet's structural swap have to sit next to the

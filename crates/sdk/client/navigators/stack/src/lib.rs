@@ -126,6 +126,20 @@
 //! derives the [`StackHeaderState`] an author `StackHeader` renders. So
 //! `Screen::new(x).title("…").header_right(btn)` is all an author needs.
 //!
+//! # Presented screens: a detail over its list
+//!
+//! A route may be drawn over the screen beneath instead of pushed, by the
+//! window's width: `.present(DETAIL, Presentation::adaptive(modal))` pushes
+//! it on a phone and draws it with the `modal` [`Presenter`] on a wide
+//! window. It stays one stack with one back-stack and URL. The presenter is
+//! an author function that draws the surface and places
+//! [`Presented::outlet`] in it. A surface that sits beside the outlet, such
+//! as a panel, needs `{ nav.presented }` where it should go; one drawn in a
+//! portal needs nothing in the layout.
+//!
+//! [`StackHandle::show`] opens such a route from a list row: it replaces
+//! what is presented over the list instead of stacking on it.
+//!
 //! # Sizing
 //!
 //! The navigator's root **fills its container by default** (width/height
@@ -149,11 +163,12 @@ use std::rc::Rc;
 use runtime_vocabulary::builders;
 use runtime_vocabulary::glue::{inject, ChildList, Element, IntoElement, Ref, Signal};
 use runtime_vocabulary::prims::{NavHandle, ScreenBehavior, ScreenChrome, StackNav};
+use runtime_vocabulary::glue::primitives::navigator::ScreenState;
 
 pub use runtime_vocabulary::glue::primitives::navigator::{
     HeaderButton, Route, RouteParams, StackHeaderState,
 };
-pub use runtime_vocabulary::prims::{Screen, StackRetention};
+pub use runtime_vocabulary::prims::{Presentation, Presented, Presenter, Screen, StackRetention};
 /// The outlet, for a layout that styles it: `navigator_outlet().style(s)`
 /// where `{nav.outlet}` would go.
 pub use runtime_vocabulary::builders::navigator_outlet;
@@ -176,6 +191,12 @@ const STACK_LABEL: &str = "stack_navigator::StackPresentation";
 
 /// The value a stack navigator hands its `.layout(|nav| …)` closure.
 /// Not `Clone` (the outlet is one-shot).
+///
+/// While a route is presented over another ([`Presentation`]), the
+/// `active_*` signals and `depth` describe the front screen and the whole
+/// stack; `can_go_back`, `pop` and `screen_chrome` describe the screen the
+/// layout's own bar sits over. So a layout needs no change to look right
+/// behind an open detail.
 pub struct StackContext {
     /// Splat into the layout (`{nav.outlet}`) where the top screen
     /// mounts.
@@ -186,21 +207,27 @@ pub struct StackContext {
     pub active_path: Signal<String>,
     /// Stack depth (1 at the root).
     pub depth: Signal<usize>,
-    /// Whether a `pop` is possible (depth > 1) — gate the back
-    /// affordance on it.
+    /// Whether `pop` has somewhere to go — gate the back affordance on
+    /// it. With nothing presented, that is depth > 1.
     pub can_go_back: Signal<bool>,
-    /// Pop the top screen (no-op at the root).
+    /// Pop the screen in the outlet and whatever is presented over it
+    /// (no-op at the root).
     pub pop: Rc<dyn Fn()>,
-    /// The active screen's chrome payload, republished on every
+    /// The chrome payload of the screen in the outlet, republished on every
     /// navigation. Read it via [`header_state`] inside `rx!` and feed
     /// the result to an `idea_ui_nav::StackHeader`.
     pub screen_chrome: Signal<ScreenChrome>,
+    /// Splat into the layout (`{nav.presented}`) where presented screens'
+    /// surfaces mount, such as a panel beside the outlet. It has no box of
+    /// its own. Left out, they mount after the layout, which suits anything
+    /// drawn in a portal.
+    pub presented: Element,
 }
 
 /// Read the current [`StackHeaderState`] out of a
 /// [`StackContext::screen_chrome`] signal. Reactive: call it inside
-/// `rx!` / a component read so the header re-renders when the active
-/// screen (hence its slots) changes. A live top screen with no options
+/// `rx!` / a component read so the header re-renders when the screen in
+/// the outlet (hence its slots) changes. A live screen with no options
 /// yields the default (empty-title) state (downcast-or-default);
 /// `native` is `false` — this is the backend-neutral outlet handler, so
 /// there is no platform bar to defer to.
@@ -244,7 +271,9 @@ pub struct StackScreenOptions {
     /// imperative `pop` still works when it's `false`. On the ROOT screen
     /// `false` also keeps Android's Back from leaving the app (with or
     /// without a native presenter). Web and desktop have no back
-    /// affordance to lock.
+    /// affordance to lock. While the screen is presented over another, on
+    /// every platform, `false` also blocks whatever would close or replace
+    /// its surface ([`Presented::dismiss`], [`StackHandle::show`]).
     pub back_enabled: bool,
     /// Full-screen (system bars hidden) while THIS screen is on top, on
     /// iOS and Android (default `false`).
@@ -288,7 +317,9 @@ pub trait StackScreenExt {
     fn header_right(self, btn: HeaderButton) -> Self;
     /// Hide the header for this screen.
     fn hide_header(self, hide: bool) -> Self;
-    /// Allow/deny the platform back affordance for this screen.
+    /// Allow/deny the platform back affordance for this screen. Presented
+    /// over another, `false` also keeps its surface open: Escape, a close
+    /// button, a press outside and another row's `show` do nothing.
     fn back_enabled(self, enabled: bool) -> Self;
     /// Request full-screen while this screen is on top (native mobile).
     fn fullscreen(self, fullscreen: bool) -> Self;
@@ -366,6 +397,20 @@ impl StackHandle {
         self.inner.push(route, params);
     }
 
+    /// Open `route` over the screen in the outlet, in place of whatever is
+    /// presented there: what a list row does with its detail. With nothing
+    /// presented it is a [`push`](Self::push), so on a phone it is one.
+    /// Does nothing while the screen it would replace locks Back
+    /// ([`StackScreenExt::back_enabled`]).
+    pub fn show<P: RouteParams + Clone>(&self, route: &Route<P>, params: P) {
+        self.inner.show(route, params);
+    }
+
+    /// [`show`](Self::show), carrying `state` as the screen's query params.
+    pub fn show_with_state<P: RouteParams + Clone, S: ScreenState>(&self, route: &Route<P>, params: P, state: S) {
+        self.inner.show_with_state(route, params, state);
+    }
+
     /// Pop the top screen (no-op at the root).
     pub fn pop(&self) {
         self.inner.pop();
@@ -409,6 +454,9 @@ impl StackNavigator {
                         .downcast_ref::<StackScreenOptions>()
                         .map(|o| ScreenBehavior { back_enabled: o.back_enabled, fullscreen: o.fullscreen })
                         .unwrap_or_default()
+                })
+                .screen_header(|options| {
+                    options.downcast_ref::<StackScreenOptions>().map(|o| o.to_state(false)).unwrap_or_default()
                 }),
         }
     }
@@ -472,6 +520,10 @@ pub trait StackBuilder: Sized {
         P: RouteParams + 'static,
         R: Into<Screen> + 'static,
         F: Fn(P) -> R + 'static;
+    /// How `route` is drawn: pushed, or over the screen beneath by a
+    /// [`Presenter`], by the window's width. See [`Presentation`]. The route
+    /// also needs its `.screen(..)`.
+    fn present<P: RouteParams + 'static>(self, route: Route<P>, presentation: Presentation) -> Self;
     /// Set the author layout — wraps `{nav.outlet}` with chrome.
     fn layout<F>(self, f: F) -> Self
     where
@@ -503,6 +555,11 @@ impl StackBuilder for StackNavigator {
         self
     }
 
+    fn present<P: RouteParams + 'static>(mut self, route: Route<P>, presentation: Presentation) -> Self {
+        self.b = self.b.present(route, presentation);
+        self
+    }
+
     fn layout<F>(mut self, f: F) -> Self
     where
         F: Fn(StackContext) -> Element + 'static,
@@ -518,6 +575,7 @@ impl StackBuilder for StackNavigator {
                 can_go_back: nav.can_go_back,
                 pop: nav.pop,
                 screen_chrome: nav.screen_chrome,
+                presented: (nav.presented)(),
             })
         });
         self
@@ -571,8 +629,8 @@ impl ChildList for StackNavigator {
 /// `Screen`, `StackContext`), so an app imports everything from here.
 pub mod prelude {
     pub use super::{
-        header_state, navigator_outlet, HeaderButton, Route, Screen, StackBuilder, StackContext,
-        StackHandle, StackHeaderState, StackNavigator, StackPresentation, StackRetention,
-        StackScreenExt, StackScreenOptions,
+        header_state, navigator_outlet, HeaderButton, Presentation, Presented, Presenter, Route, Screen,
+        StackBuilder, StackContext, StackHandle, StackHeaderState, StackNavigator, StackPresentation,
+        StackRetention, StackScreenExt, StackScreenOptions,
     };
 }

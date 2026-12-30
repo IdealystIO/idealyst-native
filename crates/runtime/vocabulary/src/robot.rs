@@ -534,6 +534,25 @@ pub(crate) struct RegistryEntry {
     /// tree, but nothing above it clips or scrolls it: the visibility and
     /// `scroll_into_view` walks stop here.
     pub detached: bool,
+    /// Where a screen that can move between outlets is drawn now. It keeps
+    /// its [`parent`](Self::parent), the navigator's outlet, in the tree.
+    pub drawn_under: Option<DrawnUnder>,
+}
+
+/// The element a moved screen's outlet registered under, or `None` while
+/// the screen is in the outlet it registered in. The stack handler updates
+/// it when it moves the screen into a surface.
+pub(crate) type DrawnUnder = Rc<std::cell::Cell<Option<ElementId>>>;
+
+impl RegistryEntry {
+    /// The element whose box this one is drawn in: what can clip it, or
+    /// scroll it into view. `None` at the top, and for a portal's content.
+    fn drawn_in(&self) -> Option<ElementId> {
+        if self.detached {
+            return None;
+        }
+        self.drawn_under.as_ref().and_then(|d| d.get()).or(self.parent)
+    }
 }
 
 /// Where an entry sits among its siblings.
@@ -699,6 +718,8 @@ struct Frame {
     /// Registrations under this frame are drawn elsewhere
     /// ([`RegistryEntry::detached`]); pushed by [`drawn_elsewhere`].
     detached: bool,
+    /// See [`RegistryEntry::drawn_under`]; pushed by [`drawn_under`].
+    drawn_under: Option<DrawnUnder>,
 }
 
 struct RegionOrder {
@@ -792,6 +813,7 @@ pub fn capture_parent() -> CapturedParent {
         // Content a region swaps in at the top of a portal is still
         // drawn on the window.
         detached: PARENT_STACK.with(|s| s.borrow().last().is_some_and(|f| f.detached)),
+        drawn_under: PARENT_STACK.with(|s| s.borrow().last().and_then(|f| f.drawn_under.clone())),
     })
 }
 
@@ -799,16 +821,28 @@ pub fn capture_parent() -> CapturedParent {
 /// content (see [`RegistryEntry::detached`]). The elements stay under the
 /// current parent in the tree.
 pub(crate) fn drawn_elsewhere<R>(f: impl FnOnce() -> R) -> R {
+    with_top_frame(|top| Frame { detached: true, ..top }, f)
+}
+
+/// Run `f` with what it registers marked as drawn wherever `at` says (see
+/// [`RegistryEntry::drawn_under`]): a screen the stack handler can move
+/// between outlets.
+pub(crate) fn drawn_under<R>(at: DrawnUnder, f: impl FnOnce() -> R) -> R {
+    with_top_frame(|top| Frame { drawn_under: Some(at), ..top }, f)
+}
+
+/// Run `f` under a changed copy of the top parent-stack frame.
+fn with_top_frame<R>(change: impl FnOnce(Frame) -> Frame, f: impl FnOnce() -> R) -> R {
     let frame = PARENT_STACK.with(|s| {
         let top = s.borrow().last().cloned();
-        Frame { detached: true, ..top.unwrap_or(Frame { id: None, region: None, detached: true }) }
+        change(top.unwrap_or(Frame { id: None, region: None, detached: false, drawn_under: None }))
     });
     PARENT_STACK.with(|s| s.borrow_mut().push(frame));
     let depth = PARENT_STACK.with(|s| s.borrow().len());
     let out = f();
     PARENT_STACK.with(|s| {
         let mut stack = s.borrow_mut();
-        debug_assert_eq!(stack.len(), depth, "robot parent stack out of order around a portal's content");
+        debug_assert_eq!(stack.len(), depth, "robot parent stack out of order around moved content");
         stack.pop();
     });
     out
@@ -1004,14 +1038,14 @@ pub(crate) fn register_mount<H: IntrospectionOps>(
     backend.borrow().note_introspection_root(node);
     ensure_region_hook();
 
-    let (parent, order, detached) = PARENT_STACK.with(|s| match s.borrow().last() {
-        Some(Frame { id, region: Some(region), detached }) => {
+    let (parent, order, detached, drawn_under) = PARENT_STACK.with(|s| match s.borrow().last() {
+        Some(Frame { id, region: Some(region), detached, drawn_under }) => {
             let n = region.next.get();
             region.next.set(n + 1);
-            (*id, (region.base, n), *detached)
+            (*id, (region.base, n), *detached, drawn_under.clone())
         }
-        Some(Frame { id, region: None, detached }) => (*id, (next_seq(), 0), *detached),
-        None => (None, (next_seq(), 0), false),
+        Some(Frame { id, region: None, detached, drawn_under }) => (*id, (next_seq(), 0), *detached, drawn_under.clone()),
+        None => (None, (next_seq(), 0), false, None),
     });
     let resize_window = parent.is_none().then(|| {
         let b = backend.clone();
@@ -1072,6 +1106,7 @@ pub(crate) fn register_mount<H: IntrospectionOps>(
             children: Vec::new(),
             order,
             detached,
+            drawn_under,
         })
     });
     if let Some(pid) = parent {
@@ -1095,7 +1130,7 @@ pub(crate) fn register_mount<H: IntrospectionOps>(
         bump_revision();
     });
 
-    PARENT_STACK.with(|s| s.borrow_mut().push(Frame { id: Some(id), region: None, detached: false }));
+    PARENT_STACK.with(|s| s.borrow_mut().push(Frame { id: Some(id), region: None, detached: false, drawn_under: None }));
     RegisteredPrim { id, live: true }
 }
 
@@ -1225,6 +1260,10 @@ pub struct NavSnapshotData {
     /// Back-stack `(route, path)` pairs, root-first, current last.
     /// A swap navigator (depth-less) reports its single active entry.
     pub stack: Vec<(String, String)>,
+    /// The paths of the screens on show, the base first and the front
+    /// (`active_path`) last. More than one while a stack presents a screen
+    /// over another.
+    pub visible: Vec<String>,
 }
 
 /// A read-only snapshot of one registered navigator — the field set
@@ -1246,6 +1285,8 @@ pub struct NavSnapshot {
     pub is_current: bool,
     pub base: String,
     pub stack: Vec<(String, String)>,
+    /// See [`NavSnapshotData::visible`].
+    pub visible: Vec<String>,
     /// Accepts [`navigate`] commands.
     pub controllable: bool,
 }
@@ -1431,6 +1472,7 @@ pub fn all_navigators() -> Vec<NavSnapshot> {
                 is_current,
                 base: data.base,
                 stack: data.stack,
+                visible: data.visible,
                 controllable,
             }),
             None => dead.push(NavId(id)),
@@ -1926,13 +1968,13 @@ fn visibility_and_frame(id: ElementId) -> Option<(Visibility, Option<ViewportRec
         // Up to the first element drawn elsewhere: a portal's content is
         // not inside the boxes of the element that opened it.
         let mut ancestors: Vec<Ancestor> = Vec::new();
-        let mut cur = (!e.detached).then_some(e.parent).flatten();
+        let mut cur = e.drawn_in();
         while let Some(pid) = cur {
             let Some(p) = reg.get(pid) else { break };
             if let (Some(clip), Some(frame)) = (p.actions.clip.clone(), p.actions.absolute_frame.clone()) {
                 ancestors.push((clip, frame));
             }
-            cur = (!p.detached).then_some(p.parent).flatten();
+            cur = p.drawn_in();
         }
         Some((e.actions.shown.clone(), e.actions.absolute_frame.clone(), ancestors))
     })?;
@@ -2786,7 +2828,7 @@ impl Robot {
             // content): the scrollers around its opener don't move it, and
             // the page candidate is whatever scrolls around IT.
             let mut root = (element.id, entry);
-            let mut cur = (!entry.detached).then_some(entry.parent).flatten();
+            let mut cur = entry.drawn_in();
             while let Some(pid) = cur {
                 let Some(p) = reg.get(pid) else { break };
                 out.push(Candidate {
@@ -2799,7 +2841,7 @@ impl Robot {
                     set_port: p.actions.set_scroll_port.clone(),
                 });
                 root = (pid, p);
-                cur = (!p.detached).then_some(p.parent).flatten();
+                cur = p.drawn_in();
             }
             out.push(Candidate {
                 id: root.0,
@@ -4348,7 +4390,7 @@ pub mod bridge {
     }
 
     /// runtime-shared's bridge `nav_snapshot_json` plus `controllable`,
-    /// `query` and `href`.
+    /// `query`, `href` and `visible`.
     ///
     /// `query` is the active screen's query as a JSON object of decoded
     /// values (a repeated key reports its first value, as
@@ -4379,7 +4421,7 @@ pub mod bridge {
         format!(
             "{{\"nav_id\":{},\"element_id\":{},\"type_name\":{},\"active_route\":{},\
                \"active_path\":{},\"query\":{},\"href\":{},\"depth\":{},\"can_go_back\":{},\
-               \"is_current\":{},\"base\":{},\"stack\":[{}],\"controllable\":{}}}",
+               \"is_current\":{},\"base\":{},\"stack\":[{}],\"visible\":{},\"controllable\":{}}}",
             s.nav_id,
             element_id,
             serde_json::to_string(s.type_name).unwrap_or_else(|_| "\"\"".into()),
@@ -4392,6 +4434,7 @@ pub mod bridge {
             s.is_current,
             serde_json::to_string(&s.base).unwrap_or_else(|_| "\"\"".into()),
             stack.join(","),
+            serde_json::to_string(&s.visible).unwrap_or_else(|_| "[]".into()),
             s.controllable,
         )
     }
@@ -4668,6 +4711,7 @@ mod tests {
             children: Vec::new(),
             order: (0, 0),
             detached: false,
+            drawn_under: None,
         }
     }
 
@@ -4892,6 +4936,7 @@ mod tests {
                         ("root".into(), "/".into()),
                         ("detail".into(), "/detail".into()),
                     ],
+                    visible: vec!["/".into(), "/detail".into()],
                 })
             }),
         );
@@ -4906,10 +4951,11 @@ mod tests {
                  \"query\":{{\"q\":\"a b\",\"tag\":\"~7781\"}},\"href\":\"/detail?tag=~7781&tag=2&q=a+b\",\
                  \"depth\":2,\"can_go_back\":true,\"is_current\":true,\
                  \"base\":\"\",\"stack\":[{{\"route\":\"root\",\"path\":\"/\"}},\
-                 {{\"route\":\"detail\",\"path\":\"/detail\"}}],\"controllable\":false}}",
+                 {{\"route\":\"detail\",\"path\":\"/detail\"}}],\"visible\":[\"/\",\"/detail\"],\
+                 \"controllable\":false}}",
                 id.0
             ),
-            "old-bridge wire shape plus the additive `query`, `href` and `controllable` \
+            "old-bridge wire shape plus the additive `query`, `href`, `visible` and `controllable` \
              (query decoded, first value of a repeated key; href = path + encoded query)"
         );
 
@@ -4926,6 +4972,7 @@ mod tests {
                     can_go_back: false,
                     base: String::new(),
                     stack: vec![("home".into(), "/".into())],
+                    visible: vec!["/".into()],
                 })
             }),
         );
@@ -5219,6 +5266,7 @@ impl Default for RegistryEntry {
             children: Vec::new(),
             order: (0, 0),
             detached: false,
+            drawn_under: None,
         }
     }
 }

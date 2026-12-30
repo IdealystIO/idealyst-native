@@ -1,0 +1,1294 @@
+//! A stack that presents some of its routes over the screen beneath
+//! (`Presentation`, `docs/specs/4302-adaptive-presentation.md`).
+//!
+//! The app under test is a list whose rows open a detail. On a wide window
+//! `ITEM` and `NOTE` are drawn by one presenter; `SETTINGS` is always
+//! pushed. The layout is `view { "bar" outlet slot }` and a surface is
+//! `view { "surface" outlet }`, so "where is this screen drawn" is the text
+//! beside its outlet ([`Fx::place`]).
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use host_mock::{pump, Harness, Node};
+use runtime_scene::{keyed, realize, Element, Realized};
+use runtime_shared::logging::{install_logger, LogLevel, Logger};
+use runtime_shared::primitives::navigator::{set_initial_path, NavCommand, Route, RouteParams, StackHeaderState};
+use runtime_shared::{AppKeyEvent, Breakpoint, KeyOutcome, Platform, ViewportSize};
+use runtime_vocabulary::builders::{
+    link, navigator_outlet, overlay, scroll_view, stack_navigator, text, text_input, view, StackNavigatorBuilder,
+};
+use runtime_vocabulary::handlers::nav_native_push::{
+    clear_stack_presenter, install_stack_presenter, NativePushHandle, StackPresenter,
+};
+use runtime_vocabulary::handlers::nav_url_sync::{
+    clear_url_sync_service, install_url_sync_service, CommittedKind, NavSyncRegistration, UrlSyncService,
+};
+use runtime_vocabulary::prims::{
+    NavHandle, Presentation, Presented, Presenter, Screen, ScreenBehavior, StackNav, StackRetention,
+};
+use runtime_vocabulary::viewport::viewport_ctx;
+use runtime_world::{inject, on_scope_drop, signal, Signal};
+
+const LIST: Route<()> = Route::new("list", "/");
+const ITEM: Route<Id> = Route::new("item", "/items/:id");
+const NOTE: Route<Id> = Route::new("note", "/notes/:id");
+const SETTINGS: Route<()> = Route::new("settings", "/settings");
+
+#[derive(Clone, PartialEq, Debug)]
+struct Id(u32);
+
+impl RouteParams for Id {
+    fn to_path(&self, pattern: &str) -> String {
+        pattern.replace(":id", &self.0.to_string())
+    }
+    fn from_segments(segs: &HashMap<String, String>) -> Option<Self> {
+        segs.get("id").and_then(|s| s.parse().ok()).map(Id)
+    }
+}
+
+/// What a screen tells the stack through its options.
+#[derive(Clone, Default)]
+struct Opts {
+    title: &'static str,
+    hidden: bool,
+    locked: bool,
+}
+
+const WIDE: f32 = 1200.0;
+const COMPACT: f32 = 400.0;
+
+/// What the test's app did and holds.
+#[derive(Clone, Default)]
+struct App {
+    /// `build x`, `drop x` for screens, `open`, `close` for surfaces.
+    events: Rc<RefCell<Vec<String>>>,
+    /// The `Presented` each surface got, in order of opening.
+    surfaces: Rc<RefCell<Vec<Presented>>>,
+    /// The `Presented` each item screen injected, by id.
+    own: Rc<RefCell<HashMap<u32, Option<Presented>>>>,
+    /// The counter each item screen holds, by id.
+    counts: Rc<RefCell<HashMap<u32, Signal<u32>>>>,
+    nav: Rc<RefCell<Option<StackNav>>>,
+    locked: Rc<Cell<bool>>,
+}
+
+impl App {
+    fn built(&self, name: impl std::fmt::Display) {
+        self.events.borrow_mut().push(format!("build {name}"));
+        let (events, name) = (self.events.clone(), name.to_string());
+        on_scope_drop(move || events.borrow_mut().push(format!("drop {name}")));
+    }
+
+    fn take_events(&self) -> Vec<String> {
+        std::mem::take(&mut *self.events.borrow_mut())
+    }
+
+    fn surface(&self) -> Presented {
+        self.surfaces.borrow().last().cloned().expect("a surface opened")
+    }
+
+    /// Draws `view { name outlet }`.
+    fn presenter(&self, name: &'static str) -> Presenter {
+        let app = self.clone();
+        Presenter::new(move |p: Presented| {
+            app.surfaces.borrow_mut().push(p.clone());
+            let (open, close) = (app.events.clone(), app.events.clone());
+            open.borrow_mut().push(format!("open {name}"));
+            on_scope_drop(move || close.borrow_mut().push(format!("close {name}")));
+            view().child(text().content(name)).child(p.outlet()).build()
+        })
+    }
+
+    fn stack(&self) -> StackNavigatorBuilder {
+        let (list, item, note, settings) = (self.clone(), self.clone(), self.clone(), self.clone());
+        stack_navigator(&LIST)
+            .screen(LIST, move |_| {
+                list.built("list");
+                Screen::new(
+                    view()
+                        .child(text().content("list"))
+                        .child(link().route(&ITEM, Id(1)).child(text().content("row 1")))
+                        .child(link().route(&ITEM, Id(2)).child(text().content("row 2")))
+                        .build(),
+                )
+                .with(Opts { title: "List", ..Opts::default() })
+            })
+            .screen(ITEM, move |Id(id)| {
+                item.built(format!("item {id}"));
+                item.own.borrow_mut().insert(id, inject::<Presented>());
+                item.counts.borrow_mut().insert(id, signal(0));
+                Screen::new(
+                    view()
+                        .child(text().content(format!("item {id}")))
+                        .child(link().route(&NOTE, Id(id)).child(text().content("its note")))
+                        .build(),
+                )
+                .with(Opts { title: "Item", hidden: id == 9, locked: item.locked.get() })
+            })
+            .screen(NOTE, move |Id(id)| {
+                note.built(format!("note {id}"));
+                view().child(text().content(format!("note {id}"))).build()
+            })
+            .screen(SETTINGS, move |_| {
+                settings.built("settings");
+                view().child(text().content("settings")).build()
+            })
+            .screen_behavior(|o| {
+                let locked = o.downcast_ref::<Opts>().is_some_and(|o| o.locked);
+                ScreenBehavior { back_enabled: !locked, ..ScreenBehavior::default() }
+            })
+            .screen_header(|o| {
+                let o = o.downcast_ref::<Opts>().cloned().unwrap_or_default();
+                StackHeaderState { title: o.title.into(), hidden: o.hidden, ..StackHeaderState::default() }
+            })
+    }
+
+    /// `view { "bar" outlet slot }`, keeping the `StackNav`.
+    fn layout(&self) -> impl Fn() -> Element + 'static {
+        let slot = self.nav.clone();
+        move || {
+            let nav = inject::<StackNav>().expect("provided around the layout");
+            let presented = (nav.presented)();
+            *slot.borrow_mut() = Some(nav);
+            view().child(text().content("bar")).child(navigator_outlet()).child(presented).build()
+        }
+    }
+}
+
+struct Fx {
+    h: Harness,
+    app: App,
+    nav: NavHandle,
+    realized: Realized<Node>,
+}
+
+fn mount(app: &App, width: f32, stack: StackNavigatorBuilder) -> Fx {
+    pump::install_scheduler();
+    runtime_shared::key_input::reset_for_tests();
+    let h = Harness::new();
+    // Every backend splices a keyed list's rows, which the slot is.
+    h.shared.splice.set(true);
+    let slot: Rc<RefCell<Option<NavHandle>>> = Rc::default();
+    let fill = slot.clone();
+    let realized = h.world.enter(|| {
+        viewport_ctx().set(ViewportSize { width, height: 800.0 });
+        h.world.flush();
+        realize(&h.backend, &h.registry, stack.on_handle(move |n| *fill.borrow_mut() = Some(n)).build())
+    });
+    h.flush();
+    let nav = slot.borrow_mut().take().expect("filled at mount");
+    Fx { h, app: app.clone(), nav, realized }
+}
+
+/// The standard app: `ITEM` and `NOTE` presented together on a wide window.
+fn wide_app(app: &App, retention: StackRetention) -> StackNavigatorBuilder {
+    let presenter = app.presenter("surface");
+    app.stack()
+        .retention(retention)
+        .present(ITEM, Presentation::adaptive(presenter.clone()))
+        .present(NOTE, Presentation::adaptive(presenter))
+        .layout(app.layout())
+}
+
+fn mounted(width: f32) -> Fx {
+    let app = App::default();
+    mount(&app, width, wide_app(&app, StackRetention::Retain))
+}
+
+impl Fx {
+    fn resize(&self, width: f32) {
+        self.h.world.enter(|| viewport_ctx().set(ViewportSize { width, height: 800.0 }));
+        self.h.flush();
+    }
+
+    fn stack_nav(&self) -> StackNav {
+        self.app.nav.borrow().clone().expect("the layout ran")
+    }
+
+    fn depth(&self) -> usize {
+        self.stack_nav().depth.peek()
+    }
+
+    fn path(&self) -> String {
+        self.stack_nav().active_path.peek()
+    }
+
+    /// The live text node showing `content`: the one built last.
+    fn text(&self, content: &str) -> Node {
+        let want = format!("text {content:?}");
+        let kinds = self.h.shared.kinds.borrow();
+        let found = kinds.iter().filter(|(_, k)| **k == want).map(|(n, _)| *n).max();
+        found.unwrap_or_else(|| panic!("no text {content:?}"))
+    }
+
+    /// The box each of `node`'s ancestors is in, nearest first.
+    fn ancestors(&self, node: Node) -> Vec<Node> {
+        let mut out = Vec::new();
+        let mut at = node;
+        while let Some(parent) = self.h.shared.parent.borrow().get(&at).copied() {
+            let holders = self.h.shared.children.borrow().values().filter(|c| c.contains(&at)).count();
+            assert_eq!(holders, 1, "n{at} hangs in one place");
+            out.push(parent);
+            at = parent;
+        }
+        out
+    }
+
+    /// Where the screen showing `content` is drawn: the first text of the
+    /// layout or the surface around its outlet. `None`: detached.
+    fn place(&self, content: &str) -> Option<String> {
+        self.ancestors(self.text(content)).iter().skip(1).find_map(|n| {
+            let first = *self.h.children_of(*n).first()?;
+            let kind = self.h.kind_of(first)?;
+            Some(kind.strip_prefix("text \"")?.trim_end_matches('"').to_string())
+        })
+    }
+
+    fn root(&self) -> Node {
+        self.realized.collect_nodes()[0]
+    }
+
+    fn is_live(&self, content: &str) -> bool {
+        self.ancestors(self.text(content)).last() == Some(&self.root())
+    }
+
+    fn click(&self, link_text: &str) {
+        // Links register in mount order; find the one around the text.
+        let node = self.text(link_text);
+        let around = self.ancestors(node)[0];
+        let kinds = self.h.shared.kinds.borrow();
+        let nth = kinds.iter().filter(|(n, k)| k.starts_with("link") && **n < around).count();
+        drop(kinds);
+        (self.h.link_activation(nth))();
+        self.h.flush();
+    }
+
+    fn back(&self) {
+        self.nav.pop();
+        self.h.flush();
+    }
+}
+
+fn escape() -> KeyOutcome {
+    runtime_shared::key_input::deliver(&AppKeyEvent::down("Escape", "Escape"))
+}
+
+/// One whole key press, long enough for the timer that ends a claim.
+fn release_escape() {
+    let _ = runtime_shared::key_input::deliver(&AppKeyEvent::up("Escape", "Escape"));
+    pump::pump_timers();
+}
+
+// ===========================================================================
+// Form (BR-1 to BR-6)
+// ===========================================================================
+
+/// T-1.
+#[test]
+fn a_wide_push_opens_a_surface_and_leaves_the_list_alone() {
+    for retention in [StackRetention::Retain, StackRetention::Rebuild] {
+        let app = App::default();
+        let fx = mount(&app, WIDE, wide_app(&app, retention));
+        let outlet = fx.ancestors(fx.text("list"))[1];
+        app.take_events();
+        fx.h.take_log();
+
+        fx.nav.push(&ITEM, Id(1));
+        fx.h.flush();
+        assert_eq!(app.take_events(), ["build item 1", "open surface"], "{retention:?}");
+        assert_eq!(fx.place("list").as_deref(), Some("bar"));
+        assert_eq!(fx.place("item 1").as_deref(), Some("surface"));
+        assert!(fx.is_live("list") && fx.is_live("item 1"));
+
+        // The same presenter: one surface, showing the last entry.
+        fx.nav.push(&NOTE, Id(1));
+        fx.h.flush();
+        assert_eq!(app.surfaces.borrow().len(), 1, "one surface holds both");
+        assert_eq!(app.surface().depth.peek(), 2);
+        assert_eq!(fx.place("note 1").as_deref(), Some("surface"));
+        assert!(!fx.is_live("item 1"), "covered in its surface");
+        let dropped = app.take_events().contains(&"drop item 1".to_string());
+        assert_eq!(dropped, retention == StackRetention::Rebuild, "only screens out of sight are disposed");
+
+        fx.back();
+        fx.back();
+        assert!(!app.surface().open.is_alive(), "the surface unmounted");
+        assert_eq!(fx.depth(), 1);
+        let events = app.take_events();
+        assert!(!events.iter().any(|e| e.contains("list")), "the list never rebuilt: {events:?}");
+        let log = fx.h.take_log();
+        assert!(!log.contains(&format!("clear_children n{outlet}")), "nor left its outlet: {log:?}");
+    }
+}
+
+/// T-2: with and without a native presenter.
+#[test]
+fn a_compact_window_performs_a_plain_stacks_operations() {
+    let run = |presents: bool, width: f32, native: bool| {
+        let probe = native.then(Native::install);
+        let app = App::default();
+        let mut stack = app.stack().retention(StackRetention::Rebuild);
+        if presents {
+            let p = app.presenter("surface");
+            stack = stack
+                .present(ITEM, Presentation::adaptive(p.clone()))
+                .present(NOTE, Presentation::adaptive(p));
+        }
+        let fx = mount(&app, width, stack);
+        fx.nav.push(&ITEM, Id(1));
+        fx.h.flush();
+        fx.nav.push(&NOTE, Id(1));
+        fx.h.flush();
+        fx.back();
+        fx.nav.replace(&ITEM, Id(2));
+        fx.h.flush();
+        fx.click("its note");
+        fx.back();
+        fx.nav.show(&ITEM, Id(3));
+        fx.h.flush();
+        fx.nav.reset(&LIST, ());
+        fx.h.flush();
+        clear_stack_presenter();
+        (fx.h.take_log(), probe.map(|p| p.take()))
+    };
+    for native in [false, true] {
+        assert_eq!(run(true, COMPACT, native), run(false, COMPACT, native), "native: {native}");
+        assert_ne!(run(true, WIDE, native).0, run(false, WIDE, native).0, "and a wide one doesn't");
+    }
+}
+
+/// BR-1, BR-4: the threshold is the route's, and another presenter opens
+/// its own surface above.
+#[test]
+fn a_different_presenter_opens_a_second_surface() {
+    let app = App::default();
+    let stack = app
+        .stack()
+        .present(ITEM, Presentation::adaptive(app.presenter("lower")).wide_from(Breakpoint::Md))
+        .present(NOTE, Presentation::over(app.presenter("upper")))
+        .layout(app.layout());
+    let fx = mount(&app, 800.0, stack);
+    fx.nav.push(&ITEM, Id(1));
+    fx.nav.push(&NOTE, Id(1));
+    fx.h.flush();
+    assert_eq!(fx.place("item 1").as_deref(), Some("lower"));
+    assert_eq!(fx.place("note 1").as_deref(), Some("upper"));
+    assert!(fx.is_live("list") && fx.is_live("item 1") && fx.is_live("note 1"));
+
+    app.take_events();
+    fx.back();
+    assert_eq!(app.take_events(), ["drop note 1", "close upper"]);
+    assert_eq!(fx.place("item 1").as_deref(), Some("lower"));
+}
+
+/// The same without the slot, where the navigator mounts them: closing the
+/// upper surface leaves the lower one alone.
+#[test]
+fn stacked_surfaces_without_a_slot_close_one_at_a_time() {
+    let app = App::default();
+    let stack = app
+        .stack()
+        .present(ITEM, Presentation::over(app.presenter("lower")))
+        .present(NOTE, Presentation::over(app.presenter("upper")));
+    let fx = mount(&app, WIDE, stack);
+    let push = |fx: &Fx| {
+        fx.nav.push(&ITEM, Id(1));
+        fx.nav.push(&NOTE, Id(1));
+        fx.h.flush();
+    };
+    push(&fx);
+    app.take_events();
+    fx.nav.pop();
+    fx.h.flush();
+    assert_eq!(app.take_events(), ["drop note 1", "close upper"]);
+    assert!(fx.is_live("item 1"));
+    fx.nav.pop();
+    fx.h.flush();
+    assert_eq!(app.take_events(), ["drop item 1", "close lower"]);
+    assert_eq!(fx.h.children_of(fx.root()).len(), 1, "only the layout is left");
+}
+
+/// Web draws the page a server would first, and presents in the first
+/// frame, so hydration finds the markup it expects.
+#[test]
+fn on_web_a_surface_waits_for_the_first_frame() {
+    /// Puts the platform back, also when an assertion fails.
+    struct AsWeb;
+    impl Drop for AsWeb {
+        fn drop(&mut self) {
+            runtime_shared::install_current_platform(Platform::Custom(""));
+        }
+    }
+    let _as_web = AsWeb;
+    runtime_shared::install_current_platform(Platform::Web);
+    set_initial_path(Some("/items/1".to_string()));
+    let fx = mounted(WIDE);
+    assert_eq!(fx.place("item 1").as_deref(), Some("bar"), "a page at first");
+    assert!(fx.app.surfaces.borrow().is_empty());
+
+    pump::pump_frames();
+    fx.h.flush();
+    assert_eq!(fx.place("item 1").as_deref(), Some("surface"));
+    assert_eq!(fx.place("list").as_deref(), Some("bar"));
+    assert!(!fx.app.surface().enter, "a page that was already there doesn't slide in");
+    let events = fx.app.take_events();
+    assert_eq!(events.iter().filter(|e| *e == "build item 1").count(), 1, "the same screen: {events:?}");
+}
+
+/// A link that starts the app on a wide window lands on the list with the
+/// detail over it.
+#[test]
+fn a_cold_link_opens_presented_and_at_rest() {
+    set_initial_path(Some("/items/1".to_string()));
+    let fx = mounted(WIDE);
+    assert_eq!(fx.place("list").as_deref(), Some("bar"));
+    assert_eq!(fx.place("item 1").as_deref(), Some("surface"));
+    assert!(!fx.app.surface().enter);
+    assert_eq!((fx.depth(), fx.path().as_str()), (2, "/items/1"));
+    fx.back();
+    assert_eq!((fx.depth(), fx.path().as_str()), (1, "/"));
+}
+
+/// The root is a base whatever its route says (BR-2).
+#[test]
+fn the_root_is_never_presented() {
+    let app = App::default();
+    let stack = app.stack().present(LIST, Presentation::over(app.presenter("surface"))).layout(app.layout());
+    let fx = mount(&app, WIDE, stack);
+    assert_eq!(fx.place("list").as_deref(), Some("bar"));
+    assert!(app.surfaces.borrow().is_empty());
+}
+
+/// T-10.
+#[test]
+fn a_push_from_a_surface_hides_it_and_popping_brings_it_back() {
+    let fx = mounted(WIDE);
+    fx.nav.push(&ITEM, Id(1));
+    fx.h.flush();
+    let node = fx.text("item 1");
+    fx.app.take_events();
+
+    fx.nav.push(&SETTINGS, ());
+    fx.h.flush();
+    assert_eq!(fx.app.take_events(), ["build settings", "close surface"], "at once, and the item is kept");
+    assert_eq!(fx.place("settings").as_deref(), Some("bar"));
+    assert!(!fx.is_live("list") && !fx.is_live("item 1"));
+
+    fx.back();
+    assert_eq!(fx.app.take_events(), ["drop settings", "open surface"]);
+    assert_eq!(fx.place("list").as_deref(), Some("bar"));
+    assert_eq!((fx.text("item 1"), fx.place("item 1").as_deref()), (node, Some("surface")), "the same screen");
+    assert!(!fx.app.surface().enter, "brought back by a pop, it opens at rest");
+}
+
+// ===========================================================================
+// Crossing the threshold (BR-8, BR-9)
+// ===========================================================================
+
+#[derive(Default)]
+struct CountingSync(RefCell<Vec<String>>);
+
+struct SyncService(Rc<CountingSync>);
+
+impl UrlSyncService for SyncService {
+    fn register(&self, _reg: NavSyncRegistration) -> Option<u64> {
+        Some(1)
+    }
+    fn before_command(&self, _id: u64, cmd: &NavCommand) -> bool {
+        let name = match cmd {
+            NavCommand::Push { .. } => "push",
+            NavCommand::Pop => "pop",
+            NavCommand::Replace { .. } => "replace",
+            _ => "other",
+        };
+        self.0 .0.borrow_mut().push(name.into());
+        false
+    }
+    fn after_commit(&self, _id: u64, _kind: CommittedKind) {
+        self.0 .0.borrow_mut().push("commit".into());
+    }
+    fn deregister(&self, _id: u64) {}
+}
+
+/// T-3.
+#[test]
+fn crossing_moves_the_live_screen_both_ways() {
+    let sync: Rc<CountingSync> = Rc::default();
+    install_url_sync_service(Rc::new(SyncService(sync.clone())));
+    for retention in [StackRetention::Retain, StackRetention::Rebuild] {
+        let app = App::default();
+        // The item screen also has a stack of its own.
+        const INNER: Route<()> = Route::new("inner", "");
+        const DEEP: Route<()> = Route::new("deep", "/deep");
+        const HOST: Route<()> = Route::new("host", "/host");
+        let inner: Rc<RefCell<Option<NavHandle>>> = Rc::default();
+        let fill = inner.clone();
+        let stack = wide_app(&app, retention)
+            .screen(HOST, move |_| {
+                let fill = fill.clone();
+                view()
+                    .child(text().content("host"))
+                    .child(
+                        stack_navigator(&INNER)
+                            .screen(INNER, |_| text().content("inner").build())
+                            .screen(DEEP, |_| text().content("deep").build())
+                            .on_handle(move |n| *fill.borrow_mut() = Some(n))
+                            .build(),
+                    )
+                    .build()
+            })
+            .present(HOST, Presentation::adaptive(app.presenter("host surface")));
+        let fx = mount(&app, COMPACT, stack);
+        fx.nav.push(&ITEM, Id(1));
+        fx.nav.push(&HOST, ());
+        fx.h.flush();
+        inner.borrow().as_ref().expect("mounted").push(&DEEP, ());
+        fx.h.flush();
+        let count = |app: &App| app.counts.borrow()[&1].peek();
+        // Under `Rebuild` the covered item is rebuilt when it shows again,
+        // as on any stack.
+        let kept = retention == StackRetention::Retain;
+        let (host, deep) = (fx.text("host"), fx.text("deep"));
+        assert_eq!(fx.place("host").as_deref(), Some("bar"), "pushed");
+        app.take_events();
+        sync.0.borrow_mut().clear();
+
+        fx.resize(WIDE);
+        assert_eq!(fx.place("list").as_deref(), Some("bar"));
+        assert_eq!(fx.place("item 1").as_deref(), Some("surface"));
+        assert_eq!(fx.place("host").as_deref(), Some("host surface"));
+        assert_eq!((fx.text("host"), fx.text("deep")), (host, deep), "moved, not rebuilt");
+        assert!(fx.is_live("deep"), "with its own stack where it was");
+        assert!(app.surfaces.borrow().iter().all(|s| !s.enter), "a crossing isn't animated");
+        assert_eq!(!kept, app.events.borrow().contains(&"build item 1".to_string()));
+        app.counts.borrow()[&1].set(8);
+        fx.h.flush();
+
+        fx.resize(COMPACT);
+        assert_eq!(fx.place("host").as_deref(), Some("bar"));
+        assert_eq!((fx.text("host"), fx.text("deep")), (host, deep));
+        assert!(!fx.is_live("list"));
+        fx.resize(WIDE);
+        if kept {
+            assert_eq!(count(&app), 8, "the item kept its state throughout");
+        }
+        assert_eq!(fx.depth(), 3);
+        assert_eq!(fx.path(), "/host");
+        assert_eq!(*sync.0.borrow(), Vec::<String>::new(), "the URL isn't touched");
+        let released = fx.h.take_log().iter().filter(|op| op.starts_with("release_subtree")).count();
+        assert!(kept || released > 0);
+        assert!(!fx.h.shared.released.borrow().contains(&fx.ancestors(host)[0]), "a moved node is never released");
+    }
+    clear_url_sync_service();
+}
+
+/// The `Presented` a screen injects is the screen's own: it says whether a
+/// surface holds the screen now, and goes on working after a crossing. A
+/// screen that hides its header draws its own close button from it.
+#[test]
+fn a_screens_own_presented_follows_it_across_a_crossing() {
+    let fx = mounted(WIDE);
+    fx.nav.push(&ITEM, Id(9));
+    fx.h.flush();
+    let own = fx.app.own.borrow()[&9].clone().expect("a presented route's screen has one");
+    assert!(own.open.peek() && own.header().hidden);
+    assert_eq!((own.header().title.as_str(), own.depth.peek()), ("Item", 1));
+
+    fx.resize(COMPACT);
+    assert!(!own.open.peek(), "a pushed screen is in no surface");
+    assert!(own.header().hidden, "its header is still its own");
+
+    fx.resize(WIDE);
+    assert!(own.open.peek());
+    fx.nav.push(&NOTE, Id(9));
+    fx.h.flush();
+    assert_eq!(own.depth.peek(), 2, "of the surface it is in now");
+    fx.back();
+    (own.dismiss)();
+    fx.h.flush();
+    assert_eq!(fx.depth(), 1, "it closes the surface the screen moved to");
+
+    // Pushed, it pops the screen.
+    fx.resize(COMPACT);
+    fx.nav.push(&ITEM, Id(9));
+    fx.h.flush();
+    let own = fx.app.own.borrow()[&9].clone().expect("built again");
+    assert!(own.can_dismiss.peek());
+    (own.dismiss)();
+    fx.h.flush();
+    assert_eq!(fx.depth(), 1);
+}
+
+/// A push reads as "play the enter", everything else as "at rest".
+#[test]
+fn only_a_forward_step_asks_for_an_enter_animation() {
+    let fx = mounted(WIDE);
+    let entered = |fx: &Fx| fx.app.surface().enter;
+    fx.nav.push(&ITEM, Id(1));
+    fx.h.flush();
+    assert!(entered(&fx), "a push");
+    fx.back();
+    fx.nav.show(&ITEM, Id(1));
+    fx.h.flush();
+    assert!(entered(&fx), "a show");
+    fx.back();
+    fx.click("row 1");
+    assert!(entered(&fx), "a link");
+    fx.resize(COMPACT);
+    fx.resize(WIDE);
+    assert!(!entered(&fx), "a crossing");
+}
+
+// ===========================================================================
+// Dismissal (BR-10 to BR-13)
+// ===========================================================================
+
+/// T-4.
+#[test]
+fn dismiss_pops_the_surface_and_back_pops_one() {
+    let fx = mounted(WIDE);
+    let open_two = || {
+        fx.nav.push(&ITEM, Id(1));
+        fx.nav.push(&NOTE, Id(1));
+        fx.h.flush();
+        assert_eq!(fx.depth(), 3);
+    };
+    open_two();
+    (fx.app.surface().back)();
+    fx.h.flush();
+    assert_eq!((fx.depth(), fx.path().as_str()), (2, "/items/1"));
+    fx.nav.push(&NOTE, Id(1));
+    fx.h.flush();
+    // Twice before the flush, as a double press: it closes once.
+    (fx.app.surface().dismiss)();
+    (fx.app.surface().dismiss)();
+    fx.h.flush();
+    assert_eq!((fx.depth(), fx.path().as_str()), (1, "/"));
+
+    // The last entry's back closes too.
+    fx.nav.push(&ITEM, Id(1));
+    fx.h.flush();
+    (fx.app.surface().back)();
+    fx.h.flush();
+    assert_eq!(fx.depth(), 1);
+}
+
+/// T-4: a front screen that locks Back.
+#[test]
+fn a_locked_screen_keeps_its_surface() {
+    let fx = mounted(WIDE);
+    fx.app.locked.set(true);
+    fx.nav.push(&ITEM, Id(1));
+    fx.h.flush();
+    let surface = fx.app.surface();
+    assert!(!surface.can_dismiss.peek());
+
+    (surface.dismiss)();
+    (surface.back)();
+    fx.nav.show(&ITEM, Id(2));
+    fx.h.flush();
+    fx.click("row 2");
+    assert_eq!(escape(), KeyOutcome::PreventDefault, "used, so nothing beneath closes instead");
+    release_escape();
+    fx.h.flush();
+    assert_eq!((fx.depth(), fx.path().as_str()), (2, "/items/1"), "nothing closed or replaced it");
+
+    // Deeper in the surface an unlocked screen may close it.
+    fx.nav.push(&NOTE, Id(1));
+    fx.h.flush();
+    assert!(surface.can_dismiss.peek());
+    (surface.back)();
+    fx.h.flush();
+    assert!(!surface.can_dismiss.peek());
+
+    fx.back();
+    assert_eq!(fx.depth(), 1, "the app's own pop still works");
+}
+
+/// `exit_ms` keeps the screen in its surface, closed, until the exit is
+/// over. T-5.
+#[test]
+fn an_exit_holds_the_screen_and_a_push_takes_the_surface_back() {
+    let app = App::default();
+    let presenter = app.presenter("surface").exit_ms(200);
+    let stack = app.stack().present(ITEM, Presentation::over(presenter)).layout(app.layout());
+    let fx = mount(&app, WIDE, stack);
+    fx.nav.push(&ITEM, Id(1));
+    fx.h.flush();
+    // The outlet check's timer.
+    pump::pump_timers();
+    let surface = app.surface();
+    app.take_events();
+
+    (surface.dismiss)();
+    fx.h.flush();
+    assert!(!surface.open.peek(), "closed at once");
+    assert_eq!((fx.depth(), fx.path().as_str()), (1, "/"), "and popped at once");
+    assert_eq!(app.take_events(), Vec::<String>::new(), "the screen stays for the exit");
+    assert_eq!(fx.place("item 1").as_deref(), Some("surface"));
+    assert_eq!(app.own.borrow()[&1].as_ref().map(|p| p.open.peek()), Some(false));
+    // Closing twice pops nothing beneath.
+    (surface.dismiss)();
+    fx.h.flush();
+    assert_eq!(fx.depth(), 1);
+
+    fx.nav.push(&ITEM, Id(2));
+    fx.h.flush();
+    assert_eq!(app.take_events(), ["build item 2", "drop item 1"], "the same surface goes on");
+    assert!(surface.open.peek());
+    assert_eq!(fx.place("item 2").as_deref(), Some("surface"));
+    pump::pump_timers();
+    fx.h.flush();
+    assert!(surface.open.peek(), "the first exit's timer is off");
+
+    (surface.dismiss)();
+    fx.h.flush();
+    pump::pump_timers();
+    fx.h.flush();
+    assert_eq!(app.take_events(), ["drop item 2", "close surface"], "the screen, then its surface");
+    assert!(!surface.open.is_alive());
+}
+
+/// T-9, the half without a browser.
+#[test]
+fn one_escape_closes_one_thing() {
+    let app = App::default();
+    let menu: Rc<RefCell<Option<Signal<bool>>>> = Rc::default();
+    let slot = menu.clone();
+    let stack = wide_app(&app, StackRetention::Retain).screen(ITEM, move |_| {
+        let open = signal(true);
+        *slot.borrow_mut() = Some(open);
+        view()
+            .child(text().content("detail"))
+            .child(text_input().on_key_down(|_| KeyOutcome::PreventDefault))
+            .child(keyed(
+                move || if open.get() { vec![0u64] } else { Vec::new() },
+                |k| *k,
+                move |_| overlay().on_dismiss(move || open.set(false)).child(text().content("menu")).build(),
+            ))
+            .build()
+    });
+    let fx = mount(&app, WIDE, stack);
+    fx.nav.push(&ITEM, Id(1));
+    fx.h.flush();
+    let menu = menu.borrow().expect("built");
+    let toolkit_escape = || {
+        let dismissals = fx.h.shared.portal_dismissals.borrow();
+        dismissals.last().cloned().flatten().expect("the menu's")()
+    };
+
+    // The toolkit's own listener hears the press first and closes the menu.
+    toolkit_escape();
+    fx.h.flush();
+    assert!(!menu.peek());
+    let _ = escape();
+    fx.h.flush();
+    assert_eq!(fx.depth(), 2, "the region stays");
+    release_escape();
+
+    // The app key listener hears it first.
+    menu.set(true);
+    fx.h.flush();
+    assert_eq!(escape(), KeyOutcome::Default, "the menu's, not the region's");
+    toolkit_escape();
+    fx.h.flush();
+    assert!(!menu.peek());
+    assert_eq!(fx.depth(), 2);
+    release_escape();
+
+    // A field uses the press.
+    let field = fx.h.key_down_handler(0).expect("wired");
+    let outcome = field(&runtime_shared::primitives::key::KeyEvent {
+        key: "Escape".into(),
+        ..Default::default()
+    });
+    assert_eq!(outcome, KeyOutcome::PreventDefault);
+    let _ = escape();
+    fx.h.flush();
+    assert_eq!(fx.depth(), 2, "a used Escape closes nothing");
+    release_escape();
+
+    assert_eq!(escape(), KeyOutcome::PreventDefault);
+    fx.h.flush();
+    assert_eq!(fx.depth(), 1, "nothing above it: the region closes");
+    release_escape();
+    assert_eq!(escape(), KeyOutcome::Default, "and no one listens any more");
+}
+
+/// A portal's system Back is its own when it has an `on_back`, and its
+/// dismissal otherwise. Escape is the dismissal either way.
+#[test]
+fn a_portals_on_back_is_apart_from_its_on_dismiss() {
+    let h = Harness::new();
+    let calls: Rc<RefCell<Vec<&str>>> = Rc::default();
+    let (dismiss, back, plain) = (calls.clone(), calls.clone(), calls.clone());
+    let _realized = h.mount(
+        view()
+            .child(overlay().on_dismiss(move || plain.borrow_mut().push("plain")).child(text().content("a")))
+            .child(
+                overlay()
+                    .on_dismiss(move || dismiss.borrow_mut().push("dismiss"))
+                    .on_back(move || back.borrow_mut().push("back"))
+                    .child(text().content("b")),
+            )
+            .build(),
+    );
+    h.flush();
+    let backs: Vec<_> = h.shared.portal_backs.borrow().values().cloned().collect();
+    assert_eq!(backs.len(), 1, "a portal without one leaves Back on its on_dismiss");
+    (backs[0])();
+    let dismissals: Vec<_> = h.shared.portal_dismissals.borrow().iter().flatten().cloned().collect();
+    dismissals.iter().for_each(|d| d());
+    assert_eq!(*calls.borrow(), ["back", "plain", "dismiss"]);
+}
+
+// ===========================================================================
+// Links and `show` (BR-17)
+// ===========================================================================
+
+/// T-7.
+#[test]
+fn a_list_link_replaces_and_a_detail_link_pushes() {
+    let fx = mounted(WIDE);
+    fx.click("row 1");
+    fx.click("row 2");
+    assert_eq!((fx.depth(), fx.path().as_str()), (2, "/items/2"), "row 2 takes row 1's place");
+    assert_eq!(fx.app.surfaces.borrow().len(), 1, "in the same surface");
+    fx.click("its note");
+    assert_eq!(fx.depth(), 3, "a link in the detail pushes");
+    fx.back();
+    assert_eq!(fx.path(), "/items/2", "back to the first detail");
+
+    // From two deep, by link and by `show`.
+    fx.click("its note");
+    fx.click("row 1");
+    assert_eq!((fx.depth(), fx.path().as_str()), (2, "/items/1"));
+    fx.click("its note");
+    fx.nav.show(&ITEM, Id(3));
+    fx.h.flush();
+    assert_eq!((fx.depth(), fx.path().as_str()), (2, "/items/3"));
+    fx.back();
+    assert_eq!((fx.depth(), fx.path().as_str()), (1, "/"), "Back closes it");
+    let events = fx.app.take_events();
+    assert_eq!(events.iter().filter(|e| *e == "build list").count(), 1);
+}
+
+/// `show` onto the entry that is already the first in the surface goes back
+/// to it, as it is.
+#[test]
+fn showing_the_open_detail_again_keeps_it() {
+    let fx = mounted(WIDE);
+    fx.click("row 1");
+    fx.click("its note");
+    fx.app.take_events();
+    fx.click("row 1");
+    assert_eq!((fx.depth(), fx.path().as_str()), (2, "/items/1"));
+    assert_eq!(fx.app.take_events(), ["drop note 1"], "item 1 is not built again");
+}
+
+/// With nothing presented, `show` and a list link push.
+#[test]
+fn on_a_compact_window_show_is_a_push() {
+    let fx = mounted(COMPACT);
+    fx.nav.show(&ITEM, Id(1));
+    fx.h.flush();
+    fx.nav.show(&ITEM, Id(2));
+    fx.h.flush();
+    assert_eq!(fx.depth(), 3);
+}
+
+// ===========================================================================
+// The bar (BR-18), scroll (BR-7) and focus (BR-19)
+// ===========================================================================
+
+#[test]
+fn the_layouts_bar_describes_the_base() {
+    let fx = mounted(WIDE);
+    let nav = fx.stack_nav();
+    let title = |nav: &StackNav| {
+        let chrome = nav.screen_chrome.peek();
+        chrome.options.as_deref().and_then(|o| o.downcast_ref::<Opts>()).map(|o| o.title)
+    };
+    fx.nav.push(&ITEM, Id(1));
+    fx.h.flush();
+    assert_eq!((title(&nav), nav.can_go_back.peek(), nav.depth.peek()), (Some("List"), false, 2));
+    assert_eq!(fx.app.surface().header().title, "Item");
+    (nav.pop)();
+    fx.h.flush();
+    assert_eq!(fx.depth(), 2, "the base is the root, so its back arrow has nowhere to go");
+
+    // Over a pushed base it goes with everything above.
+    fx.back();
+    fx.nav.push(&SETTINGS, ());
+    fx.nav.push(&ITEM, Id(1));
+    fx.nav.push(&NOTE, Id(1));
+    fx.h.flush();
+    assert!(nav.can_go_back.peek());
+    (nav.pop)();
+    fx.h.flush();
+    assert_eq!((fx.depth(), fx.path().as_str()), (1, "/"));
+}
+
+/// Screens that scroll with the page scroll in their surface by themselves,
+/// and the page beneath stays where it was.
+#[test]
+fn a_surface_scrolls_apart_from_the_page() {
+    let app = App::default();
+    let nav = app.nav.clone();
+    let stack = wide_app(&app, StackRetention::Retain).layout(move || {
+        let ctx = inject::<StackNav>().expect("provided");
+        let presented = (ctx.presented)();
+        *nav.borrow_mut() = Some(ctx);
+        view()
+            .child(text().content("frame"))
+            .child(scroll_view().child(view().child(text().content("bar")).child(navigator_outlet())))
+            .child(presented)
+            .build()
+    });
+    let fx = mount(&app, WIDE, stack);
+    let scrollers = |fx: &Fx| -> Vec<Node> {
+        let kinds = fx.h.shared.kinds.borrow();
+        kinds.iter().filter(|(_, k)| k.as_str() == "scroll_view").map(|(n, _)| *n).collect()
+    };
+    let offset = |n: Node| fx.h.shared.scroll_offsets.borrow().get(&n).copied().unwrap_or_default();
+    let scroll = |n: Node, y: f32| fx.h.shared.scroll_offsets.borrow_mut().insert(n, (0.0, y));
+    let page = scrollers(&fx)[0];
+    scroll(page, 300.0);
+
+    fx.nav.push(&ITEM, Id(1));
+    fx.h.flush();
+    let surface = scrollers(&fx)[1];
+    assert!(fx.ancestors(fx.text("item 1")).contains(&surface));
+    scroll(surface, 120.0);
+    fx.nav.push(&NOTE, Id(1));
+    fx.h.flush();
+    assert_eq!(offset(surface), (0.0, 0.0), "a new screen starts at its top");
+    fx.back();
+    assert_eq!(offset(surface), (0.0, 120.0), "back where it was left");
+    assert_eq!(offset(page), (0.0, 300.0), "the list never moved");
+
+    // Each screen takes its offset along.
+    fx.resize(COMPACT);
+    assert_eq!(offset(page), (0.0, 120.0), "the page shows the item now");
+    fx.resize(WIDE);
+    assert_eq!(offset(page), (0.0, 300.0));
+    assert_eq!(offset(*scrollers(&fx).last().expect("a new surface")), (0.0, 120.0));
+}
+
+#[test]
+fn closing_gives_focus_back_and_a_crossing_keeps_it() {
+    let app = App::default();
+    let presenter = app.presenter("surface").exit_ms(200);
+    let stack = app.stack().present(ITEM, Presentation::adaptive(presenter)).layout(app.layout());
+    let fx = mount(&app, WIDE, stack);
+    let focus = |n: Option<Node>| {
+        let mut focused = fx.h.shared.toolkit_focus.borrow_mut();
+        focused.clear();
+        if let Some(n) = n {
+            focused.insert(n, true);
+        }
+    };
+    let focused = || fx.h.shared.toolkit_focus.borrow().iter().find(|(_, on)| **on).map(|(n, _)| *n);
+    let (row, other) = (fx.text("row 1"), fx.text("row 2"));
+
+    focus(Some(row));
+    fx.nav.show(&ITEM, Id(1));
+    fx.h.flush();
+    // Another row, with focus in the detail: closing goes to the first.
+    focus(Some(fx.text("item 1")));
+    fx.nav.show(&ITEM, Id(2));
+    fx.h.flush();
+    focus(None);
+    (app.surface().dismiss)();
+    fx.h.flush();
+    assert_eq!(focused(), None, "not while the exit plays");
+    pump::pump_timers();
+    fx.h.flush();
+    assert_eq!(focused(), Some(row));
+
+    // The user moved on: leave them there.
+    fx.nav.show(&ITEM, Id(1));
+    fx.h.flush();
+    (app.surface().dismiss)();
+    focus(Some(other));
+    pump::pump_timers();
+    fx.h.flush();
+    pump::pump_timers();
+    fx.h.flush();
+    assert_eq!(focused(), Some(other));
+
+    // A moved screen's field: the detach dropped its focus.
+    fx.nav.show(&ITEM, Id(3));
+    fx.h.flush();
+    let field = fx.text("item 3");
+    for width in [COMPACT, WIDE] {
+        focus(Some(field));
+        fx.h.take_log();
+        fx.resize(width);
+        assert!(fx.h.take_log().contains(&format!("restore_focus n{field} true")), "at {width}");
+    }
+}
+
+// ===========================================================================
+// Presenters and outlets
+// ===========================================================================
+
+/// A layout without the slot gets its surfaces after it.
+#[test]
+fn a_layout_without_the_slot_still_shows_surfaces() {
+    let app = App::default();
+    let stack = wide_app(&app, StackRetention::Rebuild)
+        .layout(|| view().child(text().content("bar")).child(navigator_outlet()).build());
+    let fx = mount(&app, WIDE, stack);
+    fx.nav.push(&ITEM, Id(1));
+    fx.h.flush();
+    assert_eq!(fx.place("item 1").as_deref(), Some("surface"));
+    assert!(fx.is_live("item 1"));
+    fx.back();
+    fx.nav.push(&ITEM, Id(2));
+    fx.h.flush();
+    assert_eq!(fx.place("item 2").as_deref(), Some("surface"));
+}
+
+/// A presenter may rebuild its content (idea-ui's `Modal` does, per open):
+/// the screen goes into whichever outlet is mounted.
+#[test]
+fn the_screen_follows_an_outlet_that_is_rebuilt() {
+    let app = App::default();
+    let show: Rc<RefCell<Option<Signal<u64>>>> = Rc::default();
+    let slot = show.clone();
+    let presenter = Presenter::new(move |p| {
+        let generation = signal(1u64);
+        *slot.borrow_mut() = Some(generation);
+        view()
+            .child(text().content("surface"))
+            .child(keyed(
+                move || Some(generation.get()).filter(|g| *g > 0).into_iter().collect(),
+                |g| *g,
+                move |_| p.outlet(),
+            ))
+            .build()
+    });
+    let stack = app.stack().present(ITEM, Presentation::over(presenter)).layout(app.layout());
+    let fx = mount(&app, WIDE, stack);
+    fx.nav.push(&ITEM, Id(1));
+    fx.h.flush();
+    let item = fx.text("item 1");
+    let generation = show.borrow().expect("built");
+    assert!(fx.is_live("item 1"));
+    generation.set(0);
+    fx.h.flush();
+    assert!(!fx.is_live("item 1"));
+    generation.set(2);
+    fx.h.flush();
+    assert!(fx.is_live("item 1"));
+    assert_eq!(fx.text("item 1"), item, "the same screen");
+    assert!(!app.take_events().contains(&"drop item 1".to_string()));
+}
+
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "placed `Presented::outlet()` twice at once (route `item`)")]
+fn two_outlets_at_once_panic() {
+    let app = App::default();
+    let presenter = Presenter::new(|p| view().child(p.outlet()).child(p.outlet()).build());
+    let fx = mount(&app, WIDE, app.stack().present(ITEM, Presentation::over(presenter)).layout(app.layout()));
+    fx.nav.push(&ITEM, Id(1));
+    fx.h.flush();
+}
+
+/// A presenter that forgets its outlet leaves a screen nobody can see,
+/// which is said once the presenter has had time to place it.
+#[test]
+fn a_presenter_without_an_outlet_is_reported() {
+    /// Keeps this thread's warnings: the logger is one per process, and the
+    /// other tests here run beside this one.
+    struct Capture;
+    thread_local!(static WARNINGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) });
+    impl Logger for Capture {
+        fn log(&self, level: LogLevel, msg: &str) {
+            if matches!(level, LogLevel::Warn) {
+                WARNINGS.with(|w| w.borrow_mut().push(msg.to_string()));
+            }
+        }
+    }
+    install_logger(Box::new(Capture));
+    let warned = |presenter: Presenter| {
+        let app = App::default();
+        let fx = mount(&app, WIDE, app.stack().present(ITEM, Presentation::over(presenter)).layout(app.layout()));
+        fx.nav.push(&ITEM, Id(1));
+        fx.h.flush();
+        pump::pump_timers();
+        WARNINGS.with(|w| std::mem::take(&mut *w.borrow_mut()))
+    };
+    let warnings = warned(Presenter::new(|_| view().build()));
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("route `item` placed no `Presented::outlet()`"), "{warnings:?}");
+    assert_eq!(warned(Presenter::new(|p| p.outlet())), Vec::<String>::new());
+}
+
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "names the route `item`, which has no `.screen(..)`")]
+fn presenting_an_unregistered_route_panics() {
+    let app = App::default();
+    let _ = stack_navigator(&LIST).present(ITEM, Presentation::over(app.presenter("surface"))).build();
+}
+
+// ===========================================================================
+// Native stacks (BR-3, BR-14)
+// ===========================================================================
+
+/// A native container that records what it is told and holds nothing.
+#[derive(Default)]
+struct Native {
+    moves: RefCell<Vec<String>>,
+    pop: RefCell<Option<Rc<dyn Fn()>>>,
+    back: RefCell<Option<Rc<dyn Fn()>>>,
+}
+
+struct NativePresenter(Rc<Native>);
+
+impl Native {
+    fn install() -> Rc<Self> {
+        let native: Rc<Self> = Rc::default();
+        install_stack_presenter(Rc::new(NativePresenter(native.clone())));
+        native
+    }
+
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.moves.borrow_mut())
+    }
+}
+
+impl StackPresenter for NativePresenter {
+    fn attach(&self, outlet: Rc<dyn std::any::Any>) -> Option<NativePushHandle> {
+        outlet.downcast_ref::<Node>()?;
+        let to = |name: &'static str| {
+            let n = self.0.clone();
+            Rc::new(move |node: Rc<dyn std::any::Any>| {
+                let node = node.downcast_ref::<Node>().expect("a node");
+                n.moves.borrow_mut().push(format!("{name} {node}"));
+            }) as Rc<dyn Fn(Rc<dyn std::any::Any>)>
+        };
+        let (pop, restack, back, enabled) = (self.0.clone(), self.0.clone(), self.0.clone(), self.0.clone());
+        Some(NativePushHandle {
+            host: Rc::new(()),
+            seat: to("seat"),
+            push: to("push"),
+            pop: to("pop"),
+            replace: to("replace"),
+            reset: to("reset"),
+            set_user_pop: Rc::new(move |f| *pop.pop.borrow_mut() = Some(f)),
+            set_back_enabled: Rc::new(move |on| enabled.moves.borrow_mut().push(format!("back {on}"))),
+            restack: Rc::new(move |nodes| {
+                let nodes: Vec<Node> = nodes.iter().map(|n| *n.downcast_ref::<Node>().expect("a node")).collect();
+                restack.moves.borrow_mut().push(format!("restack {nodes:?}"));
+            }),
+            set_back_override: Rc::new(move |f| *back.back.borrow_mut() = f),
+        })
+    }
+}
+
+#[test]
+fn a_native_container_holds_the_pushed_screens_only() {
+    let native = Native::install();
+    let fx = mounted(WIDE);
+    let screen = |t: &str| fx.ancestors(fx.text(t))[0];
+    let (list, moves) = (screen("list"), || {
+        let all = native.take();
+        all.into_iter().filter(|m| !m.starts_with("back")).collect::<Vec<_>>()
+    });
+    assert_eq!(moves(), [format!("seat {list}")]);
+    assert!(native.back.borrow().is_none());
+
+    fx.nav.push(&ITEM, Id(1));
+    fx.nav.push(&NOTE, Id(1));
+    fx.h.flush();
+    assert_eq!(moves(), Vec::<String>::new(), "a surface opens outside the container");
+    // System Back is the surface's while it is open.
+    let back = native.back.borrow().clone().expect("overridden");
+    back();
+    fx.h.flush();
+    assert_eq!((fx.depth(), fx.path().as_str()), (2, "/items/1"));
+
+    // Rotated: the container gets the item, and gives it back.
+    let item = screen("item 1");
+    fx.resize(COMPACT);
+    assert_eq!(moves(), [format!("restack [{list}, {item}]")]);
+    assert!(native.back.borrow().is_none(), "Back is the container's again");
+    fx.resize(WIDE);
+    assert_eq!(moves(), [format!("restack [{list}]")]);
+    assert_eq!(fx.place("item 1").as_deref(), Some("surface"));
+
+    // A push over the surface, and the user swiping it away.
+    fx.nav.push(&SETTINGS, ());
+    fx.h.flush();
+    let settings = screen("settings");
+    assert_eq!(moves(), [format!("push {settings}")]);
+    let swipe = native.pop.borrow().clone().expect("wired");
+    swipe();
+    fx.h.flush();
+    assert_eq!(moves(), Vec::<String>::new(), "the container has already popped");
+    assert_eq!((fx.depth(), fx.path().as_str()), (2, "/items/1"));
+    assert_eq!(fx.place("item 1").as_deref(), Some("surface"), "the surface is back");
+
+    // Swiping a base with a surface over it takes both.
+    (fx.app.surface().dismiss)();
+    fx.nav.push(&SETTINGS, ());
+    fx.nav.push(&ITEM, Id(2));
+    fx.h.flush();
+    moves();
+    swipe();
+    fx.h.flush();
+    assert_eq!((fx.depth(), fx.path().as_str()), (1, "/"));
+    assert_eq!(moves(), Vec::<String>::new());
+    clear_stack_presenter();
+}
+
+/// The container's gesture acts on the base, so a lock on either screen
+/// turns it off, and a locked front keeps system Back.
+#[test]
+fn a_lock_covers_the_native_back() {
+    let native = Native::install();
+    let fx = mounted(WIDE);
+    fx.app.locked.set(true);
+    native.take();
+    fx.nav.push(&ITEM, Id(1));
+    fx.h.flush();
+    assert_eq!(native.take().last().map(String::as_str), Some("back false"));
+    let back = native.back.borrow().clone().expect("overridden");
+    back();
+    fx.h.flush();
+    assert_eq!(fx.depth(), 2);
+    clear_stack_presenter();
+}
+
+// ===========================================================================
+// The robot's view
+// ===========================================================================
+
+#[cfg(feature = "robot")]
+#[test]
+fn the_robot_sees_every_screen_on_show_and_pops_the_front() {
+    use runtime_vocabulary::robot::{all_navigators, navigate, NavAction, NavId};
+    let fx = mounted(WIDE);
+    fx.nav.push(&ITEM, Id(1));
+    fx.nav.push(&NOTE, Id(1));
+    fx.h.flush();
+    let snapshot = all_navigators().into_iter().next().expect("registered");
+    assert_eq!(snapshot.visible, ["/", "/notes/1"]);
+    assert!(!snapshot.can_go_back, "the base is the root");
+    let id = NavId(snapshot.nav_id);
+    navigate(id, NavAction::Pop).expect("the front pops");
+    fx.h.flush();
+    assert_eq!(fx.depth(), 2);
+    navigate(id, NavAction::Pop).expect("and the detail");
+    fx.h.flush();
+    assert!(navigate(id, NavAction::Pop).is_err(), "at the root");
+    fx.nav.push(&SETTINGS, ());
+    fx.h.flush();
+    assert_eq!(all_navigators()[0].visible, ["/settings"]);
+}

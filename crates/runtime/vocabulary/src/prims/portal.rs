@@ -23,6 +23,11 @@ pub struct PortalPrim {
     /// Platform-level dismissal (web Escape, Android back, iOS
     /// swipe-down) — NOT backdrop taps, which are composition-level.
     pub on_dismiss: Option<Rc<dyn Fn()>>,
+    /// The system Back alone (Android's), for an overlay where Back goes
+    /// one step and Escape closes it. `None`: Back calls `on_dismiss`, like
+    /// every other platform dismissal. No other platform sends Back to a
+    /// portal.
+    pub on_back: Option<Rc<dyn Fn()>>,
     pub trap_focus: Value<bool>,
     pub style: Option<StyleProp>,
     pub a11y: A11yProp,
@@ -40,6 +45,11 @@ pub struct PortalPrim {
 /// overlay whose screen went behind (a portal mounts on the window, so
 /// detaching its screen does not hide it), and so does `on_key`, so a
 /// kept screen's shortcuts stand down.
+///
+/// A stack can also show several screens at once: a detail presented over
+/// its list ([`Presentation`](crate::prims::Presentation)) leaves the list
+/// visible *beneath* it. A screen beneath is on show, keeps its portals and
+/// its own query, and is not [`is_front`](Self::is_front).
 ///
 /// It is also how a mounted screen hears its own state change. `SwapNav` and
 /// `StackNav` are provided after the first screen builds, and a nested
@@ -72,9 +82,39 @@ struct ScreenPresence {
     path: String,
     /// The navigator's active path, in the same form once normalized.
     active_path: ReadSignal<String>,
+    /// The screens on show under the front one. `None` for a navigator that
+    /// presents nothing, which shows one screen.
+    beneath: Option<ReadSignal<Vec<BeneathScreen>>>,
     /// The screen the navigator itself was mounted in, when it is nested:
     /// a screen is on show only while every screen around it is.
     enclosing: Option<Rc<ScreenNav>>,
+}
+
+/// A screen on show with a surface over or beside it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct BeneathScreen {
+    /// Its concrete path, normalized ([`normalize_screen_path`]).
+    pub(crate) path: String,
+    pub(crate) query: QueryParams,
+    /// No surface above it is modal, so its `on_key` handlers still run.
+    pub(crate) hears_keys: bool,
+}
+
+impl BeneathScreen {
+    pub(crate) fn new(path: &str, query: QueryParams, hears_keys: bool) -> Self {
+        Self { path: normalize_screen_path(path), query, hears_keys }
+    }
+}
+
+/// How visible a screen has to be for a question about it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Presence {
+    /// On show, in front or beneath.
+    Shown,
+    /// In front.
+    Front,
+    /// In front, or beneath surfaces that leave it usable.
+    HearsKeys,
 }
 
 impl ScreenNav {
@@ -97,26 +137,52 @@ impl ScreenNav {
             presence: ScreenPresence {
                 path: normalize_screen_path(&path),
                 active_path,
+                beneath: None,
                 enclosing: enclosing.map(Rc::new),
             },
         }
     }
 
-    /// Whether this screen is the one on show: its navigator's active
-    /// screen, inside a screen that is itself on show. Tracked, so an
-    /// effect or reactive region that reads it re-runs when the screen
-    /// comes to the front or goes behind.
+    /// Follow the navigator's list of screens beneath the front one.
+    pub(crate) fn with_beneath(mut self, beneath: ReadSignal<Vec<BeneathScreen>>) -> Self {
+        self.presence.beneath = Some(beneath);
+        self
+    }
+
+    /// Whether this screen is on show: its navigator's active screen, or
+    /// one beneath a surface that is open over it, inside a screen that is
+    /// itself on show. Tracked, so an effect or reactive region that reads
+    /// it re-runs when the screen comes into view or goes behind.
     pub fn is_shown(&self) -> bool {
-        self.shown(true)
+        self.present(Presence::Shown, true)
     }
 
     /// [`is_shown`](Self::is_shown) without subscribing: for an event
     /// handler, which asks once and should not re-run.
     pub fn is_shown_untracked(&self) -> bool {
-        self.shown(false)
+        self.present(Presence::Shown, false)
     }
 
-    fn shown(&self, track: bool) -> bool {
+    /// Whether this screen is the one in front: its navigator's active
+    /// screen, inside a screen that is itself in front. The list beneath an
+    /// open detail is on show and not in front. Tracked, like
+    /// [`is_shown`](Self::is_shown).
+    pub fn is_front(&self) -> bool {
+        self.present(Presence::Front, true)
+    }
+
+    /// [`is_front`](Self::is_front) without subscribing.
+    pub fn is_front_untracked(&self) -> bool {
+        self.present(Presence::Front, false)
+    }
+
+    /// Whether a key press reaches this screen's `on_key`: in front, or
+    /// beneath surfaces that aren't modal.
+    pub(crate) fn hears_keys_untracked(&self) -> bool {
+        self.present(Presence::HearsKeys, false)
+    }
+
+    fn present(&self, want: Presence, track: bool) -> bool {
         let p = &self.presence;
         // A screen outlives neither its navigator nor the screen that
         // navigator is mounted in, so these are alive whenever this is
@@ -126,8 +192,21 @@ impl ScreenNav {
             return false;
         }
         let active = if track { p.active_path.get() } else { p.active_path.peek() };
-        normalize_screen_path(&active) == p.path
-            && p.enclosing.as_ref().is_none_or(|outer| outer.shown(track))
+        let here = normalize_screen_path(&active) == p.path
+            || match want {
+                Presence::Front => false,
+                Presence::Shown => self.beneath(track, |_| ()).is_some(),
+                Presence::HearsKeys => self.beneath(track, |b| b.hears_keys) == Some(true),
+            };
+        here && p.enclosing.as_ref().is_none_or(|outer| outer.present(want, track))
+    }
+
+    /// Read this screen's entry in the list of screens beneath, if it is
+    /// one of them.
+    fn beneath<R>(&self, track: bool, read: impl Fn(&BeneathScreen) -> R) -> Option<R> {
+        let list = self.presence.beneath.filter(|l| l.is_alive())?;
+        let find = |l: &Vec<BeneathScreen>| l.iter().find(|b| b.path == self.presence.path).map(&read);
+        if track { list.with(find) } else { list.with_untracked(find) }
     }
 
     /// This screen's current query, or `None` while it is not on show (see
@@ -135,14 +214,21 @@ impl ScreenNav {
     /// reactive region to follow a query-only navigation, which does not
     /// rebuild the screen. `screen_query()` is the snapshot from when it
     /// was built.
+    ///
+    /// It is this screen's own query also beneath an open surface, whose
+    /// screen has another.
     pub fn active_query(&self) -> Option<QueryParams> {
-        self.is_shown().then(|| self.query.get())
+        if !self.is_shown() {
+            return None;
+        }
+        let in_front = normalize_screen_path(&self.presence.active_path.get()) == self.presence.path;
+        if in_front { Some(self.query.get()) } else { self.beneath(true, |b| b.query.clone()) }
     }
 }
 
 /// A screen path in the form the navigators key their screens by: no
 /// query, no trailing slash, and `/` for the root.
-fn normalize_screen_path(path: &str) -> String {
+pub(crate) fn normalize_screen_path(path: &str) -> String {
     let path = path.split_once('?').map_or(path, |(p, _)| p);
     let t = path.trim_end_matches('/');
     if t.is_empty() {

@@ -281,6 +281,8 @@ impl StackPresenter for AndroidStackPresenter {
             reset,
             set_user_pop,
             set_back_enabled,
+            restack: Rc::new(|_| {}),
+            set_back_override: Rc::new(|_| {}),
         })
     }
 }

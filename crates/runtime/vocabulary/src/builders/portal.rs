@@ -32,6 +32,7 @@ pub fn portal(target: PortalTarget) -> PortalBuilder {
         prim: PortalPrim {
             target: Value::Const(target),
             on_dismiss: None,
+            on_back: None,
             trap_focus: Value::Const(false),
             style: None,
             a11y: Default::default(),
@@ -65,6 +66,14 @@ impl PortalBuilder {
     /// dismissal is composition-level (a backdrop `pressable` child).
     pub fn on_dismiss(mut self, f: impl Fn() + 'static) -> Self {
         self.prim.on_dismiss = Some(Rc::new(f));
+        self
+    }
+
+    /// Fires for the system Back alone, in place of `on_dismiss`, for an
+    /// overlay where Back goes one step and Escape closes it. Unset, Back
+    /// calls `on_dismiss`. Only Android sends Back to a portal.
+    pub fn on_back(mut self, f: impl Fn() + 'static) -> Self {
+        self.prim.on_back = Some(Rc::new(f));
         self
     }
 
@@ -133,6 +142,7 @@ pub fn overlay() -> OverlayBuilder {
         backdrop: Value::Const(BackdropMode::default()),
         backdrop_style: None,
         on_dismiss: None,
+        on_back: None,
         trap_focus: Value::Const(true),
         content_style: None,
         ref_fill: None,
@@ -147,6 +157,7 @@ pub struct OverlayBuilder {
     backdrop: Value<BackdropMode>,
     backdrop_style: Option<StyleProp>,
     on_dismiss: Option<Rc<dyn Fn()>>,
+    on_back: Option<Rc<dyn Fn()>>,
     trap_focus: Value<bool>,
     content_style: Option<StyleProp>,
     ref_fill: Option<Box<dyn FnOnce(PortalHandle)>>,
@@ -199,6 +210,12 @@ impl OverlayBuilder {
         self
     }
 
+    /// See [`PortalBuilder::on_back`].
+    pub fn on_back(mut self, f: impl Fn() + 'static) -> Self {
+        self.on_back = Some(Rc::new(f));
+        self
+    }
+
     pub fn trap_focus(mut self, t: impl IntoValue<bool>) -> Self {
         self.trap_focus = t.into_value();
         self
@@ -245,6 +262,7 @@ impl OverlayBuilder {
             self.backdrop,
             self.backdrop_style,
             self.on_dismiss,
+            self.on_back,
             self.trap_focus,
             self.content_style,
             self.ref_fill,
@@ -273,6 +291,7 @@ pub fn anchored_overlay(target: AnchorTarget) -> AnchoredOverlayBuilder {
         backdrop: Value::Const(BackdropMode::None),
         backdrop_style: None,
         on_dismiss: None,
+        on_back: None,
         trap_focus: Value::Const(false),
         content_style: None,
         ref_fill: None,
@@ -294,6 +313,7 @@ pub struct AnchoredOverlayBuilder {
     backdrop: Value<BackdropMode>,
     backdrop_style: Option<StyleProp>,
     on_dismiss: Option<Rc<dyn Fn()>>,
+    on_back: Option<Rc<dyn Fn()>>,
     trap_focus: Value<bool>,
     content_style: Option<StyleProp>,
     ref_fill: Option<Box<dyn FnOnce(PortalHandle)>>,
@@ -383,6 +403,12 @@ impl AnchoredOverlayBuilder {
         self
     }
 
+    /// See [`PortalBuilder::on_back`].
+    pub fn on_back(mut self, f: impl Fn() + 'static) -> Self {
+        self.on_back = Some(Rc::new(f));
+        self
+    }
+
     pub fn trap_focus(mut self, t: impl IntoValue<bool>) -> Self {
         self.trap_focus = t.into_value();
         self
@@ -426,6 +452,7 @@ impl AnchoredOverlayBuilder {
             self.backdrop,
             self.backdrop_style,
             self.on_dismiss,
+            self.on_back,
             self.trap_focus,
             self.content_style,
             self.ref_fill,
@@ -589,6 +616,7 @@ fn lower_overlay_portal(
     backdrop: Value<BackdropMode>,
     backdrop_style: Option<StyleProp>,
     on_dismiss: Option<Rc<dyn Fn()>>,
+    on_back: Option<Rc<dyn Fn()>>,
     trap_focus: Value<bool>,
     content_style: Option<StyleProp>,
     ref_fill: Option<Box<dyn FnOnce(PortalHandle)>>,
@@ -617,6 +645,7 @@ fn lower_overlay_portal(
         PrimCell::new(PortalPrim {
             target,
             on_dismiss: on_dismiss.clone(),
+            on_back,
             trap_focus,
             style: Some(root_style()),
             a11y: Default::default(),
@@ -636,6 +665,7 @@ fn lower_overlay_portal(
             // Platform dismissal (Escape, back) belongs to the content's
             // portal; a second listener here would dismiss twice.
             on_dismiss: None,
+            on_back: None,
             trap_focus: Value::Const(false),
             style: Some(root_style()),
             a11y: Default::default(),

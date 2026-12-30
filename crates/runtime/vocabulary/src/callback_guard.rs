@@ -592,7 +592,15 @@ impl ScopeAlive {
     ) -> runtime_shared::primitives::key::KeyDownHandler {
         use runtime_shared::primitives::key::KeyOutcome;
         let anchor = self.clone();
-        Rc::new(move |ev| if anchor.get() { let _g = push_active(&anchor); f(ev) } else { KeyOutcome::Default })
+        Rc::new(move |ev| {
+            if !anchor.get() {
+                return KeyOutcome::Default;
+            }
+            let _g = push_active(&anchor);
+            let outcome = f(ev);
+            crate::escape_dismiss::note_field_key(&ev.key, outcome);
+            outcome
+        })
     }
 
     /// `on_blur`. Dead scope → [`BlurOutcome::Allow`](runtime_shared::primitives::text_input::BlurOutcome::Allow): never veto a blur on

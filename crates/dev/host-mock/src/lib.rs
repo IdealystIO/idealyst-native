@@ -215,6 +215,10 @@ pub struct Shared {
     pub graphics: RefCell<Vec<GraphicsCapture>>,
     /// Portal `on_dismiss` (None when absent).
     pub portal_dismissals: RefCell<Vec<Option<Rc<dyn Fn()>>>>,
+    /// What each portal asked the system Back to call
+    /// (`PortalOps::set_portal_on_back`), by node. A portal without an
+    /// entry sends Back to its `on_dismiss`.
+    pub portal_backs: RefCell<BTreeMap<Node, Rc<dyn Fn()>>>,
     /// File-drop handlers installed via
     /// `InputOps::install_file_drop_handler`, with their target node —
     /// captured (not just logged) so a test can FIRE one and prove the
@@ -382,6 +386,7 @@ impl Default for Shared {
             virtual_grid_recycling: RefCell::new(Vec::new()),
             graphics: RefCell::new(Vec::new()),
             portal_dismissals: RefCell::new(Vec::new()),
+            portal_backs: RefCell::new(BTreeMap::new()),
             file_drop_handlers: RefCell::new(Vec::new()),
             touch_handlers: RefCell::new(Vec::new()),
             touch_router: RefCell::new(Default::default()),
@@ -1974,6 +1979,37 @@ impl caps::PortalOps for HostMock {
             "set_portal_hidden",
             format!("set_portal_hidden n{node} {hidden}"),
         );
+    }
+
+    fn set_portal_on_back(&mut self, node: &Node, on_back: Rc<dyn Fn()>) {
+        self.s.rec_v("set_portal_on_back", format!("set_portal_on_back n{node}"));
+        self.s.portal_backs.borrow_mut().insert(*node, on_back);
+    }
+
+    /// The node a test focused in `toolkit_focus`.
+    fn save_focus(&self) -> Option<Box<dyn std::any::Any>> {
+        let focused = self.s.toolkit_focus.borrow().iter().find(|(_, on)| **on).map(|(n, _)| *n)?;
+        self.s.rec("save_focus", format!("save_focus n{focused}"));
+        Some(Box::new(focused))
+    }
+
+    /// Moves `toolkit_focus` back, unless the node (or a box around it) was
+    /// released or another node has focus.
+    fn restore_focus(&self, saved: Box<dyn std::any::Any>) -> bool {
+        let Ok(node) = saved.downcast::<Node>() else { return false };
+        let mut at = Some(*node);
+        let mut gone = false;
+        while let Some(n) = at {
+            gone |= self.s.released.borrow().contains(&n);
+            at = self.s.parent.borrow().get(&n).copied();
+        }
+        let elsewhere = self.s.toolkit_focus.borrow().iter().any(|(n, on)| *on && *n != *node);
+        let restored = !gone && !elsewhere;
+        if restored {
+            self.s.toolkit_focus.borrow_mut().insert(*node, true);
+        }
+        self.s.rec("restore_focus", format!("restore_focus n{node} {restored}"));
+        restored
     }
 
     /// Focus is what a test put in `toolkit_focus`: the release clears

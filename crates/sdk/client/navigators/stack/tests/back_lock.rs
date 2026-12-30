@@ -44,6 +44,8 @@ impl StackPresenter for ProbePresenter {
             reset: reveal(),
             set_user_pop: Rc::new(|_| {}),
             set_back_enabled: Rc::new(move |enabled| probe.back.borrow_mut().push(enabled)),
+            restack: Rc::new(|_| {}),
+            set_back_override: Rc::new(|_| {}),
         })
     }
 }

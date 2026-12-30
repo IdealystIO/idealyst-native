@@ -66,13 +66,14 @@ where
     // backdrop tap target) that can outlive the portal's scope.
     let alive = crate::callback_guard::ScopeAlive::current();
     let dismiss = alive.wrap0_opt(prim.on_dismiss.clone());
+    let back = alive.wrap0_opt(prim.on_back.take());
     // The shared Escape stack (`crate::escape_dismiss`): the key paths with
     // no Escape-to-dismiss of their own (the robot's dispatch, iOS's
     // hardware keyboard) close the topmost portal through it. Same guarded
     // callback the backend holds.
     let hidden = std::rc::Rc::new(std::cell::Cell::new(false));
     let escape = std::rc::Rc::new(
-        dismiss.clone().map(|dismiss| crate::escape_dismiss::register(dismiss, hidden.clone())),
+        dismiss.clone().map(|dismiss| crate::escape_dismiss::register_with_back(dismiss, back.clone(), hidden.clone())),
     );
     // A portal held mounted for an exit animation (a submenu's flyout
     // fading after the first Escape) is on its way out: Escape passes
@@ -101,13 +102,31 @@ where
     // (web's window `keydown` over its `EscapeStack`) still has it on
     // top when it mounted last, and an Escape typed on the screen in
     // front would close a dialog nobody can see.
+    //
+    // An Escape already spent elsewhere stops here: a navigator's surface
+    // closed on it, or a field used it, and this backend runs its own
+    // portal step regardless (macOS does). See `escape_dismiss`.
     let hidden_for_backend = hidden.clone();
+    let passed_over = move || leaving.get() || hidden_for_backend.get();
     let dismiss_for_backend = dismiss.map(|dismiss| {
+        let passed_over = passed_over.clone();
         std::rc::Rc::new(move || {
-            if leaving.get() || hidden_for_backend.get() {
+            if !crate::escape_dismiss::claim() {
+                return;
+            }
+            if passed_over() {
                 crate::escape_dismiss::dismiss_topmost();
             } else {
                 dismiss();
+            }
+        }) as std::rc::Rc<dyn Fn()>
+    });
+    let back_for_backend = back.map(|back| {
+        std::rc::Rc::new(move || {
+            if passed_over() {
+                crate::escape_dismiss::back_topmost();
+            } else {
+                back();
             }
         }) as std::rc::Rc<dyn Fn()>
     });
@@ -127,6 +146,9 @@ where
         trap_focus,
         &prim.a11y,
     );
+    if let Some(back) = back_for_backend {
+        backend.borrow_mut().set_portal_on_back(&node, back);
+    }
     super::bind_a11y(&backend, &node, live_a11y, default_role(PrimitiveKind::Portal), |_| {});
     if let Value::Dyn(target) = prim.target {
         // `PortalTarget` has no equality: every change after the mount's

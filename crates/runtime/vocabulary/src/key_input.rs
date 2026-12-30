@@ -44,7 +44,10 @@ use runtime_shared::primitives::key::{AppKeyEvent, KeyOutcome, KeyPhase};
 /// `text_input` and `text_area` reports its focus there without opting in.
 ///
 /// Inside a navigator's screen, the listener hears key downs only while
-/// that screen is on show ([`ScreenNav::is_shown`](crate::prims::ScreenNav::is_shown)).
+/// that screen is in front ([`ScreenNav::is_front`](crate::prims::ScreenNav::is_front)),
+/// or on show beneath a surface that isn't modal: a list keeps its J and K
+/// beside an open detail, and stands down behind a modal one
+/// ([`Presenter::modal`](crate::prims::Presenter::modal)).
 /// Navigators keep screens alive behind the one in front, and a kept
 /// screen's `T`-for-new-task would otherwise fire alongside the visible
 /// one's. Key ups still arrive, so a listener tracking held keys sees the
@@ -59,7 +62,7 @@ pub fn on_key(handler: impl Fn(&AppKeyEvent) -> KeyOutcome + 'static) {
     // screen's build, where `inject` resolves that screen.
     let screen = runtime_world::inject::<crate::prims::ScreenNav>().filter(|n| n.active_route.is_alive());
     let listener = substrate::add_listener(move |e| match &screen {
-        Some(screen) if e.phase == KeyPhase::Down && !screen.is_shown_untracked() => KeyOutcome::Default,
+        Some(screen) if e.phase == KeyPhase::Down && !screen.hears_keys_untracked() => KeyOutcome::Default,
         _ => handler(e),
     });
     if let Err(listener) = crate::scoped_scheduling::own_in_scope(listener) {

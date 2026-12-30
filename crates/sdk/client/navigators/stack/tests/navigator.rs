@@ -8,7 +8,7 @@
 //! Covers: mount, push/pop round-trip through the bound
 //! `Ref<StackHandle>`, the header-options carrier (chrome republished
 //! per navigation, downcast-or-default), and `link(route = …)` pushing
-//! inside a stack screen. Retention semantics + cold deep links live in
+//! inside a stack screen, and a route presented over another. Retention semantics + cold deep links live in
 //! `stack_local.rs`.
 
 use std::cell::RefCell;
@@ -18,8 +18,8 @@ use host_mock::Harness;
 use runtime_vocabulary::builders::{text, view};
 use runtime_vocabulary::glue::{IntoElement, Ref};
 use stack_navigator::{
-    header_state, Route, Screen, StackBuilder, StackContext, StackHandle, StackNavigator,
-    StackRetention, StackScreenExt,
+    header_state, Presentation, Presented, Presenter, Route, Screen, StackBuilder, StackContext,
+    StackHandle, StackNavigator, StackRetention, StackScreenExt,
 };
 
 fn harness() -> Harness {
@@ -85,6 +85,7 @@ fn mount_app(h: &Harness, retention: StackRetention) -> (runtime_scene::Realized
                         can_go_back,
                         pop,
                         screen_chrome,
+                        ..
                     } = nav_ctx;
                     *chrome.borrow_mut() = Some(StackContext {
                         outlet: view().build(), // placeholder; never splatted
@@ -94,6 +95,7 @@ fn mount_app(h: &Harness, retention: StackRetention) -> (runtime_scene::Realized
                         can_go_back,
                         pop,
                         screen_chrome,
+                        presented: view().build(),
                     });
                     outlet
                 };
@@ -256,4 +258,66 @@ fn stack_handle_identity_survives_a_push() {
 
     let after = app.nav.get().expect("still bound");
     assert!(after == before, "navigation must not change the handle's identity");
+}
+
+/// While a detail is presented over a list, the layout's bar (title, back
+/// arrow, `pop`) is still the list's.
+#[test]
+fn a_layouts_bar_follows_the_screen_under_a_presented_one() {
+    const LIST: Route<()> = Route::new("list", "/list");
+    let h = harness();
+    h.shared.splice.set(true);
+    let nav: Ref<StackHandle> = Ref::new();
+    /// What the layout reads, without its one-shot elements.
+    struct Bar {
+        title: Rc<dyn Fn() -> String>,
+        can_go_back: Rc<dyn Fn() -> bool>,
+        depth: Rc<dyn Fn() -> usize>,
+        pop: Rc<dyn Fn()>,
+    }
+    let bar: Rc<RefCell<Option<Bar>>> = Rc::default();
+    let slot = bar.clone();
+    let surface = Presenter::new(|p: Presented| {
+        view().child(text().content("surface")).child(p.outlet()).build()
+    });
+    let element = StackNavigator::new(&ROOT)
+        .screen(ROOT, |_| Screen::new(text().content("root-body").build()).title("Root"))
+        .screen(LIST, |_| Screen::new(text().content("list-body").build()).title("List"))
+        .screen(DETAIL, |_| Screen::new(text().content("detail-body").build()).title("Detail"))
+        .present(DETAIL, Presentation::over(surface))
+        .layout(move |nav: StackContext| {
+            let (chrome, back, depth) = (nav.screen_chrome, nav.can_go_back, nav.depth);
+            *slot.borrow_mut() = Some(Bar {
+                title: Rc::new(move || header_state(&chrome).expect("published").title),
+                can_go_back: Rc::new(move || back.get()),
+                depth: Rc::new(move || depth.get()),
+                pop: nav.pop,
+            });
+            view().child(nav.outlet).child(nav.presented).build()
+        })
+        .bind(nav)
+        .into_element();
+    let _realized = h.mount(element);
+    h.world.flush();
+    let bar = bar.borrow_mut().take().expect("layout ran");
+    let read = || h.world.enter(|| ((bar.title)(), (bar.can_go_back)(), (bar.depth)()));
+    let handle = nav.get().expect("bound");
+
+    // Over the root, Back has nowhere to go but the detail's own close.
+    handle.show(&DETAIL, ());
+    h.world.flush();
+    assert!(h.take_log().join("\n").contains("text \"surface\""), "the presenter drew it");
+    assert_eq!(read(), ("Root".to_string(), false, 2));
+    handle.pop();
+    h.world.flush();
+    assert_eq!(read(), ("Root".to_string(), false, 1));
+
+    // Over a list, the bar's Back leaves the list, and the detail with it.
+    handle.push(&LIST, ());
+    handle.show(&DETAIL, ());
+    h.world.flush();
+    assert_eq!(read(), ("List".to_string(), true, 3));
+    (bar.pop)();
+    h.world.flush();
+    assert_eq!(read(), ("Root".to_string(), false, 1));
 }

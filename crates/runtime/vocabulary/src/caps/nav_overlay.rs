@@ -74,6 +74,47 @@ pub trait PortalOps: ExternalOps {
         None
     }
 
+    /// Send the system Back to `on_back` while this portal takes it,
+    /// instead of to the `on_dismiss` it was created with; Escape and every
+    /// other dismissal stay on `on_dismiss`. Called once, right after
+    /// [`create_portal`](Self::create_portal), and only for a portal whose
+    /// author gave an `on_back`. The default changes nothing, so Back keeps
+    /// calling `on_dismiss`: right for a backend that sends no Back to its
+    /// portals, which is all but Android's.
+    #[allow(unused_variables)]
+    fn set_portal_on_back(&mut self, node: &Self::Node, on_back: Rc<dyn Fn()>) {
+        // default no-op
+    }
+
+    /// Remember which element has keyboard focus (on iOS, VoiceOver's
+    /// focus too), for a later [`restore_focus`](Self::restore_focus). The
+    /// stack handler calls it before a surface opens over a screen, and
+    /// before it moves a live screen to another outlet. `None`: nothing has
+    /// focus, or the backend can't tell.
+    ///
+    /// The value must not keep the element alive, nor name another element
+    /// once this one is gone.
+    fn save_focus(&self) -> Option<Box<dyn std::any::Any>> {
+        None
+    }
+
+    /// Focus the element [`save_focus`](Self::save_focus) remembered, and
+    /// say whether it was done. Called when the surface has left the tree,
+    /// or the moved screen is in its new outlet.
+    ///
+    /// Return `false` and leave focus alone when that element is no longer
+    /// mounted, or the user has moved on: another element that takes input
+    /// has focus. A container focused only to trap focus is not such an
+    /// element.
+    ///
+    /// Focusing runs the element's focus handlers, author code that may
+    /// borrow the backend, and the caller holds a borrow. A backend whose
+    /// toolkit runs them synchronously must defer the change.
+    #[allow(unused_variables)]
+    fn restore_focus(&self, saved: Box<dyn std::any::Any>) -> bool {
+        false
+    }
+
     /// Imperative-ref handle for a portal. Default: no-op.
     #[allow(unused_variables)]
     fn make_portal_handle(&self, node: &Self::Node) -> primitives::portal::PortalHandle {

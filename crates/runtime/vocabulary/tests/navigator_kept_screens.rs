@@ -10,6 +10,9 @@
 //! The bug they guard (LumiTask #29): every kept project screen thought it
 //! was on show, so pressing `T` opened one add-task dialog per project
 //! visited.
+//!
+//! A screen beneath a presented one is neither: it is on show, and not in
+//! front.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -22,11 +25,13 @@ use runtime_shared::{AppKeyEvent, KeyOutcome, KeyPhase};
 use runtime_scene::realize;
 use runtime_vocabulary::builders::{portal, stack_navigator, swap_navigator, text, text_input, view};
 use runtime_vocabulary::glue::on_key;
-use runtime_vocabulary::prims::{NavHandle, ScreenNav};
+use runtime_vocabulary::prims::{NavHandle, Presentation, Presented, Presenter, ScreenNav};
 use runtime_world::inject;
 
 const INBOX: Route = Route::new("inbox", "/inbox");
 const DETAIL: Route<ItemId> = Route::new("detail", "/items/:id");
+/// Presented over the detail beneath.
+const PREVIEW: Route<ItemId> = Route::new("preview", "/previews/:id");
 const OUTER_A: Route = Route::new("outer-a", "/a");
 const OUTER_B: Route = Route::new("outer-b", "/b");
 const INNER: Route = Route::new("inner", "");
@@ -310,6 +315,62 @@ fn regression_a_covered_stack_screen_of_the_same_route_is_not_shown() {
         press("KeyT");
         assert_eq!(screens.presses(), [(1, 1), (2, 1)]);
     });
+}
+
+/// Under a presented screen: the detail keeps its portal up and its own
+/// query, and hears its shortcuts unless the surface over it is modal.
+#[test]
+fn a_screen_beneath_a_presented_one_stays_on_show() {
+    for modal in [false, true] {
+        let h = harness();
+        let world = h.world.clone();
+        world.enter(|| {
+            let screens = Screens::default();
+            let handle_slot: Rc<RefCell<Option<NavHandle>>> = Rc::default();
+            let element = {
+                let (detail, preview) = (screens.clone(), screens.clone());
+                let handle_slot = handle_slot.clone();
+                let presenter = Presenter::new(|p: Presented| view().child(p.outlet()).build()).modal(modal);
+                stack_navigator(&INBOX)
+                    .screen(INBOX, |_| text().content("inbox").build())
+                    .screen(DETAIL, move |ItemId(id)| detail_screen(&detail, id))
+                    .screen(PREVIEW, move |ItemId(id)| detail_screen(&preview, id))
+                    .present(PREVIEW, Presentation::over(presenter))
+                    .on_handle(move |handle| *handle_slot.borrow_mut() = Some(handle))
+                    .build()
+            };
+            let _realized = realize(&h.backend, &h.registry, element);
+            let handle = handle_slot.borrow_mut().take().expect("handle at mount");
+            handle.push_with_state(&DETAIL, ItemId(1), Tab("starred".into()));
+            world.flush();
+            h.take_log();
+
+            handle.push_with_state(&PREVIEW, ItemId(2), Tab("notes".into()));
+            world.flush();
+            let (beneath, front) = (screens.nav(1), screens.nav(2));
+            assert!(beneath.is_shown() && !beneath.is_front());
+            assert!(front.is_shown() && front.is_front());
+            let tab = |nav: &ScreenNav| nav.active_query().and_then(|q| q.get("tab").map(str::to_string));
+            assert_eq!(tab(&beneath).as_deref(), Some("starred"));
+            assert_eq!(tab(&front).as_deref(), Some("notes"));
+
+            press("KeyT");
+            assert_eq!(screens.presses(), [(1, u32::from(!modal)), (2, 1)], "modal: {modal}");
+            release("KeyT");
+
+            handle.pop();
+            world.flush();
+            assert!(beneath.is_shown() && beneath.is_front());
+            press("KeyT");
+            assert_eq!(screens.presses()[0], (1, 1 + u32::from(!modal)), "modal: {modal}");
+
+            let log = h.take_log();
+            assert!(
+                !log.iter().any(|op| op.starts_with("set_portal_hidden") && op.ends_with(" true")),
+                "no portal hid in between: {log:?}"
+            );
+        });
+    }
 }
 
 /// A screen inside a nested navigator is hidden while the screen that
