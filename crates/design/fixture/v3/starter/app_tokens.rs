@@ -6,39 +6,39 @@ use runtime_core::{Color, Length, Tokens};
 #[derive(Tokens, Clone)]
 pub struct AppTokensColor {
     pub background: Color,
-    pub border: Color,
-    pub danger: Color,
-    pub on_primary: Color,
-    pub primary: Color,
     pub surface: Color,
     pub text: Color,
     pub text_muted: Color,
-}
-
-/// The `radius` tokens of [`AppTokens`].
-#[derive(Tokens, Clone)]
-pub struct AppTokensRadius {
-    pub md: Length,
-    pub pill: Length,
-    pub sm: Length,
+    pub border: Color,
+    pub primary: Color,
+    pub on_primary: Color,
+    pub danger: Color,
 }
 
 /// The `spacing` tokens of [`AppTokens`].
 #[derive(Tokens, Clone)]
 pub struct AppTokensSpacing {
-    pub lg: Length,
-    pub md: Length,
-    pub sm: Length,
-    pub xl: Length,
     pub xs: Length,
+    pub sm: Length,
+    pub md: Length,
+    pub lg: Length,
+    pub xl: Length,
+}
+
+/// The `radius` tokens of [`AppTokens`].
+#[derive(Tokens, Clone)]
+pub struct AppTokensRadius {
+    pub sm: Length,
+    pub md: Length,
+    pub pill: Length,
 }
 
 /// The `type` tokens of [`AppTokens`].
 #[derive(Tokens, Clone)]
 pub struct AppTokensType {
-    pub body_line: f32,
     pub body_size: Length,
     pub heading_size: Length,
+    pub body_line: f32,
 }
 
 /// The project's tokens (`design/tokens.json`): what sheets read as `t.<group>.<token>()`.
@@ -46,42 +46,9 @@ pub struct AppTokensType {
 #[tokens(default = default_light)]
 pub struct AppTokens {
     pub color: AppTokensColor,
-    pub radius: AppTokensRadius,
     pub spacing: AppTokensSpacing,
+    pub radius: AppTokensRadius,
     pub r#type: AppTokensType,
-}
-
-/// Theme `default`, mode `dark` (dark).
-pub fn default_dark() -> AppTokens {
-    AppTokens {
-        color: AppTokensColor {
-            background: Color("#0F1115".into()),
-            border: Color("#2A2F38".into()),
-            danger: Color("#FF6B78".into()),
-            on_primary: Color("#0F1115".into()),
-            primary: Color("#7B93FF".into()),
-            surface: Color("#171A20".into()),
-            text: Color("#ECEEF2".into()),
-            text_muted: Color("#9AA1AE".into()),
-        },
-        radius: AppTokensRadius {
-            md: Length::Px(8.0),
-            pill: Length::Full,
-            sm: Length::Px(4.0),
-        },
-        spacing: AppTokensSpacing {
-            lg: Length::Px(16.0),
-            md: Length::Px(12.0),
-            sm: Length::Px(8.0),
-            xl: Length::Px(24.0),
-            xs: Length::Px(4.0),
-        },
-        r#type: AppTokensType {
-            body_line: 1.45,
-            body_size: Length::Px(15.0),
-            heading_size: Length::Px(28.0),
-        },
-    }
 }
 
 /// Theme `default`, mode `light` (light).
@@ -89,30 +56,63 @@ pub fn default_light() -> AppTokens {
     AppTokens {
         color: AppTokensColor {
             background: Color("#F7F8FA".into()),
-            border: Color("#DADDE3".into()),
-            danger: Color("#D12C3C".into()),
-            on_primary: Color("#FFFFFF".into()),
-            primary: Color("#3355FF".into()),
             surface: Color("#FFFFFF".into()),
             text: Color("#14161A".into()),
             text_muted: Color("#5B6270".into()),
-        },
-        radius: AppTokensRadius {
-            md: Length::Px(8.0),
-            pill: Length::Full,
-            sm: Length::Px(4.0),
+            border: Color("#DADDE3".into()),
+            primary: Color("#3355FF".into()),
+            on_primary: Color("#FFFFFF".into()),
+            danger: Color("#D12C3C".into()),
         },
         spacing: AppTokensSpacing {
-            lg: Length::Px(16.0),
-            md: Length::Px(12.0),
-            sm: Length::Px(8.0),
-            xl: Length::Px(24.0),
             xs: Length::Px(4.0),
+            sm: Length::Px(8.0),
+            md: Length::Px(12.0),
+            lg: Length::Px(16.0),
+            xl: Length::Px(24.0),
+        },
+        radius: AppTokensRadius {
+            sm: Length::Px(4.0),
+            md: Length::Px(8.0),
+            pill: Length::Full,
         },
         r#type: AppTokensType {
-            body_line: 1.45,
             body_size: Length::Px(15.0),
             heading_size: Length::Px(28.0),
+            body_line: 1.45,
+        },
+    }
+}
+
+/// Theme `default`, mode `dark` (dark).
+pub fn default_dark() -> AppTokens {
+    AppTokens {
+        color: AppTokensColor {
+            background: Color("#0F1115".into()),
+            surface: Color("#171A20".into()),
+            text: Color("#ECEEF2".into()),
+            text_muted: Color("#9AA1AE".into()),
+            border: Color("#2A2F38".into()),
+            primary: Color("#7B93FF".into()),
+            on_primary: Color("#0F1115".into()),
+            danger: Color("#FF6B78".into()),
+        },
+        spacing: AppTokensSpacing {
+            xs: Length::Px(4.0),
+            sm: Length::Px(8.0),
+            md: Length::Px(12.0),
+            lg: Length::Px(16.0),
+            xl: Length::Px(24.0),
+        },
+        radius: AppTokensRadius {
+            sm: Length::Px(4.0),
+            md: Length::Px(8.0),
+            pill: Length::Full,
+        },
+        r#type: AppTokensType {
+            body_size: Length::Px(15.0),
+            heading_size: Length::Px(28.0),
+            body_line: 1.45,
         },
     }
 }

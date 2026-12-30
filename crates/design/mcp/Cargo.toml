@@ -18,7 +18,9 @@ rmcp = { version = "1", features = ["server", "macros", "transport-io"] }
 tokio = { version = "1", features = ["full"] }
 anyhow = "1"
 serde = { workspace = true }
-serde_json = { workspace = true }
+# `preserve_order`: a `design_edit` op arrives as a `Value`, and a record's
+# fields, a sheet and its axes are written in the order sent (omap.rs).
+serde_json = { workspace = true, features = ["preserve_order"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 base64 = "0.22"

@@ -11,6 +11,14 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **`design_edit` writes what an op adds in the order sent** (`design-mcp`,
+  `idealyst-cli`; #4203). A record type's fields, a sheet and its axes
+  arrived sorted by name. `design-mcp` now turns on `serde_json`'s
+  `preserve_order`, which reaches every crate linked with it, the
+  `idealyst` CLI included: JSON objects they write keep the order they were
+  built in. The starter token set and its generated module list their
+  groups and tokens in declared order, and were sorted by name.
+
 - **A component in a build script's output keeps its table name**
   (`runtime-macros-expand`; #4205). Its registration export was named from a
   hash of the file's path, and `OUT_DIR` changes with a version, feature or
@@ -50,9 +58,7 @@ releases.
   `OrderedMap<PropType>` where it held a `BTreeMap<String, PropType>`. A
   design file is no longer rewritten with a record's fields sorted, the
   studio draws a control per field in that order, and the generated struct
-  declares them in it (it was sorted by name). A record type written in a
-  `design_edit` op still arrives sorted: the tool's arguments are plain JSON
-  objects.
+  declares them in it (it was sorted by name).
 
 - **The design studio samples a `label` prop with an empty default**, and
   its settings pane reads in the window (`design-studio`; spec 3868 UI-7,

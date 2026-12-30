@@ -663,8 +663,8 @@ fn upload3(root: &Path, path: &str, catalogued: &Catalogued, seat: Option<u32>) 
 
 /// Each of the root's record props' fields in declared order, nested as the
 /// types are (`[[field, nested | null]]`, a list's being its item's). The
-/// definitions go through `serde_json::Value`, whose objects sort their
-/// keys, and the studio draws a control per field in declared order.
+/// studio reads the definitions into a `serde_json::Value`, whose objects
+/// sort their keys, and draws a control per field in declared order.
 fn field_order(def: &design_model::v3::Definition) -> Json {
     fn of(ty: &design_model::v3::PropType) -> Json {
         use design_model::v3::PropType;
@@ -814,7 +814,7 @@ fn listing(root: &Path, kinds: &Kinds, catalogued: &Catalogued) -> (Vec<Json>, V
 }
 
 /// A token set's groups with their tokens' runtime names, in the file's
-/// order: arrays, since `serde_json` sorts an object's keys.
+/// order: arrays, since a JSON object's reader needn't keep its keys' order.
 fn token_groups(set: &design_model::v3::TokenSet) -> Json {
     set.groups
         .iter()

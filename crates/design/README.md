@@ -64,8 +64,9 @@ Generated code imports the second `Card` of a module under its namespace
   name.
 - Nothing replaces an existing file.
 
-**`design_edit`** applies ops all or none. The file's kind picks the op
-set:
+**`design_edit`** applies ops all or none, and what an op adds (a record
+type's fields, a sheet and its axes) is written in the order sent. The
+file's kind picks the op set:
 - Definitions mirror format 2's node ops: `insert`, `remove`, `move`,
   `wrap`, `set`, `unset`, `rename`, `set_field`. Whole parts change with
   `set_prop_decl`, `remove_prop_decl`, `set_sheet`, `remove_sheet` and
