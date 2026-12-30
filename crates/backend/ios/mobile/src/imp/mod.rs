@@ -1255,9 +1255,11 @@ impl IosBackend {
         // Tap-to-dismiss: a tap outside any text input ends editing, blurring
         // the active field — iOS parity with web/macOS (clicking outside an
         // input blurs it). `cancelsTouchesInView = NO` so the tap still reaches
-        // buttons; the target's `shouldReceiveTouch:` skips taps on text inputs
-        // so field→field focus transfer stays a clean native handoff. The
-        // field's `on_blur` veto still applies via `textFieldShouldEndEditing:`.
+        // what is under it; a control that takes the tap dismisses itself
+        // (`press_dismiss_policy`). The target's `shouldReceiveTouch:` skips
+        // taps on text inputs so field→field focus transfer stays a clean
+        // native handoff. The field's `on_blur` veto still applies via
+        // `textFieldShouldEndEditing:`.
         let dismiss_target = callbacks::KeyboardDismissTarget::new(self.mtm);
         let tap: Retained<NSObject> = unsafe {
             let alloc: *mut NSObject = msg_send![objc2::class!(UITapGestureRecognizer), alloc];
@@ -2158,7 +2160,14 @@ impl IosBackend {
             self.set_button_icons(&button, leading_icon, trailing_icon);
         }
 
-        let target = CallbackTarget::new(self.mtm, on_click.fire.clone());
+        // Weak: the target outlives a released button until its own release.
+        let pressed = objc2::rc::WeakId::from_retained(&button);
+        let fire = on_click.fire.clone();
+        let on_press = Rc::new(move || {
+            let dismisses = pressed.load().is_some_and(|b| callbacks::press_dismisses_keyboard(&b));
+            crate::press_dismiss_policy::press(dismisses, || fire());
+        });
+        let target = CallbackTarget::new(self.mtm, on_press);
         let sel = objc2::sel!(invoke);
         let _: () = unsafe {
             msg_send![&button, addTarget: &*target, action: sel, forControlEvents: 64u64]

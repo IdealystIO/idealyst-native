@@ -3,10 +3,11 @@ use runtime_shared::primitives::scroll_view::EndReach;
 use runtime_shared::primitives::text_input::{BlurHandler, BlurOutcome};
 use objc2::encode::{Encode, Encoding};
 use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
 use objc2::{declare_class, msg_send, msg_send_id, mutability, ClassType, DeclaredClass};
 use objc2_foundation::{CGFloat, MainThreadMarker, NSObject, NSRange, NSString};
 use objc2_ui_kit::{UIScrollView, UITextField, UITextView, UIView, UIWindow};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// `UIEdgeInsets` — UIKit's per-side rect inset struct. objc2-foundation
@@ -68,6 +69,10 @@ pub struct CallbackTargetIvars {
     /// created. A touch that began earlier is refused — see
     /// [`touch_may_tap`].
     created: f64,
+    /// Whether the touch now on the recognizer dismisses the keyboard,
+    /// decided at touch-down ([`touch_dismisses_keyboard`]). Stays `false`
+    /// for a target with no recognizer (a `UIControl`'s, a bar button's).
+    dismisses: Cell<bool>,
 }
 
 declare_class!(
@@ -91,7 +96,7 @@ declare_class!(
             crate::imp::ffi_guard::guard_ffi("CallbackTarget::invoke", || {
                 let ivars = self.ivars();
                 if let Some(cb) = ivars.callback.borrow().as_ref() {
-                    cb();
+                    crate::press_dismiss_policy::press(ivars.dismisses.get(), || cb());
                 }
             })
         }
@@ -108,7 +113,7 @@ declare_class!(
                 if state == UI_GESTURE_RECOGNIZER_STATE_BEGAN {
                     let cb = self.ivars().callback.borrow().clone();
                     if let Some(cb) = cb {
-                        cb();
+                        crate::press_dismiss_policy::press(self.ivars().dismisses.get(), || cb());
                     }
                 }
             })
@@ -124,6 +129,7 @@ declare_class!(
             _recognizer: &objc2_ui_kit::UIGestureRecognizer,
             touch: &objc2::runtime::AnyObject,
         ) -> objc2::runtime::Bool {
+            self.ivars().dismisses.set(touch_dismisses_keyboard(touch));
             let began: f64 = unsafe { msg_send![touch, timestamp] };
             objc2::runtime::Bool::new(touch_may_tap(began, self.ivars().created))
         }
@@ -161,6 +167,7 @@ impl CallbackTarget {
         let this = this.set_ivars(CallbackTargetIvars {
             callback: RefCell::new(Some(callback)),
             created,
+            dismisses: Cell::new(false),
         });
         unsafe { msg_send_id![super(this), init] }
     }
@@ -322,7 +329,6 @@ impl StringCallbackTarget {
 // `mem::forget` keepalive in
 // `websites/website/src/components/simulator.rs`).
 
-use std::cell::Cell;
 use runtime_shared::primitives::graphics::{
     GraphicsSurface, GraphicsTarget, OnLost, OnReady, OnReadyEvent, OnResize, OnResizeEvent,
 };
@@ -1526,11 +1532,13 @@ pub(crate) fn has_marked_text(field: &NSObject) -> bool {
 // Target + `UIGestureRecognizerDelegate` for a `UITapGestureRecognizer` on the
 // host root. UIKit leaves the keyboard up when you tap outside a field (unlike
 // web/macOS where clicking outside blurs); this brings iOS to parity: a tap on
-// blank space (or any non-text-input view) calls `[view endEditing:YES]`,
-// resigning the active field. The field's `on_blur` veto
-// (`textFieldShouldEndEditing:`) still applies. `shouldReceiveTouch:` skips
-// taps landing on a text input so field-to-field focus transfer stays a clean
-// native handoff instead of a dismiss+refocus flicker.
+// blank space calls `[view endEditing:YES]`, resigning the active field. A tap
+// on a pressable, a link or a `button` never reaches this recognizer, so
+// those dismiss from their own action (`press_dismiss_policy` says why). The
+// field's `on_blur` veto (`textFieldShouldEndEditing:`) still applies.
+// `shouldReceiveTouch:` skips taps landing on a text input so field-to-field
+// focus transfer stays a clean native handoff instead of a dismiss+refocus
+// flicker.
 
 /// Sentinel `UIView.tag` marking a focus-preserving press region
 /// (`InputOps::mark_preserves_focus`): touches landing inside a view (or
@@ -1547,6 +1555,29 @@ pub(crate) fn has_marked_text(field: &NSObject) -> bool {
 /// `tag` (grep `setTag` before introducing a second use; switch to objc
 /// associated objects if one ever appears).
 pub(crate) const PRESERVES_FOCUS_TAG: isize = 0x1DEA_F0C5;
+
+/// Whether a press on `touch`'s view takes focus off the field being typed
+/// in: [`press_dismisses_keyboard`] for the deepest view under the finger.
+fn touch_dismisses_keyboard(touch: &AnyObject) -> bool {
+    let view: Option<Retained<UIView>> = unsafe { msg_send_id![touch, view] };
+    view.map_or(true, |view| press_dismisses_keyboard(&view))
+}
+
+/// Whether a press on `view` takes focus off the field being typed in: not
+/// on a text input, nor inside a [`PRESERVES_FOCUS_TAG`] subtree. The
+/// ancestors count because the tag usually sits on a wrapping container
+/// (the menu panel), while the touch goes to the deepest hit-test view (a
+/// row, a label).
+pub(crate) fn press_dismisses_keyboard(view: &UIView) -> bool {
+    let on_text_input = ["UITextField", "UITextView"].into_iter().any(|name| {
+        objc2::runtime::AnyClass::get(name)
+            .is_some_and(|cls| unsafe { msg_send![view, isKindOfClass: cls] })
+    });
+    let first = unsafe { Retained::retain(view as *const UIView as *mut UIView) };
+    let tags = std::iter::successors(first, |v| v.superview())
+        .map(|v| -> isize { unsafe { msg_send![&v, tag] } });
+    crate::press_dismiss_policy::dismisses(on_text_input, tags, PRESERVES_FOCUS_TAG)
+}
 
 declare_class!(
     pub(crate) struct KeyboardDismissTarget;
@@ -1578,35 +1609,12 @@ declare_class!(
         /// inside a focus-preserving subtree ([`PRESERVES_FOCUS_TAG`]): a
         /// combobox's anchored option menu or an input adornment must be
         /// tappable without the tap blurring the field it belongs to (a
-        /// close-on-blur would unmount the row mid-tap). Everything else
-        /// (blank space, buttons) dismisses, matching web's "any outside
-        /// click blurs".
+        /// close-on-blur would unmount the row mid-tap). A touch let through
+        /// still dismisses only if no control under it takes the tap; a
+        /// pressable, link or `button` then dismisses itself.
         #[method(gestureRecognizer:shouldReceiveTouch:)]
         fn should_receive_touch(&self, _gr: &NSObject, touch: &NSObject) -> objc2::runtime::Bool {
-            let view: *mut NSObject = unsafe { msg_send![touch, view] };
-            if view.is_null() {
-                return objc2::runtime::Bool::new(true);
-            }
-            for name in ["UITextField", "UITextView"] {
-                if let Some(cls) = objc2::runtime::AnyClass::get(name) {
-                    let is: bool = unsafe { msg_send![view, isKindOfClass: cls] };
-                    if is {
-                        return objc2::runtime::Bool::new(false);
-                    }
-                }
-            }
-            // Ancestor walk from the touched view: the sentinel tag usually
-            // sits on a wrapping container (the menu panel), while the touch
-            // is delivered to the deepest hit-test view (a row / label).
-            let mut cur = view;
-            while !cur.is_null() {
-                let tag: isize = unsafe { msg_send![cur, tag] };
-                if tag == PRESERVES_FOCUS_TAG {
-                    return objc2::runtime::Bool::new(false);
-                }
-                cur = unsafe { msg_send![cur, superview] };
-            }
-            objc2::runtime::Bool::new(true)
+            objc2::runtime::Bool::new(touch_dismisses_keyboard(touch))
         }
     }
 );

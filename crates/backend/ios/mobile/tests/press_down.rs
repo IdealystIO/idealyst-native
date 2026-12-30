@@ -51,7 +51,7 @@ mod imp {
     use objc2_ui_kit::{UIView, UIWindow};
     use runtime_shared::accessibility::AccessibilityProps;
     use runtime_shared::{TouchEvent, TouchPhase, TouchResponse};
-    use runtime_vocabulary::caps::{InputOps, PressableOps, ViewOps};
+    use runtime_vocabulary::caps::{ButtonOps, InputOps, PressableOps, ViewOps};
 
     // UIGestureRecognizerState.
     const POSSIBLE: isize = 0;
@@ -292,12 +292,54 @@ mod imp {
         }
     }
 
+    /// #4314: a tap on a pressable or a `button` left the field being typed
+    /// in focused, because the host root's dismiss recognizer never gets a
+    /// tap a control takes. Each now dismisses from its own action, unless it
+    /// sits in a focus-preserving view. The touch has no view here (`UITouch`
+    /// can't be given one), so the preserving case runs on the `button`,
+    /// which reads its own ancestors.
+    fn regression_4314_a_press_dismisses_the_keyboard(mtm: MainThreadMarker, backend: &mut IosBackend) {
+        use runtime_shared::TextEntryFocus;
+        let field = Rc::new_cyclic(|me: &std::rc::Weak<TextEntryFocus>| {
+            let me = me.clone();
+            TextEntryFocus::with_blur(Rc::new(move || me.upgrade().unwrap().set(false)))
+        });
+
+        let fx = fixture(mtm, backend, false);
+        let gr = &recognizers(fx.node.as_view())[0];
+        let target: Retained<AnyObject> = unsafe { msg_send_id![&**gr, delegate] };
+        let touch: Retained<AnyObject> = unsafe { msg_send_id![class!(UITouch), new] };
+        field.set(true);
+        let _: Bool = unsafe { msg_send![&*target, gestureRecognizer: &**gr, shouldReceiveTouch: &*touch] };
+        assert!(field.is_focused(), "not at touch-down: it may become a scroll");
+        let _: () = unsafe { msg_send![&*target, invoke] };
+        assert_eq!(fx.presses.get(), 1);
+        assert!(!field.is_focused(), "a pressable's tap dismisses");
+
+        let a11y = AccessibilityProps::default();
+        let action = runtime_shared::IntoAction::into_action(|| {});
+        let button = backend.create_button("Menu", &action, None, None, &a11y);
+        let wrap = backend.create_view(&a11y);
+        // UIControlEventTouchUpInside = 1 << 6.
+        let tap = |b: &IosNode| {
+            let _: () = unsafe { msg_send![b.as_view(), sendActionsForControlEvents: 64usize] };
+        };
+        let _: () = unsafe { msg_send![wrap.as_view(), addSubview: button.as_view()] };
+        backend.mark_preserves_focus(&wrap);
+        field.set(true);
+        tap(&button);
+        assert!(field.is_focused(), "a focus-preserving ancestor keeps the keyboard");
+        backend.set_preserves_focus(&wrap, false);
+        tap(&button);
+        assert!(!field.is_focused(), "a button's tap dismisses");
+    }
+
     pub fn run() {
         // SAFETY: `harness = false` — `main` IS the main thread.
         let mtm = unsafe { MainThreadMarker::new_unchecked() };
         backend_ios::install_scheduler();
         let mut backend = IosBackend::new(mtm);
-        let tests: [(&str, fn(MainThreadMarker, &mut IosBackend)); 6] = [
+        let tests: [(&str, fn(MainThreadMarker, &mut IosBackend)); 7] = [
             ("wired_as_a_zero_duration_long_press", wired_as_a_zero_duration_long_press),
             ("action_fires_on_began_only", action_fires_on_began_only),
             ("raw_touches_do_not_reach_ancestor", raw_touches_do_not_reach_ancestor),
@@ -309,6 +351,7 @@ mod imp {
                 "regression_press_down_reports_the_held_fingers_travel",
                 regression_press_down_reports_the_held_fingers_travel,
             ),
+            ("regression_4314_a_press_dismisses_the_keyboard", regression_4314_a_press_dismisses_the_keyboard),
             ("voiceover_and_handle_click_fire_once", voiceover_and_handle_click_fire_once),
         ];
         for (name, t) in tests {

@@ -56,6 +56,10 @@ mod layout_drain_policy;
 // and overlap math are ios-only. See the module docs for the stuck
 // keyboard-height band it pins.
 mod keyboard_frame_policy;
+// Whether a press on a control takes focus off the field being typed in,
+// and in what order. Un-gated so the regression tests run from any host; the
+// UIKit half is in `imp/callbacks.rs`.
+mod press_dismiss_policy;
 // Pure halves of the app-level keyboard source: HID usage → Web
 // `KeyboardEvent.code`/`.key`, UIKey → `AppKeyEvent`, and the per-press
 // forwarding ledger. Un-gated so the tests run from any host; the
