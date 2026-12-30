@@ -2949,7 +2949,8 @@ check doesn't refuse them. A token's value is, in order:
 1. the design theme's, when it has a token of that name and kind;
 2. the default of the library that declares it, read from the design data
    the crate ships (`design/tokens.json` and `design/themes/`, as idea-theme
-   does); which mode is Q-24;
+   does), at the library theme's starting mode in every mode of the
+   design's (D-84). The check warns (`library-token`), naming the tokens;
 3. none: the check warns (`unread-token`) and the property draws as the
    zero of its kind. This is a Rust theme with no data form (G-13).
 
@@ -4900,19 +4901,14 @@ manager to confirm.
   (`src/ui/badge.rs::Badge`), read only, in WP-X8a. The studio's rows stay
   WP-X9's.
   - By: Nicho, 2026-12-30, relayed by the manager (was Q-26).
-
-**Questions.**
-
-- **Q-24** A definition from a library names a token the design's theme
-  lacks. In dark mode, which of the library's values does it take?
-  Options: (a) the library's starting values (light, for idea) in every
-  mode, which is what an app draws today when it installs only its own
-  theme, and what the native components beside it draw in the preview;
-  (b) the library theme's value for the mode showing, which looks right in
-  dark but differs from the app; (c) refuse, until the project's theme
-  extends the library's.
-  - Pick: (a), with a warning naming the tokens. Open, with Nicho. WP-X8a
-    builds (a) for now, with the choice made in one place.
+- **D-84** A library definition's token that the design's theme lacks draws
+  the library's starting value (light, for idea) in every mode, dark
+  included, and the check warns with the tokens' names. An app that installs
+  only its own theme draws the same, and so do the native components beside
+  it. Rejected: the library theme's value for the mode showing, which
+  differs from the app; and refusing until the project's theme extends the
+  library's.
+  - By: Nicho, 2026-12-30, relayed by the manager (was Q-24).
 
 ## 14 Alternatives considered
 
@@ -5146,5 +5142,4 @@ manager to confirm.
 - 0.12.0 (2026-12-30): WP-X8 split into WP-X8a (reading, now) and WP-X8b
   (writing back, after WP-X5) by D-80, and reading covers every dependency
   (D-81). 9.6 says how reading works and where a Rust definition's tokens
-  come from; T-29 added and T-26 narrowed. D-82 and D-83 added; Q-24
-  opened.
+  come from; T-29 added and T-26 narrowed. D-82 to D-84 added.
