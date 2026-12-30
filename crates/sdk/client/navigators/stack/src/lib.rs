@@ -211,7 +211,7 @@ pub struct StackContext {
     /// it. With nothing presented, that is depth > 1.
     pub can_go_back: Signal<bool>,
     /// Pop the screen in the outlet and whatever is presented over it
-    /// (no-op at the root).
+    /// (no-op at the root, and while a presented screen locks Back).
     pub pop: Rc<dyn Fn()>,
     /// The chrome payload of the screen in the outlet, republished on every
     /// navigation. Read it via [`header_state`] inside `rx!` and feed

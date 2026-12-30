@@ -7,8 +7,7 @@ d12c2a5a1 (#4306).
 
 **Verdict: ready.** No rework packages. The review found two bugs in how
 Back reaches a stack and fixed both here. T-20, the checks on real devices,
-still waits for Nicho, and one gap in the spec needs a decision (see Spec
-changes needed).
+still waits for Nicho. The spec had one gap, which Nicho settled (D-19).
 
 ## Conformance
 
@@ -27,7 +26,7 @@ changes needed).
 | BR-9 | Met | T-3 sees no URL-sync call |
 | BR-10 | Met | T-5 |
 | BR-11 | Met | Back pops one, Escape and close take the surface. System Back had no test; added |
-| BR-12 | Met as written | Links and `show` hold too (D-18). The bar's back arrow isn't in the rule and ignores the lock (Spec changes needed) |
+| BR-12 | Met | Links and `show` hold too (D-18), and the bar's back arrow since D-19 |
 | BR-13 | Met | T-9, both halves |
 | BR-14 | Met after fixes | Findings 1 and 2 |
 | BR-15 | Met | T-6 |
@@ -194,12 +193,12 @@ None.
 
 ## Spec changes needed
 
-- **BR-12, BR-18 and API-6: the bar's back arrow over a locked detail.** With
-  an inline region open over a pushed list, the list's back arrow still
-  works. API-6 says it removes the base and everything above it, and BR-12
-  doesn't list it, so it drops a detail that locks Back and any unsaved work
-  in it. D-18 exists to prevent that for a row press. Suggested rule: while
-  the front screen locks Back, the arrow does nothing.
+- **BR-12 and API-6: the bar's back arrow over a locked detail.** Done as
+  D-19 in 0.3.5. With an inline region open over a pushed list, the list's
+  back arrow dropped a detail that locks Back, with any unsaved work in it.
+  Nicho chose that it does nothing. Test:
+  `regression_the_bars_back_arrow_keeps_a_locked_detail`, which failed
+  before the change.
 - **T-20** should add: Android Back over a detail whose list screen holds a
   stack of its own, and iOS's back-button menu over two screens with a
   detail open (findings 1 and 2).

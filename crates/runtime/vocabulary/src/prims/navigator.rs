@@ -320,7 +320,8 @@ pub struct StackNav {
     /// nothing presented, that is depth > 1.
     pub can_go_back: Signal<bool>,
     /// Pop the base screen and everything above it (no-op at the root).
-    /// With nothing presented the base is the top screen. Handler-safe.
+    /// With nothing presented the base is the top screen. Does nothing
+    /// while a presented screen in front locks Back. Handler-safe.
     pub pop: Rc<dyn Fn()>,
     /// The base screen's chrome payload (its [`Screen`] options),
     /// republished on EVERY navigation. The stack SDK's

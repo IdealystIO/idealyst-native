@@ -646,11 +646,14 @@ impl<H: NavCaps + 'static> StackShared<H> {
         }))
     }
 
-    /// `StackNav::pop`: the base and everything above it.
+    /// `StackNav::pop`: the base and everything above it. Not while a
+    /// detail over the base locks Back, which would lose what it guards.
     pub(super) fn pop_base(&self) {
         let entries = self.projected(&[]);
-        let base = self.plan_of(&entries).base;
-        if base > 0 {
+        let plan = self.plan_of(&entries);
+        let base = plan.base;
+        let held = !plan.surfaces.is_empty() && self.front_locks(&entries);
+        if base > 0 && !held {
             self.dispatch_all(pops(entries.len() - base));
         }
     }

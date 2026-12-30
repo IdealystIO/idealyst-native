@@ -1813,7 +1813,8 @@ decides, never the platform. The stack's root is always drawn as pushed.
   of it. An overlay without `on_back` runs `on_dismiss` for Back too.
 - **Locked screens.** `back_enabled(false)` on the front screen stops
   `dismiss`, `back`, Escape, and a link or `show` that would replace it.
-  `pop`, `push` and `replace` from code still work, and so does the browser's
+  While it is presented, the layout's `nav.pop` does nothing either. The
+  handle's `pop`, `push` and `replace` still work, and so does the browser's
   Back.
 - On web the detail is a page of its own until the first animation frame.
   Then it is presented, with the same screen.

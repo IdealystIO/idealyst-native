@@ -708,6 +708,31 @@ fn a_locked_screen_keeps_its_surface() {
     assert_eq!(fx.depth(), 1, "the app's own pop still works");
 }
 
+/// The arrow in a bar beside an open detail leaves the list and takes the
+/// detail with it. It dropped one that locks Back, and the edits in it
+/// (BR-12, D-19).
+#[test]
+fn regression_the_bars_back_arrow_keeps_a_locked_detail() {
+    let fx = mounted(WIDE);
+    fx.nav.push(&SETTINGS, ());
+    fx.nav.push(&ITEM, Id(1));
+    fx.app.locked.set(true);
+    fx.h.flush();
+    assert_eq!(fx.place("item 1").as_deref(), Some("surface"));
+    let arrow = fx.stack_nav().pop;
+    arrow();
+    fx.h.flush();
+    assert_eq!((fx.depth(), fx.path().as_str()), (3, "/items/1"), "the arrow does nothing");
+
+    fx.back();
+    fx.app.locked.set(false);
+    fx.nav.push(&ITEM, Id(2));
+    fx.h.flush();
+    arrow();
+    fx.h.flush();
+    assert_eq!((fx.depth(), fx.path().as_str()), (1, "/"), "unlocked, both go");
+}
+
 /// `exit_ms` keeps the screen in its surface, closed, until the exit is
 /// over. T-5.
 #[test]

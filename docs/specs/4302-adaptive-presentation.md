@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | Built and [reviewed](reviews/4302-adaptive-presentation.md). Open: T-20 on devices, and the bar's back arrow over a locked detail |
-| Version | 0.3.4 |
+| Status | Built and [reviewed](reviews/4302-adaptive-presentation.md). Open: T-20 on devices |
+| Version | 0.3.5 |
 | Author | Adaptive presentation spec session (Opus), 2026-12-30 |
 | LumiTask | [#4302](https://lumitask.app/lumi/idealyst/t/4302) |
 | Design | Section 5, UI-1 to UI-3. [Mockups](https://claude.ai/artifact/JLoQ6YMFMCxPsohAfeh5Ak), private to Nicho |
@@ -128,8 +128,9 @@ the width.
   the whole surface.
 - **BR-12** `back_enabled(false)` on the front screen blocks everything in
   BR-11 except browser Back, which a page can't block. It also blocks a
-  route link or `show` that would replace that screen (D-18). A
-  programmatic `pop` still works.
+  route link or `show` that would replace that screen (D-18), and the
+  bar's back arrow while that screen is presented (D-19). A programmatic
+  `pop` still works.
 - **BR-13** Escape goes to the topmost overlay. A menu open inside the
   detail closes first. An Escape a focused field used closes nothing.
 - **BR-14** While a surface is open over a natively pushed base, system
@@ -351,7 +352,8 @@ No database.
   - `active_route`, `active_path`, `query` and `depth` keep describing the
     front entry and the whole stack.
   - `screen_chrome`, `can_go_back` and `pop` describe the base screen
-    (BR-18). `pop` there removes the base and everything above it. With
+    (BR-18). `pop` there removes the base and everything above it, and
+    does nothing while a presented front screen locks Back (D-19). With
     nothing presented this is what they do today, so existing layouts
     need no change.
   - `NavHandle::pop` pops the front entry, as today.
@@ -942,6 +944,8 @@ says a device is free.
   pick.
 - **D-18** Another row can't replace a detail that locks Back. Why: it would
   drop unsaved work. By: Nicho, 2026-12-30, chose "The click does nothing".
+- **D-19** The bar's back arrow does nothing while a detail over its screen
+  locks Back. Why: as D-18. By: Nicho, 2026-12-30, chose "Do nothing".
 
 No open questions.
 
@@ -977,3 +981,4 @@ No open questions.
 - 0.3.4 2026-12-30: reviewed, verdict ready, no rework packages. The rules
   didn't change. The review suggests one for the bar's back arrow over a
   detail that locks Back.
+- 0.3.5 2026-12-30: that rule added as D-19, in BR-12 and API-6, and built.
