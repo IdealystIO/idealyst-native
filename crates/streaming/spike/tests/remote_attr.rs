@@ -1110,8 +1110,6 @@ impl Presented {
         drop(realized);
         a.h.flush();
         a.h.forget_handlers();
-        // The mock keeps portals' Back handlers past `forget_handlers`.
-        a.h.shared.portal_backs.borrow_mut().clear();
         format!(
             "held {} live {}",
             runtime_vocabulary::remote::handles::held_handles(),

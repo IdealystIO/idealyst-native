@@ -2656,6 +2656,7 @@ impl Harness {
         drop(std::mem::take(&mut *self.shared.virtual_grid_recycling.borrow_mut()));
         drop(std::mem::take(&mut *self.shared.graphics.borrow_mut()));
         drop(std::mem::take(&mut *self.shared.portal_dismissals.borrow_mut()));
+        drop(std::mem::take(&mut *self.shared.portal_backs.borrow_mut()));
         drop(std::mem::take(&mut *self.shared.file_drop_handlers.borrow_mut()));
         drop(std::mem::take(&mut *self.shared.touch_handlers.borrow_mut()));
         drop(std::mem::take(&mut *self.shared.touch_router.borrow_mut()));
@@ -3098,5 +3099,34 @@ mod tests {
         h.flush();
         h.forget_handlers();
         assert_eq!(Rc::strong_count(&owned), 1, "a text area's or field's handler outlived forget_handlers");
+    }
+
+    /// A portal's Back handler was kept past `forget_handlers`, so a
+    /// presented screen's surface looked leaked after it unmounted.
+    #[test]
+    fn regression_forget_handlers_drops_portal_back_handlers() {
+        use runtime_shared::primitives::portal::{PortalTarget, ViewportPlacement};
+        let owned = Rc::new(());
+        let h = Harness::new();
+        let (a, b) = (owned.clone(), owned.clone());
+        let tree = h.world.enter(|| {
+            runtime_scene::component_scope(move || {
+                runtime_vocabulary::builders::portal(PortalTarget::Viewport(ViewportPlacement::Center))
+                    .on_dismiss(move || {
+                        let _ = &a;
+                    })
+                    .on_back(move || {
+                        let _ = &b;
+                    })
+                    .build()
+            })
+        });
+        let realized = h.mount(tree);
+        h.flush();
+        assert!(!h.shared.portal_backs.borrow().is_empty(), "the mock took the handler");
+        drop(realized);
+        h.flush();
+        h.forget_handlers();
+        assert_eq!(Rc::strong_count(&owned), 1, "a portal's handler outlived forget_handlers");
     }
 }
