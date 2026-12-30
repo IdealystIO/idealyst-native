@@ -35,6 +35,11 @@ style-dump = ["runtime-core/style-dump"]
 # needs them present; production builds leave this off and pay nothing.
 catalog = ["runtime-core/catalog", "idea-theme/catalog", "dep:mcp-catalog"]
 
+# The previews layer (`idealyst docs`, a design model's host): the
+# components' `#[prop_control]` impls compile in.
+# `tests/declarative_snapshots.rs` reads the props through it.
+previews = ["runtime-core/previews"]
+
 # The themed `Table` component + its `table` SDK dep (ON by default).
 # The only feature on this crate that still removes linked code: without
 # it the `table` crate never enters the graph.
@@ -101,6 +106,11 @@ taffy = { version = "0.16.0", default-features = false, features = ["std", "flex
 # `--cfg idealyst_premint_dump`) into the shipped .css text. Dev-only:
 # examples never link into a shipped app.
 premint-dump = { path = "../../tools/premint-dump" }
+# The declarative migration's before-and-after check
+# (`tests/declarative_snapshots.rs`): render on the server, compare with the
+# committed text.
+ssr-snapshot = { path = "../../dev/ssr-snapshot" }
+parity-goldens = { path = "../../dev/parity-goldens" }
 # The HTML-emission half of the design-sync converter
 # (`examples/design_sync.rs`). Rendering each component through the
 # real SSR backend is what makes the exported markup ground truth: the

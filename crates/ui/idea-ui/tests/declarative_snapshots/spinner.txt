@@ -1,0 +1,29 @@
+== default
+<div data-iv="">
+  <div role="progressbar">
+    | & { width: fit-content; height: fit-content; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+
+== small
+<div data-iv="">
+  <div role="progressbar">
+    | & { width: fit-content; height: fit-content; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+
+== large
+<div data-iv="">
+  <div role="progressbar">
+    | & { width: fit-content; height: fit-content; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+
+== with a test id
+<div data-iv="">
+  <div role="progressbar">
+    | & { width: fit-content; height: fit-content; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+
+== a live size
+<div data-iv="">
+  <div role="progressbar">
+    | & { width: fit-content; height: fit-content; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+
+== restyled
+<div data-iv="">
+  <div role="progressbar">
+    | & { width: 123px; height: fit-content; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }

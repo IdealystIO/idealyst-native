@@ -1,0 +1,20 @@
+== alone
+<div data-iv="">
+  <div data-iv="">
+    | & { flex-grow: 1; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+
+== between two in a row
+<div data-iv="">
+  <div data-iv="">
+    | & { display: flex; flex-direction: row; flex-wrap: nowrap; justify-content: flex-start; align-items: stretch; gap: var(--spacing-md, 12px); padding-top: 0px; padding-right: 0px; padding-bottom: 0px; padding-left: 0px; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+    <span>
+      "Title"
+    <div data-iv="">
+      | & { flex-grow: 1; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+    <span>
+      "Save"
+
+== restyled
+<div data-iv="">
+  <div data-iv="">
+    | & { flex-grow: 1; width: 123px; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }

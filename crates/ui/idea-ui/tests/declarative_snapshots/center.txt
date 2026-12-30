@@ -1,0 +1,38 @@
+== one child
+<div data-iv="">
+  <div data-iv="">
+    | & { display: flex; flex-direction: column; justify-content: center; align-items: center; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+    <span>
+      "Only"
+
+== two children
+<div data-iv="">
+  <div data-iv="">
+    | & { display: flex; flex-direction: column; justify-content: center; align-items: center; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+    <span>
+      "One"
+    <span>
+      "Two"
+
+== no children
+<div data-iv="">
+  <div data-iv="">
+    | & { display: flex; flex-direction: column; justify-content: center; align-items: center; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+
+== a list and a condition as children
+<div data-iv="">
+  <div data-iv="">
+    | & { display: flex; flex-direction: column; justify-content: center; align-items: center; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+    <span>
+      "A"
+    <span>
+      "B"
+    <span>
+      "More"
+
+== restyled
+<div data-iv="">
+  <div data-iv="">
+    | & { display: flex; flex-direction: column; justify-content: center; align-items: center; width: 123px; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+    <span>
+      "Only"
