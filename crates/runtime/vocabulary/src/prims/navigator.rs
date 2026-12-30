@@ -822,6 +822,7 @@ pub struct Presented {
     pub enter: bool,
     outlet: Rc<dyn Fn() -> Element>,
     header: Rc<dyn Fn() -> StackHeaderState>,
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
     chrome: Rc<dyn Fn() -> ScreenChrome>,
 }
 
@@ -843,6 +844,7 @@ impl Presented {
 
     /// The chrome `header` reads, for the remote codec: a bundle's screen
     /// options are read in the bundle. Tracked.
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
     pub(crate) fn chrome(&self) -> ScreenChrome {
         (self.chrome)()
     }
