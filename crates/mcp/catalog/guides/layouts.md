@@ -810,11 +810,7 @@ gutter by default) and spaces its seats and verbs by `t.header.phone_gap`
 (8). A header that begins with a ghost ☰ and ends with ghost glyphs can
 set the inset to the gutter less the glyph's inset inside its button, so
 the glyphs line up with the body's text. From 640 the row takes the
-gutter and the theme's `sm` gap. Vertically, `t.header.phone_pad_y`
-pads the phone row above and below and `t.toolbar.phone_pad_top` pads the
-toolbar row's top (both follow the theme's `sm` step until set). Set both to 0 to bring the toolbar up under the title: the
-header row stands on its 48 minimum height and every tap box keeps its
-size. From 640 both rows keep `sm`. When nothing follows the title on a
+gutter and the theme's `sm` gap. When nothing follows the title on a
 phone, the title's seat takes the rest of the row, so a `title_content`
 (a date picker, a search) runs to the row's end.
 

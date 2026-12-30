@@ -1,7 +1,7 @@
 //! [`LayoutTheme`] — the kit's own theme tokens: the measures a layout
 //! takes that an app may want to change as one.
 
-use runtime_core::{Length, Tokenized, Tokens};
+use runtime_core::{Length, Tokens};
 
 /// The page gutter at each form factor (rule `gutter`): the space
 /// between the screen's edge and its content. The header, the toolbar
@@ -31,21 +31,6 @@ pub struct HeaderTokens {
     /// The gap between the row's seats, and between its verbs
     /// (`layout-header-phone-gap`). Default: the idea theme's `sm` step.
     pub phone_gap: Length,
-    /// The row's top and bottom padding (`layout-header-phone-pad-y`).
-    /// Default: [`Length::Auto`], which follows the idea theme's `sm`
-    /// step. At 0 the row stands on its 48 minimum height, so a 44pt glyph
-    /// button keeps its whole box and the space under the title shrinks.
-    pub phone_pad_y: Length,
-}
-
-/// A [`Page`](crate::Page)'s toolbar row on a phone (under 640). From 640
-/// the row is padded by the idea theme's `sm` step.
-#[derive(Tokens, Clone, Debug, PartialEq)]
-pub struct ToolbarTokens {
-    /// The space between the header and the row
-    /// (`layout-toolbar-phone-pad-top`). Default: [`Length::Auto`], which
-    /// follows the idea theme's `sm` step.
-    pub phone_pad_top: Length,
 }
 
 /// The kit's theme: its tokens, installed beside the idea theme's and
@@ -72,8 +57,6 @@ pub struct LayoutTheme {
     pub gutter: Gutter,
     /// The page header's phone row.
     pub header: HeaderTokens,
-    /// The page toolbar's phone row.
-    pub toolbar: ToolbarTokens,
 }
 
 /// [`LayoutTheme::standard`]'s gutter on a phone: the idea theme's `lg`
@@ -95,23 +78,9 @@ impl LayoutTheme {
                 tablet: GUTTER_TABLET.into(),
                 desktop: GUTTER_DESKTOP.into(),
             },
-            header: HeaderTokens {
-                phone_inset: GUTTER_PHONE.into(),
-                phone_gap: HEADER_PHONE_GAP.into(),
-                phone_pad_y: Length::Auto,
-            },
-            toolbar: ToolbarTokens { phone_pad_top: Length::Auto },
+            header: HeaderTokens { phone_inset: GUTTER_PHONE.into(), phone_gap: HEADER_PHONE_GAP.into() },
         }
     }
-}
-
-/// Whether a phone padding token is still [`Length::Auto`], so its row
-/// takes the idea theme's `sm` step instead. A token can't name another
-/// token, so the row's sheet has a variant for it. The read is reactive:
-/// call it inside the variant's `derived`, never inside a sheet arm, which
-/// is resolved once and reused.
-pub(crate) fn follows_theme_step(padding: Tokenized<Length>) -> bool {
-    padding.resolve() == Length::Auto
 }
 
 #[cfg(test)]
@@ -130,8 +99,6 @@ mod tests {
                 "layout-gutter-desktop",
                 "layout-header-phone-inset",
                 "layout-header-phone-gap",
-                "layout-header-phone-pad-y",
-                "layout-toolbar-phone-pad-top",
             ]
         );
         let t = LayoutTheme::tokens();
@@ -148,7 +115,5 @@ mod tests {
         assert_eq!(t.gutter.desktop().value(), &Length::Px(GUTTER_DESKTOP));
         assert_eq!(t.header.phone_inset().value(), &Length::Px(GUTTER_PHONE));
         assert_eq!(t.header.phone_gap().value(), &Length::Px(HEADER_PHONE_GAP));
-        assert_eq!(t.header.phone_pad_y().value(), &Length::Auto);
-        assert_eq!(t.toolbar.phone_pad_top().value(), &Length::Auto);
     }
 }

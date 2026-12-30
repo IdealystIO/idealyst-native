@@ -2710,15 +2710,6 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
-- **A phone `Page` can close up its title and toolbar rows**
-  (`idea-ui-layout` minor; #4288). `LayoutTheme` gains
-  `header.phone_pad_y`, the header row's top and bottom padding under 640,
-  and `toolbar.phone_pad_top` (new `ToolbarTokens`), the toolbar row's top
-  padding there. Both default to `Length::Auto`, which follows the idea
-  theme's `sm` step, so nothing moves until an app sets them. At 0 the header
-  row stands on its 48 minimum height. `design-mcp`'s packaged copy of the
-  kit's rules is synced (patch).
-
 - **A phone `PageHeader` can draw its primary as a bare glyph**
   (`idea-ui-layout`; #4276). `install_layout_defaults(LayoutDefaults {
   phone_primary: PhonePrimary::Bare })` sets it for the app, and
@@ -8155,6 +8146,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   nested expressions stay rust-analyzer's.
 
 ### Fixed
+
+- **A pill radius follows the size layout gives the view on iOS, tvOS and
+  macOS** (`backend-apple-core` minor, `backend-ios-core` and
+  `backend-macos` patch; #4293). The radius was clamped to half the style's
+  `width` / `height`, ignoring `min_*`, `max_*` and flex, so a view with
+  `width` 34 and `min_width` 44 drew as a rounded square. Once laid out the
+  view's bounds now set the clamp; before that the declared size does,
+  limited by `min_*` / `max_*`. The decision moved to
+  `backend_apple_core::corner_radius`, and
+  `backend_ios_core::style_diff` re-exports it.
 
 - **A sandboxed bundle's image can't pass `image_hosts` with a backslash**
   (`runtime-vocabulary`; #4250). `PrimPolicy::image_allowed` read the host
