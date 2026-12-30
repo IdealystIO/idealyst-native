@@ -98,6 +98,13 @@ mod hit_reach_policy;
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 mod image_position_policy;
 
+// Hit slop on iOS: which events use it, which views take a press, the
+// registry of views that ask for slop, the re-entrancy flag. Un-gated so
+// the tests run from any host; the `hitTest:` half is ios-only
+// (`imp/hit_slop.rs`).
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+mod hit_slop_policy;
+
 // `runtime_scene::Host` + the `runtime_vocabulary::caps` traits on
 // `IosBackend`, the mount path (`newcore::run_in_view`), and its
 // dispatch-site flush driver. NOT target-gated as a whole (unlike

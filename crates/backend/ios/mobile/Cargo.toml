@@ -295,3 +295,10 @@ harness = false
 [[test]]
 name = "glyph_tint"
 harness = false
+
+# Real UIKit: where a press past a control's box goes (hit slop), through
+# `hitTest:withEvent:` from the window down. Simulator only (file header,
+# which also holds the checklist that needs a finger).
+[[test]]
+name = "hit_slop"
+harness = false

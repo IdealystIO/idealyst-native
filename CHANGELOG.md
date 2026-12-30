@@ -2803,6 +2803,19 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   browser's scroll, and a browser without `@property` uses boxes only.
   [Styling](docs/styling.md#hit_slop--a-tap-area-past-the-box).
 
+- **iOS presses a control through its hit slop** (`backend-ios-mobile`:
+  minor; #3956). A primary press (finger, pen or mouse) that lands past a
+  control's box but inside its tap area (`hit_slop_*`, `min_hit_size`) goes
+  to the control as a press on its box, for a pressable, a press-down
+  pressable, a link, a `UIButton`, a toggle and a text field or area. The
+  outermost framework `hitTest:withEvent:` decides once per touch and UIKit
+  delivers the touch to the control with its real location, so the pressed
+  state, focus, long press and an ancestor's scroll work as on the box.
+  Hover, nil-event and secondary-click hit tests use the box. Android doesn't
+  act on the fields yet. Whether UIKit's own controls count a lift in the tap
+  area as "inside" is checked on a device.
+  [Styling](docs/styling.md#hit_slop--a-tap-area-past-the-box).
+
 - **A phone `PageHeader` can draw its primary as a bare glyph**
   (`idea-ui-layout`; #4276). `install_layout_defaults(LayoutDefaults {
   phone_primary: PhonePrimary::Bare })` sets it for the app, and

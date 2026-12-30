@@ -885,21 +885,21 @@ declare_class!(
             point: objc2_foundation::CGPoint,
             event: Option<&objc2_ui_kit::UIEvent>,
         ) -> Option<Retained<UIView>> {
-            let result: Option<Retained<UIView>> =
-                match crate::imp::touch::z_ordered_hit_test(self, point, event) {
-                    Some(resolved) => resolved,
-                    None => unsafe {
-                        msg_send_id![super(self), hitTest: point, withEvent: event]
-                    },
-                };
-            if matches!(
-                self.ivars().pointer_events.get(),
-                Some(runtime_shared::PointerEvents::None)
-            ) {
-                result.and_then(|r| crate::imp::touch::resolve_in_none_root(self, r))
-            } else {
-                result
-            }
+            crate::imp::hit_slop::hit_test(self, point, event, &|p| {
+                let result: Option<Retained<UIView>> =
+                    match crate::imp::touch::z_ordered_hit_test(self, p, event) {
+                        Some(resolved) => resolved,
+                        None => unsafe { msg_send_id![super(self), hitTest: p, withEvent: event] },
+                    };
+                if matches!(
+                    self.ivars().pointer_events.get(),
+                    Some(runtime_shared::PointerEvents::None)
+                ) {
+                    result.and_then(|r| crate::imp::touch::resolve_in_none_root(self, r))
+                } else {
+                    result
+                }
+            })
         }
     }
 );

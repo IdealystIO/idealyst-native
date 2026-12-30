@@ -967,8 +967,8 @@ The decision is `runtime_shared::touch::hit_slop::resolve`, over a
 backend's view tree (`HitSlopTree`), with `HitSlop::of(&rules)` reading the
 style; it is pure Rust, so every backend decides the same way.
 
-**Per backend.** Web acts on the fields; iOS and Android don't yet, and
-ignore them, so a press there lands on the box as before. macOS and the GPU,
+**Per backend.** Web and iOS act on the fields; Android doesn't yet, and
+ignores them, so a press there lands on the box as before. macOS and the GPU,
 CPU, Windows and Linux backends come later (LumiTask #4298), and `roku`,
 `terminal` and email have no touch.
 
@@ -989,6 +989,20 @@ state (`data-iy-pressed`, matched like `:active`, on the control and its
 ancestors) until release, cancel or click. Focus moves to the control at the
 `mousedown`. The press completes only if the finger lifts within the tap
 area.
+
+On iOS every framework `hitTest:withEvent:` override asks for slop through
+one helper. The outermost framework view on a touch's path (the app's root
+view, or a portal container, which the window asks topmost first) runs the
+decision once; the framework views below it answer with their ordinary hit
+test. UIKit then hands the touch to the view that comes back, and the
+touch's location stays the finger's, so a tap or scroll recognizer on an
+ancestor sees it as it sees a press on the box. `apply_style` resolves the
+numbers into a registry kept outside the backend; the hit test only reads
+it. An owner is a `UIControl`, a `UITextView`, a framework view with a touch
+handler, an activate action or focusability, or a view with an enabled tap
+recognizer. Only a press event uses slop: hover, pointer-region and nil
+events see the box, and so does a secondary click. A popover's slop ends at
+its content's frame, as the container answers touches only there.
 
 Known limits on web:
 

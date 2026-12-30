@@ -10,6 +10,7 @@ pub(crate) mod focus_within;
 pub(crate) mod focus_traversal;
 pub(crate) mod graphics;
 pub(crate) mod handles;
+pub(crate) mod hit_slop;
 pub(crate) mod icon;
 pub(crate) mod image;
 pub(crate) mod introspect;
@@ -3947,6 +3948,8 @@ impl IosBackend {
         self.applied_frames.remove(&k);
         self.keyboard_avoiders.remove(&k);
         self.layout_style_keys.remove(&k);
+        // Its slop entry: a recycled address must not inherit it.
+        hit_slop::forget(k);
         self.external_content_measures.remove(&k);
         self.external_content_fonts.remove(&k);
         self.styled_texts.remove(&k);
@@ -4121,6 +4124,12 @@ impl IosBackend {
                 self.frame_transitions.remove(&node.view_key());
             }
         }
+
+        // Hit slop: resolved to plain numbers here, where reading the
+        // style's tokens is a tracked read, so a theme or breakpoint change
+        // that re-applies this style updates it; `hitTest:` only reads them.
+        // `None` drops the entry of a style that stopped asking.
+        hit_slop::sync(view, runtime_shared::touch::hit_slop::HitSlop::of(style));
 
         // Pointer events: `None` makes the subtree hit-transparent (with
         // explicit-`Auto` descendants opting back in) — the AppShell scrim /

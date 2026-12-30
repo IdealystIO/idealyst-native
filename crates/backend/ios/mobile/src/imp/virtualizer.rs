@@ -690,10 +690,12 @@ declare_class!(
             point: CGPoint,
             event: Option<&objc2_ui_kit::UIEvent>,
         ) -> Option<Retained<UIView>> {
-            match crate::imp::touch::z_ordered_hit_test(self, point, event) {
-                Some(resolved) => resolved,
-                None => unsafe { msg_send_id![super(self), hitTest: point, withEvent: event] },
-            }
+            crate::imp::hit_slop::hit_test(self, point, event, &|p| {
+                match crate::imp::touch::z_ordered_hit_test(self, p, event) {
+                    Some(resolved) => resolved,
+                    None => unsafe { msg_send_id![super(self), hitTest: p, withEvent: event] },
+                }
+            })
         }
     }
 );

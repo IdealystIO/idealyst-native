@@ -122,22 +122,7 @@ declare_class!(
         // `return`): `declare_class!` wraps `#[method_id]` bodies.
         #[method_id(hitTest:withEvent:)]
         fn hit_test(&self, point: CGPoint, event: Option<&UIEvent>) -> Option<Retained<UIView>> {
-            let result: Option<Retained<UIView>> = match z_ordered_hit_test(self, point, event) {
-                Some(resolved) => resolved,
-                None => unsafe { msg_send_id![super(self), hitTest: point, withEvent: event] },
-            };
-            // A child standing out of this view's box (a tab hung off a
-            // card's edge, an absolute box placed by its containing block)
-            // takes touches where it paints, as on web.
-            let result = result.or_else(|| overflow_hit_test(self, point, event));
-            if matches!(
-                self.ivars().pointer_events.get(),
-                Some(runtime_shared::PointerEvents::None)
-            ) {
-                result.and_then(|result| resolve_in_none_root(self, result))
-            } else {
-                result
-            }
+            crate::imp::hit_slop::hit_test(self, point, event, &|p| self.ordinary_hit_test(p, event))
         }
 
         // VoiceOver double-tap on a pressable: run its action once and
@@ -308,6 +293,28 @@ declare_class!(
 );
 
 impl IdealystTouchView {
+    /// The hit test without slop. A child standing out of this view's box
+    /// (a tab hung off a card's edge, an absolute box placed by its
+    /// containing block) takes touches where it paints, as on web.
+    fn ordinary_hit_test(&self, point: CGPoint, event: Option<&UIEvent>) -> Option<Retained<UIView>> {
+        let result: Option<Retained<UIView>> = match z_ordered_hit_test(self, point, event) {
+            Some(resolved) => resolved,
+            None => unsafe { msg_send_id![super(self), hitTest: point, withEvent: event] },
+        };
+        let result = result.or_else(|| overflow_hit_test(self, point, event));
+        if matches!(self.ivars().pointer_events.get(), Some(runtime_shared::PointerEvents::None)) {
+            result.and_then(|result| resolve_in_none_root(self, result))
+        } else {
+            result
+        }
+    }
+
+    /// Whether this view acts on a press: an `on_touch` handler, an
+    /// activate action (pressable) or focusability.
+    pub(crate) fn takes_press(&self) -> bool {
+        self.has_handler() || self.ivars().activate.borrow().is_some() || self.ivars().focus_keys.is_focusable()
+    }
+
     /// A `view` node's `IdealystTouchView`, the one a focusable view's
     /// state lives on.
     pub(crate) fn of_node(node: &crate::imp::IosNode) -> Option<&IdealystTouchView> {
@@ -536,7 +543,7 @@ declare_class!(
 
         #[method_id(hitTest:withEvent:)]
         fn hit_test(&self, point: CGPoint, event: Option<&UIEvent>) -> Option<Retained<UIView>> {
-            walk_subviews_topmost_first(self, point, event)
+            crate::imp::hit_slop::hit_test(self, point, event, &|p| walk_subviews_topmost_first(self, p, event))
         }
     }
 );
@@ -573,10 +580,10 @@ declare_class!(
     unsafe impl IdealystScrollView {
         #[method_id(hitTest:withEvent:)]
         fn hit_test(&self, point: CGPoint, event: Option<&UIEvent>) -> Option<Retained<UIView>> {
-            match z_ordered_hit_test(self, point, event) {
+            crate::imp::hit_slop::hit_test(self, point, event, &|p| match z_ordered_hit_test(self, p, event) {
                 Some(resolved) => resolved,
-                None => unsafe { msg_send_id![super(self), hitTest: point, withEvent: event] },
-            }
+                None => unsafe { msg_send_id![super(self), hitTest: p, withEvent: event] },
+            })
         }
     }
 );
