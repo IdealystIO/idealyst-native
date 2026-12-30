@@ -10,7 +10,9 @@ import android.widget.FrameLayout
  * synthesized `KEYCODE_BACK`) and Escape close it, as an `android.app.Dialog`
  * closes on cancel and as every other backend closes an overlay with an
  * `on_dismiss`. A portal that also has an `on_back` gets Back there instead,
- * so one with steps of its own goes back one.
+ * so one with steps of its own goes back one. A stack navigator inside the
+ * overlay with somewhere to go back to takes Back ahead of both
+ * ([RustStackPresenter.backWithin]).
  *
  * The handling is in [dispatchKeyEvent], after the children: the key first
  * goes down the focus path, so a focused field inside the modal gets it, and
@@ -23,8 +25,8 @@ import android.widget.FrameLayout
  *
  * Ordering with the rest of Back handling: the view tree sees a key before
  * the Activity, so the topmost modal (the one holding focus) takes Back
- * ahead of the `OnBackPressedDispatcher` callbacks — stack presenters, then
- * `RustSystemBack`'s `on_back` handlers. While the soft keyboard is up, the
+ * ahead of the `OnBackPressedDispatcher` callbacks — the stack presenters
+ * outside it, then `RustSystemBack`'s `on_back` handlers. While the soft keyboard is up, the
  * IME consumes the first Back (to hide itself) before any view sees it.
  *
  * Both phases of a dismiss key are consumed (the Activity would otherwise
@@ -64,9 +66,14 @@ class RustModalOverlay(context: Context, private val dismissPtr: Long) : FrameLa
             val claimedDown = downClaimedBelow
             downClaimedBelow = false
             if (claimedDown) return true
-            // Back goes one step (the portal's `on_back`); Escape dismisses.
+            // Back goes one step: in a stack inside, else the portal's
+            // `on_back`. Escape dismisses.
             if (!event.isCanceled) {
-                if (event.keyCode == KeyEvent.KEYCODE_BACK) nativeBack(dismissPtr) else nativeDismiss(dismissPtr)
+                if (event.keyCode != KeyEvent.KEYCODE_BACK) {
+                    nativeDismiss(dismissPtr)
+                } else if (!RustStackPresenter.backWithin(this)) {
+                    nativeBack(dismissPtr)
+                }
             }
         }
         return true

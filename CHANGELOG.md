@@ -8401,6 +8401,9 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **On Android, Back over a modal or drawer pops a stack inside it first**
+  (`backend-android-mobile` patch; #4330). It closed the whole surface.
+
 - **Tapping the label of a `Checkbox`, `Radio` or `Switch` keeps the soft
   keyboard up** (`idea-ui` patch; #4319). On iOS and Android it dismissed the
   keyboard, while a tap on the box, ring or track kept it. The labelled row is

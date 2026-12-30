@@ -159,10 +159,34 @@ mod tests {
     #[test]
     fn a_modal_sends_back_and_escape_their_own_ways() {
         let kt = code(MODAL_OVERLAY_KT);
+        assert!(kt.contains("if(event.keyCode!=KeyEvent.KEYCODE_BACK){nativeDismiss(dismissPtr)}"), "{kt}");
+        assert!(kt.contains("nativeBack(dismissPtr)"), "{kt}");
+    }
+
+    const STACK_KT: &str = include_str!("../runtime/kotlin/io/idealyst/runtime/RustStackPresenter.kt");
+
+    /// Regression (#4330): Back over a drawer or modal whose screen held its
+    /// own stack closed the whole surface, because the overlay takes Back as
+    /// a key before the dispatcher the stack listens on. The overlay now
+    /// asks the stacks inside it first. The walk is Kotlin and no JVM
+    /// harness runs on the host, so this pins it; T-20 runs it on a device.
+    #[test]
+    fn regression_4330_back_pops_a_nested_stack_before_its_surface() {
+        let modal = code(MODAL_OVERLAY_KT);
         assert!(
-            kt.contains("if(event.keyCode==KeyEvent.KEYCODE_BACK)nativeBack(dismissPtr)elsenativeDismiss(dismissPtr)"),
-            "{kt}"
+            modal.contains("elseif(!RustStackPresenter.backWithin(this)){nativeBack(dismissPtr)}"),
+            "a stack inside the overlay is asked before the portal's on_back: {modal}"
         );
+        let stack = code(STACK_KT);
+        for part in [
+            "valcontainer:FrameLayout=Container(context)",
+            "if(view.visibility!=View.VISIBLE)returnfalse",
+            // innermost first, and only through the screen on show
+            "valtop=stack.hosts.lastOrNull()if(top!=null&&backWithin(top))returntrue",
+            "if(!stack.backCallback.isEnabled)returnfalsestack.backCallback.handleOnBackPressed()",
+        ] {
+            assert!(stack.contains(part), "missing `{part}`: {stack}");
+        }
     }
 
     /// From API 37 a focused field took Escape to blur itself, so a modal

@@ -1810,7 +1810,8 @@ decides, never the platform. The stack's root is always drawn as pushed.
   then the surface. An Escape a field used closes nothing. A presenter drawn
   in an `overlay` calls `p.dismiss` from the overlay's `on_dismiss` and
   `p.back` from its `on_back`, so Back goes one step while Escape closes all
-  of it. An overlay without `on_back` runs `on_dismiss` for Back too.
+  of it. An overlay without `on_back` runs `on_dismiss` for Back too. On
+  Android a stack inside the overlay takes Back before either.
 - **Locked screens.** `back_enabled(false)` on the front screen stops
   `dismiss`, `back`, Escape, and a link or `show` that would replace it.
   While it is presented, the layout's `nav.pop` does nothing either. The

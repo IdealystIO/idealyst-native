@@ -4,6 +4,7 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
+import android.content.Context
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.PathInterpolator
@@ -56,7 +57,9 @@ import androidx.activity.OnBackPressedCallback
  *
  * The dispatcher is LIFO, so a stack mounted inside a pushed
  * screen registers later and takes Back first, which is the nesting
- * order a user expects.
+ * order a user expects. A modal overlay takes Back as a key event, before
+ * the dispatcher runs, so it asks the stacks inside it itself
+ * ([backWithin]).
  */
 class RustStackPresenter(private val outlet: ViewGroup) {
     /** The leaked Rust state [nativeUserPop] reaches. Set by Rust right
@@ -72,12 +75,18 @@ class RustStackPresenter(private val outlet: ViewGroup) {
      *  clips them, so a screen sliding through a transition stays inside
      *  the navigator as a `UINavigationController`'s does: the outlet
      *  around it does not clip. */
-    val container: FrameLayout = FrameLayout(context).apply {
+    val container: FrameLayout = Container(context).apply {
         layoutParams = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT,
         )
         RustViewStyle.contentClip(this, RustViewStyle.CLIP_ON)
+    }
+
+    /** [container]'s class, so [backWithin] can find the stack a view
+     *  belongs to. */
+    private inner class Container(context: Context) : FrameLayout(context) {
+        val presenter: RustStackPresenter get() = this@RustStackPresenter
     }
 
     private val hosts = mutableListOf<FrameLayout>()
@@ -267,6 +276,34 @@ class RustStackPresenter(private val outlet: ViewGroup) {
     private external fun nativeBackOverride(ptr: Long)
 
     companion object {
+        /**
+         * Give one system Back to the innermost stack in [view]'s subtree
+         * that wants it (screens to pop, a locked screen, or a surface of
+         * its own open). False when none does.
+         *
+         * Found by containment, not by the dispatcher's registration
+         * order: a breakpoint crossing moves a live stack into a modal
+         * created after it. A stack shows only its top screen, so only
+         * that one is searched.
+         */
+        fun backWithin(view: View): Boolean {
+            if (view.visibility != View.VISIBLE) return false
+            val stack = (view as? Container)?.presenter
+            if (stack != null) {
+                val top = stack.hosts.lastOrNull()
+                if (top != null && backWithin(top)) return true
+                if (!stack.backCallback.isEnabled) return false
+                stack.backCallback.handleOnBackPressed()
+                return true
+            }
+            if (view is ViewGroup) {
+                for (i in view.childCount - 1 downTo 0) {
+                    if (backWithin(view.getChildAt(i))) return true
+                }
+            }
+            return false
+        }
+
         /** Material shared-axis travel distance. */
         private const val SLIDE_DP = 30f
         /** Material "medium" transition duration for full-screen navigation. */
