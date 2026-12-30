@@ -176,6 +176,9 @@ page that redraws as the design changes (see
 [the design README](../design/README.md#live-preview)).
 
 Use `design_guide` for skills, recipe source, layout rules and search.
+The skills are `principles`, `setup`, `adaptive`, `navigation`, `screens`,
+`layout`, `color-and-type`, `forms`, `states`, `overlays`, `brand`,
+`stylesheets`, `platforms` and `review`.
 Use `design_new` with a recipe slug in `from` to create editable models.
 See [designing screens](../design/README.md) for the workflow.
 The advice library's recipe checks compile the Rust examples. The

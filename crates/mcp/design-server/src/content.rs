@@ -33,7 +33,7 @@ include!(concat!(env!("OUT_DIR"), "/content_generated.rs"));
 /// The idea-ui version the recipes are compiled against
 /// (`mcp-design-recipes-check` depends on the workspace idea-ui; a test there
 /// fails when this falls out of step with it).
-pub const CHECKED_AGAINST_IDEA_UI: &str = "30";
+pub const CHECKED_AGAINST_IDEA_UI: &str = "35";
 
 pub struct Skill {
     pub slug: &'static str,
