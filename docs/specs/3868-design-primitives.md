@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.7.2 |
+| Version | 0.8.0 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
@@ -3051,6 +3051,7 @@ this spec. Each needs a WP or a D item before it is closed.
 | G-12 | **Closed** by WP-X4 (#4080; c448152c6: the `generated-v3` gate is gone and every fixture definition compiles). the generated definition modules don't compile (9.2). Q-10 is decided (D-36 to D-40): WP-V1 to WP-V3 make event-free definitions compile. Q-11 is decided (D-45, D-46): WP-X4 does the ones with events | `design_generate check=true`, WP-K's "generated crate compiles", and write-back to source (9.6) | WP-H; WP-V3 closed it for event-free definitions (`generated_definition_modules_compile` runs, `design_generate check=true` passes on the four event-free ones; 81cdafa7c); WP-X4 closes the remainder |
 | G-13 | a theme's values have no declarative Rust form: codegen writes constructor fns with derived values as literals, and nothing lowers them back, so `extends` and `derive` are lost | a theme can't live in a declarative file (9.6); it stays JSON or ordinary Rust | 0.6.0 |
 | G-14 | an expression can't call a Rust function, so a declarative file can't use a formatter (`money(price)`) | Decided by D-55, built by WP-X6; until then the caller passes formatted text | 0.6.0 |
+| G-15 | the static site export has no host op or tool for format 3: `export_site_v3` exists as a library function (`host/src/site.rs`), but the `export_site` protocol op took format 2 only and goes with it (WP-Z) | exporting a format-3 app's pages from the tools | WP-Z survey |
 
 ## 11 Impact
 
@@ -3119,7 +3120,11 @@ No migration (D-5). Format 2 and its kit tier, the previews-based kit
 walker path and `ControlValue` lowering are removed when phase 1's
 interpreter lands. The fixture designs under `crates/design/fixture`
 are rewritten in format 3 or deleted, with the golden test moving to
-the demo library.
+the demo library. WP-Z (12.2d, D-69) does this. Format 1 goes with
+format 2; the tools already refuse both. What format 2 had and format 3
+doesn't yet is recorded as gaps, not kept: app and navigator codegen
+(G-10) and a host op for the static site export (G-15). State, resources
+and server functions are pass 2 (12.3).
 
 ### 11.4 SDK capabilities, later
 
@@ -3185,6 +3190,7 @@ runs the existing tests of the crates it touches.
 | G-3 (codegen and lowering half), G-7 (10.4) | done; fixture cases in the format-3 round trip | d20519e84, b687e064f, b8b8e7472 |
 | G-9 (10.4) | done (#3902) | 74a285c28 |
 | WP-Y2 (#3908) | added in 0.3.0; not started | |
+| WP-Z (#4278) | added in 0.8.0; not started | |
 | WP-V1 (#3942) | done; reviewed ready (added in 0.4.0, D-37) | b1ed158c9, 97296e180 |
 | WP-V2 (#3943) | done, with review fixes and rework (added in 0.4.0, D-38) | be61d8051, c6752a13c, 7c16ef65b, 03e9744bf; 6fdb87ef4, 7be8a9ab7, b9603164f, 0db3a8e76, e1eeeee8a; 85acdf196, e425326a9 |
 | WP-R1 (#3990) | done (added in 0.5.0); signal handles made invariant too (#4067) | db69e2f27, 76ed796d0, 258c2ba94, 7b573f7d9, ae56d4259, 785f4a87d; f4dc6adca |
@@ -3729,6 +3735,156 @@ Not started and not scheduled (D-62).
 - **Done when:** set by that revision
 - **Notes:** every node's test id is its model id (`studio/src/lib.rs`).
   Node ids in Rust files come from position (9.6), so it follows WP-X9.
+
+### 12.2d Removing formats 1 and 2 (11.3)
+
+Added in 0.8.0 for D-69. One work package for one routine implementer
+(Claude Sonnet) in one session; a strong model reviews it. Whole change:
+about 7 hours of worker time plus review. It is one WP because the moves
+and the deletions touch the same files and a split would rebuild the
+same crates twice. Nothing here needs a compatibility window: format 1
+and 2 were a prototype, the tools already refuse both, and no project
+outside the repo has format-2 files (D-5, D-69).
+
+#### WP-Z: remove formats 1 and 2 (#4278)
+
+- **Implements:** 11.3, D-69, G-15 (recorded); closes #4147's bug 12.
+- **Owns:** `crates/design/{model,codegen,rules,host,live,preview,mcp,fixture}/`
+  (the format-2 parts named below), `crates/design/live/web/` (deleted),
+  `crates/design/README.md`, `crates/design/mcp/Cargo.toml`, the
+  workspace `Cargo.toml` (members and `[workspace.dependencies]`). May touch
+  `crates/ui/idea-theme/tests/theme_data.rs` and
+  `crates/runtime/macros-declarative/src/{tests.rs,sheet/tests.rs}` only
+  to update a `Severity` import path, and `crates/tools/cli/src/cmd/design.rs`
+  only if `Vocabulary`'s shape changes.
+- **Depends on:** nothing.
+- **Size:** L.
+- **Done when:** no `"format": 1` or `"format": 2` file is left in the
+  repo; `cargo test -p design-model -p design-codegen -p design-host
+  -p design-live -p design-preview -p design-mcp -p design-fixture
+  -p design-studio --no-fail-fast` passes, along with the crates in the
+  "may touch" list; `cargo build -p idealyst-cli`; the ported tests below
+  exist and pass; the studio's file list shows only files under
+  `design/`, with a regression test.
+
+**1. Move what format 3 borrows, first.** Format 3 uses these items from
+format-2 modules. Keep them, in a module of their own or trimmed in
+place, and keep the public paths other crates use working (a re-export
+is fine):
+- `Diagnostic`, `Severity`, `has_errors` (`model/src/check.rs`; used by
+  `v3/check.rs:22`, `v3/theme.rs:41`, `preview/src/v3.rs:161`,
+  `live/src/v3/mod.rs:160`, `live/src/v3/pages.rs:105`,
+  `host/src/v3.rs:139`, idea-theme's `theme_data.rs:21` as
+  `design_model::check::Severity`, macros-declarative's tests as
+  `design_model::Severity`).
+- `KIT`, `MAX_BYTES`, `MAX_NODES`, `MAX_DEPTH` (`model/src/stock.rs`;
+  used by `v3/check.rs:23`, `live/src/lib.rs:56`, `mcp/src/service.rs:378,411`,
+  `mcp/src/live.rs:658,701`, `mcp/src/browser.rs:39-48`,
+  `preview/src/main.rs`). `preview/package.sh:8` reads `KIT` out of
+  `stock.rs` by text: point it at the new home.
+  `regression_4160_kit_matches_the_ui_release` (`preview/tests/stock.rs:97`)
+  stays, moved if its file goes.
+- `Navigator` and `Route` (`model/src/app.rs`; `v3/app.rs:24`
+  re-exports `Navigator`; `host/src/site.rs:159-176` builds
+  `app::Route`s for `export_site_v3`: give that loop its own route type).
+- `snake_case` (`model/src/model.rs:374`; `mcp/src/format3.rs:885`,
+  `mcp/src/service.rs:598`).
+- `Vocabulary` and `FnSpec` (`model/src/vocab.rs`). Format 3 reads
+  `project`, `components[].{path, fields[].name, fields[].type_name}`,
+  `functions` and the icon list (`mcp/src/format3.rs:141-165`,
+  `service.rs:369-395,530,855,1166,1384`, `live.rs:490`). Keep
+  `host/src/{vocabulary,exports}.rs`, the host's `vocabulary` op and
+  `preview/src/main.rs`, which build it. Drop what only format 2 reads
+  (the `Tier::Kit` gating, `outside_kit`, token, slot and style specs)
+  only where nothing above reads it.
+- `host/src/render.rs`'s `RenderRequest`, `Rendered`, `OutlineEntry`,
+  `RenderError`, `rendered_text`, used by `host/src/v3.rs:39`. Drop the
+  format-2 `state: BTreeMap<String, design_model::Value>` field and
+  `ThemeChoice::Probe`; the format-3 path only refuses them
+  (`host/src/v3.rs:212-217`).
+
+**2. Delete.**
+- Model: `lower.rs`, `migrate.rs`, `ops.rs`, `scaffold.rs`, `spell.rs`,
+  `value.rs`, and the rest of `model.rs`, `check.rs`, `stock.rs`,
+  `app.rs` once step 1 is done.
+- Codegen: the non-v3 `lib.rs` (`generate`, `FRAME`), `app.rs`, `frame.rs`,
+  and the `FRAME` `build.rs` steps in `host/` and `preview/`.
+- `crates/design/rules/` (never called by the tools), and the unused
+  `design-rules` and `lint` dependencies in `mcp/Cargo.toml`.
+- Host: `probe.rs`, `spell.rs`, `server_fns.rs`, the format-2 functions
+  in `render.rs` (`render`, `render_route`, `ssr`, `culprit`), `site.rs`'s
+  `StillScreens`, and the protocol ops `Render{model, frame}`, `Probe`,
+  `Spell`, `ExportSite` (`protocol.rs:129-141`).
+- Live: `DesignView`, `Palette`, `walk.rs`, `state.rs`, and the whole
+  `crates/design/live/web/` crate.
+- Preview: the format-2 half of `web.rs` (everything but `load_v3`'s
+  path at `:196`).
+- MCP: `design_preview`'s format-2 branch (`service.rs:1064-1143`),
+  `stock_source`, `app()`, `screens()`, `load()` (`:417-465`),
+  `snapshot`'s format-2 branch (`live.rs:450-465`), `starters.rs`,
+  `project.rs::theme_install_gap`, the `try_legacy` flag and
+  `theme=probe` (and their words in the tool descriptions and server
+  instructions).
+- Fixture: the 34 JSON files in `fixture/design/`, `src/{brand,charts,
+  directory,fixed_tile,tiles}.rs` and `src/design/`, the `server` feature
+  and the `design-rules` and `design-host` dev-dependencies. `src/action.rs`
+  and `src/actions.rs` stay: format 3's `v3/src/design/row.rs` uses them.
+- Tests that cover only format 2: `fixture/tests/{apps,primitives,proof,
+  recipes,records,resources,server,input,invite,retry}.rs`,
+  `model/tests/check.rs`, `rules/tests/rules.rs`, `host/tests/settings.rs`,
+  `host/tests/fixtures/settings_kit.screen.json`, `live/tests/{live,gpu}.rs`,
+  `preview/tests/stock.rs` (but its 4160 test, above), the format-2
+  in-crate tests of the files deleted above, and `browser.rs`'s
+  `web_upload_and_actions`.
+- The studio keeps its "Format 1/2" refusal mark and its tests
+  (`studio/src/logic.rs`, `shell/layout_tests.rs`): a person may still open
+  an old file.
+
+**3. Port before deleting.** These test behaviour that isn't format 2,
+using format-2 data. Rewrite them on a format-3 screen and a replacement
+for `live/web/tests/settings.vocabulary.json` (a small vocabulary fixture
+under `mcp/tests/` or inline):
+- `mcp/src/live.rs`: `serve_pushes_a_revision_when_the_screen_file_changes`,
+  `serve_assembles_an_app_from_its_route_screens`,
+  `serve_reports_bad_json_as_a_problem_and_keeps_serving`,
+  `serve_refuses_paths_outside_the_project_and_foreign_hosts`,
+  `s1_a_list_entry_carries_name_format_errors_and_revision` (keep a
+  format-2 file in its temp project so the refusal mark stays covered),
+  `project_stream_lists_designs_and_names_the_file_just_written`,
+  `upload_with_the_token_stores_the_image_and_reports_it`,
+  `upload_and_serving_stay_inside_assets`.
+- `mcp/tests/design_stdio.rs:222`
+  (`regression_broken_cargo_still_completes_the_handshake`): repoint it
+  at a format-3 file.
+- `fixture/tests/site.rs`'s cases (lang, title escaping, an interrupted
+  export, a missing screen, the relative-folder refusal, 20 pages in under
+  5 s) move to `export_site_v3` in `host/src/site.rs`'s tests.
+
+**4. The studio's file list reads `design/` only.** `json_files`
+(`mcp/src/live.rs:681`) walks the whole project, so files outside
+`design/` (the old fixtures, any `.screen.json` in a crate) are listed
+beside the project's own, while every tool reads only `design/`
+(`format3.rs`'s `walk`). List from `design/` as the tools do. Regression
+test: `regression_studio_lists_only_design_dir`, with a
+`.screen.json` outside `design/` that must not be listed.
+
+**Notes.**
+- Published crates change their API: `design-model`, `design-codegen`,
+  `design-host`, `design-live`, `design-preview` and `design-mcp` take a
+  major bump at the next release, and `design-rules` and `design-live-web`
+  are no longer published. Record that in the report; don't bump versions.
+- `runtime-core`'s `design-live` feature and `previews::{Control,
+  ControlValue}` are the runtime preview registry, used by format 3's
+  native placements (`live/src/v3/native.rs:22`). They stay. Only
+  `previews::set_icon_choices` loses its one caller (`web.rs:190`); leave
+  it, and note in the report that stock frames give an icon-choice
+  control no choices.
+- `crates/tools/cli`'s `idealyst design vocabulary` returns a
+  `Vocabulary`; keep it building.
+- Update `crates/design/README.md` and the `design_preview` description
+  (`service.rs:1059`), which still offers `theme=probe`.
+- Delete in the order 1, 3, 2, 4, building after each, so a missing
+  shared item shows up as a compile error, not a deleted test.
 
 ### 12.3 Pass 2: declarative signals (separate, after phase 1)
 
@@ -4399,6 +4555,18 @@ The studio design and its questions, 2026-12-29.
   stays readable on a screen that paints no page of its own.
   - By: Nicho, 2026-12-29, relayed by the manager.
 
+- **D-69** Formats 1 and 2 are removed: their files, tests and code
+  paths, by WP-Z (12.2d). What format 3 borrows from those modules moves
+  out first, and the tests of behaviour that isn't format 2 are ported to
+  format-3 data. Nothing is kept for compatibility. Format-2-only
+  capabilities become format-3 gaps instead (G-10, G-15).
+  - By: Nicho, 2026-12-30: "If we don't need that format anymore, we
+    should clear out the old tests/files - but if there's a reason to
+    still support it (backwards compatibility is not a valid reason since
+    this was prototypical from the start), then keep them." A survey found
+    no format-3 feature that needs format-2 behaviour; Nicho chose a work
+    package run by a worker.
+
 **Questions.**
 
 - ~~**Q-10**~~ Should `#[component(declarative)]` emit the reactive
@@ -4657,3 +4825,7 @@ The studio design and its questions, 2026-12-29.
   samples an empty `label`) and D-65 (UI-3 paper is the theme's page
   colour). 12.0 records R7, R9, R10 and R12's agreed deviations; #4203
   (op edits lose record order) is open.
+- 0.8.0 (2026-12-30): removing formats 1 and 2. Added D-69, G-15 and
+  12.2d with WP-Z (#4278), which also makes the studio's file list read
+  `design/` only (#4147's bug 12). 11.3 says what WP-Z removes and which
+  gaps it leaves.
