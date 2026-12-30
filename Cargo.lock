@@ -2517,7 +2517,7 @@ checksum = "37b2a672a2cb129a2e41c10b1224bb368f9f37a2b16b612598138befd7b37eb5"
 
 [[package]]
 name = "catalog-scan"
-version = "14.0.0"
+version = "15.0.0"
 dependencies = [
  "mcp-catalog",
  "proc-macro2",
@@ -3613,7 +3613,7 @@ dependencies = [
 
 [[package]]
 name = "design-codegen"
-version = "6.0.0"
+version = "7.0.0"
 dependencies = [
  "design-manifest",
  "design-model",
@@ -3650,7 +3650,7 @@ dependencies = [
 
 [[package]]
 name = "design-host"
-version = "6.0.0"
+version = "7.0.0"
 dependencies = [
  "backend-ssr",
  "design-codegen",
@@ -3670,7 +3670,7 @@ dependencies = [
 
 [[package]]
 name = "design-live"
-version = "4.0.0"
+version = "5.0.0"
 dependencies = [
  "backend-ssr",
  "design-host",
@@ -3722,7 +3722,7 @@ dependencies = [
 
 [[package]]
 name = "design-mcp"
-version = "5.0.0"
+version = "6.0.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -3749,7 +3749,7 @@ dependencies = [
 
 [[package]]
 name = "design-model"
-version = "6.0.0"
+version = "7.0.0"
 dependencies = [
  "design-manifest",
  "serde",
@@ -3782,7 +3782,7 @@ dependencies = [
 
 [[package]]
 name = "design-rules"
-version = "6.0.0"
+version = "7.0.0"
 dependencies = [
  "design-model",
  "serde_json",
@@ -3936,7 +3936,7 @@ dependencies = [
 
 [[package]]
 name = "dev-tui"
-version = "35.0.0"
+version = "36.0.0"
 dependencies = [
  "backend-terminal",
  "dev-events",
@@ -6760,7 +6760,7 @@ dependencies = [
 
 [[package]]
 name = "idea-theme-editor"
-version = "31.0.0"
+version = "32.0.0"
 dependencies = [
  "host-mock",
  "idea-theme",
@@ -6771,7 +6771,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui"
-version = "34.0.0"
+version = "35.0.0"
 dependencies = [
  "backend-ssr",
  "dnd",
@@ -6792,7 +6792,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-docs"
-version = "40.0.0"
+version = "41.0.0"
 dependencies = [
  "anyhow",
  "backend-android-mobile",
@@ -6820,7 +6820,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-docs-branded"
-version = "31.0.0"
+version = "32.0.0"
 dependencies = [
  "idea-theme",
  "idea-ui",
@@ -6833,7 +6833,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-docs-gpu"
-version = "1.5.49"
+version = "1.5.50"
 dependencies = [
  "codeblock",
  "host-winit",
@@ -6844,7 +6844,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-docs-gtk"
-version = "1.5.49"
+version = "1.5.50"
 dependencies = [
  "backend-linux",
  "host-gtk",
@@ -6855,7 +6855,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-layout"
-version = "13.1.0"
+version = "14.0.0"
 dependencies = [
  "host-mock",
  "icons-lucide",
@@ -6880,7 +6880,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-nav"
-version = "31.1.0"
+version = "32.0.0"
 dependencies = [
  "host-mock",
  "idea-theme",
@@ -6921,7 +6921,7 @@ dependencies = [
 
 [[package]]
 name = "idealyst-cli"
-version = "3.14.0"
+version = "3.15.0"
 dependencies = [
  "anyhow",
  "backend-roku-transpile",
@@ -8203,7 +8203,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-server"
-version = "11.0.0"
+version = "11.1.0"
 dependencies = [
  "anyhow",
  "base64",

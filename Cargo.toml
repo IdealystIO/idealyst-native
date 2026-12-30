@@ -591,17 +591,17 @@ runtime-macros-expand = { path = "crates/runtime/macros-expand", version = "12.0
 # and the catalog scan.
 runtime-macros-declarative = { path = "crates/runtime/macros-declarative", version = "1.0.0", registry = "idealyst" }
 mcp-catalog = { path = "crates/mcp/catalog", version = "5.1.0", registry = "idealyst" }
-catalog-scan = { path = "crates/mcp/catalog-scan", version = "14.0.0", registry = "idealyst" }
-mcp-server = { path = "crates/mcp/server", version = "11.0.0", registry = "idealyst" }
+catalog-scan = { path = "crates/mcp/catalog-scan", version = "15.0.0", registry = "idealyst" }
+mcp-server = { path = "crates/mcp/server", version = "11.1.0", registry = "idealyst" }
 mcp-design-server = { path = "crates/mcp/design-server", version = "7.0.0", registry = "idealyst" }
 # `default-features = false`: the data types only. A crate that builds the
 # manifest from the framework asks for `features = ["generate"]`.
 design-manifest = { path = "crates/design/manifest", version = "1.0.0", registry = "idealyst", default-features = false }
-design-model = { path = "crates/design/model", version = "6.0.0", registry = "idealyst" }
-design-host = { path = "crates/design/host", version = "6.0.0", registry = "idealyst" }
-design-live = { path = "crates/design/live", version = "4.0.0", registry = "idealyst" }
-design-codegen = { path = "crates/design/codegen", version = "6.0.0", registry = "idealyst" }
-design-rules = { path = "crates/design/rules", version = "6.0.0", registry = "idealyst" }
+design-model = { path = "crates/design/model", version = "7.0.0", registry = "idealyst" }
+design-host = { path = "crates/design/host", version = "7.0.0", registry = "idealyst" }
+design-live = { path = "crates/design/live", version = "5.0.0", registry = "idealyst" }
+design-codegen = { path = "crates/design/codegen", version = "7.0.0", registry = "idealyst" }
+design-rules = { path = "crates/design/rules", version = "7.0.0", registry = "idealyst" }
 docs-macro = { path = "websites/docs-macro" }
 runtime-layout = { path = "crates/runtime/layout", version = "13.0.0", registry = "idealyst" }
 web-glue = { path = "crates/runtime/web-glue", version = "2.11.0", registry = "idealyst" }
@@ -650,7 +650,7 @@ build-linux = { path = "crates/tools/build/linux", version = "6.0.1", registry =
 run-linux = { path = "crates/tools/run/linux", version = "6.0.0", registry = "idealyst" }
 build-windows = { path = "crates/tools/build/windows", version = "7.0.1", registry = "idealyst" }
 run-windows = { path = "crates/tools/run/windows", version = "7.0.0", registry = "idealyst" }
-dev-tui = { path = "crates/tools/dev-tui", version = "35.0.0", registry = "idealyst" }
+dev-tui = { path = "crates/tools/dev-tui", version = "36.0.0", registry = "idealyst" }
 lint = { path = "crates/tools/lint", version = "1.15.0", registry = "idealyst" }
 configure = { path = "crates/tools/configure", version = "1.6.2", registry = "idealyst" }
 icon-gen = { path = "crates/tools/icon-gen", version = "1.6.0", registry = "idealyst" }
@@ -676,7 +676,7 @@ backend-windows = { path = "crates/backend/windows", version = "19.0.0", registr
 backend-linux = { path = "crates/backend/linux", version = "18.0.0", registry = "idealyst" }
 host-gtk = { path = "crates/host/gtk", version = "18.0.0", registry = "idealyst" }
 welcome = { path = "examples/welcome" }
-idea-ui-docs = { path = "websites/idea-ui-docs", default-features = false, version = "40.0.0", registry = "idealyst" }
+idea-ui-docs = { path = "websites/idea-ui-docs", default-features = false, version = "41.0.0", registry = "idealyst" }
 render-api = { path = "crates/gpu-backend/api", version = "14.0.0", registry = "idealyst" }
 render-wgpu = { path = "crates/gpu-backend/engine", version = "23.0.0", registry = "idealyst" }
 render-text = { path = "crates/gpu-backend/text", version = "0.4.1", registry = "idealyst" }
@@ -705,11 +705,11 @@ runtime-server-shell-native = { path = "crates/dev/runtime-server-shell", versio
 # workspace specs are plain — a `{ workspace = true }` consumer gets each
 # crate's own defaults.
 idea-theme = { path = "crates/ui/idea-theme", version = "24.0.0", registry = "idealyst" }
-idea-theme-editor = { path = "crates/ui/idea-theme-editor", version = "31.0.0", registry = "idealyst" }
-idea-ui = { path = "crates/ui/idea-ui", version = "34.0.0", registry = "idealyst" }
+idea-theme-editor = { path = "crates/ui/idea-theme-editor", version = "32.0.0", registry = "idealyst" }
+idea-ui = { path = "crates/ui/idea-ui", version = "35.0.0", registry = "idealyst" }
 idea-ui-mail = { path = "crates/ui/idea-ui-mail", version = "18.0.0", registry = "idealyst" }
-idea-ui-nav = { path = "crates/ui/idea-ui-nav", version = "31.1.0", registry = "idealyst" }
-idea-ui-layout = { path = "crates/ui/idea-ui-layout", version = "13.1.0", registry = "idealyst" }
+idea-ui-nav = { path = "crates/ui/idea-ui-nav", version = "32.0.0", registry = "idealyst" }
+idea-ui-layout = { path = "crates/ui/idea-ui-layout", version = "14.0.0", registry = "idealyst" }
 icons-lucide = { path = "crates/ui/icons-lucide", version = "18.0.0", registry = "idealyst" }
 pan = { path = "crates/sdk/client/pan", version = "18.0.0", registry = "idealyst" }
 zoom = { path = "crates/sdk/client/zoom", version = "18.0.0", registry = "idealyst" }
@@ -852,9 +852,9 @@ file-drop-demo = { path = "crates/sdk/client/file-picker/examples/file-drop-demo
 file-picker-demo = { path = "crates/sdk/client/file-picker/examples/file-picker-demo", version = "1.5.2", registry = "idealyst" }
 graphql-demo = { path = "crates/sdk/client/graphql/examples/graphql-demo", version = "1.5.2", registry = "idealyst" }
 i18n-demo = { path = "crates/sdk/client/i18n/examples/i18n-demo", version = "1.5.2", registry = "idealyst" }
-idea-ui-docs-gpu = { path = "websites/idea-ui-docs-gpu", version = "1.5.49", registry = "idealyst" }
-idea-ui-docs-branded = { path = "websites/idea-ui-docs-branded", version = "31.0.0", registry = "idealyst" }
-idea-ui-docs-gtk = { path = "crates/host/gtk/examples/idea-ui-docs-gtk", version = "1.5.49", registry = "idealyst" }
+idea-ui-docs-gpu = { path = "websites/idea-ui-docs-gpu", version = "1.5.50", registry = "idealyst" }
+idea-ui-docs-branded = { path = "websites/idea-ui-docs-branded", version = "32.0.0", registry = "idealyst" }
+idea-ui-docs-gtk = { path = "crates/host/gtk/examples/idea-ui-docs-gtk", version = "1.5.50", registry = "idealyst" }
 idealyst-macros = { path = "crates/idealyst-macros", version = "2.2.0", registry = "idealyst" }
 jobs-demo = { path = "crates/sdk/server/jobs/examples/jobs-demo", version = "1.5.2", registry = "idealyst" }
 kanban-demo = { path = "crates/sdk/client/dnd/examples/kanban-demo", version = "1.5.2", registry = "idealyst" }
@@ -876,9 +876,9 @@ swap-demo = { path = "crates/sdk/client/navigators/swap/examples/swap-demo", ver
 todo-sync-demo = { path = "crates/sdk/client/sync/examples/todo-sync-demo", version = "1.5.2", registry = "idealyst" }
 toolbar-demo = { path = "crates/sdk/client/toolbar/examples/toolbar-demo", version = "1.5.2", registry = "idealyst" }
 video-compose-demo = { path = "crates/sdk/client/video-compose/examples/video-compose-demo", version = "1.5.2", registry = "idealyst" }
-idealyst-cli = { path = "crates/tools/cli", version = "3.14.0", registry = "idealyst" }
+idealyst-cli = { path = "crates/tools/cli", version = "3.15.0", registry = "idealyst" }
 ota-publish = { path = "crates/ota/publish", version = "1.0.0", registry = "idealyst" }
-design-mcp = { path = "crates/design/mcp", version = "5.0.0", registry = "idealyst" }
+design-mcp = { path = "crates/design/mcp", version = "6.0.0", registry = "idealyst" }
 
 # Dev profile: `opt-level = "z"` works around a wasm OOB seen at
 # opt-level = 0 (the default). Root cause is likely an UB somewhere
