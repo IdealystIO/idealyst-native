@@ -38,9 +38,11 @@ pub fn Chip(
     #[prop(label)] label: String,
     icon: Option<IconData>,
     note: Option<String>,
+    /// Per-instance overrides, one per slot.
+    #[prop(static)] styles: ChipSlotStyles,
 ) -> Element {
     ui! {
-        view(style = ChipStyles::root().set(compact.select(ChipSize::Sm, ChipSize::Md))) {
+        view(style = ChipStyles::root().set(compact.select(ChipSize::Sm, ChipSize::Md)).overridden(styles.root.as_ref())) {
             if let Some(icon) = icon {
                 icon(data = icon, size = compact.select(12.0, 16.0))
             }

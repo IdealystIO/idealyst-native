@@ -19,7 +19,9 @@
 //! | an expression over loop items | plain Rust: `!tab.on`, `tab.a == tab.b`, `if c { a } else { b }` |
 //! | a loop item or its field | `tab.id.clone()`, or `tab.on` when the type is `Copy` |
 //! | a template in `text` | an f-string: `text { "Hi {name}" }` |
-//! | `{"sheet": "root", "axes": {"tone": e}}` | `style = BadgeStyles::root().set(e)` when `e` has the axis type, else `.tone(e)` |
+//! | `{"sheet": "root", "axes": {"tone": e}}` | `style = BadgeStyles::root().set(e)` when `e` has the axis type, else `.tone(e)`; then `.overridden(styles.root.as_ref())` |
+//! | the slots a caller may `restyle` (every one) | `#[prop(static)] styles: BadgeSlotStyles`, on a definition with sheets |
+//! | `"test_id": {"prop": "test_id"}` on a primitive | `test_id = test_id`, the prop being `#[prop(static)] test_id: Option<String>` |
 //! | `{"emit": "on_change"}`, with `"args"` | `on_click = change`, `change(checked.not())`; `remove()` where the event it answers carries something and `remove` nothing |
 //! | `{"arg": 0}`, `{"arg": 1}`, `{"arg": 0, "field": "id"}` | `payload` (of one value) or `payload.0`, `payload.1`, `payload.id` |
 //! | `{"call": "save"}`, `{"call": "app::actions::save"}` | `save(id)` from the slot module, `crate::actions::save(id)` |
@@ -38,7 +40,9 @@
 //!   prop starts from its type's default instead: the design check is what
 //!   reports a call that leaves it out;
 //! - a prop bound to a primitive prop that is read once, at mount
-//!   (`autofocus`), is `#[prop(static)]`: a handle there doesn't compile.
+//!   (`autofocus`, `test_id`), is `#[prop(static)]`: a handle there doesn't
+//!   compile. A text prop is then a plain `String`, which one node may take,
+//!   and none inside a node that changes.
 //!
 //! A live value given to a prop that isn't a handle is refused, as is an
 //! `eq`, `ne`, `and` or `or` with a plain operand before a live one: a
@@ -52,8 +56,9 @@
 //! colour or token in the body (the lowering has no Rust spelling for
 //! them), a choice literal whose Rust type isn't known (a native
 //! component's prop), a template outside `text` or with a hole other
-//! than a prop or a loop item, a per-instance restyle (the lowering
-//! refuses `styles = …` until it has a form), a payload inside a larger
+//! than a prop or a loop item, a node's `restyle` (the generated component
+//! takes `styles`, but the lowering can't read a caller's `styles = …`
+//! back), a prop named `styles` beside sheets, a payload inside a larger
 //! value, a payload passed on to an event that carries another Rust type
 //! (`events.rs`), a binding to another component's sheet, and anything a
 //! name can't spell as an identifier.
@@ -359,6 +364,10 @@ impl Gen<'_> {
         let read = (item.to_string(), field.map(str::to_string));
         let taken = self.rows.taken.iter().any(|(i, f)| *i == read.0 && (f.is_none() || field.is_none() || *f == read.1));
         if taken || inside > 1 || (gives && inside > 0) {
+            if self.is_plain_text(item) {
+                self.err(at, format!("reads the prop `{item}`, which is fixed because a primitive reads it once, when it mounts: only one node may read it, and none inside a node that changes"));
+                return;
+            }
             let what = field.map_or(item.to_string(), |f| format!("{item}.{f}"));
             let why = if taken { "an earlier node of the row that changes already took it" } else { "it is inside a node that changes, within another" };
             self.err(at, format!("reads the loop item `{what}` where {why}: read it in one place, or draw the row as a component of its own, whose props can be read anywhere"));
@@ -367,6 +376,19 @@ impl Gen<'_> {
             self.rows.reads.push(read);
         } else if gives {
             self.rows.taken.push(read);
+        }
+    }
+
+    /// Whether the prop `p` is a `String` in the body rather than a handle
+    /// on one, so that reading it gives it away.
+    fn is_plain_text(&self, p: &str) -> bool {
+        self.decl(p).is_some_and(|d| d.ty == PropType::Text && reach(self.def, d, self.p.manifest) == Reach::MarkedStatic)
+    }
+
+    /// Record a read of the prop `p` where it is a plain `String`.
+    fn prop_read(&mut self, p: &str, at: &str) {
+        if self.is_plain_text(p) {
+            self.item_read(p, None, true, at);
         }
     }
 
@@ -406,6 +428,15 @@ impl Gen<'_> {
             if let Some(param) = self.param(p) {
                 params.push(param);
             }
+            if self.is_plain_text(&p.name) {
+                self.rows.bound.push((p.name.clone(), 0));
+            }
+        }
+        if !def.sheets.is_empty() {
+            if def.prop("styles").is_some() {
+                self.err("prop `styles`", "a component with sheets takes its per-instance overrides as `styles`; rename the prop");
+            }
+            params.push(format!("    /// Per-instance overrides, one per slot.\n    #[prop(static)] styles: {}SlotStyles,\n", def.name));
         }
         let styles = self.styles();
         let mut body = Vec::new();
@@ -869,6 +900,7 @@ impl Gen<'_> {
                 let mut then_sc = sc.clone();
                 let head = match &set {
                     Some(p) => {
+                        self.prop_read(p, &at);
                         if sc.set.contains(p) {
                             self.err(&at, format!("tests `{p}` again where it is already known to be set; drop the inner `if`"));
                         }
@@ -1022,6 +1054,8 @@ impl Gen<'_> {
                 continue;
             };
             let s = match &prop.kind {
+                // Its setter takes the optional prop as it is.
+                _ if name == "test_id" => self.test_id(v, sc, &pat),
                 PropKind::Style => self.binding(v, sc, &pat),
                 PropKind::Event { args } => self.handler(v, Incoming::primitive(args), sc, &pat),
                 kind => {
@@ -1058,6 +1092,21 @@ impl Gen<'_> {
         out.extend(self.nodes(&n.children, ind + 1, sc));
         out.push(format!("{pad}}}"));
         out
+    }
+
+    /// `test_id = test_id`: a definition may give a primitive the id its
+    /// caller chose, and nothing else.
+    fn test_id(&mut self, v: &Json, sc: &Sc, at: &str) -> String {
+        match Expr::parse(v) {
+            Ok(Expr::Prop(p)) if sc.item(&p).is_none() && self.decl(&p).is_some_and(|d| d.optional && d.ty == PropType::Text) => {
+                self.prop_read(&p, at);
+                p
+            }
+            _ => {
+                self.err(at, "`test_id` is an optional text prop's value (`{\"prop\": \"test_id\"}`)");
+                String::new()
+            }
+        }
     }
 
     /// `text`'s one child: a literal, an f-string or a value.
@@ -1139,7 +1188,7 @@ impl Gen<'_> {
             }
         }
         if !n.restyle.is_empty() {
-            self.err(at, "a per-instance restyle: the lowering has no form for `styles = …` yet");
+            self.err(at, format!("restyles one use of `{name}`: the lowering doesn't read a caller's `styles = …` yet, so it wouldn't survive the trip through Rust; give `{name}` an axis for the look and select it here"));
         }
         let target: Option<&Definition> = if native.is_none() { self.p.definitions.get(name).copied() } else { None };
         let mut props = Vec::new();
@@ -1284,6 +1333,7 @@ impl Gen<'_> {
                 s.push_str(&format!(".{axis}({v})"));
             }
         }
+        s.push_str(&format!(".overridden(styles.{}.as_ref())", b.sheet));
         s
     }
 
@@ -1631,10 +1681,19 @@ impl Gen<'_> {
         // An unset optional passes through as it is.
         if let Expr::Prop(p) = e {
             if self.decl(p).is_some_and(|d| d.optional) && !sc.set.contains(p) && sc.item(p).is_none() {
+                self.prop_read(p, at);
                 return p.clone();
             }
         }
         let v = self.expr(e, want, sc, at);
+        // A fixed `Option<String>` converts from neither.
+        if matches!(decl.ty, PropType::Text) && !live && reach(d, decl, self.p.manifest) == Reach::MarkedStatic {
+            return match e {
+                Expr::Lit(_) => format!("Some({v}.into())"),
+                Expr::Select(..) => format!("Some(({v}).into())"),
+                _ => format!("Some({v})"),
+            };
+        }
         // `Reactive<Option<T>>` converts from a handle on a `T`, and from
         // text; any other plain value is wrapped.
         if live || matches!(decl.ty, PropType::Text) {
@@ -1695,6 +1754,7 @@ impl Gen<'_> {
                     self.err(at, format!("reads the prop `{p}` inside a loop whose item has that name"));
                 }
                 self.needs_value(p, sc, at);
+                self.prop_read(p, at);
                 p.clone()
             }
             Expr::Item { name, field } => {
@@ -2037,7 +2097,7 @@ mod tests {
         assert!(text.contains("#[prop(default = ChipSize::Md)] size: ChipSize,"), "{text}");
         assert!(text.contains("pub enum ChipSize {\n    Sm,\n    #[default]\n    Md,\n}"), "{text}");
         assert!(text.contains("axis tone { #[default] plain, loud }"), "{text}");
-        assert!(text.contains("view(style = ChipStyles::root().set(tone))"), "{text}");
+        assert!(text.contains("view(style = ChipStyles::root().set(tone).overridden(styles.root.as_ref()))"), "{text}");
     }
 
     /// The short name of an event is used only where nothing else has it, and
@@ -2232,5 +2292,43 @@ mod tests {
         let nested = when(a, &when(r#"{"prop":"b"}"#, &name("x"), "").replace("\"w\"", "\"v\""), "");
         let e = row(&nested).expect_err("refused");
         assert!(e.contains("inside a node that changes, within another"), "{e}");
+    }
+
+    const PILL: &str = r#"{"format":3,"kind":"component","name":"Pill",
+        "props":[{"name":"on","type":"bool","default":{"bool":false}},{"name":"test_id","type":"text","optional":true}],
+        "sheets":{"root":{"base":{"opacity":{"number":1}}},"dot":{"base":{"opacity":{"number":1}}}},
+        "body":[{"id":"r","c":"view","props":{"style":{"sheet":"root"},"test_id":{"prop":"test_id"}},"children":[
+          {"id":"i","if":{"prop":"on"},"then":[{"id":"d","c":"view","props":{"style":{"sheet":"dot"}}}]}]}]}"#;
+
+    /// Any slot of a definition can be restyled per use, so its component
+    /// takes `styles` and every binding applies it. A definition without
+    /// sheets has nothing to restyle.
+    #[test]
+    fn a_component_with_sheets_takes_styles_and_applies_it_everywhere() {
+        let text = generate(PILL).unwrap();
+        for s in [
+            "#[prop(static)] styles: PillSlotStyles,",
+            "#[prop(static)] test_id: Option<String>,",
+            "view(style = PillStyles::root().overridden(styles.root.as_ref()), test_id = test_id)",
+            "view(style = PillStyles::dot().overridden(styles.dot.as_ref()))",
+        ] {
+            assert!(text.contains(s), "`{s}` in {text}");
+        }
+        let bare = generate(r#"{"format":3,"kind":"component","name":"A","props":[],"body":[{"id":"v","c":"view"}]}"#).unwrap();
+        assert!(!bare.contains("styles"), "{bare}");
+
+        refused(&PILL.replace(r#""name":"on""#, r#""name":"styles""#).replace(r#"{"prop":"on"}"#, r#"{"prop":"styles"}"#), "rename the prop");
+        refused(&PILL.replace(r#""test_id":{"prop":"test_id"}"#, r#""test_id":{"text":"pill"}"#), "optional text prop's value");
+    }
+
+    /// A fixed text prop is a `String` the body can give away once, which
+    /// rustc would report in the generated file.
+    #[test]
+    fn a_fixed_text_prop_read_twice_or_inside_a_changing_node_is_refused() {
+        let twice = PILL.replace(r#""props":{"style":{"sheet":"dot"}}"#, r#""props":{"style":{"sheet":"dot"},"test_id":{"prop":"test_id"}}"#);
+        refused(&twice, "only one node may read it");
+        let inside = twice.replace(r#"{"sheet":"root"},"test_id":{"prop":"test_id"}"#, r#"{"sheet":"root"}"#);
+        assert_ne!(inside, twice);
+        refused(&inside, "none inside a node that changes");
     }
 }

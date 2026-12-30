@@ -68,6 +68,10 @@ pub struct Cx {
     pub calls: Vec<FnUse>,
     pub choice_types: Vec<ChoiceUse>,
     pub record_types: Vec<String>,
+    /// Whether the component declares its `styles` parameter
+    /// (`#[prop(static)] styles: BadgeSlotStyles`), which every binding of
+    /// an own slot then applies (`sheet`'s module docs).
+    pub styles: bool,
     /// The styles types the body's style bindings name (`BadgeStyles`).
     pub style_types: Vec<syn::Path>,
     next_id: u32,
@@ -87,6 +91,7 @@ impl Cx {
             calls: Vec::new(),
             choice_types: Vec::new(),
             record_types: Vec::new(),
+            styles: false,
             style_types: Vec::new(),
             next_id: 0,
         }
@@ -109,6 +114,12 @@ impl Cx {
         }
     }
 
+    /// Whether `name` in `scope` is the `styles` parameter, and nothing the
+    /// body bound over it.
+    pub fn is_styles(&self, name: &str, scope: &Scope) -> bool {
+        self.styles && name == crate::props::STYLES_PARAM && !self.lets.contains_key(name) && !scope.binds(name)
+    }
+
     fn id(&mut self) -> String {
         let id = format!("n{}", self.next_id);
         self.next_id += 1;
@@ -127,6 +138,15 @@ pub struct Scope {
     pub slot_aliases: HashMap<String, String>,
     /// A handler closure's parameters, by position.
     pub args: HashMap<String, usize>,
+}
+
+impl Scope {
+    fn binds(&self, name: &str) -> bool {
+        self.items.iter().any(|i| i == name)
+            || self.aliases.contains_key(name)
+            || self.slot_aliases.contains_key(name)
+            || self.args.contains_key(name)
+    }
 }
 
 /// Lower the fn body. Refusals go into `cx`.
@@ -700,7 +720,11 @@ fn component(tag: &str, props: &[Prop], children: Option<&[UiNode]>, scope: &Sco
             cx.refuse(
                 &at,
                 ReasonKind::SheetNotData,
-                "a per-instance `styles` override; restyles lower with the sheet lowering (WP-J), not yet",
+                format!(
+                    "the caller's side of `styles`, which has no lowering yet: a definition writes it as `\"restyle\"` on \
+                     the node, and Rust's `styles = {tag}SlotStyles::default()…` isn't read into that. Give `{tag}` a prop \
+                     that selects an axis instead"
+                ),
                 p.name.span(),
             );
             continue;

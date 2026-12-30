@@ -1706,6 +1706,7 @@ const EXPECTED_EMITTED_INVENTORY: &[&str] = &[
     "component registers_component::Chip params=[label:Reactive,tone:Reactive] composes=[text] docs=0",
     "component registers_component::DropChip params=[label:Reactive,on_dropped:Event] composes=[button] docs=0",
     "component registers_component::Nest params=[props:NestProps] composes=[view] docs=1",
+    "component registers_component::Seat params=[tone:Reactive,styles:SeatSlotStyles,test_id:Option] composes=[view] docs=0",
     "component registers_component::badge_host params=[_props:BadgeProps] composes=[] docs=0",
     "component registers_component::counter params=[initial:Reactive,bind_to:Option] composes=[] docs=0",
     "component registers_component::democomponent params=[_props:DemoProps] composes=[] docs=0",
@@ -1729,6 +1730,7 @@ const EXPECTED_EMITTED_INVENTORY: &[&str] = &[
     "component registers_component::ui_host params=[] composes=[ChildA,ChildB,ChildC] docs=0",
     "declarative registers_component::Chip json_bytes=243",
     "declarative registers_component::DropChip json_bytes=381",
+    "declarative registers_component::Seat json_bytes=397",
     r#"declarative_fn registers_component::drop_chip action= args=[label:"text"]"#,
     r#"declarative_fn registers_component::keep_chip action=chips.keep args=[label:"text",tones:{"list":{"record_type":"ChipTone"}}]"#,
     "method registers_component::counter::bump_by params=[n:i32]",
@@ -1745,22 +1747,27 @@ const EXPECTED_EMITTED_INVENTORY: &[&str] = &[
     "schema registers_component::BadgeProps [label,count,color]",
     "schema registers_component::ChipProps [label,tone]",
     "schema registers_component::DropChipProps [label,on_dropped]",
+    "schema registers_component::SeatProps [tone,styles,test_id]",
     "schema registers_component::counterProps [initial,bind_to]",
     "schema registers_component::positional_hostProps [idx,_label]",
     "scope core title=\"Core\" order=0 module=idealyst",
     "scope demo title=\"Demo Feature\" order=5 module=registers_component::scoped",
     "scope inner-feature title=\"Inner Feature\" order=0 module=registers_component::scoped::inner",
     "sheets registers_component::DemoChip json_bytes=435",
+    "sheets registers_component::Seat json_bytes=195",
     "tool registers_component::darken params=[_hex:str,_amount:f32] -> String",
     "type registers_component::BadgeProps struct[label,count,color]",
     "type registers_component::ChipProps struct[label,tone]",
     "type registers_component::DemoSize enum[Small(),Medium(),Custom(),Named(width,height)]",
     "type registers_component::DropChipProps struct[label,on_dropped]",
+    "type registers_component::SeatProps struct[tone,styles,test_id]",
     "type registers_component::counterProps struct[initial,bind_to]",
     "type registers_component::positional_hostProps struct[idx,_label]",
     "value registers_component::Calm of=DemoToneRef via=\"\"",
+    r#"value registers_component::Calm of=SeatTone via="SeatTone""#,
     "value registers_component::Hype of=DemoToneRef via=\"demo_ui::tone\"",
     "value registers_component::Lg of=DemoChipSize via=\"DemoChipSize\"",
+    r#"value registers_component::Loud of=SeatTone via="SeatTone""#,
     "value registers_component::Sm of=DemoChipSize via=\"DemoChipSize\"",
     "verdict registers_component::Ambiguousname declarative=0 reasons=[shape]",
     "verdict registers_component::ChildA declarative=0 reasons=[shape]",
@@ -1769,6 +1776,7 @@ const EXPECTED_EMITTED_INVENTORY: &[&str] = &[
     "verdict registers_component::Chip declarative=1 reasons=[]",
     "verdict registers_component::DropChip declarative=1 reasons=[]",
     "verdict registers_component::Nest declarative=0 reasons=[impure_let,shape,code_expression]",
+    "verdict registers_component::Seat declarative=1 reasons=[]",
     "verdict registers_component::badge_host declarative=0 reasons=[shape,shape]",
     "verdict registers_component::counter declarative=0 reasons=[impure_let,needs_signals,handle,handle,shape]",
     "verdict registers_component::democomponent declarative=0 reasons=[shape,shape]",
@@ -1869,4 +1877,39 @@ fn a_declarative_component_registers_its_definition_and_verdict() {
     // A component that didn't opt in still has a verdict, and no definition.
     assert!(cat.declarative_verdict(find("ui_host")).is_some());
     assert!(cat.declarative_definition(find("ui_host")).is_none());
+}
+
+// ── a declarative component with `styles` and `test_id` (#4238, #4239) ──
+
+runtime_core::component_styles! {
+    pub Seat<()> {
+        slot root { base(_t) { opacity: 1.0 } variant tone { #[default] calm(_t) {} loud(_t) { opacity: 0.5 } } }
+    }
+}
+
+/// A place for a control, restyled and found like any other component.
+#[component(declarative)]
+pub fn Seat(
+    #[prop(default = SeatTone::Calm)] tone: SeatTone,
+    #[prop(static)] styles: SeatSlotStyles,
+    #[prop(static)] test_id: Option<&'static str>,
+) -> Element {
+    ui! { view(style = SeatStyles::root().set(tone).overridden(styles.root.as_ref()), test_id = test_id) }
+}
+
+/// The verdict is declarative, and the definition has `test_id` and no word
+/// of `styles`.
+#[test]
+fn bug_4238_4239_styles_and_test_id_leave_the_verdict_declarative() {
+    let cat = catalog::ResolvedCatalog::build();
+    let seat = *cat.entries().iter().find(|e| e.name == "Seat").expect("Seat");
+    let verdict = cat.declarative_verdict(seat).expect("a verdict");
+    assert!(verdict.declarative && verdict.reasons.is_empty(), "{:?}", verdict.to_json());
+    let def = cat.declarative_definition(seat).expect("a definition");
+    let props: Vec<&str> = def["props"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect();
+    assert_eq!(props, ["tone", "test_id"]);
+    let root = &def["body"][0]["props"];
+    assert_eq!(root["test_id"]["prop"], "test_id");
+    assert_eq!(root["style"]["sheet"], "root");
+    assert_eq!(root["style"].as_object().unwrap().len(), 2, "the sheet and its axes: {root}");
 }

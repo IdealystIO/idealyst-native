@@ -594,6 +594,7 @@ fn emit_component_fn(
     // it (D-46).
     if as_authored && attr.declarative {
         runtime_macros_declarative::action::wrap_handlers(&mut item_fn.block);
+        runtime_macros_declarative::sheet::share_styles(&mut item_fn);
     }
     // Tell each `ui!` in the body which names are handles to follow. Read
     // off the fn as authored, whose `#[prop]` attributes are still there. A

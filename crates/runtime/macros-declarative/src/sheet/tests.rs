@@ -415,3 +415,107 @@ fn a_set_whose_axis_cant_be_told_is_refused() {
         );
     }
 }
+
+// ---- per-instance overrides (`styles`) ----------------------------------
+
+fn component(tokens: proc_macro2::TokenStream) -> Result<Json, Vec<(String, ReasonKind, String)>> {
+    let item: syn::ItemFn = syn::parse2(tokens).expect("a fn");
+    match crate::lower_component(&item, &[]) {
+        Ok(l) => Ok(l.definition),
+        Err(r) => Err(r.into_iter().map(|r| (r.at, r.kind, r.message)).collect()),
+    }
+}
+
+/// A `Pill` with the parameter `param` and the root style `root`.
+fn pill(param: proc_macro2::TokenStream, root: proc_macro2::TokenStream) -> Result<Json, Vec<(String, ReasonKind, String)>> {
+    component(quote! {
+        pub fn Pill(tone: PillTone, #param) -> Element {
+            ui! { view(style = #root) { text(style = OtherStyles::label()) { "x" } } }
+        }
+    })
+}
+
+/// #4238: `styles` and its `.overridden(…)` calls are accepted and add
+/// nothing to the definition, which a caller may restyle either way.
+#[test]
+fn bug_4238_a_styles_prop_lowers_to_the_same_definition() {
+    let with = pill(
+        quote!(#[prop(static)] styles: PillSlotStyles),
+        quote!(PillStyles::root().set(tone).overridden(styles.root.as_ref())),
+    )
+    .expect("lowers");
+    let without = pill(quote!(), quote!(PillStyles::root().set(tone))).expect("lowers");
+    assert_eq!(with, without);
+    assert_eq!(with["props"].as_array().unwrap().len(), 1, "only `tone`: {with}");
+}
+
+/// A caller may restyle every own slot, so a component that takes `styles`
+/// applies each slot's own override on each of its bindings.
+#[test]
+fn a_styles_prop_that_a_binding_drops_or_mixes_up_is_refused() {
+    let styles = quote!(#[prop(static)] styles: PillSlotStyles);
+    let cases = [
+        (styles.clone(), quote!(PillStyles::root()), "add `.overridden(styles.root.as_ref())`"),
+        (styles.clone(), quote!(PillStyles::root().overridden(styles.label.as_ref())), "applies the override of `label`"),
+        (styles.clone(), quote!(PillStyles::root().overridden(None)), "`None` is not this slot's override"),
+        (styles.clone(), quote!(OtherStyles::root().overridden(styles.root.as_ref())), "another component's sheet"),
+        (quote!(), quote!(PillStyles::root().overridden(styles.root.as_ref())), "declare `#[prop(static)] styles: PillSlotStyles`"),
+        (quote!(#[prop(static)] styles: OtherSlotStyles), quote!(PillStyles::root()), "overrides another component's slots"),
+        (quote!(#[prop(static)] look: PillSlotStyles), quote!(PillStyles::root()), "are its `styles` prop"),
+        // Without `static` the macro would wrap it in a `Reactive`.
+        (quote!(styles: PillSlotStyles), quote!(PillStyles::root().overridden(styles.root.as_ref())), "`#[prop(static)] styles"),
+        (quote!(#[prop(static, required)] styles: PillSlotStyles), quote!(PillStyles::root().overridden(styles.root.as_ref())), "nothing more"),
+    ];
+    for (param, root, why) in cases {
+        let what = root.to_string();
+        let reasons = pill(param, root).expect_err(&what);
+        assert_eq!(reasons.len(), 1, "one reason for {what}: {reasons:?}");
+        assert_eq!(reasons[0].1, ReasonKind::SheetNotData, "{reasons:?}");
+        assert!(reasons[0].2.contains(why), "{what}: {reasons:?}");
+    }
+}
+
+/// `styles` is nothing but its slots' overrides: not a value, not a
+/// child's prop.
+#[test]
+fn styles_is_not_a_value() {
+    let reasons = component(quote! {
+        pub fn Pill(#[prop(static)] styles: PillSlotStyles) -> Element {
+            ui! { Other(look = styles) text { styles.root } Tag(styles = TagSlotStyles::default()) }
+        }
+    })
+    .expect_err("refused");
+    let said = |at: &str, why: &str| reasons.iter().any(|(a, k, m)| a == at && *k == ReasonKind::SheetNotData && m.contains(why));
+    assert_eq!(reasons.len(), 3, "{reasons:?}");
+    assert!(said("Other.look", "`styles` is not a value"), "{reasons:?}");
+    assert!(said("text", "`styles` is not a value"), "{reasons:?}");
+    assert!(said("Tag.styles", "`\"restyle\"`") || said("Tag.styles", "\"restyle\""), "{reasons:?}");
+}
+
+fn shared(tokens: proc_macro2::TokenStream) -> String {
+    let mut item: syn::ItemFn = syn::parse2(tokens).expect("a fn");
+    super::share_styles(&mut item);
+    crate::value::tokens(&item)
+}
+
+/// A body with a region keeps `styles` in the component's scope and reads
+/// each slot from there; one without is left as written.
+#[test]
+fn styles_are_shared_only_where_closures_need_them() {
+    let out = shared(quote! {
+        fn Pill(on: bool, #[prop(static)] styles: PillSlotStyles) -> Element {
+            ui! { if on { view(style = PillStyles::root().overridden(styles.root.as_ref()), data = row.styles.root.as_ref()) } }
+        }
+    });
+    let flat: String = out.split_whitespace().collect();
+    assert!(flat.contains("letstyles=::runtime_vocabulary::declarative::SharedStyles::new(styles);"), "{out}");
+    assert!(flat.contains(".overridden(styles.slot(|s|s.root.clone()).as_ref())"), "{out}");
+    assert!(flat.contains("data=row.styles.root.as_ref()"), "a field of that name is not the prop: {out}");
+
+    let plain = quote! {
+        fn Pill(#[prop(static)] styles: PillSlotStyles) -> Element {
+            ui! { view(style = PillStyles::root().overridden(styles.root.as_ref())) }
+        }
+    };
+    assert_eq!(shared(plain.clone()), crate::value::tokens(&syn::parse2::<syn::ItemFn>(plain).unwrap()));
+}

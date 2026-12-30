@@ -54,10 +54,12 @@ pub fn Card(
     #[prop(default = false)] elevated: bool,
     footer: Option<Element>,
     children: Vec<Element>,
+    /// Per-instance overrides, one per slot.
+    #[prop(static)] styles: CardSlotStyles,
 ) -> Element {
     ui! {
-        view(style = CardStyles::root().elevated(elevated)) {
-            text(style = CardStyles::title()) { title }
+        view(style = CardStyles::root().elevated(elevated).overridden(styles.root.as_ref())) {
+            text(style = CardStyles::title().overridden(styles.title.as_ref())) { title }
             children
             if let Some(footer) = footer {
                 view {

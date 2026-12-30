@@ -259,6 +259,16 @@ fn primitives_and_props_come_from_the_manifest() {
     refused(&def, "unknown-prop", "wobble");
     let def = edit(|j| j["body"][0]["props"]["test_id"] = json!({"text": "x"}));
     refused(&def, "generated-prop", "node id");
+    // The one value it takes is the caller's own: an optional text prop.
+    let given = |ty: Json, optional: bool| {
+        edit(|j| {
+            j["props"].as_array_mut().unwrap().push(json!({"name": "test_id", "type": ty, "optional": optional}));
+            j["body"][0]["props"]["test_id"] = json!({"prop": "test_id"});
+        })
+    };
+    assert_eq!(codes(&given(json!("text"), true)), Vec::<String>::new());
+    refused(&given(json!("text"), false), "generated-prop", "optional text prop");
+    refused(&given(json!("bool"), true), "generated-prop", "optional text prop");
     // A choice prop takes one of the framework enum's variants.
     let def = edit(|j| j["body"][0]["children"][1]["c"] = json!("scroll_view"));
     let mut def = def;

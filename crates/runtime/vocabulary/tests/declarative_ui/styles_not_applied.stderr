@@ -1,0 +1,5 @@
+error: `Tile` is not declarative: text.style: `TileStyles.label` doesn't apply the `styles` prop, so a caller's override of `label` would be lost: add `.overridden(styles.label.as_ref())`
+  --> tests/declarative_ui/styles_not_applied.rs:18:26
+   |
+18 |             text(style = TileStyles::label()) { label }
+   |                          ^^^^^^^^^^

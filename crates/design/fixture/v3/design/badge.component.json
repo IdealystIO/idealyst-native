@@ -7,7 +7,8 @@
     { "name": "size", "type": {"choice": ["sm", "md"]}, "default": {"choice": "sm"} },
     { "name": "icon", "type": "icon", "optional": true },
     { "name": "on_remove", "type": {"event": []}, "optional": true },
-    { "name": "remove_label", "type": "text", "default": {"text": "Remove"}, "label": true }
+    { "name": "remove_label", "type": "text", "default": {"text": "Remove"}, "label": true },
+    { "name": "test_id", "type": "text", "optional": true, "doc": "Finds the badge in tests and Robot." }
   ],
   "sheets": {
     "root": {
@@ -34,7 +35,7 @@
                "states": { "hovered": { "opacity": {"number": 1} } } }
   },
   "body": [
-    { "id": "root", "c": "view", "props": { "style": {"sheet": "root", "axes": {"size": {"prop": "size"}, "tone": {"prop": "tone"}}} },
+    { "id": "root", "c": "view", "props": { "style": {"sheet": "root", "axes": {"size": {"prop": "size"}, "tone": {"prop": "tone"}}}, "test_id": {"prop": "test_id"} },
       "children": [
         { "id": "icon_if", "if": {"is_set": {"prop": "icon"}}, "then": [
           { "id": "icon", "c": "icon", "props": { "data": {"prop": "icon"}, "size": {"number": 14} } } ] },

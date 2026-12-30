@@ -17,8 +17,13 @@
 //!   function, and a call to a function without one fails with
 //!   `function_not_declarative`'s message, at the call.
 //!
+//! [`SharedStyles`] is what the macro keeps a component's `styles` prop in
+//! when the body applies it inside `ui!`'s closures.
+//!
 //! Always on, unlike `previews`: the gate runs in every build that
 //! compiles a `#[component(declarative)]`, not only design-live ones.
+
+use runtime_shared::component_styles::SlotOverride;
 
 /// A type whose values are a closed set of named keys, so a declarative
 /// definition can write a value of it as one of those keys. Implemented by
@@ -71,3 +76,30 @@ impl DeclarativeFn for MarkedFn {}
 #[doc(hidden)]
 #[derive(Clone, Copy)]
 pub struct UnmarkedFn;
+
+/// A component's per-instance overrides (`BadgeSlotStyles`), kept in the
+/// component's scope so that any number of `ui!`'s closures can apply them.
+/// `#[component(declarative)]` binds `styles` to one in a body with an
+/// `if`, a `match` or a `for`; don't use it by hand.
+#[doc(hidden)]
+pub struct SharedStyles<S>(runtime_world::Stored<S>);
+
+impl<S> Clone for SharedStyles<S> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<S> Copy for SharedStyles<S> {}
+
+impl<S: 'static> SharedStyles<S> {
+    /// Call it while the component builds, whose scope then owns the value.
+    #[cfg_attr(debug_assertions, track_caller)]
+    pub fn new(styles: S) -> Self {
+        SharedStyles(runtime_world::stored(styles))
+    }
+
+    /// The override `pick` clones out of the kept value.
+    pub fn slot(&self, pick: impl FnOnce(&S) -> Option<SlotOverride>) -> Option<SlotOverride> {
+        self.0.read(pick)
+    }
+}

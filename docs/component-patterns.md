@@ -476,6 +476,32 @@ that isn't the full path of a marked function or one in the same module. The
 closure `move || archive(id)` reads as the same call, and any other
 closure keeps the component from being declarative.
 
+A declarative component takes per-instance `styles` and an optional
+`test_id` as parameters:
+
+```rust
+#[component(declarative)]
+pub fn Pill(
+    label: String,
+    #[prop(default = PillTone::Calm)] tone: PillTone,
+    #[prop(static)] styles: PillSlotStyles,
+    #[prop(static)] test_id: Option<&'static str>,
+) -> Element {
+    ui! {
+        view(style = PillStyles::root().set(tone).overridden(styles.root.as_ref()), test_id = test_id) {
+            text(style = PillStyles::label().overridden(styles.label.as_ref())) { label }
+        }
+    }
+}
+```
+
+Callers see the props `#[props(styles = PillStyles)]` would give them.
+Once `styles` is declared, every binding of one of the component's own
+slots applies that slot's override, and `styles` has no other use in the
+body; a binding that misses it is a compile error (`sheet_not_data`).
+Passing `styles = …` to another component from a declarative body isn't
+supported yet.
+
 **Emit, busy, result.** When the parent does async work with an event, the
 outcome comes back down as props. `mutation` holds it:
 

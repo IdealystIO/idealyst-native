@@ -1700,7 +1700,7 @@ macro_rules! glue_wrapper_common {
             /// the robot registry (`robot` feature; inert otherwise).
             ///
             /// Set once at mount.
-            pub fn test_id(mut self, id: impl Into<std::borrow::Cow<'static, str>>) -> Self {
+            pub fn test_id<M>(mut self, id: impl crate::IntoTestId<M>) -> Self {
                 self.b = self.b.test_id(id);
                 self
             }
@@ -1711,7 +1711,7 @@ macro_rules! glue_wrapper_common {
         impl $wrapper {
             /// Accepted and dropped: this primitive has no identity
             /// slot. See the macro docs above.
-            pub fn test_id(self, _id: impl Into<std::borrow::Cow<'static, str>>) -> Self {
+            pub fn test_id<M>(self, _id: impl crate::IntoTestId<M>) -> Self {
                 self
             }
         }
@@ -2916,7 +2916,7 @@ pub mod primitives {
             /// placeholder by the mount handler under `robot`).
             ///
             /// Set once at mount.
-            pub fn test_id(mut self, id: impl Into<std::borrow::Cow<'static, str>>) -> Self {
+            pub fn test_id<M>(mut self, id: impl crate::IntoTestId<M>) -> Self {
                 self.b = self.b.test_id(id);
                 self
             }

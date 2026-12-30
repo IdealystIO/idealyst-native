@@ -118,9 +118,11 @@ pub fn Summary(
     #[prop(default = vec![], reactive)] rows: Vec<SummaryRowsItem>,
     footer: Option<Element>,
     children: Vec<Element>,
+    /// Per-instance overrides, one per slot.
+    #[prop(static)] styles: SummarySlotStyles,
 ) -> Element {
     ui! {
-        view(style = SummaryStyles::root().set(status)) {
+        view(style = SummaryStyles::root().set(status).overridden(styles.root.as_ref())) {
             icon(data = logo, size = dense.select(12.0, 20.0))
             text { "{title}: {count} {{open}}" }
             text { title }
@@ -155,7 +157,7 @@ pub fn Summary(
             }
             if rows.is_empty().not() {
                 for row in rows, key = row.id.clone() {
-                    view(style = SummaryStyles::row().current(active.eq(row.id.clone())).set(mode.eq(SummaryMode::Compact).select(SummaryDensity::Tight, SummaryDensity::Loose)).late(row.late)) {
+                    view(style = SummaryStyles::row().current(active.eq(row.id.clone())).set(mode.eq(SummaryMode::Compact).select(SummaryDensity::Tight, SummaryDensity::Loose)).late(row.late).overridden(styles.row.as_ref())) {
                         icon(data = row.mark)
                         match row.kind {
                             SummaryRowsItemKind::Team => {

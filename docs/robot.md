@@ -49,7 +49,9 @@ a layout wrapper, and a component that rebuilds that primitive (a `Button`
 with a live `loading`) re-registers the id on each rebuild; the registry's
 removal of one registration leaves other live holders intact. Primitive
 setters and `with_test_id` accept literals, owned strings and `Cow<'static, str>`.
-For example, `view(test_id = format!("tab_{key}"))` needs no interner.
+For example, `view(test_id = format!("tab_{key}"))` needs no interner. A setter
+also takes an `Option` of any of them, so a component forwards an optional
+`test_id` prop as `view(test_id = test_id)`; `None` sets nothing.
 
 An element built elsewhere (a component's output, which can't take
 `.test_id(…)` after the fact) takes one with

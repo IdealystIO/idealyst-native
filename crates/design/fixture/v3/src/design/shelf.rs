@@ -29,9 +29,11 @@ pub fn Shelf(
     #[prop(default = CellMood::Loud)] mood: CellMood,
     #[prop(default = vec![], reactive)] filters: Vec<CellFiltersItem>,
     #[prop(default = ShelfEdge::Flat)] edge: ShelfEdge,
+    /// Per-instance overrides, one per slot.
+    #[prop(static)] styles: ShelfSlotStyles,
 ) -> Element {
     ui! {
-        view(style = ShelfStyles::root().set(edge)) {
+        view(style = ShelfStyles::root().set(edge).overridden(styles.root.as_ref())) {
             if size.eq(CellSize::Sm) {
                 text { "Small" }
             }

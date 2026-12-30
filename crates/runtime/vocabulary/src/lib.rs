@@ -1021,11 +1021,52 @@ pub type TestId = std::borrow::Cow<'static, str>;
 #[cfg(not(any(feature = "robot", feature = "remote")))]
 pub type TestId = &'static str;
 
+/// What a `test_id = …` takes: an id (`&'static str`, `String`, `Cow`), or
+/// an `Option` of one, where `None` sets nothing. So a component passes its
+/// own optional `test_id` prop on as it is: `view(test_id = test_id)`.
+///
+/// `M` only tells the two implementations apart (an `Option` might one day
+/// convert to a `Cow` itself). It is always inferred.
+pub trait IntoTestId<M> {
+    #[doc(hidden)]
+    fn into_test_id(self) -> Option<std::borrow::Cow<'static, str>>;
+}
+
+/// [`IntoTestId`] for an id.
+#[doc(hidden)]
+pub struct GivenId;
+
+/// [`IntoTestId`] for an optional id.
+#[doc(hidden)]
+pub struct OptionalId;
+
+impl<T: Into<std::borrow::Cow<'static, str>>> IntoTestId<GivenId> for T {
+    #[inline]
+    fn into_test_id(self) -> Option<std::borrow::Cow<'static, str>> {
+        Some(self.into())
+    }
+}
+
+impl<T: Into<std::borrow::Cow<'static, str>>> IntoTestId<OptionalId> for Option<T> {
+    #[inline]
+    fn into_test_id(self) -> Option<std::borrow::Cow<'static, str>> {
+        self.map(Into::into)
+    }
+}
+
 #[inline]
 #[doc(hidden)]
-pub fn automation_id(id: impl Into<std::borrow::Cow<'static, str>>) -> Option<TestId> {
+pub fn automation_id<M>(id: impl IntoTestId<M>) -> Option<TestId> {
     #[cfg(any(feature = "robot", feature = "remote"))]
-    { Some(id.into()) }
+    { id.into_test_id() }
     #[cfg(not(any(feature = "robot", feature = "remote")))]
     { let _ = id; None }
+}
+
+/// What every builder's `test_id` does: `None` keeps the id already there.
+#[inline]
+pub(crate) fn set_test_id<M>(slot: &mut Option<TestId>, id: impl IntoTestId<M>) {
+    if let Some(id) = automation_id(id) {
+        *slot = Some(id);
+    }
 }

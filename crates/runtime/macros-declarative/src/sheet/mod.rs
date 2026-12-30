@@ -16,6 +16,26 @@
 //! styles type is recorded so `#[component(declarative)]` can require its
 //! sheets to be data (below).
 //!
+//! # Per-instance overrides
+//!
+//! A component that declares `#[prop(static)] styles: BadgeSlotStyles`
+//! applies it on each binding of its own slots:
+//!
+//! ```text
+//! view(style = BadgeStyles::root().set(tone).overridden(styles.root.as_ref()))
+//! ```
+//!
+//! `.overridden(…)` lowers to nothing. In the format a caller may restyle
+//! any own slot of any component (`"restyle"`, §5.4), and the definition
+//! doesn't say so; `styles` is the same thing on the Rust side. That holds
+//! only when every own binding applies its own slot's override, so a
+//! binding that doesn't, one that names another slot, and an override of
+//! another component's slot are refused.
+//!
+//! [`share_styles`] makes the calls compile where Rust as written wouldn't:
+//! `ui!` puts an `if`, a `match` and a `for` in closures, and `styles` can
+//! be moved into one of them only.
+//!
 //! # The sheets
 //!
 //! [`lower_sheets`] reads a `component_styles!` or `stylesheet!` input and
@@ -65,7 +85,7 @@
 //! adds `"sheets"`. The catalog does it when serving a definition, and
 //! codegen's round trip does it on the lowering's output.
 
-use proc_macro2::TokenStream;
+use proc_macro2::{Group, TokenStream, TokenTree};
 use serde_json::{json, Map, Value as Json};
 use syn::spanned::Spanned;
 use syn::Expr;
@@ -99,7 +119,7 @@ pub fn lower_style_binding(expr: &Expr, scope: &Scope, cx: &mut Cx, at: &str) ->
             _ => break,
         }
     }
-    let (sheet, styles) = match e {
+    let (sheet, styles, slot) = match e {
         Expr::Call(c) if c.args.is_empty() => match &*c.func {
             Expr::Path(p) if p.qself.is_none() && p.path.segments.len() >= 2 => {
                 let segs: Vec<String> = p.path.segments.iter().map(|s| s.ident.to_string()).collect();
@@ -112,23 +132,43 @@ pub fn lower_style_binding(expr: &Expr, scope: &Scope, cx: &mut Cx, at: &str) ->
                     cx.style_types.push(ty);
                 }
                 let styles = segs[segs.len() - 2].clone();
-                (format!("{}.{}", styles, segs[segs.len() - 1]), styles)
+                let slot = segs[segs.len() - 1].clone();
+                (format!("{styles}.{slot}"), styles, slot)
             }
             _ => return refuse(expr, cx, at),
         },
         _ => return refuse(expr, cx, at),
     };
     let mut out = Map::new();
-    out.insert("sheet".into(), sheet.into());
+    out.insert("sheet".into(), sheet.clone().into());
     let mut bound = Map::new();
     let mut ok = true;
+    let own_slot = (styles == format!("{}Styles", cx.component)).then(|| slot.clone());
+    let mut overridden = false;
     // The chain was read outermost first; bind in source order.
     for m in calls.into_iter().rev() {
+        if m.method == "overridden" {
+            overridden = true;
+            ok &= override_call(m, own_slot.as_deref(), scope, cx, at);
+            continue;
+        }
         let Some((axis, v)) = axis_call(m, &styles, scope, cx, at) else {
             ok = false;
             continue;
         };
         bound.insert(axis, v);
+    }
+    if let (true, Some(slot), false) = (cx.styles, &own_slot, overridden) {
+        cx.refuse(
+            at,
+            ReasonKind::SheetNotData,
+            format!(
+                "`{sheet}` doesn't apply the `styles` prop, so a caller's override of `{slot}` would be lost: add \
+                 `.overridden(styles.{slot}.as_ref())`"
+            ),
+            expr.span(),
+        );
+        ok = false;
     }
     if !ok {
         return None;
@@ -137,6 +177,127 @@ pub fn lower_style_binding(expr: &Expr, scope: &Scope, cx: &mut Cx, at: &str) ->
         out.insert("axes".into(), Json::Object(bound));
     }
     Some(Json::Object(out))
+}
+
+/// Whether `.overridden(…)` in a binding's chain applies the component's own
+/// `styles` for the slot it styles, the one form that says nothing the
+/// definition would have to hold.
+fn override_call(m: &syn::ExprMethodCall, own_slot: Option<&str>, scope: &Scope, cx: &mut Cx, at: &str) -> bool {
+    let Some(slot) = own_slot else {
+        let message = "`.overridden(…)` on another component's sheet; `styles` holds overrides of this component's own slots";
+        cx.refuse(at, ReasonKind::SheetNotData, message, m.span());
+        return false;
+    };
+    let read = match m.args.first() {
+        Some(arg) if m.args.len() == 1 => overridden_slot(arg, scope, cx),
+        _ => None,
+    };
+    let message = match read {
+        Some(s) if s == slot => return true,
+        Some(s) => format!("the binding of `{slot}` applies the override of `{s}`; write `.overridden(styles.{slot}.as_ref())`"),
+        None if cx.styles => {
+            format!("`{}` is not this slot's override; write `.overridden(styles.{slot}.as_ref())`", tokens(&m.args))
+        }
+        None => format!(
+            "`.overridden(…)` takes the component's own `styles` prop: declare `#[prop(static)] styles: {}SlotStyles` and \
+             write `.overridden(styles.{slot}.as_ref())`",
+            cx.component
+        ),
+    };
+    cx.refuse(at, ReasonKind::SheetNotData, message, m.span());
+    false
+}
+
+/// The slot `styles.<slot>.as_ref()` reads.
+fn overridden_slot(e: &Expr, scope: &Scope, cx: &Cx) -> Option<String> {
+    let Expr::MethodCall(m) = e else { return None };
+    let Expr::Field(f) = &*m.receiver else { return None };
+    let (Expr::Path(base), syn::Member::Named(slot)) = (&*f.base, &f.member) else { return None };
+    let read = m.method == "as_ref" && m.args.is_empty() && m.turbofish.is_none();
+    (read && cx.is_styles(&base.path.get_ident()?.to_string(), scope)).then(|| slot.to_string())
+}
+
+/// Let a declarative body apply `styles` inside `ui!`'s closures.
+///
+/// `ui!` compiles an `if` over a handle, a `match` and a `for` to closures
+/// that own what they read, and a closure that runs more than once can't
+/// give a `styles.row` it owns to a closure inside it. A body with one of
+/// them therefore keeps `styles` in the component's scope, behind a handle
+/// that copies, and each `styles.<slot>.as_ref()` reads from there. A body
+/// without them is left as written.
+///
+/// Like [`crate::action::wrap_handlers`], this rewrites tokens and keeps
+/// the author's spans. In a body that lowers, `styles` is used in no other
+/// form.
+pub fn share_styles(item: &mut syn::ItemFn) {
+    let param = item.sig.inputs.iter().find_map(|arg| {
+        let syn::FnArg::Typed(pt) = arg else { return None };
+        let syn::Pat::Ident(pi) = &*pt.pat else { return None };
+        let ours = pi.ident == crate::props::STYLES_PARAM && crate::props::slot_styles_name(&pt.ty).is_some();
+        ours.then(|| pi.ident.clone())
+    });
+    let Some(styles) = param else { return };
+    struct Share {
+        shared: bool,
+    }
+    impl syn::visit_mut::VisitMut for Share {
+        fn visit_macro_mut(&mut self, m: &mut syn::Macro) {
+            if m.path.segments.last().is_some_and(|s| s.ident == "ui") && has_regions(m.tokens.clone()) {
+                self.shared = true;
+                m.tokens = share_reads(std::mem::take(&mut m.tokens));
+            }
+        }
+    }
+    let mut share = Share { shared: false };
+    syn::visit_mut::VisitMut::visit_block_mut(&mut share, &mut item.block);
+    if share.shared {
+        let keep = syn::parse_quote_spanned! { styles.span() =>
+            let #styles = ::runtime_vocabulary::declarative::SharedStyles::new(#styles);
+        };
+        item.block.stmts.insert(0, keep);
+    }
+}
+
+fn has_regions(ts: TokenStream) -> bool {
+    ts.into_iter().any(|t| match t {
+        TokenTree::Ident(i) => i == "if" || i == "match" || i == "for",
+        TokenTree::Group(g) => has_regions(g.stream()),
+        _ => false,
+    })
+}
+
+/// `ts` with each `styles.<slot>.as_ref()` reading its slot from the shared
+/// handle.
+fn share_reads(ts: TokenStream) -> TokenStream {
+    let is_dot = |t: Option<&TokenTree>| matches!(t, Some(TokenTree::Punct(p)) if p.as_char() == '.');
+    let is_ident = |t: Option<&TokenTree>, name: &str| matches!(t, Some(TokenTree::Ident(i)) if i == name);
+    let tts: Vec<TokenTree> = ts.into_iter().collect();
+    let mut out = TokenStream::new();
+    let mut i = 0;
+    while i < tts.len() {
+        let rest = &tts[i..];
+        let read = is_ident(rest.first(), crate::props::STYLES_PARAM)
+            && (i == 0 || !is_dot(tts.get(i - 1)))
+            && is_dot(rest.get(1))
+            && is_dot(rest.get(3))
+            && is_ident(rest.get(4), "as_ref");
+        if let (true, Some(TokenTree::Ident(slot))) = (read, rest.get(2)) {
+            let styles = &rest[0];
+            out.extend(quote::quote_spanned! { slot.span() => #styles.slot(|s| s.#slot.clone()) });
+            i += 3;
+            continue;
+        }
+        match &tts[i] {
+            TokenTree::Group(g) => {
+                let mut group = Group::new(g.delimiter(), share_reads(g.stream()));
+                group.set_span(g.span());
+                out.extend([TokenTree::Group(group)]);
+            }
+            other => out.extend([other.clone()]),
+        }
+        i += 1;
+    }
+    out
 }
 
 /// One call of a binding's chain: the axis it sets and the value.

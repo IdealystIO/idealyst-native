@@ -170,8 +170,8 @@ impl LazyBuilder {
     }
 
     /// Robot/automation anchor on the container.
-    pub fn test_id(mut self, id: impl Into<std::borrow::Cow<'static, str>>) -> Self {
-        self.prim.test_id = crate::automation_id(id);
+    pub fn test_id<M>(mut self, id: impl crate::IntoTestId<M>) -> Self {
+        crate::set_test_id(&mut self.prim.test_id, id);
         self
     }
 }

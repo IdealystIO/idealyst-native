@@ -938,3 +938,23 @@ fn a_set_binding_takes_a_select() {
     let r = refused(quote! { fn A(on: bool) -> Element { ui! { view(style = AStyles::root().sheet(on)) } } });
     assert_eq!(r[0].1, ReasonKind::SheetNotData);
 }
+
+/// #4239: an optional `test_id` prop on a primitive is the prop, unset by
+/// default, in both spellings of the parameter.
+#[test]
+fn bug_4239_an_optional_test_id_prop_lowers() {
+    for ty in [quote!(Option<&'static str>), quote!(Option<String>)] {
+        let def = ok(quote! {
+            pub fn Tile(#[prop(static)] test_id: #ty) -> Element {
+                ui! { view(test_id = test_id) }
+            }
+        });
+        assert_eq!(prop(&def, "test_id"), &json!({"name": "test_id", "type": "text", "optional": true}));
+        assert_eq!(def["body"][0]["props"]["test_id"], json!({"prop": "test_id"}));
+    }
+    // A primitive reads its id once, so a handle on one is refused.
+    let live = kinds(quote! {
+        pub fn Tile(test_id: Option<String>) -> Element { ui! { view(test_id = test_id) } }
+    });
+    assert_eq!(live, [ReasonKind::SetOnceReactive]);
+}

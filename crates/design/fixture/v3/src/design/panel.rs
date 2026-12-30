@@ -71,9 +71,11 @@ pub fn Panel(
     select: Event<String>,
     header: Option<Element>,
     children: Vec<Element>,
+    /// Per-instance overrides, one per slot.
+    #[prop(static)] styles: PanelSlotStyles,
 ) -> Element {
     ui! {
-        view(style = PanelStyles::root().set(mode.eq(PanelMode::Compact).select(PanelDensity::Tight, PanelDensity::Loose))) {
+        view(style = PanelStyles::root().set(mode.eq(PanelMode::Compact).select(PanelDensity::Tight, PanelDensity::Loose)).overridden(styles.root.as_ref())) {
             if let Some(header) = header {
                 header
             }
@@ -108,13 +110,14 @@ pub fn Panel(
                         }
                     }
                     text { item.label.clone() }
+                    Badge(label = "New", test_id = Some(item.id.clone()))
                 }
             }
             pressable(on_click = navigate("settings"))
             pressable(on_click = open_url(help_url))
             pressable(on_click = export_csv(title, count))
             pressable(on_click = [])
-            Badge(label = title, size = subtitle.is_some().select(BadgeSize::Md, BadgeSize::Sm), tone = BadgeTone::Danger)
+            Badge(label = title, size = subtitle.is_some().select(BadgeSize::Md, BadgeSize::Sm), test_id = Some("panel-badge".into()), tone = BadgeTone::Danger)
             Card(
                 elevated = subtitle.is_some().not(),
                 title = "Inside",

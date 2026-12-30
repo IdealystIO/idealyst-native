@@ -97,15 +97,19 @@ pub fn Badge(
     icon: Option<IconData>,
     remove: Event<()>,
     #[prop(default = "Remove", label)] remove_label: String,
+    /// Finds the badge in tests and Robot.
+    #[prop(static)] test_id: Option<String>,
+    /// Per-instance overrides, one per slot.
+    #[prop(static)] styles: BadgeSlotStyles,
 ) -> Element {
     ui! {
-        view(style = BadgeStyles::root().set(size).set(tone)) {
+        view(style = BadgeStyles::root().set(size).set(tone).overridden(styles.root.as_ref()), test_id = test_id) {
             if let Some(icon) = icon {
                 icon(data = icon, size = 14.0)
             }
-            text(style = BadgeStyles::label()) { label }
+            text(style = BadgeStyles::label().overridden(styles.label.as_ref())) { label }
             if remove.is_set() {
-                pressable(a11y_label = remove_label, on_click = remove, style = BadgeStyles::close()) {
+                pressable(a11y_label = remove_label, on_click = remove, style = BadgeStyles::close().overridden(styles.close.as_ref())) {
                     icon(data = icons_lucide::X, size = 12.0)
                 }
             }

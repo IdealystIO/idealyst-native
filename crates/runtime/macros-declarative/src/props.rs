@@ -21,6 +21,13 @@
 //! | `#[prop(updates = checked)]` | `"updates": "checked"` |
 //! | `#[prop(label)]` | `"label": true` |
 //! | `///` on a parameter | `"doc"` |
+//! | `#[prop(static)] styles: BadgeSlotStyles` | nothing: see below |
+//!
+//! `styles`, the component's own per-instance overrides, is not a prop of
+//! the definition. The format lets a caller restyle any slot of any
+//! component (`"restyle"` on its node), and `styles` is how the Rust side
+//! takes that, so every binding of an own slot must apply it
+//! ([`crate::sheet`]).
 //!
 //! A data prop is a `Reactive` handle in the body unless it is
 //! `#[prop(static)]` or `#[prop(required)]`, or its type is one
@@ -96,11 +103,60 @@ pub fn lower_signature(sig: &syn::Signature, attr_defaults: &[(String, syn::Expr
                 continue;
             }
         }
+        if let Some(ty) = slot_styles_name(&pt.ty) {
+            styles_param(&name, &ty, pt, attr_defaults, cx);
+            continue;
+        }
         if let Some(p) = prop(&name, pt, attr_defaults, cx) {
             out.push(p);
         }
     }
     out
+}
+
+/// The parameter that takes a component's per-instance overrides.
+pub(crate) const STYLES_PARAM: &str = "styles";
+
+/// `BadgeSlotStyles`, the per-instance overrides `component_styles!`
+/// generates beside `BadgeStyles`, by its spelling.
+pub(crate) fn slot_styles_name(ty: &Type) -> Option<String> {
+    single_name(ty).filter(|n| n.strip_suffix("SlotStyles").is_some_and(|stem| !stem.is_empty()))
+}
+
+/// Check the `styles` parameter and record it in `cx`. It is written the way
+/// `#[props(styles = BadgeStyles)]` declares the field, so callers see the
+/// same prop on a declarative component as on any other: static, and unset
+/// by default.
+fn styles_param(name: &str, ty: &str, pt: &syn::PatType, attr_defaults: &[(String, syn::Expr)], cx: &mut Cx) {
+    let own = format!("{}SlotStyles", cx.component);
+    let refused = if ty != own {
+        Some(format!("`{ty}` overrides another component's slots; a component takes its own (`{own}`)"))
+    } else if name != STYLES_PARAM {
+        Some(format!("a component's per-instance overrides are its `styles` prop: `#[prop(static)] styles: {own}`"))
+    } else {
+        let mut keys = Vec::new();
+        for attr in pt.attrs.iter().filter(|a| a.path().is_ident("prop")) {
+            let _ = attr.parse_nested_meta(|meta| {
+                keys.push(meta.path.get_ident().map(|i| i.to_string()).unwrap_or_default());
+                if meta.input.peek(syn::Token![=]) {
+                    let _: syn::Expr = meta.value()?.parse()?;
+                }
+                Ok(())
+            });
+        }
+        let plain = keys == ["static"] && !attr_defaults.iter().any(|(n, _)| n == name);
+        (!plain).then(|| {
+            format!("declare it `#[prop(static)] styles: {own}` and nothing more: the overrides are read once and start unset")
+        })
+    };
+    if let Some(message) = refused {
+        cx.refuse(name, ReasonKind::SheetNotData, message, pt.span());
+    }
+    // Recorded when only its attribute is wrong, so that its uses in the
+    // body aren't refused as well.
+    if name == STYLES_PARAM && ty == own {
+        cx.styles = true;
+    }
 }
 
 fn prop(name: &str, pt: &syn::PatType, attr_defaults: &[(String, syn::Expr)], cx: &mut Cx) -> Option<Json> {

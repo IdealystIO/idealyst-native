@@ -729,7 +729,11 @@ impl<'a> Cx<'a> {
             match &prop.data {
                 Data::Yes => {}
                 Data::Generated { message } => {
-                    self.err("generated-prop", id, Some(name), format!("`{name}` isn't authored: {message}"));
+                    if !self.is_callers(value, env) {
+                        self.err("generated-prop", id, Some(name), format!(
+                            "`{name}` isn't authored: {message}. A component may pass on the one its caller gives, as {{\"prop\": <an optional text prop>}}"
+                        ));
+                    }
                     continue;
                 }
                 Data::No { message, .. } => {
@@ -744,6 +748,15 @@ impl<'a> Cx<'a> {
             self.err("no-children", id, Some("children"), format!("`{tag}` takes no children"));
         }
         self.children(&n.children, env, depth);
+    }
+
+    /// Whether `value` is an optional text prop as it is: the one value a
+    /// definition may give a generated prop (`test_id`), since it is the
+    /// caller's and unset by default.
+    fn is_callers(&self, value: &Json, env: &Env) -> bool {
+        let Ok(Expr::Prop(p)) = Expr::parse(value) else { return false };
+        let shadowed = env.items.iter().any(|(item, _)| *item == p);
+        !shadowed && self.def.prop(&p).is_some_and(|d| d.optional && d.ty == PropType::Text)
     }
 
     fn primitive_value(&mut self, n: &Node, name: &str, kind: &PropKind, value: &Json, env: &Env) {

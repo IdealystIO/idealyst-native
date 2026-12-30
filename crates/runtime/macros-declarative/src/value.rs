@@ -570,6 +570,10 @@ pub fn number(n: f64) -> Json {
     }
 }
 
+/// Why `styles` can't be read as a value.
+const STYLES_USE: &str = "`styles` is not a value of the definition; the only thing a declarative body does with it is \
+                          `.overridden(styles.<slot>.as_ref())` on each binding of its own slots";
+
 fn path(p: &syn::Path, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) -> Option<Val> {
     if let Some(ident) = p.get_ident() {
         let name = ident.to_string();
@@ -591,6 +595,10 @@ fn path(p: &syn::Path, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) -> Opti
         }
         if cx.props.contains_key(&name) {
             return Some(Val { handle: cx.handles.contains(&name), json: json!({ "prop": cx.json_name(&name) }) });
+        }
+        if cx.is_styles(&name, scope) {
+            cx.refuse(at, ReasonKind::SheetNotData, STYLES_USE, ident.span());
+            return None;
         }
         if name == "None" {
             cx.refuse(at, mode.code_kind(), "`None`: leave an optional prop unset instead", ident.span());
@@ -676,6 +684,10 @@ fn field(f: &syn::ExprField, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) -
             }
             if let Some(i) = scope.args.get(&name) {
                 return Some(Val::plain(json!({ "arg": i, "field": member.to_string() })));
+            }
+            if cx.is_styles(&name, scope) {
+                cx.refuse(at, ReasonKind::SheetNotData, STYLES_USE, f.span());
+                return None;
             }
         }
     }

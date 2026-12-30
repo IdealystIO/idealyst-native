@@ -159,6 +159,7 @@ ui! { Checkbox(checked = done, on_change = move |v| done.set(v), on_dragged = mo
 - The caller may bind a closure with the payload whole (`|p|`), a tuple by field (`|x, y|`) or no argument, an `Rc<dyn Fn(T)>` or an `Option` of one, its own `Event<T>`, or a `handler!`. An event also fills an `Rc<dyn Fn(T)>` prop and a primitive's handler (`pressable(on_click = remove)`).
 - `handler!(…)` writes a handler as data: `remove` (pass the payload on), `change(checked.not())`, `rename(id, payload)` or `payload.0`, `save(form_id)`, `navigate("settings")`, `open_url(url)`, or a list `[save(form_id), close]`. Values are read when the event fires, so pass a prop or signal without `.get()`. For logic, write a closure.
 - `#[component(declarative)]` takes those forms without `handler!` (`on_click = [save(id), remove]`). A function it calls is marked `#[declarative_fn]`: owned arguments, not `async` or generic, returns nothing. `#[declarative_fn(name = "toast.show")]` names an action.
+- A `#[component(declarative)]` takes overrides as `#[prop(static)] styles: PillSlotStyles` and must apply them on each binding of its own slots: `style = PillStyles::root().set(tone).overridden(styles.root.as_ref())`. An optional id is `#[prop(static)] test_id: Option<&'static str>`, passed as `view(test_id = test_id)`.
 - A handler returns nothing. Send pending and failed states back down as props (`mutation` holds them). A callback that must answer stays an `Rc<dyn Fn(…) -> R>` prop.
 
 ### Slots — UI passed in with `Slot<T>`

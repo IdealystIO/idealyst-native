@@ -26,27 +26,26 @@ waits for, are kept in [declarative-gaps.md](declarative-gaps.md).
   fix, a value function, or a prop type that has to become data.
 - **Stays Rust:** a rewrite can't remove the gap.
 
-**No component in idea-ui can move today, not even an Easy one.** Two
-framework gaps stop all 13 of its Easy and Medium components:
+**The Easy components can move now, in both crates.** All 13 Easy and
+Medium components of idea-ui have a `styles` prop and 8 have an optional
+`test_id`. A declarative component takes both (#4238, #4239):
 
-1. **The `styles` prop** (#4238), which all 13 have. The subset refuses
-   `.overridden(...)`, and declaring the prop without using it fails too.
-   The migration's first rule is that every prop stays.
-2. **An optional `test_id`** (#4239), which 8 of them have. A
-   `test_id: Option<&'static str>` can't go straight to a primitive. The body has to be written
-   twice, once with the id and once without.
+- `#[prop(static)] styles: StackSlotStyles`, applied on every binding of an
+  own slot with `.overridden(styles.root.as_ref())`;
+- `#[prop(static)] test_id: Option<&'static str>`, passed to a primitive as
+  `test_id = test_id`.
 
-`idea-ui-layout` has no `styles` props, so its 13 Easy components can
-move now.
+One that passes `styles = …` to another component still can't move
+(#4277).
 
 ## Batches
 
 | Batch | What | Waits for |
 |---|---|---|
 | A | 13 Easy components of `idea-ui-layout` | nothing; the seven of the pilot are done |
-| B | 6 Easy components of `idea-ui` | #4238, #4239; Link also #4242 |
+| B | 6 Easy components of `idea-ui` | nothing; Link #4242 |
 | C | Medium: small lowering fixes and value functions | #4240, #4242, #4243, or a `declarative_fn` each |
-| D | Medium in `idea-ui`: sheets that aren't data yet | #4238, #4239, then WP-Y2 (#3908), a touch floor as data, or a per-slot sheet check |
+| D | Medium in `idea-ui`: sheets that aren't data yet | WP-Y2 (#3908), a touch floor as data, or a per-slot sheet check |
 | E | Medium: a prop or helper type has to change shape | a decision per component |
 
 ## The pilot (done)
@@ -75,8 +74,8 @@ pilot because their glyph colour moves into a sheet, which could change
 the look for an app that restyles `Icon`.
 
 The pilot proves the regression check, but it doesn't touch the most-used
-components. Closing #4238 and #4239 opens Stack (671 sites), Divider,
-Spacer and Center, which should follow it.
+components: Stack (671 sites), Divider, Spacer and Center, which should
+follow it.
 
 ## Easy
 
@@ -104,10 +103,10 @@ rewrite removes every reason.
 | CrumbChevron (private) | idea-ui-layout | `page/header.rs` | A | 0 / 0 | `code_expression` | One icon, no props. **Look risk:** the glyph colour moves from a closure to a sheet, so the snapshot may differ. |
 | Stack | idea-ui | `components/stack.rs` | B | 671 / 163, struct call | shape only | Six axes on one data sheet, and `children`. Called by struct in `tests/guide_test_example.rs`. |
 | Link | idea-ui | `components/link.rs` | B | 18 / 7 | `choice_not_enumerable` | `if let Some(on_press)` picks a pressable or an external link. Also needs `LinkTarget` from #4242. **Behaviour risk:** a live label would start naming the pressable. |
-| Divider | idea-ui | `components/divider.rs` | B | 15 / 11 | shape only | One `axis` prop on one data sheet. The rewrite compiles as declarative today without `styles` and `test_id`. |
+| Divider | idea-ui | `components/divider.rs` | B | 15 / 11 | shape only | One `axis` prop on one data sheet. The rewrite compiled as declarative without `styles` and `test_id`, which are accepted since. |
 | Spinner | idea-ui | `components/spinner.rs` | B | 15 / 10 | `choice_not_enumerable` | `match size` over two `activity_indicator` nodes. **Behaviour risk:** a live `size` resizes in place today; a `match` rebuilds the node. |
-| Spacer | idea-ui | `components/spacer.rs` | B | 14 / 13 | shape only | One static sheet, no other prop. The rewrite compiles as declarative today without `styles`. |
-| Center | idea-ui | `components/center.rs` | B | 6 / 5 | shape only | One static sheet and `children`. The rewrite compiles as declarative today without `styles`. |
+| Spacer | idea-ui | `components/spacer.rs` | B | 14 / 13 | shape only | One static sheet, no other prop. The rewrite compiled as declarative without `styles`, which is accepted since. |
+| Center | idea-ui | `components/center.rs` | B | 6 / 5 | shape only | One static sheet and `children`. The rewrite compiled as declarative without `styles`, which is accepted since. |
 
 ## Medium
 
@@ -137,8 +136,6 @@ rewrite removes every reason.
 | FlowStepList (private) | idea-ui-layout | `flow.rs` | E | 0 / 0 | `code_expression` | a private row record (number, done, active, tag) built by its two Rust callers. | Each row uses its loop index for arithmetic and comparison (`row.0 + 1`, `row.0 < current`). Torn with rust: without moving that work to the callers it needs the pass 2 expression language. Callers are Flow and step_sheet, both Rust. The per-row jump becomes `if row.done` with on_step(index). |
 | HeaderCrumb (private) | idea-ui-layout | `page/header.rs` | E | 0 / 0 | `generic_type`, `code_expression` | closure-holding prop type (Crumb, split into label and on_press). | Its one prop is a `Crumb` record with a live label and an optional handler. Private, so splitting the prop breaks no caller. |
 | PhoneVerbs (private) | idea-ui-layout | `page/header.rs` | E | 0 / 0 | `generic_type` | closure-holding prop type (Action as a data record). | Every prop is an `Action` or a list of them. The weakest Medium: `Action` holds a handler, live bools and nested actions. |
-
-The `idea-ui` rows also need #4238 and #4239.
 
 ## Stays Rust
 
@@ -280,8 +277,6 @@ is the only one for Grid, FlowLine and six of the eight mail components.
 
 ## Where this differs from the spec's batches
 
-- **All four batches** wait on #4238 and #4239. The spec doesn't list
-  either gap.
 - **WP-U1:** only Stack, Center, Spacer and Divider are Easy. Card needs
   WP-Y2 for its tone tint, a dependency the WP-U1 row doesn't have. Grid,
   Surface, Typography and List stay Rust.
@@ -325,8 +320,7 @@ Its hand table should change in these places:
   a shortened sheet or a stand-in child, so this shows that the shapes are
   accepted, not that the output is the same. Link compiles except for
   `LinkTarget`.
-- **Compiled and refused:** the `styles` prop, an optional `test_id`, a
-  struct call to an inline-props component, `TypographyKind::H3`,
+- **Compiled and refused:** a struct call to an inline-props component, `TypographyKind::H3`,
   `SafeAreaSides::BOTTOM` and a no-op handler default.
 - **Read from source only:** the other Medium rows and every Stays Rust
   row.

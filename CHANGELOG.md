@@ -35,6 +35,14 @@ releases.
 
   See "Who may connect" in `docs/robot.md`.
 
+- **Generated format-3 components change: each one with sheets takes
+  `styles`** (`design-codegen`, `design-mcp`; #4238). `design_generate` now
+  writes `#[prop(static)] styles: <Name>SlotStyles` and applies it on every
+  style binding, so a caller can restyle a generated component as it does any
+  other. Regenerate; every module with a `component_styles!` has a diff. A
+  definition with sheets and a prop named `styles` is refused: rename the
+  prop.
+
 - **`design-mcp` opens the live preview in your browser** (`design-mcp`;
   #4235). The session that starts the project's preview server opens the page
   once, in the default browser; before, it only ended results with the link.
@@ -2683,6 +2691,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   phone_primary: PhonePrimary::Bare })` sets it for the app, and
   `PageHeader(phone_primary = …)` for one header: a ghost icon button in the
   primary's tone, the size of the filled one. The default stays filled.
+
+- **A `#[component(declarative)]` takes `styles` and an optional `test_id`**
+  (`runtime-macros-declarative`, `runtime-macros-expand`,
+  `runtime-vocabulary`, `design-model`, `design-codegen`; #4238, #4239).
+  Declare `#[prop(static)] styles: PillSlotStyles` and apply it on every
+  binding of an own slot with `.overridden(styles.root.as_ref())`, inside
+  `if`, `match` and `for` too; a binding that misses it doesn't compile. A
+  primitive's `test_id` setter now also takes an `Option`, so `test_id =
+  test_id` forwards an optional id, and a design may write
+  `"test_id": {"prop": "test_id"}` over an optional text prop.
+  [Component patterns](docs/component-patterns.md).
 
 - **The design studio's frame, files and footer after review**
   (`design-studio`; spec 3868 UI-1, 2, 4, 5, 6, 14, #4188). No footer

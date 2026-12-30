@@ -78,7 +78,7 @@ each kind means and what removes it:
 | `handle` | an element handle (`bind`, a `Ref`) | element handles as data (pass 2 and later) |
 | `borrowed_event`, `event_returns_value` | an event that borrows its payload or returns an outcome | actions that return an outcome (pass 2 and later) |
 | `closure_child` | a closure that returns elements | the rewrite, or list items with slots |
-| `sheet_not_data` | a style that isn't a sheet slot with axis bindings, or a sheet the lowering can't read | the rewrite for computed styles. While WP-J is in progress, sheets and per-instance `styles` overrides report "not yet", so this group changes when WP-J lands |
+| `sheet_not_data` | a style that isn't a sheet slot with axis bindings, or a sheet the lowering can't read | the rewrite for computed styles. A component's own `styles` prop is accepted when every binding of an own slot applies it (`.overridden(styles.root.as_ref())`); passing `styles = …` to another component waits on #4277 |
 | `generic_type`, `choice_not_enumerable` | a list prop of a type the catalog can't describe, or a choice type without `PropControl` | deriving `IdealystSchema` or `PropControl` (D-18) |
 | `unknown_primitive` | a `ui!` tag the format doesn't know | the framework manifest (WP-A) |
 | `animation` | an animation beyond style transitions and `presence` (D-17) | declarative animation (a later pass) |
@@ -440,7 +440,7 @@ as `impure_let` ("calls the function …, which is code") instead of
 | Stack | `components::stack` | `view.style` | the style `style` is not a sheet slot with axis bindings (`Styles::slot().set(value)`) |
 | Surface | `components::surface` | `view.style` | the style `style` is not a sheet slot with axis bindings (`Styles::slot().set(value)`) |
 | ColumnResizeHandle | `components::table::columns` | `view.style` | the style `style` is not a sheet slot with axis bindings (`Styles::slot().set(value)`) |
-| TablePager | `components::table::pager` | `Select.styles` | a per-instance `styles` override; restyles lower with the sheet lowering (WP-J), not yet |
+| TablePager | `components::table::pager` | `Select.styles` | the caller's side of `styles`, which has no lowering yet: a definition writes it as `"restyle"` on the node, and Rust's `styles = SelectSlotStyles::default()…` isn't read into that. Give `Select` a prop that selects an axis instead |
 | TablePager | `components::table::pager` | `view.style` | the style `bar` is not a sheet slot with axis bindings (`Styles::slot().set(value)`) |
 | TablePager | `components::table::pager` | `view.style` | the style `group()` is not a sheet slot with axis bindings (`Styles::slot().set(value)`) |
 

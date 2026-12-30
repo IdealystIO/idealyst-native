@@ -47,11 +47,13 @@ pub fn Tabs(
     #[prop(default = vec![], reactive)] tabs: Vec<TabsTabsItem>,
     #[prop(default = "")] active: String,
     #[prop(updates = active)] change: Event<String>,
+    /// Per-instance overrides, one per slot.
+    #[prop(static)] styles: TabsSlotStyles,
 ) -> Element {
     ui! {
-        view(a11y_role = Role::TabList, style = TabsStyles::row()) {
+        view(a11y_role = Role::TabList, style = TabsStyles::row().overridden(styles.row.as_ref())) {
             for tab in tabs, key = tab.id.clone() {
-                pressable(a11y_role = Role::Tab, on_click = change(tab.id.clone()), style = TabsStyles::tab().active(active.eq(tab.id.clone()))) {
+                pressable(a11y_role = Role::Tab, on_click = change(tab.id.clone()), style = TabsStyles::tab().active(active.eq(tab.id.clone())).overridden(styles.tab.as_ref())) {
                     text { "{tab.label}" }
                 }
             }
