@@ -1,12 +1,12 @@
-//! What a source scan of a workspace's catalog reads, from one
-//! `cargo metadata`.
+//! What a source scan reads, from one `cargo metadata`: a workspace's
+//! catalog ([`plan`]), or every crate of a project's dependency graph
+//! ([`graph`]).
 //!
-//! The catalog splits along the workspace boundary (see
-//! [`super::catalog_wrapper::generate_deps_only`]): every crate outside
-//! the workspace comes from the compiled dependency extractor, which only
-//! has to rebuild when the dependency graph changes; every workspace
-//! member is read from source by `catalog-scan`. This module decides,
-//! for a set of project roots:
+//! The catalog splits along the workspace boundary: every crate outside
+//! the workspace comes from the CLI's compiled dependency extractor, which
+//! only has to rebuild when the dependency graph changes; every workspace
+//! member is read from source. [`plan`] decides, for a set of project
+//! roots:
 //!
 //! - **which members to scan**: those the projects reach through normal
 //!   dependencies and that touch the framework at all (they are, or
@@ -19,13 +19,18 @@
 //!
 //! `--filter-platform <host>` makes the resolve match the host build the
 //! compiled extractor is, so a wasm-only dependency is not in the graph.
+//!
+//! [`graph`] is for a reader that wants the whole graph from source
+//! (design-source): one [`GraphCrate`] per crate that can use the macros,
+//! wherever cargo keeps it, with the name the project gives it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use catalog_scan::{Cfg, MacroCrate, ScanCrate};
 use serde_json::Value;
+
+use crate::{Cfg, MacroCrate, ScanCrate};
 
 /// The input of one workspace scan. See the module docs.
 pub struct ScanPlan {
@@ -64,8 +69,7 @@ const FRAMEWORK_PACKAGES: &[&str] = &["runtime-macros", "runtime-vocabulary", "m
 #[cfg(test)]
 const MACROS_PACKAGE: &str = "runtime-macros";
 
-/// Plan the scan for `project_roots` (canonical project directories, as
-/// [`super::catalog_wrapper::resolve_project_roots`] returns them).
+/// Plan the scan for `project_roots` (canonical project directories).
 pub fn plan(project_roots: &[PathBuf]) -> Result<ScanPlan> {
     let Some(anchor) = project_roots.first() else {
         bail!("no project roots to scan");
@@ -77,95 +81,94 @@ pub fn plan(project_roots: &[PathBuf]) -> Result<ScanPlan> {
     plan_from_metadata(&meta, &roots, &cfg)
 }
 
-/// The pure half of [`plan`], over a `cargo metadata` document.
-pub fn plan_from_metadata(meta: &Value, root_manifests: &[PathBuf], cfg: &Cfg) -> Result<ScanPlan> {
-    let packages: HashMap<&str, &Value> = meta["packages"]
-        .as_array()
-        .context("cargo metadata has no packages")?
-        .iter()
-        .filter_map(|p| Some((p["id"].as_str()?, p)))
-        .collect();
-    let nodes: HashMap<&str, &Value> = meta["resolve"]["nodes"]
-        .as_array()
-        .context("cargo metadata has no resolve graph")?
-        .iter()
-        .filter_map(|n| Some((n["id"].as_str()?, n)))
-        .collect();
-    let members: BTreeSet<&str> = meta["workspace_members"]
-        .as_array()
-        .map(|a| a.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
-    let normal_deps = |id: &str| -> Vec<&str> {
-        nodes
-            .get(id)
-            .and_then(|n| n["deps"].as_array())
-            .map(|deps| {
-                deps.iter()
-                    .filter(|d| {
-                        d["dep_kinds"].as_array().is_some_and(|ks| ks.iter().any(|k| k["kind"].is_null()))
-                    })
-                    .filter_map(|d| d["pkg"].as_str())
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
+/// A `cargo metadata` document, indexed by package id.
+struct Meta<'a> {
+    packages: HashMap<&'a str, &'a Value>,
+    nodes: HashMap<&'a str, &'a Value>,
+}
 
-    // Whether each package touches the framework (memoized DFS).
-    let mut reaches: HashMap<&str, bool> = HashMap::new();
-    fn reach<'a>(
-        id: &'a str,
-        packages: &HashMap<&'a str, &'a Value>,
-        deps: &dyn Fn(&'a str) -> Vec<&'a str>,
-        memo: &mut HashMap<&'a str, bool>,
-    ) -> bool {
+impl<'a> Meta<'a> {
+    fn of(meta: &'a Value) -> Result<Meta<'a>> {
+        let packages = meta["packages"]
+            .as_array()
+            .context("cargo metadata has no packages")?
+            .iter()
+            .filter_map(|p| Some((p["id"].as_str()?, p)))
+            .collect();
+        let nodes = meta["resolve"]["nodes"]
+            .as_array()
+            .context("cargo metadata has no resolve graph")?
+            .iter()
+            .filter_map(|n| Some((n["id"].as_str()?, n)))
+            .collect();
+        Ok(Meta { packages, nodes })
+    }
+
+    /// The normal dependencies of `id`: code can't name a dev or build one.
+    fn normal_deps(&self, id: &str) -> Vec<&'a str> {
+        let deps = self.nodes.get(id).and_then(|n| n["deps"].as_array()).map(Vec::as_slice).unwrap_or_default();
+        deps.iter()
+            .filter(|d| d["dep_kinds"].as_array().is_some_and(|ks| ks.iter().any(|k| k["kind"].is_null())))
+            .filter_map(|d| d["pkg"].as_str())
+            .collect()
+    }
+
+    /// Everything `roots` reach through normal dependencies, themselves
+    /// included.
+    fn closure(&self, roots: &[&'a str]) -> BTreeSet<&'a str> {
+        let mut closure = BTreeSet::new();
+        let mut stack = roots.to_vec();
+        while let Some(id) = stack.pop() {
+            if closure.insert(id) {
+                stack.extend(self.normal_deps(id));
+            }
+        }
+        closure
+    }
+
+    /// Whether `id` is, or reaches, one of [`FRAMEWORK_PACKAGES`].
+    fn reaches_framework(&self, id: &'a str, memo: &mut HashMap<&'a str, bool>) -> bool {
         if let Some(&r) = memo.get(id) {
             return r;
         }
         memo.insert(id, false); // cycle guard (dev-dep cycles are filtered, but be safe)
-        let r = packages.get(id).is_some_and(|p| FRAMEWORK_PACKAGES.iter().any(|f| p["name"] == *f))
-            || deps(id).into_iter().any(|d| reach(d, packages, deps, memo));
+        let r = self.packages.get(id).is_some_and(|p| FRAMEWORK_PACKAGES.iter().any(|f| p["name"] == *f))
+            || self.normal_deps(id).into_iter().any(|d| self.reaches_framework(d, memo));
         memo.insert(id, r);
         r
     }
 
-    let root_ids: Vec<&str> = packages
-        .iter()
-        .filter(|(_, p)| {
-            p["manifest_path"].as_str().is_some_and(|mp| root_manifests.iter().any(|r| same_file(Path::new(mp), r)))
-        })
-        .map(|(id, _)| *id)
-        .collect();
+    /// The packages whose manifests are `manifests`.
+    fn at(&self, manifests: &[PathBuf]) -> Vec<&'a str> {
+        self.packages
+            .iter()
+            .filter(|(_, p)| p["manifest_path"].as_str().is_some_and(|mp| manifests.iter().any(|r| same_file(Path::new(mp), r))))
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    fn dir(&self, id: &str) -> PathBuf {
+        Path::new(self.packages[id]["manifest_path"].as_str().unwrap_or_default()).parent().map(Path::to_path_buf).unwrap_or_default()
+    }
+}
+
+/// The pure half of [`plan`], over a `cargo metadata` document.
+pub fn plan_from_metadata(meta: &Value, root_manifests: &[PathBuf], cfg: &Cfg) -> Result<ScanPlan> {
+    let graph = Meta::of(meta)?;
+    let Meta { packages, nodes } = &graph;
+    let members: BTreeSet<&str> = meta["workspace_members"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let root_ids = graph.at(root_manifests);
     if root_ids.is_empty() {
         bail!("none of the project roots is a package in its cargo workspace");
     }
-
-    // The projects' normal-dependency closure.
-    let mut closure: BTreeSet<&str> = BTreeSet::new();
-    let mut stack = root_ids.clone();
-    while let Some(id) = stack.pop() {
-        if closure.insert(id) {
-            stack.extend(normal_deps(id));
-        }
-    }
+    let closure = graph.closure(&root_ids);
 
     let workspace_root = PathBuf::from(meta["workspace_root"].as_str().unwrap_or_default());
     let deps_immutable = closure.iter().all(|id| members.contains(id) || !packages[id]["source"].is_null());
-    let deps_inputs = deps_immutable.then(|| {
-        let mut files = vec![workspace_root.join("Cargo.lock"), workspace_root.join("Cargo.toml")];
-        for id in &members {
-            if let Some(mp) = packages.get(id).and_then(|p| p["manifest_path"].as_str()) {
-                files.push(PathBuf::from(mp));
-            }
-        }
-        // cargo reads `.cargo/config.toml` from the workspace up.
-        let mut dir = Some(workspace_root.as_path());
-        while let Some(d) = dir {
-            files.push(d.join(".cargo/config.toml"));
-            files.push(d.join(".cargo/config"));
-            dir = d.parent();
-        }
-        files
-    });
+    let deps_inputs = deps_immutable.then(|| cargo_inputs(&workspace_root, members.iter().map(|id| graph.dir(id).join("Cargo.toml"))));
     let mut plan = ScanPlan {
         crates: Vec::new(),
         packages: Vec::new(),
@@ -177,8 +180,9 @@ pub fn plan_from_metadata(meta: &Value, root_manifests: &[PathBuf], cfg: &Cfg) -
     };
     // Keyed by crate name: a stable scan order.
     let mut scanned: BTreeMap<String, (&str, PathBuf)> = BTreeMap::new();
+    let mut reaches = HashMap::new();
     for &id in &closure {
-        if !reach(id, &packages, &normal_deps, &mut reaches) {
+        if !graph.reaches_framework(id, &mut reaches) {
             continue;
         }
         let pkg = packages[id];
@@ -190,18 +194,17 @@ pub fn plan_from_metadata(meta: &Value, root_manifests: &[PathBuf], cfg: &Cfg) -
         }
     }
     let scanned_ids: Vec<&str> = scanned.values().map(|(id, _)| *id).collect();
-    let features = catalog_features(&scanned_ids, &packages, &nodes);
+    let features = catalog_features(&scanned_ids, packages, nodes);
     for (lib_name, (id, src_path)) in scanned {
         let pkg = packages[id];
-        let dir = Path::new(pkg["manifest_path"].as_str().unwrap_or_default()).parent().map(Path::to_path_buf).unwrap_or_default();
-        let renames = renames(nodes.get(id).copied(), &packages);
+        let renames = renames(nodes.get(id).copied(), packages);
         plan.crates.push(ScanCrate { name: lib_name, root: src_path, cfg: cfg.with_features(features[id].iter().cloned()), renames });
         plan.packages.push(pkg["name"].as_str().unwrap_or_default().to_string());
-        plan.member_dirs.push(dir);
+        plan.member_dirs.push(graph.dir(id));
     }
     plan.macro_deps.sort_by(|a, b| a.name.cmp(&b.name));
     for id in &root_ids {
-        plan.namespaces.extend(renames(nodes.get(id).copied(), &packages).into_iter().map(|(name, krate)| (krate, name)));
+        plan.namespaces.extend(renames(nodes.get(id).copied(), packages).into_iter().map(|(name, krate)| (krate, name)));
     }
     if let [root] = root_ids[..] {
         if let Some((lib, _)) = lib_target(packages[root]) {
@@ -209,6 +212,133 @@ pub fn plan_from_metadata(meta: &Value, root_manifests: &[PathBuf], cfg: &Cfg) -
         }
     }
     Ok(plan)
+}
+
+/// The files `cargo metadata`'s answer is a function of: the lockfile, the
+/// manifests, and the `.cargo/config.toml`s cargo reads from the workspace
+/// up.
+fn cargo_inputs(workspace_root: &Path, manifests: impl Iterator<Item = PathBuf>) -> Vec<PathBuf> {
+    let mut files = vec![workspace_root.join("Cargo.lock"), workspace_root.join("Cargo.toml")];
+    files.extend(manifests);
+    for dir in workspace_root.ancestors() {
+        files.push(dir.join(".cargo/config.toml"));
+        files.push(dir.join(".cargo/config"));
+    }
+    files
+}
+
+/// Every crate of a project's dependency graph that can use the component
+/// macros, whatever its source.
+#[derive(Debug, Clone, Default)]
+pub struct Graph {
+    /// By crate name, then version.
+    pub crates: Vec<GraphCrate>,
+    /// The project's own crate in [`crates`](Self::crates). `None` for a
+    /// virtual workspace: its members are then the direct dependencies.
+    pub root: Option<usize>,
+    /// The files the graph is a function of: plan again when one changes.
+    pub inputs: Vec<PathBuf>,
+}
+
+/// One crate of a [`Graph`].
+#[derive(Debug, Clone)]
+pub struct GraphCrate {
+    pub scan: ScanCrate,
+    /// Its package name (`idea-ui`).
+    pub package: String,
+    pub version: String,
+    /// Its directory, `Cargo.toml` included.
+    pub dir: PathBuf,
+    /// Its source can change: a workspace member or a path dependency.
+    pub local: bool,
+    /// The name the project's code gives it: `app` for the project itself,
+    /// the name in its `Cargo.toml` for a direct dependency. `None` for a
+    /// crate only another dependency reaches, which the project can't name.
+    pub namespace: Option<String>,
+    /// Its own direct dependencies among the graph's crates.
+    pub deps: Vec<usize>,
+}
+
+/// The graph of the crate or workspace at `dir` (a directory with a
+/// `Cargo.toml`).
+pub fn graph(dir: &Path) -> Result<Graph> {
+    let cfg = Cfg::host_in(dir).context("query the host configuration (rustc --print cfg)")?;
+    let host = host_triple(dir)?;
+    graph_from_metadata(&metadata(dir, &host)?, &dir.join("Cargo.toml"), &cfg)
+}
+
+/// The pure half of [`graph`], over a `cargo metadata` document.
+pub fn graph_from_metadata(meta: &Value, manifest: &Path, cfg: &Cfg) -> Result<Graph> {
+    let graph = Meta::of(meta)?;
+    let members: Vec<&str> = meta["workspace_members"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let root = graph.at(&[manifest.to_path_buf()]).first().copied();
+    let roots: Vec<&str> = match root {
+        Some(id) => vec![id],
+        None => members.iter().copied().filter(|id| graph.packages.contains_key(id)).collect(),
+    };
+    if roots.is_empty() {
+        bail!("{} is no package or workspace", manifest.display());
+    }
+    // The names the project's code gives its direct dependencies.
+    let mut names: HashMap<&str, String> = HashMap::new();
+    for id in &roots {
+        if root.is_none() {
+            if let Some((lib, _)) = lib_target(graph.packages[id]) {
+                names.insert(id, lib);
+            }
+        }
+        for d in graph.nodes.get(id).and_then(|n| n["deps"].as_array()).into_iter().flatten() {
+            let normal = d["dep_kinds"].as_array().is_some_and(|ks| ks.iter().any(|k| k["kind"].is_null()));
+            if let (true, Some(pkg), Some(name)) = (normal, d["pkg"].as_str(), d["name"].as_str()) {
+                names.entry(pkg).or_insert_with(|| name.to_string());
+            }
+        }
+    }
+    if let Some(id) = root {
+        names.insert(id, "app".into());
+    }
+    let mut memo = HashMap::new();
+    let mut found: Vec<(&str, String, PathBuf)> = Vec::new();
+    for id in graph.closure(&roots) {
+        if !graph.reaches_framework(id, &mut memo) {
+            continue;
+        }
+        let pkg = graph.packages[id];
+        // An app may have a binary and no library.
+        let target = lib_target(pkg).or_else(|| (Some(id) == root).then(|| bin_target(pkg)).flatten());
+        if let Some((name, src)) = target {
+            found.push((id, name, src));
+        }
+    }
+    let version = |id: &str| graph.packages[id]["version"].as_str().unwrap_or_default().to_string();
+    found.sort_by_cached_key(|(id, name, _)| (name.clone(), version(id)));
+    let index: HashMap<&str, usize> = found.iter().enumerate().map(|(i, (id, ..))| (*id, i)).collect();
+    let crates = found
+        .iter()
+        .map(|(id, name, src)| {
+            let pkg = graph.packages[id];
+            let features = graph.nodes.get(id).and_then(|n| n["features"].as_array()).into_iter().flatten().filter_map(Value::as_str);
+            GraphCrate {
+                scan: ScanCrate {
+                    name: name.clone(),
+                    root: src.clone(),
+                    cfg: cfg.with_features(features),
+                    renames: renames(graph.nodes.get(id).copied(), &graph.packages),
+                },
+                package: pkg["name"].as_str().unwrap_or_default().to_string(),
+                version: version(id),
+                dir: graph.dir(id),
+                local: pkg["source"].is_null(),
+                namespace: names.get(id).cloned(),
+                deps: graph.normal_deps(id).into_iter().filter_map(|d| index.get(d).copied()).collect(),
+            }
+        })
+        .collect();
+    let workspace_root = PathBuf::from(meta["workspace_root"].as_str().unwrap_or_default());
+    // Every path crate's manifest, not only the members': each can change
+    // the graph.
+    let local = graph.packages.iter().filter(|(_, p)| p["source"].is_null()).map(|(id, _)| graph.dir(id).join("Cargo.toml"));
+    Ok(Graph { crates, root: root.and_then(|id| index.get(id).copied()), inputs: cargo_inputs(&workspace_root, local) })
 }
 
 /// The features each of `ids` is compiled with in a catalog build.
@@ -315,12 +445,19 @@ fn lib_target(pkg: &Value) -> Option<(String, PathBuf)> {
     })
 }
 
+/// A package's one binary target, as [`lib_target`] gives a library.
+fn bin_target(pkg: &Value) -> Option<(String, PathBuf)> {
+    let mut bins = pkg["targets"].as_array()?.iter().filter(|t| t["kind"].as_array().is_some_and(|k| k.iter().any(|k| k == "bin")));
+    let only = bins.next().filter(|_| bins.next().is_none())?;
+    Some((only["name"].as_str()?.replace('-', "_"), PathBuf::from(only["src_path"].as_str()?)))
+}
+
 fn same_file(a: &Path, b: &Path) -> bool {
     a == b || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
 }
 
 /// The host target triple of the toolchain `dir` builds with.
-pub(crate) fn host_triple(dir: &Path) -> Result<String> {
+pub fn host_triple(dir: &Path) -> Result<String> {
     let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
     let out = std::process::Command::new(rustc).arg("-vV").current_dir(dir).output().context("run rustc -vV")?;
     String::from_utf8_lossy(&out.stdout)
@@ -329,12 +466,15 @@ pub(crate) fn host_triple(dir: &Path) -> Result<String> {
         .context("rustc -vV reported no host triple")
 }
 
-/// `cargo metadata` of the workspace `dir` is in, resolved for `host`.
+/// `cargo metadata` of the workspace `dir` is in, resolved for `host`. Run
+/// from `dir`: cargo reads `.cargo/config.toml`, which may define the
+/// registry the framework comes from, from the working directory up.
 fn metadata(dir: &Path, host: &str) -> Result<Value> {
     let manifest = dir.join("Cargo.toml");
     let out = std::process::Command::new("cargo")
         .args(["metadata", "--format-version", "1", "--filter-platform", host, "--manifest-path"])
         .arg(&manifest)
+        .current_dir(dir)
         .stdin(std::process::Stdio::null())
         .output()
         .with_context(|| format!("run cargo metadata for {}", manifest.display()))?;
@@ -480,6 +620,52 @@ mod tests {
             assert!(inputs.contains(&PathBuf::from(f)), "{f} missing from {inputs:?}");
         }
         assert_eq!(plan.target_dir, PathBuf::from("/w/target"));
+    }
+
+    /// The whole graph, for a reader of every crate: registry and path
+    /// crates alike, direct dependencies under the project's name for them,
+    /// a transitive one with none, and nothing that can't use the macros.
+    #[test]
+    fn a_graph_has_every_crate_that_reaches_the_macros() {
+        let mut app = node("app", &["serde"], &["web"]);
+        app["deps"].as_array_mut().unwrap().push(json!({ "name": "ui", "pkg": "idea-ui 0.1.0", "dep_kinds": [{ "kind": null }] }));
+        let mut ui = pkg("idea-ui", "/reg/idea-ui");
+        ui["source"] = json!("registry");
+        ui["version"] = json!("3.1.0");
+        let meta = json!({
+            "packages": [pkg("app", "/w/app"), ui, pkg("idea-theme", "/w/theme"), pkg("runtime-macros", "/reg/m"), pkg("serde", "/reg/serde")],
+            "resolve": { "nodes": [
+                app, node("idea-ui", &["idea-theme"], &[]), node("idea-theme", &["runtime-macros"], &[]),
+                node("runtime-macros", &[], &[]), node("serde", &[], &[]),
+            ]},
+            "workspace_members": ["app 0.1.0"],
+            "workspace_root": "/w",
+        });
+        let g = graph_from_metadata(&meta, Path::new("/w/app/Cargo.toml"), &Cfg::default()).unwrap();
+        let got: Vec<_> = g.crates.iter().map(|c| (c.scan.name.as_str(), c.namespace.as_deref(), c.local)).collect();
+        assert_eq!(got, [("app", Some("app"), true), ("idea_theme", None, true), ("idea_ui", Some("ui"), false)]);
+        assert_eq!(g.root, Some(0));
+        assert_eq!(g.crates[2].version, "3.1.0");
+        assert_eq!(g.crates[2].deps, [1]);
+        assert_eq!(g.crates[0].scan.renames, [("ui".to_string(), "idea_ui".to_string())]);
+        assert!(g.crates[0].scan.cfg.eval(&syn::parse_quote!(feature = "web")));
+        for f in ["/w/Cargo.lock", "/w/app/Cargo.toml", "/w/theme/Cargo.toml"] {
+            assert!(g.inputs.contains(&PathBuf::from(f)), "{f}");
+        }
+    }
+
+    /// A virtual workspace is its members: no crate is the project's own.
+    #[test]
+    fn a_virtual_workspaces_members_are_named_as_dependencies() {
+        let meta = json!({
+            "packages": [pkg("a", "/w/a"), pkg("b", "/w/b"), pkg("runtime-macros", "/reg/m")],
+            "resolve": { "nodes": [node("a", &["runtime-macros"], &[]), node("b", &["a"], &[]), node("runtime-macros", &[], &[])] },
+            "workspace_members": ["a 0.1.0", "b 0.1.0"],
+            "workspace_root": "/w",
+        });
+        let g = graph_from_metadata(&meta, Path::new("/w/Cargo.toml"), &Cfg::default()).unwrap();
+        assert_eq!(g.root, None);
+        assert_eq!(g.crates.iter().map(|c| c.namespace.as_deref()).collect::<Vec<_>>(), [Some("a"), Some("b")]);
     }
 
     /// A catalog build turns on each scanned crate's `catalog` and what

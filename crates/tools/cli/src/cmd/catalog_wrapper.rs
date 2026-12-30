@@ -1071,7 +1071,7 @@ fn same_manifest(a: &Path, b: &Path) -> bool {
 /// gated edge is skipped.
 fn run_project_metadata(manifest_path: &Path) -> std::result::Result<(Value, bool), String> {
     let dir = manifest_path.parent().unwrap_or(manifest_path);
-    let host = super::scan_plan::host_triple(dir).ok();
+    let host = catalog_scan::plan::host_triple(dir).ok();
     let mut cmd = std::process::Command::new("cargo");
     cmd.args(["metadata", "--format-version", "1"]);
     if let Some(host) = &host {

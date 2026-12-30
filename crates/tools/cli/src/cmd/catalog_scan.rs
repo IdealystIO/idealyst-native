@@ -29,7 +29,7 @@ use anyhow::{Context, Result};
 use mcp_catalog::{origin_crate, CatalogParts};
 use serde_json::Value;
 
-use super::scan_plan::ScanPlan;
+use catalog_scan::plan::ScanPlan;
 
 #[derive(clap::Args, Debug)]
 pub struct Args {
@@ -41,7 +41,7 @@ pub struct Args {
 pub fn run(args: Args) -> Result<()> {
     let dir = std::fs::canonicalize(&args.dir)
         .with_context(|| format!("cannot resolve crate dir {}", args.dir.display()))?;
-    let plan = super::scan_plan::plan(std::slice::from_ref(&dir)).context("plan the source scan")?;
+    let plan = catalog_scan::plan::plan(std::slice::from_ref(&dir)).context("plan the source scan")?;
     let json = crate_json(&plan, &dir)?;
     println!("{}", serde_json::to_string_pretty(&json)?);
     Ok(())

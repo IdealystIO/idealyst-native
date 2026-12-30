@@ -381,7 +381,7 @@ mod tests {
     fn declarative_gaps_doc_matches_the_idea_ui_catalog() {
         let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().unwrap();
         let idea_ui = repo.join("crates/ui/idea-ui");
-        let plan = super::super::scan_plan::plan(std::slice::from_ref(&idea_ui)).unwrap();
+        let plan = catalog_scan::plan::plan(std::slice::from_ref(&idea_ui)).unwrap();
         let mut scanned = ::catalog_scan::scan(&plan.crates, &plan.macro_deps);
         let mut parts = std::mem::take(&mut scanned.parts);
         for refused in scanned.refused {

@@ -8,12 +8,14 @@
 //! (see [`Site`]). Anything else in a catalog literal (a `const`, a
 //! function call) cannot be evaluated from source and is an error.
 //!
-//! Strings are leaked to `&'static str`, as
-//! [`mcp_catalog::ResolvedCatalog::build_from_json`] does for a catalog
-//! read from JSON: the entry types are the linker-section types, and the
-//! scanner runs in a short-lived process.
+//! Entries are leaked, as [`mcp_catalog::ResolvedCatalog::build_from_json`]
+//! does for a catalog read from JSON: the entry types are the
+//! linker-section types. Their strings are interned, since a reader that
+//! runs for a day ([`crate::read`]) expands the same components on every
+//! save: what it keeps is bounded by the distinct texts it has seen.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use mcp_catalog::{
     AnimationEntry, CatalogParts, ComponentEntry, EdgeRef, MethodEntry, ParamSpec, PropFieldSpec, PropsSchemaEntry,
@@ -277,12 +279,20 @@ fn field(mut p: Fields) -> Result<PropFieldSpec, String> {
     })
 }
 
-fn leak<T>(v: T) -> &'static T {
+pub(crate) fn leak<T>(v: T) -> &'static T {
     Box::leak(Box::new(v))
 }
 
-fn leak_str(s: String) -> &'static str {
-    Box::leak(s.into_boxed_str())
+/// `s`, leaked once however often it is asked for.
+pub(crate) fn leak_str(s: String) -> &'static str {
+    static SEEN: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+    let mut seen = SEEN.get_or_init(Mutex::default).lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(&known) = seen.get(s.as_str()) {
+        return known;
+    }
+    let new: &'static str = Box::leak(s.into_boxed_str());
+    seen.insert(new);
+    new
 }
 
 /// The fields of one struct literal, consumed by name.

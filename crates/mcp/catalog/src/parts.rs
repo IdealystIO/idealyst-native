@@ -26,7 +26,7 @@ use crate::{
 
 /// Every catalog slice as a list of `&'static` entries. See the module
 /// docs.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct CatalogParts {
     pub components: Vec<&'static ComponentEntry>,
     /// The props schemas component params join against when written

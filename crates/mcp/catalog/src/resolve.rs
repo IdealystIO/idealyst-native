@@ -241,6 +241,71 @@ impl ResolvedCatalog {
         Ok(cat)
     }
 
+    /// Build from entries in hand, whatever produced them: a source reader's
+    /// ([`crate::CatalogParts`]), with no JSON between.
+    pub fn build_from_parts(parts: crate::CatalogParts) -> Self {
+        // Every slice is named, so a new one can't be left out here.
+        let crate::CatalogParts {
+            components,
+            props_schemas: _,
+            primitives,
+            utilities,
+            macros,
+            states,
+            style_tokens,
+            stylesheets,
+            component_styles,
+            style_properties,
+            guides,
+            methods,
+            animations,
+            types,
+            values,
+            tools,
+            recipes,
+            scopes,
+            sdks,
+            icon_sets,
+            previews,
+            controls,
+            declarative,
+            declarative_verdicts,
+            choice_types,
+            declarative_sheets,
+            declarative_fns,
+            declarative_calls,
+        } = parts;
+        ResolvedCatalog {
+            primitives,
+            utilities,
+            macros,
+            states,
+            style_tokens,
+            stylesheets,
+            component_styles,
+            style_properties,
+            guides,
+            methods,
+            animations,
+            types,
+            values,
+            tools,
+            recipes,
+            scopes,
+            sdks,
+            icon_sets,
+            previews,
+            controls,
+            declarative,
+            declarative_verdicts,
+            choice_types,
+            declarative_sheets,
+            declarative_fns,
+            declarative_calls,
+            ..Self::build_from(components)
+        }
+    }
+
     /// The exported symbol of `entry`'s docs preview, in a catalog from a
     /// `previews` build (`idealyst docs`); `None` otherwise.
     pub fn component_preview(&self, entry: &ComponentEntry) -> Option<&'static str> {

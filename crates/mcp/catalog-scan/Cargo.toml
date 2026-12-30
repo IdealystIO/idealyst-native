@@ -29,3 +29,5 @@ quote = "1"
 syn = { version = "2", features = ["full", "visit", "extra-traits"] }
 # A declarative definition's component paths are rewritten after the scan.
 serde_json = { workspace = true }
+# The plan's errors say which `cargo` or `rustc` call failed.
+anyhow = { workspace = true }

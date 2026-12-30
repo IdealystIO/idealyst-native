@@ -446,7 +446,7 @@ struct ScannedCatalogSource {
 }
 
 fn scanned_catalog_source(projects: &[std::path::PathBuf]) -> Option<ScannedCatalogSource> {
-    let plan = match super::scan_plan::plan(projects) {
+    let plan = match catalog_scan::plan::plan(projects) {
         Ok(plan) => plan,
         Err(e) => {
             eprintln!("[idealyst mcp] cannot read the catalog from source ({e:#}); compiling it on each refresh instead");

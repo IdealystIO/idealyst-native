@@ -36,7 +36,7 @@
 //! the `--deps-only` extractor supplies everything outside it, and the
 //! members are read from source by running the catalog macros' own
 //! expansion over them (`catalog-scan`; planned by
-//! [`scan_plan`](super::scan_plan)). The extractor only rebuilds when the
+//! [`catalog_scan::plan`]). The extractor only rebuilds when the
 //! dependency graph changes, so a refresh after an edit costs a
 //! `cargo metadata`, a no-op `cargo build`, and a parse — not a build of
 //! the app. This is what `idealyst mcp` refreshes with. When the scan
@@ -267,7 +267,7 @@ fn watch_parent() {
 /// The catalog for `roots` with the workspace members read from source —
 /// `--scan` (see the module docs).
 pub fn scanned_catalog(roots: &[PathBuf]) -> Result<String> {
-    let plan = super::scan_plan::plan(roots).context("plan the source scan")?;
+    let plan = catalog_scan::plan::plan(roots).context("plan the source scan")?;
     let scanned = catalog_scan::scan(&plan.crates, &plan.macro_deps);
     for skipped in &scanned.skipped {
         eprintln!("[idealyst] catalog scan: {skipped}");
@@ -300,8 +300,8 @@ pub fn scanned_catalog(roots: &[PathBuf]) -> Result<String> {
 /// at `<target>/idealyst-mcp/catalog-deps-cache.json` keyed by their
 /// contents (and this CLI's version) and reused while they match.
 ///
-/// [`ScanPlan::deps_inputs`]: super::scan_plan::ScanPlan::deps_inputs
-fn dependency_catalog(roots: &[PathBuf], plan: &super::scan_plan::ScanPlan, refused: &[String]) -> Result<String> {
+/// [`ScanPlan::deps_inputs`]: catalog_scan::plan::ScanPlan::deps_inputs
+fn dependency_catalog(roots: &[PathBuf], plan: &catalog_scan::plan::ScanPlan, refused: &[String]) -> Result<String> {
     let build = || -> Result<String> {
         compiled_catalog(
             &super::catalog_wrapper::generate_deps_and(roots, refused).context("generate the dependency catalog wrapper")?,

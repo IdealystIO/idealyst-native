@@ -42,13 +42,21 @@
 //! inside function bodies (the walk reads module-level items), entries
 //! gated on a custom `--cfg` (see [`Cfg`]), and catalog macros reached
 //! through a proc macro other than the framework's.
+//!
+//! [`plan`] says which crates to read, from `cargo metadata`. A reader that
+//! keeps running and wants only the declarative components, of crates a full
+//! scan may refuse too, uses [`read`]: one crate at a time, changed files
+//! only.
 
 mod cfg;
 mod entries;
 mod imports;
 mod items;
 pub mod macro_rules;
+pub mod plan;
+pub mod read;
 
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -93,7 +101,7 @@ pub struct MacroCrate {
 
 /// Why a workspace cannot be scanned. The caller falls back to the
 /// compiled extractor and says why.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ScanError {
     pub file: PathBuf,
     pub line: usize,
@@ -208,7 +216,7 @@ pub fn scan(crates: &[ScanCrate], macro_deps: &[MacroCrate]) -> Scanned {
     for m in modules {
         by_crate[m.krate].push(m);
     }
-    let mut scanner = Scanner { crates, table, parts: CatalogParts::default() };
+    let mut scanner = Scanner { crates, table: OnceCell::from(table), macros: &|| unreachable!("the table is built"), parts: CatalogParts::default(), lenient: None };
     for (idx, mods) in by_crate.into_iter().enumerate() {
         let result = mods.into_iter().try_for_each(|module| {
             let ctx = Ctx { krate: idx, module_path: module.module_path, file: module.file, line: None, depth: 0 };
@@ -258,7 +266,7 @@ fn resolve_components(parts: &mut CatalogParts, imports: &imports::Imports) {
             *entry = Box::leak(Box::new(mcp_catalog::DeclarativeEntry {
                 module_path: entry.module_path,
                 name: entry.name,
-                json: Box::leak(def.to_string().into_boxed_str()),
+                json: entries::leak_str(def.to_string()),
             }));
         }
     }
@@ -279,7 +287,7 @@ fn resolve_calls(parts: &mut CatalogParts, imports: &imports::Imports) {
                 if marked.contains(&full) && mcp_catalog::call_paths(call, near).contains(&full) {
                     call
                 } else {
-                    &*Box::leak(format!("{}{full}", mcp_catalog::RESOLVED_CALL).into_boxed_str())
+                    entries::leak_str(format!("{}{full}", mcp_catalog::RESOLVED_CALL))
                 }
             })
             .collect();
@@ -330,7 +338,10 @@ fn crawl_file(
     match TokenStream::from_str(&text) {
         Ok(tokens) => {
             let items = items::split(tokens);
-            crawl_mods(idx, krate, file, &items, &module_path, &dir, &path_dir, out, skipped);
+            for child in child_mods(krate, &items, &module_path, &dir, &path_dir) {
+                let (file, dir) = child.locate();
+                crawl_file(idx, krate, &file, child.module_path, dir, out, skipped);
+            }
             out.push(Module { krate: idx, module_path, file: file.to_path_buf(), items });
         }
         Err(e) => {
@@ -339,7 +350,10 @@ fn crawl_file(
             // where its children are.
             let decls: Vec<TokItem> =
                 mod_decls_by_line(&text).iter().flat_map(|m| items::split(m.to_token_stream())).collect();
-            crawl_mods(idx, krate, file, &decls, &module_path, &dir, &path_dir, out, skipped);
+            for child in child_mods(krate, &decls, &module_path, &dir, &path_dir) {
+                let (file, dir) = child.locate();
+                crawl_file(idx, krate, &file, child.module_path, dir, out, skipped);
+            }
         }
     }
 }
@@ -369,26 +383,46 @@ fn mod_decls_by_line(text: &str) -> Vec<syn::Item> {
     items
 }
 
-/// Find the out-of-line `mod` declarations among `items` (descending into
-/// inline modules) and crawl their files.
+/// An out-of-line `mod name;`: its module path, and where its file is.
+#[derive(Debug, Clone)]
+struct ChildMod {
+    module_path: String,
+    at: ChildAt,
+}
+
+#[derive(Debug, Clone)]
+enum ChildAt {
+    /// `#[path = "…"]`: this file.
+    File(PathBuf),
+    /// `<dir>/<name>.rs` or `<dir>/<name>/mod.rs`.
+    Named { dir: PathBuf, name: String },
+}
+
+impl ChildMod {
+    /// Its file, and the directory its own children live in.
+    fn locate(&self) -> (PathBuf, PathBuf) {
+        match &self.at {
+            // A `#[path]` file owns its directory like a `mod.rs`.
+            ChildAt::File(f) => (f.clone(), f.parent().map(Path::to_path_buf).unwrap_or_default()),
+            ChildAt::Named { dir, name } => {
+                let flat = dir.join(format!("{name}.rs"));
+                let sub = dir.join(name);
+                (if flat.is_file() { flat } else { sub.join("mod.rs") }, sub)
+            }
+        }
+    }
+}
+
+/// The out-of-line `mod` declarations among `items`, descending into inline
+/// modules.
 ///
 /// `dir` is where an undecorated child `mod x;` lives (`dir/x.rs` or
 /// `dir/x/mod.rs`); `path_dir` is what a `#[path]` on it is relative to.
 /// They differ only at a non-`mod.rs` file's top level, where rustc
 /// resolves `#[path]` against the file's own directory but plain children
 /// against `<dir>/<file stem>/`.
-#[allow(clippy::too_many_arguments)]
-fn crawl_mods(
-    idx: usize,
-    krate: &ScanCrate,
-    file: &Path,
-    items: &[TokItem],
-    module_path: &str,
-    dir: &Path,
-    path_dir: &Path,
-    out: &mut Vec<Module>,
-    skipped: &mut Vec<ScanError>,
-) {
+fn child_mods(krate: &ScanCrate, items: &[TokItem], module_path: &str, dir: &Path, path_dir: &Path) -> Vec<ChildMod> {
+    let mut out = Vec::new();
     for item in items {
         let Kind::Mod { name, body } = item.kind() else { continue };
         let mut attrs = item.attrs.clone();
@@ -410,29 +444,18 @@ fn crawl_mods(
                 // Inside an inline module, `#[path]` resolves against the
                 // module directory, inline components included.
                 let inner = items::split(group.stream());
-                crawl_mods(idx, krate, file, &inner, &child_path, &child_dir, &child_dir, out, skipped);
+                out.extend(child_mods(krate, &inner, &child_path, &child_dir, &child_dir));
             }
             None => {
-                let (child_file, child_dir) = match path_attr {
-                    // A `#[path]` file owns its directory like a `mod.rs`.
-                    Some(p) => {
-                        let f = path_dir.join(p);
-                        let d = f.parent().map(Path::to_path_buf).unwrap_or_default();
-                        (f, d)
-                    }
-                    None => {
-                        let flat = dir.join(format!("{name}.rs"));
-                        if flat.is_file() {
-                            (flat, dir.join(&name))
-                        } else {
-                            (dir.join(&name).join("mod.rs"), dir.join(&name))
-                        }
-                    }
+                let at = match path_attr {
+                    Some(p) => ChildAt::File(path_dir.join(p)),
+                    None => ChildAt::Named { dir: dir.to_path_buf(), name },
                 };
-                crawl_file(idx, krate, &child_file, child_path, child_dir, out, skipped);
+                out.push(ChildMod { module_path: child_path, at });
             }
         }
     }
+    out
 }
 
 // ---------------------------------------------------------------------
@@ -453,22 +476,37 @@ struct MacroTable {
 }
 
 impl MacroTable {
+    fn new(crates: usize) -> Self {
+        MacroTable { defs: Vec::new(), trigger: Vec::new(), local: vec![HashMap::new(); crates], exported: HashMap::new() }
+    }
+
+    /// A `macro_rules!` of the scanned crate `krate`, named `crate_name`.
+    fn define(&mut self, krate: usize, crate_name: &str, name: String, body: TokenStream, exported: bool) {
+        let id = self.push(MacroDef::parse_or_broken(&name, body.clone(), "crate"));
+        self.local[krate].entry(name.clone()).or_default().push(id);
+        if exported {
+            let id = self.push(MacroDef::parse_or_broken(&name, body, crate_name));
+            self.exported.entry(crate_name.to_string()).or_default().entry(name).or_default().push(id);
+        }
+    }
+
     fn build(crates: &[ScanCrate], modules: &[Module], macro_deps: &[MacroCrate]) -> Self {
-        let mut t = MacroTable { defs: Vec::new(), trigger: Vec::new(), local: vec![HashMap::new(); crates.len()], exported: HashMap::new() };
+        let mut t = MacroTable::new(crates.len());
         for module in modules {
             let krate = &crates[module.krate];
             let mut found = Vec::new();
             collect_macro_defs(&module.items, Some(&krate.cfg), &mut found);
             for (name, body, exported) in found {
-                let id = t.push(MacroDef::parse_or_broken(&name, body.clone(), "crate"));
-                t.local[module.krate].entry(name.clone()).or_default().push(id);
-                if exported {
-                    let def = MacroDef::parse_or_broken(&name, body, &krate.name);
-                    let id = t.push(def);
-                    t.exported.entry(krate.name.clone()).or_default().entry(name).or_default().push(id);
-                }
+                t.define(module.krate, &krate.name, name, body, exported);
             }
         }
+        t.add_deps(macro_deps);
+        t.compute_triggers();
+        t
+    }
+
+    /// The `#[macro_export]`ed macros of `macro_deps`, read from their files.
+    fn add_deps(&mut self, macro_deps: &[MacroCrate]) {
         for dep in macro_deps {
             for file in rust_files(&dep.src_dir) {
                 let Ok(text) = std::fs::read_to_string(&file) else { continue };
@@ -482,13 +520,11 @@ impl MacroTable {
                     if !exported {
                         continue;
                     }
-                    let id = t.push(MacroDef::parse_or_broken(&name, body, &dep.name));
-                    t.exported.entry(dep.name.clone()).or_default().entry(name).or_default().push(id);
+                    let id = self.push(MacroDef::parse_or_broken(&name, body, &dep.name));
+                    self.exported.entry(dep.name.clone()).or_default().entry(name).or_default().push(id);
                 }
             }
         }
-        t.compute_triggers();
-        t
     }
 
     fn push(&mut self, def: MacroDef) -> usize {
@@ -649,9 +685,33 @@ fn attr_path_last(tokens: &TokenStream) -> Option<String> {
 
 struct Scanner<'a> {
     crates: &'a [ScanCrate],
-    table: MacroTable,
+    /// Built by `macros` when an item macro first needs it.
+    table: OnceCell<MacroTable>,
+    macros: &'a dyn Fn() -> MacroTable,
     parts: CatalogParts,
+    /// Set by [`read`]: keep going past what can't be read.
+    lenient: Option<Lenient>,
 }
+
+/// What a lenient scan passed over, instead of refusing the crate.
+#[derive(Default)]
+struct Lenient {
+    /// Items whose source is wrong: a component the macro refuses.
+    problems: Vec<ScanError>,
+    /// Items the scan can't reproduce, which the source has a right to.
+    skipped: Vec<ScanError>,
+    /// Whether an item macro was looked up in the table: the entries then
+    /// depend on macros defined elsewhere.
+    used_table: bool,
+}
+
+/// Item macros every crate may call that are nobody's catalog macro: not
+/// worth building the macro table for.
+const STD_ITEM_MACROS: &[&str] = &["thread_local", "compile_error", "include", "macro_rules", "collect", "submit"];
+
+/// The macros a lenient scan leaves alone: what they register has no part in
+/// a definition.
+const NOT_READ: &[&str] = &["recipe", "doc_scope", "idealyst_tool", "stylesheet"];
 
 #[derive(Clone)]
 struct Ctx {
@@ -688,7 +748,12 @@ impl Scanner<'_> {
             return Err(ctx.err(0, "macro expansion nests too deep"));
         }
         for item in items {
-            self.item(item, ctx)?;
+            if let Err(e) = self.item(item, ctx) {
+                match &mut self.lenient {
+                    Some(l) => l.skipped.push(e),
+                    None => return Err(e),
+                }
+            }
         }
         Ok(())
     }
@@ -734,6 +799,9 @@ impl Scanner<'_> {
                 _ => TokenStream::new(),
             };
             let line = attr.pound_token.span.start().line as u32;
+            if self.lenient.is_some() && NOT_READ.contains(&name.as_str()) {
+                return Ok(());
+            }
             let input = item.tokens();
             let out = match name.as_str() {
                 "component" => runtime_macros_expand::component(args, input),
@@ -743,6 +811,13 @@ impl Scanner<'_> {
                 "declarative_fn" => runtime_macros_expand::declarative_fn(args, input),
                 _ => unreachable!("ATTR_MACROS"),
             };
+            if let Some(l) = &mut self.lenient {
+                if let Some((at, message)) = read::compile_error(&out) {
+                    let at = if at == 0 { line as usize } else { at };
+                    l.problems.push(ScanError { file: ctx.file.clone(), line: at, message });
+                    return Ok(());
+                }
+            }
             return self.expansion(out, &ctx.inside(line));
         }
         // A type may derive both; each derive sees the item as written.
@@ -760,6 +835,10 @@ impl Scanner<'_> {
             return self.expansion(out, &ctx.inside(item.line));
         }
         if derives_token_theme(&item.attrs) {
+            if self.lenient.is_some() {
+                self.parts.style_tokens.extend(read::theme_marker(&item));
+                return Ok(());
+            }
             return Err(ctx.err(
                 item.line as usize,
                 "a `#[derive(Tokens)]` theme registers its tokens as a `StyleTokenSetEntry`, whose \
@@ -790,13 +869,22 @@ impl Scanner<'_> {
             return entries::add_submission(&expr, &site, &mut self.parts).map_err(|e| ctx.err(line as usize, e));
         }
         let inner = ctx.inside(line);
+        // `::runtime_core::…!` is the framework's own, in an expansion: what
+        // it registers is no component. Source seldom spells a macro so.
+        let left_alone = || path.leading_colon.is_some() || NOT_READ.contains(&name.as_str()) || STD_ITEM_MACROS.contains(&name.as_str());
+        if self.lenient.is_some() && left_alone() {
+            return Ok(());
+        }
         match name.as_str() {
             "recipe" => self.expansion(runtime_macros_expand::recipe(tokens), &inner),
             "doc_scope" => self.expansion(runtime_macros_expand::doc_scope(tokens), &inner),
             "stylesheet" => self.expansion(runtime_macros_expand::stylesheet(tokens), &inner),
             "component_styles" => self.expansion(runtime_macros_expand::component_styles(tokens), &inner),
             _ => {
-                let def = self.table.resolve(ctx.krate, self.crates, path).map_err(|e| ctx.err(line as usize, e))?;
+                if let Some(l) = &mut self.lenient {
+                    l.used_table = true;
+                }
+                let def = self.table.get_or_init(self.macros).resolve(ctx.krate, self.crates, path).map_err(|e| ctx.err(line as usize, e))?;
                 let Some(def) = def else { return Ok(()) };
                 let out = def.expand(tokens).map_err(|e| ctx.err(line as usize, e))?;
                 self.expansion(out, &inner)
