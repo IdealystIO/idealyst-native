@@ -255,6 +255,7 @@ pub struct Linked {
     public: HashMap<String, BTreeMap<String, String>>,
     /// Every function the source writes out, by the path it is declared at.
     declared: HashSet<String>,
+    names: Imports,
 }
 
 impl Linked {
@@ -269,6 +270,13 @@ impl Linked {
     /// isn't known to be private.
     pub fn is_private(&self, krate: &str, path: &str) -> bool {
         self.declared.contains(path) && self.public(krate, path).is_none()
+    }
+
+    /// The shortest path code outside its crate can name the type declared
+    /// at `path` by.
+    pub fn public_type(&self, path: &str) -> Option<String> {
+        let (module, name) = path.rsplit_once("::")?;
+        self.names.public_type(module.split("::").next()?, module, name)
     }
 }
 
@@ -286,7 +294,7 @@ pub fn link(crates: &[(&ScanCrate, &CrateRead)]) -> Linked {
     crate::resolve_calls(&mut parts, &imports);
     crate::resolve_components(&mut parts, &imports);
     let public = crates.iter().map(|(k, _)| (k.name.clone(), imports.public(&k.name))).collect();
-    Linked { parts, public, declared: imports.functions() }
+    Linked { parts, public, declared: imports.functions(), names: imports }
 }
 
 fn path_dir(file: &Path) -> PathBuf {

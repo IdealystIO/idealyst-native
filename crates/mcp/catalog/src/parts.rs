@@ -339,6 +339,32 @@ impl CatalogParts {
         self.extend(other);
     }
 
+    /// `entry`'s props, in declaration order: its props struct's fields (a
+    /// written one, or the one `#[component]` makes of inline props, which
+    /// keeps their docs), else its parameters.
+    pub fn props_of(&self, entry: &ComponentEntry) -> Vec<PropFieldSpec> {
+        let schema = |name: &str| {
+            crate::nearest_by_module(self.props_schemas.iter().copied().filter(|s| s.short_name == name), |s| s.module_path, entry.module_path)
+        };
+        let written = match entry.params {
+            [one] => schema(one.type_short_name),
+            _ => None,
+        };
+        let own = || schema(&format!("{}Props", entry.name)).filter(|s| s.module_path == entry.module_path);
+        match written.or_else(own) {
+            Some(s) => s
+                .fields
+                .iter()
+                .map(|f| PropFieldSpec { name: f.name, type_str: f.type_str, doc: f.doc, constraint: f.constraint })
+                .collect(),
+            None => entry
+                .params
+                .iter()
+                .map(|p| PropFieldSpec { name: p.name, type_str: p.type_str, doc: "", constraint: "" })
+                .collect(),
+        }
+    }
+
     /// The catalog document (schema version 2): every slice, each in its
     /// stable order, component params joined against
     /// [`props_schemas`](Self::props_schemas) — of the schemas with the

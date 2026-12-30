@@ -273,29 +273,55 @@ fn resolve_components(parts: &mut CatalogParts, imports: &imports::Imports) {
 }
 
 /// Rewrite each handler's call that its spelling doesn't identify (see
-/// [`imports`]).
+/// [`imports`]), in the list of what a component calls and in its
+/// definition.
 fn resolve_calls(parts: &mut CatalogParts, imports: &imports::Imports) {
     let marked: HashSet<String> = parts.declarative_fns.iter().map(|f| format!("{}::{}", f.module_path, f.name)).collect();
+    // `None`: the spelling says enough, or the scan can't follow it.
+    let resolved = |call: &str, near: &str| {
+        // A dotted name is a registered action's, not a path.
+        let full = (!call.contains('.')).then(|| imports.resolve(call, near)).flatten()?;
+        let said = marked.contains(&full) && mcp_catalog::call_paths(call, near).contains(&full);
+        (!said).then(|| format!("{}{full}", mcp_catalog::RESOLVED_CALL))
+    };
     for entry in parts.declarative_calls.iter_mut() {
         let near = entry.module_path;
-        let calls: Vec<&'static str> = entry
-            .calls
-            .iter()
-            .map(|&call| {
-                // A dotted name is a registered action's, not a path.
-                let Some(full) = (!call.contains('.')).then(|| imports.resolve(call, near)).flatten() else { return call };
-                if marked.contains(&full) && mcp_catalog::call_paths(call, near).contains(&full) {
-                    call
-                } else {
-                    entries::leak_str(format!("{}{full}", mcp_catalog::RESOLVED_CALL))
-                }
-            })
-            .collect();
+        let calls: Vec<&'static str> = entry.calls.iter().map(|&call| resolved(call, near).map_or(call, entries::leak_str)).collect();
         if calls[..] != *entry.calls {
             *entry = Box::leak(Box::new(mcp_catalog::DeclarativeCallsEntry {
                 module_path: entry.module_path,
                 name: entry.name,
                 calls: Box::leak(calls.into_boxed_slice()),
+            }));
+        }
+    }
+    fn calls(v: &mut serde_json::Value, resolved: &dyn Fn(&str) -> Option<String>, changed: &mut bool) {
+        use serde_json::Value;
+        match v {
+            Value::Array(a) => a.iter_mut().for_each(|x| calls(x, resolved, changed)),
+            Value::Object(o) => {
+                if let Some(Value::String(call)) = o.get_mut("call") {
+                    if let Some(full) = resolved(call) {
+                        *call = full;
+                        *changed = true;
+                    }
+                }
+                o.values_mut().for_each(|x| calls(x, resolved, changed));
+            }
+            _ => {}
+        }
+    }
+    for entry in parts.declarative.iter_mut().filter(|e| e.json.contains("\"call\"")) {
+        let Ok(mut def) = serde_json::from_str::<serde_json::Value>(entry.json) else { continue };
+        let mut changed = false;
+        if let Some(body) = def.get_mut("body") {
+            calls(body, &|call| resolved(call, entry.module_path), &mut changed);
+        }
+        if changed {
+            *entry = Box::leak(Box::new(mcp_catalog::DeclarativeEntry {
+                module_path: entry.module_path,
+                name: entry.name,
+                json: entries::leak_str(def.to_string()),
             }));
         }
     }

@@ -147,4 +147,46 @@ fn a_public_path_follows_re_exports_and_a_private_one_is_said_to_be() {
     for private in ["kit::parts::hidden::Hidden", "kit::open::Near"] {
         assert!(linked.is_private("kit", private), "{private}");
     }
+    // Types aren't read: one beside `card`, one imported by name, and one no
+    // public module holds.
+    let ty = |path: &str| linked.public_type(path);
+    assert_eq!(ty("kit::parts::card::CardTone").as_deref(), Some("kit::card::CardTone"));
+    assert_eq!(ty("kit::parts::all::Size").as_deref(), Some("kit::Size"));
+    assert_eq!(ty("kit::parts::hidden::Size"), None);
+}
+
+/// `pub use parts::chip::{Chip, ChipTone}` names a type the module doesn't
+/// open.
+#[test]
+fn a_type_re_exported_by_name_is_public() {
+    let k = krate("kit");
+    let files = Files::new(&[
+        ("lib.rs", "mod parts;\npub use parts::chip::{Chip, ChipTone};\n"),
+        ("parts/mod.rs", "pub mod chip;\n"),
+        ("parts/chip/mod.rs", &DOT.replace("Dot", "Chip")),
+    ]);
+    let read = files.read(&k, None);
+    let linked = link(&[(&k, &read)]);
+    assert_eq!(linked.public_type("kit::parts::chip::ChipTone").as_deref(), Some("kit::ChipTone"));
+    assert_eq!(linked.public_type("kit::parts::chip::Inner"), None);
+}
+
+/// A handler's imported function kept its bare name in the definition, so a
+/// design placing the component could not find what it calls.
+#[test]
+fn regression_a_definitions_handler_names_the_imported_function_it_calls() {
+    let k = krate("kit");
+    let files = Files::new(&[
+        ("lib.rs", "pub mod actions;\npub mod row;\n"),
+        ("actions/mod.rs", "#[declarative_fn]\npub fn save() {}\n"),
+        (
+            "row/mod.rs",
+            "use crate::actions::save;\n#[component(declarative)]\npub fn Row() -> Element { ui! { pressable(on_click = save()) } }\n",
+        ),
+    ]);
+    let read = files.read(&k, None);
+    let catalog = mcp_catalog::ResolvedCatalog::build_from_parts(link(&[(&k, &read)]).parts);
+    let row = catalog.entries().iter().find(|e| e.name == "Row").unwrap();
+    let def = catalog.declarative_definition(row).unwrap();
+    assert_eq!(def["body"][0]["props"]["on_click"]["call"], "kit::actions::save", "{def}");
 }

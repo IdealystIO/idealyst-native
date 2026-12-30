@@ -139,8 +139,43 @@ impl Imports {
     /// The functions another crate can name in `krate`, components included:
     /// the path each is declared at → the shortest path that names it.
     pub fn public(&self, krate: &str) -> BTreeMap<String, String> {
-        let root = vec![krate.to_string()];
         let mut out = BTreeMap::new();
+        self.each_public(krate, &mut |spelled, at, names| {
+            let mut public: Vec<&String> = names.public.iter().collect();
+            public.sort();
+            for name in public {
+                if let Some(item) = self.walk(at.to_vec(), std::slice::from_ref(name), 0, false) {
+                    out.entry(item.join("::")).or_insert_with(|| format!("{}::{name}", spelled.join("::")));
+                }
+            }
+        });
+        out
+    }
+
+    /// The shortest path another crate can name the type `name` by, declared
+    /// in the module `declared` of `krate`. Types aren't read (a macro makes
+    /// many of them), so one in a public module is taken to be public.
+    pub fn public_type(&self, krate: &str, declared: &str, name: &str) -> Option<String> {
+        let declared: Vec<String> = declared.split("::").map(str::to_string).collect();
+        let mut out = None;
+        self.each_public(krate, &mut |spelled, at, names| {
+            if out.is_some() {
+                return;
+            }
+            let imported = names.public.contains(name).then(|| names.uses.get(name)).flatten().is_some_and(|path| {
+                path.split_last().is_some_and(|(last, module)| last == name && self.module_at(at, module, 0).as_ref() == Some(&declared))
+            });
+            if at == declared.as_slice() || imported {
+                out = Some(format!("{}::{name}", spelled.join("::")));
+            }
+        });
+        out
+    }
+
+    /// Visit every module of `krate` another crate can name: how it is
+    /// spelled, and the module it is.
+    fn each_public(&self, krate: &str, visit: &mut dyn FnMut(&[String], &[String], &Names)) {
+        let root = vec![krate.to_string()];
         let mut seen: HashSet<Vec<String>> = HashSet::new();
         // The path as spelled, and the module it is. Shorter spellings come
         // first, and what a glob brings in is spelled as the glob's module.
@@ -155,20 +190,20 @@ impl Imports {
                     queue.push_front((spelled.clone(), m));
                 }
             }
+            visit(&spelled, &at, names);
             let mut public: Vec<&String> = names.public.iter().collect();
             public.sort();
             for name in public {
-                let mut as_named = spelled.clone();
-                as_named.push(name.clone());
                 let one = std::slice::from_ref(name);
-                if let Some(item) = self.walk(at.clone(), one, 0, false) {
-                    out.entry(item.join("::")).or_insert_with(|| as_named.join("::"));
-                } else if let Some(m) = self.module_at(&at, one, 0) {
-                    queue.push_back((as_named, m));
+                if self.walk(at.clone(), one, 0, false).is_none() {
+                    if let Some(m) = self.module_at(&at, one, 0) {
+                        let mut as_named = spelled.clone();
+                        as_named.push(name.clone());
+                        queue.push_back((as_named, m));
+                    }
                 }
             }
         }
-        out
     }
 
     /// Every function read, by the path it is declared at.

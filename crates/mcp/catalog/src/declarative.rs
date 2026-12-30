@@ -488,6 +488,55 @@ impl ResolvedCatalog {
         Some(v)
     }
 
+    /// The Rust types of a declarative component's choice props, as `(prop,
+    /// type name)`: what a definition's `{"choice": keys}` doesn't keep, and
+    /// a caller writing Rust needs ([`Self::choice_path`]).
+    pub fn declarative_choices(&self, entry: &ComponentEntry) -> Vec<(String, String)> {
+        let raw = self.declarative_entries().iter().find(|d| d.module_path == entry.module_path && d.name == entry.name);
+        let def: Value = raw.and_then(|r| serde_json::from_str(r.json).ok()).unwrap_or_default();
+        def["props"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| Some((p["name"].as_str()?.to_string(), p["type"]["choice_type"].as_str()?.to_string())))
+            .collect()
+    }
+
+    /// The path the choice type `name`, nearest `near`, is declared at: the
+    /// type whose keys [`Self::choice_keys`] gives. A framework enum's is the
+    /// author surface's (`runtime_core::TextAlign`).
+    pub fn choice_path(&self, name: &str, near: &str) -> Option<String> {
+        let own = crate::nearest_by_module(self.choice_types().iter().copied().filter(|c| c.name == name), |c| c.module_path, near);
+        let axis = || {
+            let styles = self.component_styles().iter().copied().filter(|s| s.axes.iter().any(|a| a.type_name == name));
+            crate::nearest_by_module(styles, |s| s.module_path, near).map(|s| s.module_path)
+        };
+        let framework = || FRAMEWORK_CHOICES.iter().any(|(n, _)| *n == name).then_some("runtime_core");
+        let module = own.map(|c| c.module_path).or_else(axis).or_else(framework)?;
+        Some(format!("{module}::{name}"))
+    }
+
+    /// `ty`, a type of the format as the macros write it (the placeholders
+    /// of the module docs), with choices and records filled in. `Err` names
+    /// a type the catalog doesn't know.
+    pub fn format_type(&self, mut ty: Value, near: &str) -> Result<Value, String> {
+        fn placeholder(v: &Value) -> Option<&str> {
+            match v {
+                Value::Object(o) => ["choice_type", "record_type"]
+                    .iter()
+                    .find_map(|k| o.get(*k).and_then(Value::as_str))
+                    .or_else(|| o.values().find_map(placeholder)),
+                Value::Array(a) => a.iter().find_map(placeholder),
+                _ => None,
+            }
+        }
+        self.resolve_types(&mut ty, near);
+        match placeholder(&ty) {
+            Some(name) => Err(name.to_string()),
+            None => Ok(ty),
+        }
+    }
+
     /// The keys of the choice type `name`, nearest `near`.
     pub fn choice_keys(&self, name: &str, near: &str) -> Option<Vec<String>> {
         if let Some(c) = crate::nearest_by_module(
@@ -661,27 +710,16 @@ impl ResolvedCatalog {
     /// The argument types of `f` in the format, choices and records
     /// filled in; the message names one the catalog can't resolve.
     pub fn declarative_fn_args(&self, f: &DeclarativeFnEntry) -> Result<Vec<Value>, String> {
-        fn placeholder(v: &Value) -> Option<&str> {
-            match v {
-                Value::Object(o) => ["choice_type", "record_type"]
-                    .iter()
-                    .find_map(|k| o.get(*k).and_then(Value::as_str))
-                    .or_else(|| o.values().find_map(placeholder)),
-                _ => None,
-            }
-        }
         f.args
             .iter()
             .map(|a| {
-                let mut ty: Value = serde_json::from_str(a.ty).map_err(|e| format!("`{}`'s argument `{}`: {e}", f.name, a.name))?;
-                self.resolve_types(&mut ty, f.module_path);
-                match placeholder(&ty) {
-                    Some(name) => Err(format!(
+                let ty: Value = serde_json::from_str(a.ty).map_err(|e| format!("`{}`'s argument `{}`: {e}", f.name, a.name))?;
+                self.format_type(ty, f.module_path).map_err(|name| {
+                    format!(
                         "`{}`'s argument `{}: {name}` has no model form: derive PropControl on an enum, IdealystSchema on a record",
                         f.name, a.name
-                    )),
-                    None => Ok(ty),
-                }
+                    )
+                })
             })
             .collect()
     }
