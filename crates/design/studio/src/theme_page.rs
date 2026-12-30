@@ -708,6 +708,8 @@ fn PageHead(
 /// A card's width, and the columns' least width.
 const CARD: f32 = 214.0;
 const CARD_SWATCH: f32 = 56.0;
+/// The border round a card's swatch row, and round each swatch's seat.
+const SWATCH_BORDER: f32 = 1.0;
 const COLUMN: f32 = 360.0;
 
 #[component]
@@ -811,9 +813,11 @@ fn ColorCard(
         width: Some(if phone { Length::Percent(48.0) } else { Length::Px(CARD) }.into()),
         ..Default::default()
     };
-    // Each part keeps the card's share; a phone's card is narrower than
-    // the parts add up to, and the seat clips them.
-    let part = if phone { CARD / 2.0 } else { CARD } / row.colors.len().max(1) as f32;
+    // Each part keeps the card's share, less the borders of the row and of
+    // its own seat. A phone's card is narrower than the parts add up to:
+    // the seats shrink and clip them.
+    let card_inside = if phone { CARD / 2.0 } else { CARD } - 2.0 * SWATCH_BORDER;
+    let part = card_inside / row.colors.len().max(1) as f32 - 2.0 * SWATCH_BORDER;
     let not_set = row.not_set.as_deref().map(|theme| (words.not_set)(theme));
     let note: Vec<String> = row.formula.iter().cloned().chain(row.was.iter().map(|w| (words.was)(w))).collect();
     let note = (!note.is_empty()).then(|| note.join(" · "));
@@ -906,7 +910,7 @@ stylesheet! {
             flex_direction: FlexDirection::Row,
             overflow: Overflow::Hidden,
             border_radius: t.radius.md(),
-            border_width: 1.0,
+            border_width: SWATCH_BORDER,
             border_color: t.color.border(),
         }
     }
@@ -916,7 +920,11 @@ stylesheet! {
     SwatchSeat<idea_ui::IdeaThemeRef> {
         base(t) {
             overflow: Overflow::Hidden,
-            border_width: 1.0,
+            // Shrinks below its block where a card is narrower than its
+            // swatches, keeping its own border in sight.
+            flex_shrink: 1.0,
+            min_width: Length::Px(0.0),
+            border_width: SWATCH_BORDER,
             border_color: t.color.border(),
         }
     }

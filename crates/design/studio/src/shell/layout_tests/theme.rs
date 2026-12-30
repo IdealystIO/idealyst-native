@@ -172,8 +172,7 @@ fn holder(laid: &Laid, a: u32, b: u32) -> u32 {
 }
 
 /// Whether `node` is drawn inside what holds it and the text `label`: it
-/// starts there and its middle is there. (A card's swatches, each with its
-/// border, run a few pixels past the card, which clips them.)
+/// starts there and its middle is there.
 fn assert_inside_row(laid: &Laid, node: u32, label: &str) {
     let text = find(&laid.h, laid.root, label).unwrap_or_else(|| panic!("{label:?} among {:?}", laid.all()));
     let (row, f) = (laid.frames[&holder(laid, node, text)], laid.frames[&node]);
@@ -215,6 +214,42 @@ fn regression_3868_3_an_alpha_swatch_lies_inside_its_row() {
             let checker = under.iter().find(|n| laid.parent.get(n) == Some(&seat)).expect("a checkerboard beside it");
             let (a, b) = (laid.frames[checker], laid.frames[&node]);
             assert_eq!((a.x, a.y, a.width, a.height), (b.x, b.y, b.width, b.height), "the colour covers it");
+        }
+    }
+}
+
+/// #4204: a two-mode card sized each swatch as its share of the card, so
+/// with the borders of the row and the seats the swatches ran past the card,
+/// which clipped the second one's right border.
+#[test]
+fn regression_4204_a_cards_swatches_fit_inside_it() {
+    for window in [DESKTOP, PHONE] {
+        let laid = lay_out_open(window, BRAND, listed, |_| {});
+        // The two modes' blocks of `color-surface`, each in its seat.
+        let seats: Vec<u32> = ["#FFFFFF", "#101010"]
+            .into_iter()
+            .map(|hex| {
+                let painted = matching(&laid, |_, style| {
+                    style.is_some_and(|r| {
+                        r.height == Some(Tokenized::Literal(Length::Px(56.0)))
+                            && r.background == Some(Tokenized::Literal(Color(hex.into())))
+                    })
+                });
+                assert_eq!(painted.len(), 1, "one block of {hex} at {window:?}");
+                laid.parent[&painted[0]]
+            })
+            .collect();
+        let row = laid.frames[&holder(&laid, seats[0], seats[1])];
+        let (first, second) = (laid.frames[&seats[0]], laid.frames[&seats[1]]);
+        // Inside the row's own border.
+        assert!(first.x >= row.x + 1.0 && first.x + first.width <= second.x + 0.01, "{window:?}: {first:?} {second:?} in {row:?}");
+        assert!(second.x + second.width <= row.x + row.width - 1.0 + 0.01, "{window:?}: {second:?} past {row:?}");
+        // Where the card is its full width, each block is whole in its seat.
+        if window == DESKTOP {
+            for seat in &seats {
+                let (seat, block) = (laid.frames[seat], laid.frames[&laid.h.children_of(*seat)[0]]);
+                assert!(block.x + block.width <= seat.x + seat.width - 1.0 + 0.01, "{block:?} clipped by {seat:?}");
+            }
         }
     }
 }

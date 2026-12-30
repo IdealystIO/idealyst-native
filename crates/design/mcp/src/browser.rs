@@ -865,10 +865,6 @@ mod tests {
         clear: bool,
     }
 
-    /// How far a theme card's swatches may run past it, hidden: a border
-    /// on each side of its two seats.
-    const CARD_CLIP: f64 = 4.0;
-
     /// The page's checkerboard, what is drawn over it, and their row: the
     /// first element around them whose text says `named`.
     fn over_checker(b: &mut Browser, named: &str) -> Result<Checked> {
@@ -954,10 +950,8 @@ mod tests {
         wait_for(&mut b, "!document.querySelector('img[alt=\"pixel.png\"]')&&document.body.innerText.includes('color-border')&&document.querySelector('img[src^=\"data:image/svg\"]')", "the theme page")?;
         settle(&mut b)?;
         let swatch = over_checker(&mut b, "color-border")?;
-        // The card's swatch row clips the two modes' borders at its end.
-        let clipped = Rect { w: swatch.row.w + CARD_CLIP, ..swatch.row };
         for part in [swatch.checker, swatch.over] {
-            assert!(part.w > 1.0 && part.h > 1.0 && part.inside(&clipped), "{part:?} outside its card: {swatch:?}");
+            assert!(part.w > 1.0 && part.h > 1.0 && part.inside(&swatch.row), "{part:?} outside its card: {swatch:?}");
         }
         assert!((swatch.over.x - swatch.checker.x).abs() <= SLACK && (swatch.over.y - swatch.checker.y).abs() <= SLACK, "{swatch:?}");
         // One card, not the whole page: its text names no other token.

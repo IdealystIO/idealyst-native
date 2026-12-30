@@ -11,6 +11,11 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A two-mode colour card on the studio's theme page holds its swatches**
+  (`design-studio`, unpublished; #4204). They ran up to 4 px past the card,
+  which hid the second one's right border. Package the preview again
+  (`crates/design/preview/package.sh`).
+
 - **`design_generate` types an app function's numbers without
   `--project-host`** (`design-mcp`; #4210). A whole number passed to a
   `u32` or `i32` argument was written `3.0`, so the generated module didn't
