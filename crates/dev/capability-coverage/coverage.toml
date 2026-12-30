@@ -651,6 +651,24 @@ status = "na"
 reason = "a portal is an ordinary node here: release_subtree frees it and its content (tests/portal.rs an_unmounted_portal_is_released_with_its_content)"
 
 [[allow]]
+method = "PortalOps::restore_focus"
+backends = ["linux", "windows", "gpu"]
+status = "gap"
+reason = "focus doesn't return to the row when a presented screen closes (docs/accessibility.md, Focus and Back around presented screens)"
+
+[[allow]]
+method = "PortalOps::save_focus"
+backends = ["linux", "windows", "gpu"]
+status = "gap"
+reason = "the saving half of PortalOps::restore_focus"
+
+[[allow]]
+method = "PortalOps::set_portal_on_back"
+backends = ["web", "macos", "ios", "linux", "windows", "gpu"]
+status = "na"
+reason = "only Android sends the system Back to a portal; elsewhere a portal hears Escape, which is on_dismiss"
+
+[[allow]]
 method = "PresenceOps::apply_presence"
 backends = ["linux", "windows"]
 status = "gap"
