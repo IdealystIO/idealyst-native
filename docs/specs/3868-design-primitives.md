@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.14.0 |
+| Version | 0.14.1 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
@@ -3214,7 +3214,7 @@ pixel; otherwise they are noted for a separate change.
 | WP-L1 | in `crates/ui/idea-ui-layout/src/`: FieldGrid, FieldGridRow, Toolbar, DialogFooter, SheetHeading, BadgeDot, BadgeCount | none: no `styles` prop, tone or state |
 | WP-L2 | in `crates/ui/idea-ui-layout/src/`: FlowStepRow, MenuHeading, LiveMenuLabel | StateMessage, HelpHint and CrumbChevron stay Rust: their glyph colour is code |
 | WP-U1 | `stack`, `center`, `spacer`, `divider`; `card` after WP-Y2 | Card's tone tint. `grid`, `surface`, `typography` and `list` stay Rust: gap rows |
-| WP-U2 | `spinner`, `link`; `avatar` after WP-Y2; `tag` and `chip` after WP-Y2 and a data form of `Adornment` | Link needs `LinkTarget`'s keys (#4242), and a live label would start naming its pressable. `Adornment` as data changes a public type, so it needs a decision (rule 1). `alert`, `progress`, `skeleton`, `icon`, `image` and `breadcrumbs` stay Rust: gap rows. `pop_in` isn't a component |
+| WP-U2 | `spinner`, `link`; `avatar` after WP-Y2; `tag` and `chip` after WP-Y2 and a data form of `Adornment` | `link` stays Rust: a live label would start naming its pressable (gap row). `Adornment` as data changes a public type, so it needs a decision (rule 1). `alert`, `progress`, `skeleton`, `icon`, `image` and `breadcrumbs` stay Rust: gap rows. `pop_in` isn't a component |
 | WP-U3 | none today: `button`, `icon_button`, `segmented_control`, `radio`, `pagination` and `slider` stay Rust | WP-Y2 gives Button and IconButton their fills, but `bind_to` is a public `Ref` prop; Radio and Pagination take a `Signal`; Slider handles a drag; SegmentedControl's options hold `Adornment` |
 | WP-U4 | none today: `modal`, `textarea` and `toast` stay Rust | Modal's sheet sizing and slide; toast timers |
 
@@ -3422,9 +3422,9 @@ runs the existing tests of the crates it touches.
 | WP-R3 (#4030) | done (added in 0.5.0) | e425326a9, f2ece4f4b, 871b90bce |
 | WP-V3 (#3909) | done (added in 0.4.0): event-free definitions compile; deviations recorded as the 0.6.2 rules (13); reviewed: rework in WP-R4 | c9bc82790, 838292dd8, 81cdafa7c |
 | WP-L1 (#4246) | done (added in 0.9.0, D-70). Deviations: it adds a crate outside idea-ui, and the snapshot harness moves here from WP-U1; the check also compares Chromium pictures drawn by the web backend (Nicho, 2026-12-30). Prop docs of inline props weren't in the catalog, fixed in #4280 | 55d7c681c, a114fcf29, a58b3ad12, fc025512a |
-| WP-L2 (#4290) | done (added in 0.10.0, D-76): FlowStepRow, MenuHeading, LiveMenuLabel. StateMessage, HelpHint and CrumbChevron stay Rust (gap rows) | 95f576531, 405db04ad |
+| WP-L2 (#4290) | done (added in 0.10.0, D-76): FlowStepRow, MenuHeading, LiveMenuLabel. StateMessage, HelpHint and CrumbChevron stay Rust (gap rows). BottomInset moved after #4242 | 95f576531, 405db04ad |
 | WP-U1 (#3887) | center, spacer, divider done. stack stays Rust (D-77); card waits for WP-Y2 | da4f381dc |
-| WP-U2 (#3888) | spinner done (D-78). link waits for #4242; avatar, tag and chip for WP-Y2 | da4f381dc |
+| WP-U2 (#3888) | spinner done (D-78). link stays Rust (a live-labelled action would gain a name; gap row); avatar, tag and chip wait for WP-Y2 | da4f381dc |
 | WP-K, WP-L, WP-U3, WP-U4 | not started; WP-U3 and WP-U4 have no component that can move today (10.2) | |
 | WP-X1 (#4077) | done: regions, with deprecated slot names; reviewed ready | a4b4d7d81 |
 | WP-X2 (#4078) | done: `Event<T>`, `handler!`, preview control and remote codec; reviewed: rework in WP-R5 | 26bc1580e, dd7c1062c, 2a39c83ea |
@@ -5369,3 +5369,5 @@ manager to confirm.
 - 0.14.0 (2026-12-30): the studio lists dependency crates' components. Added
   D-86, S-9 and T-29's point 9; changed UI-2, UI-13, UI-14 and WP-X8a.
   Recorded Nicho's go for WP-X8c (D-85, 12.0).
+- 0.14.1 (2026-12-30): #4242 is fixed. BottomInset is declarative; `link`
+  is tried and stays Rust (10.2, 12.0).

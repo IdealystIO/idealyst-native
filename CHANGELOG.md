@@ -83,6 +83,10 @@ releases.
   are all choice types now, and the eight of them that had no
   `IntoValue` got one.
 
+- **`BottomInset` is declarative** (`idea-ui-layout` patch). Nothing about it
+  changes. `Link` was tried and stays Rust
+  ([why](docs/declarative-gaps.md)).
+
 - **`Center`, `Spacer`, `Divider` and `Spinner` are declarative** (`idea-ui`
   major; #3887, #3888). The design tools can read them as data. Their look and
   `ui!` calls are unchanged. Each function now takes its props as parameters,

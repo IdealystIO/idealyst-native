@@ -125,6 +125,8 @@ fn spinner() {
     );
 }
 
+/// Link is still Rust (docs/declarative-gaps.md): these are what its rewrite
+/// has to match.
 #[test]
 fn link() {
     fn noop() -> Option<Rc<dyn Fn()>> {

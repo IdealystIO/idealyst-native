@@ -1,7 +1,7 @@
 //! [`BottomInset`] — the last thing a scroller holds, so its content
 //! ends clear of the bottom safe area.
 
-use runtime_core::{component, stylesheet, ui, Element, FlexDirection, SafeAreaSides};
+use runtime_core::{component, component_styles, ui, Element, FlexDirection, SafeAreaSides};
 
 /// The bottom safe area's height, as a block (rule `safe-areas`). Put it
 /// LAST inside a scroller that reaches the screen's bottom edge: the
@@ -17,17 +17,19 @@ use runtime_core::{component, stylesheet, ui, Element, FlexDirection, SafeAreaSi
 ///     BottomInset()
 /// }
 /// ```
-#[component]
+#[component(declarative)]
 pub fn BottomInset() -> Element {
-    ui! { view(style = BottomInsetSeat(), safe_area = SafeAreaSides::BOTTOM) {} }
+    ui! { view(style = BottomInsetStyles::root(), safe_area = SafeAreaSides::BOTTOM) {} }
 }
 
-stylesheet! {
-    // Never squeezed: its whole height is the inset.
-    BottomInsetSeat<idea_ui::IdeaThemeRef> {
-        base(_t) {
-            flex_direction: FlexDirection::Column,
-            flex_shrink: 0.0,
+component_styles! {
+    BottomInset<idea_ui::IdeaThemeRef> {
+        // Never squeezed: its whole height is the inset.
+        slot root {
+            base(_t) {
+                flex_direction: FlexDirection::Column,
+                flex_shrink: 0.0,
+            }
         }
     }
 }
