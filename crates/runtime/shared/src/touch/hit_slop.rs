@@ -22,10 +22,9 @@
 //!   `min_hit_size` on that axis, at least 0 and at most
 //!   [`MAX_HIT_REACH_PX`]. Only absolute lengths count; `Percent`, `Auto`,
 //!   `FitContent` and `Full` are 0.
-//! - **Own box first.** A press inside any slop view's own box is never
-//!   moved: the ordinary hit test decides. If the point has an owner, slop
-//!   applies only to views inside that owner, so a small button inside a
-//!   pressable row beats the row.
+//! - **Own box first.** A view's own box beats another view's slop. If the
+//!   point has an owner, slop applies only to views inside that owner, so a
+//!   small button inside a pressable row beats the row.
 //! - **Non-owners don't block.** Text, images and plain views over the
 //!   point don't stop slop, unless they cover the view itself (see the
 //!   probe point below).
@@ -199,15 +198,18 @@ pub struct SlopPress<N> {
 /// ordinary hit test decides (also when nothing is under `p` at all).
 ///
 /// Asks for candidates first and returns early when none's tap area
-/// covers `p`, or when `p` is inside any candidate's own box. Then the
+/// covers `p`; a candidate whose own box holds `p` is left out. Then the
 /// ordinary hit test, and the covering candidates nearest first: the first
 /// in the hit's layer, inside the point's owner if it has one, not clipped
 /// at `p`, and the owner at its probe point.
 pub fn resolve<T: HitSlopTree>(tree: &T, p: TouchPoint) -> Option<SlopPress<T::Node>> {
     let mut covering: Vec<(SlopCandidate<T::Node>, f32)> = Vec::new();
     for c in tree.candidates(p) {
+        // On its own box a view needs no slop. The others stay in the
+        // running: this one may be a row around them, scrolled out of view
+        // or covered. The owner check below keeps a pressable box's press.
         if c.own.contains(p) {
-            return None;
+            continue;
         }
         if c.slop.reach(c.own).contains(p) {
             let d = c.own.distance_to(p);
@@ -423,6 +425,31 @@ mod tests {
         // 5 px right of the button, on the row.
         let press = resolve(&t, pt(375.0, 125.0)).expect("the button takes it");
         assert_eq!(press.node, btn);
+    }
+
+    /// The row's own box holds the point, and it has slop of its own. That
+    /// must not end the search: the button inside it still wins.
+    #[test]
+    fn regression_a_row_with_its_own_slop_does_not_turn_off_its_buttons_slop() {
+        let mut t = page();
+        let row = t.add(Fake::owner(Some(0), rect(0.0, 100.0, 400.0, 50.0), Some(slop(10.0))));
+        let btn = t.add(Fake::owner(Some(row), rect(340.0, 110.0, 30.0, 30.0), Some(slop(10.0))));
+        assert_eq!(resolve(&t, pt(375.0, 125.0)).expect("the button takes it").node, btn);
+        // Away from the button the row keeps its own press.
+        assert_eq!(resolve(&t, pt(200.0, 125.0)), None);
+    }
+
+    /// A button scrolled out of view still has a box, and it can hold the
+    /// point. Nobody can press it there, so it must not block a neighbour.
+    #[test]
+    fn regression_a_scrolled_out_button_does_not_turn_off_a_visible_ones_slop() {
+        let mut t = page();
+        let mut scroller = Fake::view(Some(0), rect(0.0, 100.0, 400.0, 300.0));
+        scroller.clips = true;
+        let sc = t.add(scroller);
+        t.add(Fake::owner(Some(sc), rect(100.0, 60.0, 30.0, 30.0), Some(slop(10.0))));
+        let header = t.add(Fake::owner(Some(0), rect(60.0, 60.0, 30.0, 30.0), Some(slop(20.0))));
+        assert_eq!(resolve(&t, pt(105.0, 75.0)).expect("the header button takes it").node, header);
     }
 
     #[test]

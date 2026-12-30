@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Approved, 2026-12-30 |
-| Version | 0.2.0 |
+| Version | 0.2.1 |
 | Author | Hit slop coordinator session (Opus), 2026-12-30 |
 | LumiTask | [#3956](https://lumitask.app/lumi/idealyst/t/3956); later backends [#4298](https://lumitask.app/lumi/idealyst/t/4298) |
 | Design | None needed: nothing is drawn |
@@ -181,8 +181,8 @@ No database. The new `StyleRules` fields, placed right after
   pub fn resolve<T: HitSlopTree>(tree: &T, p: TouchPoint) -> Option<SlopPress<T::Node>>;
   ```
 
-  `resolve` asks for candidates first and returns early when none covers
-  `p` or `p` is inside its own box. Then `hit_at(p)`, sort (BR-5), and for
+  `resolve` asks for candidates first, leaves out any whose own box holds
+  `p`, and returns early when none of the rest covers `p`. Then `hit_at(p)`, sort (BR-5), and for
   each: same layer (BR-8), owner absent or an ancestor (BR-3), not clipped
   (BR-6), and `hit_at(probe).owner == node` (BR-7). All rects and points
   share one space, in logical px. `HitRect` contains its top and left
@@ -494,3 +494,5 @@ everything against this spec and asks Nicho before T-14 and T-16.
 - 0.1.1 2026-12-30: Nicho answered Q-1 (D-6).
 - 0.2.0 2026-12-30: approved by the manager. Checkbox and Radio added (D-6,
   API-6, T-17, WP-5).
+- 0.2.1 2026-12-30: API-2 clarified. A candidate whose own box holds the
+  point is left out; it doesn't end the search, which would break BR-3.

@@ -2758,7 +2758,7 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 ### Added
 
 - **Style fields for a tap area past the box** (`runtime-shared`,
-  `runtime-core`, `runtime-vocabulary`, `runtime-macros-expand`,
+  `runtime-vocabulary`, `runtime-macros-expand`,
   `runtime-macros-declarative`, `design-model`, `wire`, `dev-client`,
   `dev-server`: minor; #3956). `StyleRules` gains `hit_slop_top`,
   `hit_slop_right`, `hit_slop_bottom`, `hit_slop_left` and `min_hit_size`
