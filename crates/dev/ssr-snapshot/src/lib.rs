@@ -11,6 +11,12 @@
 //! rules. Rules are printed in the order of the page's CSS, because that
 //! order decides which of two equal selectors wins.
 //!
+//! Two things that change nothing on screen are left out, because a rewrite
+//! may add or drop them: a rule with no declarations, and a `<div>` whose
+//! only attribute is `style="display: contents"` (the anchor a live branch
+//! hangs from; it has no box). The anchor's children are printed in its
+//! place.
+//!
 //! A class no rule names is printed as it is: it may be a hook something
 //! else reads. Token values stay `var(--name)`, so one theme is enough.
 
@@ -30,21 +36,26 @@ pub fn snapshot(page: &RenderedPage) -> String {
 pub fn snapshot_parts(html: &str, css: &str) -> String {
     let rules = parse_css(css);
     let mut out = String::new();
-    let mut depth = 0usize;
+    // Whether each open tag was printed: an anchor's is not, and doesn't
+    // indent its children.
+    let mut open_tags: Vec<bool> = Vec::new();
     let mut rest = html;
     while !rest.is_empty() {
-        let indent = "  ".repeat(depth);
+        let indent = "  ".repeat(open_tags.iter().filter(|printed| **printed).count());
         if let Some(close) = rest.strip_prefix("</") {
-            depth = depth.checked_sub(1).expect("a closing tag has an opening one");
+            open_tags.pop().expect("a closing tag has an opening one");
             rest = &close[close.find('>').expect("a closing tag ends") + 1..];
         } else if let Some(open) = rest.strip_prefix('<') {
             let end = tag_end(open);
             let tag = &open[..end];
             rest = &open[end + 1..];
             let name = tag.split(' ').next().unwrap_or(tag);
-            write_node(&mut out, &indent, name, tag, &rules);
+            let printed = tag != ANCHOR;
+            if printed {
+                write_node(&mut out, &indent, name, tag, &rules);
+            }
             if !VOID.contains(&name) {
-                depth += 1;
+                open_tags.push(printed);
             }
         } else {
             let end = rest.find('<').unwrap_or(rest.len());
@@ -52,9 +63,12 @@ pub fn snapshot_parts(html: &str, css: &str) -> String {
             rest = &rest[end..];
         }
     }
-    assert_eq!(depth, 0, "every node is closed");
+    assert!(open_tags.is_empty(), "every node is closed");
     out
 }
+
+/// The tag of an element with no box and nothing else on it.
+const ANCHOR: &str = "div style=\"display: contents\"";
 
 /// The elements the SSR serializer writes without a closing tag.
 const VOID: [&str; 6] = ["img", "input", "br", "hr", "meta", "link"];
@@ -81,7 +95,7 @@ fn write_node(out: &mut String, indent: &str, name: &str, tag: &str, rules: &[Ru
         out.push_str(&format!(" class=\"{}\"", unruled.join(" ")));
     }
     out.push_str(">\n");
-    for rule in rules.iter().filter(|r| classes.iter().any(|c| r.names(c))) {
+    for rule in rules.iter().filter(|r| !r.body.is_empty() && classes.iter().any(|c| r.names(c))) {
         let selector = classes.iter().fold(rule.selector.clone(), |s, c| replace_class(&s, c));
         let at = rule.at.as_ref().map(|at| format!("{at} ")).unwrap_or_default();
         out.push_str(&format!("{indent}  | {at}{selector} {{ {} }}\n", rule.body));
@@ -212,5 +226,24 @@ mod tests {
     fn a_class_without_rules_and_a_longer_class_are_told_apart() {
         let out = snapshot_parts("<div class=\"a12 hook\"><img src=\"a>b\"></div>", CSS);
         assert_eq!(out, "<div class=\"hook\">\n  | & { width: 1px }\n  <img src=\"a>b\">\n");
+    }
+
+    /// A rewrite to a style axis leaves empty arms, and one that decides a
+    /// branch at build drops its anchor. Neither shows on screen.
+    #[test]
+    fn an_empty_rule_and_a_boxless_anchor_do_not_show() {
+        let plain = snapshot_parts("<p class=\"a1\">Hi</p>", CSS);
+        let css = format!("{CSS} @media (min-width: 9px) {{ .a1 {{ }} }}");
+        assert_eq!(plain, snapshot_parts("<div style=\"display: contents\"><p class=\"a1\">Hi</p></div>", &css));
+        // Anything more on the wrapper is something to see.
+        for wrapper in ["style=\"display: contents\" id=\"x\"", "style=\"display: block\"", "style=\"display: contents\" class=\"a1\""] {
+            assert_ne!(plain, snapshot_parts(&format!("<div {wrapper}><p class=\"a1\">Hi</p></div>"), &css), "{wrapper}");
+        }
+    }
+
+    /// A class whose only rule is empty is not a hook: a rule names it.
+    #[test]
+    fn a_class_with_only_an_empty_rule_prints_nothing() {
+        assert_eq!(snapshot_parts("<p class=\"e\"></p>", ".e{}"), "<p>\n");
     }
 }
