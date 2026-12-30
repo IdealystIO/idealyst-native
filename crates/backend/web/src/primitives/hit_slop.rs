@@ -238,20 +238,27 @@ impl HitSlopTree for Dom<'_> {
 
     fn clipped_at(&self, n: &El, p: TouchPoint) -> bool {
         let Some(win) = web_glue::dom::window() else { return false };
-        let mut cur = n.0.parent_element();
-        while let Some(el) = cur {
-            if let Ok(Some(style)) = win.get_computed_style(&el) {
+        let clips = |el: &Element| {
+            win.get_computed_style(el).ok().flatten().is_some_and(|style| {
                 let ox = style.get_property_value("overflow-x").unwrap_or_default();
                 let oy = style.get_property_value("overflow-y").unwrap_or_default();
-                if policy::clips(&ox, &oy) {
-                    let r = el.get_bounding_client_rect();
-                    let inside = HitRect::new(r.x() as f32, r.y() as f32, r.width() as f32, r.height() as f32).contains(p);
-                    if !inside {
-                        return true;
-                    }
+                policy::clips(&ox, &oy)
+            })
+        };
+        let root = self.doc.document_element().map(El);
+        // The viewport takes the root's `overflow`, or `<body>`'s when the
+        // root has none, and neither box clips. On a page that scrolls,
+        // their boxes end above most of its content.
+        let body = self.doc.body().map(|b| El(b.unchecked_into())).filter(|_| !root.as_ref().is_some_and(|r| clips(&r.0)));
+        let mut cur = n.0.parent_element().map(El);
+        while let Some(at) = cur.filter(|at| root.as_ref() != Some(at)) {
+            if body.as_ref() != Some(&at) && clips(&at.0) {
+                let r = at.0.get_bounding_client_rect();
+                if !HitRect::new(r.x() as f32, r.y() as f32, r.width() as f32, r.height() as f32).contains(p) {
+                    return true;
                 }
             }
-            cur = el.parent_element();
+            cur = at.0.parent_element().map(El);
         }
         false
     }
@@ -448,7 +455,7 @@ fn on_pointer_end(s: &Rc<Shared>, e: Event, cancelled: bool) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
@@ -463,7 +470,7 @@ mod tests {
 
     wasm_bindgen_test_configure!(run_in_browser);
 
-    fn doc() -> Document {
+    pub(crate) fn doc() -> Document {
         web_glue::dom::window().unwrap().document().unwrap()
     }
 
@@ -473,7 +480,7 @@ mod tests {
 
     /// A bubbling, cancelable event of `class` at (`x`, `y`) for pointer 1:
     /// what a browser sends for a primary press, minus its trust.
-    fn synth(class: &str, ty: &str, x: f64, y: f64, extra: &[(&str, JsValue)]) -> Event {
+    pub(crate) fn synth(class: &str, ty: &str, x: f64, y: f64, extra: &[(&str, JsValue)]) -> Event {
         let init = web_glue::js::Object::new();
         let base = [
             ("bubbles", JsValue::from(true)),
@@ -491,7 +498,7 @@ mod tests {
         web_glue::dom::new_event(class, ty, &init).expect("construct event")
     }
 
-    fn fire(target: &Element, ev: &Event) -> bool {
+    pub(crate) fn fire(target: &Element, ev: &Event) -> bool {
         let t: web_glue::dom::EventTarget = target.clone().unchecked_into();
         t.dispatch_event(ev).expect("dispatch");
         ev.default_prevented()
@@ -511,19 +518,19 @@ mod tests {
         fire(target, &synth("MouseEvent", "click", rx, ry, &extra));
     }
 
-    fn tap(x: f64, y: f64) {
+    pub(crate) fn tap(x: f64, y: f64) {
         tap_from(x, y, x, y, &[]);
     }
 
     /// A page: `#app` pinned to the top-left, 400 px square, so every point
     /// the tests press is over it, and the backend that listens.
-    struct Page {
-        backend: WebBackend,
-        app: Element,
+    pub(crate) struct Page {
+        pub(crate) backend: WebBackend,
+        pub(crate) app: Element,
     }
 
     impl Page {
-        fn new() -> Page {
+        pub(crate) fn new() -> Page {
             crate::tests::install_mount();
             let mut backend = WebBackend::new("#app");
             // The reset (with the hit-slop `@property` rules) lives in the
@@ -536,7 +543,7 @@ mod tests {
 
         /// Absolutely position `el` in `#app` at the given box, with
         /// `extra` CSS (the hit-slop custom properties).
-        fn place(&self, el: &Node, x: f64, y: f64, w: f64, h: f64, extra: &str) -> Element {
+        pub(crate) fn place(&self, el: &Node, x: f64, y: f64, w: f64, h: f64, extra: &str) -> Element {
             let el: Element = el.clone().unchecked_into();
             let _ = el.set_attribute(
                 "style",
@@ -546,7 +553,7 @@ mod tests {
             el
         }
 
-        fn pressable(&mut self, x: f64, y: f64, w: f64, h: f64, extra: &str) -> (Element, Rc<Cell<u32>>) {
+        pub(crate) fn pressable(&mut self, x: f64, y: f64, w: f64, h: f64, extra: &str) -> (Element, Rc<Cell<u32>>) {
             let n = Rc::new(Cell::new(0));
             let n2 = n.clone();
             let node = self.backend.create_pressable_impl(Rc::new(move || n2.set(n2.get() + 1)), &Default::default());
@@ -554,7 +561,7 @@ mod tests {
         }
     }
 
-    const SLOP: &str = "--iy-hit-min:44px;";
+    pub(crate) const SLOP: &str = "--iy-hit-min:44px;";
 
     /// UC-1. A 28 px pressable with a 44 px minimum is pressed from 6 px
     /// below it (its tap area reaches 8 px each way): it fires once, wears
@@ -849,6 +856,24 @@ mod tests {
         assert_eq!(n.get(), 0, "below the container: nothing");
         tap(84.0, 146.0);
         assert_eq!(n.get(), 1, "on the control's own box, inside the container, it is pressed as always");
+    }
+
+    /// Bug: on a page whose `<body>` has an `overflow` and scrolls, controls
+    /// below the body's own box had no tap area. The viewport takes that
+    /// `overflow`; the body's box clips nothing.
+    #[wasm_bindgen_test]
+    fn hit_slop_regression_a_scrolling_page_does_not_clip_at_the_body_box() {
+        let mut page = Page::new();
+        let (_el, n) = page.pressable(100.0, 100.0, 28.0, 28.0, SLOP);
+        let body: Element = doc().body().unwrap().unchecked_into();
+        let before = body.get_attribute("style");
+        let _ = body.set_attribute("style", "overflow-x:hidden;height:50px");
+        tap(114.0, 134.0);
+        let _ = match &before {
+            Some(style) => body.set_attribute("style", style),
+            None => body.remove_attribute("style"),
+        };
+        assert_eq!(n.get(), 1, "the press is below the body's box and still on the page");
     }
 
     /// UC-6. Something that covers the control at its probe point keeps its
