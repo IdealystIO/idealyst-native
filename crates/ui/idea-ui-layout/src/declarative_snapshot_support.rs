@@ -20,9 +20,31 @@ pub(crate) fn render(name: &str, build: impl Fn() -> Element) -> String {
     format!("== {name}\n{}\n", ssr_snapshot::snapshot(&page))
 }
 
-/// One line a mounted node: its id, kind and text. A node that is rebuilt
-/// gets a new id; a reactive hole draws nothing, so its children are
-/// written in its place.
+/// The mounted nodes' ids in `out`, renumbered in the order they first
+/// appear. A node keeps its number while it lives and a rebuilt one gets a
+/// new one; the ids the unwritten anchors take don't show (D-71).
+pub(crate) fn renumber(out: &str) -> String {
+    let mut seen: Vec<&str> = Vec::new();
+    let mut numbered = String::new();
+    for line in out.lines() {
+        let node = line.trim_start();
+        match node.split_once(' ').filter(|(id, _)| id.starts_with('n')) {
+            Some((id, rest)) => {
+                let at = seen.iter().position(|s| *s == id).unwrap_or_else(|| {
+                    seen.push(id);
+                    seen.len() - 1
+                });
+                let indent = &line[..line.len() - node.len()];
+                numbered.push_str(&format!("{indent}#{at} {rest}\n"));
+            }
+            None => numbered.push_str(&format!("{line}\n")),
+        }
+    }
+    numbered
+}
+
+/// One line a mounted node: its id, kind and text. A reactive hole draws
+/// nothing, so its children are written in its place.
 pub(crate) fn write_live(h: &host_mock::Harness, node: u32, depth: usize, out: &mut String) {
     let line = h.live_tree(node);
     let head = line.lines().next().unwrap_or_default().to_string();

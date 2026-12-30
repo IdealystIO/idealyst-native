@@ -465,7 +465,7 @@ mod tests {
 #[cfg(test)]
 mod declarative_snapshots {
     use super::*;
-    use crate::declarative_snapshot_support::{check, render, write_live};
+    use crate::declarative_snapshot_support::{check, render, renumber, write_live};
 
     #[test]
     fn menu_heading() {
@@ -499,6 +499,6 @@ mod declarative_snapshots {
                 write_live(&h, root, 0, &mut out);
             }
         }
-        check("menu_heading_live.txt", &out);
+        check("menu_heading_live.txt", &renumber(&out));
     }
 }

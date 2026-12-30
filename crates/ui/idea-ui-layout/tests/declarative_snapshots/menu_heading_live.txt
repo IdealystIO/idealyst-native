@@ -1,13 +1,13 @@
 == None
-n0 view
+#0 view
 == Some("One")
-n0 view
-  n2 text "One"
+#0 view
+  #1 text "One"
 == Some("Two")
-n0 view
-  n2 text "Two"
+#0 view
+  #1 text "Two"
 == None
-n0 view
+#0 view
 == Some("Three")
-n0 view
-  n3 text "Three"
+#0 view
+  #2 text "Three"
