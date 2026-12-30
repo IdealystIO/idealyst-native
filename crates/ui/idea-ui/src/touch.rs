@@ -1,11 +1,20 @@
 //! Minimum touch target for interactive controls — mobile-first.
 //!
-//! Every tap target on a phone should be at least
+//! A tap target on a phone should be at least
 //! [`MIN_TOUCH_TARGET_PX`] on each side: Apple's HIG asks for 44 pt, WCAG
 //! 2.5.5 for 44 CSS px (Material's 48 dp is the same guideline, rounded
 //! for its 8 dp grid). A control's natural size is set by its padding and
-//! type scale, which suits a pointer but lands well under that on a phone
-//! — a `size::Md` Button is ~33 pt tall.
+//! type scale, which suits a pointer but lands well under that on a phone.
+//!
+//! # Which controls have the floor
+//!
+//! - both sides: a labelled `Checkbox`, `Radio` or `Switch` row,
+//!   `Pagination`'s cells and a `Field`'s adornment buttons;
+//! - height alone: a `Field`'s input, `Select`'s trigger and options,
+//!   `Menu` rows, pressable `List` rows and `SegmentedControl`'s track.
+//!
+//! `Button` and `IconButton` have none: the floor grows the real box, which
+//! moves the layout around it. Both are their `size` step at every width.
 //!
 //! [`touch_target`] adds the floor to a component slot through the style
 //! system's responsive overlays, so it premints (`@media` on web, the
@@ -33,12 +42,12 @@
 //! # Opting out
 //!
 //! - One instance: pass [`no_touch_target`] as the slot override, e.g.
-//!   `styles = ButtonSlotStyles::default().root(no_touch_target())` — the
+//!   `styles = CheckboxSlotStyles::default().row(no_touch_target())` — the
 //!   override layer wins over the base at every width. A slot floored by
 //!   height alone ([`touch_target_height`]: list and menu rows, `Field`'s
 //!   input) takes [`no_touch_target_height`] instead.
 //! - App-wide, one component: restyle its base,
-//!   `ButtonStyles::restyle(|s| { s.root().base(|_| no_touch_target()); })`.
+//!   `CheckboxStyles::restyle(|s| { s.row().base(|_| no_touch_target()); })`.
 //! - A different floor (48 dp): restyle the base with your own
 //!   `min_width` / `min_height`. The release overlay still frees it at
 //!   [`touch_target_release`] and up.

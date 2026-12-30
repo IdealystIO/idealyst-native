@@ -11,6 +11,18 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **`Button` and `IconButton` are their natural size on a phone**
+  (`idea-ui` minor; #4297). Both were floored at 44 × 44 below `md` by
+  growing the real box, which moved the layout around them. Neither is now,
+  at any size or variant, so on a phone a button is as tall as on a desktop
+  and so is its tap area: `IconButton` is 24/32/48. This includes the ones
+  other components are built from, such as a calendar's month chevrons.
+  Checkbox, radio, switch, field, list, select, menu, pagination and
+  segmented control keep the floor. To put it back at boot:
+  `ButtonStyles::restyle(|s| idea_ui::touch::touch_target(&mut s.root()))`,
+  and the same on `IconButtonStyles`. The design server's platform guide
+  (`mcp-design-server` patch) says so.
+
 - **A link opens only a web, mail or phone URL by default**
   (`runtime-shared`, `runtime-vocabulary`, `css`, `backend-web`,
   `backend-ssr`, `backend-email`, `url-opener`, `markdown`; #4250). A link's

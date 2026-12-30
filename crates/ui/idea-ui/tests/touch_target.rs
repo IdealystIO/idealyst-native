@@ -1,17 +1,15 @@
-//! CrewForge report (idea-ui 16.1, A6): a labelled Button could not reach a
-//! 44 pt tap target on a phone. `size::Lg` is ~42 pt, the default `Md`
-//! measured 23–26 pt at a 390 pt viewport, the root slot override has no
-//! breakpoint arm, and a wrapper can't stretch a non-block Button.
+//! The phone tap-target floor (`idea_ui::touch`): a `Checkbox` row keeps
+//! it, `Button` and `IconButton` don't have it.
 //!
-//! The fix floors Button's box at `MIN_TOUCH_TARGET_PX` on the `Xs` base
-//! and releases it at `TOUCH_TARGET_RELEASE` (`Md`) — `idea_ui::touch`.
-//! These tests pin both halves of the realization:
+//! The floor sits on a slot's `Xs` base and releases at
+//! `TOUCH_TARGET_RELEASE` (`Md`). These tests pin both halves of the
+//! realization on a floored control:
 //!
 //! - **native** (host-mock, which resolves `__bp_*` overlays against the
-//!   viewport at apply time, like every non-CSS backend): the pressable's
-//!   applied rules carry the 44 px floor at a 390 px viewport and `auto`
-//!   at 1024 px, and re-apply when the viewport crosses `Md`;
-//! - **web premint**: the dumped CSS carries the floor on the root's base
+//!   viewport at apply time, like every non-CSS backend): the row's applied
+//!   rules carry the 44 px floor at a 390 px viewport and `auto` at
+//!   1024 px, and re-apply when the viewport crosses `Md`;
+//! - **web premint**: the dumped CSS carries the floor on the row's base
 //!   class and an `@media (min-width: 768px)` rule releasing it.
 
 use std::cell::RefCell;
@@ -20,8 +18,11 @@ use std::rc::Rc;
 use host_mock::Harness;
 use idea_theme::testing::with_test_world;
 use idea_ui::touch::{no_touch_target, MIN_TOUCH_TARGET_PX};
-use idea_ui::{install_idea_theme, light_theme, Button, ButtonSlotStyles, ButtonStyles};
-use runtime_core::{ui, Element, Length, StyleRules, Tokenized, ViewportSize};
+use idea_ui::{
+    install_idea_theme, light_theme, Button, ButtonStyles, Checkbox, CheckboxSlotStyles, CheckboxStyles, IconButton,
+    IconButtonSize,
+};
+use runtime_core::{signal, ui, Element, Length, StyleRules, Tokenized, ViewportSize};
 
 const PHONE: ViewportSize = ViewportSize { width: 390.0, height: 844.0 };
 const DESKTOP: ViewportSize = ViewportSize { width: 1024.0, height: 768.0 };
@@ -61,48 +62,48 @@ fn literal(v: &Option<Tokenized<Length>>) -> Option<Length> {
     }
 }
 
-/// The (min_width, min_height) of the last style applied to the Button's
-/// box — the only node in these trees that sets `min_height` at all.
+/// The (min_width, min_height) of the last style applied to the Checkbox's
+/// row — the only node in these trees that sets `min_height` at all.
 fn last_box_minimums(applied: &Applied) -> (Option<Length>, Option<Length>) {
     let applied = applied.borrow();
     let rules = applied
         .iter()
         .rev()
         .find(|r| r.min_height.is_some())
-        .expect("the Button box applies a min_height at every breakpoint");
+        .expect("the Checkbox row applies a min_height at every breakpoint");
     (literal(&rules.min_width), literal(&rules.min_height))
 }
 
-fn save_button() -> Element {
-    ui! { Button(label = "Save details") }
+fn remember_me() -> Element {
+    ui! { Checkbox(label = Some("Remember me".to_string()), value = signal(false)) }
 }
 
 #[test]
-fn regression_button_meets_44pt_touch_target_at_phone_width() {
-    let (_h, realized, applied) = mount(PHONE, save_button);
+fn checkbox_row_keeps_the_44pt_floor_at_phone_width() {
+    let (_h, realized, applied) = mount(PHONE, remember_me);
     let floor = Length::Px(MIN_TOUCH_TARGET_PX);
     assert_eq!(
         last_box_minimums(&applied),
         (Some(floor), Some(floor)),
-        "at 390 px (Xs) the Button box is floored at the 44 pt tap target"
+        "at 390 px (Xs) the Checkbox row is floored at the 44 pt tap target"
     );
     drop(realized);
 }
 
 #[test]
-fn button_keeps_natural_size_at_desktop_width() {
-    let (_h, realized, applied) = mount(DESKTOP, save_button);
+fn checkbox_row_keeps_natural_size_at_desktop_width() {
+    let (_h, realized, applied) = mount(DESKTOP, remember_me);
     assert_eq!(
         last_box_minimums(&applied),
         (Some(Length::Auto), Some(Length::Auto)),
-        "from Md up the floor releases to the initial `auto` — the Button is its natural size"
+        "from Md up the floor releases to the initial `auto` — the row is its natural size"
     );
     drop(realized);
 }
 
 #[test]
 fn touch_target_follows_the_viewport_across_md() {
-    let (h, realized, applied) = mount(PHONE, save_button);
+    let (h, realized, applied) = mount(PHONE, remember_me);
     set_viewport(&h, DESKTOP);
     assert_eq!(last_box_minimums(&applied).1, Some(Length::Auto), "growing past Md releases the floor");
     set_viewport(&h, PHONE);
@@ -120,7 +121,7 @@ fn touch_target_follows_the_viewport_across_md() {
 #[test]
 fn regression_touch_target_release_follows_the_apps_breakpoint() {
     const SM_TABLET: ViewportSize = ViewportSize { width: 700.0, height: 900.0 };
-    let (h, realized, applied) = mount(SM_TABLET, save_button);
+    let (h, realized, applied) = mount(SM_TABLET, remember_me);
     assert_eq!(
         last_box_minimums(&applied).1,
         Some(Length::Px(MIN_TOUCH_TARGET_PX)),
@@ -129,9 +130,9 @@ fn regression_touch_target_release_follows_the_apps_breakpoint() {
     h.world.enter(|| idea_ui::touch::set_touch_target_release(runtime_core::Breakpoint::Sm));
     // A remount composes with the new release.
     drop(realized);
-    let (_h, realized, applied) = mount(SM_TABLET, save_button);
+    let (_h, realized, applied) = mount(SM_TABLET, remember_me);
     assert_eq!(last_box_minimums(&applied).1, Some(Length::Auto), "released from Sm up");
-    let (_h2, realized2, applied2) = mount(PHONE, save_button);
+    let (_h2, realized2, applied2) = mount(PHONE, remember_me);
     assert_eq!(
         last_box_minimums(&applied2).1,
         Some(Length::Px(MIN_TOUCH_TARGET_PX)),
@@ -141,20 +142,61 @@ fn regression_touch_target_release_follows_the_apps_breakpoint() {
 }
 
 #[test]
-fn no_touch_target_opts_one_button_out() {
+fn no_touch_target_opts_one_checkbox_out() {
     let (_h, realized, applied) = mount(PHONE, || {
         ui! {
-            Button(
-                label = "Compact",
-                styles = ButtonSlotStyles::default().root(no_touch_target()),
+            Checkbox(
+                label = Some("Compact".to_string()),
+                value = signal(false),
+                styles = CheckboxSlotStyles::default().row(no_touch_target()),
             )
         }
     });
     assert_eq!(
         last_box_minimums(&applied),
         (Some(Length::Auto), Some(Length::Auto)),
-        "the root override wins over the Xs floor"
+        "the row override wins over the Xs floor"
     );
+    drop(realized);
+}
+
+/// Every minimum any node of the tree was styled with.
+fn minimums(applied: &Applied) -> Vec<(Option<Length>, Option<Length>)> {
+    applied
+        .borrow()
+        .iter()
+        .filter(|r| r.min_width.is_some() || r.min_height.is_some())
+        .map(|r| (literal(&r.min_width), literal(&r.min_height)))
+        .collect()
+}
+
+/// `Button` and `IconButton` grew to 44 × 44 on a phone, which moved the
+/// layout around them. Neither sets a minimum now, at any size.
+#[test]
+fn button_and_icon_button_get_no_44pt_floor_on_a_phone() {
+    let builds: [fn() -> Element; 4] = [
+        || ui! { Button(label = "Save details") },
+        || ui! { IconButton(glyph = "x".to_string()) },
+        || ui! { IconButton(glyph = "x".to_string(), size = IconButtonSize::Sm) },
+        || ui! { IconButton(glyph = "x".to_string(), size = IconButtonSize::Lg) },
+    ];
+    for build in builds {
+        let (_h, realized, applied) = mount(PHONE, build);
+        assert!(!applied.borrow().is_empty(), "the control was styled");
+        assert_eq!(minimums(&applied), vec![], "no tap-target floor at 390");
+        drop(realized);
+    }
+}
+
+/// The floor stays available to an app that wants it on its buttons.
+#[test]
+fn an_app_can_add_the_floor_back_to_button() {
+    let (_h, realized, applied) = mount(PHONE, || {
+        ButtonStyles::restyle(|s| idea_ui::touch::touch_target(&mut s.root()));
+        ui! { Button(label = "Save details") }
+    });
+    let floor = Some(Length::Px(MIN_TOUCH_TARGET_PX));
+    assert_eq!(last_box_minimums(&applied), (floor, floor));
     drop(realized);
 }
 
@@ -164,11 +206,10 @@ fn no_touch_target_opts_one_button_out() {
 fn touch_target_premints_as_base_rule_plus_md_media_release() {
     with_test_world(|| {
         install_idea_theme(light_theme());
-        let classes = ButtonStyles::root()
-            .raw("tone", "primary")
+        let classes = CheckboxStyles::row()
             .into_style_application()
             .preminted_class_list()
-            .expect("the Button root premints");
+            .expect("the Checkbox row premints");
         let base = classes.split(' ').next().expect("a base class").to_string();
         let css = premint_dump::dump_all_css();
         let base_rule = css
@@ -177,7 +218,7 @@ fn touch_target_premints_as_base_rule_plus_md_media_release() {
             .unwrap_or_else(|| panic!("no base rule for .{base}"));
         assert!(
             base_rule.contains("min-width: 44px") && base_rule.contains("min-height: 44px"),
-            "the base (Xs) rule floors the box: {base_rule}"
+            "the base (Xs) rule floors the row: {base_rule}"
         );
         let md = runtime_core::breakpoints().md_min;
         let release = format!("@media (min-width: {md}px) {{ .{base} {{ min-width: auto; min-height: auto }} }}");

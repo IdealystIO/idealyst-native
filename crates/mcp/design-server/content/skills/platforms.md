@@ -62,7 +62,8 @@ report it, don't patch around it in the app.
   hover: row actions that appear on hover also need a visible affordance
   (an overflow `IconButton`) on touch. `Tooltip` falls back to long-press;
   never put essential information only in a tooltip.
-- **Touch targets ≥ 44pt.** `IconButton` is 24/32/48 (`size` Sm/Md/Lg); in
+- **Touch targets ≥ 44pt.** `IconButton` is 24/32/48 (`size` Sm/Md/Lg) and
+  `Button` is its padding and type, on a phone too: neither is floored. In
   toolbars and lists that a finger hits, use `IconButtonSize::Lg` on
   `Coarse` pointers or pad the slot. `Field` (48) and `Tabs` (40, in a
   padded bar) are fine.

@@ -20,11 +20,10 @@
 //! `dimmed` arms. Every combination ships as build-time CSS, so applying a
 //! style is a class lookup.
 //!
-//! On phones the box is at least 44 × 44 pt whatever its `size`
-//! ([`touch_target`](crate::touch::touch_target): the floor sits on the
-//! `Xs` base and releases at `Md`, or where the app's
-//! `set_touch_target_release` puts it). Opt one button out with
-//! `styles = ButtonSlotStyles::default().root(no_touch_target())`.
+//! The box is its `size` step's natural size at every width: Button has
+//! no phone tap-target floor ([`crate::touch`] lists the controls that do).
+//! An app that wants one adds it at boot:
+//! `ButtonStyles::restyle(|s| idea_ui::touch::touch_target(&mut s.root()))`.
 //!
 //! `accessibility_label` renames the button for screen readers and robot
 //! queries without changing the drawn label — a glyph-only `"⌫"` key
@@ -193,9 +192,6 @@ component_styles! {
 /// The box's `(tone, variant)` fills and their hover/press feedback, for
 /// every registered tone.
 fn root_tone_variants(s: &mut SlotRestyle<'_, ButtonStyles>) {
-    // The phone tap-target floor: ≥ 44 pt at `Xs`/`Sm`, natural size from
-    // `Md` up. No `size` arm sets `min_*`, so the floor holds for every size.
-    crate::touch::touch_target(s);
     let tones = semantic_tones();
     // A button is a control: `outlined` rests on the theme's control
     // fill (`variant::control_recipes`).
@@ -291,9 +287,8 @@ pub struct ButtonProps {
     /// on transparent: a secondary button reads as a control on any
     /// surface.
     pub variant: ButtonVariant,
-    /// Padding/font scale (Sm, Md, Lg). Default Md. On phones (`Xs`/`Sm`
-    /// breakpoints) every size is floored at a 44 pt tap target — see
-    /// [`crate::touch`] for the rule and the opt-out.
+    /// Padding/font scale (Sm, Md, Lg). Default Md. The same at every
+    /// width: Button has no phone tap-target floor ([`crate::touch`]).
     pub size: ButtonSize,
     /// Corner shape (Sm, Md, Lg, Pill). Default Pill: a button is fully
     /// round unless it asks for corners.
@@ -503,6 +498,7 @@ pub fn Button(props: &ButtonProps) -> Element {
             // (same presence) updates in place. Presence changes are the
             // `switch` scrutinee's job (`IconData` isn't `PartialEq`).
             let icon_node = |slot: &Reactive<Option<IconData>>| -> Element {
+                // idealyst-lint-disable-next-line prefer-ui-macro -- the builder gets `.data()` and `.color()` conditionally below
                 let mut el = icon(slot.get().expect("icon slot is Some in this arm"))
                     .with_style(ButtonStyles::icon().values(&values).overridden(styles.icon.as_ref()));
                 if !slot.is_static() {
@@ -533,6 +529,7 @@ pub fn Button(props: &ButtonProps) -> Element {
             let mut children: Vec<Element> = Vec::with_capacity(3);
             // Loading takes the leading slot (a spinner) in place of the icon.
             if loading {
+                // idealyst-lint-disable-next-line prefer-ui-macro -- `.color()` applies only when there is a foreground
                 let ai = activity_indicator().size(ActivityIndicatorSize::Small);
                 children.push(match fg.clone() {
                     Some(c) => ai.color(c.resolve()).into_element(),
@@ -551,6 +548,7 @@ pub fn Button(props: &ButtonProps) -> Element {
             }
 
             let on_click_for_p = on_click.clone();
+            // idealyst-lint-disable-next-line prefer-ui-macro -- `ui!` has no pressable tag
             let mut bound = runtime_core::pressable(children, move || (on_click_for_p)())
                 .activation(activation)
                 .with_style(make_style(row_layout, block, disabled).overridden(styles.root.as_ref()));
@@ -1187,6 +1185,7 @@ mod tests {
         with_test_world(|| {
             theme();
             let ovr = StyleRules {
+                // idealyst-lint-disable-next-line theme-only -- a test override that must differ from any theme colour
                 background: Some(Tokenized::Literal(Color("#ffffff".into()))),
                 ..Default::default()
             };
@@ -1342,6 +1341,7 @@ mod tests {
                         x: 0.0,
                         y: 2.0,
                         blur: 8.0,
+                        // idealyst-lint-disable-next-line theme-only -- a test recipe's own shadow
                         color: Tokenized::Literal(Color("rgba(0,0,0,0.2)".into())),
                     }),
                     ..Default::default()
@@ -1424,26 +1424,12 @@ mod tests {
         resolve_style(&app)
     }
 
-    fn min_size(rules: &StyleRules) -> (Option<Length>, Option<Length>) {
-        let lit = |v: &Option<Tokenized<Length>>| v.as_ref().map(|t| t.resolve());
-        (lit(&rules.min_width), lit(&rules.min_height))
-    }
-
-    /// Everything but the touch floor — what must not change across widths.
-    fn without_min_size(rules: &StyleRules) -> StyleRules {
-        StyleRules { min_width: None, min_height: None, ..rules.clone() }
-    }
-
-    // CrewForge A6: a labelled Button was 23–26 pt tall at a 390 pt phone
-    // viewport, and even `size::Lg` (~42 pt) missed the 44 pt tap target.
-    // Every size is floored at `MIN_TOUCH_TARGET_PX` on `Xs` and `Sm`, and
-    // released to its natural size from `Md` up with nothing else changed.
+    // The box has no phone tap-target floor: no size sets a minimum at any
+    // width, so a phone lays it out as a desktop does.
     #[test]
-    fn regression_button_touch_target_floor_on_phones_only() {
-        use crate::touch::MIN_TOUCH_TARGET_PX;
+    fn button_has_no_touch_floor_at_any_width() {
         with_test_world(|| {
             theme();
-            let floor = Some(Length::Px(MIN_TOUCH_TARGET_PX));
             for size in [ButtonSize::Sm, ButtonSize::Md, ButtonSize::Lg] {
                 let (_, app) = pressable_parts(Button(&ButtonProps {
                     label: Reactive::Static("Add item".into()),
@@ -1451,26 +1437,8 @@ mod tests {
                     ..Default::default()
                 }));
                 let xs = at(&app, &[]);
-                assert_eq!(min_size(&xs), (floor, floor), "Xs floors {size:?} at the tap target");
-                let sm = at(&app, &["__bp_sm"]);
-                assert_eq!(min_size(&sm), (floor, floor), "Sm (large phones) keeps the floor for {size:?}");
-                for overlays in [
-                    &["__bp_sm", "__bp_md"][..],
-                    &["__bp_sm", "__bp_md", "__bp_lg"],
-                    &["__bp_sm", "__bp_md", "__bp_lg", "__bp_xl"],
-                ] {
-                    let wide = at(&app, overlays);
-                    assert_eq!(
-                        min_size(&wide),
-                        (Some(Length::Auto), Some(Length::Auto)),
-                        "{overlays:?}: the floor releases for {size:?}"
-                    );
-                    assert_eq!(
-                        without_min_size(&wide),
-                        without_min_size(&xs),
-                        "{overlays:?}: the touch floor is the only thing that varies with width"
-                    );
-                }
+                assert!(xs.min_width.is_none() && xs.min_height.is_none(), "Xs: no minimum for {size:?}");
+                assert_eq!(*at(&app, &["__bp_sm", "__bp_md"]), *xs, "{size:?} is the same at every width");
             }
         });
     }

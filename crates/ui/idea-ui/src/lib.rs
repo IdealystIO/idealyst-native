@@ -114,8 +114,9 @@ pub mod recipes;
 #[doc(hidden)]
 pub mod test_support;
 pub mod theme;
-/// The phone tap-target floor (`MIN_TOUCH_TARGET_PX`, `touch_target`)
-/// interactive controls apply at the `Xs`/`Sm` breakpoints.
+/// The phone tap-target floor (`MIN_TOUCH_TARGET_PX`, `touch_target`) form
+/// controls and rows apply at the `Xs`/`Sm` breakpoints. `Button` and
+/// `IconButton` don't.
 pub mod touch;
 mod theme_runtime;
 
