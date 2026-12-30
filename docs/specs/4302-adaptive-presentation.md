@@ -3,10 +3,10 @@
 | | |
 |---|---|
 | Status | Approved |
-| Version | 0.2.0 |
+| Version | 0.3.0 |
 | Author | Adaptive presentation spec session (Opus), 2026-12-30 |
 | LumiTask | [#4302](https://lumitask.app/lumi/idealyst/t/4302) |
-| Design | Pending design (UI-1 to UI-3) |
+| Design | Section 5, UI-1 to UI-3. [Mockups](https://claude.ai/artifact/JLoQ6YMFMCxPsohAfeh5Ak), private to Nicho |
 | Estimate | About 8 h of agent time (WP-1 2.5, WP-2 1.5, WP-3 2, WP-4 2), builds and tests included, plus 1.5 h review. Device checks need Nicho's Mac and are extra. |
 
 ## 1 Summary
@@ -416,23 +416,216 @@ aren't fixed here.
 
 ## 5 Design
 
-Filled by the design agent. Pending design.
+Mockups: [Adaptive presentation mockups][mock], private to Nicho until he
+shares them. The first frame works: open rows, change the edge, lock Back.
+Where a frame and this text differ, this text wins.
+
+[mock]: https://claude.ai/artifact/JLoQ6YMFMCxPsohAfeh5Ak
+
+**These are defaults (D-5).** The core draws nothing. A route can use a
+presenter below as it is, change its options, or pass its own
+`Presenter::new`. Nothing here is a rule for an author's own presenter.
+
+Parts marked (Q-n) follow the pick in that question in section 9.
+
+**What an author can change**
+
+| Option | Modal | Sheet | Full screen | Drawer | Inline |
+|---|---|---|---|---|---|
+| Size | `width` 640, `max_height` 720 | the `surface` slot's `max_width`, 560 | none, it fills | `size`: 480 wide or 420 tall | `size`: 400 wide or 320 tall |
+| Place | `presentation`: `Centered` (default) or `Top` | bottom | fills | `Edge` | `Edge` |
+| `scrim`, on | yes | yes | has none | yes | has none |
+| `outside_press`, on | yes | yes | nothing outside | yes | has none |
+| `header`, on | yes | yes | yes | yes | yes |
+| `close_label`, `back_label` | yes | yes | yes | yes | yes |
+| `styles`, by slot | `surface`, `header`, `backdrop` | same | `surface`, `header` | `surface`, `header`, `backdrop` | `surface`, `header` |
+
+Sizes are logical px. An option a presenter lacks is left out of its options
+type, not ignored. Colours, radii and spacing are theme tokens, so an app's
+theme restyles all five, in light and dark, with no option set.
+
+**The header row**, the same in all five (Q-4)
+
+- Order: back arrow, the screen's `header_left`, title, the screen's
+  `header_right`, close. The title takes the free width.
+- Back arrow: only while `depth` is above 1. Close: always.
+- Back and close are `IconButton`, `variant::Ghost`, `IconButtonSize::Md`
+  (32 px), with lucide `ARROW_LEFT` and `X`.
+- Title: `Typography`, `typography_kind::H3`, one line, ending in an
+  ellipsis when it doesn't fit.
+- The screen's buttons: `Button`, `variant::Ghost`, small, showing the
+  label, or the icon's name when there is no label, as `StackHeader` does.
+- At least 56 px tall. Padding `spacing.md` above and below, `spacing.lg` at
+  the sides, gap `spacing.sm`. Background `color.surface`, with a 1 px
+  `color.border` line under it.
+- It sits above the outlet and never scrolls. It is part of the surface's
+  content, not `Modal`'s `header` section, because it can come and go
+  between entries while the surface is open.
+- With `hide_header(true)` on the shown screen, or `header` off, there is no
+  row and no line, and the outlet starts at the surface's top edge. The
+  screen then draws its own way out with `inject::<Presented>()`. The docs
+  say so, since iOS has no Escape key and a full screen has no outside.
+
+The outlet takes all the height that is left. A presenter adds no padding
+around it: the screen brings its own gutters, as it does when pushed.
+
+**States every presenter shares**
+
+| State | What it shows |
+|---|---|
+| One entry | Title and close |
+| Several entries | Back arrow, title and close. Title and buttons change with the entry. No transition between entries |
+| Back locked | Back and close keep their place, disabled (dimmed). Outside presses, Escape and Android Back do nothing. The screen's own buttons still work |
+| Header hidden | No row. The screen fills the surface |
+| Long content | The outlet scrolls under the fixed header. The surface doesn't grow |
+| Short or empty content | The surface keeps its size, with `color.surface` below the content |
+| Loading | The surface opens at full size at once with the route's title. The screen draws its own skeleton or spinner |
+| Error, not found, no permission | The screen's own message, inside the surface. Header and close still work |
+| No title | The space stays blank and close stays at the end. The dialog or region has no name |
+| Closing | The last content stays while the exit plays and takes no presses |
+| Mounted by a crossing or a link | At rest in its first frame, with no enter (Q-1) |
+
+**Actions every presenter shares**
+
+| Control | Calls | Then |
+|---|---|---|
+| Close | `Presented::dismiss` | The surface closes, the URL is the base's, focus returns (BR-19) |
+| Back arrow | `Presented::back` | The entry before it shows |
+| Escape | `Presented::dismiss` | As close, once menus inside have closed (BR-13) |
+| Outside press, modal and drawer | `Presented::dismiss` | As close. With `outside_press` off it does nothing |
+| Android Back | `Presented::back` (Q-2) | One entry pops. The last one closes the surface |
+
+None of these can fail. While Back is locked they do nothing. `Modal` is
+therefore always given `dismissable = true` and the lock is left to
+`Presented`: `Modal` reads `dismissable` once per open, and a screen can lock
+Back later.
+
+**Copy.** Both strings are accessible names; neither is drawn. An app
+replaces them for all presenters (Q-3) or per presenter.
+
+| Where | Text |
+|---|---|
+| Close button | `Close` |
+| Back arrow | `Back` |
+
+Titles, empty states and errors are the app's. The recipe's not-found screen
+says "Project not found" and "It may have been deleted, or the link is
+wrong."
+
+**Flows**
+
+| Use case | Item | What the person sees |
+|---|---|---|
+| UC-1 | UI-1 | The scrim fades in and the card settles over a table that hasn't moved. Escape: both fade, and the row has focus |
+| UC-2 | UI-1 | A pushed screen under the app's own bar. No presenter is drawn |
+| UC-3 | UI-3 | The list narrows and the region is there. Another row swaps its content in place. Back: the list widens |
+| UC-4 | UI-2 | On rotation the drawer is gone and the same screen fills the window, then the other way round. No animation |
+| UC-5 | UI-1, UI-2, UI-3 | Wide: list and surface are both there in the first presented frame, at rest |
+| UC-6 | UI-1, UI-2, UI-3 | The content changes in place and a back arrow appears |
+| UC-7 | UI-1, UI-2, UI-3 | The nested stack draws its own bar, if it has one, inside the outlet. The surface's arrow counts only its own entries |
+| UC-8 | UI-1, UI-2, UI-3 | Dimmed back and close, and the screen's Discard |
+| UC-9 | none of these | The author's own panel, with `StackHeader` or a header of their own |
 
 - **UI-1 Modal, sheet and full-screen presenters**
-  - Serves: UC-1, UC-2, UC-6, UC-8.
-  - States: one entry (close button), several entries (back arrow and
-    close), Back locked, screen with `hide_header`, long content, loading.
-  - Link: Pending design.
+  - Serves: UC-1, UC-2, UC-5 to UC-8.
+  - Layout: `Modal` with `scrolls = false` and `fill = true`. Its content is
+    the header row, then the outlet, with the `body` slot's padding and gap
+    at zero. `Modal`'s `header` and `footer` stay unset.
+    - `present::modal`: a centered card, 640 wide and 720 tall, less when
+      the window is smaller (`Modal` keeps 16 px on every side).
+    - `present::sheet`: `ModalPresentation::Sheet`, 78% of the safe height,
+      full width up to 560, centered. No grabber, since it can't be dragged.
+    - `present::full_screen`: `ModalPresentation::FullScreen`.
+  - Look: `Modal`'s own slots, unchanged. Scrim off makes the `backdrop`
+    slot's background transparent. The page is still blocked and an outside
+    press still closes.
+  - Actions: as shared. Outside press off is an `on_backdrop_press` that
+    does nothing, so Escape still closes.
+  - States: as shared.
+  - Motion: `Modal`'s. A card and a full screen take 180 ms in and 150 ms
+    out; a sheet takes 180 ms in and 240 ms out.
+  - Accessibility: `Role::Dialog`, focus trapped, named by the shown
+    screen's title. The name changes when the entry does (Q-5).
+  - Responsive: `adaptive(present::modal(..))` is a modal from `Lg` and a
+    push below it. `.compact(present::sheet())` gives a sheet there. Safe
+    areas and the keyboard are `Modal`'s.
+  - Link: [UI-1 frames][mock], sections "UI-1".
+
 - **UI-2 Drawer presenter, four edges**
-  - Serves: UC-4, UC-6.
-  - States: as UI-1, for each edge, with and without a scrim, light and
-    dark.
-  - Link: Pending design.
+  - Serves: UC-4 to UC-8.
+  - Layout: one full-window portal holding the scrim and the panel. The
+    panel is the header row, then the outlet.
+    - Leading and trailing: full height, 480 wide, always leaving 56 px of
+      page to press.
+    - Top and bottom: full width, 420 tall, at most 78% of the safe height
+      (`SHEET_MAX_HEIGHT_FRACTION`).
+  - Look: `color.surface`. The two corners facing the page have
+    `radius.lg`; the ones on the window's edge are square. A 1 px
+    `color.border` line on the side facing the page. Shadow
+    `effect.shadow`, 4 px down, 16 px blur. Scrim `color.overlay`, which is
+    darker in the dark theme.
+  - Actions: as shared.
+  - States: as shared, for each edge. With scrim off only the tint goes. The
+    page is still blocked and an outside press still closes. A page that
+    must stay usable wants UI-3, or the author's own `.modal(false)`
+    presenter.
+  - Motion: the panel slides its full size in from its edge and back out,
+    240 ms, `EaseOut` both ways, while the scrim fades. `exit_ms` is 240.
+    With `reduce_motion()` it fades in place for the same 240 ms.
+  - Accessibility: as UI-1: `Role::Dialog`, trapped, named by the title.
+  - Safe areas: the panel pads for the insets on the edges it touches, so
+    its background runs under the status bar and home indicator and its
+    content doesn't.
+  - Keyboard: a leading, trailing or top drawer ends its content at the
+    keyboard. A bottom drawer lifts onto it and gets shorter if it must.
+  - Responsive: same sizes on tablet and desktop. The default threshold
+    makes it a push on phones and on a tablet held upright. With
+    `over(..)` on a phone the 56 px and 78% limits still hold.
+  - Link: [UI-2 frames][mock], sections "UI-2".
+
 - **UI-3 Inline region, four edges**
-  - Serves: UC-3.
-  - States: closed, open, replaced by another row, several entries, and the
-    divider against the list. How the selected row looks belongs to the app.
-  - Link: Pending design.
+  - Serves: UC-3, UC-5 to UC-8.
+  - Layout: a plain `view` in `nav.presented`: the header row, then the
+    outlet. No portal, no scrim, no shadow, square corners.
+    - Leading and trailing: 400 wide, the layout's full height.
+    - Top and bottom: 320 tall, the layout's full width.
+    - Never more than half the container, so the list keeps the other half.
+    - It neither grows nor shrinks. The list takes what is left.
+  - The author's layout places it. `Edge` decides the axis and which side
+    has the divider:
+
+    | `Edge` | Container | Order |
+    |---|---|---|
+    | Trailing | `Row` | outlet, then presented |
+    | Leading | `Row` | presented, then outlet |
+    | Bottom | `Column` | outlet, then presented |
+    | Top | `Column` | presented, then outlet |
+
+  - Look: `color.surface` and one 1 px `color.border` line on the side
+    facing the list. The divider can't be dragged.
+  - Actions: as shared, with no outside press. Pressing another row replaces
+    the detail (BR-17).
+  - States:
+    - Closed: nothing is drawn, not even the divider, and the list has the
+      whole container.
+    - Open: as shared. The list stays live: it scrolls, takes keys and keeps
+      focus.
+    - Replaced by another row: the region stays put. Header and content
+      change at once.
+    - Several entries, Back locked and the rest: as shared. A locked detail
+      doesn't lock the list, so choosing another row still replaces it
+      (Q-6).
+    - The selected row is the app's. The recipe highlights it with
+      `ListItem`'s `active`.
+  - Motion: none, in or out (`exit_ms` 0). The list would lay out again on
+    every frame, and `SplitView` snaps too.
+  - Accessibility: `Role::Region` named by the title. Focus stays on the row
+    that was pressed. The region follows the reading order of the layout.
+  - Safe areas: none of its own, like `StackHeader`. The container carries
+    `safe_area`, since only the author knows whether a bar sits above it.
+  - Responsive: `adaptive` makes it a push below `Lg`. The docs advise
+    against `over(present::inline(..))`, which would halve a phone.
+  - Link: [UI-3 frames][mock], sections "UI-3".
 
 ## 6 Cross-cutting
 
@@ -698,7 +891,37 @@ says a device is free.
 - **D-12** The spec is approved; the design pass and WP-1 start. By:
   Nicho, 2026-12-30, chose "Approve, start design pass".
 
-No open questions.
+Open questions, from the design pass. Section 5 follows the pick in each.
+
+- **Q-1** How does a presenter know not to animate? `Modal` and the drawer
+  play their enter whenever they mount, so a crossing (BR-9), a cold link
+  and a reload would animate. Pick: `Presented::enter: bool`, true only when
+  a push opened the surface, and a way for `Modal` to mount at rest. Touches
+  API-2, WP-1 and WP-4.
+- **Q-2** How does Android Back pop one entry in a modal? A portal that
+  traps focus takes Back itself (`RustModalOverlay`) and calls `on_dismiss`,
+  as for Escape, before any stack presenter hears it. Two entries deep, Back
+  would close the surface, against BR-11. Pick: an optional portal
+  `on_back`, falling back to `on_dismiss`, that `Modal` passes on and the
+  presenters set to `Presented::back`. Touches API-7, WP-1, WP-3 and WP-4.
+- **Q-3** Where do "Close" and "Back" live? `UiLabels` has neither, and
+  `LayoutLabels` is in a crate that depends on idea-ui-nav. Pick: two new
+  `UiLabels` fields, with an override per presenter. Touches WP-4's owned
+  files (`idea-ui/src/labels.rs`).
+- **Q-4** Is `StackHeader` the header inside a surface, as 4.1 says? It has
+  no close button, no name on its back arrow and an unstyled title. Pick:
+  the presenters draw their own row in `present/` from the same
+  `StackHeaderState`, and `StackHeader` doesn't change. Touches 4.1.
+- **Q-5** Can `Modal`'s name follow the entry? `accessibility_label` is read
+  once per open, so after a push inside the surface it would keep the first
+  screen's name, against BR-20. Pick: read it live. With Q-1 and Q-2 this
+  puts `idea-ui/src/components/modal.rs`, and idea-ui-nav's `Cargo.toml` and
+  `lib.rs`, in WP-4's owned files.
+- **Q-6** Should a locked detail stop another row from replacing it? BR-12
+  blocks only the ways back, so in an inline region choosing another row
+  replaces a detail with unsaved work and drops it. Pick: while the front
+  screen locks Back, a link or `show` that would replace it does nothing.
+  Touches BR-12, BR-17, API-4 and WP-1.
 
 ## 10 Alternatives considered
 
@@ -720,3 +943,5 @@ No open questions.
 - 0.1.0 2026-12-30: first draft, with Nicho's answers on phones, threshold,
   links and row to row.
 - 0.2.0 2026-12-30: approved by Nicho (D-12).
+- 0.3.0 2026-12-30: design filled by Claude Opus 5.6, with mockups. Q-1 to Q-6
+  added.
