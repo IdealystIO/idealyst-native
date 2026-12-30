@@ -30,7 +30,9 @@
         "mcp",
         "design"
       ],
-      "env": {}
+      "env": {
+        "DESIGN_MCP_OPEN": "off"
+      }
     }
   }
 }
