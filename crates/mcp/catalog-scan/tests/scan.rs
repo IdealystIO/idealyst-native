@@ -145,6 +145,39 @@ unrelated!(this does not match);
     assert_eq!(components(&out.parts), ["app::Doors@25"]);
 }
 
+/// LumiTask #4280: a component whose props are its parameters registered
+/// each prop's name and type and dropped its docs. The struct it generates
+/// is registered as a hand-written `#[derive(IdealystSchema)]` one is.
+#[test]
+fn regression_inline_props_register_their_docs_4280() {
+    let root = tree(
+        "inlinedocs",
+        &[(
+            "src/lib.rs",
+            r#"
+#[component]
+fn Grid(
+    /// Columns from `Sm` up.
+    #[prop(static, default = 2usize)] columns: usize,
+    /// Called with the row.
+    pick: Event<usize>,
+    title: String,
+) -> Element { ui! { view() } }
+
+#[component]
+fn Bare() -> Element { ui! { view() } }
+"#,
+        )],
+    );
+    let out = scan(&[krate("app", &root)], &[]);
+    assert!(out.refused.is_empty(), "{:?}", out.refused);
+    let schemas: Vec<&str> = out.parts.props_schemas.iter().map(|s| s.short_name).collect();
+    assert_eq!(schemas, ["GridProps"], "a component with no props has no struct to document");
+    let fields: Vec<(&str, &str)> = out.parts.props_schemas[0].fields.iter().map(|f| (f.name, f.doc)).collect();
+    assert_eq!(fields, [("columns", "Columns from `Sm` up."), ("on_pick", "Called with the row."), ("title", "")]);
+    assert!(out.parts.types.iter().any(|t| t.short_name == "GridProps"), "`describe` finds the struct by name");
+}
+
 /// An app invoking a dependency's exported catalog macro (idea-theme's
 /// `tone!`), bare or through a renamed crate path.
 #[test]

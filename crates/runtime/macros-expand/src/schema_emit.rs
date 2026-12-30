@@ -21,6 +21,10 @@
 //! `TypeEntry` for a marker is noise); named structs and enums keep
 //! their shape entry as well.
 //!
+//! An inline-props `#[component]` registers the same two entries for the
+//! `<Name>Props` struct it generates ([`props_struct`]), so a prop's docs
+//! reach the catalog whichever way the component declares its props.
+//!
 //! Recognised `#[schema(...)]` field attributes:
 //! - `constraint = "..."` — free-form constraint hint. Surfaces as
 //!   `PropFieldSpec.constraint`. Empty when absent.
@@ -88,34 +92,46 @@ fn emit_named_struct(
     type_docs: &str,
     fields: &syn::punctuated::Punctuated<syn::Field, syn::Token![,]>,
 ) -> TokenStream2 {
-    let field_specs: Vec<TokenStream2> = fields
-        .iter()
-        .filter_map(|f| {
-            let name_ident = f.ident.as_ref()?;
-            let name = name_ident.to_string();
-            let ty = &f.ty;
-            let type_str = crate::token_text::token_text(&quote! { #ty });
-            let doc = collect_field_docs(&f.attrs);
-            let constraint = collect_constraint(&f.attrs);
-            Some(quote! {
-                ::runtime_core::__mcp::PropFieldSpec {
-                    name: #name,
-                    type_str: #type_str,
-                    doc: #doc,
-                    constraint: #constraint,
-                }
-            })
-        })
-        .collect();
-    let field_specs_props = field_specs.clone();
-    let field_specs_type = field_specs;
+    struct_entries(
+        struct_name_str,
+        type_docs,
+        fields.iter().filter_map(|f| Some(field_spec(f.ident.as_ref()?, &f.ty, &f.attrs))).collect(),
+    )
+}
 
+/// The entries of an inline-props component's generated struct. `fields`
+/// are its name, type and doc attributes, as the struct declares them.
+#[cfg(feature = "catalog")]
+pub(crate) fn props_struct<'a>(
+    struct_name_str: &str,
+    type_docs: &str,
+    fields: impl Iterator<Item = (&'a syn::Ident, &'a syn::Type, &'a [syn::Attribute])>,
+) -> TokenStream2 {
+    struct_entries(struct_name_str, type_docs, fields.map(|(name, ty, attrs)| field_spec(name, ty, attrs)).collect())
+}
+
+fn field_spec(name: &syn::Ident, ty: &syn::Type, attrs: &[syn::Attribute]) -> TokenStream2 {
+    let name = name.to_string();
+    let type_str = crate::token_text::token_text(&quote! { #ty });
+    let doc = collect_field_docs(attrs);
+    let constraint = collect_constraint(attrs);
+    quote! {
+        ::runtime_core::__mcp::PropFieldSpec {
+            name: #name,
+            type_str: #type_str,
+            doc: #doc,
+            constraint: #constraint,
+        }
+    }
+}
+
+fn struct_entries(struct_name_str: &str, type_docs: &str, field_specs: Vec<TokenStream2>) -> TokenStream2 {
     quote! {
         ::runtime_core::__mcp::inventory::submit! {
             ::runtime_core::__mcp::PropsSchemaEntry {
                 short_name: #struct_name_str,
                 module_path: module_path!(),
-                fields: &[ #(#field_specs_props),* ],
+                fields: &[ #(#field_specs),* ],
             }
         }
         ::runtime_core::__mcp::inventory::submit! {
@@ -124,7 +140,7 @@ fn emit_named_struct(
                 module_path: module_path!(),
                 docs: #type_docs,
                 shape: ::runtime_core::__mcp::TypeShape::Struct {
-                    fields: &[ #(#field_specs_type),* ],
+                    fields: &[ #(#field_specs),* ],
                 },
             }
         }

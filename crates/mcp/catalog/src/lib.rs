@@ -66,7 +66,9 @@ pub struct EdgeRef {
 /// `fn foo(props: &FooProps)`) comes from `#[derive(IdealystSchema)]`: a
 /// single-struct signature surfaces as one `ParamSpec` whose `type_str`
 /// names the struct, and consumers cross-reference that struct's own
-/// [`PropsSchemaEntry`].
+/// [`PropsSchemaEntry`]. When the parameters are the props themselves, the
+/// macro registers the `<Name>Props` struct it generates, and that holds
+/// their docs.
 ///
 /// `type_str` is `quote!`-stringified, so a borrow shows as `"& Foo"`
 /// (space between `&` and the type) — the catalog is for tooling /
@@ -99,8 +101,9 @@ pub struct PropFieldSpec {
 }
 
 /// A whole props struct's schema. `inventory::submit!`'d by the
-/// `#[derive(IdealystSchema)]` macro. `short_name` is the struct's
-/// bare ident; `module_path` is `module_path!()` at the derive site.
+/// `#[derive(IdealystSchema)]` macro, and by `#[component]` for the struct
+/// it generates from inline props. `short_name` is the struct's bare ident;
+/// `module_path` is `module_path!()` at the derive site.
 #[derive(Debug)]
 pub struct PropsSchemaEntry {
     pub short_name: &'static str,

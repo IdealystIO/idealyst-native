@@ -58,7 +58,7 @@ Dispatch is transform-free: the call site `Greeting` resolves to the verbatim `G
 Documentation is plain Rust doc comments — there's no separate doc format.
 
 - **Component docs**: a `///` doc comment on the `#[component]` function. It flows to the component's catalog entry and is what `describe(kind: "component")` returns + what `list(kind: "component")` shows as the one-line `summary`.
-- **Prop docs**: a `///` on each field of the props struct. These are captured **only when the struct derives `IdealystSchema`** — that derive is what records the per-field docs (and optional `#[schema(constraint = "…")]` hints) into the catalog. Without it, the prop docs stay in your source but never reach the catalog.
+- **Prop docs**: a `///` on each prop. On a parameter (inline props) it needs nothing else. On a field of a props struct it is captured **only when the struct derives `IdealystSchema`** — that derive is what records the per-field docs (and optional `#[schema(constraint = "…")]` hints) into the catalog. Without it, the prop docs stay in your source but never reach the catalog.
 
 ```rust
 use idealyst::{component, ui, Element, IdealystSchema};
@@ -407,7 +407,7 @@ For every `#[component]`:
 - Doc comments (concatenated, one entry).
 - Parameter list (names + pretty-printed types).
 - The `composes` graph — every `Foo` / `<Foo>` you reference inside `ui!`/`jsx!`.
-- Per-prop docs/types/constraints, when the props struct derives `IdealystSchema` — inlined into `params[].schema`.
+- Per-prop docs: on each `params[]` for inline props; for a props struct that derives `IdealystSchema`, with types and constraints in `params[].schema`.
 - Every `MethodEntry` from a `#[method]` fn.
 - Every `AnimationEntry` from `animated!(...)` calls.
 

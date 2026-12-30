@@ -4998,6 +4998,7 @@ fn entry_to_json(
             })
         })
         .collect();
+    let inline_props = inline_prop_fields(cat, entry);
     let params: Vec<serde_json::Value> = entry
         .params
         .iter()
@@ -5006,6 +5007,15 @@ fn entry_to_json(
             obj.insert("name".into(), p.name.into());
             obj.insert("type".into(), p.type_str.into());
             obj.insert("type_short_name".into(), p.type_short_name.into());
+            // A component whose parameters are its props carries each
+            // prop's docs on the parameter itself.
+            if let Some(f) = inline_props.iter().find(|f| f.name == p.name) {
+                for (key, text) in [("doc", f.doc), ("constraint", f.constraint)] {
+                    if !text.is_empty() {
+                        obj.insert(key.into(), text.into());
+                    }
+                }
+            }
             // Inline the props struct's per-field docs when the
             // parameter's type matches a documented props struct
             // (`#[derive(IdealystSchema)]`). This is the prop-level
@@ -5074,6 +5084,24 @@ fn entry_to_json(
         None => json["declarative"] = serde_json::Value::Null,
     }
     json
+}
+
+/// The fields of the props struct `#[component]` generates for a component
+/// whose parameters are its props (`<Name>Props`, registered beside the
+/// component). Empty for any other component: only a struct of the
+/// component's own module counts, as another module's of that name
+/// documents another component.
+fn inline_prop_fields(cat: &ResolvedCatalog, entry: &ComponentEntry) -> &'static [mcp_catalog::PropFieldSpec] {
+    let name = format!("{}Props", entry.name);
+    cat.types()
+        .iter()
+        .copied()
+        .filter(|t| t.module_path == entry.module_path && t.short_name == name)
+        .find_map(|t| match &t.shape {
+            mcp_catalog::TypeShape::Struct { fields } => Some(*fields),
+            _ => None,
+        })
+        .unwrap_or(&[])
 }
 
 /// Resolve a component param's props struct to its per-field docs
@@ -6505,6 +6533,42 @@ mod tests {
         assert_eq!(schema[0]["name"], "value");
         assert_eq!(schema[0]["doc"], "The gauge value, 0.0-1.0.");
         assert_eq!(schema[0]["constraint"], "0..=1");
+    }
+
+    /// LumiTask #4280: `describe` showed a component's prop docs only when
+    /// it took an explicit props struct. One whose parameters are its props
+    /// shows them on each param, read from its own module's struct.
+    #[tokio::test]
+    async fn regression_describe_shows_inline_prop_docs_4280() {
+        let json = r#"{
+          "catalog_version": 2,
+          "components": [
+            { "name": "Grid", "module_path": "kit::grid", "file": "grid.rs", "line": 1, "docs": "", "composes": [],
+              "params": [
+                { "name": "columns", "type": "usize", "type_short_name": "usize" },
+                { "name": "children", "type": "Vec < Element >", "type_short_name": "Element" }
+              ] }
+          ],
+          "types": [
+            { "short_name": "GridProps", "module_path": "app::grid", "docs": "",
+              "shape": { "kind": "struct", "fields": [ { "name": "children", "type": "u8", "doc": "Another crate's.", "constraint": "" } ] } },
+            { "short_name": "GridProps", "module_path": "kit::grid", "docs": "",
+              "shape": { "kind": "struct", "fields": [
+                { "name": "columns", "type": "usize", "doc": "Columns from `Sm` up.", "constraint": "1 to 3" },
+                { "name": "children", "type": "Vec < Element >", "doc": "", "constraint": "" } ] } }
+          ]
+        }"#;
+        let svc = CatalogService::new();
+        svc.replace_catalog(mcp_catalog::ResolvedCatalog::build_from_json(json).expect("catalog JSON")).await;
+        let result = svc
+            .describe_component(Parameters(NameRequest { name: "Grid".into(), app: None }))
+            .await
+            .expect("describe_component succeeds");
+        let payload = result.content.iter().find_map(|c| c.as_text().map(|t| t.text.clone())).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&payload).unwrap();
+        assert_eq!(v["params"][0]["doc"], "Columns from `Sm` up.", "{v}");
+        assert_eq!(v["params"][0]["constraint"], "1 to 3", "{v}");
+        assert!(v["params"][1].get("doc").is_none(), "an undocumented prop has no doc key: {v}");
     }
 
     /// Regression: two props structs with one name in different modules

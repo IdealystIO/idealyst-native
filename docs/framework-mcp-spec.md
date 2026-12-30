@@ -87,12 +87,12 @@ The `ui!` macro itself stays simple — it has no need to know the enclosing fun
 
 The prop-type story:
 
-Both the explicit props struct and inline props are first-class. The macro extracts a structured `ParamSpec { name, type_str, doc }` per parameter in either shape:
+Both the explicit props struct and inline props are first-class. The macro records a `ParamSpec { name, type_str, type_short_name }` per parameter in either shape, and the props' docs in the props struct's own entries:
 
 - **Single-struct signature** (`fn Planet(props: &PlanetProps) -> Element`): the macro records the struct's `TypeId` + `type_name`. The runtime expands each field via the `IdealystSchema` derive (§4.3) so per-field doc comments and `#[schema(...)]` hints flow through.
-- **Inline props** (`fn Planet(idx: usize, refs: WelcomeRefs) -> Element`): the macro generates the props struct and records each parameter's name and a pretty-printed type string. A `///` doc comment on a parameter moves to the generated field, so it documents the prop exactly as a struct field's doc would.
+- **Inline props** (`fn Planet(idx: usize, refs: WelcomeRefs) -> Element`): the macro generates the props struct and records each parameter's name and a pretty-printed type string. A `///` doc comment on a parameter moves to the generated field, and the macro registers the struct (`<Name>Props`) as `IdealystSchema` registers a hand-written one.
 
-Both shapes produce the same `ParamSpec` payload in the catalog and the same MCP schema output. The choice between them is purely a style call — exactly as it is in React with destructured props vs. a single `props` object.
+`describe` shows the docs of either shape: under the struct parameter's `schema`, or on each inline prop's own parameter. The choice between them is purely a style call — exactly as it is in React with destructured props vs. a single `props` object.
 
 ### 4.2 New: `#[idealyst_tool]`
 

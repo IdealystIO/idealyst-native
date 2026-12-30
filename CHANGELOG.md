@@ -8087,6 +8087,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A component whose props are its parameters keeps their docs in the
+  catalog** (`runtime-macros-expand`, `mcp-server` patch; #4280). The catalog
+  had only each prop's name and type, so moving a component to
+  `#[component(declarative)]` dropped its prop docs from `describe`. The
+  macro now registers the generated `<Name>Props` struct, as
+  `#[derive(IdealystSchema)]` does for a hand-written one, and `describe`
+  puts each prop's doc on its parameter.
+
 - **The drawer's colour runs through the safe areas** (`idea-ui-nav` minor,
   `idea-ui-layout` patch, `mcp-catalog` patch; #3948). A `Raised` `AppFrame`
   sidebar stopped at the safe area and left lighter bands under the status bar
