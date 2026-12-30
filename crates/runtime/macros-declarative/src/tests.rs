@@ -958,3 +958,38 @@ fn bug_4239_an_optional_test_id_prop_lowers() {
     });
     assert_eq!(live, [ReasonKind::SetOnceReactive]);
 }
+
+/// #4242: a flag constant is a value of the definition, the list of its
+/// flags, and a `|` of constants is their union (codegen writes one that
+/// way). It was refused as `code_expression`.
+#[test]
+fn regression_safe_area_constant_refused_as_code_expression() {
+    let flags = |expr: proc_macro2::TokenStream| {
+        let def = ok(quote! { fn A() -> Element { ui! { view(safe_area = #expr) } } });
+        def["body"][0]["props"]["safe_area"].clone()
+    };
+    let list = |names: &[&str]| json!({ "list": names.iter().map(|n| json!({ "choice": n })).collect::<Vec<_>>() });
+    assert_eq!(flags(quote!(SafeAreaSides::BOTTOM)), list(&["BOTTOM"]));
+    assert_eq!(flags(quote!(runtime_core::SafeAreaSides::TOP | SafeAreaSides::BOTTOM)), list(&["TOP", "BOTTOM"]));
+    assert_eq!(flags(quote!(SafeAreaSides::HORIZONTAL)), list(&["RIGHT", "LEFT"]));
+    assert_eq!(flags(quote!(SafeAreaSides::VERTICAL | SafeAreaSides::TOP)), list(&["TOP", "BOTTOM"]));
+    assert_eq!(flags(quote!(SafeAreaSides::ALL)), list(&["TOP", "RIGHT", "BOTTOM", "LEFT"]));
+    let traits = ok(quote! { fn A() -> Element { ui! { view(a11y_traits = AccessibilityTraits::SELECTED) } } });
+    assert_eq!(traits["body"][0]["props"]["a11y_traits"], list(&["SELECTED"]));
+    // The empty set has no spelling codegen can write back, and a constant
+    // of another type is still code.
+    for expr in [quote!(SafeAreaSides::NONE), quote!(SafeAreaSides::BOTTOM | OTHER), quote!(Sides::BOTTOM)] {
+        let r = kinds(quote! { fn A() -> Element { ui! { view(safe_area = #expr) } } });
+        assert_eq!(r, [ReasonKind::CodeExpression], "{expr}");
+    }
+}
+
+/// The flag table is the framework manifest's flags.
+#[test]
+fn flag_constants_match_the_manifest() {
+    let manifest = design_manifest::generate();
+    for (ty, flags) in crate::value::FLAG_TYPES {
+        let Some(design_manifest::TypeSchema::Flags { flags: listed }) = manifest.types.get(*ty) else { panic!("{ty}") };
+        assert_eq!(flags.to_vec(), listed.iter().map(String::as_str).collect::<Vec<_>>(), "{ty}");
+    }
+}

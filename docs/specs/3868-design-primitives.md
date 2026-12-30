@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.10.0 |
+| Version | 0.11.0 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
@@ -781,8 +781,9 @@ stable for unchanged source.
 - **Choices must be enumerable** (D-18). A data definition lists its
   keys inline. A Rust prop's choice type must be an enum that derives
   `PropControl` (the existing derive, `crates/runtime/macros/src/lib.rs:103`,
-  already on most idea-ui enums) or a `component_styles!` axis type; the
-  catalog reads the keys from it. Any other enum prop is refused with
+  already on most idea-ui enums), a `component_styles!` axis type, or one
+  of the framework's unit-only enums (D-79); the catalog reads the keys
+  from it. Any other enum prop is refused with
   the reason `choice type not enumerable: derive PropControl`.
 - **Choice keys are snake case** (D-25). A component's choice props and
   its sheet axes name their values in snake case: the type
@@ -2698,6 +2699,7 @@ in the catalog. Nobody writes JSON in Rust.
 | `FlexDirection::Row`, `Role::Tab` (framework enums) | `{"choice": "Row"}`, `{"choice": "Tab"}` |
 | `Easing::EaseOut` (an enum with payload variants) | `{"ease_out": true}` |
 | `icons_lucide::X` | `{"icon": "lucide::x"}` |
+| `SafeAreaSides::BOTTOM`, `AccessibilityTraits::SELECTED` (a flag constant, or a `\|` of them) | `{"list": [{"choice": "BOTTOM"}]}`; `ALL`, `HORIZONTAL` and `VERTICAL` are their sides, `NONE` is refused (D-79) |
 | a prop | `{"prop": …}` |
 | a loop item's field | `{"item": …, "field": …}` |
 | an f-string | `{"template": […]}` |
@@ -4752,6 +4754,18 @@ manager to confirm.
   `PropControl` to be a choice prop, so its preview keys are `Small` and
   `Large`. No saved design used them.
 
+### Decisions from #4242
+
+- **D-79** The framework's unit-only enums that idea-ui components take as
+  props are choice types: `Breakpoint`, `ContentSensitivity`,
+  `ElementAlign`, `ElementSide`, `FetchPriority`, `FontWeight`,
+  `ImageLoading`, `KeyboardKind`, `LinkTarget`, `PressActivation`,
+  `ReturnKey`, `Role` and `TextAlign`
+  (`runtime_vocabulary::declarative` and `mcp_catalog::FRAMEWORK_CHOICES`).
+  Flag constants are values: the list of their flags, which codegen already
+  writes back as a `|`.
+  - By: the #4242 implementer, 2026-12-30; the manager to confirm.
+
 ## 14 Alternatives considered
 
 - **Keep idea-ui as the base and add primitives beside it**
@@ -4980,3 +4994,4 @@ manager to confirm.
   longer says the icon gap is new.
 - 0.10.0 (2026-12-30): the second migration batch. Added WP-L2 (#4290) and
   D-76 to D-78; 12.0 records what WP-U1 and WP-U2 moved and what stays.
+- 0.11.0 (2026-12-30): #4242. Added D-79; changed 5.2 and 9.4 to match.

@@ -100,6 +100,39 @@ pub struct ChoiceTypeEntry {
     pub keys: &'static [&'static str],
 }
 
+/// The framework's own unit-only enums a component prop may be typed with,
+/// and their choice keys. An app's `#[derive(PropControl)]` enum or axis of
+/// the same name wins. The compiler's half is
+/// `runtime_vocabulary::declarative`'s list; `tests/framework_choices.rs`
+/// holds the two equal.
+pub const FRAMEWORK_CHOICES: &[(&str, &[&str])] = &[
+    ("Breakpoint", &["xs", "sm", "md", "lg", "xl"]),
+    ("ContentSensitivity", &["auto", "sensitive", "not_sensitive"]),
+    ("ElementAlign", &["start", "center", "end"]),
+    ("ElementSide", &["above", "below", "start", "end"]),
+    ("FetchPriority", &["auto", "high", "low"]),
+    (
+        "FontWeight",
+        &["thin", "extra_light", "light", "normal", "medium", "semi_bold", "bold", "extra_bold", "black"],
+    ),
+    ("ImageLoading", &["eager", "lazy"]),
+    ("KeyboardKind", &["default", "email", "phone", "number", "decimal", "url", "signed_decimal"]),
+    ("LinkTarget", &["auto", "same_window", "new_tab"]),
+    ("PressActivation", &["release", "down"]),
+    ("ReturnKey", &["default", "next", "go", "done", "send", "search"]),
+    (
+        "Role",
+        &[
+            "button", "link", "image", "text", "header", "list", "list_item", "group", "separator", "table", "row",
+            "cell", "column_header", "text_field", "text_area", "switch", "slider", "checkbox", "radio_button",
+            "radio_group", "combo_box", "search_field", "tab", "tab_list", "tab_panel", "navigation_link",
+            "menu_item", "menu", "menu_bar", "toolbar", "navigation", "alert", "status", "progress_bar", "spinner",
+            "dialog", "alert_dialog", "drawer", "popover", "tooltip", "region",
+        ],
+    ),
+    ("TextAlign", &["left", "right", "center", "justify"]),
+];
+
 /// A `component_styles!` or `stylesheet!` whose rules are all data
 /// (docs/specs/3868-design-primitives.md §9.1).
 #[derive(Debug)]
@@ -465,9 +498,12 @@ impl ResolvedCatalog {
             return Some(c.keys.iter().map(|k| k.to_string()).collect());
         }
         let styles = self.component_styles().iter().copied().filter(|s| s.axes.iter().any(|a| a.type_name == name));
-        let s = crate::nearest_by_module(styles, |s| s.module_path, near)?;
-        let axis = s.axes.iter().find(|a| a.type_name == name)?;
-        Some(axis.values.iter().map(|v| v.to_string()).collect())
+        if let Some(s) = crate::nearest_by_module(styles, |s| s.module_path, near) {
+            let axis = s.axes.iter().find(|a| a.type_name == name)?;
+            return Some(axis.values.iter().map(|v| v.to_string()).collect());
+        }
+        let (_, keys) = FRAMEWORK_CHOICES.iter().find(|(n, _)| *n == name)?;
+        Some(keys.iter().map(|k| k.to_string()).collect())
     }
 
     /// A struct's fields as a record type, from its `IdealystSchema`.

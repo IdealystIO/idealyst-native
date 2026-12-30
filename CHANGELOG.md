@@ -71,6 +71,17 @@ releases.
     and `show` (`CODEC_VERSION` 35, `HANDLE_CALL_LEVEL` 7). Rebuild a remote
     bundle and the app that loads it on the same release.
 
+- **A declarative component takes flag constants and the framework's enum
+  props** (`runtime-macros-declarative`, `mcp-catalog`, `runtime-vocabulary`
+  and `runtime-shared`, minor; #4242). `safe_area = SafeAreaSides::BOTTOM`
+  (any `SafeAreaSides` or `AccessibilityTraits` constant, or a `|` of them)
+  was refused as `code_expression`, and a prop typed `LinkTarget` as
+  `choice_not_enumerable`. `LinkTarget`, `Role`, `KeyboardKind`, `ReturnKey`,
+  `ElementSide`, `ElementAlign`, `FontWeight`, `TextAlign`, `Breakpoint`,
+  `PressActivation`, `ImageLoading`, `FetchPriority` and `ContentSensitivity`
+  are all choice types now, and the eight of them that had no
+  `IntoValue` got one.
+
 - **`Center`, `Spacer`, `Divider` and `Spinner` are declarative** (`idea-ui`
   major; #3887, #3888). The design tools can read them as data. Their look and
   `ui!` calls are unchanged. Each function now takes its props as parameters,

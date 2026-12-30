@@ -6,6 +6,7 @@
 //! | `Size::Md` | `{"choice": "md"}`: the variant's choice key ([`design_manifest::choice_key`]); `{"choice": "Md"}` on a primitive's own enum prop |
 //! | `tone::Danger` | `{"tone": "danger"}` |
 //! | `icons_lucide::ARROW_RIGHT` | `{"icon": "lucide::arrow-right"}` |
+//! | `SafeAreaSides::BOTTOM`, `a \| b` of them ([`FLAG_TYPES`]) | `{"list": [{"choice": "BOTTOM"}]}` |
 //! | a prop | `{"prop": …}` |
 //! | a loop item, or its field; the same with `.clone()` | `{"item": …, "field": …}` |
 //! | a pure `let` | its value, substituted |
@@ -104,6 +105,58 @@ pub fn lower(expr: &Expr, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) -> O
     lower_val(expr, scope, cx, at, mode).map(|v| v.json)
 }
 
+/// The flag types whose constants are values, with their flags. The
+/// framework manifest decides them (`flag_constants_match_the_manifest`);
+/// reading it here would link the runtime into the macro.
+pub const FLAG_TYPES: &[(&str, &[&str])] = &[
+    ("SafeAreaSides", &["TOP", "RIGHT", "BOTTOM", "LEFT"]),
+    (
+        "AccessibilityTraits",
+        &[
+            "SELECTED", "DISABLED", "EXPANDED", "COLLAPSED", "CHECKED", "MIXED", "BUSY", "REQUIRED", "READONLY",
+            "INVALID", "UPDATES_FREQUENTLY", "PRESSED", "UNPRESSED", "CURRENT",
+        ],
+    ),
+];
+
+/// The constants that name several safe-area sides. `NONE` isn't one: the
+/// empty set has no spelling codegen can write back.
+const SIDE_GROUPS: &[(&str, &[&str])] =
+    &[("ALL", &["TOP", "RIGHT", "BOTTOM", "LEFT"]), ("HORIZONTAL", &["RIGHT", "LEFT"]), ("VERTICAL", &["TOP", "BOTTOM"])];
+
+/// The type and flags of an expression made only of flag constants of one
+/// type (`SafeAreaSides::TOP | SafeAreaSides::BOTTOM`, which is how codegen
+/// writes a set of two).
+fn flag_constants(expr: &Expr) -> Option<(&'static str, Vec<&'static str>)> {
+    match expr {
+        Expr::Paren(p) => flag_constants(&p.expr),
+        Expr::Group(g) => flag_constants(&g.expr),
+        Expr::Binary(b) if matches!(b.op, BinOp::BitOr(_)) => {
+            let (ty, mut flags) = flag_constants(&b.left)?;
+            let (other, more) = flag_constants(&b.right)?;
+            (ty == other).then(|| {
+                more.into_iter().for_each(|f| {
+                    if !flags.contains(&f) {
+                        flags.push(f);
+                    }
+                });
+                (ty, flags)
+            })
+        }
+        Expr::Path(p) if p.qself.is_none() && p.path.segments.len() >= 2 => {
+            let segs = &p.path.segments;
+            let last = segs[segs.len() - 1].ident.to_string();
+            let (ty, all) = FLAG_TYPES.iter().find(|(ty, _)| segs[segs.len() - 2].ident == ty)?;
+            if let Some(flag) = all.iter().find(|f| **f == last) {
+                return Some((ty, vec![flag]));
+            }
+            let (_, group) = SIDE_GROUPS.iter().find(|(name, _)| *ty == "SafeAreaSides" && *name == last)?;
+            Some((ty, group.to_vec()))
+        }
+        _ => None,
+    }
+}
+
 /// Lower `expr`, reporting a refusal into `cx` and returning `None` when it
 /// has no form.
 pub fn lower_val(expr: &Expr, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) -> Option<Val> {
@@ -112,6 +165,10 @@ pub fn lower_val(expr: &Expr, scope: &Scope, cx: &mut Cx, at: &str, mode: Mode) 
     if let Some(s) = respell(expr, scope, cx).filter(|s| s.changed) {
         refuse_spelling(expr, &s, cx, at, mode);
         return None;
+    }
+    if let Some((_, flags)) = flag_constants(expr) {
+        let items: Vec<Json> = flags.iter().map(|f| json!({ "choice": f })).collect();
+        return Some(Val::plain(json!({ "list": items })));
     }
     match expr {
         Expr::Lit(l) => match lit(&l.lit) {

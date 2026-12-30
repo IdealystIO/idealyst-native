@@ -47,3 +47,5 @@ runtime-macros = { path = "../../runtime/macros", features = ["catalog"] }
 # (`catalog-scan` → `mcp-catalog`), permitted for the same reason as the
 # one above.
 catalog-scan = { path = "../catalog-scan" }
+# `tests/framework_choices.rs`: the variants' choice keys.
+design-manifest = { path = "../../design/manifest" }

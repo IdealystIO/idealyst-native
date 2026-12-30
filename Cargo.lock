@@ -8119,6 +8119,7 @@ name = "mcp-catalog"
 version = "5.1.1"
 dependencies = [
  "catalog-scan",
+ "design-manifest",
  "inventory",
  "runtime-core",
  "runtime-macros",

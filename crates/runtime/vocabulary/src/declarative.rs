@@ -5,7 +5,8 @@
 //!   choice prop is written in its definition as the type's keys, which
 //!   are only known when the type is enumerable: a `#[derive(PropControl)]`
 //!   enum (one key per variant) or a `component_styles!` axis type (one
-//!   key per axis value). Both implement it, and a prop typed with
+//!   key per axis value). Both implement it, as do the framework's own
+//!   unit-only enums ([`FRAMEWORK_CHOICE_TYPES`]), and a prop typed with
 //!   anything else fails to compile with `choice_not_enumerable`'s
 //!   message, at the prop's type.
 //! - [`DeclarativeSheets`]: a styles type a style binding names. A
@@ -35,6 +36,61 @@ use runtime_shared::component_styles::SlotOverride;
     note = "derive `PropControl` on a unit-only enum, or use a `component_styles!` axis type"
 )]
 pub trait DeclarativeChoice {}
+
+macro_rules! framework_choices {
+    ($($ty:ident = $path:path { $($variant:ident),+ $(; $open:tt)? })+) => {
+        $(
+            // Left out of a refusal's "types that implement it" list: the
+            // fix for an app's enum is the derive the note names.
+            #[diagnostic::do_not_recommend]
+            impl DeclarativeChoice for $path {}
+            // A new variant stops compiling here until it is listed. A
+            // `#[non_exhaustive]` enum (`; ..`) can't be matched whole from
+            // here; `mcp-catalog`'s test checks it against the manifest.
+            const _: () = {
+                use $path as Listed;
+                #[allow(dead_code)]
+                fn every_variant(v: Listed) {
+                    match v {
+                        $(Listed::$variant => (),)+
+                        $(_ => { stringify!($open); })?
+                    }
+                }
+            };
+        )+
+
+        /// The framework enums that are choice types, with their variants.
+        /// The catalog lists their keys (`mcp_catalog::FRAMEWORK_CHOICES`).
+        #[doc(hidden)]
+        pub const FRAMEWORK_CHOICE_TYPES: &[(&str, &[&str])] =
+            &[$((stringify!($ty), &[$(stringify!($variant)),+])),+];
+    };
+}
+
+framework_choices! {
+    Breakpoint = runtime_shared::breakpoint::Breakpoint { Xs, Sm, Md, Lg, Xl }
+    ContentSensitivity = runtime_shared::primitives::text_input::ContentSensitivity { Auto, Sensitive, NotSensitive }
+    ElementAlign = runtime_shared::primitives::portal::ElementAlign { Start, Center, End }
+    ElementSide = runtime_shared::primitives::portal::ElementSide { Above, Below, Start, End }
+    FetchPriority = runtime_shared::primitives::image::FetchPriority { Auto, High, Low }
+    FontWeight = runtime_shared::style::FontWeight {
+        Thin, ExtraLight, Light, Normal, Medium, SemiBold, Bold, ExtraBold, Black
+    }
+    ImageLoading = runtime_shared::primitives::image::ImageLoading { Eager, Lazy }
+    KeyboardKind = runtime_shared::primitives::text_input::KeyboardKind {
+        Default, Email, Phone, Number, Decimal, Url, SignedDecimal
+    }
+    LinkTarget = runtime_shared::primitives::link::LinkTarget { Auto, SameWindow, NewTab }
+    PressActivation = runtime_shared::primitives::pressable::PressActivation { Release, Down }
+    ReturnKey = runtime_shared::primitives::text_input::ReturnKey { Default, Next, Go, Done, Send, Search }
+    Role = runtime_shared::accessibility::Role {
+        Button, Link, Image, Text, Header, List, ListItem, Group, Separator, Table, Row, Cell, ColumnHeader,
+        TextField, TextArea, Switch, Slider, Checkbox, RadioButton, RadioGroup, ComboBox, SearchField, Tab,
+        TabList, TabPanel, NavigationLink, MenuItem, Menu, MenuBar, Toolbar, Navigation, Alert, Status,
+        ProgressBar, Spinner, Dialog, AlertDialog, Drawer, Popover, Tooltip, Region; ..
+    }
+    TextAlign = runtime_shared::style::TextAlign { Left, Right, Center, Justify }
+}
 
 /// A `component_styles!` styles type whose every slot's rules are data
 /// (literals and token reads), so a declarative definition can hold its
