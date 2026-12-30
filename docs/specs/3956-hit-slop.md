@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Review |
-| Version | 0.1.0 |
+| Version | 0.1.1 |
 | Author | Hit slop coordinator session (Opus), 2026-12-30 |
 | LumiTask | [#3956](https://lumitask.app/lumi/idealyst/t/3956); later backends [#4298](https://lumitask.app/lumi/idealyst/t/4298) |
 | Design | None needed: nothing is drawn |
@@ -455,16 +455,16 @@ everything against this spec and asks Nicho before T-14 and T-16.
   against. So the layout engine needs no containing-block rule. By:
   author.
 - **D-5** Press retention is out of scope. By: Nicho's approved scope.
-- **D-6** `touch_target` keeps growing the box for the controls that still
-  use it; `tap_area` is a separate function. Pending Q-1.
+- **D-6** Only Button and IconButton get the invisible tap area.
+  `touch_target` keeps growing the box for the controls that use it, and
+  `tap_area` is a separate function. Checkbox, Radio, Switch and
+  Pagination cells sit in tight groups, where neighbours share the gap, so
+  switching them would shrink their real targets below 44 pt. By: Nicho,
+  2026-12-30, choosing "Button and IconButton" (answers Q-1).
 - **D-7** macOS and the GPU, CPU, Windows and Linux backends come later,
   tracked in #4298. By: Nicho, who approved the phone-first part on
   2026-12-30.
-- **Q-1** Which idea-ui controls switch from a grown box to an invisible
-  tap area? The author's pick is Button and IconButton only. Checkbox,
-  Radio, Switch and Pagination cells sit in tight groups, where a gap is
-  shared between neighbours, so switching them would shrink their real
-  targets below 44 pt. Owner: Nicho. Blocks: WP-5.
+- **Q-1** ~~Which idea-ui controls get the tap area?~~ Answered by D-6.
 
 ## 10 Alternatives considered
 
@@ -481,3 +481,4 @@ everything against this spec and asks Nicho before T-14 and T-16.
 ## Changelog
 
 - 0.1.0 2026-12-30: first draft.
+- 0.1.1 2026-12-30: Nicho answered Q-1 (D-6).
