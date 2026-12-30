@@ -496,9 +496,10 @@ pub fn AppShell(props: AppShellProps) -> Element {
     };
 
     let close = move || is_open.set(false);
-    let scrim: Element = ui! {
-        pressable(on_click = close, style = scrim_style, test_id = idea_ui::testing::part(test_id, "scrim")) {}
-    };
+    let scrim = idea_ui::testing::tag(
+        ui! { pressable(on_click = close, style = scrim_style) {} },
+        idea_ui::testing::part(test_id, "scrim"),
+    );
 
     // The panel's content seat: the column the sidebar's children lay out
     // in, padded clear of the system chrome on the three screen edges the

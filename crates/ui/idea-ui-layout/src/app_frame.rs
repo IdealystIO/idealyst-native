@@ -679,18 +679,19 @@ pub fn SidebarItem(props: &SidebarItemProps) -> Element {
     let current = |on: bool| if on { AccessibilityTraits::CURRENT } else { AccessibilityTraits::empty() };
     let row = match active.live() {
         LiveValue::Static(on) => ui! {
-            pressable(on_click = press, style = row_style, a11y_traits = current(on), test_id = test_id) {
+            pressable(on_click = press, style = row_style, a11y_traits = current(on)) {
                 seat
                 trail
             }
         },
         live => ui! {
-            pressable(on_click = press, style = row_style, a11y_state = move || current(live.get()), test_id = test_id) {
+            pressable(on_click = press, style = row_style, a11y_state = move || current(live.get())) {
                 seat
                 trail
             }
         },
     };
+    let row = idea_ui::testing::tag(row, test_id);
     ui! {
         // The rail has no label to read, so the row says its name on
         // hover; with the label on show it would only repeat it.
