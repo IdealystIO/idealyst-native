@@ -8,7 +8,7 @@ use std::rc::Rc;
 use common::{lay_out, Laid};
 use idea_ui::{IconButton, Typography};
 use idea_ui_layout::{layout_labels, Action, Page, PageHeader, HEADER_MAX_PHONE_GLYPHS};
-use runtime_core::{ui, Element, IntoElement as _};
+use runtime_core::{ui, Element, IntoElement as _, Length};
 use runtime_layout::Frame;
 
 const PHONE: f32 = 390.0;
@@ -326,6 +326,12 @@ fn header_and_toolbar_tops(width: f32, install: impl FnOnce()) -> (f32, f32) {
     (pressable(&laid, "Menu").y, pressable(&laid, "Filter").y)
 }
 
+fn install_sm(sm: f32) {
+    let mut theme = idea_theme::theme::light_theme();
+    theme.spacing.sm = sm;
+    idea_theme::theme::install_idea_theme(theme);
+}
+
 fn install_no_vertical_padding() {
     use runtime_core::Tokens as _;
     idea_ui_layout::LayoutTheme::install(idea_ui_layout::LayoutTheme::standard().with(|t| {
@@ -356,4 +362,49 @@ fn a_phone_page_takes_the_installed_vertical_padding_and_wider_ones_do_not() {
         let default = header_and_toolbar_tops(width, || {});
         assert_eq!(installed, default, "unchanged at {width}");
     }
+}
+
+/// #4288: unset, both paddings follow the idea theme's `sm`, whatever it
+/// is, at every width; set to 0 they are 0 under that theme too.
+#[test]
+fn regression_4288_unset_phone_padding_follows_the_theme_sm_step() {
+    let (menu, filter) = header_and_toolbar_tops(PHONE, || install_sm(12.0));
+    assert!((menu - 12.0).abs() < 0.5, "sm above the glyph: {menu}");
+    assert!((filter - 80.0).abs() < 0.5, "the 68 header, then sm: {filter}");
+    let (menu, filter) = header_and_toolbar_tops(PHONE, || {
+        install_sm(12.0);
+        install_no_vertical_padding();
+    });
+    assert!((menu - 2.0).abs() < 0.5 && (filter - 48.0).abs() < 0.5, "0 is 0: {menu} / {filter}");
+    let wide = header_and_toolbar_tops(820.0, || install_sm(12.0));
+    // The header is 12 + its 44 labelled verbs + 12, and the toolbar's 12.
+    assert!((wide.1 - 80.0).abs() < 0.5, "a tablet keeps sm: {wide:?}");
+    let zeroed = header_and_toolbar_tops(820.0, || {
+        install_sm(12.0);
+        install_no_vertical_padding();
+    });
+    assert_eq!(zeroed, wide, "a tablet ignores the phone tokens");
+}
+
+/// #4288: the header row follows an install made after it mounted.
+#[test]
+fn a_mounted_header_row_follows_a_later_padding_install() {
+    let laid = lay_out(PHONE, 800.0, phone_row_header);
+    let padding = || {
+        laid.h.world.enter(|| {
+            let live = laid.live.borrow();
+            let row = live
+                .values()
+                .find(|r| r.min_height.as_ref().map(|h| h.resolve()) == Some(Length::Px(48.0)) && r.padding_left.is_some())
+                .expect("the header row");
+            row.padding_top.as_ref().map(|p| p.resolve())
+        })
+    };
+    assert_eq!(padding(), Some(Length::Px(8.0)));
+    laid.h.world.enter(install_no_vertical_padding);
+    laid.h.flush();
+    assert_eq!(padding(), Some(Length::Px(0.0)));
+    laid.h.world.enter(|| install_sm(12.0));
+    laid.h.flush();
+    assert_eq!(padding(), Some(Length::Px(0.0)), "a set value ignores sm");
 }

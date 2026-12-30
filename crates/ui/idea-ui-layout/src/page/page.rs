@@ -10,6 +10,7 @@ use runtime_core::{
 };
 
 use super::{watch_height, PageFrame};
+use crate::theme::follows_theme_step;
 use crate::LayoutTheme;
 
 /// What a [`Page`] puts under its header. The variant decides three
@@ -170,7 +171,12 @@ fn header_block(header: Element, toolbar: Option<Element>, rule: Option<Element>
         ) {
             header
             if let Some(toolbar) = toolbar {
-                view(style = PageToolbarSeat()) { toolbar }
+                view(style = PageToolbarSeat().phone_pad(derived(|| {
+                    match follows_theme_step(LayoutTheme::tokens().toolbar.phone_pad_top()) {
+                        true => PageToolbarSeatPhonePad::Theme,
+                        false => PageToolbarSeatPhonePad::Own,
+                    }
+                }))) { toolbar }
             }
             if let Some(rule) = rule {
                 rule
@@ -349,8 +355,9 @@ stylesheet! {
 
 stylesheet! {
     // The toolbar row: in the page gutter, `sm` above and below. On a
-    // phone the top padding is `layout-toolbar-phone-pad-top` (8 by
-    // default). A compact band, charged to every screenful.
+    // phone the top padding is `layout-toolbar-phone-pad-top` once an app
+    // sets it (`phone_pad`, as on `HeaderRow`). A compact band, charged
+    // to every screenful.
     PageToolbarSeat<idea_ui::IdeaThemeRef> {
         base(t) {
             flex_direction: FlexDirection::Column,
@@ -367,6 +374,11 @@ stylesheet! {
         breakpoint lg(t) {
             padding_left: LayoutTheme::tokens().gutter.desktop(),
             padding_right: LayoutTheme::tokens().gutter.desktop(),
+        }
+        variant phone_pad {
+            #[default]
+            theme(t) { padding_top: t.spacing.sm() }
+            own(_t) {}
         }
     }
 }

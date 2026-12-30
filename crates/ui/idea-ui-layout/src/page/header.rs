@@ -17,6 +17,7 @@ use runtime_core::{
 use crate::overlay::{ActionMenu, VerbPress, VerbTrigger};
 use crate::width::is_phone;
 use crate::{layout_defaults, Action, OptionalSlot, PhonePrimary};
+use crate::theme::follows_theme_step;
 use crate::LayoutTheme;
 
 /// The most verbs a header holds (rule `header-actions`): a fourth
@@ -178,8 +179,8 @@ impl Default for PageHeaderProps {
 ///   narrow, the title truncates; nothing else gives.
 /// - On a phone the row pads by `LayoutTheme`'s `header.phone_inset` and
 ///   spaces its seats by `header.phone_gap` (the phone gutter and 8 by
-///   default), with `header.phone_pad_y` above and below (8); from 640 by
-///   the gutter and the theme's `sm` step.
+///   default), with `header.phone_pad_y` above and below (the theme's
+///   `sm` step until set); from 640 by the gutter and `sm`.
 ///
 /// The menus are [`ActionMenu`]s, so on a phone they open as action
 /// sheets.
@@ -244,7 +245,12 @@ pub fn PageHeader(props: PageHeaderProps) -> Element {
         false => HeaderTitleFill::Off,
     });
     ui! {
-        view(style = HeaderRow()) {
+        view(style = HeaderRow().phone_pad(derived(|| {
+            match follows_theme_step(LayoutTheme::tokens().header.phone_pad_y()) {
+                true => HeaderRowPhonePad::Theme,
+                false => HeaderRowPhonePad::Own,
+            }
+        }))) {
             if let Some(leading) = leading {
                 leading
             }
@@ -756,8 +762,9 @@ stylesheet! {
     // In the page gutter, so the title's left edge is the body's. On a
     // phone the side padding, the gap and the top and bottom padding are
     // the header's own tokens (`layout-header-phone-inset`, `-gap`,
-    // `-pad-y`; the phone gutter, 8 and 8 by default), so an app can
-    // stand ghost glyphs on the body's edge and close up the rows.
+    // `-pad-y`; by default the phone gutter, 8 and the theme's `sm`), so
+    // an app can stand ghost glyphs on the body's edge and close up the
+    // rows.
     HeaderRow<idea_ui::IdeaThemeRef> {
         base(t) {
             flex_direction: FlexDirection::Row,
@@ -779,6 +786,17 @@ stylesheet! {
         breakpoint lg(t) {
             padding_left: LayoutTheme::tokens().gutter.desktop(),
             padding_right: LayoutTheme::tokens().gutter.desktop(),
+        }
+        // `theme` while `header.phone_pad_y` is unset. Variant arms sort
+        // after the breakpoint arms, and `sm` is what every width takes
+        // then, so it needs no breakpoint of its own.
+        variant phone_pad {
+            #[default]
+            theme(t) {
+                padding_top: t.spacing.sm(),
+                padding_bottom: t.spacing.sm(),
+            }
+            own(_t) {}
         }
     }
 }
