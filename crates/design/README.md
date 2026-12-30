@@ -213,8 +213,15 @@ still loads and is saved as `call`.
 The first tool result that writes or shows a model (`design_new`,
 `design_edit`, `design_get`, `design_check`, `design_preview`) starts the
 project's live preview and ends with its address, for example
-`Preview: http://127.0.0.1:4390/#design/settings.screen.json`. Open it in
-a browser. Nothing else to run.
+`Preview: http://127.0.0.1:4390/#design/settings.screen.json`. The session
+that starts the server also opens that page in your default browser
+(`open`, `xdg-open` or `start`). Nothing else to run.
+
+- **Opens once.** A session opens the page only when it starts the server
+  itself, and at most once. Finding a server already running opens
+  nothing. If the browser can't be launched, the result says so and the
+  tool call still succeeds. Pass `--no-open`, or set `DESIGN_MCP_OPEN=off`
+  (also `0` or `false`), to keep the preview without opening it.
 
 - **One server per project.** It listens on 127.0.0.1 only, port 4390 or
   the next free one, and records its address in
@@ -390,7 +397,8 @@ the foreground and prints its address, or prints the address of the one
 already running for the project. An explicit port that is taken fails
 rather than moving. Pass `--no-preview` to the MCP server, or set
 `DESIGN_MCP_PREVIEW=off` in its environment (for CI), to leave the
-preview off. The preview always draws with the stock kit, also under
+preview off; then nothing opens either. `serve` never opens a browser.
+The preview always draws with the stock kit, also under
 `--project-host`, so project components show as labelled placeholders.
 
 `design_edit` starts with a note when the file changed on disk since

@@ -42,10 +42,22 @@ pub struct DesignService {
     /// Start the preview automatically (off: `--no-preview`,
     /// `DESIGN_MCP_PREVIEW=off`).
     auto_preview: bool,
+    /// Shows the person the preview page when this session starts the
+    /// server. `None` (the default, and every test that doesn't record the
+    /// calls) opens nothing: `main` sets it unless `--no-open` or
+    /// `DESIGN_MCP_OPEN=off`.
+    opener: Option<Opener>,
+    /// The page assets and port an automatic preview is started with, so a
+    /// test needs no installed release and stays off the default port.
+    #[cfg(test)]
+    preview_at: Option<(PathBuf, u16)>,
     /// Each model file's content as this session last read or wrote it, to
     /// tell an agent that someone else changed it since.
     seen: Arc<Mutex<std::collections::HashMap<PathBuf, u64>>>,
 }
+
+/// Opens a page for the person ([`crate::browser::open_page`] outside tests).
+pub type Opener = Arc<dyn Fn(&str) -> std::io::Result<()> + Send + Sync>;
 
 /// Where this session's preview stands.
 #[derive(Default)]
@@ -56,6 +68,9 @@ struct Preview {
     base: Option<String>,
     /// Why it couldn't start, said once.
     failed: Option<String>,
+    /// The page has been opened (or the one attempt failed): a restarted
+    /// server doesn't open another tab.
+    opened: bool,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -244,6 +259,9 @@ impl DesignService {
             vocab: Arc::new(Mutex::new(None)),
             preview: Arc::default(),
             auto_preview: false,
+            opener: None,
+            #[cfg(test)]
+            preview_at: None,
             seen: Arc::default(),
         }
     }
@@ -255,10 +273,21 @@ impl DesignService {
         self
     }
 
+    /// Open the preview page with `opener` when this session starts the
+    /// project's server.
+    pub fn with_opener(mut self, opener: Opener) -> Self {
+        self.opener = Some(opener);
+        self
+    }
+
     /// The line a result that writes or shows `path` ends with: where the
     /// live preview shows it. The project's server is started, or found
     /// running for this project, on the first call; a session whose server
     /// went away (its owner exited) starts its own on the same port.
+    ///
+    /// The first time this session *starts* a server it also opens the page
+    /// (a server found running was opened by whoever started it). A browser
+    /// that can't be launched adds a line to the result and nothing else.
     fn preview_line(&self, path: &str) -> String {
         if !self.auto_preview {
             return String::new();
@@ -267,10 +296,18 @@ impl DesignService {
         let stock = self.stock();
         let alive = preview.owned.is_some()
             || preview.base.as_deref().is_some_and(|base| stock.stock_root().is_ok_and(|root| crate::live::serves(base, &root)));
+        let mut started_here = false;
         if !alive {
+            #[cfg(not(test))]
             let started = crate::live::Live::assets().and_then(|assets| crate::live::ensure(&stock, assets, None));
+            #[cfg(test)]
+            let started = match &self.preview_at {
+                Some((assets, port)) => crate::live::ensure(&stock, assets.clone(), Some(*port)),
+                None => crate::live::Live::assets().and_then(|assets| crate::live::ensure(&stock, assets, None)),
+            };
             match started {
                 Ok((base, owned)) => {
+                    started_here = owned.is_some();
                     preview.base = Some(base);
                     preview.owned = owned;
                 }
@@ -284,7 +321,15 @@ impl DesignService {
                 }
             }
         }
-        format!("\nPreview: {}", crate::live::page_url(preview.base.as_deref().unwrap_or_default(), Some(path)))
+        let url = crate::live::page_url(preview.base.as_deref().unwrap_or_default(), Some(path));
+        let mut line = format!("\nPreview: {url}");
+        if let Some(opener) = self.opener.as_ref().filter(|_| started_here && !preview.opened) {
+            preview.opened = true;
+            if let Err(error) = opener(&url) {
+                line += &format!("\nCouldn't open it in a browser: {error}");
+            }
+        }
+        line
     }
 
     /// Note `file`'s content as this session's last view of it.
@@ -1327,7 +1372,9 @@ design_new (a screen or component scaffold; the first one also writes a starter 
 design_edit (ops, all or none) -> design_check -> design_generate (write=true: the Rust under src/design/). \
 design_preview draws a format-3 file (theme=light|dark|system picks the mode; state sets a component's props). Format-2 files (with a kit or a tree) are retired with no migration. \
 design_guide reads the Rust design advice (skills, recipes, layout rules) for hand-written apps. Results that write \
-or show a file end with `Preview: <url>`: the project's live preview; give the person that URL once. Images: an \
+or show a file end with `Preview: <url>`: the project's live preview. The preview page opens in the person's browser \
+on the first result (unless turned off, or another session already serves the project); still give the person that URL \
+once. Images: an \
 image primitive's src is a project image, /assets/<name> (design_asset list shows them with their sizes), or any \
 https:// address.";
 
@@ -1437,6 +1484,86 @@ mod namespace_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A session whose opener records instead of launching, serving
+    /// `assets` on a free port.
+    fn opening_session(project: &Path, assets: &Path, calls: &Arc<Mutex<Vec<String>>>) -> DesignService {
+        let calls = calls.clone();
+        let mut service = DesignService::new(project.to_owned(), false).with_auto_preview(true).with_opener(Arc::new(move |url: &str| {
+            calls.lock().unwrap().push(url.to_owned());
+            Ok(())
+        }));
+        service.preview_at = Some((assets.to_owned(), 0));
+        service
+    }
+
+    /// Stop the servers: each holds a clone of its service, which holds it.
+    fn stop(services: &[&DesignService]) {
+        for service in services {
+            let owned = service.preview.lock().unwrap().owned.take();
+            drop(owned);
+        }
+    }
+
+    #[test]
+    fn preview_opens_once_when_the_session_starts_the_server() {
+        let (project, assets) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let calls = Arc::default();
+        let service = opening_session(project.path(), assets.path(), &calls);
+        let line = service.preview_line("design/a.screen.json");
+        service.preview_line("design/b.screen.json");
+        let opened = calls.lock().unwrap().clone();
+        assert_eq!(opened.len(), 1, "{opened:?}");
+        assert_eq!(line, format!("\nPreview: {}", opened[0]), "the page opened is the one the result names");
+        stop(&[&service]);
+    }
+
+    #[test]
+    fn preview_does_not_open_for_a_server_found_running() {
+        let (project, assets) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (first_calls, second_calls) = (Arc::default(), Arc::default());
+        let first = opening_session(project.path(), assets.path(), &first_calls);
+        let second = opening_session(project.path(), assets.path(), &second_calls);
+        first.preview_line("design/a.screen.json");
+        assert!(second.preview_line("design/a.screen.json").starts_with("\nPreview: http://127.0.0.1:"));
+        assert!(second.preview.lock().unwrap().owned.is_none());
+        assert!(second_calls.lock().unwrap().is_empty());
+        stop(&[&first]);
+    }
+
+    #[test]
+    fn preview_opens_once_per_session_across_a_restart() {
+        let (project, assets) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let calls = Arc::default();
+        let service = opening_session(project.path(), assets.path(), &calls);
+        service.preview_line("design/a.screen.json");
+        stop(&[&service]);
+        // A dropped server answers for up to one poll more.
+        let base = service.preview.lock().unwrap().base.take().unwrap();
+        let root = project.path().canonicalize().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while crate::live::serves(&base, &root) {
+            assert!(std::time::Instant::now() < deadline, "the dropped server still answers");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        service.preview_line("design/a.screen.json");
+        assert!(service.preview.lock().unwrap().owned.is_some(), "a second server was started");
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        stop(&[&service]);
+    }
+
+    #[test]
+    fn a_browser_that_cannot_open_adds_a_note_to_the_result() {
+        let (project, assets) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mut service = DesignService::new(project.path().to_owned(), false)
+            .with_auto_preview(true)
+            .with_opener(Arc::new(|_: &str| Err(std::io::Error::other("no browser here"))));
+        service.preview_at = Some((assets.path().to_owned(), 0));
+        let line = service.preview_line("design/a.screen.json");
+        assert!(line.starts_with("\nPreview: http://127.0.0.1:") && line.ends_with("\nCouldn't open it in a browser: no browser here"), "{line}");
+        assert!(!service.preview_line("design/a.screen.json").contains("Couldn't"), "said once");
+        stop(&[&service]);
+    }
 
     #[test]
     fn edit_notes_a_file_changed_on_disk_since_this_session_saw_it() {

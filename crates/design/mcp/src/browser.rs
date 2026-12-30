@@ -11,6 +11,31 @@ use std::{
 use tiny_http::{Header, Response, Server};
 use tungstenite::{Message, WebSocket};
 
+/// Show `url` in the person's default browser. The launcher is detached
+/// from this process's stdio (stdout is the MCP channel) and, on Unix, from
+/// its process group, so a signal to the server doesn't reach the browser.
+/// Only a launcher that can't be started is an error.
+pub fn open_page(url: &str) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    let mut command = Command::new("open");
+    #[cfg(windows)]
+    let mut command = {
+        let mut command = Command::new("cmd");
+        // `start` takes a first quoted argument as the window title.
+        command.args(["/c", "start", ""]);
+        command
+    };
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let mut command = Command::new("xdg-open");
+    command.arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command.spawn()?;
+    // Reap it, or each launcher stays a zombie while the server runs.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
 pub fn assets() -> Result<PathBuf> {
     let exe = std::env::current_exe()?;
     #[cfg(test)]
