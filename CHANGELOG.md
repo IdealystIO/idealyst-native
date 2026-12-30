@@ -2882,8 +2882,8 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `hit_slop_vertical`. They never change layout, painting or scroll extents.
   `runtime_shared::touch::hit_slop` holds the press decision every backend
   will share (`HitSlop::of`, `probe_point`, `resolve` over a `HitSlopTree`).
-  No backend acts on the fields yet, so a press still lands on the box; web,
-  iOS and Android follow. The remote codec carries the fields
+  Web, iOS and Android act on the fields (below); other backends use the box.
+  The remote codec carries the fields
   (`CODEC_VERSION` 34: rebuild remote bundles); the wire protocol version is
   unchanged, an older peer decodes the style without them. *Migration:* add
   the five fields (or `..Default::default()`) to an exhaustive `StyleRules`
@@ -2900,7 +2900,7 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `rules_to_css_resolved` (email) leaves them out. The pressed state is
   `:is(:active,[data-iy-pressed]):not([disabled])`, so a style sheet that
   matched the old `:active:not([disabled])` spelling in CSS it wrote by hand
-  needs the new one. iOS and Android don't act on the fields yet. A drag
+  needs the new one. A drag
   handle pressed in its slop by a finger inside a scroller can't stop the
   browser's scroll, and a browser without `@property` uses boxes only.
   [Styling](docs/styling.md#hit_slop--a-tap-area-past-the-box).
@@ -2913,8 +2913,7 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   outermost framework `hitTest:withEvent:` decides once per touch and UIKit
   delivers the touch to the control with its real location, so the pressed
   state, focus, long press and an ancestor's scroll work as on the box.
-  Hover, nil-event and secondary-click hit tests use the box. Android doesn't
-  act on the fields yet. Whether UIKit's own controls count a lift in the tap
+  Hover, nil-event and secondary-click hit tests use the box. Whether UIKit's own controls count a lift in the tap
   area as "inside" is checked on a device.
   [Styling](docs/styling.md#hit_slop--a-tap-area-past-the-box).
 
