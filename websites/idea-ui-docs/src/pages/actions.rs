@@ -52,10 +52,10 @@ pub fn button() -> Element {
             Section(title = "Sizes".to_string()) {
                 P(content = "Sm / Md / Lg drive padding and font scale together.".to_string())
                 DemoSurface { button_size_row() }
-                P(content = "On a phone every size is at least a 44 pt tap target: below the `Md` \
-                    breakpoint the box carries `min_width` / `min_height` of \
-                    `idea_ui::touch::MIN_TOUCH_TARGET_PX`, and from `Md` up it is its natural size. \
-                    The floor ships as build-time CSS (`@media` on web) like every other arm. Opt one \
+                P(content = "Every size keeps its natural size at every width. On a phone (below the \
+                    `Md` breakpoint) the button also takes presses up to 44 pt around it, a tap area \
+                    (`min_hit_size` of `idea_ui::touch::MIN_TOUCH_TARGET_PX`): nothing moves and nothing \
+                    is drawn. It ships as build-time CSS (`@media` on web) like every other arm. Opt one \
                     button out with the root slot override, or every Button with a restyle:".to_string())
                 CodePanel(src = TOUCH_OPT_OUT.to_string())
             }
@@ -274,13 +274,13 @@ fn button_size_row() -> Element {
     }
 }
 
-const TOUCH_OPT_OUT: &str = r##"use idea_ui::touch::no_touch_target;
+const TOUCH_OPT_OUT: &str = r##"use idea_ui::touch::no_tap_area;
 
 // One Button:
-Button(label = "Compact".into(), on_click = go, styles = ButtonSlotStyles::default().root(no_touch_target()))
+Button(label = "Compact".into(), on_click = go, styles = ButtonSlotStyles::default().root(no_tap_area()))
 
 // Every Button, once at boot:
-ButtonStyles::restyle(|s| { s.root().base(|_| no_touch_target()); });"##;
+ButtonStyles::restyle(|s| { s.root().base(|_| no_tap_area()); });"##;
 
 fn button_named_row() -> Element {
     let on_click: Rc<dyn Fn()> = Rc::new(|| {});
@@ -319,10 +319,10 @@ pub fn icon_button() -> Element {
         ui! {
             Section(title = "Sizes".to_string()) {
                 P(content = "Sm / Md / Lg map to 24 / 32 / 48 px squares — a closed enum \
-                    because the size controls the square footprint. On a phone every size is at \
-                    least a 44 pt tap target, as on Button: below the `Md` breakpoint the square \
-                    carries `min_width` / `min_height` of `idea_ui::touch::MIN_TOUCH_TARGET_PX`. \
-                    Opt one out with `styles = IconButtonSlotStyles::default().root(no_touch_target())`.".to_string())
+                    because the size controls the square footprint. On a phone every size also takes \
+                    presses up to 44 pt around it, as on Button: below the `Md` breakpoint the square \
+                    carries a `min_hit_size` of `idea_ui::touch::MIN_TOUCH_TARGET_PX`, and its box stays \
+                    its size. Opt one out with `styles = IconButtonSlotStyles::default().root(no_tap_area())`.".to_string())
                 DemoSurface { icon_button_size_row() }
             }
         },

@@ -926,6 +926,12 @@ stylesheet! {
 two; each side and `min_hit_size` can be set alone. They work in every sheet
 macro, declarative component and design file, with tokens and breakpoints.
 
+In idea-ui, `idea_ui::touch::tap_area(slot)` puts a 44 pt `min_hit_size` on a
+slot's base and releases it to 0 from `Md` up (`touch_target_release()`). The
+`Button` and `IconButton` roots, a `Checkbox`'s `indicator` and a `Radio`'s
+`ring` have it by default; `no_tap_area()` opts one instance or the whole app
+out. `touch_target` is the other tool: it grows the box itself instead.
+
 The rules are the same on every backend that acts on them:
 
 - **Reach.** On each side the tap area reaches past the box by the larger of

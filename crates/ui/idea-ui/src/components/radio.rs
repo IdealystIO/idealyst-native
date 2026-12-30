@@ -178,11 +178,12 @@ fn group_gap(s: &mut SlotRestyle<'_, RadioStyles>) {
     });
 }
 
-/// The selected ring's stroke — the tone's solid accent, not the recipe's
+/// The phone tap area (`tap_area`), the selected ring's stroke — the tone's solid accent, not the recipe's
 /// foreground (for Filled that is the on-fill contrast color, white: an
 /// invisible ring on a light surface) — and, above it, the 2px focus
 /// ring. The stroke is a compound, so the focus ring is one too.
 fn ring_strokes(s: &mut SlotRestyle<'_, RadioStyles>) {
+    crate::touch::tap_area(s);
     let tones = semantic_tones();
     tone_compounds(s, &tones, ("checked", "on"), |ctx| {
         let stroke = ctx.tone.fill_bg(ctx.theme);

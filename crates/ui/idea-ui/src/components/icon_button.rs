@@ -20,10 +20,13 @@
 //! `size` steps), `icon` (the vector icon's square) and `glyph` (the text
 //! glyph, in the fill's foreground).
 //!
-//! The square is its `size` step's side at every width: IconButton has no
-//! phone tap-target floor ([`crate::touch`] lists the controls that do).
-//! An app that wants one adds it at boot:
-//! `IconButtonStyles::restyle(|s| idea_ui::touch::touch_target(&mut s.root()))`.
+//! The square is its `size` step's side at every width. On a phone the
+//! `root` slot also takes presses up to 44 pt around it (a tap area,
+//! [`crate::touch::tap_area`]); nothing moves or is drawn. One button opts
+//! out with `styles = IconButtonSlotStyles::default().root(no_tap_area())`,
+//! an app with `IconButtonStyles::restyle(|s| { s.root().base(|_| no_tap_area()); })`.
+//! To grow the square itself instead, restyle with
+//! `touch_target(&mut s.root())`.
 
 use std::rc::Rc;
 
@@ -143,6 +146,7 @@ component_styles! {
 /// the `selected` accent fill — the tone's solid fill and its on-fill
 /// text, so a Ghost tool button fills with the accent when active.
 fn root_surfaces(s: &mut SlotRestyle<'_, IconButtonStyles>) {
+    crate::touch::tap_area(s);
     let tones = semantic_tones();
     // A button is a control: `outlined` rests on the theme's control
     // fill (`variant::control_recipes`).
@@ -623,7 +627,8 @@ mod tests {
     }
 
     /// The square has no phone tap-target floor: no size sets a minimum at
-    /// any width, so a phone lays it out as a desktop does.
+    /// any width, so a phone lays it out as a desktop does. Only the tap area
+    /// (`min_hit_size`, which moves nothing) differs between widths.
     #[test]
     fn icon_button_has_no_touch_floor_at_any_width() {
         let at = |app: &runtime_core::StyleApplication, overlays: &[&'static str]| {
@@ -640,7 +645,11 @@ mod tests {
                 }));
                 let xs = at(&app, &[]);
                 assert!(xs.min_width.is_none() && xs.min_height.is_none(), "Xs: no minimum for {size:?}");
-                assert_eq!(*at(&app, &["__bp_sm", "__bp_md"]), *xs, "{size:?} is the same at every width");
+                let md = at(&app, &["__bp_sm", "__bp_md"]);
+                assert_eq!(xs.min_hit_size, Some(Tokenized::Literal(Length::Px(44.0))), "{size:?} has the tap area on a phone");
+                assert_eq!(md.min_hit_size, Some(Tokenized::Literal(Length::Px(0.0))), "{size:?} releases it at Md");
+                let without_area = |r: &StyleRules| StyleRules { min_hit_size: None, ..r.clone() };
+                assert_eq!(without_area(&md), without_area(&xs), "{size:?} is the same box at every width");
             }
             reset_styles();
         });

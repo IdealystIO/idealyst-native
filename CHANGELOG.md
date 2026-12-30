@@ -134,14 +134,33 @@ releases.
 - **`Button` and `IconButton` are their natural size on a phone**
   (`idea-ui` minor; #4297). Both were floored at 44 × 44 below `md` by
   growing the real box, which moved the layout around them. Neither is now,
-  at any size or variant, so on a phone a button is as tall as on a desktop
-  and so is its tap area: `IconButton` is 24/32/48. This includes the ones
+  at any size or variant, so on a phone a button is as tall as on a desktop:
+  `IconButton` is 24/32/48 (its tap area is the next entry). This includes the ones
   other components are built from, such as a calendar's month chevrons.
   Checkbox, radio, switch, field, list, select, menu, pagination and
   segmented control keep the floor. To put it back at boot:
   `ButtonStyles::restyle(|s| idea_ui::touch::touch_target(&mut s.root()))`,
   and the same on `IconButtonStyles`. The design server's platform guide
   (`mcp-design-server` patch) says so.
+
+- **Buttons, icon buttons, checkboxes and radios take presses past their
+  edge on a phone** (`idea-ui` minor; #3956). On a phone (below `md`) a press
+  that lands up to 44 pt around a `Button`, an `IconButton`, a `Checkbox`'s
+  square or a `Radio`'s ring goes to that control, as a press on its own box
+  does. Nothing moves and nothing is drawn: the box keeps its size, and
+  layout, scroll extents and painting are as before. From `md` up the area is
+  the box. A press never goes past a view that takes it itself, so a control
+  beside another keeps its own box, and a gap between two small controls
+  splits down the middle. A labelled checkbox or radio row keeps its 44 pt
+  box, and a press near its square toggles once. Text fields, `Select`,
+  `Switch`, menus, lists, pagination, chips, tabs and links do not get a tap
+  area. On web, iOS and Android; other backends use the box. To opt one out,
+  `styles = ButtonSlotStyles::default().root(no_tap_area())` (the same on
+  `IconButtonSlotStyles::root`, `CheckboxSlotStyles::indicator` and
+  `RadioSlotStyles::ring`); for every one, restyle at boot,
+  `ButtonStyles::restyle(|s| { s.root().base(|_| no_tap_area()); })`.
+  `idea_ui::touch::tap_area(slot)` gives a slot of your own the same.
+  [Styling](docs/styling.md#hit_slop--a-tap-area-past-the-box).
 
 - **A link opens only a web, mail or phone URL by default**
   (`runtime-shared`, `runtime-vocabulary`, `css`, `backend-web`,

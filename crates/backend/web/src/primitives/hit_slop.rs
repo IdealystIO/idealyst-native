@@ -613,6 +613,51 @@ mod tests {
         assert_eq!(fired.get(), 1);
     }
 
+    /// A labelled Checkbox's shape: a row whose own `on_touch` taps (a
+    /// `TapRecognizer`) holding a small pressable with a 44 px tap area. A
+    /// press near the pressable but inside the row goes to the pressable
+    /// alone: the copy bubbles through the pressable, whose
+    /// `swallow_ancestor_touch` stops it before the row hears it. A press on
+    /// the row away from the pressable taps the row (the control for this
+    /// test: it would pass vacuously if the row never fired).
+    #[wasm_bindgen_test]
+    fn hit_slop_a_press_near_a_pressable_in_a_tapping_row_fires_once() {
+        let mut page = Page::new();
+        let row_taps = Rc::new(Cell::new(0u32));
+        let r = row_taps.clone();
+        let row: Element = doc().create_element("div").unwrap();
+        page.backend.install_touch_handler_impl(
+            row.unchecked_ref::<Node>(),
+            runtime_shared::tap(runtime_shared::TapRecognizer::new(), move || r.set(r.get() + 1)),
+        );
+        let row = page.place(row.unchecked_ref::<Node>(), 60.0, 60.0, 240.0, 160.0, "");
+        let n = Rc::new(Cell::new(0u32));
+        let n2 = n.clone();
+        let node = page.backend.create_pressable_impl(Rc::new(move || n2.set(n2.get() + 1)), &Default::default());
+        let el: Element = node.unchecked_into();
+        let _ = el.set_attribute(
+            "style",
+            &format!("position:absolute;left:40px;top:40px;width:28px;height:28px;{SLOP}"),
+        );
+        row.append_child(el.unchecked_ref::<Node>()).unwrap();
+
+        // The pressable's box is page 100..128 square; 6 px below it is the row.
+        assert!(
+            doc().element_from_point(114.0, 134.0).unwrap().is_same_node(Some(row.unchecked_ref::<Node>())),
+            "the press lands on the row, past the pressable's box"
+        );
+        tap(114.0, 134.0);
+        assert_eq!(n.get(), 1, "the pressable in its slop fires once");
+        assert_eq!(row_taps.get(), 0, "the row's own tap does not fire as well");
+
+        tap(250.0, 200.0);
+        assert_eq!(row_taps.get(), 1, "a press on the row away from the control taps the row");
+        assert_eq!(n.get(), 1, "and not the pressable");
+
+        tap(114.0, 114.0);
+        assert_eq!((n.get(), row_taps.get()), (2, 1), "a press on the pressable's own box still fires it alone");
+    }
+
     fn pointer_log() -> (Rc<RefCell<Vec<runtime_shared::pointer_input::AppPointerEvent>>>, PointerSink) {
         let log = Rc::new(RefCell::new(Vec::new()));
         let l = log.clone();

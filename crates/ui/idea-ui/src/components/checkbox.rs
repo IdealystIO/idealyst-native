@@ -151,8 +151,10 @@ fn row_touch_target(s: &mut SlotRestyle<'_, CheckboxStyles>) {
     crate::touch::touch_target(s);
 }
 
-/// The checked fills and, above them, the 2px focus ring.
+/// The phone tap area (`tap_area`), the checked fills and, above them, the
+/// 2px focus ring.
 fn indicator_fills(s: &mut SlotRestyle<'_, CheckboxStyles>) {
+    crate::touch::tap_area(s);
     let tones = semantic_tones();
     recipe_compounds(s, &tones, &[("checked", "on")], |ctx, recipe| recipe.render(ctx));
     focus_ring_compounds(s, &tones, &[("checked", "on")], 2.0);

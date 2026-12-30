@@ -20,10 +20,13 @@
 //! `dimmed` arms. Every combination ships as build-time CSS, so applying a
 //! style is a class lookup.
 //!
-//! The box is its `size` step's natural size at every width: Button has
-//! no phone tap-target floor ([`crate::touch`] lists the controls that do).
-//! An app that wants one adds it at boot:
-//! `ButtonStyles::restyle(|s| idea_ui::touch::touch_target(&mut s.root()))`.
+//! The box is its `size` step's natural size at every width. On a phone the
+//! `root` slot also takes presses up to 44 pt around it (a tap area,
+//! [`crate::touch::tap_area`]); nothing moves or is drawn. One button opts
+//! out with `styles = ButtonSlotStyles::default().root(no_tap_area())`, an
+//! app with `ButtonStyles::restyle(|s| { s.root().base(|_| no_tap_area()); })`.
+//! To grow the box itself instead, restyle with
+//! `touch_target(&mut s.root())`.
 //!
 //! `accessibility_label` renames the button for screen readers and robot
 //! queries without changing the drawn label — a glyph-only `"⌫"` key
@@ -192,6 +195,7 @@ component_styles! {
 /// The box's `(tone, variant)` fills and their hover/press feedback, for
 /// every registered tone.
 fn root_tone_variants(s: &mut SlotRestyle<'_, ButtonStyles>) {
+    crate::touch::tap_area(s);
     let tones = semantic_tones();
     // A button is a control: `outlined` rests on the theme's control
     // fill (`variant::control_recipes`).
@@ -1425,7 +1429,8 @@ mod tests {
     }
 
     // The box has no phone tap-target floor: no size sets a minimum at any
-    // width, so a phone lays it out as a desktop does.
+    // width, so a phone lays it out as a desktop does. Only the tap area
+    // (`min_hit_size`, which moves nothing) differs between widths.
     #[test]
     fn button_has_no_touch_floor_at_any_width() {
         with_test_world(|| {
@@ -1438,7 +1443,11 @@ mod tests {
                 }));
                 let xs = at(&app, &[]);
                 assert!(xs.min_width.is_none() && xs.min_height.is_none(), "Xs: no minimum for {size:?}");
-                assert_eq!(*at(&app, &["__bp_sm", "__bp_md"]), *xs, "{size:?} is the same at every width");
+                let md = at(&app, &["__bp_sm", "__bp_md"]);
+                assert_eq!(xs.min_hit_size, Some(Tokenized::Literal(Length::Px(44.0))), "{size:?} has the tap area on a phone");
+                assert_eq!(md.min_hit_size, Some(Tokenized::Literal(Length::Px(0.0))), "{size:?} releases it at Md");
+                let without_area = |r: &StyleRules| StyleRules { min_hit_size: None, ..r.clone() };
+                assert_eq!(without_area(&md), without_area(&xs), "{size:?} is the same box at every width");
             }
         });
     }
