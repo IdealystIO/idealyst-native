@@ -3751,6 +3751,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "design-source"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "catalog-scan",
+ "design-manifest",
+ "design-model",
+ "idea-ui",
+ "idea-ui-layout",
+ "mcp-catalog",
+ "runtime-macros-declarative",
+ "serde_json",
+ "syn 2.0.117",
+ "tempfile",
+]
+
+[[package]]
 name = "design-studio"
 version = "1.5.2"
 dependencies = [

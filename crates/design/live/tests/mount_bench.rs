@@ -244,6 +244,7 @@ fn t6_interpreted_mount_against_rust() {
         root: "design/home.screen.json".into(),
         theme: Some(brand_cached()),
         routes: BTreeMap::from([("home".into(), "/".into()), ("about".into(), "/about".into())]),
+        natives: BTreeMap::new(),
     };
 
     let mut rust = Vec::new();

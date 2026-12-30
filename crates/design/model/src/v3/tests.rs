@@ -887,3 +887,161 @@ fn regression_review_18_record_fields_keep_their_declared_order() {
     assert!(at("name") < at("age") && at("nick") < at("kind"), "{saved}");
     assert_eq!(Definition::load(&saved).unwrap(), next);
 }
+
+// ---- framework enums ---------------------------------------------------------
+
+/// A declarative component's prop typed `LinkTarget` has snake-case keys,
+/// and the primitive's enum its variants' names: `idea_ui::Link`'s source
+/// failed its own check on `link(target = target)`.
+#[test]
+fn a_choice_prop_feeds_a_framework_enum_by_its_snake_case_keys() {
+    let codes = |keys: Json, target: Json| {
+        let def = Definition::load(
+            &json!({"format": 3, "kind": "component", "name": "Go",
+                "props": [{"name": "target", "type": {"choice": keys}}, {"name": "on", "type": "bool"}],
+                "body": [{"id": "l", "c": "link", "props": {"external": {"text": "https://example.com"}, "target": target}}]})
+            .to_string(),
+        )
+        .unwrap();
+        check(&def, manifest(), &Stub::default())
+            .into_iter()
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| d.code)
+            .collect::<Vec<_>>()
+    };
+    let prop = json!({"prop": "target"});
+    let none: Vec<String> = Vec::new();
+    assert_eq!(codes(json!(["auto", "new_tab"]), prop.clone()), none);
+    assert_eq!(codes(json!(["Auto", "NewTab"]), prop.clone()), none);
+    assert_eq!(codes(json!(["auto", "NewTab"]), prop.clone()), ["type-mismatch"]);
+    assert_eq!(codes(json!(["elsewhere"]), prop.clone()), ["type-mismatch"]);
+    let pick = json!({"select": [{"prop": "on"}, prop, {"choice": "NewTab"}]});
+    assert_eq!(codes(json!(["auto"]), pick), none);
+    assert_eq!(codes(json!(["auto"]), json!({"choice": "new_tab"})), ["choice-key"], "a literal is a variant's name");
+}
+
+// ---- a library's tokens (D-84) -------------------------------------------------
+
+fn library_theme() -> ResolvedTheme {
+    let mode = |name: &str, scheme: &str, ink: &str| ResolvedMode {
+        name: name.into(),
+        scheme: Some(scheme.into()),
+        values: BTreeMap::from([
+            ("color-ink".to_string(), json!({"color": ink})),
+            ("spacing-md".to_string(), json!({"px": 9})),
+            ("intent-primary-line".to_string(), json!({"color": "#111111"})),
+            ("intent-info-line".to_string(), json!({"color": "#222222"})),
+        ]),
+    };
+    ResolvedTheme {
+        name: "lib".into(),
+        kinds: [("color-ink", "color"), ("spacing-md", "length"), ("intent-primary-line", "color"), ("intent-info-line", "color")]
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .into(),
+        groups: BTreeMap::from([(
+            "intent".to_string(),
+            ToneGroup { members: vec!["primary".into(), "info".into()], tokens: vec!["line".into()] },
+        )]),
+        modes: vec![mode("dark", "dark", "#eeeeee"), mode("light", "light", "#101010")],
+        default_mode: DefaultMode::System,
+    }
+}
+
+/// The design's: `spacing-md` is its own, `color-ink` a length, and its
+/// `intent` has another token and one tone the library lacks.
+fn design_theme() -> ResolvedTheme {
+    let values = BTreeMap::from([
+        ("spacing-md".to_string(), json!({"px": 4})),
+        ("color-ink".to_string(), json!({"px": 1})),
+        ("intent-primary-solid".to_string(), json!({"color": "#0000ff"})),
+        ("intent-brand-solid".to_string(), json!({"color": "#00ff00"})),
+    ]);
+    let mode = |name: &str| ResolvedMode { name: name.into(), scheme: Some(name.into()), values: values.clone() };
+    ResolvedTheme {
+        name: "app".into(),
+        kinds: [("color-ink", "length"), ("spacing-md", "length"), ("intent-primary-solid", "color"), ("intent-brand-solid", "color")]
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .into(),
+        groups: BTreeMap::from([(
+            "intent".to_string(),
+            ToneGroup { members: vec!["primary".into(), "brand".into()], tokens: vec!["solid".into()] },
+        )]),
+        modes: vec![mode("light"), mode("dark")],
+        default_mode: DefaultMode::Mode("light".into()),
+    }
+}
+
+/// The scope a theme's names alone make.
+struct Themed(ResolvedTheme);
+
+impl Scope for Themed {
+    fn token_kind(&self, name: &str) -> Option<String> {
+        self.0.token_kind(name)
+    }
+    fn tone_group(&self, group: &str) -> Option<ToneGroup> {
+        self.0.tone_group(group)
+    }
+}
+
+const RULE: &str = r#"{"format":3,"kind":"component","name":"Rule",
+    "props":[{"name":"tone","type":{"tone":"intent"},"default":{"tone":"info"}}],
+    "sheets":{"line":{"base":{"background":{"token":"color-ink"},"height":{"token":"spacing-md"},"width":{"token":"size-hair"},
+        "color":{"token":"intent-{tone}-line"}}}},
+    "body":[{"id":"v","c":"view","props":{"style":{"sheet":"line"}}}]}"#;
+
+fn rule() -> (Definition, TokenUses) {
+    let def = Definition::load(RULE).unwrap();
+    let uses = TokenUses::of(&def, manifest(), &Themed(ResolvedTheme::bare()));
+    (def, uses)
+}
+
+#[test]
+fn a_librarys_tokens_draw_with_the_designs_value_then_its_own_then_zero() {
+    let library = LibraryTokens::of_theme(&library_theme());
+    assert_eq!(library.values["color-ink"], json!({"color": "#101010"}), "the light mode's, for a theme that follows the system");
+
+    let (mut def, uses) = rule();
+    assert_eq!(uses.tokens["color-ink"].as_deref(), Some("color"));
+    let picked = library.pick(&uses);
+    let lacking = picked.lacking(None);
+    assert_eq!(lacking.library, ["color-ink", "spacing-md", "intent-*-line"]);
+    assert_eq!(lacking.unread, ["size-hair"]);
+
+    // The design has `color-ink` as a length, so the library's is renamed.
+    let design = design_theme();
+    let settled = settle_tokens(&mut def, &uses, &Themed(design.clone()));
+    let line = &def.sheets.get("line").unwrap().base;
+    assert_eq!(line["background"], json!({"token": "color-ink--color"}));
+    assert_eq!(line["height"], json!({"token": "spacing-md"}));
+    assert!(settled.tokens.contains_key("color-ink--color") && !settled.tokens.contains_key("color-ink"));
+    assert_eq!(library.pick(&settled).values["color-ink--color"], json!({"color": "#101010"}), "the library's value goes with it");
+
+    // One tone's token named in full is the group's.
+    let named = TokenUses { tokens: [("intent-primary-line".to_owned(), Some("color".to_owned()))].into(), ..TokenUses::default() };
+    assert_eq!(library.pick(&named).values["intent-primary-line"], json!({"color": "#111111"}));
+}
+
+#[test]
+fn a_librarys_tokens_join_the_design_theme_in_every_mode() {
+    let (_, uses) = rule();
+    let library = LibraryTokens::of_theme(&library_theme()).pick(&uses);
+    let design = design_theme();
+    let theme = design.with_library(&library);
+    for mode in &theme.modes {
+        assert_eq!(mode.values["spacing-md"], json!({"px": 4}), "the design's own value stays");
+        assert_eq!(mode.values["color-ink"], json!({"px": 1}));
+        assert_eq!(mode.values["size-hair"], json!({"px": 0}));
+        assert_eq!(mode.values["intent-primary-line"], json!({"color": "#111111"}));
+        assert_eq!(mode.values["intent-info-line"], json!({"color": "#222222"}));
+        // Each side's tone the other lacks: a colour that draws nothing.
+        assert_eq!(mode.values["intent-brand-line"], json!({"color": "#00000000"}));
+        assert_eq!(mode.values["intent-info-solid"], json!({"color": "#00000000"}));
+    }
+    assert_eq!(theme.tone_group("intent").unwrap().members, ["primary", "brand", "info"]);
+    assert_eq!(library.lacking(Some(&design)).library, ["intent-*-line"], "a token of another kind is settled first");
+
+    let bare = ResolvedTheme::bare().with_library(&library);
+    let errors: Vec<_> =
+        check(&rule().0, manifest(), &Themed(bare)).into_iter().filter(|d| d.severity == Severity::Error).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+}

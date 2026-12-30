@@ -70,6 +70,10 @@ pub struct Options {
     /// two differ (a catalog module path that isn't public). Unlisted
     /// paths are used as written.
     pub natives: BTreeMap<String, String>,
+    /// The components read from Rust source that a definition may place, by
+    /// model path: another crate's, and the project's own that no design
+    /// file defines.
+    pub rust: BTreeMap<String, RustComponent>,
     /// The Rust number type of each argument of the functions and actions
     /// that take a number, by path and by action name (empty for another
     /// argument). A literal is written in it.
@@ -81,6 +85,22 @@ pub struct Options {
     pub native_events: BTreeMap<String, BTreeMap<String, Vec<Option<PropType>>>>,
 }
 
+/// A component written in Rust, as a caller in Rust needs it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RustComponent {
+    /// Its `use` path (`idea_ui::Divider`, `crate::ui::badge::Badge`).
+    pub import: String,
+    /// Its definition when it is declarative.
+    pub definition: Option<Definition>,
+    /// Each choice prop's type as a `use` path (`idea_ui::DividerAxis`;
+    /// `runtime_core::…` for one of the framework's, which is imported from
+    /// [`Options::surface`]). A choice given to a prop not listed is refused:
+    /// the module couldn't name its type.
+    pub choices: BTreeMap<String, String>,
+    /// The props that take a value that changes.
+    pub reactive: BTreeSet<String>,
+}
+
 impl Default for Options {
     fn default() -> Self {
         Options {
@@ -88,6 +108,7 @@ impl Default for Options {
             tone_module: "idea_ui::tone".into(),
             tone_ref: "idea_ui::ToneRef".into(),
             natives: BTreeMap::new(),
+            rust: BTreeMap::new(),
             numbers: BTreeMap::new(),
             native_events: BTreeMap::new(),
         }

@@ -75,7 +75,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use design_manifest::{Manifest, PropKind};
 use design_model::v3::check::{literal_number, number_prop_type};
-use design_model::v3::shared::{axes, bound_axis};
+use design_model::v3::shared::{axes, bound_axis, fits_rust_type, rust_type_refusal};
 use design_model::v3::{shared_types, Action, Definition, Expr, Literal, Node, NodeKind, OrderedMap, PropDecl, PropType, SharedTypes, StyleBinding, TemplatePart};
 use serde_json::Value as Json;
 
@@ -259,6 +259,9 @@ enum Want {
     Any,
     /// A choice by its key, of this Rust type (`BadgeTone::Danger`).
     Choice(String),
+    /// The same, of an enum this module imports from another crate or from
+    /// hand-written code, by the name it has here.
+    RustChoice(String),
     /// A primitive's enum prop: the model holds the variant name.
     Variant(String),
     Int,
@@ -870,7 +873,12 @@ impl Gen<'_> {
             NodeKind::Primitive(tag) => self.primitive(n, tag, ind, sc, &at),
             NodeKind::Component(c) => {
                 let name = c.strip_prefix("app::").unwrap_or(c);
-                self.component(n, name, None, ind, sc, &at)
+                let rust = !self.p.definitions.contains_key(name) && self.p.options.rust.get(c).is_some_and(|r| r.definition.is_some());
+                if rust {
+                    self.component(n, c.rsplit("::").next().unwrap_or(c), Some(c), ind, sc, &at)
+                } else {
+                    self.component(n, name, None, ind, sc, &at)
+                }
             }
             NodeKind::Native(path) => {
                 let name = path.rsplit("::").next().unwrap_or(path);
@@ -1070,6 +1078,11 @@ impl Gen<'_> {
                                 self.err(&pat, format!("a literal for a `{}` prop has no Rust spelling the lowering reads back", prop.rust_type));
                                 continue;
                             }
+                            // The prop's Rust type is the component's own.
+                            if let (PropKind::Choice { of }, Some((ty, _))) = (kind, self.choice_of(&e, sc)) {
+                                self.err(&pat, format!("a `{ty}` where `{tag}` takes a `{of}`; `match` on it and give each arm's `{tag}` a literal"));
+                                continue;
+                            }
                             self.expr(&e, &want, sc, &pat)
                         }
                         Err(e) => {
@@ -1164,10 +1177,14 @@ impl Gen<'_> {
         }
     }
 
-    fn component(&mut self, n: &Node, name: &str, native: Option<&str>, ind: usize, sc: &Sc, at: &str) -> Vec<String> {
+    /// An instance of `name`: one of the project's definitions, or the
+    /// component written in Rust at the model path `rust`.
+    fn component(&mut self, n: &Node, name: &str, rust: Option<&str>, ind: usize, sc: &Sc, at: &str) -> Vec<String> {
         let pad = "    ".repeat(ind);
-        let path = match native {
-            Some(p) => self.p.options.natives.get(p).cloned().unwrap_or_else(|| p.to_string()),
+        let options = &self.p.options;
+        let read = rust.and_then(|p| options.rust.get(p));
+        let path = match rust {
+            Some(p) => read.map(|r| &r.import).or_else(|| options.natives.get(p)).cloned().unwrap_or_else(|| p.to_string()),
             None => {
                 if !self.p.definitions.contains_key(name) {
                     self.err(at, format!("places `{name}`, which is not one of the project's definitions"));
@@ -1190,7 +1207,10 @@ impl Gen<'_> {
         if !n.restyle.is_empty() {
             self.err(at, format!("restyles one use of `{name}`: the lowering doesn't read a caller's `styles = …` yet, so it wouldn't survive the trip through Rust; give `{name}` an axis for the look and select it here"));
         }
-        let target: Option<&Definition> = if native.is_none() { self.p.definitions.get(name).copied() } else { None };
+        let target: Option<&Definition> = match rust {
+            None => self.p.definitions.get(name).copied(),
+            Some(_) => read.and_then(|r| r.definition.as_ref()).filter(|_| !n.native),
+        };
         let mut props = Vec::new();
         for (pname, v) in &n.props {
             let pat = format!("{at}.{pname}");
@@ -1204,16 +1224,44 @@ impl Gen<'_> {
                     if !pname.starts_with("on_") {
                         self.err(&pat, format!("a call can't bind the event `{pname}` of `{name}`: name it `on_{pname}`"));
                     }
-                    let incoming = target.map(|d| Incoming::of(&self.p.definitions, d, pname)).unwrap_or_default();
+                    let incoming = match (target, &decl.map(|d| &d.ty)) {
+                        // Types of the component's own have no name here.
+                        (Some(_), Some(PropType::Event(args))) if rust.is_some() => {
+                            Incoming::native(&args.iter().cloned().map(Some).collect::<Vec<_>>())
+                        }
+                        (Some(d), _) => Incoming::of(&self.p.definitions, d, pname),
+                        _ => Incoming::default(),
+                    };
                     self.handler(v, incoming, sc, &pat)
                 }
                 None if pname.starts_with("on_") => {
-                    let known = native.and_then(|p| self.p.options.native_events.get(p)).and_then(|e| e.get(pname));
+                    let known = rust.and_then(|p| options.native_events.get(p)).and_then(|e| e.get(pname));
                     let incoming = known.map(|args| Incoming::native(args)).unwrap_or_default();
                     self.handler(v, incoming, sc, &pat)
                 }
                 ty => {
+                    let e = match Expr::parse(v) {
+                        Ok(e) => e,
+                        Err(e) => {
+                            self.err(&pat, e);
+                            continue;
+                        }
+                    };
+                    let choice = read.is_some_and(|r| r.choices.contains_key(pname));
+                    let own = ty.cloned().or(choice.then(|| PropType::Choice(Vec::new()))).filter(|_| rust.is_some());
+                    if own.is_some_and(|ty| !fits_rust_type(&e, &ty)) {
+                        self.err(&pat, rust_type_refusal(name, pname));
+                        continue;
+                    }
                     let want = match (ty, target) {
+                        _ if choice => {
+                            let t = read.expect("checked").choices[pname].clone();
+                            Want::RustChoice(self.rust_type_name(&t))
+                        }
+                        (Some(PropType::Choice(_)), Some(_)) if rust.is_some() => {
+                            self.err(&pat, format!("the type of `{pname}` has no public name, so a choice for it can't be written"));
+                            continue;
+                        }
                         (Some(PropType::Choice(_)), Some(d)) => {
                             let t = choice_type(d, pname);
                             // A shared one is imported where it's written.
@@ -1225,13 +1273,14 @@ impl Gen<'_> {
                         (Some(PropType::Number), Some(d)) if d.props.iter().any(|p| p.name == *pname && p.integer) => Want::Int,
                         _ => Want::Any,
                     };
-                    match Expr::parse(v) {
-                        Ok(e) => self.passed(&e, &want, target.zip(decl), sc, &pat),
-                        Err(e) => {
-                            self.err(&pat, e);
-                            continue;
-                        }
-                    }
+                    let to = target.zip(decl).map(|(d, decl)| {
+                        let handle = match read {
+                            Some(r) => r.reactive.contains(pname),
+                            None => reach(d, decl, self.p.manifest).is_handle(),
+                        };
+                        (d, decl, handle)
+                    });
+                    self.passed(&e, &want, to, sc, &pat)
                 }
             };
             props.push(format!("{pname} = {s}"));
@@ -1272,6 +1321,31 @@ impl Gen<'_> {
         out.extend(self.nodes(&n.children, ind + 1, sc));
         out.push(format!("{pad}}}"));
         out
+    }
+
+    /// The name this module uses for the Rust type at `path`, imported. One
+    /// whose name is taken here is imported under its crate's name as well
+    /// (`IdeaUiCardSize`).
+    fn rust_type_name(&mut self, path: &str) -> String {
+        let surface = self.surface().to_string();
+        let path = match path.strip_prefix("runtime_core::") {
+            Some(item) => format!("{surface}::{item}"),
+            None => path.to_string(),
+        };
+        let (module, name) = path.rsplit_once("::").unwrap_or(("", &path));
+        let imported = self.imports.by_module.iter().any(|(m, items)| m != module && items.contains(name));
+        let own = self.props.values().any(|t| t == name) || axes(self.def).iter().any(|(a, _, _)| axis_type(self.def, a) == name);
+        if !imported && !own {
+            self.imports.add(&path);
+            return name.to_string();
+        }
+        let namespace = match module.split("::").next() {
+            Some("crate") | None => "app",
+            Some(first) => first,
+        };
+        let alias = format!("{}{name}", names::pascal_case(namespace));
+        self.imports.add(&format!("{path} as {alias}"));
+        alias
     }
 
     /// The `ui!` tag for the component at `path`, and whether it is an
@@ -1660,14 +1734,15 @@ impl Gen<'_> {
         }
     }
 
-    /// A value given to the prop `decl` of the definition `d`, or to a
-    /// native component's prop.
-    fn passed(&mut self, e: &Expr, want: &Want, to: Option<(&Definition, &PropDecl)>, sc: &Sc, at: &str) -> String {
+    /// A value given to the prop `decl` of the definition `d`, which takes
+    /// one that changes when it is a `handle`; or to a native component's
+    /// prop.
+    fn passed(&mut self, e: &Expr, want: &Want, to: Option<(&Definition, &PropDecl, bool)>, sc: &Sc, at: &str) -> String {
         let live = self.live(e, sc);
-        let Some((d, decl)) = to else {
+        let Some((d, decl, handle)) = to else {
             return self.expr(e, want, sc, at);
         };
-        if live && !reach(d, decl, self.p.manifest).is_handle() {
+        if live && !handle {
             let why = if decl.default.is_some() || decl.optional {
                 "it feeds a primitive prop that is read once, when it mounts"
             } else {
@@ -1687,7 +1762,7 @@ impl Gen<'_> {
         }
         let v = self.expr(e, want, sc, at);
         // A fixed `Option<String>` converts from neither.
-        if matches!(decl.ty, PropType::Text) && !live && reach(d, decl, self.p.manifest) == Reach::MarkedStatic {
+        if matches!(decl.ty, PropType::Text) && !live && !handle {
             return match e {
                 Expr::Lit(_) => format!("Some({v}.into())"),
                 Expr::Select(..) => format!("Some(({v}).into())"),
@@ -1887,6 +1962,13 @@ impl Gen<'_> {
             Literal::Bool(b) => b.to_string(),
             Literal::Choice(k) => match want {
                 Want::Choice(ty) => self.choice(ty, k, at).unwrap_or_default(),
+                Want::RustChoice(ty) => match names::variant_of(k) {
+                    Ok(v) => format!("{ty}::{v}"),
+                    Err(e) => {
+                        self.err(at, e);
+                        String::new()
+                    }
+                },
                 Want::Variant(ty) => {
                     if !names::is_ident(k) || !k.starts_with(|c: char| c.is_ascii_uppercase()) {
                         self.err(at, format!("`{k}` is not a variant of `{ty}`"));
@@ -2008,7 +2090,7 @@ mod tests {
 
     use design_model::v3::Definition;
 
-    use super::super::{Options, Project};
+    use super::super::{Options, Project, RustComponent};
     use super::generate_definition;
 
     fn generate(json: &str) -> Result<String, String> {
@@ -2022,6 +2104,103 @@ mod tests {
             options: Options::default(),
         };
         generate_definition(&def, &p, &["x.component.json"]).map(|f| f.module.text)
+    }
+
+    /// `body` in a definition `Chart` with a choice prop and an event, that
+    /// can place `idea_ui::Rule`, `idea_ui::Pad` (not declarative) and the
+    /// project's own `app::Badge`.
+    fn with_rust(body: &str) -> Result<String, String> {
+        let m = design_manifest::generate();
+        let load = |json: &str| Definition::load(json).unwrap();
+        let def = load(&format!(
+            r#"{{"format":3,"kind":"component","name":"Chart","props":[{{"name":"size","type":{{"choice":["sm","lg"]}},"default":{{"choice":"sm"}}}},
+                {{"name":"on","type":"bool"}},{{"name":"label","type":"text"}},{{"name":"on_pick","type":{{"event":["text"]}}}}],"body":[{body}]}}"#
+        ));
+        let rule = load(
+            r#"{"format":3,"kind":"component","name":"Rule","props":[{"name":"axis","type":{"choice":["horizontal","vertical"]}},
+                {"name":"align","type":{"choice":["left","right"]},"optional":true},{"name":"size","type":{"choice":["sm","lg"]}},
+                {"name":"text","type":"text","optional":true},{"name":"id","type":"text","optional":true},
+                {"name":"on_pick","type":{"event":["text"]}}],"body":[]}"#,
+        );
+        let badge = load(r#"{"format":3,"kind":"component","name":"Badge","props":[{"name":"text","type":"text"}],"body":[]}"#);
+        let map = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<BTreeMap<_, _>>();
+        let rust = BTreeMap::from([
+            (
+                "idea_ui::Rule".to_string(),
+                RustComponent {
+                    import: "idea_ui::Rule".into(),
+                    definition: Some(rule),
+                    choices: map(&[("axis", "idea_ui::RuleAxis"), ("align", "runtime_core::TextAlign"), ("size", "idea_ui::ChartSize")]),
+                    reactive: ["text".to_string()].into(),
+                },
+            ),
+            (
+                "idea_ui::Pad".to_string(),
+                RustComponent { import: "idea_ui::pad::Pad".into(), choices: map(&[("tone", "idea_ui::pad::PadTone")]), ..RustComponent::default() },
+            ),
+            (
+                "app::Badge".to_string(),
+                RustComponent { import: "crate::ui::badge::Badge".into(), definition: Some(badge), ..RustComponent::default() },
+            ),
+        ]);
+        let p = Project {
+            manifest: &m,
+            tokens: None,
+            themes: &[],
+            definitions: BTreeMap::from([(def.name.clone(), &def)]),
+            options: Options { rust, ..Options::default() },
+        };
+        generate_definition(&def, &p, &["x.component.json"]).map(|f| f.module.text)
+    }
+
+    #[test]
+    fn a_library_component_is_placed_by_its_import_with_its_own_types() {
+        let text = with_rust(
+            r#"{"id":"r","c":"idea_ui::Rule","props":{"axis":{"choice":"vertical"},"align":{"choice":"left"},"size":{"choice":"lg"},
+                    "text":{"prop":"label"},"id":{"text":"rule"},"on_pick":{"emit":"on_pick"}}},
+               {"id":"p","c":"idea_ui::Pad","native":true,"props":{"tone":{"choice":"soft"}}},
+               {"id":"b","c":"app::Badge","props":{"text":{"text":"New"}}}"#,
+        )
+        .unwrap();
+        for line in [
+            "use idea_ui::{ChartSize as IdeaUiChartSize, Rule, RuleAxis};",
+            "use idea_ui::pad::{Pad, PadTone};",
+            "use crate::ui::badge::Badge;",
+            "axis = RuleAxis::Vertical",
+            "align = Some(TextAlign::Left)",
+            "size = IdeaUiChartSize::Lg",
+            "text = label",
+            r#"id = Some("rule".into())"#,
+            "on_pick = pick",
+            "Pad(tone = PadTone::Soft)",
+            r#"Badge(text = "New")"#,
+        ] {
+            assert!(text.contains(line), "{line} in\n{text}");
+        }
+        assert!(text.contains("TextAlign, ") || text.contains("TextAlign}"), "from the surface: {text}");
+    }
+
+    #[test]
+    fn a_value_a_library_type_cant_hold_is_refused() {
+        let refused = |props: &str, why: &str| {
+            let e = with_rust(&format!(r#"{{"id":"r","c":"idea_ui::Rule","props":{{{props}}}}}"#)).expect_err("refused");
+            assert!(e.contains(why), "{e}");
+        };
+        refused(r#""size":{"prop":"size"}"#, "`Rule`'s `size` has a type of its own in Rust");
+        refused(r#""id":{"prop":"label"}"#, "gives a value that changes to `id` of `Rule`");
+        let e = with_rust(r#"{"id":"p","c":"idea_ui::Pad","native":true,"props":{"tone":{"prop":"size"}}}"#).expect_err("refused");
+        assert!(e.contains("`Pad`'s `tone` has a type of its own in Rust"), "{e}");
+    }
+
+    /// A framework enum's prop takes the component's own choice in a
+    /// drawing, and no Rust type is both.
+    #[test]
+    fn a_choice_prop_given_to_a_framework_enum_is_refused() {
+        refused(
+            r#"{"format":3,"kind":"component","name":"Go","props":[{"name":"target","type":{"choice":["auto","new_tab"]}}],"body":[
+                {"id":"l","c":"link","props":{"external":{"text":"https://example.com"},"target":{"prop":"target"}}}]}"#,
+            "a `GoTarget` where `link` takes a `LinkTarget`",
+        );
     }
 
     fn refused(json: &str, why: &str) {

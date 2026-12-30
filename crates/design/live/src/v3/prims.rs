@@ -59,8 +59,9 @@ macro_rules! typed_value {
     ($p:expr, $name:expr) => {
         $p.ex($name).map(|e| {
             let id = $p.n.id.clone();
+            let variant = $p.variant($name);
             let conv = move |v: V| {
-                serde_json::from_value(Json::String(v.arm().unwrap_or_default()))
+                serde_json::from_value(Json::String(variant(v.arm().unwrap_or_default())))
                     .unwrap_or_else(|err| panic!("node `{id}`: `{}`: {err}", $name))
             };
             if e.constant {
@@ -179,10 +180,26 @@ impl P<'_> {
         // A unit-only enum is a choice expression (WP-B); the rest are
         // sheet value forms.
         Some(match unit_only(&self.m, &of) {
-            true => Json::String(self.v(name)?.arm()?),
+            true => Json::String(self.variant(name)(self.v(name)?.arm()?)),
             false => crate::sheet::literal(json, &Shape::Named { name: of }, &self.m)
                 .unwrap_or_else(|e| panic!("node `{}`: `{name}`: {e}", self.n.id)),
         })
+    }
+
+    /// A choice key of `name` as its framework enum's variant: a component's
+    /// choice prop typed with the enum has its keys in snake case.
+    fn variant(&self, name: &str) -> impl Fn(String) -> String + 'static {
+        let variants: Vec<String> = match self.kind(name) {
+            Some(PropKind::Choice { of }) => match self.m.types.get(of.as_str()) {
+                Some(design_manifest::TypeSchema::Enum { variants }) => variants.iter().map(|v| v.name.clone()).collect(),
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+        move |key| match variants.iter().any(|v| *v == key) {
+            true => key,
+            false => variants.iter().find(|v| design_manifest::snake_case(v) == key).cloned().unwrap_or(key),
+        }
     }
 
     fn names(&self, name: &str) -> Vec<String> {

@@ -5,9 +5,9 @@
 //!
 //! The request carries the same upload the stock renderer's format-3 path
 //! draws (design-mcp's `live::source3`: the opened definition and every
-//! project component it places, the app, the token set, the themes and the
-//! framework manifest the check ran against) and the same frame controls
-//! (design-preview's `src/v3.rs`):
+//! declarative component it places, its libraries' too, the app, the token
+//! set, the themes and the framework manifest the check ran against) and the
+//! same frame controls (design-preview's `src/v3.rs`):
 //! - **`mode`**: `light`, `dark` or `system`, or a mode by name. `system`
 //!   draws the mode SSR's scheme reports (light) and the page carries the
 //!   other modes as `prefers-color-scheme` / `[data-theme]` palettes.
@@ -32,7 +32,7 @@ use std::rc::Rc;
 use design_live::theme::{self, LiveTheme};
 use design_live::v3::{self as live, Host, Interpreter, Revision, V};
 use design_manifest::Manifest;
-use design_model::v3::{self, App, DefaultMode, Definition, Library, Literal, NodeKind, PropType, ResolvedTheme, Theme, TokenSet};
+use design_model::v3::{self, App, DefaultMode, Definition, Library, LibraryTokens, Literal, NodeKind, PropType, ResolvedTheme, Theme, TokenSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
@@ -78,6 +78,11 @@ struct Upload {
     themes: Vec<Theme>,
     offered: Vec<String>,
     theme: Option<String>,
+    /// The tokens the Rust definitions of the upload read, with their
+    /// library's values: what each theme lacks of them is added to it.
+    library: LibraryTokens,
+    /// The Rust components placed, by path, with their prop names.
+    natives: BTreeMap<String, Vec<String>>,
     manifest: Manifest,
 }
 
@@ -93,6 +98,10 @@ struct Raw {
     #[serde(default)]
     offered: Vec<String>,
     theme: Option<String>,
+    #[serde(default)]
+    library: LibraryTokens,
+    #[serde(default)]
+    natives: BTreeMap<String, Vec<String>>,
     manifest: Manifest,
 }
 
@@ -113,6 +122,8 @@ impl Upload {
             themes: raw.themes,
             offered: raw.offered,
             theme: raw.theme,
+            library: raw.library,
+            natives: raw.natives,
             manifest: raw.manifest,
         })
     }
@@ -128,7 +139,8 @@ impl Upload {
         Ok(r.screen.clone())
     }
 
-    /// Theme `name` resolved through its `extends` and `derive`.
+    /// Theme `name` resolved through its `extends` and `derive`, with the
+    /// library tokens it lacks.
     fn resolve(&self, name: &str) -> Result<ResolvedTheme, String> {
         let tokens = self.tokens.clone().ok_or("a theme needs the project's token set (design/tokens.json)")?;
         let mut lib = Library::new();
@@ -141,12 +153,19 @@ impl Upload {
                 diags.iter().filter(|d| d.severity == design_model::Severity::Error).map(|d| d.message.clone()).collect();
             return Err(format!("theme `{name}`: {}", errors.join("; ")));
         }
-        resolved.ok_or_else(|| format!("theme `{name}` doesn't resolve"))
+        let resolved = resolved.ok_or_else(|| format!("theme `{name}` doesn't resolve"))?;
+        Ok(resolved.with_library(&self.library))
+    }
+
+    /// The theme a design without one draws in: none, unless a Rust
+    /// definition it places reads tokens.
+    fn bare(&self) -> Option<ResolvedTheme> {
+        (!self.library.is_empty()).then(|| ResolvedTheme::bare().with_library(&self.library))
     }
 
     fn revision(&self, screen: &str, theme: Option<&ResolvedTheme>) -> Revision {
         let routes = self.app.as_ref().map(|a| a.routes.iter().map(|r| (r.id.clone(), r.path.clone())).collect()).unwrap_or_default();
-        Revision { definitions: self.definitions.clone(), root: screen.to_owned(), theme: theme.cloned(), routes }
+        Revision { definitions: self.definitions.clone(), root: screen.to_owned(), theme: theme.cloned(), routes, natives: self.natives.clone() }
     }
 }
 
@@ -221,7 +240,13 @@ pub fn render(req: &Request, size: &RenderRequest, install_theme: fn()) -> Resul
             (Some(r), Some(l), choice)
         }
         None if req.mode.is_some() => return Err(plain("this design has no theme, so it has no modes".into())),
-        None => (None, None, None),
+        None => match upload.bare() {
+            Some(r) => {
+                let l = LiveTheme::new(&r, &upload.manifest).map_err(plain)?;
+                (Some(r), Some(l), None)
+            }
+            None => (None, None, None),
+        },
     };
     let rev = upload.revision(&screen, resolved.as_ref());
     let found = live::problems(&rev, &upload.manifest, &Host::default());
@@ -278,7 +303,10 @@ fn ssr(
                     if let Some(choice) = choice {
                         handle.select(choice).expect("the mode was checked against this theme");
                     }
-                    *shown.borrow_mut() = Some(Showing { theme: handle.theme(), mode: handle.mode().to_string() });
+                    // Library tokens alone are no theme of the design's.
+                    if !handle.theme().is_empty() {
+                        *shown.borrow_mut() = Some(Showing { theme: handle.theme(), mode: handle.mode().to_string() });
+                    }
                 }
                 let interp = Interpreter::still(rev, Rc::new(manifest), &Host::default(), out)
                     .unwrap_or_else(|problems| panic!("{}", problems.join("\n")));

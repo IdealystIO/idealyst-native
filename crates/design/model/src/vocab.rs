@@ -8,9 +8,11 @@
 //! share their serde shape, so a component's `"controls"` in the catalog
 //! parse here unchanged; the preview layer owns the shape.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
+
+use crate::v3::{Definition, LibraryTokens, PropDecl};
 
 /// How a prop is edited (the preview layer's `Control`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -89,6 +91,115 @@ pub struct Vocabulary {
     /// crates' sources; a path missing here is imported as defined.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub exports: BTreeMap<String, BTreeMap<String, String>>,
+    /// The same components read from source: their definitions, where they
+    /// are and what a caller writes. In the stock vocabulary, the kit's;
+    /// design-mcp puts a Cargo project's own in its place.
+    #[serde(default, skip_serializing_if = "SourceCatalog::is_empty")]
+    pub source: SourceCatalog,
+}
+
+/// The components of a project and its dependencies as their source gives
+/// them, with no build (docs/specs/3868-design-primitives.md §9.6). Made by
+/// `design-source`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SourceCatalog {
+    /// The crates read, by name.
+    pub crates: Vec<SourceCrate>,
+    /// By crate, then path.
+    pub components: Vec<SourceComponent>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub functions: Vec<FnSpec>,
+}
+
+/// One crate of a [`SourceCatalog`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SourceCrate {
+    /// What paths into it start with: `app` for the project itself, the name
+    /// its `Cargo.toml` gives a dependency, else the crate's own name.
+    pub name: String,
+    pub package: String,
+    pub version: String,
+    /// Whether the project names it: a crate only another dependency reaches
+    /// can't be placed from.
+    #[serde(default)]
+    pub direct: bool,
+    /// The starting values of the tokens its definitions may read: its own
+    /// theme's and its dependencies', nearest first.
+    #[serde(default, skip_serializing_if = "LibraryTokens::is_empty")]
+    pub tokens: LibraryTokens,
+}
+
+/// The crate name a project's own components are under.
+pub const PROJECT_CRATE: &str = "app";
+
+/// One component of a [`SourceCatalog`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SourceComponent {
+    /// What a node's `c` names: `<crate>::<Name>`, or the full module path
+    /// where the crate has two of the name.
+    pub path: String,
+    pub name: String,
+    /// Its [`SourceCrate::name`].
+    #[serde(rename = "crate")]
+    pub krate: String,
+    /// Project-relative for the project's own, else absolute.
+    pub file: String,
+    pub line: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub doc: String,
+    /// Another crate can't name it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub private: bool,
+    /// Marked `#[component(declarative)]`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub declarative: bool,
+    /// What it is, when it is declarative and reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition: Option<Definition>,
+    /// Why it doesn't read, or what is wrong with its file now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub errors: Vec<String>,
+    /// The path Rust imports it by (`crate::ui::Badge`, `idea_ui::Divider`).
+    pub import: String,
+    /// A Rust component's props whose type the format has. A declarative
+    /// one's are its definition's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub props: Vec<PropDecl>,
+    /// The names of a Rust component's other props.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rust_props: Vec<String>,
+    /// The path Rust imports each choice prop's type by.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub choices: BTreeMap<String, String>,
+    /// The props that take a value that changes: a `Reactive` handle.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub reactive: BTreeSet<String>,
+    /// Each event prop's Rust type, which says what its handler is given.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub events: BTreeMap<String, String>,
+}
+
+impl SourceComponent {
+    /// Every prop a caller may give, by name.
+    pub fn prop_names(&self) -> Vec<String> {
+        let own = self.definition.as_ref().map_or(&self.props, |d| &d.props);
+        own.iter().map(|p| p.name.clone()).chain(self.rust_props.iter().cloned()).collect()
+    }
+}
+
+impl SourceCatalog {
+    pub fn is_empty(&self) -> bool {
+        self.components.is_empty() && self.functions.is_empty() && self.crates.is_empty()
+    }
+
+    pub fn component(&self, path: &str) -> Option<&SourceComponent> {
+        self.components.iter().find(|c| c.path == path)
+    }
+
+    /// The crate called `name`.
+    pub fn krate(&self, name: &str) -> Option<&SourceCrate> {
+        self.crates.iter().find(|k| k.name == name)
+    }
 }
 
 /// A function marked `#[declarative_fn]`, which a format-3 definition's

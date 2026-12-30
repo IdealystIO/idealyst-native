@@ -13,18 +13,20 @@
 //!   insert its sample.
 //! - A host that doesn't link the component (no preview registered under
 //!   its path) draws a labelled placeholder naming the path, and notes it.
+//! - A preview controls some of the component's props. One it has no control
+//!   for stays at its default, with a note.
 
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::RwLock;
 
-use design_model::v3::{Action, Expr, Node};
+use design_model::v3::{Action, Expr, Node, NodeKind};
 use runtime_core::previews::{Control, ControlValue, Fill, HandlerResolver, Preview};
 use runtime_core::{ui, Element};
 
 use super::build::{self, Parsed, Want};
 use super::expr::{self, Ex};
-use super::scope::Scope;
+use super::scope::{PropIn, Scope};
 use super::value::V;
 use super::Cx;
 
@@ -112,8 +114,12 @@ pub(crate) fn build(cx: &Rc<Cx>, scope: &Scope, n: &Node, path: &str) -> Element
     let mut values: Vec<(usize, Ex)> = Vec::new();
     let mut handlers: HashMap<String, expr::Handler> = HashMap::new();
     let mut fixed: Vec<(usize, ControlValue)> = Vec::new();
+    let uncontrolled = |name: &str| super::note(&cx.notes, format!("`{}.{name}`: `{path}` can't be given `{name}` here", n.id));
     for (name, json) in &n.props {
-        let Some(i) = index(name) else { panic!("node `{}`: `{path}` has no prop `{name}`", n.id) };
+        let Some(i) = index(name) else {
+            uncontrolled(name);
+            continue;
+        };
         let control = &preview.fields[i].control;
         if is_handler(control) {
             let Parsed::Actions(list) = &*def.parsed(&n.id, name, json, Want::Actions) else { continue };
@@ -131,14 +137,21 @@ pub(crate) fn build(cx: &Rc<Cx>, scope: &Scope, n: &Node, path: &str) -> Element
 
     let mut fills: Vec<(usize, Fill)> = Vec::new();
     for (name, nodes) in &n.slots {
-        let Some(i) = index(name) else { panic!("node `{}`: `{path}` has no slot `{name}`", n.id) };
+        let Some(i) = index(name) else {
+            uncontrolled(name);
+            continue;
+        };
+        // A slot passed on that its own caller left out is still left out.
+        if matches!(preview.fields[i].control, Control::Optional { .. }) && nodes.iter().all(|n| unfilled(scope, n)) {
+            continue;
+        }
         let fill = build::fill(cx, scope, nodes);
         fills.push((i, Fill::Region(fill)));
     }
     if let Some(i) = preview.fields.iter().position(|f| f.children) {
         fills.push((i, Fill::Region(build::children_fill(cx, scope, n))));
     } else if !n.children.is_empty() {
-        panic!("node `{}`: `{path}` takes no children", n.id);
+        uncontrolled("children");
     }
 
     let resolver: HandlerResolver = Rc::new(move |id: &str| {
@@ -155,7 +168,11 @@ pub(crate) fn build(cx: &Rc<Cx>, scope: &Scope, n: &Node, path: &str) -> Element
             vals[*i] = v.clone();
         }
         for ((i, _), v) in values.iter().zip(current) {
-            vals[*i] = control_value(&preview.fields[*i].control, v);
+            let control = &preview.fields[*i].control;
+            // A caller's prop that is unset leaves this one out.
+            if *v != V::Unset || matches!(control, Control::Optional { .. }) {
+                vals[*i] = control_value(control, v);
+            }
         }
         runtime_core::previews::with_handlers(resolver.clone(), || preview.render_filled(&vals, &fills))
     };
@@ -180,6 +197,12 @@ fn wrap(control: &Control, v: ControlValue) -> ControlValue {
         Control::Optional { .. } => ControlValue::Optional(Some(Box::new(v))),
         _ => v,
     }
+}
+
+/// Whether `n` places a slot of `scope`'s definition that its caller left
+/// out.
+fn unfilled(scope: &Scope, n: &Node) -> bool {
+    matches!(n.kind(), Some(NodeKind::Slot(name)) if !matches!(scope.props.get(name), Some(PropIn::Slot(Some(_)))))
 }
 
 fn reads_arg(e: &Expr) -> bool {

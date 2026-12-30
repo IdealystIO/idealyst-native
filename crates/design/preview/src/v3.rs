@@ -4,9 +4,10 @@
 //! interpreter.
 //!
 //! The upload is what design-mcp's `live::source3` builds: the opened
-//! definition and every project component it places, the app it runs
-//! under, the token set, the themes and the framework manifest the check
-//! ran against (a wasm build doesn't generate one). [`Upload::parse`]
+//! definition and every declarative component it places (the project's and
+//! its libraries', read from Rust with the library tokens they read), the
+//! app it runs under, the token set, the themes and the framework manifest
+//! the check ran against (a wasm build doesn't generate one). [`Upload::parse`]
 //! reads it; [`Frame`] draws it and takes the page's controls.
 //!
 //! **Routes.** An app's page shows several frames, so it owns the current
@@ -54,7 +55,7 @@ use std::rc::Rc;
 use design_live::theme::{self, LiveTheme, ThemeHandle};
 use design_live::v3::{self as live, DefinitionView, Host, Revision, V};
 use design_manifest::Manifest;
-use design_model::v3::{self, App, DefaultMode, Definition, Library, Literal, PropType, ResolvedTheme, Theme, TokenSet};
+use design_model::v3::{self, App, DefaultMode, Definition, Library, LibraryTokens, Literal, PropType, ResolvedTheme, Theme, TokenSet};
 use runtime_core::{signal, ui, Element, Signal};
 use runtime_shared::{Color, FlexDirection, Length, StyleRules, StyleSheet, TokenValue, Tokenized};
 use serde::Deserialize;
@@ -92,6 +93,13 @@ pub struct Upload {
     pub theme: Option<String>,
     /// The padding around a component in the studio, if any.
     pub seat: Option<f32>,
+    /// The tokens the Rust definitions of the upload read, with their
+    /// library's values: what each theme lacks of them is added to it.
+    pub library: LibraryTokens,
+    /// The Rust components placed, by path, with their prop names.
+    pub natives: BTreeMap<String, Vec<String>>,
+    /// The crates the project calls by another name: its name → the crate's.
+    pub crates: BTreeMap<String, String>,
     pub manifest: Rc<Manifest>,
 }
 
@@ -110,6 +118,12 @@ struct Raw {
     theme: Option<String>,
     #[serde(default)]
     seat: Option<f32>,
+    #[serde(default)]
+    library: LibraryTokens,
+    #[serde(default)]
+    natives: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    crates: BTreeMap<String, String>,
     manifest: Manifest,
 }
 
@@ -132,8 +146,18 @@ impl Upload {
             offered: raw.offered,
             theme: raw.theme,
             seat: raw.seat,
+            library: raw.library,
+            natives: raw.natives,
+            crates: raw.crates,
             manifest: Rc::new(raw.manifest),
         })
+    }
+
+    /// Tell the interpreter what the project calls the crates this renderer
+    /// links.
+    fn name_crates(&self) {
+        let names: Vec<(&str, &str)> = self.crates.iter().map(|(app, krate)| (app.as_str(), krate.as_str())).collect();
+        live::rename_crates(&names);
     }
 
     /// The definition route `id` draws (the first route's when `None`, or
@@ -150,7 +174,8 @@ impl Upload {
         Ok(r.screen.clone())
     }
 
-    /// Theme `name` resolved through its `extends` and `derive`.
+    /// Theme `name` resolved through its `extends` and `derive`, with the
+    /// library tokens it lacks.
     pub fn resolve(&self, name: &str) -> Result<ResolvedTheme, String> {
         let tokens = self.tokens.clone().ok_or("a theme needs the project's token set (design/tokens.json)")?;
         let mut lib = Library::new();
@@ -163,19 +188,33 @@ impl Upload {
                 diags.iter().filter(|d| d.severity == design_model::Severity::Error).map(|d| d.message.clone()).collect();
             return Err(format!("theme `{name}`: {}", errors.join("; ")));
         }
-        resolved.ok_or_else(|| format!("theme `{name}` doesn't resolve"))
+        let resolved = resolved.ok_or_else(|| format!("theme `{name}` doesn't resolve"))?;
+        Ok(resolved.with_library(&self.library))
+    }
+
+    /// The theme a design without one draws in: none, unless a Rust
+    /// definition it places reads tokens.
+    fn bare(&self) -> Option<ResolvedTheme> {
+        (!self.library.is_empty()).then(|| ResolvedTheme::bare().with_library(&self.library))
     }
 
     /// The revision that draws `screen` with `theme`.
     pub fn revision(&self, screen: &str, theme: Option<&ResolvedTheme>) -> Revision {
         let routes = self.app.as_ref().map(|a| a.routes.iter().map(|r| (r.id.clone(), r.path.clone())).collect()).unwrap_or_default();
-        Revision { definitions: self.definitions.clone(), root: screen.to_owned(), theme: theme.cloned(), routes }
+        Revision { definitions: self.definitions.clone(), root: screen.to_owned(), theme: theme.cloned(), routes, natives: self.natives.clone() }
     }
 
     /// What a drawn frame was built for: a revision that changes it is
     /// drawn in a fresh frame.
     fn shape(&self) -> Json {
-        json!({"kind": self.kind, "path": self.path, "seat": self.seat, "app": self.app.as_ref().map(|a| (&a.routes, a.navigator.clone()))})
+        json!({
+            "kind": self.kind,
+            "path": self.path,
+            "seat": self.seat,
+            "app": self.app.as_ref().map(|a| (&a.routes, a.navigator.clone())),
+            // With no theme, nothing installs these again.
+            "library": self.theme.is_none().then_some(&self.library),
+        })
     }
 }
 
@@ -325,6 +364,7 @@ impl Frame {
     /// or `back`) and answers whether the page takes it.
     pub fn new(request: &Request, on_emit: Rc<dyn Fn(Json)>, ask_route: Rc<dyn Fn(&str) -> bool>) -> Result<Rc<Frame>, String> {
         let upload = Upload::parse(&request.source)?;
+        upload.name_crates();
         let screen = upload.screen(request.route.as_deref())?;
         let name = request.theme.clone().filter(|t| upload.offered.contains(t)).or_else(|| upload.theme.clone());
         let mut installed = None;
@@ -338,6 +378,10 @@ impl Frame {
                 handle.select(choice)?;
             }
             installed = Some((name, handle));
+            resolved = Some(r);
+        } else if let Some(r) = upload.bare() {
+            // Never changed in place: `shape` has these tokens.
+            let _ = theme::install(LiveTheme::new(&r, &upload.manifest)?);
             resolved = Some(r);
         }
         let rev = upload.revision(&screen, resolved.as_ref());
@@ -545,6 +589,7 @@ impl Frame {
         if next.shape() != self.upload.borrow().shape() {
             return json!({"reload": true});
         }
+        next.name_crates();
         let theme_name = self.theme.borrow().as_ref().map(|(n, _)| n.clone());
         // The theme drawn now, else (it went away) the upload's start.
         let theme_name = theme_name.filter(|n| next.offered.contains(n)).or_else(|| next.theme.clone());
@@ -553,7 +598,7 @@ impl Frame {
                 Ok((r, l)) => (Some(r), Some(l)),
                 Err(error) => return json!({"error": error}),
             },
-            None => (None, None),
+            None => (next.bare(), None),
         };
         // A route the app no longer draws falls back to its first.
         let current = self.revision.peek().root;

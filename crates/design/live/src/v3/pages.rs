@@ -111,7 +111,7 @@ impl Pages {
             None => None,
         };
         let routes = self.app.routes.iter().map(|r| (r.id.clone(), r.path.clone())).collect();
-        Ok(Revision { definitions, root: screen.clone(), theme, routes })
+        Ok(Revision { definitions, root: screen.clone(), theme, routes, natives: BTreeMap::new() })
     }
 
     /// `default_theme`, else the first listed theme (as `App` reads it).

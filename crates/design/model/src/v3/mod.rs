@@ -14,6 +14,8 @@
 //! - [`theme`]: the token set and themes (§4): modes, `extends`, tone
 //!   groups and `derive`. [`theme::resolve`] checks a theme and gives the
 //!   [`ResolvedTheme`] the definition check reads tokens from.
+//! - [`library`]: the tokens a library's own definitions read, and the
+//!   values they draw with where the design's theme has none.
 //! - [`app`]: the format-3 app file: routes, navigator, the token set and
 //!   the themes the app names, its check and edit ops.
 //! - [`derive`]: the closed formula language (`mix`, `alpha`, `lighten`,
@@ -24,6 +26,7 @@ pub mod check;
 pub mod def;
 pub mod derive;
 pub mod expr;
+pub mod library;
 pub mod omap;
 pub mod ops;
 pub mod shared;
@@ -38,6 +41,7 @@ pub use def::{
     StyleBinding, FORMAT_3,
 };
 pub use expr::{Action, Expr, TemplatePart};
+pub use library::{check_rust, settle_tokens, Lacking, LibraryTokens, LibraryTones, TokenUses};
 pub use omap::OrderedMap;
 pub use shared::{shared_types, SharedTypes};
 pub use ops::{apply, Op, Place};

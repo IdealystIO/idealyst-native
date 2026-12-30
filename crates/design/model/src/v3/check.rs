@@ -16,7 +16,8 @@ use serde_json::Value as Json;
 
 use super::def::{Definition, DefKind, Literal, Node, NodeKind, PropDecl, PropType, Restyle, Rules, Sheet, StyleBinding, FORMAT_3, SHORTHANDS};
 use super::expr::{Action, Expr, TemplatePart};
-use super::shared::shared_types;
+use super::library::TokenUses;
+use super::shared::{fits_rust_type, rust_type_refusal, shared_types};
 use super::theme_only;
 use super::value::check_value;
 use crate::check::Diagnostic;
@@ -50,6 +51,18 @@ pub trait Scope {
     /// (placed with `"native": true`, D-16).
     fn native(&self, _path: &str) -> Option<Vec<String>> {
         None
+    }
+
+    /// Why the definitions of this scope can't place `path`, a component
+    /// that exists: the message of the `unknown-component` it gets.
+    fn unplaceable(&self, _path: &str) -> Option<String> {
+        None
+    }
+
+    /// Whether `path`'s definition was read from Rust, so its choice and
+    /// record props have types of its own that no generated type is.
+    fn read_from_rust(&self, _path: &str) -> bool {
+        false
     }
 
     /// The components `path` could mean when it names no single one: each
@@ -167,7 +180,7 @@ pub fn literal_number(ty: &str, n: f64) -> Result<(), String> {
 /// Codegen reports the same for a handler's payload, whose type it knows.
 pub fn check(def: &Definition, manifest: &Manifest, scope: &dyn Scope) -> Vec<Diagnostic> {
     let mut out = Vec::new();
-    let mut cx = Cx { def, m: manifest, scope, out: &mut out, ids: BTreeSet::new(), nodes: 0, children_placed: 0 };
+    let mut cx = Cx { def, m: manifest, scope, out: &mut out, ids: BTreeSet::new(), nodes: 0, children_placed: 0, uses: TokenUses::default() };
     cx.file();
     // The definition as checked, over its saved copy.
     let others = scope.definitions().into_iter().filter(|d| d.name != def.name);
@@ -175,6 +188,15 @@ pub fn check(def: &Definition, manifest: &Manifest, scope: &dyn Scope) -> Vec<Di
         out.push(Diagnostic::error("shared-type", Some(&c.node), Some(&c.prop), c.message.clone()));
     }
     out
+}
+
+/// Every token `def` reads, with the kind each place needs: the places the
+/// check looks a token up at, whatever the check then finds.
+pub(super) fn token_uses_of(def: &Definition, manifest: &Manifest, scope: &dyn Scope) -> TokenUses {
+    let mut out = Vec::new();
+    let mut cx = Cx { def, m: manifest, scope, out: &mut out, ids: BTreeSet::new(), nodes: 0, children_placed: 0, uses: TokenUses::default() };
+    cx.file();
+    cx.uses
 }
 
 /// The registered actions `def`'s body calls, in first-use order: what
@@ -297,6 +319,8 @@ struct Cx<'a> {
     ids: BTreeSet<String>,
     nodes: usize,
     children_placed: usize,
+    /// Every token looked up ([`token_uses_of`]).
+    uses: TokenUses,
 }
 
 impl<'a> Cx<'a> {
@@ -364,6 +388,7 @@ impl<'a> Cx<'a> {
                 } else {
                     let got = self.literal_ty(d);
                     let want = Ty::of(&p.ty);
+                    self.wanted(d, &want);
                     if !fits(&want, &got) {
                         self.err("bad-default", None, at, format!("the default is a {}, the prop a {}", got.name(), want.name()));
                     } else if let (PropType::Choice(keys), Literal::Choice(k)) = (&p.ty, d) {
@@ -419,6 +444,7 @@ impl<'a> Cx<'a> {
                 }
             }
             PropType::Tone(g) => {
+                self.uses.tones.entry(g.clone()).or_default();
                 if self.scope.tone_group(g).is_none() {
                     self.err("unknown-tone-group", None, at, format!("the theme has no tone group `{g}`"));
                 }
@@ -560,6 +586,7 @@ impl<'a> Cx<'a> {
         if name.contains('{') {
             return self.template(name, kind, at, node);
         }
+        self.uses.token(name, Some(kind));
         match self.scope.token_kind(name) {
             None => self.err("unknown-token", node, Some(at), format!("the token set has no `{name}`")),
             Some(k) if k != kind => self.err("token-kind", node, Some(at), format!("`{name}` is a {k} token; this needs a {kind} token")),
@@ -588,6 +615,7 @@ impl<'a> Cx<'a> {
             let token = tail.strip_prefix('-').filter(|_| head == prefix).ok_or_else(|| {
                 bad(format!("`{name}` must read `{group}-{{{prop}}}-<token>` for the `{group}` group"))
             })?;
+            self.uses.tones.entry(group.clone()).or_default().tokens.insert(token.to_string(), kind.to_string());
             let Some(tones) = self.scope.tone_group(&group) else {
                 return Err(bad(format!("the theme has no tone group `{group}`")));
             };
@@ -809,7 +837,13 @@ impl<'a> Cx<'a> {
             PropKind::Choice { of } => match unit_variants(self.m, of) {
                 // A unit-only enum is a choice expression, so a component's
                 // own choice prop can feed it when its keys fit.
-                Some(keys) => Ty::Choice(Some(keys)),
+                Some(variants) => {
+                    match Expr::parse(value) {
+                        Ok(e) => self.variant(&e, &variants, env, id, name),
+                        Err(e) => self.err("expression", id, Some(name), e),
+                    }
+                    return;
+                }
                 // Variants with payloads take the style-value forms.
                 None => return self.value(value, &Shape::Named { name: of.clone() }, name, id, false),
             },
@@ -822,6 +856,29 @@ impl<'a> Cx<'a> {
                 self.hard_coded_text(&e, id, name);
             }
             Err(e) => self.err("expression", id, Some(name), e),
+        }
+    }
+
+    /// Check `e` against a framework enum's `variants`. A literal is a
+    /// variant's name; a choice prop's keys may also be in snake case, as a
+    /// declarative component's are when the prop's type is that enum.
+    fn variant(&mut self, e: &Expr, variants: &[String], env: &Env, id: Option<&str>, name: &str) {
+        match e {
+            Expr::Select(c, t, f) => {
+                self.expect(c, &Ty::Bool, env, id, name);
+                self.variant(t, variants, env, id, name);
+                self.variant(f, variants, env, id, name);
+            }
+            Expr::Lit(_) => self.expect(e, &Ty::Choice(Some(variants.to_vec())), env, id, name),
+            _ => {
+                let want = |keys: Vec<String>| Ty::Choice(Some(keys));
+                let got = self.infer(e, env, id, name);
+                let snake: Vec<String> = variants.iter().map(|v| design_manifest::snake_case(v)).collect();
+                if !fits(&want(variants.to_vec()), &got) && !fits(&want(snake), &got) {
+                    let message = format!("expected a {}, got a {}", want(variants.to_vec()).name(), got.name());
+                    self.err("type-mismatch", id, Some(name), message);
+                }
+            }
         }
     }
 
@@ -874,9 +931,11 @@ impl<'a> Cx<'a> {
             if self.scope.native(path).is_some() {
                 return self.err("not-declarative", id, Some("c"), format!("`{path}` isn't declarative; place it with \"native\": true"));
             }
-            return self.err("unknown-component", id, Some("c"), format!("no component `{path}`"));
+            let why = self.scope.unplaceable(path).unwrap_or_else(|| format!("no component `{path}`"));
+            return self.err("unknown-component", id, Some("c"), why);
         };
         let target = target.clone();
+        let rust = self.scope.read_from_rust(path);
         for (name, value) in &n.props {
             let Some(decl) = target.prop(name) else {
                 self.err("unknown-prop", id, Some(name), format!("`{path}` has no prop `{name}`"));
@@ -898,6 +957,9 @@ impl<'a> Cx<'a> {
                             if !keys.contains(k) {
                                 self.err("choice-key", id, Some(name), format!("`{k}` is not one of {}", keys.join(", ")));
                             }
+                        }
+                        if rust && !fits_rust_type(&e, t) {
+                            self.err("shared-type", id, Some(name), rust_type_refusal(path, name));
                         }
                         self.hard_coded_text(&e, id, name);
                     }
@@ -974,7 +1036,8 @@ impl<'a> Cx<'a> {
             if self.ambiguous(id, path) {
                 return;
             }
-            return self.err("unknown-component", id, Some("c"), format!("no catalogued component `{path}`"));
+            let why = self.scope.unplaceable(path).unwrap_or_else(|| format!("no catalogued component `{path}`"));
+            return self.err("unknown-component", id, Some("c"), why);
         };
         for (name, value) in &n.props {
             if !props.contains(name) {
@@ -1192,6 +1255,9 @@ impl<'a> Cx<'a> {
     /// Check `e` fits `want`, including a literal choice key against the
     /// keys `want` lists.
     fn expect(&mut self, e: &Expr, want: &Ty, env: &Env, node: Option<&str>, at: &str) {
+        if let Expr::Lit(l) = e {
+            self.wanted(l, want);
+        }
         match (e, want) {
             (Expr::Lit(Literal::Choice(k)), Ty::Choice(Some(keys))) => {
                 if !keys.contains(k) {
@@ -1209,6 +1275,25 @@ impl<'a> Cx<'a> {
                     self.err("type-mismatch", node, Some(at), format!("expected a {}, got a {}", want.name(), got.name()));
                 }
             }
+        }
+    }
+
+    /// Note the tokens and tones the literal `l` names where a `want` goes.
+    fn wanted(&mut self, l: &Literal, want: &Ty) {
+        match (l, want) {
+            (Literal::Token(name), Ty::Token(kind)) => self.uses.token(name, kind.as_deref()),
+            (Literal::Token(name), Ty::Color) => self.uses.token(name, Some("color")),
+            (Literal::Token(name), _) => self.uses.token(name, None),
+            (Literal::Tone(tone), Ty::Tone(Some(group))) => {
+                self.uses.tones.entry(group.clone()).or_default().members.insert(tone.clone());
+            }
+            (Literal::List(items), Ty::List(want)) => items.iter().for_each(|l| self.wanted(l, want)),
+            (Literal::Record(fields), Ty::Record(want)) => {
+                for (name, l) in fields {
+                    self.wanted(l, want.get(name).unwrap_or(&Ty::Any));
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1231,6 +1316,7 @@ impl<'a> Cx<'a> {
     fn infer(&mut self, e: &Expr, env: &Env, node: Option<&str>, at: &str) -> Ty {
         match e {
             Expr::Lit(Literal::Token(name)) => {
+                self.uses.token(name, None);
                 if self.scope.token_kind(name).is_none() {
                     self.err("unknown-token", node, Some(at), format!("the token set has no `{name}`"));
                 }

@@ -67,7 +67,7 @@ fn routes() -> BTreeMap<String, String> {
 }
 
 fn revision(root: &str) -> Revision {
-    Revision { definitions: showcase(), root: root.to_string(), theme: Some(brand()), routes: routes() }
+    Revision { definitions: showcase(), root: root.to_string(), theme: Some(brand()), routes: routes(), natives: BTreeMap::new() }
 }
 
 /// Every text the home screen shows: the instances' props, a slot's
@@ -114,6 +114,24 @@ fn a_still_badge_draws_its_props_and_skips_unset_branches() {
     assert!(text.contains("Beta"), "{text:?}");
     // `on_remove` is unset, so the remove button's branch is empty.
     assert!(!html.contains("aria-label=\"Remove\""), "{html}");
+}
+
+/// A declarative component's prop typed with a framework enum has its keys
+/// in snake case (`idea_ui::Link`'s `target`).
+#[test]
+fn a_choice_props_snake_case_key_draws_as_the_enums_variant() {
+    let go = Definition::load(
+        r#"{"format":3,"kind":"component","name":"Go","props":[{"name":"target","type":{"choice":["auto","same_window","new_tab"]}}],
+            "body":[{"id":"l","c":"link","props":{"external":{"text":"https://example.com"},"target":{"prop":"target"}},
+                "children":[{"id":"t","c":"text","props":{"content":{"text":"Go"}}}]}]}"#,
+    )
+    .unwrap();
+    let html = |key: &str| {
+        let props = BTreeMap::from([("target".to_string(), V::Choice(key.into()))]);
+        still_html(Revision::single("app::Go", go.clone(), Some(brand())), props).0
+    };
+    assert!(html("new_tab").contains("target=\"_blank\""), "{}", html("new_tab"));
+    assert!(!html("same_window").contains("_blank"), "{}", html("same_window"));
 }
 
 #[test]
@@ -306,6 +324,7 @@ fn handlers_carry_their_payload_through_an_instance() {
         root: "app::Row".into(),
         theme: Some(brand()),
         routes: BTreeMap::new(),
+        natives: BTreeMap::new(),
     };
     let m = mount(rev, BTreeMap::from([("id".to_string(), V::Text("a".into()))]), host);
     let robot = Robot::new();

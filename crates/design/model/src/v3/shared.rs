@@ -40,6 +40,30 @@ use super::expr::Expr;
 pub const MATCH_WORKAROUND: &str =
     "instead, put a `match` node on the value and give the component a literal choice in each arm";
 
+/// Whether `e` can be given to a prop of type `to` of a component written in
+/// Rust. Such a component's choices and records are its own types, which no
+/// type generated for a design is: a literal is written in them, and a value
+/// read from the design's own prop or list can't be.
+pub fn fits_rust_type(e: &Expr, to: &PropType) -> bool {
+    fn named(ty: &PropType) -> bool {
+        match ty {
+            PropType::Choice(_) | PropType::Record(_) => true,
+            PropType::List(item) => named(item),
+            _ => false,
+        }
+    }
+    match e {
+        Expr::Lit(_) => true,
+        Expr::Select(_, a, b) => fits_rust_type(a, to) && fits_rust_type(b, to),
+        _ => !named(to),
+    }
+}
+
+/// What the check and codegen say of a pass [`fits_rust_type`] refuses.
+pub fn rust_type_refusal(path: &str, prop: &str) -> String {
+    format!("`{path}`'s `{prop}` has a type of its own in Rust, which this value isn't; {MATCH_WORKAROUND}")
+}
+
 /// Every axis across `def`'s sheets, merged: name, default, arm keys in
 /// first-seen order.
 pub fn axes(def: &Definition) -> Vec<(String, String, Vec<String>)> {

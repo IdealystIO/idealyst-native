@@ -79,12 +79,22 @@ pub struct Revision {
     pub theme: Option<ResolvedTheme>,
     /// App route id → path, for `navigate` checks and route links.
     pub routes: BTreeMap<String, String>,
+    /// The Rust components the definitions place, with their prop names, as
+    /// far as the project's source says. A host that doesn't link one draws
+    /// its placeholder instead of refusing the revision.
+    pub natives: BTreeMap<String, Vec<String>>,
 }
 
 impl Revision {
     /// One definition, drawn alone, with `theme`.
     pub fn single(path: &str, def: Definition, theme: Option<ResolvedTheme>) -> Revision {
-        Revision { definitions: BTreeMap::from([(path.to_string(), def)]), root: path.to_string(), theme, routes: BTreeMap::new() }
+        Revision {
+            definitions: BTreeMap::from([(path.to_string(), def)]),
+            root: path.to_string(),
+            theme,
+            routes: BTreeMap::new(),
+            natives: BTreeMap::new(),
+        }
     }
 
     /// The values a token falls back to: the theme's starting mode (the
@@ -144,8 +154,9 @@ impl PartialEq for Host {
 }
 
 /// Check errors that say what this host links, not what is wrong with a
-/// definition. A call to code the host lacks does nothing and is noted.
-const HOST_LACKS: &[&str] = &["unknown-action", "unknown-function"];
+/// definition. A call to code the host lacks does nothing and is noted, and
+/// so is a native component's event whose values this host doesn't pass.
+const HOST_LACKS: &[&str] = &["unknown-action", "unknown-function", "native-payload"];
 
 /// Why `rev` can't be drawn: each definition's check errors, named by
 /// path, or a missing root. Empty when it can.
@@ -186,7 +197,13 @@ impl v3::Scope for CheckScope<'_> {
     }
 
     fn native(&self, path: &str) -> Option<Vec<String>> {
-        native::find(path).ok().flatten().map(|p| p().fields.iter().map(|f| f.name.to_string()).collect())
+        let linked = native::find(path).ok().flatten();
+        let known = self.rev.natives.get(path);
+        if linked.is_none() && known.is_none() {
+            return None;
+        }
+        let fields = linked.into_iter().flat_map(|p| p().fields).map(|f| f.name.to_string());
+        Some(fields.chain(known.into_iter().flatten().cloned()).collect())
     }
 
     fn ambiguous(&self, path: &str) -> Vec<String> {
