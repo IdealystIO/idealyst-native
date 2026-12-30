@@ -1112,6 +1112,10 @@ impl DesignService {
         if design.definitions().any(|(_, d)| uses_catalogued(d)) {
             let catalogued = self.catalogued().0;
             options.numbers = catalogued.numbers;
+            // The stock catalog lists none of the app's functions.
+            if catalogued.partial {
+                options.numbers.extend(crate::signatures::numbers(&tri!(self.root())));
+            }
             options.native_events = catalogued.native_events;
             // The project's own components are imported through `crate::`.
             if let Ok(vocab) = self.vocab() {

@@ -11,6 +11,12 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **`design_generate` types an app function's numbers without
+  `--project-host`** (`design-mcp`; #4210). A whole number passed to a
+  `u32` or `i32` argument was written `3.0`, so the generated module didn't
+  compile. The standalone server now reads those types from the
+  `#[declarative_fn]` markers under `src/`.
+
 - **`SelectOption` has two new fields, and the stock kit is idea-ui 35.0.0**
   (`idea-ui` major, `design-model`, `design-mcp`, `design-preview`).
   `SelectOption` gained `icon` and `rule_before`, so a struct literal

@@ -17,6 +17,7 @@
 mod browser;
 mod live;
 mod service;
+mod signatures;
 
 use std::path::PathBuf;
 

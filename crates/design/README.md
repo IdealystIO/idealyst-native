@@ -107,6 +107,11 @@ literal text in a body gets a `hard-coded-text` warning.
   (`number-type`): an `integer` prop is an `i32` and any other number an
   `f32`, and a literal must be one the type holds (`3` for a `u32`, not
   `2.5`). Nothing converts, so give the function the type it is passed.
+  Without `--project-host`, `design_generate` reads those types from the
+  `#[declarative_fn]` markers under `src/`, following `mod` declarations
+  from `lib.rs` or `main.rs`. A function reached only through a re-export
+  or written by a macro isn't found there, and a number passed to it is
+  written as a float.
 - A native component's event carries what its field type says
   (`Event<(f32, f32)>` is two values, `payload.0` and `payload.1`). Where
   the catalog's type doesn't say, a handler that reads or passes on those
