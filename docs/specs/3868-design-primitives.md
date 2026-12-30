@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.15.0 |
+| Version | 0.16.0 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
@@ -2957,6 +2957,13 @@ file reads the same everywhere. It never compiles the project.
   lowering. A crate the full catalog scan refuses, for a token theme or an
   entry registered by hand, still gives its definitions: the reader skips
   that item only.
+- **Props left out** (D-88). A placement may leave out what a Rust call may.
+  A data prop of a Rust component with no default that isn't
+  `#[prop(required)]` has its type's `Default` as one: empty text, `false`,
+  0, an empty list, `ToneRef`'s `primary`, a sheet axis's or a
+  `#[derive(PropControl)]` enum's `#[default]`, a framework enum's own. A
+  type whose default only code knows (a struct, a hand-written `Default`)
+  adds none, and the check asks for the prop (`missing-prop`).
 - **Names.** A definition is keyed as a design names it (5.5): `app::Badge`
   for the project's, `idea_ui::Divider` for a library's, under the name the
   project's `Cargo.toml` gives the crate, and by its full path where a crate
@@ -3434,9 +3441,9 @@ runs the existing tests of the crates it touches.
 | WP-R6 (#4120, #4121, #4122) | done (added in 0.6.3). Deviations: a choice or record list passed to a child is refused (`shared-type`), not shared, in two cases: two sheets each pick an arm with it (a `component_styles!` axis type can't convert to another), and the two sides' keys differ or are reordered; matching it and passing literals is the way round both | 4a9fbaf35, 4a02d20ae |
 | WP-X3 (#4079) | done: `Slot<T>`, `Children`, `slot name(arg) { … }` fills; T-21 passes; a declarative body lowers only fills with no data | 5eb9dfa75 |
 | WP-X5 to WP-X7, WP-X9, WP-X10 | added in 0.6.0 (12.2b); LumiTask #4081 to #4083, #4085, #4086; not started | |
-| WP-X8a (#4084, #4317) | split from WP-X8 in 0.12.0 (D-80); in progress | |
+| WP-X8a (#4084, #4317) | done 2026-12-30 | e27bf4973, ccb262120, c6833e31a, e18104c0b, 79fb5aa5b |
 | WP-X8b (#4084) | split from WP-X8 in 0.12.0 (D-80); waits for WP-X5 | |
-| WP-X8c | added in 0.13.0 (D-85); Nicho's go given 2026-12-30, form as written in 9.7; starts after WP-X8a lands | |
+| WP-X8c | added in 0.13.0 (D-85); Nicho's go given 2026-12-30, form as written in 9.7; WP-X8a has landed, so it can start | |
 | WP-X11 (#4155) | done 2026-12-29 | 33976bb42 |
 | WP-ST1 (#4149) | done | 5d7863884, 289da2dab |
 | WP-ST2 (#4150) | done | ce51ce799 |
@@ -4382,7 +4389,7 @@ is a pass 3, not sized here.
 - **T-29** Reading `.rs` (WP-X8a), none of it with a build:
   1. every `#[component(declarative)]` in idea-ui and idea-ui-layout reads
      to a definition that passes the check, and equals the one the compiled
-     catalog gives;
+     catalog gives, defaults of props left out included (D-88);
   2. in a fixture project, references across four files, a library and a
      renamed dependency resolve;
   3. `regression_4317_a_library_declarative_component_places_without_native`:
@@ -4691,8 +4698,9 @@ small changes inside the feature's scope.
     the prop out, which the design check still reports. An icon, an image
     or a choice that isn't a sheet axis, with no default of its own, is
     generated `required` and static, and codegen refuses a live value
-    passed into one, asking for a default. The lowering gives a data
-    prop's `required` no JSON.
+    passed into one, asking for a default. The format has no word for a
+    data prop's `required`; the lowering records it for the catalog only
+    (D-88).
     By: the manager, 2026-12-24 (WP-V3).
 - **D-37** `Reactive<T>` becomes a `Copy` `{id, generation}` arena
   handle, like `Signal` (WP-V1, #3942). `Reactive::Static(v)` and
@@ -5128,6 +5136,19 @@ manager to confirm.
   with a live label is named by it (`aria-label`, updated with the label),
   as one with a static label is.
   - By: Nicho, 2026-12-30, relayed by the manager.
+- **D-88** A design accepts what Rust accepts: a data prop of a Rust
+  component with no default and no `#[prop(required)]` takes its type's
+  `Default` (9.6). A design's own definitions keep D-36: a prop with no
+  default there must be passed.
+  - By: the manager, 2026-12-30, on a question from WP-X8a's worker: a bare
+    `idea_ui::Divider` was `missing-prop`.
+  - The lowering records `#[prop(required)]` on a data prop and the catalog
+    each choice type's default, and
+    `ResolvedCatalog::declarative_definition_with_defaults` fills them in, so
+    the reader and the compiled catalog agree. Filling them in
+    `design-source` alone was no smaller: a read can't tell a required prop
+    from one left out. `declarative_definition` is unchanged, since a design
+    file generated to Rust must read back equal (9.3). By WP-X8a's worker.
 
 ## 14 Alternatives considered
 
@@ -5377,3 +5398,5 @@ manager to confirm.
 - 0.14.1 (2026-12-30): #4242 is fixed. BottomInset is declarative; `link`
   is tried and stays Rust (10.2, 12.0).
 - 0.15.0 (2026-12-30): `link` moved (D-87).
+- 0.16.0 (2026-12-30): WP-X8a is done. Added D-88; changed 9.6, T-29's
+  point 1 and 12.0 to match.
