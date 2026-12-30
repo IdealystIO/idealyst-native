@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.9.1 |
+| Version | 0.10.0 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
@@ -3020,6 +3020,7 @@ pixel; otherwise they are noted for a separate change.
 | WP | Components | Expected trouble |
 |---|---|---|
 | WP-L1 | in `crates/ui/idea-ui-layout/src/`: FieldGrid, FieldGridRow, Toolbar, DialogFooter, SheetHeading, BadgeDot, BadgeCount | none: no `styles` prop, tone or state |
+| WP-L2 | in `crates/ui/idea-ui-layout/src/`: FlowStepRow, MenuHeading, LiveMenuLabel | StateMessage, HelpHint and CrumbChevron stay Rust: their glyph colour is code |
 | WP-U1 | `stack`, `center`, `spacer`, `divider`; `card` after WP-Y2 | Card's tone tint. `grid`, `surface`, `typography` and `list` stay Rust: gap rows |
 | WP-U2 | `spinner`, `link`; `avatar` after WP-Y2; `tag` and `chip` after WP-Y2 and a data form of `Adornment` | Link needs `LinkTarget`'s keys (#4242), and a live label would start naming its pressable. `Adornment` as data changes a public type, so it needs a decision (rule 1). `alert`, `progress`, `skeleton`, `icon`, `image` and `breadcrumbs` stay Rust: gap rows. `pop_in` isn't a component |
 | WP-U3 | none today: `button`, `icon_button`, `segmented_control`, `radio`, `pagination` and `slider` stay Rust | WP-Y2 gives Button and IconButton their fills, but `bind_to` is a public `Ref` prop; Radio and Pagination take a `Signal`; Slider handles a drag; SegmentedControl's options hold `Adornment` |
@@ -3221,7 +3222,7 @@ runs the existing tests of the crates it touches.
 | G-9 (10.4) | done (#3902) | 74a285c28 |
 | WP-Y2 (#3908) | added in 0.3.0; not started | |
 | WP-Z (#4278) | done (added in 0.8.0); [reviewed](reviews/3868-wp-z.md): rework in WP-R13. Deviations: D-72 to D-75 | 34f4e345d, e9ddccbbc, 9c2311f0a |
-| WP-R13 (#4300) | added in 0.9.1; not started | |
+| WP-R13 (#4300) | done (added in 0.9.1): the WP-Z review findings fixed | 25d228ea9 |
 | WP-V1 (#3942) | done; reviewed ready (added in 0.4.0, D-37) | b1ed158c9, 97296e180 |
 | WP-V2 (#3943) | done, with review fixes and rework (added in 0.4.0, D-38) | be61d8051, c6752a13c, 7c16ef65b, 03e9744bf; 6fdb87ef4, 7be8a9ab7, b9603164f, 0db3a8e76, e1eeeee8a; 85acdf196, e425326a9 |
 | WP-R1 (#3990) | done (added in 0.5.0); signal handles made invariant too (#4067) | db69e2f27, 76ed796d0, 258c2ba94, 7b573f7d9, ae56d4259, 785f4a87d; f4dc6adca |
@@ -3229,7 +3230,10 @@ runs the existing tests of the crates it touches.
 | WP-R3 (#4030) | done (added in 0.5.0) | e425326a9, f2ece4f4b, 871b90bce |
 | WP-V3 (#3909) | done (added in 0.4.0): event-free definitions compile; deviations recorded as the 0.6.2 rules (13); reviewed: rework in WP-R4 | c9bc82790, 838292dd8, 81cdafa7c |
 | WP-L1 (#4246) | done (added in 0.9.0, D-70). Deviations: it adds a crate outside idea-ui, and the snapshot harness moves here from WP-U1; the check also compares Chromium pictures drawn by the web backend (Nicho, 2026-12-30). Prop docs of inline props weren't in the catalog, fixed in #4280 | 55d7c681c, a114fcf29, a58b3ad12, fc025512a |
-| WP-K, WP-L, WP-U1 to WP-U4 | not started; WP-U3 and WP-U4 have no component that can move today (10.2) | |
+| WP-L2 (#4290) | done (added in 0.10.0, D-76): FlowStepRow, MenuHeading, LiveMenuLabel. StateMessage, HelpHint and CrumbChevron stay Rust (gap rows) | 95f576531, 405db04ad |
+| WP-U1 (#3887) | center, spacer, divider done. stack stays Rust (D-77); card waits for WP-Y2 | da4f381dc |
+| WP-U2 (#3888) | spinner done (D-78). link waits for #4242; avatar, tag and chip for WP-Y2 | da4f381dc |
+| WP-K, WP-L, WP-U3, WP-U4 | not started; WP-U3 and WP-U4 have no component that can move today (10.2) | |
 | WP-X1 (#4077) | done: regions, with deprecated slot names; reviewed ready | a4b4d7d81 |
 | WP-X2 (#4078) | done: `Event<T>`, `handler!`, preview control and remote codec; reviewed: rework in WP-R5 | 26bc1580e, dd7c1062c, 2a39c83ea |
 | WP-X4 (#4080) | done: declarative events, `#[declarative_fn]`, `DeclarativeFnEntry`; closes G-8 and G-12; adds `DeclarativeCallsEntry` (9.1); reviewed: rework in WP-R6 | 5f1a49f6d, 7ca9b2a76, 479ed573a, c448152c6 |
@@ -3320,6 +3324,7 @@ an optional `test_id`, D-66 and D-67) come before all four.
 | WP-S | idea-theme as data: its token set, theme (light and dark) and tone groups `intent` and `palette` (4.3, D-29), with `derive` formulas reproducing every Rust-computed shade, adding `over` for the soft hover and pressed fills (D-21); registered Rust tones install their tone tokens under both group names | `crates/ui/idea-theme/` (a data export module and the registry's install), new `crates/ui/idea-theme/design/` data files; may touch `crates/design/model/src/v3/derive.rs` to add `over` | M | WP-R, WP-D, WP-Y | T-11 |
 | WP-T | The gap list (10.3): `idealyst catalog gaps --crate <name>` and `docs/declarative-gaps.md`, seeded with 10.3's rows and every "not attempted" component | new `crates/tools/cli/src/cmd/catalog_gaps.rs`, its registration in `cmd/mod.rs` and `main.rs`, new `docs/declarative-gaps.md` | S–M | WP-I | T-13 |
 | WP-L1 (#4246) | Migrate seven idea-ui-layout components (10.2) and add the snapshot harness | those component files, new `crates/dev/ssr-snapshot/`, new `crates/ui/idea-ui-layout/tests/declarative_snapshots.rs` and its directory, new `crates/backend/web/src/declarative_pixel_tests.rs`, `scripts/wasm-test-headless.*` | S | WP-I, WP-J, WP-Y, WP-X11 | T-12 for each of the seven |
+| WP-L2 (#4290) | Migrate the other Easy idea-ui-layout components (10.2) | `flow.rs`, `overlay/action_menu.rs`, their snapshots, the pixel states | S | WP-L1 | T-12 for each migrated component; gap rows for the rest |
 | WP-U1 | Migrate the layout batch (10.2) | those component files, new `crates/ui/idea-ui/tests/declarative_snapshots.rs` and its directory | M | WP-L1, WP-S, #4238, #4239; WP-Y2 for `card` | T-12 for each migrated component; gap rows for the rest |
 | WP-U2 | Migrate the display batch | those component files, their snapshot files | M | WP-L1, WP-0b, #3857, #4238, #4239; #4242 for `link`; WP-Y2 for `avatar`, `tag` and `chip`; `Adornment` as data for `tag` and `chip` | as WP-U1 |
 | WP-U3 | Migrate the pressable-controls batch. Today: gap rows only | those component files, their snapshot files | S for the rows | WP-L1, #4238, #4239, WP-Y2 (`button`'s tone × variant), and a decision on `bind_to` and `Signal` props | as WP-U1 |
@@ -4731,6 +4736,22 @@ manager to confirm.
 - **D-75** The live server refuses a path outside `--project` before it
   opens the file, whatever the file holds.
 
+### Decisions from the second migration batch
+
+- **D-76** Nicho approved the second batch on 2026-12-30: WP-L2 (added
+  here) and the Easy components of WP-U1 and WP-U2. He accepted an
+  `idea-ui` major for it, since inline props stop `Center(CenterProps {
+  .. })` and its siblings compiling (relayed by the manager: "an idea-ui
+  major is fine, so move Center, Spacer, Divider and Spinner").
+- **D-77** Stack stays Rust for now (Nicho, 2026-12-30): idea-ui's own
+  test and the `idiomatic-components` guide call `Stack(StackProps { ..
+  })`, and it has 671 call sites.
+- **D-78** Two differences in the catalog's props are accepted (manager,
+  2026-12-30): a live prop's type prints as `runtime_core::Reactive<T>`,
+  the same type under its other path, and `SpinnerSize` derives
+  `PropControl` to be a choice prop, so its preview keys are `Small` and
+  `Large`. No saved design used them.
+
 ## 14 Alternatives considered
 
 - **Keep idea-ui as the base and add primitives beside it**
@@ -4957,3 +4978,5 @@ manager to confirm.
 - 0.9.1 (2026-12-30): the [review of WP-Z](reviews/3868-wp-z.md). Added
   D-72 to D-75, G-16 and WP-R13 (#4300) in 12.2d; 12.0's WP-Z row no
   longer says the icon gap is new.
+- 0.10.0 (2026-12-30): the second migration batch. Added WP-L2 (#4290) and
+  D-76 to D-78; 12.0 records what WP-U1 and WP-U2 moved and what stays.
