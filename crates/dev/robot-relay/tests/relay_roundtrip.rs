@@ -300,6 +300,63 @@ fn a_redialed_app_is_resubscribed_for_existing_subscribers() {
     assert_eq!(push["rev"], 42);
 }
 
+/// #4248: any web page can make the browser `fetch` the relay's TCP port.
+/// The relay skipped the HTTP request line and headers, which are not
+/// JSON, and ran the body as a verb for the page. A line that isn't JSON
+/// now closes the connection, unanswered.
+#[test]
+fn regression_a_browser_post_to_the_bridge_is_closed_unanswered() {
+    use std::io::Read;
+    let relay = start_relay();
+    spawn_fake_app(relay.ws_addr);
+    eventually("the app connects", || relay.apps().len() == 1);
+    let mut s = TcpStream::connect(relay.tcp_addr).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    s.write_all(
+        b"POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: text/plain\r\n\r\n\
+          {\"id\":1,\"cmd\":\"ping\",\"args\":{}}\n",
+    )
+    .unwrap();
+    let mut reply = Vec::new();
+    match s.read_to_end(&mut reply) {
+        // Closed: cleanly, or reset over bytes it never read.
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
+        Err(e) => panic!("the relay closes the connection, not the read timeout: {e}"),
+    }
+    assert!(reply.is_empty(), "no reply: {:?}", String::from_utf8_lossy(&reply));
+}
+
+/// #4248: a page on another site could dial the relay's WebSocket, become
+/// the default app, and read and answer every forwarded verb. It is now
+/// closed with 1008 before it is an app; a page on loopback still joins.
+#[test]
+fn regression_a_page_from_another_origin_never_becomes_an_app() {
+    use tungstenite::client::IntoClientRequest;
+    use tungstenite::protocol::frame::coding::CloseCode;
+    let relay = start_relay();
+    let dial = |origin: &str| {
+        let mut req = format!("ws://{}/", relay.ws_addr).into_client_request().unwrap();
+        req.headers_mut().insert("Origin", origin.parse().unwrap());
+        tungstenite::connect(req).expect("handshake").0
+    };
+    let mut evil = dial("https://evil.test");
+    match evil.read() {
+        Ok(Message::Close(Some(frame))) => {
+            assert_eq!(frame.code, CloseCode::Policy);
+            assert_eq!(frame.reason, robot_relay::REFUSED_REASON);
+        }
+        other => panic!("expected a 1008 close, got {other:?}"),
+    }
+    assert!(relay.apps().is_empty(), "{:?}", relay.apps());
+    let mut bridge = TcpBridge::connect(relay.tcp_addr);
+    let resp = bridge.call("ping", json!({}));
+    assert!(resp["err"].as_str().is_some_and(|e| e.contains("no app")), "{resp}");
+
+    let _page = dial("http://localhost:3100");
+    eventually("the loopback page is an app", || relay.apps().len() == 1);
+}
+
 /// Poll `cond` until it holds or a few seconds pass; relay threads notice
 /// connects and closes on their own poll slices.
 fn eventually(what: &str, mut cond: impl FnMut() -> bool) {

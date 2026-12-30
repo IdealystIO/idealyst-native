@@ -208,6 +208,13 @@ extra port to forward. A full-stack server that is not built on the
 framework's router cannot proxy the relay, so in a container its page
 has no robot bridge.
 
+The relay takes an app only from a page served from loopback or from an
+IP address. A forwarded port whose browser URL is a DNS name, such as Codespaces'
+`https://<name>-<port>.app.github.dev`, must be listed in
+`IDEALYST_ROBOT_ALLOWED_ORIGINS`. Until it is, the robot line reads
+`close 1008: origin not allowed`. See "Who may connect" in
+[robot.md](robot.md#who-may-connect).
+
 The page shows whether this worked: the dev overlay's badge gets a robot
 line, `● robot connected`, or the URLs it tried and when it retries.
 The `--interactive` panel lists every app connected to the relay.

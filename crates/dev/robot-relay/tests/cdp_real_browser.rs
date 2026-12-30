@@ -12,7 +12,6 @@
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
-use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
@@ -71,15 +70,23 @@ fn cdp_captures_a_real_headless_tab_by_its_nonce() {
         global = robot_relay::cdp::NONCE_GLOBAL,
         port = relay.ws_addr.port(),
     );
-    let page_path: PathBuf = root.join("page.html");
-    std::fs::write(&page_path, page).unwrap();
+    // Served on loopback, as a dev server serves the app: the relay refuses
+    // a `file:` page, whose `Origin` is `null` like a sandboxed frame's.
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://127.0.0.1:{}", server.local_addr().unwrap().port());
+    std::thread::spawn(move || {
+        let seen = std::sync::Mutex::new(Vec::new());
+        for stream in server.incoming().flatten() {
+            serve_one(stream, &page, &seen);
+        }
+    });
 
     let _browser = Kill(
         Command::new(&browser)
             .args(["--headless=new", "--remote-debugging-port=0", "--window-size=640,480", "--no-first-run"])
             .args(["--no-default-browser-check", "--disable-gpu", "--force-device-scale-factor=1"])
             .arg(format!("--user-data-dir={}", profile.display()))
-            .arg(format!("file://{}", page_path.display()))
+            .arg(format!("{origin}/"))
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()

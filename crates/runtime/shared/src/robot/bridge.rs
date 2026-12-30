@@ -12,6 +12,12 @@
 //! (default 5 s); past it the reply is an `err` starting
 //! `app response timed out` — the app is busy — as the relay's is.
 //!
+//! A line that isn't JSON closes the connection, unanswered. Any web page
+//! the developer opens can make the browser `fetch` this loopback port; the
+//! HTTP request line and headers it sends first are not JSON, while its
+//! body can be a verb. Skipping lines that fail to parse would run that body
+//! (`tap`, `type_text`, `write_signal`, `call_function`) for the page.
+//!
 //! Discovery: the bridge does NOT advertise itself on the network.
 //! Instead, after binding it writes a JSON registration file the MCP
 //! server can read:
@@ -1092,16 +1098,12 @@ fn handle_connection(stream: TcpStream, tx: mpsc::Sender<BridgeCommand>) {
                 if trimmed.is_empty() {
                     continue;
                 }
-                let parsed: serde_json::Value = match serde_json::from_str(trimmed) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        let err = format!("{{\"id\":0,\"err\":\"parse error: {}\"}}\n", e);
-                        if writer.write_all(err.as_bytes()).is_err() {
-                            break;
-                        }
-                        let _ = writer.flush();
-                        continue;
-                    }
+                // Not JSON: a browser's HTTP request (see the module docs).
+                // Shut the socket down, so the reader thread's blocked read
+                // ends too and the peer sees it close.
+                let Ok(parsed) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+                    let _ = writer.shutdown(std::net::Shutdown::Both);
+                    break;
                 };
 
                 let id = parsed["id"].as_u64().unwrap_or(0);
@@ -1754,6 +1756,36 @@ mod tests {
         let err = reply["err"].as_str().unwrap();
         assert!(err.starts_with("app response timed out"), "{err}");
         assert!(err.contains("`find_all_elements`") && err.contains("100 ms"), "{err}");
+    }
+
+    /// #4248: a web page can `fetch` the bridge's loopback port. The bridge
+    /// skipped the HTTP request line and headers, which are not JSON, and
+    /// ran the body, a verb, for the page. A line that isn't JSON now closes
+    /// the connection with no reply, and nothing reaches the UI thread.
+    #[test]
+    fn regression_a_browser_post_never_runs_its_body_as_a_verb() {
+        use std::io::{Read, Write};
+        use std::net::TcpStream;
+        use std::time::Duration;
+
+        let (handle, port) = start_on_port(0).expect("bind ephemeral");
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        stream
+            .write_all(
+                b"POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: text/plain\r\n\r\n\
+                  {\"id\":1,\"cmd\":\"health\",\"args\":{}}\n",
+            )
+            .unwrap();
+        let mut reply = Vec::new();
+        match stream.read_to_end(&mut reply) {
+            // Closed: cleanly, or reset over bytes it never read.
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
+            Err(e) => panic!("the bridge closes the connection, not the read timeout: {e}"),
+        }
+        assert!(reply.is_empty(), "no reply: {:?}", String::from_utf8_lossy(&reply));
+        assert!(handle.rx.try_recv().is_err(), "the body never reached the UI thread");
     }
 
     /// End-to-end live-update push: a `subscribe`d connection receives a

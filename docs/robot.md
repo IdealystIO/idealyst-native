@@ -824,6 +824,33 @@ used in the result:
   `window.__idealyst_robot_nonce`.
 - `auto` — `cdp` if reachable, else `tab` if shared, else `dom`.
 
+## Who may connect
+
+An app's TCP bridge and the relay listen on loopback, and they trust
+whatever reaches them, as they trust any other process on the machine. (The relay's TCP
+side listens on every interface inside a container when its port is
+pinned.) A web page is not trusted that way, but the developer's browser
+connects wherever a page tells it to:
+
+- A line that isn't JSON closes a bridge connection without a reply. A
+  page's `fetch` to a bridge port arrives as an HTTP request line and
+  headers before its body, so a page can never get a verb run.
+- The relay accepts an app's WebSocket when it has no `Origin` header (a
+  native app's client; browsers always send one), or when it comes from a
+  page served from loopback (`localhost`, `*.localhost`, `127.0.0.0/8`,
+  `[::1]`), or from the IP address the page dialled (a phone on the LAN, or
+  an emulator's `10.0.2.2`, through `/__idealyst/relay`). Any other page is
+  closed with code 1008 before it counts as an app: another site, or a DNS
+  name that resolves to this machine. The page's robot status line shows
+  `close 1008: origin not allowed: add it to IDEALYST_ROBOT_ALLOWED_ORIGINS`.
+  A dev setup served from a DNS name (Codespaces' `*.app.github.dev`, a
+  tunnel, an `/etc/hosts` alias) lists its exact origins, comma-separated,
+  in `IDEALYST_ROBOT_ALLOWED_ORIGINS` in the environment of `idealyst dev`:
+
+  ```sh
+  IDEALYST_ROBOT_ALLOWED_ORIGINS=https://box-3100.app.github.dev idealyst dev --web
+  ```
+
 ## Clients
 
 ### robot-test (`#[idea_test]`)

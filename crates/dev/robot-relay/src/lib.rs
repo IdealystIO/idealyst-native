@@ -32,6 +32,29 @@
 //! `name` / `project_root`, which the relay ignores (its [`Identity`] comes
 //! from the dev session).
 //!
+//! ## Who may dial in
+//!
+//! The relay trusts what reaches its loopback listeners, as it trusts any
+//! process on the machine. A web page can't be trusted that way, yet the
+//! developer's browser connects wherever a page tells it to. So:
+//!
+//! - The TCP side closes a connection at its first line that isn't JSON,
+//!   unanswered. A page's `fetch` to the port arrives as an HTTP request
+//!   line and headers before its body: skipping them would run the body as
+//!   a verb (`load_url`, `set_cookie`, `runner_control` and every app verb).
+//! - The app side takes a WebSocket that carries no `Origin` (a native
+//!   app's client; browsers always send one), or one from a page whose
+//!   origin is loopback (`localhost`, `*.localhost`, `127.0.0.0/8`,
+//!   `[::1]`), or whose host is the IP literal the page dialed (a phone on
+//!   the LAN through `/__idealyst/relay`, which splices the page's own
+//!   `Origin` and `Host`), or an origin listed in [`ALLOWED_ORIGINS_ENV`].
+//!   Any other is closed with code 1008 and [`REFUSED_REASON`] before it is
+//!   an app, so it never becomes the default app or sees a request: another
+//!   site's page, and a DNS name that resolves to this machine (DNS
+//!   rebinding), whose `Origin` and `Host` agree. A dev setup served from a
+//!   DNS name (Codespaces' `*.app.github.dev`, a tunnel, an `/etc/hosts`
+//!   alias) lists its origins there.
+//!
 //! ## `screenshot`
 //!
 //! The relay forwards `screenshot` like any verb, except for a web app it
@@ -115,6 +138,19 @@ const MAX_RESPONSE_TIMEOUT: Duration = Duration::from_secs(600);
 /// How long a `screenshot` with source `auto` gives the CDP capture before
 /// falling back to the app's own.
 const AUTO_CDP_WAIT: Duration = Duration::from_secs(3);
+
+/// The environment variable listing, comma-separated, the page origins
+/// (`scheme://host[:port]`) the relay takes an app from beyond loopback
+/// and LAN addresses (see "Who may dial in"). Read when the relay starts.
+pub const ALLOWED_ORIGINS_ENV: &str = "IDEALYST_ROBOT_ALLOWED_ORIGINS";
+
+/// The close reason a refused page gets; its robot status line shows it.
+/// A close frame's reason fits in 123 bytes.
+pub const REFUSED_REASON: &str = "origin not allowed: add it to IDEALYST_ROBOT_ALLOWED_ORIGINS";
+
+/// How long a refused page has to answer the relay's close before its
+/// socket is cut.
+const REFUSED_CLOSE_WAIT: Duration = Duration::from_secs(1);
 
 /// Identity used for the `~/.idealyst/apps` registration the MCP server
 /// discovers. For web the sidecar knows these (it scaffolded/served the app),
@@ -224,6 +260,8 @@ impl Default for RelayConfig {
 }
 
 struct Inner {
+    /// [`ALLOWED_ORIGINS_ENV`], normalized ([`allowed_origins_from`]).
+    allowed_origins: Vec<String>,
     /// Outbound channel to the currently-connected app (None when no app is
     /// connected). Cloned by TCP sessions to send forwarded requests.
     app_outbound: Mutex<Option<Sender<String>>>,
@@ -448,6 +486,7 @@ pub fn start(config: RelayConfig) -> anyhow::Result<RelayHandle> {
         .unwrap_or_else(|| "app".to_string());
 
     let inner = Arc::new(Inner {
+        allowed_origins: allowed_origins_from(std::env::var(ALLOWED_ORIGINS_ENV).ok().as_deref()),
         app_outbound: Mutex::new(None),
         app_session: AtomicU64::new(0),
         pending: Mutex::new(HashMap::new()),
@@ -570,13 +609,89 @@ fn app_connection(stream: TcpStream, inner: &Arc<Inner>) {
     // the relay's `101` reply, so no frame bytes sit in its buffer that the
     // writing half would need.
     let reading = AppStream { read: reader_read, write: shared.clone() };
-    let Ok(ws) = tungstenite::accept(reading) else { return };
+    let mut admitted = false;
+    // The error type is tungstenite's `Callback`'s; the gate never returns it.
+    #[allow(clippy::result_large_err)]
+    let gate = |req: &tungstenite::handshake::server::Request, resp: tungstenite::handshake::server::Response| {
+        let header = |name: &str| req.headers().get(name).and_then(|v| v.to_str().ok());
+        admitted = may_dial(header("origin"), header("host"), &inner.allowed_origins);
+        Ok::<_, tungstenite::handshake::server::ErrorResponse>(resp)
+    };
+    let Ok(mut ws) = tungstenite::accept_hdr(reading, gate) else { return };
+    if !admitted {
+        refuse(&mut ws);
+        return;
+    }
     let writing = tungstenite::WebSocket::from_raw_socket(
         AppStream { read: writer_read, write: shared },
         tungstenite::protocol::Role::Server,
         None,
     );
     app_session(ws, writing, inner);
+}
+
+/// Close a page the relay refused (see "Who may dial in") with code 1008
+/// and [`REFUSED_REASON`]: accepted first, as a browser shows a page the
+/// reason of a close but never the status of a refused handshake. It is
+/// never an app: no request reaches it and nothing it sends is read as a
+/// reply.
+fn refuse(ws: &mut tungstenite::WebSocket<AppStream>) {
+    use tungstenite::protocol::frame::coding::CloseCode;
+    let _ = ws.get_ref().read.set_read_timeout(Some(REFUSED_CLOSE_WAIT));
+    let frame = tungstenite::protocol::CloseFrame { code: CloseCode::Policy, reason: REFUSED_REASON.into() };
+    let _ = ws.close(Some(frame));
+    // Wait for the page's answering close, so the frame isn't lost to a
+    // reset; a page that keeps sending is cut off at the deadline.
+    let deadline = Instant::now() + REFUSED_CLOSE_WAIT;
+    while Instant::now() < deadline && ws.read().is_ok() {}
+    let _ = ws.get_ref().read.shutdown(std::net::Shutdown::Both);
+}
+
+/// Whether a WebSocket handshake may join as an app, from its `Origin` and
+/// `Host` headers and the allowed origins (see "Who may dial in").
+fn may_dial(origin: Option<&str>, host: Option<&str>, allowed: &[String]) -> bool {
+    // Browsers send `Origin` on every WebSocket handshake; a native app's
+    // client sends none.
+    let Some(origin) = origin else { return true };
+    let origin = origin.trim().trim_end_matches('/').to_ascii_lowercase();
+    if allowed.contains(&origin) {
+        return true;
+    }
+    // `null` (a sandboxed frame, a `file:` page) has no host.
+    let Some(page) = origin.split_once("://").and_then(|(_, rest)| authority_host(rest)) else {
+        return false;
+    };
+    if page == "localhost" || page.ends_with(".localhost") {
+        return true;
+    }
+    // A DNS name could resolve anywhere: only an allowed one is taken.
+    let Ok(ip) = page.parse::<IpAddr>() else { return false };
+    ip.is_loopback() || host.and_then(authority_host).and_then(|h| h.parse::<IpAddr>().ok()) == Some(ip)
+}
+
+/// The host of `host[:port]` (an `Origin`'s or `Host`'s), lowercased, an
+/// IPv6 literal without its brackets. `None` when empty.
+fn authority_host(authority: &str) -> Option<String> {
+    let authority = authority.split('/').next().unwrap_or("").trim().to_ascii_lowercase();
+    let host = match authority.strip_prefix('[') {
+        Some(rest) => rest.split_once(']')?.0.to_string(),
+        None => match authority.rsplit_once(':') {
+            Some((h, port)) if port.chars().all(|c| c.is_ascii_digit()) => h.to_string(),
+            _ => authority,
+        },
+    };
+    (!host.is_empty()).then_some(host)
+}
+
+/// [`ALLOWED_ORIGINS_ENV`]'s value as the origins it lists, normalized as
+/// [`may_dial`] compares them: trimmed, lowercased, no trailing `/`.
+fn allowed_origins_from(value: Option<&str>) -> Vec<String> {
+    value
+        .unwrap_or("")
+        .split(',')
+        .map(|o| o.trim().trim_end_matches('/').to_ascii_lowercase())
+        .filter(|o| !o.is_empty())
+        .collect()
 }
 
 /// Drive one app's WebSocket connection: forwarded requests go out on
@@ -702,8 +817,11 @@ fn tcp_session(stream: TcpStream, inner: &Arc<Inner>) {
         if line.trim().is_empty() {
             continue;
         }
+        // Not JSON: a browser's HTTP request (see "Who may dial in").
+        // Shut down, as a subscriber list may hold the writer.
         let Ok(req) = serde_json::from_str::<Value>(&line) else {
-            continue;
+            let _ = writer.lock().unwrap_or_else(|p| p.into_inner()).shutdown(std::net::Shutdown::Both);
+            break;
         };
         let id = req.get("id").cloned().unwrap_or(json!(0));
         let cmd = req.get("cmd").and_then(|c| c.as_str()).unwrap_or("").to_string();
@@ -1226,6 +1344,7 @@ mod tests {
             project_reg_path: None,
             registration_errors: Vec::new(),
             inner: Arc::new(Inner {
+                allowed_origins: Vec::new(),
                 app_outbound: Mutex::new(None),
                 app_session: AtomicU64::new(0),
                 pending: Mutex::new(HashMap::new()),
@@ -1250,5 +1369,44 @@ mod tests {
         let registered = handle(Some(PathBuf::from("/nonexistent/.idealyst/apps/My-App-4242.json")));
         assert_eq!(registered.app_id().as_deref(), Some("My-App-4242"));
         assert_eq!(handle(None).app_id(), None);
+    }
+
+    /// #4248: a page from any site could dial the app side, become the
+    /// default app and read and answer every forwarded verb. Who may dial
+    /// in, as "Who may dial in" says.
+    #[test]
+    fn regression_only_loopback_lan_and_allowed_pages_dial_in_as_apps() {
+        let none: &[String] = &[];
+        // A native app's client sends no Origin.
+        assert!(may_dial(None, Some("127.0.0.1:9719"), none));
+        // Pages on loopback, through the splice or at the relay's own port.
+        assert!(may_dial(Some("http://localhost:3100"), Some("localhost:3100"), none));
+        assert!(may_dial(Some("http://localhost:3100"), Some("127.0.0.1:35109"), none));
+        assert!(may_dial(Some("http://127.0.0.1:8080"), Some("127.0.0.1:35109"), none));
+        assert!(may_dial(Some("http://[::1]:8080"), Some("[::1]:8080"), none));
+        assert!(may_dial(Some("http://app.localhost:8080"), Some("app.localhost:8080"), none));
+        // A phone on the LAN, or an emulator's alias for the host, through
+        // the splice.
+        assert!(may_dial(Some("http://192.168.1.5:8080"), Some("192.168.1.5:8080"), none));
+        assert!(may_dial(Some("http://10.0.2.2:8080"), Some("10.0.2.2:8080"), none));
+        // Another site's page, at the relay's port or through the splice.
+        assert!(!may_dial(Some("https://evil.test"), Some("127.0.0.1:35109"), none));
+        assert!(!may_dial(Some("https://evil.test"), Some("localhost:3100"), none));
+        // DNS rebinding: a name that resolves here, Origin and Host agreeing.
+        assert!(!may_dial(Some("http://rebind.evil.test:3100"), Some("rebind.evil.test:3100"), none));
+        // Another machine's page on the LAN.
+        assert!(!may_dial(Some("http://192.168.1.66"), Some("192.168.1.5:8080"), none));
+        assert!(!may_dial(Some("http://192.168.1.66"), Some("127.0.0.1:35109"), none));
+        // Names that only look like loopback.
+        assert!(!may_dial(Some("http://localhost.evil.test"), Some("localhost:3100"), none));
+        assert!(!may_dial(Some("http://127.0.0.1.evil.test"), Some("127.0.0.1:3100"), none));
+        // An opaque origin: a sandboxed frame, a `file:` page.
+        assert!(!may_dial(Some("null"), Some("127.0.0.1:35109"), none));
+        // Listed in the environment, exactly.
+        let allowed = allowed_origins_from(Some(" https://Box-3100.app.github.dev/ , ,https://x.test:8443"));
+        assert_eq!(allowed, ["https://box-3100.app.github.dev", "https://x.test:8443"]);
+        assert!(may_dial(Some("https://box-3100.app.github.dev"), Some("box-3100.app.github.dev"), &allowed));
+        assert!(!may_dial(Some("https://box-3101.app.github.dev"), Some("box-3101.app.github.dev"), &allowed));
+        assert!(!may_dial(Some("http://x.test:8443"), Some("x.test:8443"), &allowed), "not the other scheme");
     }
 }

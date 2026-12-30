@@ -11,6 +11,24 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **The Robot bridges and the relay no longer obey web pages**
+  (`runtime-shared` patch, `robot-relay` minor; #4248). Any page open in the
+  developer's browser could drive a dev app. A `fetch` to a bridge port had
+  its HTTP request line and headers skipped as bad lines and its body run as
+  a verb. A `WebSocket` to the relay's app side from any origin became the
+  default app and read and answered every forwarded verb.
+  - A line that isn't JSON now closes a bridge connection without a reply.
+    An in-app bridge used to answer `parse error` and keep reading.
+  - The relay takes an app only from a client with no `Origin` (native apps),
+    a page on loopback, or a page at the IP address it dialled (a LAN phone).
+    Any other page is closed with code 1008:
+    `origin not allowed: add it to IDEALYST_ROBOT_ALLOWED_ORIGINS`.
+  - A dev page served from a DNS name, such as Codespaces'
+    `*.app.github.dev`, must list its origins in
+    `IDEALYST_ROBOT_ALLOWED_ORIGINS` (`robot_relay::ALLOWED_ORIGINS_ENV`).
+
+  See "Who may connect" in `docs/robot.md`.
+
 - **`design-mcp` opens the live preview in your browser** (`design-mcp`;
   #4235). The session that starts the project's preview server opens the page
   once, in the default browser; before, it only ended results with the link.
