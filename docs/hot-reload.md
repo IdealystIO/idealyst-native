@@ -2859,7 +2859,7 @@ value; repeatable) — reaches the app on every platform:
 | app | how |
 |---|---|
 | desktop (macOS, Linux, Windows, terminal), the runtime-server sidecar | its process environment |
-| iOS simulator | `SIMCTL_CHILD_<name>` on `simctl launch` (simctl forwards only those, prefix stripped) |
+| iOS simulator | `SIMCTL_CHILD_<name>` on `simctl launch` (simctl forwards only those, prefix stripped), and the dev bundle's `IdealystDevEnv` Info.plist dictionary for a launch without them |
 | Android | the APK's `io.idealyst.env` manifest meta-data, replayed into the environment before the app mounts; each loopback URL's port gets an `adb reverse`; a value containing `;` cannot be carried |
 | browser | `window.IDEALYST_TEST_DRIVER`, and `window.IDEALYST_APP_ENV` (an object of the `--app-env` strings) |
 
@@ -2867,6 +2867,16 @@ App code reads an `--app-env` variable the same way everywhere with
 `idealyst::app_env("KEY") -> Option<String>`: the process environment
 on native, the injected `IDEALYST_APP_ENV` object on web (the web boot
 installs that reader before mounting).
+
+**Reopening the app by hand** keeps this environment. An iOS app opened
+from the simulator's home screen inherits none, so the dev build carries
+it in Info.plist (`IdealystDevEnv`) and the app's `main` sets each variable
+the launch did not pass, before UIKit or any thread starts. A variable the
+launch did pass wins. A release build has no such key. The values are the
+session's that built the app: after a session on other ports, reopen it
+from that session's launch. Android reads its manifest meta-data on every
+start (an emulator reboot drops the `adb reverse` tunnels until the next
+dev launch).
 
 `--emulator <AVD|serial>` picks the Android device the way `--simulator`
 picks the iOS one: an online device with that serial or a running

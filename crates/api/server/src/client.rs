@@ -88,7 +88,9 @@ impl ClientConfig {
 /// `idealyst dev` sets the `IDEALYST_SERVER_URL` env var on the native app
 /// processes it spawns (macOS / terminal / iOS-sim) when the project
 /// declares a server, so the client can point [`configure`] at the dev
-/// backend without hardcoding host/port:
+/// backend without hardcoding host/port. A dev app reopened from a phone's
+/// launcher still has it: the CLI builds it into the iOS dev bundle and the
+/// Android manifest, and it is set before the app's code runs.
 ///
 /// ```ignore
 /// let base = server::dev_base_url().unwrap_or_else(|| "http://127.0.0.1:3000".into());

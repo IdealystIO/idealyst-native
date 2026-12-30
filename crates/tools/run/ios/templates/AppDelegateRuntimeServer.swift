@@ -9,6 +9,32 @@ import UIKit
 class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
 
+    /// The app's own `main`, so the dev environment is in place before
+    /// UIKit starts.
+    static func main() {
+        // MUST stay the first thing the process does. `setenv` races with
+        // any `getenv` on another thread, and UIKit, the framework runtime
+        // and the robot bridge all start threads that read the
+        // environment. Nothing of ours is running yet.
+        restoreDevEnvironment()
+        UIApplicationMain(
+            CommandLine.argc,
+            CommandLine.unsafeArgv,
+            nil,
+            NSStringFromClass(AppDelegate.self)
+        )
+    }
+
+    /// Set what `idealyst dev` wrote into Info.plist: an app opened from the
+    /// home screen inherits no environment. A variable the launch did pass
+    /// is left alone (`setenv`'s 0). Release builds have no such key.
+    private static func restoreDevEnvironment() {
+        let stored = Bundle.main.object(forInfoDictionaryKey: "IdealystDevEnv")
+        for (name, value) in stored as? [String: String] ?? [:] {
+            setenv(name, value, 0)
+        }
+    }
+
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?

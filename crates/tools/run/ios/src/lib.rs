@@ -389,6 +389,10 @@ pub fn run(project_dir: &Path, opts: RunOptions) -> Result<RunArtifact> {
             &opts.mode,
             &icon_plist_entries,
             &permission_plist,
+            &dev_env_plist_entry(
+                &app_environment(&opts.env_vars, |k| std::env::var(k).ok()),
+                opts.release,
+            ),
         )?,
     )?;
     fs::write(app_bundle.join("PkgInfo"), b"APPL????")?;
@@ -693,6 +697,7 @@ fn render_info_plist(
     mode: &RunMode,
     icon_entries: &str,
     permission_entries: &str,
+    dev_env_entry: &str,
 ) -> Result<String> {
     // No network-discovery advertisement (so no `NSBonjourServices` /
     // `NSLocalNetworkUsageDescription`): the Robot bridge writes a
@@ -739,6 +744,7 @@ fn render_info_plist(
         permission_entries,
         nfc_entries.as_str(),
         url_types.as_str(),
+        dev_env_entry,
         dev_ats_entry,
     ]
     .iter()
@@ -979,18 +985,14 @@ fn launch_app(udid: &str, bundle_id: &str, env_vars: &[(String, String)]) -> Res
 /// (`idealyst test` sets it so an in-app self-test stands down).
 const INHERITED_ENV: &[&str] = &["IDEALYST_ROBOT_RELAY_URL", "IDEALYST_TEST_DRIVER"];
 
-/// The `SIMCTL_CHILD_*` environment for `simctl launch`: every explicit
-/// `env_vars` entry, then each [`INHERITED_ENV`] variable `get` finds that
-/// the explicit list did not name (explicit wins).
+/// The environment a dev app is handed: every explicit `env_vars` entry
+/// (the last one of a name wins), then each [`INHERITED_ENV`] variable `get`
+/// finds that the explicit list did not name (explicit wins).
 ///
-/// `simctl launch` does NOT pass its own environment to the app; it
-/// forwards only variables prefixed `SIMCTL_CHILD_`, with the prefix
-/// stripped. A variable set on the `xcrun` process unprefixed never
-/// reaches the app — which is how `IDEALYST_SERVER_URL` went missing and
-/// every `#[server]` call of a `--port`-moved dev server dialled the app's
-/// compiled-in fallback port. The simulator shares the host's network
-/// stack, so loopback URLs are reachable as-is.
-pub fn simctl_launch_env(
+/// Delivered twice: to `simctl launch` ([`simctl_launch_env`]) and into the
+/// bundle's Info.plist ([`dev_env_plist_entry`]), for the launches that
+/// carry no environment.
+fn app_environment(
     env_vars: &[(String, String)],
     get: impl Fn(&str) -> Option<String>,
 ) -> Vec<(String, String)> {
@@ -1009,7 +1011,54 @@ pub fn simctl_launch_env(
             }
         }
     }
-    out.into_iter().map(|(k, v)| (format!("SIMCTL_CHILD_{k}"), v)).collect()
+    out
+}
+
+/// The `SIMCTL_CHILD_*` environment for `simctl launch`: [`app_environment`]
+/// with the prefix.
+///
+/// `simctl launch` does NOT pass its own environment to the app; it
+/// forwards only variables prefixed `SIMCTL_CHILD_`, with the prefix
+/// stripped. A variable set on the `xcrun` process unprefixed never
+/// reaches the app — which is how `IDEALYST_SERVER_URL` went missing and
+/// every `#[server]` call of a `--port`-moved dev server dialled the app's
+/// compiled-in fallback port. The simulator shares the host's network
+/// stack, so loopback URLs are reachable as-is.
+pub fn simctl_launch_env(
+    env_vars: &[(String, String)],
+    get: impl Fn(&str) -> Option<String>,
+) -> Vec<(String, String)> {
+    app_environment(env_vars, get)
+        .into_iter()
+        .map(|(k, v)| (format!("SIMCTL_CHILD_{k}"), v))
+        .collect()
+}
+
+/// The Info.plist key the app delegate restores the environment from.
+const DEV_ENV_PLIST_KEY: &str = "IdealystDevEnv";
+
+/// `env` as the [`DEV_ENV_PLIST_KEY`] dictionary, or nothing for a release
+/// build (which carries no dev addresses) and for an empty environment.
+///
+/// Only `simctl launch` gives the app an environment: reopened from the
+/// home screen it starts with none, so it lost its dev server, the robot
+/// relay and the bridge port file. The delegate's `main` sets these before
+/// anything else runs.
+fn dev_env_plist_entry(env: &[(String, String)], release: bool) -> String {
+    if release || env.is_empty() {
+        return String::new();
+    }
+    let entries: String = env
+        .iter()
+        .map(|(k, v)| {
+            format!(
+                "\n        <key>{}</key>\n        <string>{}</string>",
+                xml_escape(k),
+                xml_escape(v),
+            )
+        })
+        .collect();
+    format!("<key>{DEV_ENV_PLIST_KEY}</key>\n    <dict>{entries}\n    </dict>")
 }
 
 // ---------------------------------------------------------------------------
@@ -1080,6 +1129,49 @@ mod tests {
 
     fn kv(k: &str, v: &str) -> (String, String) {
         (k.to_string(), v.to_string())
+    }
+
+    /// Regression (#4284): a dev app reopened from the simulator's home
+    /// screen had no `IDEALYST_SERVER_URL`, `IDEALYST_ROBOT_RELAY_URL` or
+    /// `IDEALYST_BRIDGE_PORT_FILE`, which only `simctl launch` passed. The
+    /// bundle carries the launch's environment, and each delegate restores
+    /// it before UIKit (and so anything that could start a thread) runs,
+    /// without overwriting what a launch did pass.
+    #[test]
+    fn regression_4284_a_home_screen_relaunch_keeps_the_dev_environment() {
+        let explicit = [
+            kv("IDEALYST_SERVER_URL", "http://127.0.0.1:3595"),
+            kv("IDEALYST_BRIDGE_PORT_FILE", "/p/a & b/.idealyst/bridge.port"),
+        ];
+        let relay = |k: &str| (k == "IDEALYST_ROBOT_RELAY_URL").then(|| "ws://127.0.0.1:9".to_string());
+        let env = app_environment(&explicit, relay);
+        let launched: Vec<_> = simctl_launch_env(&explicit, relay)
+            .into_iter()
+            .map(|(k, v)| (k.trim_start_matches("SIMCTL_CHILD_").to_string(), v))
+            .collect();
+        assert_eq!(env, launched, "the bundle and the launch carry one environment");
+
+        let entry = dev_env_plist_entry(&env, false);
+        let plist =
+            render_info_plist(&fake_manifest(), "demo", &RunMode::Local, "", "", &entry).unwrap();
+        let dict = plist.split("<key>IdealystDevEnv</key>").nth(1).expect("the dictionary");
+        let dict = &dict[..dict.find("</dict>").unwrap()];
+        for (k, v) in [
+            ("IDEALYST_SERVER_URL", "http://127.0.0.1:3595"),
+            ("IDEALYST_BRIDGE_PORT_FILE", "/p/a &amp; b/.idealyst/bridge.port"),
+            ("IDEALYST_ROBOT_RELAY_URL", "ws://127.0.0.1:9"),
+        ] {
+            assert!(dict.contains(&format!("<key>{k}</key>\n        <string>{v}</string>")), "{dict}");
+        }
+        assert_eq!(dev_env_plist_entry(&env, true), "", "a release build carries none");
+
+        for delegate in [APP_DELEGATE_SWIFT, APP_DELEGATE_AAS_SWIFT] {
+            let main = &delegate[delegate.find("static func main()").expect("its own main")..];
+            let restore = main.find("restoreDevEnvironment()").expect("restores");
+            assert!(restore < main.find("UIApplicationMain(").unwrap(), "before UIKit starts");
+            assert!(delegate.contains("forInfoDictionaryKey: \"IdealystDevEnv\""));
+            assert!(delegate.contains("setenv(name, value, 0)"), "a launch variable wins");
+        }
     }
 
     /// Regression: `idealyst dev --ios --local --port 3620` advertised
@@ -1163,10 +1255,10 @@ mod tests {
     fn sim_plist_declares_url_schemes_in_local_mode_only() {
         let mut m = fake_manifest();
         m.app.links.schemes = vec!["demo".into()];
-        let local = render_info_plist(&m, "demo", &RunMode::Local, "", "").unwrap();
+        let local = render_info_plist(&m, "demo", &RunMode::Local, "", "", "").unwrap();
         assert!(local.contains("<key>CFBundleURLTypes</key>"), "{local}");
         let aas = RunMode::RuntimeServer { endpoint: "ws://127.0.0.1:4000".to_string() };
-        let shell = render_info_plist(&m, "demo", &aas, "", "").unwrap();
+        let shell = render_info_plist(&m, "demo", &aas, "", "", "").unwrap();
         assert!(!shell.contains("CFBundleURLTypes"));
     }
 
@@ -1212,7 +1304,7 @@ mod tests {
                 endpoint: "ws://127.0.0.1:4000".to_string(),
             },
         ] {
-            let plist = render_info_plist(&fake_manifest(), "demo", &mode, "", "")
+            let plist = render_info_plist(&fake_manifest(), "demo", &mode, "", "", "")
                 .expect("render plist");
             assert!(
                 plist.contains("<key>NSAppTransportSecurity</key>"),
@@ -1268,7 +1360,7 @@ mod tests {
             RunMode::Local,
             RunMode::RuntimeServer { endpoint: String::new() },
         ] {
-            let plist = render_info_plist(&fake_manifest(), "demo", &mode, "", "")
+            let plist = render_info_plist(&fake_manifest(), "demo", &mode, "", "", "")
                 .expect("render plist");
             assert!(
                 plist.contains(
@@ -1321,7 +1413,7 @@ mod tests {
     fn regression_info_plists_name_the_splash_catalog_entries() {
         let mut m = fake_manifest();
         m.app.splash = Some(splash(Some("/p/logo.svg")));
-        let sim = render_info_plist(&m, "demo", &RunMode::Local, "", "").unwrap();
+        let sim = render_info_plist(&m, "demo", &RunMode::Local, "", "", "").unwrap();
         let device = device::render_device_info_plist(&m, "Demo", "", "").unwrap();
         for plist in [sim, device] {
             assert!(!plist.contains("{{LAUNCH_SCREEN}}"), "{plist}");

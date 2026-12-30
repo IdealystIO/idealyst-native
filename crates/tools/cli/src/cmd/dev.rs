@@ -273,8 +273,9 @@ fn launched_by_test() -> bool {
 /// hosts one (`get` reads the process environment, where `run` exported
 /// it). A desktop app inherits these as a child process; a simulator or
 /// device app inherits nothing, so the iOS and Android launchers deliver
-/// this list explicitly (`SIMCTL_CHILD_*`, the `io.idealyst.env` manifest
-/// meta-data).
+/// this list explicitly (`SIMCTL_CHILD_*` plus the dev bundle's Info.plist,
+/// the `io.idealyst.env` manifest meta-data), so it also survives a launch
+/// from the home screen.
 fn device_app_env(dir: &Path, args: &Args, get: impl Fn(&str) -> Option<String>) -> Vec<(String, String)> {
     let mut env = dev_env_vars(dir, args, "", None, None);
     if let Some(relay) = get("IDEALYST_ROBOT_RELAY_URL") {
@@ -6261,10 +6262,9 @@ static ANDROID_APP: Mutex<Option<run_android::LaunchedApp>> = Mutex::new(None);
 
 /// The relay's native `load_url` hook. Only Android can be relaunched at a
 /// link from here: `am start -S` stops the app and starts it with the link
-/// while the dev session keeps running. Not iOS: `simctl launch` with a URL
-/// starts the app without the environment the dev launch gave it (relay URL
-/// included), so it never reconnects. Not desktop: the dev session ends when
-/// the app it spawned quits.
+/// while the dev session keeps running. Not iOS: no link relaunch is wired
+/// for the simulator. Not desktop: the dev session ends when the app it
+/// spawned quits.
 fn relaunch_hook() -> robot_relay::Relaunch {
     robot_relay::Relaunch(Arc::new(|platform: &str, link: &str| {
         if platform != "android" {

@@ -8096,6 +8096,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A dev app reopened from the iOS home screen keeps its dev server and
+  robot** (`run-ios` patch, `idealyst-cli` patch; #4284). The launch
+  environment (`IDEALYST_SERVER_URL`, `IDEALYST_ROBOT_RELAY_URL`,
+  `IDEALYST_BRIDGE_PORT_FILE` and the rest) reached only `simctl launch`. The
+  dev bundle now carries it in Info.plist (`IdealystDevEnv`) and the app's
+  `main` sets what the launch did not, before UIKit starts. Release builds
+  carry none of it.
 - **A native target that fails to compile under `idealyst dev` now says why**
   (`dev-events` minor, `build-ios` minor, `mcp-server` patch, `idealyst-cli`
   patch; #4279). The iOS, Android, macOS, Linux and Windows wrapper builds
