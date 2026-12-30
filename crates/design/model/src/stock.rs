@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// idea-ui nor read its manifest at build time. design-preview's
 /// `tests/stock.rs` holds it to idea-ui's version, and the release skill moves
 /// it when idea-ui is released.
-pub const KIT: &str = "35.0.0";
+pub const KIT: &str = "35.0.1";
 pub const MAX_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_NODES: usize = 2000;
 pub const MAX_DEPTH: usize = 64;
