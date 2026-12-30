@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.11.0 |
+| Version | 0.12.0 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
@@ -1797,7 +1797,7 @@ Nothing kept is needed to work: with storage refused, the defaults apply.
 
 #### UI-13 When the source is Rust
 
-- **Serves:** D-47, D-53; 9.6; WP-X8, WP-X9. Mockup: [UI-13][m13].
+- **Serves:** D-47, D-53; 9.6; WP-X8a, WP-X8b, WP-X9. Mockup: [UI-13][m13].
 - Everything above holds. These are the only differences:
   - **Rows are components, not files.** Each `#[component(declarative)]`
     in the project is a row under Components, or Screens when the app file
@@ -2897,15 +2897,65 @@ and the lint rule `declarative-file` (an error) reports any item in them
 outside the list above. A declarative component may also sit in an
 ordinary file; only the promise about the rest of the file is missing.
 
-**Reading, outside a build.** Tools parse with `syn` and run the same
-lowering the macro does (`runtime-macros-declarative`). They follow `mod`
-lines with the crawler `catalog-scan` has and resolve `use` paths to the
-crate's modules, to a dependency's source found through cargo metadata,
-or to a catalog entry when the target isn't declarative. WP-X8 makes this
-one library, `design-source`, for design-mcp, the dev server and any
-editor plugin, so a file reads the same everywhere. A loose file outside a
-Cargo project resolves its siblings only; a library name is an error, and
-a placeholder in previews.
+**Reading, outside a build** (WP-X8a, D-80). One library, `design-source`,
+reads a project for design-mcp, the dev server and any editor plugin, so a
+file reads the same everywhere. It never compiles the project.
+- **What it reads.** `cargo metadata`, with dependencies, gives the
+  project's crate and every crate it depends on, with their source folders,
+  features and renames. (`--no-deps` would leave out the libraries.) It
+  runs again only when a `Cargo.toml` or the `Cargo.lock` changes.
+- **Which crates** (D-81). Every crate in the resolved graph that could hold
+  a declarative component, whatever its source: a workspace member, a path
+  or git dependency, or a registry crate in cargo's own source folder, at
+  any depth. A crate that doesn't reach the component macros
+  (`runtime-macros`) is skipped without opening it, and one whose files
+  never say `declarative` is searched as text and not expanded, except
+  where a definition places its components. What a crate gave is cached by
+  the hash of its files, so a save rereads only the crate it is in.
+- **Finding them.** `vocabulary` with kind `declarative` lists every
+  declarative component found: its path, crate and version, `file:line` and
+  the first line of its doc, grouped by crate, with `filter` as for the
+  other kinds. A crate the project depends on only through another has no
+  name in the project (5.5): its components are listed, marked "add
+  `<crate>` to Cargo.toml to place it".
+- **How.** `catalog-scan` follows the `mod` lines, runs the macros' own
+  expansion on each item, and resolves imports and component names across
+  crates. The catalog turns the result into definitions, exactly as
+  `declarative_definition` does for a compiled catalog. There is no second
+  lowering. A crate the full catalog scan refuses, for a token theme or an
+  entry registered by hand, still gives its definitions: the reader skips
+  that item only.
+- **Names.** A definition is keyed as a design names it (5.5): `app::Badge`
+  for the project's, `idea_ui::Divider` for a library's, under the name the
+  project's `Cargo.toml` gives the crate, and by its full path where a crate
+  has two of the name. The components inside a definition's body are
+  renamed the same way.
+- **Everything else.** A component that isn't declarative is known by its
+  path and props, so placing it with `"native": true` checks. The stock
+  renderer draws it if it links it, and as the labelled placeholder if not.
+  `#[declarative_fn]` functions are known with their argument types.
+- **A file that doesn't parse** keeps the definitions it last gave, and the
+  check names the file and line. One bad item costs only itself.
+- **No Cargo project.** The stock vocabulary carries the kit's definitions,
+  read by the same library when the release is packaged, so a folder with
+  only design files still draws `idea_ui::Divider` from its definition. In a
+  Cargo project the library's own source wins, at the version the project
+  uses.
+
+**Tokens in a definition read from Rust.** Its sheets name the tokens of the
+Rust theme they were written against, which the design project's token set
+may not have. The compiler has already checked those names, so the design
+check doesn't refuse them. A token's value is, in order:
+1. the design theme's, when it has a token of that name and kind;
+2. the default of the library that declares it, read from the design data
+   the crate ships (`design/tokens.json` and `design/themes/`, as idea-theme
+   does); which mode is Q-24;
+3. none: the check warns (`unread-token`) and the property draws as the
+   zero of its kind. This is a Rust theme with no data form (G-13).
+
+The project's own JSON definitions still see only the project's token set:
+the fallback never makes a token usable in them. Tone groups follow the same
+order.
 
 **Writing back.** A design tool that edits a declarative file must
 **patch the source by span**, never regenerate the file. Generation would
@@ -3243,7 +3293,9 @@ runs the existing tests of the crates it touches.
 | WP-R5 (#4126) | done (added in 0.6.3): a required event a bundle doesn't send fails the component; only the framework's `handler!` is read as one | 7d6106a04 |
 | WP-R6 (#4120, #4121, #4122) | done (added in 0.6.3). Deviations: a choice or record list passed to a child is refused (`shared-type`), not shared, in two cases: two sheets each pick an arm with it (a `component_styles!` axis type can't convert to another), and the two sides' keys differ or are reordered; matching it and passing literals is the way round both | 4a9fbaf35, 4a02d20ae |
 | WP-X3 (#4079) | done: `Slot<T>`, `Children`, `slot name(arg) { … }` fills; T-21 passes; a declarative body lowers only fills with no data | 5eb9dfa75 |
-| WP-X5 to WP-X10 | added in 0.6.0 (12.2b); LumiTask #4081 to #4086; not started | |
+| WP-X5 to WP-X7, WP-X9, WP-X10 | added in 0.6.0 (12.2b); LumiTask #4081 to #4083, #4085, #4086; not started | |
+| WP-X8a (#4084, #4317) | split from WP-X8 in 0.12.0 (D-80); in progress | |
+| WP-X8b (#4084) | split from WP-X8 in 0.12.0 (D-80); waits for WP-X5 | |
 | WP-X11 (#4155) | done 2026-12-29 | 33976bb42 |
 | WP-ST1 (#4149) | done | 5d7863884, 289da2dab |
 | WP-ST2 (#4150) | done | ce51ce799 |
@@ -3484,19 +3536,49 @@ Sonnet) working from this spec, except WP-X10.
 | `event-name-prefix` | an `Event` parameter named `on_x` where `x` would do | when `x` is another parameter or a keyword; `#[props]` struct fields |
 | `declarative-file` | an item outside 9.6's list in a file matched by `declarative = […]` | files not matched |
 
-#### WP-X8: `design-source`, reading and patching `.rs`
+#### WP-X8a: `design-source`, reading `.rs` (#4084, #4317)
 
-- **Implements:** D-47, T-26; 9.6
-- **Owns:** new `crates/design/source/`; the module crawler moved out of
-  `crates/mcp/catalog-scan/` for both to use; codegen's piece writers
-  made public
-- **Depends on:** WP-X4, WP-X5
-- **Size:** L
+Split from WP-X8 by D-80 and built ahead of WP-X5.
+
+- **Implements:** D-80, D-81, T-29; the reading half of 9.6; 8.6's "a library
+  whose own components are declarative is drawn in full". Fixes #4317
+- **Owns:** new `crates/design/source/`; `crates/mcp/catalog-scan/` (a scan
+  that skips what it can't read, and the `cargo metadata` plan, moved from
+  `crates/tools/cli/src/cmd/scan_plan.rs` so both use it);
+  `crates/design/model/src/` (`vocab.rs`, the token rule in `v3/check.rs`);
+  `crates/design/mcp/src/`; `crates/design/live/src/v3/`,
+  `crates/design/preview/src/` (the upload's definitions, tokens and
+  placeholders; the stock vocabulary's generator); component placement in
+  `crates/design/codegen/src/v3/`; `crates/design/README.md`
+- **Depends on:** WP-X4. Not WP-X5: a component whose slot takes data is
+  refused by the lowering today and stays native until then
+- **Size:** M
+- **Done when:** T-29
+- **Not in it:** editing a `.rs` file (WP-X8b, WP-X9); studio rows for Rust
+  components and the restyled placeholder (UI-13, WP-X9); reading a Rust
+  theme's values (G-13); patching a running app (WP-X10)
+- **Notes:** `design_check`, `vocabulary`, `design_preview` and the live
+  preview take the definitions; `Catalogued` gains them beside `natives`.
+  A declarative component still placed with `"native": true` stays valid
+  and draws through its compiled preview. The live preview watches the
+  `.rs` files it read, workspace members and path dependencies only, since
+  a registry crate doesn't change. `shared_types` looks definitions up by
+  bare name: keep a library's out of it. `design_generate` writes a placed
+  library component as its import with its props; a literal choice needs the
+  prop's Rust type, which the reader has and the format doesn't keep.
+
+#### WP-X8b: `design-source`, patching `.rs`
+
+- **Implements:** D-47, T-26; the writing half of 9.6
+- **Owns:** `crates/design/source/`; codegen's piece writers made public;
+  spans in `crates/runtime/macros-parse/`
+- **Depends on:** WP-X8a, WP-X5
+- **Size:** M
 - **Done when:** T-26
 - **Notes:** `syn` needs `proc-macro2`'s `span-locations` for byte
   ranges, as macros-parse has. `UiNode::Component` has no end span today;
-  add one. Read first, then write back, one op at a time; an op that isn't
-  supported yet is refused by name.
+  add one. One op at a time; an op that isn't supported yet is refused by
+  name.
 
 #### WP-X9: design tools edit `.rs` components
 
@@ -3505,7 +3587,7 @@ Sonnet) working from this spec, except WP-X10.
   generate, the studio's file watcher), the design guide; for UI-13, the
   Rust rows in `crates/design/studio/src/`, the hand-written-Rust box in
   `crates/design/preview/src/v3.rs`
-- **Depends on:** WP-X8; WP-ST2 and WP-ST3 for UI-13
+- **Depends on:** WP-X8b; WP-ST2 and WP-ST3 for UI-13
 - **Size:** L
 - **Done when:** T-28; and UI-13, each by a test: one row per declarative
   component with a `path.rs::Name` identity, two of one name shown with
@@ -3529,7 +3611,7 @@ Sonnet) working from this spec, except WP-X10.
 - **Owns:** `crates/dev/overlay/src/decide.rs`, the dev server's and
   client's new message, the override point in the component expansion,
   `docs/hot-reload.md`
-- **Depends on:** WP-X6, WP-X8 (the read half)
+- **Depends on:** WP-X6, WP-X8a
 - **Size:** L
 - **Done when:** T-27
 - **Notes:** the only WP here that needs a strong model. Its first
@@ -3581,8 +3663,9 @@ them. It can be cut, and each cut leaves something whole:
    WP-K can finish.
 2. **Then X3, X5, X7** (6 to 9 days). The full contract, seen in the
    catalog and steered by lint.
-3. **Then X6, X8, X9, X10** (13 to 17 days). Tools edit `.rs` files, and
-   saves reload without a compiler. X6 and X8 can run side by side.
+3. **Then X6, X8b, X9, X10**, with X8a done first (D-80) (13 to 17 days).
+   Tools edit `.rs` files, and saves reload without a compiler. X6 and X8b
+   can run side by side.
 
 ### 12.2c The studio (5.15)
 
@@ -4110,11 +4193,10 @@ is a pass 3, not sized here.
   table; `describe` groups them; each rule in WP-X7's table reports its
   left column and stays quiet on its right one; the three contract rules
   are `warn` with no config and each message names its fix (D-52). Unit.
-- **T-26** Source tool (WP-X8): each edit op on a commented,
+- **T-26** Source tool (WP-X8b): each edit op on a commented,
   hand-formatted file changes only its own span (byte comparison of the
   rest); comments move and go with their node; the lowered result equals
-  the op applied to the model; references across four files and a library
-  resolve without a build. Unit.
+  the op applied to the model. Unit.
 - **T-27** Definition patch (WP-X10): a save inside a declarative body
   shows with no compiler run; one that adds a Rust reference missing from
   the registry, or changes a parameter, takes today's tiers; the
@@ -4122,6 +4204,32 @@ is a pass 3, not sized here.
 - **T-28** design-mcp on `.rs` (WP-X9): get, edit, check and preview a
   component that lives in a `.rs` file, and a refused edit leaves the file
   untouched. Integration.
+- **T-29** Reading `.rs` (WP-X8a), none of it with a build:
+  1. every `#[component(declarative)]` in idea-ui and idea-ui-layout reads
+     to a definition that passes the check, and equals the one the compiled
+     catalog gives;
+  2. in a fixture project, references across four files, a library and a
+     renamed dependency resolve;
+  3. `regression_4317_a_library_declarative_component_places_without_native`:
+     `design_check` accepts `idea_ui::Divider`, `vocabulary` says it is
+     declarative, and a Rust component without `"native": true` is still
+     refused with `not-declarative`;
+  4. the upload carries a placed library component's definition with every
+     definition it reaches, and the interpreter builds it (its instance
+     count, not `render_filled`), with and without a Cargo project;
+  5. an edit to a project's or path dependency's `.rs` file gives a new
+     revision; one that doesn't parse gives a problem with its line, and the
+     next good save draws;
+  6. 9.6's token order: the project's value, the library's default, then
+     `unread-token`; a JSON definition naming a library-only token is still
+     `unknown-token`;
+  7. a design that places a library component generates Rust that compiles;
+  8. `vocabulary` kind `declarative` lists the declarative components of a
+     direct, a path and a transitive dependency and of a crate in a registry
+     source folder, each with its crate and `file:line`; a crate that
+     doesn't reach the macros is never opened, and a second read with no
+     change expands nothing.
+  Unit and integration.
 
 ## 13 Decisions and questions
 
@@ -4766,6 +4874,46 @@ manager to confirm.
   writes back as a `|`.
   - By: the #4242 implementer, 2026-12-30; the manager to confirm.
 
+### Decisions from reading Rust sources
+
+- **D-80** WP-X8 is split: WP-X8a reads `.rs` definitions and is built now,
+  before WP-X5; WP-X8b writes edits back and waits for WP-X5. Nicho: "what
+  I want to be able to do is run the preview/design tool from a project
+  workspace. It should be able to parse declarative components without
+  requiring a full compile."
+  - By: Nicho, 2026-12-30, relayed by the manager; the split's boundaries by
+    WP-X8a's worker.
+- **D-81** The reader covers every crate in the project's resolved
+  dependency graph, not only idea-ui and idea-ui-layout, and the tools can
+  list what it found. Nicho: "I want to be able to find all declarative
+  components for any dependency."
+  - By: Nicho, 2026-12-30, relayed by the manager with the cost limits
+    (only crates that could hold one, cached by file hash); the `vocabulary`
+    kind by WP-X8a's worker.
+- **D-82** Until WP-X9, when a project holds `app::Badge` both as JSON and
+  as the Rust `design_generate` wrote from it, the JSON one is drawn and the
+  check notes the duplicate. `design_edit` writes only JSON, so its edits
+  would otherwise not show. From WP-X9 the Rust one is drawn (UI-13).
+  - By: Nicho, 2026-12-30, relayed by the manager (was Q-25).
+- **D-83** `design_check`, `design_preview` and the live preview open a
+  project's Rust component directly, by UI-13's identity
+  (`src/ui/badge.rs::Badge`), read only, in WP-X8a. The studio's rows stay
+  WP-X9's.
+  - By: Nicho, 2026-12-30, relayed by the manager (was Q-26).
+
+**Questions.**
+
+- **Q-24** A definition from a library names a token the design's theme
+  lacks. In dark mode, which of the library's values does it take?
+  Options: (a) the library's starting values (light, for idea) in every
+  mode, which is what an app draws today when it installs only its own
+  theme, and what the native components beside it draw in the preview;
+  (b) the library theme's value for the mode showing, which looks right in
+  dark but differs from the app; (c) refuse, until the project's theme
+  extends the library's.
+  - Pick: (a), with a warning naming the tokens. Open, with Nicho. WP-X8a
+    builds (a) for now, with the choice made in one place.
+
 ## 14 Alternatives considered
 
 - **Keep idea-ui as the base and add primitives beside it**
@@ -4995,3 +5143,8 @@ manager to confirm.
 - 0.10.0 (2026-12-30): the second migration batch. Added WP-L2 (#4290) and
   D-76 to D-78; 12.0 records what WP-U1 and WP-U2 moved and what stays.
 - 0.11.0 (2026-12-30): #4242. Added D-79; changed 5.2 and 9.4 to match.
+- 0.12.0 (2026-12-30): WP-X8 split into WP-X8a (reading, now) and WP-X8b
+  (writing back, after WP-X5) by D-80, and reading covers every dependency
+  (D-81). 9.6 says how reading works and where a Rust definition's tokens
+  come from; T-29 added and T-26 narrowed. D-82 and D-83 added; Q-24
+  opened.
