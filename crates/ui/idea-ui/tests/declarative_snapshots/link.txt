@@ -1,0 +1,125 @@
+== a url
+<div data-iv="">
+  <a style="color: inherit; text-decoration: none; display: inline-flex;" href="https://example.com/docs" data-iv="" target="_blank" rel="noopener noreferrer">
+    <span>
+      | & { color: var(--intent-primary-fg, #4f46e5); font-size: calc(var(--typography-body-size, 14px) * var(--iy-ts, 1)); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-weight: 500; cursor: pointer; transition: color 120ms ease-out }
+      | &:hover:not([disabled]) { color: var(--intent-primary-solid-bg, #4f46e5) }
+      | &:focus-visible:not([disabled]) { outline:none; color: var(--intent-primary-solid-bg, #4f46e5) }
+      "Docs"
+
+== mail
+<div data-iv="">
+  <a style="color: inherit; text-decoration: none; display: inline-flex;" href="mailto:info@example.com" data-iv="">
+    <span>
+      | & { color: var(--intent-primary-fg, #4f46e5); font-size: calc(var(--typography-body-size, 14px) * var(--iy-ts, 1)); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-weight: 500; cursor: pointer; transition: color 120ms ease-out }
+      | &:hover:not([disabled]) { color: var(--intent-primary-solid-bg, #4f46e5) }
+      | &:focus-visible:not([disabled]) { outline:none; color: var(--intent-primary-solid-bg, #4f46e5) }
+      "Write"
+
+== this tab
+<div data-iv="">
+  <a style="color: inherit; text-decoration: none; display: inline-flex;" href="https://example.com/a.pdf" data-iv="">
+    <span>
+      | & { color: var(--intent-primary-fg, #4f46e5); font-size: calc(var(--typography-body-size, 14px) * var(--iy-ts, 1)); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-weight: 500; cursor: pointer; transition: color 120ms ease-out }
+      | &:hover:not([disabled]) { color: var(--intent-primary-solid-bg, #4f46e5) }
+      | &:focus-visible:not([disabled]) { outline:none; color: var(--intent-primary-solid-bg, #4f46e5) }
+      "PDF"
+
+== a new tab
+<div data-iv="">
+  <a style="color: inherit; text-decoration: none; display: inline-flex;" href="mailto:info@example.com" data-iv="" target="_blank" rel="noopener noreferrer">
+    <span>
+      | & { color: var(--intent-primary-fg, #4f46e5); font-size: calc(var(--typography-body-size, 14px) * var(--iy-ts, 1)); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-weight: 500; cursor: pointer; transition: color 120ms ease-out }
+      | &:hover:not([disabled]) { color: var(--intent-primary-solid-bg, #4f46e5) }
+      | &:focus-visible:not([disabled]) { outline:none; color: var(--intent-primary-solid-bg, #4f46e5) }
+      "Write"
+
+== no props
+<div data-iv="">
+  <a style="color: inherit; text-decoration: none; display: inline-flex;" href="" data-iv="" target="_blank" rel="noopener noreferrer">
+    <span>
+      | & { color: var(--intent-primary-fg, #4f46e5); font-size: calc(var(--typography-body-size, 14px) * var(--iy-ts, 1)); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-weight: 500; cursor: pointer; transition: color 120ms ease-out }
+      | &:hover:not([disabled]) { color: var(--intent-primary-solid-bg, #4f46e5) }
+      | &:focus-visible:not([disabled]) { outline:none; color: var(--intent-primary-solid-bg, #4f46e5) }
+
+== with a test id
+<div data-iv="">
+  <a style="color: inherit; text-decoration: none; display: inline-flex;" href="https://example.com" data-iv="" target="_blank" rel="noopener noreferrer">
+    <span>
+      | & { color: var(--intent-primary-fg, #4f46e5); font-size: calc(var(--typography-body-size, 14px) * var(--iy-ts, 1)); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-weight: 500; cursor: pointer; transition: color 120ms ease-out }
+      | &:hover:not([disabled]) { color: var(--intent-primary-solid-bg, #4f46e5) }
+      | &:focus-visible:not([disabled]) { outline:none; color: var(--intent-primary-solid-bg, #4f46e5) }
+      "Docs"
+
+== a live label and url
+<div data-iv="">
+  <a style="color: inherit; text-decoration: none; display: inline-flex;" href="https://example.com/docs" data-iv="" target="_blank" rel="noopener noreferrer">
+    <span>
+      | & { color: var(--intent-primary-fg, #4f46e5); font-size: calc(var(--typography-body-size, 14px) * var(--iy-ts, 1)); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-weight: 500; cursor: pointer; transition: color 120ms ease-out }
+      | &:hover:not([disabled]) { color: var(--intent-primary-solid-bg, #4f46e5) }
+      | &:focus-visible:not([disabled]) { outline:none; color: var(--intent-primary-solid-bg, #4f46e5) }
+      "Docs"
+
+== an action
+<div data-iv="">
+  <div role="button" tabindex="0" aria-label="Show 1 archived" data-iv="">
+    | & { background: transparent; border-top-left-radius: var(--radius-sm, 4px); border-top-right-radius: var(--radius-sm, 4px); border-bottom-left-radius: var(--radius-sm, 4px); border-bottom-right-radius: var(--radius-sm, 4px); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; cursor: pointer; transition: background 120ms ease-out }
+    | &:focus-visible:not([disabled]) { outline:none; background: var(--intent-primary-soft-bg, #eef2ff) }
+    <span>
+      | & { color: var(--color-text, #1a1a19); font-size: calc(var(--typography-body-size, 14px) * var(--iy-ts, 1)); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-weight: 500; text-decoration-line: underline; cursor: pointer; transition: color 120ms ease-out }
+      | &:hover:not([disabled]) { color: var(--intent-primary-solid-bg, #4f46e5) }
+      | &:focus-visible:not([disabled]) { outline:none; color: var(--intent-primary-solid-bg, #4f46e5) }
+      "Show 1 archived"
+
+== an action over a url
+<div data-iv="">
+  <div role="button" tabindex="0" aria-label="Undo" data-iv="">
+    | & { background: transparent; border-top-left-radius: var(--radius-sm, 4px); border-top-right-radius: var(--radius-sm, 4px); border-bottom-left-radius: var(--radius-sm, 4px); border-bottom-right-radius: var(--radius-sm, 4px); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; cursor: pointer; transition: background 120ms ease-out }
+    | &:focus-visible:not([disabled]) { outline:none; background: var(--intent-primary-soft-bg, #eef2ff) }
+    <span>
+      | & { color: var(--color-text, #1a1a19); font-size: calc(var(--typography-body-size, 14px) * var(--iy-ts, 1)); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-weight: 500; text-decoration-line: underline; cursor: pointer; transition: color 120ms ease-out }
+      | &:hover:not([disabled]) { color: var(--intent-primary-solid-bg, #4f46e5) }
+      | &:focus-visible:not([disabled]) { outline:none; color: var(--intent-primary-solid-bg, #4f46e5) }
+      "Undo"
+
+== an action with a test id
+<div data-iv="">
+  <div role="button" tabindex="0" aria-label="Undo" data-iv="">
+    | & { background: transparent; border-top-left-radius: var(--radius-sm, 4px); border-top-right-radius: var(--radius-sm, 4px); border-bottom-left-radius: var(--radius-sm, 4px); border-bottom-right-radius: var(--radius-sm, 4px); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; cursor: pointer; transition: background 120ms ease-out }
+    | &:focus-visible:not([disabled]) { outline:none; background: var(--intent-primary-soft-bg, #eef2ff) }
+    <span>
+      | & { color: var(--color-text, #1a1a19); font-size: calc(var(--typography-body-size, 14px) * var(--iy-ts, 1)); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-weight: 500; text-decoration-line: underline; cursor: pointer; transition: color 120ms ease-out }
+      | &:hover:not([disabled]) { color: var(--intent-primary-solid-bg, #4f46e5) }
+      | &:focus-visible:not([disabled]) { outline:none; color: var(--intent-primary-solid-bg, #4f46e5) }
+      "Undo"
+
+== an action with a live label
+<div data-iv="">
+  <div role="button" tabindex="0" data-iv="">
+    | & { background: transparent; border-top-left-radius: var(--radius-sm, 4px); border-top-right-radius: var(--radius-sm, 4px); border-bottom-left-radius: var(--radius-sm, 4px); border-bottom-right-radius: var(--radius-sm, 4px); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; cursor: pointer; transition: background 120ms ease-out }
+    | &:focus-visible:not([disabled]) { outline:none; background: var(--intent-primary-soft-bg, #eef2ff) }
+    <span>
+      | & { color: var(--color-text, #1a1a19); font-size: calc(var(--typography-body-size, 14px) * var(--iy-ts, 1)); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-weight: 500; text-decoration-line: underline; cursor: pointer; transition: color 120ms ease-out }
+      | &:hover:not([disabled]) { color: var(--intent-primary-solid-bg, #4f46e5) }
+      | &:focus-visible:not([disabled]) { outline:none; color: var(--intent-primary-solid-bg, #4f46e5) }
+      "Show 1 archived"
+
+== restyled
+<div data-iv="">
+  <a style="color: inherit; text-decoration: none; display: inline-flex;" href="https://example.com" data-iv="" target="_blank" rel="noopener noreferrer">
+    <span>
+      | & { color: var(--intent-primary-fg, #4f46e5); font-size: calc(var(--typography-body-size, 14px) * var(--iy-ts, 1)); width: 123px; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-weight: 500; cursor: pointer; transition: color 120ms ease-out }
+      | &:hover:not([disabled]) { color: var(--intent-primary-solid-bg, #4f46e5) }
+      | &:focus-visible:not([disabled]) { outline:none; color: var(--intent-primary-solid-bg, #4f46e5) }
+      "Docs"
+
+== a restyled action
+<div data-iv="">
+  <div role="button" tabindex="0" aria-label="Undo" data-iv="">
+    | & { background: transparent; width: 123px; border-top-left-radius: var(--radius-sm, 4px); border-top-right-radius: var(--radius-sm, 4px); border-bottom-left-radius: var(--radius-sm, 4px); border-bottom-right-radius: var(--radius-sm, 4px); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; cursor: pointer; transition: background 120ms ease-out }
+    | &:focus-visible:not([disabled]) { outline:none; background: var(--intent-primary-soft-bg, #eef2ff) }
+    <span>
+      | & { color: var(--color-text, #1a1a19); font-size: calc(var(--typography-body-size, 14px) * var(--iy-ts, 1)); width: 123px; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-weight: 500; text-decoration-line: underline; cursor: pointer; transition: color 120ms ease-out }
+      | &:hover:not([disabled]) { color: var(--intent-primary-solid-bg, #4f46e5) }
+      | &:focus-visible:not([disabled]) { outline:none; color: var(--intent-primary-solid-bg, #4f46e5) }
+      "Undo"

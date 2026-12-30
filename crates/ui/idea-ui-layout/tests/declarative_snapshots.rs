@@ -24,7 +24,7 @@ use std::rc::Rc;
 
 use icons_lucide::LIST_FILTER;
 use idea_ui::{install_idea_theme, light_theme};
-use idea_ui_layout::{DialogFooter, FieldGrid, FieldGridRow, SheetHeading, Toolbar, ToolbarButton, ToolbarSearch};
+use idea_ui_layout::{BottomInset, DialogFooter, FieldGrid, FieldGridRow, SheetHeading, Toolbar, ToolbarButton, ToolbarSearch};
 use parity_goldens::Goldens;
 use runtime_core::{rx, signal, ui, viewport_size, Element, ViewportSize};
 
@@ -164,6 +164,33 @@ fn sheet_heading() {
             state("no text", || ui! { SheetHeading() }),
         ],
     );
+}
+
+#[test]
+fn bottom_inset() {
+    check_states(
+        "bottom_inset.txt",
+        vec![
+            state("alone", || ui! { BottomInset() }),
+            on_phone("last in a scroller", || ui! { scroll_view { text { "Row" } BottomInset() } }),
+        ],
+    );
+}
+
+/// Neither the server nor the web draws a safe area from this, so what the
+/// block asks a native host for is checked on a mounted tree: one node,
+/// padded on its bottom side.
+#[test]
+fn bottom_inset_live() {
+    let h = host_mock::Harness::new();
+    let tree = h.world.enter(|| {
+        install_idea_theme(light_theme());
+        ui! { view { text { "Row" } BottomInset() } }
+    });
+    let _mounted = h.mount(tree);
+    h.flush();
+    let sides: Vec<_> = h.shared.safe_areas.borrow().values().copied().collect();
+    assert_eq!(sides, [runtime_core::SafeAreaSides::BOTTOM]);
 }
 
 /// The badges are private: a phone's toolbar button draws the dot, a

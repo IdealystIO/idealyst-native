@@ -192,6 +192,8 @@ pub struct Shared {
     pub key_down_handlers: RefCell<Vec<Option<primitives::key::KeyDownHandler>>>,
     /// Link activations (`LinkConfig::on_activate` — fire like clicks).
     pub link_activations: RefCell<Vec<Rc<dyn Fn()>>>,
+    /// The sides each node was last told to pad by its safe area.
+    pub safe_areas: RefCell<BTreeMap<Node, SafeAreaSides>>,
     /// Each link's resolved `LinkConfig::new_tab`, in mount order.
     pub link_new_tabs: RefCell<Vec<bool>>,
     /// Scroll-view `on_scroll` handlers (None when absent).
@@ -376,6 +378,7 @@ impl Default for Shared {
             blur_handlers: RefCell::new(Vec::new()),
             key_down_handlers: RefCell::new(Vec::new()),
             link_activations: RefCell::new(Vec::new()),
+            safe_areas: RefCell::new(BTreeMap::new()),
             link_new_tabs: RefCell::new(Vec::new()),
             scroll_handlers: RefCell::new(Vec::new()),
             end_observers: RefCell::new(Vec::new()),
@@ -1769,7 +1772,8 @@ impl caps::SafeAreaOps for HostMock {
         self.s.rec("update_keyboard_avoiding", format!("update_keyboard_avoiding n{node} {avoid:?}"));
     }
 
-    fn apply_safe_area_padding(&mut self, node: &Node, _sides: SafeAreaSides) {
+    fn apply_safe_area_padding(&mut self, node: &Node, sides: SafeAreaSides) {
+        self.s.safe_areas.borrow_mut().insert(*node, sides);
         self.s.rec_v(
             "apply_safe_area_padding",
             format!("apply_safe_area_padding n{node}"),

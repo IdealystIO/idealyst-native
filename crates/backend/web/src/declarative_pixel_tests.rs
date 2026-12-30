@@ -21,10 +21,11 @@ use std::rc::Rc;
 
 use icons_lucide::LIST_FILTER;
 use idea_ui::{
-    tone, variant, Button, Center, Divider, DividerAxis, Field, Spacer, Spinner, SpinnerSize, Stack, StackAxis, StackGap,
+    tone, variant, Button, Center, Divider, DividerAxis, Field, Link, Spacer, Spinner, SpinnerSize, Stack, StackAxis,
+    StackGap,
 };
 use idea_ui_layout::{
-    DialogFooter, FieldGrid, FieldGridRow, Flow, FlowStep, SheetHeading, Toolbar, ToolbarButton, ToolbarSearch,
+    BottomInset, DialogFooter, FieldGrid, FieldGridRow, Flow, FlowStep, SheetHeading, Toolbar, ToolbarButton, ToolbarSearch,
 };
 use runtime_core::{signal, ui, Element};
 use runtime_scene::{realize, Registry};
@@ -176,6 +177,24 @@ fn flow() -> Vec<Element> {
     }]
 }
 
+/// Links of both kinds, and the block that keeps a scroller clear of the
+/// bottom safe area, between two lines so that its height shows.
+fn links() -> Vec<Element> {
+    let on_press: Option<Rc<dyn Fn()>> = Some(Rc::new(|| {}));
+    vec![
+        ui! { Link(label = "Read the docs", url = "https://example.com/docs") },
+        ui! { Link(label = "Show 1 archived", on_press = on_press) },
+        ui! {
+            Stack(axis = StackAxis::Row, gap = StackGap::Lg) {
+                text { "Before" }
+                Link(label = "In a row", url = "mailto:info@example.com")
+                text { "After" }
+            }
+        },
+        ui! { view { text { "Last row" } BottomInset() text { "Under the inset" } } },
+    ]
+}
+
 async fn draw(name: &str, width: u32, height: u32, states: fn() -> Vec<Element>) {
     crate::tests::install_mount();
     crate::scheduler::install_scheduler();
@@ -260,4 +279,14 @@ async fn declarative_pixels_of_a_flow_on_a_desktop() {
 #[wasm_bindgen_test]
 async fn declarative_pixels_of_a_flow_on_a_phone() {
     draw("flow-phone", 390, 800, flow).await;
+}
+
+#[wasm_bindgen_test]
+async fn declarative_pixels_of_links_on_a_desktop() {
+    draw("links-desktop", 1280, 800, links).await;
+}
+
+#[wasm_bindgen_test]
+async fn declarative_pixels_of_links_on_a_phone() {
+    draw("links-phone", 390, 800, links).await;
 }

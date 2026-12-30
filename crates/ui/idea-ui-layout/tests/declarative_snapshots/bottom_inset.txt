@@ -1,0 +1,12 @@
+== alone (1280px)
+<div data-iv="">
+  <div data-iv="">
+    | & { display: flex; flex-direction: column; flex-shrink: 0; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+
+== last in a scroller (390px)
+<div data-iv="">
+  <div style="overflow: auto" data-iv="">
+    <span>
+      "Row"
+    <div data-iv="">
+      | & { display: flex; flex-direction: column; flex-shrink: 0; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }

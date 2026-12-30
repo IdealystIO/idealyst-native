@@ -12,11 +12,14 @@ use std::rc::Rc;
 
 use idea_ui::components::center::CenterSlotStyles;
 use idea_ui::components::divider::DividerSlotStyles;
+use idea_ui::components::link::LinkSlotStyles;
 use idea_ui::components::spacer::SpacerSlotStyles;
 use idea_ui::components::spinner::SpinnerSlotStyles;
-use idea_ui::{install_idea_theme, light_theme, Center, Divider, DividerAxis, Spacer, Spinner, SpinnerSize, Stack, StackAxis};
+use idea_ui::{
+    install_idea_theme, light_theme, Center, Divider, DividerAxis, Link, Spacer, Spinner, SpinnerSize, Stack, StackAxis,
+};
 use parity_goldens::Goldens;
-use runtime_core::{rx, signal, ui, Element, Length, StyleRules, Tokenized};
+use runtime_core::{rx, signal, ui, Element, Length, LinkTarget, StyleRules, Tokenized};
 
 fn check(file: &str, text: &str) {
     let goldens = Goldens::at(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/declarative_snapshots"));
@@ -122,6 +125,42 @@ fn spinner() {
     );
 }
 
+#[test]
+fn link() {
+    fn noop() -> Option<Rc<dyn Fn()>> {
+        Some(Rc::new(|| {}))
+    }
+    check_states(
+        "link.txt",
+        vec![
+            state("a url", || ui! { Link(label = "Docs", url = "https://example.com/docs") }),
+            state("mail", || ui! { Link(label = "Write", url = "mailto:info@example.com") }),
+            state("this tab", || ui! { Link(label = "PDF", url = "https://example.com/a.pdf", target = LinkTarget::SameWindow) }),
+            state("a new tab", || ui! { Link(label = "Write", url = "mailto:info@example.com", target = LinkTarget::NewTab) }),
+            state("no props", || ui! { Link() }),
+            state("with a test id", || ui! { Link(label = "Docs", url = "https://example.com", test_id = Some("docs")) }),
+            state("a live label and url", || {
+                let label = signal("Docs".to_string());
+                let url = signal("https://example.com/docs".to_string());
+                ui! { Link(label = label, url = url) }
+            }),
+            state("an action", move || ui! { Link(label = "Show 1 archived", on_press = noop()) }),
+            state("an action over a url", move || ui! { Link(label = "Undo", url = "https://example.com", on_press = noop()) }),
+            state("an action with a test id", move || ui! { Link(label = "Undo", on_press = noop(), test_id = Some("undo")) }),
+            state("an action with a live label", move || {
+                let label = signal("Show 1 archived".to_string());
+                ui! { Link(label = label, on_press = noop()) }
+            }),
+            state("restyled", || {
+                ui! { Link(label = "Docs", url = "https://example.com", styles = LinkSlotStyles::default().text(wide())) }
+            }),
+            state("a restyled action", move || {
+                ui! { Link(label = "Undo", on_press = noop(), styles = LinkSlotStyles::default().text(wide()).action(wide())) }
+            }),
+        ],
+    );
+}
+
 /// The live half: an axis or a size that changes is written into the same
 /// node, and the server renders one moment only.
 #[test]
@@ -171,6 +210,47 @@ fn live() {
     check("live.txt", &out);
 }
 
+/// A live label and url are written into the same link, and a live label on
+/// an action into the same text.
+#[test]
+fn link_live() {
+    let h = host_mock::Harness::new();
+    // The url update is a verbose-tier op.
+    h.record_all();
+    let (label, url, tree) = h.world.enter(|| {
+        install_idea_theme(light_theme());
+        let label = signal("One".to_string());
+        let url = signal("https://example.com/one".to_string());
+        let (link_label, action_label) = (rx!(label.get()), rx!(label.get()));
+        let link_url = rx!(url.get());
+        let press: Option<Rc<dyn Fn()>> = Some(Rc::new(|| {}));
+        let tree = ui! { view { Link(label = link_label, url = link_url) Link(label = action_label, on_press = press) } };
+        (label, url, tree)
+    });
+    let _mounted = h.mount(tree);
+    h.flush();
+
+    let mut out = String::new();
+    for (name, next) in [("first", "one"), ("changed", "two")] {
+        h.clear_ops();
+        h.world.enter(|| {
+            label.set(next.to_string());
+            url.set(format!("https://example.com/{next}"));
+        });
+        h.flush();
+        out.push_str(&format!("== {name}\n"));
+        for op in h.ops() {
+            if !op.starts_with("update_style") && !op.starts_with("apply_style") {
+                out.push_str(&format!("op {op}\n"));
+            }
+        }
+        for root in h.live_roots() {
+            write_live(&h, root, 0, &HashMap::new(), &mut out);
+        }
+    }
+    check("link_live.txt", &out);
+}
+
 /// One line a node: its id, kind and the rules it was last given. A node
 /// that is rebuilt gets a new id.
 fn write_live(h: &host_mock::Harness, node: u32, depth: usize, styles: &HashMap<u32, String>, out: &mut String) {
@@ -210,7 +290,7 @@ fn set_rules(debug: &str) -> String {
 #[cfg(feature = "previews")]
 #[test]
 fn props() {
-    use idea_ui::{CenterProps, DividerProps, SpacerProps, SpinnerProps};
+    use idea_ui::{CenterProps, DividerProps, LinkProps, SpacerProps, SpinnerProps};
     use runtime_core::previews::{Preview, PreviewProps};
 
     fn of<P: PreviewProps>(name: &str, out: &mut String) {
@@ -244,6 +324,7 @@ fn props() {
         of::<DividerProps>("Divider", &mut out);
         of::<SpacerProps>("Spacer", &mut out);
         of::<SpinnerProps>("Spinner", &mut out);
+        of::<LinkProps>("Link", &mut out);
         out
     });
     check("props.txt", &out);

@@ -38,3 +38,28 @@ size: :: runtime_core :: Reactive < SpinnerSize > = Choice("Small")
   Spinner scale (`Small`/`Large`). Default `Small`.
 styles: SpinnerSlotStyles = (no control)
   Per-instance slot overrides — one optional override per slot of [`SpinnerStyles`], layered over that slot's style on this element (after the theme, every restyle and every state).
+
+== Link
+Renders a styled link: the label text wrapped in the framework's
+`external_link` primitive (a real `<a>` on web, the platform URL opener
+on native), or — with `on_press` — in a `pressable` that runs the action.
+
+label: Reactive < String > = Text("")
+  Link text. `Reactive<String>` — static or live.
+url: Reactive < String > = Text("")
+  Destination URL (`https:`, `mailto:`, `tel:`, …). Ignored when
+  `on_press` is set.
+on_press: Option < Rc < dyn Fn() > > = Optional(None)
+  Makes the link an in-app action: pressing it (click, tap, Enter /
+  Space) runs this instead of opening a URL. It renders as a button
+  to assistive tech, named by `label`. Default `None` (a URL link).
+target: LinkTarget = (no control)
+  Where a `url` link opens on web: `Auto` (default) opens an
+  `http(s)` URL in a new tab and keeps `mailto:` / `tel:` / `sms:` in
+  this one; `SameWindow` or `NewTab` choose for every URL. Server
+  rendering writes the same. Native ignores it. Read once, at mount.
+test_id: Option < & 'static str > = (no control)
+  Optional robot/E2E test id, forwarded to the interactive node (the
+  `<a>` or the action's pressable). Inert outside a robot build.
+styles: LinkSlotStyles = (no control)
+  Per-instance slot overrides — one optional override per slot of [`LinkStyles`], layered over that slot's style on this element (after the theme, every restyle and every state).
