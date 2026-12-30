@@ -1209,6 +1209,27 @@ pub fn tokenized_color_css(t: &runtime_shared::Tokenized<runtime_shared::Color>)
 /// declarations follow it and win.
 pub const LINK_RUN_RESET_STYLE: &str = "color: inherit; text-decoration: inherit";
 
+/// Where a link run keeps a target the browser must not follow (see
+/// [`text_run_markup`]), in place of its `href`. The web text's link
+/// handler reads it before `href`.
+pub const LINK_TARGET_ATTR: &str = "data-ilink";
+
+/// Every link run's anchor, whichever of `href` and [`LINK_TARGET_ATTR`]
+/// [`text_run_markup`] gave it.
+pub const LINK_RUN_SELECTOR: &str = "a[href], a[data-ilink]";
+
+/// What an `<a>` carries in place of `href` when its URL is one a link
+/// must not open by default
+/// ([`link_opens_by_default`](runtime_shared::primitives::link::link_opens_by_default)):
+/// the URL in [`LINK_TARGET_ATTR`] for the framework's own activation, and
+/// `role="link"` and `tabindex="0"`, because an `<a>` without `href` is
+/// neither a link to assistive technology nor focusable. A link run and the
+/// `link` primitive both use it, on web and SSR, so hydration adopts the
+/// server's markup as-is.
+pub fn inert_link_attrs(target: &str) -> [(&'static str, String); 3] {
+    [(LINK_TARGET_ATTR, target.to_string()), ("role", "link".to_string()), ("tabindex", "0".to_string())]
+}
+
 /// The element one styled-text run renders as on web and SSR — shared so
 /// both emit byte-identical markup and hydration adopts it as-is.
 #[derive(Debug, PartialEq, Eq)]
@@ -1216,7 +1237,8 @@ pub struct TextRunMarkup {
     /// `span`, or `a` for a link run.
     pub tag: &'static str,
     /// Extra attributes in emission order: a link's `href`, `target` and
-    /// `rel`.
+    /// `rel`, or for a link the browser must not open, [`LINK_TARGET_ATTR`],
+    /// `role` and `tabindex`.
     pub attrs: Vec<(&'static str, String)>,
     /// The inline `style` attribute, when there is one.
     pub style: Option<String>,
@@ -1231,6 +1253,15 @@ pub struct TextRunMarkup {
 /// plain primary click, which goes to the text's link handler. A
 /// `mailto:` / `tel:` / `sms:` run gets no `target`: the mail or phone
 /// app takes it, and a new tab would be left blank (#3863).
+///
+/// A run whose target a link must not open by default
+/// ([`link_opens_by_default`](runtime_shared::primitives::link::link_opens_by_default):
+/// `javascript:`, `file:`, an OS handler) gets no `href`, so no click,
+/// middle-click or click before hydration can make the browser follow it.
+/// Its target rides in [`LINK_TARGET_ATTR`] instead, for the text's link
+/// handler: the app's `on_link` still gets it, and the default opens
+/// nothing. `role="link"` and `tabindex="0"` keep it a focusable link
+/// ([`inert_link_attrs`]).
 pub fn text_run_markup(run: &runtime_shared::TextRun) -> TextRunMarkup {
     let decl = run
         .style
@@ -1241,7 +1272,9 @@ pub fn text_run_markup(run: &runtime_shared::TextRun) -> TextRunMarkup {
     match &run.link {
         Some(target) => TextRunMarkup {
             tag: "a",
-            attrs: if runtime_shared::primitives::link::hands_off_to_another_app(target) {
+            attrs: if !runtime_shared::primitives::link::link_opens_by_default(target) {
+                inert_link_attrs(target).into()
+            } else if runtime_shared::primitives::link::hands_off_to_another_app(target) {
                 vec![("href", target.clone())]
             } else {
                 vec![
@@ -2436,6 +2469,31 @@ mod tests {
             styled.style.as_deref(),
             Some("color: inherit; text-decoration: inherit; text-decoration-line: underline; text-decoration-style: solid")
         );
+    }
+
+    /// #4250: a run's target went into `href` whatever it was, so a
+    /// `javascript:` link in markdown or a chat message ran in the page on
+    /// a click (or before hydration, from SSR). A target a link must not
+    /// open has no `href`; the handler reads it from `data-ilink`.
+    #[test]
+    fn regression_a_script_link_run_has_no_href() {
+        use runtime_shared::TextRun;
+        for target in ["javascript:alert(1)", " JavaScript:alert(1)", "file:///etc/passwd", "user:42"] {
+            let run = text_run_markup(&TextRun::new("x").with_link(target));
+            assert_eq!(run.tag, "a");
+            assert_eq!(
+                run.attrs,
+                vec![
+                    (LINK_TARGET_ATTR, target.to_string()),
+                    ("role", "link".to_string()),
+                    ("tabindex", "0".to_string()),
+                ],
+                "{target:?}"
+            );
+        }
+        let relative = text_run_markup(&TextRun::new("x").with_link("/docs"));
+        assert_eq!(relative.attrs[0], ("href", "/docs".to_string()));
+        assert!(LINK_RUN_SELECTOR.ends_with(&format!("a[{LINK_TARGET_ATTR}]")), "the web handler finds both");
     }
 
     #[test]

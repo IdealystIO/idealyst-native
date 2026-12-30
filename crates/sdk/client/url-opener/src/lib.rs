@@ -65,13 +65,32 @@ mod imp;
 /// URL nothing handles is logged as a warning where the platform says so,
 /// and otherwise ignored. On Apple platforms and Android, call it on the main
 /// thread, as every event handler runs.
+///
+/// A URL with no scheme (`/terms`, `\\host\share\setup.exe`, `C:\setup.exe`)
+/// opens only on web, where the browser resolves it against the page. Everywhere else it
+/// is refused with a warning: there is no page to resolve it against, and
+/// `ShellExecuteW` and `xdg-open` take it for a file path and open, or run,
+/// that file. A link's target reaches here as written (a link opens a
+/// relative URL by default, for web), so this is the native half of that
+/// rule.
 pub fn open(url: &str) {
+    if !opens(url) {
+        warn(&format!("[url-opener] open: not opening `{url}`: without a scheme the system would take it for a file path"));
+        return;
+    }
     imp::open(url)
+}
+
+/// Whether [`open`] hands `url` to the system: one with a scheme, or any on
+/// a target that resolves relative URLs (web). A one-letter scheme is a
+/// drive letter (`C:\setup.exe`): no URI scheme is that short, and
+/// `ShellExecuteW` runs the file.
+fn opens(url: &str) -> bool {
+    imp::RESOLVES_RELATIVE || runtime_shared::primitives::link::url_scheme(url).is_some_and(|s| s.len() > 1)
 }
 
 /// Report an open that did not happen, through the framework's logger
 /// (stderr is lost on Android and in a browser).
-#[allow(dead_code)]
 fn warn(msg: &str) {
     runtime_shared::log(runtime_shared::LogLevel::Warn, msg);
 }
@@ -97,5 +116,20 @@ mod tests {
             target_os = "linux"
         ));
         assert_eq!(super::is_supported(), backend_os);
+    }
+
+    /// #4250: a markdown link to `\\host\share\setup.exe` reached
+    /// `ShellExecuteW`, which ran it (and `xdg-open` opens a path it is
+    /// given). A URL without a scheme is refused off the web; one with a
+    /// scheme, any scheme an app opens on purpose, still goes through.
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn regression_a_path_is_never_handed_to_the_system_as_a_url() {
+        for path in ["\\\\host\\share\\setup.exe", "C:\\setup.exe", "c:/x", "/Applications/X.app", "terms", "", "./a:b"] {
+            assert!(!super::opens(path), "{path:?}");
+        }
+        for url in ["https://x.dev", "mailto:a@b.co", "ms-settings:privacy", "myapp://open/x"] {
+            assert!(super::opens(url), "{url:?}");
+        }
     }
 }

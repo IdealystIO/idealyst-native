@@ -30,7 +30,8 @@ fn regression_text_link_opens_by_default() {
 }
 
 /// `on_link` sees the target first; `Handled` stops there and `Open`
-/// lets the default run.
+/// lets the default run. (A target the default refuses, such as `app://x`,
+/// opens nothing even on `Open`: `tests/link_url_policy.rs`.)
 #[test]
 fn text_on_link_handles_or_passes_on() {
     for (action, opens) in [(LinkAction::Handled, false), (LinkAction::Open, true)] {
@@ -38,7 +39,7 @@ fn text_on_link_handles_or_passes_on() {
         let seen: Rc<RefCell<Vec<String>>> = Rc::default();
         let s = seen.clone();
         let element = text()
-            .runs(runs_with_link("app://x"))
+            .runs(runs_with_link("https://example.com/x"))
             .on_link(Rc::new(move |t: String| {
                 s.borrow_mut().push(t);
                 action
@@ -46,8 +47,8 @@ fn text_on_link_handles_or_passes_on() {
             .build();
         let _r = h.world.enter(|| realize(&h.backend, &h.registry, element));
         runtime_shared::host::capture_url_opens(true);
-        h.activate_text_link(0, "app://x");
-        assert_eq!(*seen.borrow(), vec!["app://x".to_string()]);
+        h.activate_text_link(0, "https://example.com/x");
+        assert_eq!(*seen.borrow(), vec!["https://example.com/x".to_string()]);
         assert_eq!(runtime_shared::host::captured_url_opens().len(), usize::from(opens), "{action:?}");
         runtime_shared::host::capture_url_opens(false);
     }

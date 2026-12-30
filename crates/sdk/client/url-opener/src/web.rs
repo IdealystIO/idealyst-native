@@ -20,6 +20,9 @@
 
 pub(crate) const SUPPORTED: bool = true;
 
+/// The browser resolves a relative URL against the page's own address.
+pub(crate) const RESOLVES_RELATIVE: bool = true;
+
 pub(crate) fn open(url: &str) {
     let Some(win) = web_glue::dom::window() else { return };
     if runtime_shared::primitives::link::hands_off_to_another_app(url) {

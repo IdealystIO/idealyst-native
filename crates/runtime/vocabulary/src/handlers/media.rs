@@ -494,7 +494,7 @@ fn sandboxed_link(prim: LinkPrim, policy: Rc<crate::sandbox::PrimPolicy>) -> Lin
         (None, None) => Rc::new(move || {
             let url = url.borrow().clone();
             if policy.may_open(&url) {
-                runtime_shared::open_url(&url);
+                runtime_shared::primitives::link::open_link_by_default(&url);
             } else {
                 crate::sandbox::denied(&format!("opening `{url}` from a link"));
             }
@@ -519,6 +519,19 @@ where
 {
     let backend = cx.backend().clone();
     let initial_url = initial_of(&prim.url);
+    // An external link to a URL a link must not open by default
+    // (`javascript:`, `file:`, an OS handler; `link_opens_by_default`) is
+    // mounted as an in-app one whose activation logs the refusal: on web
+    // the click is the framework's instead of the browser's, and the web
+    // and SSR anchors carry no href for it. One behaviour on every backend.
+    if prim.external && !runtime_shared::primitives::link::link_opens_by_default(&initial_url) {
+        prim.external = false;
+        prim.target = Value::Const(runtime_shared::primitives::link::LinkTarget::SameWindow);
+        let url = initial_url.clone();
+        prim.on_activate.get_or_insert_with(|| {
+            Rc::new(move || runtime_shared::primitives::link::open_link_by_default(&url)) as Rc<dyn Fn()>
+        });
+    }
     let route_name = prim.route_link.as_ref().map(|r| r.name).unwrap_or("");
     // A route link's anchor rides its activation (`nav_anchor`) and its
     // href (`path#anchor`), so a modified click or a copied link lands on
@@ -552,7 +565,7 @@ where
         }
         (None, None) if prim.external => {
             let url = initial_url.clone();
-            Rc::new(move || runtime_shared::open_url(&url))
+            Rc::new(move || runtime_shared::primitives::link::open_link_by_default(&url))
         }
         (None, None) => panic!(
             "link(): a non-external link needs .route(...) or .on_activate(...) — a link \

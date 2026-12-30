@@ -566,6 +566,18 @@ styled_text(vec![
 }))
 ```
 
+The default opens only an `http(s)`, `mailto:`, `tel:`, `sms:` or relative
+target (`link_opens_by_default`). A run's target is often text from people
+or a model, such as a chat message or markdown, and any other scheme can run
+something: `javascript:` in the page, a `file:` or `C:\` program, an OS
+handler like `ms-msdt:`. Such a target opens nothing, with a warning. On web
+and SSR its `<a>` has no `href`, so the browser can't follow it either; the
+target is kept in `data-ilink`, and the link still takes focus. `on_link`
+still receives every target. To open a scheme of your own, call `open_url`
+yourself and return `Handled`. A relative target is resolved against the
+page on web; native platforms have no page, so the URL opener refuses a URL
+without a scheme rather than hand it to the system as a file path.
+
 On web only a plain primary click goes to the handler; a modified or
 middle click is left to the browser. In a `selectable` text a tap (or
 click) on a link opens it and a long press still selects, on every host. A host without styled text
@@ -1545,6 +1557,15 @@ a stack pushes); an `external` link leaves the app. On web both are a real
 `<a href>`, so middle-click, "copy link address" and the link role are the
 browser's own; native backends render a tappable container with the link
 role and hand an external URL to the OS.
+
+An `external` link opens the same URLs a [link run](#styled-runs--inline-styled-ranges-in-one-paragraph)
+opens by default: `http(s)`, `mailto:`, `tel:`, `sms:` and relative ones.
+`link(external = user.website)` with a `javascript:` or `file:` value is
+mounted in place and opens nothing on activation, with a warning. On web,
+SSR and email any link with such a URL, in-app or external, gets no `href`.
+On web and SSR it keeps the link role and stays focusable, and a click or
+Enter still runs its activation. To open such a URL on purpose, give the
+link an `on_activate` that calls `open_url`.
 
 `target` (a `LinkTarget`) picks the tab on web:
 

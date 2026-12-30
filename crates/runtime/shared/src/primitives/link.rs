@@ -123,6 +123,58 @@ pub fn hands_off_to_another_app(url: &str) -> bool {
         .any(|scheme| url.get(..scheme.len()).is_some_and(|head| head.eq_ignore_ascii_case(scheme)))
 }
 
+/// The schemes a link opens by default ([`link_opens_by_default`]).
+pub const DEFAULT_LINK_SCHEMES: [&str; 5] = ["http", "https", "mailto", "tel", "sms"];
+
+/// The scheme `url` is read with, lowercased, or `None` for a relative URL
+/// (a path, `?query` or `#fragment`). Read as the URL Standard reads it:
+/// leading and trailing spaces and control characters are dropped and tabs
+/// and newlines removed first, so `" java\tscript:x"` is `javascript`, and
+/// a scheme is a letter, then letters, digits, `+`, `-` or `.`, up to a `:`.
+pub fn url_scheme(url: &str) -> Option<String> {
+    let url: String = url.trim_matches(|c: char| c <= ' ').chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')).collect();
+    let (scheme, _) = url.split_once(':')?;
+    let mut chars = scheme.chars();
+    let valid = chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    valid.then(|| scheme.to_ascii_lowercase())
+}
+
+/// Whether a link may open `url` without the app opening it itself: an
+/// `http(s)`, `mailto:`, `tel:` or `sms:` URL, or a relative one, which a
+/// browser resolves against the page's own address. Text a link shows often
+/// comes from people or a model (a chat message, markdown), and every other
+/// scheme can run something: `javascript:` in the page, `file:` and a
+/// Windows `C:` path a program, an OS handler (`ms-msdt:`) its own code.
+///
+/// This is the one rule for links: a link run's default
+/// ([`activate_link`](crate::styled_text::activate_link)), an external
+/// `link`'s activation, and the `href` the web and SSR backends write
+/// (none for a URL refused here). An app that means to open another scheme
+/// opens it itself, with [`open_url`](crate::host::open_url), from its
+/// `on_link` (returning `Handled`) or the link's `on_activate`.
+pub fn link_opens_by_default(url: &str) -> bool {
+    url_scheme(url).is_none_or(|scheme| DEFAULT_LINK_SCHEMES.contains(&scheme.as_str()))
+}
+
+/// Open `url` as a link does when the app leaves it to the framework: with
+/// [`open_url`](crate::host::open_url) when [`link_opens_by_default`]
+/// allows it, otherwise not at all, with a warning naming the scheme.
+pub fn open_link_by_default(url: &str) {
+    if link_opens_by_default(url) {
+        crate::host::open_url(url);
+    } else {
+        let scheme = url_scheme(url).unwrap_or_default();
+        crate::logging::log(
+            crate::logging::LogLevel::Warn,
+            &format!(
+                "link: not opening a `{scheme}:` link; a link opens only http(s), mailto, tel, sms and \
+                 relative URLs by default. To open it, call open_url from on_link or on_activate."
+            ),
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // LinkHandle — imperative API for refs
 // ---------------------------------------------------------------------------
@@ -221,5 +273,46 @@ mod tests {
         assert!(!LinkTarget::SameWindow.opens_new_tab("https://x.dev", true));
         assert!(!LinkTarget::Auto.opens_new_tab("/about", false), "an in-app link stays in place");
         assert!(LinkTarget::NewTab.opens_new_tab("/about", false));
+    }
+
+    /// #4250: a link opened any URL by default, so a chat message or a
+    /// markdown document could run something with one click: `javascript:`
+    /// in the page, a `file:` or `C:` program, an OS handler. Only http(s),
+    /// mailto, tel, sms and relative links open by default, the scheme read
+    /// as a browser reads it.
+    #[test]
+    fn regression_a_link_opens_only_web_mail_and_phone_urls_by_default() {
+        // A UNC path has no scheme: a browser resolves it against the page
+        // (`https://host/share/x.exe`), and the native opener refuses a URL
+        // without one (`url_opener::open`).
+        for ok in [
+            "https://x.dev/a", "HTTP://x.dev", "mailto:a@b.co", "tel:+1", "sms:+1", "/about", "about", "#top",
+            "?q=1", "//cdn.x.dev/a", "", "/a:b", "a/b:c", "1http:x", "\\\\host\\share\\x.exe",
+        ] {
+            assert!(link_opens_by_default(ok), "{ok:?}");
+        }
+        for refused in [
+            "javascript:alert(1)", " JavaScript:alert(1)", "java\tscript:alert(1)", "java\nscript:x",
+            "\u{0}javascript:x", "vbscript:x", "data:text/html,<script>alert(1)</script>",
+            "file:///C:/Windows/System32/cmd.exe", "C:\\Windows\\System32\\cmd.exe", "ms-msdt:/id PCWDiagnostic",
+            "x-apple.systempreferences:", "ftp://x.dev",
+        ] {
+            assert!(!link_opens_by_default(refused), "{refused:?}");
+        }
+        assert_eq!(url_scheme(" Java\tScript:x").as_deref(), Some("javascript"));
+        assert_eq!(url_scheme("ms-settings:privacy").as_deref(), Some("ms-settings"));
+        assert_eq!(url_scheme("/a:b"), None);
+    }
+
+    /// A refused link is not opened, and an allowed one is (the test's
+    /// capture stands in for the platform opener).
+    #[test]
+    fn open_link_by_default_opens_only_what_the_policy_allows() {
+        crate::host::capture_url_opens(true);
+        open_link_by_default("javascript:alert(1)");
+        open_link_by_default("file:///etc/passwd");
+        open_link_by_default("https://x.dev/a");
+        assert_eq!(crate::host::captured_url_opens(), vec!["https://x.dev/a".to_string()]);
+        crate::host::capture_url_opens(false);
     }
 }

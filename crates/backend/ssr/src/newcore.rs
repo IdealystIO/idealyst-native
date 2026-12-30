@@ -939,7 +939,16 @@ impl caps::LinkOps for SsrBackend {
         // Same de-defaulting reset as the web link primitive (strip the
         // browser's blue/underlined anchor styling).
         node.style = Some(css::LINK_RESET_STYLE.to_string());
-        node.attrs.push(("href", config.url.clone()));
+        // No href for a URL a link must not open by default (`javascript:`,
+        // `file:`): the page is live before hydration, and a click on a
+        // `javascript:` href would run it. It gets `css::inert_link_attrs`
+        // instead, as the web link writes, and keeps the link role.
+        let opens = runtime_shared::primitives::link::link_opens_by_default(&config.url);
+        if opens {
+            node.attrs.push(("href", config.url.clone()));
+        } else {
+            node.attrs.extend(css::inert_link_attrs(&config.url));
+        }
         node.attrs.push((css::VIEW_MARKER_ATTR, String::new()));
         // The same `target` the web link writes (`LinkConfig::new_tab`), so
         // the page behaves the same before hydration: a `mailto:` stays in
@@ -949,12 +958,23 @@ impl caps::LinkOps for SsrBackend {
             node.attrs.push(("rel", "noopener noreferrer".to_string()));
         }
         let node = nref(node);
-        crate::apply_a11y_attrs(&node, a11y, None);
+        crate::apply_a11y_attrs(&node, a11y, (!opens).then_some(Role::Link));
         node
     }
 
+    /// The web link's `set_href`: an allowed URL drops only
+    /// `css::LINK_TARGET_ATTR`, since `role` and `tabindex` match an
+    /// `<a href>`'s own.
     fn update_link_url(&mut self, node: &Self::Node, url: &str) {
-        set_attr(node, "href", url.to_string());
+        if runtime_shared::primitives::link::link_opens_by_default(url) {
+            set_attr(node, "href", url.to_string());
+            remove_attr(node, css::LINK_TARGET_ATTR);
+        } else {
+            remove_attr(node, "href");
+            for (name, value) in css::inert_link_attrs(url) {
+                set_attr(node, name, value);
+            }
+        }
     }
 
     fn update_link_new_tab(&mut self, node: &Self::Node, new_tab: bool) {

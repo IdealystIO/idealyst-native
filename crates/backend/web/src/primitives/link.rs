@@ -24,7 +24,7 @@
 //! a URL — `<a>` is web-only.
 
 use crate::WebBackend;
-use runtime_shared::primitives::link::{LinkConfig, LinkHandle, LinkOps};
+use runtime_shared::primitives::link::{link_opens_by_default, LinkConfig, LinkHandle, LinkOps};
 use std::any::Any;
 use std::rc::Rc;
 use web_glue::JsCast;
@@ -42,7 +42,7 @@ pub(crate) fn create(b: &mut WebBackend, config: LinkConfig) -> Node {
             .create_element("a")
             .expect("create anchor")
             .unchecked_into::<web_glue::dom::HtmlAnchorElement>();
-        anchor.set_href(&config.url);
+        set_href(&anchor, &config.url);
         // De-default the anchor (blue/underlined) so the wrapping content's
         // styling shows through. Shared with the SSR `create_link`.
         let _ = anchor.set_attribute("style", css::LINK_RESET_STYLE);
@@ -108,6 +108,19 @@ pub(crate) fn create(b: &mut WebBackend, config: LinkConfig) -> Node {
         evt.prevent_default();
         on_activate();
     });
+    // An `<a href>` turns Enter into a click itself; one whose URL lost its
+    // `href` (`set_href`) needs this to stay keyboard-operable. Read at
+    // key time: a live `url` can add or drop the `href`.
+    let on_activate = config.on_activate.clone();
+    let link = anchor.clone();
+    crate::glue_dom::listen_for_element_lifetime(&anchor, "keydown", Default::default(), move |evt| {
+        let key: &web_glue::dom::KeyboardEvent = web_glue::JsCast::unchecked_ref(&evt);
+        if key.key() != "Enter" || !link.has_attribute(css::LINK_TARGET_ATTR) {
+            return;
+        }
+        key.prevent_default();
+        on_activate();
+    });
     // The anchor owns the listener; its closure is released when JS
     // collects the anchor (not pinned in a backend pool for the life
     // of the app).
@@ -142,9 +155,33 @@ pub(crate) fn update_url(node: &Node, url: &str) {
         // Compare against the raw `href` ATTRIBUTE, not the `.href()`
         // property — the latter returns the resolved absolute URL, so a
         // relative `url` would never match and we'd rewrite every fire.
-        let current = anchor.get_attribute("href");
+        // `set_href` writes the URL to exactly one of the two.
+        let current = anchor.get_attribute("href").or_else(|| anchor.get_attribute(css::LINK_TARGET_ATTR));
         if current.as_deref() != Some(url) {
-            anchor.set_href(url);
+            set_href(&anchor, url);
+        }
+    }
+}
+
+/// Write `url` as the anchor's `href`, or none for a URL a link must not
+/// open by default (`javascript:`, `file:`, an OS handler;
+/// `link_opens_by_default`): the browser follows an `href` on a modified
+/// click, and a `javascript:` one runs in the page. Without one the anchor
+/// is inert to the browser and the framework's own activation decides; it
+/// gets `css::inert_link_attrs` so it stays a focusable link, and Enter
+/// activates it (`create`). The SSR `create_link` writes the same.
+///
+/// Back on an allowed URL only `css::LINK_TARGET_ATTR` goes: `role="link"`
+/// and `tabindex="0"` are what an `<a href>` has anyway, and either may be
+/// the app's own by then.
+fn set_href(anchor: &web_glue::dom::HtmlAnchorElement, url: &str) {
+    if link_opens_by_default(url) {
+        anchor.set_href(url);
+        let _ = anchor.remove_attribute(css::LINK_TARGET_ATTR);
+    } else {
+        let _ = anchor.remove_attribute("href");
+        for (name, value) in css::inert_link_attrs(url) {
+            let _ = anchor.set_attribute(name, &value);
         }
     }
 }

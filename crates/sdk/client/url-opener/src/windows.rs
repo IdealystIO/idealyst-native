@@ -8,6 +8,10 @@ use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 pub(crate) const SUPPORTED: bool = true;
 
+/// A URL without a scheme has no page to resolve against here, and would
+/// reach the system as a file path ([`crate::open`]).
+pub(crate) const RESOLVES_RELATIVE: bool = false;
+
 pub(crate) fn open(url: &str) {
     let wide: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
     let verb: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();

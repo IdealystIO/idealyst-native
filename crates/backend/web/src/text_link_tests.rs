@@ -110,6 +110,41 @@ fn text_link_handler_survives_update_styled_text() {
     assert_eq!(*seen.borrow(), vec!["https://example.com/new".to_string()]);
 }
 
+/// A run whose target a link must not open by default (`javascript:`)
+/// gets no `href`, so neither a modified click nor the browser's own
+/// handling can run it; a click and Enter still reach the handler with the
+/// target as written, which decides.
+#[wasm_bindgen_test]
+fn regression_a_script_link_run_is_inert_to_the_browser() {
+    crate::tests::install_mount();
+    let mut backend = WebBackend::new("#app");
+    let runs = vec![TextRun::plain("run "), TextRun::new("this").with_link("javascript:alert(1)")];
+    let node = backend.create_styled_text(&runs, &Default::default());
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let s = seen.clone();
+    backend.set_text_link_handler(&node, Rc::new(move |t: &str| s.borrow_mut().push(t.to_string())));
+    let doc = web_glue::dom::window().unwrap().document().unwrap();
+    doc.get_element_by_id("app").unwrap().append_child(&node).unwrap();
+    let outer: web_glue::dom::Element = node.unchecked_into();
+    let a = anchor_of(&outer);
+    assert_eq!(a.get_attribute("href"), None, "a javascript: run must have no href");
+    assert_eq!(a.get_attribute(css::LINK_TARGET_ATTR).as_deref(), Some("javascript:alert(1)"));
+    assert_eq!(a.get_attribute("tabindex").as_deref(), Some("0"), "it stays focusable");
+
+    let ev = click(false, 0);
+    a.dispatch_event(&ev).unwrap();
+    assert!(ev.default_prevented());
+    let init = web_glue::dom::KeyboardEventInit::new();
+    init.set_bubbles(true);
+    init.set_cancelable(true);
+    init.set_key("Enter");
+    let enter: web_glue::dom::Event =
+        web_glue::dom::KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init).unwrap().unchecked_into();
+    a.dispatch_event(&enter).unwrap();
+    assert!(enter.default_prevented());
+    assert_eq!(*seen.borrow(), vec!["javascript:alert(1)".to_string(); 2]);
+}
+
 /// A bubbling, cancelable `click` — `ctrl` held or not, `button` 0
 /// (primary) or 1 (middle).
 fn click(ctrl: bool, button: i16) -> web_glue::dom::Event {

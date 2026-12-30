@@ -8,6 +8,10 @@ use jni::{JNIEnv, JavaVM};
 
 pub(crate) const SUPPORTED: bool = true;
 
+/// A URL without a scheme has no page to resolve against here, and would
+/// reach the system as a file path ([`crate::open`]).
+pub(crate) const RESOLVES_RELATIVE: bool = false;
+
 /// `FLAG_ACTIVITY_NEW_TASK`: required when the Context isn't an Activity
 /// (the Application context), or `startActivity` throws.
 const FLAG_ACTIVITY_NEW_TASK: jint = 0x1000_0000;

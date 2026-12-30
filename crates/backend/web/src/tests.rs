@@ -6361,6 +6361,55 @@ fn regression_mailto_and_tel_links_opened_a_blank_new_tab() {
     assert_eq!(activated.get(), 0, "a new-tab link is not intercepted for in-app navigation");
 }
 
+/// #4250: a link's URL went into `href` whatever it was, so
+/// `link(url = user.website)` holding `javascript:` ran it in the page on
+/// a click, and a modified click let the browser follow a `file:` one. Such
+/// a URL gets no `href`, keeps the link role and focus, and its click and
+/// Enter go to `on_activate` only. A live `url` moves between the two.
+#[wasm_bindgen_test]
+fn regression_a_script_link_url_never_reaches_the_href() {
+    use runtime_shared::primitives::link::LinkConfig;
+    use std::cell::Cell;
+    use std::rc::Rc;
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let activated = Rc::new(Cell::new(0));
+    let a = activated.clone();
+    let node = backend.create_link_impl(
+        LinkConfig {
+            route: "",
+            url: "javascript:alert(1)".to_string(),
+            external: false,
+            new_tab: false,
+            on_activate: Rc::new(move || a.set(a.get() + 1)),
+        },
+        &Default::default(),
+    );
+    let anchor: web_glue::dom::HtmlElement = node.clone().dyn_into().unwrap();
+    assert_eq!(anchor.get_attribute("href"), None);
+    assert_eq!(anchor.get_attribute(css::LINK_TARGET_ATTR).as_deref(), Some("javascript:alert(1)"));
+    assert_eq!(anchor.get_attribute("role").as_deref(), Some("link"), "a11y::apply keeps the role");
+    assert_eq!(anchor.get_attribute("tabindex").as_deref(), Some("0"));
+
+    anchor.click();
+    let init = web_glue::dom::KeyboardEventInit::new();
+    init.set_bubbles(true);
+    init.set_cancelable(true);
+    init.set_key("Enter");
+    let enter: web_glue::dom::Event =
+        web_glue::dom::KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init).unwrap().unchecked_into();
+    anchor.dispatch_event(&enter).unwrap();
+    assert!(enter.default_prevented());
+    assert_eq!(activated.get(), 2, "the click and Enter each activate once");
+
+    backend.update_link_url_impl(&node, "/about");
+    assert_eq!(anchor.get_attribute("href").as_deref(), Some("/about"));
+    assert_eq!(anchor.get_attribute(css::LINK_TARGET_ATTR), None);
+    backend.update_link_url_impl(&node, "file:///etc/passwd");
+    assert_eq!(anchor.get_attribute("href"), None);
+    assert_eq!(anchor.get_attribute(css::LINK_TARGET_ATTR).as_deref(), Some("file:///etc/passwd"));
+}
+
 /// REGRESSION TEST: `open_url` opened a new tab with a live
 /// `window.opener` back into the app (`window.open(url, "_blank")` does
 /// NOT imply noopener the way an anchor's `target=_blank` does), so any

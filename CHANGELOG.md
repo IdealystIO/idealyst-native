@@ -11,6 +11,31 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A link opens only a web, mail or phone URL by default**
+  (`runtime-shared`, `runtime-vocabulary`, `css`, `backend-web`,
+  `backend-ssr`, `backend-email`, `url-opener`, `markdown`; #4250). A link's
+  target is often text from people or a model. The default handed any target
+  to the system, so a styled-text run or markdown link to `file:///…/x.exe`,
+  `C:\…` or an OS handler such as `ms-msdt:` started a program, and a web
+  `<a>` carried `javascript:` as its `href`.
+  - When the framework handles the link, it now opens only an `http`,
+    `https`, `mailto`, `tel`, `sms` or relative URL
+    (`runtime_shared::primitives::link::link_opens_by_default`). That covers
+    `LinkAction::Open`, an external `link` with no `on_activate` and
+    markdown with no `on_link`. It logs any other target as a warning and
+    opens nothing.
+  - On web, SSR and email such a link has no `href`. Web and SSR keep the
+    target in `data-ilink`, with `role="link"` and `tabindex="0"`, so a
+    click or Enter still reaches the app's `on_link` or the link's
+    `on_activate`.
+  - On native hosts `url_opener::open` refuses a URL with no scheme or a
+    drive letter (`C:\…`), since the system would take it for a file path.
+  - An app that wants another scheme opens it itself: call
+    `url_opener::open` and return `LinkAction::Handled` from `on_link`, or
+    give the `link` an `on_activate`.
+
+  See "Styled runs" and "`link`" in `docs/primitives.md`.
+
 - **A native `text` takes the theme's colour and font wherever its style
   names none** (`runtime-vocabulary`; #4283, finishing #4245). On GPU, Linux,
   Windows, CPU and Roku a styled text with no `color` drew in the toolkit's

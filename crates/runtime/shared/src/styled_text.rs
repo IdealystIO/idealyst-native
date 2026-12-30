@@ -103,7 +103,8 @@ pub fn has_links(runs: &[TextRun]) -> bool {
 pub enum LinkAction {
     /// Run the default: open the target with
     /// [`open_url`](crate::host::open_url) (a new browser tab on web, the
-    /// platform's URL handler on native).
+    /// platform's URL handler on native), when it is a URL a link opens by
+    /// default ([`link_opens_by_default`](crate::primitives::link::link_opens_by_default)).
     Open,
     /// The app handled it; do nothing more.
     Handled,
@@ -113,19 +114,27 @@ pub enum LinkAction {
 /// hand it back to the default ([`LinkAction::Open`]).
 pub type LinkHandler = std::rc::Rc<dyn Fn(String) -> LinkAction>;
 
-/// Activate a link run's `target`: ask `on_link` first, then open it with
-/// [`open_url`](crate::host::open_url) unless the handler returned
-/// [`LinkAction::Handled`]. With no handler the link just opens. This is
-/// the one place the "open by default" rule lives; every host calls it
-/// (through the handler the text node was given), never `open_url`
-/// directly.
+/// Activate a link run's `target`: ask `on_link` first, then open it unless
+/// the handler returned [`LinkAction::Handled`]. With no handler the link
+/// just opens. This is the one place the "open by default" rule lives;
+/// every host calls it (through the handler the text node was given), never
+/// `open_url` directly.
+///
+/// Opening is [`open_link_by_default`]: only an `http(s)`, `mailto:`,
+/// `tel:`, `sms:` or relative target opens, whatever the handler returned,
+/// since a run's target is often text from people or a model. A handler
+/// that means to open another scheme calls
+/// [`open_url`](crate::host::open_url) itself and returns
+/// [`LinkAction::Handled`].
+///
+/// [`open_link_by_default`]: crate::primitives::link::open_link_by_default
 pub fn activate_link(target: &str, on_link: Option<&LinkHandler>) {
     let action = match on_link {
         Some(handler) => handler(target.to_string()),
         None => LinkAction::Open,
     };
     if action == LinkAction::Open {
-        crate::host::open_url(target);
+        crate::primitives::link::open_link_by_default(target);
     }
 }
 
@@ -368,6 +377,23 @@ mod tests {
         assert!(TextRun::plain("x").link.is_none());
         assert!(has_links(&[TextRun::plain("a "), run]));
         assert!(!has_links(&[TextRun::plain("a")]));
+    }
+
+    /// #4250: a link run opened whatever its target named, so a markdown
+    /// or chat link to a `file:` program or a `javascript:` URL ran on a
+    /// click. With no handler, or one that returns `Open`, only a URL a
+    /// link opens by default is opened.
+    #[test]
+    fn regression_activate_link_never_opens_a_file_or_script_target() {
+        crate::host::capture_url_opens(true);
+        activate_link("file:///x", None);
+        activate_link("javascript:alert(1)", None);
+        let open: LinkHandler = std::rc::Rc::new(|_| LinkAction::Open);
+        activate_link("ms-msdt:/id PCWDiagnostic", Some(&open));
+        activate_link("https://example.com", Some(&open));
+        activate_link("/docs", None);
+        assert_eq!(crate::host::captured_url_opens(), vec!["https://example.com".to_string(), "/docs".to_string()]);
+        crate::host::capture_url_opens(false);
     }
 
     #[test]

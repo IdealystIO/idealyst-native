@@ -61,6 +61,28 @@ fn regression_robot_finds_and_clicks_a_markdown_link() {
     robot.reset();
 }
 
+/// #4250: a markdown link opened whatever it named, so a document from a
+/// person or a model could link `javascript:`, a `file:` program or an OS
+/// handler, and one click ran it. With no `on_link`, a web link opens and
+/// the others open nothing.
+#[test]
+fn regression_a_markdown_script_or_file_link_opens_nothing() {
+    let robot = Robot::new();
+    robot.reset();
+    let h = Harness::with_registry(markdown::register);
+    let doc = "[web](https://example.com/a) [script](javascript:alert(1)) \
+               [file](file:///C:/Windows/System32/cmd.exe) [handler](ms-msdt:/id%20PCWDiagnostic)";
+    let _realized = h.mount(markdown(doc).into_element());
+    runtime_shared::host::capture_url_opens(true);
+    for label in ["web", "script", "file", "handler"] {
+        let link = robot.find(Query::label(label)).unwrap_or_else(|| panic!("the {label} link"));
+        robot.click(&link).expect("a robot click presses the link");
+    }
+    assert_eq!(runtime_shared::host::captured_url_opens(), vec!["https://example.com/a".to_string()]);
+    runtime_shared::host::capture_url_opens(false);
+    robot.reset();
+}
+
 #[test]
 fn bridge_find_element_takes_a_role_and_reports_it() {
     use runtime_shared::__serde_json::json;

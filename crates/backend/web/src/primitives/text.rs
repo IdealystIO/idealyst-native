@@ -170,8 +170,14 @@ fn append_runs(b: &mut WebBackend, outer: &Node, runs: &[runtime_shared::TextRun
 /// run's target, which opens it by default); a modified or middle click is
 /// left to the browser (new tab, new window). Both claim the press, so an
 /// enclosing pressable doesn't also fire — the `link` primitive's rule.
+///
+/// A run whose target the browser must not follow has no `href`
+/// (`css::text_run_markup`): its click and Enter both go to `on_activate`,
+/// with the target from `css::LINK_TARGET_ATTR`, and the browser does
+/// nothing with either.
 pub(crate) fn set_link_handler(node: &Node, on_activate: Rc<dyn Fn(&str)>) {
     let outer = node.clone();
+    let activate = on_activate.clone();
     crate::glue_dom::listen_for_element_lifetime(node, "click", Default::default(), move |evt| {
         let Some(anchor) = link_anchor_of(&outer, &evt) else { return };
         if !crate::glue_dom::claim_press(&evt) {
@@ -182,18 +188,35 @@ pub(crate) fn set_link_handler(node: &Node, on_activate: Rc<dyn Fn(&str)>) {
             return;
         }
         mouse.prevent_default();
-        if let Some(target) = anchor.get_attribute("href") {
-            on_activate(&target);
+        if let Some(target) = run_target(&anchor) {
+            activate(&target);
         }
+    });
+    // An `<a href>` turns Enter into a click itself; one without needs this.
+    let outer = node.clone();
+    crate::glue_dom::listen_for_element_lifetime(node, "keydown", Default::default(), move |evt| {
+        let key: &web_glue::dom::KeyboardEvent = web_glue::JsCast::unchecked_ref(&evt);
+        if key.key() != "Enter" {
+            return;
+        }
+        let Some(anchor) = link_anchor_of(&outer, &evt) else { return };
+        let Some(target) = anchor.get_attribute(css::LINK_TARGET_ATTR) else { return };
+        key.prevent_default();
+        on_activate(&target);
     });
 }
 
-/// The link run's `<a>` a click inside `outer` landed in, if any. The raw
-/// `href` attribute is the run's target exactly as written (the `.href`
-/// property would resolve it against the page URL).
+/// A link run's target exactly as written: `css::LINK_TARGET_ATTR` for a
+/// run the browser must not follow, else the raw `href` attribute (the
+/// `.href` property would resolve it against the page URL).
+fn run_target(anchor: &web_glue::dom::Element) -> Option<String> {
+    anchor.get_attribute(css::LINK_TARGET_ATTR).or_else(|| anchor.get_attribute("href"))
+}
+
+/// The link run's `<a>` an event inside `outer` landed in, if any.
 fn link_anchor_of(outer: &Node, evt: &web_glue::dom::Event) -> Option<web_glue::dom::Element> {
     let target: web_glue::dom::Element = evt.target()?.dyn_into().ok()?;
-    let anchor = target.closest("a[href]").ok()??;
+    let anchor = target.closest(css::LINK_RUN_SELECTOR).ok()??;
     let anchor_node: &Node = anchor.as_ref();
     outer.contains(Some(anchor_node)).then_some(anchor)
 }

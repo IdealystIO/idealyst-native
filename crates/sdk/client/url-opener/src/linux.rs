@@ -9,6 +9,10 @@ use std::process::{Command, Stdio};
 
 pub(crate) const SUPPORTED: bool = true;
 
+/// A URL without a scheme has no page to resolve against here, and would
+/// reach the system as a file path ([`crate::open`]).
+pub(crate) const RESOLVES_RELATIVE: bool = false;
+
 pub(crate) fn open(url: &str) {
     let spawned = command(url).spawn();
     match spawned {

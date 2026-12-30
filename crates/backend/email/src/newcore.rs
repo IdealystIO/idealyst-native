@@ -416,7 +416,11 @@ impl caps::LinkOps for EmailBackend {
     ) -> Self::Node {
         let mut node = HtmlNode::new("a");
         node.default_style = Some(LINK_RESET_STYLE);
-        node.attrs.push(("href", config.url.clone()));
+        // No href for a URL a link must not open by default (`javascript:`,
+        // `file:`; `link_opens_by_default`), as on web and SSR.
+        if runtime_shared::primitives::link::link_opens_by_default(&config.url) {
+            node.attrs.push(("href", config.url.clone()));
+        }
         // `LinkConfig::new_tab`: an external `http(s)` link by default; a
         // `mailto:` / `tel:` stays put, as on web.
         if config.new_tab {

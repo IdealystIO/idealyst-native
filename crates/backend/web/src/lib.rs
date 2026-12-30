@@ -3087,9 +3087,13 @@ impl WebBackend {
         config: runtime_shared::primitives::link::LinkConfig,
         a11y: &runtime_shared::accessibility::AccessibilityProps,
     ) -> Node {
+        // `<a href>` has implicit role="link"; skip inference. One whose URL
+        // a link must not open has no `href` (`primitives::link::set_href`),
+        // so it keeps the role `css::inert_link_attrs` gave it.
+        let inferred = (!runtime_shared::primitives::link::link_opens_by_default(&config.url))
+            .then_some(runtime_shared::accessibility::Role::Link);
         let node = primitives::link::create(self, config);
-        // `<a>` has implicit role="link"; skip inference.
-        a11y::apply(&node, a11y, None);
+        a11y::apply(&node, a11y, inferred);
         node
     }
 

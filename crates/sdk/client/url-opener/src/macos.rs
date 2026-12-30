@@ -7,6 +7,10 @@ use objc2_foundation::NSString;
 
 pub(crate) const SUPPORTED: bool = true;
 
+/// A URL without a scheme has no page to resolve against here, and would
+/// reach the system as a file path ([`crate::open`]).
+pub(crate) const RESOLVES_RELATIVE: bool = false;
+
 pub(crate) fn open(url: &str) {
     let ns_url_str = NSString::from_str(url);
     // The autoreleased NSURL is consumed by `openURL:` within this scope.

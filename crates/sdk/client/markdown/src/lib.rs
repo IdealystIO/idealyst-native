@@ -138,7 +138,13 @@ pub struct MarkdownProps {
     /// link's target when the reader activates it. Return
     /// [`LinkAction::Handled`] to stop there, or [`LinkAction::Open`] to
     /// let the platform open it (a new tab on web, the system's URL
-    /// handler on native). `None`, the default, opens every link.
+    /// handler on native). `None`, the default, opens every link the
+    /// platform may open by default: `http(s)`, `mailto:`, `tel:`, `sms:`
+    /// and relative ones
+    /// ([`link_opens_by_default`](runtime_shared::primitives::link::link_opens_by_default)).
+    /// A document from a person or a model can link `javascript:` or a
+    /// `file:` program, and those open nothing, whatever this returns; to
+    /// open another scheme, call `open_url` here and return `Handled`.
     pub on_link: Option<LinkHandler>,
     /// Render each code block yourself: called with the block's code and
     /// language and the block markdown would draw, it returns what goes in
