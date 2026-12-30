@@ -2872,6 +2872,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **An `AppShell` drawer can push the screen aside** (`idea-ui-nav` and
+  `idea-ui-layout` minor; #4325). `drawer_motion = DrawerMotion::Push` on
+  `AppShell` or `AppFrame` slides the screen with the drawer, by the drawer's
+  width and on its ease, under the same scrim; the screen is moved, never
+  laid out narrower, and under reduce-motion both move at once. The default,
+  `DrawerMotion::Overlay`, is the drawer over the screen as before.
+
 - **Style fields for a tap area past the box** (`runtime-shared`,
   `runtime-vocabulary`, `runtime-macros-expand`,
   `runtime-macros-declarative`, `design-model`, `wire`, `dev-client`,

@@ -10,7 +10,7 @@ use idea_ui::{
     tone, typography_kind, variant, ElementSide, Icon, IconButton, ListItemActive, ListItemInteractive, ListItemStyles,
     SurfaceColor, Tag, TagSize, TagVariant, ToneRef, Tooltip, Typography,
 };
-use idea_ui_nav::{AppShell, SIDEBAR_SLIDE_MS};
+use idea_ui_nav::{AppShell, DrawerMotion, SIDEBAR_SLIDE_MS};
 use runtime_core::{
     accessibility::{AccessibilityTraits, Role},
     component, derived, rx, signal, stylesheet, ui, AlignItems, Breakpoint, ChildList, Easing, Element,
@@ -177,6 +177,11 @@ pub struct AppFrameProps {
     /// chosen once; a signal restyles the frame in place and remounts
     /// nothing.
     pub surface: FrameSurface,
+    /// What the screen does as the drawer opens, on a tablet or a phone:
+    /// stay put under it ([`DrawerMotion::Overlay`], the default) or slide
+    /// aside with it ([`DrawerMotion::Push`]). A signal or `rx!` changes it
+    /// in place.
+    pub drawer_motion: DrawerMotion,
     /// The sidebar's width, open or as a drawer. A signal or `rx!` changes
     /// it in place. With `resize`, the pinned column takes that width
     /// instead and this is the drawer's alone.
@@ -203,6 +208,7 @@ impl Default for AppFrameProps {
             sidebar: Vec::new(),
             state: SidebarState::default(),
             surface: Reactive::Static(FrameSurface::Flat),
+            drawer_motion: Reactive::Static(DrawerMotion::Overlay),
             sidebar_width: Reactive::Static(SIDEBAR_WIDTH),
             resize: None,
             children: Vec::new(),
@@ -214,6 +220,8 @@ impl Default for AppFrameProps {
 /// screen beside it. On a desktop the sidebar is pinned, and collapses
 /// as its [`SidebarState`] says (rule `sidebar`); on a tablet and a
 /// phone it is a drawer over the screen, which then runs edge to edge.
+/// `drawer_motion = DrawerMotion::Push` slides the screen aside with the
+/// drawer instead of covering it.
 ///
 /// `surface` is the one switch between the two looks. `Flat` parts the
 /// sidebar from the screen with a rule. `Raised` puts the screen on a
@@ -269,7 +277,7 @@ impl Default for AppFrameProps {
 /// ```
 #[component(children)]
 pub fn AppFrame(props: AppFrameProps) -> Element {
-    let AppFrameProps { test_id, sidebar, state, surface, sidebar_width, resize, children } = props;
+    let AppFrameProps { test_id, sidebar, state, surface, drawer_motion, sidebar_width, resize, children } = props;
     // The `#[component(children)]` slot's flatten, not a staged list.
     let mut screen = Vec::with_capacity(children.len());
     for c in children {
@@ -371,6 +379,7 @@ pub fn AppFrame(props: AppFrameProps) -> Element {
                 }],
                 is_open = state.drawer,
                 pin_at = PIN_AT,
+                drawer_motion = drawer_motion,
                 width = width,
                 resizing = dragging,
                 panel_background = panel_background,

@@ -67,8 +67,11 @@ destinations for every width.**
 | | Open | Collapsed |
 |---|---|---|
 | Desktop | pinned at full width | per `SidebarCollapse`: `Off` (it does not collapse), `Hidden` (gone), `Icons` (a rail of icons) |
-| Tablet, phone | the drawer is over the screen | the drawer is away |
+| Tablet, phone | the drawer is over the screen, or beside the slid-aside screen with `DrawerMotion::Push` | the drawer is away |
 
+- `drawer_motion` on the frame picks how the drawer meets the screen:
+  `Overlay` (the default) covers it, `Push` slides it aside by the
+  drawer's width, under the same scrim.
 - The icon rail is a desktop form only. Below 1024 the sidebar is a
   drawer, and an open drawer is always the full sidebar with its
   labels.

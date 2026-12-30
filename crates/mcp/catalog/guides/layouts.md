@@ -89,6 +89,13 @@ pub fn app() -> Element {
 }
 ```
 
+On a tablet and a phone the drawer slides over the screen.
+`drawer_motion = DrawerMotion::Push` (re-exported by `idea_ui_layout`) slides
+the screen aside with the drawer instead, by the drawer's width and on the
+same ease: the screen is moved, never laid out narrower, the scrim stays over
+it, and a tap on it closes the drawer. Under reduce-motion a pushed screen
+and drawer move at once. A pinned sidebar is unaffected.
+
 Two choices are made here, once, for the whole app:
 
 - **`surface`**: `FrameSurface::Flat` puts the sidebar and the screen on one

@@ -499,7 +499,14 @@ docs! {
              code("width"), "; use ", code("sidebar_pinned(pin_at)"),
              " to hide the hamburger / skip drawer-closing while pinned. \
               Opening the drawer puts the soft keyboard away; ",
-             code("dismiss_keyboard = false"), " turns that off."],
+             code("dismiss_keyboard = false"), " turns that off. The drawer \
+              slides over the screen; ",
+             code("drawer_motion = DrawerMotion::Push"),
+             " slides the screen aside with it instead, by its width and \
+              on the same ease. The screen is moved, never laid out \
+              narrower, the scrim stays over it, and under reduce-motion \
+              it moves at once. ",
+             code("AppFrame"), " takes the same prop."],
             [code("StackHeader"),
              " — a themed top bar for stack screens, on every backend. It \
               reads the active screen's ", code("StackHeaderState"),

@@ -75,6 +75,8 @@ pub mod toolbar;
 mod width;
 
 pub use action::Action;
+/// Re-exported for [`AppFrame`]'s `drawer_motion`.
+pub use idea_ui_nav::DrawerMotion;
 pub use app_frame::{
     AppFrame, AppFrameProps, FrameSurface, SidebarCollapse, SidebarCount, SidebarItem, SidebarItemProps, SidebarState,
     SidebarToggle,

@@ -29,6 +29,14 @@
 //!     })
 //! ```
 //!
+//! Below the pin, the drawer slides over the screen. With
+//! `drawer_motion = DrawerMotion::Push` the screen slides aside with it
+//! instead, on the same ease and over the same [`SIDEBAR_SLIDE_MS`], by the
+//! drawer's width: it is moved, not laid out narrower. The scrim stays over
+//! the moved screen, and a tap on it still closes the drawer. Under the
+//! reduce-motion setting a pushed screen and its drawer move at once; the
+//! scrim still fades. Pinned layouts are the same for both.
+//!
 //! The panel runs the full height of the leading edge in both forms, so
 //! its content takes the safe area of the three screen edges it touches
 //! (top, bottom, leading): the sidebar's rows clear the status bar and the
@@ -77,9 +85,10 @@ use idea_theme::extensible::with_idea_theme;
 use idea_theme::theme::IdeaTheme;
 use idea_ui::{Surface, SurfaceColor};
 use runtime_core::{
-    component, current_breakpoint, effect, ui, untrack, Breakpoint, ChildList, Color, Easing, Element,
-    FlexDirection, IdealystSchema, Length, PointerEvents, Position, Reactive, SafeAreaSides,
-    Signal, StyleApplication, StyleRules, StyleSheet, Tokenized, Transform, Transition,
+    component, current_breakpoint, effect, reduce_motion, ui, untrack, Breakpoint, ChildList, Color,
+    Easing, Element, FlexDirection, IdealystSchema, Length, Overflow, PointerEvents, Position,
+    Reactive, SafeAreaSides, Signal, StyleApplication, StyleRules, StyleSheet, Tokenized, Transform,
+    Transition,
 };
 
 /// How long the sidebar takes to slide, open, close or change width, in
@@ -125,6 +134,17 @@ pub fn sidebar_pinned(pin_at: Breakpoint) -> bool {
     current_breakpoint().get().is_at_least(pin_at)
 }
 
+/// How an [`AppShell`]'s drawer meets the screen below the pin breakpoint.
+/// A pinned sidebar has no drawer, so it looks the same either way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, IdealystSchema)]
+pub enum DrawerMotion {
+    /// The drawer slides in over the screen (the default).
+    #[default]
+    Overlay,
+    /// The screen slides aside with the drawer, by the drawer's width.
+    Push,
+}
+
 /// Props for [`AppShell`]. `children` is the main content (put `{nav.outlet}`
 /// here); `sidebar` is the panel content, built exactly once.
 #[runtime_core::props]
@@ -143,6 +163,11 @@ pub struct AppShellProps {
     /// The breakpoint at (and above) which the sidebar pins in-flow.
     /// Default [`Breakpoint::Lg`] (≥ 1024 dp with the default table).
     pub pin_at: Breakpoint,
+    /// What the screen does as the drawer opens: stay put under it
+    /// ([`DrawerMotion::Overlay`], the default) or slide aside with it
+    /// ([`DrawerMotion::Push`]). A signal or `rx!` changes it in place.
+    /// Nothing moves while the sidebar is pinned.
+    pub drawer_motion: DrawerMotion,
     /// Sidebar width in logical pixels. Default `280`. A signal here makes
     /// the width live (a collapsible rail) — see the module docs for what
     /// that trades away on SSR first paint.
@@ -186,6 +211,7 @@ impl Default for AppShellProps {
             sidebar: Vec::new(),
             is_open: runtime_core::signal(false),
             pin_at: Reactive::Static(Breakpoint::Lg),
+            drawer_motion: Reactive::Static(DrawerMotion::Overlay),
             width: Reactive::Static(280.0),
             resizing: Reactive::Static(false),
             panel_background: Reactive::Static(SurfaceColor::Surface),
@@ -215,6 +241,7 @@ pub fn AppShell(props: AppShellProps) -> Element {
         _ => width_prop.get(),
     };
     let resizing = props.resizing;
+    let drawer_motion = props.drawer_motion;
     let panel_background = props.panel_background;
     let panel_edge = props.panel_edge;
     let dismiss_keyboard = props.dismiss_keyboard;
@@ -235,6 +262,13 @@ pub fn AppShell(props: AppShellProps) -> Element {
     // axis (mobile-first base IS the xs layout); treat it as "always
     // pinned" by overlaying at every width via the base itself.
     let pin_axis: Option<&'static str> = pin_at.axis_name();
+
+    // The screen moves only where there is a drawer: an `Xs` pin has none.
+    // TRACKED.
+    let pushes = {
+        let drawer_motion = drawer_motion.clone();
+        move || pin_axis.is_some() && drawer_motion.get() == DrawerMotion::Push
+    };
 
     // Sheets are cached per (width, pin axis) — the width is baked into
     // rule values, so each distinct width mints its own sheet key. The
@@ -279,16 +313,39 @@ pub fn AppShell(props: AppShellProps) -> Element {
     let container_sheet = runtime_core::cached_stylesheet(
         cache_key(width, pin_axis, 5),
         move || {
-            StyleSheet::r#static(StyleRules {
+            let mut sheet = StyleSheet::r#static(StyleRules {
                 position: Some(Position::Relative),
                 width: Some(Length::Percent(100.0).into()),
                 height: Some(Length::Percent(100.0).into()),
                 ..Default::default()
-            })
-            .premint_as(&premint_id(width, pin_axis, "container"))
+            });
+            // A pushed screen reaches past the shell's trailing edge; cut
+            // it there, or on web it widens whatever scrolls the shell.
+            if let Some(axis) = pin_axis {
+                sheet = sheet
+                    .variant("push", "on", |_| StyleRules {
+                        overflow: Some(Overflow::Hidden),
+                        ..Default::default()
+                    })
+                    .compound(vec![("push", "on"), (axis, "on")], |_| StyleRules {
+                        overflow: Some(Overflow::Visible),
+                        ..Default::default()
+                    });
+            }
+            sheet.premint_as(&premint_id(width, pin_axis, "container"))
         },
     );
-    let container_style = move || StyleApplication::new(container_sheet.clone());
+    let container_style = {
+        let pushes = pushes.clone();
+        move || {
+            let app = StyleApplication::new(container_sheet.clone());
+            if pushes() {
+                app.with("push", "on")
+            } else {
+                app
+            }
+        }
+    };
 
     // Main content: fills the shell; the pinned-sidebar offset is a
     // margin applied by the breakpoint overlay (the panel itself stays
@@ -308,10 +365,30 @@ pub fn AppShell(props: AppShellProps) -> Element {
                 ..Default::default()
             });
             if let Some(axis) = pin_axis {
-                sheet = sheet.variant(axis, "on", move |_| StyleRules {
-                    margin_left: Some(Length::Px(width).into()),
+                let slid = |x: f32| StyleRules {
+                    transform: Some(vec![Transform::TranslateX(Length::Px(x))]),
                     ..Default::default()
-                });
+                };
+                sheet = sheet
+                    .variant(axis, "on", move |_| StyleRules {
+                        margin_left: Some(Length::Px(width).into()),
+                        ..Default::default()
+                    })
+                    // `Push`. A transform, so the screen is moved and never
+                    // laid out narrower. The arm restates the margin's
+                    // transition: CSS `transition` is one property, so an
+                    // arm naming only the transform would drop the base's.
+                    .variant("push", "on", move |_| StyleRules {
+                        margin_left_transition: Some(Transition::new(SLIDE_MS, Easing::EaseOut)),
+                        transform_transition: Some(Transition::new(SLIDE_MS, Easing::EaseOut)),
+                        ..slid(0.0)
+                    })
+                    // Declared so `open` is stamped for the compounds; it
+                    // moves nothing without `push`.
+                    .variant("open", "on", |_| StyleRules::default())
+                    .compound(vec![("push", "on"), ("open", "on")], move |_| slid(width))
+                    // The pin wins over a lingering `is_open`, as on the scrim.
+                    .compound(vec![("push", "on"), ("open", "on"), (axis, "on")], move |_| slid(0.0));
             }
             sheet.premint_as(&premint_id(width, pin_axis, "content"))
         },
@@ -324,17 +401,41 @@ pub fn AppShell(props: AppShellProps) -> Element {
     let content_style = {
         let width_prop = width_prop.clone();
         let resizing = resizing.clone();
+        let pushes = pushes.clone();
         move || {
-            let app = StyleApplication::new(content_sheet.clone());
-            if !width_live {
-                return app;
+            let mut app = StyleApplication::new(content_sheet.clone());
+            // `is_open` is read only to push, so an `Overlay` screen is
+            // never restyled by the drawer.
+            let push = pushes();
+            let open = push && is_open.get();
+            if push {
+                app = app.with("push", "on");
             }
-            let offset = if sidebar_pinned(pin_at) { width_prop.get() } else { 0.0 };
-            app.with_inline(StyleRules {
-                margin_left: Some(Length::Px(offset).into()),
-                margin_left_transition: resizing.get().then(at_once).flatten(),
-                ..Default::default()
-            })
+            if open {
+                app = app.with("open", "on");
+            }
+            let mut inline = StyleRules::default();
+            if width_live {
+                let pinned = sidebar_pinned(pin_at);
+                let w = width_prop.get();
+                inline.margin_left = Some(Length::Px(if pinned { w } else { 0.0 }).into());
+                inline.margin_left_transition = resizing.get().then(at_once).flatten();
+                if open {
+                    let x = if pinned { 0.0 } else { w };
+                    inline.transform = Some(vec![Transform::TranslateX(Length::Px(x))]);
+                }
+                if push {
+                    inline.transform_transition = inline.margin_left_transition.clone();
+                }
+            }
+            if push && reduce_motion().get() {
+                inline.margin_left_transition = at_once();
+                inline.transform_transition = at_once();
+            }
+            if width_live || inline.transform_transition.is_some() {
+                app = app.with_inline(inline);
+            }
+            app
         }
     };
 
@@ -471,6 +572,7 @@ pub fn AppShell(props: AppShellProps) -> Element {
     let panel_style = {
         let panel_sheet = panel_sheet.clone();
         let width_prop = width_prop.clone();
+        let pushes = pushes.clone();
         move || {
             let mut app = StyleApplication::new(panel_sheet.clone());
             let open = is_open.get();
@@ -481,6 +583,7 @@ pub fn AppShell(props: AppShellProps) -> Element {
             if edge {
                 app = app.with("edge", "on");
             }
+            let mut inline = StyleRules::default();
             if width_live {
                 // Same three states the sheet's arms encode — closed
                 // drawer parked off-canvas by its own width, open drawer
@@ -498,13 +601,19 @@ pub fn AppShell(props: AppShellProps) -> Element {
                 } else {
                     -w
                 };
-                app = app.with_inline(StyleRules {
-                    width: Some(Length::Px(w).into()),
-                    transform: Some(vec![Transform::TranslateX(Length::Px(offset))]),
-                    width_transition: resizing.get().then(at_once).flatten(),
-                    transform_transition: resizing.get().then(at_once).flatten(),
-                    ..Default::default()
-                });
+                inline.width = Some(Length::Px(w).into());
+                inline.transform = Some(vec![Transform::TranslateX(Length::Px(offset))]);
+                inline.width_transition = resizing.get().then(at_once).flatten();
+                inline.transform_transition = resizing.get().then(at_once).flatten();
+            }
+            // A pushed screen travels with the panel, so reduce-motion
+            // stops both.
+            if pushes() && reduce_motion().get() {
+                inline.width_transition = at_once();
+                inline.transform_transition = at_once();
+            }
+            if width_live || inline.transform_transition.is_some() {
+                app = app.with_inline(inline);
             }
             app
         }
@@ -746,11 +855,12 @@ mod tests {
         with_test_world(|| {
             let is_open = runtime_core::signal(false);
             let (_, scrim, panel) = parts(shell(is_open));
+            let (content, _, _) = parts(push_shell(is_open, Reactive::Static(DrawerMotion::Push)));
             let app_of = |s: &TStyle| match s {
                 TStyle::AppFn(f) => f(),
                 _ => panic!("scrim/panel styles are reactive closures"),
             };
-            for (which, style) in [("scrim", &scrim), ("panel", &panel)] {
+            for (which, style) in [("scrim", &scrim), ("panel", &panel), ("content", &content)] {
                 is_open.set(false);
                 commit();
                 let closed = app_of(style)
@@ -1036,6 +1146,113 @@ mod tests {
             let (mut views, mut texts) = (Vec::new(), Vec::new());
             walk(content, 0, &mut views, &mut texts);
             assert!(views.iter().all(|(_, s)| s.is_empty()), "the page insets itself: {views:?}");
+        });
+    }
+
+    fn push_shell(is_open: Signal<bool>, drawer_motion: Reactive<DrawerMotion>) -> Element {
+        AppShell(AppShellProps {
+            sidebar: vec![ui! { text { "SIDEBAR" } }],
+            is_open,
+            drawer_motion,
+            children: vec![ui! { text { "CONTENT" } }],
+            ..Default::default()
+        })
+    }
+
+    fn content_x(content: &TStyle, pinned: bool) -> f32 {
+        resolve(content, pinned).transform.as_ref().map_or(0.0, |_| translate_x(&resolve(content, pinned)))
+    }
+
+    /// #4325: the drawer could only cover the screen. `Push` slides the
+    /// screen by the drawer's width with the panel's own transition, with
+    /// a transform so it is never laid out narrower, and the scrim stays
+    /// over the moved screen.
+    #[test]
+    fn regression_4325_push_drawer_slides_the_screen_aside() {
+        with_test_world(|| {
+            let is_open = runtime_core::signal(false);
+            let (content, scrim, panel) = parts(push_shell(is_open, Reactive::Static(DrawerMotion::Push)));
+            for (open, x) in [(false, 0.0), (true, 280.0), (false, 0.0)] {
+                is_open.set(open);
+                commit();
+                let rules = resolve(&content, false);
+                assert_eq!(translate_x(&rules), x, "open = {open}");
+                assert_eq!(rules.margin_left, Some(Length::Px(0.0).into()), "moved, not narrowed");
+                let t = |t: &Option<Transition>| t.as_ref().map(|t| (t.duration_ms, t.easing));
+                assert_eq!(t(&rules.transform_transition), t(&resolve(&panel, false).transform_transition));
+                assert!(rules.margin_left_transition.is_some(), "the pin's ease survives the arm");
+                assert!(rules.stacking_z() < resolve(&scrim, false).stacking_z(), "scrim over content");
+            }
+        });
+    }
+
+    #[test]
+    fn overlay_is_the_default_and_never_moves_the_screen() {
+        with_test_world(|| {
+            let is_open = runtime_core::signal(false);
+            assert_eq!(AppShellProps::default().drawer_motion.get(), DrawerMotion::Overlay);
+            let (content, scrim, _) = parts(shell(is_open));
+            for open in [false, true] {
+                is_open.set(open);
+                commit();
+                for pinned in [false, true] {
+                    let rules = resolve(&content, pinned);
+                    assert_eq!(rules.transform, None, "open = {open}, pinned = {pinned}");
+                    assert_eq!(rules.transform_transition, None);
+                }
+                assert!(resolve(&content, false).stacking_z() < resolve(&scrim, false).stacking_z());
+            }
+        });
+    }
+
+    #[test]
+    fn a_pinned_sidebar_never_pushes() {
+        with_test_world(|| {
+            let is_open = runtime_core::signal(true);
+            let (content, _, _) = parts(push_shell(is_open, Reactive::Static(DrawerMotion::Push)));
+            assert_eq!(content_x(&content, true), 0.0, "a lingering is_open moves nothing");
+
+            let (content, _, _) = parts(AppShell(AppShellProps {
+                is_open,
+                pin_at: Reactive::Static(Breakpoint::Xs),
+                drawer_motion: Reactive::Static(DrawerMotion::Push),
+                ..Default::default()
+            }));
+            assert_eq!(resolve(&content, false).transform, None, "`Xs` pins at every width");
+        });
+    }
+
+    #[test]
+    fn a_live_drawer_motion_switches_in_place() {
+        with_test_world(|| {
+            let is_open = runtime_core::signal(true);
+            let motion = runtime_core::signal(DrawerMotion::Overlay);
+            let (content, _, _) = parts(push_shell(is_open, Reactive::derive(move || motion.get())));
+            assert_eq!(content_x(&content, false), 0.0);
+            motion.set(DrawerMotion::Push);
+            commit();
+            assert_eq!(content_x(&content, false), 280.0);
+        });
+    }
+
+    #[test]
+    fn a_pushed_screen_follows_a_live_width() {
+        with_test_world(|| {
+            let is_open = runtime_core::signal(true);
+            let w = runtime_core::signal(280.0_f32);
+            let (content, _, _) = parts(AppShell(AppShellProps {
+                is_open,
+                width: Reactive::derive(move || w.get()),
+                drawer_motion: Reactive::Static(DrawerMotion::Push),
+                ..Default::default()
+            }));
+            assert_eq!(content_x(&content, false), 280.0);
+            w.set(200.0);
+            commit();
+            assert_eq!(content_x(&content, false), 200.0);
+            is_open.set(false);
+            commit();
+            assert_eq!(content_x(&content, false), 0.0);
         });
     }
 
