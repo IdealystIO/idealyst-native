@@ -17,7 +17,8 @@ use runtime_shared::logging::{install_logger, LogLevel, Logger};
 use runtime_shared::primitives::navigator::{set_initial_path, NavCommand, Route, RouteParams, StackHeaderState};
 use runtime_shared::{AppKeyEvent, Breakpoint, KeyOutcome, Platform, ViewportSize};
 use runtime_vocabulary::builders::{
-    link, navigator_outlet, overlay, scroll_view, stack_navigator, text, text_input, view, StackNavigatorBuilder,
+    link, navigator_outlet, overlay, scroll_view, stack_navigator, swap_navigator, text, text_input, view,
+    StackNavigatorBuilder,
 };
 use runtime_vocabulary::handlers::nav_native_push::{
     clear_stack_presenter, install_stack_presenter, NativePushHandle, StackPresenter,
@@ -1138,6 +1139,144 @@ fn presenting_an_unregistered_route_panics() {
 }
 
 // ===========================================================================
+// System Back and nested stacks (UC-7, BR-11, BR-14)
+// ===========================================================================
+
+const HOST: Route<()> = Route::new("host", "/host");
+const INNER: Route<()> = Route::new("inner", "");
+const DEEP: Route<()> = Route::new("deep", "/deep");
+
+/// [`mounted`] with a host screen that holds a stack of its own, two deep,
+/// and whether that stack's second screen is still there. (A native
+/// container's screens never hang under the test's root, so `is_live`
+/// can't tell.)
+fn with_nested(app: &App, form: Presentation) -> (Fx, Rc<Cell<bool>>) {
+    let inner: Rc<RefCell<Option<NavHandle>>> = Rc::default();
+    let fill = inner.clone();
+    let deep: Rc<Cell<bool>> = Rc::default();
+    let there = deep.clone();
+    let stack = wide_app(app, StackRetention::Retain)
+        .screen(HOST, move |_| {
+            let (fill, there) = (fill.clone(), there.clone());
+            let nested = stack_navigator(&INNER)
+                .screen(INNER, |_| text().content("inner").build())
+                .screen(DEEP, move |_| {
+                    there.set(true);
+                    let gone = there.clone();
+                    on_scope_drop(move || gone.set(false));
+                    text().content("deep").build()
+                })
+                .screen_behavior(|_| ScreenBehavior::default())
+                .on_handle(move |n| *fill.borrow_mut() = Some(n))
+                .build();
+            view().child(text().content("host")).child(nested).build()
+        })
+        .present(HOST, form);
+    let fx = mount(app, WIDE, stack);
+    fx.nav.push(&HOST, ());
+    fx.h.flush();
+    inner.borrow().as_ref().expect("mounted").push(&DEEP, ());
+    fx.h.flush();
+    assert!(deep.get());
+    (fx, deep)
+}
+
+fn system_back(fx: &Fx) -> bool {
+    let used = runtime_shared::system_back::dispatch();
+    fx.h.flush();
+    used
+}
+
+/// A detail with steps of its own goes back through them, then closes.
+#[test]
+fn system_back_pops_a_details_own_steps_before_the_detail() {
+    let app = App::default();
+    let (fx, deep) = with_nested(&app, Presentation::over(app.presenter("host surface")));
+    assert!(system_back(&fx));
+    assert!(!deep.get());
+    assert_eq!((fx.place("host").as_deref(), fx.depth()), (Some("host surface"), 2));
+    assert!(system_back(&fx));
+    assert_eq!(fx.depth(), 1);
+    assert!(!system_back(&fx), "at the root it is the platform's");
+}
+
+/// The screen beneath an open detail held a stack of its own. That stack
+/// registered for Back last, so Back popped its screen and the detail
+/// stayed open.
+#[test]
+fn regression_system_back_closes_a_detail_over_a_nested_stack() {
+    let app = App::default();
+    let (fx, deep) = with_nested(&app, Presentation::push());
+    fx.nav.push(&ITEM, Id(1));
+    fx.h.flush();
+    assert_eq!(fx.place("item 1").as_deref(), Some("surface"));
+    assert!(system_back(&fx));
+    assert!(!fx.is_live("item 1"), "the detail closes");
+    assert!(deep.get(), "and the stack beneath stays where it was");
+    assert!(system_back(&fx));
+    assert!(!deep.get(), "in front again, it takes Back");
+    assert_eq!(fx.depth(), 2);
+}
+
+/// Two tabs, each with a stack. The one in the hidden tab, which is kept
+/// mounted, took Back and popped its screen out of sight.
+#[test]
+fn regression_a_stack_in_a_hidden_tab_leaves_system_back_alone() {
+    const TAB_A: Route<()> = Route::new("tab-a", "/a");
+    const TAB_B: Route<()> = Route::new("tab-b", "/b");
+    let h = Harness::new();
+    let world = h.world.clone();
+    world.enter(|| {
+        let (tabs, inner): (Rc<RefCell<Option<NavHandle>>>, Rc<RefCell<Option<NavHandle>>>) = Default::default();
+        let (fill_tabs, fill_inner) = (tabs.clone(), inner.clone());
+        let element = swap_navigator(&TAB_A)
+            .screen(TAB_A, move |_| {
+                let fill = fill_inner.clone();
+                stack_navigator(&INNER)
+                    .screen(INNER, |_| text().content("inner").build())
+                    .screen(DEEP, |_| text().content("deep").build())
+                    .screen_behavior(|_| ScreenBehavior::default())
+                    .on_handle(move |n| *fill.borrow_mut() = Some(n))
+                    .build()
+            })
+            .screen(TAB_B, |_| text().content("tab b").build())
+            .on_handle(move |n| *fill_tabs.borrow_mut() = Some(n))
+            .build();
+        let _realized = realize(&h.backend, &h.registry, element);
+        inner.borrow().as_ref().expect("mounted").push(&DEEP, ());
+        h.flush();
+        let tabs = tabs.borrow().clone().expect("mounted");
+        tabs.select(&TAB_B, ());
+        h.flush();
+        assert!(!runtime_shared::system_back::dispatch(), "nothing in front to go back from");
+        tabs.select(&TAB_A, ());
+        h.flush();
+        assert!(runtime_shared::system_back::dispatch(), "in front, it takes Back");
+    });
+}
+
+/// The same with native containers: each hears Back on its own, the
+/// innermost first, so the one beneath hands it to the surface.
+#[test]
+fn regression_a_native_stack_beneath_a_detail_gives_it_back() {
+    let native = Native::install();
+    let app = App::default();
+    let (fx, deep) = with_nested(&app, Presentation::push());
+    let nested_back = || native.backs.borrow().last().cloned().flatten();
+    assert_eq!(native.backs.borrow().len(), 2);
+    assert!(nested_back().is_none(), "in front, Back is its own");
+
+    fx.nav.push(&ITEM, Id(1));
+    fx.h.flush();
+    assert_eq!(fx.depth(), 3);
+    nested_back().expect("a surface is over it")();
+    fx.h.flush();
+    assert_eq!((fx.depth(), deep.get()), (2, true), "the detail closes, not a screen beneath");
+    assert!(nested_back().is_none(), "Back is its own again");
+    clear_stack_presenter();
+}
+
+// ===========================================================================
 // Native stacks (BR-3, BR-14)
 // ===========================================================================
 
@@ -1147,6 +1286,8 @@ struct Native {
     moves: RefCell<Vec<String>>,
     pop: RefCell<Option<Rc<dyn Fn()>>>,
     back: RefCell<Option<Rc<dyn Fn()>>>,
+    /// The same, for each container in the order they attached.
+    backs: RefCell<Vec<Option<Rc<dyn Fn()>>>>,
 }
 
 struct NativePresenter(Rc<Native>);
@@ -1174,6 +1315,11 @@ impl StackPresenter for NativePresenter {
             }) as Rc<dyn Fn(Rc<dyn std::any::Any>)>
         };
         let (pop, restack, back, enabled) = (self.0.clone(), self.0.clone(), self.0.clone(), self.0.clone());
+        let at = {
+            let mut backs = self.0.backs.borrow_mut();
+            backs.push(None);
+            backs.len() - 1
+        };
         Some(NativePushHandle {
             host: Rc::new(()),
             seat: to("seat"),
@@ -1187,7 +1333,10 @@ impl StackPresenter for NativePresenter {
                 let nodes: Vec<Node> = nodes.iter().map(|n| *n.downcast_ref::<Node>().expect("a node")).collect();
                 restack.moves.borrow_mut().push(format!("restack {nodes:?}"));
             }),
-            set_back_override: Rc::new(move |f| *back.back.borrow_mut() = f),
+            set_back_override: Rc::new(move |f| {
+                back.backs.borrow_mut()[at] = f.clone();
+                *back.back.borrow_mut() = f;
+            }),
         })
     }
 }
@@ -1245,6 +1394,57 @@ fn a_native_container_holds_the_pushed_screens_only() {
     fx.h.flush();
     assert_eq!((fx.depth(), fx.path().as_str()), (1, "/"));
     assert_eq!(moves(), Vec::<String>::new());
+    clear_stack_presenter();
+}
+
+/// A native back over several screens (iOS's back-button menu) reports each
+/// one before the flush runs any. The second report counted from the stack
+/// as it was before the first, so the surface's entries were popped twice
+/// and one screen too many went.
+#[test]
+fn regression_a_native_back_over_two_screens_pops_two() {
+    let native = Native::install();
+    let fx = mounted(WIDE);
+    for _ in 0..3 {
+        fx.nav.push(&SETTINGS, ());
+    }
+    fx.nav.push(&ITEM, Id(1));
+    fx.h.flush();
+    assert_eq!(fx.depth(), 5);
+    native.take();
+
+    let popped = native.pop.borrow().clone().expect("wired");
+    popped();
+    popped();
+    fx.h.flush();
+    assert_eq!((fx.depth(), fx.path().as_str()), (2, "/settings"));
+    assert!(!fx.is_live("item 1"));
+    let moves: Vec<_> = native.take().into_iter().filter(|m| !m.starts_with("back")).collect();
+    assert_eq!(moves, Vec::<String>::new(), "the container has already popped both");
+    clear_stack_presenter();
+}
+
+/// The same back, passing the screen a surface lies over: the report that
+/// would bring the surface back is queued, and the last one, which leaves
+/// nothing presented, popped at once, ahead of it.
+#[test]
+fn regression_a_native_back_past_a_covered_surface_pops_to_the_root() {
+    let native = Native::install();
+    let fx = mounted(WIDE);
+    fx.nav.push(&SETTINGS, ());
+    fx.nav.push(&ITEM, Id(1));
+    fx.nav.push(&SETTINGS, ());
+    fx.nav.push(&SETTINGS, ());
+    fx.h.flush();
+    assert_eq!(fx.depth(), 5);
+    let popped = native.pop.borrow().clone().expect("wired");
+    // The container held the list and three settings screens.
+    for _ in 0..3 {
+        popped();
+    }
+    fx.h.flush();
+    assert_eq!((fx.depth(), fx.path().as_str()), (1, "/"));
+    assert!(fx.app.surfaces.borrow().is_empty());
     clear_stack_presenter();
 }
 

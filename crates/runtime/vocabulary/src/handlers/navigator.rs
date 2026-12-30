@@ -2428,6 +2428,7 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
         let held = guard.clone();
         let dispatch = dispatch.clone();
         let history = Rc::downgrade(&history);
+        let enclosing = enclosing_screen();
         let _back = effect(move || {
             if !can_go_back.get() {
                 drop(held.borrow_mut().take());
@@ -2436,9 +2437,14 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
             if held.borrow().is_some() {
                 return;
             }
-            let (dispatch, history) = (dispatch.clone(), history.clone());
+            let (dispatch, history, enclosing) = (dispatch.clone(), history.clone(), enclosing.clone());
             let handler = runtime_shared::system_back::add_navigator_handler(move || {
                 use runtime_shared::system_back::BackOutcome;
+                // Something is in front of the screen this sits in, so Back
+                // is that one's (`StackBackFallback::sync`).
+                if enclosing.as_ref().is_some_and(|e| !e.is_front_untracked()) {
+                    return BackOutcome::Default;
+                }
                 match history.upgrade() {
                     Some(h) if h.borrow().can_go_back() => {
                         dispatch(NavCommand::Pop);
@@ -2675,16 +2681,21 @@ impl<H: NavCaps + 'static> StackBackFallback<H> {
         let shared = self.shared.clone();
         let dispatch = self.dispatch.clone();
         let handler = add_navigator_handler(move || {
+            let Some(shared) = shared.upgrade() else { return BackOutcome::Default };
+            // This stack sits in a screen that something else is in front
+            // of: a surface over it, or the next screen. Back is theirs,
+            // though this handler is newer.
+            if shared.enclosing.as_ref().is_some_and(|e| !e.is_front_untracked()) {
+                return BackOutcome::Default;
+            }
             if locked.get() {
                 return BackOutcome::Consume;
             }
-            match shared.upgrade() {
-                Some(s) if s.stack.borrow().len() > 1 => {
-                    dispatch(NavCommand::Pop);
-                    BackOutcome::Consume
-                }
-                _ => BackOutcome::Default,
+            if shared.stack.borrow().len() > 1 {
+                dispatch(NavCommand::Pop);
+                return BackOutcome::Consume;
             }
+            BackOutcome::Default
         });
         *self.guard.borrow_mut() = Some(handler);
     }
@@ -3769,7 +3780,7 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
             };
             if let Some((set_back, set_override)) = &native {
                 set_back(behavior.back_enabled && base.back_enabled);
-                if let Some(shared) = weak.upgrade().filter(|s| s.presenting.is_some()) {
+                if let Some(shared) = weak.upgrade().filter(|s| s.presenting.is_some() || s.enclosing.is_some()) {
                     set_override(shared.back_override());
                 }
             }

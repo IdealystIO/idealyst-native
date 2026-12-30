@@ -446,9 +446,8 @@ moved on: the element it was on takes it back while it is still on screen.
 **System Back.** On Android, Back closes an open surface before it pops the
 native stack beneath, and a modal portal sends Back to its `on_back` and
 Escape to its `on_dismiss`. A portal needs an `on_dismiss` to hear either.
-Stacks register for Back in the order they mount, so a stack nested inside
-the screen *beneath* a surface pops its own screens before the surface
-closes. On iOS the swipe-back acts on the screen beneath, and popping it
+A stack nested inside the detail pops its own screens first. One nested
+inside the screen *beneath* the surface leaves Back to the surface. On iOS the swipe-back acts on the screen beneath, and popping it
 closes the surfaces over it.
 
 ---

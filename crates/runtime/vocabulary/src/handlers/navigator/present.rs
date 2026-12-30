@@ -623,8 +623,18 @@ impl<H: NavCaps + 'static> StackShared<H> {
 
     /// What system Back does while a surface is open over a native
     /// container's top screen. `None`: nothing is, and the container pops.
+    ///
+    /// A stack inside a screen beneath another stack's surface gives Back to
+    /// that surface: the platform asks the innermost container first, and it
+    /// would pop a screen the person isn't looking at. Tracked, as whether
+    /// the enclosing screen is in front changes with no change here.
     pub(super) fn back_override(&self) -> Option<Rc<dyn Fn()>> {
-        if self.current_plan().surfaces.is_empty() {
+        if self.enclosing.as_ref().is_some_and(|e| e.is_shown() && !e.is_front()) {
+            return Some(Rc::new(|| {
+                escape_dismiss::back_topmost();
+            }));
+        }
+        if self.presenting.is_none() || self.current_plan().surfaces.is_empty() {
             return None;
         }
         let front = self.stack.borrow().last().and_then(seat_id)?;
@@ -1035,15 +1045,19 @@ impl<H: NavCaps + 'static> StackShared<H> {
     /// A completed native back: the base went, and what was above it goes
     /// with it. Queued, so the driver runs it inside the flush, where a
     /// surface it brings back can mount. `false`: nothing is presented,
-    /// before or after, and the plain pop applies.
+    /// before or after, or queued, and the plain pop applies.
     pub(super) fn presented_native_pop(&self) -> bool {
         let Some(p) = &self.presenting else { return false };
-        let base = self.current_plan().base;
-        let pops = pops(self.stack.borrow().len() - base);
+        // With the queued commands applied: a native back over several
+        // screens reports each one before the flush runs any.
+        let mut after = self.projected(&[]);
+        let base = self.plan_of(&after).base;
+        let pops = pops(after.len() - base);
         let arrival = |i: usize| Arrival { more: i + 1 < pops.len(), popped_natively: i == 0, ..Arrival::default() };
-        let mut after = self.committed();
         pops.iter().for_each(|cmd| project(&mut after, cmd));
-        if p.surfaces.borrow().is_empty() && self.plan_of(&after).surfaces.is_empty() {
+        // The plain pop runs at once, so it can't pass a queued one.
+        let queued = !self.wiring().channel.queue.borrow().is_empty();
+        if !queued && p.surfaces.borrow().is_empty() && self.plan_of(&after).surfaces.is_empty() {
             return false;
         }
         // The root can't be popped, whatever is open over it.

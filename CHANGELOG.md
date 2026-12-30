@@ -50,18 +50,26 @@ releases.
     has `modal_exit_ms`; `UiLabels` gains `close` and `back`.
   - Focus returns where it was when a surface closes (web, iOS, Android,
     macOS), and Android Back goes through `on_back`.
+  - A link to a presented route puts its parent beneath it: `/projects/42`
+    opens over `/projects`, at every window width, so Back has somewhere to
+    go. Links to other routes are unchanged. See
+    [deep links](docs/deep-links.md).
   - **Breaking.** `StackNav`, `StackContext`, `StackNavigatorPrim`,
     `NativePushHandle` and `NavSyncRegistration` have new public fields, so
     code that builds one itself no longer compiles. `NavCaps` now requires
     `PortalOps`. `StackBuilder` has a new required method. Apps that use the
     navigators through their builders change nothing.
-  - Apps that present nothing see two changes: a reload of a pushed screen
-    no longer adds a browser history entry, and `active_query` is correct
-    after a pop.
+  - Apps that present nothing see three changes: a reload of a pushed screen
+    no longer adds a browser history entry, `active_query` is correct after
+    a pop, and a navigator inside a hidden screen (another tab's stack) no
+    longer takes system Back from the one in front.
   - **Release together:** the Android Kotlin runtime and native library
     changed as a pair (`restack`, `nativeBack`, `nativeBackOverride`). The
     CLI that stages the runtime has to ship with the `backend-android` and
     navigator-helper releases; a stale CLI panics on a restack.
+  - **Rebuild together:** remote bundles carry presented routes, `on_back`
+    and `show` (`CODEC_VERSION` 35, `HANDLE_CALL_LEVEL` 7). Rebuild a remote
+    bundle and the app that loads it on the same release.
 
 - **`Center`, `Spacer`, `Divider` and `Spinner` are declarative** (`idea-ui`
   major; #3887, #3888). The design tools can read them as data. Their look and
