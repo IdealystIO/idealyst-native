@@ -135,10 +135,22 @@ The `idea-ui` rows also need #4238 and #4239.
 
 ## Stays Rust
 
-A style value taken from a prop (a free width, a colour string) counts as
-Stays Rust everywhere: the format has no form for it, and no rewrite
-avoids it. That gap alone holds Surface, Grid and Skeleton, and six of the
-eight mail components.
+These can't move with the declarative form as it is today. Most wait for
+an extension that is already planned, so few are ruled out for good. Each
+component is counted once, under its main blocker; many have several.
+
+| Class | Count | Components | What would unlock it |
+|---|---|---|---|
+| Keeps its own state, or writes a `Signal` the caller passes | 26 | Breadcrumbs, Calendar, RangeCalendar, Checkbox, Radio, RadioGroup, Tabs, Pagination, TablePager, GroupToggle, Select, DatePicker, DateTimePicker, DateRangePicker, DateInput, DateTimeInput, TimeInput, Autocomplete, SidebarToggle, SidebarItem, AppFrame, Flow, ListStates, AppShell, Drawer, TabBar | declarative signals (pass 2) |
+| Needs hold of a real element: to focus it, anchor a popup to it, or handle its keys | 15 | Button, IconButton, Field, Textarea, Menu, MenuItem, SubMenu, Popover, Tooltip, HoverCard, ActionMenu, ActionMenuSurface, AdaptivePopover, ToolbarButton, ToolbarSearch | element handles as data; key actions that return an outcome (pass 2 and later) |
+| Computes a style from a prop, such as a free width, a colour or a column count | 15 | Typography, Icon, Image, Grid, Surface, Skeleton, FlowLine, EmailBody (mail), EmailContainer (mail), Section (mail), Heading (mail), Text (mail), Button (mail), Divider (mail), Spacer (mail) | style values bound to a prop |
+| Is driven by dragging, animation or measuring | 13 | Slider, Switch, Modal, Progress, Collapsible, Accordion, ColumnResizeHandle, ResizeHandle, SplitView, TabsFit, ToolbarTabs, Page, PinnedPane | drag, animation and measuring forms (pass 3 and later) |
+| Takes closures that build elements, or records that hold handlers | 13 | SegmentedControl, Alert, StandardToast, ToastCard, ToastHost, VerbTrigger, ActionMenuRow, MenuEntry, DrillSheet, WideVerbs, HeaderKept, HeaderPrimary, StackHeader | slots that take data; actions as data |
+| Places or restyles its children one by one, tables included | 10 | List, StatGrid, Table, TableRow, TableCell, TableFooter, TableGroup, TableCards, TableCardItem, TableCardRow | children as list items; table and virtualized-list primitives |
+| Draws different elements by screen size or platform | 6 | PageHeader, HeaderWayBack, HeaderTrail, ActionBar, Dialog, RailDot | a viewport condition in the format |
+
+The style-value class is Stays Rust because no rewrite avoids it. That gap
+is the only one for Grid, FlowLine and six of the eight mail components.
 
 ### idea-ui
 
