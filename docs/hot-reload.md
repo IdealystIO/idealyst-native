@@ -2301,7 +2301,11 @@ its process output as `server` lines), the dev servers, the CLI's own
 lines, the runtime-server host and sidecar builds (with cargo progress and
 diagnostics), and the host's save path (decision, overlay push, hot patch, or the respawn
 rebuild with its outcome, and the sidecar's report of applying them). The
-native targets' build crates still print plain lines; they arrive as
+cargo builds of the native targets (iOS, Android, macOS, Linux, Windows;
+first builds and rebuilds) report the same way under their target:
+`cargo_progress` (a count with no total), `diagnostic` and `output`, so a
+compile error is in the session log and in that build's `errors`. The rest
+of those build crates still prints plain lines; they arrive as
 `log`/`output` events when they go through the CLI, and anything they
 write straight to the terminal while the interactive panel is up lands in
 a log file instead — the session log until the panel starts, then the

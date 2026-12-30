@@ -5970,7 +5970,7 @@ fn initial_native_build(target: &'static str, build: impl FnOnce() -> Result<()>
         cause: dev_events::BuildCause::Initial,
     });
     let started = std::time::Instant::now();
-    let result = build();
+    let result = reporting_native_build(target, build);
     let outcome = match &result {
         Ok(()) => dev_events::BuildOutcome::Ready { gen: 1 },
         Err(e) => dev_events::BuildOutcome::Failed { error: format!("{e:#}") },
@@ -5981,6 +5981,15 @@ fn initial_native_build(target: &'static str, build: impl FnOnce() -> Result<()>
         ms: started.elapsed().as_millis() as u64,
     });
     result
+}
+
+/// Run a native target's build + launch so the cargo builds in it report
+/// to the session as `target`: rustc's errors reach the log and the
+/// build's `errors` list. Every dev path that compiles a native wrapper
+/// goes through this; without it cargo writes to the CLI's own stderr,
+/// which no session reader sees.
+fn reporting_native_build<T>(target: &str, build: impl FnOnce() -> T) -> T {
+    dev_events::process::in_build_scope(&dev_events::global(), target, build)
 }
 
 /// `--ios --gpu` / `--android --gpu` launcher: build the app on the
@@ -6056,7 +6065,7 @@ fn launch_phone_gpu(
         dev_events::global(),
         crate::dev_log::no_watch(),
         move || {
-            launch(&dir_owned, &args_owned, None)?;
+            reporting_native_build(target, || launch(&dir_owned, &args_owned, None))?;
             Ok(dev_reload::Rebuilt::Changed)
         },
     )?;
@@ -6146,7 +6155,10 @@ fn register_local_relauncher(target: &'static str, relaunch: impl Fn() -> Result
                     cause: dev_events::BuildCause::Forced,
                 });
                 let started = std::time::Instant::now();
-                let result = relaunch.lock().map_err(|_| anyhow::anyhow!("relaunch lock poisoned")).and_then(|f| (*f)());
+                let result = relaunch
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("relaunch lock poisoned"))
+                    .and_then(|f| reporting_native_build(target, || (*f)()));
                 let Ok(mut s) = state.lock() else { return };
                 let outcome = match result {
                     Ok(()) => {
@@ -6292,7 +6304,9 @@ fn launch_macos_gpu(
         dev_events::global(),
         crate::dev_log::no_watch(),
         move || {
-            build_and_swap_macos_gpu(&dir_owned, &args_owned, &children, &app_pid)?;
+            reporting_native_build("macos", || {
+                build_and_swap_macos_gpu(&dir_owned, &args_owned, &children, &app_pid)
+            })?;
             Ok(dev_reload::Rebuilt::Changed)
         },
     )?;
@@ -6842,6 +6856,22 @@ mod tests {
     fn regression_phone_gpu_log_tag_names_the_target() {
         assert_eq!(phone_gpu_tag("ios"), "dev ios");
         assert_eq!(phone_gpu_tag("android"), "dev android");
+    }
+
+    /// Regression (#4279, a failed iOS build reports only "cargo build
+    /// exited 101"): a native target's build runs in a build scope for that
+    /// target, which is what sends rustc's errors to the session.
+    #[test]
+    fn regression_4279_a_native_dev_build_reports_cargo_as_its_target() {
+        let scoped = || dev_events::process::build_scope().map(|(_, target)| target);
+        let mut during = None;
+        initial_native_build("ios", || {
+            during = scoped();
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(during.as_deref(), Some("ios"));
+        assert_eq!(scoped(), None);
     }
 
     /// An iOS `--local` session had no watcher, so a rebuild request

@@ -7,6 +7,9 @@ description = "iOS build orchestration: generates an ephemeral staticlib wrapper
 
 [dependencies]
 anyhow = "1"
+# A dev session's build reports cargo through the session's events
+# (`target_gc::run_cargo_tracked`).
+dev-events = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 toml = "0.8"

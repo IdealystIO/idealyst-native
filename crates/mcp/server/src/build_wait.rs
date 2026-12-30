@@ -393,6 +393,18 @@ fn is_queued(o: &Open) -> bool {
     !o.working && o.decision.is_none() && o.superseded == 0 && o.requests.is_empty()
 }
 
+/// A failed answer's `next`. The log filter it names has to find
+/// something: a compile failure has rustc's `error[…]` lines, while a
+/// failure with no diagnostics (a simulator that would not boot, say) has
+/// only the build's own `… failed: …` line, which need not say "error".
+fn failed_next<'a>(mut done: impl Iterator<Item = &'a Done>, cursor: u64) -> String {
+    let filter = if done.any(|d| !d.errors.is_empty()) { "error" } else { "failed" };
+    format!(
+        "fix the errors and save; then dev_session wait with after: {cursor}. The full output is in `log`: \
+         dev_session log with filter \"{filter}\" shows it"
+    )
+}
+
 fn done_json(target: &str, d: &Done) -> Value {
     let mut v = json!({
         "target": target,
@@ -652,14 +664,7 @@ impl Wait {
         } else if !pending.is_empty() {
             ("building", format!("not applied by the deadline; call dev_session wait again with request: {n}"))
         } else if failed {
-            (
-                "failed",
-                format!(
-                    "fix the errors and save; then dev_session wait with after: {}. The full output is in `log`: \
-                     dev_session log with filter \"error\" shows it",
-                    t.cursor()
-                ),
-            )
+            ("failed", failed_next(applied.iter().map(|(_, d)| *d), t.cursor()))
         } else {
             ("finished", format!("request {n} is applied; after your next save, dev_session wait with after: {}", t.cursor()))
         };
@@ -713,14 +718,7 @@ impl Wait {
             ("queued", format!("saves are queued (--no-watch); call dev_session rebuild, then dev_session wait with after: {}", t.cursor()))
         } else if !builds.is_empty() {
             if failed {
-                (
-                    "failed",
-                    format!(
-                        "fix the errors and save; then dev_session wait with after: {}. The full output is in \
-                         `log`: dev_session log with filter \"error\" shows it",
-                        t.cursor()
-                    ),
-                )
+                ("failed", failed_next(done.iter().map(|(_, d)| *d), t.cursor()))
             } else {
                 ("finished", format!("after your next save, dev_session wait with after: {}", t.cursor()))
             }
@@ -1096,6 +1094,93 @@ mod tests {
         assert!(a["next"].as_str().unwrap().contains("dev_session log"));
         assert_eq!(a["builds"][0]["errors"][0]["location"], "src/app.rs:12:9");
         assert_eq!(a["builds"][0]["error"], "cargo exited with 101");
+    }
+
+    /// Regression (#4279): a failed iOS build of `idealyst dev` answered
+    /// only "cargo build exited with exit status: 101": the wrapper's
+    /// cargo wrote rustc's errors to the CLI's stderr, so neither the log
+    /// nor the `errors` list had them. A recorded cargo message stream goes
+    /// through the iOS build's own runner, then into a wait and a log.
+    #[cfg(unix)]
+    #[test]
+    fn regression_4279_a_failed_ios_build_reports_rustc_errors() {
+        use dev_events::{PlainLines, Queue, Reporter, Sink, Verbosity};
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Clone, Default)]
+        struct Log(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Log {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        // What cargo writes for a moved `Rc`: the message on stdout, its
+        // own summary on stderr, exit 101.
+        std::fs::write(
+            dir.path().join("cargo.jsonl"),
+            concat!(
+                r#"{"reason":"compiler-message","package_id":"path+file:///p/app-main#0.1.0","message":{"level":"error","code":{"code":"E0507"},"message":"cannot move out of `counter`","rendered":"error[E0507]: cannot move out of `counter`\n --> src/app.rs:363:5\n","spans":[{"is_primary":true,"file_name":"src/app.rs","line_start":363,"column_start":5}]}}"#,
+                "\n",
+                r#"{"reason":"build-finished","success":false}"#,
+                "\n",
+            ),
+        )
+        .unwrap();
+
+        let reporter = Reporter::new();
+        let queue = Queue::new();
+        let log = Log::default();
+        reporter.add_sink(Arc::new(queue.clone()));
+        reporter.add_sink(Arc::new(PlainLines::new(log.clone(), Verbosity::Verbose)) as Arc<dyn Sink>);
+
+        reporter.emit(DevEvent::BuildStarted { target: "ios".into(), cause: BuildCause::Forced });
+        // Cargo's flags, appended by the runner, land in `$@` and are ignored.
+        let mut cargo = std::process::Command::new("sh");
+        cargo.args(["-c", "cat cargo.jsonl; echo 'error: could not compile `app-main`' 1>&2; exit 101", "sh"]);
+        let target_dir = dir.path().join("target");
+        let spec = build_ios::target_gc::BuildSpec::wrapper(&target_dir, None, false, &[]);
+        let error = dev_events::process::in_build_scope(&reporter, "ios", || {
+            build_ios::build_wrapper("build-ios", dir.path(), &mut cargo, &spec)
+        })
+        .expect_err("cargo exited 101");
+        reporter.emit(DevEvent::BuildFinished {
+            target: "ios".into(),
+            outcome: BuildOutcome::Failed { error: format!("{error:#}") },
+            ms: 10,
+        });
+
+        let mut wait = Wait::new(Some(0), false);
+        wait.snapshot_done(Instant::now());
+        queue.drain().iter().for_each(|e| wait.tracker.feed(e));
+        let answer = wait.answer(false, None);
+        assert_eq!(answer["status"], "failed", "{answer}");
+        assert_eq!(answer["builds"][0]["errors"][0]["code"], "E0507", "{answer}");
+        assert_eq!(answer["builds"][0]["errors"][0]["location"], "src/app.rs:363:5");
+        assert!(answer["next"].as_str().unwrap().contains("filter \"error\""), "{answer}");
+        let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        assert!(log.contains("error[E0507]: cannot move out of `counter`"), "{log}");
+    }
+
+    /// A failure with no rustc diagnostics must not point at a log filter
+    /// that finds nothing.
+    #[test]
+    fn a_failure_without_diagnostics_names_a_filter_that_matches_its_log_line() {
+        let failed = env(
+            33,
+            DevEvent::BuildFinished {
+                target: web(),
+                outcome: BuildOutcome::Failed { error: "simctl boot exited 148".into() },
+                ms: 10,
+            },
+        );
+        let (_, a) = run(Some(20), false, &[], &[change(30), rebuild(31), started(32), failed]);
+        assert!(a["next"].as_str().unwrap().contains("filter \"failed\""), "{a}");
     }
 
     /// With no cursor and nothing building, a wait answers `idle` after a

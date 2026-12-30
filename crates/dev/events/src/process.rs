@@ -81,6 +81,37 @@ pub fn explain_rebuilds() -> bool {
         || std::env::var_os(EXPLAIN_REBUILDS_ENV).is_some_and(|v| v == "1")
 }
 
+thread_local! {
+    static BUILD_SCOPE: std::cell::RefCell<Option<(Reporter, String)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `build` with every cargo build it starts ON THIS THREAD reported to
+/// `reporter` as `target`: the runner consults [`build_scope`] and goes
+/// through [`run_cargo`], so rustc's diagnostics reach the session.
+///
+/// A scope rather than an argument because a native dev build reaches cargo
+/// several layers down, through public option structs that carry no
+/// reporter. Outside a scope a build writes to the process's stderr as
+/// cargo does by itself. The scope nests and is restored on unwind; a build
+/// that moves cargo to another thread must scope that thread too.
+pub fn in_build_scope<T>(reporter: &Reporter, target: &str, build: impl FnOnce() -> T) -> T {
+    struct Restore(Option<(Reporter, String)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            BUILD_SCOPE.with(|s| *s.borrow_mut() = previous);
+        }
+    }
+    let scope = Some((reporter.clone(), target.to_string()));
+    let _restore = Restore(BUILD_SCOPE.with(|s| s.replace(scope)));
+    build()
+}
+
+/// The `(reporter, target)` of the [`in_build_scope`] this thread is in.
+pub fn build_scope() -> Option<(Reporter, String)> {
+    BUILD_SCOPE.with(|s| s.borrow().clone())
+}
+
 /// What a captured cargo build reported, beyond its exit status.
 #[derive(Debug, Clone, Default)]
 pub struct CargoSummary {
@@ -424,6 +455,20 @@ mod tests {
     fn the_lock_scan_reads_every_package_entry() {
         let lock = "version = 4\n\n[[package]]\nname = \"a\"\nversion = \"1.0.0\"\nsource = \"registry+x\"\n\n[[package]]\nname = \"b\"\nversion = \"0.2.1\"\ndependencies = [\n \"a\",\n]\n";
         assert_eq!(locked_packages(lock), vec![("a".into(), "1.0.0".into()), ("b".into(), "0.2.1".into())]);
+    }
+
+    #[test]
+    fn a_build_scope_nests_is_restored_on_unwind_and_stays_on_its_thread() {
+        let r = Reporter::new();
+        let target = || build_scope().map(|(_, t)| t);
+        assert_eq!(target(), None);
+        in_build_scope(&r, "ios", || {
+            let inner = std::panic::catch_unwind(|| in_build_scope(&Reporter::new(), "macos", || panic!("boom")));
+            assert!(inner.is_err());
+            assert_eq!(target().as_deref(), Some("ios"));
+            assert_eq!(std::thread::spawn(move || target()).join().unwrap(), None);
+        });
+        assert_eq!(target(), None);
     }
 
     #[test]

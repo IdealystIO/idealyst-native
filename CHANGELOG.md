@@ -8087,6 +8087,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A native target that fails to compile under `idealyst dev` now says why**
+  (`dev-events` minor, `build-ios` minor, `mcp-server` patch, `idealyst-cli`
+  patch; #4279). The iOS, Android, macOS, Linux and Windows wrapper builds
+  let cargo write rustc's errors to the CLI's own stderr, so the session's
+  `dev.log` had only `cargo build exited with exit status: 101` and
+  `dev_session` `wait` had no `errors`. They now go through the web build's
+  cargo runner: diagnostics reach the log, `wait` and `status`. A failed
+  `wait`'s `next` names a log filter that matches (`failed` when there are no
+  compile errors). New: `dev_events::process::in_build_scope`.
 - **A component whose props are its parameters keeps their docs in the
   catalog** (`runtime-macros-expand`, `mcp-server` patch; #4280). The catalog
   had only each prop's name and type, so moving a component to

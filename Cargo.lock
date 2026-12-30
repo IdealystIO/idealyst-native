@@ -2001,6 +2001,7 @@ name = "build-ios"
 version = "6.1.0"
 dependencies = [
  "anyhow",
+ "dev-events",
  "semver",
  "serde",
  "serde_json",
@@ -8213,6 +8214,7 @@ version = "11.1.0"
 dependencies = [
  "anyhow",
  "base64",
+ "build-ios",
  "chrono",
  "configure",
  "dev-events",

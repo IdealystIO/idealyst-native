@@ -415,22 +415,42 @@ pub struct CargoUnits {
     pub executable: Option<PathBuf>,
 }
 
-/// Run a cargo build with JSON messages on stdout (diagnostics still
-/// rendered to stderr, so the user sees the normal output) and collect its
-/// units. Anything on stdout that is not a cargo message is passed to
-/// STDERR: the caller's stdout may be a protocol (the MCP server's stdio).
+/// Run a cargo build and collect its units from cargo's JSON messages.
+///
+/// Inside a [`dev_events::process::in_build_scope`] (an `idealyst dev`
+/// build) the output belongs to the session: it goes through the same
+/// [`dev_events::process::run_cargo`] the web build uses, so rustc's
+/// diagnostics become events (the session's log and its `errors` list).
+///
+/// Outside one, diagnostics are rendered to stderr by cargo, so the user
+/// sees the normal output, and anything on stdout that is not a cargo
+/// message is passed to STDERR: the caller's stdout may be a protocol
+/// (the MCP server's stdio).
 pub fn run_cargo_tracked(cmd: &mut Command) -> Result<CargoUnits> {
-    cmd.arg("--message-format=json-render-diagnostics").stdout(Stdio::piped());
-    let mut child = cmd.spawn().context("failed to spawn `cargo` — is it on your PATH?")?;
-    let stdout = child.stdout.take().expect("stdout is piped");
+    const SPAWN: &str = "failed to spawn `cargo` — is it on your PATH?";
     let mut units = CargoUnits::default();
-    for line in BufReader::new(stdout).lines() {
-        let line = line.context("read cargo's output")?;
-        if !units.absorb(&line) {
-            eprintln!("{line}");
+    let status = match dev_events::process::build_scope() {
+        Some((reporter, target)) => {
+            let (status, summary) =
+                dev_events::process::run_cargo(cmd, &reporter, &target, None).context(SPAWN)?;
+            for message in &summary.unit_messages {
+                units.absorb(message);
+            }
+            status
         }
-    }
-    let status = child.wait().context("wait for cargo")?;
+        None => {
+            cmd.arg("--message-format=json-render-diagnostics").stdout(Stdio::piped());
+            let mut child = cmd.spawn().context(SPAWN)?;
+            let stdout = child.stdout.take().expect("stdout is piped");
+            for line in BufReader::new(stdout).lines() {
+                let line = line.context("read cargo's output")?;
+                if !units.absorb(&line) {
+                    eprintln!("{line}");
+                }
+            }
+            child.wait().context("wait for cargo")?
+        }
+    };
     if !status.success() {
         anyhow::bail!("cargo build exited with {status}");
     }
