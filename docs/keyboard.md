@@ -130,13 +130,44 @@ that off).
   component's own call does nothing: call it from the app.
 - For one field you hold a `Ref` to, `blur()` on its handle does the same.
 
-On iOS and Android a tap outside a field dismisses the keyboard with no call
-at all, on blank space, a `button`, a `pressable` or a `link`. A tap on
-another text field moves focus there, and one inside a
-`preserves_focus(true)` view or pressable leaves it alone: mark a send button
-or a formatting bar that works on the field being typed in. On iOS a tap on
-a `toggle`, a `slider` or a native navigation bar's button also leaves the
-keyboard up, because UIKit gives the tap to that control alone.
+## When a tap dismisses it
+
+iOS and Android behave the same, as native apps do: **pressing a control
+keeps the keyboard up**. An app that wants it gone on a press calls
+`dismiss_keyboard()` in the handler:
+
+```rust
+button(label = "Search".to_string(), on_click = move || {
+    dismiss_keyboard();
+    run_search();
+})
+```
+
+| A tap on | The keyboard |
+| --- | --- |
+| a `button`, `pressable`, `link`, a link run of a styled text, a `toggle`, a `slider` or a native navigation bar's button | stays up, and the field keeps focus |
+| blank space, on the page or in a modal, sheet or popover | is dismissed: the field loses focus |
+| another text field | stays up, and focus moves there |
+| inside a `preserves_focus(true)` view or pressable | stays up |
+
+`preserves_focus(true)` opts a region out of the blank-space dismissal: put
+it on a panel whose empty parts belong to the field being typed in, such as a
+combobox's menu or a formatting bar. A control inside it needs no mark on a
+phone. It does on web and desktop, where pressing a control can take focus.
+
+A pressable whose role is `Role::Dialog` (a modal's card, which swallows
+taps) or that is hidden from assistive technology (a backdrop's hit area)
+counts as blank space. A view that only watches touches (`on_touch`) is not a
+control either: a tap on the label of an idea-ui `Checkbox`, `Radio` or
+`Switch`, whose row is one, dismisses like blank space. A tap on the box, dot
+or track itself keeps the keyboard.
+
+The field's `on_blur` may return `BlurOutcome::Keep`, and then focus and
+keyboard stay.
+
+On web this is the browser's focus behaviour, which the framework leaves
+alone: a click or tap on blank space or on a button moves focus off the field
+in most browsers, and `preserves_focus(true)` prevents it.
 
 ## Per-backend mechanism
 

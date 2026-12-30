@@ -11,20 +11,21 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
-- **Opening the `AppShell` drawer puts the soft keyboard away, and on iOS so
-  does pressing a control** (`idea-ui-nav` and `backend-ios-mobile` minor;
-  #4314). See [`docs/keyboard.md`](docs/keyboard.md).
+- **Opening the `AppShell` drawer puts the soft keyboard away, and pressing a
+  control does not, on iOS or Android** (`idea-ui-nav`, `backend-ios-mobile`
+  and `backend-android-mobile` minor; #4314). See
+  [`docs/keyboard.md`](docs/keyboard.md).
   - The drawer takes focus off the text field that holds it, however it
     opens. `dismiss_keyboard = false` on `AppShell` turns that off.
-  - On iOS a tap on a `button`, `pressable` or `link` now takes focus off the
-    field being typed in, before its action runs, as it does on web and
-    Android. It was documented and never happened: the control's own tap
-    recognizer kept the outside-tap one from firing. Mark a control that
-    works on the field (a send button, a formatting bar) with
-    `preserves_focus(true)`.
-  - New: `dismiss_keyboard()` does the same from app code (`runtime-shared`
-    and `runtime-vocabulary` minor). A custom editor joins in with
-    `TextEntryFocus::with_blur`, as `rich-text` does (patch).
+  - On Android a tap on a `button`, `pressable`, `link`, a text's link run, a
+    toggle or a slider no longer takes focus off the field being typed in, as
+    native iOS apps behave. An app that relied on it calls
+    `dismiss_keyboard()` in the handler.
+  - A tap on blank space still dismisses, and on iOS it now does inside a
+    modal, sheet or popover too, as on Android.
+  - New: `dismiss_keyboard()` puts the keyboard away from app code
+    (`runtime-shared` and `runtime-vocabulary` minor). A custom editor joins
+    in with `TextEntryFocus::with_blur`, as `rich-text` does (patch).
 
 - **`AppShell` rules its sidebar panel off from the page** (`idea-ui-nav`
   minor, `idea-ui-layout` patch; #4311). The new `panel_edge` prop draws the
