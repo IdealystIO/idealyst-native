@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | Approved |
-| Version | 0.3.1 |
+| Status | Implementing |
+| Version | 0.3.2 |
 | Author | Adaptive presentation spec session (Opus), 2026-12-30 |
 | LumiTask | [#4302](https://lumitask.app/lumi/idealyst/t/4302) |
 | Design | Section 5, UI-1 to UI-3. [Mockups](https://claude.ai/artifact/JLoQ6YMFMCxPsohAfeh5Ak), private to Nicho |
@@ -769,7 +769,12 @@ leaving out WP-2 or WP-3 would break reload on web or Back on Android.
     `src/builders/navigator.rs`, `src/key_input.rs`,
     `src/escape_dismiss.rs`, `src/caps/`, `src/robot.rs`,
     `crates/sdk/client/navigators/stack/src/lib.rs`, `crates/dev/host-mock`,
-    their tests, `docs/primitives.md`
+    their tests, `docs/primitives.md`. Also, approved by the manager while
+    building: compile-only edits to `src/remote/{host,bundle}.rs`, the iOS
+    and Android helpers' `presenter.rs` and `tests/walker_ports.rs`;
+    `src/handlers/portal.rs`, `src/builders/portal.rs`, `src/glue.rs` and
+    `src/prims/mod.rs` for `on_back` and re-exports; one line in
+    `src/callback_guard.rs`
   - Depends on: none
   - Done when: builds, fast checks pass, T-1 to T-8 and T-10 pass, and T-9's
     unit half passes
@@ -963,3 +968,5 @@ No open questions.
 - 0.3.1 2026-12-30: Q-1 to Q-6 settled as D-13 to D-18; Nicho approved the
   edits. BR-12, BR-17, API-2, API-4, API-7, 4.1, T-4 and WP-1, WP-3 and WP-4
   follow them.
+- 0.3.2 2026-12-30: WP-1 done (25d730997); its extra files added to its Owns.
+  Status Implementing.
