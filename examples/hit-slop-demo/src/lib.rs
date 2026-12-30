@@ -237,6 +237,9 @@ stylesheet! {
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
             justify_content: JustifyContent::SpaceBetween,
+            // The rows overflow the list, which would otherwise squash them
+            // until no tap area is left above or below a button.
+            flex_shrink: 0.0,
             height: 56.0,
             padding_horizontal: t.spacing.md(),
             border_bottom_width: 1.0,
@@ -675,7 +678,7 @@ fn TextFields() -> Element {
     ui! {
         Section(
             title = "7. Text field and area",
-            steps = "Both have 12 pt of slop. Press 5 pt above the field: it takes focus, the keyboard comes up and stays up when you lift. Same for the area. Press the button below (with a field focused): it fires and the keyboard closes.",
+            steps = "Both have 12 pt of slop. Press 5 pt above the field: it takes focus, the keyboard comes up and stays up when you lift. Same for the area. Press the button below (with a field focused): it fires and the keyboard stays up. Press empty space: it closes.",
         ) {
             text_input(
                 style = TextField(),
