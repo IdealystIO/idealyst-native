@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | Review |
-| Version | 0.1.0 |
+| Status | Approved |
+| Version | 0.2.0 |
 | Author | Adaptive presentation spec session (Opus), 2026-12-30 |
 | LumiTask | [#4302](https://lumitask.app/lumi/idealyst/t/4302) |
 | Design | Pending design (UI-1 to UI-3) |
@@ -695,6 +695,8 @@ says a device is free.
   detail shows as a page until the app starts. By: author.
 - **D-11** Escape closes the whole surface and Back goes one step. Why:
   that is what dialogs and browsers each do. By: author.
+- **D-12** The spec is approved; the design pass and WP-1 start. By:
+  Nicho, 2026-12-30, chose "Approve, start design pass".
 
 No open questions.
 
@@ -717,3 +719,4 @@ No open questions.
 
 - 0.1.0 2026-12-30: first draft, with Nicho's answers on phones, threshold,
   links and row to row.
+- 0.2.0 2026-12-30: approved by Nicho (D-12).
