@@ -1319,6 +1319,9 @@ pub(crate) fn emit_sheet_expr(decl: &StyleSheetDecl) -> TokenStream2 {
 ///    - `padding_vertical: V` → `padding_top` + `padding_bottom`
 ///    Same for `margin`, `border_radius`, `border_width`,
 ///    `border_color`.
+///
+/// `hit_slop` fans out to the four `hit_slop_*` sides, with
+/// `hit_slop_horizontal` and `hit_slop_vertical` for two.
 fn emit_rules_struct(rules: &RulesBlock) -> TokenStream2 {
     let mut field_assignments: Vec<TokenStream2> = Vec::new();
     for (name, value) in &rules.fields {
@@ -1393,6 +1396,20 @@ fn expand_field(name: &Ident, value: &Expr) -> Vec<(Ident, TokenStream2)> {
             (mk("border_right_color"), v.clone()),
             (mk("border_bottom_color"), v.clone()),
             (mk("border_left_color"), v),
+        ],
+        "hit_slop" => vec![
+            (mk("hit_slop_top"), v.clone()),
+            (mk("hit_slop_right"), v.clone()),
+            (mk("hit_slop_bottom"), v.clone()),
+            (mk("hit_slop_left"), v),
+        ],
+        "hit_slop_horizontal" => vec![
+            (mk("hit_slop_left"), v.clone()),
+            (mk("hit_slop_right"), v),
+        ],
+        "hit_slop_vertical" => vec![
+            (mk("hit_slop_top"), v.clone()),
+            (mk("hit_slop_bottom"), v),
         ],
         _ => vec![(name.clone(), v)],
     }
@@ -1982,6 +1999,29 @@ mod tests {
     fn expand(input: TokenStream2) -> syn::File {
         let decl: StyleSheetDecl = syn::parse2(input).expect("parse stylesheet");
         syn::parse2(emit(decl, 0)).expect("expansion is a list of items")
+    }
+
+    /// The fields `expand_field` sets for a shorthand, sorted.
+    fn fanout(name: &str) -> Vec<String> {
+        let value: Expr = syn::parse_quote!(8.0);
+        let mut fields: Vec<String> = expand_field(&Ident::new(name, proc_macro2::Span::call_site()), &value)
+            .into_iter()
+            .map(|(f, _)| f.to_string())
+            .collect();
+        fields.sort();
+        fields
+    }
+
+    /// The hit-slop shorthands fan out to their sides, as the other two
+    /// shorthand lists (the declarative lowering and the design model)
+    /// are tested to.
+    #[test]
+    fn hit_slop_shorthands_fan_out_to_their_sides() {
+        assert_eq!(fanout("hit_slop"), ["hit_slop_bottom", "hit_slop_left", "hit_slop_right", "hit_slop_top"]);
+        assert_eq!(fanout("hit_slop_horizontal"), ["hit_slop_left", "hit_slop_right"]);
+        assert_eq!(fanout("hit_slop_vertical"), ["hit_slop_bottom", "hit_slop_top"]);
+        assert_eq!(fanout("hit_slop_top"), ["hit_slop_top"]);
+        assert_eq!(fanout("min_hit_size"), ["min_hit_size"]);
     }
 
     fn has_doc(attrs: &[Attribute], needle: &str) -> bool {

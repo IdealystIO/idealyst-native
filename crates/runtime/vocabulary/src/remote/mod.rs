@@ -149,7 +149,11 @@ pub mod wasm;
 ///   [`Node::Link`], [`Node::Slider`], [`Node::ActivityIndicator`],
 ///   [`Node::TextArea`], [`Node::ScrollView`], [`Node::Presence`],
 ///   [`Node::Portal`] and [`Node::Virtualizer`]; [`A11y`] carries `live`.
-pub const CODEC_VERSION: u32 = 33;
+/// - 34: [`StyleRules`](runtime_shared::StyleRules) carries `hit_slop_top`,
+///   `hit_slop_right`, `hit_slop_bottom`, `hit_slop_left` and
+///   `min_hit_size`, right after `pointer_events` (a style crosses by
+///   position).
+pub const CODEC_VERSION: u32 = 34;
 
 /// A bundle-side callback id. Local to one bundle: a host serving several
 /// bundles holds one [`host::Link`] per bundle.

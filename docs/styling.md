@@ -901,6 +901,78 @@ container's placement layout on every native backend, never in place
 of it — the placement's `justify_content` / size would otherwise be
 reset and a `Bottom` overlay would land at the top.
 
+### `hit_slop` — a tap area past the box
+
+A control smaller than a fingertip is easy to miss. `hit_slop_top`,
+`hit_slop_right`, `hit_slop_bottom`, `hit_slop_left` and `min_hit_size`
+(each a `Length`, unset by default) make its tap area reach past its box
+without growing the box. They never change layout, painting, scroll
+extents, accessibility frames or `on_layout` reports; they only decide
+which view a press that lands just outside a box goes to.
+
+```rust
+stylesheet! {
+    pub Chip<IdeaThemeRef> {
+        base(t) {
+            hit_slop: 8.0,              // all four sides
+            hit_slop_horizontal: 12.0,  // left and right
+            min_hit_size: 44.0,         // at least 44 x 44, whatever the box is
+        }
+    }
+}
+```
+
+`hit_slop` sets four sides, `hit_slop_horizontal` and `hit_slop_vertical`
+two; each side and `min_hit_size` can be set alone. They work in every sheet
+macro, declarative component and design file, with tokens and breakpoints.
+
+The rules are the same on every backend that acts on them:
+
+- **Reach.** On each side the tap area reaches past the box by the larger of
+  that side's `hit_slop_*` and half of what the box lacks of `min_hit_size`
+  on that axis, at least 0 and at most 64 px. Only absolute lengths count:
+  `Percent`, `Auto`, `FitContent` and `Full` are 0.
+- **A press owner** acts on a press: a pressable, button, link, toggle,
+  slider, text field or area, focusable view, or a view with `on_touch`.
+  Only a press owner's slop counts. The **owner at a point** is the nearest
+  press owner at or above whatever an ordinary hit test finds there.
+- **Own box first.** A view's own box beats another view's slop. If the
+  point has an owner, slop applies only to views inside that owner, so a
+  small button inside a pressable row beats the row. Text, images and plain
+  views don't block slop.
+- **Nearest wins.** Where several tap areas cover the point, the view whose
+  box is nearest wins, so a gap between two controls splits down the middle.
+  An equal distance goes to the box with the smaller top, then the smaller
+  left. If the nearest can't take the press, the next nearest is tried.
+- **Clipping.** Slop reaches past ancestors that don't clip and never
+  outside one that does (`overflow: hidden`, any scroller's viewport). The
+  view's own `overflow` doesn't limit its slop.
+- **Probe point.** A slop press counts as a press at the touch point moved
+  into the view's box, a quarter of the shorter side in from the edges. If
+  the owner there isn't the view (something covers it, `pointer_events:
+  None` lets the press through, a nested control sits there), the view gets
+  no slop press.
+- **Layers.** Slop stays within the app's root or one portal's content.
+  Pressing beside a popover dismisses it, however much slop its edge
+  buttons have.
+- **The press** then behaves as one on the box: pressed state, focus,
+  press-down activation, long press, a scroll that starts there, a disabled
+  control staying inert. `TouchEvent` positions report where the finger is,
+  so view-local ones can fall outside the box. Only the primary press uses
+  slop, from a finger, pen or mouse; hover, wheel and secondary presses use
+  the box. It does nothing on a slider, a scroller or embedded content (web
+  view, video, canvas). The decision is made once, when the press begins.
+
+The decision is `runtime_shared::touch::hit_slop::resolve`, over a
+backend's view tree (`HitSlopTree`), with `HitSlop::of(&rules)` reading the
+style; it is pure Rust, so every backend decides the same way.
+
+At this version no backend acts on the fields: they are in `StyleRules`,
+the style cache key, the dev wire and the remote codec, and every backend
+ignores them, so a press lands on the box as before. Web, iOS and Android
+are next; macOS and the GPU, CPU, Windows and Linux backends come later
+(LumiTask #4298), and `roku`, `terminal` and email have no touch.
+
 ### `z_index` — sibling stacking
 
 `StyleRules::z_index: Option<i32>` orders a node among its SIBLINGS.

@@ -1843,6 +1843,18 @@ pub struct WireStyleRules {
     pub user_select: Option<WireUserSelect>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pointer_events: Option<WirePointerEvents>,
+    /// Tap-area reach past the box and its minimum size: `hit_slop_*` and
+    /// `min_hit_size` of `StyleRules`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit_slop_top: Option<WireLength>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit_slop_right: Option<WireLength>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit_slop_bottom: Option<WireLength>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit_slop_left: Option<WireLength>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_hit_size: Option<WireLength>,
 
     // Transitions: one per animatable property, as in `StyleRules`.
     #[serde(default, skip_serializing_if = "Option::is_none")]

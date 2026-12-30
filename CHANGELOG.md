@@ -2757,6 +2757,23 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Style fields for a tap area past the box** (`runtime-shared`,
+  `runtime-core`, `runtime-vocabulary`, `runtime-macros-expand`,
+  `runtime-macros-declarative`, `design-model`, `wire`, `dev-client`,
+  `dev-server`: minor; #3956). `StyleRules` gains `hit_slop_top`,
+  `hit_slop_right`, `hit_slop_bottom`, `hit_slop_left` and `min_hit_size`
+  (`Length`s, unset by default), and `stylesheet!`, declarative components
+  and design files take the shorthands `hit_slop`, `hit_slop_horizontal` and
+  `hit_slop_vertical`. They never change layout, painting or scroll extents.
+  `runtime_shared::touch::hit_slop` holds the press decision every backend
+  will share (`HitSlop::of`, `probe_point`, `resolve` over a `HitSlopTree`).
+  No backend acts on the fields yet, so a press still lands on the box; web,
+  iOS and Android follow. The remote codec carries the fields
+  (`CODEC_VERSION` 34: rebuild remote bundles); the wire protocol version is
+  unchanged, an older peer decodes the style without them. *Migration:* add
+  the five fields (or `..Default::default()`) to an exhaustive `StyleRules`
+  literal or destructure. [Styling](docs/styling.md).
+
 - **A phone `PageHeader` can draw its primary as a bare glyph**
   (`idea-ui-layout`; #4276). `install_layout_defaults(LayoutDefaults {
   phone_primary: PhonePrimary::Bare })` sets it for the app, and

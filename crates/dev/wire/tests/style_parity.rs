@@ -186,6 +186,11 @@ fn every_property_set() -> StyleRules {
         cursor: Some(Cursor::Pointer),
         user_select: Some(UserSelect::None),
         pointer_events: Some(PointerEvents::None),
+        hit_slop_top: px(1.5),
+        hit_slop_right: px(2.5),
+        hit_slop_bottom: px(3.5),
+        hit_slop_left: px(4.5),
+        min_hit_size: px(5.5),
 
         background_transition: t(100),
         color_transition: t(101),
@@ -333,6 +338,11 @@ fn every_enum_variant_maps_to_its_twin() {
     }
     sweep!(user_select: UserSelect::Auto, UserSelect::None, UserSelect::Text, UserSelect::All);
     sweep!(pointer_events: PointerEvents::Auto, PointerEvents::None);
+    sweep!(hit_slop_top: Tokenized::Literal(Length::Px(6.0)), Tokenized::Literal(Length::Percent(50.0)), Tokenized::Literal(Length::Auto));
+    sweep!(hit_slop_right: Tokenized::Literal(Length::Px(6.0)), Tokenized::Literal(Length::Percent(50.0)), Tokenized::Literal(Length::Auto));
+    sweep!(hit_slop_bottom: Tokenized::Literal(Length::Px(6.0)), Tokenized::Literal(Length::Percent(50.0)), Tokenized::Literal(Length::Auto));
+    sweep!(hit_slop_left: Tokenized::Literal(Length::Px(6.0)), Tokenized::Literal(Length::Percent(50.0)), Tokenized::Literal(Length::Auto));
+    sweep!(min_hit_size: Tokenized::Literal(Length::Px(6.0)), Tokenized::Literal(Length::Percent(50.0)), Tokenized::Literal(Length::Auto));
     sweep!(grid_row: GridPlacement::Line(-1), GridPlacement::Lines(1, 3));
     sweep!(underline: false, true);
     sweep!(strikethrough: false, true);

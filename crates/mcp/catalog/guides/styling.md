@@ -226,6 +226,8 @@ Every `stylesheet!` rule body sets fields of `idealyst::StyleRules`. All fields 
 
 **Interaction**: `cursor` and `user_select` (desktop/web; touch backends no-op — to make a `text` selectable, including on Android and iOS, use `text(selectable = true)`), and `pointer_events` (every backend: `None` passes taps through to what is underneath).
 
+**Tap area**: `hit_slop_top`, `hit_slop_right`, `hit_slop_bottom`, `hit_slop_left` and `min_hit_size` (`Length`s; shorthands `hit_slop`, `hit_slop_horizontal`, `hit_slop_vertical`) make a control's tap area reach past its box without changing layout, painting or scroll extents: a press that lands just outside the box goes to the nearest press owner (pressable, button, link, toggle, text field, view with `on_touch`) whose tap area covers it. Each side reaches by the larger of its `hit_slop_*` and half of what the box lacks of `min_hit_size`, at most 64 px; only `Px` counts. A view's own box beats another view's slop, a small button inside a pressable row beats the row, slop never reaches outside a clipping ancestor (`overflow: Hidden`, a scroller's viewport) or another layer (a popover), and it applies only where the owner at the press point inside the box is the view itself (something covering it blocks it). It does nothing on sliders, scrollers or embedded content. No backend acts on these fields at this version: a press lands on the box as before.
+
 Key enums (defaults marked):
 
 - `Length`: `Px(f32)`, `Percent(f32)`, `Auto` — bare `16` / `16.0` coerce to `Px`; `Length::pct(50.0)` for percent.

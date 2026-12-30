@@ -167,6 +167,12 @@ fn maximal_rules() -> StyleRules {
         cursor: Some(Cursor::Grabbing),
         user_select: Some(UserSelect::None),
         pointer_events: Some(PointerEvents::None),
+        // `rules_to_css` writes no hit-slop declarations yet: left unset so the golden is unchanged.
+        hit_slop_top: None,
+        hit_slop_right: None,
+        hit_slop_bottom: None,
+        hit_slop_left: None,
+        min_hit_size: None,
         border_style: Some(BorderStyle::Dashed),
         z_index: Some(6),
         background_transition: tr(100, Easing::Linear),

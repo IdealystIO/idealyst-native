@@ -519,3 +519,56 @@ fn styles_are_shared_only_where_closures_need_them() {
     };
     assert_eq!(shared(plain.clone()), crate::value::tokens(&syn::parse2::<syn::ItemFn>(plain).unwrap()));
 }
+
+/// The hit-slop shorthands lower to their sides, and the shorthand tables
+/// of this crate and of the design model name the same fields (the macro's
+/// own `expand_field` is pinned in `runtime-macros-expand`).
+#[test]
+fn hit_slop_shorthands_lower_to_their_sides() {
+    let out = sheets(quote! {
+        pub Chip<AppTokens> {
+            slot root {
+                base(t) {
+                    hit_slop: 8.0,
+                    hit_slop_horizontal: t.spacing.sm(),
+                    hit_slop_top: 2.0,
+                    min_hit_size: 44.0,
+                }
+            }
+        }
+    });
+    // `hit_slop_horizontal` wins over `hit_slop` on its sides; a side set
+    // alone wins over both.
+    let base = &out["sheets"]["root"]["base"];
+    assert_eq!(base["hit_slop_bottom"], json!({"px": 8}));
+    assert_eq!(base["hit_slop_top"], json!({"px": 2}));
+    assert_eq!(base["hit_slop_left"], json!({"token": "spacing-sm"}));
+    assert_eq!(base["hit_slop_right"], json!({"token": "spacing-sm"}));
+    assert_eq!(base["min_hit_size"], json!({"px": 44}));
+    assert!(base.get("hit_slop").is_none() && base.get("hit_slop_horizontal").is_none());
+}
+
+#[test]
+fn the_shorthand_tables_agree_on_every_shorthand() {
+    use super::rules::SHORTHANDS as HERE;
+    use design_model::v3::def::SHORTHANDS as MODEL;
+    let sorted = |fields: &[&str]| {
+        let mut f: Vec<String> = fields.iter().map(|s| s.to_string()).collect();
+        f.sort();
+        f
+    };
+    let names = |t: &[(&str, &[&str])]| {
+        let mut n: Vec<String> = t.iter().map(|(s, _)| s.to_string()).collect();
+        n.sort();
+        n
+    };
+    assert_eq!(names(HERE), names(MODEL));
+    for (short, fields) in HERE {
+        let (_, model) = MODEL.iter().find(|(s, _)| s == short).expect("listed in both");
+        assert_eq!(sorted(fields), sorted(model), "{short}");
+    }
+    let hit = |short: &str| sorted(HERE.iter().find(|(s, _)| *s == short).unwrap().1);
+    assert_eq!(hit("hit_slop"), sorted(&["hit_slop_top", "hit_slop_right", "hit_slop_bottom", "hit_slop_left"]));
+    assert_eq!(hit("hit_slop_horizontal"), sorted(&["hit_slop_left", "hit_slop_right"]));
+    assert_eq!(hit("hit_slop_vertical"), sorted(&["hit_slop_top", "hit_slop_bottom"]));
+}

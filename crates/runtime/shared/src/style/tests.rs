@@ -1890,6 +1890,11 @@ fn clone_round_trips_a_fully_populated_struct() {
         cursor: Some(Cursor::Help),
         user_select: Some(UserSelect::Text),
         pointer_events: Some(PointerEvents::None),
+        hit_slop_top: Some(Length::Px(1.5).into()),
+        hit_slop_right: Some(Length::Px(2.5).into()),
+        hit_slop_bottom: Some(Length::Px(3.5).into()),
+        hit_slop_left: Some(Length::Px(4.5).into()),
+        min_hit_size: Some(Length::Px(5.5).into()),
         border_style: Some(BorderStyle::Dotted),
         z_index: Some(9),
     };
@@ -3094,4 +3099,58 @@ fn resolve_viewport_units_covers_fields_transforms_and_tokens() {
     assert_eq!(out.transform, Some(vec![Transform::TranslateY(Length::Px(100.0))]));
     assert_eq!(out.transform_origin, Some((Length::Px(100.0), Length::Percent(50.0))));
     assert!(!StyleRules::default().has_viewport_units());
+}
+
+// --- Hit slop fields -------------------------------------------------------
+
+fn slop_rules(top: f32) -> StyleRules {
+    StyleRules {
+        hit_slop_top: Some(Length::Px(top).into()),
+        min_hit_size: Some(Length::Px(44.0).into()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn hit_slop_fields_default_to_unset() {
+    let r = StyleRules::default();
+    assert!(r.hit_slop_top.is_none() && r.hit_slop_right.is_none());
+    assert!(r.hit_slop_bottom.is_none() && r.hit_slop_left.is_none() && r.min_hit_size.is_none());
+}
+
+#[test]
+fn merge_overlays_hit_slop_fields_per_field() {
+    let base = slop_rules(4.0);
+    let over = StyleRules { hit_slop_top: Some(Length::Px(9.0).into()), ..Default::default() };
+    let merged = base.merge(&over);
+    assert_eq!(merged.hit_slop_top, Some(Length::Px(9.0).into()));
+    assert_eq!(merged.min_hit_size, Some(Length::Px(44.0).into()), "an unset field keeps the base");
+}
+
+#[test]
+fn content_key_distinguishes_every_hit_slop_field() {
+    let none = StyleRules::default().content_key();
+    let mut seen = vec![none.clone()];
+    let px = |v: f32| Some(Tokenized::Literal(Length::Px(v)));
+    let variants = [
+        StyleRules { hit_slop_top: px(5.0), ..Default::default() },
+        StyleRules { hit_slop_right: px(5.0), ..Default::default() },
+        StyleRules { hit_slop_bottom: px(5.0), ..Default::default() },
+        StyleRules { hit_slop_left: px(5.0), ..Default::default() },
+        StyleRules { min_hit_size: px(5.0), ..Default::default() },
+        StyleRules { min_hit_size: px(6.0), ..Default::default() },
+    ];
+    for v in variants {
+        let k = v.content_key();
+        assert!(!seen.contains(&k), "{k}");
+        seen.push(k);
+    }
+}
+
+#[test]
+fn viewport_units_in_hit_slop_resolve_to_px() {
+    let r = StyleRules { hit_slop_left: Some(Length::Vw(10.0).into()), ..Default::default() };
+    assert!(r.has_viewport_units());
+    let fixed = r.resolve_viewport_units(400.0, 800.0);
+    assert_eq!(fixed.hit_slop_left, Some(Length::Px(40.0).into()));
 }

@@ -48,6 +48,9 @@ pub const SHORTHANDS: &[(&str, &[&str])] = &[
     ),
     ("border_width", &["border_top_width", "border_right_width", "border_bottom_width", "border_left_width"]),
     ("border_color", &["border_top_color", "border_right_color", "border_bottom_color", "border_left_color"]),
+    ("hit_slop", &["hit_slop_top", "hit_slop_right", "hit_slop_bottom", "hit_slop_left"]),
+    ("hit_slop_horizontal", &["hit_slop_left", "hit_slop_right"]),
+    ("hit_slop_vertical", &["hit_slop_top", "hit_slop_bottom"]),
 ];
 
 /// The fields `name` sets: itself, or a shorthand's fields.

@@ -299,6 +299,34 @@
       "kind": "named",
       "name": "Transition"
     },
+    "hit_slop_bottom": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "hit_slop_left": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "hit_slop_right": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
+    "hit_slop_top": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
+    },
     "justify_content": {
       "kind": "named",
       "name": "JustifyContent"
@@ -408,6 +436,13 @@
     "min_height_transition": {
       "kind": "named",
       "name": "Transition"
+    },
+    "min_hit_size": {
+      "kind": "tokenized",
+      "of": {
+        "kind": "named",
+        "name": "Length"
+      }
     },
     "min_width": {
       "kind": "tokenized",

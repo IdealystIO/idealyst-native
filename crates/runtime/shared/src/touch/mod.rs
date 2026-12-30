@@ -72,6 +72,7 @@
 //! [`CLAIMED`]: TouchResponse::CLAIMED
 //! [`OBSERVED`]: TouchResponse::OBSERVED
 
+pub mod hit_slop;
 pub mod recognizer;
 pub mod recognizers;
 pub mod router;

@@ -2092,6 +2092,23 @@ pub struct StyleRules {
     /// [`PointerEvents::None`] on a decorative overlay (e.g. a drag preview) so
     /// it doesn't swallow the clicks/drags meant for the content beneath.
     pub pointer_events: Option<PointerEvents>,
+    /// How far the tap area reaches past the box on each side, in absolute
+    /// lengths (`Percent`, `Auto`, `FitContent` and `Full` count as 0).
+    /// The reach never changes layout, painting or scroll extents; it only
+    /// decides which view a press that lands just outside it goes to. See
+    /// [`crate::touch::hit_slop`] for the rules and `docs/styling.md`.
+    pub hit_slop_top: Option<Tokenized<Length>>,
+    /// See [`StyleRules::hit_slop_top`].
+    pub hit_slop_right: Option<Tokenized<Length>>,
+    /// See [`StyleRules::hit_slop_top`].
+    pub hit_slop_bottom: Option<Tokenized<Length>>,
+    /// See [`StyleRules::hit_slop_top`].
+    pub hit_slop_left: Option<Tokenized<Length>>,
+    /// The size the tap area is at least, per axis, without moving the
+    /// box: a box smaller than this on an axis gets half of the shortfall
+    /// on each side of it. Combined with the `hit_slop_*` sides by taking
+    /// the larger on each side. See [`StyleRules::hit_slop_top`].
+    pub min_hit_size: Option<Tokenized<Length>>,
 
     // --- Transitions ---
     // One per animatable property. Set via `transitions { ... }` in
@@ -2233,6 +2250,11 @@ impl Clone for StyleRules {
             cursor: self.cursor.clone(),
             user_select: self.user_select.clone(),
             pointer_events: self.pointer_events.clone(),
+            hit_slop_top: self.hit_slop_top.clone(),
+            hit_slop_right: self.hit_slop_right.clone(),
+            hit_slop_bottom: self.hit_slop_bottom.clone(),
+            hit_slop_left: self.hit_slop_left.clone(),
+            min_hit_size: self.min_hit_size.clone(),
             background_transition: self.background_transition.clone(),
             color_transition: self.color_transition.clone(),
             caret_color_transition: self.caret_color_transition.clone(),
@@ -2302,6 +2324,7 @@ macro_rules! with_style_rule_fields {
                 background_gradient,
                 transform, transform_origin,
                 cursor, user_select, pointer_events,
+                hit_slop_top, hit_slop_right, hit_slop_bottom, hit_slop_left, min_hit_size,
             ]
             [
                 background_transition, color_transition, caret_color_transition,
@@ -2373,6 +2396,8 @@ macro_rules! for_each_length_field {
         $m!(border_top_left_radius); $m!(border_top_right_radius);
         $m!(border_bottom_left_radius); $m!(border_bottom_right_radius);
         $m!(top); $m!(right); $m!(bottom); $m!(left);
+        $m!(hit_slop_top); $m!(hit_slop_right); $m!(hit_slop_bottom); $m!(hit_slop_left);
+        $m!(min_hit_size);
     };
 }
 
@@ -2810,6 +2835,11 @@ impl StyleRules {
         write_enum(&mut s, "cur", self.cursor.map(|x| x as u8));
         write_enum(&mut s, "usel", self.user_select.map(|x| x as u8));
         write_enum(&mut s, "pev", self.pointer_events.map(|x| x as u8));
+        write_tokenized_length(&mut s, "hst", &self.hit_slop_top);
+        write_tokenized_length(&mut s, "hsr", &self.hit_slop_right);
+        write_tokenized_length(&mut s, "hsb", &self.hit_slop_bottom);
+        write_tokenized_length(&mut s, "hsl", &self.hit_slop_left);
+        write_tokenized_length(&mut s, "mhs", &self.min_hit_size);
 
         // Transitions — one labeled segment per animatable property.
         // Inactive (None) transitions write an empty value so the
