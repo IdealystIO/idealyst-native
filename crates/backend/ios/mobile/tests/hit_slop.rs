@@ -6,8 +6,9 @@
 //! What a test process can't do is send UIKit a real touch (`UITouch` and
 //! `UIEvent` have no public constructors with a phase and location), so
 //! this drives the one thing slop changes, `hitTest:withEvent:` from the
-//! window down, with a bare `UIEvent` (type `UIEventTypeTouches`, no
-//! buttons) standing for a press and a nil event for everything else.
+//! window down, with a `UIEvent` subclass whose `type` is
+//! `UIEventTypeTouches` (a bare `UIEvent` answers -1) standing for a press
+//! and a nil event for everything else.
 //!
 //! # T-14: the checklist that needs a finger
 //!
@@ -68,12 +69,35 @@ mod imp {
 
     use backend_ios::{IosBackend, IosNode};
     use objc2::rc::Retained;
-    use objc2::{msg_send, msg_send_id};
+    use objc2::{declare_class, msg_send, msg_send_id, mutability, ClassType, DeclaredClass};
     use objc2_foundation::{CGPoint, CGRect, CGSize, MainThreadMarker};
     use objc2_ui_kit::{UIEvent, UIView, UIWindow};
     use runtime_shared::accessibility::AccessibilityProps;
     use runtime_shared::{Length, StyleRules};
     use runtime_vocabulary::caps::{PressableOps, StyleOps, ViewOps};
+
+    /// `UIEventTypeTouches`, the `type` of UIKit's own touch events.
+    const TOUCHES: isize = 0;
+
+    declare_class!(
+        /// The event of a touch, as far as `hitTest:withEvent:` can tell.
+        struct TouchesEvent;
+
+        unsafe impl ClassType for TouchesEvent {
+            type Super = UIEvent;
+            type Mutability = mutability::MainThreadOnly;
+            const NAME: &'static str = "IdealystHitSlopTestTouchesEvent";
+        }
+
+        impl DeclaredClass for TouchesEvent {}
+
+        unsafe impl TouchesEvent {
+            #[method(type)]
+            fn event_type(&self) -> isize {
+                TOUCHES
+            }
+        }
+    );
 
     fn frame(x: f64, y: f64, w: f64, h: f64) -> CGRect {
         CGRect { origin: CGPoint { x, y }, size: CGSize { width: w, height: h } }
@@ -93,7 +117,7 @@ mod imp {
         window: Retained<UIWindow>,
         _root_node: IosNode,
         root: Retained<UIView>,
-        press: Retained<UIEvent>,
+        press: Retained<TouchesEvent>,
     }
 
     fn scene(mtm: MainThreadMarker, backend: &mut IosBackend) -> Scene {
@@ -105,7 +129,7 @@ mod imp {
             unsafe { Retained::retain(root_node.as_view() as *const UIView as *mut UIView) }.expect("retain");
         let _: () = unsafe { msg_send![&*root, setFrame: frame(0.0, 0.0, 400.0, 800.0)] };
         let _: () = unsafe { msg_send![&window, addSubview: &*root] };
-        let press: Retained<UIEvent> = unsafe { msg_send_id![mtm.alloc::<UIEvent>(), init] };
+        let press: Retained<TouchesEvent> = unsafe { msg_send_id![mtm.alloc::<TouchesEvent>(), init] };
         Scene { window, _root_node: root_node, root, press }
     }
 
