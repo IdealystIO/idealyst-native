@@ -8032,6 +8032,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A `Select` or `Autocomplete` with live `options` no longer logs a
+  `staged-read` warning as it mounts** (`idea-ui` patch; #4196). It published
+  the rows it had just started with a second time, so a debug build warned
+  about the trigger label's read and every reader of the list ran twice.
+
 - **A drag that a view claims no longer presses the pressable around it
   on web** (`backend-web` patch; #3951). The release's `click` bubbled to
   an enclosing `pressable`, so every drag of a resizable `SplitView`'s

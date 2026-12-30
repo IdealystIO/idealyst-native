@@ -464,12 +464,22 @@ impl std::ops::Deref for OptionList {
 /// reader in one pass sees the same snapshot. A static list gets a signal
 /// nothing writes; a live one gets a scope-owned effect that republishes
 /// each change. Must run in a component body (the effect's owner).
+///
+/// The effect's first run only subscribes: the signal already holds those
+/// rows. Publishing them again would stage a write (a new `Rc` is a new
+/// value), so the trigger label's build-time read would log
+/// `idealyst[staged-read]` and every reader would run twice at mount.
 pub(crate) fn live_options(
     options: Reactive<Vec<SelectOption>>,
 ) -> runtime_core::ReadSignal<OptionList> {
     let list = signal(OptionList(Rc::new(options.get_untracked())));
     if !options.is_static() {
-        options.bind(move |v| list.set(OptionList(Rc::new(v))));
+        let mut seeded = true;
+        options.bind(move |v| {
+            if !std::mem::take(&mut seeded) {
+                list.set(OptionList(Rc::new(v)));
+            }
+        });
     }
     list.read_only()
 }
