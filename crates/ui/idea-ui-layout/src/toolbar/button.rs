@@ -5,22 +5,11 @@ use std::rc::Rc;
 
 use idea_ui::{tone, variant, Button, IconButton};
 use runtime_core::{
-    component, rx, stylesheet, ui, AlignItems, Element, FlexDirection, FontWeight, IconData, IdealystSchema,
+    component, component_styles, rx, stylesheet, ui, AlignItems, Element, FlexDirection, FontWeight, IconData, IdealystSchema,
     JustifyContent, Length, PointerEvents, Position, PressableHandle, Reactive, Ref,
 };
 
 use crate::width::is_phone;
-
-/// The "something is on" dot over the glyph, in px.
-const BADGE_PX: f32 = 8.0;
-
-/// A compact button's count badge: its height, and its least width (a
-/// circle round one digit), in px.
-const COUNT_BADGE_PX: f32 = 16.0;
-/// How far the count badge stands out past the glyph's corner, in px.
-const COUNT_BADGE_OVERHANG_PX: f32 = 6.0;
-/// The count badge's digits, in px.
-const COUNT_BADGE_TEXT_PX: f32 = 11.0;
 
 #[runtime_core::props]
 #[derive(IdealystSchema)]
@@ -150,44 +139,39 @@ pub fn ToolbarButton(props: &ToolbarButtonProps) -> Element {
     }
 }
 
-#[runtime_core::props]
-#[derive(IdealystSchema)]
-pub(super) struct BadgeDotProps {
-    /// Whether the dot shows.
-    pub on: bool,
-}
-
-impl Default for BadgeDotProps {
-    fn default() -> Self {
-        Self { on: Reactive::Static(false) }
-    }
-}
-
 /// The dot on a toolbar glyph that says something is on behind it.
 ///
 /// ```ignore
 /// BadgeDot(on = rx!(!search.get().is_empty()))
 /// ```
-#[component]
-pub(super) fn BadgeDot(props: &BadgeDotProps) -> Element {
-    let on = props.on.clone();
+#[component(declarative)]
+pub(super) fn BadgeDot(
+    /// Whether the dot shows.
+    on: bool,
+) -> Element {
     ui! {
-        if on.get() {
-            view(style = ToolbarBadge())
+        if on {
+            view(style = BadgeDotStyles::root())
         }
     }
 }
 
-#[runtime_core::props]
-#[derive(IdealystSchema)]
-struct BadgeCountProps {
-    /// The number shown. Nothing is drawn at zero.
-    pub count: usize,
-}
-
-impl Default for BadgeCountProps {
-    fn default() -> Self {
-        Self { count: Reactive::Static(0) }
+component_styles! {
+    BadgeDot<idea_ui::IdeaThemeRef> {
+        // An 8px dot, a quarter of it past the glyph's corner. Out of flow
+        // and deaf: it marks the button, it is not part of it.
+        slot root {
+            base(t) {
+                position: Position::Absolute,
+                top: Length::Px(-2.0),
+                right: Length::Px(-2.0),
+                width: Length::Px(8.0),
+                height: Length::Px(8.0),
+                border_radius: t.radius.pill(),
+                background: t.intent.primary.solid_bg(),
+                pointer_events: PointerEvents::None,
+            }
+        }
     }
 }
 
@@ -196,50 +180,50 @@ impl Default for BadgeCountProps {
 /// ```ignore
 /// BadgeCount(count = rx!(filters.get().len()))
 /// ```
-#[component]
-fn BadgeCount(props: &BadgeCountProps) -> Element {
-    let count = props.count.clone();
-    let digits: Reactive<String> = {
-        let count = count.clone();
-        rx!(count.get().to_string()).into()
-    };
+#[component(declarative)]
+fn BadgeCount(
+    /// The number shown. Nothing is drawn at zero.
+    count: usize,
+) -> Element {
     ui! {
-        if count.get() > 0 {
-            view(style = ToolbarCount()) {
-                text(style = ToolbarCountText()) { digits.clone() }
+        if count.ne(0) {
+            view(style = BadgeCountStyles::root()) {
+                text(style = BadgeCountStyles::digits()) { "{count}" }
             }
         }
     }
 }
 
-stylesheet! {
-    // A pill on the glyph's top-right corner, wide enough for its
-    // digits. Out of flow and deaf, as the dot is.
-    ToolbarCount<idea_ui::IdeaThemeRef> {
-        base(t) {
-            position: Position::Absolute,
-            top: Length::Px(-COUNT_BADGE_OVERHANG_PX),
-            right: Length::Px(-COUNT_BADGE_OVERHANG_PX),
-            min_width: Length::Px(COUNT_BADGE_PX),
-            height: Length::Px(COUNT_BADGE_PX),
-            padding_horizontal: t.spacing.xs(),
-            flex_direction: FlexDirection::Row,
-            align_items: AlignItems::Center,
-            justify_content: JustifyContent::Center,
-            border_radius: t.radius.pill(),
-            background: t.intent.primary.solid_bg(),
-            pointer_events: PointerEvents::None,
+component_styles! {
+    BadgeCount<idea_ui::IdeaThemeRef> {
+        // A pill standing 6px past the glyph's top-right corner, 16px high
+        // and at least as wide (a circle round one digit), wider for more
+        // digits. Out of flow and deaf, as the dot is.
+        slot root {
+            base(t) {
+                position: Position::Absolute,
+                top: Length::Px(-6.0),
+                right: Length::Px(-6.0),
+                min_width: Length::Px(16.0),
+                height: Length::Px(16.0),
+                padding_horizontal: t.spacing.xs(),
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                border_radius: t.radius.pill(),
+                background: t.intent.primary.solid_bg(),
+                pointer_events: PointerEvents::None,
+            }
         }
-    }
-}
 
-stylesheet! {
-    ToolbarCountText<idea_ui::IdeaThemeRef> {
-        base(t) {
-            color: t.intent.primary.solid_text(),
-            font_size: COUNT_BADGE_TEXT_PX,
-            font_weight: FontWeight::SemiBold,
-            line_height: COUNT_BADGE_PX,
+        slot digits {
+            base(t) {
+                color: t.intent.primary.solid_text(),
+                // idealyst-lint-disable-next-line theme-only -- sized to the 16px pill, not to the type scale
+                font_size: 11.0,
+                font_weight: FontWeight::SemiBold,
+                line_height: 16.0,
+            }
         }
     }
 }
@@ -251,22 +235,6 @@ stylesheet! {
             flex_direction: FlexDirection::Row,
             position: Position::Relative,
             flex_shrink: 0.0,
-        }
-    }
-}
-
-stylesheet! {
-    // Out of flow and deaf: it marks the button, it is not part of it.
-    ToolbarBadge<idea_ui::IdeaThemeRef> {
-        base(t) {
-            position: Position::Absolute,
-            top: Length::Px(-BADGE_PX / 4.0),
-            right: Length::Px(-BADGE_PX / 4.0),
-            width: Length::Px(BADGE_PX),
-            height: Length::Px(BADGE_PX),
-            border_radius: t.radius.pill(),
-            background: t.intent.primary.solid_bg(),
-            pointer_events: PointerEvents::None,
         }
     }
 }

@@ -43,13 +43,20 @@ move now.
 
 | Batch | What | Waits for |
 |---|---|---|
-| A | 13 Easy components of `idea-ui-layout` | nothing |
+| A | 13 Easy components of `idea-ui-layout` | nothing; the seven of the pilot are done |
 | B | 6 Easy components of `idea-ui` | #4238, #4239; Link also #4242 |
 | C | Medium: small lowering fixes and value functions | #4240, #4242, #4243, or a `declarative_fn` each |
 | D | Medium in `idea-ui`: sheets that aren't data yet | #4238, #4239, then WP-Y2 (#3908), a touch floor as data, or a per-slot sheet check |
 | E | Medium: a prop or helper type has to change shape | a decision per component |
 
-## Suggested pilot
+## The pilot (done)
+
+All seven are declarative (#4246), and nothing about them changed. Their
+server-rendered nodes and rules match the text saved before the rewrite,
+Chromium draws the same pixels at 1280px and 390px, and every caller in
+this workspace compiles unedited. The check is
+`crates/ui/idea-ui-layout/tests/declarative_snapshots.rs`; copy it for the
+next batch.
 
 Ranked by size, use and how well a test can see a change.
 
@@ -323,8 +330,9 @@ Its hand table should change in these places:
   `SafeAreaSides::BOTTOM` and a no-op handler default.
 - **Read from source only:** the other Medium rows and every Stays Rust
   row.
-- **Not run:** any snapshot, test or build of the real components. That is
-  the regression check, which comes before the first rewrite.
+- **Not run for this catalog:** any snapshot, test or build of the real
+  components. Each batch runs the regression check itself, as the pilot
+  did.
 - `idealyst catalog gaps` calls all of `idea-ui`, `idea-ui-nav` and
   `idea-ui-mail` "not declarative". It fails on `idea-ui-layout` (#4241),
   so those reason kinds come from the source.

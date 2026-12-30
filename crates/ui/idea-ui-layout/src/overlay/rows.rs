@@ -296,21 +296,16 @@ pub fn SheetPushRow(props: &SheetPushRowProps) -> Element {
         .into_element()
 }
 
-#[runtime_core::props]
-#[derive(IdealystSchema, Default)]
-pub struct SheetHeadingProps {
-    /// What the rows under it are about.
-    #[prop(static)]
-    pub text: String,
-}
-
 /// A heading line inside a sheet: what the rows under it are about.
 ///
 /// ```ignore
 /// SheetHeading(text = "Group by".to_string())
 /// ```
-#[component]
-pub fn SheetHeading(props: &SheetHeadingProps) -> Element {
-    let text = props.text.clone();
+#[component(declarative)]
+pub fn SheetHeading(
+    /// What the rows under it are about.
+    #[prop(static)]
+    text: String,
+) -> Element {
     ui! { MenuLabel(text = text) }
 }

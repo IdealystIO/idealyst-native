@@ -7734,6 +7734,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Changed
 
+- **Seven `idea-ui-layout` components are declarative** (`idea-ui-layout`;
+  #4246). `FieldGrid`, `FieldGridRow`, `Toolbar`, `DialogFooter` and
+  `SheetHeading`, with two private toolbar badges, are
+  `#[component(declarative)]`, so the design tools can read them as data.
+  Their look, props, defaults and docs are the same and `ui!` calls need no
+  edit. Each function now takes its props as parameters, so code that calls
+  one outside `ui!` with a props struct (`Toolbar(ToolbarProps { .. })`) has
+  to use `ui!`.
+
 - **`idealyst run android` / `dev --android` apps run in the runtime's `IdealystActivity`**
   (`backend-android-mobile` minor, `build-android` minor, `run-android` minor; #3040). The CLI
   generated its own `MainActivity` and a `NativeBridge` in the app's package, a second copy of
