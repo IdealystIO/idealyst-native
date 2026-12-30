@@ -1064,6 +1064,7 @@ mod tests {
     use runtime_vocabulary::builders::{navigator_outlet, stack_navigator};
     use runtime_vocabulary::prims::NavHandle;
     use wasm_bindgen_test::*;
+    use web_glue::JsCast;
 
     wasm_bindgen_test_configure!(run_in_browser);
 
@@ -1728,7 +1729,7 @@ mod tests {
         stop();
     }
 
-    /// T-13 (BR-24): `show` from two presented entries deep pops and
+    /// T-13 (BR-17): `show` from two presented entries deep pops and
     /// replaces in one step. The address bar, the next Back and the URL a
     /// later pop returns to are all the new detail's.
     #[wasm_bindgen_test]
@@ -1757,6 +1758,213 @@ mod tests {
         assert_eq!(sim.borrow().current(), "/projects", "{:?}", sim.borrow().log);
         assert!(!text_of(&mount).contains("other-screen"), "{}", text_of(&mount));
         stop();
+    }
+
+    /// A mounted list-detail app.
+    struct ListDetail {
+        nav: NavHandle,
+        /// The world's own window size, which its layout follows.
+        viewport: runtime_world::Signal<runtime_shared::ViewportSize>,
+    }
+
+    impl ListDetail {
+        /// Lay out for a window this wide. The headless window can't be
+        /// resized, so this writes what the resize listener would.
+        fn resize(&self, width: f32) {
+            self.viewport.set(runtime_shared::ViewportSize::new(width, 800.0));
+            crate::newcore::flush_sync();
+        }
+    }
+
+    /// A list whose row opens a detail through `presenter`, on a wide
+    /// window. The detail has a field and a button that opens a menu.
+    async fn boot_list_detail(presenter: fn() -> runtime_vocabulary::prims::Presenter) -> ListDetail {
+        use runtime_vocabulary::prims::Presentation;
+        use runtime_vocabulary::{button, overlay, text, text_input, view};
+        let handle: Rc<RefCell<Option<NavHandle>>> = Rc::new(RefCell::new(None));
+        let fill = handle.clone();
+        let viewport = Rc::new(std::cell::Cell::new(None));
+        let sized = viewport.clone();
+        start(move || {
+            sized.set(Some(runtime_vocabulary::viewport::viewport_ctx().size_signal()));
+            let (for_row, fill) = (fill.clone(), fill.clone());
+            stack_navigator(&ROOT)
+                .screen(ROOT, move |_| {
+                    let nav = for_row.clone();
+                    let open = move || nav.borrow().clone().expect("mounted").push(&DETAIL, ());
+                    view().child(button().label("row").on_press(open)).build()
+                })
+                .screen(DETAIL, |_| {
+                    let menu = runtime_world::signal(false);
+                    view()
+                        .child(text().content("detail-screen"))
+                        .child(text_input().value("half typed"))
+                        .child(button().label("open menu").on_press(move || menu.set(true)))
+                        .child(runtime_scene::keyed(
+                            move || if menu.get() { vec![0u32] } else { Vec::new() },
+                            |k| *k,
+                            move |_| overlay().on_dismiss(move || menu.set(false)).child(text().content("the menu")).build(),
+                        ))
+                        .build()
+                })
+                .present(DETAIL, Presentation::adaptive(presenter()))
+                .on_handle(move |h| *fill.borrow_mut() = Some(h))
+                .build()
+        });
+        let nav = handle.borrow().clone().expect("NavHandle filled at mount");
+        let app = ListDetail { nav, viewport: viewport.get().expect("built") };
+        app.resize(1280.0);
+        // On web a surface opens from the first frame on.
+        sleep_ms(50).await;
+        app
+    }
+
+    /// Beside the list, with no portal of its own.
+    fn region() -> runtime_vocabulary::prims::Presenter {
+        runtime_vocabulary::prims::Presenter::new(|p| runtime_vocabulary::view().child(p.outlet()).build()).modal(false)
+    }
+
+    /// In a portal that takes focus while it is open.
+    fn dialog() -> runtime_vocabulary::prims::Presenter {
+        use runtime_shared::primitives::portal::{PortalTarget, ViewportPlacement};
+        runtime_vocabulary::prims::Presenter::new(|p| {
+            let dismiss = p.dismiss.clone();
+            runtime_vocabulary::builders::portal(PortalTarget::Viewport(ViewportPlacement::Center))
+                .trap_focus(true)
+                .on_dismiss(move || dismiss())
+                .child(p.outlet())
+                .build()
+        })
+    }
+
+    /// Whether an element on the page draws `text` by itself. The runner
+    /// writes its log, test names included, into the same page.
+    fn shows(text: &str) -> bool {
+        let all = body().query_selector_all("span, div, p").unwrap();
+        (0..all.length()).filter_map(|i| all.item(i)).any(|e| e.text_content().as_deref() == Some(text))
+    }
+
+    fn body() -> web_glue::dom::Element {
+        web_glue::dom::window().unwrap().document().unwrap().body().unwrap().unchecked_into()
+    }
+
+    /// The button named `label`, anywhere on the page (a portal is outside
+    /// the mount).
+    fn button_named(label: &str) -> web_glue::dom::HtmlElement {
+        let all = body().query_selector_all("button").unwrap();
+        (0..all.length())
+            .filter_map(|i| all.item(i))
+            .find(|b| b.text_content().as_deref() == Some(label))
+            .unwrap_or_else(|| panic!("no button {label:?} in {}", text_of(&body())))
+            .unchecked_into()
+    }
+
+    fn has_focus(element: &web_glue::dom::Node) -> bool {
+        let active = web_glue::dom::window().unwrap().document().unwrap().active_element();
+        active.is_some_and(|a| element.is_same_node(Some(a.as_ref())))
+    }
+
+    /// Press and release Escape on what has focus, as the browser would.
+    async fn press_escape() {
+        let document = web_glue::dom::window().unwrap().document().unwrap();
+        let target = document.active_element().unwrap_or_else(body);
+        for phase in ["keydown", "keyup"] {
+            let init = web_glue::dom::KeyboardEventInit::new();
+            init.set_key("Escape");
+            init.set_bubbles(true);
+            init.set_cancelable(true);
+            let ev = web_glue::dom::KeyboardEvent::new_with_keyboard_event_init_dict(phase, &init).unwrap();
+            target.dispatch_event(&ev).unwrap();
+        }
+        crate::newcore::flush_sync();
+        sleep_ms(20).await;
+    }
+
+    /// T-9 (BR-13), the browser half: one Escape closes the menu inside a
+    /// region, the next the region. The app's key listener and the portals'
+    /// one are two window listeners. The second round installs them in the
+    /// other order: the portals' stays, and the app's is new with each
+    /// opened region.
+    #[wasm_bindgen_test]
+    async fn one_escape_closes_the_menu_then_the_region() {
+        let (_mount, sim) = setup_sim("/");
+        let _app = boot_list_detail(region).await;
+        for round in 1..=2 {
+            button_named("row").click();
+            crate::newcore::flush_sync();
+            button_named("open menu").click();
+            crate::newcore::flush_sync();
+            assert!(shows("the menu") && shows("detail-screen"), "round {round}: both open");
+
+            press_escape().await;
+            assert!(!shows("the menu"), "round {round}: the menu closes");
+            assert!(shows("detail-screen"), "round {round}: the region stays");
+
+            press_escape().await;
+            assert!(!shows("detail-screen"), "round {round}: then the region closes");
+            // The pop's own history step, before the next push.
+            deliver_self_back(&sim);
+        }
+        stop();
+    }
+
+    /// T-15 (BR-19): the row that opened a detail has focus again when the
+    /// detail closes, drawn as a region or as a dialog that traps focus.
+    #[wasm_bindgen_test]
+    async fn focus_returns_to_the_row_when_the_detail_closes() {
+        for (name, presenter) in [("region", region as fn() -> _), ("dialog", dialog)] {
+            let (_mount, sim) = setup_sim("/");
+            let app = boot_list_detail(presenter).await;
+            let row = button_named("row");
+            row.focus().unwrap();
+            row.click();
+            crate::newcore::flush_sync();
+            sleep_ms(20).await;
+            let field = body().query_selector("input").unwrap().expect("the detail's field");
+            field.clone().unchecked_into::<web_glue::dom::HtmlElement>().focus().unwrap();
+            assert!(has_focus(&field), "{name}: test setup");
+            assert!(row.is_connected(), "{name}: presented, with the list beneath");
+
+            app.nav.pop();
+            crate::newcore::flush_sync();
+            deliver_self_back(&sim);
+            sleep_ms(20).await;
+            assert!(!shows("detail-screen"), "{name}: closed");
+            assert!(has_focus(&row), "{name}: focus is back on the row");
+            stop();
+        }
+    }
+
+    /// T-15 (BR-8, BR-19): a field being typed into keeps focus, its text
+    /// and its selection when the window crosses the breakpoint and the
+    /// live detail moves, both ways.
+    #[wasm_bindgen_test]
+    async fn a_field_keeps_focus_and_selection_across_a_crossing() {
+        for (name, presenter) in [("region", region as fn() -> _), ("dialog", dialog)] {
+            let (_mount, _sim) = setup_sim("/");
+            let app = boot_list_detail(presenter).await;
+            let row = button_named("row");
+            app.nav.push(&DETAIL, ());
+            crate::newcore::flush_sync();
+            sleep_ms(20).await;
+            assert!(row.is_connected(), "{name}: presented, with the list beneath");
+            let field: web_glue::dom::HtmlInputElement =
+                body().query_selector("input").unwrap().expect("the detail's field").unchecked_into();
+            field.focus().unwrap();
+            field.set_selection_range(2, 6).unwrap();
+            let in_dialog = || field.closest("[data-portal-id]").unwrap().is_some();
+            for width in [500.0, 1280.0] {
+                app.resize(width);
+                sleep_ms(20).await;
+                assert_eq!(in_dialog(), name == "dialog" && width > 1000.0, "{name} at {width}: it moved");
+                assert!(field.is_connected(), "{name} at {width}: the same field");
+                assert!(has_focus(&field), "{name} at {width}: still focused");
+                assert_eq!(field.value(), "half typed");
+                let selection = (field.selection_start().ok().flatten(), field.selection_end().ok().flatten());
+                assert_eq!(selection, (Some(2), Some(6)), "{name} at {width}");
+            }
+            stop();
+        }
     }
 
     // =================================================================
