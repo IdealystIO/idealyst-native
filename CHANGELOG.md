@@ -2670,6 +2670,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A phone `Page` can close up its title and toolbar rows**
+  (`idea-ui-layout` minor; #4288). `LayoutTheme` gains
+  `header.phone_pad_y`, the header row's top and bottom padding under 640,
+  and `toolbar.phone_pad_top` (new `ToolbarTokens`), the toolbar row's top
+  padding there. Both default to 8, so nothing moves until an app sets them,
+  except under an idea theme whose `spacing.sm` isn't 8: a phone's two rows
+  take 8 now. At 0 the header row stands on its 48 minimum height.
+
 - **A phone `PageHeader` can draw its primary as a bare glyph**
   (`idea-ui-layout`; #4276). `install_layout_defaults(LayoutDefaults {
   phone_primary: PhonePrimary::Bare })` sets it for the app, and

@@ -178,7 +178,8 @@ impl Default for PageHeaderProps {
 ///   narrow, the title truncates; nothing else gives.
 /// - On a phone the row pads by `LayoutTheme`'s `header.phone_inset` and
 ///   spaces its seats by `header.phone_gap` (the phone gutter and 8 by
-///   default); from 640 by the gutter and the theme's `sm` step.
+///   default), with `header.phone_pad_y` above and below (8); from 640 by
+///   the gutter and the theme's `sm` step.
 ///
 /// The menus are [`ActionMenu`]s, so on a phone they open as action
 /// sheets.
@@ -495,6 +496,7 @@ fn HeaderCrumb(props: &HeaderCrumbProps) -> Element {
     match props.crumb.on_press.clone() {
         // `pressable` takes its children by value: `ui!` owns no
         // pressable tag, so the vec is the primitive's signature.
+        // idealyst-lint-disable-next-line prefer-ui-macro -- `ui!` has no pressable tag
         Some(go) => pressable(vec![text], move || go())
             .with_style(StyleApplication::new(CrumbLink::sheet()))
             .into_element(),
@@ -752,9 +754,10 @@ stylesheet! {
 
 stylesheet! {
     // In the page gutter, so the title's left edge is the body's. On a
-    // phone the side padding and the gap are the header's own tokens
-    // (`layout-header-phone-inset`, `-gap`; the phone gutter and `sm` by
-    // default), so an app can stand ghost glyphs on the body's edge.
+    // phone the side padding, the gap and the top and bottom padding are
+    // the header's own tokens (`layout-header-phone-inset`, `-gap`,
+    // `-pad-y`; the phone gutter, 8 and 8 by default), so an app can
+    // stand ghost glyphs on the body's edge and close up the rows.
     HeaderRow<idea_ui::IdeaThemeRef> {
         base(t) {
             flex_direction: FlexDirection::Row,
@@ -763,11 +766,13 @@ stylesheet! {
             min_height: Length::Px(HEADER_MIN_HEIGHT),
             padding_left: LayoutTheme::tokens().header.phone_inset(),
             padding_right: LayoutTheme::tokens().header.phone_inset(),
-            padding_top: t.spacing.sm(),
-            padding_bottom: t.spacing.sm(),
+            padding_top: LayoutTheme::tokens().header.phone_pad_y(),
+            padding_bottom: LayoutTheme::tokens().header.phone_pad_y(),
         }
         breakpoint sm(t) {
             gap: t.spacing.sm(),
+            padding_top: t.spacing.sm(),
+            padding_bottom: t.spacing.sm(),
             padding_left: LayoutTheme::tokens().gutter.tablet(),
             padding_right: LayoutTheme::tokens().gutter.tablet(),
         }

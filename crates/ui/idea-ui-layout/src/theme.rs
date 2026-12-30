@@ -31,6 +31,22 @@ pub struct HeaderTokens {
     /// The gap between the row's seats, and between its verbs
     /// (`layout-header-phone-gap`). Default: the idea theme's `sm` step.
     pub phone_gap: Length,
+    /// The row's top and bottom padding (`layout-header-phone-pad-y`).
+    /// Default: 8, the standard idea theme's `sm` step (a number, so it
+    /// does not follow a theme that changes `sm`). At 0 the row stands on
+    /// its 48 minimum height, so a 44pt glyph button keeps its whole box
+    /// and the space under the title shrinks.
+    pub phone_pad_y: Length,
+}
+
+/// A [`Page`](crate::Page)'s toolbar row on a phone (under 640). From 640
+/// the row is padded by the idea theme's `sm` step.
+#[derive(Tokens, Clone, Debug, PartialEq)]
+pub struct ToolbarTokens {
+    /// The space between the header and the row
+    /// (`layout-toolbar-phone-pad-top`). Default: 8, the standard idea
+    /// theme's `sm` step (a number, as `header.phone_pad_y` is).
+    pub phone_pad_top: Length,
 }
 
 /// The kit's theme: its tokens, installed beside the idea theme's and
@@ -57,6 +73,8 @@ pub struct LayoutTheme {
     pub gutter: Gutter,
     /// The page header's phone row.
     pub header: HeaderTokens,
+    /// The page toolbar's phone row.
+    pub toolbar: ToolbarTokens,
 }
 
 /// [`LayoutTheme::standard`]'s gutter on a phone: the idea theme's `lg`
@@ -68,6 +86,10 @@ const GUTTER_TABLET: f32 = 24.0;
 const GUTTER_DESKTOP: f32 = 32.0;
 /// A phone header row's gap: the idea theme's `sm` step.
 const HEADER_PHONE_GAP: f32 = 8.0;
+/// A phone header row's top and bottom padding: the idea theme's `sm` step.
+const HEADER_PHONE_PAD_Y: f32 = 8.0;
+/// A phone toolbar row's top padding: the idea theme's `sm` step.
+const TOOLBAR_PHONE_PAD_TOP: f32 = 8.0;
 
 impl LayoutTheme {
     /// The kit's defaults.
@@ -78,7 +100,12 @@ impl LayoutTheme {
                 tablet: GUTTER_TABLET.into(),
                 desktop: GUTTER_DESKTOP.into(),
             },
-            header: HeaderTokens { phone_inset: GUTTER_PHONE.into(), phone_gap: HEADER_PHONE_GAP.into() },
+            header: HeaderTokens {
+                phone_inset: GUTTER_PHONE.into(),
+                phone_gap: HEADER_PHONE_GAP.into(),
+                phone_pad_y: HEADER_PHONE_PAD_Y.into(),
+            },
+            toolbar: ToolbarTokens { phone_pad_top: TOOLBAR_PHONE_PAD_TOP.into() },
         }
     }
 }
@@ -99,6 +126,8 @@ mod tests {
                 "layout-gutter-desktop",
                 "layout-header-phone-inset",
                 "layout-header-phone-gap",
+                "layout-header-phone-pad-y",
+                "layout-toolbar-phone-pad-top",
             ]
         );
         let t = LayoutTheme::tokens();
@@ -115,5 +144,7 @@ mod tests {
         assert_eq!(t.gutter.desktop().value(), &Length::Px(GUTTER_DESKTOP));
         assert_eq!(t.header.phone_inset().value(), &Length::Px(GUTTER_PHONE));
         assert_eq!(t.header.phone_gap().value(), &Length::Px(HEADER_PHONE_GAP));
+        assert_eq!(t.header.phone_pad_y().value(), &Length::Px(HEADER_PHONE_PAD_Y));
+        assert_eq!(t.toolbar.phone_pad_top().value(), &Length::Px(TOOLBAR_PHONE_PAD_TOP));
     }
 }

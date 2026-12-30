@@ -119,6 +119,10 @@ The header's phone row has two tokens of its own,
 `layout-header-phone-gap` (8): an app whose phone header starts and ends
 with ghost glyph buttons sets the inset to the gutter less the glyph's
 inset inside its button, so the glyphs stand on the body's edge.
+Vertically, `layout-header-phone-pad-y` pads that row above and below
+and `layout-toolbar-phone-pad-top` pads the toolbar row's top (8 each);
+an app sets them to 0 to bring the toolbar up under the title, and every
+tap box keeps its size.
 
 ### one-scroller
 **A screen has one scroller, and its page variant says which.**

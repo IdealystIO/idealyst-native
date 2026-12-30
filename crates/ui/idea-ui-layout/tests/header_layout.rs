@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use common::{lay_out, Laid};
 use idea_ui::{IconButton, Typography};
-use idea_ui_layout::{layout_labels, Action, PageHeader, HEADER_MAX_PHONE_GLYPHS};
+use idea_ui_layout::{layout_labels, Action, Page, PageHeader, HEADER_MAX_PHONE_GLYPHS};
 use runtime_core::{ui, Element, IntoElement as _};
 use runtime_layout::Frame;
 
@@ -307,4 +307,53 @@ fn regression_3668_a_phone_title_content_runs_to_the_row_end_with_no_verbs() {
         "the title content ends at the gutter: {jumper:?}\n{}",
         laid.h.tree(laid.root)
     );
+}
+
+/// Where a phone page's header glyphs and toolbar stand: `(the ☰'s top,
+/// the toolbar control's top)`.
+fn header_and_toolbar_tops(width: f32, install: impl FnOnce()) -> (f32, f32) {
+    let laid = lay_out(width, 800.0, || {
+        install();
+        ui! {
+            Page(
+                header = phone_row_header(),
+                toolbar = Some(ui! {
+                    IconButton(icon = Some(icons_lucide::SEARCH), label = Some("Filter".to_string()), on_click = noop())
+                }),
+            )
+        }
+    });
+    (pressable(&laid, "Menu").y, pressable(&laid, "Filter").y)
+}
+
+fn install_no_vertical_padding() {
+    use runtime_core::Tokens as _;
+    idea_ui_layout::LayoutTheme::install(idea_ui_layout::LayoutTheme::standard().with(|t| {
+        t.header.phone_pad_y = 0.0.into();
+        t.toolbar.phone_pad_top = 0.0.into();
+    }));
+}
+
+/// #4288: by default the phone header row pads 8 above and below its 44pt
+/// glyphs (60 tall) and the toolbar row 8 above its own.
+#[test]
+fn a_phone_page_defaults_to_sm_above_and_below_the_title_row() {
+    let (menu, filter) = header_and_toolbar_tops(PHONE, || {});
+    assert!((menu - 8.0).abs() < 0.5, "8 above the glyph: {menu}");
+    assert!((filter - 68.0).abs() < 0.5, "the 60 header, then 8: {filter}");
+}
+
+/// #4288: at 0 the header row stands on its 48 minimum height, the 44pt
+/// glyph centred in it, and the toolbar row starts right under it. Tablet
+/// and desktop keep `sm`.
+#[test]
+fn a_phone_page_takes_the_installed_vertical_padding_and_wider_ones_do_not() {
+    let (menu, filter) = header_and_toolbar_tops(PHONE, install_no_vertical_padding);
+    assert!((menu - 2.0).abs() < 0.5, "centred in 48: {menu}");
+    assert!((filter - 48.0).abs() < 0.5, "no padding over the toolbar: {filter}");
+    for width in [820.0, DESKTOP] {
+        let installed = header_and_toolbar_tops(width, install_no_vertical_padding);
+        let default = header_and_toolbar_tops(width, || {});
+        assert_eq!(installed, default, "unchanged at {width}");
+    }
 }

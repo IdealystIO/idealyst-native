@@ -160,6 +160,7 @@ pub fn Page(props: PageProps) -> Element {
 /// The header block: the header, then the toolbar's seat, and on a
 /// scrolling page the rule along its foot. Its height is what a pinned
 /// pane rests under.
+// idealyst-lint-disable-next-line prefer-component -- a private builder of `Page`'s frame, not a component
 fn header_block(header: Element, toolbar: Option<Element>, rule: Option<Element>, bind: Ref<ViewHandle>) -> Element {
     ui! {
         view(
@@ -183,6 +184,7 @@ fn header_block(header: Element, toolbar: Option<Element>, rule: Option<Element>
 /// content fits: on iOS it rubber-bands the header off screen, its pan
 /// competes with the inner scroller's, and an end-reached callback on
 /// it is true from the first frame.
+// idealyst-lint-disable-next-line prefer-component -- a private builder of `Page`'s frame, not a component
 fn bounded_page(
     header: Element,
     toolbar: Option<Element>,
@@ -211,6 +213,7 @@ fn bounded_page(
 }
 
 /// `Content`: the page scrolls under its header.
+// idealyst-lint-disable-next-line prefer-component -- a private builder of `Page`'s frame, not a component
 fn scrolling_page(
     test_id: idea_ui::testing::Id,
     header: Element,
@@ -345,17 +348,19 @@ stylesheet! {
 }
 
 stylesheet! {
-    // The toolbar row: in the page gutter, `sm` above and below at
-    // every width. A compact band, charged to every screenful.
+    // The toolbar row: in the page gutter, `sm` above and below. On a
+    // phone the top padding is `layout-toolbar-phone-pad-top` (8 by
+    // default). A compact band, charged to every screenful.
     PageToolbarSeat<idea_ui::IdeaThemeRef> {
         base(t) {
             flex_direction: FlexDirection::Column,
             padding_left: LayoutTheme::tokens().gutter.phone(),
             padding_right: LayoutTheme::tokens().gutter.phone(),
-            padding_top: t.spacing.sm(),
+            padding_top: LayoutTheme::tokens().toolbar.phone_pad_top(),
             padding_bottom: t.spacing.sm(),
         }
         breakpoint sm(t) {
+            padding_top: t.spacing.sm(),
             padding_left: LayoutTheme::tokens().gutter.tablet(),
             padding_right: LayoutTheme::tokens().gutter.tablet(),
         }
