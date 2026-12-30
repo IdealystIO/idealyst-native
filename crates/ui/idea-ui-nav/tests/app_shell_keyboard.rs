@@ -7,9 +7,7 @@
 use host_mock::Harness;
 use idea_theme::theme::{install_idea_theme, light_theme};
 use idea_ui_nav::{AppShell, AppShellProps};
-use runtime_core::{signal, viewport_size, Element, Reactive, Signal, ViewportSize};
-use runtime_scene::Realized;
-use runtime_vocabulary::builders::text_input;
+use runtime_core::{signal, ui, viewport_size, Element, Reactive, Signal, ViewportSize};
 
 const PHONE: f32 = 390.0;
 const DESKTOP: f32 = 1280.0;
@@ -18,7 +16,8 @@ struct Fx {
     h: Harness,
     is_open: Signal<bool>,
     width: Signal<ViewportSize>,
-    _realized: Realized<host_mock::Node>,
+    /// Keeps the tree mounted.
+    _realized: Box<dyn std::any::Any>,
 }
 
 /// A shell whose page has a focused field.
@@ -30,15 +29,16 @@ fn typing_in(width: f32, open: bool, props: impl FnOnce() -> AppShellProps) -> F
         let viewport = viewport_size();
         viewport.set(size(width));
         let is_open = signal(open);
-        let root: Element =
-            AppShell(AppShellProps { is_open, children: vec![text_input().build()], ..props() });
+        let name = signal(String::new());
+        let field = ui! { text_input(value = name, on_change = move |v: String| name.set(v)) };
+        let root: Element = AppShell(AppShellProps { is_open, children: vec![field], ..props() });
         (root, is_open, viewport)
     });
     let realized = h.mount(root);
     h.flush();
     h.text_input_focus_handler(0)(true);
     host_mock::take_handle_log();
-    Fx { h, is_open, width: viewport, _realized: realized }
+    Fx { h, is_open, width: viewport, _realized: Box::new(realized) }
 }
 
 impl Fx {
