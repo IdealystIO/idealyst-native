@@ -207,7 +207,10 @@ The image fetch on iOS, macOS, Android, Linux, Windows and every GPU host
 sends them, as do a `webview`'s URL load (iOS, macOS, Windows; the top-level
 load only) and every `net` request (where the request's own header of the
 same name wins). A header goes to that exact origin (`scheme://host[:port]`)
-only. On web a browser `<img>` can't carry headers: there the same-origin
+only, read as the URL Standard reads it, which is how the hosts' clients pick
+the server: `https://evil.com\@api.example.com/` loads from `evil.com` and
+gets none of `api.example.com`'s headers, and a URL that parsers read
+differently gets no headers at all. On web a browser `<img>` can't carry headers: there the same-origin
 cookie covers it, or serve such images through signed URLs, or fetch the
 bytes yourself and pass them as [`bytes`](#bytes). A change applies to loads that start
 after it; an image already showing is not fetched again.

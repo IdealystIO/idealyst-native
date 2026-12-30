@@ -16,3 +16,7 @@ license.workspace = true
 description = "Per-origin request headers the framework's image, webview and net loads send."
 
 [dependencies]
+
+[dev-dependencies]
+# The WHATWG URL parser, to check `origin_of` against it.
+url = "2"

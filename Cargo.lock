@@ -9521,6 +9521,9 @@ dependencies = [
 [[package]]
 name = "origin-headers"
 version = "0.1.0"
+dependencies = [
+ "url",
+]
 
 [[package]]
 name = "ota"

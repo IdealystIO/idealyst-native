@@ -23,6 +23,15 @@
 //! lowercased, a scheme's default port dropped, user info ignored. A header
 //! goes to that exact origin only: not a subdomain, not the other scheme.
 //!
+//! A URL's origin is read as the WHATWG URL Standard reads it, which is how
+//! the hosts' HTTP clients and webviews pick the server they connect to. In
+//! `http`, `https`, `ws`, `wss`, `ftp` and `file`, a `\` ends the authority
+//! just as `/` does: `https://evil.com\@api.example.com/` loads from
+//! `evil.com`, so it gets `evil.com`'s headers, not `api.example.com`'s. A URL
+//! that parsers read differently gets no headers at all: an authority
+//! holding a space, a control character, or a `\` in any other scheme, and
+//! the forms WHATWG repairs, such as `https:/host` or `https:///host`.
+//!
 //! A change applies to loads that start after it. What is already showing
 //! is not fetched again.
 //!
@@ -108,17 +117,24 @@ fn parse_origin_arg(origin: &str) -> String {
 
 /// `true` when nothing follows the authority but an optional `/`.
 fn is_bare_origin(s: &str) -> bool {
-    let Some((_, rest)) = s.split_once("://") else { return false };
-    match rest.find(['/', '?', '#']) {
-        None => true,
-        Some(i) => &rest[i..] == "/",
-    }
+    matches!(split_authority(s), Some((_, _, after)) if after.is_empty() || after == "/")
 }
 
-/// The normalized origin of an absolute URL with an authority, or `None`.
-pub fn origin_of(url: &str) -> Option<String> {
-    let url = url.trim();
-    let (scheme, rest) = url.split_once("://")?;
+/// The schemes WHATWG calls special: in them a `\` ends the authority as `/`
+/// does. Missing one here would let `scheme://evil\@trusted/` name `trusted`
+/// while the host's client connects to `evil`.
+const SPECIAL_SCHEMES: [&str; 6] = ["ftp", "file", "http", "https", "ws", "wss"];
+
+/// `url` as `(scheme, authority, after)`: the scheme lowercased, the
+/// authority up to the first `/`, `?` or `#` (or `\` in a special scheme),
+/// and whatever follows it. `None` without a valid `scheme://`, and for an
+/// authority the hosts' parsers read differently, where a guess either way
+/// could hand one server's headers to another: one that still holds a `\`
+/// (a non-special scheme; WHATWG keeps it in the user info or host, RFC 3986
+/// parsers reject it), a space or a control character (WHATWG drops tabs
+/// and newlines, so `https://a.test\n.evil.test/` loads from `a.test.evil.test`).
+fn split_authority(url: &str) -> Option<(String, &str, &str)> {
+    let (scheme, rest) = url.trim().split_once("://")?;
     if scheme.is_empty()
         || !scheme.starts_with(|c: char| c.is_ascii_alphabetic())
         || !scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
@@ -126,7 +142,21 @@ pub fn origin_of(url: &str) -> Option<String> {
         return None;
     }
     let scheme = scheme.to_ascii_lowercase();
-    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    let end = if SPECIAL_SCHEMES.contains(&scheme.as_str()) {
+        rest.find(['/', '\\', '?', '#'])
+    } else {
+        rest.find(['/', '?', '#'])
+    };
+    let (authority, after) = rest.split_at(end.unwrap_or(rest.len()));
+    if authority.contains(|c: char| c == '\\' || c == ' ' || c.is_ascii_control()) {
+        return None;
+    }
+    Some((scheme, authority, after))
+}
+
+/// The normalized origin of an absolute URL with an authority, or `None`.
+pub fn origin_of(url: &str) -> Option<String> {
+    let (scheme, authority, _) = split_authority(url)?;
     // User info never names the origin.
     let host_port = authority.rsplit_once('@').map_or(authority, |(_, hp)| hp);
     // An IPv6 literal carries colons of its own: the port follows `]`.
@@ -215,5 +245,81 @@ mod tests {
     #[should_panic(expected = "is not an origin")]
     fn a_url_with_a_path_is_not_an_origin() {
         set("https://three.test/api", "Authorization", "x");
+    }
+
+    #[test]
+    #[should_panic(expected = "is not an origin")]
+    fn a_backslash_after_an_origin_is_a_path() {
+        set("https://three.test\\", "Authorization", "x");
+    }
+
+    /// #4249: `https://evil.test\@four.test/` loads from `evil.test` (a `\`
+    /// ends a special scheme's authority), yet it was sent `four.test`'s
+    /// headers because only `/`, `?` and `#` ended the authority here.
+    #[test]
+    fn backslash_userinfo_does_not_borrow_another_origins_headers() {
+        set("https://four.test", "Authorization", "Bearer four");
+        assert!(for_url("https://evil.test\\@four.test/a.png").is_empty());
+        assert_eq!(origin_of("https://evil.test\\@four.test/a.png").as_deref(), Some("https://evil.test"));
+        assert_eq!(origin_of("WSS://evil.test\\@four.test").as_deref(), Some("wss://evil.test"));
+        // A `\` after the authority starts the path: still four.test.
+        assert_eq!(for_url("https://four.test\\@evil.test").len(), 1);
+        // Parsers disagree on a `\` in a non-special scheme's authority.
+        assert_eq!(origin_of("myapp://evil.test\\@four.test/x"), None);
+        clear("https://four.test");
+    }
+
+    /// Wherever this crate names an origin, it is the one the WHATWG URL
+    /// parser loads from (the `url` crate implements it; the hosts' clients
+    /// and webviews follow it), so headers only reach the server they were
+    /// set for. A URL that parsers read differently is refused: no origin,
+    /// no headers. The corpus is the authority-boundary tricks: user info,
+    /// delimiters before an `@`, whitespace WHATWG strips, slashes it repairs,
+    /// IPv6 literals and ports.
+    #[test]
+    fn an_origin_named_here_is_the_one_whatwg_loads_from() {
+        let named = [
+            "https://evil.test\\@four.test/a.png",
+            "https://four.test\\@evil.test/",
+            "https://four.test:443\\@evil.test",
+            "ws://evil.test\\@four.test/",
+            "ftp://evil.test\\@four.test/",
+            "file://evil.test\\@four.test/x",
+            "https://evil.test/@four.test",
+            "https://evil.test?@four.test",
+            "https://evil.test#@four.test",
+            "https://u:p@four.test/x",
+            "https://a@b@four.test/",
+            "HTTPS://Four.TEST:443/x",
+            "http://four.test:80/",
+            "https://four.test:8443/",
+            "http://[::1]:4010/x",
+            "https://[::1]@four.test/",
+            "https://four.test.evil.test/",
+            "myapp://open/x",
+        ];
+        for u in named {
+            let ours = origin_of(u).unwrap_or_else(|| panic!("{u:?}: no origin"));
+            let parsed = url::Url::parse(u).unwrap_or_else(|e| panic!("{u:?}: origin {ours}, WHATWG rejects it: {e}"));
+            let host = parsed.host_str().unwrap_or_else(|| panic!("{u:?}: origin {ours}, WHATWG finds no host"));
+            let mut theirs = format!("{}://{host}", parsed.scheme());
+            if let Some(port) = parsed.port() {
+                theirs.push_str(&format!(":{port}"));
+            }
+            assert_eq!(ours, theirs, "{u:?}");
+        }
+        let refused = [
+            "myapp://evil.test\\@four.test/x",
+            "https://evil.test\t@four.test/",
+            "https://four.test\n.evil.test/",
+            "https://four.test\r\n/",
+            "https://four .test/",
+            "https:/four.test/x",
+            "https:///four.test",
+            "https:\\\\evil.test\\@four.test",
+        ];
+        for u in refused {
+            assert_eq!(origin_of(u), None, "{u:?}");
+        }
     }
 }

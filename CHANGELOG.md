@@ -8065,6 +8065,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   passes its surface's colour. A custom sidebar with its own colour names it
   there.
 
+- **A URL with a `\` before its `@` no longer gets another origin's
+  headers** (`origin-headers` patch; #4249). `https://evil.com\@api.example.com/`
+  loads from `evil.com`, because a `\` ends the authority in `http(s)`,
+  `ws(s)`, `ftp` and `file` URLs just as `/` does. `for_url` read its origin as
+  `api.example.com`, so a native image, webview or `net` load sent that
+  origin's `Authorization` to `evil.com`. Origins are now read as the URL
+  Standard reads them. A URL that parsers read differently gets no headers:
+  one whose authority holds a space or a control character, or a `\` in any
+  other scheme.
+
 - **Text in a new design project no longer draws wrapped lines on top of each
   other** (`design-mcp`). The starter theme set `type-body-line` to 1.45, but
   `line_height` is in points; it is now 22. Only newly written starter themes
