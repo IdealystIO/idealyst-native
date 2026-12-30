@@ -24,8 +24,8 @@ component_styles! {
 /// One item of [`Cell`]'s list.
 #[derive(Clone, Debug, PartialEq, IdealystSchema)]
 pub struct CellRowsItem {
-    pub kind: CellKind,
     pub title: String,
+    pub kind: CellKind,
 }
 
 /// The keys of [`Cell`]'s choice.

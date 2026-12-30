@@ -41,8 +41,8 @@ pub enum PanelItemsItemKind {
 #[derive(Clone, Debug, PartialEq, IdealystSchema)]
 pub struct PanelItemsItem {
     pub id: String,
-    pub kind: PanelItemsItemKind,
     pub label: String,
+    pub kind: PanelItemsItemKind,
 }
 
 /// How much the panel shows.

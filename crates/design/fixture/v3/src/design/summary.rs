@@ -87,11 +87,11 @@ pub enum SummaryRowsItemKind {
 #[derive(Clone, Debug, PartialEq, IdealystSchema)]
 pub struct SummaryRowsItem {
     pub id: String,
-    pub kind: SummaryRowsItemKind,
-    pub late: bool,
-    pub mark: IconData,
     pub name: String,
     pub owner: String,
+    pub late: bool,
+    pub mark: IconData,
+    pub kind: SummaryRowsItemKind,
 }
 
 /// A list of accounts and what is wrong with them.
