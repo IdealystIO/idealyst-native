@@ -118,6 +118,9 @@ pub struct SourceCrate {
     /// its `Cargo.toml` gives a dependency, else the crate's own name.
     pub name: String,
     pub package: String,
+    /// The library's own name, where the project calls it by another.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub own_name: String,
     pub version: String,
     /// Whether the project names it: a crate only another dependency reaches
     /// can't be placed from.
@@ -127,6 +130,17 @@ pub struct SourceCrate {
     /// theme's and its dependencies', nearest first.
     #[serde(default, skip_serializing_if = "LibraryTokens::is_empty")]
     pub tokens: LibraryTokens,
+}
+
+impl SourceCrate {
+    /// The library's own name: what a binary linking it knows it by.
+    pub fn lib(&self) -> &str {
+        if self.own_name.is_empty() {
+            &self.name
+        } else {
+            &self.own_name
+        }
+    }
 }
 
 /// The crate name a project's own components are under.

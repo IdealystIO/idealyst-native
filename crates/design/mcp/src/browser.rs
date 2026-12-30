@@ -680,6 +680,45 @@ mod tests {
         Ok(())
     }
 
+    /// T-29 points 5 and 9: a project's Rust component draws from its source,
+    /// a save of its `.rs` file redraws the open frames, and a library's
+    /// component opens from its crate's group.
+    #[test]
+    #[ignore = "requires packaged release and headless Chromium"]
+    fn studio_draws_rust_components_and_opens_a_librarys() -> Result<()> {
+        use crate::live::tests::{rust_files, BADGE};
+        let mut on = studio(&rust_files())?;
+        on.open("design/home.screen.json")?;
+        let Studio { mut b, live: _live, dir } = on;
+        wait_for(&mut b, &renders(2, "New"), "the badge from its Rust")?;
+        wait_for(&mut b, &renders(2, "ui::Chart"), "a box for the Rust one")?;
+        b.evaluate("document.querySelectorAll('iframe').forEach(f=>{f.contentWindow.__kept=1})")?;
+        std::fs::write(dir.path().join("src/badge.rs"), BADGE.replace("label } }", "label } text { \"Edited\" } }"))?;
+        wait_for(&mut b, &renders(2, "Edited"), "the saved Rust")?;
+        assert_eq!(b.evaluate("[...document.querySelectorAll('iframe')].every(f=>f.contentWindow.__kept===1)")?, true, "in place");
+        press_page(&mut b, "ui · 2")?;
+        wait_for(&mut b, "document.body.innerText.includes('Panel')", "the crate's rows")?;
+        press_page(&mut b, "Panel")?;
+        wait_for(&mut b, "location.hash==='#ui::Panel'", "its path in the hash")?;
+// Two views with no size or fill: drawn, with nothing to see.
+        wait_for(&mut b, "document.body.innerText.includes('Panel draws nothing')", "the panel")?;
+
+        // With no Cargo project the kit is there, each from the stock
+        // vocabulary: a declarative one, and a Rust one as itself.
+        let mut on = studio(&themed())?;
+        on.open("idea_ui::Button")?;
+        wait_for(&mut on.b, &renders(2, "Save changes"), "the button with its docs example")?;
+        let heading: String = read(&mut on.b, "return [...document.querySelectorAll('[aria-label]')].map(e=>e.getAttribute('aria-label')).find(l=>l.startsWith('idea_ui · '))")?;
+        press_page(&mut on.b, &heading)?;
+        wait_for(&mut on.b, "document.body.innerText.includes('Divider')", "the kit's rows")?;
+        on.open("idea_ui::Divider")?;
+        wait_for(&mut on.b, "document.body.innerText.includes('axis')", "the divider's props")?;
+        settle(&mut on.b)?;
+        let page: String = read(&mut on.b, "return document.body.innerText")?;
+        assert!(!page.contains("draws nothing") && !page.contains("can't be drawn"), "{page}");
+        Ok(())
+    }
+
     /// UI-3 (#4193): a link in one frame moves every frame and the route
     /// picker, and each frame's page colour is the theme's
     /// `color-background` in light and dark, on a screen that paints its own

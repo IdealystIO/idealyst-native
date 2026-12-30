@@ -44,6 +44,32 @@ and `crate::Card` is then an error (`ambiguous-component`) naming both.
 Generated code imports the second `Card` of a module under its namespace
 (`use idea_ui::Card as IdeaUiCard;`).
 
+**Components written in Rust.** In a Cargo project every tool reads the
+components of the project and its dependencies from their source, with no
+build (`design-source`). Only `cargo metadata` runs, for the dependency
+graph. A folder with no `Cargo.toml` has the kit's, from the stock
+vocabulary.
+- A `#[component(declarative)]` one is placed like a design file's, without
+  `"native": true`: `{"c": "idea_ui::Divider"}`. The previews draw it from
+  its definition, in the project's theme.
+- Any other is placed with `"native": true` (`not-declarative` without it).
+  The stock renderer draws the kit's and shows the rest as a labelled box.
+- A placement can name a public component of a direct dependency. A private
+  one, or one in a crate the project has only through another, is refused
+  with what to do about it.
+- When a design file and a Rust component of the project have one name, the
+  design file's is drawn and the check notes the duplicate.
+- Rust is read only here. `design_check`, `design_preview` and the live
+  preview take a component's path (`idea_ui::Divider`, or
+  `src/ui/badge.rs::Badge`), `vocabulary` lists them, and `design_edit`
+  sends you to the source file.
+- A library's definition may read tokens the project's token set lacks. They
+  draw at the library's own value in every mode, with one warning that names
+  them (`library-token`); one with no such value draws as nothing
+  (`unread-token`). A design file still has only its own token set.
+- Source that can't be read is an error at its file and line (`rust-source`)
+  for the designs that reach it.
+
 **`design_new`** takes `kind` `screen` (default), `component`, `app`,
 `tokens` or `theme`.
 - A screen or component starts from the primitives scaffold: one `view`
@@ -94,16 +120,16 @@ literal text in a body gets a `hard-coded-text` warning.
 - An app's check covers its routes, screens, token set and themes, and
   checks each screen.
 - A `call` or an `action` is checked against the project's
-  `#[declarative_fn]` functions, with its argument types. The stock
-  kit's catalog doesn't list them, so without `--project-host` a
-  function it doesn't know is a warning.
+  `#[declarative_fn]` functions, with its argument types, read from the
+  source. A folder with no Cargo project has none to check against, so an
+  unknown function there is a warning.
 - A data prop named `on_*` is refused (`data-prop-name`): wherever it is
   passed, an `on_` prop is read as an event's handler.
 - A number given to a function is checked in the argument's Rust type
   (`number-type`): an `integer` prop is an `i32` and any other number an
   `f32`, and a literal must be one the type holds (`3` for a `u32`, not
   `2.5`). Nothing converts, so give the function the type it is passed.
-  Without `--project-host`, `design_generate` reads those types from the
+  With no Cargo project, `design_generate` reads those types from the
   `#[declarative_fn]` markers under `src/`, following `mod` declarations
   from `lib.rs` or `main.rs`. A function reached only through a re-export
   or written by a macro isn't found there, and a number passed to it is
@@ -150,9 +176,13 @@ still loads and is saved as `call`.
   property's value shape;
 - `type`: an enum's variants or a struct's fields;
 - `token`: the token set and the tone groups;
-- `component`: the project's declarative components (`app::<Name>`) and
-  the catalogued Rust components a definition places with
-  `"native": true`, grouped by namespace;
+- `component`: the components a definition can place, grouped by namespace:
+  the project's (`app::<Name>`), and its dependencies' declarative ones and
+  those placed with `"native": true`. With `name`, one component's props, its
+  file and line, and whether it is declarative;
+- `declarative`: every declarative component of the project and of all its
+  dependencies, direct or not, grouped by crate, each with its file and line
+  (`filter` narrows it);
 - `icon`: icon names.
 `skill`, `recipe` and `rule` read the Rust design advice, as
 `design_guide` does.
@@ -248,6 +278,16 @@ that starts the server also opens that page in your default browser
   last open here. The URL hash names the open file, so back, reload and a
   shared link agree. A hash naming a file that isn't listed says so and
   stays.
+- **Dependency crates.** Between Components and Themes, a group for each
+  crate the designs can place from, under the name `Cargo.toml` gives it,
+  with its public components. They start closed, the browser remembers which
+  you opened, and a filter match opens its group. A row opens the component
+  by the path that places it (`#idea_ui::Divider`), its tooltip adds the file
+  and line, and **Copy for your agent** copies that path. **Rust** marks one
+  with no declarative definition: it draws as itself, or as a labelled box
+  when the renderer doesn't link it. Props whose type the format lacks are
+  named under the others ("Set in Rust: `on_layout`"). Follow edits never
+  opens a library's component.
 - **Stage.** One `<iframe>` of the renderer per width, each laid out at its
   real width and scaled down to fit, with a caption such as `Phone · 390 ·
   50%`. Behind a design that paints no page of its own, a frame shows the
@@ -263,7 +303,9 @@ that starts the server also opens that page in your default browser
   for your agent**, and **Open** for the file the errors are in when it is
   another. The renders' browser-only ResizeObserver warnings never raise it.
 - **Live.** The page redraws within about half a second of each save, from
-  `design_edit` or any editor. An open render takes each revision in
+  `design_edit` or any editor. That includes a `.rs` file of the project, a
+  workspace member or a path dependency, with no compile; one that can't be
+  read raises the alert with its line and leaves the last good drawing. An open render takes each revision in
   place, keeping its state, scroll and in-app route where the model still
   declares them. Changing an app's routes, navigator or theme draws it
   fresh. When the server stops answering for two seconds the footer says
@@ -300,9 +342,10 @@ that starts the server also opens that page in your default browser
   seen. The mode, theme and prop values last while the page is open.
 - **Drawing.** A file draws with design-live's interpreter, with
   the project's token set and themes. The upload the page gets holds the
-  file, every project component it places, the app it runs under, the
+  file, every declarative component it places (the project's and its
+  libraries'), the library tokens they read, the app it runs under, the
   token set, the themes and the framework manifest, and the page watches
-  every file under `design/`. It also holds `field_order`, the declared
+  every file under `design/` and the Rust it reads. It also holds `field_order`, the declared
   order of the root's record fields, which the sorted JSON of the
   definitions loses.
 - **Copy for your agent.** The settings pane's head, the error alert and a
@@ -395,7 +438,8 @@ rather than moving. Pass `--no-preview` to the MCP server, or set
 `DESIGN_MCP_PREVIEW=off` in its environment (for CI), to leave the
 preview off; then nothing opens either. `serve` never opens a browser.
 The preview always draws with the stock kit, also under
-`--project-host`, so project components show as labelled placeholders.
+`--project-host`, so a project component that isn't declarative shows as a
+labelled box.
 
 `design_edit` starts with a note when the file changed on disk since
 this session last read or wrote it (another agent, or an editor). The
@@ -403,13 +447,19 @@ ops still apply to the newer file. Re-read it before more edits.
 
 ### What the server and renderer give the page
 
-The data behind the studio design (spec 3868 §5.15, S-1 to S-8).
+The data behind the studio design (spec 3868 §5.15, S-1 to S-9).
 
 - **The file list** (`/live/project`). Each design entry also has `name`,
   `format`, `errors` and `revision` (it changes on each save). The token set
   and theme files are listed apart, each with its problems, a theme with its
   resolved values and the token set with its `groups` in the file's order.
-  Each image in an `assets` event has its file's `modified` time.
+  Each image in an `assets` event has its file's `modified` time. `crates`
+  lists the dependency crates: `name`, `package`, `version` and the public
+  `components`, each with its `path`, `file`, `line`, `errors` and whether it
+  is `declarative`.
+- **A Rust component's upload** has `rust`: its `path`, `file`, `line`,
+  whether it is `declarative`, and `rust_props`, the props the format has no
+  type for.
 - **Theme values.** A format-3 upload carries `resolved`: for every offered
   theme, each mode's values, which theme of the `extends` chain set each one
   and the `derive` formula of a computed one.
@@ -453,8 +503,8 @@ Pass an array of objects to `design_edit`, for example
 rejects the entire request before any file changes.
 
 `--project DIR` sets the project (default current directory). Without
-`--project-host` the tools read and check files without Cargo, and know
-the stock kit's components. `design_preview` needs Chromium: install it or
+`--project-host` the tools build nothing: they read the components of a
+Cargo project from source, and elsewhere know the stock kit's. `design_preview` needs Chromium: install it or
 point `IDEALYST_BROWSER` at its executable. It takes `path`, and
 optionally `route` (an app's route id or path), `widths` (default 390 and
 1280), `theme` (the mode), `state` (the opened component's props) and
@@ -474,7 +524,8 @@ preview sends its renders); the browser reads the file locally.
 
 For a release, run `crates/design/preview/package.sh` at the workspace
 root with the Idealyst CLI on PATH. It builds the renderer and the live
-preview's studio (`studio/`), and fails when the vocabulary lists a
+preview's studio (`studio/`), writes the kit's own definitions into the
+vocabulary (`preview/src/stock.rs`), and fails when the vocabulary lists a
 component whose preview the renderer's wasm doesn't export (its crate must
 be named in `preview/src/web.rs`). Serve the resulting
 `target/debug/preview/<kit>/` as a static site and install the same

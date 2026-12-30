@@ -2872,6 +2872,25 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **The design tools read declarative components from Rust, with no build**
+  (`design-mcp`, `design-studio`, `design-preview`, `design-model`,
+  `design-live`, `design-codegen`, `design-host`, `mcp-catalog`,
+  `catalog-scan`, new crate `design-source`; #4084, #4317). In a Cargo
+  project, `design-mcp` finds the components of the project and every
+  dependency in their source; a folder with only design files has the kit's.
+  - A design places a `#[component(declarative)]` one like its own, with no
+    `"native": true` (`{"c": "idea_ui::Divider"}`), and the previews draw it
+    from its definition. Saving its `.rs` file redraws it.
+  - `vocabulary` has a new kind, `declarative`: every declarative component of
+    the project and its dependencies, with its file and line.
+  - The live preview's file list has a group per dependency crate, whose
+    components open with their props, slots and events.
+  - `design_check` and `design_preview` take a component's path. Rust stays
+    read only: `design_edit` names the source file.
+  - `design_generate` imports the library components and types it places.
+  - A design that placed a kit component as declarative was refused
+    (`not-declarative`); it now checks clean.
+
 - **An `AppShell` drawer can push the screen aside** (`idea-ui-nav` and
   `idea-ui-layout` minor; #4325). `drawer_motion = DrawerMotion::Push` on
   `AppShell` or `AppFrame` slides the screen with the drawer, by the drawer's

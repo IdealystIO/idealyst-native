@@ -11,6 +11,9 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 use design_manifest::Manifest;
+use design_mcp::format3::{Catalogued, Project};
+use design_mcp::rust::{self, Start};
+use design_model::vocab::Vocabulary;
 use host_mock::Harness;
 use runtime_scene::Realized;
 use runtime_shared::{Color, TokenValue};
@@ -18,6 +21,10 @@ use runtime_vocabulary::robot::{Query, Robot};
 use serde_json::{json, Value as Json};
 
 use super::*;
+
+// Linked for the previews they register, as the renderer's build has them.
+use idea_ui as _;
+use idea_ui_layout as _;
 
 fn manifest() -> &'static Manifest {
     static M: OnceLock<Manifest> = OnceLock::new();
@@ -391,4 +398,84 @@ fn regression_4193_the_paper_is_the_themes_page_colour_in_each_mode() {
     }
     assert_ne!(page("light"), page("dark"));
     assert_eq!(paper_css(), "var(--color-background, transparent)");
+}
+
+/// What design-mcp knows with no Cargo project: the kit from the stock
+/// vocabulary.
+fn kit() -> &'static Catalogued {
+    static KIT: OnceLock<Catalogued> = OnceLock::new();
+    KIT.get_or_init(|| Catalogued::of(&Vocabulary { source: crate::stock::kit(), ..Default::default() }))
+}
+
+/// The upload of a folder with no theme: `root` drawn by `def`, with what
+/// design-mcp settles for each kit component it reaches.
+fn over_the_kit(root: &str, def: &Definition) -> Json {
+    let dir = tempfile::tempdir().unwrap();
+    let project = Project::load(dir.path());
+    let design = project.scope("", kit());
+    let opened = kit().source.component(root);
+    let start = opened.map_or(Start::File("design/x.component.json", def), |c| Start::Rust(&c.path));
+    let mut reached = rust::reach(&project, kit(), [start]);
+    let mut settled = rust::settle(&reached.rust, &design, kit());
+    match opened {
+        Some(c) if c.definition.is_none() => {
+            settled.add(c, def.clone(), &design, kit());
+            reached.natives.insert(c.path.clone(), c.prop_names());
+        }
+        Some(_) => {}
+        None => {
+            settled.definitions.insert(root.to_owned(), def.clone());
+        }
+    }
+    json!({
+        "format": 3, "path": root, "kind": "component", "root": root,
+        "definitions": settled.definitions, "library": settled.tokens, "natives": reached.natives,
+        "app": null, "tokens": null, "themes": [], "offered": [], "theme": null, "manifest": manifest(),
+    })
+}
+
+/// T-29.4: with no Cargo project, a placed library component is built from
+/// its own definition, and one that is Rust draws as itself.
+#[test]
+fn a_kit_component_draws_from_its_definition() {
+    let card = json!({"format": 3, "kind": "component", "name": "Card", "body": [
+        {"id": "line", "c": "idea_ui::Divider", "props": {"axis": {"choice": "vertical"}}},
+        {"id": "again", "c": "idea_ui::Divider", "props": {"axis": {"choice": "horizontal"}}},
+        {"id": "go", "c": "idea_ui::Button", "native": true, "props": {"label": {"text": "Go now"}}},
+    ]});
+    let m = mount(request(over_the_kit("app::Card", &Definition::load(&card.to_string()).unwrap()), BTreeMap::new()));
+    assert_eq!(design_live::v3::__last_builds("idea_ui::Divider"), 2, "each instance from the definition");
+    assert!(m.shows("Go now"), "the button is the renderer's own:\n{}", m.h.ops().join("\n"));
+}
+
+/// D-83: a kit component opens by itself, a declarative one from its
+/// definition and a Rust one placed with its props set.
+#[test]
+fn a_kit_component_opens_by_itself() {
+    let source = &kit().source;
+    let open: Vec<_> = source.components.iter().filter(|c| c.definition.is_some() && !c.private).collect();
+    assert!(open.len() >= 10, "{}", open.len());
+    for c in open {
+        let def = rust::root(c, kit()).unwrap();
+        let m = mount(request(over_the_kit(&c.path, &def), BTreeMap::new()));
+        assert_eq!(m.frame.name(), c.name);
+        assert_eq!(design_live::v3::__last_builds(&c.path), 1, "{}", c.path);
+    }
+    let button = rust::root(source.component("idea_ui::Button").unwrap(), kit()).unwrap();
+    let props = BTreeMap::from([("label".to_string(), json!({"text": "Ship it"}))]);
+    let m = mount(request(over_the_kit("idea_ui::Button", &button), props));
+    assert!(m.shows("Ship it"), "{}", m.h.ops().join("\n"));
+    m.control(json!({"props": {"label": {"text": "Shipped"}}}));
+    assert!(m.shows("Shipped"), "{}", m.h.ops().join("\n"));
+}
+
+/// UI-13: a Rust component this renderer doesn't link is a labelled box.
+#[test]
+fn a_rust_component_that_is_not_linked_is_a_labelled_box() {
+    let chart = json!({"format": 3, "kind": "component", "name": "Chart", "props": [{"name": "title", "type": "text", "optional": true}],
+        "body": [{"id": "component", "c": "charts::Chart", "native": true, "props": {"title": {"prop": "title"}}}]});
+    let mut upload = over_the_kit("charts::Chart", &Definition::load(&chart.to_string()).unwrap());
+    upload["natives"] = json!({"charts::Chart": ["title", "paint"]});
+    let m = mount(request(upload, BTreeMap::from([("title".to_string(), json!({"text": "Sales"}))])));
+    assert!(m.shows("charts::Chart"), "{}", m.h.ops().join("\n"));
 }

@@ -3700,6 +3700,7 @@ dependencies = [
  "design-codegen",
  "design-manifest",
  "design-model",
+ "design-source",
  "getrandom 0.3.4",
  "imagesize 0.13.0",
  "mcp-design-server",
@@ -3734,7 +3735,9 @@ dependencies = [
  "design-host",
  "design-live",
  "design-manifest",
+ "design-mcp",
  "design-model",
+ "design-source",
  "host-mock",
  "icons-lucide",
  "idea-ui",
@@ -3747,6 +3750,7 @@ dependencies = [
  "runtime-vocabulary",
  "serde",
  "serde_json",
+ "tempfile",
  "wasm-bindgen",
 ]
 

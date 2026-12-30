@@ -54,6 +54,8 @@ labels! {
         json_mark = "JSON",
         json_mark_tooltip = "This project's components are Rust. Generate this one, then delete the JSON file.",
         changed_mark = "Changed since you opened it",
+        rust_mark = "Rust",
+        rust_mark_tooltip = "Written in Rust, so its parts can't be opened here",
         follow = "Follow edits",
         follow_tooltip = "Opens each design as your agent writes it.",
         no_designs_title = "No designs yet",
@@ -116,6 +118,10 @@ labels! {
         format_tag: Number = Rc::new(|n| format!("Format {n}")),
         /// The `Error` tag's tooltip.
         errors_tooltip: Count = Rc::new(|n| format!("{n} error(s)")),
+        /// A dependency crate's heading and its tooltip, from its package
+        /// and version.
+        crate_heading: Rc<dyn Fn(&str, usize) -> String> = Rc::new(|name, n| format!("{name} · {n}")),
+        crate_tooltip: Text2 = Rc::new(|package, version| format!("{package} {version}")),
         /// The list's no-match line.
         no_match: Text1 = Rc::new(|q| format!("No design matches “{q}”")),
         /// A frame's caption, from its parts (name, mode, width, percent),

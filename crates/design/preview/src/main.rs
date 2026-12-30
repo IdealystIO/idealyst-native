@@ -13,6 +13,7 @@ fn main() {
         .crates
         .insert("idea_ui".into(), design_model::stock::KIT.into());
     assert!(!vocab.components.is_empty());
+    vocab.source = design_preview::stock::kit();
     assert_eq!(vocab.icons.len(), icons_lucide::ALL.len());
     println!("{}", serde_json::to_string(&vocab).unwrap());
 }

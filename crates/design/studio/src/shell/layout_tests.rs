@@ -297,6 +297,57 @@ fn a_tablet_opens_settings_over_the_stage() {
     assert_eq!(closed.shown(&opening("hello")), open.shown(&opening("hello")), "the stage keeps its size");
 }
 
+/// `ui` (idea-ui renamed in `Cargo.toml`) with one component to open and one
+/// that is Rust.
+const CRATES: &str = r#"[{"name":"ui","package":"idea-ui","version":"3.1.0","components":[
+    {"path":"ui::Button","name":"Button","declarative":false,"file":"/kit/button.rs","line":4,"errors":[]},
+    {"path":"ui::Divider","name":"Divider","declarative":true,"file":"/kit/divider.rs","line":9,"errors":[]}]}]"#;
+
+fn list_with_crates(s: Studio, entries: &str) {
+    on_project(s, "models", &format!(r#"{{"models":[{entries}],"themes":[],"written":[],"crates":{CRATES}}}"#));
+}
+
+/// UI-2: a dependency crate's group starts closed, opens on its heading,
+/// and its rows open and mark what is Rust.
+#[test]
+fn a_dependency_crate_opens_its_components() {
+    let closed = lay_out_open(DESKTOP, FILE, |s| list_with_crates(s, HELLO), |_| {});
+    let heading = closed.shown("ui · 2").expect("the crate's heading");
+    assert!(heading.y > closed.must_text("hello").y);
+    assert!(closed.text("Divider").is_none(), "closed at first");
+
+    let open = lay_out_open(DESKTOP, FILE, |s| list_with_crates(s, HELLO), |s| s.toggle_crate("ui"));
+    let divider = open.shown("Divider").expect("its rows");
+    let button = open.shown("Button").expect("in name order");
+    assert!(button.y < divider.y);
+    assert!(open.all().iter().filter(|t| *t == "Rust").count() == 1, "only the Rust one is tagged: {:?}", open.all());
+
+    // The arrows walk the open crate's rows too, and a match opens it.
+    for _ in 0..2 {
+        open.h.world.enter(|| open.s.file_key("ArrowDown"));
+        open.h.flush();
+    }
+    open.h.world.enter(|| open.s.file_key("Enter"));
+    open.h.flush();
+    assert_eq!(open.h.world.enter(|| open.s.current.peek()), "ui::Divider");
+    let found = lay_out_open(DESKTOP, FILE, |s| list_with_crates(s, HELLO), |s| s.filter.set("divid".into()));
+    found.shown("Divider").expect("a match opens its crate");
+    // The open design's name still heads the settings.
+    assert!(found.all().iter().filter(|t| *t == "hello").count() == 1 && found.text("Button").is_none(), "{:?}", found.all());
+}
+
+/// A library's components aren't the project's designs: with none of those
+/// the list still says so, over the crates.
+#[test]
+fn a_project_with_no_designs_says_so_over_its_crates() {
+    let laid = lay_out_open(DESKTOP, "", |s| list_with_crates(s, ""), |s| s.toggle_crate("ui"));
+    let blank = laid.shown("No designs yet").expect("the blank state");
+    assert!(laid.shown("ui · 2").expect("the crates").y > blank.y);
+    laid.shown("Divider").expect("which open");
+    laid.shown("Nothing to draw yet").expect("the stage agrees");
+    assert!(laid.text("Find a design").is_none());
+}
+
 /// One at a time on a phone: the files first when nothing is open, the
 /// drawing once picked, settings over it.
 #[test]

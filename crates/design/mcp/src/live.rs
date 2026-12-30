@@ -15,7 +15,7 @@
 //!   files under the project, and the project's canonical directory, which
 //!   is how [`serves`] tells this project's server from another's.
 //! - `/live/project`: a `text/event-stream` of `models` events, data
-//!   `{"models", "written", "themes"}`: the list (first event, and whenever
+//!   `{"models", "written", "themes", "crates"}`: the list (first event, and whenever
 //!   it changes) and the designs written since the last event, which the
 //!   studio follows. A `models` entry is `{"path", "kind"}` plus `name` and
 //!   `format` as the file gives them, `errors` (the number of errors its
@@ -29,7 +29,10 @@
 //!   "tokens": [runtime name]}]` in the file's order, which a JSON object
 //!   wouldn't keep), and on a theme that loads `"resolved"`
 //!   ([`design_mcp::format3::resolved_theme`], without its problems) and
-//!   `"default": true` on the project's default. An `assets` event, data `{"assets": [...]}` (the `GET
+//!   `"default": true` on the project's default. `crates` lists the
+//!   dependency crates a design can place from, with their components read
+//!   from source ([`design_mcp::rust::crates`]); they are never "written".
+//!   An `assets` event, data `{"assets": [...]}` (the `GET
 //!   /assets?list` shape), comes after the first `models` event and again
 //!   whenever an image under `assets/` is added, changed or removed, by an
 //!   upload or anything else, so every open studio refreshes its panel.
@@ -50,7 +53,9 @@
 //! - `/live/events?path=<file>`: a `text/event-stream`. A `revision` event's
 //!   data is `{"revision", "path", "source"}`, where `source` is [`source3`]'s
 //!   upload (what `design_preview` draws: the definition, the components it
-//!   places, the token set, the themes and the manifest). A
+//!   places, the token set, the themes and the manifest). `path` may also be
+//!   a component written in Rust, `idea_ui::Divider` or
+//!   `src/ui/badge.rs::Badge` ([`design_mcp::rust::open`]). A
 //!   `problem` event's data is `{"revision", "path", "error"}`: why the files
 //!   can't be drawn now (unreadable JSON, a missing screen, a failed check),
 //!   with `problems`, the same findings as records
@@ -74,11 +79,15 @@
 //! Each event stream polls the modification time and length of the files
 //! its design reads (every JSON file under `design/`, [`source_files3`]), so
 //! an edit is seen
-//! whether `design_edit` or another editor wrote it. Polling needs no
+//! whether `design_edit` or another editor wrote it. In a Cargo project it
+//! polls the `.rs` files the components were read from too, the project's,
+//! its workspace's and its path dependencies' (`design_source::Reader::poll`),
+//! so a saved component is drawn again with no build. Polling needs no
 //! platform watcher and costs one `stat` per file per [`POLL`]; a design
 //! is a handful of files.
 
 use design_mcp::format3::{self, Catalogued, Problem};
+use design_mcp::rust::{self, Opened, Start};
 use std::io::Write as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -208,7 +217,7 @@ impl Site {
                 let _ = request.respond(Response::from_string(body).with_header(json_header()));
             }
             "/live/project" => self.stream(request, |site| {
-                let mut watch = ProjectWatch::new(site.service.stock_root().ok(), catalogued(&site.service));
+                let mut watch = ProjectWatch::new(site.service.clone());
                 move || watch.poll()
             }),
             "/" => self.studio_page(request),
@@ -370,13 +379,15 @@ pub(crate) struct Watch {
     /// one more: a save caught halfway (truncated, then written) would
     /// otherwise flash a JSON error.
     settling: Option<Vec<(PathBuf, Stamp)>>,
+    /// The read of the project's source that was drawn, by its generation.
+    source: Option<u64>,
     sent: Option<Json>,
     revision: u64,
 }
 
 impl Watch {
     pub(crate) fn new(service: DesignService, path: String) -> Self {
-        Watch { service, path, seen: Vec::new(), settling: None, sent: None, revision: 0 }
+        Watch { service, path, seen: Vec::new(), settling: None, source: None, sent: None, revision: 0 }
     }
 
     /// The next event to send, as (event name, data), or `None` when nothing
@@ -386,19 +397,25 @@ impl Watch {
         // the stamp again, so the next poll reads it.
         let files = self.service.stock_root().map(|root| source_files3(&root, &self.path)).unwrap_or_default();
         let now = stamp(&files);
+        // A change in the source has held still already.
+        let read = self.service.polled();
+        let generation = read.as_ref().map(|s| s.generation);
         if self.sent.is_some() {
-            if now == self.seen {
+            if now != self.seen {
+                if self.settling.as_ref() != Some(&now) {
+                    self.settling = Some(now);
+                    return None;
+                }
+            } else if generation == self.source {
                 self.settling = None;
-                return None;
-            }
-            if self.settling.as_ref() != Some(&now) {
-                self.settling = Some(now);
                 return None;
             }
         }
         self.settling = None;
         self.seen = now;
-        let body = match snapshot(&self.service, &self.path) {
+        self.source = generation;
+        let catalogued = self.service.catalogue(read.as_deref()).0;
+        let body = match snapshot(&self.service, &self.path, &catalogued) {
             Ok(source) => json!({"source": source}),
             Err(refusal) => json!({"error": refusal.error, "problems": refusal.problems}),
         };
@@ -435,25 +452,20 @@ impl Refusal {
 
 /// The upload for `path`, checked as the page checks it before drawing, or
 /// why it can't be drawn.
-fn snapshot(service: &DesignService, path: &str) -> Result<String, Refusal> {
+fn snapshot(service: &DesignService, path: &str, catalogued: &Catalogued) -> Result<String, Refusal> {
     if path.is_empty() {
         return Err(Refusal::file("file", path, "no design file chosen"));
     }
     // Refused before anything reads it: a path outside `--project` must not
     // be opened, even to say what is wrong with it.
-    let file = service.file(path).map_err(|e| Refusal::file("file", path, format!("{e:#}")))?;
-    if !file.exists() {
-        return Err(Refusal::file("missing", path, format!("{path} no longer exists (deleted or moved)")));
+    if !rust::names_rust(path) {
+        let file = service.file(path).map_err(|e| Refusal::file("file", path, format!("{e:#}")))?;
+        if !file.exists() {
+            return Err(Refusal::file("missing", path, format!("{path} no longer exists (deleted or moved)")));
+        }
     }
     let root = service.stock_root().map_err(|e| Refusal::file("file", path, format!("{e:#}")))?;
-    upload3(&root, path, &catalogued(service), Some(SEAT))
-}
-
-/// What a format-3 definition may use from compiled Rust: the stock
-/// catalog's components and functions. Empty when it can't be read; the
-/// check then names each component it doesn't know.
-fn catalogued(service: &DesignService) -> Catalogued {
-    Catalogued { partial: true, ..service.stock_vocab().map(|v| Catalogued::of(&v)).unwrap_or_default() }
+    upload3(&root, path, catalogued, Some(SEAT))
 }
 
 /// The files a format-3 upload reads: every JSON file under `design/`
@@ -472,17 +484,29 @@ pub(crate) fn source_files3(root: &Path, path: &str) -> Vec<PathBuf> {
 
 /// The format-3 upload for `path`, what the renderer (design-preview's
 /// `v3` path) draws, checked as `design_check` checks it; or why it can't
-/// be drawn. `catalogued` is what definitions may use from compiled Rust.
+/// be drawn. `catalogued` is what definitions may use from Rust. `path` may
+/// be a component written in Rust ([`rust::open`]).
 ///
 /// The upload is one JSON object:
-/// - `"format": 3`, `"path"` (the file opened) and `"kind"` (`component`,
+/// - `"format": 3`, `"path"` (what was opened) and `"kind"` (`component`,
 ///   `screen` or `app`);
 /// - `"root"`: the key of the definition to draw (an app's first route's
 ///   screen; the renderer picks the route it is asked for);
-/// - `"definitions"`: the opened definition and every project component it
-///   places, directly or through another (an app: every route's screen and
-///   theirs), keyed as the interpreter names them: a screen by its file
-///   path, a component by `app::<Name>`;
+/// - `"definitions"`: the opened definition and every declarative component
+///   it places, directly or through another (an app: every route's screen and
+///   theirs), the project's and its libraries' read from Rust, keyed as the
+///   interpreter names them: a screen by its file path, a component by
+///   `app::<Name>` or `idea_ui::<Name>`;
+/// - `"library"`: the tokens the Rust definitions read, with their library's
+///   values, for a theme that lacks them;
+/// - `"natives"`: each component placed as Rust with its prop names, and
+///   `"crates"`: the crates the project calls by another name, that name to
+///   the crate's own. The renderer draws those it links, and the others as a
+///   labelled box;
+/// - `"rust"`: for a component written in Rust opened by itself, `{"path",
+///   "declarative", "file", "line", "rust_props"}`, else `null`. One that
+///   isn't declarative has a root definition that only places it, with the
+///   props the format has; `rust_props` names the others;
 /// - `"field_order"`: the root's record fields in declared order
 ///   ([`field_order`]), which the sorted JSON of `definitions` loses;
 /// - `"app"`: the app file the definition runs under (its routes, for
@@ -504,64 +528,66 @@ pub(crate) fn source3(root: &Path, path: &str, catalogued: &Catalogued) -> Resul
 /// [`source3`], drawn in a `seat`, with the check's findings as records
 /// when it can't be.
 fn upload3(root: &Path, path: &str, catalogued: &Catalogued, seat: Option<u32>) -> Result<String, Refusal> {
-    use design_mcp::format3::{File, PROJECT_PREFIX};
-    use design_model::v3::{DefKind, Definition, NodeKind};
-    use std::collections::{BTreeMap, BTreeSet};
+    use design_mcp::format3::File;
+    use design_model::v3::{DefKind, Definition};
+    use std::collections::BTreeMap;
 
     let project = format3::Project::load(root);
-    let (app, roots): (Option<&design_model::v3::App>, Vec<&str>) = match project.files.get(path) {
-        Some(File::Definition(_)) => (project.app_for(path), vec![path]),
-        Some(File::App(a)) => (Some(a), a.routes.iter().map(|r| r.screen.as_str()).collect()),
-        Some(other) => return Err(Refusal::file("kind", path, format!("{path} is a {} file: open a screen, component or app to see it drawn", other.kind()))),
-        None => {
-            let why = project.unreadable.get(path).cloned().unwrap_or_else(|| "not a design file under design/".into());
-            return Err(Refusal { error: format!("{path}: {why}"), problems: vec![format3::unreadable(root, path, &why)] });
+    let opened = rust::open(&project, catalogued, path).map_err(|e| Refusal::file("missing", path, e))?;
+    let component = match &opened {
+        Opened::Rust(c) => Some(*c),
+        Opened::File(_) => None,
+    };
+    let file = match &opened {
+        Opened::File(file) => file.as_str(),
+        Opened::Rust(c) => c.file.as_str(),
+    };
+    let (app, mut starts, screens): (Option<&design_model::v3::App>, Vec<Start>, Vec<&str>) = match (component, project.files.get(file)) {
+        (Some(c), _) => (project.app_for(file), vec![Start::Rust(&c.path)], Vec::new()),
+        (None, Some(File::Definition(_))) => (project.app_for(file), Vec::new(), vec![file]),
+        (None, Some(File::App(a))) => (Some(a), Vec::new(), a.routes.iter().map(|r| r.screen.as_str()).collect()),
+        (None, Some(other)) => return Err(Refusal::file("kind", path, format!("{path} is a {} file: open a screen, component or app to see it drawn", other.kind()))),
+        (None, None) => {
+            let why = project.unreadable.get(file).cloned().unwrap_or_else(|| "not a design file under design/".into());
+            return Err(Refusal { error: format!("{path}: {why}"), problems: vec![format3::unreadable(root, file, &why)] });
         }
     };
-    // The opened file's check first, then each definition the drawing
-    // reaches, so a broken component it places is named.
+    // What was opened first, then each definition the drawing reaches, so a
+    // broken component it places is named.
     let mut problems = Vec::new();
     let mut records: Vec<Problem> = Vec::new();
-    let checked_file = format3::check(&project, path, catalogued);
-    let errors = checked_file.errors;
+    let checked = match component {
+        Some(c) => rust::check(&project, c, catalogued),
+        None => format3::check(&project, file, catalogued),
+    };
+    let errors = checked.errors;
     if errors {
-        problems.push(checked_file.text);
+        problems.push(checked.text);
     }
-    records.extend(checked_file.problems);
-    let by_path: BTreeMap<String, (&str, &Definition)> =
-        project.definitions().map(|(p, d)| (format!("{PROJECT_PREFIX}{}", d.name), (p, d))).collect();
-    let key = |file: &str, d: &Definition| if d.kind == DefKind::Screen { file.to_owned() } else { format!("{PROJECT_PREFIX}{}", d.name) };
-    let mut definitions = BTreeMap::new();
-    let mut checked = BTreeSet::from([path.to_owned()]);
-    let mut queue: Vec<(String, &Definition)> = Vec::new();
-    for file in &roots {
-        match project.files.get(*file) {
-            Some(File::Definition(d)) => queue.push((file.to_string(), d)),
+    records.extend(checked.problems);
+    for screen in &screens {
+        match project.files.get(*screen) {
+            Some(File::Definition(d)) => starts.push(Start::File(screen, d)),
             // The app's own check names a route whose screen is missing.
             _ if errors => {}
-            _ => return Err(Refusal::file("file", file, format!("{file}: not a definition under design/"))),
+            _ => return Err(Refusal::file("file", screen, format!("{screen}: not a definition under design/"))),
         }
     }
-    while let Some((file, def)) = queue.pop() {
-        let name = key(&file, def);
-        if definitions.contains_key(&name) {
-            continue;
+    let mut reached = rust::reach(&project, catalogued, starts);
+    for (used, _) in reached.files.values().filter(|(used, _)| *used != file) {
+        let checked = format3::check(&project, used, catalogued);
+        if checked.errors {
+            problems.push(format!("{used} (used by {path}): {}", checked.text));
         }
-        if checked.insert(file.clone()) {
-            let used = format3::check(&project, &file, catalogued);
-            if used.errors {
-                problems.push(format!("{file} (used by {path}): {}", used.text));
-            }
-            records.extend(used.problems);
+        records.extend(checked.problems);
+    }
+    let design = project.scope(file, catalogued);
+    let mut settled = rust::settle(&reached.rust, &design, catalogued);
+    for p in rust::refusals(&settled.definitions, &design, catalogued, &settled.tokens) {
+        if !records.contains(&p) {
+            problems.push(p.message.clone());
+            records.push(p);
         }
-        for node in def.nodes() {
-            if let Some(NodeKind::Component(c)) = node.kind() {
-                if let Some((p, d)) = by_path.get(c) {
-                    queue.push((p.to_string(), d));
-                }
-            }
-        }
-        definitions.insert(name, serde_json::to_value(def).map_err(|e| Refusal::file("format", &file, e.to_string()))?);
     }
     if !problems.is_empty() {
         // An app's check covers its screens, which are checked again as the
@@ -574,10 +600,20 @@ fn upload3(root: &Path, path: &str, catalogued: &Catalogued, seat: Option<u32>) 
         }
         return Err(Refusal { error: problems.join("\n"), problems: once });
     }
-    let (root_key, root) = match project.files.get(roots[0]) {
-        Some(File::Definition(d)) => (key(roots[0], d), d),
-        _ => return Err(Refusal::file("file", roots[0], format!("{}: not a definition under design/", roots[0]))),
+    let (root_key, root): (String, Definition) = match (component, screens.first().map(|s| (*s, project.files.get(*s)))) {
+        (Some(c), _) => {
+            let root = rust::root(c, catalogued).map_err(|e| Refusal::file("rust-source", path, e))?;
+            if c.definition.is_none() {
+                settled.add(c, root.clone(), &design, catalogued);
+                reached.natives.insert(c.path.clone(), c.prop_names());
+            }
+            (c.path.clone(), root)
+        }
+        (None, Some((screen, Some(File::Definition(d))))) => (rust::key(screen, d), d.clone()),
+        _ => return Err(Refusal::file("file", path, format!("{path}: the app has no screen"))),
     };
+    let own = reached.files.iter().map(|(key, (_, d))| (key.as_str(), *d));
+    let definitions: BTreeMap<&str, &Definition> = own.chain(settled.definitions.iter().map(|(path, d)| (path.as_str(), d))).collect();
     // The app's themes, else every theme; each with the bases it extends,
     // so the renderer resolves them alone.
     let all: BTreeMap<&str, &design_model::v3::Theme> = project.themes().map(|(_, t)| (t.name.as_str(), t)).collect();
@@ -605,10 +641,23 @@ fn upload3(root: &Path, path: &str, catalogued: &Catalogued, seat: Option<u32>) 
     let body = json!({
         "format": design_model::v3::FORMAT_3,
         "path": path,
-        "kind": project.files.get(path).map(|f| f.kind()),
+        "kind": match component {
+            Some(_) => Some("component"),
+            None => project.files.get(file).map(|f| f.kind()),
+        },
         "root": root_key,
         "definitions": definitions,
-        "field_order": field_order(root),
+        "field_order": field_order(&root),
+        "library": settled.tokens,
+        "natives": reached.natives,
+        "crates": rust::renamed(catalogued),
+        "rust": component.map(|c| json!({
+            "path": c.path,
+            "declarative": c.definition.is_some(),
+            "file": c.file,
+            "line": c.line,
+            "rust_props": c.rust_props,
+        })),
         "app": app,
         "tokens": project.token_set().map(|(_, t)| t),
         "themes": themes,
@@ -616,7 +665,7 @@ fn upload3(root: &Path, path: &str, catalogued: &Catalogued, seat: Option<u32>) 
         "theme": start,
         "manifest": format3::manifest(),
         "resolved": offered.iter().map(|n| format3::resolved_theme(&project, n)).collect::<Vec<_>>(),
-        "seat": seat.filter(|_| matches!(project.files.get(path), Some(File::Definition(d)) if d.kind == DefKind::Component)),
+        "seat": seat.filter(|_| root.kind == DefKind::Component && !matches!(project.files.get(file), Some(File::App(_)))),
     })
     .to_string();
     if body.len() > stock::MAX_BYTES {
@@ -813,10 +862,14 @@ fn list_models(root: &Path, found: &mut Vec<Json>) {
 /// What one project stream has sent: each JSON file's stamp and kind, the
 /// lists last sent, and each image's stamp.
 struct ProjectWatch {
+    service: DesignService,
     root: Option<PathBuf>,
-    catalogued: Catalogued,
     known: Kinds,
-    sent: Option<(Vec<Json>, Vec<Json>)>,
+    /// The read of the project's source the lists were made from, by its
+    /// generation.
+    source: Option<u64>,
+    /// The designs, the themes and the dependency crates.
+    sent: Option<(Vec<Json>, Vec<Json>, Vec<Json>)>,
     images: Option<Vec<(PathBuf, Stamp)>>,
     started: bool,
     last_poll: Option<Instant>,
@@ -830,8 +883,9 @@ struct ProjectWatch {
 const PROJECT_POLL: Duration = Duration::from_millis(500);
 
 impl ProjectWatch {
-    fn new(root: Option<PathBuf>, catalogued: Catalogued) -> Self {
-        ProjectWatch { root, catalogued, known: Default::default(), sent: None, images: None, started: false, last_poll: None, pending: Default::default() }
+    fn new(service: DesignService) -> Self {
+        let root = service.stock_root().ok();
+        ProjectWatch { service, root, known: Default::default(), source: None, sent: None, images: None, started: false, last_poll: None, pending: Default::default() }
     }
 
     fn poll(&mut self) -> Option<(&'static str, String)> {
@@ -883,19 +937,24 @@ impl ProjectWatch {
             };
             next.insert(relative, (stamp, kind));
         }
-        // Checking every file costs more than the walk: only when a stamp
-        // moved.
-        let moved = !self.started || self.known.iter().map(|(p, (s, _))| (p, s)).ne(next.iter().map(|(p, (s, _))| (p, s)));
+        // Checking every file costs more than the walk: only when a stamp or
+        // the source moved.
+        let read = self.service.polled();
+        let generation = read.as_ref().map(|s| s.generation);
+        let moved = !self.started || generation != self.source || self.known.iter().map(|(p, (s, _))| (p, s)).ne(next.iter().map(|(p, (s, _))| (p, s)));
         self.known = next;
+        self.source = generation;
         self.started = true;
         if !moved {
             return None;
         }
-        let lists = listing(root, &self.known, &self.catalogued);
+        let catalogued = self.service.catalogue(read.as_deref()).0;
+        let (models, themes) = listing(root, &self.known, &catalogued);
+        let lists = (models, themes, rust::crates(&catalogued));
         if self.sent.as_ref() == Some(&lists) && written.is_empty() {
             return None;
         }
-        let data = json!({"models": lists.0, "written": written, "themes": lists.1}).to_string();
+        let data = json!({"models": lists.0, "written": written, "themes": lists.1, "crates": lists.2}).to_string();
         self.sent = Some(lists);
         Some(("models", data))
     }
@@ -1005,11 +1064,11 @@ pub(crate) fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// `text` safe inside a URL query value.
+/// `text` safe inside a URL query value or hash.
 fn query_escape(text: &str) -> String {
     text.bytes()
         .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => (b as char).to_string(),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' | b':' => (b as char).to_string(),
             b => format!("%{b:02X}"),
         })
         .collect()
@@ -1451,7 +1510,7 @@ pub(crate) mod tests {
             {"id": "state", "c": "idea_ui_layout::StateMessage", "native": true,
              "props": {"title": {"text": "Nothing here yet"}}}]});
         let project = Project::new(&[(PATH, screen.to_string())]);
-        let catalogued = catalogued(&DesignService::new(project.dir.path().to_owned(), false));
+        let catalogued = DesignService::new(project.dir.path().to_owned(), false).catalogue(None).0;
         let source = source3(project.dir.path(), PATH, &catalogued).map_err(anyhow::Error::msg)?;
         let mut still = crate::browser::Browser::launch(None)?;
         let (outline, _) = still.render(&json!({"source": source}), 390, false)?;
@@ -1919,6 +1978,147 @@ pub(crate) mod tests {
             let answer = project.raw(target);
             assert!(answer.starts_with("HTTP/1.1 404"), "{target}: {answer}");
         }
+        Ok(())
+    }
+
+    /// A Cargo project beside a design: its own component, and a dependency
+    /// `kit` it calls `ui`, whose panel places a component private to it. Its
+    /// macros crate is a stand-in: what a source is read with is this binary's.
+    fn rust_project() -> Project {
+        Project::new(&rust_files())
+    }
+
+    /// [`rust_project`]'s files.
+    pub(crate) fn rust_files() -> Vec<(&'static str, String)> {
+        let package = |name: &str, deps: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\n{deps}\n");
+        let macros = "runtime-macros = { path = \"../macros\" }";
+        let app = package("my-app", "ui = { package = \"kit\", path = \"kit\" }\nruntime-macros = { path = \"macros\" }") + "[workspace]\n";
+        vec![
+            ("Cargo.toml", app),
+            ("src/lib.rs", "mod badge;\n".into()),
+            ("src/badge.rs", BADGE.into()),
+            ("macros/Cargo.toml", package("runtime-macros", "")),
+            ("macros/src/lib.rs", String::new()),
+            ("kit/Cargo.toml", package("kit", macros)),
+            ("kit/src/lib.rs", "mod panel;\nmod rule;\nmod chart;\npub use panel::Panel;\npub use chart::Chart;\n".into()),
+            ("kit/src/panel.rs", "use crate::rule::Rule;\n/// A box.\n#[component(declarative)]\npub fn Panel(children: Children) -> Element {\n    ui! { view { Rule() children } }\n}\n".into()),
+            ("kit/src/rule.rs", "#[component(declarative)]\npub fn Rule() -> Element { ui! { view() } }\n".into()),
+            ("kit/src/chart.rs", "#[component]\npub fn Chart(title: String, on_pick: Rc<dyn Fn(String)>, paint: Painter) -> Element { draw() }\n".into()),
+            (
+                "design/home.screen.json",
+                json!({"format": 3, "kind": "screen", "name": "Home", "body": [
+                    {"id": "panel", "c": "ui::Panel", "children": [{"id": "badge", "c": "app::Badge", "props": {"label": {"text": "New"}}}]},
+                    {"id": "chart", "c": "ui::Chart", "native": true, "props": {"title": {"text": "Sales"}}},
+                ]})
+                .to_string(),
+            ),
+        ]
+    }
+
+    pub(crate) const BADGE: &str = "/// A count.\n#[component(declarative)]\npub fn Badge(label: String) -> Element {\n    ui! { text { label } }\n}\n";
+
+    /// The upload of a `revision` event.
+    fn next_upload(events: &mut BufReader<TcpStream>) -> Result<Json> {
+        let event = read_named(events, "revision")?;
+        Ok(serde_json::from_str(event["source"].as_str().context("a source")?)?)
+    }
+
+    /// T-29 points 4 and 5: a drawing carries every definition it reaches,
+    /// the Rust ones read from source, and a saved `.rs` file draws again
+    /// with no build.
+    #[test]
+    fn a_saved_rust_component_is_a_new_revision() -> Result<()> {
+        let project = rust_project();
+        let mut events = project.events("design/home.screen.json");
+        let first = next_upload(&mut events)?;
+        let keys: Vec<&String> = first["definitions"].as_object().context("definitions")?.keys().collect();
+        assert_eq!(keys, ["app::Badge", "design/home.screen.json", "ui::Panel", "ui::Rule"]);
+        assert_eq!(first["natives"], json!({"ui::Chart": ["title", "on_pick", "paint"]}));
+        assert_eq!(first["crates"], json!({"ui": "kit"}), "the renderer knows the crate by its own name");
+        assert_eq!(first["rust"], Json::Null);
+
+        // The project's own file, then a path dependency's.
+        project.write("src/badge.rs", &BADGE.replace("text { label }", "view { text { label } }"));
+        let second = next_upload(&mut events)?;
+        assert_eq!(second["definitions"]["app::Badge"]["body"][0]["c"], "view");
+        project.write("kit/src/rule.rs", "#[component(declarative)]\npub fn Rule() -> Element { ui! { text { \"-\" } } }\n");
+        assert_eq!(next_upload(&mut events)?["definitions"]["ui::Rule"]["body"][0]["c"], "text");
+
+        // One that doesn't parse says where; the next good save draws.
+        project.write("src/badge.rs", &BADGE.replace("-> Element {", "-> Element {{"));
+        let problem = read_named(&mut events, "problem")?;
+        let found = problem["problems"].as_array().context("problems")?;
+        let at = found.iter().find(|p| p["severity"] == "error").context("an error")?;
+        assert_eq!((at["rule"].as_str(), at["file"].as_str(), at["severity"].as_str()), (Some("rust-source"), Some("src/badge.rs"), Some("error")), "{problem}");
+        assert!(at["line"].as_u64().is_some_and(|line| line > 0), "{problem}");
+        project.write("src/badge.rs", &BADGE.replace("label } }", "label } text { \"!\" } }"));
+        assert_eq!(next_upload(&mut events)?["definitions"]["app::Badge"]["body"].as_array().map(Vec::len), Some(2));
+        Ok(())
+    }
+
+    /// D-83 and T-29 point 9: a component written in Rust opens by itself. A
+    /// declarative one draws from its definition, another from a definition
+    /// that only places it.
+    #[test]
+    fn a_rust_component_opens_by_itself() -> Result<()> {
+        let project = rust_project();
+        for path in ["app::Badge", "src/badge.rs::Badge"] {
+            let badge = next_upload(&mut project.events(path))?;
+            assert_eq!((badge["kind"].as_str(), badge["root"].as_str()), (Some("component"), Some("app::Badge")), "{path}");
+            assert_eq!(badge["definitions"]["app::Badge"]["body"][0]["c"], "text");
+            assert_eq!(badge["rust"], json!({"path": "app::Badge", "declarative": true, "file": "src/badge.rs", "line": 2, "rust_props": []}));
+            assert_eq!(badge["seat"], SEAT);
+        }
+        let panel = next_upload(&mut project.events("ui::Panel"))?;
+        assert_eq!(panel["definitions"].as_object().map(|d| d.len()), Some(2), "with what it places: {panel}");
+
+        let chart = next_upload(&mut project.events("ui::Chart"))?;
+        let def = &chart["definitions"]["ui::Chart"];
+        let props: Vec<(&str, bool)> = def["props"].as_array().unwrap().iter().map(|p| (p["name"].as_str().unwrap(), p["optional"] == true)).collect();
+        assert_eq!(props, [("title", true), ("on_pick", false)]);
+        let node = &def["body"][0];
+        assert_eq!((node["c"].as_str(), node["native"].as_bool()), (Some("ui::Chart"), Some(true)));
+        assert_eq!(node["props"], json!({"title": {"prop": "title"}, "on_pick": {"emit": "on_pick"}}));
+        assert_eq!(chart["rust"]["rust_props"], json!(["paint"]));
+        assert_eq!(chart["rust"]["declarative"], json!(false));
+
+        let missing = read_named(&mut project.events("ui::Gauge"), "problem")?;
+        assert!(missing["error"].as_str().unwrap().contains("no component `ui::Gauge`"), "{missing}");
+        Ok(())
+    }
+
+    /// A component the file list names is the design file's when both have
+    /// it (D-82).
+    #[test]
+    fn a_design_file_is_drawn_before_the_rust_of_its_name() -> Result<()> {
+        let project = rust_project();
+        project.write("design/badge.component.json", &json!({"format": 3, "kind": "component", "name": "Badge",
+            "props": [{"name": "label", "type": "text", "default": {"text": ""}}], "body": [{"id": "own", "c": "view"}]}).to_string());
+        for path in ["design/home.screen.json", "app::Badge"] {
+            let drawn = next_upload(&mut project.events(path))?;
+            assert_eq!(drawn["definitions"]["app::Badge"]["body"][0]["id"], "own", "{path}");
+        }
+        Ok(())
+    }
+
+    /// S-9: the studio's crate groups, by the names the project places from.
+    /// A save in one sends the list again and is nobody's edit to follow.
+    #[test]
+    fn the_project_stream_lists_the_dependency_crates() -> Result<()> {
+        let project = rust_project();
+        let mut events = project.events_at("/live/project");
+        let first = read_named(&mut events, "models")?;
+        let krate = &first["crates"][0];
+        assert_eq!(first["crates"].as_array().map(Vec::len), Some(1), "the project's own aren't a group: {first}");
+        assert_eq!((krate["name"].as_str(), krate["package"].as_str(), krate["version"].as_str()), (Some("ui"), Some("kit"), Some("0.1.0")));
+        let rows: Vec<(&str, bool)> = krate["components"].as_array().unwrap().iter().map(|c| (c["path"].as_str().unwrap(), c["declarative"] == true)).collect();
+        assert_eq!(rows, [("ui::Chart", false), ("ui::Panel", true)], "a private one isn't listed");
+        assert!(krate["components"][1]["file"].as_str().unwrap().ends_with("kit/src/panel.rs"));
+
+        project.write("kit/src/panel.rs", "/// A box.\n#[component(declarative)]\npub fn Panel( -> Element {}\n");
+        let second = read_named(&mut events, "models")?;
+        assert_eq!(second["written"], json!([]));
+        assert!(second["crates"][0]["components"][1]["errors"][0].as_str().is_some_and(|e| e.contains("panel.rs:")), "{second}");
         Ok(())
     }
 

@@ -155,8 +155,9 @@ impl PartialEq for Host {
 
 /// Check errors that say what this host links, not what is wrong with a
 /// definition. A call to code the host lacks does nothing and is noted, and
-/// so is a native component's event whose values this host doesn't pass.
-const HOST_LACKS: &[&str] = &["unknown-action", "unknown-function", "native-payload"];
+/// so is a native component's event whose values this host doesn't pass. A
+/// `test_id` written in Rust gives way to the node's.
+const HOST_LACKS: &[&str] = &["unknown-action", "unknown-function", "native-payload", "generated-prop"];
 
 /// Why `rev` can't be drawn: each definition's check errors, named by
 /// path, or a missing root. Empty when it can.

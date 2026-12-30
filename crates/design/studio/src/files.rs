@@ -1,21 +1,23 @@
 //! The file side (spec 3868 UI-2): **Files | Images**, the filter, the
-//! designs in their groups, and **Follow edits** at the foot.
+//! designs in their groups with the dependency crates' components, and
+//! **Follow edits** at the foot.
 
 use std::rc::Rc;
 
-use icons_lucide::{CHEVRON_RIGHT, SEARCH, X};
+use icons_lucide::{CHEVRON_DOWN, CHEVRON_RIGHT, SEARCH, X};
 use idea_ui::{
     tone, ToneRef, Adornment, ControlSize, ElementAlign, ElementSide, Field, FieldSize, FieldStyles, Icon, List, ListItem,
     ListItemSlotStyles, SegmentOption, SegmentedControl, Stack, StackAlign, StackAxis, StackGap, StackJustify, StackPadding,
     Switch, Tag, Tooltip, Typography, TypographyKind,
 };
 use idea_ui_layout::{Action, Blank, ListPhase, ListStates};
+use runtime_core::accessibility::AccessibilityTraits;
 use runtime_shared::primitives::key::{KeyEvent, KeyOutcome};
 use runtime_core::{component, rx, stylesheet, ui, Element, FlexDirection, FontWeight, IconData, Length, StyleRules};
 
 use crate::assets::AssetsPanel;
 use crate::footer::FOOT_HEIGHT;
-use crate::logic::{self, Group, Mark, Row};
+use crate::logic::{self, Group, Heading, ListRow, Mark};
 use crate::shell::{Form, Studio};
 
 pub(crate) const FILES_SIDE: &str = "files";
@@ -26,6 +28,7 @@ const ROW_HEIGHT: f32 = 28.0;
 const PHONE_ROW_HEIGHT: f32 = 44.0;
 /// An adornment's glyph on a small field, as the kit draws it.
 const ADORNMENT_PX: f32 = 14.0;
+const CHEVRON_PX: f32 = 16.0;
 /// The changed-since-opened dot.
 const DOT: f32 = 7.0;
 
@@ -63,7 +66,14 @@ pub(crate) fn Sidebar(#[prop(required, static)] s: Studio) -> Element {
 fn Files(#[prop(required, static)] s: Studio) -> Element {
     let labels = s.labels.get();
     let empty_project = move || s.listed.get() && s.models.get().is_empty() && s.themes.get().is_empty();
-    let rows = runtime_core::memo(move || logic::grouped(&s.models.get(), &s.themes.get(), &s.filter.get()));
+    // The crates' rows aren't the project's designs: with none of those the
+    // blank state shows, over the crates.
+    let no_rows = runtime_core::memo(move || {
+        let own = |section: &logic::Section| matches!(section.heading, Heading::Group(_));
+        let narrowed = !s.filter.get().is_empty();
+        !s.sections().iter().any(|section| narrowed || own(section))
+    });
+    let crates_alone = move || s.listed.get() && no_rows.get() && s.filter.get().is_empty() && !s.crates.get().is_empty();
     let phase = rx!(match (s.listed.get(), s.lost.get()) {
         (true, _) => ListPhase::Ready,
         (false, false) => ListPhase::Loading,
@@ -83,7 +93,7 @@ fn Files(#[prop(required, static)] s: Studio) -> Element {
             }
             ListStates(
                 phase = phase,
-                is_empty = rx!(rows.get().is_empty()),
+                is_empty = rx!(no_rows.get()),
                 narrowed = rx!(!s.filter.get().is_empty()),
                 blank = blank,
                 no_match = no_match,
@@ -93,6 +103,9 @@ fn Files(#[prop(required, static)] s: Studio) -> Element {
                 retry_label = labels.try_again.clone(),
                 rows = move || ui! { Groups(s = s) },
             )
+            if crates_alone() {
+                Groups(s = s)
+            }
             if s.models.get().len() + s.themes.get().len() >= logic::MAX_LISTED {
                 Typography(content = s.labels.get().first_500, kind = TypographyKind::Caption, muted = true)
             }
@@ -148,27 +161,24 @@ fn Glyph(#[prop(required, static)] data: IconData) -> Element {
 #[derive(Clone, Debug, PartialEq)]
 struct Item {
     key: String,
-    heading: Option<Group>,
-    row: Option<Row>,
-    mark: Option<Mark>,
+    heading: Option<Heading>,
+    row: Option<ListRow>,
     phone: bool,
 }
 
 #[component]
 fn Groups(#[prop(required, static)] s: Studio) -> Element {
     // A memo of everything a row is built from. Which row is open or under
-    // the arrow keys is not in it: a row reads that itself, so a press or an
-    // arrow restyles it in place and keyboard focus stays on it.
+    // the arrow keys is not in it, nor which crate is open: a row and a
+    // heading read that themselves, so a press or an arrow restyles them in
+    // place and keyboard focus stays there.
     let items = runtime_core::memo(move || {
-        let (models, themes, seen) = (s.models.get(), s.themes.get(), s.seen.get());
         let phone = s.form() == Form::Phone;
         let mut out = Vec::new();
-        for (group, rows) in logic::grouped(&models, &themes, &s.filter.get()) {
-            out.push(Item { key: format!("{group:?}"), heading: Some(group), row: None, mark: None, phone });
-            for row in rows {
-                let mark = models.iter().chain(&themes).find(|e| e.path == row.path).and_then(|e| logic::mark(e, &models, &seen));
-                let key = format!("{}|{}|{mark:?}|{phone}", row.path, row.name);
-                out.push(Item { key, heading: None, row: Some(row), mark, phone });
+        for section in s.sections() {
+            out.push(Item { key: format!("{:?}|{phone}", section.heading), heading: Some(section.heading), row: None, phone });
+            for row in section.rows {
+                out.push(Item { key: format!("{row:?}|{phone}"), heading: None, row: Some(row), phone });
             }
         }
         out
@@ -187,9 +197,13 @@ fn ListEntry(#[prop(required, static)] s: Studio, #[prop(required, static)] item
     let labels = s.labels.get();
     let Some(row) = item.row.clone() else {
         let heading = match item.heading {
-            Some(Group::Apps) => labels.apps.clone(),
-            Some(Group::Screens) => labels.screens.clone(),
-            Some(Group::Components) => labels.components.clone(),
+            Some(Heading::Crate { name, package, version, count }) => {
+                let tip = (labels.crate_tooltip)(&package, &version);
+                return ui! { CrateHeading(s = s, name = name, tip = tip, count = count, phone = item.phone) };
+            }
+            Some(Heading::Group(Group::Apps)) => labels.apps.clone(),
+            Some(Heading::Group(Group::Screens)) => labels.screens.clone(),
+            Some(Heading::Group(Group::Components)) => labels.components.clone(),
             _ => labels.themes.clone(),
         };
         return ui! {
@@ -207,14 +221,14 @@ fn ListEntry(#[prop(required, static)] s: Studio, #[prop(required, static)] item
     });
     let target = row.path.clone();
     let press: Rc<dyn Fn()> = Rc::new(move || s.open_file(target.clone()));
-    let mark = item.mark.clone();
+    let mark = row.mark.clone();
     let phone = item.phone;
     let trailing = (mark.is_some() || phone).then(|| {
         ui! {
             view(style = Unshrunk()) {
                 Stack(axis = StackAxis::Row, gap = StackGap::Xs, align = StackAlign::Center, justify = StackJustify::End) {
                     if let Some(mark) = mark { RowMark(s = s, mark = mark) }
-                    if phone { Icon(data = CHEVRON_RIGHT, size = 16.0) }
+                    if phone { Icon(data = CHEVRON_RIGHT, size = CHEVRON_PX) }
                 }
             }
         }
@@ -234,7 +248,7 @@ fn ListEntry(#[prop(required, static)] s: Studio, #[prop(required, static)] item
     };
     let active = rx!(open() || s.cursor.get() == cursor_path);
     ui! {
-        Tooltip(text = path, side = ElementSide::Below, align = ElementAlign::Start) {
+        Tooltip(text = row.tip.clone(), side = ElementSide::Below, align = ElementAlign::Start) {
             ListItem(
                 label = "",
                 leading = Some(leading),
@@ -243,6 +257,37 @@ fn ListEntry(#[prop(required, static)] s: Studio, #[prop(required, static)] item
                 trailing = trailing,
                 styles = styles,
             )
+        }
+    }
+}
+
+/// A dependency crate's heading: its name and count, and a chevron for
+/// whether its rows show.
+#[component]
+fn CrateHeading(
+    #[prop(required, static)] s: Studio,
+    #[prop(static)] name: String,
+    #[prop(static)] tip: String,
+    #[prop(static)] count: usize,
+    #[prop(static)] phone: bool,
+) -> Element {
+    let heading = (s.labels.get().crate_heading)(&name, count);
+    let (press, shown, expanded) = (name.clone(), name.clone(), name);
+    let chevron = rx!(if s.crate_open(&shown) { CHEVRON_DOWN } else { CHEVRON_RIGHT });
+    let touch = if phone { CrateRowTouch::On } else { CrateRowTouch::Off };
+    ui! {
+        Tooltip(text = tip, side = ElementSide::Below, align = ElementAlign::Start) {
+            pressable(on_click = move || s.toggle_crate(&press), style = CrateRow().touch(touch), test_id = "studio-crate") {
+                view(style = NameSeat()) {
+                    Typography(content = heading.clone(), kind = TypographyKind::BodySm, muted = true, lines = Some(1))
+                }
+                view(style = Unshrunk()) {
+                    Icon(data = chevron, size = CHEVRON_PX, color = Some(idea_ui::tokens().color.text_muted().resolve()))
+                }
+            }.a11y_label(heading.clone()).a11y_state(rx!(match s.crate_open(&expanded) {
+                true => AccessibilityTraits::EXPANDED,
+                false => AccessibilityTraits::COLLAPSED,
+            }))
         }
     }
 }
@@ -256,6 +301,7 @@ fn RowMark(#[prop(required, static)] s: Studio, #[prop(required, static)] mark: 
         Mark::Format(n) => ((labels.format_tag)(*n), labels.format_mark_tooltip.clone(), Some(tone::Neutral.into())),
         Mark::Errors(n) => (labels.error_mark.clone(), (labels.errors_tooltip)(*n), Some(tone::Danger.into())),
         Mark::Json => (labels.json_mark.clone(), labels.json_mark_tooltip.clone(), Some(tone::Warning.into())),
+        Mark::Rust => (labels.rust_mark.clone(), labels.rust_mark_tooltip.clone(), Some(tone::Neutral.into())),
         Mark::Changed => (String::new(), labels.changed_mark.clone(), None),
     };
     ui! {
@@ -338,6 +384,26 @@ stylesheet! {
             padding_right: t.spacing.md(),
             padding_top: t.spacing.xs(),
         }
+    }
+}
+
+stylesheet! {
+    // A crate's heading: a row to press, on the same column as the others.
+    CrateRow<idea_ui::IdeaThemeRef> {
+        base(t) {
+            flex_direction: FlexDirection::Row,
+            align_items: runtime_core::AlignItems::Center,
+            justify_content: runtime_core::JustifyContent::SpaceBetween,
+            gap: t.spacing.xs(),
+            padding_left: t.spacing.md(),
+            padding_right: t.spacing.md(),
+        }
+        variant touch {
+            #[default]
+            off(_t) { min_height: Length::Px(ROW_HEIGHT) }
+            on(_t) { min_height: Length::Px(PHONE_ROW_HEIGHT) }
+        }
+        state hovered(t) { background: t.color.surface_alt() }
     }
 }
 

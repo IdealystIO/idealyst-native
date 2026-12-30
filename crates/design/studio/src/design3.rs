@@ -85,6 +85,9 @@ pub struct PropsLabels {
     pub not_run_tooltip: String,
     /// The stage's action under a drawing that draws nothing.
     pub turn_samples_on: String,
+    /// A Rust component's props the format has no type for: `Set in Rust:
+    /// {names}`.
+    pub set_in_rust: Rc<dyn Fn(&str) -> String>,
     /// `Follows {event}`.
     pub follows: Rc<dyn Fn(&str) -> String>,
     pub between: Rc<dyn Fn(f64, f64) -> String>,
@@ -135,6 +138,7 @@ impl PropsLabels {
             not_run: "not run here".into(),
             not_run_tooltip: "This calls your app's Rust. The preview only records it.".into(),
             turn_samples_on: "Turn samples on".into(),
+            set_in_rust: Rc::new(|names| format!("Set in Rust: {names}")),
             follows: Rc::new(|event| format!("Follows {event}")),
             between: Rc::new(|min, max| format!("Between {min} and {max}")),
             at_least: Rc::new(|min| format!("At least {min}")),
@@ -481,11 +485,16 @@ fn Panel(#[prop(required, static)] s: Studio, #[prop(required, static)] design: 
     let blank = if !component_kind {
         let title = if design.kind == "app" { labels.app_title.clone() } else { labels.screen_title.clone() };
         Some((title, labels.screen_body.clone()))
-    } else if nothing {
+    } else if nothing && design.rust_props.is_empty() {
         Some((labels.no_props_title.clone(), labels.no_props_body.clone()))
     } else {
         None
     };
+    let names: Vec<String> = design.rust_props.iter().map(|p| format!("`{p}`")).collect();
+    let in_rust = (!names.is_empty()).then(|| {
+        let line = (labels.set_in_rust)(&names.join(", "));
+        ui! { Typography(content = line, kind = TypographyKind::Caption, muted = true, test_id = "studio-rust-props") }
+    });
     // Each section takes its own copy of the words.
     let heading = heading.then(|| ui! { Heading(f = f, labels = labels.clone()) });
     let blank = blank.map(|(title, body)| ui! { StateMessage(title = title, body = Some(body), test_id = "studio-no-props") });
@@ -499,6 +508,7 @@ fn Panel(#[prop(required, static)] s: Studio, #[prop(required, static)] design: 
                 for prop in props {
                     PropRow(f = f, prop = prop.clone(), labels = labels.clone())
                 }
+                in_rust
                 events
                 places
             }
@@ -1116,6 +1126,8 @@ fn PlacedRow(#[prop(required, static)] s: Studio, #[prop(required, static)] plac
             .into_iter()
             .find(|e| e.kind == "component" && logic::entry_name(e) == placed.name)
             .map(|e| e.path)
+            // With no design file, one read from Rust opens by its path.
+            .or_else(|| (!placed.rust).then(|| format!("app::{}", placed.name)))
     });
     let open = path.map(|path| Rc::new(move || s.open_file(path.clone())) as Rc<dyn Fn()>);
     let tag = placed.rust.then(|| ui! { Tag(label = labels.rust.clone()) });
@@ -1565,6 +1577,22 @@ mod tests {
     }
 
     /// A component with nothing to set says so, with no Samples or Reset all.
+    /// UI-2: a library's Rust component lists the props a design can't set,
+    /// and one with no others isn't said to have none.
+    #[test]
+    fn props_the_format_lacks_are_named() {
+        let with = |props: Json| -> Mounted {
+            let mut source: Json = serde_json::from_str(&upload(props, json!([]))).unwrap();
+            source["rust"] = json!({"path": "ui::Chart", "declarative": false, "file": "a.rs", "line": 1, "rust_props": ["on_layout", "source"]});
+            Mounted::new(&source.to_string())
+        };
+        let line = "Set in Rust: `on_layout`, `source`";
+        let some = with(json!([{"name": "label", "type": "text", "optional": true}]));
+        assert!(some.says(line) && some.says("label"), "{:?}", some.texts());
+        let none = with(json!([]));
+        assert!(none.says(line) && !none.says("No props to set"), "{:?}", none.texts());
+    }
+
     #[test]
     fn a_component_with_no_props_says_so() {
         let m = Mounted::new(&upload(json!([]), json!([])));

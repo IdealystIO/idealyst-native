@@ -82,8 +82,10 @@ impl Problem {
     /// Where it is: `panel › go.on_click`, `src/ui/panel.rs:41:17`, or the
     /// file alone.
     pub fn place(&self) -> String {
-        if let (Some(line), Some(col)) = (self.line, self.col) {
-            return format!("{}:{line}:{col}", self.file);
+        match (self.line, self.col) {
+            (Some(line), Some(col)) => return format!("{}:{line}:{col}", self.file),
+            (Some(line), None) => return format!("{}:{line}", self.file),
+            _ => {}
         }
         let inside = match (&self.node, &self.at) {
             (Some(node), Some(at)) => Some(format!("{node}.{at}")),
@@ -107,6 +109,47 @@ pub struct Models {
     pub themes: Vec<Entry>,
     #[serde(default)]
     pub written: Vec<String>,
+    #[serde(default)]
+    pub crates: Vec<Crate>,
+}
+
+/// A dependency crate the project's designs can place from (S-9).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct Crate {
+    /// What a placement calls it, which `Cargo.toml` may have renamed.
+    pub name: String,
+    #[serde(default)]
+    pub package: String,
+    #[serde(default)]
+    pub version: String,
+    /// Its public components.
+    #[serde(default)]
+    pub components: Vec<CrateComponent>,
+}
+
+/// One component of a [`Crate`], read from its Rust source.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct CrateComponent {
+    /// The path that places it, which is also what opens it:
+    /// `idea_ui::Divider`.
+    pub path: String,
+    pub name: String,
+    /// Whether it has a definition to draw and open.
+    #[serde(default)]
+    pub declarative: bool,
+    #[serde(default)]
+    pub file: String,
+    #[serde(default)]
+    pub line: u64,
+    /// Why its definition can't be read.
+    #[serde(default)]
+    pub errors: Vec<String>,
+}
+
+/// Whether `path` names a component written in Rust (`idea_ui::Divider`,
+/// `src/ui/badge.rs::Badge`), not a design file.
+pub fn names_rust(path: &str) -> bool {
+    path.contains("::") && !path.ends_with(".json")
 }
 
 /// A design stream's event.
@@ -325,8 +368,11 @@ impl Group {
 }
 
 /// A design file's name without its suffix: `design/badge.component.json`
-/// is `badge`.
+/// is `badge`. A Rust component's path ends in its name.
 pub fn stem(path: &str) -> String {
+    if names_rust(path) {
+        return path.rsplit("::").next().unwrap_or(path).to_owned();
+    }
     let file = path.rsplit('/').next().unwrap_or(path);
     for suffix in [".app.json", ".screen.json", ".component.json", ".theme.json", ".json", ".rs"] {
         if let Some(stem) = file.strip_suffix(suffix) {
@@ -383,9 +429,95 @@ pub fn grouped(models: &[Entry], themes: &[Entry], filter: &str) -> Vec<(Group, 
         .collect()
 }
 
+/// What a section of the file list is headed with.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Heading {
+    Group(Group),
+    /// A dependency crate, and how many components it has.
+    Crate { name: String, package: String, version: String, count: usize },
+}
+
+/// One row as the list draws it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListRow {
+    pub path: String,
+    pub name: String,
+    pub tip: String,
+    pub mark: Option<Mark>,
+}
+
+/// A heading and the rows under it: none for a crate that is closed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Section {
+    pub heading: Heading,
+    pub rows: Vec<ListRow>,
+}
+
+/// What [`sections`] reads.
+pub struct ListInput<'a> {
+    pub models: &'a [Entry],
+    pub themes: &'a [Entry],
+    pub crates: &'a [Crate],
+    pub filter: &'a str,
+    /// The crates opened, by name.
+    pub open: &'a BTreeSet<String>,
+    pub seen: &'a BTreeMap<String, u64>,
+}
+
+/// The whole file list (UI-2): the project's groups, with a section per
+/// dependency crate between Components and Themes. While the filter has
+/// text, a crate with a match is open and one with none is left out.
+pub fn sections(i: &ListInput) -> Vec<Section> {
+    let own = grouped(i.models, i.themes, i.filter).into_iter().map(|(group, rows)| {
+        let rows = rows
+            .into_iter()
+            .map(|Row { path, name }| {
+                let entry = i.models.iter().chain(i.themes).find(|e| e.path == path);
+                ListRow { mark: entry.and_then(|e| mark(e, i.models, i.seen)), tip: path.clone(), path, name }
+            })
+            .collect();
+        Section { heading: Heading::Group(group), rows }
+    });
+    let (themes, mut out): (Vec<Section>, Vec<Section>) = own.partition(|s| s.heading == Heading::Group(Group::Themes));
+    let needle = i.filter.trim().to_lowercase();
+    let mut crates: Vec<&Crate> = i.crates.iter().filter(|k| !k.components.is_empty()).collect();
+    crates.sort_by_key(|k| k.name.to_lowercase());
+    for krate in crates {
+        let mut found: Vec<&CrateComponent> = krate.components.iter().filter(|c| c.path.to_lowercase().contains(&needle)).collect();
+        if found.is_empty() {
+            continue;
+        }
+        if needle.is_empty() && !i.open.contains(&krate.name) {
+            found.clear();
+        }
+        found.sort_by_key(|c| (c.name.to_lowercase(), c.path.clone()));
+        let heading = Heading::Crate {
+            name: krate.name.clone(),
+            package: krate.package.clone(),
+            version: krate.version.clone(),
+            count: krate.components.len(),
+        };
+        out.push(Section { heading, rows: found.into_iter().map(crate_row).collect() });
+    }
+    out.extend(themes);
+    out
+}
+
+fn crate_row(c: &CrateComponent) -> ListRow {
+    let mark = match (c.declarative, c.errors.len()) {
+        (false, _) => Some(Mark::Rust),
+        (true, 0) => None,
+        (true, n) => Some(Mark::Errors(n)),
+    };
+    let tip = if c.file.is_empty() { c.path.clone() } else { format!("{} · {}:{}", c.path, c.file, c.line) };
+    ListRow { path: c.path.clone(), name: c.name.clone(), tip, mark }
+}
+
 /// The mark at a row's end: one at most, the first that applies (UI-2).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Mark {
+    /// A dependency's component with no definition to open.
+    Rust,
     /// Not valid JSON or Rust; with the parser's first line when the list
     /// carries it.
     Unreadable(Option<String>),
@@ -440,11 +572,13 @@ pub struct Kept {
     pub settings: bool,
     /// Each file's revision when it was last open here.
     pub seen: BTreeMap<String, u64>,
+    /// The dependency crates open in the file list, by name.
+    pub crates: BTreeSet<String>,
 }
 
 impl Default for Kept {
     fn default() -> Self {
-        Kept { width: Mode::Both.id().into(), custom: CUSTOM_WIDTH, follow: true, files: true, settings: true, seen: BTreeMap::new() }
+        Kept { width: Mode::Both.id().into(), custom: CUSTOM_WIDTH, follow: true, files: true, settings: true, seen: BTreeMap::new(), crates: BTreeSet::new() }
     }
 }
 
@@ -513,7 +647,8 @@ pub fn stage(i: StageInput) -> Stage {
                 return Stage::Old(format);
             }
         }
-        None if i.listed => return Stage::Removed,
+        // Whether a Rust component is there is the server's to say.
+        None if i.listed && !names_rust(i.current) => return Stage::Removed,
         None => {}
     }
     if let Some(why) = i.renderer {
@@ -528,9 +663,14 @@ pub fn stage(i: StageInput) -> Stage {
 
 /// The text **Copy for your agent** puts on the clipboard from the settings
 /// head (UI-14): the file and definition, the props set, and the theme and
-/// mode when not the default.
+/// mode when not the default. A dependency's component is the path that
+/// places it.
 pub fn design_reference(path: &str, name: &str, props: &BTreeMap<String, Json>, look: Option<(&str, &str)>) -> String {
-    let mut out = format!("{path} › {name}");
+    let mut out = match path.rsplit_once(".rs::") {
+        Some((file, name)) => format!("{file}.rs › {name}"),
+        None if names_rust(path) => path.to_owned(),
+        None => format!("{path} › {name}"),
+    };
     if !props.is_empty() {
         out.push_str(&format!(" with {}", serde_json::to_string(props).unwrap_or_default()));
     }
@@ -796,6 +936,9 @@ pub struct Design3 {
     /// Whether the opened component's body calls anything (`call` or
     /// `action`), so the event log has lines to expect.
     pub calls: bool,
+    /// For a component written in Rust: its props whose type the format
+    /// lacks, by name.
+    pub rust_props: Vec<String>,
 }
 
 /// A project component the opened file places.
@@ -924,7 +1067,8 @@ impl Design3 {
             .into_iter()
             .map(|(name, native)| Placed { rust: native || !placed.contains(&format!("{PROJECT_PREFIX}{name}")), name })
             .collect();
-        Some(Design3 { kind, name, doc, props, themes, theme, placed, places, calls })
+        let rust_props = strings(&v["rust"]["rust_props"]);
+        Some(Design3 { kind, name, doc, props, themes, theme, placed, places, calls, rust_props })
     }
 
     /// The prop event `event` reports a new value for (its `updates`).
@@ -1672,6 +1816,74 @@ mod tests {
         assert_eq!(mark(&json, std::slice::from_ref(&json), &seen), None);
     }
 
+    fn library() -> Vec<Crate> {
+        let component = |path: &str, declarative: bool, errors: &[&str]| {
+            json!({"path": path, "name": path.rsplit("::").next(), "declarative": declarative, "file": "/kit/src/a.rs", "line": 7, "errors": errors})
+        };
+        serde_json::from_value(json!([
+            {"name": "ui", "package": "idea-ui", "version": "3.1.0",
+                "components": [component("ui::Spacer", true, &["a.rs:7: no"]), component("ui::Button", false, &[]), component("ui::Divider", true, &[])]},
+            {"name": "charts", "package": "charts", "version": "1.0.0", "components": [component("charts::Bars", false, &[])]},
+            {"name": "macros_only", "package": "macros-only", "version": "1.0.0", "components": []},
+        ]))
+        .unwrap()
+    }
+
+    /// UI-2: a group per dependency crate, after Components and before
+    /// Themes, closed until opened or matched.
+    #[test]
+    fn dependency_crates_list_between_components_and_themes() {
+        let models = [entry("design/badge.component.json", "component")];
+        let themes = [entry("design/tokens.json", "tokens")];
+        let crates = library();
+        let list = |filter: &str, open: &[&str]| -> Vec<(String, Vec<ListRow>)> {
+            let open = open.iter().map(|s| s.to_string()).collect();
+            sections(&ListInput { models: &models, themes: &themes, crates: &crates, filter, open: &open, seen: &BTreeMap::new() })
+                .into_iter()
+                .map(|s| {
+                    let heading = match s.heading {
+                        Heading::Group(g) => format!("{g:?}"),
+                        Heading::Crate { name, package, version, count } => format!("{name} {package} {version} {count}"),
+                    };
+                    (heading, s.rows)
+                })
+                .collect()
+        };
+        let heads = |l: &[(String, Vec<ListRow>)]| l.iter().map(|(h, rows)| (h.clone(), rows.len())).collect::<Vec<_>>();
+        let closed = list("", &[]);
+        let expect = [("Components", 1), ("charts charts 1.0.0 1", 0), ("ui idea-ui 3.1.0 3", 0), ("Themes", 1)];
+        assert_eq!(heads(&closed), expect.map(|(h, n)| (h.to_string(), n)));
+
+        let open = list("", &["ui"]);
+        let rows: Vec<(&str, Option<Mark>)> = open[2].1.iter().map(|r| (r.name.as_str(), r.mark.clone())).collect();
+        assert_eq!(rows, [("Button", Some(Mark::Rust)), ("Divider", None), ("Spacer", Some(Mark::Errors(1)))]);
+        assert_eq!((open[2].1[1].path.as_str(), open[2].1[1].tip.as_str()), ("ui::Divider", "ui::Divider · /kit/src/a.rs:7"));
+
+        // A match opens its crate, whatever was opened by hand.
+        assert_eq!(heads(&list("DIVID", &["charts"])), [("ui idea-ui 3.1.0 3".to_string(), 1)]);
+        assert!(list("nothing", &["ui"]).is_empty());
+    }
+
+    /// A Rust component's path opens like a file's, reads as its name, and
+    /// is what the agent is given.
+    #[test]
+    fn a_rust_path_opens_and_reads_as_its_name() {
+        let at = |current: &str, has_source: bool, problem: bool| {
+            stage(StageInput { current, listed: true, models: &[], themes: &[], renderer: None, has_source, problem })
+        };
+        assert_eq!(at("idea_ui::Divider", false, false), Stage::Opening);
+        assert_eq!(at("idea_ui::Gone", false, true), Stage::NeverDrawn, "with the server's reason");
+        assert_eq!(at("idea_ui::Divider", true, false), Stage::Frames { stale: false });
+        assert_eq!(stem("idea_ui::Divider"), "Divider");
+        assert_eq!(stem("src/ui/badge.rs::Badge"), "Badge");
+        assert_eq!(path_from_hash("#idea_ui::Divider").as_deref(), Some("idea_ui::Divider"));
+        let props = BTreeMap::from([("axis".to_string(), json!({"choice": "vertical"}))]);
+        assert_eq!(design_reference("idea_ui::Divider", "Divider", &props, None), r#"idea_ui::Divider with {"axis":{"choice":"vertical"}}"#);
+        assert_eq!(design_reference("src/ui/badge.rs::Badge", "Badge", &BTreeMap::new(), None), "src/ui/badge.rs › Badge");
+        let problem = Problem { file: "src/badge.rs".into(), line: Some(3), ..Problem::default() };
+        assert_eq!(problem.place(), "src/badge.rs:3", "the reader has no column");
+    }
+
     #[test]
     fn every_stage_state() {
         let screen = entry("design/a.screen.json", "screen");
@@ -1789,6 +2001,7 @@ mod tests {
     fn what_is_kept_reads_back_and_defaults_when_unreadable() {
         let mut kept = Kept { width: "custom".into(), custom: 500.0, follow: false, files: false, ..Kept::default() };
         kept.seen.insert("design/a.json".into(), 7);
+        kept.crates.insert("idea_ui".into());
         assert_eq!(Kept::read(Some(&kept.write())), kept);
         assert_eq!(Kept::read(None), Kept::default());
         assert_eq!(Kept::read(Some("not json")), Kept::default());

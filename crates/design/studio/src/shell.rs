@@ -8,7 +8,7 @@
 //! the files first.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use idea_ui::{install_idea_theme, light_theme, Toast, ToastHost, ToastPlacement};
@@ -26,7 +26,7 @@ use crate::design3::Format3;
 use crate::files::{Sidebar, FILES_SIDE};
 use crate::footer::StageFooter;
 use crate::labels::DesignLabels;
-use crate::logic::{self, DesignEvent, Entry, Follow, Kept, Mode, Problem, Revised, Route, Stage, StageInput};
+use crate::logic::{self, Crate, DesignEvent, Entry, Follow, Kept, Mode, Problem, Revised, Route, Stage, StageInput};
 use crate::settings::{SettingsPane, PROPS_TAB};
 use crate::stage::StageArea;
 use crate::theme_page::Theming;
@@ -64,6 +64,10 @@ pub(crate) struct Studio {
     /// server has listed them yet.
     pub(crate) models: Signal<Vec<Entry>>,
     pub(crate) themes: Signal<Vec<Entry>>,
+    /// The dependency crates designs can place from, and those opened in
+    /// the file list (kept).
+    pub(crate) crates: Signal<Vec<Crate>>,
+    pub(crate) open_crates: Signal<BTreeSet<String>>,
     pub(crate) listed: Signal<bool>,
     /// The open file, `""` for none.
     pub(crate) current: Signal<String>,
@@ -140,6 +144,8 @@ impl Studio {
             labels: signal(DesignLabels::english()),
             models: signal(Vec::new()),
             themes: signal(Vec::new()),
+            crates: signal(Vec::new()),
+            open_crates: signal(BTreeSet::new()),
             listed: signal(false),
             phone_list: signal(current.is_empty()),
             current: signal(current),
@@ -281,6 +287,39 @@ impl Studio {
         self.current.set(path);
     }
 
+    /// The file list as it is drawn. TRACKED.
+    pub(crate) fn sections(self) -> Vec<logic::Section> {
+        logic::sections(&logic::ListInput {
+            models: &self.models.get(),
+            themes: &self.themes.get(),
+            crates: &self.crates.get(),
+            filter: &self.filter.get(),
+            open: &self.open_crates.get(),
+            seen: &self.seen.get(),
+        })
+    }
+
+    /// Whether crate `name`'s rows show: opened, or the filter found some.
+    /// TRACKED.
+    pub(crate) fn crate_open(self, name: &str) -> bool {
+        !self.filter.get().trim().is_empty() || self.open_crates.with(|open| open.contains(name))
+    }
+
+    /// Open or close crate `name` in the file list. While the filter has
+    /// text it decides what is open.
+    pub(crate) fn toggle_crate(self, name: &str) {
+        if !self.filter.peek().trim().is_empty() {
+            return;
+        }
+        self.open_crates.update(|open| {
+            let mut open = open.clone();
+            if !open.remove(name) {
+                open.insert(name.to_owned());
+            }
+            open
+        });
+    }
+
     /// A key in the file side: the arrows move the cursor over the rows,
     /// Enter opens it, Escape clears the filter. Whether the key was used.
     pub(crate) fn file_key(self, key: &str) -> bool {
@@ -289,10 +328,7 @@ impl Studio {
             self.cursor.set(String::new());
             return true;
         }
-        let rows: Vec<String> = logic::grouped(&self.models.peek(), &self.themes.peek(), &self.filter.peek())
-            .into_iter()
-            .flat_map(|(_, rows)| rows.into_iter().map(|r| r.path))
-            .collect();
+        let rows: Vec<String> = untrack(|| self.sections()).into_iter().flat_map(|s| s.rows.into_iter().map(|r| r.path)).collect();
         let cursor = self.cursor.peek();
         let at = rows.iter().position(|p| *p == cursor).or_else(|| rows.iter().position(|p| *p == self.current.peek()));
         match key {
@@ -457,6 +493,7 @@ impl Studio {
             files: self.files.get(),
             settings: self.settings.get(),
             seen: self.seen.get(),
+            crates: self.open_crates.get(),
         }
     }
 
@@ -478,6 +515,7 @@ impl Studio {
         self.files.set(kept.files);
         self.settings.set(kept.settings);
         self.seen.set(kept.seen);
+        self.open_crates.set(kept.crates);
         self.store.set(key);
     }
 }
@@ -802,6 +840,7 @@ pub(crate) fn on_project(s: Studio, name: &str, data: &str) {
     let Ok(event) = serde_json::from_str::<logic::Models>(data) else { return };
     s.models.set(event.models.clone());
     s.themes.set(event.themes.clone());
+    s.crates.set(event.crates.clone());
     s.listed.set(true);
     if event.written.is_empty() {
         return;

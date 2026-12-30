@@ -31,6 +31,9 @@ wasm-bindgen = "0.2"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 design-host.workspace = true
+# The kit's own definitions, for a design with no Cargo project (stock.rs).
+design-source.workspace = true
+design-manifest = { workspace = true, features = ["generate"] }
 
 [dev-dependencies]
 # `src/v3/tests.rs`: frames mounted on the recording scene host, found by
@@ -40,3 +43,6 @@ runtime-vocabulary = { workspace = true, features = ["robot"] }
 runtime-scene.workspace = true
 # The tests' uploads carry this framework's manifest.
 design-manifest = { workspace = true, features = ["generate"] }
+# Uploads of the kit's own components, settled as the server settles them.
+design-mcp.workspace = true
+tempfile = "3"

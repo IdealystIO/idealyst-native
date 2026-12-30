@@ -6,7 +6,9 @@
 //! `design_codegen::v3`). `design_preview` draws a format-3 file with the
 //! interpreter: in headless Chromium through the renderer's format-3 path,
 //! or natively through the project host's render op (`--project-host`),
-//! from the same upload the live preview draws (`live::source3`). Every
+//! from the same upload the live preview draws (`live::source3`). The
+//! components a design places are read from the project's source, with no
+//! build (`design_mcp::rust`). Every
 //! tool refuses a format-2 file by name (D-5: no migration).
 
 use std::path::{Path, PathBuf};
@@ -25,7 +27,9 @@ use serde::Deserialize;
 use serde_json::{json, Value as Json};
 
 use design_mcp::format3::{self, Catalogued, File, PROJECT_PREFIX};
+use design_mcp::rust::{self, Opened};
 use design_mcp::{host::Host, project};
+use design_source::{Reader, Snapshot};
 
 #[derive(Clone)]
 pub struct DesignService {
@@ -35,6 +39,8 @@ pub struct DesignService {
     browser: Arc<Mutex<Option<Browser>>>,
     host: Arc<OnceLock<anyhow::Result<Mutex<Host>>>>,
     vocab: Arc<Mutex<Option<Vocabulary>>>,
+    /// Reads the project's components, and its dependencies', from source.
+    reader: Arc<OnceLock<Reader>>,
     /// This project's live preview (`live.rs`): started or found by the
     /// first result that writes or shows a model.
     preview: Arc<Mutex<Preview>>,
@@ -84,10 +90,11 @@ pub struct GuideRequest {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct VocabularyRequest {
-    /// `primitive` (default), `style`, `type`, `token`, `component` or
-    /// `icon`; `skill`, `recipe` and `rule` read the Rust design advice.
+    /// `primitive` (default), `style`, `type`, `token`, `component`,
+    /// `declarative` or `icon`; `skill`, `recipe` and `rule` read the Rust design advice.
     pub kind: Option<String>,
-    /// One entry in full (`pressable`, `padding_top`, `FlexDirection`, `app::Badge`).
+    /// One entry in full (`pressable`, `padding_top`, `FlexDirection`,
+    /// `app::Badge`, `idea_ui::Divider`).
     pub name: Option<String>,
     /// Only entries whose name contains this.
     pub filter: Option<String>,
@@ -253,6 +260,7 @@ impl DesignService {
             browser: Arc::default(),
             host: Arc::new(OnceLock::new()),
             vocab: Arc::new(Mutex::new(None)),
+            reader: Arc::default(),
             preview: Arc::default(),
             auto_preview: false,
             opener: None,
@@ -391,6 +399,7 @@ impl DesignService {
     }
 
     pub(crate) fn file(&self, path: &str) -> anyhow::Result<PathBuf> {
+        anyhow::ensure!(!rust::names_rust(path), rust::read_only(path));
         let root = self.root()?;
         let file = root.join(path);
         if !self.project_host {
@@ -410,14 +419,9 @@ impl DesignService {
         Ok(file)
     }
 
-    /// The JSON root and the stock vocabulary, as a stock-mode service sees
-    /// them (the live preview always draws with the stock kit).
+    /// The project's directory, as a stock-mode service sees it.
     pub(crate) fn stock_root(&self) -> anyhow::Result<PathBuf> {
         self.root()
-    }
-
-    pub(crate) fn stock_vocab(&self) -> anyhow::Result<Vocabulary> {
-        self.vocab()
     }
 
     /// A stock-mode service over the same directory: what the live preview
@@ -427,6 +431,7 @@ impl DesignService {
         if self.project_host {
             stock.project_host = false;
             stock.vocab = Arc::default();
+            stock.reader = Arc::default();
         }
         stock
     }
@@ -459,18 +464,51 @@ impl DesignService {
         Ok((file, text, parsed))
     }
 
-    /// What a definition may use from compiled Rust (the project's in
-    /// project-host mode, the stock catalog's otherwise). Empty, with a
-    /// note, when the catalog can't be read.
-    fn catalogued(&self) -> (Catalogued, Option<String>) {
-        match self.vocab() {
-            Ok(v) => (Catalogued { partial: !self.project_host, ..Catalogued::of(&v) }, None),
-            Err(e) => (Catalogued { partial: true, ..Catalogued::default() }, Some(format!("Catalogued (native) components and functions unavailable: {e:#}"))),
-        }
+    /// The project's source, read by `how`; `None` for a folder that isn't a
+    /// Cargo project.
+    fn source(&self, how: impl FnOnce(&Reader) -> Arc<Snapshot>) -> Option<Arc<Snapshot>> {
+        let root = self.root().ok()?;
+        let reader = self.reader.get_or_init(|| Reader::new(&root, format3::manifest().clone()));
+        reader.is_cargo().then(|| how(reader))
     }
 
-    /// The check of `path` as text, and whether it has errors. The catalog
-    /// is read only when a definition uses something from it.
+    /// What the project's source said a moment ago ([`Reader::poll`]), for the
+    /// live preview.
+    pub(crate) fn polled(&self) -> Option<Arc<Snapshot>> {
+        self.source(Reader::poll)
+    }
+
+    /// What a definition may use from Rust: the compiled catalog's (the
+    /// project's in project-host mode, the stock kit's otherwise) with the
+    /// project's own source over it. The note says what is missing.
+    fn catalogued(&self) -> (Catalogued, Option<String>) {
+        self.catalogue(self.source(Reader::read).as_deref())
+    }
+
+    pub(crate) fn catalogue(&self, source: Option<&Snapshot>) -> (Catalogued, Option<String>) {
+        let (compiled, missing) = match self.vocab() {
+            Ok(v) => (Catalogued { partial: !self.project_host, ..Catalogued::of(&v) }, None),
+            Err(e) => (Catalogued { partial: true, ..Catalogued::default() }, Some(format!("Components and functions written in Rust are unavailable: {e:#}"))),
+        };
+        let catalogued = match source {
+            Some(read) => compiled.with_source(read),
+            None => compiled,
+        };
+        // The source stands in for a catalog that can't be read.
+        let mut notes: Vec<String> = missing.filter(|_| catalogued.source.is_empty()).into_iter().collect();
+        notes.extend(catalogued.notes.iter().cloned());
+        let note = (!notes.is_empty()).then(|| notes.join("\n"));
+        (catalogued, note)
+    }
+
+    /// Whether the project's own source can be read.
+    fn is_cargo(&self) -> bool {
+        self.root().is_ok_and(|root| root.join("Cargo.toml").exists())
+    }
+
+    /// The check of `path` as text, and whether it has errors. With no
+    /// project source to read, the catalog is read only when a definition
+    /// uses something from it.
     fn report3(&self, project: &format3::Project, path: &str) -> (String, bool) {
         let needs = match project.files.get(path) {
             Some(File::Definition(d)) => uses_catalogued(d),
@@ -479,7 +517,7 @@ impl DesignService {
             }
             _ => false,
         };
-        let (catalogued, note) = if needs { self.catalogued() } else { (Catalogued::default(), None) };
+        let (catalogued, note) = if needs || self.is_cargo() { self.catalogued() } else { (Catalogued::default(), None) };
         let (mut text, errors) = format3::report(project, path, &catalogued);
         if let Some(note) = note {
             text += &format!("\n{note}");
@@ -508,7 +546,7 @@ impl DesignService {
         let mut content = Vec::new();
         let mut text = String::new();
         if self.project_host {
-            let name = std::path::Path::new(&req.path).file_name().map(|n| n.to_string_lossy().split('.').next().unwrap_or_default().to_owned()).unwrap_or_default();
+            let name = std::path::Path::new(&req.path.replace("::", "_")).file_name().map(|n| n.to_string_lossy().split('.').next().unwrap_or_default().to_owned()).unwrap_or_default();
             let preview_dir = tri!(self.host()).lock().unwrap().project().preview_dir();
             let _ = std::fs::create_dir_all(&preview_dir);
             for w in widths {
@@ -623,7 +661,7 @@ impl DesignService {
         ok(tri!(design_mcp::guide::read(&req.kind, req.name.as_deref(), req.query.as_deref())))
     }
 
-    #[tool(description = "What a format-3 design can use, read from the framework and the project. kind primitive (default): the builtin primitives a node's c names; with name, one primitive's props (each with its value kind), events and what isn't data. style: every style property a sheet's rules set, the states and breakpoints; with name, one property's value shape. type: an enum's variants or a struct's fields (name required). token: the project's token set (design/tokens.json) and tone groups, as the {\"token\": name} a value takes. component: the project's declarative components (c: app::<Name>) and catalogued Rust components (placed with \"native\": true); with name, its props. icon: icon names. skill, recipe, rule: the Rust design advice.")]
+    #[tool(description = "What a format-3 design can use, read from the framework and the project. kind primitive (default): the builtin primitives a node's c names; with name, one primitive's props (each with its value kind), events and what isn't data. style: every style property a sheet's rules set, the states and breakpoints; with name, one property's value shape. type: an enum's variants or a struct's fields (name required). token: the project's token set (design/tokens.json) and tone groups, as the {\"token\": name} a value takes. component: every component a design can place, by namespace: the project's (app::<Name>) and each crate's it depends on (idea_ui::Divider), read from source with no build; a declarative one is placed by its path, one in Rust with \"native\": true; with name, its props and where it is. declarative: every declarative component of the project and of any crate it depends on, directly or not, with its file:line and doc. icon: icon names. skill, recipe, rule: the Rust design advice.")]
     async fn vocabulary(&self, Parameters(req): Parameters<VocabularyRequest>) -> Result<CallToolResult, McpError> {
         let kind = req.kind.as_deref().unwrap_or("primitive");
         if let "recipe" | "skill" | "rule" = kind {
@@ -740,7 +778,7 @@ impl DesignService {
                 lines.push(format!("From {path}; tone groups from {}.", view.note));
                 ok(lines.join("\n"))
             }
-            "component" => {
+            "component" | "declarative" => {
                 let project = tri!(self.design());
                 if let Some(name) = &req.name {
                     // A bare name is the project's own component (§5.5).
@@ -762,6 +800,9 @@ impl DesignService {
                     }
                     // A bare name is the project's own here too.
                     let name = &if name.contains("::") { name.clone() } else { format!("{PROJECT_PREFIX}{name}") };
+                    if let Some(c) = catalogued.source.component(name) {
+                        return ok(serde_json::to_string_pretty(&rust::describe(c, &catalogued)).unwrap());
+                    }
                     return match catalogued.natives.get(name) {
                         Some(props) => ok(serde_json::to_string_pretty(&json!({"component": name, "declarative": false, "placement": "native: {\"c\": path, \"native\": true, \"props\": …}", "props": props})).unwrap()),
                         None => {
@@ -775,12 +816,15 @@ impl DesignService {
                 }
                 let declarative: Vec<String> = format3::component_list(&project).into_iter().filter(|l| keep(l)).collect();
                 let (catalogued, note) = self.catalogued();
-                let mut lines = by_namespace(declarative, catalogued.natives.keys().map(String::as_str).filter(|p| keep(p)));
+                let mut lines = match kind {
+                    "declarative" => rust::declarative(&project, declarative, &catalogued, &keep),
+                    _ => rust::by_namespace(&project, declarative, &catalogued, &keep),
+                };
                 if let Some(note) = note {
                     lines.push(note);
                 }
                 if lines.is_empty() {
-                    lines.push("No components yet. design_new with kind component starts one.".into());
+                    lines.push(if filter.is_empty() { "No components yet. design_new with kind component starts one.".into() } else { format!("No component matches `{filter}`.") });
                 }
                 ok(lines.join("\n"))
             }
@@ -789,7 +833,7 @@ impl DesignService {
                 let list: Vec<&str> = vocab.icons.iter().map(|i| i.path.as_str()).filter(|p| p.contains(&filter)).take(200).collect();
                 ok(if list.is_empty() { "No icon sets in this project's catalog.".to_string() } else { list.join("\n") })
             }
-            other => fail(format!("unknown kind `{other}`: primitive, style, type, token, component, icon, skill, recipe or rule")),
+            other => fail(format!("unknown kind `{other}`: primitive, style, type, token, component, declarative, icon, skill, recipe or rule")),
         }
     }
 
@@ -935,7 +979,7 @@ impl DesignService {
     }
 
     #[tool(
-        description = "Edit a format-3 file with ops (all or none), save it and return its check. Definitions (screen, component): insert {parent?, list?, index?, node} (list: children, then, else, body, arm:<key>, slot:<name>), remove {id}, move {id, parent?, list?, index?}, wrap {ids, node}, set {id, prop, value}, unset {id, prop}, rename {id, to}, set_field {field: name|doc|uses, value}, set_prop_decl {decl}, remove_prop_decl {name}, set_sheet {name, sheet}, remove_sheet {name}, set_restyle {id, slot, restyle}. Nodes: {\"id\", \"c\": primitive or app::<Name>, \"props\", \"children\"}, {\"id\", \"c\": path, \"native\": true}, {\"id\", \"slot\": name}, {\"id\", \"if\": expr, \"then\", \"else\"}, {\"id\", \"match\": expr, \"arms\"}, {\"id\", \"for\": expr, \"as\", \"key\", \"body\"}. Values: {\"text\"}, {\"number\"}, {\"bool\"}, {\"choice\"}, {\"icon\"}, {\"token\"}, {\"prop\": name}, {\"item\": as, \"field\"}, {\"template\": [...]}, {\"not\"}, {\"and\"}, {\"or\"}, {\"eq\"}, {\"ne\"}, {\"is_set\"}, {\"is_empty\"}, {\"select\": [c, a, b]}; style {\"sheet\", \"axes\"}; events {\"emit\", \"args\"}, {\"navigate\": route_id|back}, {\"open_url\"}. Token set: set_token {group, token, kind}, remove_token, set_name. Theme: set_token {mode?, token, value}, unset_token, set_mode {mode, scheme}, remove_mode, set_tone_group, remove_tone_group, set_tone {mode?, group, member, token, value}, unset_tone, remove_tone_member, set_derive {key, formula}, unset_derive, set_field {field: name|extends|default_mode, value?}. App: set_route {route, index?}, remove_route, move_route {id, index}, add_theme {path}, remove_theme, set_field {field: name|navigator|tokens|default_theme, value?}."
+        description = "Edit a format-3 file with ops (all or none), save it and return its check. Definitions (screen, component): insert {parent?, list?, index?, node} (list: children, then, else, body, arm:<key>, slot:<name>), remove {id}, move {id, parent?, list?, index?}, wrap {ids, node}, set {id, prop, value}, unset {id, prop}, rename {id, to}, set_field {field: name|doc|uses, value}, set_prop_decl {decl}, remove_prop_decl {name}, set_sheet {name, sheet}, remove_sheet {name}, set_restyle {id, slot, restyle}. Nodes: {\"id\", \"c\": primitive, app::<Name> or a crate's declarative component (idea_ui::Divider), \"props\", \"children\"}, {\"id\", \"c\": path, \"native\": true}, {\"id\", \"slot\": name}, {\"id\", \"if\": expr, \"then\", \"else\"}, {\"id\", \"match\": expr, \"arms\"}, {\"id\", \"for\": expr, \"as\", \"key\", \"body\"}. Values: {\"text\"}, {\"number\"}, {\"bool\"}, {\"choice\"}, {\"icon\"}, {\"token\"}, {\"prop\": name}, {\"item\": as, \"field\"}, {\"template\": [...]}, {\"not\"}, {\"and\"}, {\"or\"}, {\"eq\"}, {\"ne\"}, {\"is_set\"}, {\"is_empty\"}, {\"select\": [c, a, b]}; style {\"sheet\", \"axes\"}; events {\"emit\", \"args\"}, {\"navigate\": route_id|back}, {\"open_url\"}. Token set: set_token {group, token, kind}, remove_token, set_name. Theme: set_token {mode?, token, value}, unset_token, set_mode {mode, scheme}, remove_mode, set_tone_group, remove_tone_group, set_tone {mode?, group, member, token, value}, unset_tone, remove_tone_member, set_derive {key, formula}, unset_derive, set_field {field: name|extends|default_mode, value?}. App: set_route {route, index?}, remove_route, move_route {id, index}, add_theme {path}, remove_theme, set_field {field: name|navigator|tokens|default_theme, value?}."
     )]
     async fn design_edit(&self, Parameters(req): Parameters<EditRequest>) -> Result<CallToolResult, McpError> {
         let Json::Array(batch) = req.ops else {
@@ -982,18 +1026,29 @@ impl DesignService {
         ok(format!("{changed}Applied {count} op(s).\n{report}{}", self.preview_line(&req.path)))
     }
 
-    #[tool(description = "Check a format-3 file against the framework manifest and the project. A definition: every primitive, prop, value, expression, token, sheet, slot, action and route; pass-1 limits (no state); theme-only and hard-coded-text warnings. A token set: names and kinds, and every theme that fills it. A theme: values for every token in every mode, extends, tone groups, derive formulas. An app: routes, screens, token set, themes, and each screen's check. Errors block generation; warnings don't.")]
+    #[tool(description = "Check a format-3 file against the framework manifest and the project. A definition: every primitive, prop, value, expression, token, sheet, slot, action and route; pass-1 limits (no state); theme-only and hard-coded-text warnings. A token set: names and kinds, and every theme that fills it. A theme: values for every token in every mode, extends, tone groups, derive formulas. An app: routes, screens, token set, themes, and each screen's check. A component written in Rust is checked and drawn from its source, read with no build; path also takes one by itself, as a design names it (idea_ui::Divider) or by its file (src/ui/badge.rs::Badge), read only. Errors block generation; warnings don't.")]
     async fn design_check(&self, Parameters(req): Parameters<PathRequest>) -> Result<CallToolResult, McpError> {
-        let (_, _, parsed) = tri!(self.read3(&req.path));
-        let project = tri!(self.design()).with(&req.path, parsed);
-        let (report, _) = self.report3(&project, &req.path);
-        ok(report + &self.preview_line(&req.path))
+        let mut path = req.path.clone();
+        if rust::names_rust(&path) {
+            let project = tri!(self.design());
+            let (catalogued, _) = self.catalogued();
+            path = match tri!(rust::open(&project, &catalogued, &path).map_err(anyhow::Error::msg)) {
+                Opened::File(file) => file,
+                Opened::Rust(c) => return ok(rust::check(&project, c, &catalogued).text + &self.preview_line(&req.path)),
+            };
+        }
+        let (_, _, parsed) = tri!(self.read3(&path));
+        let project = tri!(self.design()).with(&path, parsed);
+        let (report, _) = self.report3(&project, &path);
+        ok(report + &self.preview_line(&path))
     }
 
-    #[tool(description = "Preview a format-3 screen, component or app at phone and desktop width, drawn by the interpreter: in headless Chromium with the stock kit, or natively with the project's own components with --project-host. Returns an outline of which nodes' text rendered, notes on what only runs in the app, and a PNG per width, for you to read. theme=light|dark|system picks the mode; state sets a component's props as model literals. The person watches the live preview URL instead.")]
+    #[tool(description = "Preview a format-3 screen, component or app at phone and desktop width, drawn by the interpreter: in headless Chromium with the stock kit, or natively with the project's own components with --project-host. Returns an outline of which nodes' text rendered, notes on what only runs in the app, and a PNG per width, for you to read. theme=light|dark|system picks the mode; state sets a component's props as model literals. path is a design file, or a component written in Rust by itself: idea_ui::Divider, or src/ui/badge.rs::Badge. The person watches the live preview URL instead.")]
     async fn design_preview(&self, Parameters(req): Parameters<PreviewRequest>) -> Result<CallToolResult, McpError> {
         // A missing, unreadable or format-2 file is named here.
-        tri!(self.read3(&req.path));
+        if !rust::names_rust(&req.path) {
+            tri!(self.read3(&req.path));
+        }
         self.preview3(req)
     }
 
@@ -1008,8 +1063,9 @@ impl DesignService {
         }
         let mut options = design_codegen::v3::Options::default();
         // What the number literals in a handler's call are written as.
-        if design.definitions().any(|(_, d)| uses_catalogued(d)) {
+        if self.is_cargo() || design.definitions().any(|(_, d)| uses_catalogued(d)) {
             let catalogued = self.catalogued().0;
+            options.rust = rust::imports(&design, &catalogued);
             options.numbers = catalogued.numbers;
             // The stock catalog lists none of the app's functions.
             if catalogued.partial {
@@ -1214,9 +1270,10 @@ const INSTRUCTIONS: &str = "design-mcp: design idealyst components, screens and 
 A project's design files live under design/: one token set (design/tokens.json: groups of color, length and number \
 tokens, read as {\"token\": \"<group>-<token>\"}), themes (design/themes/*.theme.json: values per mode, light and dark \
 sharing the theme's tokens, extends, tone groups, derive formulas), definitions (*.component.json and *.screen.json: \
-typed props, sheets in the framework's own style properties, and a body of primitives, app::<Name> components, slots, \
-if, match and for) and apps (*.app.json: routes to screens, navigator, token set, themes). Everything is the framework's \
-own vocabulary: vocabulary lists primitives, style properties, types, tokens and components. Raw lengths and colours \
+typed props, sheets in the framework's own style properties, and a body of primitives, app::<Name> components, a \
+dependency's components (idea_ui::Divider), slots, if, match and for) and apps (*.app.json: routes to screens, navigator, token set, themes). Everything is the framework's \
+own vocabulary: vocabulary lists primitives, style properties, types, tokens and components, those written in Rust \
+read from source with no build. Raw lengths and colours \
 are allowed; the check warns on them (theme-only), as it does for hand-written Rust. Pass 1 has no local state: a \
 component is a pure function of its props, and an event emits to the caller ({\"emit\": \"on_change\"}). Workflow: \
 design_new (a screen or component scaffold; the first one also writes a starter token set and theme) -> vocabulary -> \
@@ -1243,29 +1300,10 @@ fn own_imports(vocab: &Vocabulary) -> std::collections::BTreeMap<String, String>
     out
 }
 
-/// `vocabulary`'s component list, grouped by namespace (§5.5): `app`, the
-/// project's declarative components and then its catalogued Rust ones, and
-/// after it each crate's.
-fn by_namespace<'a>(declarative: Vec<String>, native: impl Iterator<Item = &'a str>) -> Vec<String> {
-    let mut crates: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
-    for path in native {
-        crates.entry(path.split("::").next().unwrap_or(path)).or_default().push(path);
-    }
-    let own = crates.remove("app");
-    let mut lines = Vec::new();
-    if !declarative.is_empty() || own.is_some() {
-        lines.push("app (this project):".to_string());
-        lines.extend(declarative.into_iter().map(|l| format!("  {l}")));
-        lines.extend(own.map(|paths| format!("  native (catalogued Rust, placed with \"native\": true): {}", paths.join(", "))));
-    }
-    for (namespace, paths) in crates {
-        lines.push(format!("{namespace} (native: catalogued Rust, placed with \"native\": true): {}", paths.join(", ")));
-    }
-    lines
-}
-
 #[cfg(test)]
 mod namespace_tests {
+    use design_mcp::rust::{by_namespace, declarative};
+
     #[test]
     fn a_projects_own_component_is_imported_through_crate() {
         let spec = |path: &str, module_path: &str| design_model::vocab::ComponentSpec {
@@ -1307,24 +1345,55 @@ mod namespace_tests {
             ..Default::default()
         };
         let catalogued = design_mcp::format3::Catalogued::of(&vocab);
-        let lines = super::by_namespace(vec!["app::Card (declarative): a".into()], catalogued.natives.keys().map(String::as_str));
-        assert_eq!(
-            lines,
-            ["app (this project):", "  app::Card (declarative): a", "  native (catalogued Rust, placed with \"native\": true): app::Chart"]
-        );
+        let lines = by_namespace(&Default::default(), vec!["app::Card (declarative): a".into()], &catalogued, |_| true);
+        assert_eq!(lines, ["app (this project):", "  app::Card (declarative): a", "  native (Rust, placed with \"native\": true): app::Chart"]);
     }
 
     #[test]
     fn vocabulary_lists_components_grouped_by_namespace() {
-        let native = ["idea_ui::Button", "kit::Chart", "idea_ui::Card"];
-        let lines = super::by_namespace(vec!["app::Card (declarative): a".into()], native.into_iter());
+        let component = |krate: &str, name: &str, declarative: bool| design_model::vocab::SourceComponent {
+            path: format!("{krate}::{name}"),
+            name: name.into(),
+            krate: krate.into(),
+            file: "src/lib.rs".into(),
+            line: 7,
+            doc: "What it is.\nMore.".into(),
+            declarative,
+            definition: declarative.then(|| design_model::v3::Definition::load(r#"{"format":3,"kind":"component","name":"X","body":[]}"#).unwrap()),
+            ..Default::default()
+        };
+        let krate = |name: &str, direct: bool| design_model::vocab::SourceCrate { name: name.into(), package: name.replace('_', "-"), version: "1.0.0".into(), direct, ..Default::default() };
+        let vocab = design_model::Vocabulary {
+            source: design_model::vocab::SourceCatalog {
+                crates: vec![krate("app", true), krate("base", false), krate("idea_ui", true)],
+                components: vec![component("app", "Row", true), component("base", "Rule", true), component("idea_ui", "Button", false), component("idea_ui", "Divider", true)],
+                functions: Vec::new(),
+            },
+            ..Default::default()
+        };
+        let catalogued = design_mcp::format3::Catalogued::of(&vocab);
+        let own = || vec!["app::Card (declarative): a".to_string()];
         assert_eq!(
-            lines,
+            by_namespace(&Default::default(), own(), &catalogued, |_| true),
             [
                 "app (this project):",
                 "  app::Card (declarative): a",
-                "idea_ui (native: catalogued Rust, placed with \"native\": true): idea_ui::Button, idea_ui::Card",
-                "kit (native: catalogued Rust, placed with \"native\": true): kit::Chart",
+                "  declarative: app::Row",
+                "idea_ui:",
+                "  declarative: idea_ui::Divider",
+                "  native (Rust, placed with \"native\": true): idea_ui::Button",
+            ]
+        );
+        assert_eq!(
+            declarative(&Default::default(), own(), &catalogued, |_| true),
+            [
+                "app (this project):",
+                "  app::Card (declarative): a",
+                "  app::Row (src/lib.rs:7): What it is.",
+                "base (base 1.0.0, add `base` to Cargo.toml to place it):",
+                "  base::Rule (src/lib.rs:7): What it is.",
+                "idea_ui (idea-ui 1.0.0):",
+                "  idea_ui::Divider (src/lib.rs:7): What it is.",
             ]
         );
     }

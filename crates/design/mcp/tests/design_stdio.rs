@@ -378,7 +378,8 @@ async fn regression_quoted_ops_array_or_entry_explains_shape_without_writing() -
 /// G-12 (docs/specs/3868-design-primitives.md): `design_generate` with
 /// `check=true` on every definition of the fixture, events included: the
 /// modules and slot stubs it writes into an app compile there, beside the
-/// functions and actions the app has.
+/// functions and actions the app has. The last screen places a library's own
+/// components, one from its definition and one as Rust (T-29.7).
 #[tokio::test]
 #[ignore = "runs cargo check on a scratch app, with a build directory of its own"]
 async fn design_generate_check_passes_on_every_definition() -> Result<()> {
@@ -399,8 +400,15 @@ async fn design_generate_check_passes_on_every_definition() -> Result<()> {
         "tabs.component.json",
         "home.screen.json",
         "overview.screen.json",
+        "library.screen.json",
     ];
-    for f in files.iter().chain(&["tokens.json", "themes/brand.theme.json"]) {
+    let library = json!({"format": 3, "kind": "screen", "name": "Library", "body": [
+        {"id": "line", "c": "idea_ui::Divider", "props": {"axis": {"choice": "vertical"}}},
+        {"id": "gap", "c": "idea_ui::Spacer"},
+        {"id": "go", "c": "idea_ui::Button", "native": true, "props": {"label": {"text": "Go"}}},
+    ]});
+    std::fs::write(designs.join("library.screen.json"), library.to_string())?;
+    for f in files.iter().filter(|f| **f != "library.screen.json").chain(&["tokens.json", "themes/brand.theme.json"]) {
         std::fs::copy(from.join(f), designs.join(f))?;
     }
     let dep = |name: &str, path: &str| format!("{name} = {{ path = {:?} }}\n", repo.join(path));

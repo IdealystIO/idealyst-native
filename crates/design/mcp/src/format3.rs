@@ -16,7 +16,8 @@
 //! A definition is checked against the framework manifest and a
 //! [`ProjectScope`]: the token kinds and tone groups of the theme it runs
 //! under, the project's other definitions (placed as `app::<Name>`), the
-//! catalogued components that aren't declarative (placed with
+//! components read from Rust, the project's and its dependencies' (a
+//! declarative one placed by its path, [`crate::rust`], another with
 //! `"native": true`), the functions marked `#[declarative_fn]` that a
 //! handler may call, by path or by action name ([`Catalogued`]), and the
 //! app's route ids. Which theme: the app's
@@ -27,14 +28,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use design_manifest::Manifest;
 use design_model::v3::{
     self, App, AppFiles, DefKind, Definition, Library, PropType, ResolvedTheme, Scope, Theme, TokenSet, ToneGroup, FORMAT_3,
 };
-use design_model::vocab::Vocabulary;
+use design_model::vocab::{ControlValue, FnSpec, SourceCatalog, SourceComponent, Vocabulary, PROJECT_CRATE};
 use design_model::{Diagnostic, Severity};
+use design_source::Snapshot;
 use serde_json::{json, Value as Json};
 
 /// The folder format-3 design files live in.
@@ -109,7 +111,10 @@ pub fn parse(text: &str) -> Result<File, String> {
     }
 }
 
-/// What a definition may use from compiled Rust, by path.
+/// What a definition may use from Rust, by path: what a compiled catalog
+/// lists (the stock kit's, or the project's own with a preview host), and
+/// what the source of a Cargo project says (docs/specs/3868-design-primitives.md
+/// §9.6).
 ///
 /// The project's own components and functions are keyed `app::…` and by no
 /// other path (§5.5, D-63).
@@ -118,7 +123,8 @@ pub struct Catalogued {
     /// The project's crate name, which is no namespace of its own: a path
     /// that starts with it is refused.
     pub project: String,
-    /// Components placed with `"native": true`, with their prop names.
+    /// Every component a design may place, with its prop names. One with no
+    /// definition ([`Self::definition`]) is placed with `"native": true`.
     pub natives: BTreeMap<String, Vec<String>>,
     /// Functions marked `#[declarative_fn]`, with their argument types.
     pub functions: BTreeMap<String, Vec<PropType>>,
@@ -135,6 +141,16 @@ pub struct Catalogued {
     /// then a warning: the design may be right, and the compiler checks the
     /// function's marker once the definition is generated.
     pub partial: bool,
+    /// The components as their source has them, those a design can't place
+    /// included: the project's and its dependencies', or the stock kit's.
+    pub source: Arc<SourceCatalog>,
+    /// What is wrong with the project's source now.
+    pub problems: Vec<design_source::Problem>,
+    /// What of the project's source couldn't be read at all.
+    pub notes: Vec<String>,
+    /// The value a component's docs preview starts each prop from, by
+    /// component path then prop, as a model literal.
+    pub examples: BTreeMap<String, BTreeMap<String, Json>>,
 }
 
 impl Catalogued {
@@ -144,24 +160,117 @@ impl Catalogued {
             let path = out.own_path(&c.path).unwrap_or_else(|| c.path.clone());
             out.natives.insert(path.clone(), c.fields.iter().map(|f| f.name.clone()).collect());
             let events = c.fields.iter().filter_map(|f| Some((f.name.clone(), event_values(&f.type_name)?))).collect();
-            out.native_events.insert(path, events);
+            out.native_events.insert(path.clone(), events);
+            out.examples.insert(path, c.fields.iter().filter_map(|f| Some((f.name.clone(), literal(&f.initial)?))).collect());
         }
-        for f in &vocab.functions {
-            let path = out.own_path(&f.path).unwrap_or_else(|| f.path.clone());
-            let args: Vec<PropType> = f.args.iter().map(|(_, ty)| ty.clone()).collect();
-            if !f.numbers.is_empty() {
-                for callee in [&f.action, &path] {
-                    if !callee.is_empty() {
-                        out.numbers.insert(callee.clone(), f.numbers.clone());
-                    }
+        vocab.functions.iter().for_each(|f| out.function(f));
+        out.read(Arc::new(vocab.source.clone()));
+        out
+    }
+
+    /// This catalog with a Cargo project's own source, which wins where both
+    /// have a component. Unchanged, but for the notes, when no package could
+    /// be read.
+    pub fn with_source(mut self, read: &Snapshot) -> Catalogued {
+        self.notes = read.notes.clone();
+        let Some(own) = read.catalog.krate(PROJECT_CRATE) else { return self };
+        if self.partial {
+            self = self.as_named_by(&read.catalog);
+        }
+        if self.project.is_empty() {
+            self.project = own.lib().to_owned();
+        }
+        self.partial = false;
+        self.problems = read.problems.clone();
+        self.read(Arc::new(read.catalog.clone()));
+        self
+    }
+
+    /// What of the stock kit's catalog a project can place, under its names:
+    /// the crates it depends on, and only components its source doesn't show
+    /// (one registered by hand).
+    fn as_named_by(self, source: &SourceCatalog) -> Catalogued {
+        let named = |path: &str| -> Option<String> {
+            let (krate, rest) = path.split_once("::")?;
+            let krate = source.crates.iter().find(|k| k.direct && k.lib() == krate)?;
+            let name = rest.rsplit("::").next().unwrap_or(rest);
+            let read = source.components.iter().any(|c| c.krate == krate.name && c.name == name);
+            (!read).then(|| format!("{}::{rest}", krate.name))
+        };
+        fn keep<T>(map: BTreeMap<String, T>, named: impl Fn(&str) -> Option<String>) -> BTreeMap<String, T> {
+            map.into_iter().filter_map(|(path, v)| Some((named(&path)?, v))).collect()
+        }
+        // An example is worth having for what the source does show.
+        let example = |path: &str| -> Option<String> {
+            let (krate, rest) = path.split_once("::")?;
+            let krate = source.crates.iter().find(|k| k.direct && k.lib() == krate)?;
+            Some(format!("{}::{rest}", krate.name))
+        };
+        Catalogued {
+            project: self.project,
+            natives: keep(self.natives, named),
+            native_events: keep(self.native_events, named),
+            examples: keep(self.examples, example),
+            notes: self.notes,
+            ..Catalogued::default()
+        }
+    }
+
+    /// Take the components and functions of `source`.
+    fn read(&mut self, source: Arc<SourceCatalog>) {
+        self.source = source.clone();
+        for c in &source.components {
+            if self.unplaceable(&c.path).is_some() {
+                self.natives.remove(&c.path);
+                continue;
+            }
+            let names = self.natives.entry(c.path.clone()).or_default();
+            for name in c.prop_names() {
+                if !names.contains(&name) {
+                    names.push(name);
                 }
             }
-            if !f.action.is_empty() {
-                out.actions.insert(f.action.clone(), args.clone());
-            }
-            out.functions.insert(path, args);
+            let events = self.native_events.entry(c.path.clone()).or_default();
+            events.extend(c.events.iter().filter_map(|(prop, ty)| Some((prop.clone(), event_values(ty)?))));
         }
-        out
+        let placed = |path: &str| path.split_once("::").and_then(|(krate, _)| source.krate(krate)).is_some_and(|k| k.direct);
+        source.functions.iter().filter(|f| placed(&f.path)).for_each(|f| self.function(f));
+    }
+
+    fn function(&mut self, f: &FnSpec) {
+        let path = self.own_path(&f.path).unwrap_or_else(|| f.path.clone());
+        let args: Vec<PropType> = f.args.iter().map(|(_, ty)| ty.clone()).collect();
+        if !f.numbers.is_empty() {
+            for callee in [&f.action, &path] {
+                if !callee.is_empty() {
+                    self.numbers.insert(callee.clone(), f.numbers.clone());
+                }
+            }
+        }
+        if !f.action.is_empty() {
+            self.actions.insert(f.action.clone(), args.clone());
+        }
+        self.functions.insert(path, args);
+    }
+
+    /// Why no design can place the component at `path`, which the source has.
+    pub fn unplaceable(&self, path: &str) -> Option<String> {
+        let c = self.source.component(path)?;
+        let krate = self.source.krate(&c.krate)?;
+        if !krate.direct {
+            return Some(format!("`{path}` is in a crate this project has only through another: add `{}` to Cargo.toml to place it", krate.package));
+        }
+        c.private.then(|| format!("`{path}` is private to `{}`, so nothing outside it can place it", krate.package))
+    }
+
+    /// The component at `path`, when a design can place it.
+    pub fn placeable(&self, path: &str) -> Option<&SourceComponent> {
+        self.source.component(path).filter(|_| self.unplaceable(path).is_none())
+    }
+
+    /// The definition of a declarative component a design can place.
+    pub fn definition(&self, path: &str) -> Option<&Definition> {
+        self.placeable(path)?.definition.as_ref()
     }
 
     /// The `app::` spelling of a path that starts with the project's crate
@@ -175,6 +284,19 @@ impl Catalogued {
     pub fn own_path_refusal(&self, path: &str) -> Option<String> {
         let own = self.own_path(path)?;
         Some(format!("`{path}` is this project's own: use `{own}`"))
+    }
+}
+
+/// A preview's value as a model literal, when it is one a prop can start
+/// from.
+fn literal(v: &ControlValue) -> Option<Json> {
+    match v {
+        ControlValue::Text(t) => Some(json!({"text": t})),
+        ControlValue::Bool(b) => Some(json!({"bool": b})),
+        ControlValue::Number(n) => Some(json!({"number": n})),
+        ControlValue::Choice(k) => Some(json!({"choice": k})),
+        ControlValue::Optional(Some(v)) => literal(v),
+        _ => None,
     }
 }
 
@@ -430,6 +552,14 @@ pub struct ProjectScope<'a> {
     app: Option<&'a App>,
 }
 
+impl ProjectScope<'_> {
+    /// The design file's definition at `path`, which wins over a Rust one
+    /// (D-82).
+    pub fn file(&self, path: &str) -> Option<&Definition> {
+        self.defs.get(path).copied()
+    }
+}
+
 impl Scope for ProjectScope<'_> {
     fn token_kind(&self, name: &str) -> Option<String> {
         self.view.kinds.get(name).cloned()
@@ -440,7 +570,7 @@ impl Scope for ProjectScope<'_> {
     }
 
     fn definition(&self, path: &str) -> Option<&Definition> {
-        self.defs.get(path).copied()
+        self.file(path).or_else(|| self.catalogued.definition(path))
     }
 
     fn definitions(&self) -> Vec<&Definition> {
@@ -457,6 +587,14 @@ impl Scope for ProjectScope<'_> {
 
     fn function(&self, path: &str) -> Option<Vec<PropType>> {
         self.catalogued.functions.get(path).cloned()
+    }
+
+    fn unplaceable(&self, path: &str) -> Option<String> {
+        self.catalogued.unplaceable(path)
+    }
+
+    fn read_from_rust(&self, path: &str) -> bool {
+        self.file(path).is_none() && self.catalogued.definition(path).is_some()
     }
 
     fn ambiguous(&self, path: &str) -> Vec<String> {
@@ -529,6 +667,22 @@ pub struct Checked {
     pub problems: Vec<Problem>,
 }
 
+impl Checked {
+    /// The report of `path` with `problems`, then `notes`, a line each.
+    pub(crate) fn of(path: &str, problems: Vec<Problem>, notes: &[String]) -> Checked {
+        let errors = problems.iter().filter(|p| p.is_error()).count();
+        let mut text = if problems.is_empty() {
+            "No errors or warnings.".to_string()
+        } else {
+            format!("{errors} error(s), {} warning(s):\n{}", problems.len() - errors, lines(path, &problems))
+        };
+        for note in notes {
+            text += &format!("\n{note}");
+        }
+        Checked { text, errors: errors > 0, problems }
+    }
+}
+
 /// The check of one file, as text an agent reads, and whether it has
 /// errors (an error blocks generation).
 pub fn report(project: &Project, path: &str, catalogued: &Catalogued) -> (String, bool) {
@@ -539,6 +693,8 @@ pub fn report(project: &Project, path: &str, catalogued: &Catalogued) -> (String
 /// [`report`], with each finding also as a [`Problem`].
 pub fn check(project: &Project, path: &str, catalogued: &Catalogued) -> Checked {
     let mut found: Vec<(String, Diagnostic)> = Vec::new();
+    // What is wrong with the Rust a definition places.
+    let mut rust: Vec<Problem> = Vec::new();
     let mut notes: Vec<String> = Vec::new();
     let here = |d: Diagnostic| (String::new(), d);
     match project.files.get(path) {
@@ -551,6 +707,11 @@ pub fn check(project: &Project, path: &str, catalogued: &Catalogued) -> Checked 
             let scope = project.scope(path, catalogued);
             notes.push(format!("Tokens and tone groups from {}.", scope.view.note));
             found.extend(v3::check(def, manifest(), &scope).into_iter().map(here));
+            rust.extend(crate::rust::findings(project, path, def, &scope, catalogued));
+            let both = catalogued.source.component(&format!("{PROJECT_PREFIX}{}", def.name)).filter(|_| def.kind == DefKind::Component);
+            if let Some(c) = both {
+                notes.push(format!("`{}` is also in Rust, at {}: this file is the one drawn and edited here.", c.path, crate::rust::place(c)));
+            }
         }
         Some(File::Tokens(set)) => {
             found.extend(set.check(manifest()).into_iter().map(here));
@@ -576,6 +737,7 @@ pub fn check(project: &Project, path: &str, catalogued: &Catalogued) -> Checked 
                 if let Some(File::Definition(def)) = project.files.get(&r.screen) {
                     let scope = project.scope(&r.screen, catalogued);
                     found.extend(v3::check(def, manifest(), &scope).into_iter().map(|d| (r.screen.clone(), d)));
+                    rust.extend(crate::rust::findings(project, &r.screen, def, &scope, catalogued));
                 }
             }
         }
@@ -594,16 +756,11 @@ pub fn check(project: &Project, path: &str, catalogued: &Catalogued) -> Checked 
             d.message += " in the stock kit's catalog, which doesn't list the project's functions (--project-host does)";
         }
     }
-    let errors = found.iter().filter(|(_, d)| d.severity == Severity::Error).count();
-    let mut out = if found.is_empty() {
-        "No errors or warnings.".to_string()
-    } else {
-        format!("{errors} error(s), {} warning(s):\n{}", found.len() - errors, lines(&found))
-    };
-    for note in notes {
-        out += &format!("\n{note}");
+    // A component missing from the source may be in a file that doesn't parse.
+    if found.iter().any(|(_, d)| d.code == "unknown-component") {
+        rust.extend(crate::rust::source_problems(catalogued));
     }
-    let problems = found
+    let mut problems: Vec<Problem> = found
         .into_iter()
         .map(|(file, d)| Problem {
             severity: if d.severity == Severity::Error { "error" } else { "warning" },
@@ -616,7 +773,12 @@ pub fn check(project: &Project, path: &str, catalogued: &Catalogued) -> Checked 
             message: d.message,
         })
         .collect();
-    Checked { text: out, errors: errors > 0, problems }
+    for p in rust {
+        if !problems.contains(&p) {
+            problems.push(p);
+        }
+    }
+    Checked::of(path, problems, &notes)
 }
 
 /// Theme `name` resolved for the studio (S-3), with where each value comes
@@ -745,19 +907,23 @@ fn covers(key: &str, token: &str, theme: &ResolvedTheme) -> bool {
     }
 }
 
-fn lines(found: &[(String, Diagnostic)]) -> String {
-    found
+/// The problems of a report on `path`, a line each.
+fn lines(path: &str, problems: &[Problem]) -> String {
+    problems
         .iter()
-        .map(|(file, d)| {
-            let sev = if d.severity == Severity::Error { "error" } else { "warning" };
-            let file = if file.is_empty() { String::new() } else { format!(" {file}:") };
-            let at = match (&d.node, &d.at) {
-                (Some(n), Some(a)) => format!(" {n}.{a}"),
-                (Some(n), None) => format!(" {n}"),
-                (None, Some(a)) => format!(" {a}"),
-                (None, None) => String::new(),
+        .map(|p| {
+            let file = match (p.file == path, p.line) {
+                (true, None) => None,
+                (true, Some(line)) => Some(format!("line {line}")),
+                (false, None) => Some(p.file.clone()),
+                (false, Some(line)) => Some(format!("{}:{line}", p.file)),
             };
-            format!("- {sev} [{}]{file}{at}: {}", d.code, d.message)
+            let at = match (&p.node, &p.at) {
+                (Some(n), Some(a)) => Some(format!("{n}.{a}")),
+                (node, at) => node.clone().or_else(|| at.clone()),
+            };
+            let place: String = file.into_iter().chain(at).map(|part| format!(" {part}:")).collect();
+            format!("- {} [{}]{} {}", p.severity, p.rule, if place.is_empty() { ":" } else { &place }, p.message)
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -950,7 +1116,14 @@ pub fn generate(project: &Project, path: &str, options: &design_codegen::v3::Opt
         if !wanted.insert(name.clone()) {
             continue;
         }
-        let Some((_, d)) = defs.get(&name) else { return Err(format!("no definition named `{name}`")) };
+        // One that is only in Rust is there already.
+        let Some((_, d)) = defs.get(&name) else {
+            wanted.remove(&name);
+            if options.rust.contains_key(&format!("{PROJECT_PREFIX}{name}")) {
+                continue;
+            }
+            return Err(format!("no definition named `{name}`"));
+        };
         fn placed(nodes: &[design_model::v3::Node], out: &mut Vec<String>) {
             for n in nodes {
                 if let Some(c) = n.c.as_deref().filter(|_| !n.native).and_then(|c| c.strip_prefix(PROJECT_PREFIX)) {

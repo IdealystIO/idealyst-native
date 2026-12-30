@@ -120,6 +120,7 @@ fn a_project_reads_across_files_crates_and_a_renamed_dependency() {
     assert!(at(&s, "kit::Hidden").private);
     let krate = |name: &str| s.catalog.krate(name).unwrap_or_else(|| panic!("{name}"));
     assert_eq!((krate("kit").package.as_str(), krate("kit").direct), ("acme-kit", true));
+    assert_eq!((krate("kit").lib(), krate("store_ui").lib()), ("acme_kit", "store_ui"));
     assert!(!krate("base").direct);
     assert_eq!((krate("store_ui").version.as_str(), krate("store_ui").direct), ("1.2.0", true));
 }

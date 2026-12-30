@@ -44,6 +44,8 @@ design-model = { workspace = true }
 # from the framework this binary links.
 design-manifest = { workspace = true, features = ["generate"] }
 design-codegen = { workspace = true }
+# A Cargo project's components and its dependencies', from source.
+design-source = { workspace = true }
 # A standalone server reads the project's `#[declarative_fn]` number types
 # from its source (signatures.rs), as the macro reads them.
 runtime-macros-declarative = { workspace = true }

@@ -9,12 +9,14 @@ visual editor changes a definition, and the screen updates in place.
 ## Drawing
 
 A `Revision` holds every definition by path, the one to draw, the
-resolved theme and the app's routes.
+resolved theme, the app's routes, and `natives`: the Rust components the
+definitions place, with their prop names, which a caller that read the
+project's source passes so one this host doesn't link draws as a placeholder.
 
 ```rust
 use design_live::v3::{DefinitionView, Host, Revision};
 
-let revision = signal(Revision { definitions, root: "app::Badge".into(), theme: Some(theme), routes });
+let revision = signal(Revision { definitions, root: "app::Badge".into(), theme: Some(theme), routes, natives });
 let props = signal(BTreeMap::new());                 // the root's props, by name
 ui! { DefinitionView(revision = revision.read_only(), manifest = manifest, props = props.read_only(), host = Host::default()) }
 ```

@@ -114,7 +114,8 @@ pub(crate) fn build(
                 }
             }
         }
-        crates.push(SourceCrate { name, package: krate.package.clone(), version: krate.version.clone(), direct: krate.namespace.is_some(), tokens });
+        let own_name = if krate.scan.name == name { String::new() } else { krate.scan.name.clone() };
+        crates.push(SourceCrate { name, own_name, package: krate.package.clone(), version: krate.version.clone(), direct: krate.namespace.is_some(), tokens });
     }
     crates.sort_by(|a, b| a.name.cmp(&b.name));
     (SourceCatalog { crates, components, functions }, problems)
