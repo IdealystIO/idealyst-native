@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Implementing (phase 0 and most of phase 1 landed; section 12.0 lists what) |
-| Version | 0.8.0 |
+| Version | 0.9.0 |
 | Author | Design primitives architecture session (Opus), 2026-12-22 |
 | LumiTask | Feature project [#3868](https://lumitask.app/lumi/idealyst/p/3868), one task per work package (section 12). Framework bugs it depends on: #3857, #3860, #3861, #3866 (section 11.5) |
 | Supersedes | The model parts of [website-builder.md](website-builder.md) 0.3.1 (section 11 says which work packages carry over) |
@@ -2959,13 +2959,16 @@ Decided by D-13: idea-ui's components move to the declarative model,
 keeping their props, unless a component can't be expressed. This runs
 after phase 1's export and run-time tracks (WP-I, WP-J, WP-Y, WP-S),
 in batches (WP-U1 to WP-U4), each one implementer session or two.
+WP-L1, seven small components of idea-ui-layout, goes first and proves
+the check (D-70). Which component can move, and why the others can't, is
+in [declarative-migration-catalog.md](../declarative-migration-catalog.md).
 
 **The rule, applied per component.** A component migrates when all of
 these hold; otherwise its file is left as it was and it goes on the gap
 list (10.3) with the reason:
 1. Its source is rewritten in the subset (9.2) with
    `#[component(declarative)]`, and every prop keeps its name, type,
-   default and doc.
+   default and doc, in the source and in MCP `describe` (#4280).
 2. **Props unchanged:** every caller in the workspace compiles with no
    edit outside the component's own file (`cargo check` of idea-ui, its
    dependants in the workspace and the examples that use it).
@@ -2977,7 +2980,10 @@ list (10.3) with the reason:
 3. **Look unchanged** (D-17): before rewriting, the WP commits a
    snapshot of the component's SSR output for each of its preview
    states, with class names replaced by their rule text so the premint
-   hash doesn't matter. After the rewrite the snapshot is identical. For
+   hash doesn't matter. After the rewrite the snapshot is identical. The
+   text leaves out two things that draw nothing: a rule with no
+   declarations, and a `<div>` with nothing on it but `display: contents`
+   (D-71). For
    native behaviour that SSR can't show (icon tint, transforms), the
    closest headless test is used and named in the report (AGENTS.md §8).
 4. Animations are style transitions or `presence` only (D-17).
@@ -2991,10 +2997,11 @@ pixel; otherwise they are noted for a separate change.
 
 | WP | Components | Expected trouble |
 |---|---|---|
-| WP-U1 | `stack`, `center`, `spacer`, `divider`, `grid`, `surface`, `card`, `typography`, `list` | `let` style builders (now allowed), Card's tone tint |
-| WP-U2 | `avatar`, `tag`, `chip`, `alert`, `progress`, `skeleton`, `spinner`, `icon`, `image`, `link`, `breadcrumbs`, `pop_in` | `Adornment` and other closure-holding prop types, icon tint (F-3) |
-| WP-U3 | `button`, `icon_button`, `segmented_control`, `radio`, `pagination`, `slider` | builder code, tone × variant fills, `bind_to` |
-| WP-U4 | `modal`, `textarea`, `toast` | Modal's sheet sizing and slide; toast timers |
+| WP-L1 | in `crates/ui/idea-ui-layout/src/`: FieldGrid, FieldGridRow, Toolbar, DialogFooter, SheetHeading, BadgeDot, BadgeCount | none: no `styles` prop, tone or state |
+| WP-U1 | `stack`, `center`, `spacer`, `divider`; `card` after WP-Y2 | Card's tone tint. `grid`, `surface`, `typography` and `list` stay Rust: gap rows |
+| WP-U2 | `spinner`, `link`; `avatar` after WP-Y2; `tag` and `chip` after WP-Y2 and a data form of `Adornment` | Link needs `LinkTarget`'s keys (#4242), and a live label would start naming its pressable. `Adornment` as data changes a public type, so it needs a decision (rule 1). `alert`, `progress`, `skeleton`, `icon`, `image` and `breadcrumbs` stay Rust: gap rows. `pop_in` isn't a component |
+| WP-U3 | none today: `button`, `icon_button`, `segmented_control`, `radio`, `pagination` and `slider` stay Rust | WP-Y2 gives Button and IconButton their fills, but `bind_to` is a public `Ref` prop; Radio and Pagination take a `Signal`; Slider handles a drag; SegmentedControl's options hold `Adornment` |
+| WP-U4 | none today: `modal`, `textarea` and `toast` stay Rust | Modal's sheet sizing and slide; toast timers |
 
 **Not attempted in this spec** (they go straight onto the gap list from
 their catalog verdicts, WP-T): `checkbox`, `switch`, `tabs` and
@@ -3197,7 +3204,8 @@ runs the existing tests of the crates it touches.
 | WP-R2 (#4029) | done (added in 0.5.0) | 85acdf196 |
 | WP-R3 (#4030) | done (added in 0.5.0) | e425326a9, f2ece4f4b, 871b90bce |
 | WP-V3 (#3909) | done (added in 0.4.0): event-free definitions compile; deviations recorded as the 0.6.2 rules (13); reviewed: rework in WP-R4 | c9bc82790, 838292dd8, 81cdafa7c |
-| WP-K, WP-L, WP-U1 to WP-U4 | not started | |
+| WP-L1 (#4246) | done (added in 0.9.0, D-70). Deviations: it adds a crate outside idea-ui, and the snapshot harness moves here from WP-U1; the check also compares Chromium pictures drawn by the web backend (Nicho, 2026-12-30). Prop docs of inline props weren't in the catalog, fixed in #4280 | 55d7c681c, a114fcf29, a58b3ad12, fc025512a |
+| WP-K, WP-L, WP-U1 to WP-U4 | not started; WP-U3 and WP-U4 have no component that can move today (10.2) | |
 | WP-X1 (#4077) | done: regions, with deprecated slot names; reviewed ready | a4b4d7d81 |
 | WP-X2 (#4078) | done: `Event<T>`, `handler!`, preview control and remote codec; reviewed: rework in WP-R5 | 26bc1580e, dd7c1062c, 2a39c83ea |
 | WP-X4 (#4080) | done: declarative events, `#[declarative_fn]`, `DeclarativeFnEntry`; closes G-8 and G-12; adds `DeclarativeCallsEntry` (9.1); reviewed: rework in WP-R6 | 5f1a49f6d, 7ca9b2a76, 479ed573a, c448152c6 |
@@ -3277,18 +3285,20 @@ roughly 6 weeks of calendar time.
 
 ### 12.2a Phase 1b: idea-ui migration and the gap list
 
-Section 10.2 has the rule and the batches. WP-U1 lands first because
-it adds the snapshot harness; WP-U2 to WP-U4 then own disjoint
-component files and can run side by side.
+Section 10.2 has the rule and the batches. WP-L1 lands first because
+it adds the snapshot harness; WP-U1 to WP-U4 then own disjoint
+component files and can run side by side. #4238 and #4239 (`styles` and
+an optional `test_id`, D-66 and D-67) come before all four.
 
 | WP | What | Owns | Size | Depends on | Done when |
 |---|---|---|---|---|---|
 | WP-S | idea-theme as data: its token set, theme (light and dark) and tone groups `intent` and `palette` (4.3, D-29), with `derive` formulas reproducing every Rust-computed shade, adding `over` for the soft hover and pressed fills (D-21); registered Rust tones install their tone tokens under both group names | `crates/ui/idea-theme/` (a data export module and the registry's install), new `crates/ui/idea-theme/design/` data files; may touch `crates/design/model/src/v3/derive.rs` to add `over` | M | WP-R, WP-D, WP-Y | T-11 |
 | WP-T | The gap list (10.3): `idealyst catalog gaps --crate <name>` and `docs/declarative-gaps.md`, seeded with 10.3's rows and every "not attempted" component | new `crates/tools/cli/src/cmd/catalog_gaps.rs`, its registration in `cmd/mod.rs` and `main.rs`, new `docs/declarative-gaps.md` | S–M | WP-I | T-13 |
-| WP-U1 | Migrate the layout and text batch (10.2) and add the snapshot harness | those component files, new `crates/ui/idea-ui/tests/declarative_snapshots/` | M | WP-I, WP-J, WP-Y, WP-S, WP-X11 | T-12 for each migrated component; gap rows for the rest |
-| WP-U2 | Migrate the display batch | those component files, their snapshot files | M | WP-U1, WP-0b, #3857; WP-Y2 for `tag` | as WP-U1 |
-| WP-U3 | Migrate the pressable-controls batch | those component files, their snapshot files | L | WP-U1, WP-0b, #3857, WP-Y2 (`button`'s tone × variant) | as WP-U1 |
-| WP-U4 | Migrate the overlay and text-entry batch | those component files, their snapshot files | M | WP-U1, #3857 | as WP-U1 |
+| WP-L1 (#4246) | Migrate seven idea-ui-layout components (10.2) and add the snapshot harness | those component files, new `crates/dev/ssr-snapshot/`, new `crates/ui/idea-ui-layout/tests/declarative_snapshots.rs` and its directory, new `crates/backend/web/src/declarative_pixel_tests.rs`, `scripts/wasm-test-headless.*` | S | WP-I, WP-J, WP-Y, WP-X11 | T-12 for each of the seven |
+| WP-U1 | Migrate the layout batch (10.2) | those component files, new `crates/ui/idea-ui/tests/declarative_snapshots.rs` and its directory | M | WP-L1, WP-S, #4238, #4239; WP-Y2 for `card` | T-12 for each migrated component; gap rows for the rest |
+| WP-U2 | Migrate the display batch | those component files, their snapshot files | M | WP-L1, WP-0b, #3857, #4238, #4239; #4242 for `link`; WP-Y2 for `avatar`, `tag` and `chip`; `Adornment` as data for `tag` and `chip` | as WP-U1 |
+| WP-U3 | Migrate the pressable-controls batch. Today: gap rows only | those component files, their snapshot files | S for the rows | WP-L1, #4238, #4239, WP-Y2 (`button`'s tone × variant), and a decision on `bind_to` and `Signal` props | as WP-U1 |
+| WP-U4 | Migrate the overlay and text-entry batch. Today: gap rows only | those component files, their snapshot files | S for the rows | WP-L1, #3857, #4238, #4239 | as WP-U1 |
 
 **Total:** about 15–18 working days. A component that fails the rule
 costs little: its rewrite is dropped and a gap row is written.
@@ -3944,7 +3954,9 @@ is a pass 3, not sized here.
 - **T-12** Migration keeps props and look (D-13, D-17), per migrated
   component: every caller compiles unchanged, and the normalised SSR
   snapshot of each preview state equals the one committed before the
-  rewrite. Integration + SSR snapshot.
+  rewrite (10.2 rule 3, D-71). WP-L1 also compares Chromium pictures of
+  its components on a desktop and a phone width, drawn by the web backend
+  before and after. Integration + SSR snapshot.
 - **T-13** Gap list. `idealyst catalog gaps --crate idea-ui` lists every
   idea-ui component whose verdict is no, with a reason kind, and the
   generated part of `docs/declarative-gaps.md` equals its output.
@@ -4614,6 +4626,20 @@ The studio design and its questions, 2026-12-29.
 - ~~**Q-23**~~ Can a person point at a node in a frame and copy its
   reference? Closed by D-62.
 
+### Decisions from the migration pilot
+
+- **D-70** The migration starts with WP-L1: seven idea-ui-layout
+  components with no `styles` prop, tone or state. idea-ui's own waited on
+  #4238 and #4239, so the pilot proves the check first (10.2, 12.2a).
+  - By: Nicho, 2026-12-30, with the check: snapshots, callers compiled
+    unedited, and Chromium pictures.
+- **D-71** A snapshot leaves out a rule with no declarations and a `<div>`
+  whose only attribute is `style="display: contents"`. A style axis adds
+  the first and a branch decided at build drops the second, and neither
+  draws anything. A baseline is only ever written from the component before
+  its rewrite.
+  - By: the migration coordinator, 2026-12-30; the manager to confirm.
+
 ## 14 Alternatives considered
 
 - **Keep idea-ui as the base and add primitives beside it**
@@ -4829,3 +4855,8 @@ The studio design and its questions, 2026-12-29.
   12.2d with WP-Z (#4278), which also makes the studio's file list read
   `design/` only (#4147's bug 12). 11.3 says what WP-Z removes and which
   gaps it leaves.
+- 0.9.0 (2026-12-30): the migration pilot. Added WP-L1 (#4246), D-70 and
+  D-71 (10.2 rule 3, T-12). WP-U1 to WP-U4 now list what can move and what
+  each waits for: #4238 and #4239 for all four, WP-Y2 also for Card and
+  Avatar, and `Adornment` as data for Tag and Chip. The rest of their
+  components are gap rows, and `pop_in` is gone from WP-U2.
