@@ -8,7 +8,7 @@ snapshots eda82b7b1.
 **Verdict: ready.** No rework packages. The review fixed one small web bug
 and a broken iOS simulator test, and added the missing tests around the
 parts nothing had run. T-14 and T-16, the checks on a simulator and an
-emulator, still wait for Nicho.
+emulator, passed afterwards ([Device runs](#device-runs)).
 
 ## Conformance
 
@@ -24,7 +24,7 @@ emulator, still wait for Nicho.
 | BR-6 | Met after fix | Finding 1, web only |
 | BR-7 | Met | T-6 |
 | BR-8 | Met | T-7. Android also has the portal container cases |
-| BR-9 | Met | Web: real mouse and touch (finding 3). Android: the events and Android's own dispatch, off-device (finding 4). iOS: by reading; UIKit's own controls need T-14 |
+| BR-9 | Met | Web: real mouse and touch (finding 3). Android: the events and Android's own dispatch, off-device (finding 4). iOS: T-14, UIKit's own controls included |
 | BR-10 | Met | The iOS event type check is right (see "Checked, no fault found") |
 | BR-11 | Met | T-13, T-15, and the web candidate selector |
 | BR-12 | Met | On an axis an ancestor can scroll, Android may complete a lift just past the tap area, as API-5 says |
@@ -63,9 +63,9 @@ emulator, still wait for Nicho.
 | T-11 | Met | Scripted events in `primitives/hit_slop.rs`. Real input and the real Checkbox and Radio added in `hit_slop_input_tests.rs` |
 | T-12 | Met | |
 | T-13 | Met | iOS `hit_slop_policy.rs` |
-| T-14 | Not run | Waits for Nicho. Its test program would have failed at the first press (finding 2) |
+| T-14 | Met | [Device runs](#device-runs). Its test program would have failed at the first press before finding 2 |
 | T-15 | Met | `hit_slop_policy.rs`, and now the Kotlin itself (finding 4) |
-| T-16 | Not run | Waits for Nicho |
+| T-16 | Met | [Device runs](#device-runs) |
 | T-17 | Met | `idea-ui/tests/touch_target.rs` |
 
 ### Work packages and section 6
@@ -164,7 +164,43 @@ Failures that are not from this feature:
   selector and `--iy-hit-min`. Filed as #4324. It was not run to a result
   with hit slop in.
 
-Not run: anything on a device, simulator or emulator.
+The review itself ran nothing on a device, simulator or emulator.
+
+## Device runs
+
+Run once each on 2026-12-30 by the coordinator, on Nicho's go, from a clean
+export of e18104c0b with `examples/hit-slop-demo`. Input came from `idb`, `adb`
+and the emulator's own input devices. Every press was read off its counter.
+
+**T-14, iPhone 17e simulator, iOS 26.5: passed.** `tests/hit_slop.rs` printed
+`hit_slop: ok`. UC-1 to UC-7 behave as specified, with the pressed style on while
+the finger is in slop. A `UIButton` and a `UISwitch` fire from slop for a touch
+that began outside them. A field and an area take focus from slop, the keyboard
+comes up, and a second slop press keeps it. Button, IconButton, Checkbox and
+Radio fire from their tap area with no style from the app. Press-down, long
+press, drags, `on_touch` positions, a disabled control, a slider and a popover's
+edge are as on the box. Not run: hover and a secondary click (`idb` has no
+mouse), and a screen without any slop.
+
+**T-16, Pixel 7 emulator, API 34: passed.** Steps 1 to 18 and 21 to 24 of
+`tests/hit-slop/CHECKLIST.md`, with real two-finger, pen and mouse input, and
+split screen with the app in the lower half. Not run:
+
+- Step 19, a scaled or rotated parent: the demo has none. `run-host.sh` covers
+  a scaled one.
+- Step 20, an app without any slop: the demo always has some.
+- Step 14, the look of a hover: the demo's button has no hover style. The press
+  and the secondary click passed.
+- Step 21 in a list: the page takes a vertical drag from a list inside it
+  ([#4336](https://lumitask.app/lumi/idealyst/t/4336)), so it was measured on
+  the page instead. It moved as far from slop as from the box, within 1 dp.
+
+The runs found no defect in hit slop. They found three others:
+[#4335](https://lumitask.app/lumi/idealyst/t/4335) (iOS: a focus-only view loses
+the focus its tap gave), #4336 above, and
+[#4337](https://lumitask.app/lumi/idealyst/t/4337) (Android: a horizontal
+scroller's border scrolls with its content). The demo's list rows were squashed
+until no slop was left between them. Fixed before the presses were run.
 
 ## Rework
 
@@ -172,6 +208,5 @@ None.
 
 ## Spec changes needed
 
-- Status line: reviewed, waiting for T-14 and T-16.
 - T-11 and T-15 could name the new tests: real input on web, and the Kotlin
   host check.

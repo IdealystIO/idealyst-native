@@ -19,6 +19,18 @@ it runs `RustHitSlop.kt` over Android's own `MotionEvent` and view dispatch
 runs it too. It does not cover the JNI call or the scan for controls, which
 need a window; the steps below do.
 
+## Driving it with adb
+
+- Switch the emulator to three-button navigation first. With gestures, a
+  sideways drag that starts near the left edge is Android's Back.
+- A vertical move of more than 8 dp scrolls the page, on a box as in slop.
+  Read positions again before each press, and keep the moves of step 8
+  sideways or under 8 dp.
+- A toast lasts a few seconds: show it and tap it in one `adb shell` command.
+- Two fingers (step 12) and a pen (step 14): `sendevent` as root on the
+  emulator's `virtio_input_multi_touch_1`; `ABS_MT_TOOL_TYPE` 1 is a pen. A
+  mouse: `adb shell hid -` with a mouse descriptor.
+
 ## Use cases
 
 1. **UC-1 near miss.** Tap 6 dp below a 28 dp icon button on empty space:
@@ -65,8 +77,9 @@ need a window; the steps below do.
     secondary click in slop does nothing (the box only); hover over the slop
     shows no hover state. A pen with its tip: as a finger.
 15. **Keyboard.** A tap in a different control's slop while a field has
-    focus closes the keyboard at the lift, as a tap on its box does. A tap in
-    the field's own slop keeps it.
+    focus fires the control and keeps the keyboard up, as a tap on its box
+    does. A tap in the field's own slop keeps it too. A tap on empty space
+    closes it.
 16. **Modal, popover and layers.** A tap beside a popover's edge button
     dismisses the popover and presses nothing in the app. A button at the
     edge of the app under a click-through overlay (`pointer_events: None`)
@@ -91,7 +104,7 @@ need a window; the steps below do.
     press the button beneath it.
 23. **Split screen and the keyboard.** In split screen (and freeform), focus a
     text field, then tap in the slop of a button: the button fires and the
-    keyboard closes as for a tap on its box. Tap in the field's own slop: the
+    keyboard stays up as for a tap on its box. Tap in the field's own slop: the
     keyboard stays.
 24. **Focus-only view.** A `view(focusable = true)` with no handler, a small
     box and `min_hit_size`: a tap in its slop focuses it.

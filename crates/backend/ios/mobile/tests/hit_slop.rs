@@ -46,6 +46,10 @@
 //! - Press-down pressable, a press-and-hold (long press) and a drag that
 //!   starts in slop: as on the box.
 //!
+//! With `idb`: a tap without `--duration` is too short for a `UISwitch`, on
+//! its box too, so tap for about 0.1 s. A pressable's tap recognizer gives up
+//! on a hold of several seconds, on the box as in slop. `idb` has no mouse.
+//!
 //! `harness = false`: UIKit is main-thread only. Build for the simulator
 //! and run the binary there:
 //!

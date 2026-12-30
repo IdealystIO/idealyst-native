@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | [Reviewed](reviews/3956-hit-slop.md) as ready, waiting for T-14 and T-16 |
-| Version | 0.3.1 |
+| Status | [Reviewed](reviews/3956-hit-slop.md) as ready; T-14 and T-16 passed on 2026-12-30 |
+| Version | 0.3.2 |
 | Author | Hit slop coordinator session (Opus), 2026-12-30 |
 | LumiTask | [#3956](https://lumitask.app/lumi/idealyst/t/3956); later backends [#4298](https://lumitask.app/lumi/idealyst/t/4298) |
 | Design | None needed: nothing is drawn |
@@ -511,3 +511,5 @@ everything against this spec and asks Nicho before T-14 and T-16.
 - 0.3.0 2026-12-30: WP-1 to WP-5 built. API-5: how a moving finger maps on
   Android.
 - 0.3.1 2026-12-30: reviewed. T-11 and T-15 name the tests the review added.
+- 0.3.2 2026-12-30: T-14 and T-16 run and passed. The review lists what they
+  covered and what they left out.
