@@ -45,7 +45,7 @@ output. The *mechanism* differs per platform:
 
 | Target | Mechanism |
 | --- | --- |
-| Web (wasm32) | `innerHTML` into a wrapper `<div>` (built with web-glue, the framework's own JS bindings) — the browser is the SVG renderer |
+| Web (wasm32) | the markup, parsed as `innerHTML` would parse it and stripped of anything that runs script (see below), into a wrapper `<div>` (built with web-glue, the framework's own JS bindings) — the browser is the SVG renderer |
 | iOS | `usvg` parse → replay into a `UIView` subclass's `drawRect:` `CGContext` (resolution-independent; only a filter's blurred layers are rasterized) |
 | macOS | the same Core Graphics painter as iOS (`src/cg.rs`), from a flipped `NSView`'s `drawRect:`; redraws on resize and on a backing-scale change |
 | Android | `usvg` parse → walk into a `Picture` → `PictureDrawable` on an `ImageView` (scales with bounds; only a filter's blurred layers are rasterized) |
@@ -56,6 +56,25 @@ output. The *mechanism* differs per platform:
 | Other (terminal, the GPU backend without `gpu`, …) | the frozen External "not supported" placeholder |
 
 An app on the GPU backend opts in with `svg = { …, features = ["gpu"] }`.
+
+### Markup on web
+
+Markup is often data, such as an uploaded avatar or a generated chart, so
+the web leg runs nothing in it, as the native renderers don't. It keeps the
+SVG and drops, before anything loads:
+
+- any element outside the SVG namespace (an HTML `<img>`, `<iframe>` or
+  `<style>` beside the `<svg>`), with its contents;
+- `<script>` and `<foreignObject>`, with their contents;
+- an `<animate>` or `<set>` that targets `href` or an `on…` attribute;
+- every `on…` attribute;
+- an `href` other than a relative or fragment URL or `http(s)`. A link may
+  also be `mailto:`, `tel:` or `sms:`, and an `<image>` or `<feImage>` a
+  `data:image/…` URL.
+
+The SVG's own `<style>` stays, and its rules apply to the whole page, as
+any inline SVG's do. `currentColor`, `overflow: visible` and CSS animations
+work as before.
 
 ## Filters
 
@@ -135,10 +154,10 @@ item as you exercise it.
 
 **Automated**
 - [ ] `cargo build -p svg --target wasm32-unknown-unknown` — web target
-- [x] `cargo test -p svg --target wasm32-unknown-unknown` (headless Chrome through the workspace runner) — `tests/web_svg.rs`: the wrapper mounts the markup, `intrinsic_size` reads viewBox / width+height through the host node, reactive markup re-renders and skips identical strings
+- [x] `cargo test -p svg --target wasm32-unknown-unknown` (headless Chrome through the workspace runner) — `tests/web_svg.rs`: the wrapper mounts the markup, `intrinsic_size` reads viewBox / width+height through the host node, reactive markup re-renders and skips identical strings, and no script in the markup runs
 
 **Rendering / behavior**
-- [ ] **Web** — a known SVG renders crisp via `innerHTML` (the browser's own SVG
+- [ ] **Web** — a known SVG renders crisp inline (the browser's own SVG
   engine); changing the reactive `markup` signal re-renders; `on_load` fires;
   `intrinsic_size()` returns the SVG's natural dimensions after first render.
 - [ ] **iOS** — ⚠️ not yet device-confirmed. `usvg` parse → `drawRect:`/`CGContext`

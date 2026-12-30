@@ -1,6 +1,7 @@
-//! Browser tests for the web `Svg` handler: the wrapper `<div>` whose
-//! `innerHTML` is the markup, the reactive markup effect, and the
-//! `intrinsic_size` op reading the mounted `<svg>` through the host node.
+//! Browser tests for the web `Svg` handler: the wrapper `<div>` holding
+//! the markup (with nothing in it that runs script), the reactive markup
+//! effect, and the `intrinsic_size` op reading the mounted `<svg>` through
+//! the host node.
 //!
 //! Run with `cargo test -p svg --target wasm32-unknown-unknown` (the
 //! workspace runner supplies web-glue's JS; `wasm-pack test` cannot).
@@ -17,7 +18,7 @@ use svg::prelude::*;
 use wasm_bindgen_test::*;
 use web_glue::dom::{window, Element};
 use web_glue::js::Promise;
-use web_glue::JsFuture;
+use web_glue::{JsCast, JsFuture};
 
 wasm_bindgen_test_configure!(run_in_browser);
 
@@ -76,7 +77,7 @@ async fn mounts_markup_and_reads_intrinsic_size_through_the_host_node() {
 }
 
 /// Reactive markup: a new string replaces the DOM and fires `on_load`; an
-/// identical string is skipped (re-setting `innerHTML` would restart
+/// identical string is skipped (rewriting the markup would restart
 /// the SVG's animations), and width/height attributes are the fallback
 /// intrinsic size.
 #[wasm_bindgen_test]
@@ -119,5 +120,55 @@ async fn reactive_markup_updates_and_skips_identical_markup() {
         Some((120.0, 20.0)),
         "width/height attributes (units stripped) when there is no viewBox"
     );
+    backend_web::newcore::stop();
+}
+
+/// #4252: the markup went in as `innerHTML`, so an `onload`, an
+/// `<image onerror>`, an HTML `<img onerror>` beside the `<svg>`, a
+/// `javascript:` link or an `<iframe>` in a `<foreignObject>` ran script in
+/// the app's page, where the native renderers run nothing. None of them
+/// runs now, and the SVG itself still draws.
+#[wasm_bindgen_test]
+async fn regression_script_in_svg_markup_never_runs() {
+    const HOSTILE: &str = concat!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" onload="window.__svg_ran='onload'">"#,
+        r#"<rect width="10" height="10" fill="currentColor" onclick="window.__svg_ran='onclick'"/>"#,
+        r#"<image href="missing.png" onerror="window.__svg_ran='image onerror'"/>"#,
+        r#"<a id="js" href=" JavaScript:void(window.__svg_ran='javascript href')"><circle r="1"/></a>"#,
+        r#"<a id="anim"><animate attributeName="xlink:href" values="javascript:void(window.__svg_ran='animate')"/><circle r="1"/></a>"#,
+        r#"<a id="web" href="https://example.com/"><circle r="1"/></a>"#,
+        r#"<foreignObject><iframe srcdoc="<script>parent.__svg_ran='iframe'</script>"></iframe></foreignObject>"#,
+        r#"<script>window.__svg_ran='script'</script>"#,
+        r#"</svg><img src="missing.png" onerror="window.__svg_ran='img onerror'">"#,
+    );
+    let host = fresh_host();
+    backend_web::newcore::start_in("#app", svg::register, || {
+        Svg(SvgProps { markup: markup(HOSTILE), ..Default::default() }).into_element()
+    });
+    next_frames().await;
+    let wrapper = host
+        .query_selector("[data-external-kind='svg::SvgProps']")
+        .unwrap()
+        .expect("the svg wrapper is mounted");
+    for sel in ["rect", "#js", "#anim"] {
+        let init = web_glue::dom::MouseEventInit::new();
+        init.set_bubbles(true);
+        init.set_cancelable(true);
+        let click: web_glue::dom::Event =
+            web_glue::dom::MouseEvent::new_with_mouse_event_init_dict("click", &init).unwrap().unchecked_into();
+        wrapper.query_selector(sel).unwrap().expect(sel).dispatch_event(&click).unwrap();
+    }
+    next_frames().await;
+    next_frames().await;
+
+    let ran = web_glue::js::Reflect::get(&window().unwrap(), &web_glue::JsValue::from_str("__svg_ran")).unwrap();
+    assert!(ran.is_undefined(), "script ran from the markup: {:?}", ran.as_string());
+    for gone in ["img", "iframe", "script", "foreignObject", "animate", "[onload]", "[onclick]", "[onerror]", "#js[href]"] {
+        assert!(wrapper.query_selector(gone).unwrap().is_none(), "{gone} survived");
+    }
+    let rect = wrapper.query_selector("svg rect").unwrap().expect("the drawing stays");
+    assert_eq!(rect.get_attribute("fill").as_deref(), Some("currentColor"));
+    let web = wrapper.query_selector("#web").unwrap().expect("a web link stays");
+    assert_eq!(web.get_attribute("href").as_deref(), Some("https://example.com/"));
     backend_web::newcore::stop();
 }

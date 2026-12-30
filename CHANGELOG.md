@@ -8211,6 +8211,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Script in SVG markup no longer runs on web** (`svg`; #4252). The web leg
+  wrote the markup as `innerHTML`, so an uploaded avatar's `onload`, an
+  `<image onerror>`, an HTML `<img onerror>` beside the `<svg>` or a
+  `javascript:` link ran in the app's page. The native renderers run
+  nothing. The markup now parses the same way in an inert `<template>` and
+  loses, before anything loads: elements outside the SVG namespace,
+  `<script>`, `<foreignObject>`, `on…` attributes, an `<animate>` or `<set>`
+  aimed at `href` or `on…`, and an `href` other than a relative URL,
+  `http(s)`, `mailto:`/`tel:`/`sms:` on a link, or `data:image/…` on an
+  image. `currentColor`, `overflow: visible`, the SVG's `<style>` and its
+  animations work as before. See "Markup on web" in the svg README.
+
 - **A colour, token name or font from data can't break out of CSS**
   (`css`, `backend-web`, `backend-ssr`, `backend-email`; #4251). Each went
   into CSS text as written. A stored accent colour of

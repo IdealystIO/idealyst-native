@@ -4,10 +4,13 @@
 //! differs per platform but the output converges (CLAUDE.md §7):
 //!
 //! - **Web (wasm32)** — a stable wrapper `<div>` (inline
-//!   `display: inline-block; line-height: 0`) whose `innerHTML` is the
-//!   markup, so the browser's own spec-compliant vector renderer draws
-//!   it. Reactive markup rides a world effect with a last-markup dedup
-//!   (re-setting identical `innerHTML` tears down browser animation
+//!   `display: inline-block; line-height: 0`) whose children are the
+//!   markup, parsed as `innerHTML` would parse it, so the browser's own
+//!   spec-compliant vector renderer draws it. Script can't run from it:
+//!   the markup is stripped of `<script>`, `<foreignObject>`, HTML
+//!   elements, `on…` attributes and script URLs first (see "Markup on
+//!   web" below). Reactive markup rides a world effect with a last-markup
+//!   dedup (rewriting identical markup tears down browser animation
 //!   state), and `on_load` fires after each assignment.
 //! - **iOS / macOS / Android** — `usvg` parses to a normalized tree and
 //!   the walker in [`tree_walker`](crate) emits *native vector
@@ -73,6 +76,23 @@
 //! group's children unfiltered; `src/filter.rs` has the exact rules.
 //! Web, Linux, Windows and the GPU backend draw every filter (the
 //! browser, resvg).
+//!
+//! # Markup on web
+//!
+//! Markup is often data (an uploaded avatar, a generated chart), so the
+//! web leg never runs anything in it, as the native renderers don't. It
+//! keeps the SVG and drops, before anything loads:
+//! - any element outside the SVG namespace, such as an HTML `<img>`,
+//!   `<iframe>` or `<style>` beside the `<svg>`, with its contents;
+//! - `<script>` and `<foreignObject>`, with their contents;
+//! - an `<animate>` or `<set>` that targets `href` or an `on…` attribute;
+//! - every `on…` attribute;
+//! - an `href` other than a relative or fragment URL or `http(s)`. A link
+//!   may also be `mailto:`, `tel:` or `sms:`, and an `<image>` or
+//!   `<feImage>` a `data:image/…` URL.
+//!
+//! The SVG's own `<style>` stays. Its rules apply to the whole page, as
+//! any inline SVG's do.
 //!
 //! # Usage
 //!
@@ -175,8 +195,8 @@ pub struct SvgProps {
     /// Initial + reactive SVG markup. Use [`markup`] to coerce `&str`,
     /// `String`, or `Fn() -> String` into this closure shape.
     pub markup: Box<dyn Fn() -> String>,
-    /// Fires after every successful render (once per `innerHTML`
-    /// assignment on web). `Rc` (not `Box`) because the handler owns
+    /// Fires after every successful render (once per markup write on
+    /// web). `Rc` (not `Box`) because the handler owns
     /// the props via `Rc<SvgProps>` and clones the callback into effect
     /// bodies.
     pub on_load: Option<Rc<dyn Fn()>>,
@@ -465,8 +485,8 @@ where
 /// Served-document handler (SSR/SSG, `HostOutput::Document`): the empty
 /// host `<div>` the hydrating web leg adopts, with the attributes it sets.
 /// It holds no markup: the cursor walks into an adopted node's children,
-/// and the web leg writes the markup with `innerHTML`, outside the
-/// backend, so server-rendered children would put the cursor out of step
+/// and the web leg writes the markup itself (`web_util::set_svg_markup`),
+/// outside the backend, so server-rendered children would put the cursor out of step
 /// with every later sibling. The image appears when the bundle runs.
 fn mount_svg_document<H>(cx: &mut MountCx<'_, H>, prim: &Rc<SvgPrim>, _children: Vec<Element>) -> H::Node
 where
@@ -585,7 +605,7 @@ fn mount_svg_android(
 /// express that — `target_os = "macos"` is also true for a host-side SSR
 /// render, or a GPU-backend app, built for macOS.
 ///
-/// Generic on every target, web included (the DOM `innerHTML` handler is
+/// Generic on every target, web included (the DOM markup handler is
 /// picked by downcasting to `Registry<WebBackend>`), so an app's one
 /// generic `register_scene_extensions<H>` hook can call it on any host.
 pub fn register<H>(registry: &mut Registry<H>)
@@ -733,7 +753,7 @@ mod web_leg {
         let backend = cx.backend().clone();
         // A bare wrapper — author-provided style classes drive size. The
         // wrapper's purpose is to give the framework a stable element to
-        // attach frames + classes to while we swap `innerHTML` freely
+        // attach frames + classes to while we swap its children freely
         // for reactive markup updates.
         //
         // Through the backend's cursor-aware `create_element`: while
@@ -749,8 +769,8 @@ mod web_leg {
         let _ = wrapper.set_attribute("style", "display: inline-block; line-height: 0");
 
         // Cache the last applied markup so the effect skips no-op
-        // re-runs — re-setting identical `innerHTML` tears down + and
-        // rebuilds DOM children, resetting browser animation state.
+        // re-runs — rewriting identical markup tears down and rebuilds
+        // DOM children, resetting browser animation state.
         let last = Rc::new(RefCell::new(String::new()));
 
         let wrapper_for_effect = wrapper.clone();
@@ -770,7 +790,9 @@ mod web_leg {
                     return;
                 }
             }
-            wrapper_for_effect.set_inner_html(&markup);
+            // Never `innerHTML`: markup is often data, and script in it
+            // would run in the page (`set_svg_markup`).
+            crate::web_util::set_svg_markup(&wrapper_for_effect, &markup);
             *last_for_effect.borrow_mut() = markup;
             // `on_error` doesn't fire on web: browsers recover from
             // malformed SVG silently, so there is nothing to observe.

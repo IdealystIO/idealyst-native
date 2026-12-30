@@ -1,10 +1,82 @@
-//! Pure wasm32 DOM helpers for the web leg: intrinsic-size
-//! introspection off the mounted wrapper. Kept as its own module so the DOM introspection
-//! stays framework-free (web-glue handles only, no scene/world types).
+//! Pure wasm32 DOM helpers for the web leg: writing the markup into the
+//! wrapper ([`set_svg_markup`]) and intrinsic-size introspection off the
+//! mounted wrapper. Kept as its own module so the DOM work stays
+//! framework-free (web-glue handles only, no scene/world types).
 
 use std::any::Any;
 use web_glue::dom::{Element, Node};
 use web_glue::JsCast;
+
+web_glue::import! {
+    // Parse the markup into an inert `<template>` (the HTML parser
+    // `innerHTML` uses, so the same markup parses the same way, but
+    // nothing in it runs, loads or fires), strip it to what
+    // `set_svg_markup` documents, then move it into the wrapper.
+    fn js_set_svg_markup(el: u32, p: usize, l: usize) = r#"(el, p, l) => {
+        const SVG = 'http://www.w3.org/2000/svg';
+        const t = document.createElement('template');
+        t.innerHTML = G.str(p, l);
+        const scheme = (v) => {
+            const m = /^([a-z][a-z0-9+.-]*):/.exec(v.replace(/[\u0000-\u0020]/g, '').toLowerCase());
+            return m ? m[1] : null;
+        };
+        const hrefOk = (tag, v) => {
+            const s = scheme(v);
+            if (s === null || s === 'http' || s === 'https') return true;
+            if (tag === 'a') return s === 'mailto' || s === 'tel' || s === 'sms';
+            return (tag === 'image' || tag === 'feimage') && s === 'data'
+                && /^data:image\//i.test(v.replace(/[\u0000-\u0020]/g, ''));
+        };
+        const clean = (parent) => {
+            for (const c of Array.from(parent.childNodes)) {
+                if (c.nodeType === 3 || c.nodeType === 4 || c.nodeType === 8) continue;
+                if (c.nodeType !== 1 || c.namespaceURI !== SVG) { c.remove(); continue; }
+                const tag = c.localName.toLowerCase();
+                if (tag === 'script' || tag === 'foreignobject') { c.remove(); continue; }
+                if (tag === 'animate' || tag === 'set') {
+                    const target = (c.getAttribute('attributeName') || '').trim().toLowerCase().replace(/^.*:/, '');
+                    if (target === 'href' || target.startsWith('on')) { c.remove(); continue; }
+                }
+                for (const a of Array.from(c.attributes)) {
+                    const name = a.localName.toLowerCase();
+                    if (name.startsWith('on') || (name === 'href' && !hrefOk(tag, a.value))) {
+                        c.removeAttributeNode(a);
+                    }
+                }
+                clean(c);
+            }
+        };
+        clean(t.content);
+        G.get(el).replaceChildren(t.content);
+    }"#;
+}
+
+/// Write `markup` into the wrapper as SVG the page can't be attacked
+/// through. Markup is often data (an uploaded avatar, a generated chart),
+/// and set as `innerHTML` an `onload`, an `<image onerror>` or an HTML
+/// `<img onerror>` beside the `<svg>` ran script in the app's page, where
+/// the native renderers (usvg) run nothing.
+///
+/// The markup parses as `innerHTML` would, in an inert `<template>`, and
+/// keeps everything in the SVG namespace except:
+/// - any element outside the SVG namespace (HTML such as `<img>`,
+///   `<iframe>` or `<style>` beside or inside the `<svg>`), with its
+///   contents;
+/// - `<script>` and `<foreignObject>` (which holds HTML), with their
+///   contents;
+/// - an `<animate>` or `<set>` that targets `href` or an `on…` attribute;
+/// - every `on…` attribute;
+/// - an `href` (or `xlink:href`) other than a relative or fragment URL or
+///   `http(s)`. A link (`<a>`) may also be `mailto:`, `tel:` or `sms:`,
+///   and an `<image>` or `<feImage>` may be a `data:image/…` URL.
+///
+/// Text, comments and the SVG's own `<style>` stay.
+pub(crate) fn set_svg_markup(wrapper: &Element, markup: &str) {
+    let (p, l) = web_glue::string::abi(markup);
+    // SAFETY: `p`/`l` borrow `markup`, alive across the call; the snippet
+    // only reads them (`G.str`).
+    unsafe { js_set_svg_markup(wrapper.as_js().raw(), p, l) }
+}
 
 /// Walk from the type-erased backend node (the wrapper `<div>` as a
 /// `web_glue::dom::Node`, the web backend's `Host::Node`) to the first
