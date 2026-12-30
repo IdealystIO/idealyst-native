@@ -497,7 +497,9 @@ docs! {
               remounts anything. Configure with ", code("is_open"), ", ",
              code("pin_at"), " (default ", code("Breakpoint::Lg"), "), and ",
              code("width"), "; use ", code("sidebar_pinned(pin_at)"),
-             " to hide the hamburger / skip drawer-closing while pinned."],
+             " to hide the hamburger / skip drawer-closing while pinned. \
+              Opening the drawer puts the soft keyboard away; ",
+             code("dismiss_keyboard = false"), " turns that off."],
             [code("StackHeader"),
              " — a themed top bar for stack screens, on every backend. It \
               reads the active screen's ", code("StackHeaderState"),

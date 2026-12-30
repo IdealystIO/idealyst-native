@@ -46,6 +46,12 @@
 //! content cannot. A sidebar that draws its own trailing border passes
 //! `panel_edge = false`.
 //!
+//! Opening the drawer takes focus off whichever text field holds it, and
+//! the soft keyboard goes with it, however it opens: the hamburger, a
+//! swipe the app handles, or its own `is_open.set(true)`. A field that
+//! refuses the blur (`on_blur` returning `BlurOutcome::Keep`) keeps both.
+//! `dismiss_keyboard = false` leaves focus alone.
+//!
 //! The author's hamburger (in a header inside `children`) toggles `is_open`
 //! and hides itself when [`sidebar_pinned`] reports true; sidebar links close
 //! the drawer only when unpinned (`if !sidebar_pinned(pin_at) { is_open.set(false) }`).
@@ -65,11 +71,13 @@
 //! the pointer passes `resizing` while the drag runs, so it is followed at
 //! once, and a saved width passes `sheet_width`.
 
+use std::cell::Cell;
+
 use idea_theme::extensible::with_idea_theme;
 use idea_theme::theme::IdeaTheme;
 use idea_ui::{Surface, SurfaceColor};
 use runtime_core::{
-    component, current_breakpoint, ui, Breakpoint, ChildList, Color, Easing, Element,
+    component, current_breakpoint, effect, ui, untrack, Breakpoint, ChildList, Color, Easing, Element,
     FlexDirection, IdealystSchema, Length, PointerEvents, Position, Reactive, SafeAreaSides,
     Signal, StyleApplication, StyleRules, StyleSheet, Tokenized, Transform, Transition,
 };
@@ -154,6 +162,11 @@ pub struct AppShellProps {
     /// own trailing border, or for a look with no rule. A signal or `rx!`
     /// adds and removes it in place.
     pub panel_edge: bool,
+    /// Opening the drawer takes focus off the text field that has it, which
+    /// puts the soft keyboard away. Default `true`. Pinned, there is no
+    /// drawer to open and nothing is dismissed. Turn it off for a sidebar
+    /// that works on the focused field, such as an insert palette.
+    pub dismiss_keyboard: bool,
     /// With a live `width`, the width the shell's sheets are built for.
     /// Default: `width`'s value at build. Pass a constant when that value is
     /// the reader's (a saved width): under `--premint-only` a sheet for a
@@ -177,6 +190,7 @@ impl Default for AppShellProps {
             resizing: Reactive::Static(false),
             panel_background: Reactive::Static(SurfaceColor::Surface),
             panel_edge: Reactive::Static(true),
+            dismiss_keyboard: Reactive::Static(true),
             sheet_width: None,
             children: Vec::new(),
         }
@@ -203,6 +217,7 @@ pub fn AppShell(props: AppShellProps) -> Element {
     let resizing = props.resizing;
     let panel_background = props.panel_background;
     let panel_edge = props.panel_edge;
+    let dismiss_keyboard = props.dismiss_keyboard;
     // A token reference, so the rule follows a theme swap.
     let edge_color = with_idea_theme(|theme| theme.colors().border.clone());
     // Under a drag every geometry transition is zeroed, inline, so the
@@ -494,6 +509,18 @@ pub fn AppShell(props: AppShellProps) -> Element {
             app
         }
     };
+
+    // On the change to open, whoever wrote it. Only `is_open` is tracked: a
+    // drawer left open as the window narrows past the pin, or a live
+    // `dismiss_keyboard`, isn't an opening.
+    let was_open = Cell::new(is_open.peek());
+    effect!({
+        let open = is_open.get();
+        let was = was_open.replace(open);
+        if open && !was && untrack(|| dismiss_keyboard.get() && !sidebar_pinned(pin_at)) {
+            runtime_core::dismiss_keyboard();
+        }
+    });
 
     let close = move || is_open.set(false);
     let scrim = idea_ui::testing::tag(
