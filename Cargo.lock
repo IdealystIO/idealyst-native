@@ -3722,7 +3722,7 @@ dependencies = [
 
 [[package]]
 name = "design-mcp"
-version = "6.0.0"
+version = "6.0.1"
 dependencies = [
  "anyhow",
  "base64",
@@ -3751,7 +3751,7 @@ dependencies = [
 
 [[package]]
 name = "design-model"
-version = "7.0.0"
+version = "7.0.1"
 dependencies = [
  "design-manifest",
  "serde",
@@ -6773,7 +6773,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui"
-version = "35.0.0"
+version = "35.0.1"
 dependencies = [
  "backend-ssr",
  "dnd",
@@ -11503,7 +11503,7 @@ dependencies = [
 
 [[package]]
 name = "runtime-macros-expand"
-version = "12.0.0"
+version = "12.0.1"
 dependencies = [
  "mcp-catalog",
  "prettyplease",

@@ -585,7 +585,7 @@ linkme = "0.3"
 dev-hot = { path = "crates/dev/hot", version = "1.7.1", registry = "idealyst" }
 runtime-macros = { path = "crates/runtime/macros", version = "12.0.0", registry = "idealyst" }
 runtime-macros-parse = { path = "crates/runtime/macros-parse", version = "3.0.0", registry = "idealyst" }
-runtime-macros-expand = { path = "crates/runtime/macros-expand", version = "12.0.0", registry = "idealyst" }
+runtime-macros-expand = { path = "crates/runtime/macros-expand", version = "12.0.1", registry = "idealyst" }
 # The `#[component(declarative)]` lowering: a component fn to the format-3
 # definition (docs/specs/3868-design-primitives.md §9), shared by the macro
 # and the catalog scan.
@@ -597,7 +597,7 @@ mcp-design-server = { path = "crates/mcp/design-server", version = "7.0.0", regi
 # `default-features = false`: the data types only. A crate that builds the
 # manifest from the framework asks for `features = ["generate"]`.
 design-manifest = { path = "crates/design/manifest", version = "1.0.0", registry = "idealyst", default-features = false }
-design-model = { path = "crates/design/model", version = "7.0.0", registry = "idealyst" }
+design-model = { path = "crates/design/model", version = "7.0.1", registry = "idealyst" }
 design-host = { path = "crates/design/host", version = "7.0.0", registry = "idealyst" }
 design-live = { path = "crates/design/live", version = "5.0.0", registry = "idealyst" }
 design-codegen = { path = "crates/design/codegen", version = "7.0.0", registry = "idealyst" }
@@ -706,7 +706,7 @@ runtime-server-shell-native = { path = "crates/dev/runtime-server-shell", versio
 # crate's own defaults.
 idea-theme = { path = "crates/ui/idea-theme", version = "24.0.0", registry = "idealyst" }
 idea-theme-editor = { path = "crates/ui/idea-theme-editor", version = "32.0.0", registry = "idealyst" }
-idea-ui = { path = "crates/ui/idea-ui", version = "35.0.0", registry = "idealyst" }
+idea-ui = { path = "crates/ui/idea-ui", version = "35.0.1", registry = "idealyst" }
 idea-ui-mail = { path = "crates/ui/idea-ui-mail", version = "18.0.0", registry = "idealyst" }
 idea-ui-nav = { path = "crates/ui/idea-ui-nav", version = "32.0.0", registry = "idealyst" }
 idea-ui-layout = { path = "crates/ui/idea-ui-layout", version = "14.0.0", registry = "idealyst" }
@@ -878,7 +878,7 @@ toolbar-demo = { path = "crates/sdk/client/toolbar/examples/toolbar-demo", versi
 video-compose-demo = { path = "crates/sdk/client/video-compose/examples/video-compose-demo", version = "1.5.2", registry = "idealyst" }
 idealyst-cli = { path = "crates/tools/cli", version = "3.15.0", registry = "idealyst" }
 ota-publish = { path = "crates/ota/publish", version = "1.0.0", registry = "idealyst" }
-design-mcp = { path = "crates/design/mcp", version = "6.0.0", registry = "idealyst" }
+design-mcp = { path = "crates/design/mcp", version = "6.0.1", registry = "idealyst" }
 
 # Dev profile: `opt-level = "z"` works around a wasm OOB seen at
 # opt-level = 0 (the default). Root cause is likely an UB somewhere

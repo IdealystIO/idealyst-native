@@ -15,7 +15,7 @@ releases.
   `idealyst-cli`; #4203). A record type's fields, a sheet and its axes
   arrived sorted by name. `design-mcp` now turns on `serde_json`'s
   `preserve_order`, which reaches every crate linked with it, the
-  `idealyst` CLI included: JSON objects they write keep the order they were
+  `idealyst` CLI included (from its next release): JSON objects they write keep the order they were
   built in. The starter token set and its generated module list their
   groups and tokens in declared order, and were sorted by name.
 
