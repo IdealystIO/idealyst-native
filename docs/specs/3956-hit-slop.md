@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Approved, 2026-12-30 |
-| Version | 0.2.1 |
+| Version | 0.2.2 |
 | Author | Hit slop coordinator session (Opus), 2026-12-30 |
 | LumiTask | [#3956](https://lumitask.app/lumi/idealyst/t/3956); later backends [#4298](https://lumitask.app/lumi/idealyst/t/4298) |
 | Design | None needed: nothing is drawn |
@@ -189,10 +189,12 @@ No database. The new `StyleRules` fields, placed right after
   edges, not its bottom and right. Serves every UC.
 
 - **API-3 CSS.** `--iy-hit-t`, `--iy-hit-r`, `--iy-hit-b`, `--iy-hit-l`,
-  `--iy-hit-min`, emitted by `rules_to_css` (web, SSR, premint). The base
-  reset registers each with
+  `--iy-hit-min`, emitted by `rules_to_css` (web, SSR, premint). The web
+  backend's own sheet registers each with
   `@property { syntax: "<length>"; inherits: false; initial-value: 0px }`,
   so a child never inherits its parent's slop and computed values are px.
+  They stay out of `base_reset_css`: only the live web backend reads them,
+  and SSR's frozen reset stays byte-identical.
   The pressed selector becomes
   `:is(:active,[data-iy-pressed]):not([disabled])`, same specificity.
   Email drops the five fields.
@@ -267,7 +269,7 @@ Others:
   fields; a layout test shows identical frames with and without them.
   BR-1, DB-1, DB-2.
 - **T-9** Each shorthand expands the same in all three lists. API-1.
-- **T-10** CSS: declarations, `@property` in the reset, pressed selector;
+- **T-10** CSS: declarations, the `@property` rules, pressed selector;
   email emits none of it. API-3.
 - **T-11** Web, headless Chrome: UC-1, UC-2, UC-3, UC-4, UC-6 and UC-7 with
   a pressable, press-down pressable, `<button>`, link and field. Each
@@ -496,3 +498,5 @@ everything against this spec and asks Nicho before T-14 and T-16.
   API-6, T-17, WP-5).
 - 0.2.1 2026-12-30: API-2 clarified. A candidate whose own box holds the
   point is left out; it doesn't end the search, which would break BR-3.
+- 0.2.2 2026-12-30: API-3 and T-10: the web backend registers the custom
+  properties, not the shared reset (WP-2).
