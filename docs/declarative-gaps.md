@@ -27,6 +27,10 @@ The document has two parts:
   `crates/tools/cli/src/cmd/catalog_gaps.rs`) fails when the generated
   part no longer matches idea-ui's source.
 
+[declarative-migration-catalog.md](declarative-migration-catalog.md) sorts
+every component of the four kits into what can move now, what can after a
+small fix, and what stays Rust.
+
 Every idea-ui component is "not declarative" until the migration
 rewrites it in the subset (§9.2). Most of today's reasons are the
 source's shape (`shape`, `impure_let`, `builder_primitive`), which the
@@ -37,20 +41,20 @@ remove.
 
 | Component | Stays Rust because | Extension that would move it | Pass |
 |---|---|---|---|
-| Checkbox, Switch, Tabs | uncontrolled today; going controlled breaks callers' props (D-13) | declarative signals (`state`, `set`, `toggle`) | 2 |
-| Collapsible, Accordion | uncontrolled; Measured height tween; Accordion's per-item element bodies | signals; list items with slots; declarative animation | 2, later |
+| Checkbox, Switch, Tabs | the value is a `Signal` prop, which they only read: the host holds it and gets `on_change`. A plain live prop would do, but it changes a public type (§10.2 rule 1) | a decision to change the prop's type, or `Signal` props as data; Checkbox and Switch also need tone fills (WP-Y2) and a touch floor as data | 1 or 2 |
+| Collapsible, Accordion | a `Signal` prop, which Collapsible reads and Accordion writes; Measured height tween; Accordion's per-item element bodies | signals; list items with slots; declarative animation | 2, later |
 | Field | `field_ref`, `on_key_down`, `on_paste`, `leading_when` closures | element handles as data; actions that return an outcome | 2 and later |
 | Menu, SubMenu | `Ref` anchor from outside, press-drag, key registry, hover-intent timers | refs across definitions; timer and roving-focus primitives | 3 |
 | Tooltip | hover state, delay timers, shared warm window | signals; timer primitive | 2, 3 |
-| MenuItem, MenuLabel, MenuSeparator | they live in `menu.rs`, which is not attempted with Menu; MenuItem keeps local state (`lit`) | MenuItem: signals. MenuLabel, MenuSeparator: a rewrite only (§6.1) | 2 |
+| MenuItem, MenuLabel, MenuSeparator | they live in `menu.rs`, which is not attempted with Menu; MenuItem keeps local state (`lit`) | MenuItem: signals. MenuLabel, MenuSeparator: they share `MenuStyles`, which isn't data as a whole, so a per-slot sheet check or a sheet of their own | 2 |
 | Popover | local state (`leaving`) for its exit; opens a picker sheet on phones | signals | 2 |
 | HoverCard | hover-intent timers (`HoverIntent`), an anchor `Ref` it creates, long press to open | signals; timer and hover-intent primitives; element handles as data | 2, 3 |
 | Select | local state (`open`, `sheet_open`) | signals | 2 |
 | Autocomplete | local state (`query`, `filtered`, `highlight`, `open` and four more); a text field with Field's gaps | signals; Field's extensions | 2 and later |
 | DatePicker, DateRangePicker, DateTimePicker | local state (`open`, `date_part`, `time_part`) and `effect!` | signals, with effects | 2 |
-| DateInput, DateTimeInput, TimeInput | typed-value wiring over Field (parse as you type, a key handler, focus); local state (`open`, `date_part`, `time_part`) | Field's extensions; signals | 2 and later |
+| DateInput, DateTimeInput, TimeInput | typed-value wiring over Field (parse as you type, a key handler, focus); local state in the first two (`open`, `date_part`, `time_part`) | Field's extensions; signals | 2 and later |
 | Calendar, RangeCalendar | local state (`visible`, `pending`) and `effect!` | signals, with effects | 2 |
-| Table family (`table/`: Table, TableRow, TableCell, TableFooter, TableCards, TableCardRow, TableCardItem, TableGroup, GroupToggle, ColumnResizeHandle, TablePager) | virtualized rows, drag to resize and reorder (`in_drag`), callbacks with arguments (`on_column_resize`, `on_reorder`), the pager's derived text (`rx!`) | signals; pointer-drag primitives; a virtualized list in the format | 3 |
+| Table family (`table/`: Table, TableRow, TableCell, TableFooter, TableCards, TableCardRow, TableCardItem, TableGroup, GroupToggle, ColumnResizeHandle, TablePager) | virtualized rows, drag to resize and reorder (`in_drag`), callbacks with arguments (`on_column_resize`, `on_reorder`), the pager's derived text (`rx!`) | signals; pointer-drag primitives; a virtualized list in the format. TableRow, TableCell, TableFooter and TableGroup restyle or patch cells that are already built, which has no data form | 3 |
 
 These are listed in §10.2 too but aren't components, so they have no
 verdict: `typed_field`, `picker_sheet`, `menu_panel`, `menu_keys`,
