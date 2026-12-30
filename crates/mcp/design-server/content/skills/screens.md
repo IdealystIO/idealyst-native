@@ -54,7 +54,7 @@ Header (title, count, primary "New" action), then search/filter toolbar,
 then the list or table. Rows show the identifying label, one or two
 attributes, and status as a `Tag`. Row press opens the detail. Design
 the five states. → `collection_states` recipe; list + detail together →
-`list_detail_adaptive`.
+`list_detail`.
 
 ### Detail
 The thing's name as the title (in the stack bar when pushed), its status

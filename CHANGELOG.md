@@ -11,6 +11,43 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **`AppShell` rules its sidebar panel off from the page** (`idea-ui-nav`
+  minor, `idea-ui-layout` patch; #4311). The new `panel_edge` prop draws the
+  theme's border colour down the panel's trailing side, pinned and as a
+  drawer, under the status bar and home indicator. It is on by default: a
+  sidebar with its own trailing border passes `panel_edge = false`, or
+  drops the border. `AppFrame`'s rule moved there, so it now runs the full
+  height and shows on a `Raised` drawer too.
+
+- **Adaptive presentation: a stack route can open over the screen beneath**
+  (`runtime-vocabulary` major, `stack-navigator` major, `idea-ui` and
+  `idea-ui-nav` minor; #4302). A route with a `Presentation` is pushed on a
+  compact window and drawn by a presenter on a wide one, over one stack and
+  one URL. See [Presented screens](docs/primitives.md).
+  - New: `Presentation` (`push`, `over`, `adaptive`, `.compact`,
+    `.wide_from`), `Presenter` and `Presented`,
+    `StackNavigatorBuilder::present` / `StackBuilder::present`,
+    `show` on the navigator and stack handles, and
+    `StackContext::presented`, the layout's slot.
+  - New in `idea-ui-nav`: `present::{modal, sheet, full_screen, drawer,
+    inline}` and `Edge`. In `idea-ui`: `Modal` takes `on_back` (Back apart
+    from Escape) and `mount_at_rest`, reads `accessibility_label` live and
+    has `modal_exit_ms`; `UiLabels` gains `close` and `back`.
+  - Focus returns where it was when a surface closes (web, iOS, Android,
+    macOS), and Android Back goes through `on_back`.
+  - **Breaking.** `StackNav`, `StackContext`, `StackNavigatorPrim`,
+    `NativePushHandle` and `NavSyncRegistration` have new public fields, so
+    code that builds one itself no longer compiles. `NavCaps` now requires
+    `PortalOps`. `StackBuilder` has a new required method. Apps that use the
+    navigators through their builders change nothing.
+  - Apps that present nothing see two changes: a reload of a pushed screen
+    no longer adds a browser history entry, and `active_query` is correct
+    after a pop.
+  - **Release together:** the Android Kotlin runtime and native library
+    changed as a pair (`restack`, `nativeBack`, `nativeBackOverride`). The
+    CLI that stages the runtime has to ship with the `backend-android` and
+    navigator-helper releases; a stale CLI panics on a restack.
+
 - **`Center`, `Spacer`, `Divider` and `Spinner` are declarative** (`idea-ui`
   major; #3887, #3888). The design tools can read them as data. Their look and
   `ui!` calls are unchanged. Each function now takes its props as parameters,

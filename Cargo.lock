@@ -6849,10 +6849,15 @@ name = "idea-ui-nav"
 version = "32.1.0"
 dependencies = [
  "host-mock",
+ "icons-lucide",
  "idea-theme",
  "idea-ui",
  "runtime-core",
+ "runtime-layout",
+ "runtime-scene",
+ "runtime-shared",
  "runtime-vocabulary",
+ "runtime-world",
 ]
 
 [[package]]

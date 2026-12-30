@@ -8,7 +8,11 @@
 //! render: /projects/atlas @desktop => Atlas, Launch checklist, Beacon, New project
 //! render: /projects/nope @phone => Project not found
 //!
-//! The canonical *adaptive* pattern: the same routes mean the same thing at
+//! For a pane that is **always there**. To open a detail from a list (pushed
+//! on a phone, a panel or dialog on a wide window) use the `list_detail`
+//! recipe, which needs no width check.
+//!
+//! In this one the same routes mean the same thing at
 //! every width, but the presentation changes kind, not just size.
 //!
 //! | Width | `/` | `/projects/:id` | Selecting a row | Back |

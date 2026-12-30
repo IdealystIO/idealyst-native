@@ -18,6 +18,7 @@ down, and what's a task layered over the current screen.
 | Between **co-equal sections** (no "back") | `SwapNavigator` (`swap-navigator`) | Inbox / Projects / Settings |
 | **Down into** a thing and back out | `StackNavigator` (`stack-navigator`) | Projects → Atlas → Atlas settings |
 | A **task over** the current screen | `Modal` (not a route, unless it must be linkable) | New project, confirm delete, filters |
+| A linkable thing **opened from a list** | a stack route with a `Presentation` (adaptive presentation) | pushed on a phone, a panel or dialog on wide |
 
 Sections are a swap; each section that drills down owns a stack (nested
 inside the swap's screen). Navigators nest freely — each `.layout(…)`
@@ -29,7 +30,7 @@ wraps only its own outlet.
 | --- | --- | --- | --- |
 | 2–5 sections, used daily, consumer or mobile-first | bottom `TabBar` | pinned sidebar | `app_shell_tabs` |
 | 3–9 sections, tool / admin / desktop-first | drawer behind a menu button (`AppShell`) | pinned sidebar (`AppShell`) | `app_shell_sidebar` |
-| 1 main surface + settings | no shell: a stack with a settings entry in the header | same | `list_detail_adaptive` |
+| 1 main surface + settings | no shell: a stack with a settings entry in the header | same | `list_detail` |
 | > 9 destinations | group them: sidebar sections with headings, or a second-level nav inside a section | | |
 
 House rules:
@@ -71,7 +72,7 @@ House rules:
 - Header actions: at most one, as `HeaderButton::text("Edit")` via
   `.header_right(…)`. More actions go in the page.
 - Desktop has no back gesture: never hide the back button below `Lg` *or*
-  on desktop. In a wide split view the list replaces it.
+  on desktop. A presented detail has the surface's close button instead.
 - Unsaved changes: `Screen::back_enabled(false)` while dirty, plus a
   confirm `Modal` on the drawn back button.
 

@@ -75,7 +75,7 @@ breakpoint table, so two parts of the screen flip at different widths.
 | --- | --- | --- | --- |
 | Sections of the app (≤ 5, used daily) | bottom tab bar | pinned sidebar | `app_shell_tabs` |
 | Sections of the app (tool/admin, any count) | drawer behind a menu button | pinned sidebar | `app_shell_sidebar` |
-| List → detail | push the detail; Back pops | list pane beside detail pane; selecting replaces | `list_detail_adaptive` |
+| List → detail | push the detail; Back pops | the same route presented over the list: a region beside it, a drawer or a dialog; choosing replaces | `list_detail` |
 | Confirm / short task | bottom sheet (`ModalPresentation::Sheet`, < `Md`) | centered dialog | `settings_form` |
 | Long or multi-step form | the whole screen (`ModalPresentation::FullScreen`; idea-ui-layout `Dialog(phone = DialogPhone::FullScreen)`) | dialog card | — |
 | Steps in a dialog (a walk over the screen) | the whole screen, step line at the top (idea-ui-layout `Flow(host = FlowHost::Dialog { … })` in `Dialog(frame = DialogFrame::Bare)`) | dialog card, step line | — |
@@ -86,27 +86,26 @@ breakpoint table, so two parts of the screen flip at different widths.
 | Multi-column form | one column | two columns from `Md` only for short paired fields | `settings_form` |
 | Dashboard tiles | one column | 2 → 4 columns | `dashboard` |
 
-### List → detail: push/pop vs split view
+### List → detail: adaptive presentation
 
 This is the one people get wrong, because the mobile model ("detail
 replaces list, Back returns") and the desktop model ("both visible,
-clicking switches") look incompatible. They aren't, if both are one stack
-navigator:
+clicking switches") look incompatible. They aren't, if the detail is one
+stack route with a **presentation**:
 
 - Routes: `/` (the list) and `/items/:id` (the detail). Deep links work at
-  any width.
-- Narrow: the stack shows one screen. Row press → `push`. The bar's back
-  (and the iOS swipe / Android system Back) → `pop`.
-- Wide: the layout draws the list in a pane *outside* the outlet, and the
-  outlet becomes the detail pane. The root screen renders "Select an item"
-  there. Row press → `push` from the root, **`replace` from an open
-  detail** (clicking through ten items must not leave ten entries to pop).
-  No back button — the list is the way back.
-- Crossing the breakpoint (window resize, tablet rotation) keeps the open
-  detail mounted: the outlet never moves; only the list pane appears or
-  disappears beside it.
+  any width, with the list beneath.
+- `.present(DETAIL, Presentation::adaptive(present::inline(Edge::Trailing)))`:
+  below `Lg` the detail is pushed; from `Lg` it is drawn by the presenter.
+  `present::drawer` and `present::modal` are one-line swaps.
+- A row press is `handle.show(&DETAIL, params)`: it replaces the open
+  detail, so ten items leave one entry to go Back from.
+- Crossing the width keeps the open detail mounted, typed text included.
+- The app writes no width check and draws no close or back button.
 
-`get_design_recipe("list_detail_adaptive")` is the complete wiring.
+`get_design_recipe("list_detail")` is the complete wiring. A pane that is
+**always there**, with a "select an item" state before anything is chosen,
+is a split pane instead: `get_design_recipe("list_detail_adaptive")`.
 
 ### Sheets vs dialogs vs popovers
 

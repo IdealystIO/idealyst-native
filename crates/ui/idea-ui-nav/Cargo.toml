@@ -24,6 +24,8 @@ runtime-vocabulary = { workspace = true }
 # Button) rather than reimplementing chrome from primitives.
 idea-theme = { workspace = true }
 idea-ui = { workspace = true }
+# The close and back glyphs of the `present` presenters.
+icons-lucide = { workspace = true }
 
 [dev-dependencies]
 # Theme install + resolve for component tests.
@@ -31,3 +33,8 @@ idea-theme = { path = "../idea-theme" }
 # The recording scene `Host` + capability mock every render test mounts on
 # (`crates/dev/host-mock`).
 host-mock = { path = "../../dev/host-mock" }
+# The stack and its layout, mounted by the presenter tests.
+runtime-scene = { workspace = true }
+runtime-world = { workspace = true }
+runtime-shared = { workspace = true }
+runtime-layout = { workspace = true }

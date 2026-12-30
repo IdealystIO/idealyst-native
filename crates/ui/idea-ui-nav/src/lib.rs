@@ -8,6 +8,10 @@
 //! [`SwapContext`](runtime_core::primitives::navigator::SwapContext) /
 //! `StackContext` the `.layout(|nav| …)` closure hands you.
 //!
+//! For a stack route drawn over the screen beneath instead of pushed
+//! (adaptive presentation), [`present`] has the ready-made presenters: a
+//! modal, a sheet, a full screen, a drawer and an inline region.
+//!
 //! ```ignore
 //! use swap_navigator::{SwapNavigator, SwapBuilder};
 //! use idea_ui_nav::{TabBar, TabItem};
@@ -34,6 +38,7 @@
 
 mod app_shell;
 mod drawer;
+pub mod present;
 mod stack_header;
 mod tab_bar;
 

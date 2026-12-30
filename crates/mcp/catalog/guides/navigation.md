@@ -66,6 +66,57 @@ nav.get().map(|h| h.push(&DETAIL, ())).unwrap_or_default(); // pushes /detail
 
 The compile-checked **`stack_two_screens` recipe** (visible in `list(kind: "recipe")` once `stack-navigator = { workspace = true }` is in your `Cargo.toml`) is the full list + detail skeleton with a typed param and a layout shell — copy-paste it as a starting point.
 
+## Adaptive presentation (list → detail)
+
+Make the detail one stack route and give it a `Presentation`. The window's width then decides whether it is pushed or drawn over the list by a presenter. The URL, `depth`, Back and the screen itself are the same at every width, so there is no `is_wide()` in the app and no second copy of the detail.
+
+```rust
+use idea_ui_nav::present::{self, Edge};
+use stack_navigator::{Presentation, StackBuilder, StackNavigator};
+
+// Build a presenter once: routes that share it share its surface.
+let detail = present::inline(Edge::Trailing);
+
+StackNavigator::new(&PROJECTS)
+    .screen(PROJECTS, |_| Screen::new(ui! { ProjectList() }).title("Projects"))
+    .screen(PROJECT, |p: ProjectId| Screen::new(ui! { ProjectDetail(id = p.id) }).title("Project"))
+    .present(PROJECT, Presentation::adaptive(detail))
+    // `nav.presented` is where an inline region goes.
+    .layout(|nav| ui! {
+        view(style = row) {
+            view(style = main_col) { { nav.outlet } }
+            { nav.presented }
+        }
+    })
+```
+
+| `Presentation` | Wide window | Compact window |
+| --- | --- | --- |
+| `push()` (default) | pushed | pushed |
+| `adaptive(presenter)` | the presenter | pushed |
+| `adaptive(presenter).compact(other)` | the presenter | the other presenter |
+| `over(presenter)` | the presenter | the presenter |
+
+Wide starts at `Breakpoint::Lg`; `.wide_from(breakpoint)` moves it.
+
+**Ready-made presenters** (`idea_ui_nav::present`). `modal` takes its options; the others have a `_with` form that does:
+
+| Presenter | Shape | Modal | Closes on an outside press |
+| --- | --- | --- | --- |
+| `modal(ModalOptions::default())` | centered or top-anchored card, 640 × 720 | yes | yes |
+| `sheet()` | bottom sheet, up to 78% of the height | yes | yes |
+| `full_screen()` | the whole window | yes | nothing is outside |
+| `drawer(edge)` | panel on an edge, 480 wide or 420 tall | yes | yes |
+| `inline(edge)` | region beside the list, 400 wide or 320 tall | no | nothing |
+
+`Edge::Leading` is the left edge and `Edge::Trailing` the right. `modal`, `sheet`, `full_screen` and `drawer` draw in an overlay, so they work without `{ nav.presented }` placed. An inline region needs it. Don't use `over(present::inline(..))`: a region beside the list has no room on a phone.
+
+**Opening one.** A route link in the list replaces what is presented over it, and a link inside the surface pushes. From a press handler use `handle.show(&PROJECT, params)`, which does what the link does; `push` would stack one entry per row clicked. With nothing presented, both push.
+
+**The header.** A presenter draws a back arrow (once the surface holds two entries), the screen's `header_left`, title and `header_right`, and a close button. So a detail screen draws no chrome of its own. A screen that hides the header (`hide_header(true)`, or the presenter's `header` option off) needs its own way out, `inject::<Presented>()` then `dismiss`: iOS has no Escape key and a full screen has nothing outside to press.
+
+**An author's own surface** is `Presenter::new(|p: Presented| ..)`, placing `p.outlet()` once; `.modal(false)` for one the page stays live beside, `.exit_ms(n)` for an exit animation. `docs/primitives.md`, "Presented screens", is the full contract. The `list_detail` design recipe is the complete wiring.
+
 ## Passing state to a screen
 
 Route params answer *which* screen (`/items/5`). **Screen state** answers *how it is configured* — which tab is open, what the list is filtered to, what the user searched for. State is carried as **query params**, so it survives a reload, a shared link, and the Back button.

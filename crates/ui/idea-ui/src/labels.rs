@@ -40,6 +40,11 @@ pub struct UiLabels {
     pub show_options: String,
     /// A toast's ✕, which dismisses it.
     pub dismiss: String,
+    /// A presented surface's ✕ (`idea_ui_nav::present`), which closes it.
+    pub close: String,
+    /// A presented surface's back arrow, shown once it holds more than one
+    /// screen.
+    pub back: String,
     /// The menu row of an autocomplete whose query matches nothing.
     pub no_results: String,
     /// The menu row of an autocomplete that is loading.
@@ -108,6 +113,8 @@ impl UiLabels {
             clear: EN_CLEAR.to_string(),
             show_options: EN_SHOW_OPTIONS.to_string(),
             dismiss: "Dismiss".to_string(),
+            close: "Close".to_string(),
+            back: "Back".to_string(),
             no_results: "No results".to_string(),
             loading: "Loading…".to_string(),
             select_date: "Select date".to_string(),

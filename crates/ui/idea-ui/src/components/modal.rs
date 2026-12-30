@@ -70,6 +70,16 @@
 //! assuming dismissal. Escape / back reach `on_dismiss` only when
 //! `dismissable` too.
 //!
+//! ## Back apart from Escape
+//! [`ModalProps::on_back`] takes the system Back alone, for a surface where
+//! Back goes one step and Escape closes it. Unset, Back calls
+//! [`ModalProps::on_dismiss`]. Only Android sends Back to a portal.
+//!
+//! ## Mounting at rest
+//! A modal that is built already open (a surface restored by a link or a
+//! breakpoint crossing) can skip its enter with
+//! [`ModalProps::mount_at_rest`]. Every later open animates as usual.
+//!
 //! ## Width and height
 //! [`ModalProps::width`] is the surface's desired width on a roomy viewport;
 //! it is capped to the viewport width (minus a margin) reactively so the
@@ -116,7 +126,7 @@ use runtime_core::animation::{AnimProp, AnimatedValue, TweenTo};
 use runtime_core::primitives::overlay::BackdropMode;
 use runtime_core::primitives::portal::ViewportPlacement;
 use runtime_core::{
-    component, component_styles, effect, presence, EdgeInsets, safe_area_insets, stylesheet, viewport_size, AlignItems, Color,
+    component, component_styles, effect, presence, IntoStyleProp, EdgeInsets, safe_area_insets, stylesheet, viewport_size, AlignItems, Color,
     Easing, Element, FlexDirection, IdealystSchema, IntoElement, JustifyContent, Length, Overflow,
     PointerEvents, Position, PresenceAnim, PresenceState, Reactive, LiveValue, Ref, Role, StyleApplication, StyleRules,
     StyleSheet, Tokenized, ViewHandle
@@ -494,9 +504,17 @@ pub struct ModalProps {
     pub max_height: Option<f32>,
     /// The dialog's name for assistive tech: the surface is a dialog
     /// (`Role::Dialog`, modal on the web) and this is what a screen reader
-    /// calls it, usually the title. Read at each open. `Dialog` passes its
-    /// `title`.
+    /// calls it, usually the title. Read live, so a signal or `rx!` renames
+    /// an open dialog. `Dialog` passes its `title`.
     pub accessibility_label: Option<String>,
+    /// Fires for the system Back alone, in place of `on_dismiss`, while
+    /// `dismissable`. Unset, Back calls `on_dismiss`. See the module docs.
+    pub on_back: Option<Rc<dyn Fn()>>,
+    /// `true`: a modal built while `open` is already `true` appears in its
+    /// resting place in the first frame, with no enter animation. Default
+    /// `false`. Later opens animate.
+    #[prop(static)]
+    pub mount_at_rest: bool,
 }
 
 /// The modal body builder. A newtype over `Rc<dyn Fn() -> Element>` whose
@@ -626,6 +644,8 @@ impl Default for ModalProps {
             fill: false,
             max_height: Reactive::Static(None),
             accessibility_label: Reactive::Static(None),
+            on_back: None,
+            mount_at_rest: false,
             styles: Default::default(),
         }
     }
@@ -720,6 +740,14 @@ fn enter_slide_px(presentation: ModalPresentation) -> f32 {
 /// the surface.
 fn fills_viewport(presentation: ModalPresentation) -> bool {
     matches!(presentation, ModalPresentation::FullScreen)
+}
+
+/// How long a [`Modal`] of this `presentation` keeps playing its exit after
+/// `open` turns false, in milliseconds: a sheet slides out for longer than a
+/// card or a full screen fades. For a caller that owns the modal's lifetime
+/// (a navigator presenter) and must wait for the exit to finish.
+pub fn modal_exit_ms(presentation: ModalPresentation) -> u32 {
+    exit_hold_ms(presentation) as u32
 }
 
 /// How long `presence` keeps the portal mounted after `open` goes false:
@@ -1105,6 +1133,12 @@ stylesheet! {
     }
 }
 
+/// Full opacity over a layer's transparent base, for an open that skips its
+/// enter.
+fn shown_rules() -> StyleRules {
+    StyleRules { opacity: Some(Tokenized::Literal(1.0)), ..Default::default() }
+}
+
 /// A full-screen avoider's paint: the surface's background (with any
 /// app restyle of the slot), so the padding it grows for the keyboard is
 /// the surface, not a hole onto the page.
@@ -1164,6 +1198,11 @@ pub fn Modal(props: ModalProps) -> Element {
     let footer = props.footer;
     let on_dismiss = props.on_dismiss;
     let on_backdrop_press = props.on_backdrop_press;
+    let on_back = props.on_back;
+    // Armed only for a modal built open, so a later first open still animates.
+    let at_rest = Rc::new(std::cell::Cell::new(
+        props.mount_at_rest && runtime_core::untrack(|| open.get()),
+    ));
     // `dismissable`, `width` and `presentation` drive STRUCTURE (the
     // backdrop handler, the surface geometry, the container and the
     // animation distance), so each is read ONCE PER OPEN, inside `build`,
@@ -1220,7 +1259,9 @@ pub fn Modal(props: ModalProps) -> Element {
                 scrolls,
                 fill,
                 max_height: max_height.clone(),
-                label: accessibility_label.get(),
+                label: accessibility_label.clone(),
+                on_back: on_back.clone().filter(|_| dismissable.get()),
+                at_rest: at_rest.replace(false),
             },
             open.clone(),
             on_dismiss.clone(),
@@ -1262,6 +1303,7 @@ fn build_overlay(
     sheet_slide: Option<AnimatedValue<f32>>,
 ) -> Element {
     runtime_core::mark_overlay();
+    let at_rest = parts.at_rest;
     let DismissRouting { backdrop: backdrop_handler, platform: platform_dismiss } =
         DismissRouting::resolve(on_dismiss, on_backdrop_press, dismissable);
 
@@ -1269,14 +1311,19 @@ fn build_overlay(
     // effect reading `open` — animate IN on open, OUT on close. The backdrop
     // fades only (no slide → no hard dark edge sweep); the card fades + slides.
     let tween = |target, ms| TweenTo::new(target, Duration::from_millis(ms)).ease_out();
+    // A full-screen surface has no scrim: the layer stays in the tree (one
+    // structure for every presentation) but is never faded up, and the
+    // opaque surface covers its tap target.
+    let scrim_to = if fills_viewport(presentation) { 0.0 } else { 1.0 };
     let backdrop_ref: Ref<ViewHandle> = Ref::new();
-    let bd_opacity = AnimatedValue::new(0.0_f32);
+    let bd_opacity = AnimatedValue::new(if at_rest { scrim_to } else { 0.0_f32 });
     bd_opacity.bind(backdrop_ref, AnimProp::Opacity);
     let surface_ref: Ref<ViewHandle> = Ref::new();
-    let card_opacity = AnimatedValue::new(0.0_f32);
+    let card_opacity = AnimatedValue::new(if at_rest { 1.0 } else { 0.0_f32 });
     card_opacity.bind(surface_ref, AnimProp::Opacity);
     // Per presentation — see `enter_slide_px`.
     let slide_from = enter_slide_px(presentation);
+    let slide_start = if at_rest { 0.0 } else { slide_from };
     // An app-supplied animator outlives the open cycle (the app owns it), so
     // it still holds wherever the last exit left it. Reset BEFORE the bind:
     // `bind` re-applies the current value once the mount fills the ref, so
@@ -1284,19 +1331,15 @@ fn build_overlay(
     // sheet-height below the screen.
     let card_slide = match sheet_slide {
         Some(av) => {
-            av.set(slide_from);
+            av.set(slide_start);
             av
         }
-        None => AnimatedValue::new(slide_from),
+        None => AnimatedValue::new(slide_start),
     };
     card_slide.bind(surface_ref, AnimProp::TranslateY);
     // Scope-adopted by the presence-mounted subtree: freed when presence
     // unmounts after exit. No `mem::forget`.
     let is_sheet = matches!(presentation, ModalPresentation::Sheet);
-    // A full-screen surface has no scrim: the layer stays in the tree (one
-    // structure for every presentation) but is never faded up, and the
-    // opaque surface covers its tap target.
-    let scrim_to = if fills_viewport(presentation) { 0.0 } else { 1.0 };
     let viewport_for_exit = viewport_size();
     effect!({
         let is_open = open.get();
@@ -1392,7 +1435,13 @@ struct ModalParts {
     /// The author's lower cap ([`ModalProps::max_height`]).
     max_height: Reactive<Option<f32>>,
     /// The dialog's accessible name ([`ModalProps::accessibility_label`]).
-    label: Option<String>,
+    label: Reactive<Option<String>>,
+    /// The system Back alone ([`ModalProps::on_back`]).
+    on_back: Option<Rc<dyn Fn()>>,
+    /// This open starts in its resting place ([`ModalProps::mount_at_rest`]):
+    /// the scrim and card state full opacity in their styles, so the first
+    /// painted frame already has them.
+    at_rest: bool,
 }
 
 impl ModalParts {
@@ -1407,7 +1456,9 @@ impl ModalParts {
             scrolls: true,
             fill: false,
             max_height: Reactive::Static(None),
-            label: None,
+            label: Reactive::Static(None),
+            on_back: None,
+            at_rest: false,
         }
     }
 }
@@ -1439,6 +1490,7 @@ fn assemble_overlay(
     on_dismiss: Option<Rc<dyn Fn()>>,
     styles: &ModalSlotStyles,
 ) -> Element {
+    let ModalParts { test_id, header, content, footer, scrolls, fill, max_height, label, on_back, at_rest } = parts;
     // Backdrop layer: a full-bleed view (scrim color) that fades, with a
     // transparent pressable inside catching taps.
     let backdrop = {
@@ -1453,8 +1505,15 @@ fn assemble_overlay(
         // own close dismiss it there.
         .a11y_hidden(true)
         .into_element();
+        let look = ModalStyles::backdrop().overridden(styles.backdrop.as_ref());
+        // A full-screen surface has no scrim to show at rest.
+        let look = if at_rest && !fills_viewport(presentation) {
+            look.into_style_application().with_inline_merged(shown_rules()).into_style_prop()
+        } else {
+            look.into_style_prop()
+        };
         runtime_core::view(vec![hit])
-            .with_style(ModalStyles::backdrop().overridden(styles.backdrop.as_ref()))
+            .with_style(look)
             .bind(backdrop_ref)
             .into_element()
     };
@@ -1479,7 +1538,6 @@ fn assemble_overlay(
     // blocks are view-wrapped by the macro). Wrap it in the padded, column body
     // view. Inter-item spacing is the content's own concern (wrap it in a
     // `Stack` for a gap); the body supplies padding + scroll behavior.
-    let ModalParts { test_id, header, content, footer, scrolls, fill, max_height, label } = parts;
     let body_look = ModalStyles::body().overridden(styles.body.as_ref());
     let body = if scrolls {
         runtime_core::view(vec![content]).with_style(body_look).into_element()
@@ -1658,8 +1716,10 @@ fn assemble_overlay(
     // To assistive tech it is the dialog, named by `label`: without the
     // role a pressable reads as a button.
     let mut surface = runtime_core::pressable(surface_children, || {}).with_style(surface_style).a11y_role(Role::Dialog);
-    if let Some(label) = label {
-        surface = surface.a11y_label(label);
+    match label.live() {
+        LiveValue::Static(Some(label)) => surface = surface.a11y_label(label),
+        LiveValue::Static(None) => {}
+        LiveValue::Dynamic(label) => surface = surface.a11y_label(move || label().unwrap_or_default()),
     }
     let surface = surface.into_element();
 
@@ -1668,8 +1728,10 @@ fn assemble_overlay(
     // animated by the effect above). Its static `opacity: 0` base
     // (`card_anim_sheet`) keeps the first painted frame invisible, flicker-free.
     let fills = fills_viewport(presentation);
+    let anim_look = StyleApplication::new(if fills { card_anim_fill_sheet() } else { card_anim_sheet() });
+    let anim_look = if at_rest { anim_look.with_inline(shown_rules()) } else { anim_look };
     let anim_view = runtime_core::view(vec![surface])
-        .with_style(StyleApplication::new(if fills { card_anim_fill_sheet() } else { card_anim_sheet() }))
+        .with_style(anim_look)
         .bind(surface_ref)
         .into_element();
 
@@ -1754,6 +1816,9 @@ fn assemble_overlay(
         .trap_focus(true);
     if let Some(d) = on_dismiss {
         overlay = overlay.on_dismiss(move || (d)());
+    }
+    if let Some(back) = on_back {
+        overlay = overlay.on_back(move || (back)());
     }
     crate::testing::tag(runtime_core::IntoElement::into_element(overlay), test_id)
 }
@@ -2408,7 +2473,9 @@ mod tests {
                 scrolls: true,
                 fill: false,
                 max_height: Reactive::Static(None),
-                label: None,
+                label: Reactive::Static(None),
+                on_back: None,
+                at_rest: false,
             },
             Ref::new(),
             Ref::new(),
@@ -2501,7 +2568,9 @@ mod tests {
                         scrolls: false,
                         fill: false,
                         max_height: Reactive::Static(None),
-                        label: None,
+                        label: Reactive::Static(None),
+                        on_back: None,
+                        at_rest: false,
                     },
                     Ref::new(),
                     Ref::new(),
@@ -2564,7 +2633,9 @@ mod tests {
                         scrolls: true,
                         fill: false,
                         max_height: Reactive::Static(None),
-                        label: None,
+                        label: Reactive::Static(None),
+                        on_back: None,
+                        at_rest: false,
                     },
                     Ref::new(),
                     Ref::new(),
@@ -3001,6 +3072,47 @@ mod tests {
             let rules = mounted_container_rules(&*child);
             assert_eq!(rules.align_items, Some(AlignItems::Stretch));
             assert_eq!(rules.justify_content, Some(JustifyContent::FlexEnd));
+        });
+    }
+
+    /// A modal built open with `mount_at_rest` states full opacity in its
+    /// first frame, over the transparent base that hides an entering card.
+    /// One built closed, and every later open, enters as usual.
+    #[test]
+    fn mount_at_rest_skips_the_enter_of_a_modal_built_open() {
+        fn card_opacity(child: &dyn Fn() -> Element) -> Option<f32> {
+            let mut portal = match classify(child()) {
+                P::Portal { children, .. } => children,
+                other => panic!("expected the overlay Portal, got {}", kind(&other)),
+            };
+            let mut layers = match classify(portal.remove(0)) {
+                P::View { children, .. } => children,
+                _ => panic!("the placement container"),
+            };
+            let mut layer = match card_layer(layers.remove(1)) {
+                P::View { children, .. } => children,
+                _ => panic!("the card layer"),
+            };
+            match classify(layer.remove(0)) {
+                P::View { style: Some(style), .. } => style.resolve().opacity.as_ref().map(|t| t.resolve()),
+                _ => panic!("the animation view"),
+            }
+        }
+        with_test_world(|| {
+            install_idea_theme(light_theme());
+            for (open, at_rest, first) in [(true, true, 1.0), (true, false, 0.0), (false, true, 0.0)] {
+                let props = ModalProps {
+                    open: Reactive::Static(open),
+                    mount_at_rest: at_rest,
+                    ..Default::default()
+                };
+                let child = match classify(Modal(props)) {
+                    P::Presence { child, .. } => child,
+                    other => panic!("Modal should be a presence, got {}", kind(&other)),
+                };
+                assert_eq!(card_opacity(&*child), Some(first), "open={open} at_rest={at_rest}");
+                assert_eq!(card_opacity(&*child), Some(0.0), "a later open enters");
+            }
         });
     }
 

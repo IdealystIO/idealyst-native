@@ -14,8 +14,13 @@
 //!
 //! Every chrome type is author layout wrapping an outlet: the drawer panel, the
 //! tab bar, the stack headers, and the wizard's step chrome are all just views.
+//!
+//! On a wide window two of the stack routes are presented over the screen
+//! beneath instead of pushed (`idea_ui_nav::present`): a feed item in a
+//! region beside the list, and About in a drawer.
 
 use idea_ui::{install_idea_theme, light_theme, Typography};
+use idea_ui_nav::present::{self, Edge};
 use idea_ui_nav::{Drawer, StackHeader, TabBar, TabItem};
 // `SwapContext`/`HeaderButton` come from the SDK preludes (the navigator
 // SDKs define their own `SwapContext`; glue deliberately doesn't mirror it).
@@ -24,7 +29,9 @@ use runtime_core::{
     Route, Screen, Signal, StyleApplication, StyleRules, StyleSheet,
 };
 use stack_navigator::prelude::HeaderButton;
-use stack_navigator::{header_state, StackBuilder, StackHandle, StackNavigator, StackScreenExt};
+use stack_navigator::{
+    header_state, Presentation, StackBuilder, StackHandle, StackNavigator, StackScreenExt,
+};
 use std::rc::Rc;
 use swap_navigator::prelude::SwapContext;
 use swap_navigator::{SwapBuilder, SwapHandle, SwapNavigator};
@@ -176,6 +183,7 @@ fn feed_stack() -> Element {
             // Title captured at push time (`selected` was set just before push).
             Screen::new(feed_item(s)).title(format!("Item {}", s.get()))
         })
+        .present(F_ITEM, Presentation::adaptive(present::inline(Edge::Trailing)))
         .layout(|nav| stack_layout(nav));
     ui! { builder.bind(nav) }
 }
@@ -189,7 +197,8 @@ fn feed_list(nav: Ref<StackHandle>, selected: Signal<usize>) -> Element {
                     let nav = nav.clone();
                     move || {
                         selected.set(i);
-                        nav.get().map(|h| h.push(&F_ITEM, ())).unwrap_or_default();
+                        // Replaces an item open beside the list; pushes on a phone.
+                        nav.get().map(|h| h.show(&F_ITEM, ())).unwrap_or_default();
                     }
                 })
             }
@@ -198,10 +207,13 @@ fn feed_list(nav: Ref<StackHandle>, selected: Signal<usize>) -> Element {
 }
 
 fn feed_item(selected: Signal<usize>) -> Element {
+    // Typed text stays when the window crosses the width that presents it.
+    let note = signal(String::new());
     ui! {
         view(style = page) {
             { text(move || format!("Item {}", selected.get())) }
             Typography(content = "Pushed onto the Feed stack. Back (native/header) pops it.".to_string(), muted = true)
+            text_input(value = note, on_change = move |typed| note.set(typed), placeholder = "A note")
         }
     }
 }
@@ -313,6 +325,7 @@ fn settings_stack() -> Element {
         .screen(S_LICENSES, |_| {
             Screen::new(simple_page("Licenses", "Replaced About; Back returns to Settings.")).title("Licenses")
         })
+        .present(S_ABOUT, Presentation::adaptive(present::drawer(Edge::Trailing)))
         .layout(|nav| stack_layout(nav));
     ui! { builder.bind(nav) }
 }
@@ -321,7 +334,8 @@ fn settings_stack() -> Element {
 // Shared bits.
 // ---------------------------------------------------------------------------
 
-/// The standard stack layout: a StackHeader over the outlet.
+/// The standard stack layout: a StackHeader over the outlet, with the slot
+/// for presented screens beside it.
 fn stack_layout(nav: stack_navigator::StackContext) -> Element {
     let screen_chrome = nav.screen_chrome;
     let state = rx!(header_state(&screen_chrome));
@@ -332,7 +346,10 @@ fn stack_layout(nav: stack_navigator::StackContext) -> Element {
                 show_back = nav.can_go_back,
                 on_back = Some(nav.pop.clone()),
             )
-            view(style = grow) { { nav.outlet } }
+            view(style = body_row) {
+                view(style = main_col) { { nav.outlet } }
+                { nav.presented }
+            }
         }
     }
 }
@@ -371,6 +388,23 @@ fn fill_col() -> StyleApplication {
 }
 fn grow() -> StyleApplication {
     sheet("ns_grow", || StyleRules { flex_grow: Some(1.0.into()), ..Default::default() })
+}
+fn body_row() -> StyleApplication {
+    sheet("ns_body_row", || StyleRules {
+        flex_direction: Some(FlexDirection::Row),
+        flex_grow: Some(1.0.into()),
+        min_height: Some(Length::Px(0.0).into()),
+        ..Default::default()
+    })
+}
+fn main_col() -> StyleApplication {
+    sheet("ns_main_col", || StyleRules {
+        flex_direction: Some(FlexDirection::Column),
+        flex_grow: Some(1.0.into()),
+        min_width: Some(Length::Px(0.0).into()),
+        min_height: Some(Length::Px(0.0).into()),
+        ..Default::default()
+    })
 }
 fn page() -> StyleApplication {
     sheet("ns_page", || StyleRules {
