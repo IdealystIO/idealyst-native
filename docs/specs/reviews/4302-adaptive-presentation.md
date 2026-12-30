@@ -86,10 +86,10 @@ still waits for Nicho. The spec had one gap, which Nicho settled (D-19).
 | T-12, T-13 | Met | `newcore_url_sync.rs`. On the suite's history fake, so entry counts stand in for `history.length` |
 | T-14 | Met | stack SDK `ssr.rs` and `hydration_web.rs` |
 | T-15 | Met | Written in this review: `focus_returns_to_the_row_when_the_detail_closes`, `a_field_keeps_focus_and_selection_across_a_crossing`, each for a region and a trapping dialog |
-| T-16 | Partial | The off-device half passes: iOS `stack_policy`, `walker_ports`, and the native container tests here. The device half is in T-20 |
+| T-16 | Partial | The off-device half passes: iOS `stack_policy`, `walker_ports`, and the native container tests here. On devices, `restack` across a rotation passes; a swipe that pops the base couldn't be checked on iOS (#4327) |
 | T-17, T-18 | Met | `idea-ui-nav/tests/present.rs` |
 | T-19 | Met | stream-spike `remote_attr.rs` |
-| T-20 | Not run | Waits for Nicho and a free device |
+| T-20 | **Failed** | Run 2026-12-30. See [Device checks](#device-checks) |
 
 ### Work packages, decisions and section 6
 
@@ -183,9 +183,34 @@ another session's edits kept the shared tree from compiling.
 | `cargo check` for the iOS simulator, Android and macOS | clean |
 | `lint_project` on `present/` and the recipes | clean |
 
-Not run: anything on a device, simulator or emulator, and any look at the
+Not run then (see Device checks): anything on a device or emulator, or any look at the
 presenters on a screen. The rest of stream-spike (#4315) and the
 remote-loopback panic (#4313) are filed apart.
+
+## Device checks
+
+T-20, run once on 2026-12-30 at c54227683, on an iPad Air 11-inch (M4)
+simulator (iOS 26.5) and an API 34 emulator set to 1200 x 540 dp. The app was
+a probe built from `examples/nav-showcase`: a pushed list holding a stack of
+its own, and one detail with a field and a nested stack, presented as a
+drawer, a modal and an inline region. The verdict in this review predates
+these checks.
+
+| Check | iOS | Android |
+|---|---|---|
+| Rotation: the detail isn't rebuilt, and field text and the nested stack are kept (UC-4, UC-7, BR-8) | Pass | Pass |
+| Rotation: focus stays in the field (BR-19) | **Fail**: lost going from push back to drawer or inline (#4328) | Pass |
+| Back arrow of the pushed form shows the list (UC-4) | Pass | Pass, by system Back |
+| Screen reader stays in a modal or drawer (BR-20) | Pass in the accessibility tree. VoiceOver itself can't run in the simulator | **Fail**: Tab and the tree reach the list (#4331). TalkBack wasn't driven |
+| Screen reader reaches an inline region (BR-20) | **Fail**: the region is one element (#4329) | Its contents are in the tree |
+| Back over an inline region, with and without a nested step (UC-7) | Not applicable | Pass |
+| Back over a drawer or modal with a nested step (UC-7) | Not applicable | **Fail**: closes the surface (#4330) |
+| Swipe back on the list beside an inline region (BR-14) | **Fail**: no swipe pops anything, even with no detail open (#4327). Tried by hand | Pass: closes the detail, the list stays |
+| Back over a detail whose list screen holds a stack (finding 2) | Not applicable | Pass, opening either first |
+| Back-button menu over two screens with a detail open (finding 1) | Not applicable: the native bar is hidden, so there is no menu. A long press on the header's arrow did nothing | Not applicable |
+
+Also found, older than this feature: iOS uses wrong accessibility trait bits
+(#4332).
 
 ## Rework
 

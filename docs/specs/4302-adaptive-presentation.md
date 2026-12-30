@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | Built and [reviewed](reviews/4302-adaptive-presentation.md). Open: T-20 on devices |
-| Version | 0.3.5 |
+| Status | Built and [reviewed](reviews/4302-adaptive-presentation.md). T-20 failed on 2026-12-30. Open: #4327 to #4331 |
+| Version | 0.3.6 |
 | Author | Adaptive presentation spec session (Opus), 2026-12-30 |
 | LumiTask | [#4302](https://lumitask.app/lumi/idealyst/t/4302) |
 | Design | Section 5, UI-1 to UI-3. [Mockups](https://claude.ai/artifact/JLoQ6YMFMCxPsohAfeh5Ak), private to Nicho |
@@ -982,3 +982,5 @@ No open questions.
   didn't change. The review suggests one for the bar's back arrow over a
   detail that locks Back.
 - 0.3.5 2026-12-30: that rule added as D-19, in BR-12 and API-6, and built.
+- 0.3.6 2026-12-30: T-20 run on an iPad simulator and an Android emulator;
+  it failed (see the review). The rules didn't change.
