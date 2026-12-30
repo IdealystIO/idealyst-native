@@ -258,7 +258,7 @@ Decisions this table implies:
 | Prop | Kind | In the model |
 |---|---|---|
 | `style` | a sheet slot with axis bindings (5.4), or none | yes |
-| `test_id` | text | generated from the node id, as today (`design-live` tags each node) |
+| `test_id` | text | generated from the node id, as today (`design-live` tags each node); the one authored value is `{"prop": <an optional text prop>}`, the id a component's caller gives (D-67) |
 | `a11y_label`, `a11y_hint` | text | yes, and replaceable: a literal in a definition is a default the caller can override |
 | `a11y_role` | choice over `Role` (Button … Region, 40 values) | yes |
 | `a11y_hidden` | bool | yes |
@@ -887,6 +887,14 @@ stable for unchanged source.
   token names; codegen's round trip attaches the same way.
 - A caller restyles an instance with `restyle` on the node (slot →
   layer → rules), the data form of `SlotOverride` with base and arms.
+- Any own slot of any component can be restyled, so a definition says
+  nothing about it (D-66). In Rust the same thing is the component's
+  `styles` prop: `#[prop(static)] styles: BadgeSlotStyles`, applied as
+  `.overridden(styles.<slot>.as_ref())` on every binding of an own slot.
+  Codegen writes both for each definition with sheets, and the lowering
+  reads both as nothing. The caller's half, `styles =
+  BadgeSlotStyles::default().root(…)` on a use, doesn't lower to
+  `restyle` yet, and codegen refuses a `restyle` (D-68).
 
 ### 5.5 Body nodes
 
@@ -2599,6 +2607,14 @@ the call form; a called function's stub carries `#[declarative_fn]`. From
 WP-X5 it writes `Slot<…>` and `Children` for slots.
 App and navigator modules for a format-3 app aren't
 generated yet (G-10).
+A definition with sheets also gets `#[prop(static)] styles:
+<Name>SlotStyles` and `.overridden(styles.<slot>.as_ref())` on every
+style binding (D-66), so a prop named `styles` beside sheets is refused.
+A `test_id` read from an optional text prop is written `test_id =
+test_id`, and its prop `#[prop(static)] test_id: Option<String>` (D-67).
+That prop is a plain `String` in the body, so codegen refuses a second
+read of it, and any read inside a node that changes, instead of writing
+a module rustc rejects.
 
 **The guarantee:**
 1. For any definition D that passes the check:
@@ -2653,6 +2669,8 @@ in the catalog. Nobody writes JSON in Rust.
 | `submit: Event<SignupForm>` (a struct deriving `IdealystSchema`) | `{"event": [{"record": {…}}]}` |
 | `#[prop(updates = checked)]` | `"updates": "checked"` |
 | `#[prop(label)]` | `"label": true` |
+| `#[prop(static)] styles: BadgeSlotStyles` on `Badge` | nothing: every own slot can be restyled (5.4, D-66) |
+| `#[prop(static)] test_id: Option<&'static str>` | `{"name": "test_id", "type": "text", "optional": true}`, an ordinary prop |
 
 **Body.**
 
@@ -2730,6 +2748,7 @@ and `remove: Event<()>`:
 | `t.intent("primary").solid_bg()` (a literal key) | `{"token": "intent-primary-solid-bg"}` (WP-Y accessor, WP-J lowering) |
 | a tone bound to a prop inside an arm | `{"token": "intent-{tone}-solid-bg"}`, once WP-Y2 adds the sheet form (D-27); a non-literal key is `sheet_not_data` today |
 | node style `BadgeStyles::root().set(tone)`, `.raw("tone", "danger")` or `.tone(tone)` | `{"sheet": "root", "axes": {"tone": {"prop": "tone"}}}` after attaching (D-26, D-30); `.raw` gives `{"choice": "danger"}` |
+| `.overridden(styles.root.as_ref())` on that binding | nothing (D-66) |
 | `vh`, `vw`, `dvh` lengths and `display: none` (#3866, #3860, landed) | model values (3.5) |
 
 **Tokens and themes.**
@@ -2751,7 +2770,10 @@ does more than one call; a handler call to a function without
 transitions and presence (D-17); primitives without `ui!` tags
 (phase 0); a style binding to a styles type whose sheets aren't data
 (`sheet_not_data`, through the `DeclarativeSheets` marker, D-31); a
-choice variant with no snake key (D-25); from WP-V3, a `.get()`,
+choice variant with no snake key (D-25); a declared `styles` that a
+binding of an own slot doesn't apply, or applies to another slot, and any
+other use of `styles` (`sheet_not_data`, D-66); `styles = …` on a use of a
+component (D-68); from WP-V3, a `.get()`,
 operator or non-combinator method on a prop handle (`reactive_read`,
 D-39) and a prop handle passed to a set-once setter
 (`set_once_reactive`, D-38).
@@ -2829,7 +2851,7 @@ documented no-op. WP-V2 added 15 update ops. They are trait methods in
 | `text_area` | `code_mode` (no argument), `autofocus` (`bool`) | set-once | `autofocus` as `text_input` |
 | `pressable` | `preserves_focus` (`bool`), `activation` (`PressActivation`) | live | |
 | common | `a11y_label`, `a11y_hint` (`impl Into<String>`), `a11y_role` (`Role`), `a11y_heading_level` (`u8`), `a11y_hidden` (`bool`), `a11y_traits` (`AccessibilityTraits`), `live_region` (`LiveRegionPriority`), `accessibility` (`AccessibilityProps`) | live | 3.3's model props; `accessibility`'s action handlers stay events |
-| common | `test_id` | set-once | generated from the node id (3.3) |
+| common | `test_id` (an id, or an `Option` of one) | set-once | generated from the node id, or the caller's (3.3) |
 
 ### 9.6 Declarative files are Rust modules (D-47)
 
@@ -3226,6 +3248,7 @@ runs the existing tests of the crates it touches.
 | WP-R11 (#4194) | done (added in 0.7.2): four Chromium tests on format 3 (redraw in place and the last good save; images with thumbnail and swatch positions; a link moves every frame, with the paper colour per mode; no footer overlap at 1440, 820, 700 and 390) | 068fcb6bf |
 | WP-R12 (#4191) | done (added in 0.7.2). The project's own namespace is only `app`: `my_app::Card` is refused with "use app::Card" (breaking for design-mcp) | 873a5850c, 742038dba |
 | Fixes after the studio rework (#4203, #4204, #4205, #4210) | done, outside the WPs. `design_edit` keeps the order of the objects it is sent (design-mcp turns on serde_json `preserve_order`, which also reaches idealyst-cli). Without `--project-host`, `design_generate` reads `#[declarative_fn]` number types from the project's `src/`; a function that is re-exported or written by a macro is missed and gets a float literal | 99526b1c8, 0f48b435d, ca9eeb62e, dcd673c6a |
+| `styles` and an optional `test_id` in a declarative component (#4238, #4239) | done, outside the WPs (D-66 to D-68). Every generated component with sheets changes: regenerate. Codegen can't yet pass a component's own `test_id` on to another component's (a fixed prop counts as one only when a primitive reads it) | 488a2d325 |
 | WP-ST5 (#4153) | added in 0.7.1; not started (after WP-X5) | |
 | WP-ST6 (#4154) | added in 0.7.1; not started, not scheduled (D-62) | |
 
@@ -4566,7 +4589,23 @@ The studio design and its questions, 2026-12-29.
   mode, not the renderer's fixed grey (UI-3), so white high-contrast text
   stays readable on a screen that paints no page of its own.
   - By: Nicho, 2026-12-29, relayed by the manager.
-
+- **D-66** `styles` is not in the format. A caller may already restyle
+  any own slot with `restyle`, so a definition has nothing to add; the
+  Rust side declares `#[prop(static)] styles: <Name>SlotStyles` and
+  applies it on every own binding. Codegen writes that for each definition
+  with sheets, so a generated component takes overrides like any other. A
+  declared `styles` that misses an own binding is refused, since the
+  definition would promise a restyle the component drops (5.4, 9.3, 9.4).
+  - By: the manager, 2026-12-30 (#4238).
+- **D-67** A primitive's `test_id` takes one authored value,
+  `{"prop": <optional text prop>}`. A literal stays refused: a component
+  is placed more than once, and an id is its caller's to give. The preview
+  keeps tagging nodes with their ids and ignores it (3.3).
+  - By: the manager, 2026-12-30 (#4239).
+- **D-68** `styles = BadgeSlotStyles::default().root(…)` on a use of a
+  component stays refused in the lowering, and `restyle` in codegen, until
+  one item does both directions together.
+  - By: the manager, 2026-12-30. Tracked as #4277.
 - **D-69** Formats 1 and 2 are removed: their files, tests and code
   paths, by WP-Z (12.2d). What format 3 borrows from those modules moves
   out first, and the tests of behaviour that isn't format 2 are ported to
@@ -4851,6 +4890,9 @@ The studio design and its questions, 2026-12-29.
   samples an empty `label`) and D-65 (UI-3 paper is the theme's page
   colour). 12.0 records R7, R9, R10 and R12's agreed deviations; #4203
   (op edits lose record order) is open.
+- 0.7.3 (2026-12-30): `styles` and `test_id` in a declarative component
+  (#4238, #4239), decided by the manager while they were built: D-66 to
+  D-68. Changed 3.3, 5.4, 9.3, 9.4, 9.5 and 12.0 to match.
 - 0.8.0 (2026-12-30): removing formats 1 and 2. Added D-69, G-15 and
   12.2d with WP-Z (#4278), which also makes the studio's file list read
   `design/` only (#4147's bug 12). 11.3 says what WP-Z removes and which
