@@ -94,6 +94,8 @@ pub(crate) fn install(node: &Node, handler: TouchHandler) {
         Ok(e) => e,
         Err(_) => return,
     };
+    // A press owner, for the hit-slop scan (`primitives::hit_slop`).
+    super::hit_slop::mark_owner(&element);
 
     // No `touch-action: none` here: a pan or pinch that starts on this
     // element belongs to the browser unless the handler claims it (module
@@ -1046,12 +1048,21 @@ pub(crate) fn swallow_ancestor_touch(el: &web_glue::dom::Element) {
 /// ancestor neither synthesizes a secondary press nor suppresses the menu.
 pub(crate) fn swallow_ancestor_touch_keeping_menu(el: &web_glue::dom::Element) {
     swallow_ancestor_press(el);
+    stop_contextmenu(el);
+}
+
+fn stop_contextmenu(el: &web_glue::dom::Element) {
     crate::glue_dom::listen_for_element_lifetime(&el, "contextmenu", Default::default(), move |ev| {
         ev.stop_propagation();
     });
 }
 
 fn swallow_ancestor_press(el: &web_glue::dom::Element) {
+    super::hit_slop::mark_owner(el);
+    swallow_ancestor_press_unmarked(el);
+}
+
+fn swallow_ancestor_press_unmarked(el: &web_glue::dom::Element) {
     crate::glue_dom::listen_for_element_lifetime(&el, "pointerdown", Default::default(), move |ev| {
         let ev: web_glue::dom::PointerEvent = web_glue::JsCast::unchecked_into(ev);
         ev.stop_propagation();

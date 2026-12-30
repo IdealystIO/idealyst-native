@@ -2787,6 +2787,22 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   the five fields (or `..Default::default()`) to an exhaustive `StyleRules`
   literal or destructure. [Styling](docs/styling.md).
 
+- **Web presses a control through its hit slop** (`css`, `backend-web`:
+  minor; #3956). A press that lands past a control's box but inside its tap
+  area (`hit_slop_*`, `min_hit_size`) goes to the control as a press on its
+  box, once, for a pressable, a press-down pressable, a button, a link and a
+  text field, by mouse, finger or pen. `rules_to_css` writes the five fields
+  to the custom properties `--iy-hit-t`, `--iy-hit-r`, `--iy-hit-b`,
+  `--iy-hit-l` and `--iy-hit-min`; `css::HIT_SLOP_PROPERTY_RULES` registers
+  them as lengths (the web backend inserts them, SSR's reset is unchanged) and
+  `rules_to_css_resolved` (email) leaves them out. The pressed state is
+  `:is(:active,[data-iy-pressed]):not([disabled])`, so a style sheet that
+  matched the old `:active:not([disabled])` spelling in CSS it wrote by hand
+  needs the new one. iOS and Android don't act on the fields yet. A drag
+  handle pressed in its slop by a finger inside a scroller can't stop the
+  browser's scroll, and a browser without `@property` uses boxes only.
+  [Styling](docs/styling.md#hit_slop--a-tap-area-past-the-box).
+
 - **A phone `PageHeader` can draw its primary as a bare glyph**
   (`idea-ui-layout`; #4276). `install_layout_defaults(LayoutDefaults {
   phone_primary: PhonePrimary::Bare })` sets it for the app, and

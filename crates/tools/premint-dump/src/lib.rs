@@ -1416,7 +1416,7 @@ mod assembled_sheet_tests {
         };
         let hover = at(":hover:not([disabled])");
         let focus = at(":focus-visible:not([disabled])");
-        let active = at(":active:not([disabled])");
+        let active = at(":is(:active,[data-iy-pressed]):not([disabled])");
         let disabled = at("[disabled]");
         assert!(
             hover < focus && focus < active && active < disabled,

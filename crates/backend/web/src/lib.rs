@@ -125,6 +125,8 @@ mod viewport_observer;
 mod keyboard_source;
 /// Pure DOM→framework rules for the app-level pointer + app-state sources.
 mod app_pointer_policy;
+/// Pure rules for hit slop on the web (`primitives::hit_slop`).
+mod hit_slop_policy;
 /// Browser observers feeding `runtime_shared::app_state`.
 mod app_state_source;
 
@@ -441,6 +443,9 @@ pub struct WebBackend {
     /// shows the cursor and releases a held pointer lock — on sink `None`
     /// and when the backend itself drops (app shutdown).
     pub(crate) app_pointer: Option<crate::primitives::app_pointer::AppPointerSource>,
+    /// The hit-slop press listeners (`primitives::hit_slop`), on `document`
+    /// for this backend's life. Dropping it detaches them.
+    pub(crate) _hit_slop: crate::primitives::hit_slop::HitSlopSource,
     /// Per-node interaction-event closures. Keyed by node-id so we
     /// can drop them when `on_node_unstyled` fires. Each entry holds
     /// the listeners for one node (pointerenter, pointerleave,
@@ -1309,6 +1314,7 @@ impl WebBackend {
     pub fn new_in(mount: web_glue::dom::Element) -> Self {
         let window = web_glue::dom::window().expect("no window");
         let doc = window.document().expect("no document");
+        let hit_slop = crate::primitives::hit_slop::HitSlopSource::install(&doc, &mount);
         Self {
             doc,
             mount,
@@ -1334,6 +1340,7 @@ impl WebBackend {
             hydration_consumed_outlets: Vec::new(),
             _app_key_listeners: Vec::new(),
             app_pointer: None,
+            _hit_slop: hit_slop,
             state_listeners: FxHashMap::default(),
             inline_props: FxHashMap::default(),
             spinner_keyframes_injected: false,

@@ -101,11 +101,15 @@ pub(crate) fn set_focusable(node: &Node, focusable: bool) {
     let Some(el) = node.dyn_ref::<Element>() else { return };
     let sink = text_sink(node);
     if focusable {
+        // A press owner for the hit-slop scan; a view that stops being
+        // focusable drops this mark and keeps any other.
+        let _ = el.set_attribute(super::hit_slop::FOCUSABLE_ATTR, "");
         let _ = el.set_attribute("tabindex", if sink.is_some() { "-1" } else { "0" });
         if let Some(sink) = &sink {
             let _ = sink.set_attribute("tabindex", "0");
         }
     } else {
+        let _ = el.remove_attribute(super::hit_slop::FOCUSABLE_ATTR);
         let _ = el.remove_attribute("tabindex");
         if let Some(sink) = &sink {
             let _ = sink.set_attribute("tabindex", "-1");

@@ -656,6 +656,16 @@ view inside a pressable that claims its gesture (`TouchResponse::CLAIMED`,
 a drag handle) also keeps the press on web: the release does not press the
 pressable around it.
 
+A press that lands past a control's box but inside its tap area
+(`hit_slop_*`, `min_hit_size`; see [styling](styling.md)) goes to that control
+on web as if it had landed on the box, and still fires once. The browser sends
+that press to the element under the finger, so the web backend stops the
+original `pointerdown`, `mousedown` and `click` and sends the control a copy of
+each. A release outside the tap area presses nothing, and a press the browser
+turns into a scroll fires no click. A control that is disabled stays inert, and
+a link keeps its modifier-key and `target` behaviour, because the copy carries
+the original's modifiers.
+
 ### `TextInput` — controlled text input
 
 ```rust

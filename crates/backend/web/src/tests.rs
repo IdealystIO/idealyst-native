@@ -968,7 +968,8 @@ fn regression_web_disabled_state_overrides_hovered() {
         vec![
             format!(".{class}:hover:not([disabled])"),
             format!(".{class}:focus-visible:not([disabled])"),
-            format!(".{class}:active:not([disabled])"),
+            // The browser serializes the `:is()` list with a space after the comma.
+            format!(".{class}:is(:active, [data-iy-pressed]):not([disabled])"),
             format!(".{class}[disabled]"),
         ],
         "state rules: guarded interaction pseudos, in precedence order"

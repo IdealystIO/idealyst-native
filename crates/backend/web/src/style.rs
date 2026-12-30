@@ -151,10 +151,10 @@ impl WebBackend {
             head.append_child(&elem).expect("append style to head");
             self.style_element = Some(elem);
 
-            // Seed the resets at indices 0–13. We never delete or
+            // Seed the resets at indices 0–18. We never delete or
             // shift these, so the rule recycler in `insert_rule`
             // doesn't need to know about them — it appends or
-            // recycles at index ≥ 14.
+            // recycles at index ≥ 19.
             let sheet = self
                 .style_element
                 .as_ref()
@@ -272,10 +272,20 @@ impl WebBackend {
             // line, as a native label breaks it. See
             // `css::TEXT_WRAP_RESET`.
             //
-            // These fourteen fixed resets occupy indices 0–13; author rules
-            // append at sheet length (index 14+) or recycle deleted author
-            // slots, so these indices never collide.
+            // These fourteen fixed resets occupy indices 0–13 and the five
+            // properties below them 14–18; author rules append at sheet
+            // length (index 19+) or recycle deleted author slots, so these
+            // indices never collide.
             let _ = sheet.insert_rule_with_index(css::TEXT_WRAP_RESET, 13);
+
+            // Indices 14–18 — the hit-slop custom properties, each a
+            // non-inheriting `<length>` that starts at 0px (a child never
+            // inherits its parent's slop; a value that isn't a length
+            // computes to 0). See `css::HIT_SLOP_PROPERTY_RULES` and
+            // `primitives::hit_slop`. Web-only.
+            for (i, rule) in css::HIT_SLOP_PROPERTY_RULES.iter().enumerate() {
+                let _ = sheet.insert_rule_with_index(rule, 14 + i as u32);
+            }
         }
         self.style_element.as_ref().unwrap().clone()
     }

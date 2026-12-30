@@ -10,7 +10,9 @@
 //! that stops propagation can't hide a press from the app, and a locked
 //! pointer (whose events target the lock element) is covered the same way.
 //!
-//! - `mousedown` / `mouseup` → `Down` / `Up`. MOUSE events, not pointer
+//! - `mousedown` / `mouseup` → `Down` / `Up`, never for the copy of a press
+//!   that went to a control through its hit slop (`primitives::hit_slop`):
+//!   the original is reported, at the pointer's real position. MOUSE events, not pointer
 //!   events, for two reasons: a pointer stream reports a second button
 //!   pressed while one is held (a chord) as `pointermove`, not
 //!   `pointerdown`; and cancelling `pointerdown` does not cancel the
@@ -204,6 +206,9 @@ pub(crate) fn install_pointer_sink(b: &mut WebBackend, sink: Option<PointerSink>
 
     let s = shared.clone();
     listeners.push(crate::glue_dom::listen_fn(doc, "pointerdown", capture, move |e| {
+        if super::hit_slop::is_copy(&e) {
+            return;
+        }
         let pe: PointerEvent = e.unchecked_into();
         s.last_was_touch.set(policy::is_touch(&pe.pointer_type()));
     }));
@@ -227,7 +232,9 @@ pub(crate) fn install_pointer_sink(b: &mut WebBackend, sink: Option<PointerSink>
     for (ty, phase) in [("mousedown", PointerPhase::Down), ("mouseup", PointerPhase::Up)] {
         let s = shared.clone();
         listeners.push(crate::glue_dom::listen_fn(doc, ty, capture, move |e| {
-            if s.last_was_touch.get() {
+            // A copy of a press that went to a control through its hit slop
+            // stands for a press this source already saw (`hit_slop`).
+            if s.last_was_touch.get() || super::hit_slop::is_copy(&e) {
                 return;
             }
             let me: MouseEvent = e.unchecked_into();

@@ -1499,7 +1499,7 @@ mod tests {
         let at = |needle: &str| head.find(needle).unwrap_or_else(|| panic!("missing {needle}: {head}"));
         let hover = at(":hover:not([disabled]){background: #aaaaaa}");
         let focus = at(":focus-visible:not([disabled]){outline:none;background: #bbbbbb}");
-        let active = at(":active:not([disabled]){background: #cccccc}");
+        let active = at(":is(:active,[data-iy-pressed]):not([disabled]){background: #cccccc}");
         let disabled = at("[disabled]{background: #dddddd}");
         assert!(hover < focus && focus < active && active < disabled, "precedence order, got: {head}");
     }

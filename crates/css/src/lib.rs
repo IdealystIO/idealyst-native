@@ -270,6 +270,41 @@ pub const ROOT_VIEWPORT_RESET: &str = "html, body { height: 100%; height: 100dvh
 /// does not wrap (`white-space: pre`, a one-line `max_lines`) is untouched.
 pub const TEXT_WRAP_RESET: &str = ":where(html) { overflow-wrap: break-word; }";
 
+/// The attribute the web backend sets on a control and its ancestors while a
+/// press that went to the control through its hit slop is held. The pressed
+/// rules ([`state_pseudo`]) match it as they match `:active`.
+pub const PRESSED_ATTR: &str = "data-iy-pressed";
+
+/// The custom properties `rules_to_css` writes a view's hit slop to
+/// (`hit_slop_top`, `_right`, `_bottom`, `_left`, `min_hit_size`), in that
+/// order. The web backend reads them back with `getComputedStyle` when a
+/// press begins, so a bundle whose styles are only class names (preminted)
+/// carries the slop too.
+pub const HIT_SLOP_PROPERTIES: [&str; 5] = ["--iy-hit-t", "--iy-hit-r", "--iy-hit-b", "--iy-hit-l", "--iy-hit-min"];
+
+/// One `@property` rule per entry of [`HIT_SLOP_PROPERTIES`], in the same
+/// order. Registering each as a non-inheriting `<length>` with an initial
+/// value of `0px` does three things: a child never inherits its parent's
+/// slop, the computed value is always px, and a value that is not a length
+/// (a percentage, `auto`, `fit-content`, a token that resolves to one) falls
+/// back to the initial `0px`, which is the rule for the lengths that don't
+/// count (only absolute lengths do). A browser without `@property` (Safari
+/// before 16.4, Firefox before 128) keeps boxes only; the backend reads
+/// nothing then.
+///
+/// Web only: NOT part of [`base_reset_css`]. Only the live web backend
+/// reads the properties (a server-rendered page runs no press script), so it
+/// inserts these with its stylesheet, one `insertRule` each, and a hydrated
+/// or preminted page registers them there. Keeping them out of the SSR
+/// reset also keeps that reset byte-identical for every existing page.
+pub const HIT_SLOP_PROPERTY_RULES: [&str; 5] = [
+    "@property --iy-hit-t { syntax: \"<length>\"; inherits: false; initial-value: 0px; }",
+    "@property --iy-hit-r { syntax: \"<length>\"; inherits: false; initial-value: 0px; }",
+    "@property --iy-hit-b { syntax: \"<length>\"; inherits: false; initial-value: 0px; }",
+    "@property --iy-hit-l { syntax: \"<length>\"; inherits: false; initial-value: 0px; }",
+    "@property --iy-hit-min { syntax: \"<length>\"; inherits: false; initial-value: 0px; }",
+];
+
 /// The full base reset stylesheet ([`BOX_SIZING_RESET`] + [`BUTTON_RESET`]
 /// + [`FORM_FONT_RESET`] + [`IMG_FIT_RESET`] +
 /// [`DEFAULT_TEXT_COLOR_RESET`] + [`VIEW_FLEX_RESET`] + [`PRE_MARGIN_RESET`] +
@@ -433,6 +468,13 @@ pub fn variant_class_key(
 /// element at once); among themselves they tie, so source order — the
 /// precedence-sorted overlay list — ranks hovered < focused < pressed.
 ///
+/// PRESSED matches `:active` and the [`PRESSED_ATTR`] attribute. The browser
+/// sets `:active` on the element a press lands on; a press that reaches a
+/// control through its hit slop lands on something else, so the web backend
+/// marks the control and its ancestors with the attribute for as long as the
+/// press lasts. `:is()` takes the specificity of its most specific argument,
+/// so the rule weighs the same as the plain `:active` form did.
+///
 /// FOCUSED lowers to `:focus-visible`, not `:focus`. `:focus` also matches
 /// an element focused by a mouse click or a tap, so every pressable control
 /// (a `Button`, a `Switch`, a segment) wore its focus ring after being
@@ -446,7 +488,7 @@ pub fn state_pseudo(state: runtime_shared::StateBits) -> Option<&'static str> {
     use runtime_shared::StateBits;
     match state {
         StateBits::HOVERED => Some(":hover:not([disabled])"),
-        StateBits::PRESSED => Some(":active:not([disabled])"),
+        StateBits::PRESSED => Some(":is(:active,[data-iy-pressed]):not([disabled])"),
         StateBits::FOCUSED => Some(":focus-visible:not([disabled])"),
         // Attribute selector, NOT the `:disabled` pseudo-class.
         // `set_disabled` marks the node with the HTML `disabled`
@@ -2309,6 +2351,15 @@ fn rules_to_css_impl(rules: &StyleRules, pin_flex_direction: bool, promote_flex:
         ("cursor", V::Kw(rules.cursor.map(cursor_css))),
         ("user-select", V::Sel(rules.user_select.map(user_select_css))),
         ("pointer-events", V::Kw(rules.pointer_events.map(pointer_events_css))),
+        // Hit slop rides in custom properties (`HIT_SLOP_PROPERTIES`): no CSS
+        // property means it, the browser would not lay anything out
+        // differently for it, and the backend reads them back when a press
+        // begins. A value that is not a length computes to 0 (`@property`).
+        (HIT_SLOP_PROPERTIES[0], V::Len(&rules.hit_slop_top)),
+        (HIT_SLOP_PROPERTIES[1], V::Len(&rules.hit_slop_right)),
+        (HIT_SLOP_PROPERTIES[2], V::Len(&rules.hit_slop_bottom)),
+        (HIT_SLOP_PROPERTIES[3], V::Len(&rules.hit_slop_left)),
+        (HIT_SLOP_PROPERTIES[4], V::Len(&rules.min_hit_size)),
     ];
 
     for (name, value) in decls {
@@ -2405,7 +2456,15 @@ fn rules_to_css_impl(rules: &StyleRules, pin_flex_direction: bool, promote_flex:
 pub fn rules_to_css_resolved(rules: &StyleRules, tokens: &[runtime_shared::TokenEntry]) -> String {
     // No OS text size: an email has no backend to set it, and a client may
     // drop a declaration it can't parse.
-    rules_to_css_impl(&resolve_style_tokens(rules, tokens), true, true, false)
+    let mut resolved = resolve_style_tokens(rules, tokens);
+    // An email takes no presses, so the hit slop custom properties (which
+    // only the web backend reads) are left out.
+    resolved.hit_slop_top = None;
+    resolved.hit_slop_right = None;
+    resolved.hit_slop_bottom = None;
+    resolved.hit_slop_left = None;
+    resolved.min_hit_size = None;
+    rules_to_css_impl(&resolved, true, true, false)
 }
 
 /// Clone `rules`, replacing every `Tokenized::Token` field with a
@@ -2577,7 +2636,12 @@ mod tests {
         assert_eq!(state_pseudo(StateBits::FOCUSED), Some(":focus-visible:not([disabled])"));
         // The other states are unchanged.
         assert_eq!(state_pseudo(StateBits::HOVERED), Some(":hover:not([disabled])"));
-        assert_eq!(state_pseudo(StateBits::PRESSED), Some(":active:not([disabled])"));
+        assert_eq!(
+            state_pseudo(StateBits::PRESSED),
+            Some(":is(:active,[data-iy-pressed]):not([disabled])"),
+            "pressed matches `:active` and the attribute a hit-slop press sets"
+        );
+        assert!(state_pseudo(StateBits::PRESSED).unwrap().contains(PRESSED_ATTR));
     }
 
     use super::*;
@@ -3379,6 +3443,67 @@ mod tests {
         assert!(!unset.contains("pointer-events"), "got: {unset}");
     }
 
+    // Hit slop (T-10): the five fields go out as custom properties the web
+    // backend reads when a press begins. Tokens keep their `var()`, a
+    // percentage goes out as written (`@property` turns it into 0px in the
+    // browser), and an unset field writes nothing, so every existing class
+    // body is byte for byte what it was.
+    #[test]
+    fn rules_to_css_emits_hit_slop_custom_properties() {
+        use runtime_shared::{Length, StyleRules, Tokenized};
+        let css = rules_to_css(&StyleRules {
+            hit_slop_top: Some(Tokenized::Literal(Length::Px(8.0))),
+            hit_slop_right: Some(Tokenized::Token { name: "space-sm", fallback: Length::Px(4.0) }),
+            hit_slop_bottom: Some(Tokenized::Literal(Length::Percent(50.0))),
+            hit_slop_left: Some(Tokenized::Literal(Length::Auto)),
+            min_hit_size: Some(Tokenized::Literal(Length::Px(44.0))),
+            ..Default::default()
+        });
+        assert_eq!(
+            css,
+            "--iy-hit-t: 8px; --iy-hit-r: var(--space-sm, 4px); --iy-hit-b: 50%; --iy-hit-l: auto; --iy-hit-min: 44px"
+        );
+        assert_eq!(HIT_SLOP_PROPERTIES, ["--iy-hit-t", "--iy-hit-r", "--iy-hit-b", "--iy-hit-l", "--iy-hit-min"]);
+
+        let unset = rules_to_css(&StyleRules::default());
+        assert!(!unset.contains("--iy-hit"), "got: {unset}");
+    }
+
+    /// Each custom property is registered as a non-inheriting `<length>`
+    /// starting at 0px, one rule apiece (the web backend inserts them one by
+    /// one). They stay out of the SSR reset, whose bytes every existing
+    /// page's frozen golden pins.
+    #[test]
+    fn the_hit_slop_properties_are_registered_as_lengths_that_start_at_zero() {
+        for (name, rule) in HIT_SLOP_PROPERTIES.iter().zip(HIT_SLOP_PROPERTY_RULES) {
+            assert_eq!(
+                rule,
+                format!("@property {name} {{ syntax: \"<length>\"; inherits: false; initial-value: 0px; }}")
+            );
+            assert!(!base_reset_css().contains("@property"), "SSR's reset is unchanged");
+        }
+    }
+
+    /// An email has no press and no `<head>` to register the properties in:
+    /// none of the five reaches its inline style.
+    #[test]
+    fn rules_to_css_resolved_leaves_out_hit_slop() {
+        use runtime_shared::{Length, StyleRules, Tokenized};
+        let css = rules_to_css_resolved(
+            &StyleRules {
+                hit_slop_top: Some(Tokenized::Literal(Length::Px(8.0))),
+                hit_slop_right: Some(Tokenized::Literal(Length::Px(8.0))),
+                hit_slop_bottom: Some(Tokenized::Literal(Length::Px(8.0))),
+                hit_slop_left: Some(Tokenized::Literal(Length::Px(8.0))),
+                min_hit_size: Some(Tokenized::Literal(Length::Px(44.0))),
+                opacity: Some(Tokenized::Literal(0.5)),
+                ..Default::default()
+            },
+            &[],
+        );
+        assert_eq!(css, "opacity: 0.5");
+    }
+
     // Regression (frozen table cells painted under later positioned
     // cells, idea-ui 3.2.0): a sticky box at `z-index: auto` ties with any
     // later positioned sibling and loses on DOM order, so a `Relative`
@@ -3616,8 +3741,11 @@ mod tests {
             if !suffix_matches(pseudo, dom) {
                 continue;
             }
-            let simple = pseudo.matches(':').count() + pseudo.matches('[').count();
-            let specificity = 1 + (simple - pseudo.matches(":not(").count()) as u8;
+            // `:is(a, b)` weighs as its most specific argument (one simple
+            // selector here), so the whole group counts once.
+            let pseudo_weighed = pseudo.replace(":is(:active,[data-iy-pressed])", ":active");
+            let simple = pseudo_weighed.matches(':').count() + pseudo_weighed.matches('[').count();
+            let specificity = 1 + (simple - pseudo_weighed.matches(":not(").count()) as u8;
             if let Some(v) = body_value(body, prop) {
                 if best.as_ref().map_or(true, |(s, _)| specificity >= *s) {
                     best = Some((specificity, v));
@@ -3635,7 +3763,8 @@ mod tests {
         while !suffix.is_empty() {
             // `:focus-visible` before `:focus`: the shorter token is a
             // prefix of the longer and would match first.
-            let tokens: [(&str, bool); 6] = [
+            let tokens: [(&str, bool); 7] = [
+                (":is(:active,[data-iy-pressed])", dom.contains(StateBits::PRESSED)),
                 (":not([disabled])", !dom.contains(StateBits::DISABLED)),
                 ("[disabled]", dom.contains(StateBits::DISABLED)),
                 (":hover", dom.contains(StateBits::HOVERED)),

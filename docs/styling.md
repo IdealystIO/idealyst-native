@@ -967,11 +967,42 @@ The decision is `runtime_shared::touch::hit_slop::resolve`, over a
 backend's view tree (`HitSlopTree`), with `HitSlop::of(&rules)` reading the
 style; it is pure Rust, so every backend decides the same way.
 
-At this version no backend acts on the fields: they are in `StyleRules`,
-the style cache key, the dev wire and the remote codec, and every backend
-ignores them, so a press lands on the box as before. Web, iOS and Android
-are next; macOS and the GPU, CPU, Windows and Linux backends come later
-(LumiTask #4298), and `roku`, `terminal` and email have no touch.
+**Per backend.** Web acts on the fields; iOS and Android don't yet, and
+ignore them, so a press there lands on the box as before. macOS and the GPU,
+CPU, Windows and Linux backends come later (LumiTask #4298), and `roku`,
+`terminal` and email have no touch.
+
+On web `rules_to_css` writes each field to a custom property (`--iy-hit-t`,
+`--iy-hit-r`, `--iy-hit-b`, `--iy-hit-l`, `--iy-hit-min`), which paints and
+lays out nothing. The backend registers each as a non-inheriting `<length>`
+that starts at `0px` (`@property`), so a child never takes its parent's slop
+and a value that isn't a length (a percentage, `auto`, a token that resolves
+to one) is 0. When a primary press begins, the backend asks
+`elementFromPoint` what is under the finger, scans the marked press owners
+within 64 px of the point and reads those properties back with
+`getComputedStyle`, so a preminted page, which has only class names, works
+too. A press that goes to a control through its slop reaches the control as
+one on its box: the original `pointerdown`, `mousedown` and `click` are
+stopped and a flagged copy of each goes to the control, keeping the finger's
+real coordinates, modifier keys and `detail`. The control shows the pressed
+state (`data-iy-pressed`, matched like `:active`, on the control and its
+ancestors) until release, cancel or click. Focus moves to the control at the
+`mousedown`. The press completes only if the finger lifts within the tap
+area.
+
+Known limits on web:
+
+- A drag handle pressed in its slop by a finger, inside a scroller, can't
+  stop the browser's scroll. Touch events stay with the element first
+  touched, and a page-wide non-passive listener would slow every scroll. The
+  scroll wins and the handle hears `Cancelled`.
+- A press in the slop of a text field focuses it, and doesn't place the
+  caret where the finger is.
+- A browser without `@property` (Safari before 16.4, Firefox before 128)
+  uses boxes only.
+- A length that isn't `Px` but computes to px in the browser (a viewport
+  unit) counts there; the shared decision treats it as 0 on other backends.
+  Use `Px`.
 
 ### `z_index` — sibling stacking
 
@@ -1622,7 +1653,8 @@ The backend receives `apply_styled_states(base, overlays)` (or
 `apply_styled_variants`, which adds the breakpoint and container
 overlays) and emits its own state-tracking mechanism. The web backend,
 for example, mints CSS pseudo-class rules —
-`:hover:not([disabled])`, `:active:not([disabled])`,
+`:hover:not([disabled])`,
+`:is(:active,[data-iy-pressed]):not([disabled])`,
 `:focus-visible:not([disabled])`, `[disabled]` — so the browser handles state
 activation natively. No Rust↔JS round trip per event. The
 `:not([disabled])` guard is how CSS follows the
