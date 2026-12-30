@@ -1820,7 +1820,7 @@ fn emit_link(props: &[Prop], children: Option<&[UiNode]>) -> TokenStream2 {
 /// compiled and reached nothing, so a toast strip swallowed the clicks
 /// under it.)
 const OVERLAY_BUILDER_PROPS: &[&str] =
-    &["placement", "backdrop", "backdrop_style", "on_dismiss", "trap_focus", "click_through", "layer"];
+    &["placement", "backdrop", "backdrop_style", "on_dismiss", "on_back", "trap_focus", "click_through", "layer"];
 
 /// `GlueOverlay` setters the emitter does not lower by name, and what to
 /// write instead:
@@ -1838,14 +1838,15 @@ const OVERLAY_BUILDER_ONLY: &[(&str, &str)] = &[
 /// The `anchored_overlay` props lowered by name, in emission order.
 /// `target` is not here: it is positional (see `emit_anchored_overlay`).
 const ANCHORED_OVERLAY_BUILDER_PROPS: &[&str] =
-    &["side", "align", "offset", "collision_insets", "backdrop", "backdrop_style", "on_dismiss", "trap_focus", "layer"];
+    &["side", "align", "offset", "collision_insets", "backdrop", "backdrop_style", "on_dismiss", "on_back", "trap_focus", "layer"];
 
 /// `GlueAnchoredOverlay` setters not lowered by name — same reasons as
 /// [`OVERLAY_BUILDER_ONLY`].
 const ANCHORED_OVERLAY_BUILDER_ONLY: &[(&str, &str)] = OVERLAY_BUILDER_ONLY;
 
 /// `Overlay(placement = ..., backdrop = ..., backdrop_style = ...,
-///          on_dismiss = ..., trap_focus = ..., click_through = ..., layer = ...) { children }`.
+///          on_dismiss = ..., on_back = ..., trap_focus = ..., click_through = ...,
+///          layer = ...) { children }`.
 /// Lowers to `overlay(children).placement(...).backdrop(...)…` chain.
 /// Viewport-anchored only; for element-anchored cases use
 /// `AnchoredOverlay` (handled by `emit_anchored_overlay`).
@@ -1862,7 +1863,8 @@ fn emit_overlay(props: &[Prop], children: Option<&[UiNode]>) -> TokenStream2 {
 
 /// `AnchoredOverlay(target = ..., side = ..., align = ..., offset = ...,
 ///                  backdrop = ..., backdrop_style = ...,
-///                  on_dismiss = ..., trap_focus = ..., layer = ...) { children }`.
+///                  on_dismiss = ..., on_back = ..., trap_focus = ...,
+///                  layer = ...) { children }`.
 /// Lowers to
 /// `anchored_overlay(target, children).side(...).align(...)…` chain.
 /// Element-anchored only; for viewport-anchored cases use `Overlay`.
@@ -3285,6 +3287,20 @@ mod tests {
             anchored_overlay(target = anchor, layer = PortalLayer::Topmost) { text { "tip" } }
         });
         assert!(out.contains(". layer (PortalLayer :: Topmost)"), "anchored_overlay: {out}");
+    }
+
+    /// Regression (#4326): `on_back` was a setter on both overlay glues with
+    /// no entry in their prop tables, so `ui!` rejected it.
+    #[test]
+    fn regression_4326_overlay_on_back_lowers_to_a_call() {
+        let out = parse_and_emit(quote::quote! {
+            overlay(on_back = move || close()) { text { "sheet" } }
+        });
+        assert!(out.contains(". on_back ("), "overlay: {out}");
+        let out = parse_and_emit(quote::quote! {
+            anchored_overlay(target = anchor, on_back = move || close()) { text { "menu" } }
+        });
+        assert!(out.contains(". on_back ("), "anchored_overlay: {out}");
     }
 
     /// Regression (#49/#62): `view(on_touch = …)` compiled and reached

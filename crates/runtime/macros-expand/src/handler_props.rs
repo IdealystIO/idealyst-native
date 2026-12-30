@@ -36,6 +36,7 @@ use crate::handler::{self, Lowered};
 const OPTIONAL_HANDLERS: &[(&str, usize)] = &[
     ("on_activate", 0),
     ("on_at_end", 1),
+    ("on_back", 0),
     ("on_dismiss", 0),
     ("on_end_reached", 0),
     ("on_error", 0),

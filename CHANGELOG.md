@@ -8375,6 +8375,10 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **`ui!` takes `on_back` on `overlay` and `anchored_overlay`**
+  (`runtime-macros-expand` and `mcp-catalog` patch; #4326). The setter existed
+  on the builders, and `ui!` rejected it.
+
 - **An SVG's own `<style>` no longer styles the whole page on web** (`svg`,
   `web-glue`, `backend-web`; #4308). The web leg put the markup in the page's
   DOM, where an SVG's `<style>` is a stylesheet for the document: `* {

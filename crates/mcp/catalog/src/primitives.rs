@@ -1335,6 +1335,12 @@ inventory::submit! {
                 constraint: "",
             },
             PropFieldSpec {
+                name: "on_back",
+                type_str: "impl Fn()",
+                doc: "Fires for the system Back alone (only Android sends it to an overlay), in place of `on_dismiss`, so Back can go one step while Escape and the backdrop close everything. Unset, Back calls `on_dismiss`. Runs batched.",
+                constraint: "",
+            },
+            PropFieldSpec {
                 name: "trap_focus",
                 type_str: "impl IntoValue<bool>",
                 doc: "Keep keyboard/AT focus inside the overlay while open. Default `true` (modal semantics). Takes a value, signal or closure and updates in place.",
@@ -1423,6 +1429,12 @@ inventory::submit! {
                 name: "on_dismiss",
                 type_str: "impl Fn()",
                 doc: "Fired by the dismiss path (and a `Dismiss` backdrop tap). Flip your open signal false here. Runs batched.",
+                constraint: "",
+            },
+            PropFieldSpec {
+                name: "on_back",
+                type_str: "impl Fn()",
+                doc: "Fires for the system Back alone (only Android sends it to an overlay), in place of `on_dismiss`, so Back can go one step while Escape and the backdrop close everything. Unset, Back calls `on_dismiss`. Runs batched.",
                 constraint: "",
             },
             PropFieldSpec {
