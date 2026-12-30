@@ -334,7 +334,12 @@ title row. A fourth button means the screen has not decided what its
 primary act is.
 
 - Tablet, desktop: labelled buttons, the primary last.
-- Phone: the primary as its glyph alone. Every other verb folds into
+- Phone: the primary as its glyph alone, filled by default. An app that
+  wants it bare (a ghost glyph in the primary's tone, the same tap area)
+  says so once, `install_layout_defaults(LayoutDefaults { phone_primary:
+  PhonePrimary::Bare })`, not per screen; `PageHeader(phone_primary = …)`
+  is for the one header that differs. A primary with no icon keeps its
+  labelled button. Every other verb folds into
   ONE ⋮. The primary never folds. A verb the phone screen needs at a
   thumb's reach (Search) may stay as its glyph before the primary
   (`Action::keep_on_phone`, with an icon). The row holds two verb

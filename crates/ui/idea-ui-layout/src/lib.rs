@@ -58,6 +58,7 @@
 
 mod action;
 mod app_frame;
+mod defaults;
 pub mod blocks;
 mod flow;
 mod labels;
@@ -82,6 +83,7 @@ pub use blocks::{
     HelpHintProps, LabelValue, LabelValueProps, PhoneActions, Section, SectionHeading, SectionHeadingProps, SectionProps, StatGrid, StatGridProps,
     StateMessage, StateMessageProps,
 };
+pub use defaults::{install_layout_defaults, layout_defaults, LayoutDefaults, PhonePrimary};
 pub use flow::{Flow, FlowHost, FlowLabels, FlowProps, FlowStep};
 pub use labels::{install_layout_labels, layout_labels, LayoutLabels};
 pub use list_states::{Blank, ListLoading, ListPhase, ListStates, ListStatesProps};

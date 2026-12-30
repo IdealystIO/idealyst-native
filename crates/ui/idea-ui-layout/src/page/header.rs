@@ -5,7 +5,8 @@ use std::rc::Rc;
 
 use icons_lucide::{ARROW_LEFT, CHEVRON_RIGHT, ELLIPSIS};
 use idea_ui::{
-    tone, typography_kind, variant, Button, Crumb, IconButton, IconButtonSize, Spacer, Typography,
+    tone, typography_kind, variant, Button, Crumb, IconButton, IconButtonSize,
+    IconButtonVariant, Spacer, Typography,
 };
 use runtime_core::Tokens as _;
 use runtime_core::{
@@ -15,7 +16,7 @@ use runtime_core::{
 
 use crate::overlay::{ActionMenu, VerbPress, VerbTrigger};
 use crate::width::is_phone;
-use crate::{Action, OptionalSlot};
+use crate::{layout_defaults, Action, OptionalSlot, PhonePrimary};
 use crate::LayoutTheme;
 
 /// The most verbs a header holds (rule `header-actions`): a fourth
@@ -123,6 +124,13 @@ pub struct PageHeaderProps {
     /// groups follow the verbs folded into the same ⋮.
     #[prop(static)]
     pub menu: Vec<Action>,
+    /// The form of the primary's glyph on a phone, for this header alone.
+    /// `None` (the default) takes the app's
+    /// [`LayoutDefaults::phone_primary`](crate::LayoutDefaults), which is
+    /// [`PhonePrimary::Filled`] until the app installs another. From 640 up
+    /// the primary is a labelled button either way.
+    #[prop(static)]
+    pub phone_primary: Option<PhonePrimary>,
 }
 
 impl Default for PageHeaderProps {
@@ -136,6 +144,7 @@ impl Default for PageHeaderProps {
             trailing: OptionalSlot::default(),
             actions: Vec::new(),
             menu: Vec::new(),
+            phone_primary: None,
         }
     }
 }
@@ -155,7 +164,10 @@ impl Default for PageHeaderProps {
 /// - The verbs are labelled buttons from 640 up, the primary last, with
 ///   any [`glyph`](Action::glyph) verb (a panel's toggle, showing it is
 ///   on with [`selected`](Action::selected)) as its glyph before them.
-///   On a phone the primary is its glyph alone and every other verb
+///   On a phone the primary is its glyph alone, filled or bare
+///   ([`PhonePrimary`]: set for the app with
+///   [`install_layout_defaults`](crate::install_layout_defaults), or for
+///   one header with `phone_primary`), and every other verb
 ///   folds into ONE ⋮ with the record's menu — except the glyph verbs,
 ///   then the ones marked [`keep_on_phone`](Action::keep_on_phone) (and
 ///   given an icon), which stay as glyphs before the primary, the row
@@ -204,6 +216,7 @@ pub fn PageHeader(props: PageHeaderProps) -> Element {
     let status = props.status;
     let trailing = props.trailing;
     let menu = props.menu;
+    let phone_primary = props.phone_primary.unwrap_or_else(|| layout_defaults().phone_primary);
     let primary: Option<Action> = actions.iter().find(|a| a.primary).cloned();
     let others: Vec<Action> = actions.iter().filter(|a| !a.primary).cloned().collect();
     // On a phone: the verbs that stay as glyphs (the first ones asked for,
@@ -260,7 +273,7 @@ pub fn PageHeader(props: PageHeaderProps) -> Element {
                 true => {
                     if let Some((kept, primary, menu)) = phone_verbs.clone() {
                         Spacer()
-                        PhoneVerbs(kept = kept, primary = primary, menu = menu)
+                        PhoneVerbs(kept = kept, primary = primary, menu = menu, primary_form = phone_primary)
                     }
                 }
                 false => {
@@ -501,6 +514,9 @@ struct PhoneVerbsProps {
     /// The ⋮'s entries; `None` draws no ⋮.
     #[prop(static)]
     pub menu: Option<Vec<Action>>,
+    /// The form of the primary's glyph.
+    #[prop(static)]
+    pub primary_form: PhonePrimary,
 }
 
 /// A phone header's verbs: the kept glyphs, the primary's glyph, the ⋮,
@@ -511,6 +527,7 @@ struct PhoneVerbsProps {
 /// ```
 #[component]
 fn PhoneVerbs(props: &PhoneVerbsProps) -> Element {
+    let form = props.primary_form;
     let (kept, primary, menu) = (props.kept.clone(), props.primary.clone(), props.menu.clone());
     ui! {
         view(style = HeaderVerbs()) {
@@ -518,7 +535,7 @@ fn PhoneVerbs(props: &PhoneVerbsProps) -> Element {
                 HeaderKept(action = a.clone())
             }
             if let Some(a) = primary.clone() {
-                HeaderPrimary(action = a, compact = true)
+                HeaderPrimary(action = a, compact = true, form = form)
             }
             if let Some(actions) = menu.clone() {
                 ActionMenu(actions = actions, size = IconButtonSize::Md)
@@ -661,10 +678,14 @@ struct HeaderPrimaryProps {
     /// The phone form: the glyph alone, when the verb has one.
     #[prop(static)]
     pub compact: bool,
+    /// How the phone form's glyph is drawn; unused by a labelled button.
+    #[prop(static)]
+    pub form: PhonePrimary,
 }
 
-/// The header's filled verb: a labelled button, or its glyph alone on a
-/// phone. A verb with no glyph keeps its label there, whole.
+/// The header's primary verb: a filled, labelled button, or on a phone its
+/// glyph alone, filled or bare as `form` says. A verb with no glyph keeps
+/// its label there, whole.
 ///
 /// ```ignore
 /// HeaderPrimary(action = add, compact = true)
@@ -674,6 +695,10 @@ fn HeaderPrimary(props: &HeaderPrimaryProps) -> Element {
     let a = props.action.clone();
     let compact = props.compact;
     let verb = a.clone();
+    let glyph_look: IconButtonVariant = match props.form {
+        PhonePrimary::Filled => variant::Filled.into(),
+        PhonePrimary::Bare => variant::Ghost.into(),
+    };
     let trigger: Rc<dyn Fn(VerbPress) -> Element> = Rc::new(move |p: VerbPress| {
         let a = verb.clone();
         let tone = a.tone.clone().unwrap_or_else(|| tone::Primary.into());
@@ -685,7 +710,7 @@ fn HeaderPrimary(props: &HeaderPrimaryProps) -> Element {
                     activation = p.activation,
                     bind_to = p.bind_to,
                     tone = tone,
-                    variant = variant::Filled,
+                    variant = glyph_look.clone(),
                     size = IconButtonSize::Md,
                     disabled = a.disabled_now(),
                     label = Some(a.label.clone()),

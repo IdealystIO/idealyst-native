@@ -235,6 +235,13 @@ fn WorkerScreen(#[prop(static)] sidebar: SidebarState, worker: Signal<Worker>) -
 }
 ```
 
+On a phone the header's primary is its glyph alone, in a filled button. An
+app that wants it bare (a ghost glyph in the primary's tone, the same tap
+area) calls
+`install_layout_defaults(LayoutDefaults { phone_primary: PhonePrimary::Bare })`
+once at boot; `PageHeader(phone_primary = Some(PhonePrimary::Filled))`
+overrides it for one header. From 640 up the primary is a labelled button.
+
 What the blocks do for you:
 
 | Block | Wide | Phone |

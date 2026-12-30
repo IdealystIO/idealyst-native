@@ -60,6 +60,16 @@ built on `Dialog`, rises as a bottom sheet (or takes the whole screen,
 with `phone = DialogPhone::FullScreen`). None of it is written in the
 screen.
 
+The pencil is a filled button. An app that wants a phone's primary as a
+bare glyph in the primary's tone, the same size, says so once at boot;
+a header's `phone_primary` overrides it for that header:
+
+```rust
+use idea_ui_layout::{install_layout_defaults, LayoutDefaults, PhonePrimary};
+
+install_layout_defaults(LayoutDefaults { phone_primary: PhonePrimary::Bare });
+```
+
 ## Robot waits
 
 Give a Sheet, Dialog, AdaptivePopover or DrillSheet a `test_id` to wait

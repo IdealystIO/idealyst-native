@@ -2664,6 +2664,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A phone `PageHeader` can draw its primary as a bare glyph**
+  (`idea-ui-layout`; #4276). `install_layout_defaults(LayoutDefaults {
+  phone_primary: PhonePrimary::Bare })` sets it for the app, and
+  `PageHeader(phone_primary = …)` for one header: a ghost icon button in the
+  primary's tone, the size of the filled one. The default stays filled.
+
 - **The design studio's frame, files and footer after review**
   (`design-studio`; spec 3868 UI-1, 2, 4, 5, 6, 14, #4188). No footer
   control covers another at any width, a phone's footer is two rows, and the
