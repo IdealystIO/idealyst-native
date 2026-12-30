@@ -1,6 +1,7 @@
 == first
 op update_text n2 "one"
 op update_text n4 "one"
+op update_accessibility n3
 n0 view
   n1 link route="" url="https://example.com/one"
     n2 text "one"
@@ -9,6 +10,7 @@ n0 view
 == changed
 op update_text n2 "two"
 op update_text n4 "two"
+op update_accessibility n3
 op update_link_url n1 "https://example.com/two"
 n0 view
   n1 link route="" url="https://example.com/one"

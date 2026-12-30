@@ -43,7 +43,7 @@ One that passes `styles = …` to another component still can't move
 | Batch | What | Waits for |
 |---|---|---|
 | A | 13 Easy components of `idea-ui-layout` | done, but StateMessage, HelpHint and CrumbChevron stay Rust ([gaps](declarative-gaps.md)) |
-| B | 6 Easy components of `idea-ui` | Center, Spacer, Divider and Spinner are done; Stack and Link stay Rust ([gaps](declarative-gaps.md)) |
+| B | 6 Easy components of `idea-ui` | Center, Spacer, Divider, Spinner and Link are done; Stack stays Rust ([gaps](declarative-gaps.md)) |
 | C | Medium: small lowering fixes and value functions | #4240, #4242, #4243, or a `declarative_fn` each |
 | D | Medium in `idea-ui`: sheets that aren't data yet | WP-Y2 (#3908), a touch floor as data, or a per-slot sheet check |
 | E | Medium: a prop or helper type has to change shape | a decision per component |
@@ -112,7 +112,7 @@ rewrite removes every reason.
 | LiveMenuLabel (private) | idea-ui-layout | `overlay/action_menu.rs` | A | 0 / 0 | `needs_signals` | One `rx!` with `unwrap_or_default`, which becomes `if let` / `else`. Its only caller already checks for `Some`. |
 | CrumbChevron (private) | idea-ui-layout | `page/header.rs` | A | 0 / 0 | `code_expression` | One icon, no props. **Look risk:** the glyph colour moves from a closure to a sheet, so the snapshot may differ. |
 | Stack | idea-ui | `components/stack.rs` | B | 671 / 163, struct call | shape only | Six axes on one data sheet, and `children`. Called by struct in `tests/guide_test_example.rs`. |
-| Link | idea-ui | `components/link.rs` | B | 18 / 7 | `shape` | **Stays Rust.** The rewrite matches in every state but one: an action link with a live label gains an `aria-label` that follows it ([gaps](declarative-gaps.md)). Its snapshots are committed. |
+| Link | idea-ui | `components/link.rs` | B | 18 / 7 | done | Declarative. One accepted change: an action link with a live label is now named (`aria-label`, following the label). |
 | Divider | idea-ui | `components/divider.rs` | B | 15 / 11 | shape only | One `axis` prop on one data sheet. The rewrite compiled as declarative without `styles` and `test_id`, which are accepted since. |
 | Spinner | idea-ui | `components/spinner.rs` | B | 15 / 10 | `choice_not_enumerable` | `match size` over two `activity_indicator` nodes. **Behaviour risk:** a live `size` resizes in place today; a `match` rebuilds the node. |
 | Spacer | idea-ui | `components/spacer.rs` | B | 14 / 13 | shape only | One static sheet, no other prop. The rewrite compiled as declarative without `styles`, which is accepted since. |
@@ -290,7 +290,7 @@ is the only one for Grid, FlowLine and six of the eight mail components.
 - **WP-U1:** only Stack, Center, Spacer and Divider are Easy. Card needs
   WP-Y2 for its tone tint, a dependency the WP-U1 row doesn't have. Grid,
   Surface, Typography and List stay Rust.
-- **WP-U2:** only Spinner is Easy; Link stays Rust. Avatar needs WP-Y2 as well
+- **WP-U2:** only Spinner and Link are Easy. Avatar needs WP-Y2 as well
   as Tag. Tag and Chip also need a data form for `Adornment`, which rule 1
   says must stay the prop's type. Alert, Progress, Skeleton, Icon, Image
   and Breadcrumbs stay Rust. `pop_in` isn't a component.

@@ -44,9 +44,9 @@ Renders a styled link: the label text wrapped in the framework's
 `external_link` primitive (a real `<a>` on web, the platform URL opener
 on native), or — with `on_press` — in a `pressable` that runs the action.
 
-label: Reactive < String > = Text("")
+label: :: runtime_core :: Reactive < String > = Text("")
   Link text. `Reactive<String>` — static or live.
-url: Reactive < String > = Text("")
+url: :: runtime_core :: Reactive < String > = Text("")
   Destination URL (`https:`, `mailto:`, `tel:`, …). Ignored when
   `on_press` is set.
 on_press: Option < Rc < dyn Fn() > > = Optional(None)

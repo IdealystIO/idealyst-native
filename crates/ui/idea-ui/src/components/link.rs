@@ -31,8 +31,7 @@
 
 use std::rc::Rc;
 
-use runtime_core::{component, component_styles, Cursor, Element, FontWeight, IdealystSchema, IntoElement, LinkTarget, Reactive, LiveValue};
-
+use runtime_core::{component, component_styles, ui, Cursor, Element, FontWeight, LinkTarget};
 
 use crate::theme::IdeaThemeRef;
 
@@ -89,88 +88,54 @@ component_styles! {
     }
 }
 
-// Reactive-by-default: `#[props]` wraps `url` → `Reactive<String>`; `label` is
-// already reactive. `label` routes to the `text()` sink (live); a live `url`
-// routes to the `external_link` reactive `.url()` setter so the href swaps in
-// place (a `Static` url is set once at construction, no effect).
-#[runtime_core::props(styles = LinkStyles)]
-#[derive(IdealystSchema)]
-pub struct LinkProps {
+/// Renders a styled link: the label text wrapped in the framework's
+/// `external_link` primitive (a real `<a>` on web, the platform URL opener
+/// on native), or — with `on_press` — in a `pressable` that runs the action.
+#[component(declarative)]
+pub fn Link(
     /// Link text. `Reactive<String>` — static or live.
-    #[schema(constraint = "reactive: static String or Signal/rx!")]
     #[prop(example = "Read the docs")]
-    pub label: Reactive<String>,
+    label: String,
     /// Destination URL (`https:`, `mailto:`, `tel:`, …). Ignored when
     /// `on_press` is set.
-    #[schema(constraint = "reactive: static String or Signal/rx!")]
     #[prop(example = "https://example.com")]
-    pub url: Reactive<String>,
+    url: String,
     /// Makes the link an in-app action: pressing it (click, tap, Enter /
     /// Space) runs this instead of opening a URL. It renders as a button
     /// to assistive tech, named by `label`. Default `None` (a URL link).
-    pub on_press: Option<Rc<dyn Fn()>>,
+    on_press: Option<Rc<dyn Fn()>>,
     /// Where a `url` link opens on web: `Auto` (default) opens an
     /// `http(s)` URL in a new tab and keeps `mailto:` / `tel:` / `sms:` in
     /// this one; `SameWindow` or `NewTab` choose for every URL. Server
     /// rendering writes the same. Native ignores it. Read once, at mount.
     #[prop(static)]
-    pub target: LinkTarget,
+    target: LinkTarget,
     /// Optional robot/E2E test id, forwarded to the interactive node (the
     /// `<a>` or the action's pressable). Inert outside a robot build.
-    pub test_id: Option<&'static str>,
-}
-
-impl Default for LinkProps {
-    fn default() -> Self {
-        Self {
-            label: Reactive::Static(String::new()),
-            url: Reactive::Static(String::new()),
-            on_press: None,
-            target: LinkTarget::Auto,
-            test_id: None,
-            styles: Default::default(),
+    #[prop(static)]
+    test_id: Option<&'static str>,
+    /// Per-instance slot overrides — one optional override per slot of [`LinkStyles`], layered over that slot's style on this element (after the theme, every restyle and every state).
+    #[prop(static)]
+    styles: LinkSlotStyles,
+) -> Element {
+    // A live `label` or `url` is written into the same nodes. The action's
+    // accessible name follows its label.
+    ui! {
+        if let Some(press) = on_press {
+            pressable(
+                on_click = press,
+                a11y_label = label,
+                style = LinkStyles::action().overridden(styles.action.as_ref()),
+                test_id = test_id,
+            ) {
+                text(style = LinkStyles::text().set(LinkAction::On).overridden(styles.text.as_ref())) { label }
+            }
+        } else {
+            link(external = url, target = target, test_id = test_id) {
+                text(style = LinkStyles::text().set(LinkAction::Off).overridden(styles.text.as_ref())) { label }
+            }
         }
     }
-}
-
-/// Renders a styled link: the label text wrapped in the framework's
-/// `external_link` primitive (a real `<a>` on web, the platform URL opener
-/// on native), or — with `on_press` — in a `pressable` that runs the action.
-#[component]
-pub fn Link(props: &LinkProps) -> Element {
-    let action = props.on_press.is_some();
-    // `label` routes live to the `text()` sink — a `Signal`/`rx!` re-renders
-    // the link text in place.
-    let text = runtime_core::text(props.label.clone())
-        .with_style(
-            LinkStyles::text().set(LinkAction::from(action)).overridden(props.styles.text.as_ref()),
-        )
-        .into_element();
-
-    if let Some(on_press) = props.on_press.clone() {
-        let node = runtime_core::pressable(vec![text], move || (on_press)())
-            .with_style(LinkStyles::action().overridden(props.styles.action.as_ref()));
-        // Accessible name: a static label names the node explicitly. The
-        // a11y prop bag is plain data, so a LIVE label sets no explicit
-        // name: on web the button's name then follows its text content as
-        // it changes, where a snapshot `aria-label` would override it and
-        // keep announcing "Show 1 archived" after the count moved on.
-        let node = match &props.label.live() {
-            LiveValue::Static(label) => node.a11y_label(label.clone()),
-            LiveValue::Dynamic(_) => node,
-        };
-        let node = with_test_id!(node, props.test_id);
-        return node.into_element();
-    }
-
-    // A live `url` routes to the primitive's reactive `.url()` setter (swaps the
-    // `<a href>` in place); a `Static` url just seeds `external_link` once.
-    let mut node = runtime_core::external_link(props.url.get(), vec![text]).target(props.target);
-    if !props.url.is_static() {
-        let url = props.url.clone();
-        node = node.url(move || url.get());
-    }
-    with_test_id!(node, props.test_id).into_element()
 }
 
 #[cfg(test)]
@@ -178,15 +143,16 @@ mod tests {
     use super::*;
     use crate::test_support::{classify, P};
     use idea_theme::testing::with_test_world;
-    use runtime_core::{resolve_style, Cursor};
+    use runtime_core::{resolve_style, Cursor, IntoElement, Reactive};
     use std::cell::Cell;
 
     fn theme() {
         idea_theme::theme::install_idea_theme(idea_theme::theme::light_theme());
     }
 
-    fn action(label: Reactive<String>, on_press: Rc<dyn Fn()>) -> LinkProps {
-        LinkProps { label, on_press: Some(on_press), ..Default::default() }
+    fn action(label: Reactive<String>, on_press: Rc<dyn Fn()>) -> Element {
+        let on_press = Some(on_press);
+        ui! { Link(label = label, on_press = on_press) }
     }
 
     /// CrewForge's ask: a link that runs an in-app action ("Show 1
@@ -200,7 +166,7 @@ mod tests {
             let pressed = Rc::new(Cell::new(0));
             let count = pressed.clone();
             let props = action(Reactive::Static("Show 1 archived".into()), Rc::new(move || count.set(count.get() + 1)));
-            match classify(Link(&props)) {
+            match classify(props) {
                 P::Pressable { on_click, accessibility, children, .. } => {
                     assert_eq!(accessibility.label.as_deref(), Some("Show 1 archived"));
                     assert_eq!(accessibility.role, None, "the pressable's own (button) role, not a link role");
@@ -213,16 +179,18 @@ mod tests {
         });
     }
 
-    /// A live label sets no explicit accessible name: a snapshot would go
-    /// stale as the text changes, and the content names the button.
+    /// A live label names the action too, and the name follows it: the
+    /// mounted half is `tests/declarative_snapshots.rs`' `link_live`.
     #[test]
-    fn on_press_link_with_a_live_label_leaves_the_name_to_its_content() {
+    fn on_press_link_with_a_live_label_is_named_by_it() {
         with_test_world(|| {
             theme();
             let n = runtime_core::signal(1);
             let props = action(runtime_core::rx!(format!("Show {} archived", n.get())).into(), Rc::new(|| {}));
-            match classify(Link(&props)) {
-                P::Pressable { accessibility, .. } => assert_eq!(accessibility.label, None),
+            match classify(props) {
+                P::Pressable { accessibility, .. } => {
+                    assert_eq!(accessibility.label.as_deref(), Some("Show 1 archived"))
+                }
                 _ => panic!("an on_press Link renders a pressable"),
             }
         });
@@ -235,13 +203,9 @@ mod tests {
     fn url_link_keeps_external_link_and_action_text_is_underlined() {
         with_test_world(|| {
             theme();
-            let url = LinkProps {
-                label: Reactive::Static("Docs".into()),
-                url: Reactive::Static("https://example.com".into()),
-                ..Default::default()
-            };
+            let url = ui! { Link(label = "Docs", url = "https://example.com") };
             assert!(
-                !matches!(classify(Link(&url)), P::Pressable { .. }),
+                !matches!(classify(url), P::Pressable { .. }),
                 "a url Link stays the external_link primitive"
             );
             let url_text = resolve_style(&LinkStyles::text().into_style_application());
@@ -249,7 +213,7 @@ mod tests {
             assert_eq!(url_text.color.as_ref().and_then(|c| c.name()), Some("intent-primary-fg"));
 
             let props = action(Reactive::Static("Undo".into()), Rc::new(|| {}));
-            let P::Pressable { children, .. } = classify(Link(&props)) else { panic!("pressable") };
+            let P::Pressable { children, .. } = classify(props) else { panic!("pressable") };
             let text = match classify(children.into_iter().next().unwrap()) {
                 P::Text { style, .. } => style.expect("styled text").resolve(),
                 _ => panic!("the label is a text node"),

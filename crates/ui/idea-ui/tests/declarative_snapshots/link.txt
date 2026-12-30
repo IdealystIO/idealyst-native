@@ -95,7 +95,7 @@
 
 == an action with a live label
 <div data-iv="">
-  <div role="button" tabindex="0" data-iv="">
+  <div role="button" tabindex="0" aria-label="Show 1 archived" data-iv="">
     | & { background: transparent; border-top-left-radius: var(--radius-sm, 4px); border-top-right-radius: var(--radius-sm, 4px); border-bottom-left-radius: var(--radius-sm, 4px); border-bottom-right-radius: var(--radius-sm, 4px); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; cursor: pointer; transition: background 120ms ease-out }
     | &:focus-visible:not([disabled]) { outline:none; background: var(--intent-primary-soft-bg, #eef2ff) }
     <span>

@@ -87,6 +87,13 @@ releases.
   changes. `Link` was tried and stays Rust
   ([why](docs/declarative-gaps.md)).
 
+- **`Link` is declarative, and an action link with a live label is named by
+  it** (`idea-ui`, in the major below). `ui!` calls are unchanged; the
+  function takes its props as parameters, so `Link(&LinkProps { .. })` no
+  longer compiles (`LinkProps` is still there, generated). An `on_press`
+  link whose `label` is live now sets `aria-label`, updated with the label,
+  as a static label always did; before, the name came from its text.
+
 - **`Center`, `Spacer`, `Divider` and `Spinner` are declarative** (`idea-ui`
   major; #3887, #3888). The design tools can read them as data. Their look and
   `ui!` calls are unchanged. Each function now takes its props as parameters,

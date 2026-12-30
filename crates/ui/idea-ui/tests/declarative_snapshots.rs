@@ -125,8 +125,10 @@ fn spinner() {
     );
 }
 
-/// Link is still Rust (docs/declarative-gaps.md): these are what its rewrite
-/// has to match.
+/// One look change since the text was first written: an action with a live
+/// label is now named (`aria-label`, following the label), as one with a
+/// static label always was. The Rust component left it unnamed because the
+/// name could not follow. `link_live.txt` shows the name being updated.
 #[test]
 fn link() {
     fn noop() -> Option<Rc<dyn Fn()>> {
