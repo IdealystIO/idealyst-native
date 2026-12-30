@@ -67,7 +67,17 @@ class Arms(unittest.TestCase):
             self.assertIn("--strict-mcp-config", claude)
             for name, spec in servers.items():
                 for key, value in spec.items():
-                    self.assertIn(f"mcp_servers.{name}.{key}={json.dumps(value)}", codex)
+                    if isinstance(value, dict):
+                        for inner, item in value.items():
+                            self.assertIn(f"mcp_servers.{name}.{key}.{inner}={json.dumps(item)}", codex)
+                    else:
+                        self.assertIn(f"mcp_servers.{name}.{key}={json.dumps(value)}", codex)
+
+    def test_design_mcp_never_opens_a_browser_in_a_run(self):
+        servers, task = inputs("/project", "design", "Make it.")
+        self.assertEqual(servers["design"]["env"], {"DESIGN_MCP_OPEN": "off"})
+        codex = command("codex", "gpt-test", servers, task)
+        self.assertIn('mcp_servers.design.env.DESIGN_MCP_OPEN="off"', codex)
 
     def test_codex_design_mcp_inherits_container_rust_toolchain(self):
         servers, task = inputs("/project", "design", "Make it.")

@@ -43,7 +43,12 @@ def inputs(project, mode, prompt, lint_gate=False):
     servers = {"idealyst": {"command": "idealyst", "args": ["mcp"]}}
     preamble = "idealyst MCP available, use it."
     if mode == "design":
-        servers["design"] = {"command": "design-mcp", "args": ["--project", str(project)]}
+        # A run has no one to watch the live preview, and the container no
+        # browser: DESIGN_MCP_OPEN=off keeps design-mcp from trying to open
+        # it (an older design-mcp ignores the variable; it would refuse an
+        # unknown --no-open).
+        servers["design"] = {"command": "design-mcp", "args": ["--project", str(project)],
+                             "env": {"DESIGN_MCP_OPEN": "off"}}
         preamble = "idealyst and design MCPs available, use them."
     task = preamble + "\n\n" + prompt.strip()
     if lint_gate:
@@ -67,7 +72,10 @@ def command(agent, model, servers, task, reasoning=None):
             # Project discovery runs cargo metadata in the MCP child process.
             config["env_vars"] = ["CARGO_HOME", "RUSTUP_HOME"]
         for key, value in config.items():
-            args.extend(["-c", f"mcp_servers.{name}.{key}={json.dumps(value)}"])
+            # A table goes key by key: a JSON object isn't a TOML value.
+            for path, item in (value.items() if isinstance(value, dict) else [(None, value)]):
+                key_path = f"{key}.{path}" if path else key
+                args.extend(["-c", f"mcp_servers.{name}.{key_path}={json.dumps(item)}"])
     return args + [task]
 
 
