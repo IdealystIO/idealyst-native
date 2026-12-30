@@ -8057,6 +8057,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **The drawer's colour runs through the safe areas** (`idea-ui-nav` minor,
+  `idea-ui-layout` patch, `mcp-catalog` patch; #3948). A `Raised` `AppFrame`
+  sidebar stopped at the safe area and left lighter bands under the status bar
+  and over the home indicator. `AppShell` takes the panel's colour as the new
+  `panel_background` prop (default `SurfaceColor::Surface`) and `AppFrame`
+  passes its surface's colour. A custom sidebar with its own colour names it
+  there.
+
 - **Text in a new design project no longer draws wrapped lines on top of each
   other** (`design-mcp`). The starter theme set `type-body-line` to 1.45, but
   `line_height` is in points; it is now 22. Only newly written starter themes

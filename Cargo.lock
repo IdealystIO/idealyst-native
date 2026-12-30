@@ -6857,7 +6857,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-layout"
-version = "14.0.0"
+version = "14.0.1"
 dependencies = [
  "host-mock",
  "icons-lucide",
@@ -6882,7 +6882,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-nav"
-version = "32.0.0"
+version = "32.1.0"
 dependencies = [
  "host-mock",
  "idea-theme",
@@ -8147,7 +8147,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-catalog"
-version = "5.1.0"
+version = "5.1.1"
 dependencies = [
  "catalog-scan",
  "inventory",
