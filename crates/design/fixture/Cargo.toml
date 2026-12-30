@@ -3,7 +3,7 @@ name = "design-fixture"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
-description = "The design model's proof: a settings screen designed as a model, generated, and compiled in a small app with its own brand and one project component."
+description = "The design crates' proof: format-3 definitions, the modules design-mcp generates from them, compiled and rendered."
 # A test fixture for the design crates; never published.
 publish = false
 
@@ -13,35 +13,19 @@ runtime-core = { workspace = true, features = ["async-driver"] }
 # `::runtime_vocabulary::glue::…` paths.
 runtime-vocabulary = { workspace = true }
 idea-ui = { workspace = true }
-idea-ui-layout = { workspace = true }
 # Generated format-3 modules name icons by their pack constant (`icons_lucide::X`).
 icons-lucide = { workspace = true }
 
 [dev-dependencies]
-mcp-design-server = { workspace = true }
 design-mcp = { workspace = true }
-# The proof: check, preview and regenerate the model in-process, then
-# render the compiled screen and lint it.
+# The format-3 round trip (tests/round_trip.rs): check, generate, parse, lower.
 design-model = { workspace = true }
-design-rules = { workspace = true }
 design-codegen = { workspace = true }
-design-host = { workspace = true }
 backend-ssr = { workspace = true }
-runtime-shared = { workspace = true }
-lint = { workspace = true }
 # Drives the generated screen's controls (typing, pressing) in process.
 host-mock = { path = "../../dev/host-mock" }
 serde_json = { workspace = true }
-# The format-3 round trip (tests/round_trip.rs): generate, parse, lower.
 design-manifest = { workspace = true, features = ["generate"] }
 runtime-macros-declarative = { workspace = true }
 syn = { workspace = true }
 proc-macro2 = { workspace = true }
-
-[features]
-# Run the annotated functions in process in the fixture.
-default = ["server"]
-server = ["server/server"]
-
-[dependencies.server]
-workspace = true

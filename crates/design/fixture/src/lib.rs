@@ -1,17 +1,9 @@
-//! A small app the design model is proven on (`docs/proposals/design-mcp.md`
-//! §8, phase 1): its theme (`brand`), one project component (`charts`),
-//! and a settings screen designed as a model (`design/settings.screen.json`)
-//! and generated into `design::settings_screen`, with its hand-written
-//! slots beside it.
+//! The crate the design tools are proven on: the format-3 definitions
+//! under `v3/design/`, the modules design-mcp generates from them, and the
+//! functions those definitions call.
 
 pub mod action;
 pub mod actions;
-pub mod brand;
-pub mod charts;
-pub mod tiles;
-pub mod design;
-pub mod fixed_tile;
-pub mod directory;
 
 /// The format-3 modules design-mcp generates from `v3/design/`
 /// (`tests/round_trip.rs` keeps them current and checks what they hold).

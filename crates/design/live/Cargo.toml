@@ -3,7 +3,7 @@ name = "design-live"
 version = "5.0.0"
 edition.workspace = true
 license.workspace = true
-description = "Renders a design model live in an app, on any backend: real state, the model's closed actions, each node tagged with its model id and patched by id when a new revision arrives. Also the walker design-host renders previews with."
+description = "Draws a format-3 design live in an app, on any backend: a declarative definition as framework primitives, patched by node id when a new revision arrives. Also the interpreter design-host renders previews with."
 
 [features]
 # Native design hosts link the preview factories. A live-only build
@@ -27,11 +27,7 @@ design-manifest = { workspace = true }
 # `StyleRules` through its serde form, the same derives the manifest traced
 # its shapes from, so every property and variant converts with no table.
 runtime-shared = { workspace = true, features = ["remote-serde"] }
-# `toast` runs idea-ui's `push_toast`.
-idea-ui = { workspace = true }
 serde_json = { workspace = true }
-
-idea-ui-layout = { workspace = true }
 
 [dev-dependencies]
 host-mock = { path = "../../dev/host-mock" }
@@ -43,6 +39,3 @@ runtime-vocabulary = { workspace = true, features = ["robot"] }
 # Path-only: design-host depends on design-live, so a versioned dev-dep
 # would make a publish-order cycle; cargo strips path-only dev-deps.
 design-host = { path = "../host" }
-
-[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-render-wgpu = { workspace = true, features = ["headless", "robot"] }

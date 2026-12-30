@@ -48,11 +48,9 @@
 //!   name). The import rules (sniffing, names, dedupe, only under
 //!   `assets/`) are [`design_mcp::assets`]'s.
 //! - `/live/events?path=<file>`: a `text/event-stream`. A `revision` event's
-//!   data is `{"revision", "path", "source"}`, where `source` is the upload
-//!   [`DesignService::stock_source`] builds (what `design_preview` draws) for
-//!   a format-2 file, or [`source3`]'s format-3 upload for a format-3 one
-//!   (`"format": 3`: the definition, the components it places, the token
-//!   set, the themes and the manifest). A
+//!   data is `{"revision", "path", "source"}`, where `source` is [`source3`]'s
+//!   upload (what `design_preview` draws: the definition, the components it
+//!   places, the token set, the themes and the manifest). A
 //!   `problem` event's data is `{"revision", "path", "error"}`: why the files
 //!   can't be drawn now (unreadable JSON, a missing screen, a failed check),
 //!   with `problems`, the same findings as records
@@ -74,8 +72,8 @@
 //! and retries once.
 //!
 //! Each event stream polls the modification time and length of the files
-//! its design reads ([`DesignService::source_files`]; for format 3 every
-//! JSON file under `design/`, [`source_files3`]), so an edit is seen
+//! its design reads (every JSON file under `design/`, [`source_files3`]), so
+//! an edit is seen
 //! whether `design_edit` or another editor wrote it. Polling needs no
 //! platform watcher and costs one `stat` per file per [`POLL`]; a design
 //! is a handful of files.
@@ -386,10 +384,7 @@ impl Watch {
     pub(crate) fn poll(&mut self) -> Option<(&'static str, String)> {
         // Stamp before reading: a write that lands during the read changes
         // the stamp again, so the next poll reads it.
-        let files = match self.service.stock_root() {
-            Ok(root) if is_format3(&root.join(&self.path)) => source_files3(&root, &self.path),
-            _ => self.service.source_files(&self.path),
-        };
+        let files = self.service.stock_root().map(|root| source_files3(&root, &self.path)).unwrap_or_default();
         let now = stamp(&files);
         if self.sent.is_some() {
             if now == self.seen {
@@ -444,44 +439,14 @@ fn snapshot(service: &DesignService, path: &str) -> Result<String, Refusal> {
     if path.is_empty() {
         return Err(Refusal::file("file", path, "no design file chosen"));
     }
-    if service.file(path).is_ok_and(|f| !f.exists()) {
+    // Refused before anything reads it: a path outside `--project` must not
+    // be opened, even to say what is wrong with it.
+    let file = service.file(path).map_err(|e| Refusal::file("file", path, format!("{e:#}")))?;
+    if !file.exists() {
         return Err(Refusal::file("missing", path, format!("{path} no longer exists (deleted or moved)")));
     }
-    if let Ok(root) = service.stock_root() {
-        if is_format3(&root.join(path)) {
-            return upload3(&root, path, &catalogued(service), Some(SEAT));
-        }
-    }
-    let source = service.stock_source(path, false).map_err(|e| broken(service, path, format!("{e:#}")))?;
-    let vocab = service.stock_vocab().map_err(|e| Refusal::file("kit", path, format!("{e:#}")))?;
-    let (app, models) = stock::open(&source).map_err(|e| Refusal::file("check", path, e))?;
-    for (i, model) in models.iter().enumerate() {
-        if let Err(e) = stock::check(model, &vocab, false, &Default::default()) {
-            let file = app.as_ref().map_or(path, |a| a.routes[i].screen.as_str());
-            return Err(Refusal::file("check", file, format!("{file}: {e}")));
-        }
-    }
-    Ok(source)
-}
-
-/// A format-2 path's refusal, placed by line and column when the file isn't
-/// JSON.
-fn broken(service: &DesignService, path: &str, error: String) -> Refusal {
-    let problem = match service.stock_root() {
-        Ok(root) if service.file(path).is_ok() => format3::unreadable(&root, path, &error),
-        _ => Problem::file_error("file", path, error.clone()),
-    };
-    Refusal { error, problems: vec![problem] }
-}
-
-/// Whether `file` is a format-3 design (`"format": 3`). A file that doesn't
-/// read as JSON isn't: the format-2 path reports it as unreadable, and the
-/// next save that fixes it is read again.
-pub(crate) fn is_format3(file: &Path) -> bool {
-    std::fs::read_to_string(file)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Json>(&t).ok())
-        .is_some_and(|v| v.get("format").and_then(Json::as_u64) == Some(u64::from(design_model::v3::FORMAT_3)))
+    let root = service.stock_root().map_err(|e| Refusal::file("file", path, format!("{e:#}")))?;
+    upload3(&root, path, &catalogued(service), Some(SEAT))
 }
 
 /// What a format-3 definition may use from compiled Rust: the stock
@@ -496,8 +461,7 @@ fn catalogued(service: &DesignService) -> Catalogued {
 /// themes, wherever they are under it), and `path` itself, listed even
 /// while it is missing so its arrival is noticed.
 pub(crate) fn source_files3(root: &Path, path: &str) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    json_files(root, &root.join(design_mcp::format3::DESIGN_DIR), 0, &mut found);
+    let found = design_dir_files(root);
     let mut files: Vec<PathBuf> = found.into_iter().map(|(_, file, _)| file).collect();
     let own = root.join(path);
     if !files.contains(&own) {
@@ -677,6 +641,15 @@ fn field_order(def: &design_model::v3::Definition) -> Json {
     Json::Object(def.props.iter().map(|p| (p.name.clone(), of(&p.ty))).filter(|(_, order)| !order.is_null()).collect())
 }
 
+/// The JSON files under the project's `design/` directory, where every
+/// design file lives: a JSON file elsewhere in the project is not one, so
+/// nothing lists or watches it.
+fn design_dir_files(root: &Path) -> Vec<(String, PathBuf, Stamp)> {
+    let mut found = Vec::new();
+    json_files(root, &root.join(design_mcp::format3::DESIGN_DIR), 0, &mut found);
+    found
+}
+
 /// The JSON files under `dir` a design could be (`target`, `node_modules`
 /// and hidden directories skipped), as (relative path, file, stamp).
 fn json_files(root: &Path, dir: &Path, depth: usize, found: &mut Vec<(String, PathBuf, Stamp)>) {
@@ -729,8 +702,7 @@ fn model_kind(file: &Path) -> Option<String> {
 /// The design files under `root`, as (relative path, file): what an image
 /// listing looks through for the nodes that use each image.
 pub(crate) fn design_files(root: &Path) -> Vec<(String, PathBuf)> {
-    let mut files = Vec::new();
-    json_files(root, root, 0, &mut files);
+    let files = design_dir_files(root);
     files.into_iter().filter(|(_, file, _)| model_kind(file).is_some()).map(|(relative, file, _)| (relative, file)).collect()
 }
 
@@ -762,7 +734,8 @@ fn listing(root: &Path, kinds: &Kinds, catalogued: &Catalogued) -> (Vec<Json>, V
         let problems = if project.files.contains_key(path) {
             Some(format3::check(&project, path, catalogued).problems)
         } else {
-            // A file that isn't JSON; a format-1 or 2 design has no check.
+            // A file that isn't JSON. A retired format-1 or 2 design is not
+            // loaded, so it has no check.
             value.is_none().then(|| vec![format3::unreadable(root, path, "not JSON")])
         };
         if let Some(problems) = problems {
@@ -829,8 +802,7 @@ fn token_groups(set: &design_model::v3::TokenSet) -> Json {
 type Kinds = std::collections::BTreeMap<String, (Stamp, Option<String>)>;
 
 fn list_models(root: &Path, found: &mut Vec<Json>) {
-    let mut files = Vec::new();
-    json_files(root, root, 0, &mut files);
+    let files = design_dir_files(root);
     for (relative, file, _) in files {
         if let Some(kind) = model_kind(&file) {
             found.push(json!({"path": relative, "kind": kind}));
@@ -895,8 +867,7 @@ impl ProjectWatch {
 
     fn scan_models(&mut self) -> Option<(&'static str, String)> {
         let root = self.root.as_ref()?;
-        let mut files = Vec::new();
-        json_files(root, root, 0, &mut files);
+        let files = design_dir_files(root);
         let mut next = std::collections::BTreeMap::new();
         let mut written = Vec::new();
         for (relative, file, stamp) in files {
@@ -1073,21 +1044,17 @@ pub(crate) mod tests {
     use std::net::TcpStream;
 
     fn kit_vocabulary() -> design_model::Vocabulary {
-        let mut v = design_model::Vocabulary::parse(include_str!("../../live/web/tests/settings.vocabulary.json")).unwrap();
+        let mut v = design_model::Vocabulary::default();
         v.crates.insert("idea_ui".into(), stock::KIT.into());
         v
     }
 
-    /// design-host's settings fixture, targeted at the installed kit.
+    /// A format-3 screen showing `title`, named after it: an app's screens
+    /// each generate their own module.
     fn settings(title: &str) -> String {
-        let mut model: Json = serde_json::from_str(include_str!("../../host/tests/fixtures/settings_kit.screen.json")).unwrap();
-        model["format"] = json!(2);
-        model["kit"] = json!(stock::KIT);
-        // Distinct names: an app's screens each generate their own module.
-        model["name"] = json!(format!("{}Screen", title.replace(' ', "")));
-        let text = model.to_string();
-        assert!(text.contains("\"Settings\""), "the fixture's title");
-        text.replacen("\"Settings\"", &format!("{title:?}"), 1)
+        json!({"format":3,"kind":"screen","name":format!("{}Screen", title.replace(' ', "")),"body":[
+            {"id":"title","c":"text","props":{"content":{"text":title}}}]})
+        .to_string()
     }
 
     struct Project {
@@ -1197,9 +1164,10 @@ pub(crate) mod tests {
         }
     }
 
-    fn saved_models(event: &Json) -> Vec<String> {
-        let (_, models) = stock::open(event["source"].as_str().unwrap()).unwrap();
-        models.iter().map(|m| m.save()).collect()
+    /// The title [`settings`] gave the screen at `path` in this revision.
+    fn title(event: &Json, path: &str) -> String {
+        let text = &upload(event)["definitions"][path]["body"][0]["props"]["content"]["text"];
+        text.as_str().unwrap_or_else(|| panic!("a title in {path}: {event}")).to_owned()
     }
 
     #[test]
@@ -1210,13 +1178,13 @@ pub(crate) mod tests {
         assert_eq!(name, "revision");
         assert_eq!(first["revision"], 1);
         assert_eq!(first["path"], "design/settings.screen.json");
-        assert!(saved_models(&first)[0].contains("\"Settings\""));
+        assert_eq!(title(&first, "design/settings.screen.json"), "Settings");
 
         project.write("design/settings.screen.json", &settings("Preferences"));
         let (name, second) = read_event(&mut events)?;
         assert_eq!(name, "revision");
         assert_eq!(second["revision"], 2);
-        assert!(saved_models(&second)[0].contains("\"Preferences\""));
+        assert_eq!(title(&second, "design/settings.screen.json"), "Preferences");
         Ok(())
     }
 
@@ -1454,7 +1422,7 @@ pub(crate) mod tests {
 
     #[test]
     fn serve_assembles_an_app_from_its_route_screens() -> Result<()> {
-        let app = json!({"format":2,"kit":stock::KIT,"kind":"app","name":"Workspace","navigator":"swap","routes":[
+        let app = json!({"format":3,"kind":"app","name":"Workspace","navigator":"swap","routes":[
             {"id":"general","path":"/","label":"General","screen":"design/general.screen.json"},
             {"id":"alerts","path":"/alerts","label":"Alerts","screen":"design/alerts.screen.json"}]});
         let project = Project::new(&[
@@ -1467,17 +1435,16 @@ pub(crate) mod tests {
         assert_eq!(name, "revision", "{first}");
         // The same upload design_preview builds: the app, and each screen
         // under its route's screen path.
-        let source: Json = serde_json::from_str(first["source"].as_str().unwrap())?;
+        let source = upload(&first);
         assert_eq!(source["app"]["name"], "Workspace");
-        assert!(source["screens"]["design/alerts.screen.json"].is_object());
-        let titles = saved_models(&first);
-        assert!(titles[0].contains("\"General\"") && titles[1].contains("\"Alerts\""));
+        assert_eq!(title(&first, "design/general.screen.json"), "General");
+        assert_eq!(title(&first, "design/alerts.screen.json"), "Alerts");
 
         // A screen the app names is watched as well as the app file.
         project.write("design/alerts.screen.json", &settings("Notifications"));
         let (name, second) = read_event(&mut events)?;
         assert_eq!(name, "revision");
-        assert!(saved_models(&second)[1].contains("\"Notifications\""));
+        assert_eq!(title(&second, "design/alerts.screen.json"), "Notifications");
         Ok(())
     }
 
@@ -1487,23 +1454,24 @@ pub(crate) mod tests {
         let mut events = project.events("design/settings.screen.json");
         assert_eq!(read_event(&mut events)?.0, "revision");
 
-        project.write("design/settings.screen.json", "{\"format\":2,");
+        project.write("design/settings.screen.json", "{\"format\":3,");
         let (name, problem) = read_event(&mut events)?;
         assert_eq!(name, "problem");
         assert_eq!(problem["revision"], 2);
         assert!(problem["error"].as_str().unwrap().contains("design/settings.screen.json"), "{problem}");
 
         // A check failure is a problem too, named by file.
-        let unknown = settings("Settings").replacen("idea_ui::Switch", "idea_ui::Swtich", 1);
+        let unknown = settings("Settings").replacen("\"c\":\"text\"", "\"c\":\"txet\"", 1);
+        assert!(unknown.contains("txet"));
         project.write("design/settings.screen.json", &unknown);
         let (name, problem) = read_event(&mut events)?;
         assert_eq!(name, "problem", "{problem}");
-        assert!(problem["error"].as_str().unwrap().contains("design/settings.screen.json:"), "{problem}");
+        assert_eq!(problem["problems"][0]["file"], "design/settings.screen.json", "{problem}");
 
         project.write("design/settings.screen.json", &settings("Fixed"));
         let (name, fixed) = read_event(&mut events)?;
         assert_eq!(name, "revision");
-        assert!(saved_models(&fixed)[0].contains("\"Fixed\""));
+        assert_eq!(title(&fixed, "design/settings.screen.json"), "Fixed");
 
         // A deleted file says so, without an OS error or an absolute path.
         std::fs::remove_file(project.dir.path().join("design/settings.screen.json"))?;
@@ -1553,7 +1521,8 @@ pub(crate) mod tests {
     #[test]
     fn s1_a_list_entry_carries_name_format_errors_and_revision() -> Result<()> {
         let mut files = showcase();
-        files.push(("design/old.screen.json", settings("Old")));
+        // A retired format-2 file stays listed, without a check.
+        files.push(("design/old.screen.json", json!({"format":2,"kind":"screen","name":"Old"}).to_string()));
         let project = Project::new(&files);
         let mut events = project.events_at("/live/project");
         let first = read_named(&mut events, "models")?;
@@ -1720,10 +1689,31 @@ pub(crate) mod tests {
         assert_eq!(third["written"], json!(["design/settings.screen.json"]));
 
         // A save that breaks a design keeps it in the list, marked.
-        project.write("design/settings.screen.json", "{\"format\":2,");
+        project.write("design/settings.screen.json", "{\"format\":3,");
         let broken = read_named(&mut events, "models")?;
         let entry = find(&broken["models"], "design/settings.screen.json");
         assert_eq!((entry["kind"].clone(), entry["errors"].clone()), (json!("unreadable"), json!(1)), "{broken}");
+        Ok(())
+    }
+
+    /// LumiTask #4147 bug 12: the studio listed `*.screen.json` files
+    /// anywhere in the project, so fixtures and build output sat beside the
+    /// project's designs. Only `design/` is listed.
+    #[test]
+    fn regression_studio_lists_only_design_dir() -> Result<()> {
+        let project = Project::new(&[
+            ("design/settings.screen.json", settings("Settings")),
+            ("tests/fixtures/other.screen.json", settings("Other")),
+            ("stray.app.json", "{\"format\":3,".into()),
+        ]);
+        let mut events = project.events_at("/live/project");
+        let first = read_named(&mut events, "models")?;
+        let paths: Vec<_> = first["models"].as_array().unwrap().iter().map(|m| m["path"].clone()).collect();
+        assert_eq!(paths, [json!("design/settings.screen.json")], "{first}");
+
+        let mut list = String::new();
+        project.request("/live", None).read_to_string(&mut list).ok();
+        assert!(list.contains("design/settings.screen.json") && !list.contains("other.screen.json") && !list.contains("stray.app.json"), "{list}");
         Ok(())
     }
 

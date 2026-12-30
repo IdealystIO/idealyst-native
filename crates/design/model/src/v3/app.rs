@@ -1,6 +1,5 @@
 //! The format-3 app file (docs/specs/3868-design-primitives.md §5.1): the
-//! routes and navigator as format 2 has them, plus the project's token set
-//! and themes. A route's `screen` is a format-3 definition of kind
+//! routes and navigator, plus the project's token set and themes. A route's `screen` is a format-3 definition of kind
 //! `screen`; the app names its themes and which one it starts with.
 //!
 //! ```json
@@ -13,8 +12,7 @@
 //!
 //! `themes` are files; `default_theme` is a theme's `name` (the name
 //! `extends` uses too). Without `default_theme` the app starts in its
-//! first listed theme. The format-2 app (`crate::app`) stays as it is until
-//! format 2 is removed (§11.3).
+//! first listed theme.
 
 use std::collections::BTreeSet;
 

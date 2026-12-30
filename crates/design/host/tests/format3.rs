@@ -150,9 +150,6 @@ fn project_host_render_refuses_what_it_cant_draw() {
     let mut broken: Json = serde_json::from_str(&app_upload()).unwrap();
     broken["definitions"].as_object_mut().unwrap().remove("app::Tabs");
     refused(v3::Request { source: broken.to_string(), ..Default::default() }, "app::Tabs");
-    let probe: RenderRequest = serde_json::from_value(json!({"width": 390, "theme": "probe"})).unwrap();
-    let e = v3::render(&v3::Request { source: app_upload(), ..Default::default() }, &probe, no_theme).unwrap_err();
-    assert!(e.message.contains("probe"), "{e:?}");
 }
 
 fn config() -> HostConfig {
@@ -172,10 +169,8 @@ fn project_host_render_op_takes_a_format3_source() {
     assert!(ok["ok"]["text"].as_str().unwrap().contains("About the demo library"), "{ok}");
     assert_eq!(ok["ok"]["showing"], json!({"theme": "brand", "mode": "dark"}));
 
-    let both = handle(json!({"id": 8, "op": "render", "source": app_upload(), "model": {}, "request": {"width": 390}}));
-    assert!(both["error"].as_str().unwrap().contains("not both"), "{both}");
     let neither = handle(json!({"id": 9, "op": "render", "request": {"width": 390}}));
-    assert!(neither["error"].as_str().unwrap().contains("format-2 `model` or a format-3 `source`"), "{neither}");
+    assert!(neither["error"].as_str().unwrap().contains("missing field `source`"), "{neither}");
     let format2 = handle(json!({"id": 10, "op": "render", "source": "{\"format\": 2}", "request": {"width": 390}}));
     assert!(format2["error"].as_str().unwrap().contains("isn't a format-3 upload"), "{format2}");
 }

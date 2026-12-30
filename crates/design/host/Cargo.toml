@@ -3,7 +3,7 @@ name = "design-host"
 version = "7.0.0"
 edition.workspace = true
 license.workspace = true
-description = "The design model's preview host: renders a model with the project's real components and theme over SSR, serves the project's vocabulary, and spells prop values as ui! code."
+description = "The design preview host: renders a format-3 design with the project's real components over SSR and serves the project's vocabulary."
 
 [dependencies]
 # `previews` (with the catalog it implies) is the point of a host build:
@@ -12,11 +12,9 @@ description = "The design model's preview host: renders a model with the project
 # and release builds of an app never depend on this crate.
 runtime-core = { workspace = true, features = ["previews"] }
 runtime-shared = { workspace = true }
-# The `ui!` emission spells absolute `::runtime_vocabulary::glue::…` paths.
-runtime-vocabulary = { workspace = true }
 backend-ssr = { workspace = true }
 design-model = { workspace = true }
-# The walker that builds a model's nodes, shared with live designs in apps.
+# The interpreter that draws a design, shared with live designs in apps.
 design-live = { workspace = true, features = ["previews"] }
 # A format-3 render (`src/v3.rs`) reads the manifest its upload carries.
 design-manifest = { workspace = true }
@@ -33,6 +31,3 @@ idea-ui-layout = { workspace = true, features = ["previews"] }
 [dev-dependencies]
 # `tests/format3.rs` builds the manifest a format-3 upload carries.
 design-manifest = { workspace = true, features = ["generate"] }
-
-[build-dependencies]
-design-codegen = { workspace = true }

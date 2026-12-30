@@ -155,7 +155,6 @@ async fn format_3_new_vocabulary_edit_check_and_get() -> Result<()> {
 #[tokio::test]
 async fn regression_format_2_files_are_refused_by_new_edit_check_and_get() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    // Inline, not the fixture: the format-2 fixture goes with format 2.
     let before = r#"{"format": 2, "kit": "32.2.0", "kind": "screen", "name": "Settings", "tree": {"id": "page", "c": "idea_ui_layout::Page"}}"#;
     std::fs::write(dir.path().join("settings.json"), before)?;
     let client = serve(dir.path()).await?;
@@ -181,10 +180,8 @@ async fn design_preview_takes_format_3_and_names_what_it_refuses() -> Result<()>
     let client = serve(dir.path()).await?;
     let (text, error) = call(&client, "design_new", json!({"name": "Home"})).await?;
     assert!(!error, "{text}");
-    // The format-3 branch reads the mode from `theme`: format 2's probe and
-    // an unknown mode are refused by name, before any browser starts.
-    let (text, error) = call(&client, "design_preview", json!({"path": "design/home.screen.json", "theme": "probe"})).await?;
-    assert!(error && text.contains("format 2"), "{text}");
+    // The mode comes from `theme`: an unknown one is refused by name, before
+    // any browser starts.
     let (text, error) = call(&client, "design_preview", json!({"path": "design/home.screen.json", "theme": "sepia"})).await?;
     assert!(error && text.contains("light, dark or system"), "{text}");
     client.cancel().await?;
@@ -213,13 +210,13 @@ async fn regression_broken_cargo_still_completes_the_handshake() -> Result<()> {
         cmd.env("DESIGN_MCP_PREVIEW", "off");
         cmd.arg("--project-host")
             .arg("--project")
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../fixture"))
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../fixture/v3"))
             .env("PATH", &dir);
         let client = ().serve(TokioChildProcess::new(cmd)?).await.context("design-mcp handshake")?;
         let result = client
             .call_tool(
                 CallToolRequestParams::new("design_get").with_arguments(
-                    json!({"path": "design/members.screen.json"})
+                    json!({"path": "design/home.screen.json"})
                         .as_object()
                         .unwrap()
                         .clone(),

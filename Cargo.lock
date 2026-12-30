@@ -3629,24 +3629,17 @@ version = "0.1.0"
 dependencies = [
  "backend-ssr",
  "design-codegen",
- "design-host",
  "design-manifest",
  "design-mcp",
  "design-model",
- "design-rules",
  "host-mock",
  "icons-lucide",
  "idea-ui",
- "idea-ui-layout",
- "lint",
- "mcp-design-server",
  "proc-macro2",
  "runtime-core",
  "runtime-macros-declarative",
- "runtime-shared",
  "runtime-vocabulary",
  "serde_json",
- "server",
  "syn 2.0.117",
 ]
 
@@ -3655,7 +3648,6 @@ name = "design-host"
 version = "7.0.0"
 dependencies = [
  "backend-ssr",
- "design-codegen",
  "design-live",
  "design-manifest",
  "design-model",
@@ -3664,7 +3656,6 @@ dependencies = [
  "proc-macro2",
  "runtime-core",
  "runtime-shared",
- "runtime-vocabulary",
  "serde",
  "serde_json",
  "syn 2.0.117",
@@ -3680,35 +3671,12 @@ dependencies = [
  "design-model",
  "host-mock",
  "icons-lucide",
- "idea-ui",
- "idea-ui-layout",
- "render-wgpu",
  "runtime-core",
  "runtime-scene",
  "runtime-shared",
  "runtime-vocabulary",
  "runtime-world",
  "serde_json",
-]
-
-[[package]]
-name = "design-live-web"
-version = "0.1.0"
-dependencies = [
- "backend-web",
- "design-host",
- "design-live",
- "design-model",
- "idea-ui",
- "idea-ui-layout",
- "js-sys",
- "runtime-core",
- "runtime-shared",
- "runtime-vocabulary",
- "serde_json",
- "wasm-bindgen",
- "wasm-bindgen-test",
- "web-glue",
 ]
 
 [[package]]
@@ -3731,10 +3699,8 @@ dependencies = [
  "design-codegen",
  "design-manifest",
  "design-model",
- "design-rules",
  "getrandom 0.3.4",
  "imagesize 0.13.0",
- "lint",
  "mcp-design-server",
  "mcp-server",
  "png 0.18.1",
@@ -3764,7 +3730,6 @@ dependencies = [
 name = "design-preview"
 version = "1.5.2"
 dependencies = [
- "design-codegen",
  "design-host",
  "design-live",
  "design-manifest",
@@ -3782,14 +3747,6 @@ dependencies = [
  "serde",
  "serde_json",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "design-rules"
-version = "7.0.0"
-dependencies = [
- "design-model",
- "serde_json",
 ]
 
 [[package]]

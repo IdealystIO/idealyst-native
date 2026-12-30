@@ -384,33 +384,6 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn fixture(name: &str) -> Json {
-        serde_json::from_str(
-            &std::fs::read_to_string(format!("../fixture/design/{name}.json")).unwrap(),
-        )
-        .unwrap()
-    }
-    fn click(b: &mut Browser, label: &str) -> Result<String> {
-        let xy = b.evaluate(&format!(
-            r#"(()=>{{
-            const d=document.querySelector('iframe').contentDocument
-            const e=[...d.querySelectorAll('[aria-label]')].find(e=>e.getAttribute('aria-label')==={label:?}) ||
-                [...d.querySelectorAll('*')].reverse().find(e=>e.textContent.trim()==={label:?})
-            if(!e)throw Error(d.body.innerText)
-            e.scrollIntoView({{block:'center'}})
-            const r=e.getBoundingClientRect()
-            return [r.x+r.width/2,r.y+r.height/2]
-        }})()"#
-        ))?;
-        for kind in ["mousePressed", "mouseReleased"] {
-            b.call(
-                "Input.dispatchMouseEvent",
-                json!({"type":kind,"button":"left","clickCount":1,"x":xy[0],"y":xy[1]}),
-            )?;
-        }
-        Ok(b.evaluate("new Promise(r=>setTimeout(()=>r(document.querySelector('iframe').contentDocument.body.innerText),300))")?.as_str().unwrap().to_owned())
-    }
-
     /// Poll `test` (a JS expression) in the page until it is true.
     fn wait_for(b: &mut Browser, test: &str, what: &str) -> Result<()> {
         let start = Instant::now();
@@ -991,85 +964,6 @@ mod tests {
             assert!(png.is_some());
             assert_eq!(still.evaluate(&images_drawn(0))?, true, "design_preview at {width}");
             assert_images_placed(&mut still, 0, width.into())?;
-        }
-        Ok(())
-    }
-
-    #[test]
-    #[ignore = "requires packaged release and headless Chromium"]
-    fn web_upload_and_actions() -> Result<()> {
-        let mut b = Browser::launch(None)?;
-        let app = json!({"app":fixture("portfolio.app"),"screens":{"design/index.screen.json":fixture("index.screen"),"design/project.screen.json":fixture("project.screen")}});
-        let request = |source: &Json| json!({"source":source.to_string(),"try_legacy":true});
-        let mut settings = fixture("settings.screen");
-        settings["theme"] = json!({"base":"light","tokens":{"color.surface":{"color":"#fedcba"}}});
-        // Use the public drop handler, including the legacy confirmation.
-        let uploaded = b.evaluate(&format!(
-            r#"(async () => {{
-            const files = new DataTransfer()
-            files.items.add(new File([{}], 'settings.json', {{type:'application/json'}}))
-            window.dispatchEvent(new DragEvent('drop', {{dataTransfer:files}}))
-            const wait = async test => {{
-                for(let i=0; i<200; i++) {{
-                    if (test()) return
-                    await new Promise(resolve => setTimeout(resolve,50))
-                }}
-                throw Error(document.querySelector('output').textContent)
-            }}
-            await wait(()=>!document.querySelector('#legacy').hidden)
-            document.querySelector('#legacy').click()
-            await wait(()=>!document.querySelector('details').hidden)
-            return document.querySelector('iframe').contentDocument.body.innerText
-        }})()"#,
-            serde_json::to_string(&settings.to_string())?
-        ))?;
-        assert!(uploaded.as_str().unwrap().contains("UsageChart"));
-        let surface = "getComputedStyle(document.querySelector('iframe').contentDocument.body).getPropertyValue('--color-surface').trim()";
-        assert_eq!(b.evaluate(surface)?, "#fedcba");
-        for w in [390, 1280] {
-            let (text, _) = b.render(&request(&settings), w, false)?;
-            assert!(
-                text.contains("UsageChart") && text.contains("name_note"),
-                "{text}"
-            );
-            let checked = "document.querySelector('iframe').contentDocument.querySelector('[role=switch]').getAttribute('aria-checked')";
-            let before = b.evaluate(checked)?;
-            click(&mut b, "Product updates")?;
-            assert_ne!(before, b.evaluate(checked)?);
-            let text = click(&mut b, "Delete workspace")?;
-            assert!(text.contains("Delete this workspace?"), "{text}");
-        }
-        let (text, _) = b.render(&request(&app), 1280, false)?;
-        assert!(text.contains("Open project"), "{text}");
-        assert_ne!(b.evaluate(surface)?, "#fedcba");
-        let text = click(&mut b, "Open project")?;
-        assert!(text.contains("Roadmap"), "{text}");
-        assert!(click(&mut b, "Return to projects")?.contains("Portfolio"));
-        let mut invite = fixture("invite.screen");
-        for (sample, want) in [
-            (json!({"error":"Offline"}), "Offline"),
-            (json!({"ok":true,"rows":["Sam"]}), "Sam"),
-        ] {
-            invite["handlers"][0]["do"][0]["preview"] = sample;
-            b.render(&request(&invite), 390, false)?;
-            let text = click(&mut b, "Invite")?;
-            assert!(text.contains(want), "{text}");
-            let requests = b.evaluate("document.querySelector('iframe').contentWindow.performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname).filter(path=>!path.startsWith('/pkg/')&&path!=='/frame.js')")?;
-            assert_eq!(requests, json!([]));
-        }
-        let mut members = fixture("members.screen");
-        for (sample, q, want) in [
-            (json!("loading"), "", "Loading members"),
-            (json!({"failed":"Offline"}), "", "Cannot load members"),
-            (json!({"rows":[]}), "", "No members yet"),
-            (json!({"rows":[]}), "x", "No matching members"),
-            (json!({"rows":["Ada"]}), "", "Ada"),
-        ] {
-            members["resources"][0]["preview"] = sample;
-            let mut req = request(&members);
-            req["state"] = json!({"query":{"text":q}});
-            let (text, _) = b.render(&req, 390, false)?;
-            assert!(text.contains(want), "{text}");
         }
         Ok(())
     }

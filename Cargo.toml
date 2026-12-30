@@ -209,11 +209,9 @@ members = [
     "crates/design/model",
     "crates/design/host",
     "crates/design/live",
-    "crates/design/live/web",
     "crates/design/preview",
     "crates/design/studio",
     "crates/design/codegen",
-    "crates/design/rules",
     "crates/design/fixture",
     "crates/design/mcp",
 
@@ -603,7 +601,6 @@ design-model = { path = "crates/design/model", version = "7.0.1", registry = "id
 design-host = { path = "crates/design/host", version = "7.0.0", registry = "idealyst" }
 design-live = { path = "crates/design/live", version = "5.0.0", registry = "idealyst" }
 design-codegen = { path = "crates/design/codegen", version = "7.0.0", registry = "idealyst" }
-design-rules = { path = "crates/design/rules", version = "7.0.0", registry = "idealyst" }
 docs-macro = { path = "websites/docs-macro" }
 runtime-layout = { path = "crates/runtime/layout", version = "13.0.0", registry = "idealyst" }
 web-glue = { path = "crates/runtime/web-glue", version = "2.11.0", registry = "idealyst" }

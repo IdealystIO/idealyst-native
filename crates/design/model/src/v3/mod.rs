@@ -18,9 +18,6 @@
 //!   the themes the app names, its check and edit ops.
 //! - [`derive`]: the closed formula language (`mix`, `alpha`, `lighten`,
 //!   `darken`, `over`) and its sRGB byte arithmetic, defined once here.
-//!
-//! Format 2 (the parent module) stays until the format-3 interpreter
-//! replaces it (§11.3).
 
 pub mod app;
 pub mod check;

@@ -1,4 +1,4 @@
-//! The render op on format 3 (docs/specs/3868-design-primitives.md §4.2
+//! The render op (docs/specs/3868-design-primitives.md §4.2
 //! Preview, §8.5 "Project preview"): a format-3 design drawn by
 //! design-live's interpreter in its still mode, with the project's real
 //! components linked, over SSR.
@@ -204,17 +204,10 @@ fn mode_choice(theme: &LiveTheme, choice: &str) -> Result<DefaultMode, String> {
     }
 }
 
-/// Draw `req` at `size` (its width and height; a format-3 render takes no
-/// probe theme and no format-2 `state`). `install_theme` is the app's
-/// theme install, run first in the render's world.
+/// Draw `req` at `size`. `install_theme` is the app's theme install, run
+/// first in the render's world.
 pub fn render(req: &Request, size: &RenderRequest, install_theme: fn()) -> Result<Rendered, RenderError> {
     let plain = |message: String| RenderError { node: None, message };
-    if size.theme == crate::render::ThemeChoice::Probe {
-        return Err(plain("theme=probe is format 2's kit check; a format-3 design's tokens are its own".into()));
-    }
-    if !size.state.is_empty() {
-        return Err(plain("a format-3 render sets the root's props with `props`, not `state`".into()));
-    }
     // Everything a bad upload or control can fail on, before the render
     // thread: the drawing itself then only fails on a component's panic.
     let upload = Upload::parse(&req.source).map_err(plain)?;
@@ -257,8 +250,8 @@ pub fn render(req: &Request, size: &RenderRequest, install_theme: fn()) -> Resul
 
 type Drawn = (backend_ssr::RenderedPage, Vec<String>, Option<Showing>);
 
-/// The drawing over SSR on its own large-stack thread, as format 2's: a
-/// fresh world and theme, and a panic caught.
+/// The drawing over SSR on its own large-stack thread: a fresh world and
+/// theme, and a panic caught.
 fn ssr(
     rev: Revision,
     manifest: Manifest,

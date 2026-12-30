@@ -6,18 +6,17 @@
 //! `design_codegen::v3`). `design_preview` draws a format-3 file with the
 //! interpreter: in headless Chromium through the renderer's format-3 path,
 //! or natively through the project host's render op (`--project-host`),
-//! from the same upload the live preview draws (`live::source3`). It still
-//! draws a format-2 file as before; the other tools refuse one (D-5: no
-//! migration).
+//! from the same upload the live preview draws (`live::source3`). Every
+//! tool refuses a format-2 file by name (D-5: no migration).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use base64::Engine as _;
-use design_model::{app::App, stock};
+use design_model::stock;
 use crate::browser::{self,Browser};
 use design_model::v3::{self, AppOp, DefKind, NodeKind, ThemeOp, TokenSetOp};
-use design_model::{snake_case, Model, Vocabulary};
+use design_model::{snake_case, Vocabulary};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::*;
@@ -143,17 +142,14 @@ pub struct PreviewRequest {
     pub route: Option<String>,
     /// Widths to render (default phone 390 and desktop 1280).
     pub widths: Option<Vec<f32>>,
-    /// `light` (the app's theme, default) or `probe` (every token moved:
-    /// lists escape nodes whose colours or sizes didn't change).
+    /// The mode: `light`, `dark` or `system` (default: the theme's own).
     pub theme: Option<String>,
-    /// State or derived values to force, as model values
-    /// (`{"confirm_delete": {"bool": true}}`).
+    /// The opened component's props, as model literals
+    /// (`{"checked": {"bool": true}}`).
     #[schemars(with = "Option<serde_json::Value>")]
     pub state: Option<Json>,
     /// Attach a PNG per width (default true).
     pub image: Option<bool>,
-    /// Confirm a one-time preview of untargeted format 1 designs.
-    pub try_legacy: Option<bool>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -414,67 +410,6 @@ impl DesignService {
         Ok(file)
     }
 
-    fn load(&self, path: &str) -> anyhow::Result<(PathBuf, Model)> {
-        let file = self.file(path)?;
-        let text = std::fs::read_to_string(&file).map_err(|e| anyhow::anyhow!("read {}: {e}", file.display()))?;
-        Ok((file, Model::load(&text).map_err(|e| anyhow::anyhow!("{path}: {e}"))?))
-    }
-
-    fn app(&self, path: &str) -> anyhow::Result<Option<App>> {
-        let file = self.file(path)?;
-        let text = std::fs::read_to_string(&file).map_err(|e| anyhow::anyhow!("read {}: {e}", file.display()))?;
-        let raw: Json = serde_json::from_str(&text).map_err(|e| anyhow::anyhow!("{path}: {e}"))?;
-        if raw["kind"] == "app" {
-            Ok(Some(serde_json::from_value(raw)?))
-        } else {
-            Ok(None)
-        }
-    }
-
-    fn screens(&self, app: &App) -> Result<Vec<Model>, String> {
-        let mut remaining = stock::MAX_BYTES as u64;
-        app.resolve(|path| {
-            let route = app.routes.iter().find(|r| r.screen == path).unwrap();
-            if !self.project_host {
-                let file = self.file(path).map_err(|e| e.to_string())?;
-                let len = file.metadata().map_err(|e| format!("route {}: {e}", route.id))?.len();
-                remaining = remaining.checked_sub(len).ok_or("app screens exceed 4 MiB")?;
-            }
-            self.load(path).map(|(_, m)| m).map_err(|e| format!("route {}: {e}", route.id))
-        })
-    }
-
-    /// The upload the stock page draws for `path`: the model itself, or an
-    /// app as `{"app", "screens"}` with each screen keyed by its route's
-    /// `screen` path, checked against the installed kit and the app theme.
-    /// `design_preview` hands it to headless Chromium and the live preview
-    /// (`live.rs`) pushes it to the browser, so both draw the same thing.
-    pub(crate) fn stock_source(&self, path: &str, try_legacy: bool) -> anyhow::Result<String> {
-        let source = if let Some(app) = self.app(path)? {
-            let screens = self.screens(&app).map_err(anyhow::Error::msg)?;
-            stock::app_theme(&app, &screens, &self.vocab()?, try_legacy).map_err(anyhow::Error::msg)?;
-            let files = app.routes.iter().zip(screens).map(|(r, m)| (&r.screen, m)).collect::<std::collections::BTreeMap<_, _>>();
-            json!({"app":app,"screens":files}).to_string()
-        } else {
-            let model = self.load(path)?.1;
-            stock::target(model.format, model.kit.as_deref(), try_legacy).map_err(anyhow::Error::msg)?;
-            serde_json::to_string(&model)?
-        };
-        anyhow::ensure!(source.len() <= stock::MAX_BYTES, "design exceeds 4 MiB");
-        Ok(source)
-    }
-
-    /// The files [`Self::stock_source`] reads for `path`: the model, and for
-    /// an app that parses, each route's screen. A file that is missing or
-    /// unreadable is still listed, so its arrival is noticed.
-    pub(crate) fn source_files(&self, path: &str) -> Vec<PathBuf> {
-        let mut files: Vec<PathBuf> = self.file(path).into_iter().collect();
-        if let Ok(Some(app)) = self.app(path) {
-            files.extend(app.routes.iter().filter_map(|r| self.file(&r.screen).ok()));
-        }
-        files
-    }
-
     /// The JSON root and the stock vocabulary, as a stock-mode service sees
     /// them (the live preview always draws with the stock kit).
     pub(crate) fn stock_root(&self) -> anyhow::Result<PathBuf> {
@@ -552,7 +487,7 @@ impl DesignService {
         (text, errors)
     }
 
-    /// `design_preview` of a format-3 file: the upload the live preview
+    /// `design_preview`: the upload the live preview
     /// draws (`live::source3`), drawn by the renderer's format-3 path in
     /// headless Chromium at each width. `theme` picks the mode (`light`,
     /// `dark`, `system`); `state` sets the opened component's props, as
@@ -561,7 +496,6 @@ impl DesignService {
     /// mode over SSR.
     fn preview3(&self, req: PreviewRequest) -> Result<CallToolResult, McpError> {
         let mode = match req.theme.as_deref() {
-            Some("probe") => return fail("theme=probe is format 2's kit check; a format-3 design's tokens are its own (design_check reports raw values)."),
             Some(mode @ ("light" | "dark" | "system")) => Some(mode),
             Some(other) => return fail(format!("theme `{other}`: a format-3 preview takes light, dark or system")),
             None => None,
@@ -1056,91 +990,11 @@ impl DesignService {
         ok(report + &self.preview_line(&req.path))
     }
 
-    #[tool(description = "Preview with the stock kit in Chromium (or native with --project-host) at phone and desktop width: an outline of which nodes' text rendered, notes on what only runs in the app, and a PNG per width, for you to read. theme=probe lists escape nodes whose look didn't follow the theme. A format-3 file draws with the interpreter (stock, or natively with --project-host): theme=light|dark|system picks the mode, state sets a component's props as model literals. The person watches the live preview URL instead.")]
+    #[tool(description = "Preview a format-3 screen, component or app at phone and desktop width, drawn by the interpreter: in headless Chromium with the stock kit, or natively with the project's own components with --project-host. Returns an outline of which nodes' text rendered, notes on what only runs in the app, and a PNG per width, for you to read. theme=light|dark|system picks the mode; state sets a component's props as model literals. The person watches the live preview URL instead.")]
     async fn design_preview(&self, Parameters(req): Parameters<PreviewRequest>) -> Result<CallToolResult, McpError> {
-        if crate::live::is_format3(&tri!(self.file(&req.path))) {
-            return self.preview3(req);
-        }
-        if !self.project_host {
-            let source = tri!(self.stock_source(&req.path, req.try_legacy.unwrap_or(false)));
-            let probe = req.theme.as_deref() == Some("probe");
-            let request = json!({"source":source,"route":req.route,"state":req.state.unwrap_or(json!({})),"probe":probe,"try_legacy":req.try_legacy.unwrap_or(false)});
-            let mut content = Vec::new();
-            let mut text = String::new();
-            let mut browser = self.browser.lock().unwrap();
-            if browser.is_none() {
-                *browser = Some(tri!(Browser::launch(self.stock_root().ok())));
-            }
-            for w in req.widths.unwrap_or_else(|| vec![390., 1280.]) {
-                let (outline, image) = match browser.as_mut().unwrap().render(&request, w as u32, !probe && req.image.unwrap_or(true)) {
-                    Ok(data) => data,
-                    Err(e) => {
-                        *browser = None;
-                        return fail(format!("{e:#}"));
-                    }
-                };
-                text += &format!("== {w}px\n{outline}\n");
-                if let Some(png) = image {
-                    content.push(Content::image(png, "image/png"));
-                }
-            }
-            text += self.preview_line(&req.path).trim_start();
-            content.insert(0, Content::text(text));
-            return Ok(CallToolResult::success(content));
-        }
-        let (model, frame) = if let Some(app) = tri!(self.app(&req.path)) {
-            let r = tri!(app.route(req.route.as_deref()));
-            let active = r.id.clone();
-            let screens = tri!(self.screens(&app));
-            let idx = app.routes.iter().position(|r| r.id == active).unwrap();
-            (screens[idx].clone(), Some((app, active)))
-        } else {
-            (tri!(self.load(&req.path)).1, None)
-        };
-        let widths = req.widths.unwrap_or_else(|| vec![390.0, 1280.0]);
-        let mut content = Vec::new();
-        let mut text = String::new();
-        let model_json: Json = serde_json::from_str(&model.save()).expect("a model is JSON");
-        if req.theme.as_deref() == Some("probe") {
-            for w in &widths {
-                let (report, _) = tri!(self.host_request(json!({"op": "probe", "model": model_json, "width": w})));
-                text += &format!("Probe at {w}: {}\n", serde_json::to_string_pretty(&report).unwrap());
-            }
-            return ok(text);
-        }
-        if let Some(gap) = project::theme_install_gap(&tri!(self.root())) {
-            text += &format!("warning [theme-install]: {gap}\n");
-        }
-        let preview_dir = tri!(self.host()).lock().unwrap().project().preview_dir();
-        let _ = std::fs::create_dir_all(&preview_dir);
-        for w in widths {
-            let request = json!({"width": w, "height": 900.0, "theme": "app", "state": req.state.clone().unwrap_or(json!({}))});
-            let (rendered, note) =
-                tri!(self.host_request(json!({"op": "render", "frame": frame, "model": model_json, "request": request})));
-            if let Some(note) = note {
-                text += &format!("{note}\n");
-            }
-            let outline: Vec<design_model_outline::Entry> = serde_json::from_value(rendered["outline"].clone()).unwrap_or_default();
-            text += &format!("== {w}px\n{}", design_model_outline::text(&outline));
-            for n in rendered["notes"].as_array().into_iter().flatten() {
-                text += &format!("note: {}\n", n.as_str().unwrap_or_default());
-            }
-            if req.image.unwrap_or(true) {
-                let html = preview_dir.join(format!("{}-{w}.html", snake_case(&model.name)));
-                let png = html.with_extension("png");
-                let _ = std::fs::write(&html, rendered["document"].as_str().unwrap_or_default());
-                match screenshot(&html, &png, w as u32, 900) {
-                    Ok(bytes) => {
-                        text += &format!("image: {}\n", png.display());
-                        content.push(Content::image(base64::engine::general_purpose::STANDARD.encode(bytes), "image/png"));
-                    }
-                    Err(e) => text += &format!("no image: {e}\n"),
-                }
-            }
-        }
-        text += self.preview_line(&req.path).trim_start();
-        content.insert(0, Content::text(text));
-        Ok(CallToolResult::success(content))
+        // A missing, unreadable or format-2 file is named here.
+        tri!(self.read3(&req.path));
+        self.preview3(req)
     }
 
     #[tool(description = "Generate Rust from a format-3 design file. A definition gives its #[component(declarative)] + component_styles! module and the modules of the project components it places; every generate also writes the token module (#[derive(Tokens)] and a constructor per theme mode, derived values as literals). A definition that calls navigate or hand-written fns gets, the first time, a slot stub (the functions, yours from then on). A token set or theme file generates the token module alone; an app generates its screens. write=true writes them under src/design/; check=true then runs cargo check and returns its errors.")]
@@ -1222,9 +1076,6 @@ impl DesignService {
             }
             tri!(std::fs::write(&file, &f.text));
             text += &register_modules(&root, &file, None);
-        }
-        if let Some(gap) = project::theme_install_gap(&root) {
-            text += &format!("{gap}\n");
         }
         if req.check.unwrap_or(false) {
             let package = tri!(self.host()).lock().unwrap().project().package.clone();
@@ -1425,7 +1276,6 @@ mod namespace_tests {
             tier: design_model::vocab::Tier::Project,
             doc: String::new(),
             fields: Vec::new(),
-            styles: None,
         };
         let vocab = design_model::Vocabulary {
             project: "my_app".into(),
@@ -1453,7 +1303,6 @@ mod namespace_tests {
                 tier: design_model::vocab::Tier::Project,
                 doc: String::new(),
                 fields: Vec::new(),
-                styles: None,
             }],
             ..Default::default()
         };

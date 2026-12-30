@@ -14,13 +14,10 @@
 //! `out`. A failed export removes its temp folder and leaves the previous
 //! output as it was.
 //!
-//! What the export loop needs from a model is one call: [`PageSource::page`],
-//! a route to its element. Two sources implement it: format-3 apps
+//! What the export loop needs from a design is one call: [`PageSource::page`],
+//! a route to its element. A format-3 app is one
 //! ([`design_live::v3::Pages`], through [`export_site_v3`]), drawn by the
-//! interpreter's still mode with the app's theme installed per page, and
-//! format-2 screens ([`StillScreens`], design-live's still walker) until
-//! format 2 is removed. Both go through the same loop, file layout and
-//! swap.
+//! interpreter's still mode with the app's theme installed per page.
 //!
 //! A page's metadata is its route's label as the title. Site-wide metadata
 //! (title template, description, share image, canonical links, `lang`,
@@ -29,75 +26,26 @@
 //! block, which the app format doesn't have yet.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
-use design_live::walk::Walker;
-use design_model::app::{App, Route};
-use design_model::{Model, Vocabulary};
+use design_model::v3::Route;
 use runtime_core::Element;
 use serde::{Deserialize, Serialize};
-use serde_json::Value as Json;
-
-use crate::render::{RenderRequest, ThemeChoice};
 
 /// Builds each route's page. Called on the page's render thread, inside
 /// its world, after the theme is installed and the route's metadata set.
 pub trait PageSource: Send + Sync + 'static {
     /// The route's page. `notes` collects what the page can't show as the
-    /// app will (a slot's value, a `code` node).
+    /// app will (a slot's value, a handler nothing runs).
     fn page(&self, route: &Route, notes: Rc<RefCell<Vec<String>>>) -> Element;
 
     /// The node that most likely broke a failed render of `route`, when
     /// one can be singled out.
     fn culprit(&self, _route: &Route) -> Option<String> {
         None
-    }
-}
-
-/// Format-2 screen models, each built once by design-live's still walker:
-/// state made once as real signals, handlers attaching no-ops. Temporary,
-/// until format-3 models render through the interpreter's still mode.
-pub struct StillScreens {
-    /// Each route's screen model, saved, by route id. Models are loaded
-    /// again on the render thread, which owns its own copy.
-    screens: HashMap<String, String>,
-    vocab: Vocabulary,
-    install_theme: fn(),
-}
-
-impl StillScreens {
-    /// The app's screens from `models` (project path → model JSON). Fails,
-    /// naming the path, when a route's screen is missing or doesn't load,
-    /// or the app itself is invalid.
-    pub fn new(app: &App, models: &BTreeMap<String, Json>, vocab: Vocabulary, install_theme: fn()) -> Result<Self, String> {
-        let loaded = app.resolve(|path| {
-            let json = models.get(path).ok_or_else(|| "no such model in the request".to_string())?;
-            Model::load(&json.to_string())
-        })?;
-        let screens = app.routes.iter().zip(loaded).map(|(r, m)| (r.id.clone(), m.save())).collect();
-        Ok(StillScreens { screens, vocab, install_theme })
-    }
-
-    fn model(&self, route: &Route) -> Model {
-        Model::load(&self.screens[&route.id]).expect("a saved model loads")
-    }
-}
-
-impl PageSource for StillScreens {
-    fn page(&self, route: &Route, notes: Rc<RefCell<Vec<String>>>) -> Element {
-        let walker = Walker::still(Rc::new(self.model(route)), Rc::new(self.vocab.clone()), &BTreeMap::new(), notes);
-        let tree = walker.model().tree.clone();
-        walker.node(&tree, &HashMap::new())
-    }
-
-    fn culprit(&self, route: &Route) -> Option<String> {
-        // SSR's own viewport, so the search sees the export's layout.
-        let request = RenderRequest { width: 1280.0, height: 800.0, theme: ThemeChoice::App, state: BTreeMap::new() };
-        crate::render::culprit(&self.model(route), &self.vocab, self.install_theme, &request)
     }
 }
 
@@ -146,13 +94,6 @@ impl ExportError {
     }
 }
 
-/// Render every route of `app` from `source` and write the site to `out`,
-/// an absolute folder path. `install_theme` runs first in every page's
-/// world.
-pub fn export_site(app: &App, source: Arc<dyn PageSource>, install_theme: fn(), out: &Path) -> Result<ExportReport, ExportError> {
-    export_routes(&app.routes, source, install_theme, out)
-}
-
 /// A format-3 app's pages: [`PageSource`] over the interpreter's still
 /// mode. Each page installs the app's starting theme itself (its modes as
 /// palettes, so a page follows the reader's OS with no script).
@@ -162,20 +103,17 @@ impl PageSource for design_live::v3::Pages {
     }
 }
 
-/// [`export_site`] for a format-3 app: the same loop, layout and
-/// all-or-nothing swap, with `pages` (built from that app) as the source.
+/// [`export_site`] for a format-3 app: `pages` (built from the app) as the
+/// source, its routes as the pages.
 pub fn export_site_v3(pages: Arc<design_live::v3::Pages>, out: &Path) -> Result<ExportReport, ExportError> {
-    // A format-3 route has the fields the loop reads, under the same names.
-    let routes: Vec<Route> = pages
-        .app()
-        .routes
-        .iter()
-        .map(|r| Route { id: r.id.clone(), path: r.path.clone(), label: r.label.clone(), screen: r.screen.clone() })
-        .collect();
-    export_routes(&routes, pages, || {}, out)
+    let routes = pages.app().routes.clone();
+    export_site(&routes, pages, || {}, out)
 }
 
-fn export_routes(routes: &[Route], source: Arc<dyn PageSource>, install_theme: fn(), out: &Path) -> Result<ExportReport, ExportError> {
+/// Render every route of `routes` from `source` and write the site to `out`,
+/// an absolute folder path. `install_theme` runs first in every page's
+/// world.
+pub fn export_site(routes: &[Route], source: Arc<dyn PageSource>, install_theme: fn(), out: &Path) -> Result<ExportReport, ExportError> {
     let plain = |message: String| ExportError { route: None, node: None, path: None, message };
     if !out.is_absolute() {
         return Err(plain(format!("the output folder must be an absolute path: {}", out.display())));
@@ -299,6 +237,9 @@ pub(crate) fn swap_into(staging: &Path, out: &Path) -> Result<(), ExportError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use design_model::v3::{App, Definition};
+    use serde_json::{json, Value as Json};
+    use std::collections::BTreeMap;
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("design-host-site-{name}-{}", std::process::id()));
@@ -352,6 +293,144 @@ mod tests {
         assert_eq!(std::fs::read_to_string(out.join("index.html")).unwrap(), "old");
         let left: Vec<_> = std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(left, vec![std::ffi::OsString::from("site")], "the aside copy went back");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A format-3 app of one screen per route, each showing its route's id;
+    /// the first route is `/`.
+    fn app(ids: &[&str]) -> (App, BTreeMap<String, Definition>) {
+        let routes: Vec<Json> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| {
+                let path = if i == 0 { "/".to_string() } else { format!("/{id}") };
+                json!({"id": id, "path": path, "label": format!("Page {id}"), "screen": format!("design/{id}.screen.json")})
+            })
+            .collect();
+        let app = serde_json::from_value(json!({"format": 3, "kind": "app", "name": "Site", "navigator": "swap", "routes": routes})).unwrap();
+        let screens = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| {
+                let screen = json!({"format": 3, "kind": "screen", "name": format!("Screen{i}"), "body": [
+                    {"id": "title", "c": "text", "props": {"content": {"text": format!("This is {id}")}}}]});
+                (format!("design/{id}.screen.json"), Definition::load(&screen.to_string()).unwrap())
+            })
+            .collect();
+        (app, screens)
+    }
+
+    fn pages(app: &App, screens: &BTreeMap<String, Definition>) -> Result<design_live::v3::Pages, String> {
+        design_live::v3::Pages::new(app, screens, &BTreeMap::new(), &design_manifest::generate())
+    }
+
+    fn export(app: &App, screens: &BTreeMap<String, Definition>, out: &Path) -> ExportReport {
+        export_site_v3(Arc::new(pages(app, screens).unwrap()), out).unwrap_or_else(|e| panic!("{e:?}"))
+    }
+
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn export_site_writes_a_page_per_route_and_replaces_the_old_output() {
+        let root = scratch("pages");
+        let out = root.join("site");
+        write(&out.join("retired"), "index.html", "old");
+        let (app, screens) = app(&["home", "project"]);
+        let report = export(&app, &screens, &out);
+        assert_eq!(
+            report.pages.iter().map(|p| (p.path.as_str(), p.file.as_str())).collect::<Vec<_>>(),
+            [("/", "index.html"), ("/project", "project/index.html")]
+        );
+        assert_eq!(names_in(&out), ["index.html", "project"], "the old site's files are gone");
+        for page in &report.pages {
+            assert_eq!(std::fs::metadata(out.join(&page.file)).unwrap().len(), page.bytes);
+        }
+        assert_eq!(report.total_bytes, report.pages.iter().map(|p| p.bytes).sum::<u64>());
+        assert_eq!(names_in(&root), ["site"], "neither the staging folder nor the old copy is left");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn exported_pages_have_lang_the_route_title_escaped_and_their_text() {
+        let root = scratch("head");
+        let out = root.join("site");
+        let (mut app, screens) = app(&["home", "project"]);
+        app.routes[1].label = "</title><script>alert(1)</script>".into();
+        export(&app, &screens, &out);
+        let home = std::fs::read_to_string(out.join("index.html")).unwrap();
+        assert!(home.contains("<html lang=\"en\">"), "{home}");
+        assert!(home.contains("<title>Page home</title>"), "{home}");
+        assert!(crate::render::visible_text(&home).contains("This is home"), "{home}");
+        let project = std::fs::read_to_string(out.join("project/index.html")).unwrap();
+        assert!(!project.contains("<script"), "{project}");
+        assert!(project.contains("<title>&lt;/title&gt;&lt;script&gt;alert(1)&lt;/script&gt;</title>"), "{project}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// An app's pages, except that one route's render panics.
+    struct Breaks {
+        pages: design_live::v3::Pages,
+        route: &'static str,
+    }
+
+    impl PageSource for Breaks {
+        fn page(&self, route: &Route, notes: Rc<RefCell<Vec<String>>>) -> Element {
+            if route.id == self.route {
+                panic!("the {} page broke", route.id);
+            }
+            PageSource::page(&self.pages, route, notes)
+        }
+    }
+
+    /// BR-7: an export that fails after writing some pages leaves the old
+    /// output exactly as it was, and no staging folder behind.
+    #[test]
+    fn an_interrupted_export_leaves_the_old_output_intact() {
+        let root = scratch("interrupted");
+        let out = root.join("site");
+        write(&out, "index.html", "old");
+        let (app, screens) = app(&["home", "project"]);
+        let source = Arc::new(Breaks { pages: pages(&app, &screens).unwrap(), route: "project" });
+        let err = export_site(&app.routes, source, || {}, &out).unwrap_err();
+        assert_eq!(err.route.as_deref(), Some("/project"));
+        assert!(err.message.contains("the project page broke"), "{err:?}");
+        assert_eq!(names_in(&out), ["index.html"]);
+        assert_eq!(std::fs::read_to_string(out.join("index.html")).unwrap(), "old");
+        assert_eq!(names_in(&root), ["site"], "the staging folder is removed");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_missing_screen_is_refused_by_path() {
+        let (app, mut screens) = app(&["home", "project"]);
+        screens.remove("design/project.screen.json");
+        let err = pages(&app, &screens).err().expect("refused");
+        assert!(err.contains("design/project.screen.json"), "{err}");
+    }
+
+    #[test]
+    fn a_relative_output_folder_is_refused() {
+        let (app, screens) = app(&["home"]);
+        let err = export_site_v3(Arc::new(pages(&app, &screens).unwrap()), Path::new("dist/site")).unwrap_err();
+        assert!(err.message.contains("absolute"), "{err:?}");
+        assert!(!Path::new("dist").exists());
+    }
+
+    /// T-13: a 20-page app publishes in under 5 s. Measured, so ignored by
+    /// default: `cargo test -p design-host --lib twenty_pages -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a timing"]
+    fn twenty_pages_export_in_under_five_seconds() {
+        let ids: Vec<String> = (0..20).map(|i| format!("page{i}")).collect();
+        let (app, screens) = app(&ids.iter().map(String::as_str).collect::<Vec<_>>());
+        let root = scratch("twenty");
+        let report = export(&app, &screens, &root.join("site"));
+        println!("20 pages in {} ms", report.ms);
+        assert!(report.ms < 5000, "{report:?}");
         std::fs::remove_dir_all(root).unwrap();
     }
 }

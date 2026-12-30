@@ -1,45 +1,42 @@
-//! The design model's preview host (`docs/proposals/design-mcp.md` §4.1).
+//! The design preview host.
 //!
 //! A host is a small native binary per project that links the project's
 //! component crates with `previews` on and runs the app's theme install.
 //! It speaks JSON lines on stdin and stdout ([`serve`]), so `design-mcp`
 //! pays one cargo build per change to the project's Rust and milliseconds
-//! per model edit:
+//! per design edit:
 //!
-//! - `vocabulary`: the project's components, tokens, icons and restyle
-//!   slots in model terms ([`vocabulary::build`]), from the catalog of the
-//!   same build the previews run.
-//! - `render`: a model at one width and theme over SSR: the HTML, a whole
+//! - `vocabulary`: the project's components, functions and icons
+//!   ([`vocabulary::build`]), from the catalog of the same build the
+//!   previews run.
+//! - `render`: a format-3 design (design-mcp's upload, with the stock
+//!   renderer's mode, theme and prop controls) drawn with design-live's
+//!   interpreter in still mode over SSR ([`v3::render`]): the HTML, a whole
 //!   document for a screenshot, the visible text and an outline of which
-//!   node's text reached the page ([`render::render`]). A format-3 design
-//!   (design-mcp's upload, with the stock renderer's mode, theme and prop
-//!   controls) draws with design-live's interpreter in still mode
-//!   ([`v3::render`]).
-//! - `probe`: each node rendered alone under the app theme and the probe
-//!   theme, and what didn't change ([`probe::compare`]).
-//! - `spell`: prop values as `ui!` code with the imports they need, from
-//!   the prop types themselves ([`spell::spell`]).
-//! - `export_site`: every route of an app rendered to a folder of static
-//!   HTML, replacing the folder only once every page is written
-//!   ([`site::export_site`]).
+//!   node's text reached the page.
+//!
+//! [`site::export_site_v3`] renders every route of a format-3 app to a
+//! folder of static HTML. No protocol op calls it yet.
 //!
 //! A host's `main` is one call: `design_host::serve(HostConfig { project:
 //! "my_app", install_theme: my_app::brand::install, root: "/path/to/my_app" })`.
 
+// Link the kit, so its components and previews register into the
+// vocabulary (and into a project's host, which may not name them).
+use idea_ui as _;
+use idea_ui_layout as _;
+
 mod css;
-mod server_fns;
 pub mod exports;
-pub mod probe;
 pub mod protocol;
 pub mod render;
 pub mod site;
-pub mod spell;
 pub mod v3;
 pub mod vocabulary;
 
 pub use protocol::serve;
 pub use design_live::v3::rename_crates;
-pub use render::{render, RenderRequest, Rendered, ThemeChoice};
+pub use render::{RenderRequest, Rendered};
 
 /// What a project's host is built from.
 #[derive(Clone, Copy)]

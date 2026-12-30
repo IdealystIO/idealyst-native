@@ -40,6 +40,3 @@ runtime-vocabulary = { workspace = true, features = ["robot"] }
 runtime-scene.workspace = true
 # The tests' uploads carry this framework's manifest.
 design-manifest = { workspace = true, features = ["generate"] }
-
-[build-dependencies]
-design-codegen.workspace = true

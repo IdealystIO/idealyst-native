@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use design_model::vocab::{
-    ComponentSpec, FieldSpec, FnSpec, IconSpec, SlotSpec, StylesSpec, Tier, TokenSpec, Vocabulary, KIT_CRATES, VOCABULARY_FORMAT,
+    ComponentSpec, FieldSpec, FnSpec, IconSpec, Tier, Vocabulary, KIT_CRATES, VOCABULARY_FORMAT,
 };
 use runtime_core::__mcp::{origin_crate, ResolvedCatalog};
 
@@ -27,15 +27,6 @@ pub fn build(project: &str) -> Vocabulary {
             .get(&(entry.module_path, entry.name))
             .map(|json| serde_json::from_str(json).unwrap_or_else(|e| panic!("{}::{}'s controls don't parse: {e}", entry.module_path, entry.name)))
             .unwrap_or_default();
-        let styles = cat.component_styles_of(entry).map(|s| StylesSpec {
-            slot_styles: s.slot_styles.to_string(),
-            module_path: s.module_path.to_string(),
-            slots: s
-                .slots
-                .iter()
-                .map(|slot| SlotSpec { name: slot.name.to_string(), properties: slot.properties.iter().map(|p| p.to_string()).collect() })
-                .collect(),
-        });
         components.push(ComponentSpec {
             path: format!("{krate}::{}", entry.name),
             name: entry.name.to_string(),
@@ -44,20 +35,9 @@ pub fn build(project: &str) -> Vocabulary {
             tier: if KIT_CRATES.contains(&krate) { Tier::Kit } else { Tier::Project },
             doc: entry.docs.trim().to_string(),
             fields,
-            styles,
         });
     }
     name_apart(&mut components);
-    let tokens = cat
-        .style_tokens()
-        .iter()
-        .map(|t| TokenSpec {
-            path: t.path.to_string(),
-            name: t.name.to_string(),
-            value_type: t.value_type.to_string(),
-            vocabulary: t.vocabulary.to_string(),
-        })
-        .collect();
     let icons = cat
         .icon_sets()
         .iter()
@@ -66,27 +46,6 @@ pub fn build(project: &str) -> Vocabulary {
                 let path = format!("{}::{}", set.name, icon.name);
                 IconSpec { ident: format!("{}::{}", set.import_path, icon.ident), choice: path.clone(), path }
             })
-        })
-        .collect();
-    let factories: std::collections::BTreeSet<_> = runtime_core::__mcp::inventory::iter::<runtime_core::previews::PreviewSheet>
-        .into_iter()
-        .map(|s| (s.module_path, s.name))
-        .collect();
-    let sheets = cat
-        .stylesheets()
-        .iter()
-        .filter(|s| origin_crate(s.module_path) == project && factories.contains(&(s.module_path, s.name)))
-        .map(|s| {
-            let module = s.module_path.strip_prefix(project).unwrap();
-            (
-                format!("crate{module}::{}", s.name),
-                design_model::vocab::SheetSpec {
-                    module_path: s.module_path.into(),
-                    name: s.name.into(),
-                    vocabulary: s.vocabulary.into(),
-                    file: s.file.into(),
-                },
-            )
         })
         .collect();
     // One whose argument has no model form can't be called from a design.
@@ -105,19 +64,14 @@ pub fn build(project: &str) -> Vocabulary {
             Some(FnSpec { path: format!("{}::{}", f.module_path, f.name), action: f.action.into(), doc: f.doc.trim().into(), args, numbers })
         })
         .collect();
-    let style_properties = cat.style_properties().iter().map(|p| (p.name.to_string(), p.value_type.to_string())).collect();
     Vocabulary {
         format: VOCABULARY_FORMAT,
         project: project.to_string(),
         surface: String::new(),
         crates: BTreeMap::new(),
         components,
-        server_fns: BTreeMap::new(),
-        tokens,
-        sheets,
         icons,
         functions,
-        style_properties,
         exports: BTreeMap::new(),
     }
 }
@@ -150,7 +104,6 @@ mod tests {
             tier: Tier::Project,
             doc: String::new(),
             fields: Vec::new(),
-            styles: None,
         }
     }
 

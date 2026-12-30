@@ -1,7 +1,7 @@
 //! Format-3 edit operations: the only way a definition changes.
 //!
-//! The node ops mirror format 2's (insert, remove, move, wrap, set,
-//! unset, rename, set_field); the definition's parts change by whole
+//! The node ops are insert, remove, move, wrap, set, unset, rename and
+//! set_field; the definition's parts change by whole
 //! value (a prop declaration, a sheet, a node's restyle of one slot).
 //! Pass 1 has no state, so there are no state or derived ops. [`apply`]
 //! is all-or-nothing: on the first op that fails the definition is
