@@ -95,8 +95,8 @@ pub(crate) fn apply(node: &IosNode, props: &AccessibilityProps, inferred_role: O
     let role_forces_element = resolved_role
         .map(role_forces_accessibility_element)
         .unwrap_or(false);
-    // A labelled overlay (a dialog) stays a container: its label names it,
-    // and VoiceOver still walks into what it holds.
+    // A labelled overlay (a dialog) or landmark stays a container: its label
+    // names it, and VoiceOver still walks into what it holds.
     let label_makes_element =
         props.label.is_some() && !resolved_role.is_some_and(|r| r.labels_a_container());
     set_element_forced(view, label_makes_element || role_forces_element);
@@ -112,11 +112,12 @@ pub(crate) fn apply(node: &IosNode, props: &AccessibilityProps, inferred_role: O
     let value = derive_accessibility_value(props);
     set_string_or_clear(view, sel_set_accessibility_value(), value);
 
-    // A navigation landmark is a container type, not a trait: UIKit has no
-    // navigation role, and `UIAccessibilityContainerTypeLandmark` (iOS 11)
-    // is what WebKit gives `<nav>`, so VoiceOver's Landmarks rotor lists
-    // it. Written every time so a role change clears it.
-    let container_type = container_type_for(resolved_role);
+    // A landmark is a container type, not a trait: UIKit has no navigation
+    // or region role, and `UIAccessibilityContainerTypeLandmark` (iOS 11)
+    // is what WebKit gives `<nav>` and a named `role="region"`, so
+    // VoiceOver says its label on the way in and lists it in the Landmarks
+    // rotor. Written every time so a role change clears it.
+    let container_type = container_type_for(resolved_role, props.label.is_some());
     let _: () = unsafe { msg_send![view, setAccessibilityContainerType: container_type] };
 }
 
@@ -162,13 +163,15 @@ fn set_element_forced(view: &UIView, wanted: bool) {
 }
 
 /// `UIAccessibilityContainerType` for a role: `Landmark` (3) for a
-/// navigation landmark, `None` (0) otherwise. The raw values are the
+/// navigation landmark and for a labelled region, `None` (0) otherwise. A
+/// region without a name is no landmark, as in ARIA. The raw values are the
 /// documented `NS_ENUM(NSInteger)` constants in `UIAccessibilityConstants.h`.
-fn container_type_for(role: Option<Role>) -> isize {
+fn container_type_for(role: Option<Role>, labelled: bool) -> isize {
     const NONE: isize = 0;
     const LANDMARK: isize = 3;
     match role {
         Some(Role::Navigation) => LANDMARK,
+        Some(Role::Region) if labelled => LANDMARK,
         _ => NONE,
     }
 }
@@ -568,11 +571,19 @@ mod tests {
     /// current item reads as selected.
     #[test]
     fn regression_navigation_is_a_landmark_and_current_reads_selected() {
-        assert_eq!(container_type_for(Some(Role::Navigation)), 3);
-        assert_eq!(container_type_for(Some(Role::Group)), 0);
-        assert_eq!(container_type_for(None), 0);
+        assert_eq!(container_type_for(Some(Role::Navigation), false), 3);
+        assert_eq!(container_type_for(Some(Role::Group), true), 0);
+        assert_eq!(container_type_for(None, false), 0);
         assert_eq!(role_to_traits_bits(Role::Navigation), 0);
         assert_eq!(traits_to_uikit_bits(Some(Role::Button), AccessibilityTraits::CURRENT), 1 << 0 | 1 << 3);
+    }
+
+    /// LumiTask #4329: a named region is a landmark container.
+    #[test]
+    fn regression_4329_a_named_region_is_a_landmark() {
+        assert_eq!(container_type_for(Some(Role::Region), true), 3);
+        assert_eq!(container_type_for(Some(Role::Region), false), 0, "a landmark needs a name");
+        assert!(!role_forces_accessibility_element(Role::Region), "walked into");
     }
 
 }

@@ -205,12 +205,41 @@ mod imp {
         assert!(is_element(text.as_view()));
     }
 
+    /// LumiTask #4329: a labelled region was an accessibility element, so
+    /// VoiceOver read its label and reached nothing inside it. It is a
+    /// landmark container named by the label.
+    fn regression_4329_a_labelled_region_is_walked_into(backend: &mut IosBackend) {
+        let region = |label: Option<&str>| AccessibilityProps {
+            role: Some(Role::Region),
+            label: label.map(Into::into),
+            ..Default::default()
+        };
+        let is_element = |view: &UIView| -> bool { unsafe { msg_send![view, isAccessibilityElement] } };
+        let container = |view: &UIView| -> isize { unsafe { msg_send![view, accessibilityContainerType] } };
+        const LANDMARK: isize = 3;
+
+        let node = backend.create_view(&region(Some("Detail")));
+        assert!(!is_element(node.as_view()), "walked into");
+        assert_eq!(container(node.as_view()), LANDMARK);
+        let label: Option<Retained<objc2_foundation::NSString>> =
+            unsafe { msg_send_id![node.as_view(), accessibilityLabel] };
+        assert_eq!(label.map(|l| l.to_string()).as_deref(), Some("Detail"));
+
+        // The name follows the screen's title, and may not be there yet.
+        backend.update_accessibility(&node, &region(None), None);
+        assert_eq!(container(node.as_view()), 0, "no landmark without a name");
+        backend.update_accessibility(&node, &region(Some("Other")), None);
+        assert!(!is_element(node.as_view()));
+        assert_eq!(container(node.as_view()), LANDMARK);
+    }
+
     pub fn run() {
         // SAFETY: `harness = false` — `main` IS the main thread.
         let mtm = unsafe { MainThreadMarker::new_unchecked() };
         backend_ios::install_scheduler();
         let mut backend = IosBackend::new(mtm);
-        let tests: [(&str, fn(&mut IosBackend)); 8] = [
+        let tests: [(&str, fn(&mut IosBackend)); 9] = [
+            ("regression_4329_a_labelled_region_is_walked_into", regression_4329_a_labelled_region_is_walked_into),
             ("regression_cleared_label_or_role_restores_element_default_4030", regression_cleared_label_or_role_restores_element_default_4030),
             ("live_preserves_focus", live_preserves_focus),
             ("live_pressable_activation", live_pressable_activation),

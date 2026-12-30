@@ -137,7 +137,7 @@ uses the underlying NSString constants
 | `Drawer`         | (none — same as `Dialog`)              | `setPaneTitle`                                     | `dialog`          | `.drawer`                       |
 | `Popover`        | (none)                                 | `setPaneTitle`                                     | `dialog` + `aria-modal=false` | `.popover` (no first-class) |
 | `Tooltip`        | (helper text via `accessibilityHint`)  | `setRoleDescription("tooltip")`                    | `tooltip`         | `.helpTag`                      |
-| `Region`         | (none)                                 | (no first-class role)                              | `region`          | `.group`                        |
+| `Region`         | `.landmark` container type, when labelled | (no first-class role) `setPaneTitle`            | `region`          | `.group`                        |
 
 #### Awkward mappings (explicit calls)
 
@@ -177,11 +177,13 @@ uses the underlying NSString constants
   the view's inferred role.
 - **A labelled overlay or landmark stays a container**
   (`Role::labels_a_container`: `Dialog`, `AlertDialog`, `Drawer`,
-  `Popover`, `Navigation`). iOS and Android read a labelled view as one
-  element and stop there, so a labelled dialog or sidebar would hide its
-  own content. For these roles iOS doesn't make the label force
+  `Popover`, `Navigation`, `Region`). iOS and Android read a labelled view
+  as one element and stop there, so a labelled dialog or sidebar would hide
+  its own content. For these roles iOS doesn't make the label force
   `isAccessibilityElement`, and Android puts the label in the pane title,
-  not `contentDescription`. idea-ui's `Modal` surface is a `Dialog` named
+  not `contentDescription`. A labelled `Region` also gets iOS's landmark
+  container type, as `Navigation` does, so VoiceOver says its name; one with
+  no label is no landmark, as in ARIA. idea-ui's `Modal` surface is a `Dialog` named
   by `ModalProps::accessibility_label` (`Dialog` passes its title).
 - **`Separator`** — visual on iOS / Android (no AX node). Web emits
   `<hr role="separator">`. macOS uses `.splitter`. None of these are

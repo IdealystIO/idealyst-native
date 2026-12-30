@@ -93,7 +93,10 @@ semantics independent of how it looks:
   readable.
 - **Feedback** — `Alert`, `Status`, `ProgressBar`, `Spinner`.
 - **Container / overlay** — `Dialog`, `AlertDialog`, `Drawer`,
-  `Popover`, `Tooltip`, `Region`.
+  `Popover`, `Tooltip`, `Region`. A label on a `Dialog`, `AlertDialog`,
+  `Drawer`, `Popover` or `Region` names it, and what it holds stays
+  readable. On any other container a label replaces the content for VoiceOver
+  and TalkBack.
 
 Set `role` only when the visible primitive's shape differs from its a11y
 intent. A `Pressable` styled as a nav link sets

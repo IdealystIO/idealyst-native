@@ -8408,6 +8408,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **On iOS and Android the screen reader reaches what a labelled `Region`
+  holds** (`runtime-shared` and `backend-ios-mobile` patch; #4329). The label
+  made the region one element, so an inline detail's fields and buttons were
+  out of reach. The label now names it, and on iOS it is a landmark.
+
 - **On Android, keyboard focus and TalkBack stay in a modal**
   (`backend-android-mobile` patch; #4331). Tab and TalkBack reached the page
   behind any modal portal, so behind every `Modal` and drawer.

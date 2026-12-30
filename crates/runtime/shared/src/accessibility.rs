@@ -288,15 +288,20 @@ impl Role {
 
     /// Whether an element of this role holds other elements whose label
     /// NAMES it rather than replacing what it holds: an overlay (a dialog,
-    /// a drawer, a popover) or a navigation landmark. iOS and Android read
-    /// a labelled view as one element and stop walking into it, so a
-    /// labelled dialog or sidebar would hide its own content from
+    /// a drawer, a popover) or a landmark (navigation, a region). iOS and
+    /// Android read a labelled view as one element and stop walking into
+    /// it, so a labelled dialog or sidebar would hide its own content from
     /// VoiceOver and TalkBack; for these roles they keep the view a
     /// container and use the label as its name (Android: the pane title).
     pub fn labels_a_container(self) -> bool {
         matches!(
             self,
-            Role::Dialog | Role::AlertDialog | Role::Drawer | Role::Popover | Role::Navigation
+            Role::Dialog
+                | Role::AlertDialog
+                | Role::Drawer
+                | Role::Popover
+                | Role::Navigation
+                | Role::Region
         )
     }
 }
@@ -836,9 +841,18 @@ mod tests {
         for role in [Role::Dialog, Role::AlertDialog, Role::Drawer, Role::Popover, Role::Navigation] {
             assert!(role.labels_a_container(), "{role:?}");
         }
-        for role in [Role::Group, Role::Button, Role::Region, Role::Text] {
+        for role in [Role::Group, Role::Button, Role::Text] {
             assert!(!role.labels_a_container(), "{role:?}");
         }
+    }
+
+    /// LumiTask #4329: a labelled region (idea-ui-nav's inline presenter)
+    /// was one accessibility element on iOS, so VoiceOver couldn't reach
+    /// anything inside it. Its label names it, as `aria-label` names a
+    /// `role="region"`.
+    #[test]
+    fn regression_4329_a_labelled_region_keeps_its_contents_reachable() {
+        assert!(Role::Region.labels_a_container());
     }
 
     use super::*;
