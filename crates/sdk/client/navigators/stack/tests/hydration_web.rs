@@ -13,12 +13,20 @@
 
 #![cfg(target_arch = "wasm32")]
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::future::Future;
+use std::pin::Pin;
 use std::rc::Rc;
+use std::task::{Context, Poll, Waker};
 
 use runtime_vocabulary::builders::{text, view};
 use runtime_vocabulary::glue::{Element, IntoElement};
-use stack_navigator::{Route, Screen, StackBuilder, StackNavigator, StackScreenExt};
+use runtime_shared::Breakpoint;
+use stack_navigator::{
+    Presentation, Presenter, Route, Screen, StackBuilder, StackNavigator, StackScreenExt,
+};
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::JsCast;
 use wasm_bindgen_test::*;
 
 wasm_bindgen_test_configure!(run_in_browser);
@@ -26,6 +34,12 @@ wasm_bindgen_test_configure!(run_in_browser);
 const HOME: Route<()> = Route::<()>::new("home", "/");
 
 const MARKER: &str = "HYDRATE-SCREEN-MARKER";
+
+/// The server renders in this page too. The first scheduler installed
+/// stays, and the server's never draws a frame.
+fn web_scheduler() {
+    backend_web::install_scheduler();
+}
 
 fn app_tree(builds: Rc<Cell<u32>>) -> Element {
     StackNavigator::new(&HOME)
@@ -44,6 +58,7 @@ fn app_tree(builds: Rc<Cell<u32>>) -> Element {
 
 #[wasm_bindgen_test]
 fn initial_screen_not_duplicated_under_hydration() {
+    web_scheduler();
     // 1. Server render (the same tree; the navigator handler is a
     //    vocabulary built-in, so the register seam is empty).
     let ssr_builds = Rc::new(Cell::new(0u32));
@@ -95,4 +110,116 @@ fn initial_screen_not_duplicated_under_hydration() {
     let body_text = doc.body().unwrap().text_content().unwrap_or_default();
     let marker_count = body_text.matches(MARKER).count();
     assert_eq!(marker_count, 1, "one screen copy in the DOM, got: {body_text}");
+}
+
+/// Resolves after `ms`, long enough for the browser to draw a frame.
+struct Sleep {
+    ms: i32,
+    state: Option<Rc<(Cell<bool>, RefCell<Option<Waker>>)>>,
+}
+
+impl Future for Sleep {
+    type Output = ();
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        if let Some(state) = &self.state {
+            if state.0.get() {
+                return Poll::Ready(());
+            }
+            *state.1.borrow_mut() = Some(cx.waker().clone());
+            return Poll::Pending;
+        }
+        let state = Rc::new((Cell::new(false), RefCell::new(Some(cx.waker().clone()))));
+        self.state = Some(state.clone());
+        let done = Closure::once_into_js(move || {
+            state.0.set(true);
+            if let Some(waker) = state.1.borrow_mut().take() {
+                waker.wake();
+            }
+        });
+        web_sys::window()
+            .unwrap()
+            .set_timeout_with_callback_and_timeout_and_arguments_0(done.unchecked_ref(), self.ms)
+            .unwrap();
+        Poll::Pending
+    }
+}
+
+/// `root` and every node under it.
+fn subtree(root: web_sys::Node) -> Vec<web_sys::Node> {
+    let mut out = vec![root];
+    let mut i = 0;
+    while i < out.len() {
+        let mut child = out[i].first_child();
+        while let Some(node) = child {
+            child = node.next_sibling();
+            out.push(node);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The element drawing `text`.
+fn showing(root: web_sys::Node, text: &str) -> Option<web_sys::Node> {
+    subtree(root)
+        .into_iter()
+        .find(|n| n.node_type() == web_sys::Node::TEXT_NODE && n.node_value().as_deref() == Some(text))
+        .and_then(|n| n.parent_node())
+}
+
+/// T-14 (BR-24): the server draws a presented route's screen as a page;
+/// hydration adopts it, and from the first frame it is in the surface —
+/// the same node, built once.
+#[wasm_bindgen_test]
+async fn a_presented_screen_is_adopted_then_moves_into_its_surface() {
+    const LIST: Route<()> = Route::<()>::new("list", "/");
+    const ITEM: Route<()> = Route::<()>::new("item", "/items/1");
+    fn app(builds: Rc<Cell<u32>>) -> Element {
+        let presenter = Presenter::new(|p| view().child(text().content("SURFACE")).child(p.outlet()).build());
+        StackNavigator::new(&LIST)
+            .screen(LIST, |_| Screen::new(view().child(text().content("LIST PAGE")).build()))
+            .screen(ITEM, move |_| {
+                builds.set(builds.get() + 1);
+                Screen::new(view().child(text().content("ITEM PAGE")).build())
+            })
+            // The headless window is narrow.
+            .present(ITEM, Presentation::adaptive(presenter).wide_from(Breakpoint::Xs))
+            .layout(|nav| view().child(nav.outlet).child(nav.presented).build())
+            .into_element()
+    }
+
+    web_scheduler();
+    let html = {
+        let builds = Rc::new(Cell::new(0));
+        backend_ssr::newcore::render_path_with("/items/1", |_| {}, move || app(builds.clone())).html
+    };
+    let win = web_sys::window().unwrap();
+    win.history()
+        .unwrap()
+        .replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some("/items/1"))
+        .unwrap();
+    let doc = win.document().unwrap();
+    if let Some(existing) = doc.get_element_by_id("app") {
+        existing.remove();
+    }
+    let mount = doc.create_element("div").unwrap();
+    mount.set_id("app");
+    mount.set_inner_html(&html);
+    doc.body().unwrap().append_child(&mount).unwrap();
+    let screen = showing(mount.clone().into(), "ITEM PAGE").expect("the server drew the screen");
+
+    let builds = Rc::new(Cell::new(0));
+    {
+        let builds = builds.clone();
+        backend_web::newcore::hydrate_in("#app", |_| {}, move || app(builds.clone()));
+    }
+    Sleep { ms: 100, state: None }.await;
+
+    let body: web_sys::Node = doc.body().unwrap().into();
+    assert!(showing(body.clone(), "SURFACE").is_some(), "the surface opened: {} builds {}", mount.inner_html(), builds.get());
+    let now = showing(body.clone(), "ITEM PAGE").expect("the screen is still shown");
+    assert!(now.is_same_node(Some(&screen)), "the adopted node moved, not a rebuild");
+    let pages = subtree(body).iter().filter(|n| n.node_value().as_deref() == Some("ITEM PAGE")).count();
+    assert_eq!(pages, 1);
+    assert_eq!(builds.get(), 1);
 }

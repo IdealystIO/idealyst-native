@@ -157,16 +157,17 @@
 
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use runtime_shared::primitives::navigator::{
     consumed_prefix, current_nav_base, join_path, match_pattern, match_prefix,
     navigator_fill_rules, outlet_fill_rules, outlet_scroll_content_rules, peek_initial_path, record_route_paths,
-    screen_flow_fill_rules, screen_scroll_content_rules, set_initial_path, split_query, NavBaseGuard, NavCommand, QueryParams,
+    screen_flow_fill_rules, screen_scroll_content_rules, set_initial_path, split_query, with_query, NavBaseGuard, NavCommand,
+    QueryParams,
     ScreenRouteGuard, ScreenStateGuard,
 };
-use runtime_shared::StyleRules;
+use runtime_shared::{Breakpoint, StyleRules};
 use runtime_scene::{component_scope, realize, Element, MountCx, Realized, Registry};
 use runtime_world::{collect_owned, effect, provide, signal, Owned, Signal};
 
@@ -878,6 +879,12 @@ pub mod url_sync {
         pub initial_full_path: String,
         /// Committed active full path at registration (deep-link aware).
         pub active_path: String,
+        /// The full path, with query, of every entry the navigator holds at
+        /// registration, bottom first; the last is the one showing. A swap
+        /// holds one. A cold link seats several (the configured initial,
+        /// then the linked screen's parents when its route is presented),
+        /// and a service with a history gives each one an entry.
+        pub seeded_paths: Vec<String>,
         /// Back-stack depth at registration (swap: always 1). Lets the
         /// service seed browser history for a cold-start deep link whose
         /// stack synthesized an index entry below.
@@ -1680,6 +1687,9 @@ struct InitialResolution {
     /// registration, which may only synthesize browser-history entries
     /// for a launch resolution — see `NavSyncRegistration::from_launch_url`.
     from_launch_url: bool,
+    /// The screen was named by a URL (launch, live address bar, inbound
+    /// link) rather than being the configured initial.
+    from_url: bool,
 }
 
 /// Resolve the initial (route, params, full path) for a navigator from
@@ -1730,6 +1740,7 @@ fn resolve_initial(config: &NavConfig, base: &str) -> InitialResolution {
             path: consumed_prefix(path, &rem),
             query,
             from_launch_url,
+            from_url: true,
         })
     };
     let launch = peek_initial_path();
@@ -1805,7 +1816,33 @@ fn resolve_initial(config: &NavConfig, base: &str) -> InitialResolution {
         path: join_path(base, path),
         query,
         from_launch_url: false,
+        from_url: false,
     }
+}
+
+/// The parents of the screen at full path `path`, bottom first: the
+/// registered route matching the longest proper prefix of it, and, while
+/// that one is presented too, its own parent. Empty when no route matches a
+/// prefix.
+fn parents_of(
+    screens: &HashMap<&'static str, NavScreenEntry>,
+    presented: &HashSet<&'static str>,
+    base: &str,
+    path: &str,
+) -> Vec<(&'static str, Box<dyn Any>, String)> {
+    let Some((_, rel)) = match_prefix(path, base) else { return Vec::new() };
+    let segments: Vec<&str> = rel.split('/').filter(|s| !s.is_empty()).collect();
+    let mut parents = Vec::new();
+    for len in (0..segments.len()).rev() {
+        let prefix = join_path(base, &segments[..len].join("/"));
+        let Some((route, params)) = match_path(screens, base, &prefix) else { continue };
+        parents.push((route, params, prefix));
+        if !presented.contains(route) {
+            break;
+        }
+    }
+    parents.reverse();
+    parents
 }
 
 /// Trailing-slash-tolerant URL key (`/docs` == `/docs/`) — the swap
@@ -2104,6 +2141,7 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
         path: initial_path,
         query: initial_query,
         from_launch_url,
+        from_url: _,
     } = resolve_initial(&prim.config, &base);
     // The CONFIGURED initial's full path (vs the resolved, possibly
     // deep-linked `initial_path`) — the URL-sync registration needs both.
@@ -2549,6 +2587,7 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
             base: base.clone(),
             initial_full_path: initial_cfg_full,
             active_path: initial_path.clone(),
+            seeded_paths: vec![with_query(&initial_path, &active_query.peek())],
             depth: 1,
             from_launch_url,
             resolve_entry: resolve,
@@ -2710,6 +2749,8 @@ struct StackShared<H: NavCaps + 'static> {
     ahead: RefCell<Vec<(String, (f32, f32))>>,
     /// The surfaces, on a stack that presents routes.
     presenting: Option<Presenting<H>>,
+    /// The routes presented at some width.
+    presented_routes: HashSet<&'static str>,
 }
 
 impl<H: NavCaps + 'static> StackShared<H> {
@@ -2942,6 +2983,74 @@ impl<H: NavCaps + 'static> StackShared<H> {
         }
     }
 
+    /// The entries to seat below a screen a URL named, bottom first, as
+    /// `(route, full path, query)`.
+    ///
+    /// A presented route gets its parents (`parents_of`), so Back goes to
+    /// its list, over the configured initial. Any other route gets the
+    /// configured initial alone.
+    fn entries_below(&self, route: &str, path: &str, from_url: bool) -> Vec<(&'static str, String, QueryParams)> {
+        let bottom = || (self.initial_route, self.initial_path.clone(), self.initial_query.clone());
+        if !(from_url && self.presented_routes.contains(route)) {
+            return if route != self.initial_route { vec![bottom()] } else { Vec::new() };
+        }
+        if url_key(path) == url_key(&self.initial_path) {
+            return Vec::new();
+        }
+        let initial = url_key(&self.initial_path);
+        let mut below: Vec<_> = parents_of(&self.screens, &self.presented_routes, &self.base, path)
+            .into_iter()
+            .map(|(route, _, path)| {
+                // The screen's own state isn't its parents'.
+                let query = if url_key(&path) == initial { self.initial_query.clone() } else { Default::default() };
+                (route, path, query)
+            })
+            .collect();
+        if below.first().is_none_or(|(_, path, _)| url_key(path) != initial) {
+            below.insert(0, bottom());
+        }
+        below
+    }
+
+    /// The pushes an inbound link to the presented screen at full path
+    /// `path` puts under it: its parents, as far as they aren't already
+    /// there. "There" is the top screen and, down through presented ones,
+    /// the first pushed one, the same at every width.
+    fn link_parents(&self, path: &str) -> Vec<NavCommand> {
+        let mut parents = parents_of(&self.screens, &self.presented_routes, &self.base, path);
+        if parents.is_empty() {
+            if url_key(path) == url_key(&self.initial_path) {
+                return Vec::new();
+            }
+            let params = match_path(&self.screens, &self.base, &self.initial_path)
+                .map_or_else(|| Box::new(()) as Box<dyn Any>, |(_, params)| params);
+            parents.push((self.initial_route, params, self.initial_path.clone()));
+        }
+        let have = {
+            let stack = self.stack.borrow();
+            let mut there: Vec<String> = Vec::new();
+            for entry in stack.iter().rev() {
+                there.push(url_key(&entry.path));
+                if !self.presented_routes.contains(entry.route) {
+                    break;
+                }
+            }
+            parents.iter().rposition(|(_, _, path)| there.contains(&url_key(path))).map_or(0, |at| at + 1)
+        };
+        parents
+            .into_iter()
+            .skip(have)
+            .map(|(name, params, path)| {
+                let url = match_prefix(&path, &self.base).map(|(_, rel)| rel).unwrap_or(path);
+                let query = match name == self.initial_route {
+                    true => self.initial_query.clone(),
+                    false => Default::default(),
+                };
+                NavCommand::Push { name, url, params, query }
+            })
+            .collect()
+    }
+
     fn publish_depth(&self) {
         self.depth.set(self.stack.borrow().len());
         self.can_go_back.set(self.base_index() > 0);
@@ -2991,54 +3100,50 @@ impl<H: NavCaps + 'static> StackShared<H> {
         release_and_drop(&self.backend, covered);
     }
 
-    /// Seat the initial screen. When a cold-start deep link resolved a
-    /// route DIFFERENT from the configured initial, seat the configured
-    /// initial BELOW it so Back returns to the index — live (`Retain`)
-    /// or cold (`Rebuild`: the parent was never visited; it must not run
-    /// effects until a pop reveals it).
-    fn seat_initial(&self, entry: StackEntry<H::Node>) {
-        let synthesized_index = entry.route != self.initial_route;
-        if synthesized_index {
-            // The screen seated UNDERNEATH gets the CONFIGURED initial's
-            // own query, not the deep link's: the link's state describes
-            // the screen it addressed, and leaking it onto the index below
-            // would make Back land on an index filtered by the detail
-            // screen's parameters.
-            let (route, path, query) = (self.initial_route, self.initial_path.clone(), self.initial_query.clone());
-            let under = match self.retention.get() {
-                StackRetention::Rebuild => self.cold_entry(route, path, query, None),
-                _ => self.mounted_entry(route, path, query, Box::new(())),
-            };
+    /// Seat the initial screen. When a URL named a screen other than the
+    /// configured initial, seat what belongs below it
+    /// ([`Self::entries_below`]) so Back returns to the list or the index —
+    /// live (`Retain`) or cold (`Rebuild`: those screens were never
+    /// visited; they must not run effects until a pop reveals them).
+    ///
+    /// The screens below get their own query, never the link's: the link's
+    /// state describes the screen it addressed, and leaking it down would
+    /// make Back land on an index filtered by the detail's parameters.
+    fn seat_initial(&self, entry: StackEntry<H::Node>, from_url: bool) {
+        let below = self.entries_below(entry.route, &entry.path, from_url);
+        let count = below.len();
+        for (route, path, query) in below {
+            let under = self.cold_entry(route, path, query, None);
             self.stack.borrow_mut().push(under);
         }
         self.stack.borrow_mut().push(entry);
+        if self.retention.get() != StackRetention::Rebuild {
+            (0..count).for_each(|at| self.materialize(at));
+        }
         if self.seat_presented() {
             return;
         }
-        // A cold-start deep link synthesized an index BELOW the linked
-        // screen. With a presenter the native back-stack has to be given
-        // both, or the container holds one entry while the logical stack
-        // holds two and swipe-back dead-ends on the deep-linked screen.
-        // Seat the index unanimated, then push the linked screen onto it
-        // — which is also what gives the gesture something to pop to.
+        // A link synthesized screens BELOW the linked one. With a presenter
+        // the native back-stack has to be given all of them, or the
+        // container holds fewer entries than the logical stack and
+        // swipe-back dead-ends on the linked screen. Seat the bottom one
+        // unanimated, then push each screen onto it — which is also what
+        // gives the gesture something to pop to.
         //
-        // The index is live here whenever a presenter is attached: attach
-        // tightens retention to `Retain`, and only `Rebuild` leaves it
+        // They are live here whenever a presenter is attached: attach
+        // tightens retention to `Retain`, and only `Rebuild` leaves them
         // cold.
-        let seated_index = if synthesized_index && self.presenter.borrow().is_some() {
-            self.stack
-                .borrow()
-                .first()
-                .and_then(|e| e.live.as_ref().map(|l| l.node.clone()))
-        } else {
-            None
+        let beneath: Vec<H::Node> = match self.presenter.borrow().as_ref() {
+            Some(_) => self.stack.borrow().iter().take(count).filter_map(|e| e.live.as_ref().map(|l| l.node.clone())).collect(),
+            None => Vec::new(),
         };
-        match seated_index {
-            Some(index_node) => {
-                self.reveal_node(Reveal::Seat, index_node);
-                self.reveal(Reveal::Push);
+        if beneath.is_empty() {
+            self.reveal(Reveal::Seat);
+        } else {
+            for (at, node) in beneath.into_iter().enumerate() {
+                self.reveal_node(if at == 0 { Reveal::Seat } else { Reveal::Push }, node);
             }
-            None => self.reveal(Reveal::Seat),
+            self.reveal(Reveal::Push);
         }
         self.publish_depth();
         self.sync_chrome();
@@ -3232,6 +3337,7 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
         path: initial_path,
         query: initial_query,
         from_launch_url,
+        from_url,
     } = resolve_initial(&prim.config, &base);
     let (cfg_initial_path, cfg_initial_query) = split_query(prim.config.initial_path);
 
@@ -3269,6 +3375,13 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
         link_activator: RefCell::new(None),
         scroll: NavScroll::new(prim.scroll_restoration),
         ahead: RefCell::new(Vec::new()),
+        presented_routes: prim
+            .presentations
+            .iter()
+            // A `Presentation::push()` entry presents at no width.
+            .filter(|(_, p)| [Breakpoint::Xs, Breakpoint::Xl].into_iter().any(|bp| p.presenter_at(Some(bp)).is_some()))
+            .map(|(route, _)| *route)
+            .collect(),
         presenting: Presenting::new(
             &backend,
             &root,
@@ -3364,7 +3477,10 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
         let dispatch_linked = dispatch_linked.clone();
         Rc::new(move |cmd| dispatch_linked(cmd, None))
     };
-    shared.wire_presenting(&channel, Rc::new(move |cmds| dispatch_group(cmds, None)));
+    shared.wire_presenting(&channel, {
+        let dispatch_group = dispatch_group.clone();
+        Rc::new(move |cmds| dispatch_group(cmds, None))
+    });
 
     // Route links inside this navigator's screens/chrome PUSH.
     // Handler-safe: rides the staged dispatch.
@@ -3450,7 +3566,10 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
                 // inbound link from here (restored at the end of the
                 // iteration — the commit is synchronous).
                 let _link = step_link.map(inbound::LinkPathGuard::set);
-                if shared.presents(&step) {
+                // A link's parents go in with it, as one transition.
+                let seats_parents = shared.presenting.is_some()
+                    && step.iter().any(|(cmd, a)| a.more && matches!(cmd, NavCommand::Push { .. }));
+                if seats_parents || shared.presents(&step) {
                     shared.present(step);
                 } else {
                     for (cmd, arrival) in step {
@@ -3604,7 +3723,7 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
         }
     }
 
-    shared.seat_initial(initial);
+    shared.seat_initial(initial, from_url);
 
     // What the front screen asks of the platform — the back lock and
     // full-screen — re-applied on every publish of its chrome (push,
@@ -3687,19 +3806,36 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
             Some(node) => Rc::new(node),
             None => Rc::new(()),
         };
+        // A link to a presented screen brings its parents, whatever is on
+        // show (`link_parents`).
+        let linked: Rc<dyn Fn(NavCommand, Option<Rc<str>>)> = {
+            let weak = Rc::downgrade(&shared);
+            let dispatch_group = dispatch_group.clone();
+            Rc::new(move |cmd, link| {
+                let mut group = match (&cmd, weak.upgrade()) {
+                    (NavCommand::Push { name, url, .. }, Some(shared)) if shared.presented_routes.contains(name) => {
+                        shared.link_parents(&join_path(&shared.base, url))
+                    }
+                    _ => Vec::new(),
+                };
+                group.push(cmd);
+                dispatch_group(group, link)
+            })
+        };
         inbound::register(inbound::LiveNav {
             base: base.clone(),
             kind: NavSyncKind::Stack,
             resolve: resolve.clone(),
             active_path,
             active_query,
-            dispatch: dispatch_linked.clone(),
+            dispatch: linked,
         });
         sync.register(NavSyncRegistration {
             kind: NavSyncKind::Stack,
             base: base.clone(),
             initial_full_path: shared.initial_path.clone(),
             active_path: initial_path,
+            seeded_paths: shared.stack.borrow().iter().map(|e| with_query(&e.path, &e.query)).collect(),
             depth: shared.stack.borrow().len(),
             from_launch_url,
             resolve_entry: resolve,

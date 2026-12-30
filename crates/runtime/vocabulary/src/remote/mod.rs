@@ -153,7 +153,11 @@ pub mod wasm;
 ///   `hit_slop_right`, `hit_slop_bottom`, `hit_slop_left` and
 ///   `min_hit_size`, right after `pointer_events` (a style crosses by
 ///   position).
-pub const CODEC_VERSION: u32 = 34;
+/// - 35: [`Node::StackNavigator`] carries `presenters`, `presentations` and
+///   `screen_behavior`, its `WireStackNav` carries `presented`,
+///   [`Node::Portal`] carries `on_back`, [`Node::App`] is new, and a
+///   navigator handle takes `NavShow`.
+pub const CODEC_VERSION: u32 = 35;
 
 /// A bundle-side callback id. Local to one bundle: a host serving several
 /// bundles holds one [`host::Link`] per bundle.
@@ -399,6 +403,8 @@ pub enum Node {
         target: Val<WirePortalTarget>,
         fill: Option<Cb>,
         on_dismiss: Option<Cb>,
+        /// System Back alone (CODEC_VERSION 35).
+        on_back: Option<Cb>,
         trap_focus: Val<bool>,
         style: Option<Box<Style>>,
         a11y: Option<Box<A11y>>,
@@ -469,6 +475,13 @@ pub enum Node {
         on_handle: Option<Cb>,
         nav_label: Option<String>,
         scroll_restoration: bool,
+        /// The surfaces the routes draw, each once however many routes
+        /// share it: that identity is what stacks them in one surface.
+        presenters: Vec<WirePresenter>,
+        presentations: Vec<WirePresentation>,
+        /// Takes a screen's options id (`Option<Cb>`); replies
+        /// `Option<(back_enabled, fullscreen)>`.
+        screen_behavior: Option<Cb>,
     },
     SwapNavigator {
         config: WireNavConfig,
@@ -489,6 +502,9 @@ pub enum Node {
         a11y: Option<Box<A11y>>,
     },
     Fragment(Vec<Node>),
+    /// An element the app builds, by its `Held::Element` id: a stack's
+    /// surface slot, or the outlet of a surface.
+    App { id: u32 },
     /// `dyn_element`: rebuild on every fire. `build` replies a [`Node`].
     Dyn { build: Cb },
     /// `dyn_keyed` / `dyn_guarded`: `changed` replies a `bool`, `build` a
@@ -3056,7 +3072,53 @@ pub struct WireStackNav {
     pub can_go_back: SignalHandle,
     pub screen_chrome: SignalHandle,
     pub pop: u32,
+    /// The surfaces' slot, a `Held::Element`.
+    pub presented: u32,
 }
+
+/// A stack's `Presenter`; `build` takes a [`WirePresented`] and replies a
+/// [`Node`].
+#[derive(Serialize, Deserialize, Debug)]
+pub struct WirePresenter {
+    pub build: Cb,
+    pub modal: bool,
+    pub exit_ms: u32,
+}
+
+/// A route's `Presentation`: indexes into the node's `presenters`, and the
+/// rank of the narrowest breakpoint that counts as wide.
+#[derive(Serialize, Deserialize, Debug)]
+pub struct WirePresentation {
+    pub route: String,
+    pub wide: Option<u32>,
+    pub compact: Option<u32>,
+    pub from: u8,
+}
+
+/// `Presented` as it crosses to a bundle's presenter: its signals as
+/// handles into the app's graph, its actions as app closures, its outlet as
+/// a `Held::Element`. The header is read in the bundle, from `chrome`: the
+/// screen options it names live there.
+#[derive(Serialize, Deserialize, Debug)]
+pub struct WirePresented {
+    pub open: SignalHandle,
+    pub can_dismiss: SignalHandle,
+    pub depth: SignalHandle,
+    pub chrome: SignalHandle,
+    pub dismiss: u32,
+    pub back: u32,
+    pub outlet: u32,
+    pub enter: bool,
+}
+
+/// The breakpoints by rank, for [`WirePresentation::from`].
+pub(crate) const BREAKPOINTS: [runtime_shared::Breakpoint; 5] = [
+    runtime_shared::Breakpoint::Xs,
+    runtime_shared::Breakpoint::Sm,
+    runtime_shared::Breakpoint::Md,
+    runtime_shared::Breakpoint::Lg,
+    runtime_shared::Breakpoint::Xl,
+];
 
 /// `SwapNav` as it crosses; `on_select` takes a route name.
 #[derive(Serialize, Deserialize, Debug)]

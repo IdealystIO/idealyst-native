@@ -694,3 +694,110 @@ mod open_link_deep {
         h.world.enter(|| drop(realized));
     }
 }
+
+// ---------------------------------------------------------------------------
+// Links to a presented route seat its parents
+// (docs/specs/4302-adaptive-presentation.md, BR-22 / T-11)
+// ---------------------------------------------------------------------------
+
+mod presented_links {
+    use super::*;
+    use runtime_shared::primitives::navigator::set_initial_path;
+    use runtime_vocabulary::prims::{Presentation, Presenter};
+
+    const PROJECTS: Route<()> = Route::new("projects", "/projects");
+    const PROJECT: Route<()> = Route::new("project", "/projects/42");
+
+    /// A root stack HOME | SETTINGS | PROJECTS | `/projects/42`, the last
+    /// presented when `present` is set. The `StackNav` is captured.
+    fn app(present: bool) -> (Rc<RefCell<Option<StackNav>>>, Element) {
+        let ctx: Rc<RefCell<Option<StackNav>>> = Rc::default();
+        let slot = ctx.clone();
+        let mut stack = stack_navigator(&HOME)
+            .screen(HOME, leaf("HOME"))
+            .screen(SETTINGS, leaf("SETTINGS"))
+            .screen(PROJECTS, leaf("PROJECTS"))
+            .screen(PROJECT, leaf("PROJECT"));
+        if present {
+            let presenter = Presenter::new(|p| view().child(p.outlet()).build());
+            stack = stack.present(PROJECT, Presentation::adaptive(presenter));
+        }
+        let element = stack
+            .layout(move || {
+                *slot.borrow_mut() = inject::<StackNav>();
+                let presented = (slot.borrow().as_ref().unwrap().presented)();
+                view().child(navigator_outlet()).child(presented).build()
+            })
+            .build();
+        (ctx, element)
+    }
+
+    /// The paths from the top of the stack down, read by popping.
+    fn paths(h: &Harness, nav: &StackNav) -> Vec<String> {
+        let mut seen = vec![h.world.enter(|| nav.active_path.get())];
+        while h.world.enter(|| nav.can_go_back.get()) {
+            (nav.pop)();
+            h.flush();
+            seen.push(h.world.enter(|| nav.active_path.get()));
+        }
+        seen
+    }
+
+    fn stack_of(ctx: &Rc<RefCell<Option<StackNav>>>) -> StackNav {
+        ctx.borrow().clone().expect("layout ran")
+    }
+
+    #[test]
+    fn a_cold_link_to_a_presented_route_seats_its_parents() {
+        set_initial_path(Some("/projects/42".to_string()));
+        let h = Harness::new();
+        h.shared.splice.set(true);
+        let (ctx, element) = app(true);
+        let realized = h.mount(element);
+        h.flush();
+        assert_eq!(paths(&h, &stack_of(&ctx)), ["/projects/42", "/projects", "/"]);
+        h.world.enter(|| drop(realized));
+    }
+
+    #[test]
+    fn a_cold_link_to_a_route_with_no_presentation_seats_as_before() {
+        set_initial_path(Some("/projects/42".to_string()));
+        let h = Harness::new();
+        h.shared.splice.set(true);
+        let (ctx, element) = app(false);
+        let realized = h.mount(element);
+        h.flush();
+        assert_eq!(paths(&h, &stack_of(&ctx)), ["/projects/42", "/"]);
+        h.world.enter(|| drop(realized));
+    }
+
+    #[test]
+    fn a_warm_link_pushes_the_missing_parents_on_top_of_the_stack() {
+        let h = Harness::new();
+        h.shared.splice.set(true);
+        let (ctx, element) = app(true);
+        let realized = h.mount(element);
+        h.flush();
+        deliver("myapp://settings");
+        h.flush();
+        deliver("myapp://projects/42");
+        h.flush();
+        assert_eq!(paths(&h, &stack_of(&ctx)), ["/projects/42", "/projects", "/settings", "/"]);
+        h.world.enter(|| drop(realized));
+    }
+
+    #[test]
+    fn a_warm_link_adds_no_second_parent() {
+        let h = Harness::new();
+        h.shared.splice.set(true);
+        let (ctx, element) = app(true);
+        let realized = h.mount(element);
+        h.flush();
+        deliver("myapp://projects");
+        h.flush();
+        deliver("myapp://projects/42");
+        h.flush();
+        assert_eq!(paths(&h, &stack_of(&ctx)), ["/projects/42", "/projects", "/"]);
+        h.world.enter(|| drop(realized));
+    }
+}

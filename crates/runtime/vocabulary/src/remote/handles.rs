@@ -44,9 +44,10 @@ use runtime_shared::Easing;
 /// - `4` — `TextValue`, `SelectionUtf16`, `SetSelectionUtf16`, `CaretRect`.
 /// - `5` — `ScrollToEnd`, `IsAtEnd`.
 /// - `6` — `HoldLeading`.
+/// - `7` — `NavShow`.
 ///
 /// Bump it when appending a call, and gate the new call on the new level.
-pub const HANDLE_CALL_LEVEL: u32 = 6;
+pub const HANDLE_CALL_LEVEL: u32 = 7;
 
 /// One handle method, as it crosses. Each reply is postcard-encoded: the
 /// method's return value, `()` when it has none.
@@ -112,6 +113,9 @@ pub enum HandleCall {
     IsAtEnd,
     /// `VirtualizerHandle::hold_leading`.
     HoldLeading(u64),
+    /// `NavHandle::show`; the command is the `Push` it is with nothing
+    /// presented.
+    NavShow(WireNav),
 }
 
 /// A `NavCommand` as it crosses. Typed params never do: the receiving
@@ -497,25 +501,32 @@ mod bundle_side {
         let node = Rc::new(RemoteNode(id));
         let forget = Rc::new(Forget(std::cell::Cell::new(std::ptr::null())));
         let owned_forget = forget.clone();
+        let wire = |cmd: NavCommand| match cmd {
+            NavCommand::Push { name, url, query, .. } => {
+                super::WireNav::Push { name: name.into(), url, query: query.to_query_string() }
+            }
+            NavCommand::Replace { name, url, query, .. } => {
+                super::WireNav::Replace { name: name.into(), url, query: query.to_query_string() }
+            }
+            NavCommand::Reset { name, url, query, .. } => {
+                super::WireNav::Reset { name: name.into(), url, query: query.to_query_string() }
+            }
+            NavCommand::Select { name, url, query, .. } => {
+                super::WireNav::Select { name: name.into(), url, query: query.to_query_string() }
+            }
+            NavCommand::Pop => super::WireNav::Pop,
+            _ => panic!("remote component: a custom navigation command can't cross to the app"),
+        };
+        let shown = node.clone();
         let handle = crate::prims::NavHandle::new(Rc::new(move |cmd: NavCommand| {
             let _ = &owned_forget;
-            let wire = match cmd {
-                NavCommand::Push { name, url, query, .. } => {
-                    super::WireNav::Push { name: name.into(), url, query: query.to_query_string() }
-                }
-                NavCommand::Replace { name, url, query, .. } => {
-                    super::WireNav::Replace { name: name.into(), url, query: query.to_query_string() }
-                }
-                NavCommand::Reset { name, url, query, .. } => {
-                    super::WireNav::Reset { name: name.into(), url, query: query.to_query_string() }
-                }
-                NavCommand::Select { name, url, query, .. } => {
-                    super::WireNav::Select { name: name.into(), url, query: query.to_query_string() }
-                }
-                NavCommand::Pop => super::WireNav::Pop,
-                _ => panic!("remote component: a custom navigation command can't cross to the app"),
-            };
-            try_send(node.0, &HandleCall::Nav(wire));
+            try_send(node.0, &HandleCall::Nav(wire(cmd)));
+        }))
+        .with_show(Rc::new(move |cmd: NavCommand| {
+            // Not gated on `app_answers`: a navigator crossed as a prop
+            // reports no level, and an app loads only bundles of its own
+            // `CODEC_VERSION`, which rose with this call.
+            try_send(shown.0, &HandleCall::NavShow(wire(cmd)));
         }));
         forget.0.set(handle.identity());
         NAV_IDS.with(|m| m.borrow_mut().insert(handle.identity(), id));
@@ -622,6 +633,9 @@ mod host_side {
         NavRef { get: Rc<dyn Fn() -> Option<crate::prims::NavHandle>>, original: Rc<dyn std::any::Any> },
         /// An app closure a bundle may call (a navigator's `pop`).
         Call(Rc<dyn Fn(&[u8]) -> Result<Vec<u8>, String>>),
+        /// An element the app builds where a bundle's tree names it
+        /// (`Node::App`): a stack's surface slot, a surface's outlet.
+        Element(Rc<dyn Fn() -> runtime_scene::Element>),
         /// An app `Ref` to a node handle, filled by an app component the
         /// bundle handed it to (`bind_to`); read when the bundle uses it.
         NodeRef(Rc<dyn Fn() -> Option<Held>>),
@@ -686,6 +700,16 @@ mod host_side {
         match held {
             Held::Nav(n) => Some(n),
             Held::NavRef { get, .. } => get(),
+            _ => None,
+        }
+    }
+
+    /// The element builder held under `id` for any bundle
+    /// ([`hold_scoped`]), if that entry is one.
+    pub fn held_element(id: u32) -> Option<Rc<dyn Fn() -> runtime_scene::Element>> {
+        let held = HANDLES.with(|h| h.borrow().get(&id).filter(|e| e.owner.is_none()).map(|e| e.held.clone()))?;
+        match held {
+            Held::Element(build) => Some(build),
             _ => None,
         }
     }
@@ -878,11 +902,15 @@ mod host_side {
             (H::Virtualizer(h), C::HoldLeading(key)) => unit(h.hold_leading(key)),
             (H::VirtualGrid(h), C::ScrollOffset) => to_bytes(&h.scroll_offset()),
             (H::Nav(nav), C::Nav(cmd)) => unit(nav.dispatch(nav_command(cmd))),
+            (H::Nav(nav), C::NavShow(cmd)) => unit(nav.show_command(nav_command(cmd))),
             (H::Call(f), C::Invoke(args)) => f(&args)?,
             // An unfilled ref drops the command, as native code's
             // `if let Some(h) = nav.get()` would.
             (H::NavRef { get, .. }, C::Nav(cmd)) => unit(if let Some(nav) = get() {
                 nav.dispatch(nav_command(cmd))
+            }),
+            (H::NavRef { get, .. }, C::NavShow(cmd)) => unit(if let Some(nav) = get() {
+                nav.show_command(nav_command(cmd))
             }),
             (_, call) => {
                 return Err(format!("remote codec: handle {id} has no method for {call:?} — the bundle and the app disagree"))

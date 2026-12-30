@@ -152,7 +152,7 @@ A web app keeps running after a panic, with its state half-updated. Once an app 
 
 ## list_navigators, get_navigator_state
 
-The app's navigators: `[{ nav_id, element_id, type_name, active_route, active_path, query, href, depth, can_go_back, is_current, base, stack: [{ route, path }], controllable }]`. `active_path` is path-only; `query` is the active screen's query parameters as an object of decoded values (a repeated key gives its first value) and `href` is `active_path` plus the encoded query — where screen state such as a filter shows. `get_navigator_state` returns one entry.
+The app's navigators: `[{ nav_id, element_id, type_name, active_route, active_path, query, href, depth, can_go_back, is_current, base, stack: [{ route, path }], visible, controllable }]`. `visible` is the paths on show, base first: one path, or the base plus each presented screen over it. `active_path` is path-only; `query` is the active screen's query parameters as an object of decoded values (a repeated key gives its first value) and `href` is `active_path` plus the encoded query — where screen state such as a filter shows. `get_navigator_state` returns one entry.
 
 ## navigate
 

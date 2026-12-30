@@ -482,10 +482,16 @@ impl NavHandle {
         state: S,
     ) {
         let (url, query) = Self::route_url(route, &params, &state);
-        let cmd = NavCommand::Push { name: route.name(), url, params: Box::new(params), query };
+        self.show_command(NavCommand::Push { name: route.name(), url, params: Box::new(params), query });
+    }
+
+    /// [`show`](Self::show) for a command already built, as the `Push` it
+    /// is with nothing presented. The remote codec runs a bundle's `show`
+    /// through it.
+    pub(crate) fn show_command(&self, push: NavCommand) {
         match &self.show {
-            Some(show) => show(cmd),
-            None => self.dispatch(cmd),
+            Some(show) => show(push),
+            None => self.dispatch(push),
         }
     }
 
@@ -816,6 +822,7 @@ pub struct Presented {
     pub enter: bool,
     outlet: Rc<dyn Fn() -> Element>,
     header: Rc<dyn Fn() -> StackHeaderState>,
+    chrome: Rc<dyn Fn() -> ScreenChrome>,
 }
 
 impl Presented {
@@ -829,8 +836,15 @@ impl Presented {
         back: Rc<dyn Fn()>,
         outlet: Rc<dyn Fn() -> Element>,
         header: Rc<dyn Fn() -> StackHeaderState>,
+        chrome: Rc<dyn Fn() -> ScreenChrome>,
     ) -> Self {
-        Self { open, dismiss, back, can_dismiss, depth, enter, outlet, header }
+        Self { open, dismiss, back, can_dismiss, depth, enter, outlet, header, chrome }
+    }
+
+    /// The chrome `header` reads, for the remote codec: a bundle's screen
+    /// options are read in the bundle. Tracked.
+    pub(crate) fn chrome(&self) -> ScreenChrome {
+        (self.chrome)()
     }
 
     /// Where the screen goes. Place exactly one: two at once panic in debug

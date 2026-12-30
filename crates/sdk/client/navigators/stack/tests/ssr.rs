@@ -13,7 +13,9 @@ use backend_ssr::newcore::{render_all, render_path_with};
 use runtime_shared::primitives::navigator::{enable_route_collector, take_route_collector};
 use runtime_vocabulary::builders::{text, view};
 use runtime_vocabulary::glue::{Element, IntoElement};
-use stack_navigator::{Route, Screen, StackBuilder, StackNavigator, StackScreenExt};
+use stack_navigator::{
+    Presentation, Presenter, Route, Screen, StackBuilder, StackNavigator, StackScreenExt,
+};
 
 const HOME: Route<()> = Route::<()>::new("home", "/");
 const ABOUT: Route<()> = Route::<()>::new("about", "/about");
@@ -79,4 +81,24 @@ fn render_all_crawls_every_literal_screen() {
     assert!(result.pages["/"].html.contains("HOME PAGE"));
     assert!(result.pages["/about"].html.contains("ABOUT PAGE"));
     assert!(result.pages["/contact"].html.contains("CONTACT PAGE"));
+}
+
+/// T-14 (BR-24): a server has no window width, so a presented route's URL
+/// renders its screen as a page, with no surface and nothing beneath.
+#[test]
+fn a_presented_route_renders_as_a_page() {
+    const LIST: Route<()> = Route::<()>::new("list", "/");
+    const ITEM: Route<()> = Route::<()>::new("item", "/items/1");
+    let app = || {
+        let presenter = Presenter::new(|p| view().child(text().content("SURFACE")).child(p.outlet()).build());
+        StackNavigator::new(&LIST)
+            .screen(LIST, |_| Screen::new(view().child(text().content("LIST PAGE")).build()))
+            .screen(ITEM, |_| Screen::new(view().child(text().content("ITEM PAGE")).build()))
+            .present(ITEM, Presentation::adaptive(presenter))
+            .layout(|nav| view().child(nav.outlet).child(nav.presented).build())
+            .into_element()
+    };
+    let html = render_path_with("/items/1", |_| {}, app).html;
+    assert!(html.contains("ITEM PAGE"), "{html}");
+    assert!(!html.contains("SURFACE") && !html.contains("LIST PAGE"), "{html}");
 }

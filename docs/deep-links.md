@@ -103,6 +103,22 @@ target. Routes match by prefix exactly as at cold start. A path
 no screen fully matches resolves the way the same URL would at launch,
 usually to the index screen.
 
+**A link to a presented route brings its parent.** A stack route with a
+presentation ([Presented screens](primitives.md)) has its
+parent put beneath it, at every window width, so Back goes to the parent.
+The parent is the screen whose route matches the longest proper prefix of
+the path (`/projects` for `/projects/42`), or the configured initial if none
+does; a presented parent gets its own parent the same way. A cold link
+starts as initial, `/projects`, `/projects/42`. A warm link pushes the
+parents that are missing on top of the current stack, and adds no second
+`/projects` when the screen it lands on already is one. A route with no
+presentation is seated as before. A nested stack does this inside its own
+routes.
+
+On the web, a first visit writes one history entry per screen put beneath, so
+the browser's Back button reaches the parent. A reload writes none. Only the
+root navigator writes these entries.
+
 ## 4. Seeing, holding and replaying links
 
 Use the `deep-link` SDK:

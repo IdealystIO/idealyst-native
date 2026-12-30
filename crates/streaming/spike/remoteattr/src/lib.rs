@@ -356,6 +356,97 @@ pub fn NativeNavApp() -> Element {
     nav_app_view()
 }
 
+/// A presented route's screen note (`ITEM` and `NOTE` share a surface).
+pub const NOTE: runtime_shared::primitives::navigator::Route<ItemId> =
+    runtime_shared::primitives::navigator::Route::new("note", "/notes/:id");
+
+/// What a presented screen tells its stack. Item 9 locks Back.
+struct Sheet {
+    title: &'static str,
+    locked: bool,
+}
+
+/// A stack presenting `ITEM` and `NOTE` in one surface on a wide window,
+/// compiled into both builds like [`nav_app_view`]. The surface shows the
+/// screen's title, a portal that answers Back, and `dismiss` / `surface
+/// back`; the layout has the surface slot and buttons driving the stack
+/// through its handle; the list has a route link.
+pub fn presented_app_view() -> Element {
+    use runtime_shared::primitives::navigator::{Route, StackHeaderState};
+    use runtime_vocabulary::builders::{button, link, navigator_outlet, overlay, stack_navigator, text, view};
+    use runtime_vocabulary::prims::{NavHandle, Presentation, Presented, Presenter, Screen, ScreenBehavior, StackNav};
+    const LIST: Route = Route::new("list", "/");
+    let handle = runtime_core::Ref::<NavHandle>::new();
+    let presenter = Presenter::new(|p: Presented| {
+        let (titled, dismiss, back) = (p.clone(), p.dismiss.clone(), p.back.clone());
+        view()
+            .child(text().content("surface"))
+            .child(text().content(move || format!("title {}", titled.header().title)))
+            .child(overlay().on_back(|| {}).on_dismiss(|| {}))
+            .child(button().label("dismiss").on_press(move || dismiss()))
+            .child(button().label("surface back").on_press(move || back()))
+            .child(p.outlet())
+            .build()
+    });
+    let act = move |label: &'static str, f: fn(&NavHandle)| {
+        button().label(label).on_press(move || {
+            if let Some(h) = handle.get() {
+                f(&h);
+            }
+        })
+    };
+    stack_navigator(&LIST)
+        .screen(LIST, |()| {
+            view().child(text().content("list")).child(link().route(&DETAIL, ItemId(2)).child(text().content("row 2"))).build()
+        })
+        .screen(DETAIL, |ItemId(id)| {
+            Screen::new(text().content(format!("item {id}")).build()).with(Sheet { title: "Item", locked: id == 9 })
+        })
+        .screen(NOTE, |ItemId(id)| {
+            Screen::new(text().content(format!("note {id}")).build()).with(Sheet { title: "Note", locked: false })
+        })
+        .screen_behavior(|o| {
+            let locked = o.downcast_ref::<Sheet>().is_some_and(|s| s.locked);
+            ScreenBehavior { back_enabled: !locked, ..ScreenBehavior::default() }
+        })
+        .screen_header(|o| StackHeaderState {
+            title: o.downcast_ref::<Sheet>().map(|s| s.title).unwrap_or_default().into(),
+            ..StackHeaderState::default()
+        })
+        .present(DETAIL, Presentation::adaptive(presenter.clone()))
+        .present(NOTE, Presentation::adaptive(presenter))
+        .layout(move || {
+            let nav = runtime_world::inject::<StackNav>().expect("StackNav in the layout");
+            let presented = (nav.presented)();
+            let depth = nav.depth;
+            view()
+                .child(text().content("bar"))
+                .child(text().content(move || format!("depth {}", depth.get())))
+                .child(act("push 1", |h| h.push(&DETAIL, ItemId(1))))
+                .child(act("push note", |h| h.push(&NOTE, ItemId(1))))
+                .child(act("push 9", |h| h.push(&DETAIL, ItemId(9))))
+                .child(act("show 3", |h| h.show(&DETAIL, ItemId(3))))
+                .child(act("pop", |h| h.pop()))
+                .child(navigator_outlet().build())
+                .child(presented)
+                .build()
+        })
+        .on_handle(move |h| handle.fill(h))
+        .build()
+}
+
+/// [`presented_app_view`], from the bundle.
+#[component(remote)]
+pub fn RemotePresentedApp() -> Element {
+    presented_app_view()
+}
+
+/// [`presented_app_view`], compiled into the app.
+#[component]
+pub fn NativePresentedApp() -> Element {
+    presented_app_view()
+}
+
 /// A swap navigator (tabs), compiled into both builds like
 /// [`nav_app_view`]: its layout's tab buttons select through `SwapNav`'s
 /// `on_select` (which runs the screen's select recipe, made in the bundle).

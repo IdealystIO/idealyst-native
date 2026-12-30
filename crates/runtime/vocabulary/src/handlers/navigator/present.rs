@@ -868,6 +868,7 @@ impl<H: NavCaps + 'static> StackShared<H> {
                 let chrome = chrome.get();
                 weak.upgrade().map(|shared| shared.presenting().header(&chrome)).unwrap_or_default()
             }),
+            Rc::new(move || chrome.get()),
         )
     }
 

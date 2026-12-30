@@ -4,6 +4,8 @@
 //! is all the app writes.
 
 use host_mock::Harness;
+use runtime_shared::ViewportSize;
+use runtime_vocabulary::viewport::viewport_ctx;
 use runtime_core::{ui, Element};
 use runtime_world::{signal, Signal};
 use spike_remoteattr::Greeting;
@@ -1015,4 +1017,173 @@ fn a_prop_the_apps_component_does_not_have_fails_naming_it() {
     let a = app();
     let t = mount_text(&a, || ui! { spike_remoteattr::NewerBundle() });
     assert!(t.contains("no prop `volume`"), "{t}");
+}
+
+// ---- navigation: presented routes (docs/specs/4302-adaptive-presentation.md) ----
+
+/// A mounted presented stack, from the bundle or compiled in.
+struct Presented {
+    a: App,
+    realized: runtime_scene::Realized<host_mock::Node>,
+}
+
+const WIDE: f32 = 1200.0;
+const COMPACT: f32 = 400.0;
+
+impl Presented {
+    fn mount(remote: bool) -> Self {
+        host_mock::pump::install_scheduler();
+        let a = app();
+        // Every backend splices a keyed list's rows, which the surface slot is.
+        a.h.shared.splice.set(true);
+        let tree = a.h.world.enter(|| {
+            viewport_ctx().set(ViewportSize { width: WIDE, height: 800.0 });
+            a.h.world.flush();
+            if remote {
+                ui! { spike_remoteattr::RemotePresentedApp() }
+            } else {
+                ui! { spike_remoteattr::NativePresentedApp() }
+            }
+        });
+        let realized = a.h.mount(tree);
+        a.h.flush();
+        Presented { a, realized }
+    }
+
+    fn resize(&self, width: f32) {
+        self.a.h.world.enter(|| viewport_ctx().set(ViewportSize { width, height: 800.0 }));
+        self.a.h.flush();
+    }
+
+    /// The newest node on screen reading `content`.
+    fn text(&self, content: &str) -> Option<host_mock::Node> {
+        let h = &self.a.h;
+        let shows = |n: host_mock::Node| match h.shared.live_text.borrow().get(&n) {
+            Some(text) => text == content,
+            None => h.kind_of(n) == Some(format!("text {content:?}")),
+        };
+        let mut live = h.live_roots();
+        let mut found = None;
+        while let Some(n) = live.pop() {
+            live.extend(h.children_of(n));
+            if shows(n) {
+                found = found.max(Some(n));
+            }
+        }
+        found
+    }
+
+    /// Where `content` is drawn: `surface` or `bar` (the page).
+    fn place(&self, content: &str) -> Option<&'static str> {
+        let mut at = self.text(content)?;
+        loop {
+            at = self.a.h.shared.parent.borrow().get(&at).copied()?;
+            let first = *self.a.h.children_of(at).first()?;
+            match self.a.h.kind_of(first).as_deref() {
+                Some("text \"surface\"") => return Some("surface"),
+                Some("text \"bar\"") => return Some("bar"),
+                _ => {}
+            }
+        }
+    }
+
+    fn press(&self, label: &str) {
+        self.a.h.press_labelled(label);
+        self.a.h.flush();
+    }
+
+    fn depth(&self) -> usize {
+        (1..9).find(|d| self.text(&format!("depth {d}")).is_some()).expect("a depth line")
+    }
+
+    fn state(&self) -> String {
+        let shown = ["list", "item 1", "item 2", "item 3", "item 9", "note 1"]
+            .iter()
+            .filter_map(|c| self.place(c).map(|p| format!("{c} on {p}")))
+            .collect::<Vec<_>>();
+        let title = ["Item", "Note"].iter().find(|t| self.text(&format!("title {t}")).is_some());
+        format!("depth {} title {} | {}", self.depth(), title.copied().unwrap_or("-"), shown.join(", "))
+    }
+
+    fn finish(self) -> String {
+        let Presented { a, realized } = self;
+        drop(realized);
+        a.h.flush();
+        a.h.forget_handlers();
+        // The mock keeps portals' Back handlers past `forget_handlers`.
+        a.h.shared.portal_backs.borrow_mut().clear();
+        format!(
+            "held {} live {}",
+            runtime_vocabulary::remote::handles::held_handles(),
+            runtime_vocabulary::remote::host::live_trees()
+        )
+    }
+}
+
+fn presented_steps(remote: bool) -> Vec<String> {
+    let p = Presented::mount(remote);
+    let mut steps = vec![p.state()];
+    let step = |p: &Presented, label: &str, steps: &mut Vec<String>| {
+        p.press(label);
+        steps.push(format!("{label}: {}", p.state()));
+    };
+    // Opens, stacks in one surface, steps back, dismisses.
+    step(&p, "push 1", &mut steps);
+    steps.push(format!("portal answers back: {}", !p.a.h.shared.portal_backs.borrow().is_empty()));
+    for label in ["push note", "surface back", "push note", "dismiss"] {
+        step(&p, label, &mut steps);
+    }
+    // `show` replaces the open detail.
+    for label in ["push 1", "push note", "show 3"] {
+        step(&p, label, &mut steps);
+    }
+    // Crossing moves the live screen in both directions.
+    let node = p.text("item 3").expect("item 3 is up");
+    for width in [COMPACT, WIDE] {
+        p.resize(width);
+        steps.push(format!("at {width}: {} same node {}", p.state(), p.text("item 3") == Some(node)));
+    }
+    step(&p, "dismiss", &mut steps);
+    // A screen that locks Back keeps its surface, but not against the app's pop.
+    for label in ["push 9", "dismiss", "surface back", "show 3"] {
+        step(&p, label, &mut steps);
+    }
+    (p.a.h.link_activation(0))();
+    p.a.h.flush();
+    steps.push(format!("row link: {}", p.state()));
+    step(&p, "pop", &mut steps);
+    steps.push(p.finish());
+    steps
+}
+
+/// T-19 (and DB-3, DB-4, API-9): a stack a bundle defines presents, stacks,
+/// dismisses, replaces, crosses and locks as the app's own does.
+#[test]
+fn a_remote_presented_route_behaves_like_the_native_one() {
+    let native = presented_steps(false);
+    let remote = presented_steps(true);
+    assert_eq!(remote, native, "native:\n{}\nremote:\n{}", native.join("\n"), remote.join("\n"));
+    let wanted = [
+        "depth 1 title - | list on bar",
+        "push 1: depth 2 title Item | list on bar, item 1 on surface",
+        "portal answers back: true",
+        "push note: depth 3 title Note | list on bar, note 1 on surface",
+        "surface back: depth 2 title Item | list on bar, item 1 on surface",
+        "push note: depth 3 title Note | list on bar, note 1 on surface",
+        "dismiss: depth 1 title - | list on bar",
+        "push 1: depth 2 title Item | list on bar, item 1 on surface",
+        "push note: depth 3 title Note | list on bar, note 1 on surface",
+        "show 3: depth 2 title Item | list on bar, item 3 on surface",
+        "at 400: depth 2 title - | item 3 on bar same node true",
+        "at 1200: depth 2 title Item | list on bar, item 3 on surface same node true",
+        "dismiss: depth 1 title - | list on bar",
+        "push 9: depth 2 title Item | list on bar, item 9 on surface",
+        "dismiss: depth 2 title Item | list on bar, item 9 on surface",
+        "surface back: depth 2 title Item | list on bar, item 9 on surface",
+        "show 3: depth 2 title Item | list on bar, item 9 on surface",
+        "row link: depth 2 title Item | list on bar, item 9 on surface",
+        "pop: depth 1 title - | list on bar",
+        "held 0 live 0",
+    ];
+    assert_eq!(native, wanted, "\n{}", native.join("\n"));
 }

@@ -734,13 +734,12 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                 Vec::new(),
             )
         }
-        Node::Portal { target, fill, on_dismiss, trap_focus, style: st, a11y: a, children } => {
+        Node::Portal { target, fill, on_dismiss, on_back, trap_focus, style: st, a11y: a, children } => {
             runtime_scene::item(
                 PrimCell::new(PortalPrim {
                     target: portal_target(conn, target),
                     on_dismiss: on_dismiss.map(|id| fire(conn, id)),
-                    // Not in the codec: a remote portal's Back dismisses it.
-                    on_back: None,
+                    on_back: on_back.map(|id| fire(conn, id)),
                     trap_focus: value(conn, trap_focus),
                     style: st.map(|st| style(conn, *st)),
                     a11y: a.map(|a| a11y_prop(conn, *a)).unwrap_or_default(),
@@ -869,7 +868,19 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                 Vec::new(),
             )
         }
-        Node::StackNavigator { config, layout, retention, style: st, a11y: a, on_handle, nav_label, scroll_restoration } => {
+        Node::StackNavigator {
+            config,
+            layout,
+            retention,
+            style: st,
+            a11y: a,
+            on_handle,
+            nav_label,
+            scroll_restoration,
+            presenters,
+            presentations,
+            screen_behavior,
+        } => {
             let layout = layout.map(|id| {
                 let render = render_with::<Option<WireStackNav>>(conn, id);
                 Rc::new(move || {
@@ -885,11 +896,10 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                     config: nav_config(conn, config),
                     layout,
                     retention,
-                    // A remote stack's screen options live in the bundle;
-                    // its screens get the default behavior.
-                    screen_behavior: None,
-                    // Not in the codec: a remote stack pushes every route.
-                    presentations: Default::default(),
+                    screen_behavior: screen_behavior.map(|id| screen_behaviors(conn, id)),
+                    presentations: remote_presentations(conn, presenters, presentations),
+                    // The options live in the bundle, and so does the one
+                    // reader of the header: the presenter (`WirePresented`).
                     screen_header: None,
                     style: st.map(|s| style(conn, *s)),
                     a11y: a.map(|a| a11y(conn, *a)).unwrap_or_default(),
@@ -935,6 +945,12 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                 Vec::new(),
             )
         }
+        Node::App { id } => match super::handles::held_element(id) {
+            Some(build) => build(),
+            // The stack that held it is gone, with the surface or layout
+            // this tree was for.
+            None => nothing(),
+        },
         Node::NavigatorOutlet { style: st, a11y: a } => runtime_scene::item(
             PrimCell::new(NavigatorOutletPrim {
                 style: st.map(|s| style(conn, *s)),
@@ -1655,6 +1671,90 @@ fn nav_config(conn: &Rc<Conn>, w: WireNavConfig) -> NavConfig {
     NavConfig { initial: intern(&w.initial), initial_path: intern(&w.initial_path), screens }
 }
 
+/// A bundle stack's screen behavior: its screens' options live there, so it
+/// is asked by their id.
+fn screen_behaviors(conn: &Rc<Conn>, id: Cb) -> Rc<dyn Fn(&dyn std::any::Any) -> ScreenBehavior> {
+    let ask = handler::<Option<Cb>, Option<(bool, bool)>>(conn, id, || None);
+    Rc::new(move |options| match ask(&options_id(options)) {
+        Some((back_enabled, fullscreen)) => ScreenBehavior { back_enabled, fullscreen },
+        None => ScreenBehavior::default(),
+    })
+}
+
+/// A bundle stack's presentations, its surfaces drawn by the bundle. A
+/// presenter shared by routes there is one presenter here.
+fn remote_presentations(
+    conn: &Rc<Conn>,
+    presenters: Vec<WirePresenter>,
+    presentations: Vec<WirePresentation>,
+) -> HashMap<&'static str, Presentation> {
+    let presenters: Vec<Presenter> = presenters
+        .into_iter()
+        .map(|w| {
+            let render = render_with::<WirePresented>(conn, w.build);
+            Presenter::new(move |p: Presented| {
+                let mut keep: Vec<Box<dyn std::any::Any>> = Vec::new();
+                let wire = export_presented(&p, &mut keep);
+                keeping(render(&wire), keep)
+            })
+            .modal(w.modal)
+            .exit_ms(w.exit_ms)
+        })
+        .collect();
+    let at = |index: Option<u32>| index.and_then(|i| presenters.get(i as usize).cloned());
+    presentations
+        .into_iter()
+        .map(|w| {
+            let mut presentation = match at(w.wide) {
+                Some(wide) => Presentation::adaptive(wide),
+                None => Presentation::push(),
+            };
+            if let Some(compact) = at(w.compact) {
+                presentation = presentation.compact(compact);
+            }
+            if let Some(from) = BREAKPOINTS.get(w.from as usize) {
+                presentation = presentation.wide_from(*from);
+            }
+            (intern(&w.route), presentation)
+        })
+        .collect()
+}
+
+fn export_presented(p: &Presented, keep: &mut Vec<Box<dyn std::any::Any>>) -> WirePresented {
+    // The surface hands out read-only signals and a header reader; what
+    // crosses is a signal mirroring each.
+    fn mirror<T: Clone + PartialEq + 'static>(read: impl Fn() -> T + 'static) -> runtime_world::Signal<T> {
+        let signal = runtime_world::signal(runtime_world::untrack(&read));
+        let _mirror = runtime_world::effect(move || signal.set(read()));
+        signal
+    }
+    let (open, can_dismiss, depth) = (p.open, p.can_dismiss, p.depth);
+    let (dismiss, back, screen, chrome) = (p.dismiss.clone(), p.back.clone(), p.clone(), p.clone());
+    let (outlet, guard) = super::handles::hold_scoped(Held::Element(Rc::new(move || screen.outlet())));
+    keep.push(Box::new(guard));
+    WirePresented {
+        open: export_handle(mirror(move || open.get()), signal_codec::<bool>(), keep),
+        can_dismiss: export_handle(mirror(move || can_dismiss.get()), signal_codec::<bool>(), keep),
+        depth: export_handle(mirror(move || depth.get()), signal_codec::<usize>(), keep),
+        chrome: export_handle(mirror(move || chrome.chrome()), nav_codecs::chrome(), keep),
+        dismiss: export_action(dismiss, keep),
+        back: export_action(back, keep),
+        outlet,
+        enter: p.enter,
+    }
+}
+
+/// An app action a bundle may call.
+fn export_action(f: Rc<dyn Fn()>, keep: &mut Vec<Box<dyn std::any::Any>>) -> u32 {
+    export_call(
+        Rc::new(move |_: &[u8]| {
+            f();
+            Ok(Vec::new())
+        }),
+        keep,
+    )
+}
+
 /// `element`, owning `keep` (export guards) for as long as it is mounted.
 fn keeping(element: Element, keep: Vec<Box<dyn std::any::Any>>) -> Element {
     let ((), owned) = runtime_world::collect_owned(|| runtime_world::on_scope_drop(move || drop(keep)));
@@ -1679,20 +1779,17 @@ fn export_call(f: Rc<dyn Fn(&[u8]) -> Result<Vec<u8>, String>>, keep: &mut Vec<B
 
 fn export_stack_nav(n: &StackNav, keep: &mut Vec<Box<dyn std::any::Any>>) -> WireStackNav {
     let pop = n.pop.clone();
+    let (presented, guard) = super::handles::hold_scoped(Held::Element(n.presented.clone()));
+    keep.push(Box::new(guard));
     WireStackNav {
+        presented,
         active_route: export_handle(n.active_route, nav_codecs::route(), keep),
         active_path: export_handle(n.active_path, signal_codec::<String>(), keep),
         query: export_handle(n.query, nav_codecs::query(), keep),
         depth: export_handle(n.depth, signal_codec::<usize>(), keep),
         can_go_back: export_handle(n.can_go_back, signal_codec::<bool>(), keep),
         screen_chrome: export_handle(n.screen_chrome, nav_codecs::chrome(), keep),
-        pop: export_call(
-            Rc::new(move |_: &[u8]| {
-                pop();
-                Ok(Vec::new())
-            }),
-            keep,
-        ),
+        pop: export_action(pop, keep),
     }
 }
 

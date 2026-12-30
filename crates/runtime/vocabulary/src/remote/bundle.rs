@@ -15,6 +15,7 @@ use std::rc::Rc;
 use runtime_scene::{DynKind, Element};
 use crate::a11y_prop::A11yProp;
 use runtime_shared::accessibility::AccessibilityProps;
+use runtime_shared::primitives::navigator::StackHeaderState;
 use runtime_shared::{Action, SheetPart, StyleApplication, StyleRules, StyleSheet, VariantSet};
 use runtime_world::Value;
 use std::collections::HashMap;
@@ -678,6 +679,7 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
             target,
             fill,
             on_dismiss: p.on_dismiss.map(|f| register(Entry::Fire(f))),
+            on_back: p.on_back.map(|f| register(Entry::Fire(f))),
             trap_focus: val(p.trap_focus),
             style: p.style.map(|s| Box::new(style_prop(s))),
             a11y: wire_a11y_prop(p.a11y).map(Box::new),
@@ -746,8 +748,20 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
             frozen: p.frozen,
         };
     }
+    if let Some(app) = data.downcast_ref::<AppElement>() {
+        return Node::App { id: app.0 };
+    }
     if let Some(cell) = data.downcast_ref::<PrimCell<StackNavigatorPrim>>() {
         let p = cell.take();
+        let (presenters, presentations) = wire_presentations(p.presentations, p.screen_header);
+        let screen_behavior = p.screen_behavior.map(|behavior_of| {
+            handler(move |options: &Option<Cb>| {
+                options.and_then(screen_options).map(|o| {
+                    let behavior = behavior_of(&*o);
+                    (behavior.back_enabled, behavior.fullscreen)
+                })
+            })
+        });
         let layout = p.layout.map(|f| {
             handler(move |nav: &Option<WireStackNav>| {
                 let nav = nav.as_ref().map(import_stack_nav);
@@ -769,6 +783,9 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
             on_handle: nav_fill(p.on_handle),
             nav_label: p.nav_label.map(str::to_owned),
             scroll_restoration: p.scroll_restoration,
+            presenters,
+            presentations,
+            screen_behavior,
         };
     }
     if let Some(cell) = data.downcast_ref::<PrimCell<SwapNavigatorPrim>>() {
@@ -1196,6 +1213,91 @@ fn nav_config(c: crate::prims::NavConfig) -> WireNavConfig {
     WireNavConfig { initial: c.initial.to_owned(), initial_path: c.initial_path.to_owned(), screens }
 }
 
+/// In a bundle's tree, where an element the app builds goes (`Node::App`).
+struct AppElement(u32);
+
+fn app_element(id: u32) -> Element {
+    runtime_scene::item(AppElement(id), Vec::new())
+}
+
+/// A stack's presentations as they cross: each presenter once, and the
+/// routes pointing at them.
+fn wire_presentations(
+    presentations: HashMap<&'static str, Presentation>,
+    header_of: Option<HeaderOf>,
+) -> (Vec<WirePresenter>, Vec<WirePresentation>) {
+    let mut presenters: Vec<Presenter> = Vec::new();
+    let mut index = |presenter: Option<&Presenter>| {
+        let presenter = presenter?;
+        let at = presenters.iter().position(|p| p == presenter).unwrap_or_else(|| {
+            presenters.push(presenter.clone());
+            presenters.len() - 1
+        });
+        Some(at as u32)
+    };
+    let mut wired: Vec<(&'static str, Presentation)> = presentations.into_iter().collect();
+    // The map's order is random per process; the wire's needn't be.
+    wired.sort_by_key(|(route, _)| *route);
+    let wired = wired
+        .into_iter()
+        .map(|(route, p)| {
+            let wide = p.presenter_at(BREAKPOINTS.last().copied());
+            let compact = p.presenter_at(BREAKPOINTS.first().copied());
+            // Where the form changes. With one form at every width it
+            // doesn't matter which rank is sent.
+            let from = BREAKPOINTS.iter().position(|bp| p.presenter_at(Some(*bp)) == wide).unwrap_or(0);
+            WirePresentation { route: route.to_owned(), wide: index(wide), compact: index(compact), from: from as u8 }
+        })
+        .collect();
+    let presenters = presenters
+        .into_iter()
+        .map(|presenter| {
+            let (modal, exit_ms, header_of) = (presenter.is_modal(), presenter.exit_duration_ms(), header_of.clone());
+            let build = handler(move |w: &WirePresented| {
+                let presented = import_presented(w, header_of.clone());
+                let presenter = presenter.clone();
+                tree(runtime_scene::component_scope(move || {
+                    runtime_world::provide(presented.clone());
+                    presenter.build(presented)
+                }))
+            });
+            WirePresenter { build, modal, exit_ms }
+        })
+        .collect();
+    (presenters, wired)
+}
+
+/// A stack SDK's reader of a screen's header (`StackNavigatorPrim`).
+type HeaderOf = Rc<dyn Fn(&dyn Any) -> StackHeaderState>;
+
+fn import_presented(w: &WirePresented, header_of: Option<HeaderOf>) -> Presented {
+    use runtime_world::remote_guest::import_signal;
+    let chrome = import_signal(w.chrome, nav_codecs::chrome());
+    let (dismiss, back) = (super::handles::app_call(w.dismiss), super::handles::app_call(w.back));
+    let outlet = w.outlet;
+    Presented::new(
+        import_signal(w.open, signal_codec::<bool>()).read_only(),
+        import_signal(w.can_dismiss, signal_codec::<bool>()).read_only(),
+        import_signal(w.depth, signal_codec::<usize>()).read_only(),
+        w.enter,
+        Rc::new(move || {
+            dismiss(&[]);
+        }),
+        Rc::new(move || {
+            back(&[]);
+        }),
+        Rc::new(move || app_element(outlet)),
+        Rc::new(move || {
+            let chrome = chrome.get();
+            match (&header_of, chrome.options.as_deref()) {
+                (Some(header_of), Some(options)) => header_of(options),
+                _ => StackHeaderState::default(),
+            }
+        }),
+        Rc::new(move || chrome.get()),
+    )
+}
+
 /// A navigator's `on_handle`: the app fills it with its id for the real
 /// navigator's handle.
 fn nav_fill(f: Option<Box<dyn FnOnce(crate::prims::NavHandle)>>) -> Option<Cb> {
@@ -1226,6 +1328,7 @@ pub(crate) fn screen_options(id: Cb) -> Option<Rc<dyn Any>> {
 fn import_stack_nav(w: &WireStackNav) -> crate::prims::StackNav {
     use runtime_world::remote_guest::import_signal;
     let pop = super::handles::app_call(w.pop);
+    let presented = w.presented;
     crate::prims::StackNav {
         active_route: import_signal(w.active_route, nav_codecs::route()),
         active_path: import_signal(w.active_path, signal_codec::<String>()),
@@ -1236,7 +1339,7 @@ fn import_stack_nav(w: &WireStackNav) -> crate::prims::StackNav {
             pop(&[]);
         }),
         screen_chrome: import_signal(w.screen_chrome, nav_codecs::chrome()),
-        presented: Rc::new(|| runtime_scene::fragment(Vec::new())),
+        presented: Rc::new(move || app_element(presented)),
     }
 }
 

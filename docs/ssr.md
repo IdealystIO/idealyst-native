@@ -34,6 +34,13 @@ same calls; nothing below needs the CLI.
   rendering. The server must be compiled with the same `--cfg
   idealyst_premint*` flags as the wasm (see `docs/styling.md`).
 
+**Presented routes render as pages.** A server has no window width, so a
+stack route with a presentation
+([Presented screens](primitives.md)) renders its screen as
+a page, with no surface and nothing beneath it. The browser hydrates that
+same node and, from its first animation frame, moves it into the surface on
+a wide window. The screen is built once.
+
 ## `src/bin/ssr.rs`
 
 ```rust
