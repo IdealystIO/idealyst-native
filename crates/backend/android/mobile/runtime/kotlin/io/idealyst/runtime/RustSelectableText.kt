@@ -37,6 +37,8 @@ class RustSelectableText(context: Context) : TextView(context), LinkActivator {
         linkListener = listener
     }
 
+    override fun hasLinkAt(x: Float, y: Float): Boolean = linkAt(x, y) != null
+
     override fun activateLink(target: String) {
         linkListener?.activate(target)
     }
@@ -103,4 +105,7 @@ class RustSelectableText(context: Context) : TextView(context), LinkActivator {
 interface LinkActivator {
     fun setLinkListener(listener: RustLinkListener)
     fun activateLink(target: String)
+
+    /** Whether a link run's glyph is under ([x], [y]) (view coordinates). */
+    fun hasLinkAt(x: Float, y: Float): Boolean
 }

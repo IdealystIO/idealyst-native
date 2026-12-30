@@ -10,15 +10,14 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 
 /**
- * A tap outside the focused text input blurs it and closes the soft keyboard:
- * the Android half of iOS's keyboard-dismiss tap recognizer. Android has no
+ * A tap on blank space blurs the focused text input and closes the soft
+ * keyboard: the Android half of iOS's keyboard-dismiss tap recognizer. Android has no
  * platform behavior for this, so an `EditText` otherwise keeps focus until the
  * person closes the keyboard themselves.
  *
  * Fed by [RustActivityWindowCallback], which sees every touch of the window
- * before any view. It OBSERVES: nothing is consumed, so the tap still presses
- * whatever it landed on, and the blur runs after the views have had the
- * `ACTION_UP`.
+ * before any view. It OBSERVES: nothing is consumed, and the blur runs after
+ * the views have had the `ACTION_UP`.
  *
  * Same rules as iOS:
  *
@@ -29,6 +28,9 @@ import android.widget.EditText
  * - A tap inside a focus-preserving region ([markPreservesFocus],
  *   `InputOps::mark_preserves_focus`) is skipped, so picking an option from a
  *   combobox's menu keeps the input it belongs to.
+ * - A tap on a control (`button`, `pressable`, `link`, a link run of a styled
+ *   text, a toggle or slider) keeps the keyboard up. Which view takes the
+ *   press is decided by `keyboard_dismiss_policy.rs`.
  *
  * `BlurOutcome::Keep` still holds: [RustFocusListener] takes focus back and
  * reopens the keyboard.
@@ -67,7 +69,10 @@ object RustKeyboardDismiss {
                 downX = event.rawX
                 downY = event.rawY
                 val focused = window.currentFocus as? EditText
-                armed = focused?.takeUnless { landsOnKept(window.decorView, downX, downY) }
+                armed = focused?.takeUnless {
+                    landsOnKept(window.decorView, downX, downY) ||
+                        nativeTapPressesControl(RustHitSlop.walkAt(window, event.x, event.y))
+                }
             }
             MotionEvent.ACTION_MOVE -> {
                 val field = armed ?: return
@@ -88,7 +93,10 @@ object RustKeyboardDismiss {
         if (field.isFocused) blur(field)
     }
 
-    /** Whether a text input or a focus-preserving region is under the point. */
+    private external fun nativeTapPressesControl(walk: IntArray): Boolean
+
+    /** Whether a text input, a focus-preserving region or a text's link run is
+     *  under the point. */
     private fun landsOnKept(view: View, x: Float, y: Float): Boolean {
         if (view.visibility != View.VISIBLE) return false
         view.getLocationOnScreen(location)
@@ -96,6 +104,7 @@ object RustKeyboardDismiss {
             y >= location[1] && y < location[1] + view.height
         if (!inside) return false
         if (view is EditText || view.getTag(PRESERVES_FOCUS_TAG) != null) return true
+        if (view is LinkActivator && view.hasLinkAt(x - location[0], y - location[1])) return true
         if (view is ViewGroup) {
             for (i in view.childCount - 1 downTo 0) {
                 if (landsOnKept(view.getChildAt(i), x, y)) return true

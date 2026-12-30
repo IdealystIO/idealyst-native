@@ -485,6 +485,8 @@ class RustLabel(context: Context) : View(context), LinkActivator {
         }
     }
 
+    override fun hasLinkAt(x: Float, y: Float): Boolean = linkAt(x, y) != null
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (linkListener == null) return super.onTouchEvent(event)
         when (event.actionMasked) {

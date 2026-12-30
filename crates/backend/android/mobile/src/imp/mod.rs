@@ -1236,6 +1236,15 @@ fn install_focus_sink(root: &GlobalRef) {
     });
 }
 
+/// A pressable that is a dialog surface, or hidden from assistive tech (a
+/// backdrop's hit area), is no control to the user: a tap on it puts the
+/// keyboard away like one on blank space.
+fn mark_surface_press(node: &GlobalRef, a11y: &runtime_shared::accessibility::AccessibilityProps) {
+    if a11y.hidden || a11y.role == Some(runtime_shared::accessibility::Role::Dialog) {
+        with_env(|env| hit_slop::mark_surface(env, node.as_obj()));
+    }
+}
+
 impl AndroidBackend {
     /// Construct a backend rooted at the provided Android `Context`
     /// and a parent `ViewGroup` to mount under.
@@ -3068,6 +3077,7 @@ impl AndroidBackend {
         self.set_pressable_activation_impl(&node, runtime_shared::PressActivation::Release);
         self.note_zero_padding(&node);
         a11y::apply_new(&node, a11y, None);
+        mark_surface_press(&node, a11y);
         node
     }
 
@@ -3088,6 +3098,7 @@ impl AndroidBackend {
         let node = primitives::link::create_as(self, "io/idealyst/runtime/RustPressDownLayout", on_press);
         self.note_zero_padding(&node);
         a11y::apply_new(&node, a11y, None);
+        mark_surface_press(&node, a11y);
         node
     }
 

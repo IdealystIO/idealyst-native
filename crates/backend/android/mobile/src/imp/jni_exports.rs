@@ -806,6 +806,24 @@ pub extern "system" fn Java_io_idealyst_runtime_RustHitSlop_nativeResolve<'l>(
     )
 }
 
+/// `RustKeyboardDismiss.nativeTapPressesControl`: whether the press at the
+/// walked point goes to a control. `walk` is `RustHitSlop.walk`'s array, four
+/// ints per view. An unreadable array reads as blank space.
+#[no_mangle]
+pub extern "system" fn Java_io_idealyst_runtime_RustKeyboardDismiss_nativeTapPressesControl<'l>(
+    env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    walk: jni::objects::JIntArray<'l>,
+) -> jboolean {
+    run_returning_callback(
+        "keyboard-dismiss",
+        std::panic::AssertUnwindSafe(|| {
+            let walk = crate::imp::hit_slop::read_walk(&env, &walk);
+            crate::keyboard_dismiss_policy::tap_presses_control(&walk) as jboolean
+        }),
+    )
+}
+
 /// Root-view size-change trampoline — the `RustViewportResizeListener`
 /// attached to the host root (see
 /// `AndroidBackend::install_viewport_resize_listener`) calls this whenever

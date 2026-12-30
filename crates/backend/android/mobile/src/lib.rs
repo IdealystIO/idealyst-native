@@ -110,6 +110,10 @@ mod transform_transition_policy;
 /// JNI half is `imp/hit_slop.rs`.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod hit_slop_policy;
+// Whether a tap is on a control, which keeps the soft keyboard up. Un-gated so
+// the tests run from any host; the JNI half is in `imp/jni_exports.rs`.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod keyboard_dismiss_policy;
 
 /// The packed `TouchResponse` bits `RustTouchListener.kt` reads (consumed,
 /// claim, observe). Un-gated like `sticky_compute` so its test runs on the

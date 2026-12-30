@@ -149,6 +149,14 @@ impl ViewFacts {
     /// A `RustView` that takes focus when pressed (`focusable` without a
     /// press handler).
     pub(crate) const FOCUS_TARGET: u32 = 1024;
+    /// A view with a press action: an `OnClickListener` (`button`,
+    /// `pressable`, `link`, a navigation bar's button) or a toggle. Read by
+    /// `keyboard_dismiss_policy` only.
+    pub(crate) const PRESS_ACTION: u32 = 2048;
+    /// A pressable that is a dialog surface or hidden from assistive tech: it
+    /// swallows taps and is no control to the user. Read by
+    /// `keyboard_dismiss_policy` only.
+    pub(crate) const SURFACE: u32 = 4096;
 
     fn has(self, bit: u32) -> bool {
         self.0 & bit != 0
@@ -1330,6 +1338,8 @@ mod tests {
         assert_eq!(kotlin_const("SCROLLS_X"), ViewFacts::SCROLLS_X);
         assert_eq!(kotlin_const("SCROLLS_Y"), ViewFacts::SCROLLS_Y);
         assert_eq!(kotlin_const("FOCUS_TARGET"), ViewFacts::FOCUS_TARGET);
+        assert_eq!(kotlin_const("PRESS_ACTION"), ViewFacts::PRESS_ACTION);
+        assert_eq!(kotlin_const("SURFACE"), ViewFacts::SURFACE);
         assert_eq!(kotlin_const("EDIT_TEXT"), ViewFacts::EDIT_TEXT);
         assert_eq!(kotlin_const("TOUCH_LISTENER"), ViewFacts::TOUCH_LISTENER);
         assert_eq!(kotlin_const("SLIDER"), ViewFacts::SLIDER);

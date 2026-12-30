@@ -124,6 +124,13 @@ pub(crate) fn mark_passive(env: &mut JNIEnv, node: &JObject) {
     call_void(env, "markPassive", "(Landroid/view/View;)V", &[JValue::Object(node)]);
 }
 
+/// `node` is a pressable that only swallows taps (a dialog surface, a
+/// backdrop's hit area): a tap on it dismisses the keyboard
+/// (`crate::keyboard_dismiss_policy`).
+pub(crate) fn mark_surface(env: &mut JNIEnv, node: &JObject) {
+    call_void(env, "markSurface", "(Landroid/view/View;)V", &[JValue::Object(node)]);
+}
+
 fn clear_slop(env: &mut JNIEnv, node: &GlobalRef) {
     call_void(env, "clearSlop", "(Landroid/view/View;)V", &[JValue::Object(node.as_obj())]);
 }
@@ -140,6 +147,29 @@ fn call_void(env: &mut JNIEnv, name: &str, sig: &str, args: &[JValue]) {
 }
 
 // ---- One resolution --------------------------------------------------------
+
+/// `RustHitSlop.walk`'s array: four ints per view.
+fn walk_entries(ints: &[i32]) -> Vec<WalkEntry> {
+    ints.chunks_exact(4)
+        .map(|c| WalkEntry {
+            node: c[0],
+            depth: c[1],
+            facts: ViewFacts(c[2] as u32),
+            pointer_events: ExplicitPointerEvents::from_code(c[3]),
+        })
+        .collect()
+}
+
+/// A walk Kotlin passed in (`RustKeyboardDismiss`).
+pub(crate) fn read_walk(env: &JNIEnv, array: &JIntArray) -> Vec<WalkEntry> {
+    let len = env.get_array_length(array).unwrap_or(0).max(0) as usize;
+    let mut ints = vec![0; len];
+    if env.get_int_array_region(array, 0, &mut ints).is_err() {
+        let _ = env.exception_clear();
+        ints.clear();
+    }
+    walk_entries(&ints)
+}
 
 /// The Kotlin view tree, as `RustHitSlop` answers for it during one
 /// [`resolve`]. Kotlin speaks window px; the policy speaks dp.
@@ -197,15 +227,7 @@ impl JniSource<'_> {
 
 impl TreeSource for &JniSource<'_> {
     fn walk(&self, p: TouchPoint) -> Vec<WalkEntry> {
-        self.ints("walk", "(FF)[I", &self.px(p))
-            .chunks_exact(4)
-            .map(|c| WalkEntry {
-                node: c[0],
-                depth: c[1],
-                facts: ViewFacts(c[2] as u32),
-                pointer_events: ExplicitPointerEvents::from_code(c[3]),
-            })
-            .collect()
+        walk_entries(&self.ints("walk", "(FF)[I", &self.px(p)))
     }
 
     fn candidates(&self, p: TouchPoint, max_reach: f32) -> Vec<RawCandidate> {
