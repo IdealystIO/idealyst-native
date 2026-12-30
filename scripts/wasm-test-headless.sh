@@ -42,6 +42,10 @@
 # under chromedriver. It runs without a GPU unless those args include
 # `--enable-gpu`, which a WebGPU canvas test needs.
 #
+# WASM_TEST_SCREENSHOTS=<dir> saves the pictures a test asks for as PNGs
+# (`crates/backend/web/src/declarative_pixel_tests.rs`), to compare two
+# builds on one machine.
+#
 # Needs: Playwright's `chrome-headless-shell` under
 # ~/Library/Caches/ms-playwright (or $PLAYWRIGHT_BROWSERS_PATH), installed
 # by any Playwright setup. Override the binary with HEADLESS_SHELL.
@@ -71,7 +75,7 @@ free_port() {
 }
 
 usage() {
-    sed -n '2,47p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,51p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
 }
 

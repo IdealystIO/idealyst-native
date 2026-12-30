@@ -153,6 +153,8 @@ members = [
     "crates/ota/resolver",
     # Committed golden artifacts the backend parity suites compare against.
     "crates/dev/parity-goldens",
+    # A server-rendered page as text without class names, for before-and-after checks.
+    "crates/dev/ssr-snapshot",
     "crates/dev/headless-screenshot",
     "crates/dev/robot-e2e",
     "crates/dev/robot-relay",

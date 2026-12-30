@@ -1,0 +1,93 @@
+== no columns prop (1280px)
+<div data-iv="">
+  <div data-iv="">
+    | & { display: grid; grid-template-columns: minmax(0px, 1fr); gap: var(--spacing-md, 12px); width: 100%; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+    | @media (min-width: 640px) & { grid-template-columns: minmax(0px, 1fr) minmax(0px, 1fr) }
+    <span>
+      "Only"
+
+== columns = 0 (1280px)
+<div data-iv="">
+  <div data-iv="">
+    | & { display: grid; grid-template-columns: minmax(0px, 1fr); gap: var(--spacing-md, 12px); width: 100%; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+    <span>
+      "First"
+    <span>
+      "Second"
+    <div data-iv="">
+      | & { display: flex; grid-column: 1 / -1; flex-direction: column; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+      <span>
+        "Notes"
+
+== columns = 1 (1280px)
+<div data-iv="">
+  <div data-iv="">
+    | & { display: grid; grid-template-columns: minmax(0px, 1fr); gap: var(--spacing-md, 12px); width: 100%; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+    <span>
+      "First"
+    <span>
+      "Second"
+    <div data-iv="">
+      | & { display: flex; grid-column: 1 / -1; flex-direction: column; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+      <span>
+        "Notes"
+
+== columns = 2 (1280px)
+<div data-iv="">
+  <div data-iv="">
+    | & { display: grid; grid-template-columns: minmax(0px, 1fr); gap: var(--spacing-md, 12px); width: 100%; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+    | @media (min-width: 640px) & { grid-template-columns: minmax(0px, 1fr) minmax(0px, 1fr) }
+    <span>
+      "First"
+    <span>
+      "Second"
+    <div data-iv="">
+      | & { display: flex; grid-column: 1 / -1; flex-direction: column; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+      <span>
+        "Notes"
+
+== columns = 3 (1280px)
+<div data-iv="">
+  <div data-iv="">
+    | & { display: grid; grid-template-columns: minmax(0px, 1fr); gap: var(--spacing-md, 12px); width: 100%; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+    | @media (min-width: 640px) & { grid-template-columns: minmax(0px, 1fr) minmax(0px, 1fr) minmax(0px, 1fr) }
+    <span>
+      "First"
+    <span>
+      "Second"
+    <div data-iv="">
+      | & { display: flex; grid-column: 1 / -1; flex-direction: column; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+      <span>
+        "Notes"
+
+== columns = 7 (1280px)
+<div data-iv="">
+  <div data-iv="">
+    | & { display: grid; grid-template-columns: minmax(0px, 1fr); gap: var(--spacing-md, 12px); width: 100%; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+    | @media (min-width: 640px) & { grid-template-columns: minmax(0px, 1fr) minmax(0px, 1fr) minmax(0px, 1fr) }
+    <span>
+      "First"
+    <span>
+      "Second"
+    <div data-iv="">
+      | & { display: flex; grid-column: 1 / -1; flex-direction: column; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+      <span>
+        "Notes"
+
+== no children (1280px)
+<div data-iv="">
+  <div data-iv="">
+    | & { display: grid; grid-template-columns: minmax(0px, 1fr); gap: var(--spacing-md, 12px); width: 100%; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+    | @media (min-width: 640px) & { grid-template-columns: minmax(0px, 1fr) minmax(0px, 1fr) }
+
+== a list and a condition as children (1280px)
+<div data-iv="">
+  <div data-iv="">
+    | & { display: grid; grid-template-columns: minmax(0px, 1fr); gap: var(--spacing-md, 12px); width: 100%; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+    | @media (min-width: 640px) & { grid-template-columns: minmax(0px, 1fr) minmax(0px, 1fr) }
+    <span>
+      "A"
+    <span>
+      "B"
+    <span>
+      "More"

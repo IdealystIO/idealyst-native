@@ -143,3 +143,6 @@ table = { workspace = true }
 # real browser at a phone's width.
 idea-ui-layout = { workspace = true }
 icons-lucide = { workspace = true }
+# `src/declarative_pixel_tests.rs` calls components through `ui!`, the one
+# call form a rewrite to `#[component(declarative)]` keeps.
+runtime-core = { workspace = true }

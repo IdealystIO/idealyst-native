@@ -21,8 +21,10 @@
 //!
 //! The backend references are fixed: they were captured from an
 //! independent reference renderer that no longer exists, so no backend
-//! test calls `freeze_*` and they cannot be regenerated (dev-tui's panel
-//! goldens are the one freezable corpus). Rewriting
+//! test calls `freeze_*` and they cannot be regenerated. Two corpora can be
+//! frozen: dev-tui's panel goldens, and idea-ui-layout's declarative
+//! migration snapshots, which are frozen before a component is rewritten
+//! and compared after (`tests/declarative_snapshots.rs`). Rewriting
 //! one by hand (or by adding a freeze call) re-baselines it against the
 //! current implementation's own output — review that diff as the
 //! substance of the change, and never do it to turn a red test green.

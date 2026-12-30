@@ -1,0 +1,14 @@
+[package]
+name = "ssr-snapshot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# Turns a server-rendered page into text that says what every node looks
+# like, with no class names in it. The declarative migration compares a
+# component before and after its rewrite with it
+# (docs/specs/3868-design-primitives.md §10.2, rule 3).
+
+[dependencies]
+backend-ssr = { path = "../../backend/ssr" }

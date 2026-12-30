@@ -1,0 +1,28 @@
+== two children (1280px)
+<div data-iv="">
+  <div data-iv="">
+    | & { display: flex; flex-direction: column; align-items: stretch; gap: var(--spacing-sm, 8px); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+    | @media (min-width: 640px) & { flex-direction: row; justify-content: flex-end; align-items: center; gap: var(--spacing-sm, 8px) }
+    | @media (min-width: 640px) :where(&) { display: flex }
+    <span>
+      "Cancel"
+    <span>
+      "Save"
+
+== no children (1280px)
+<div data-iv="">
+  <div data-iv="">
+    | & { display: flex; flex-direction: column; align-items: stretch; gap: var(--spacing-sm, 8px); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+    | @media (min-width: 640px) & { flex-direction: row; justify-content: flex-end; align-items: center; gap: var(--spacing-sm, 8px) }
+    | @media (min-width: 640px) :where(&) { display: flex }
+
+== a condition as a child (1280px)
+<div data-iv="">
+  <div data-iv="">
+    | & { display: flex; flex-direction: column; align-items: stretch; gap: var(--spacing-sm, 8px); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif }
+    | @media (min-width: 640px) & { flex-direction: row; justify-content: flex-end; align-items: center; gap: var(--spacing-sm, 8px) }
+    | @media (min-width: 640px) :where(&) { display: flex }
+    <span>
+      "Delete"
+    <span>
+      "Save"

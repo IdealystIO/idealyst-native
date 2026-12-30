@@ -11,8 +11,9 @@ publish = false
 # streams, wire-snapshot JSON) against a committed reference file.
 #
 # Contract: `check_*` always compares; `freeze_*` writes a reference only
-# under `IDEALYST_FREEZE_GOLDENS=1` (only dev-tui's panel goldens call
-# it; the backend parity references are fixed).
+# under `IDEALYST_FREEZE_GOLDENS=1` (dev-tui's panel goldens and
+# idea-ui-layout's declarative migration snapshots call it; the backend
+# parity references are fixed).
 #
 # See `docs/runtime-v2-deletion-baseline.md` and each consumer's
 # `tests/goldens/README.md`.

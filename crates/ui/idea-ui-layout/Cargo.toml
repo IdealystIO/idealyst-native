@@ -42,3 +42,9 @@ runtime-layout = { path = "../../runtime/layout" }
 runtime-shared = { path = "../../runtime/shared" }
 # The robot registry, to find a control by its accessible name.
 runtime-vocabulary = { path = "../../runtime/vocabulary", features = ["robot"] }
+# The declarative migration's before-and-after check
+# (`tests/declarative_snapshots.rs`): render on the server, compare with the
+# committed text.
+backend-ssr = { path = "../../backend/ssr" }
+ssr-snapshot = { path = "../../dev/ssr-snapshot" }
+parity-goldens = { path = "../../dev/parity-goldens" }

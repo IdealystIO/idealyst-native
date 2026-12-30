@@ -1663,6 +1663,7 @@ dependencies = [
  "inventory",
  "js-min",
  "raw-window-handle",
+ "runtime-core",
  "runtime-scene",
  "runtime-shared",
  "runtime-template",
@@ -6859,16 +6860,19 @@ dependencies = [
 name = "idea-ui-layout"
 version = "14.0.1"
 dependencies = [
+ "backend-ssr",
  "host-mock",
  "icons-lucide",
  "idea-theme",
  "idea-ui",
  "idea-ui-nav",
+ "parity-goldens",
  "runtime-core",
  "runtime-layout",
  "runtime-scene",
  "runtime-shared",
  "runtime-vocabulary",
+ "ssr-snapshot",
 ]
 
 [[package]]
@@ -12952,6 +12956,13 @@ dependencies = [
  "thiserror 2.0.18",
  "tracing",
  "whoami",
+]
+
+[[package]]
+name = "ssr-snapshot"
+version = "1.5.2"
+dependencies = [
+ "backend-ssr",
 ]
 
 [[package]]

@@ -15,7 +15,14 @@ only for `test result: ok.`.
 `WASM_BINDGEN_TEST_TIMEOUT` (seconds, default 60) is how long the output
 may stay unchanged before the run is given up: a hung test, or a panic
 that stopped the module.
+
+`WASM_TEST_SCREENSHOTS` (a directory) saves the pictures tests ask for.
+Such a page has `window.__wasmTestScreenshots` set to true; a test sets
+`data-screenshot="<name> <width> <height>"` on `<html>` and waits for the
+attribute to go. The window has that size while `<name>.png` is taken.
 """
+
+import base64
 
 import json
 import os
@@ -101,6 +108,15 @@ def run(browser, url, idle_limit):
         "Target.attachToTarget", {"targetId": page["targetId"], "flatten": True}
     )["sessionId"]
     browser.call("Emulation.setFocusEmulationEnabled", {"enabled": True}, session)
+    shots = os.environ.get("WASM_TEST_SCREENSHOTS")
+    if shots:
+        os.makedirs(shots, exist_ok=True)
+        browser.call("Page.enable", {}, session)
+        browser.call(
+            "Page.addScriptToEvaluateOnNewDocument",
+            {"source": "window.__wasmTestScreenshots = true"},
+            session,
+        )
     browser.call("Page.navigate", {"url": url}, session)
 
     output = ""
@@ -117,6 +133,8 @@ def run(browser, url, idle_limit):
         )
         if reply is None:
             break
+        if shots:
+            take_screenshot(browser, session, shots)
         # No value while the navigation replaces the page's context.
         text = reply.get("result", {}).get("value", output)
         if text != output:
@@ -125,6 +143,37 @@ def run(browser, url, idle_limit):
             return output, True
         time.sleep(0.1)
     return output, False
+
+
+def take_screenshot(browser, session, directory):
+    """Take the picture the page is waiting for, if it is."""
+
+    def evaluate(expression):
+        reply = browser.call(
+            "Runtime.evaluate",
+            {"expression": expression, "returnByValue": True},
+            session,
+        )
+        return ((reply or {}).get("result") or {}).get("value")
+
+    request = evaluate("document.documentElement?.dataset.screenshot || ''")
+    asked = re.fullmatch(r"([\w-]+) (\d+) (\d+)", request or "")
+    if not asked:
+        return
+    name, width, height = asked[1], int(asked[2]), int(asked[3])
+    browser.call(
+        "Emulation.setDeviceMetricsOverride",
+        {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False},
+        session,
+    )
+    # Let the new size's media queries, resize callbacks and transitions run.
+    time.sleep(0.5)
+    shot = browser.call("Page.captureScreenshot", {"format": "png"}, session)
+    if shot and "data" in shot:
+        with open(os.path.join(directory, name + ".png"), "wb") as file:
+            file.write(base64.b64decode(shot["data"]))
+    browser.call("Emulation.clearDeviceMetricsOverride", {}, session)
+    evaluate("delete document.documentElement.dataset.screenshot")
 
 
 def chrome_args(webdriver_json):
