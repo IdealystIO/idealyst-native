@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Built and [reviewed](reviews/4302-adaptive-presentation.md). T-20 failed on 2026-12-30. Open: #4327 to #4331 |
-| Version | 0.3.7 |
+| Version | 0.3.8 |
 | Author | Adaptive presentation spec session (Opus), 2026-12-30 |
 | LumiTask | [#4302](https://lumitask.app/lumi/idealyst/t/4302) |
 | Design | Section 5, UI-1 to UI-3. [Mockups](https://claude.ai/artifact/JLoQ6YMFMCxPsohAfeh5Ak), private to Nicho |
@@ -902,6 +902,28 @@ leaving out WP-2 or WP-3 would break reload on web or Back on Android.
     - The trap shuts out every view under the topmost shown modal overlay,
       for every modal portal and not only presented screens.
 
+- **WP-6 iOS T-20 rework** (#4327, #4328, #4329)
+  - Implements: UC-2 and BR-14 (the swipe back), BR-19 (focus after a
+    crossing), BR-20 (what an inline region holds is reachable)
+  - Owns: `crates/sdk/client/navigators/helpers/ios/`,
+    `crates/sdk/client/navigators/stack/tests/ios_stack.rs`,
+    `crates/backend/ios/mobile/` (`imp/focus_restore.rs`,
+    `imp/keyboard.rs`, `key_input_policy.rs`, `imp/a11y.rs` and their
+    tests), `crates/runtime/shared/src/accessibility.rs`,
+    `docs/accessibility.md`, `docs/accessibility-design.md`
+  - Depends on: WP-3
+  - Done when: the regression tests pass, the iOS targets compile, and the
+    failed iOS checks of T-20 pass on a device
+  - Notes: built 2026-12-30; the device checks are still to run.
+    - The swipe is older than this feature and no part of the presenter's
+      view hierarchy: UIKit's screen-edge recognizer drops touches without
+      the digitizer's edge flag, and iOS 26's recognizer for the others was
+      off. It now takes touches that start at the window's leading edge.
+    - The responder that hears a region's Escape took first responder as the
+      region opened, and passed for a field the user had moved to.
+    - `Role::labels_a_container` now covers `Region`, so a labelled region
+      is a named container on Android too.
+
 At verification: T-9's browser half, T-12 to T-15, then T-20 when Nicho
 says a device is free.
 
@@ -1002,4 +1024,6 @@ No open questions.
 - 0.3.6 2026-12-30: T-20 run on an iPad simulator and an Android emulator;
   it failed (see the review). The rules didn't change.
 - 0.3.7 2026-12-30: WP-5 added and built (the Android T-20 failures).
+  The rules didn't change.
+- 0.3.8 2026-12-30: WP-6 added and built (the iOS T-20 failures).
   The rules didn't change.

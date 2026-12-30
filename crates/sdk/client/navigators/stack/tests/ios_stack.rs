@@ -27,9 +27,9 @@ mod imp {
     };
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
-    use objc2::{msg_send, msg_send_id};
+    use objc2::{declare_class, msg_send, msg_send_id, mutability, sel, ClassType, DeclaredClass};
     use objc2_foundation::{CGPoint, CGRect, CGSize, MainThreadMarker, NSString};
-    use objc2_ui_kit::{UIView, UIWindow};
+    use objc2_ui_kit::{UITouch, UIView, UIWindow};
     use runtime_core::{signal, ui, Element, IntoElement, Length, Ref, Signal, Tokenized};
     use stack_navigator::{Route, Screen, StackBuilder, StackHandle, StackNavigator};
 
@@ -184,8 +184,8 @@ mod imp {
             self.labels().into_iter().filter(|l| l.starts_with("row")).collect::<std::collections::BTreeSet<_>>().len()
         }
 
-        /// The swipe-back recognizer and its delegate.
-        fn swipe(&self) -> (*mut AnyObject, *mut AnyObject) {
+        /// The stack's navigation controller.
+        fn nav_controller(&self) -> *mut AnyObject {
             fn nav_of(v: &UIView) -> Option<*mut AnyObject> {
                 let next: *mut AnyObject = unsafe { msg_send![v, nextResponder] };
                 if !next.is_null() {
@@ -196,7 +196,12 @@ mod imp {
                 }
                 unsafe { v.subviews() }.iter().find_map(|c| nav_of(c))
             }
-            let nav = nav_of(&self.window).expect("the stack's navigation controller");
+            nav_of(&self.window).expect("the stack's navigation controller")
+        }
+
+        /// The screen-edge swipe-back recognizer and its delegate.
+        fn swipe(&self) -> (*mut AnyObject, *mut AnyObject) {
+            let nav = self.nav_controller();
             unsafe {
                 let recognizer: *mut AnyObject = msg_send![nav, interactivePopGestureRecognizer];
                 (recognizer, msg_send![recognizer, delegate])
@@ -340,6 +345,72 @@ mod imp {
         assert!(a.swipe_may_begin());
     }
 
+    thread_local! {
+        static TOUCH: Cell<(*const AnyObject, f64)> = const { Cell::new((std::ptr::null(), 0.0)) };
+    }
+
+    declare_class!(
+        /// A touch at a place of the test's choosing.
+        struct PlacedTouch;
+
+        unsafe impl ClassType for PlacedTouch {
+            type Super = UITouch;
+            type Mutability = mutability::MainThreadOnly;
+            const NAME: &'static str = "IdealystTestPlacedTouch";
+        }
+
+        impl DeclaredClass for PlacedTouch {
+            type Ivars = ();
+        }
+
+        unsafe impl PlacedTouch {
+            #[method(window)]
+            fn window(&self) -> *const AnyObject {
+                TOUCH.with(|t| t.get().0)
+            }
+
+            #[method(locationInView:)]
+            fn location_in_view(&self, _view: *const AnyObject) -> CGPoint {
+                CGPoint { x: TOUCH.with(|t| t.get().1), y: 400.0 }
+            }
+        }
+    );
+
+    /// REGRESSION #4327: a swipe back did nothing in the Simulator or in an
+    /// iPad window. UIKit's screen-edge recognizer drops a touch without the
+    /// digitizer's edge flag, and iOS 26's recognizer for the others was
+    /// disabled. A test binary has no real touch to swipe with: this pins
+    /// that the second one is on, asks our delegate, and is given the touches
+    /// at the window's leading edge only.
+    fn regression_4327_an_edge_touch_without_the_hardware_flag_swipes_back(mtm: MainThreadMarker) {
+        let a = mount(mtm);
+        let nav = a.nav_controller();
+        let has: bool = unsafe { msg_send![nav, respondsToSelector: sel!(interactiveContentPopGestureRecognizer)] };
+        if !has {
+            println!("before iOS 26: the screen-edge recognizer is the only one");
+            return;
+        }
+        a.act(|n| n.push(&NEW, ()));
+        spin(0.9);
+        let content: *mut AnyObject = unsafe { msg_send![nav, interactiveContentPopGestureRecognizer] };
+        let enabled: bool = unsafe { msg_send![content, isEnabled] };
+        assert!(enabled);
+        let delegate: *mut AnyObject = unsafe { msg_send![content, delegate] };
+        assert_eq!(unsafe { (*delegate).class().name() }, "IdealystStackPresenterDelegate");
+        let begins: bool = unsafe { msg_send![delegate, gestureRecognizerShouldBegin: content] };
+        assert!(begins);
+
+        let touch: Retained<PlacedTouch> =
+            unsafe { msg_send_id![super(mtm.alloc::<PlacedTouch>().set_ivars(())), init] };
+        let takes = |recognizer: *mut AnyObject, x: f64| -> bool {
+            TOUCH.with(|t| t.set((Retained::as_ptr(&a.window).cast(), x)));
+            unsafe { msg_send![delegate, gestureRecognizer: recognizer, shouldReceiveTouch: &*touch] }
+        };
+        assert!(takes(content, 2.0), "at the edge");
+        assert!(!takes(content, 200.0), "the app's own drags");
+        assert!(takes(a.swipe().0, 200.0), "UIKit decides for the screen-edge one");
+    }
+
     pub fn run() {
         // SAFETY: `harness = false` — `main` IS the main thread.
         let mtm = unsafe { MainThreadMarker::new_unchecked() };
@@ -347,6 +418,7 @@ mod imp {
         a_row_added_under_a_pushed_screen_shows_on_the_way_back(mtm);
         regression_a_table_unfolded_with_a_new_row_shows_it(mtm);
         regression_the_swipe_back_begins_on_a_pushed_screen_only(mtm);
-        println!("ios_stack: 4 passed");
+        regression_4327_an_edge_touch_without_the_hardware_flag_swipes_back(mtm);
+        println!("ios_stack: 5 passed");
     }
 }

@@ -458,8 +458,12 @@ A stack nested inside the detail pops its own screens first, inside a modal
 portal too; a `back_enabled(false)` screen of that stack holds Back. A
 navigator without a native presenter (a swap navigator's `back_history`)
 inside a modal portal doesn't get Back before the portal. One nested
-inside the screen *beneath* the surface leaves Back to the surface. On iOS the swipe-back acts on the screen beneath, and popping it
-closes the surfaces over it.
+inside the screen *beneath* the surface leaves Back to the surface.
+
+On iOS the swipe-back acts on the screen beneath, and popping it closes the
+surfaces over it. The swipe starts at the window's leading edge. A drag that
+starts further in stays the app's, on iOS 26 too, where a system navigation
+bar takes a swipe from anywhere.
 
 ---
 

@@ -8408,6 +8408,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Swipe back on iOS 26 works for touches without the hardware's edge flag**
+  (`ios-navigator-helpers` patch; #4327), such as those in the Simulator. A
+  stack ignored them. The swipe starts within 13 points of the window's
+  leading edge; drags that start further in stay the app's.
+
 - **On iOS a field keeps focus when rotating back to the wide form**
   (`backend-ios-mobile` patch; #4328). Opening the drawer or region took
   first responder for its Escape listener, and that passed for the user

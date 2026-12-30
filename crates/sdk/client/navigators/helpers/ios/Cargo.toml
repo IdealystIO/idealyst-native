@@ -33,6 +33,7 @@ objc2-foundation = { version = "0.2", features = [
     "NSString",
     "NSArray",
     "NSEnumerator",
+    "NSGeometry",
     "NSObject",
 ] }
 objc2-ui-kit = { version = "0.2", features = [
@@ -42,5 +43,8 @@ objc2-ui-kit = { version = "0.2", features = [
     "UINavigationController",
     "UIColor",
     "UIGestureRecognizer",
+    "UIPanGestureRecognizer",
     "UITapGestureRecognizer",
+    "UIScrollView",
+    "UITouch",
 ] }

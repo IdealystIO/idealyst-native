@@ -14,6 +14,17 @@ pub(crate) fn user_pops(actual: usize, believed: usize, in_step: bool) -> usize 
     }
 }
 
+/// How far from the window's leading edge a swipe-back may start, in points:
+/// the region UIKit's own screen-edge recognizer uses.
+const EDGE_REGION: f64 = 13.0;
+
+/// Whether a touch at `x` in a window `width` wide starts at the leading
+/// edge: the left one, or the right one in a right-to-left layout.
+pub(crate) fn starts_at_leading_edge(x: f64, width: f64, right_to_left: bool) -> bool {
+    let from_edge = if right_to_left { width - x } else { x };
+    (0.0..=EDGE_REGION).contains(&from_edge)
+}
+
 /// The containers' stack for exactly `screens`, bottom first: the holder
 /// that already `holds` a screen is kept, any other screen gets a new one
 /// from `make`. Also returns the positions in `held` that were left out,

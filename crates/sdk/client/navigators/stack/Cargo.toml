@@ -83,7 +83,7 @@ runtime-core = { path = "../../../../runtime/core" }
 dnd = { path = "../../dnd" }
 objc2 = "0.5"
 objc2-foundation = { version = "0.2", features = ["NSArray", "NSGeometry"] }
-objc2-ui-kit = { version = "0.2", features = ["UIResponder", "UIView", "UIWindow", "UIViewController", "UINavigationController"] }
+objc2-ui-kit = { version = "0.2", features = ["UIResponder", "UIView", "UIWindow", "UIViewController", "UINavigationController", "UITouch"] }
 
 [[test]]
 name = "ios_stack"

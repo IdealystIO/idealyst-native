@@ -30,6 +30,18 @@
 //! stack UIKit did not take is handed over again. Several moves in one turn
 //! land as one transition to the final stack.
 //!
+//! # The swipe-back has two recognizers
+//!
+//! UIKit's screen-edge recognizer (`interactivePopGestureRecognizer`) drops a
+//! touch the digitizer did not flag as coming in over the screen's edge, and
+//! drops it at touch-down, before it asks a delegate anything. No touch in an
+//! iPad window away from the screen's edge has the flag, and none that `idb`
+//! sends does. iOS 26 answers those with a second recognizer that takes a
+//! swipe from anywhere (`interactiveContentPopGestureRecognizer`). Anywhere
+//! is too much here: it would take the app's own horizontal drags (a row, a
+//! canvas), which are raw touches no recognizer stands for. So it is on, but
+//! only for touches that start at the window's leading edge.
+//!
 //! # Chrome stays author layout
 //!
 //! The native bar is hidden (`setNavigationBarHidden`). Per CLAUDE.md §7
@@ -45,14 +57,14 @@ use backend_ios::{mount_screen_in_vc, schedule_layout_pass, IosNode};
 use objc2::rc::{Retained, WeakId};
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{declare_class, msg_send, msg_send_id, mutability, ClassType, DeclaredClass};
-use objc2_foundation::{MainThreadMarker, NSArray};
+use objc2_foundation::{CGPoint, MainThreadMarker, NSArray};
 use objc2_ui_kit::{
     UIGestureRecognizer, UIGestureRecognizerDelegate, UINavigationController,
-    UINavigationControllerDelegate, UIView, UIViewController,
+    UINavigationControllerDelegate, UIPanGestureRecognizer, UITouch, UIView, UIViewController,
 };
 use runtime_vocabulary::handlers::nav_native_push::{NativePushHandle, StackPresenter};
 
-use crate::stack_policy::{restack, user_pops};
+use crate::stack_policy::{restack, starts_at_leading_edge, user_pops};
 
 // ---------------------------------------------------------------------------
 // Delegate — the reverse channel for user-initiated pops
@@ -151,6 +163,23 @@ declare_class!(
                 .load()
                 .is_some_and(|nav| unsafe { nav.viewControllers().count() } > 1 && !is_moving(&nav))
         }
+
+        /// The recognizer that takes a swipe from anywhere gets only the
+        /// touches that start at the window's leading edge.
+        #[method(gestureRecognizer:shouldReceiveTouch:)]
+        fn should_receive_touch(&self, recognizer: &UIGestureRecognizer, touch: &UITouch) -> bool {
+            !self.is_content_pop(recognizer) || at_leading_edge(recognizer, touch)
+        }
+
+        /// A swipe from the edge is a swipe back even over content that
+        /// scrolls sideways: its pan waits, as it does for UIKit's own
+        /// screen-edge recognizer.
+        #[method(gestureRecognizer:shouldBeRequiredToFailByGestureRecognizer:)]
+        fn should_be_required_to_fail(&self, recognizer: &UIGestureRecognizer, other: &UIGestureRecognizer) -> bool {
+            self.is_content_pop(recognizer)
+                && other.is_kind_of::<UIPanGestureRecognizer>()
+                && unsafe { other.view() }.is_some_and(|v| v.is_kind_of::<objc2_ui_kit::UIScrollView>())
+        }
     }
 );
 
@@ -167,6 +196,41 @@ impl PresenterDelegate {
         let this = this.set_ivars(PresenterDelegateIvars { vcs, in_step, nav, user_pop });
         unsafe { msg_send_id![super(this), init] }
     }
+
+    fn is_content_pop(&self, recognizer: &UIGestureRecognizer) -> bool {
+        self.ivars()
+            .nav
+            .load()
+            .and_then(|nav| content_pop_recognizer(&nav))
+            .is_some_and(|content| std::ptr::eq(&*content, recognizer))
+    }
+}
+
+/// UIKit's screen-edge swipe-back recognizer.
+fn edge_pop_recognizer(nav: &UINavigationController) -> Option<Retained<UIGestureRecognizer>> {
+    unsafe { msg_send_id![nav, interactivePopGestureRecognizer] }
+}
+
+/// UIKit's swipe-back from anywhere in the content (iOS 26).
+fn content_pop_recognizer(nav: &UINavigationController) -> Option<Retained<UIGestureRecognizer>> {
+    let has: bool =
+        unsafe { msg_send![nav, respondsToSelector: objc2::sel!(interactiveContentPopGestureRecognizer)] };
+    if has {
+        unsafe { msg_send_id![nav, interactiveContentPopGestureRecognizer] }
+    } else {
+        None
+    }
+}
+
+/// Whether `touch` is at the leading edge of its window. The window's, not
+/// the stack's: a stack beside a sidebar has no edge to swipe from.
+fn at_leading_edge(recognizer: &UIGestureRecognizer, touch: &UITouch) -> bool {
+    const RIGHT_TO_LEFT: isize = 1;
+    let window: Option<Retained<UIView>> = unsafe { msg_send_id![touch, window] };
+    let (Some(window), Some(view)) = (window, unsafe { recognizer.view() }) else { return false };
+    let at: CGPoint = unsafe { msg_send![touch, locationInView: &*window] };
+    let direction: isize = unsafe { msg_send![&*view, effectiveUserInterfaceLayoutDirection] };
+    starts_at_leading_edge(at.x, window.bounds().size.width, direction == RIGHT_TO_LEFT)
 }
 
 // ---------------------------------------------------------------------------
@@ -339,21 +403,8 @@ impl StackPresenter for IosStackPresenter {
         let delegate = PresenterDelegate::new(mtm, &nav, vcs.clone(), in_step.clone(), user_pop.clone());
         unsafe {
             nav.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-            let recognizer: *mut AnyObject = msg_send![&*nav, interactivePopGestureRecognizer];
-            if !recognizer.is_null() {
-                let _: () = msg_send![recognizer, setDelegate: &*delegate];
-            }
-            // iOS 26's swipe from anywhere in the content stays off, whatever
-            // UIKit thinks of a hidden bar: it would take the app's own
-            // horizontal drags (a row, a canvas), which are raw touches no
-            // recognizer stands for.
-            let has: bool =
-                msg_send![&*nav, respondsToSelector: objc2::sel!(interactiveContentPopGestureRecognizer)];
-            if has {
-                let recognizer: *mut AnyObject = msg_send![&*nav, interactiveContentPopGestureRecognizer];
-                if !recognizer.is_null() {
-                    let _: () = msg_send![recognizer, setEnabled: false];
-                }
+            for recognizer in edge_pop_recognizer(&nav).into_iter().chain(content_pop_recognizer(&nav)) {
+                let _: () = msg_send![&*recognizer, setDelegate: &*delegate];
             }
         }
         let container = Rc::new(Container {
@@ -426,17 +477,17 @@ impl StackPresenter for IosStackPresenter {
             }) as Rc<dyn Fn(Rc<dyn Fn()>)>
         };
 
-        // The back lock. The swipe-back recognizer belongs to the
-        // CONTROLLER, not to a view controller, so it must describe
+        // The back lock. The swipe-back recognizers belong to the
+        // CONTROLLER, not to a view controller, so they must describe
         // whichever screen is on top — the handler calls this after
         // every navigation with that screen's flag. The native back
         // chevron needs no lock: the bar is hidden.
         let set_back_enabled = {
             let container = container.clone();
             Rc::new(move |enabled: bool| unsafe {
-                let recognizer: *mut AnyObject = msg_send![&*container.nav, interactivePopGestureRecognizer];
-                if !recognizer.is_null() {
-                    let _: () = msg_send![recognizer, setEnabled: enabled];
+                let nav = &container.nav;
+                for recognizer in edge_pop_recognizer(nav).into_iter().chain(content_pop_recognizer(nav)) {
+                    let _: () = msg_send![&*recognizer, setEnabled: enabled];
                 }
             }) as Rc<dyn Fn(bool)>
         };
